@@ -351,14 +351,6 @@
   gap: var(--space-half);
 }
 
-/* Copyable commands in one bordered well. */
-.terminal {
-  padding: var(--space-1) var(--space-snug);
-  margin-bottom: var(--space-1);
-  border: var(--border-subtle);
-  border-radius: var(--radius-md);
-}
-
 /* Sticky tabs stay opaque and match the canvas. */
 .tabs {
   position: sticky;

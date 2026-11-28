@@ -178,9 +178,10 @@ test("panes, panels, and inset surfaces keep compact gutters", async ({
     });
     expect(m.list).toEqual([12, 16, 16]);
     expect(m.detail).toEqual([12, 16, 16]);
-    // Owner readability override: sections are bordered neutral cards (16px
-    // padding, no shadow); the spec stays on the detail surface, no nested card.
-    expect(m.panel).toEqual([16, 16, 16]);
+    // Owner readability override: sections are bordered neutral cards (12px
+    // padding since task 2094, no shadow); the spec stays on the detail
+    // surface, no nested card.
+    expect(m.panel).toEqual([12, 12, 12]);
     expect(m.spec).toEqual([0, 0, 0]);
     expect(m.panelBox[0]).toBe("1px");
     expect(m.panelBox[2]).toBe("none");
@@ -276,9 +277,7 @@ for (const name of ["dark", "light"])
           inActivityRow: activity.contains(watch) && r.top >= a.top - 1,
           rowHeight: a.height,
           padding: [cs.paddingTop, cs.paddingLeft].map(parseFloat),
-          footButtons: Array.from(
-            c.lastElementChild!.querySelectorAll("button"),
-          ).map((b) => b.getAttribute("aria-label") || b.textContent),
+          footButtons: c.lastElementChild!.querySelectorAll("button").length,
         };
       });
       // Usable target (WCAG 2.5.8 24px) but no default 34px button row.
@@ -289,12 +288,10 @@ for (const name of ["dark", "light"])
       expect(m.rowHeight).toBeLessThanOrEqual(48);
       // Runs are list items on the canvas: vertical rhythm, no card inset.
       expect(m.padding).toEqual([8, 0]);
-      // Terminal commands stay available; only their Copy buttons remain.
-      // (Copy/Copied share one stable-width cell, so check accessible names.)
-      expect(m.footButtons.every((t) => t?.startsWith("Copy "))).toBe(true);
-      await expect(card.getByText("watch", { exact: true })).toBeHidden();
+      // No terminal command rows or Copy buttons in the details (task 2094).
+      expect(m.footButtons).toBe(0);
       await card.getByRole("button", { name: "Run #11 details" }).click();
-      await expect(card.getByText("watch", { exact: true })).toBeVisible();
+      await expect(card.getByText("watch", { exact: true })).toHaveCount(0);
 
       await card.getByRole("button", { name: "Watch", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Run log" });

@@ -1,26 +1,15 @@
 import { test, expect } from "@playwright/test";
 import { compactFixture, references } from "./compact-fixture";
-import { choose, mockDesk, runs } from "./fixtures";
-import { runCommands } from "../lib/model";
+import { choose, mockDesk } from "./fixtures";
 const base = "/?server=http://axe.test&task=3";
-test("run disclosure preserves full results and exact commands with mouse and keyboard", async ({
+test("run disclosure preserves full results with mouse and keyboard, and no command hints", async ({
   page,
 }) => {
   await compactFixture(page);
-  await page.addInitScript(() =>
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: async (text: string) => {
-          (window as unknown as { copied: string }).copied = text;
-        },
-      },
-    }),
-  );
   await page.goto(base + "&tab=runs");
   const run = page.getByRole("article", { name: "Run #10", exact: true });
   const toggle = run.getByRole("button", { name: "Run #10 details" });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(run.getByRole("button", { name: "Copy attach" })).toBeHidden();
   await toggle.focus();
   await expect(toggle).toHaveCSS("outline-style", "solid");
   await page.keyboard.press("Enter");
@@ -30,19 +19,11 @@ test("run disclosure preserves full results and exact commands with mouse and ke
       "Full recorded result. ".repeat(30),
   );
   await expect(run.getByText("exit 0", { exact: true })).toBeVisible();
-  for (const [label, value] of Object.entries(
-    runCommands({ ...runs[1], task_id: 3 }),
-  )) {
-    if (!value) continue;
-    await run
-      .getByRole("button", { name: `Copy ${label}`, exact: true })
-      .click();
-    expect(
-      await page.evaluate(
-        () => (window as unknown as { copied: string }).copied,
-      ),
-    ).toBe(value);
-  }
+  // Read-only portal without terminal hints (task 2094): no watch or
+  // attach command, no Copy button.
+  await expect(run.getByRole("button", { name: /^Copy/ })).toHaveCount(0);
+  await expect(run).not.toContainText("tail -f");
+  await expect(run).not.toContainText("--resume");
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.focus();

@@ -4,8 +4,6 @@ import Markdown from "../../app/markdown";
 import {
   Alert,
   Button,
-  Command,
-  Commands,
   EmptyState,
   Panel,
   PanelHead,
@@ -16,7 +14,6 @@ import {
   Td,
   Th,
 } from "../ui";
-import { command } from "../../lib/model";
 import {
   TRAJECTORY_LIMIT,
   attentionMeter,
@@ -36,7 +33,7 @@ import { useGoalTaskFilter, type GoalTaskFilter } from "../../lib/goal-task-filt
 import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Tone } from "./side-pane";
 import styles from "./goals.module.css";
 // Goals: durable outcomes bots share (docs/design/goals.md). Read-only; the
-// owner and bots change goals with `axe goal`.
+// owner and bots change goals outside the portal.
 const title = (s: string) => s[0].toUpperCase() + s.slice(1);
 const when = (s: string | null) => (s ? new Date(s).toLocaleString() : "—");
 async function get<T>(url: string, signal: AbortSignal): Promise<T> {
@@ -117,7 +114,7 @@ export function GoalList({
         <Panel aria-label="Goals">
           <PanelHead
             label="Goals"
-            meta="Spend over the last 7 days · Read-only · manage with axe goal"
+            meta="Spend over the last 7 days"
           />
           <Table>
             <thead>
@@ -169,7 +166,7 @@ export function GoalList({
             <ListEmpty
               total={goals.length}
               noun="goals"
-              empty="No goals yet: set one with axe goal add"
+              empty="No goals yet"
               onClear={onClearFilters}
             />
           )}
@@ -187,7 +184,6 @@ export function GoalPane({
   selectedTask,
   onClose,
   onOpenTask,
-  onCopy,
 }: {
   base: string;
   name: string;
@@ -196,7 +192,6 @@ export function GoalPane({
   selectedTask: string | null;
   onClose: () => void;
   onOpenTask: (id: number) => void;
-  onCopy: (command: string) => void;
 }) {
   const live = useLive<Detail>(
     async (signal) => {
@@ -254,20 +249,6 @@ export function GoalPane({
                 ` · not counted: ${g.budget.unattributed_runs} mixed-wake bot runs, ${g.budget.unknown_runs} runs with unknown usage`}
             </p>
           )}
-          <Commands>
-            <Command
-              label="show"
-              command={command(g.project, ["axe", "goal", "show", name])}
-              copyLabel="Copy goal show"
-              onCopy={onCopy}
-            />
-            <Command
-              label="log"
-              command={command(g.project, ["axe", "goal", "log", name])}
-              copyLabel="Copy goal log"
-              onCopy={onCopy}
-            />
-          </Commands>
           <PaneSection title="Intent">
             {g.intent.trim() ? (
               <Markdown compact body={g.intent} />

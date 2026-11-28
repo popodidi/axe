@@ -183,9 +183,10 @@ test("bot list columns stay put while a live run updates and fit narrow widths",
   for (const width of [1024, 768]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(activity).toBeVisible();
-    // No cell spills into its neighbour, and the page never scrolls sideways.
+    // No cell spills into its neighbour ("Needs attention" included), and
+    // the page never scrolls sideways.
     const spill = await page
-      .locator("#bot-ops-bot td")
+      .locator("#bot-ops-bot td, #bot-watch-bot td")
       .evaluateAll((tds) => tds.filter((td) => td.scrollWidth > td.clientWidth + 1).length);
     expect(spill).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -223,41 +224,61 @@ test("bot pane loads while changes stream faster than its reads", async ({ page 
   });
   expect(changes).toBeGreaterThan(6);
 });
-// Task 2044: the web board does what the pin's buttons do. Done ticks an
-// item, Park parks a decision, and the task link opens it; each press is a
-// POST the server takes from a read session on its own pages.
-test("the web board ticks items and parks decisions", async ({ page }, info) => {
-  await page.setViewportSize({ width: 390, height: 1000 });
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await mockBots(page);
-  const posts: { path: string; body: unknown }[] = [];
-  await page.route(/^http:\/\/axe\.test\/api\/bots\/ops-bot\/board\/.+/, (route) => {
-    const r = route.request();
-    if (r.method() !== "POST") return route.fallback();
-    const path = new URL(r.url()).pathname;
-    posts.push({ path, body: r.postDataJSON() });
-    if (path.endsWith("/park")) return route.fulfill({ status: 401, json: { error: "unauthorized" } });
-    return route.fulfill({ json: { id: 5, state: "done", text: "Log retention cap" } });
+// Task 2094: the portal is read-only (no board presses; the owner acts in
+// Telegram) and carries no CLI hints. Every board section shares one column
+// grid, so text, link and age sit at the same x in Decide, Review, Goals and
+// the item sections; list headers align with their cells.
+for (const width of [1440, 390])
+  test(`the board is read-only and aligned at ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const reads = await mockBots(page);
+    await page.goto(base + "&view=bots&bot=ops-bot&tab=board");
+    const detail = page.getByRole("region", { name: "Bot detail" });
+    const decide = detail.getByRole("region", { name: "Decide" });
+    await expect(decide.getByRole("link", { name: "task #12" })).toBeVisible();
+    await expect(decide.locator("#board-card-40")).toContainText("Telegram");
+    await expect(detail.getByRole("region", { name: "Items" }).locator("#board-item-5 td").last()).toHaveText("overdue");
+    await expect(detail.getByRole("region", { name: "Goals" })).toContainText("attention 1/3 wk");
+    // No write action and no command hint anywhere in the pane.
+    for (const name of ["Decide", "Review", "Goals", "Items", "Done today"])
+      await expect(detail.getByRole("region", { name }).getByRole("button")).toHaveCount(0);
+    await expect(detail.getByRole("button", { name: /^(Done|Park|Reopen|Copy)\b/ })).toHaveCount(0);
+    await expect(detail).not.toContainText("axe bot");
+    expect(reads.every((r) => r.startsWith("GET "))).toBe(true);
+    // One x per column across every section.
+    const xs = await detail.locator("section[aria-label] tbody tr").evaluateAll((rows) =>
+      rows.map((r) => Array.from(r.children, (td) => Math.round(td.getBoundingClientRect().left))),
+    );
+    expect(xs.length).toBe(6);
+    for (const row of xs) expect(row).toEqual(xs[0]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`bot-board-${width}.png`), fullPage: true });
+    if (width < 760) return;
+    // The bot list: each header starts where its cells' content starts
+    // (numbers end where theirs end).
+    const cols = await page
+      .getByRole("region", { name: "Bots", exact: true })
+      .locator("table")
+      .evaluate((t) => {
+        const text = (el: Element) => {
+          const r = document.createRange();
+          r.selectNodeContents(el);
+          return r.getBoundingClientRect();
+        };
+        const row = t.querySelector("tbody tr")!;
+        return Array.from(t.querySelectorAll("thead th"))
+          .filter((th) => th.getBoundingClientRect().width > 0)
+          .map((th) => {
+            const i = Array.from(th.parentElement!.children).indexOf(th);
+            const cell = row.children[i];
+            const content = cell.firstElementChild ?? cell;
+            const numeric = getComputedStyle(th).textAlign === "right";
+            const h = text(th);
+            const c = cell.firstElementChild ? content.getBoundingClientRect() : text(cell);
+            return { name: th.textContent, delta: Math.round(numeric ? h.right - c.right : h.left - c.left) };
+          });
+      });
+    expect(cols.length).toBeGreaterThanOrEqual(4);
+    for (const c of cols) expect(c, c.name!).toEqual({ name: c.name, delta: 0 });
   });
-  await page.goto(base + "&view=bots&bot=ops-bot&tab=board");
-  const detail = page.getByRole("region", { name: "Bot detail" });
-  const decide = detail.getByRole("region", { name: "Decide" });
-  await expect(decide.getByRole("link", { name: "task #12" })).toBeVisible();
-  await expect(decide.locator("#board-card-40")).toContainText("Telegram");
-  await expect(detail.getByRole("region", { name: "Goals" })).toContainText("attention 1/3 wk");
-  // Goals have no press; done items reopen.
-  await expect(detail.getByRole("region", { name: "Goals" }).getByRole("button")).toHaveCount(0);
-  await expect(detail.getByRole("button", { name: "Reopen: Old thing" })).toBeVisible();
-  await expect(detail.getByRole("button", { name: "Done: Core fixes" })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath("bot-board-phone.png"), fullPage: true });
-  await detail.getByRole("button", { name: "Done: Log retention cap" }).click();
-  await expect(detail.getByRole("status")).toHaveText("Done: Log retention cap");
-  expect(posts).toEqual([
-    { path: "/api/bots/ops-bot/board/items/5/done", body: { why: "ticked on the web board" } },
-  ]);
-  // A refused press says so and changes nothing.
-  await decide.getByRole("button", { name: "Park: Which host?" }).click();
-  await expect(detail.getByRole("alert")).toContainText("Park failed: Error: HTTP 401: unauthorized");
-  expect(posts[1]).toEqual({ path: "/api/bots/ops-bot/board/park", body: { card: 40 } });
-});

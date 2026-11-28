@@ -12,8 +12,6 @@ import styles from "./dashboard.module.css";
 import {
   Alert,
   Button,
-  Command,
-  Commands,
   DiffBlock,
   EmptyState,
   Filter,
@@ -79,7 +77,6 @@ import {
   selectArtifacts,
   pageNumber,
   isDiff,
-  taskCommands,
 } from "../lib/model";
 const when = (s: string) =>
   new Date(s).toLocaleString(undefined, {
@@ -567,14 +564,14 @@ export default function Dashboard() {
         el.remove();
         if (!ok) throw Error("Copy unavailable");
       }
-      setCopied({ text: "Copied command", failed: false });
+      setCopied({ text: "Copied", failed: false });
       announce.current = setTimeout(
         () => setCopied({ text: "", failed: false }),
         1500,
       );
       return true;
     } catch {
-      setCopied({ text: "Copy failed; select the command text", failed: true });
+      setCopied({ text: "Copy failed; select the text", failed: true });
       return false;
     }
   }
@@ -1062,7 +1059,6 @@ export default function Dashboard() {
               onClose={closeItem}
               onChange={(patch) => update(patch)}
               onWatch={(id) => update({ botrun: String(id) })}
-              onCopy={copy}
             />
           ) : itemKey && view === "goals" ? (
             <GoalPane
@@ -1073,7 +1069,6 @@ export default function Dashboard() {
               selectedTask={selected}
               onClose={closeItem}
               onOpenTask={(id) => update({ task: String(id), tab: null })}
-              onCopy={copy}
             />
           ) : null}
           {shownItem && (
@@ -1196,25 +1191,6 @@ export default function Dashboard() {
                     task={activeDetail.task}
                     onOpen={openTask}
                   />
-                  <section
-                    className={styles.terminal}
-                    aria-label="Terminal commands"
-                  >
-                    <Commands>
-                      <Command
-                        label="log"
-                        command={taskCommands(activeDetail.task).log}
-                        copyLabel="Copy task log"
-                        onCopy={copy}
-                      />
-                      <Command
-                        label="spec"
-                        command={taskCommands(activeDetail.task).spec}
-                        copyLabel="Copy task spec"
-                        onCopy={copy}
-                      />
-                    </Commands>
-                  </section>
                   <Tabs
                     className={styles.tabs}
                     tabs={["spec", "events", "runs", "artifacts"]}
@@ -1228,7 +1204,6 @@ export default function Dashboard() {
                       runs={activeDetail.runs}
                       now={now}
                       onOpen={openTask}
-                      onCopy={copy}
                       onWatch={(id) => update({ run: String(id) })}
                     />
                   ) : tab === "events" ? (

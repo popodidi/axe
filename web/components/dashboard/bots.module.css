@@ -150,8 +150,9 @@
   width: 22%;
 }
 
+/* Wide enough for the longest state, "Needs attention". */
 .colStatus {
-  width: calc(var(--space-8) - var(--space-3));
+  width: var(--space-8);
 }
 
 .colWake {
@@ -190,7 +191,26 @@
   color: var(--text-tertiary);
 }
 
-.boardActions {
-  text-align: end;
+/* One fixed grid for every board section: the text takes the rest, the
+   link and the age keep their x across Decide, Review, Goals and items. */
+.boardTable {
+  table-layout: fixed;
+}
+
+.boardLinkCol {
+  width: calc(var(--space-7) + var(--space-1));
+}
+
+.boardAgeCol {
+  width: calc(var(--space-7) + var(--space-2));
+}
+
+.boardLink {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.boardAge {
+  color: var(--text-tertiary);
 }

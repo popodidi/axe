@@ -1,4 +1,4 @@
-import { type Run, shellQuote } from "./model";
+import type { Run } from "./model";
 // Read shapes of the axe bot API (crates/axe/src/bot.rs). Message text is never
 // read: wakes come back redacted and `activity` is metadata only.
 export type BotSummary = {
@@ -117,13 +117,10 @@ export const botTabs = ["board", "profile", "wakes", "runs", "events", "stats"];
 export function botStatus(b: Pick<BotSummary, "state" | "attention">) {
   return b.attention ? "Needs attention" : b.state === "paused" ? "Paused" : "Active";
 }
-/** The bot's persistent run folder (crates/axe/src/run_workspace.rs `bot-<home>`). */
-export const botWorktree = (b: Pick<BotSummary, "name"> & { home?: string | null }) =>
-  `~/workspace/.runs/${shellQuote(`bot-${b.home ?? b.name}`)}`;
 /** A bot run in the task-run shape, so `RunList` renders it unchanged. */
 export function asRun(
   r: BotRun,
-  b: Pick<BotSummary, "project" | "name"> & { home?: string | null },
+  b: Pick<BotSummary, "project">,
 ): Run {
   return {
     id: r.id,
@@ -139,7 +136,6 @@ export function asRun(
     last_activity_at: r.last_activity_at,
     log_path: r.log_path,
     session_id: r.session_id,
-    cwd: botWorktree(b),
   };
 }
 /** Diff bodies of identity, conduct and notes edits, newest first. */

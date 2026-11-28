@@ -6,18 +6,12 @@ import {
   isDiff,
   safeLink,
   formatDuration,
-  shellQuote,
-  command,
-  commandTemplate,
-  taskCommands,
-  runCommands,
   taskStatus,
   taskStatusLabel,
   taskStatusTitle,
   waitReason,
   type Task,
   type Event,
-  type Run,
 } from "./model";
 const task = (id: number, state = "pending"): Task => ({
   id,
@@ -80,63 +74,6 @@ describe("formatDuration", () => {
     expect(formatDuration(61_000)).toBe("1m 1s");
     expect(formatDuration(3_660_000)).toBe("1h 1m");
     expect(formatDuration(49 * 3_600_000)).toBe("2d 1h");
-  });
-});
-describe("hv commands", () => {
-  const run = (agent: string, ended = true): Run => ({
-    id: 1,
-    task_id: 38,
-    project: "atlas",
-    agent,
-    mode: "dispatch",
-    started_at: "2026-10-28T00:00:00Z",
-    ended_at: ended ? "2026-10-28T01:00:00Z" : null,
-    exit_code: 0,
-    current_activity: null,
-    last_activity_at: null,
-    log_path: "/home/agent/.local/state/axe/logs/run 1.log",
-    session_id: "48205d0b-549b-41f5-8e11",
-  });
-  it("task log and spec", () => {
-    expect(taskCommands({ id: 38, project: "atlas" })).toEqual({
-      log: "axe task log 38",
-      spec: "axe task show 38",
-    });
-  });
-  it("attach resumes in the task's run workspace, only after the run ended", () => {
-    expect(runCommands(run("claude")).attach).toBe(
-      "sh -c 'cd ~/workspace/.runs/task-38 && exec claude --resume 48205d0b-549b-41f5-8e11'",
-    );
-    expect(runCommands(run("codex")).attach).toBe(
-      "sh -c 'cd ~/workspace/.runs/task-38 && exec codex resume 48205d0b-549b-41f5-8e11'",
-    );
-    expect(runCommands(run("claude", false)).attach).toBeNull();
-    expect(runCommands(run("other")).attach).toBeNull();
-  });
-  it("tail quotes a log path with spaces", () => {
-    expect(runCommands(run("claude")).watch).toBe(
-      "tail -f '/home/agent/.local/state/axe/logs/run 1.log'",
-    );
-  });
-  it("renders hints through the command template", () => {
-    expect(commandTemplate("")).toBe("{cmd}");
-    const remote = commandTemplate("?cmd=" + encodeURIComponent("ssh box -- {cmd}"));
-    expect(remote).toBe("ssh box -- {cmd}");
-    expect(taskCommands({ id: 38, project: "atlas" }, remote).log).toBe(
-      "ssh box -- axe task log 38",
-    );
-    const perProject = "run-in {project} {cmd}";
-    expect(command("it's", ["axe", "task", "show", "1"], perProject)).toBe(
-      "run-in 'it'\\''s' axe task show 1",
-    );
-    expect(runCommands(run("claude"), perProject).watch).toBe(
-      "run-in atlas tail -f '/home/agent/.local/state/axe/logs/run 1.log'",
-    );
-  });
-  it("quotes for a POSIX shell: safe words bare, others literal", () => {
-    expect(shellQuote("tundra-desk")).toBe("tundra-desk");
-    expect(shellQuote("it's $HOME")).toBe("'it'\\''s $HOME'");
-    expect(shellQuote("")).toBe("''");
   });
 });
 describe("dependencies", () => {

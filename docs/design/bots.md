@@ -222,8 +222,9 @@ characters. Rendering is mechanical: the server keeps every view in step with
 no bot run; a bot spends tokens only on the wording of its own items.
 
 Views are thin adapters. The web shows the board as the first tab of the bot
-pane (a read session sees cards by id only), with the pin's presses: Done or
-Reopen on an item and Park on a decision, a task's link to open it. Telegram renders one pinned
+pane (a read session sees cards by id only), read-only (task 2094): one
+column grid of text, link and age, and a task's link to open it; the presses
+stay in Telegram. Telegram renders one pinned
 message per chat (`tg_board.rs`), set per chat as a `board_views` row (pin on
 or off, the button row on or off, a repost cadence): it is edited in place on
 every change and, when it changed since it was posted, re-posted at the

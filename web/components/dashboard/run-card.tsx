@@ -1,10 +1,8 @@
 import { useId, useState } from "react";
 import type { Run, Task } from "../../lib/model";
-import { formatDuration, runCommands } from "../../lib/model";
+import { formatDuration } from "../../lib/model";
 import {
   Button,
-  Command,
-  Commands,
   EmptyState,
   LiveDot,
   StatusPill,
@@ -17,7 +15,6 @@ export function RunList({
   tasks,
   now,
   onOpen,
-  onCopy,
   onWatch,
   taskContext = false,
 }: {
@@ -26,7 +23,6 @@ export function RunList({
   tasks?: Map<number, Task>;
   now: number;
   onOpen: (taskId: number) => void;
-  onCopy: (command: string) => void;
   onWatch: (runId: number) => void;
   taskContext?: boolean;
 }) {
@@ -41,7 +37,6 @@ export function RunList({
           task={tasks?.get(r.task_id)}
           now={now}
           onOpen={onOpen}
-          onCopy={onCopy}
           onWatch={onWatch}
           taskContext={taskContext}
         />
@@ -55,7 +50,6 @@ function RunCard({
   task,
   now,
   onOpen,
-  onCopy,
   onWatch,
   taskContext,
 }: {
@@ -64,14 +58,12 @@ function RunCard({
   task?: Task;
   now: number;
   onOpen: (taskId: number) => void;
-  onCopy: (command: string) => void;
   onWatch: (runId: number) => void;
   taskContext: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
   const end = r.ended_at ? Date.parse(r.ended_at) : now;
-  const { watch, attach } = runCommands(r);
   const activity = r.current_activity || "No activity recorded";
   return (
     <article
@@ -125,22 +117,6 @@ function RunCard({
           <Tag>{r.mode || "Unknown mode"}</Tag>
           {r.ended_at && <Tag mono>exit {r.exit_code ?? "?"}</Tag>}
         </div>
-        <Commands>
-          <Command
-            label="watch"
-            command={watch}
-            copyLabel="Copy watch"
-            onCopy={onCopy}
-          />
-          {attach && (
-            <Command
-              label="attach"
-              command={attach}
-              copyLabel="Copy attach"
-              onCopy={onCopy}
-            />
-          )}
-        </Commands>
       </div>
     </article>
   );

@@ -44,8 +44,6 @@ export type Run = {
   last_activity_at: string | null;
   log_path: string;
   session_id: string | null;
-  /** Session directory when it is not the task's run workspace (bot runs). */
-  cwd?: string;
 };
 export const states = ["pending", "waiting", "in_progress", "blocked", "escalated", "done"];
 type TaskStatus = Pick<Task, "state" | "status" | "waiting_on" | "not_before">;
@@ -163,66 +161,6 @@ export function isDiff(e: Event) {
     e.kind === "edit" && /^--- detail\r?\n\+\+\+ detail/.test(e.body || "")
   );
 }
-// Safe words stay bare, anything else becomes one literal single-quoted
-// argument for a POSIX shell.
-export function shellQuote(s: string) {
-  return /^[\w@%+=:,./-]+$/.test(s)
-    ? s
-    : "'" + s.replaceAll("'", "'\\''") + "'";
-}
-/**
- * Command hints are rendered through a template so they paste into the shell
- * where the operator runs them. `{cmd}` is the shell-quoted command and
- * `{project}` the shell-quoted project. The default runs the command as is;
- * `?cmd=` overrides it, e.g. `ssh agent-host {cmd}`.
- */
-export const defaultCommandTemplate = "{cmd}";
-export function commandTemplate(
-  search = typeof location === "undefined" ? "" : location.search,
-) {
-  return new URLSearchParams(search).get("cmd") || defaultCommandTemplate;
-}
-export function command(
-  project: string,
-  args: string[],
-  template = commandTemplate(),
-) {
-  const cmd = args.map(shellQuote).join(" ");
-  return template.replace(/\{(cmd|project)\}/g, (_, key) =>
-    key === "cmd" ? cmd : shellQuote(project),
-  );
-}
-export const taskCommands = (
-  t: Pick<Task, "id" | "project">,
-  template = commandTemplate(),
-) => ({
-  log: command(t.project, ["axe", "task", "log", String(t.id)], template),
-  spec: command(t.project, ["axe", "task", "show", String(t.id)], template),
-});
-// Dispatcher sessions run in the task's run workspace
-// (crates/axe/src/run_workspace.rs), and Claude Code looks sessions up by cwd,
-// so resume from that directory.
-export function taskWorktree(r: Pick<Run, "project" | "task_id" | "cwd">) {
-  if (r.cwd) return r.cwd;
-  return `~/workspace/.runs/task-${r.task_id}`;
-}
-export const runCommands = (r: Run, template = commandTemplate()) => ({
-  watch: command(r.project, ["tail", "-f", r.log_path], template),
-  attach:
-    r.ended_at && r.session_id && ["codex", "claude"].includes(r.agent)
-      ? command(
-          r.project,
-          [
-            "sh",
-            "-c",
-            `cd ${taskWorktree(r)} && exec ${
-              r.agent === "claude" ? "claude --resume" : "codex resume"
-            } ${shellQuote(r.session_id)}`,
-          ],
-          template,
-        )
-      : null,
-});
 export function safeLink(s: string) {
   try {
     const u = new URL(s);

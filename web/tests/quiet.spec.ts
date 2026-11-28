@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { compactFixture, references } from "./compact-fixture";
 import { mockDesk } from "./fixtures";
 // Interaction contract: pane focus
 // return, inert exit, newest-action-wins, restored geometry without motion,
@@ -202,24 +203,29 @@ test("resizing by drag follows the pointer with no width transition", async ({
   await page.mouse.up();
 });
 
+// The one copy left in the portal (task 2094): an artifact reference.
+async function referenceCopy(page: Page) {
+  await page.goto(base + "&task=3&tab=artifacts");
+  const label = "PR #779 · example/project";
+  await page.getByLabel(`Reference details: ${label}`, { exact: true }).click();
+  return page.getByRole("button", { name: `Copy reference: ${label}`, exact: true });
+}
+
 test("Copy confirms only after clipboard success and keeps its width", async ({
   page,
   context,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await mockDesk(page);
-  await page.goto(base + "&task=3");
-  const copy = page.getByRole("button", { name: "Copy task log" });
+  await compactFixture(page);
+  const copy = await referenceCopy(page);
   await expect(copy).toBeVisible();
   const width = (await copy.boundingBox())!.width;
   await copy.click();
   await expect(copy.getByText("Copied")).toHaveAttribute("data-hidden", "false");
   expect((await copy.boundingBox())!.width).toBe(width);
-  await expect(page.locator('[aria-live="polite"]')).toHaveText(
-    "Copied command",
-  );
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
-    "axe task log 3",
+  await expect(page.locator('[aria-live="polite"]')).toHaveText("Copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    references[0],
   );
   // Label resets after 1.5s.
   await expect(copy.getByText("Copied")).toHaveAttribute("data-hidden", "true", {
@@ -232,12 +238,11 @@ test("a failed copy stays actionable and says so", async ({ page }) => {
     Object.defineProperty(window, "isSecureContext", { value: false });
     document.execCommand = () => false;
   });
-  await mockDesk(page);
-  await page.goto(base + "&task=3");
-  const copy = page.getByRole("button", { name: "Copy task log" });
+  await compactFixture(page);
+  const copy = await referenceCopy(page);
   await copy.click();
   const toast = page.locator('[aria-live="polite"]');
-  await expect(toast).toHaveText("Copy failed; select the command text");
+  await expect(toast).toHaveText("Copy failed; select the text");
   await expect(toast).toBeVisible();
   await expect(copy.getByText("Copied")).toHaveAttribute("data-hidden", "true");
 });

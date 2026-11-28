@@ -1,10 +1,7 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "./button";
 import styles from "./command.module.css";
-export function Commands({ children }: { children: ReactNode }) {
-  return <div className={styles.commands}>{children}</div>;
-}
 // Resolves true only after the clipboard accepted the text.
 export type CopyHandler = (command: string) => Promise<boolean> | boolean | void;
 const resetAfter = 1500;
@@ -44,25 +41,5 @@ export function CopyButton({
         </span>
       </span>
     </Button>
-  );
-}
-// One mono shell command with its copy button.
-export function Command({
-  label,
-  command,
-  copyLabel,
-  onCopy,
-}: {
-  label: string;
-  command: string;
-  copyLabel: string;
-  onCopy: CopyHandler;
-}) {
-  return (
-    <div className={styles.command}>
-      <span className={styles.label}>{label}</span>
-      <code className={styles.code}>{command}</code>
-      <CopyButton text={command} label={copyLabel} onCopy={onCopy} />
-    </div>
   );
 }

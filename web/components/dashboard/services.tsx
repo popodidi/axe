@@ -1,8 +1,7 @@
 "use client";
 // Services: long-running (and, later, scheduled) processes bots declare and
-// the axe node (dispatcher) runs, per node. Read-only; `axe service` manages
-// them. Routines, server-side schedules that create tasks, have their own
-// page; the two link to each other only.
+// the axe node (dispatcher) runs, per node. Read-only. Routines, server-side
+// schedules that create tasks, have their own page; the two link to each other only.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -118,7 +117,7 @@ export function ServiceList({
             label="Services"
             meta={
               <>
-                Read-only · manage with axe service · task schedules are{" "}
+                Task schedules are{" "}
                 <Button variant="link" onClick={onOpenRoutines}>
                   Routines
                 </Button>
@@ -129,7 +128,7 @@ export function ServiceList({
             <ListEmpty
               total={rows.length}
               noun="services"
-              empty="No services yet: a bot declares one with axe service add"
+              empty="No services yet"
               onClear={onClearFilters}
             />
           )}
@@ -336,7 +335,7 @@ function ServiceLogs({ base, s }: { base: string; s: Service }) {
   return (
     <PaneSection
       title="Recent logs"
-      note={<>Last 100 lines from the node · axe service logs {s.name} --bot {s.bot}</>}
+      note="Last 100 lines from the node"
     >
       {session.read === null ? (
         <Skeleton label="Checking the read session…" lines={2} />

@@ -129,10 +129,9 @@ export function RoutineList({
             label="Routines"
             meta={
               <>
-                Read-only · manage with axe routine
                 {onOpenServices && (
                   <>
-                    {" "}· processes bots run on nodes are{" "}
+                    Processes bots run on nodes are{" "}
                     <Button variant="link" onClick={onOpenServices}>
                       Services
                     </Button>
@@ -201,7 +200,7 @@ export function RoutineList({
             <ListEmpty
               total={rows.length}
               noun="routines"
-              empty="No routines yet: create one with axe routine add"
+              empty="No routines yet"
               onClear={onClearFilters}
             />
           )}

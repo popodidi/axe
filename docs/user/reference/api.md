@@ -12,7 +12,7 @@ and forms, which stay token-only (`private_read`); it also reads the store
 (blobs, docs) and service logs (`store_read`). Its only writes are the web
 board's presses (`POST .../board/items/<id>/done|reopen` and
 `.../board/park`), from the server's own pages (`Origin` must match), recorded
-as the owner. A browser gets one from `axe web login-link` (a one-time code,
+as the owner; the web portal no longer sends them (task 2094). A browser gets one from `axe web login-link` (a one-time code,
 `crates/axe/src/login.rs`; `--next board` lands on the bot's board), the token
 on `/login`, or `POST /api/session` with the token; `POST /api/session-end`
 clears it. Signing in on a page's login screen returns to that page. The server refuses a non-loopback listen address without a token

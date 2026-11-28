@@ -9,7 +9,7 @@ export { CodeBlock, DiffBlock } from "./code-block";
 export { Prose } from "./prose";
 export { EmptyState, Skeleton, Alert, Kbd, LiveDot } from "./feedback";
 export { Tabs } from "./tabs";
-export { Commands, Command, CopyButton, type CopyHandler } from "./command";
+export { CopyButton, type CopyHandler } from "./command";
 export { cx } from "./cx";
 export { TocRail, TocFold, useHeadings, useScrollSpy } from "./toc";
 export { ThemeToggle } from "./theme-toggle";

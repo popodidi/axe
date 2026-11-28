@@ -32,7 +32,7 @@ warning.
 New features inherit compactness from the primitives and tokens instead of
 choosing their own spacing. Buttons default to the small size; a larger one
 is for a prominent standalone action, never inside rows, cards, toolbars or
-the detail pane. Row actions (Watch, View log, Copy) sit inline in an existing
+the detail pane. Row actions (Watch, View log) sit inline in an existing
 row. Filters keep their caption visible and wrap rather than shrink. Panes,
 sections, log records and toolbars use their role tokens, not raw spacing.
 When adding a dense surface, extend `density.spec.ts`; lint alone only proves
@@ -74,11 +74,11 @@ success. Logs follow the tail only while the user is at it.
 
 ## Boundaries
 
-The browser keeps no token and its only mutation UI is the bot Board tab's
-presses (tick or reopen an item, park a decision), the same the Telegram pin
-offers; the server takes them from a read session only from its own pages
-(`board_press` and `same_origin` in `crates/axe/src/server.rs`) and records
-them as the owner. Every page and read needs a read session, an HttpOnly
+The portal is read-only (owner, task 2094): no button changes state, and
+it shows no CLI command hints; the owner acts through Telegram or the CLI.
+The browser keeps no token. The server still accepts the board presses from
+a read session on its own pages (`board_press` and `same_origin` in
+`crates/axe/src/server.rs`), but no page sends them. Every page and read needs a read session, an HttpOnly
 cookie the owner gets once per browser from a one-time `axe web login-link`
 (or the token on `/login`); a browser without one gets the login page, and
 signing in there returns to the page it asked for.
