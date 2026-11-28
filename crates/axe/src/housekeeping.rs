@@ -17,12 +17,15 @@
 //! pause on disk wakes a bot once.
 //!
 //! Optional reclaim rules for what that misses:
-//! - `[housekeeping.build_output]`: git-ignored build output (`target`,
-//!   `node_modules`, ...) in the worktrees of done tasks (once no run is live)
-//!   and of any other task not in progress whose last run is `idle` old
-//!   (pending, waiting, blocked or escalated), including the `repos/<name>`
-//!   worktrees of a retained run folder; source and commits stay. Run folders
-//!   get this every tick, not only on the (hourly, unpressured) full sweep.
+//! - `[housekeeping.build_output]`: build output (`target`, `node_modules`,
+//!   ..., and any cache-tagged directory such as a cargo target dir of any
+//!   name) in the worktrees of done tasks (once no run is live) and of any
+//!   other task not in progress whose last run is `idle` old (pending,
+//!   waiting, blocked or escalated), anywhere in a retained run folder. Inside
+//!   a git work tree it must be git-ignored and untracked; outside one (say a
+//!   `CARGO_TARGET_DIR` at the run folder's root) only a `CACHEDIR.TAG` counts.
+//!   Source and commits stay. Run folders get this every tick, not only on the
+//!   (hourly, unpressured) full sweep.
 //! - `[housekeeping.tmp]`: task-named scratch in a temp directory once the task
 //!   is done (or held and idle, above a size floor), and under pressure other
 //!   stale scratch.
@@ -40,6 +43,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1319,24 +1323,27 @@ impl Keeper {
             return Err("task has a live run".into());
         }
         let reason = task.build_idle(&events, bo.idle, unix_now())?;
-        git_ignored_untracked(dir)?;
+        let how = build_output_safe(dir)?;
         let stats = self.removable(dir, fresh)?;
-        Ok(format!("{reason}, git-ignored, {} bytes", stats.bytes))
+        Ok(format!("{reason}, {how}, {} bytes", stats.bytes))
     }
 
-    /// Rule C: build output in an idle task's worktree, after its own decision
-    /// retained it. Silent unless the task is idle and output exists; with
-    /// `quiet`, also for output it keeps.
+    /// Rule C: build output under an idle task's worktree or run folder
+    /// (`c.path`, minus its top-level entries named in `skip`), after its own
+    /// decision retained it. Silent unless the task is idle and output exists;
+    /// with `quiet`, also for output it keeps.
+    #[allow(clippy::too_many_arguments)]
     fn sweep_build_output(
         &self,
         bo: &BuildOutput,
         project: &str,
         c: &Candidate,
+        skip: &[&str],
         quiet: bool,
         stop: &AtomicBool,
         out: &mut Vec<Value>,
     ) -> bool {
-        let dirs = build_dirs(&c.path, &bo.names);
+        let dirs = build_dirs(&c.path, &bo.names, skip);
         if dirs.is_empty() {
             return true;
         }
@@ -1572,7 +1579,9 @@ impl Keeper {
         ok
     }
 
-    /// Rule C for each repo worktree of a retained run folder.
+    /// Rule C over a retained run folder: its repo worktrees and whatever the
+    /// task added beside them (a `CARGO_TARGET_DIR` at the root, `_repo/`
+    /// checkouts), never the generated files.
     fn sweep_run_build_output(
         &self,
         bo: &BuildOutput,
@@ -1584,18 +1593,12 @@ impl Keeper {
         let Ok(task) = self.task_row(c.task, false) else {
             return true;
         };
-        let mut ok = true;
-        for repo in run_repos(&c.path).unwrap_or_default() {
-            if stop.load(Ordering::SeqCst) {
-                break;
-            }
-            let wt = Candidate {
-                path: repo,
-                task: c.task,
-            };
-            ok &= self.sweep_build_output(bo, &task.project, &wt, quiet, stop, out);
-        }
-        ok
+        let skip: Vec<&str> = RUN_GENERATED
+            .iter()
+            .copied()
+            .filter(|n| *n != "repos")
+            .collect();
+        self.sweep_build_output(bo, &task.project, c, &skip, quiet, stop, out)
     }
 
     fn decide(&self, project: &str, c: &Candidate, retention: u64) -> (&'static str, String) {
@@ -1925,6 +1928,7 @@ impl Keeper {
                                         bo,
                                         &project,
                                         &c,
+                                        &[],
                                         false,
                                         stop,
                                         &mut out.lines,
@@ -1970,9 +1974,10 @@ impl Keeper {
     }
 }
 
-/// Directories named one of `names` under `root` (not `root` itself), not
-/// descending into them, `.git` or symlinks.
-fn build_dirs(root: &Path, names: &[String]) -> Vec<PathBuf> {
+/// Directories under `root` (not `root` itself) named one of `names` or
+/// cache-tagged, not descending into them, `.git`, symlinks or the top-level
+/// entries named in `skip`.
+fn build_dirs(root: &Path, names: &[String], skip: &[&str]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -1984,15 +1989,71 @@ fn build_dirs(root: &Path, names: &[String]) -> Vec<PathBuf> {
             if !kind.is_dir() || name == ".git" {
                 continue;
             }
-            if names.iter().any(|n| name == n.as_str()) {
-                out.push(entry.path());
+            if dir == root && skip.iter().any(|s| name == *s) {
+                continue;
+            }
+            let path = entry.path();
+            if names.iter().any(|n| name == n.as_str()) || cache_tagged(&path) {
+                out.push(path);
             } else {
-                stack.push(entry.path());
+                stack.push(path);
             }
         }
     }
     out.sort();
     out
+}
+
+/// The Cache Directory Tagging signature (<https://bford.info/cachedir/>).
+/// Cargo writes it into every target directory, whatever the directory's name.
+const CACHEDIR_SIGNATURE: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806bc55";
+
+/// True when `dir` holds a regular `CACHEDIR.TAG` file that starts with the
+/// signature: its owner declares it a rebuildable cache.
+fn cache_tagged(dir: &Path) -> bool {
+    let tag = dir.join("CACHEDIR.TAG");
+    if !fs::symlink_metadata(&tag).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let mut head = [0u8; 43];
+    fs::File::open(&tag)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok_and(|()| &head == CACHEDIR_SIGNATURE)
+}
+
+/// Ok with how `dir` qualifies as deletable build output: inside a git work
+/// tree, git-ignored with nothing tracked; outside any, cache-tagged (a name
+/// alone says too little there).
+fn build_output_safe(dir: &Path) -> Result<&'static str, String> {
+    let parent = dir.parent().ok_or("no parent")?;
+    if in_work_tree(parent)? {
+        git_ignored_untracked(dir)?;
+        return Ok("git-ignored");
+    }
+    if cache_tagged(dir) {
+        Ok("cache-tagged outside git")
+    } else {
+        Err("outside git and not cache-tagged".into())
+    }
+}
+
+/// Whether `dir` lies inside a git work tree; Err when git cannot tell.
+fn in_work_tree(dir: &Path) -> Result<bool, String> {
+    let out = Command::new("git")
+        .arg("--no-optional-locks")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+        .map_err(|e| format!("run git: {e}"))?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim() == "true");
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.contains("not a git repository") {
+        return Ok(false);
+    }
+    Err(format!("git rev-parse failed: {}", stderr.trim()))
 }
 
 /// Ok when git ignores `dir` and tracks nothing inside it.

@@ -1769,6 +1769,147 @@ fn done_run_folder_loses_build_output_at_once() {
     }
 }
 
+/// Writes a cargo-style `CACHEDIR.TAG` (`ok`) or a look-alike with a wrong
+/// signature into `dir`.
+fn cache_tag(dir: &Path, ok: bool) {
+    fs::create_dir_all(dir).unwrap();
+    let sig = if ok {
+        "8a477f597d28d172789f06886806bc55"
+    } else {
+        "00000000000000000000000000000000"
+    };
+    fs::write(
+        dir.join("CACHEDIR.TAG"),
+        format!("Signature: {sig}\n# This file is a cache directory tag created by cargo.\n"),
+    )
+    .unwrap();
+}
+
+/// Build output anywhere in a run folder goes once the task is done or has
+/// waited past `idle`: a cache-tagged target dir of any name at the folder's
+/// root (task 1975's `target-p2`) as well as git-ignored output in its repo
+/// worktrees. Source, git state and uncommitted changes stay, and so does
+/// anything outside git that is not cache-tagged.
+#[test]
+fn run_folder_build_output_goes_anywhere_in_the_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tmp.path().canonicalize().unwrap();
+    let workspace = tmp.join("workspace");
+    let src = workspace.join("src");
+    repo(&src);
+    let runs = workspace.join(".runs");
+    let folder = |id: u64| runs.join(format!("task-{id}"));
+    let ids = [60, 61, 62, 63];
+    for id in ids {
+        let f = folder(id);
+        run_folder(&f, &[(&src, "src")]);
+        let wt = f.join("repos/src");
+        // Uncommitted work: a modified tracked file and an untracked one.
+        fs::write(wt.join("tracked.txt"), "edited").unwrap();
+        fs::write(wt.join("new.rs"), "fn main() {}").unwrap();
+        // A CARGO_TARGET_DIR outside the worktree, at the folder's root.
+        cache_tag(&f.join("target-p2"), true);
+        write_mib(&f.join("target-p2/debug/axe"), 1);
+        // Git-ignored output inside the worktree.
+        write_mib(&wt.join("web/node_modules/pkg/index.js"), 1);
+        // Kept: a cache-tagged dir git does not ignore, a name-only match
+        // outside git, a wrong signature, and generated files.
+        cache_tag(&wt.join("target-x"), true);
+        write_mib(&f.join("scratch/node_modules/a.js"), 1);
+        cache_tag(&f.join("fake"), false);
+        cache_tag(&f.join("skills/s/target"), true);
+    }
+    let mut routes = HashMap::new();
+    held_task(&mut routes, 60, "done", "done", &ago(Duration::minutes(1)));
+    let waited = |routes: &mut HashMap<String, Value>, id: u64, last: Duration| {
+        held_task(routes, id, "pending", "blocked", OLD);
+        routes.insert(
+            format!("/api/tasks/{id}/events"),
+            json!([
+                {"at": OLD, "kind": "run_start", "to_value": null},
+                {"at": ago(last), "kind": "run_end", "to_value": null},
+            ]),
+        );
+    };
+    // 61 has waited 2h since its last run, 62 only 10 minutes; 63 is running.
+    waited(&mut routes, 61, Duration::hours(2));
+    waited(&mut routes, 62, Duration::minutes(10));
+    held_task(&mut routes, 63, "in_progress", "in_progress", OLD);
+    let url = serve(routes, 200).url;
+    let cfg = config(
+        &workspace,
+        &format!("{}[housekeeping.build_output]\nidle = \"1h\"\n", calm(&tmp)),
+    );
+    let status = |id: u64| git(&folder(id).join("repos/src"), &["status", "--porcelain"]);
+    let head = |id: u64| git(&folder(id).join("repos/src"), &["rev-parse", "HEAD"]);
+    let before: Vec<_> = ids.iter().map(|&id| (status(id), head(id))).collect();
+    let gone = |id: u64| {
+        [
+            folder(id).join("target-p2"),
+            folder(id).join("repos/src/web/node_modules"),
+        ]
+    };
+    let kept = |id: u64| {
+        [
+            folder(id).join("repos/src/target-x"),
+            folder(id).join("scratch/node_modules"),
+            folder(id).join("fake"),
+            folder(id).join("skills/s/target"),
+        ]
+    };
+
+    // Dry run: decisions only.
+    let tick = keeper(&cfg, &url, false, &tmp).tick(None, &AtomicBool::new(false));
+    let dry = kind_lines(&tick.lines, "build_output");
+    assert!(tick.ok, "{dry:?}");
+    assert_eq!(dry[&folder(60).join("target-p2")].1, "would_delete");
+    assert!(folder(60).join("target-p2").exists());
+
+    let tick = keeper(&cfg, &url, true, &tmp).tick(None, &AtomicBool::new(false));
+    assert!(tick.ok, "{:?}", tick.lines);
+    let lines = kind_lines(&tick.lines, "build_output");
+    for (id, reason) in [(60, "done, idle"), (61, "blocked, idle")] {
+        let [root, nm] = gone(id);
+        let (task, decision, why) = &lines[&root];
+        assert_eq!((task, decision.as_str()), (&json!(id), "deleted"), "{why}");
+        assert!(why.starts_with(reason), "{why}");
+        assert!(why.contains("cache-tagged outside git"), "{why}");
+        let (_, decision, why) = &lines[&nm];
+        assert_eq!(decision, "deleted", "{why}");
+        assert!(why.contains("git-ignored"), "{why}");
+        for dir in gone(id) {
+            assert!(!dir.exists(), "{}", dir.display());
+        }
+        let [tagged, loose, fake, generated] = kept(id);
+        assert!(lines[&tagged].2.contains("not ignored by git"), "{lines:?}");
+        assert!(
+            lines[&loose].2.contains("outside git and not cache-tagged"),
+            "{lines:?}"
+        );
+        assert!(!lines.contains_key(&fake), "{lines:?}");
+        assert!(!lines.contains_key(&generated), "{lines:?}");
+    }
+    // A short wait and a live task keep everything, unreported.
+    for id in [62, 63] {
+        for dir in gone(id) {
+            assert!(dir.exists(), "{}", dir.display());
+            assert!(!lines.contains_key(&dir), "{lines:?}");
+        }
+    }
+    for (i, &id) in ids.iter().enumerate() {
+        for dir in kept(id) {
+            assert!(dir.exists(), "{}", dir.display());
+        }
+        let wt = folder(id).join("repos/src");
+        assert_eq!(
+            fs::read_to_string(wt.join("tracked.txt")).unwrap(),
+            "edited"
+        );
+        assert!(wt.join("new.rs").exists());
+        assert_eq!((status(id), head(id)), before[i], "task {id}");
+    }
+}
+
 const DAY: u64 = 86400;
 
 /// Writes `bytes` bytes to `path`, last modified `age` seconds ago.
