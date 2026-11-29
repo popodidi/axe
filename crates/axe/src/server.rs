@@ -202,6 +202,19 @@ impl crate::core::Axe for State {
     fn runtime_remove(&self, runtime: &str) -> Result<String> {
         runtime_remove(self, runtime)
     }
+    fn login_link(&self) -> Result<(String, i64)> {
+        let base = self
+            .blobs
+            .public_url
+            .as_deref()
+            .context("no [blobs] public_url: the server does not know its web address")?;
+        Ok(login_link(
+            self,
+            base.trim_end_matches('/'),
+            crate::login::DEFAULT_TTL,
+            None,
+        ))
+    }
     fn blob_link(&self, sha: &str) -> Option<String> {
         // A stable expiry (one to two weeks out, on a week boundary), so a
         // board that links a blob is not re-rendered for a new signature.
@@ -210,6 +223,21 @@ impl crate::core::Axe for State {
         let path = self.blobs.link_path(sha, None, exp);
         self.blobs.link_base().map(|base| format!("{base}{path}"))
     }
+}
+
+/// Mints a one-time login code valid for `ttl` seconds and returns its link
+/// on `base` (landing on `next`, a checked path) with its expiry.
+fn login_link(st: &State, base: &str, ttl: i64, next: Option<&str>) -> (String, i64) {
+    let now = remote::epoch();
+    let code = st.logins.mint(ttl, now);
+    let url = match next {
+        Some(n) if n != "/" => format!(
+            "{base}/login?code={code}&next={}",
+            crate::channel::pct_encode(n)
+        ),
+        _ => format!("{base}/login?code={code}"),
+    };
+    (url, now + ttl)
 }
 
 /// Adds a node runtime of `harness` (`runtime::Registry::create`): login
@@ -2350,8 +2378,6 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             if !(crate::login::MIN_TTL..=crate::login::MAX_TTL).contains(&ttl) {
                 return Err(HttpError(400, "a login link lives 1m to 1h".into()).into());
             }
-            let now = remote::epoch();
-            let code = st.logins.mint(ttl, now);
             let base = match &st.blobs.public_url {
                 Some(u) => u.trim_end_matches('/').to_string(),
                 None => format!(
@@ -2361,16 +2387,10 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                         .map_or("127.0.0.1:8790", String::as_str)
                 ),
             };
+            let (url, expires) = login_link(st, &base, ttl, next);
             ok(
                 201,
-                &json!({"url": match next {
-                            Some(n) if n != "/" => format!(
-                                "{base}/login?code={code}&next={}",
-                                crate::channel::pct_encode(n)
-                            ),
-                            _ => format!("{base}/login?code={code}"),
-                        },
-                        "expires_at": crate::sealed::format_time(now + ttl)}),
+                &json!({"url": url, "expires_at": crate::sealed::format_time(expires)}),
             )
         }
         ("GET", ["api", "tasks"]) => {

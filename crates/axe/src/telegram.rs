@@ -67,8 +67,9 @@ const UPDATE_ATTEMPTS: u32 = 3;
 /// The owner commands [`command`] routes, with the description each bot's
 /// `/` menu shows ([`Gateway::publish_commands`]). `BotCommand`: the command
 /// is 1-32 lowercase letters, digits and underscores; the description 1-256
-/// characters.
-pub const OWNER_COMMANDS: [(&str, &str); 15] = [
+/// characters. `/web` is listed only with `[telegram] web_login`
+/// ([`WEB_COMMAND`]).
+pub const OWNER_COMMANDS: [(&str, &str); 16] = [
     (
         "status",
         "This bot: state, live run, wakes, services, schedules",
@@ -96,7 +97,18 @@ pub const OWNER_COMMANDS: [(&str, &str); 15] = [
         "board",
         "This chat's board pin: /board pin|buttons on|off, /board repost off|CRON",
     ),
+    (
+        "web",
+        "A sign-in link to the web portal (works once, 10 min)",
+    ),
 ];
+/// The owner command that replies with a web login link; it is in the menu
+/// and answers with a link only when `[telegram] web_login` is on.
+pub const WEB_COMMAND: &str = "web";
+/// The `/web` reply when `[telegram] web_login` is off.
+const WEB_OFF: &str = "The web portal is not enabled on this install.";
+/// The `/web` reply in a group, whose other members would see the link.
+const WEB_GROUP: &str = "A sign-in link goes only to my private chat: send /web there.";
 /// Callback data of the button on a runtime card.
 const RUNTIMES_BUTTON: &str = "runtimes";
 /// Callback data prefix of the runtime login buttons:
@@ -573,6 +585,8 @@ pub struct TgBot {
     /// `[telegram] web_url`: the web portal the board pin links to (its Web
     /// board button and "+N more"); `None`: no such links.
     board_web: Option<String>,
+    /// `[telegram] web_login`: `/web` replies with a login link.
+    web_login: bool,
 }
 
 #[derive(Default)]
@@ -760,6 +774,7 @@ impl Gateway {
                     id: Mutex::new(None),
                     web: web.clone(),
                     board_web: cfg.web_url.clone(),
+                    web_login: cfg.web_login,
                 }),
             );
         }
@@ -1012,19 +1027,24 @@ impl Gateway {
         self.publish_commands(b);
     }
 
-    /// Sets the `/` menu to [`OWNER_COMMANDS`] where the owner can use them:
+    /// Sets the `/` menu to [`OWNER_COMMANDS`] (`/web` only in the private
+    /// chat and only with `[telegram] web_login`) where the owner can use them:
     /// the owner's private chat (a `chat` scope; its id is the owner's user
     /// id) and, for each allowlisted group, the owner there (`chat_member`).
     /// Nobody else gets a menu. Runs at every start, so a changed command set
     /// ships with the binary; `setMyCommands` replaces the list, so it is
     /// idempotent.
     fn publish_commands(&self, b: &TgBot) {
-        let commands: Vec<Value> = OWNER_COMMANDS
-            .iter()
-            .map(|(c, d)| json!({"command": c, "description": d}))
-            .collect();
+        let commands = |private: bool| -> Vec<Value> {
+            OWNER_COMMANDS
+                .iter()
+                .filter(|(c, _)| (b.web_login && private) || *c != WEB_COMMAND)
+                .map(|(c, d)| json!({"command": c, "description": d}))
+                .collect()
+        };
         for scope in command_scopes(self.owner, &b.chats) {
-            let params = json!({"commands": commands, "scope": scope});
+            let private = scope["type"] == "chat";
+            let params = json!({"commands": commands(private), "scope": scope});
             if let Err(e) = b.api.call("setMyCommands", &params) {
                 eprintln!("telegram: bot {}: command menu for {scope}: {e}", b.name());
             }
@@ -2297,7 +2317,8 @@ impl Gateway {
     }
 
     /// `/status`, `/node`, `/tasks`, `/task N`, `/cost`, `/goals`, `/services`,
-    /// `/routines`, `/stop`, `/pause`, `/resume`, `/reset`, `/wake [note]`:
+    /// `/routines`, `/stop`, `/pause`, `/resume`, `/reset`, `/wake [note]`,
+    /// `/web`:
     /// handled here, never waking the bot, so they
     /// work with no agent runtime logged in. The reply is recorded.
     #[allow(clippy::too_many_arguments)]
@@ -2314,6 +2335,10 @@ impl Gateway {
     ) -> Result<()> {
         if cmd == "runtimes" {
             self.runtimes_reply(b, store, chat, Some(tg_id), m["message_thread_id"].as_i64());
+            return Ok(());
+        }
+        if cmd == WEB_COMMAND {
+            self.web_reply(b, store, chat, tg_id, m["message_thread_id"].as_i64());
             return Ok(());
         }
         let actor = owner_actor();
@@ -2393,6 +2418,66 @@ impl Gateway {
             Err(e) => eprintln!("telegram: bot {}: /{cmd} reply: {e}", b.name()),
         }
         Ok(())
+    }
+
+    /// `/web`: a one-time login link to the web portal as plain text, or
+    /// [`WEB_OFF`] when `[telegram] web_login` is off, or [`WEB_GROUP`] in a
+    /// group (only the owner's private chat gets a link). The link preview is
+    /// off, since Telegram fetching the link would use up the code, and the
+    /// recorded reply leaves the link out, so it never reaches the history.
+    fn web_reply(&self, b: &TgBot, store: &dyn Axe, chat: i64, tg_id: i64, thread: Option<i64>) {
+        let (text, record) = if !b.web_login {
+            (WEB_OFF.to_string(), WEB_OFF.to_string())
+        } else if chat != self.owner {
+            (WEB_GROUP.to_string(), WEB_GROUP.to_string())
+        } else {
+            match store.login_link() {
+                Ok((url, exp)) => {
+                    let until = crate::sealed::format_time(exp);
+                    (
+                        format!(
+                            "Sign in to the axe web portal (works once, until {until}):\n{url}"
+                        ),
+                        format!(
+                            "Sign in to the axe web portal (works once, until {until}): [link]"
+                        ),
+                    )
+                }
+                Err(e) => {
+                    let e = format!("/{WEB_COMMAND}: {e:#}");
+                    (e.clone(), e)
+                }
+            }
+        };
+        let mut params = json!({
+            "chat_id": chat,
+            "text": text,
+            "reply_parameters": {"message_id": tg_id},
+            "link_preview_options": {"is_disabled": true},
+        });
+        if let Some(t) = thread {
+            params["message_thread_id"] = json!(t);
+        }
+        match b.paced(store, chat, || b.api.call("sendMessage", &params)) {
+            Ok(sent) => {
+                if let Err(e) = record_out(
+                    store,
+                    &b.name(),
+                    &sent,
+                    "text",
+                    &record,
+                    None,
+                    json!([]),
+                    json!({"system": true}),
+                ) {
+                    eprintln!(
+                        "telegram: bot {}: record /{WEB_COMMAND} reply: {e:#}",
+                        b.name()
+                    );
+                }
+            }
+            Err(e) => eprintln!("telegram: bot {}: /{WEB_COMMAND} reply: {e}", b.name()),
+        }
     }
 
     // Outbound, for `axe bot tg`.

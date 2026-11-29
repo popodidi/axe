@@ -2945,7 +2945,11 @@ fn active_goals_are_lines_on_the_board() {
     rig.srv().ok(&["goal", "activate", "grow", "--why", "go"]);
     let (_, _, t, _) = wait_board(&rig, "goal line", |t| t.contains("<b>Goals</b>"));
     assert!(
-        t.contains(&format!("<b>Goals</b>\n☐ <a href=\"{WEB}/?goal=grow\">grow</a> · active · ░░░░░░░░░░ 0% $0/$10 wk")),
+        t.contains(&format!(
+            "<b>Goals</b>\n<a href=\"{WEB}/?goal=grow\">grow</a> · active\n\
+             <code>Cost ░░░░░░░░░░   0%  $0.00/$10 wk</code>\n\
+             <code>Attn ░░░░░░░░░░    -  0 wk, no limit</code>"
+        )),
         "{t}"
     );
     rig.srv().ok(&["goal", "pause", "grow", "--why", "wait"]);
@@ -5319,8 +5323,11 @@ fn command_menu_lists_the_routed_commands_for_the_owner_only() {
             &json!({"type": "chat_member", "chat_id": GROUP, "user_id": OWNER}),
         ]
     );
+    // `/web` is in the menu only with `[telegram] web_login`
+    // (`the_web_command_is_off_by_default_and_signs_the_owner_in`).
     let expected: Vec<Value> = axe::telegram::OWNER_COMMANDS
         .iter()
+        .filter(|(c, _)| *c != axe::telegram::WEB_COMMAND)
         .map(|(c, d)| json!({"command": c, "description": d}))
         .collect();
     for c in &calls {
@@ -5341,7 +5348,7 @@ fn command_menu_lists_the_routed_commands_for_the_owner_only() {
         .iter()
         .map(|(c, _)| *c)
         .collect();
-    assert_eq!(names.len(), 15, "{names:?}");
+    assert_eq!(names.len(), 16, "{names:?}");
     for c in [
         "runtimes", "node", "tasks", "task", "cost", "goals", "services", "routines", "board",
     ] {
@@ -5365,6 +5372,128 @@ fn command_menu_lists_the_routed_commands_for_the_owner_only() {
     });
     assert!(rig.inbound().is_empty(), "{:?}", rig.inbound());
     assert!(rig.message_wakes().is_empty());
+}
+
+/// `/web` (task 2133): off by default, it is not in the `/` menu and says
+/// the web portal is not enabled, with no link minted. With `[telegram]
+/// web_login = true` it is in the menu and the owner gets a one-time login
+/// link as plain text, with no link preview (Telegram fetching it would use
+/// the code); the link signs in once, and the stored reply leaves it out.
+/// A group gets no link (its other members would see it) and no menu entry.
+/// Anyone else's `/web` is dropped by the sender filter: no link.
+#[test]
+fn the_web_command_is_off_by_default_and_signs_the_owner_in() {
+    // The private chat's menu (scope `chat`), or the group's.
+    let menu_of = |rig: &Rig, i: usize| -> Vec<String> {
+        wait_for("setMyCommands", 20, || {
+            rig.stub.calls("setMyCommands").len() >= 2
+        });
+        let calls = rig.stub.calls("setMyCommands");
+        assert_eq!(calls[0].params["scope"]["type"], "chat");
+        calls[i].params["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["command"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let menu = |rig: &Rig| menu_of(rig, 0);
+
+    // Off: no menu entry, no link.
+    let rig = Rig::new();
+    assert!(!menu(&rig).contains(&"web".to_string()));
+    assert!(!menu_of(&rig, 1).contains(&"web".to_string()));
+    rig.stub.push(text_msg(100, 200, OWNER, OWNER, "/web"));
+    wait_for("the /web reply", 20, || !rig.sent_to(OWNER).is_empty());
+    let p = &rig.sent_to(OWNER)[0];
+    assert_eq!(
+        p["text"], "The web portal is not enabled on this install.",
+        "{p}"
+    );
+    assert_eq!(p["reply_parameters"]["message_id"], 200);
+    assert!(rig.inbound().is_empty() && rig.message_wakes().is_empty());
+    drop(rig);
+
+    // On: the owner gets a link that signs in once.
+    let rig = Rig::with("web_login = true\n");
+    let names = menu(&rig);
+    assert_eq!(names.last().map(String::as_str), Some("web"), "{names:?}");
+    assert_eq!(names.len(), axe::telegram::OWNER_COMMANDS.len());
+    let group = menu_of(&rig, 1);
+    assert!(!group.contains(&"web".to_string()), "{group:?}");
+    assert_eq!(group.len(), names.len() - 1);
+    rig.stub.push(text_msg(101, 201, OWNER, OWNER, "/web"));
+    wait_for("the /web reply", 20, || !rig.sent_to(OWNER).is_empty());
+    let p = rig.sent_to(OWNER)[0].clone();
+    assert!(p["parse_mode"].is_null(), "plain text: {p}");
+    assert_eq!(p["link_preview_options"], json!({"is_disabled": true}));
+    assert_eq!(p["reply_parameters"]["message_id"], 201);
+    let text = p["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("Sign in to the axe web portal (works once, until "),
+        "{text}"
+    );
+    let link = text.lines().last().unwrap();
+    let path = link.strip_prefix(WEB).unwrap_or_else(|| panic!("{link}"));
+    assert!(path.starts_with("/login?code="), "{path}");
+    assert!(!text.contains(TOKEN));
+
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let url = format!("{}{path}", rig.srv().url);
+    let r = agent.get(&url).call().unwrap();
+    assert_eq!(r.status(), 303);
+    let cookie = r
+        .header("set-cookie")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let tasks = ureq::get(&format!("{}/api/tasks", rig.srv().url))
+        .set("Cookie", &cookie)
+        .call()
+        .unwrap();
+    assert_eq!(tasks.status(), 200);
+    assert!(
+        matches!(agent.get(&url).call(), Err(ureq::Error::Status(401, _))),
+        "a code works once"
+    );
+
+    // The stored reply has no link; the command is not a message.
+    let out: Vec<String> = rig
+        .messages()
+        .into_iter()
+        .filter(|m| m.0 == "out")
+        .map(|m| m.2)
+        .collect();
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        out[0].ends_with("): [link]") && !out[0].contains("code="),
+        "{out:?}"
+    );
+    assert!(rig.inbound().is_empty() && rig.message_wakes().is_empty());
+
+    // The owner in a group: no link there.
+    rig.stub.push(text_msg(102, 204, OWNER, GROUP, "/web"));
+    wait_for("the group /web reply", 20, || {
+        !rig.sent_to(GROUP).is_empty()
+    });
+    assert_eq!(
+        rig.sent_to(GROUP)[0]["text"],
+        "A sign-in link goes only to my private chat: send /web there."
+    );
+
+    // Not the owner: dropped, no link to anyone.
+    rig.stub.push(text_msg(103, 202, STRANGER, OWNER, "/web"));
+    rig.stub.push(text_msg(104, 203, STRANGER, GROUP, "/web"));
+    rig.stub.wait_confirmed(104);
+    wait_for("the drops", 20, || rig.events("security_drop").len() >= 2);
+    std::thread::sleep(Duration::from_millis(500));
+    for p in rig.stub.calls("sendMessage").iter().skip(1) {
+        let t = p.params["text"].as_str().unwrap_or("");
+        assert!(!t.contains("code="), "{t}");
+    }
+    assert!(rig.sent_to(STRANGER).is_empty());
 }
 
 /// Fake `claude` and `codex` (by the name it is called as): Claude's web

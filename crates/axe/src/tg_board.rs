@@ -64,7 +64,9 @@ fn link(l: &BoardLine) -> String {
     }
 }
 
-/// One line: `☐ text · task #12 · 2d`; done lines are struck out.
+/// One line: `☐ text · task #12 · 2d`; done lines are struck out. A goal
+/// line has no box: its name and status, then its budget bars as monospace
+/// lines, as the `/cost` reply draws them.
 fn line(l: &BoardLine, n: Option<usize>, now: i64) -> String {
     if l.state == "done" {
         return format!("☑ <s>{}</s>", escape(&l.text));
@@ -73,7 +75,6 @@ fn line(l: &BoardLine, n: Option<usize>, now: i64) -> String {
     if let Some(n) = n {
         out.push_str(&format!("{n}. "));
     }
-    out.push_str("☐ ");
     if l.kind == "goal" {
         match &l.link {
             Some(_) => out.push_str(&format!(
@@ -83,10 +84,15 @@ fn line(l: &BoardLine, n: Option<usize>, now: i64) -> String {
             )),
             None => out.push_str(&format!("<b>{}</b>", escape(&l.text))),
         }
-        if let Some(d) = &l.detail {
+        let mut detail = l.detail.as_deref().unwrap_or("").lines();
+        if let Some(d) = detail.next().filter(|d| !d.is_empty()) {
             out.push_str(&format!(" · {}", escape(d)));
         }
+        for bar in detail {
+            out.push_str(&format!("\n<code>{}</code>", escape(bar)));
+        }
     } else {
+        out.push_str("☐ ");
         out.push_str(&escape(&l.text));
         let k = link(l);
         if !k.is_empty() {
@@ -367,7 +373,10 @@ mod tests {
         doc.link = Some("http://axe/doc?path=a&b".into());
         doc.link_label = Some("doc".into());
         let mut g = l("goal", 1, "bot-cost");
-        g.detail = Some("on track · next: cache #9".into());
+        g.detail = Some(
+            "on track · next: cache #9\nCost ▓░░░░░░░░░   8%  $2.85/$35 wk\nAttn ░░░░░░░░░░   0%  0/3 wk"
+                .into(),
+        );
         let mut done = l("item", 4, "Old thing");
         done.state = "done".into();
         let mut late = l("item", 5, "Log cap");
@@ -389,7 +398,9 @@ mod tests {
              <b>Review</b>\n\
              ☐ Core fixes · <a href=\"http://axe/doc?path=a&amp;b\">doc</a>\n\n\
              <b>Goals</b>\n\
-             ☐ <b>bot-cost</b> · on track · next: cache #9\n\n\
+             <b>bot-cost</b> · on track · next: cache #9\n\
+             <code>Cost ▓░░░░░░░░░   8%  $2.85/$35 wk</code>\n\
+             <code>Attn ░░░░░░░░░░   0%  0/3 wk</code>\n\n\
              <b>Waiting on you</b>\n\
              ☐ Contract\n\n\
              <b>Items</b>\n\

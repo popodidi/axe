@@ -533,7 +533,7 @@ export function BoardTab({ board, now }: { board: Board | null; now: number }) {
                     {l.goal ? (
                       <GoalLineBudget name={l.text} goal={l.goal} />
                     ) : (
-                      l.detail && <div className={styles.sub}>{l.detail}</div>
+                      l.detail && <div className={`${styles.sub} ${styles.boardDetail}`}>{l.detail}</div>
                     )}
                   </Td>
                   <Td className={styles.boardLink}>

@@ -186,6 +186,11 @@
   }
 }
 
+/* A goal's detail: its status line, then one line per budget bar. */
+.boardDetail {
+  white-space: pre-line;
+}
+
 .boardDone {
   text-decoration: line-through;
   color: var(--text-tertiary);

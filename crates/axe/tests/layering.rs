@@ -311,6 +311,7 @@ const TWINS: &[(&str, &str)] = &[
     ("form_submit", r#"("POST", ["api", "forms", id, "submit"])"#),
     ("task_exists", r#"("GET", ["api", "tasks", id])"#),
     ("board", r#"("GET", ["api", "bots", name, "board"])"#),
+    ("login_link", r#"("POST", ["api", "login-links"])"#),
     (
         "board_state",
         r#"("POST", ["api", "bots", name, "board", "items", id, action @ ("done" | "drop" | "reopen")])"#,

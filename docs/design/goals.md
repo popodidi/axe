@@ -73,10 +73,11 @@ Spend is computed on read over a rolling seven-day window; nothing is stored.
   goal is refused until the owner raises it. Nothing else is refused, and a
   goal with no budget never gates.
 
-Each active goal is one line in the Goals section of its bots' boards: its
+Each active goal is one entry in the Goals section of its bots' boards: its
 name (linking the goal's web page when the server's public URL is set), its
-status, the cost bar against the weekly limit, the next linked task and how
-many linked tasks wait on the owner. Pausing, finishing or dropping the goal
+status, the next linked task and how many linked tasks wait on the owner,
+then its cost and attention bars against the weekly limits, one monospace
+line each in Telegram, as the `/cost` reply draws its days (owner, task 2135). Pausing, finishing or dropping the goal
 takes it off. The `/goals` view keeps the full scoreboard per goal (owner's
 layout, 2026-11-14: summary, metric, cost and attention bars). Status, summary
 and metric come from the latest observation that opens with a status

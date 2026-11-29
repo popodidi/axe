@@ -167,6 +167,11 @@ pub trait Axe: Send + Sync + 'static {
     fn bot_retro(&self, bot: &str, limit: Option<usize>) -> Result<ask::Retro> {
         ask::bot_retro(&self.db(), now(), bot, limit)
     }
+    /// A one-time web portal login link (`login.rs`, the link `axe web
+    /// login-link` makes) on `[blobs] public_url`, with its expiry.
+    fn login_link(&self) -> Result<(String, i64)> {
+        anyhow::bail!("login links need an axe server")
+    }
     /// A fresh signed link to blob `sha`, when the server has a blob store.
     fn blob_link(&self, _sha: &str) -> Option<String> {
         None

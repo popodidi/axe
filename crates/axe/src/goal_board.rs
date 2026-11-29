@@ -264,18 +264,12 @@ pub(crate) fn cells(ratio: f64) -> String {
     format!("{}{}", "▓".repeat(filled), "░".repeat(BAR_CELLS - filled))
 }
 
-/// One budget line in monospace: `Cost ▓░░░░░░░░░  12%  $58/$500 wk`. A
-/// spend over its limit fills the bar and says `over`; no limit shows an
+/// One budget line, monospace in Telegram: `Cost ▓░░░░░░░░░  12%  $58/$500 wk`.
+/// A spend over its limit fills the bar and says `over`; no limit shows an
 /// empty bar and `no limit`.
-fn bar(label: &str, spent: f64, limit: Option<f64>, amount: &str) -> String {
+fn bar_text(label: &str, spent: f64, limit: Option<f64>, amount: &str) -> String {
     match limit {
-        None => format!(
-            "<code>{}</code>",
-            escape(&format!(
-                "{label} {}    -  {amount} wk, no limit",
-                cells(0.0)
-            ))
-        ),
+        None => format!("{label} {}    -  {amount} wk, no limit", cells(0.0)),
         Some(l) => {
             let ratio = if l > 0.0 {
                 spent / l
@@ -285,9 +279,31 @@ fn bar(label: &str, spent: f64, limit: Option<f64>, amount: &str) -> String {
                 0.0
             };
             let over = if ratio > 1.0 { " over" } else { "" };
-            gauge(label, Some(ratio), &format!("{amount} wk{over}"))
+            gauge_text(label, Some(ratio), &format!("{amount} wk{over}"))
         }
     }
+}
+
+/// Goal `g`'s two budget lines as plain text, `Cost …` then `Attn …`
+/// ([`bar_text`]): the goal block's and the board's goal lines.
+pub(crate) fn budget_bars(g: &GoalLine) -> [String; 2] {
+    let cost = match g.cost_week {
+        Some(l) => format!("{}/{}", money(g.cost_spent), money(l)),
+        None => money(g.cost_spent),
+    };
+    let attention = match g.attention_week {
+        Some(l) => format!("{}/{l}", g.attention_spent),
+        None => g.attention_spent.to_string(),
+    };
+    [
+        bar_text("Cost", g.cost_spent, g.cost_week, &cost),
+        bar_text(
+            "Attn",
+            g.attention_spent as f64,
+            g.attention_week.map(|l| l as f64),
+            &attention,
+        ),
+    ]
 }
 
 /// One monospace gauge line, `LABEL CELLS PCT  TAIL`: [`cells`] of `ratio`,
@@ -295,13 +311,18 @@ fn bar(label: &str, spent: f64, limit: Option<f64>, amount: &str) -> String {
 /// `tail`. An unknown ratio shows an empty bar and `?`. The budget bars and
 /// `/node`'s CPU, memory and disk lines.
 pub(crate) fn gauge(label: &str, ratio: Option<f64>, tail: &str) -> String {
+    format!("<code>{}</code>", escape(&gauge_text(label, ratio, tail)))
+}
+
+/// [`gauge`] as plain text.
+fn gauge_text(label: &str, ratio: Option<f64>, tail: &str) -> String {
     let pct = match ratio {
         None => "?".to_string(),
         Some(r) if r.is_finite() => format!("{:.0}%", r * 100.0),
         Some(_) => "max".to_string(),
     };
     let line = format!("{label} {} {pct:>4}  {tail}", cells(ratio.unwrap_or(0.0)));
-    format!("<code>{}</code>", escape(line.trim_end()))
+    line.trim_end().to_string()
 }
 
 /// One goal's block of lines, the scoreboard layout:
@@ -344,27 +365,9 @@ pub(crate) fn block(g: &GoalLine) -> String {
         n => format!("{n} open cards"),
     };
     out.push_str(&format!("\nNext: {next} · Needs you: {needs}"));
-    let cost = match g.cost_week {
-        Some(l) => format!("{}/{}", money(g.cost_spent), money(l)),
-        None => money(g.cost_spent),
-    };
-    out.push_str(&format!(
-        "\n{}",
-        bar("Cost", g.cost_spent, g.cost_week, &cost)
-    ));
-    let attention = match g.attention_week {
-        Some(l) => format!("{}/{l}", g.attention_spent),
-        None => g.attention_spent.to_string(),
-    };
-    out.push_str(&format!(
-        "\n{}",
-        bar(
-            "Attn",
-            g.attention_spent as f64,
-            g.attention_week.map(|l| l as f64),
-            &attention
-        )
-    ));
+    for b in budget_bars(g) {
+        out.push_str(&format!("\n<code>{}</code>", escape(&b)));
+    }
     if let Some(u) = &g.url {
         out.push_str(&format!(
             "\n<a href=\"{}\">Open goal</a>",
@@ -518,16 +521,16 @@ mod tests {
     #[test]
     fn over_budget_fills_the_bar_and_says_over() {
         assert_eq!(
-            bar("Cost", 650.0, Some(500.0), "$650/$500"),
-            "<code>Cost ▓▓▓▓▓▓▓▓▓▓ 130%  $650/$500 wk over</code>"
+            bar_text("Cost", 650.0, Some(500.0), "$650/$500"),
+            "Cost ▓▓▓▓▓▓▓▓▓▓ 130%  $650/$500 wk over"
         );
         assert_eq!(
-            bar("Attn", 20.0, Some(20.0), "20/20"),
-            "<code>Attn ▓▓▓▓▓▓▓▓▓▓ 100%  20/20 wk</code>"
+            bar_text("Attn", 20.0, Some(20.0), "20/20"),
+            "Attn ▓▓▓▓▓▓▓▓▓▓ 100%  20/20 wk"
         );
         assert_eq!(
-            bar("Attn", 1.0, Some(0.0), "1/0"),
-            "<code>Attn ▓▓▓▓▓▓▓▓▓▓  max  1/0 wk over</code>"
+            bar_text("Attn", 1.0, Some(0.0), "1/0"),
+            "Attn ▓▓▓▓▓▓▓▓▓▓  max  1/0 wk over"
         );
         // No limit: always shown, empty.
         let g = goal("free", "active");

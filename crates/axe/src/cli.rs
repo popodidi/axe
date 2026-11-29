@@ -3640,7 +3640,8 @@ fn board_line(l: &Value, n: Option<usize>) -> String {
     }
     for k in ["detail", "link_label", "link"] {
         if let Some(v) = l[k].as_str() {
-            out.push_str(&format!(" · {v}"));
+            // A goal's detail is a status line then its bars: one line here.
+            out.push_str(&format!(" · {}", v.replace('\n', " · ")));
         }
     }
     if l["overdue"] == true {

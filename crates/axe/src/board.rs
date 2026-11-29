@@ -1178,32 +1178,19 @@ fn link_of(conn: &Connection, r: &str, links: &Links) -> Result<(Option<String>,
     })
 }
 
-/// One goal's line detail: status, cost and attention against the weekly
-/// budgets (the last 7 days, as `axe goal show` counts them), and the next
-/// task.
+/// One goal's line detail: status, the next task and open cards on the
+/// first line, then its cost and attention bars against the weekly budgets
+/// (the last 7 days, as `axe goal show` counts them), one line each.
 fn goal_detail(g: &GoalLine) -> String {
     let mut parts = vec![g.status.clone().unwrap_or_else(|| g.state.clone())];
-    match g.cost_week {
-        Some(l) if l > 0.0 => parts.push(format!(
-            "{} {:.0}% ${:.0}/${:.0} wk",
-            goal_board::cells(g.cost_spent / l),
-            100.0 * g.cost_spent / l,
-            g.cost_spent,
-            l
-        )),
-        _ => parts.push(format!("${:.2} spent", g.cost_spent)),
-    }
-    parts.push(match g.attention_week {
-        Some(l) => format!("attention {}/{l} wk", g.attention_spent),
-        None => format!("attention {} wk", g.attention_spent),
-    });
     if let Some(n) = &g.next {
         parts.push(format!("next: {} #{}", n.title, n.id));
     }
     if g.needs_you > 0 {
         parts.push(format!("{} need you", g.needs_you));
     }
-    parts.join(" · ")
+    let [cost, attention] = goal_board::budget_bars(g);
+    format!("{}\n{cost}\n{attention}", parts.join(" · "))
 }
 
 /// Bot `name`'s board at `now`: Decide, Review, Goals, the named item
@@ -1577,15 +1564,18 @@ mod tests {
         };
         assert_eq!(
             goal_detail(&g),
-            format!(
-                "on track · {} 8% $3/$35 wk · attention 0/3 wk",
-                goal_board::cells(2.85 / 35.0)
-            )
+            "on track\nCost ▓░░░░░░░░░   8%  $2.85/$35 wk\nAttn ░░░░░░░░░░   0%  0/3 wk"
         );
         g.cost_week = None;
         g.attention_week = None;
         g.attention_spent = 2;
-        assert_eq!(goal_detail(&g), "on track · $2.85 spent · attention 2 wk");
+        g.needs_you = 1;
+        assert_eq!(
+            goal_detail(&g),
+            "on track · 1 need you\n\
+             Cost ░░░░░░░░░░    -  $2.85 wk, no limit\n\
+             Attn ░░░░░░░░░░    -  2 wk, no limit"
+        );
     }
 
     #[test]

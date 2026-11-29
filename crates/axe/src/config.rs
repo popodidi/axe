@@ -840,6 +840,12 @@ pub struct Telegram {
     /// web portal, even when `[blobs] public_url` is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_url: Option<String>,
+    /// The owner command `/web`: a one-time web portal login link (the one
+    /// `axe web login-link` makes, on `[blobs] public_url`). Off (the
+    /// default): not in the `/` menu, and `/web` says the portal is not
+    /// enabled, for a Telegram-only install.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub web_login: bool,
 }
 
 /// The retired `telegram.retro` table (one global retro slot, and a home
