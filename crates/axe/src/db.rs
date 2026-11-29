@@ -51,7 +51,6 @@ CREATE TABLE IF NOT EXISTS sessions (
   task_id INTEGER PRIMARY KEY REFERENCES tasks(id),
   agent TEXT NOT NULL, session_id TEXT NOT NULL, resume_count INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS rr (rule TEXT PRIMARY KEY, next INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id),
   project TEXT NOT NULL, agent TEXT NOT NULL, mode TEXT NOT NULL,
@@ -1764,25 +1763,6 @@ fn oldest_ready(tx: &Transaction, project: Option<&str>) -> Result<Option<(i64, 
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?)
-}
-
-/// Returns the next round-robin index for `rule` and advances the cursor.
-pub fn rr_next(conn: &mut Connection, rule: &str, len: usize) -> Result<usize> {
-    if len == 0 {
-        bail!("round-robin over an empty agent list");
-    }
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let next: i64 = tx
-        .query_row("SELECT next FROM rr WHERE rule = ?1", [rule], |r| r.get(0))
-        .optional()?
-        .unwrap_or(0);
-    tx.execute(
-        "INSERT INTO rr (rule, next) VALUES (?1, ?2)
-         ON CONFLICT(rule) DO UPDATE SET next = excluded.next",
-        params![rule, next + 1],
-    )?;
-    tx.commit()?;
-    Ok((next.rem_euclid(len as i64)) as usize)
 }
 
 /// Projects with ready tasks (pending, prerequisites done, awake), ordered by

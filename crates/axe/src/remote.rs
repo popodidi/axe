@@ -412,34 +412,8 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
             Some(bot) => json!(crate::runtime_config::Layers::of_bot(&tx, bot)?),
             None => json!(crate::runtime_config::Layers::of_task(&tx, task()?)?),
         },
-        // Nodes before `runtime_layers` select rules here.
-        "rule_select" => {
-            let subject = match b["bot"].as_str() {
-                Some(bot) => crate::rule::bot_subject(&tx, bot)?,
-                None => crate::rule::task_subject(&tx, task()?)?,
-            };
-            json!(crate::rule::select(&crate::rule::list(&tx)?, &subject))
-        }
         // The cost controls of the routine that created the task (`routine.rs`).
         "routine_profile" => json!(crate::routine::profile(&tx, task()?)?),
-        // Dispatchers before stored rules (`rule.rs`) pick round-robin agents
-        // here; kept while such a node may still talk to this server.
-        "round_robin" => {
-            let len = number(b, "len")?;
-            if len <= 0 {
-                bail!("empty agent list");
-            }
-            let rule = field(b, "rule")?;
-            let next: i64 = tx
-                .query_row("SELECT next FROM rr WHERE rule=?1", [rule], |r| r.get(0))
-                .optional()?
-                .unwrap_or(0);
-            tx.execute(
-                "INSERT INTO rr VALUES(?1,?2) ON CONFLICT(rule) DO UPDATE SET next=?2",
-                params![rule, next + 1],
-            )?;
-            json!(next.rem_euclid(len))
-        }
         "note" => {
             check_claim()?;
             db::write_event(
@@ -607,7 +581,6 @@ fn read_only(op: &str) -> bool {
             | "session"
             | "bot_ready"
             | "bot_control"
-            | "rule_select"
             | "runtime_layers"
             | "routine_profile"
     )

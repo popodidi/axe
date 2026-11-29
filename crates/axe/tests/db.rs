@@ -210,21 +210,6 @@ fn max_runs_guard_escalates() {
     assert!(!kinds(&conn, id).contains(&"approval".to_string()));
 }
 
-#[test]
-fn round_robin_persists_across_connections() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("t.db");
-    let mut c1 = db::open(&path).unwrap();
-    let got: Vec<usize> = (0..3)
-        .map(|_| db::rr_next(&mut c1, "r", 2).unwrap())
-        .collect();
-    assert_eq!(got, [0, 1, 0]);
-    drop(c1);
-    let mut c2 = db::open(&path).unwrap();
-    assert_eq!(db::rr_next(&mut c2, "r", 2).unwrap(), 1);
-    assert_eq!(db::rr_next(&mut c2, "other", 3).unwrap(), 0);
-}
-
 fn user_version(conn: &rusqlite::Connection) -> i64 {
     conn.query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap()
@@ -395,7 +380,6 @@ fn migrates_v8_to_one_session_per_task() {
         )
     );
     assert!(runs[0].live);
-    assert_eq!(db::rr_next(&mut conn, "defaults", 10).unwrap(), 5);
     let fk: i64 = conn
         .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)
