@@ -42,40 +42,6 @@
 }
 
 /* Goal states reuse the task state tints; the text carries the meaning. */
-.meter {
-  display: grid;
-  gap: var(--space-quarter);
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.track {
-  display: block;
-  height: var(--space-half);
-  border-radius: var(--radius-xs);
-  background: var(--surface-2);
-  overflow: hidden;
-}
-
-.bar {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.fill {
-  fill: var(--chart-fill);
-}
-
-.fill[data-over="true"] {
-  fill: var(--status-danger);
-}
-
-/* A meter in the pane's fact grid sits on surface-2. */
-dd .track {
-  background: var(--surface-1);
-}
-
 .note {
   font-size: var(--text-caption);
   line-height: var(--lh-caption);

@@ -56,6 +56,7 @@ const line = (l: Partial<BoardLine> & Pick<BoardLine, "kind" | "id" | "text">): 
   state: "open",
   overdue: false,
   detail: null,
+  goal: null,
   ...l,
 });
 // The board of ops-bot: every section, the bot's own lines, a link and a done line.
@@ -74,7 +75,29 @@ export const board: Board = {
       ],
     },
     { key: "review", title: "Review", lines: [line({ kind: "item", id: 3, item: 3, text: "Core fixes", link: "http://axe.test/doc?path=a.md", link_label: "doc" })] },
-    { key: "goals", title: "Goals", lines: [line({ kind: "goal", id: 1, text: "bot-cost", detail: "on track · $41/$60 wk · attention 1/3 wk", link_label: "goal" })] },
+    {
+      key: "goals",
+      title: "Goals",
+      lines: [
+        // `detail` is the Telegram pin's text form; the web draws `goal`.
+        line({
+          kind: "goal",
+          id: 1,
+          text: "bot-cost",
+          detail: "on track · ▓▓▓▓▓▓▓░░░ 68% $41/$60 wk · attention 1/3 wk · next: Cache prompts #9",
+          goal: { status: "on track", cost_spent: 41, cost_week: 60, attention_spent: 1, attention_week: 3, next_task: 9, next_title: "Cache prompts", needs_you: 0 },
+          link_label: "goal",
+        }),
+        line({
+          kind: "goal",
+          id: 2,
+          text: "infra-spend",
+          detail: "at risk · ▓▓▓▓▓▓▓▓▓▓ 130% $65/$50 wk · attention 4 wk · 1 need you",
+          goal: { status: "at risk", cost_spent: 65, cost_week: 50, attention_spent: 4, attention_week: null, next_task: null, next_title: null, needs_you: 1 },
+          link_label: "goal",
+        }),
+      ],
+    },
     { key: "items", title: "Items", lines: [line({ kind: "item", id: 5, item: 5, text: "Log retention cap", overdue: true })] },
     { key: "done", title: "Done today", lines: [line({ kind: "item", id: 4, item: 4, text: "Old thing", state: "done" })] },
   ],

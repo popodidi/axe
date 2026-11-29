@@ -41,7 +41,9 @@ import {
   botTabs,
   profileHistory,
 } from "../../lib/bots";
-import type { Board, BoardLine } from "../../lib/api";
+import type { Board, BoardGoal, BoardLine } from "../../lib/api";
+import { budgetMeter, usd } from "../../lib/goals";
+import { BudgetBar } from "./budget-bar";
 import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge } from "./side-pane";
 import styles from "./bots.module.css";
 // Generic bot monitoring. Read-only
@@ -467,6 +469,32 @@ function lineAge(l: BoardLine, now: number) {
   const days = Math.floor((now / 1000 - l.since) / 86400);
   return l.since > 0 && days >= 1 ? `${days}d` : "";
 }
+// A goal line's status, next task and its two weekly budgets, drawn with the
+// Goals page's meters rather than the Telegram pin's text cells.
+function GoalLineBudget({ name, goal: g }: { name: string; goal: BoardGoal }) {
+  const facts = [
+    g.status,
+    g.next_task !== null && `next: ${g.next_title ?? ""} #${g.next_task}`,
+    g.needs_you > 0 && `${g.needs_you} need${g.needs_you === 1 ? "s" : ""} you`,
+  ].filter(Boolean);
+  return (
+    <>
+      <div className={styles.sub}>{facts.join(" · ")}</div>
+      <div className={styles.boardBudget}>
+        <BudgetBar
+          name="Cost"
+          meter={budgetMeter(g.cost_spent, g.cost_week, usd)}
+          label={`${name} cost this week`}
+        />
+        <BudgetBar
+          name="Attention"
+          meter={budgetMeter(g.attention_spent, g.attention_week, String)}
+          label={`${name} attention this week`}
+        />
+      </div>
+    </>
+  );
+}
 // The bot's board (crates/axe/src/board.rs): Decide, Review, Goals, the item
 // sections and Done today, in that order, with no length limit. Read-only:
 // the owner acts on it in Telegram. Every section shares one fixed column
@@ -502,7 +530,11 @@ export function BoardTab({ board, now }: { board: Board | null; now: number }) {
                       {s.key === "decide" ? `${i + 1}. ` : ""}
                       {l.text}
                     </span>
-                    {l.detail && <div className={styles.sub}>{l.detail}</div>}
+                    {l.goal ? (
+                      <GoalLineBudget name={l.text} goal={l.goal} />
+                    ) : (
+                      l.detail && <div className={styles.sub}>{l.detail}</div>
+                    )}
                   </Td>
                   <Td className={styles.boardLink}>
                     {l.link_label &&

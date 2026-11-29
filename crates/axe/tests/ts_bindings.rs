@@ -30,6 +30,7 @@ fn bindings() -> String {
         board::Board::decl(&cfg),
         board::Section::decl(&cfg),
         board::BoardLine::decl(&cfg),
+        board::LineGoal::decl(&cfg),
         board::Item::decl(&cfg),
         board::View::decl(&cfg),
         schedule::Schedule::decl(&cfg),

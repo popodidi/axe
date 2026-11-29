@@ -65,7 +65,7 @@ export type Meter = {
   share: number | null;
   over: boolean;
 };
-function meter(spent: number, limit: number | null, fmt: (n: number) => string): Meter {
+export function budgetMeter(spent: number, limit: number | null, fmt: (n: number) => string): Meter {
   if (limit === null)
     return { text: `${fmt(spent)} · no limit`, share: null, over: false };
   return {
@@ -75,10 +75,10 @@ function meter(spent: number, limit: number | null, fmt: (n: number) => string):
   };
 }
 export function costMeter(g: Goal): Meter {
-  return meter(g.budget?.cost_spent ?? 0, g.budget_cost_week, usd);
+  return budgetMeter(g.budget?.cost_spent ?? 0, g.budget_cost_week, usd);
 }
 export function attentionMeter(g: Goal): Meter {
-  return meter(g.budget?.attention_spent ?? 0, g.budget_attention_week, String);
+  return budgetMeter(g.budget?.attention_spent ?? 0, g.budget_attention_week, String);
 }
 /** An active goal with no open linked task, goal wake or goal schedule for 24h or more. */
 export function isIdle(g: Goal) {

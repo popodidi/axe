@@ -27,9 +27,9 @@ import {
   type Goal,
   type GoalDetail,
   type GoalEvent,
-  type Meter,
 } from "../../lib/goals";
 import { useGoalTaskFilter, type GoalTaskFilter } from "../../lib/goal-task-filter";
+import { BudgetBar } from "./budget-bar";
 import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Tone } from "./side-pane";
 import styles from "./goals.module.css";
 // Goals: durable outcomes bots share (docs/design/goals.md). Read-only; the
@@ -67,29 +67,6 @@ function GoalState({ goal }: { goal: Goal }) {
         </span>
       )}
     </span>
-  );
-}
-function Bar({ meter, label }: { meter: Meter; label: string }) {
-  return (
-    <div className={styles.meter}>
-      <span className={styles.mono}>{meter.text}</span>
-      {meter.share !== null && (
-        <span
-          className={styles.track}
-          role="meter"
-          aria-label={label}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(meter.share * 100)}
-          aria-valuetext={meter.text}
-        >
-          {/* SVG geometry, not an inline style: components style through CSS modules. */}
-          <svg aria-hidden="true" viewBox="0 0 100 1" preserveAspectRatio="none" className={styles.bar}>
-            <rect className={styles.fill} data-over={meter.over} width={meter.share * 100} height="1" />
-          </svg>
-        </span>
-      )}
-    </div>
   );
 }
 export function GoalList({
@@ -150,10 +127,10 @@ export function GoalList({
                     {g.bots.length ? g.bots.join(", ") : <span className={styles.sub}>None</span>}
                   </Td>
                   <Td>
-                    <Bar meter={costMeter(g)} label={`${g.name} cost this week`} />
+                    <BudgetBar meter={costMeter(g)} label={`${g.name} cost this week`} />
                   </Td>
                   <Td className={styles.optional}>
-                    <Bar meter={attentionMeter(g)} label={`${g.name} attention this week`} />
+                    <BudgetBar meter={attentionMeter(g)} label={`${g.name} attention this week`} />
                   </Td>
                   <Td mono className={styles.optional}>
                     {deadline(g.deadline)}
@@ -233,9 +210,9 @@ export function GoalPane({
               { label: "Bots", value: g.bots.length ? g.bots.join(", ") : "None" },
               {
                 label: `Budget (last ${g.budget?.window.days ?? 7} days)`,
-                value: <Bar meter={costMeter(g)} label="Cost this week" />,
+                value: <BudgetBar meter={costMeter(g)} label="Cost this week" />,
               },
-              { label: "Attention", value: <Bar meter={attentionMeter(g)} label="Attention this week" /> },
+              { label: "Attention", value: <BudgetBar meter={attentionMeter(g)} label="Attention this week" /> },
               { label: "Deadline", value: deadline(g.deadline) },
               { label: "Next goal wake", value: g.next_wake ? when(g.next_wake) : "None scheduled" },
               { label: "Updated", value: when(g.updated_at) },

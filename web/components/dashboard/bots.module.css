@@ -205,6 +205,16 @@
   width: calc(var(--space-7) + var(--space-2));
 }
 
+/* A goal line's cost and attention meters, side by side; stacked on a
+   phone-width pane. */
+.boardBudget {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-7) * 2), 1fr));
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-half);
+  max-width: calc(var(--space-7) * 6);
+}
+
 .boardLink {
   overflow: hidden;
   text-overflow: ellipsis;

@@ -154,6 +154,28 @@ pub struct BoardLine {
     pub overdue: bool,
     /// A goal's status and budget, one line.
     pub detail: Option<String>,
+    /// A goal line's status and weekly budgets as numbers, for views that
+    /// draw them (the web board's meters); `detail` is the text form.
+    pub goal: Option<LineGoal>,
+}
+
+/// A goal line's status, weekly budgets (the last 7 days) and next task.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BoardGoal"))]
+pub struct LineGoal {
+    /// `on track`, `at risk` or `off track`, else the goal's state.
+    pub status: String,
+    pub cost_spent: f64,
+    /// The weekly cost limit (USD); none without one.
+    pub cost_week: Option<f64>,
+    pub attention_spent: i64,
+    /// The weekly attention limit; none without one.
+    pub attention_week: Option<i64>,
+    /// The open linked task to work next.
+    pub next_task: Option<i64>,
+    pub next_title: Option<String>,
+    /// Escalated linked tasks.
+    pub needs_you: usize,
 }
 
 /// One section of the board.
@@ -1213,6 +1235,16 @@ pub fn board(
             state: "open".into(),
             overdue: false,
             detail: Some(goal_detail(g)),
+            goal: Some(LineGoal {
+                status: g.status.clone().unwrap_or_else(|| g.state.clone()),
+                cost_spent: g.cost_spent,
+                cost_week: g.cost_week,
+                attention_spent: g.attention_spent,
+                attention_week: g.attention_week,
+                next_task: g.next.as_ref().map(|n| n.id),
+                next_title: g.next.as_ref().map(|n| n.title.clone()),
+                needs_you: g.needs_you,
+            }),
         })
         .collect();
     let mut decide = Vec::new();
@@ -1248,6 +1280,7 @@ pub fn board(
                     .and_then(epoch_of)
                     .is_some_and(|u| u < now),
             detail: None,
+            goal: None,
         };
         if i.state == "done" {
             done.push(line);

@@ -227,7 +227,34 @@ overdue: boolean,
 /**
  * A goal's status and budget, one line.
  */
-detail: string | null, };
+detail: string | null, 
+/**
+ * A goal line's status and weekly budgets as numbers, for views that
+ * draw them (the web board's meters); `detail` is the text form.
+ */
+goal: BoardGoal | null, };
+
+export type BoardGoal = { 
+/**
+ * `on track`, `at risk` or `off track`, else the goal's state.
+ */
+status: string, cost_spent: number, 
+/**
+ * The weekly cost limit (USD); none without one.
+ */
+cost_week: number | null, attention_spent: number, 
+/**
+ * The weekly attention limit; none without one.
+ */
+attention_week: number | null, 
+/**
+ * The open linked task to work next.
+ */
+next_task: number | null, next_title: string | null, 
+/**
+ * Escalated linked tasks.
+ */
+needs_you: number, };
 
 export type BoardItem = { id: number, 
 /**

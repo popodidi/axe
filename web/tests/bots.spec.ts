@@ -57,7 +57,16 @@ test("bot detail tabs, stats and the bot run log overlay", async ({ page }, info
   await expect(decide.locator("#board-item-12")).toContainText("1. Deploy waits on your CI host");
   await expect(decide.getByRole("link", { name: "task #12" })).toHaveAttribute("href", "http://axe.test/?task=12");
   await expect(detail.getByRole("region", { name: "Review" }).getByRole("link", { name: "doc" })).toBeVisible();
-  await expect(detail.getByRole("region", { name: "Goals" })).toContainText("on track · $41/$60 wk · attention 1/3 wk");
+  // Goal budgets use the Goals page's meters, not the pin's text cells.
+  const goals = detail.getByRole("region", { name: "Goals" });
+  await expect(goals.locator("#board-goal-1")).toContainText("on track · next: Cache prompts #9");
+  await expect(goals.getByRole("meter", { name: "bot-cost cost this week" })).toHaveAttribute("aria-valuenow", "68");
+  await expect(goals.getByRole("meter", { name: "bot-cost attention this week" })).toHaveAttribute("aria-valuenow", "33");
+  await expect(goals.getByRole("meter", { name: "infra-spend cost this week" })).toHaveAttribute("aria-valuenow", "100");
+  await expect(goals.locator("#board-goal-2 rect")).toHaveAttribute("data-over", "true");
+  await expect(goals.locator("#board-goal-2")).toContainText("Attention 4 · no limit");
+  await expect(goals.locator("#board-goal-2")).toContainText("at risk · 1 needs you");
+  await expect(goals).not.toContainText(/[▓░]/);
   await expect(detail.getByRole("region", { name: "Items" })).toContainText("overdue");
   await expect(detail.getByRole("region", { name: "Done today" })).toContainText("Old thing");
   await expect(detail).toContainText("Pinned in telegram 111: pin on");
@@ -238,7 +247,8 @@ for (const width of [1440, 390])
     await expect(decide.getByRole("link", { name: "task #12" })).toBeVisible();
     await expect(decide.locator("#board-item-40")).toContainText("Telegram");
     await expect(detail.getByRole("region", { name: "Items" }).locator("#board-item-5 td").last()).toHaveText("overdue");
-    await expect(detail.getByRole("region", { name: "Goals" })).toContainText("attention 1/3 wk");
+    await expect(detail.getByRole("region", { name: "Goals" }).getByRole("meter")).toHaveCount(3);
+    await expect(detail).not.toContainText(/[▓░]/);
     // No write action and no command hint anywhere in the pane.
     for (const name of ["Decide", "Review", "Goals", "Items", "Done today"])
       await expect(detail.getByRole("region", { name }).getByRole("button")).toHaveCount(0);
@@ -249,7 +259,7 @@ for (const width of [1440, 390])
     const xs = await detail.locator("section[aria-label] tbody tr").evaluateAll((rows) =>
       rows.map((r) => Array.from(r.children, (td) => Math.round(td.getBoundingClientRect().left))),
     );
-    expect(xs.length).toBe(6);
+    expect(xs.length).toBe(7);
     for (const row of xs) expect(row).toEqual(xs[0]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`bot-board-${width}.png`), fullPage: true });

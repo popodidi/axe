@@ -1,0 +1,42 @@
+/* A budget meter (budget-bar.tsx): the amount over its track. */
+.meter {
+  display: grid;
+  gap: var(--space-quarter);
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.name {
+  color: var(--text-tertiary);
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.track {
+  display: block;
+  height: var(--space-half);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fill {
+  fill: var(--chart-fill);
+}
+
+.fill[data-over="true"] {
+  fill: var(--status-danger);
+}
+
+/* A meter in the pane's fact grid sits on surface-2. */
+dd .track {
+  background: var(--surface-1);
+}
