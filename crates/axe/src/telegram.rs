@@ -685,30 +685,34 @@ fn own_pin(me: Option<i64>, m: &Value) -> bool {
         && m["from"]["is_bot"] == true
 }
 
-/// Why an inbound sender is refused, or `None` when it is the owner in an
-/// allowlisted chat.
-fn refuse(
+/// The actor of an inbound update: the owner, with session `tg:<user id>`,
+/// when the sender is verified as the owner in an allowlisted chat; else
+/// why it is refused. Every Telegram action acts as this actor.
+fn verified_owner(
     owner: i64,
     chats: &[i64],
     from: &Value,
     m: &Value,
     chat: Option<i64>,
-) -> Option<&'static str> {
+) -> Result<Actor, &'static str> {
     if from["id"].as_i64() != Some(owner) {
-        return Some("sender is not the owner");
+        return Err("sender is not the owner");
     }
     if from["is_bot"] != false {
-        return Some("sender is a bot");
+        return Err("sender is a bot");
     }
     if !m["sender_chat"].is_null() || !m["actor_chat"].is_null() {
-        return Some("sent on behalf of a chat");
+        return Err("sent on behalf of a chat");
     }
     if !m["via_bot"].is_null() {
-        return Some("sent via a bot");
+        return Err("sent via a bot");
     }
     match chat {
-        Some(c) if chats.contains(&c) => None,
-        _ => Some("chat is not allowlisted"),
+        Some(c) if chats.contains(&c) => Ok(Actor {
+            name: "owner".into(),
+            session: Some(format!("tg:{owner}")),
+        }),
+        _ => Err("chat is not allowlisted"),
     }
 }
 
@@ -734,10 +738,6 @@ fn poll_recovered(b: &TgBot, store: &dyn Axe, since: i64, polls: u32, min_secs: 
     if let Err(e) = store.bot_event(&b.name(), &Actor::new("telegram"), "poll_recovered", &body) {
         eprintln!("telegram: bot {}: poll_recovered event: {e:#}", b.name());
     }
-}
-
-fn owner_actor() -> Actor {
-    Actor::new("owner")
 }
 
 impl Gateway {
@@ -1154,10 +1154,14 @@ impl Gateway {
         if own_pin(*b.id.lock().unwrap_or_else(|e| e.into_inner()), m) {
             return Ok(());
         }
-        if let Some(reason) = refuse(self.owner, &b.chats, &m["from"], m, chat) {
-            return self.security_drop(b, store, uid, kind, reason, m["from"]["id"].as_i64(), chat);
-        }
-        let chat = chat.expect("refuse() checks the chat");
+        let actor = match verified_owner(self.owner, &b.chats, &m["from"], m, chat) {
+            Ok(a) => a,
+            Err(reason) => {
+                let from = m["from"]["id"].as_i64();
+                return self.security_drop(b, store, uid, kind, reason, from, chat);
+            }
+        };
+        let chat = chat.expect("verified_owner() checks the chat");
         let tg_id = m["message_id"]
             .as_i64()
             .context("message without message_id")?;
@@ -1193,7 +1197,7 @@ impl Gateway {
         if !edit && plain {
             let me = b.username.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some((cmd, arg)) = command(&text, me.as_deref()) {
-                return self.owner_command(b, store, uid, chat, tg_id, m, cmd, arg);
+                return self.owner_command(b, store, &actor, uid, chat, tg_id, m, cmd, arg);
             }
         }
         let files = attachments(m);
@@ -1216,6 +1220,7 @@ impl Gateway {
         };
         let voice = kind == "voice";
         let (dup, msg) = store.record_inbound(
+            &actor,
             &b.name(),
             edit.then_some(tg_id),
             m["reply_to_message"]["message_id"].as_i64(),
@@ -1254,34 +1259,32 @@ impl Gateway {
 
     fn button(&self, b: &TgBot, store: &dyn Axe, uid: i64, cq: &Value) -> Result<()> {
         let chat = cq["message"]["chat"]["id"].as_i64();
-        if let Some(reason) = refuse(self.owner, &b.chats, &cq["from"], &json!({}), chat) {
-            return self.security_drop(
-                b,
-                store,
-                uid,
-                "callback_query",
-                reason,
-                cq["from"]["id"].as_i64(),
-                chat,
-            );
-        }
-        let chat = chat.expect("refuse() checks the chat");
+        let actor = match verified_owner(self.owner, &b.chats, &cq["from"], &json!({}), chat) {
+            Ok(a) => a,
+            Err(reason) => {
+                let from = cq["from"]["id"].as_i64();
+                return self.security_drop(b, store, uid, "callback_query", reason, from, chat);
+            }
+        };
+        let chat = chat.expect("verified_owner() checks the chat");
         let data = cq["data"].as_str().unwrap_or("").to_string();
         let thread = cq["message"]["message_thread_id"].as_i64();
         let tg_msg = cq["message"]["message_id"].as_i64();
         if let Some(t) = tg_msg {
-            if self.board_press(b, store, chat, thread, t, &data, cq["id"].as_str())? {
+            let q = cq["id"].as_str();
+            if self.board_press(b, store, &actor, chat, thread, t, &data, q)? {
                 return Ok(());
             }
-            if self.retro_press(b, store, chat, t, &data, cq["id"].as_str())? {
+            if self.retro_press(b, store, &actor, chat, t, &data, q)? {
                 return Ok(());
             }
-            if self.runtimes_press(b, store, chat, t, &data, cq["id"].as_str())? {
+            if self.runtimes_press(b, store, &actor, chat, t, &data, q)? {
                 return Ok(());
             }
         }
         let label_of = |flags: &Value| button_label(flags, &data);
         let (target, answered) = store.record_press(
+            &actor,
             &b.name(),
             tg_msg,
             NewMessage {
@@ -1333,6 +1336,7 @@ impl Gateway {
         &self,
         b: &TgBot,
         store: &dyn Axe,
+        actor: &Actor,
         chat: i64,
         thread: Option<i64>,
         tg_msg: i64,
@@ -1343,7 +1347,6 @@ impl Gateway {
             return Ok(false);
         };
         let name = b.name();
-        let actor = owner_actor();
         let pressed = store.message_at(&name, chat, tg_msg)?;
         let pin = pressed.as_ref().filter(|m| m.flags["board_view"].is_i64());
         let r: Result<String> = (|| match press {
@@ -1361,7 +1364,7 @@ impl Gateway {
             // The picker stays open, so ticking several items is one tap
             // each; it closes by itself when no open item is left.
             Press::Done(id) => {
-                let i = store.board_state(&actor, &name, id, "done", "ticked on the board")?;
+                let i = store.board_state(actor, &name, id, "done", "ticked on the board")?;
                 Ok(format!("Done: {}", i.text))
             }
             Press::Park(kind, id) => {
@@ -1375,7 +1378,7 @@ impl Gateway {
                     }
                     _ => p.task = Some(id),
                 }
-                let i = store.board_park(&actor, &name, &p, true)?;
+                let i = store.board_park(actor, &name, &p, true)?;
                 if let Some(m) = pin {
                     store.set_flag(m.id, "$.board_menu", Value::Null)?;
                 }
@@ -1459,6 +1462,7 @@ impl Gateway {
         &self,
         b: &TgBot,
         store: &dyn Axe,
+        actor: &Actor,
         chat: i64,
         thread: Option<i64>,
         arg: &str,
@@ -1489,7 +1493,7 @@ impl Gateway {
                 .into_iter()
                 .find(|v| v.channel == "telegram" && v.chat_id == chat && v.thread_id == th)
         } else {
-            Some(store.board_view_set(&owner_actor(), &name, "telegram", chat, th, &e)?)
+            Some(store.board_view_set(actor, &name, "telegram", chat, th, &e)?)
         };
         let tz = store.bot_timezone(&name)?;
         Ok(match v {
@@ -1509,6 +1513,7 @@ impl Gateway {
         &self,
         b: &TgBot,
         store: &dyn Axe,
+        actor: &Actor,
         chat: i64,
         tg_msg: i64,
         data: &str,
@@ -1568,7 +1573,7 @@ impl Gateway {
             }
             // A bot with no runtime yet starts on its first login (the action).
             RuntimePress::Add(harness) => {
-                match store.runtime_add(&owner_actor(), harness, Some(&b.name())) {
+                match store.runtime_add(actor, harness, Some(&b.name())) {
                     Ok(name) => {
                         let (text, buttons) = login_menu(&name, harness, Some(harness));
                         say(&text, &buttons, json!({"runtime_menu": true}));
@@ -1647,7 +1652,7 @@ impl Gateway {
                 };
                 let me = b.name();
                 let why = "owner via /runtimes";
-                let text = match store.bot_edit(&owner_actor(), &me, &e, why) {
+                let text = match store.bot_edit(actor, &me, &e, why) {
                     Ok(_) if primary => format!(
                         "{name} is now the primary of {me}. Its next run starts a fresh session \
                          there; notes are kept."
@@ -1666,7 +1671,7 @@ impl Gateway {
                     ..Default::default()
                 };
                 let me = b.name();
-                let text = match store.bot_edit(&owner_actor(), &me, &e, "owner via /runtimes") {
+                let text = match store.bot_edit(actor, &me, &e, "owner via /runtimes") {
                     Ok(_) => format!("{me} has no backup runtime now."),
                     Err(e) => format!("Not changed: {e:#}"),
                 };
@@ -2046,6 +2051,7 @@ impl Gateway {
         &self,
         b: &TgBot,
         store: &dyn Axe,
+        actor: &Actor,
         chat: i64,
         tg_msg: i64,
         data: &str,
@@ -2082,7 +2088,7 @@ impl Gateway {
         }
         let (toast, page) = match press {
             Some(ask::Press::Item(a, rating)) if ids.contains(&a) => {
-                match store.rate(&owner_actor(), &a, rating) {
+                match store.rate(actor, &a, rating) {
                     Ok(_) => (format!("Rated: {rating}"), Some(ask::page_of(&items, &a))),
                     // An ask gone since the card was sent (a card its bot
                     // settled): nothing to rate.
@@ -2092,7 +2098,7 @@ impl Gateway {
             Some(ask::Press::Page(p)) => (format!("Page {}", p + 1), Some(p)),
             // Accept the shown recommendations of the page's unrated asks.
             Some(ask::Press::Accept(p)) => {
-                let n = store.accept_recs(&owner_actor(), ask::page_items(&items, p))?;
+                let n = store.accept_recs(actor, ask::page_items(&items, p))?;
                 let toast = match n {
                     0 => "Nothing left to accept on this page".to_string(),
                     1 => "Accepted 1 rec".to_string(),
@@ -2279,18 +2285,14 @@ impl Gateway {
 
     fn reaction(&self, b: &TgBot, store: &dyn Axe, uid: i64, r: &Value) -> Result<()> {
         let chat = r["chat"]["id"].as_i64();
-        if let Some(reason) = refuse(self.owner, &b.chats, &r["user"], r, chat) {
-            return self.security_drop(
-                b,
-                store,
-                uid,
-                "message_reaction",
-                reason,
-                r["user"]["id"].as_i64(),
-                chat,
-            );
-        }
-        let chat = chat.expect("refuse() checks the chat");
+        let actor = match verified_owner(self.owner, &b.chats, &r["user"], r, chat) {
+            Ok(a) => a,
+            Err(reason) => {
+                let from = r["user"]["id"].as_i64();
+                return self.security_drop(b, store, uid, "message_reaction", reason, from, chat);
+            }
+        };
+        let chat = chat.expect("verified_owner() checks the chat");
         let emoji: Vec<&str> = r["new_reaction"]
             .as_array()
             .into_iter()
@@ -2301,6 +2303,7 @@ impl Gateway {
             return Ok(()); // A reaction was removed.
         }
         store.record_reaction(
+            &actor,
             &b.name(),
             r["message_id"].as_i64(),
             NewMessage {
@@ -2326,6 +2329,7 @@ impl Gateway {
         &self,
         b: &TgBot,
         store: &dyn Axe,
+        actor: &Actor,
         uid: i64,
         chat: i64,
         tg_id: i64,
@@ -2341,7 +2345,6 @@ impl Gateway {
             self.web_reply(b, store, chat, tg_id, m["message_thread_id"].as_i64());
             return Ok(());
         }
-        let actor = owner_actor();
         // The read-only views (`owner_views`) reply in HTML, for their links
         // and bold headlines.
         let html = crate::core::VIEWS.contains(&cmd);
@@ -2351,18 +2354,20 @@ impl Gateway {
                 v if html => store.view(v, &b.name(), arg, web),
                 "runtimes" => Ok(crate::runtime_views::render(&store.runtimes())),
                 "stop" => store
-                    .bot_change(&actor, &b.name(), "stop")
+                    .bot_change(actor, &b.name(), "stop")
                     .map(|_| "stopping the live run; queued wakes are kept".to_string()),
                 "pause" => store
-                    .bot_change(&actor, &b.name(), "pause")
+                    .bot_change(actor, &b.name(), "pause")
                     .map(|_| "paused: no new wakes; a live run is stopped".to_string()),
                 "resume" => store
-                    .bot_change(&actor, &b.name(), "resume")
+                    .bot_change(actor, &b.name(), "resume")
                     .map(|_| "resumed".to_string()),
                 "reset" => store
-                    .bot_change(&actor, &b.name(), "reset")
+                    .bot_change(actor, &b.name(), "reset")
                     .map(|_| "session cleared; the next run starts fresh".to_string()),
-                "board" => self.board_command(b, store, chat, m["message_thread_id"].as_i64(), arg),
+                "board" => {
+                    self.board_command(b, store, actor, chat, m["message_thread_id"].as_i64(), arg)
+                }
                 _ => {
                     let w = bot::WakeRequest {
                         now: true,
@@ -2371,7 +2376,7 @@ impl Gateway {
                         ..Default::default()
                     };
                     store
-                        .request_wake(&actor, &b.name(), &w)
+                        .request_wake(actor, &b.name(), &w)
                         .map(|(w, _)| format!("wake {w} queued"))
                 }
             };

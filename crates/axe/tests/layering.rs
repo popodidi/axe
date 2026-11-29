@@ -468,3 +468,46 @@ fn runtime_holds_no_owner_text() {
     let (n, _) = count("runtime_views.rs", OWNER_TEXT_FNS);
     assert_eq!(n, 2, "runtime_views.rs should hold render and alert_text");
 }
+
+/// Every `.rs` file under `src/`, relative to it.
+fn src_files(dir: &Path, out: &mut Vec<String>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            src_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+            out.push(p.strip_prefix(&root).unwrap().display().to_string());
+        }
+    }
+}
+
+/// Telegram acts as the sender it verified as the owner (session
+/// `tg:<user id>`), never a hard-coded owner, and storage takes that actor
+/// as a parameter. The one bare owner actor left is the web read session's
+/// board press (`server.rs`, `presser`), which names no one else.
+#[test]
+fn telegram_owner_actor_comes_from_the_verified_sender() {
+    let mut files = Vec::new();
+    src_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    files.sort();
+    let mut hits = Vec::new();
+    for f in &files {
+        hits.extend(count(f, &[r#"Actor::new("owner")"#]).1);
+    }
+    assert_eq!(
+        hits.len(),
+        1,
+        "one Actor::new(\"owner\") (server.rs presser); Telegram builds the owner from the verified sender:\n  {}",
+        hits.join("\n  ")
+    );
+    assert!(hits[0].starts_with("server.rs:"), "{hits:?}");
+    let (n, _) = count("telegram.rs", &[r#"name: "owner".into()"#]);
+    assert_eq!(
+        n, 1,
+        "telegram.rs builds the owner actor only in verified_owner"
+    );
+}

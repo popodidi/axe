@@ -81,7 +81,9 @@ fn card(c: &mut Connection, text: &str, task: Option<i64>) -> i64 {
         flags,
         ..Default::default()
     };
-    bot::record_message(c, "cos", &m, T0).unwrap().0
+    bot::record_message(c, &Actor::new("owner"), "cos", &m, T0)
+        .unwrap()
+        .0
 }
 
 fn no_blob(_: &str) -> Option<String> {
@@ -764,7 +766,7 @@ fn migrates_v25_inbox_chats_into_views() {
             flags,
             ..Default::default()
         };
-        bot::record_message(&mut c, "cos", &m, T0).unwrap();
+        bot::record_message(&mut c, &Actor::new("owner"), "cos", &m, T0).unwrap();
     }
     c.execute_batch("DROP TABLE board_items; DROP TABLE board_views; PRAGMA user_version=25;")
         .unwrap();

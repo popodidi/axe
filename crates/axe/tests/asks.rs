@@ -78,7 +78,9 @@ fn message(c: &mut Connection, name: &str, mid: i64, text: &str, flags: Value) -
         flags,
         ..Default::default()
     };
-    bot::record_message(c, name, &m, now()).unwrap().0
+    bot::record_message(c, &axe::db::Actor::new("owner"), name, &m, now())
+        .unwrap()
+        .0
 }
 
 fn all(c: &Connection) -> Vec<ask::Ask> {

@@ -1778,6 +1778,7 @@ fn bursts_media_groups_and_quick_edits_share_one_due_time() {
     for (i, t) in [0, 2, 4, 6, 8, 10, 12, 14].iter().enumerate() {
         bot::record_message(
             &mut conn,
+            &axe::db::Actor::new("owner"),
             "x",
             &msg(i as i64, if i == 3 { "edit" } else { "photo" }),
             t0 + t,
@@ -2417,6 +2418,7 @@ fn pin_and_edit_refuse_messages_that_are_not_the_bots_own() {
     rig.srv().ok(&["bot", "add", "--file", f.to_str().unwrap()]);
     let (foreign, _) = bot::record_message(
         &mut rig.db(),
+        &axe::db::Actor::new("owner"),
         "other",
         &NewMessage {
             direction: "out".into(),
@@ -6135,4 +6137,50 @@ fn runtime_login_from_the_api_sends_the_sealed_form() {
         String::from_utf8_lossy(&o.stderr).contains("has no token login"),
         "{o:?}"
     );
+}
+
+/// A press acts as the sender verified as the owner (task 2076, P5): a
+/// stranger's press on the board is refused and changes nothing; the
+/// owner's is logged as `owner` with session `tg:<user id>`.
+#[test]
+fn a_press_acts_as_the_verified_owner_with_its_session() {
+    let rig = Rig::new();
+    let (_, pin_tg) = make_board(&rig);
+    board_ok(&rig, &["add", "Log retention cap"]);
+    wait_board(&rig, "item on the pin", |t| {
+        t.contains("☐ Log retention cap")
+    });
+    let board_events = || -> Vec<(String, Option<String>, String)> {
+        rig.db()
+            .prepare("SELECT actor, session, body FROM bot_events WHERE kind='board' ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let before = board_events().len();
+
+    let mut stranger = press(500, pin_tg, "brd:d:1");
+    stranger["callback_query"]["from"] = user(STRANGER);
+    rig.stub.push(stranger);
+    rig.stub.wait_confirmed(500);
+    assert_eq!(rig.events("security_drop").len(), 1);
+    assert_eq!(
+        board_events().len(),
+        before,
+        "a refused press changes nothing"
+    );
+    assert!(board_ok(&rig, &["show"]).contains("Log retention cap"));
+
+    rig.stub.push(press(501, pin_tg, "brd:d:1"));
+    rig.stub.wait_confirmed(501);
+    wait_board(&rig, "ticked item", |t| {
+        t.contains("<s>Log retention cap</s>")
+    });
+    let events = board_events();
+    let (actor, session, body) = events.last().unwrap();
+    assert!(body.contains("\"done\""), "{body}");
+    assert_eq!(actor, "owner");
+    assert_eq!(session.as_deref(), Some(format!("tg:{OWNER}").as_str()));
 }

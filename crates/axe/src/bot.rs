@@ -1156,10 +1156,12 @@ pub struct NewMessage {
 /// Stores a message and, for inbound messages, a debounced wake: due
 /// [`QUIET_SECONDS`] after the newest message of its chat's undelivered burst,
 /// capped at [`BURST_CAP_SECONDS`] after the burst's first message; the whole
-/// burst shares one due time. Returns (message id, wake id). A duplicate
-/// (same chat, message id and kind) returns the stored ids.
+/// burst shares one due time; `actor` (the verified sender) is the wake's.
+/// Returns (message id, wake id). A duplicate (same chat, message id and
+/// kind) returns the stored ids.
 pub fn record_message(
     conn: &mut Connection,
+    actor: &Actor,
     name: &str,
     m: &NewMessage,
     now: i64,
@@ -1236,7 +1238,6 @@ pub fn record_message(
                WHERE w.bot_id=?2 AND w.run_id IS NULL AND m.chat_id=?3 AND w.due_at>?4)",
             params![due, b.id, m.chat_id, ts(now)],
         )?;
-        let actor = Actor::new("owner");
         wake = Some(insert_wake(
             &tx,
             b.id,
@@ -1246,7 +1247,7 @@ pub fn record_message(
             "",
             &due,
             &ts(now),
-            &actor,
+            actor,
         )?);
     }
     tx.commit()?;

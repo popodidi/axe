@@ -237,15 +237,17 @@ pub trait Axe: Send + Sync + 'static {
     }
     /// Stores message `m` of bot `bot`; returns its local id.
     fn record_message(&self, bot: &str, m: &NewMessage) -> Result<i64> {
-        let (id, _) = bot::record_message(&mut self.db(), bot, m, now())?;
+        let actor = Actor::new("telegram");
+        let (id, _) = bot::record_message(&mut self.db(), &actor, bot, m, now())?;
         self.changed();
         Ok(id)
     }
-    /// Stores an inbound message `m` of `m.chat_id`, linking its edit and
-    /// reply targets by their Telegram ids; returns whether it was stored
-    /// before (a redelivered update) and its local id.
+    /// Stores an inbound message `m` of `m.chat_id` from `actor`, linking
+    /// its edit and reply targets by their Telegram ids; returns whether it
+    /// was stored before (a redelivered update) and its local id.
     fn record_inbound(
         &self,
+        actor: &Actor,
         bot: &str,
         edit_of_tg: Option<i64>,
         reply_tg: Option<i64>,
@@ -268,7 +270,7 @@ pub trait Axe: Send + Sync + 'static {
                 reply_to,
                 ..m
             };
-            let (msg, _) = bot::record_message(&mut conn, bot, &m, now())?;
+            let (msg, _) = bot::record_message(&mut conn, actor, bot, &m, now())?;
             (dup, msg)
         };
         self.changed();
@@ -281,6 +283,7 @@ pub trait Axe: Send + Sync + 'static {
     /// whether it was already answered.
     fn record_press(
         &self,
+        actor: &Actor,
         bot: &str,
         tg_msg: Option<i64>,
         press: NewMessage,
@@ -307,7 +310,7 @@ pub trait Axe: Send + Sync + 'static {
                     reply_to: target,
                     ..press
                 };
-                bot::record_message(&mut conn, bot, &press, now())?;
+                bot::record_message(&mut conn, actor, bot, &press, now())?;
                 if let Some(m) = stored.as_ref() {
                     let answer =
                         serde_json::json!({"label": label(&m.flags), "data": data, "update": uid});
@@ -320,7 +323,13 @@ pub trait Axe: Send + Sync + 'static {
         Ok(r)
     }
     /// A reaction (kind `reaction`) to Telegram message `tg_msg`.
-    fn record_reaction(&self, bot: &str, tg_msg: Option<i64>, m: NewMessage) -> Result<()> {
+    fn record_reaction(
+        &self,
+        actor: &Actor,
+        bot: &str,
+        tg_msg: Option<i64>,
+        m: NewMessage,
+    ) -> Result<()> {
         {
             let mut conn = self.db();
             let id = channel::bot_id(&conn, bot)?;
@@ -328,7 +337,7 @@ pub trait Axe: Send + Sync + 'static {
                 Some(t) => channel::local_id(&conn, id, m.chat_id, t)?,
                 None => None,
             };
-            bot::record_message(&mut conn, bot, &NewMessage { reply_to, ..m }, now())?;
+            bot::record_message(&mut conn, actor, bot, &NewMessage { reply_to, ..m }, now())?;
         }
         self.changed();
         Ok(())

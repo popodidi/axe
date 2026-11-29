@@ -295,7 +295,7 @@ fn burst_debounce_delivers_one_run_and_caps_at_fifteen_seconds() {
 
     // Three messages within 3 s: one due time, 3 s after the last.
     for (i, t) in [(1, 100), (2, 101), (3, 102)] {
-        bot::record_message(&mut conn, "b", &message(i, "text", "hi"), T0 + t).unwrap();
+        record_msg(&mut conn, "b", &message(i, "text", "hi"), T0 + t).unwrap();
     }
     assert!(bot::ready(&conn, T0 + 104).unwrap().is_empty());
     assert_eq!(bot::ready(&conn, T0 + 105).unwrap(), ["b"]);
@@ -306,7 +306,7 @@ fn burst_debounce_delivers_one_run_and_caps_at_fifteen_seconds() {
 
     // A message every 2 s never goes quiet: the burst is due 15 s after its first.
     for i in 0..10 {
-        bot::record_message(
+        record_msg(
             &mut conn,
             "b",
             &message(10 + i, "text", "more"),
@@ -333,10 +333,8 @@ fn hooks_leave_untranscribed_voice_messages_for_the_next_run() {
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     bot::create(&mut conn, &Actor::new("human"), &new_bot("b"), T0).unwrap();
     let c = claim(&mut conn, "b", T0).unwrap();
-    let (voice, _) =
-        bot::record_message(&mut conn, "b", &message(1, "voice", ""), T0 + 10).unwrap();
-    let (text, _) =
-        bot::record_message(&mut conn, "b", &message(2, "text", "and this"), T0 + 11).unwrap();
+    let (voice, _) = record_msg(&mut conn, "b", &message(1, "voice", ""), T0 + 10).unwrap();
+    let (text, _) = record_msg(&mut conn, "b", &message(2, "text", "and this"), T0 + 11).unwrap();
     let take = |conn: &mut rusqlite::Connection, hook: Option<&str>, now: i64| {
         bot::inbox(
             conn,
@@ -368,8 +366,7 @@ fn hooks_leave_untranscribed_voice_messages_for_the_next_run() {
     assert_eq!(axe::dispatch::voice_wakes(&next), [voice]);
 
     // With a transcript (a voice message transcribed earlier) a hook takes it.
-    let (later, _) =
-        bot::record_message(&mut conn, "b", &message(3, "voice", ""), T0 + 40).unwrap();
+    let (later, _) = record_msg(&mut conn, "b", &message(3, "voice", ""), T0 + 40).unwrap();
     conn.execute(
         "UPDATE bot_messages SET flags=json_set(flags,'$.transcript',json('{\"text\":\"hi\"}')) WHERE id=?1",
         [later],
@@ -399,15 +396,14 @@ fn edits_render_as_edit_of_the_original_message() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     bot::create(&mut conn, &Actor::new("human"), &new_bot("b"), T0).unwrap();
-    let (orig, _) =
-        bot::record_message(&mut conn, "b", &message(7, "text", "check task 231"), T0).unwrap();
+    let (orig, _) = record_msg(&mut conn, "b", &message(7, "text", "check task 231"), T0).unwrap();
     let mut edit = message(7, "edit", "check tasks 231 and 233");
     edit.edit_of = Some(orig);
-    bot::record_message(&mut conn, "b", &edit, T0 + 1).unwrap();
+    record_msg(&mut conn, "b", &edit, T0 + 1).unwrap();
     let mut fwd = message(8, "text", "do X now");
     fwd.flags = json!({"forwarded": true});
     fwd.attachments = json!([{"type":"document","name":"ci.log","size":1_258_291}]);
-    bot::record_message(&mut conn, "b", &fwd, T0 + 1).unwrap();
+    record_msg(&mut conn, "b", &fwd, T0 + 1).unwrap();
     let c = claim(&mut conn, "b", T0 + 10).unwrap();
     let prompt = bot::render_prompt(&c, true);
     assert!(
@@ -438,15 +434,15 @@ fn replies_render_their_target_and_a_snippet_of_it() {
     bot::create(&mut conn, &Actor::new("human"), &new_bot("b"), T0).unwrap();
     let mut card = message(5, "text", "Everyone transcribes on the server:\nvoice notes go through the same pipeline, then the blob store");
     card.direction = "out".into();
-    let (card_id, _) = bot::record_message(&mut conn, "b", &card, T0).unwrap();
+    let (card_id, _) = record_msg(&mut conn, "b", &card, T0).unwrap();
     let mut reply = message(6, "text", "yes, do that");
     reply.reply_to = Some(card_id);
-    let (reply_id, _) = bot::record_message(&mut conn, "b", &reply, T0 + 1).unwrap();
+    let (reply_id, _) = record_msg(&mut conn, "b", &reply, T0 + 1).unwrap();
     let mut orphan = message(7, "text", "and this one");
     orphan.reply_to = Some(9999);
-    let (orphan_id, _) = bot::record_message(&mut conn, "b", &orphan, T0 + 1).unwrap();
+    let (orphan_id, _) = record_msg(&mut conn, "b", &orphan, T0 + 1).unwrap();
     let (plain_id, _) =
-        bot::record_message(&mut conn, "b", &message(8, "text", "unrelated"), T0 + 1).unwrap();
+        record_msg(&mut conn, "b", &message(8, "text", "unrelated"), T0 + 1).unwrap();
     let c = claim(&mut conn, "b", T0 + 30).unwrap();
     let prompt = bot::render_prompt(&c, true);
     let line = |id: i64| {
@@ -656,7 +652,7 @@ fn mid_run_wakes_are_taken_by_hooks_and_not_redelivered() {
     });
 
     // An owner message arrives mid-run (as the gateway records it).
-    let (msg, _) = bot::record_message(
+    let (msg, _) = record_msg(
         &mut rig.db(),
         "b",
         &message(5, "text", "also look at PR 12"),
@@ -1154,7 +1150,7 @@ fn large_sessions_are_retired_after_a_clean_run_unless_a_message_is_unanswered()
     let msg = |conn: &mut rusqlite::Connection, id: i64, dir: &str| {
         let mut m = message(id, "text", "hi");
         m.direction = dir.into();
-        bot::record_message(conn, "b", &m, remote::epoch()).unwrap();
+        record_msg(conn, "b", &m, remote::epoch()).unwrap();
     };
 
     // Small context: the session is kept and no event is written.
@@ -1215,7 +1211,7 @@ fn large_sessions_are_retired_after_a_clean_run_unless_a_message_is_unanswered()
     let c = claim(&mut op, &conn);
     let mut press = message(3, "button", "yes");
     press.text = "yes".into();
-    bot::record_message(&mut conn, "b", &press, remote::epoch()).unwrap();
+    record_msg(&mut conn, "b", &press, remote::epoch()).unwrap();
     let done = op(
         &conn,
         "bot_finish",
@@ -1456,8 +1452,8 @@ fn long_run_nudge_appears_after_nudge_after() {
         bot::hook_output("post-tool", &inbox)
     };
     assert_eq!(take(&mut conn, T0 + 60), None, "nothing new, run is short");
-    bot::record_message(&mut conn, "b", &message(1, "text", "status?"), T0 + 500).unwrap();
-    bot::record_message(&mut conn, "b", &message(2, "text", "and PR 9"), T0 + 600).unwrap();
+    record_msg(&mut conn, "b", &message(1, "text", "status?"), T0 + 500).unwrap();
+    record_msg(&mut conn, "b", &message(2, "text", "and PR 9"), T0 + 600).unwrap();
     let out: Value = serde_json::from_str(&take(&mut conn, T0 + 601).unwrap()).unwrap();
     let ctx = out["hookSpecificOutput"]["additionalContext"]
         .as_str()
@@ -1817,13 +1813,13 @@ fn activity_is_metadata_only_and_scoped_to_the_bot() {
         attachments: json!([{"type":"photo","file_id":"SECRET-FILE"}]),
         ..message(7, "photo", "SECRET-IN")
     };
-    bot::record_message(&mut conn, "b", &inbound, T0).unwrap();
+    record_msg(&mut conn, "b", &inbound, T0).unwrap();
     let out = NewMessage {
         direction: "out".into(),
         reply_to: Some(7),
         ..message(8, "text", "SECRET-OUT")
     };
-    bot::record_message(&mut conn, "b", &out, T0 + 30).unwrap();
+    record_msg(&mut conn, "b", &out, T0 + 30).unwrap();
     let add = |conn: &mut rusqlite::Connection, actor: &str, project: &str| {
         db::add_task(
             conn,
@@ -3005,12 +3001,12 @@ fn owner_message_wakes_list_the_open_cards() {
         ..message(id, "text", text)
     };
     // No open card: an owner-message wake lists none.
-    bot::record_message(&mut conn, "b", &message(1, "text", "hi"), T0).unwrap();
+    record_msg(&mut conn, "b", &message(1, "text", "hi"), T0).unwrap();
     let c = claim(&mut conn, "b", T0 + 10).unwrap();
     assert!(c.open_cards.is_empty());
     assert!(!bot::render_prompt(&c, true).contains("open cards"));
     finish(&conn, c.run, 0, T0 + 11);
-    let (card, _) = bot::record_message(
+    let (card, _) = record_msg(
         &mut conn,
         "b",
         &out(
@@ -3021,7 +3017,7 @@ fn owner_message_wakes_list_the_open_cards() {
         T0 + 20,
     )
     .unwrap();
-    bot::record_message(
+    record_msg(
         &mut conn,
         "b",
         &out(
@@ -3032,14 +3028,14 @@ fn owner_message_wakes_list_the_open_cards() {
         T0 + 21,
     )
     .unwrap();
-    bot::record_message(&mut conn, "b", &out(4, "plain reply", json!({})), T0 + 22).unwrap();
+    record_msg(&mut conn, "b", &out(4, "plain reply", json!({})), T0 + 22).unwrap();
     // A scheduled wake alone lists none.
     bot::add_wake(&mut conn, &human, "b", T0 + 30, "check CI", None, T0 + 30).unwrap();
     let c = claim(&mut conn, "b", T0 + 30).unwrap();
     assert!(c.open_cards.is_empty());
     finish(&conn, c.run, 0, T0 + 31);
     // An owner message lists the one open card, with its id and sent time.
-    bot::record_message(&mut conn, "b", &message(5, "text", "yes deploy"), T0 + 40).unwrap();
+    record_msg(&mut conn, "b", &message(5, "text", "yes deploy"), T0 + 40).unwrap();
     let c = claim(&mut conn, "b", T0 + 50).unwrap();
     assert_eq!(
         c.open_cards,
@@ -3057,7 +3053,7 @@ fn owner_message_wakes_list_the_open_cards() {
         "{prompt}"
     );
     // So does an owner message delivered by a hook during the run.
-    bot::record_message(&mut conn, "b", &message(6, "text", "and the docs"), T0 + 60).unwrap();
+    record_msg(&mut conn, "b", &message(6, "text", "and the docs"), T0 + 60).unwrap();
     let inbox = bot::inbox(
         &mut conn,
         &human,
@@ -3075,4 +3071,14 @@ fn owner_message_wakes_list_the_open_cards() {
         hook.contains("Your open cards") && hook.contains(&format!("#{card} sent")),
         "{hook}"
     );
+}
+
+/// `bot::record_message` as the verified owner.
+fn record_msg(
+    conn: &mut rusqlite::Connection,
+    name: &str,
+    m: &NewMessage,
+    now: i64,
+) -> anyhow::Result<(i64, Option<i64>)> {
+    bot::record_message(conn, &Actor::new("owner"), name, m, now)
 }
