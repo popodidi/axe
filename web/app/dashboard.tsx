@@ -93,6 +93,11 @@ const host = (base: string) => {
 };
 const views = ["tasks", "routines", "services", "bots", "goals", "store", "stats", "cost", "node"];
 const labels = ["Tasks", "Routines", "Services", "Bots", "Goals", "Store", "Stats", "Cost", "Node"];
+// The browser tab names the current view, e.g. "Axe OS · Cost"; app/layout.tsx
+// has the "Axe OS" fallback.
+function setTabTitle(view: string) {
+  document.title = `Axe OS · ${labels[views.indexOf(view)]}`;
+}
 const keys = ["t", "r", "n", "b", "o", "e", "s", "c", "d"];
 // The list views whose selected item opens in the item pane, by the URL
 // parameter that names it; the list row id is `<param>-<key>`.
@@ -127,6 +132,7 @@ export default function Dashboard() {
         ? "goals"
         : "tasks";
   if (!p.has("state")) p.set("state", "active");
+  useEffect(() => setTabTitle(view), [view]);
   const selected = p.get("task");
   const watched = p.get("run");
   const botRun = p.get("botrun");
@@ -619,7 +625,7 @@ export default function Dashboard() {
               <div className={styles.brandName}>
                 <Wordmark />
               </div>
-              <div className={styles.brandMeta}>Task queue</div>
+              <div className={styles.brandMeta}>Control plane</div>
             </div>
           </div>
           {/* Wide screens only; phones use the top bar. */}
