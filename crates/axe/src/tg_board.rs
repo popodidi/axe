@@ -374,8 +374,7 @@ mod tests {
         doc.link_label = Some("doc".into());
         let mut g = l("goal", 1, "bot-cost");
         g.detail = Some(
-            "on track · next: cache #9\nCost ▓░░░░░░░░░   8%  $2.85/$35 wk\nAttn ░░░░░░░░░░   0%  0/3 wk"
-                .into(),
+            "on track · next: cache #9\nCost ░░░░░░   8% $2.85/35\nAttn ░░░░░░   0% 0/3".into(),
         );
         let mut done = l("item", 4, "Old thing");
         done.state = "done".into();
@@ -399,8 +398,8 @@ mod tests {
              ☐ Core fixes · <a href=\"http://axe/doc?path=a&amp;b\">doc</a>\n\n\
              <b>Goals</b>\n\
              <b>bot-cost</b> · on track · next: cache #9\n\
-             <code>Cost ▓░░░░░░░░░   8%  $2.85/$35 wk</code>\n\
-             <code>Attn ░░░░░░░░░░   0%  0/3 wk</code>\n\n\
+             <code>Cost ░░░░░░   8% $2.85/35</code>\n\
+             <code>Attn ░░░░░░   0% 0/3</code>\n\n\
              <b>Waiting on you</b>\n\
              ☐ Contract\n\n\
              <b>Items</b>\n\

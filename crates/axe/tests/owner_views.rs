@@ -413,13 +413,10 @@ fn goals_lists_the_bots_open_goals_with_budget_bars() {
     );
     assert!(out.contains("\nsignups flat\n"), "{out}");
     assert!(
-        out.contains("\n<code>Cost ░░░░░░░░░░   0%  $0.00/$50 wk</code>"),
+        out.contains("\n<code>Cost ░░░░░░   0% $0.00/50</code>"),
         "{out}"
     );
-    assert!(
-        out.contains("\n<code>Attn ░░░░░░░░░░   0%  0/5 wk</code>"),
-        "{out}"
-    );
+    assert!(out.contains("\n<code>Attn ░░░░░░   0% 0/5</code>"), "{out}");
     assert!(
         out.contains("<a href=\"http://axe.example/?goal=grow\">Open goal</a>"),
         "{out}"

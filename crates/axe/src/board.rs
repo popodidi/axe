@@ -1564,7 +1564,7 @@ mod tests {
         };
         assert_eq!(
             goal_detail(&g),
-            "on track\nCost ▓░░░░░░░░░   8%  $2.85/$35 wk\nAttn ░░░░░░░░░░   0%  0/3 wk"
+            "on track\nCost ░░░░░░   8% $2.85/35\nAttn ░░░░░░   0% 0/3"
         );
         g.cost_week = None;
         g.attention_week = None;
@@ -1573,8 +1573,8 @@ mod tests {
         assert_eq!(
             goal_detail(&g),
             "on track · 1 need you\n\
-             Cost ░░░░░░░░░░    -  $2.85 wk, no limit\n\
-             Attn ░░░░░░░░░░    -  2 wk, no limit"
+             Cost ░░░░░░    - $2.85 no limit\n\
+             Attn ░░░░░░    - 2 no limit"
         );
     }
 

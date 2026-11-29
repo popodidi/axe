@@ -2947,8 +2947,8 @@ fn active_goals_are_lines_on_the_board() {
     assert!(
         t.contains(&format!(
             "<b>Goals</b>\n<a href=\"{WEB}/?goal=grow\">grow</a> · active\n\
-             <code>Cost ░░░░░░░░░░   0%  $0.00/$10 wk</code>\n\
-             <code>Attn ░░░░░░░░░░    -  0 wk, no limit</code>"
+             <code>Cost ░░░░░░   0% $0.00/10</code>\n\
+             <code>Attn ░░░░░░    - 0 no limit</code>"
         )),
         "{t}"
     );

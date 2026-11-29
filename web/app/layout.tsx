@@ -9,14 +9,17 @@ import { layoutScript } from "../lib/layout-script";
 // apple-icon.png (Next.js file conventions).
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 export const metadata = {
-  title: "Axe OS · Tasks",
-  description: "Read-only Axe OS task queue dashboard",
+  description: "Read-only Axe OS control plane dashboard",
 };
 export default function Layout({ children }: { children: ReactNode }) {
   return (
     // The theme script sets data-theme before hydration.
     <html lang="en" className={inter.variable} suppressHydrationWarning>
       <head>
+        {/* The fallback; the dashboard retitles the tab per view
+            (app/dashboard.tsx). Not metadata.title: Next re-renders that
+            after hydration, over the dashboard's. */}
+        <title>Axe OS</title>
         {/* Applies a stored light theme before first paint (no flash). */}
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         {/* Applies saved nav and detail-pane sizes before first paint. */}

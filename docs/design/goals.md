@@ -77,7 +77,7 @@ Each active goal is one entry in the Goals section of its bots' boards: its
 name (linking the goal's web page when the server's public URL is set), its
 status, the next linked task and how many linked tasks wait on the owner,
 then its cost and attention bars against the weekly limits, one monospace
-line each in Telegram, as the `/cost` reply draws its days (owner, task 2135). Pausing, finishing or dropping the goal
+line each in Telegram, as the `/cost` reply draws its days (owner, task 2135), short enough not to wrap on a phone (task 2139). Pausing, finishing or dropping the goal
 takes it off. The `/goals` view keeps the full scoreboard per goal (owner's
 layout, 2026-11-14: summary, metric, cost and attention bars). Status, summary
 and metric come from the latest observation that opens with a status

@@ -36,6 +36,21 @@ test("the nav footer shows the server's version and links its commit", async ({
   await expect(line).toBeHidden();
 });
 
+test("the brand reads Control plane and the tab title names the view", async ({
+  page,
+}) => {
+  await mockDesk(page);
+  await page.goto(base);
+  await expect(page.locator("#app-nav").getByText("Control plane")).toBeVisible();
+  await expect(page).toHaveTitle("Axe OS · Tasks");
+  await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Routines" }).click();
+  await expect(page).toHaveTitle("Axe OS · Routines");
+  await page.goto(base + "&view=cost");
+  await expect(page).toHaveTitle("Axe OS · Cost");
+  await page.goto("/doc?server=http://axe.test&path=notes/x.md");
+  await expect(page).toHaveTitle("Axe OS");
+});
+
 test("navigation collapses, stays usable, and persists across reload", async ({
   page,
 }) => {

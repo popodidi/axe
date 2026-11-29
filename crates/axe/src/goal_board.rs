@@ -17,8 +17,14 @@ pub const BOARD_STATE: &str = "active";
 const SUMMARY_CAP: usize = 120;
 /// Characters of the next task's title.
 const NEXT_CAP: usize = 40;
-/// Cells of a budget bar.
+/// Cells of a `/cost` day bar and a `/node` gauge.
 const BAR_CELLS: usize = 10;
+/// Cells of a goal budget bar: short, so the line fits a phone.
+const BUDGET_CELLS: usize = 6;
+/// Characters a goal budget line stays within: one line of monospace on a
+/// phone (owner, task 2139).
+#[cfg(test)]
+const BUDGET_LINE_MAX: usize = 35;
 /// Status observations searched for the latest one.
 const STATUS_SCAN: i64 = 50;
 /// Task states that no longer count as open.
@@ -264,31 +270,52 @@ pub(crate) fn cells(ratio: f64) -> String {
     format!("{}{}", "▓".repeat(filled), "░".repeat(BAR_CELLS - filled))
 }
 
-/// One budget line, monospace in Telegram: `Cost ▓░░░░░░░░░  12%  $58/$500 wk`.
-/// A spend over its limit fills the bar and says `over`; no limit shows an
-/// empty bar and `no limit`.
+/// One budget line, monospace in Telegram, short enough for a phone
+/// (35 characters at most): `Cost ▓░░░░░  12% $58/500`. The limits are weekly,
+/// as the goals design says, so the line does not repeat it. A spend over
+/// its limit fills the bar and says `over`; no limit shows an empty bar and
+/// `no limit`.
 fn bar_text(label: &str, spent: f64, limit: Option<f64>, amount: &str) -> String {
-    match limit {
-        None => format!("{label} {}    -  {amount} wk, no limit", cells(0.0)),
-        Some(l) => {
-            let ratio = if l > 0.0 {
-                spent / l
-            } else if spent > 0.0 {
-                f64::INFINITY
-            } else {
-                0.0
-            };
-            let over = if ratio > 1.0 { " over" } else { "" };
-            gauge_text(label, Some(ratio), &format!("{amount} wk{over}"))
+    let ratio = limit.map(|l| {
+        if l > 0.0 {
+            spent / l
+        } else if spent > 0.0 {
+            f64::INFINITY
+        } else {
+            0.0
         }
-    }
+    });
+    let pct = match ratio {
+        None => "-".to_string(),
+        Some(r) if r.is_finite() => format!("{:.0}%", r * 100.0),
+        Some(_) => "max".to_string(),
+    };
+    let tail = match ratio {
+        None => format!("{amount} no limit"),
+        Some(r) if r > 1.0 => format!("{amount} over"),
+        Some(_) => amount.to_string(),
+    };
+    let filled = ((ratio.unwrap_or(0.0) * BUDGET_CELLS as f64)
+        .round()
+        .max(0.0) as usize)
+        .min(BUDGET_CELLS);
+    format!(
+        "{label} {}{} {pct:>4} {tail}",
+        "▓".repeat(filled),
+        "░".repeat(BUDGET_CELLS - filled)
+    )
 }
 
 /// Goal `g`'s two budget lines as plain text, `Cost …` then `Attn …`
-/// ([`bar_text`]): the goal block's and the board's goal lines.
+/// ([`bar_text`]): the goal block's and the board's goal lines. The limit
+/// drops its `$`: `$111/500`.
 pub(crate) fn budget_bars(g: &GoalLine) -> [String; 2] {
     let cost = match g.cost_week {
-        Some(l) => format!("{}/{}", money(g.cost_spent), money(l)),
+        Some(l) => format!(
+            "{}/{}",
+            money(g.cost_spent),
+            money(l).trim_start_matches('$')
+        ),
         None => money(g.cost_spent),
     };
     let attention = match g.attention_week {
@@ -332,8 +359,8 @@ fn gauge_text(label: &str, ratio: Option<f64>, tail: &str) -> String {
 /// One-line summary.
 /// metric now → target             (with a metric)
 /// Next: short task title #ID · Needs you: 1 open card
-/// Cost ▓░░░░░░░░░  12%  $58/$500 wk
-/// Attn ▓▓▓▓▓▓▓▓░░  80%  16/20 wk
+/// Cost ▓░░░░░  12% $58/500
+/// Attn ▓▓▓▓▓░  80% 16/20
 /// Open goal                       (a link, with a public URL)
 /// ```
 pub(crate) fn block(g: &GoalLine) -> String {
@@ -452,8 +479,8 @@ mod tests {
              Cost is trending down &amp; under target.\n\
              cost/day $59 → $125\n\
              Next: H1: shorter sessions cut cold cache… #535 · Needs you: nothing\n\
-             <code>Cost ░░░░░░░░░░   1%  $0.33/$35 wk</code>\n\
-             <code>Attn ░░░░░░░░░░   0%  0/3 wk</code>\n\
+             <code>Cost ░░░░░░   1% $0.33/35</code>\n\
+             <code>Attn ░░░░░░   0% 0/3</code>\n\
              <a href=\"http://axe.example/?goal=cut-cost\">Open goal</a>"
         );
     }
@@ -482,8 +509,8 @@ mod tests {
             "<b>ship-v1</b> · <i>active</i> · Jan 31\n\
              Ship version one.\n\
              Next: Goal pin: scoreboard layout #894 · Needs you: 2 open cards\n\
-             <code>Cost ▓░░░░░░░░░  12%  $58/$500 wk</code>\n\
-             <code>Attn ▓▓▓▓▓▓▓▓░░  80%  16/20 wk</code>"
+             <code>Cost ▓░░░░░  12% $58/500</code>\n\
+             <code>Attn ▓▓▓▓▓░  80% 16/20</code>"
         );
         g.needs_you = 1;
         g.next = None;
@@ -522,23 +549,50 @@ mod tests {
     fn over_budget_fills_the_bar_and_says_over() {
         assert_eq!(
             bar_text("Cost", 650.0, Some(500.0), "$650/$500"),
-            "Cost ▓▓▓▓▓▓▓▓▓▓ 130%  $650/$500 wk over"
+            "Cost ▓▓▓▓▓▓ 130% $650/$500 over"
         );
         assert_eq!(
             bar_text("Attn", 20.0, Some(20.0), "20/20"),
-            "Attn ▓▓▓▓▓▓▓▓▓▓ 100%  20/20 wk"
+            "Attn ▓▓▓▓▓▓ 100% 20/20"
         );
         assert_eq!(
             bar_text("Attn", 1.0, Some(0.0), "1/0"),
-            "Attn ▓▓▓▓▓▓▓▓▓▓  max  1/0 wk over"
+            "Attn ▓▓▓▓▓▓  max 1/0 over"
         );
         // No limit: always shown, empty.
         let g = goal("free", "active");
         let t = goal_text(&g);
         assert!(
-            t.contains("\n<code>Cost ░░░░░░░░░░    -  $0.00 wk, no limit</code>\n<code>Attn ░░░░░░░░░░    -  0 wk, no limit</code>"),
+            t.contains("\n<code>Cost ░░░░░░    - $0.00 no limit</code>\n<code>Attn ░░░░░░    - 0 no limit</code>"),
             "{t}"
         );
+    }
+
+    #[test]
+    fn budget_lines_fit_a_phone() {
+        let mut lines = vec![];
+        let cases = [
+            (1234.0, Some(5000.0), 10, Some(10)),
+            (12345.6, Some(5000.0), 999, Some(10)),
+            (111.0, Some(500.0), 3, Some(10)),
+            (0.33, Some(35.0), 0, Some(3)),
+            (9999.99, None, 1000, None),
+            (5.0, Some(0.0), 7, Some(0)),
+        ];
+        for (cost, cost_week, attn, attn_week) in cases {
+            let mut g = goal("g", "active");
+            g.cost_spent = cost;
+            g.cost_week = cost_week;
+            g.attention_spent = attn;
+            g.attention_week = attn_week;
+            lines.extend(budget_bars(&g));
+        }
+        assert_eq!(lines[0], "Cost ▓░░░░░  25% $1234/5000");
+        assert_eq!(lines[1], "Attn ▓▓▓▓▓▓ 100% 10/10");
+        assert_eq!(lines[4], "Cost ▓░░░░░  22% $111/500");
+        for l in &lines {
+            assert!(l.chars().count() <= BUDGET_LINE_MAX, "{l:?} is too wide");
+        }
     }
 
     #[test]
