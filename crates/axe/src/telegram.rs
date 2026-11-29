@@ -1509,6 +1509,7 @@ impl Gateway {
 
     /// A press on a runtime card's or `/runtimes` list's button: replies
     /// in place of waking a bot. False when the message is not ours.
+    #[allow(clippy::too_many_arguments)]
     fn runtimes_press(
         &self,
         b: &TgBot,
@@ -2047,6 +2048,7 @@ impl Gateway {
     /// the card closing (Dismiss, or its last item rated) with ratings on it
     /// wakes its bot once ([`retro_closed`]). Returns false when the message
     /// is not a retro card.
+    #[allow(clippy::too_many_arguments)]
     fn retro_press(
         &self,
         b: &TgBot,
