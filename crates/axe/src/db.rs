@@ -682,6 +682,22 @@ pub fn validate_workload(workload: &str) -> Result<()> {
     Ok(())
 }
 
+/// A task event just written to `events`, as an event sink hears it.
+pub struct NewEvent<'a> {
+    pub id: i64,
+    pub task_id: i64,
+    pub actor: &'a str,
+    pub kind: &'a str,
+    pub from: Option<&'a str>,
+    pub to: Option<&'a str>,
+    pub body: Option<&'a str>,
+}
+
+/// Hears every task event inside the transaction that wrote it, so whatever
+/// it records (bot wakes) commits or rolls back with the event. Storage does
+/// not choose the listener: the crate root binds it (`crate::EVENT_SINK`).
+pub type EventSink = fn(&Connection, &NewEvent) -> Result<()>;
+
 pub fn write_event(
     tx: &Transaction,
     actor: &Actor,
@@ -705,16 +721,16 @@ pub fn write_event(
             body
         ],
     )?;
-    crate::subscription::fan_out(
-        tx,
-        &actor.name,
-        tx.last_insert_rowid(),
+    let event = NewEvent {
+        id: tx.last_insert_rowid(),
         task_id,
+        actor: &actor.name,
         kind,
         from,
         to,
         body,
-    )
+    };
+    crate::EVENT_SINK(tx, &event)
 }
 
 /// Formats a block note: what blocks the task, who resolves it and how, and how

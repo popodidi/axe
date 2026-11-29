@@ -60,3 +60,9 @@ pub mod node_metrics;
 pub mod owner_views;
 pub mod project;
 pub mod runtime_views;
+
+/// Who hears task events: storage writes them (`db::write_event`) and passes
+/// each to this sink in the same transaction; subscriptions turn them into
+/// bot wakes. Bound here, at the composition root, so `db` never names its
+/// listeners.
+pub(crate) const EVENT_SINK: db::EventSink = subscription::fan_out;

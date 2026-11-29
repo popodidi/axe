@@ -715,17 +715,9 @@ fn one_line_title(title: &str) -> String {
 /// event wakes on the follow batch; other tasks keep the subscription's rules.
 /// A watch is dropped when its task is done. A bot is never told about its own
 /// actions, so handling an event cannot wake it again.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn fan_out(
-    conn: &Connection,
-    actor: &str,
-    event_id: i64,
-    task_id: i64,
-    kind: &str,
-    from: Option<&str>,
-    to: Option<&str>,
-    body: Option<&str>,
-) -> Result<()> {
+pub(crate) fn fan_out(conn: &Connection, e: &crate::db::NewEvent) -> Result<()> {
+    let (actor, event_id, task_id, kind) = (e.actor, e.id, e.task_id, e.kind);
+    let (from, to, body) = (e.from, e.to, e.body);
     let Some(event) = event_name(kind, from, to, body) else {
         return Ok(());
     };

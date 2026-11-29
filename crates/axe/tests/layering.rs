@@ -527,3 +527,31 @@ fn config_does_not_load_the_node_registry() {
         hits.join("\n  ")
     );
 }
+
+/// P8: storage writes task events but does not choose who hears them. It
+/// passes each event to the sink bound at the crate root (`lib.rs`
+/// `EVENT_SINK`); subscriptions are one listener, never named by `db.rs`.
+/// Every event goes through `db::write_event`, so no writer skips the sink.
+#[test]
+fn storage_does_not_name_its_event_listeners() {
+    let (n, hits) = count("db.rs", &["subscription"]);
+    assert_eq!(
+        n,
+        0,
+        "db.rs names subscriptions; pass events to crate::EVENT_SINK instead:\n  {}",
+        hits.join("\n  ")
+    );
+    let mut files = Vec::new();
+    src_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    let writers: Vec<_> = files
+        .iter()
+        .filter(|f| *f != "db.rs" && !count(f, &["INTO events"]).1.is_empty())
+        .collect();
+    assert!(
+        writers.is_empty(),
+        "task events written outside db::write_event skip the event sink: {writers:?}"
+    );
+}
