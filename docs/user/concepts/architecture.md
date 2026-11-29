@@ -37,9 +37,10 @@ pin); the node only applies runtime health to the result (`Dispatcher::pick`).
 A rule matches workload, repo, goal, label (the project counts), bot and
 owner; a bot sees only rules that name it. The node imports the config's
 deprecated `[defaults]`/`[[rule]]` agent lists once
-(`Config::rules_to_import`); one stored rules cannot express is the
-resolver's config layer instead (`runtime_config::ConfigLayer`), with a
-startup line saying why.
+(`Config::rules_to_import`; with `[runtimes]`, against the registry's
+runtimes). A node whose agent lists stored rules cannot express (two agent
+templates on one harness, `strategy = "round_robin"`) refuses to start and
+names the fix: drop `agents`/`strategy` and pick with `axe rule add`.
 
 **Session continuity.** Every later run resumes the first run's session with
 the agent's `resume_cmd`. A failed resume with no axe change

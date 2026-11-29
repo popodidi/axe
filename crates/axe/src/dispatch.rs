@@ -14,7 +14,7 @@ use crate::activity;
 use crate::admission::{self, Gate};
 use crate::agent_proc::{self, kill_child, kill_tree};
 pub use crate::agent_proc::{otel_resource_attributes, parse_jsonl_session, render};
-use crate::config::{Config, Prompts, SessionMode, Strategy};
+use crate::config::{Config, Prompts, SessionMode};
 use crate::db::{self, Changes, Claim, Task};
 use crate::node_metrics;
 use crate::rule::Use;
@@ -134,10 +134,6 @@ pub struct Dispatcher {
     /// The server refused bot operations (an older server); logged once.
     bots_unsupported: bool,
     drain: Option<Drain>,
-    /// Stored rules pick agents (`rule.rs`); false while the deprecated
-    /// `[defaults]`/`[[rule]]` config does (see [`Dispatcher::init_rules`]),
-    /// as the resolver's config layer ([`runtime_config::ConfigLayer`]).
-    stored_rules: bool,
     /// The runtimes runs go to, with their health (`runtime.rs`).
     runtimes: Registry,
     /// Cards to the owner not yet accepted by the server.
@@ -397,7 +393,6 @@ impl Dispatcher {
             stt_dir: crate::transcribe::default_dir(),
             bots_unsupported: false,
             drain: None,
-            stored_rules: false,
             runtimes,
             alerts: Vec::new(),
             alert_failed: false,
@@ -421,42 +416,45 @@ impl Dispatcher {
         }
     }
 
-    /// Chooses how new sessions pick their agent, once at start. The config's
-    /// `[defaults]`/`[[rule]]` agent lists are imported as stored rules the
-    /// first time (`rule::import`); from then on stored rules pick. The config
-    /// keeps picking (deprecated) when stored rules cannot express it
-    /// ([`Config::rules_to_import`]) or the server has no rules.
-    fn init_rules(&mut self) {
-        let rules = match self.cfg.rules_to_import() {
+    /// Imports the config's `[defaults]`/`[[rule]]` agent lists as stored
+    /// rules the first time (`rule::import`), once at start; stored rules
+    /// pick every agent. A config that sets agent lists stored rules cannot
+    /// express ([`Config::rules_to_import`]; with `[runtimes]`, the
+    /// registry's runtimes back the agents) refuses to start, naming the fix.
+    pub fn init_rules(&mut self) -> Result<()> {
+        let rules = match self.runtimes.managed {
+            true => self
+                .cfg
+                .rules_to_import_with(&|a| self.runtimes.sole_harness(a)),
+            false => self.cfg.rules_to_import(),
+        };
+        let rules = match rules {
             Ok(r) => r,
-            Err(reason) => {
-                eprintln!(
-                    "axe node: agents picked by the deprecated [defaults]/[[rule]] config: \
-                     stored rules cannot express it ({reason})"
-                );
-                return;
-            }
+            Err(reason) if self.cfg.sets_legacy_selection() => anyhow::bail!(
+                "axe node: refusing to start: the [defaults]/[[rule]] agent lists cannot be \
+                 imported as stored rules ({reason}); fix: remove `agents` and `strategy` from \
+                 [defaults] and [[rule]] in the node config and pick with `axe rule add`, or \
+                 give each listed agent a harness no other runtime shares"
+            ),
+            // The built-in list: no stored rule, so the default harness picks.
+            Err(_) => return Ok(()),
         };
         let body = json!({"rules":rules,"source":"dispatcher config [defaults]/[[rule]]"});
-        match self.store.request::<Value>("rule_import", body) {
-            Ok(v) => {
-                self.stored_rules = true;
-                if v["already"] != true {
-                    eprintln!("axe node: imported config rules once: {v}");
-                }
-                eprintln!("axe node: agents picked by stored rules (axe rule list)");
-                if self.cfg.sets_legacy_selection() {
-                    eprintln!(
-                        "axe node: [defaults] and [[rule]] agents/strategy are deprecated \
-                         and no longer pick agents; edit selection with axe rule"
-                    );
-                }
-            }
-            Err(e) => eprintln!(
-                "axe node: stored rules unavailable ({e:#}); agents picked by the \
-                 deprecated [defaults]/[[rule]] config"
-            ),
+        let v = self
+            .store
+            .request::<Value>("rule_import", body)
+            .context("axe node: import the config's agent lists as stored rules")?;
+        if v["already"] != true {
+            eprintln!("axe node: imported config rules once: {v}");
         }
+        eprintln!("axe node: agents picked by stored rules (axe rule list)");
+        if self.cfg.sets_legacy_selection() {
+            eprintln!(
+                "axe node: [defaults] and [[rule]] agents/strategy are deprecated \
+                 and no longer pick agents; edit selection with axe rule"
+            );
+        }
+        Ok(())
     }
 
     /// Live task and bot runs of runtime `name`.
@@ -510,46 +508,13 @@ impl Dispatcher {
     /// The resolved config's stored layers for a task or bot
     /// (`runtime_layers`), resolved with this node's limits for `project`.
     fn runtime_config(&self, subject: Value, project: &str) -> Result<RuntimeConfig> {
-        let mut layers = self
+        let layers = self
             .store
             .request::<runtime_config::Layers>("runtime_layers", subject)?;
-        if !self.stored_rules {
-            // The deprecated config picks instead of stored rules.
-            layers.rule = None;
-        }
         Ok(RuntimeConfig::resolve(
             &layers,
             runtime_config::Limits::of(&self.cfg, project),
         ))
-    }
-
-    /// A task's layers on a node whose config picks (`stored_rules` false):
-    /// its pin and the config's agent list for `project`, at the
-    /// round-robin cursor when that list is the one that picks (no resume,
-    /// no pin), exactly as before stored rules.
-    fn config_layers(
-        &self,
-        project: &str,
-        task_agent: Option<String>,
-        cursor: bool,
-    ) -> Result<runtime_config::Layers> {
-        let res = self.cfg.resolve(project);
-        let index = match res.strategy {
-            Strategy::RoundRobin if cursor && task_agent.is_none() => self.store.request::<usize>(
-                "round_robin",
-                json!({"rule":res.rule_key,"len":res.agents.len()}),
-            )?,
-            _ => 0,
-        };
-        Ok(runtime_config::Layers {
-            task_agent,
-            config: Some(runtime_config::ConfigLayer {
-                agents: res.agents,
-                index,
-                rule_key: res.rule_key,
-            }),
-            ..Default::default()
-        })
     }
 
     /// Applies runtime health to a resolved config, the node's only part in
@@ -1043,7 +1008,7 @@ impl Dispatcher {
     }
 
     pub fn run(&mut self, once: bool, stop: Arc<AtomicBool>) -> Result<()> {
-        self.init_rules();
+        self.init_rules()?;
         let bots = self
             .cfg
             .pool_bots()
@@ -1331,13 +1296,7 @@ impl Dispatcher {
             };
             rt.filter(|_| fallback.is_none()).map(|r| r.name.clone())
         });
-        let config = match self.stored_rules {
-            true => self.runtime_config(json!({"task":task.id}), project)?,
-            false => RuntimeConfig::resolve(
-                &self.config_layers(project, task.agent.clone(), resume_on.is_none())?,
-                limits,
-            ),
-        };
+        let config = self.runtime_config(json!({"task":task.id}), project)?;
         let picked = if let Some(name) = resume_on {
             // The stored session resumes on its own runtime, with the model
             // and effort the rule gives that runtime's harness.
@@ -1592,12 +1551,9 @@ impl Dispatcher {
             body["runtime"] = json!(rt.name);
             body["harness"] = json!(rt.harness);
         }
-        // With stored rules or runtimes, the task carries the runtime it ran
-        // on as a `runtime:<name>` label.
+        // The task carries the runtime it ran on as a `runtime:<name>` label.
         let label = format!("runtime:{agent_name}");
-        let label = ((self.stored_rules || self.runtimes.managed)
-            && db::validate_name("label", &label).is_ok())
-        .then_some(label);
+        let label = db::validate_name("label", &label).is_ok().then_some(label);
         let run_id=self.store.request::<i64>("prepare",json!({"task":task.id,"claim":claim,"agent":agent_name,"mode":mode,"session_id":session_id,"log":log_path,"session":session,"event":body,"label":label}))?;
         self.store.log(run_id, log_path.clone(), false)?;
         let mut child = match command.spawn() {
@@ -1721,19 +1677,9 @@ impl Dispatcher {
             let pinned = |a: &String| self.runtimes.resolve(a).map(|r| r.name.clone());
             let pick = match &task.agent {
                 Some(a) if pinned(a).as_ref() != Some(&run.pick.agent) => {
-                    // As before: labelled `task agent`, without the
-                    // deprecated config's list.
-                    let picked = match self.stored_rules {
-                        true => self.runtime_config(json!({"task":task.id}), &task.project),
-                        false => Ok(RuntimeConfig::resolve(
-                            &runtime_config::Layers {
-                                task_agent: Some(a.clone()),
-                                ..Default::default()
-                            },
-                            runtime_config::Limits::of(&self.cfg, &task.project),
-                        )),
-                    }
-                    .map(|c| self.pick(&c, false));
+                    let picked = self
+                        .runtime_config(json!({"task":task.id}), &task.project)
+                        .map(|c| self.pick(&c, false));
                     match picked? {
                         Ok(p) => Pick {
                             profile: run.pick.profile.clone(),

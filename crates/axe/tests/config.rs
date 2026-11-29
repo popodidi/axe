@@ -36,7 +36,7 @@ fn missing_file_uses_builtin_defaults() {
         SessionMode::Preset
     );
     let r = cfg.resolve("orchid");
-    assert_eq!((r.agents, r.max_runs), (vec!["claude".to_string()], 6));
+    assert_eq!(r.max_runs, 6);
     assert_eq!(r.max_resumes, None);
     assert_eq!(cfg.pool_total(), 1);
 }
@@ -82,23 +82,13 @@ fn project_rules_override_catch_all_rules_fieldwise() {
     let cfg = Config::parse(CFG).unwrap();
 
     // Catch-all rule only.
-    let r = cfg.resolve("orchid");
-    assert_eq!(r.agents, ["claude", "codex"]);
-    assert_eq!(r.strategy, Strategy::RoundRobin);
-    assert_eq!(r.max_runs, 6);
-    assert_eq!(r.rule_key, "project=*");
+    assert_eq!(cfg.resolve("orchid").max_runs, 6);
 
-    // The project rule wins agents even though the catch-all comes later in the
-    // file; strategy falls back to the catch-all; the last project rule wins max_runs.
-    let r = cfg.resolve("ivy-ops");
-    assert_eq!(r.agents, ["codex"]);
-    assert_eq!(r.strategy, Strategy::RoundRobin);
-    assert_eq!(r.max_runs, 4);
-    assert_eq!(r.rule_key, "project=ivy-ops");
+    // The last project rule wins max_runs.
+    assert_eq!(cfg.resolve("ivy-ops").max_runs, 4);
 
     // No rules: defaults.
-    let r = Config::default().resolve("fern");
-    assert_eq!((r.rule_key.as_str(), r.max_runs), ("defaults", 6));
+    assert_eq!(Config::default().resolve("fern").max_runs, 6);
 }
 
 #[test]

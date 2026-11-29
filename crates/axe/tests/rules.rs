@@ -3,7 +3,6 @@
 //! model and effort arguments, the runtime label, and the edit log.
 mod common;
 
-use axe::config::Config;
 use axe::db;
 use common::{Server, TOKEN};
 use serde_json::Value;
@@ -98,7 +97,6 @@ max_runs = 3
 "#
     );
     let cfg_path = config(d.path(), &["a", "b", "c", "d"], &toml);
-    let cfg = Config::load(&cfg_path).unwrap();
     let s = Server::start_with(d.path(), &cfg_path, Some(TOKEN), &[], &[]);
     let tasks: Vec<(&str, i64)> = ["a", "b", "c", "d"]
         .into_iter()
@@ -110,9 +108,12 @@ max_runs = 3
 
     // Every task runs on the agent the config would have picked.
     for (project, id) in &tasks {
-        let want = &cfg.resolve(project).agents[0];
+        let want = match *project {
+            "b" => "codex",
+            _ => "claude",
+        };
         let start = &starts(&s, *id)[0];
-        assert_eq!(start["agent"], want.as_str(), "project {project}: {start}");
+        assert_eq!(start["agent"], want, "project {project}: {start}");
         assert!(
             start["rule"].as_str().unwrap().starts_with("rule:"),
             "{start}"
@@ -176,11 +177,14 @@ max_runs = 3
     assert_eq!(axe::rule::select(&stored, &bot), None);
 }
 
+/// The legacy config path is gone (P9): a node whose `[defaults]`/`[[rule]]`
+/// agent lists stored rules cannot express refuses to start, names the fix
+/// and claims nothing.
 #[test]
-fn config_that_rules_cannot_express_keeps_picking() {
-    let d = tempfile::tempdir().unwrap();
-    // Two agents share one harness: a harness-only rule cannot tell them apart.
-    let toml = format!(
+fn config_that_rules_cannot_express_refuses_to_start() {
+    // Two agents share one harness: a harness-only rule cannot tell them
+    // apart; a round-robin list has no stored-rule equivalent.
+    let shared = format!(
         r#"{AGENTS}
 [agents.other]
 cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
@@ -191,20 +195,35 @@ match = {{ project = "a" }}
 agents = ["other"]
 "#
     );
-    let cfg = config(d.path(), &["a"], &toml);
-    let s = Server::start_with(d.path(), &cfg, Some(TOKEN), &[], &[]);
-    let id = add(&s, &["--project", "a"]);
-    let stderr = dispatch_once(&s);
-    assert!(
-        stderr.contains("deprecated [defaults]/[[rule]] config"),
-        "{stderr}"
+    let round_robin = format!(
+        r#"{AGENTS}
+[defaults]
+agents = ["claude", "codex"]
+strategy = "round_robin"
+"#
     );
-    assert!(stderr.contains("share harness claude-code"), "{stderr}");
-    assert_eq!(starts(&s, id)[0]["agent"], "other");
-    assert_eq!(starts(&s, id)[0]["rule"], "project=a");
-    assert!(rules(&s).is_empty());
-    let t = db::get_task(&db::open(&s.db).unwrap(), id).unwrap();
-    assert!(t.labels.is_empty(), "no runtime label on the config path");
+    for (toml, reason) in [
+        (shared, "share harness claude-code"),
+        (round_robin, "[defaults] uses strategy round_robin"),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = config(d.path(), &["a"], &toml);
+        let s = Server::start_with(d.path(), &cfg, Some(TOKEN), &[], &[]);
+        let id = add(&s, &["--project", "a"]);
+        let out = s.dispatcher(&["--once"], &[]).wait();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{stderr}");
+        assert!(stderr.contains("refusing to start"), "{stderr}");
+        assert!(stderr.contains(reason), "{stderr}");
+        assert!(
+            stderr.contains("remove `agents` and `strategy` from [defaults] and [[rule]]"),
+            "{stderr}"
+        );
+        assert!(starts(&s, id).is_empty());
+        assert!(rules(&s).is_empty());
+        let t = db::get_task(&db::open(&s.db).unwrap(), id).unwrap();
+        assert_eq!((t.state.as_str(), t.runs), ("pending", 0));
+    }
 }
 
 #[test]

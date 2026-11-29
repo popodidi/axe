@@ -49,6 +49,7 @@ total=2
 [defaults]
 agents=["fixture"]
 [agents.fixture]
+harness = "codex"
 cmd=["python3",{script:?}]
 "#,
             dir = dir.to_str().unwrap(),

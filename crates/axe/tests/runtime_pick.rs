@@ -673,3 +673,103 @@ fn bot_args_come_from_the_resolver() {
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
+
+/// A node with `[runtimes]` imports its config's agent lists against the
+/// registry, not the `[agents.*]` templates (P9): a `stub` template that
+/// shares claude-code but backs no runtime does not stop the import (the
+/// pilot VMs' config); a runtime of another template on that harness makes
+/// a node that sets agent lists refuse to start.
+#[test]
+fn managed_nodes_import_agent_lists_against_their_runtimes() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for stub_runtime in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let fake = bin.join("claude");
+        std::fs::write(&fake, FAKE).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut runtimes = vec![("claude", "claude")];
+        if stub_runtime {
+            runtimes.push(("stub-1", "stub"));
+        }
+        for (name, agent) in &runtimes {
+            let rt = dir.join("runtimes").join(name);
+            std::fs::create_dir_all(rt.join("home")).unwrap();
+            std::fs::write(
+                rt.join("runtime.toml"),
+                format!(
+                    "harness = \"claude-code\"\nagent = \"{agent}\"\nlogin_dir = \"{}\"\nprobe = []\n",
+                    rt.join("home").display()
+                ),
+            )
+            .unwrap();
+            std::fs::write(rt.join("state.json"), json!({"state":"ok"}).to_string()).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("ws").join("a")).unwrap();
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        let cfg = format!(
+            r#"
+workspace_root = "{ws}"
+log_dir = "{logs}"
+[runtimes]
+dir = "{runtimes}"
+[defaults]
+agents = ["claude"]
+strategy = "fixed"
+[agents.claude]
+cmd = ["{bin}/claude", "-p", "{{prompt}}"]
+session = "none"
+harness = "claude-code"
+[agents.stub]
+cmd = ["sh", "-c", "exit 0"]
+harness = "claude-code"
+[[rule]]
+match = {{ project = "a" }}
+agents = ["claude"]
+"#,
+            ws = dir.join("ws").display(),
+            logs = dir.join("logs").display(),
+            runtimes = dir.join("runtimes").display(),
+            bin = bin.display(),
+        );
+        let path = dir.join("config.toml");
+        std::fs::write(&path, cfg).unwrap();
+        let srv = Server::start_with(dir, &path, Some(TOKEN), &[], &[]);
+        let id: i64 = srv
+            .ok(&["task", "add", "--project", "a", "--title", "t"])
+            .trim()
+            .parse()
+            .unwrap();
+        let out = dir.join("out").display().to_string();
+        let o = srv.dispatcher(&["--once"], &[("PICK_OUT", &out)]).wait();
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        let t = db::get_task(&db::open(&srv.db).unwrap(), id).unwrap();
+        if stub_runtime {
+            assert!(!o.status.success(), "{stderr}");
+            assert!(stderr.contains("refusing to start"), "{stderr}");
+            assert!(
+                stderr.contains("share harness claude-code with other agent templates"),
+                "{stderr}"
+            );
+            assert_eq!((t.state.as_str(), t.runs), ("pending", 0));
+        } else {
+            assert!(o.status.success(), "{stderr}");
+            assert!(stderr.contains("agents picked by stored rules"), "{stderr}");
+            assert_eq!(t.state, "done");
+            let c = db::open(&srv.db).unwrap();
+            let start: Value = db::events(&c, id)
+                .unwrap()
+                .into_iter()
+                .find(|e| e.kind == "run_start")
+                .map(|e| serde_json::from_str(e.body.as_deref().unwrap()).unwrap())
+                .unwrap();
+            assert_eq!(start["agent"], "claude");
+            assert!(
+                start["rule"].as_str().unwrap().starts_with("rule:"),
+                "{start}"
+            );
+        }
+    }
+}

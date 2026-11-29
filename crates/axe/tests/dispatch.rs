@@ -26,7 +26,11 @@ poll_seconds = 1
 [pool]
 total = 4
 
+[defaults]
+agents = ["good"]
+
 [agents.good]
+harness = "codex"
 cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done --note \"built in $PWD\"", "{{prompt}}"]
 
 [agents.bad]
@@ -35,22 +39,6 @@ cmd = ["sh", "-c", "exit 3"]
 [agents.codexish]
 cmd = ["sh", "-c", "echo 'noise'; echo '{{\"type\":\"thread.started\",\"thread_id\":\"th-1\"}}'"]
 session = "jsonl:thread_id"
-
-[[rule]]
-match = {{ project = "a" }}
-agents = ["good"]
-
-[[rule]]
-match = {{ project = "b" }}
-agents = ["bad"]
-
-[[rule]]
-match = {{ project = "c" }}
-agents = ["codexish"]
-
-[[rule]]
-match = {{ project = "missing" }}
-agents = ["good"]
 "#,
         ws = ws.display(),
         logs = dir.join("logs").display(),
@@ -69,12 +57,24 @@ fn run_dispatch_once(dir: &Path, db_path: &Path, cfg: &Path) {
     assert!(out.status.success(), "{out:?}");
 }
 
+/// A pending task in `project`; tasks in `b` and `c` pin `write_config`'s
+/// `bad` and `codexish` agents, the rest run on its default `good`.
 fn add(conn: &mut rusqlite::Connection, project: &str) -> i64 {
+    let agent = match project {
+        "b" => Some("bad"),
+        "c" => Some("codexish"),
+        _ => None,
+    };
+    add_pinned(conn, project, agent)
+}
+
+/// A pending task in `project` pinned to `agent`.
+fn add_pinned(conn: &mut rusqlite::Connection, project: &str, agent: Option<&str>) -> i64 {
     db::add_task(
         conn,
         &Actor::new("human"),
         &NewTask {
-            agent: None,
+            agent,
             project,
             title: "do it",
             detail: "Outcome: x",
@@ -109,20 +109,21 @@ fn dispatch_once_runs_agents_and_blocks_silent_exits() {
         [
             "created",
             "claimed",
+            "labels",
             "run_start",
             "state",
             "note",
             "run_end"
         ]
     );
-    let state_ev = &ev[3];
+    let state_ev = &ev[4];
     assert_eq!(state_ev.actor, "agent");
     assert!(state_ev.session.is_some());
-    let note = ev[4].body.as_deref().unwrap();
+    let note = ev[5].body.as_deref().unwrap();
     assert!(note.ends_with(&format!("/ws/.runs/task-{good}")), "{note}");
-    let start: serde_json::Value = serde_json::from_str(ev[2].body.as_deref().unwrap()).unwrap();
+    let start: serde_json::Value = serde_json::from_str(ev[3].body.as_deref().unwrap()).unwrap();
     assert_eq!(start["agent"], "good");
-    assert_eq!(start["rule"], "project=a");
+    assert_eq!(start["rule"], "rule:1 (default)");
     let prompt_file = start["prompt_file"].as_str().unwrap();
     assert!(Path::new(prompt_file).ends_with(format!("logs/{good}-1.prompt.md")));
     let prompt = std::fs::read_to_string(prompt_file).unwrap();
@@ -140,7 +141,7 @@ fn dispatch_once_runs_agents_and_blocks_silent_exits() {
         .collect();
     assert_eq!(cmd.last().copied(), Some(prompt.as_str()));
     assert_eq!(&cmd[..2], ["sh", "-c"]);
-    let end: serde_json::Value = serde_json::from_str(ev[5].body.as_deref().unwrap()).unwrap();
+    let end: serde_json::Value = serde_json::from_str(ev[6].body.as_deref().unwrap()).unwrap();
     assert_eq!(end["exit_code"], 0);
     assert!(Path::new(end["log"].as_str().unwrap()).ends_with(format!("{good}-1.log")));
 
@@ -153,6 +154,7 @@ fn dispatch_once_runs_agents_and_blocks_silent_exits() {
         [
             "created",
             "claimed",
+            "labels",
             "run_start",
             "run_end",
             "state",
@@ -161,7 +163,7 @@ fn dispatch_once_runs_agents_and_blocks_silent_exits() {
         ]
     );
     assert_eq!(
-        ev[6].body.as_deref(),
+        ev[7].body.as_deref(),
         Some(&*format!("blocked: session exited without updating task (exit 3)\nresolver: ops: inspect the run log and fix the cause\nresume: axe task set {bad} --state pending"))
     );
 
@@ -305,11 +307,11 @@ fn session_config(dir: &Path, extra: &str, fail: bool) -> std::path::PathBuf {
 workspace_root = "{}/ws"
 log_dir = "{}/logs"
 [defaults]
-agents = ["first", "second"]
-strategy = "round_robin"
+agents = ["first"]
 max_runs = 20
 {extra}
 [agents.first]
+harness = "codex"
 cmd = {fresh}
 resume_cmd = {resume}
 session = "preset"
@@ -436,10 +438,10 @@ fn task_resumes_its_one_session_across_runs() {
     let stored = db::session(&conn, id).unwrap().unwrap();
     assert_eq!(stored.session_id, session.session_id);
     assert_eq!(stored.resume_count, 3);
-    // Resuming did not advance the cursor: the next fresh task picks second.
+    // The next fresh task goes to the stored rule's harness again.
     let other = add(&mut conn, "a");
     run_dispatch_once(dir.path(), &path, &cfg);
-    assert_eq!(starts(&conn, other)[0]["agent"], "second");
+    assert_eq!(starts(&conn, other)[0]["agent"], "first");
 }
 
 #[test]
@@ -575,8 +577,11 @@ fn removed_agent_and_missing_resume_template_fall_back() {
             let end = text.find("[agents.second]").unwrap();
             format!(
                 "{}{}",
-                text[..start].replace("[\"first\", \"second\"]", "[\"second\"]"),
-                &text[end..]
+                text[..start].replace("[\"first\"]", "[\"second\"]"),
+                text[end..].replace(
+                    "[agents.second]\n",
+                    "[agents.second]\nharness = \"codex\"\n"
+                )
             )
         } else {
             text.lines()
@@ -701,6 +706,7 @@ poll_seconds = 1
 [defaults]
 agents = ["rec"]
 [agents.rec]
+harness = "codex"
 cmd = {fresh}
 resume_cmd = {resume}
 session = "preset"
@@ -878,16 +884,13 @@ workspace_root = "{ws}"
 log_dir = "{logs}"
 [pool]
 total = 2
+[defaults]
+agents = ["hang"]
 [agents.hang]
+harness = "codex"
 cmd = ["sh", "-c", "sleep 30"]
 [agents.bad]
 cmd = ["sh", "-c", "exit 4"]
-[[rule]]
-match = {{ project = "a" }}
-agents = ["hang"]
-[[rule]]
-match = {{ project = "b" }}
-agents = ["bad"]
 "#,
             ws = ws.display(),
             logs = dir.path().join("logs").display(),
@@ -1035,19 +1038,16 @@ workspace_root = "{ws}"
 log_dir = "{logs}"
 [pool]
 total = 2
+[defaults]
+agents = ["outage"]
 [agents.outage]
+harness = "codex"
 cmd = ["sh", "-c", {outage}, "{{session_id}}", "{{prompt}}"]
 resume_cmd = ["sh", "-c", {outage}, "{{session_id}}", "{{prompt}}"]
 session = "preset"
 [agents.bad_request]
 cmd = ["sh", "-c", {bad_request}, "{{session_id}}", "{{prompt}}"]
 session = "preset"
-[[rule]]
-match = {{ project = "a" }}
-agents = ["outage"]
-[[rule]]
-match = {{ project = "b" }}
-agents = ["bad_request"]
 "#,
             ws = ws.display(),
             logs = dir.path().join("logs").display(),
@@ -1059,7 +1059,7 @@ agents = ["bad_request"]
     let path = dir.path().join("t.db");
     let mut conn = db::open(&path).unwrap();
     let id = add(&mut conn, "a");
-    let real = add(&mut conn, "b");
+    let real = add_pinned(&mut conn, "b", Some("bad_request"));
     run_dispatch_once(dir.path(), &path, &config);
 
     let t = db::get_task(&conn, id).unwrap();
@@ -1206,17 +1206,20 @@ fn quota_and_auth_failures_retry_without_escalating_and_task_errors_escalate() {
     ] {
         std::fs::create_dir_all(ws.join(project)).unwrap();
         cfg.push_str(&agent(name, fixture, session));
-        cfg.push_str(&format!(
-            "[[rule]]\nmatch = {{ project = \"{project}\" }}\nagents = [\"{name}\"]\n"
-        ));
     }
+    // Project a runs on the default list; b and c pin their agents.
+    cfg = cfg.replace(
+        "[agents.claude_quota]\n",
+        "[agents.claude_quota]\nharness = \"codex\"\n",
+    );
+    cfg.push_str("[defaults]\nagents = [\"claude_quota\"]\n");
     let config = dir.path().join("config.toml");
     std::fs::write(&config, cfg).unwrap();
     let path = dir.path().join("t.db");
     let mut conn = db::open(&path).unwrap();
     let quota = add(&mut conn, "a");
-    let auth = add(&mut conn, "b");
-    let real = add(&mut conn, "c");
+    let auth = add_pinned(&mut conn, "b", Some("codex_auth"));
+    let real = add_pinned(&mut conn, "c", Some("codex_error"));
     run_dispatch_once(dir.path(), &path, &config);
 
     for (id, class) in [(quota, "quota_exhausted"), (auth, "auth_invalid")] {

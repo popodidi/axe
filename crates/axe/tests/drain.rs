@@ -50,6 +50,7 @@ total=3
 [defaults]
 agents=["fixture"]
 [agents.fixture]
+harness = "codex"
 session="preset"
 cmd=["sh",{script:?},"--session-id","{{session_id}}","{{prompt}}"]
 resume_cmd=["sh",{script:?},"--resume","{{session_id}}","{{prompt}}"]

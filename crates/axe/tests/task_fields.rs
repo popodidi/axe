@@ -246,6 +246,7 @@ poll_seconds = 1
 [defaults]
 agents = ["rec"]
 [agents.rec]
+harness = "codex"
 cmd = ["sh", "{script}"]
 session = "none"
 [worktrees]
@@ -528,7 +529,7 @@ fn run_workspace_indexes_attached_docs_by_precedence() {
     );
     assert!(
         text.starts_with(
-            "scopes (most specific first): repo:one, owner:bot:b, label:proj, label:z, global\n"
+            "scopes (most specific first): repo:one, owner:bot:b, label:proj, label:z, label:runtime:rec, global\n"
         ),
         "{text}"
     );

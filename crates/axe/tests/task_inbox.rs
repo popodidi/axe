@@ -35,14 +35,11 @@ poll_seconds = 1
 
 [worktrees]
 
-[agents.fake]
+[agents.claude]
 cmd = ["sh", "-c", {agent}, "fake", "{{prompt}}"]
 session = "preset"
 harness = "claude-code"
 
-[[rule]]
-match = {{ project = "a" }}
-agents = ["fake"]
 "#,
         ws = ws.display(),
         logs = dir.join("logs").display(),

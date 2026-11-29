@@ -183,6 +183,7 @@ poll_seconds=1
 [defaults]
 agents=["fixture"]
 [agents.fixture]
+harness = "codex"
 cmd=["sh","-c","echo first; sleep 2; echo second"]
 "#,
             ws = worker.to_str().unwrap(),
@@ -230,6 +231,7 @@ poll_seconds=1
 [defaults]
 agents=["fixture"]
 [agents.fixture]
+harness = "codex"
 cmd=["sh","-c","sleep 3"]
 "#,
             ws = worker.to_str().unwrap(),

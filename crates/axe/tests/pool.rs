@@ -80,7 +80,11 @@ fn admissions(conn: &rusqlite::Connection) -> Vec<i64> {
 
 #[test]
 fn dispatcher_admits_oldest_ready_tasks_up_to_pool_total() {
-    let (env, cfg) = env(3, "[agents.run]\ncmd = [\"sh\", \"-c\", \"sleep 1\"]", "");
+    let (env, cfg) = env(
+        3,
+        "[agents.run]\nharness = \"codex\"\ncmd = [\"sh\", \"-c\", \"sleep 1\"]",
+        "",
+    );
     let mut conn = db::open(&env.db).unwrap();
     let a0 = add(&mut conn, "a", "pending");
     // Ineligible work: a hold, and a task waiting on a prerequisite.
@@ -132,14 +136,16 @@ fn live_dispatcher_refills_a_freed_slot_with_the_oldest_ready_task() {
         3,
         r#"
 [agents.run]
+harness = "codex"
 cmd = ["sh", "-c", "sleep 60"]
-[agents.quick]
+[agents.claude]
+harness = "claude-code"
 cmd = ["sh", "-c", "while [ ! -e ../../go ]; do sleep 0.1; done"]
 "#,
         r#"
 [[rule]]
 match = { project = "quick" }
-agents = ["quick"]
+agents = ["claude"]
 "#,
     );
     let mut conn = db::open(&env.db).unwrap();

@@ -41,22 +41,6 @@ pub struct Layers {
     /// A task's agent pin (`axe task add --agent`).
     #[serde(default)]
     pub task_agent: Option<String>,
-    /// The node config's agent list, only on a node whose config could not
-    /// be imported as stored rules (`Dispatcher::init_rules`); stored rules
-    /// do not apply then.
-    #[serde(default)]
-    pub config: Option<ConfigLayer>,
-}
-
-/// A project's `[defaults]`/`[[rule]]` agent list from the node config
-/// (`Config::resolve`) and the agent it picks: `agents[index]`, the
-/// round-robin cursor (the `round_robin` operation) or 0 for a fixed list.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConfigLayer {
-    pub agents: Vec<String>,
-    pub index: usize,
-    /// The config rule that supplied `agents` (`defaults`, `project=x`).
-    pub rule_key: String,
 }
 
 impl Layers {
@@ -68,7 +52,6 @@ impl Layers {
             rule: crate::rule::select(&rules, &subject).cloned(),
             bot: None,
             task_agent: crate::db::get_task(conn, id)?.agent,
-            config: None,
         })
     }
 
@@ -86,7 +69,6 @@ impl Layers {
                 backup: b.backup,
             }),
             task_agent: None,
-            config: None,
         })
     }
 }
@@ -170,15 +152,11 @@ fn default_uses() -> Vec<Use> {
 
 impl RuntimeConfig {
     /// Merges the layers, most specific last: default -> project (`limits`,
-    /// `l.rule`, or the node config's list `l.config`) -> bot -> task.
+    /// `l.rule`) -> bot -> task.
     pub fn resolve(l: &Layers, limits: Limits) -> RuntimeConfig {
-        // Default and project. The config layer stands in for stored rules
-        // on a node that could not import them.
-        let rule = l.rule.as_ref().filter(|_| l.config.is_none());
-        let rule_key = match &l.config {
-            Some(cl) => cl.rule_key.clone(),
-            None => rule.map_or("no rule".to_string(), Rule::key),
-        };
+        // Default and project.
+        let rule = l.rule.as_ref();
+        let rule_key = rule.map_or("no rule".to_string(), Rule::key);
         let mut c = RuntimeConfig {
             runtime: None,
             backup: None,
@@ -190,9 +168,6 @@ impl RuntimeConfig {
             max_resumes: limits.max_resumes,
             transcribe_voice: limits.transcribe_voice.unwrap_or(true),
         };
-        if let Some(cl) = &l.config {
-            c.runtime = cl.agents.get(cl.index % cl.agents.len().max(1)).cloned();
-        }
         // Bot.
         if let Some(b) = &l.bot {
             let primary = match b.primary.trim() {
@@ -203,13 +178,10 @@ impl RuntimeConfig {
             c.backup = b.backup.clone();
             c.why = "bot primary".into();
         }
-        // Task: its pin beats the config's list too, labelled there with the
-        // config rule, as before stored rules.
+        // Task.
         if let Some(a) = &l.task_agent {
             c.runtime = Some(a.clone());
-            if l.config.is_none() {
-                c.why = "task agent".into();
-            }
+            c.why = "task agent".into();
         }
         c
     }
@@ -362,34 +334,6 @@ mod tests {
             assert_eq!(c.with("codex"), r.with_codex, "{}", r.name);
             assert_eq!(c.max_runs, 6, "{}", r.name);
         }
-        // The node config's list (a config stored rules cannot express):
-        // its agent at the cursor, labelled with the config rule; a pin
-        // beats it with the same label; stored rules do not apply.
-        let cl = ConfigLayer {
-            agents: vec!["a".into(), "b".into()],
-            index: 3,
-            rule_key: "project=x".into(),
-        };
-        let l = Layers {
-            rule: Some(rule(5, "codex")),
-            config: Some(cl.clone()),
-            ..Default::default()
-        };
-        let c = RuntimeConfig::resolve(&l, LIMITS);
-        assert_eq!(
-            (c.runtime.as_deref(), c.why.as_str(), c.with("codex")),
-            (Some("b"), "project=x", None)
-        );
-        let l = Layers {
-            task_agent: Some("pinned".into()),
-            config: Some(cl),
-            ..Default::default()
-        };
-        let c = RuntimeConfig::resolve(&l, LIMITS);
-        assert_eq!(
-            (c.runtime.as_deref(), c.why.as_str()),
-            (Some("pinned"), "project=x")
-        );
         let b = RuntimeConfig::resolve(
             &Layers {
                 bot: Some(bot("codex-1", Some("claude-1"))),

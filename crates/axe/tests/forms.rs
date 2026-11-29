@@ -32,6 +32,7 @@ poll_seconds = 1
 agents = ["run"]
 max_runs = 3
 [agents.run]
+harness = "codex"
 cmd = ["sh", "-c", "printf '%s|%s' \"$AXE_SECRETS_DIR\" \"$DEPLOY_TOKEN\" > {out}"]
 "#,
             ws = ws.display(),

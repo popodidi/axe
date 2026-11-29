@@ -12,8 +12,8 @@ pub enum Strategy {
 }
 
 /// `[defaults]`. `agents` and `strategy` are deprecated: stored rules pick
-/// agents (`rule.rs`) once the node has imported them
-/// ([`Config::rules_to_import`]).
+/// agents (`rule.rs`); the node imports these once at start
+/// ([`Config::rules_to_import`]) and refuses to start when it cannot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Defaults {
@@ -1101,11 +1101,7 @@ fn default_pause_wake_seconds() -> u64 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolved {
     pub max_resumes: Option<u64>,
-    pub agents: Vec<String>,
-    pub strategy: Strategy,
     pub max_runs: i64,
-    /// Round-robin cursor key: the match of the rule that supplied `agents`.
-    pub rule_key: String,
     /// `[defaults] transcribe_voice`.
     pub transcribe_voice: Option<bool>,
 }
@@ -1447,6 +1443,32 @@ impl Config {
                 .any(|r| r.agents.is_some() || r.strategy.is_some())
     }
 
+    /// Agent `a`'s harness, when it is the only `[agents.*]` template of
+    /// it (a node without `[runtimes]` runs each template as a runtime).
+    fn sole_harness(&self, a: &str) -> std::result::Result<String, String> {
+        let agent = self.agents.get(a).ok_or(format!("unknown agent {a:?}"))?;
+        let h = agent
+            .harness()
+            .ok_or(format!("agent {a:?} has no harness"))?;
+        let shared: Vec<&String> = self
+            .agents
+            .iter()
+            .filter(|(_, x)| x.harness() == Some(h))
+            .map(|(n, _)| n)
+            .collect();
+        if shared.len() > 1 {
+            return Err(format!(
+                "agents {} share harness {h}",
+                shared
+                    .iter()
+                    .map(|n| format!("{n:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        Ok(h.to_string())
+    }
+
     /// `[defaults]` and `[[rule]]` agent lists as stored rules, for the one-time
     /// import: the default rule, then one rule per `[[rule]]` with `agents`
     /// (`match.project` becomes `match.label`; its file position is its
@@ -1455,29 +1477,17 @@ impl Config {
     /// selection: an agent with no harness, an agent that is not the only
     /// agent of its harness, or a round-robin strategy.
     pub fn rules_to_import(&self) -> std::result::Result<Vec<crate::rule::NewRule>, String> {
-        let harness = |a: &str| -> std::result::Result<String, String> {
-            let agent = self.agents.get(a).ok_or(format!("unknown agent {a:?}"))?;
-            let h = agent
-                .harness()
-                .ok_or(format!("agent {a:?} has no harness"))?;
-            let shared: Vec<&String> = self
-                .agents
-                .iter()
-                .filter(|(_, x)| x.harness() == Some(h))
-                .map(|(n, _)| n)
-                .collect();
-            if shared.len() > 1 {
-                return Err(format!(
-                    "agents {} share harness {h}",
-                    shared
-                        .iter()
-                        .map(|n| format!("{n:?}"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-            Ok(h.to_string())
-        };
+        self.rules_to_import_with(&|a| self.sole_harness(a))
+    }
+
+    /// [`Config::rules_to_import`] with `harness` naming each agent's
+    /// harness, or why it has none it alone runs: on a node with `[runtimes]`
+    /// the registry's runtimes back the agents
+    /// (`runtime::Registry::sole_harness`), not the `[agents.*]` templates.
+    pub fn rules_to_import_with(
+        &self,
+        harness: &dyn Fn(&str) -> std::result::Result<String, String>,
+    ) -> std::result::Result<Vec<crate::rule::NewRule>, String> {
         let uses = |agents: &[String]| -> std::result::Result<Vec<crate::rule::Use>, String> {
             agents
                 .iter()
@@ -1528,22 +1538,12 @@ impl Config {
         let d = &self.defaults;
         let mut out = Resolved {
             max_resumes: d.max_resumes,
-            agents: d.agents.clone(),
-            strategy: d.strategy,
             max_runs: d.max_runs,
-            rule_key: "defaults".into(),
             transcribe_voice: d.transcribe_voice,
         };
         for r in rules {
             if let Some(m) = r.max_resumes {
                 out.max_resumes = Some(m);
-            }
-            if let Some(a) = &r.agents {
-                out.agents = a.clone();
-                out.rule_key = r.matcher.key();
-            }
-            if let Some(s) = r.strategy {
-                out.strategy = s;
             }
             if let Some(m) = r.max_runs {
                 out.max_runs = m;

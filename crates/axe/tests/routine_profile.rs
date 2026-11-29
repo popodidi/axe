@@ -86,9 +86,7 @@ impl Fixture {
 workspace_root = "{ws}"
 log_dir = "{logs}"
 poll_seconds = 1
-[defaults]
-agents = ["rec"]
-[agents.rec]
+[agents.claude]
 cmd = ["sh", "{script}"]
 session = "none"
 harness = "claude-code"

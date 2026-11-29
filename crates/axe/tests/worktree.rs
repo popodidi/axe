@@ -65,6 +65,7 @@ poll_seconds = 1
 [defaults]
 agents = ["rec"]
 [agents.rec]
+harness = "codex"
 cmd = ["sh", "{script}"]
 session = "none"
 [worktrees]

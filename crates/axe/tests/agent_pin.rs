@@ -18,12 +18,12 @@ cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
 resume_cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
 session = "preset"
 [agents.other]
+harness = "codex"
 cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
 resume_cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
 session = "preset"
-[[rule]]
+[defaults]
 agents = ["other"]
-strategy = "round_robin"
 "#,
             root = dir.display().to_string(),
             logs = dir.join("logs").display().to_string()
@@ -34,7 +34,7 @@ strategy = "round_robin"
 }
 
 #[test]
-fn cli_pin_overrides_round_robin_and_resume_keeps_stored_agent() {
+fn cli_pin_overrides_the_rule_and_resume_keeps_stored_agent() {
     let d = tempfile::tempdir().unwrap();
     let cfg = config(d.path());
     let s = Server::start_with(d.path(), &cfg, Some(TOKEN), &[], &[]);
@@ -53,11 +53,6 @@ fn cli_pin_overrides_round_robin_and_resume_keeps_stored_agent() {
     assert!(s.ok(&["task", "show", id]).contains("agent: pinned"));
     assert!(s.dispatcher(&["--once"], &[]).wait().status.success());
     let c = db::open(&s.db).unwrap();
-    assert_eq!(
-        c.query_row("SELECT count(*) FROM rr", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
     assert_eq!(s.get(&format!("/api/runs?task={id}"))[0]["agent"], "pinned");
     // A pre-existing session stays with its recorded agent even if the pin differs.
     c.execute("UPDATE sessions SET agent='other' WHERE task_id=?1", [id])
@@ -67,11 +62,6 @@ fn cli_pin_overrides_round_robin_and_resume_keeps_stored_agent() {
     let runs = s.get(&format!("/api/runs?task={id}"));
     assert_eq!(runs[0]["agent"], "other");
     assert_eq!(runs[0]["mode"], "resume");
-    assert_eq!(
-        c.query_row("SELECT count(*) FROM rr", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
     // A failed resume starts fresh with the task pin, not the stored agent.
     let text = std::fs::read_to_string(&cfg).unwrap();
     let (head, tail) = text.split_once("[agents.other]").unwrap();
@@ -92,11 +82,6 @@ fn cli_pin_overrides_round_robin_and_resume_keeps_stored_agent() {
     assert_eq!(
         s.get(&format!("/api/runs?task={}", unpinned.trim()))[0]["agent"],
         "other"
-    );
-    assert_eq!(
-        c.query_row("SELECT count(*) FROM rr", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
-        1
     );
 }
 

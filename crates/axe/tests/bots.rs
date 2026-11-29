@@ -64,6 +64,7 @@ bot_args = ["--system", "{{system_prompt_file}}", "--settings", "{{settings_file
 cmd = ["true"]
 
 [agents.good]
+harness = "codex"
 cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done --note \"built in $PWD\"", "{{prompt}}"]
 
 [[rule]]
@@ -1556,13 +1557,14 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
         [
             "created",
             "claimed",
+            "labels",
             "run_start",
             "state",
             "note",
             "run_end"
         ]
     );
-    assert_eq!(ev[3]["actor"], "agent");
+    assert_eq!(ev[4]["actor"], "agent");
     let task_runs: Vec<Value> = serde_json::from_value(rig.srv.get("/api/runs")).unwrap();
     assert_eq!(task_runs.len(), 1);
     assert_eq!(rig.runs().len(), 1);
