@@ -328,6 +328,37 @@ const TASK_CASES: &[TaskCase] = &[
         want: None,
     },
     TaskCase {
+        // Task 2246 (axe-willy task #1): the default rule names claude-code
+        // only, claude needs a login, codex is healthy.
+        name: "every listed runtime needs a login: another harness runs it",
+        rules: &[],
+        health: &[("claude-1", "needs_login"), ("claude-2", "needs_login")],
+        task: &["--project", "a"],
+        want: Some((
+            "codex-1",
+            "rule:1 (default) failover (claude-1 needs_login, claude-2 needs_login)",
+            &[],
+        )),
+    },
+    TaskCase {
+        name: "a failover harness runs on its own defaults, not the rule's model",
+        rules: &[&["--default", "--use", "codex:gpt-5:low"]],
+        health: &[("codex-1", "needs_login"), ("codex-2", "needs_login")],
+        task: &["--project", "a"],
+        want: Some((
+            "claude-1",
+            "rule:1 (default) failover (codex-1 needs_login, codex-2 needs_login)",
+            &[],
+        )),
+    },
+    TaskCase {
+        name: "a listed runtime whose limit lapses: the task waits, no failover",
+        rules: &[],
+        health: &[("claude-1", "needs_login"), ("claude-2", "limited")],
+        task: &["--project", "a"],
+        want: None,
+    },
+    TaskCase {
         name: "a task pin (an agent template) overrides the rule's harness list",
         rules: &[&["--default", "--use", "claude-code:opus:high"]],
         health: &[],
@@ -359,6 +390,13 @@ const TASK_CASES: &[TaskCase] = &[
         health: &[("codex-1", "limited")],
         task: &["--project", "a", "--agent", "codex"],
         want: Some(("codex-2", "task agent", &[])),
+    },
+    TaskCase {
+        name: "a pin whose harness needs a login: no failover, the task waits",
+        rules: &[],
+        health: &[("codex-1", "needs_login"), ("codex-2", "needs_login")],
+        task: &["--project", "a", "--agent", "codex"],
+        want: None,
     },
     TaskCase {
         name: "a pin with every runtime of its harness down: no run",

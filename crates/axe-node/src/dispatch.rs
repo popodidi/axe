@@ -525,7 +525,8 @@ impl Dispatcher {
     ///   runtime of the same harness;
     /// - otherwise the `use` entries in order: the first with a healthy
     ///   runtime of its harness wins, the least used such runtime (then by
-    ///   name); an entry whose runtimes are all unhealthy is skipped.
+    ///   name); an entry whose runtimes are all unhealthy is skipped; with
+    ///   none left, [`Dispatcher::failover`].
     ///
     /// The model and effort are the rule's entry for the picked harness.
     /// Bots also need bot arguments.
@@ -612,6 +613,9 @@ impl Dispatcher {
                     }
                 }
                 let tried: Vec<String> = c.uses.iter().map(Use::to_string).collect();
+                if let Some(p) = self.failover(c, &unhealthy, bot, now) {
+                    return Ok(p);
+                }
                 if !unhealthy.is_empty() {
                     return Err(NoPick::Unhealthy {
                         until: self.runtimes.next_healthy(&unhealthy, now),
@@ -628,6 +632,33 @@ impl Dispatcher {
                 )))
             }
         }
+    }
+
+    /// The last resort of a rule's pick, once no `use` entry has a healthy
+    /// runtime: when they have runtimes and none will recover on its own
+    /// (each needs a login or is disabled), the least-used healthy runtime of
+    /// another harness (then by name), on that harness's own defaults. A
+    /// limit or outage that lapses keeps the task waiting for it, and so does
+    /// a pin; a rule naming only harnesses with no runtime still escalates.
+    fn failover(&self, c: &RuntimeConfig, unhealthy: &[&str], bot: bool, now: i64) -> Option<Pick> {
+        let listed: Vec<&str> = c.uses.iter().map(|u| u.harness.as_str()).collect();
+        if unhealthy.is_empty() || self.runtimes.next_lapse(&listed, now).is_some() {
+            return None;
+        }
+        let rt = self
+            .runtimes
+            .runtimes
+            .iter()
+            .filter(|r| !listed.contains(&r.harness.as_str()))
+            .filter(|r| r.healthy(now) && self.can_run(&r.name, bot, false))
+            .min_by_key(|r| (self.in_use(&r.name), r.name.clone()))?;
+        let down = self.unhealthy_states(unhealthy, now);
+        Some(Pick {
+            agent: rt.name.clone(),
+            rule: format!("{} failover ({down})", c.rule_key),
+            with: c.with(&rt.harness),
+            profile: None,
+        })
     }
 
     /// The runtime a pin names: that runtime (or the one adopting agent
@@ -1655,7 +1686,10 @@ impl Dispatcher {
             session_id: id.clone(),
             resume_count: run.resume_count,
         });
-        let usage = crate::usage::parse_log(&run.log_path);
+        let usage = crate::usage::parse_log(
+            &run.log_path,
+            &crate::usage::codex_logins(&self.runtimes.runtimes),
+        );
         // Only a plain non-zero exit is classified; stops, drains and aborts keep their path.
         let failure = (code.is_some_and(|c| c != 0) && block_note.starts_with("session exited"))
             .then(|| crate::failure::classify(&run.log_path))

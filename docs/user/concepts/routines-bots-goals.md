@@ -68,6 +68,15 @@ Delivery statistics (`axe stats`, `flow.rs`) and run cost (`usage.rs`) are
 computed from the event log and run usage; the only recorded classifications
 are an escalation's class (`axe task escalate --class`) and a task's workload.
 
+Run usage comes from the run log. A Claude run's cost is the `costUSD` that
+Claude Code reports. A Codex run's tokens come from the running total in
+`codex exec --json`. Its model comes from the Codex session transcript in the
+runtime's login directory. Its cost is estimated from OpenAI's Standard API
+prices (`usage::openai_price`). Neither figure is what a subscription plan
+bills. A Codex run whose transcript is gone, or whose model is not in the price
+table, keeps its tokens at $0, under the model `codex` when the model is not
+known. `axe usage backfill` reads Codex transcripts from the node's runtimes.
+
 Cost covers the whole install by default: the dashboard's Cost view and a
 bot's Telegram `/cost` (last 7 days) total every bot run and task run. Their
 split by bot counts each run once, under one bot: a bot's own runs plus the

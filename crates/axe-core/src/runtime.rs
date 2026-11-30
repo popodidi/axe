@@ -851,16 +851,23 @@ impl Registry {
     /// When the earliest unhealthy runtime of `harnesses` may be healthy again
     /// (a lapsing limit, else the next login probe).
     pub fn next_healthy(&self, harnesses: &[&str], now: i64) -> i64 {
+        self.next_lapse(harnesses, now)
+            .unwrap_or(now + PROBE_EVERY.as_secs() as i64)
+    }
+
+    /// When the earliest limit or degradation of a runtime of `harnesses`
+    /// lapses on its own; `None`: none will (every unhealthy one needs a
+    /// login or is disabled), so only the owner can bring one back.
+    pub fn next_lapse(&self, harnesses: &[&str], now: i64) -> Option<i64> {
         self.runtimes
             .iter()
-            .filter(|r| harnesses.contains(&r.harness.as_str()))
+            .filter(|r| harnesses.contains(&r.harness.as_str()) && !r.disabled)
             .filter_map(|r| match r.health.state.as_str() {
                 LIMITED | DEGRADED => r.health.until,
                 _ => None,
             })
             .filter(|u| *u > now)
             .min()
-            .unwrap_or(now + PROBE_EVERY.as_secs() as i64)
     }
 
     /// Records a run's failure class on its runtime (managed registries only).

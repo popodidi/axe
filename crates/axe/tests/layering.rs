@@ -227,8 +227,8 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
     ("run_cmd", "std::fs::OpenOptions::new()", "init"),
     (
         "run_usage",
-        "None => Config::load(&config::default_path()?)?.log_dir(),",
-        "usage backfill reads local logs",
+        "let cfg = Config::load(&config::default_path()?);",
+        "usage backfill reads local logs and Codex transcripts",
     ),
 ];
 
