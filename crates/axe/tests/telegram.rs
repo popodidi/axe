@@ -1166,7 +1166,7 @@ fn network_errors_and_5xx_are_retried_and_deliver_once() {
 fn a_command_reply_survives_a_connection_reset() {
     let rig = Rig::new();
     rig.send_faults("sendMessage", &[SendFault::Reset]);
-    rig.stub.push(text_msg(100, 200, OWNER, OWNER, "/tasks"));
+    rig.stub.push(text_msg(100, 200, OWNER, OWNER, "/status"));
     wait_for("the reply", 20, || rig.sent_to(OWNER).len() == 1);
     assert_eq!(rig.stub.calls("sendMessage").len(), 2);
     assert_eq!(rig.delivered(), 1);
@@ -1184,8 +1184,7 @@ fn offset_advances_only_after_commit_and_redelivery_dedupes_across_restart() {
     let lock = rig.db();
     lock.execute_batch("BEGIN IMMEDIATE").unwrap();
     rig.stub.push(text_msg(50, 40, OWNER, OWNER, "first"));
-    rig.stub
-        .push(text_msg(51, 41, OWNER, OWNER, "/wake check CI"));
+    rig.stub.push(text_msg(51, 41, OWNER, OWNER, "second"));
     // Longer than the 5 s busy timeout: the first attempt fails and the
     // update is polled again before it commits.
     std::thread::sleep(Duration::from_millis(6500));
@@ -1209,7 +1208,7 @@ fn offset_advances_only_after_commit_and_redelivery_dedupes_across_restart() {
         unconfirmed >= 2,
         "the failed attempt re-polled without confirming"
     );
-    assert_eq!(rig.inbound().len(), 1);
+    assert_eq!(rig.inbound().len(), 2);
 
     // Restart: the stub replays both updates (never confirmed to it).
     rig.restart();
@@ -1226,20 +1225,10 @@ fn offset_advances_only_after_commit_and_redelivery_dedupes_across_restart() {
                 .any(|c| c.params["offset"].as_i64() == Some(52))
         })
     });
-    assert_eq!(rig.inbound().len(), 1, "the message is stored once");
-    assert_eq!(rig.message_wakes().len(), 1, "and wakes once");
-    let wakes: Vec<String> = rig
-        .db()
-        .prepare("SELECT body FROM bot_wakes WHERE kind='wake' AND actor='owner'")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(wakes, ["check CI"], "the /wake command dedupes by key");
+    assert_eq!(rig.inbound().len(), 2, "each message is stored once");
     assert_eq!(
         rig.stub.calls("setMessageReaction").len(),
-        1,
+        2,
         "no second ack"
     );
 }
@@ -1829,20 +1818,13 @@ fn owner_commands_are_handled_without_waking_the_bot() {
         let t = axe::remote::epoch();
         axe::schedule::add(&mut conn, &axe::db::Actor::new("t"), "cos", &sched, "w", t).unwrap();
     }
-    let cmds = [
-        "/status",
-        "/stop",
-        "/pause",
-        "/resume",
-        "/reset@cos_bot",
-        "/wake look at PR 12",
-    ];
+    let cmds = ["/status", "/stop", "/pause", "/resume", "/reset@cos_bot"];
     for (i, c) in cmds.iter().enumerate() {
         rig.stub
             .push(text_msg(100 + i as i64, 200 + i as i64, OWNER, OWNER, c));
     }
-    rig.stub.wait_confirmed(105);
-    wait_for("6 replies", 20, || rig.sent_to(OWNER).len() >= 6);
+    rig.stub.wait_confirmed(104);
+    wait_for("5 replies", 20, || rig.sent_to(OWNER).len() >= 5);
     let replies: Vec<String> = rig
         .sent_to(OWNER)
         .iter()
@@ -1868,13 +1850,12 @@ fn owner_commands_are_handled_without_waking_the_bot() {
         "{}",
         replies[4]
     );
-    assert!(replies[5].contains("queued"));
     let replied_to: Vec<i64> = rig
         .sent_to(OWNER)
         .iter()
         .map(|p| p["reply_parameters"]["message_id"].as_i64().unwrap())
         .collect();
-    assert_eq!(replied_to, [200, 201, 202, 203, 204, 205]);
+    assert_eq!(replied_to, [200, 201, 202, 203, 204]);
 
     assert!(
         rig.inbound().is_empty(),
@@ -1892,14 +1873,6 @@ fn owner_commands_are_handled_without_waking_the_bot() {
         .query_row("SELECT state FROM bots", [], |r| r.get(0))
         .unwrap();
     assert_eq!(state, "active");
-    let owner_wakes: Vec<String> = conn
-        .prepare("SELECT body FROM bot_wakes WHERE actor='owner' AND kind='wake'")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(owner_wakes, ["look at PR 12"]);
     let kinds: Vec<String> = conn
         .prepare("SELECT kind FROM bot_events WHERE actor='owner' ORDER BY id")
         .unwrap()
@@ -1907,13 +1880,13 @@ fn owner_commands_are_handled_without_waking_the_bot() {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(kinds, ["stop", "pause", "resume", "wake"]);
+    assert_eq!(kinds, ["stop", "pause", "resume"]);
     assert!(
         rig.stub.calls("setMessageReaction").is_empty(),
         "commands are answered, not acked"
     );
     // Replies are part of the conversation history.
-    assert_eq!(rig.messages().len(), 6);
+    assert_eq!(rig.messages().len(), 5);
 }
 
 #[test]
@@ -2166,9 +2139,7 @@ fn forwarded_captioned_and_foreign_commands_are_plain_messages() {
     rig.stub.push(caption);
     rig.stub
         .push(text_msg(112, 402, OWNER, OWNER, "/pause@some_other_bot"));
-    rig.stub
-        .push(text_msg(113, 403, OWNER, OWNER, "/wake private note"));
-    rig.stub.wait_confirmed(113);
+    rig.stub.wait_confirmed(112);
     let texts: Vec<String> = rig.inbound().into_iter().map(|m| m.2).collect();
     assert_eq!(texts, ["/reset", "/pause", "/pause@some_other_bot"]);
     let state: String = rig
@@ -2176,11 +2147,6 @@ fn forwarded_captioned_and_foreign_commands_are_plain_messages() {
         .query_row("SELECT state FROM bots", [], |r| r.get(0))
         .unwrap();
     assert_eq!(state, "active");
-    // The /wake note is message content: only token holders see it.
-    let public = rig.srv().get("/api/bots/cos/wakes").to_string();
-    assert!(!public.contains("private note"), "{public}");
-    let inbox = rig.srv().ok(&["bot", "inbox", "cos", "--json"]);
-    assert!(inbox.contains("private note"));
     // Very long text must go as a file.
     let file = rig.dir.path().join("huge.txt");
     std::fs::write(&file, "y\n".repeat(50_000)).unwrap();
@@ -5183,77 +5149,48 @@ fn a_renamed_bot_keeps_its_telegram_bot_across_a_restart() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("renamed to chief"));
 }
 
-/// `/tasks`, `/task N`, `/cost`, `/goals`, `/services` and `/routines`
-/// reply in HTML with links to the web pages, in the gateway like `/status` (no agent session needed), and
-/// neither wake the bot nor change anything.
+/// `/cost`, `/goals`, `/services` and `/routines` reply in HTML with links
+/// to the web pages, in the gateway like `/status` (no agent session needed),
+/// and neither wake the bot nor change anything.
 #[test]
 fn read_only_views_reply_without_waking_the_bot() {
     let rig = Rig::new();
-    let id: i64 = rig
-        .srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Ship <it>"])
-        .trim()
-        .trim_start_matches('#')
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
     let before: i64 = rig
         .db()
         .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
         .unwrap();
-    let cmds = [
-        "/tasks".to_string(),
-        format!("/task {id}"),
-        "/task".to_string(),
-        "/cost@cos_bot".to_string(),
-        "/goals".to_string(),
-        "/services".to_string(),
-        "/routines".to_string(),
-    ];
+    let cmds = ["/cost@cos_bot", "/goals", "/services", "/routines"];
     for (i, c) in cmds.iter().enumerate() {
         rig.stub
             .push(text_msg(500 + i as i64, 600 + i as i64, OWNER, OWNER, c));
     }
-    rig.stub.wait_confirmed(506);
-    wait_for("7 replies", 20, || rig.sent_to(OWNER).len() >= 7);
+    rig.stub.wait_confirmed(503);
+    wait_for("4 replies", 20, || rig.sent_to(OWNER).len() >= 4);
     let sent = rig.sent_to(OWNER);
     let text = |i: usize| sent[i]["text"].as_str().unwrap().to_string();
-    let link = format!("<a href=\"{WEB}/?task={id}\">#{id}</a>");
-    assert_eq!(
-        text(0),
-        format!("bot cos: 1 open task\n{link} queued · p · Ship &lt;it&gt;")
-    );
     assert!(
-        text(1).starts_with(&format!("{link} <b>Ship &lt;it&gt;</b>\nqueued · p")),
+        text(0) == "<b>axe cost, last 7 days: $0.00</b> · no runs",
         "{}",
-        text(1)
-    );
-    assert_eq!(text(2), "usage: /task N (a task id)");
-    assert!(
-        text(3) == "<b>axe cost, last 7 days: $0.00</b> · no runs",
-        "{}",
-        text(3)
+        text(0)
     );
     assert_eq!(
-        text(4),
+        text(1),
         format!(
             "{}\n<a href=\"{WEB}/?view=goals\">Open goals</a>",
             axe::owner_views::EMPTY_GOALS
         )
     );
     assert_eq!(
-        text(5),
+        text(2),
         format!(
             "{}\n<a href=\"{WEB}/?view=services&amp;q=cos\">Open services</a>",
             axe::owner_views::EMPTY_SERVICES
         )
     );
     assert!(
-        text(6).starts_with(axe::owner_views::EMPTY_ROUTINES),
+        text(3).starts_with(axe::owner_views::EMPTY_ROUTINES),
         "{}",
-        text(6)
+        text(3)
     );
     for (i, p) in sent.iter().enumerate() {
         assert_eq!(p["parse_mode"], "HTML", "{p}");
@@ -5932,8 +5869,7 @@ fn last_event(rig: &Rig) -> i64 {
 
 /// Contract (layering review, section 4): each owner command with an API
 /// twin records the same core action whichever way it comes in. Telegram
-/// `/stop /pause /resume /reset /wake` against `axe bot stop|pause|resume|
-/// reset|wake`.
+/// `/stop /pause /resume /reset` against `axe bot stop|pause|resume|reset`.
 #[test]
 fn owner_commands_and_their_api_twins_record_the_same_actions() {
     let live_run = |rig: &Rig| {
@@ -5948,21 +5884,12 @@ fn owner_commands_and_their_api_twins_record_the_same_actions() {
     let tg = Rig::new();
     live_run(&tg);
     let tg_from = last_event(&tg);
-    for (i, c) in [
-        "/stop",
-        "/pause",
-        "/resume",
-        "/reset",
-        "/wake look at PR 12",
-    ]
-    .iter()
-    .enumerate()
-    {
+    for (i, c) in ["/stop", "/pause", "/resume", "/reset"].iter().enumerate() {
         tg.stub
             .push(text_msg(100 + i as i64, 200 + i as i64, OWNER, OWNER, c));
     }
-    tg.stub.wait_confirmed(104);
-    wait_for("5 replies", 20, || tg.sent_to(OWNER).len() >= 5);
+    tg.stub.wait_confirmed(103);
+    wait_for("4 replies", 20, || tg.sent_to(OWNER).len() >= 4);
     // The API.
     let api = Rig::new();
     live_run(&api);
@@ -5972,7 +5899,6 @@ fn owner_commands_and_their_api_twins_record_the_same_actions() {
         &["bot", "pause", "cos"],
         &["bot", "resume", "cos"],
         &["bot", "reset", "cos"],
-        &["bot", "wake", "cos", "--now", "--note", "look at PR 12"],
     ] {
         // Like Telegram, a refused action (reset with a live run) is an
         // answer, not a change.

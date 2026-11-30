@@ -24,11 +24,9 @@ fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
-/// The read-only owner views (`/status`, `/tasks`, ...), served by
+/// The read-only owner views (`/status`, `/cost`, ...), served by
 /// Telegram and `GET /api/views/<view>`.
-pub const VIEWS: [&str; 8] = [
-    "status", "node", "tasks", "task", "cost", "goals", "services", "routines",
-];
+pub const VIEWS: [&str; 6] = ["status", "node", "cost", "goals", "services", "routines"];
 
 /// What every front end calls; the server implements it.
 pub trait Axe: Send + Sync + 'static {
@@ -139,15 +137,13 @@ pub trait Axe: Send + Sync + 'static {
         channel::open_runtime_cards(&self.db(), name)
     }
     /// One read-only owner view ([`VIEWS`]) for bot `bot`, in HTML; `arg`
-    /// is the task of `task` and the bot of `cost` (empty: the whole
-    /// install), `web` the public URL for links.
+    /// is the bot of `cost` (empty: the whole install), `web` the public URL
+    /// for links.
     fn view(&self, view: &str, bot: &str, arg: &str, web: Option<&str>) -> Result<String> {
         let conn = self.db();
         match view {
             "status" => owner_views::status(&conn, bot, now()),
             "node" => owner_views::node(&conn, web, now()),
-            "tasks" => owner_views::tasks(&conn, bot, web),
-            "task" => owner_views::task(&conn, arg, web),
             "cost" => owner_views::cost(&conn, arg, now()),
             "goals" => owner_views::goals(&conn, bot, web),
             "services" => owner_views::services(&conn, bot, web, now()),
@@ -354,17 +350,6 @@ pub trait Axe: Send + Sync + 'static {
     /// Stop, pause, resume or reset bot `name` (`bot::change`).
     fn bot_change(&self, actor: &Actor, name: &str, action: &str) -> Result<bot::Bot> {
         let r = bot::change(&mut self.db(), actor, name, action);
-        self.changed();
-        r
-    }
-    /// A wake asked for (`bot::request_wake`): its id and due time.
-    fn request_wake(
-        &self,
-        actor: &Actor,
-        name: &str,
-        w: &bot::WakeRequest,
-    ) -> Result<(i64, String)> {
-        let r = bot::request_wake(&mut self.db(), actor, name, w, now());
         self.changed();
         r
     }

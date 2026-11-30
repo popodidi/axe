@@ -1621,7 +1621,7 @@ fn healthz_answers_while_the_db_is_busy() {
     assert_eq!(writer.join().unwrap(), 201);
 }
 
-/// The owner views Telegram shows (`/status`, `/tasks`, ...) are core
+/// The owner views Telegram shows (`/status`, `/cost`, ...) are core
 /// queries the API serves too (`GET /api/views/<view>`).
 #[test]
 fn owner_views_are_served_by_the_api() {

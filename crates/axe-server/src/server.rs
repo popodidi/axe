@@ -3243,8 +3243,8 @@ fn owner_alert(_: &State, _: &str, _: &str) -> serde_json::Value {
     json!({"sent": false, "reason": NO_TELEGRAM})
 }
 
-/// Public wake view: message text, attachments and the owner's Telegram
-/// `/wake` notes need the token.
+/// Public wake view: message text, attachments and owner wake notes (from
+/// the retired Telegram `/wake`) need the token.
 fn redact(mut wakes: Vec<bot::Wake>) -> Vec<bot::Wake> {
     for w in &mut wakes {
         if w.actor == "owner" {

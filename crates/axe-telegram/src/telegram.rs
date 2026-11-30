@@ -69,7 +69,7 @@ const UPDATE_ATTEMPTS: u32 = 3;
 /// is 1-32 lowercase letters, digits and underscores; the description 1-256
 /// characters. `/web` is listed only with `[telegram] web_login`
 /// ([`WEB_COMMAND`]).
-pub const OWNER_COMMANDS: [(&str, &str); 16] = [
+pub const OWNER_COMMANDS: [(&str, &str); 13] = [
     (
         "status",
         "This bot: state, live run, wakes, services, schedules",
@@ -78,11 +78,6 @@ pub const OWNER_COMMANDS: [(&str, &str); 16] = [
         "node",
         "The machine: CPU, memory, disk, runs by kind, versions",
     ),
-    ("tasks", "This bot's open tasks"),
-    (
-        "task",
-        "One task: state, outcome and latest notes (/task N)",
-    ),
     (
         "cost",
         "All of axe's spend over 7 days; buttons pick a breakdown (/cost BOT: one bot)",
@@ -90,7 +85,6 @@ pub const OWNER_COMMANDS: [(&str, &str); 16] = [
     ("goals", "This bot's goals and budgets"),
     ("services", "This bot's services and their state"),
     ("routines", "Routines this bot owns, next fire"),
-    ("wake", "Queue a wake, with an optional note"),
     ("stop", "Stop the live run; queued wakes are kept"),
     ("pause", "Pause: no new wakes, stop the live run"),
     ("resume", "Resume a paused bot"),
@@ -1200,7 +1194,7 @@ impl Gateway {
         if !edit && plain {
             let me = b.username.lock().unwrap_or_else(|e| e.into_inner()).clone();
             if let Some((cmd, arg)) = command(&text, me.as_deref()) {
-                return self.owner_command(b, store, &actor, uid, chat, tg_id, m, cmd, arg);
+                return self.owner_command(b, store, &actor, chat, tg_id, m, cmd, arg);
             }
         }
         let files = attachments(m);
@@ -2260,9 +2254,8 @@ impl Gateway {
         Ok(())
     }
 
-    /// `/status`, `/node`, `/tasks`, `/task N`, `/cost`, `/goals`, `/services`,
-    /// `/routines`, `/stop`, `/pause`, `/resume`, `/reset`, `/wake [note]`,
-    /// `/web`:
+    /// `/status`, `/node`, `/cost`, `/goals`, `/services`, `/routines`,
+    /// `/stop`, `/pause`, `/resume`, `/reset`, `/runtimes`, `/board`, `/web`:
     /// handled here, never waking the bot, so they
     /// work with no agent runtime logged in. The reply is recorded.
     #[allow(clippy::too_many_arguments)]
@@ -2271,7 +2264,6 @@ impl Gateway {
         b: &TgBot,
         store: &dyn Axe,
         actor: &Actor,
-        uid: i64,
         chat: i64,
         tg_id: i64,
         m: &Value,
@@ -2310,17 +2302,7 @@ impl Gateway {
                 "board" => {
                     self.board_command(b, store, actor, chat, m["message_thread_id"].as_i64(), arg)
                 }
-                _ => {
-                    let w = bot::WakeRequest {
-                        now: true,
-                        note: if arg.is_empty() { "owner /wake" } else { arg }.into(),
-                        key: Some(format!("tg-update-{uid}")),
-                        ..Default::default()
-                    };
-                    store
-                        .request_wake(actor, &b.name(), &w)
-                        .map(|(w, _)| format!("wake {w} queued"))
-                }
+                c => Err(anyhow::anyhow!("unknown command /{c}")),
             };
             r.unwrap_or_else(|e| {
                 let e = format!("/{cmd}: {e:#}");

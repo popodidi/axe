@@ -191,10 +191,9 @@ Owner commands (`/status`, `/runtimes`, ...) are handled by the server and
 never wake the bot. Each bot's `/` menu lists them (`setMyCommands` at server
 start, from the same table the router uses: `OWNER_COMMANDS` in
 `telegram.rs`), scoped to the owner's private chat and to the owner in
-allowlisted groups. `/tasks`, `/task N`, `/cost`, `/goals`, `/services` and
-`/routines` are a read-only slice of the dashboard for when the owner has no
-web access (`owner_views.rs`): the bot's open tasks, one task's Outcome and
-latest notes, the whole install's spend over the Cost view's last 7 days
+allowlisted groups. `/cost`, `/goals`, `/services` and `/routines` are a
+read-only slice of the dashboard for when the owner has no web access
+(`owner_views.rs`): the whole install's spend over the Cost view's last 7 days
 (a headline and daily bars; buttons edit the reply in place to one
 breakdown: by bot, its own runs plus runs of the tasks it owns with the rest
 under `no bot`, or by project, model or runtime, top 5 plus "others";

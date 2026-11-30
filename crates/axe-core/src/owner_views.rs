@@ -1,10 +1,9 @@
-//! Read-only owner commands of a bot's Telegram chat, `/tasks`, `/task N`,
-//! `/cost`, `/goals`, `/services` and `/routines`: a small slice of the web
+//! Read-only owner commands of a bot's Telegram chat, `/cost`, `/goals`,
+//! `/services`, `/routines`, `/node` and `/status`: a small slice of the web
 //! dashboard for when the owner has no web access. Each reply is one
 //! Telegram HTML message (links to the web pages when the server has a
 //! public URL), rendered from the same store queries as the dashboard: the
-//! task list, a task and its events, the Cost view's aggregate
-//! (`usage::cost_stats`), the goal pins' lines (`goal_board`), the bot's
+//! Cost view's aggregate (`usage::cost_stats`), the goal pins' lines (`goal_board`), the bot's
 //! services and the routines it owns, and `/status` (state, wakes, services
 //! and schedules, times as a short Taipei clock plus how far off). Nothing
 //! here writes.
@@ -17,59 +16,14 @@ use time::OffsetDateTime;
 
 use chrono::TimeZone;
 
-use crate::board::{cap, escape, short, utf16, FOOTER_ROOM, TEXT_LIMIT};
+use crate::board::{cap, escape, utf16, FOOTER_ROOM, TEXT_LIMIT};
 use crate::bot;
-use crate::db::{self, Filter, Task};
 use crate::goal_board::{self, cells, day};
 use crate::usage::{cost_stats, CostQuery};
 
-/// Notes `/task N` shows, newest last.
-pub const NOTES: usize = 3;
-/// Characters of the Outcome `/task N` shows.
-const OUTCOME_CAP: usize = 600;
-/// Characters of each note `/task N` shows.
-const NOTE_CAP: usize = 300;
 /// Days `/cost` covers: the web Cost view's default "Last 7 days".
 pub const COST_DAYS: i64 = 7;
 const DAY: i64 = 86_400;
-
-/// What a task's line calls its state, the dashboard's words: `running`
-/// (in progress), `waiting` (a timed wait), `blocked` (a hold or
-/// prerequisites), `escalated`, `queued` (ready to claim).
-pub fn status_label(t: &Task) -> &'static str {
-    match t.state.as_str() {
-        "in_progress" => "running",
-        "escalated" => "escalated",
-        "done" => "done",
-        "blocked" => "blocked",
-        _ if !t.waiting_on.is_empty() => "blocked",
-        _ if t.sleeping() => "waiting",
-        _ => "queued",
-    }
-}
-
-/// Order of `/tasks`: what needs the owner first.
-fn rank(label: &str) -> u8 {
-    match label {
-        "escalated" => 0,
-        "running" => 1,
-        "waiting" => 2,
-        "blocked" => 3,
-        _ => 4,
-    }
-}
-
-fn task_url(web: &str, id: i64) -> String {
-    format!("{}/?task={id}", web.trim_end_matches('/'))
-}
-
-/// `#N`, a link to the task page when the server has a public URL.
-fn task_ref(web: Option<&str>, id: i64) -> String {
-    match web {
-        Some(w) => format!("<a href=\"{}\">#{id}</a>", escape(&task_url(w, id))),
-        None => format!("#{id}"),
-    }
-}
 
 /// Adds `lines` under `head` while the message fits [`TEXT_LIMIT`], then a
 /// `+N more` line for the rest.
@@ -90,111 +44,6 @@ fn fit(head: String, lines: Vec<String>, tail: Option<String>) -> String {
         out.push_str(&t);
     }
     out
-}
-
-/// `/tasks`: bot `name`'s open tasks, those it owns (`bot:<name>`) or in its
-/// project or subscribed projects (`*` is every project), one line each.
-pub fn tasks(conn: &Connection, name: &str, web: Option<&str>) -> Result<String> {
-    let b = bot::get(conn, name)?;
-    let (all, projects) = crate::board::projects(conn, b.id)?;
-    let owner = format!("bot:{name}");
-    let mut open: Vec<(&'static str, Task)> = db::list_tasks(conn, &Filter::default())?
-        .into_iter()
-        .filter(|t| {
-            all || t.owner.as_deref() == Some(owner.as_str())
-                || t.project == b.project
-                || projects.contains(&t.project)
-        })
-        .map(|t| (status_label(&t), t))
-        .collect();
-    open.sort_by_key(|(l, t)| (rank(l), t.id));
-    if open.is_empty() {
-        return Ok(format!("bot {}: no open tasks", escape(name)));
-    }
-    let n = open.len();
-    let head = format!(
-        "bot {}: {n} open task{}",
-        escape(name),
-        if n == 1 { "" } else { "s" }
-    );
-    let lines = open
-        .iter()
-        .map(|(l, t)| {
-            format!(
-                "{} {l} · {} · {}",
-                task_ref(web, t.id),
-                escape(&t.project),
-                escape(&short(&t.title))
-            )
-        })
-        .collect();
-    Ok(fit(head, lines, None))
-}
-
-/// The `## Outcome` section of a task spec, or the spec's start when it has
-/// none.
-pub fn outcome(detail: &str) -> String {
-    let mut lines = detail.lines();
-    let found = lines
-        .by_ref()
-        .any(|l| l.trim().eq_ignore_ascii_case("## outcome"));
-    let body: Vec<&str> = if found {
-        lines.take_while(|l| !l.starts_with("## ")).collect()
-    } else {
-        detail.lines().collect()
-    };
-    cap(body.join("\n").trim(), OUTCOME_CAP)
-}
-
-/// `/task N`: title, state, Outcome and the latest notes of task `id`.
-pub fn task(conn: &Connection, arg: &str, web: Option<&str>) -> Result<String> {
-    let Some(id) = arg
-        .trim()
-        .trim_start_matches('#')
-        .parse::<i64>()
-        .ok()
-        .filter(|n| *n > 0)
-    else {
-        return Ok("usage: /task N (a task id)".into());
-    };
-    let t = db::get_task(conn, id)?;
-    let mut s = format!(
-        "{} <b>{}</b>\n{} · {}",
-        task_ref(web, t.id),
-        escape(&cap(&t.title, 200)),
-        status_label(&t),
-        escape(&t.project)
-    );
-    if let Some(o) = &t.owner {
-        s.push_str(&format!(" · owner {}", escape(o)));
-    }
-    let out = outcome(&t.detail);
-    if !out.is_empty() {
-        s.push_str(&format!("\n\nOutcome:\n{}", escape(&out)));
-    }
-    let notes: Vec<db::Event> = db::events(conn, id)?
-        .into_iter()
-        .filter(|e| e.kind == "note")
-        .collect();
-    if notes.is_empty() {
-        s.push_str("\n\nno notes");
-    } else {
-        let skip = notes.len().saturating_sub(NOTES);
-        s.push_str(&format!(
-            "\n\nlatest notes ({} of {}):",
-            notes.len() - skip,
-            notes.len()
-        ));
-        for e in &notes[skip..] {
-            s.push_str(&format!(
-                "\n{} {}: {}",
-                escape(e.at.get(..16).unwrap_or(&e.at)),
-                escape(&e.actor),
-                escape(&cap(e.body.as_deref().unwrap_or("").trim(), NOTE_CAP))
-            ));
-        }
-    }
-    Ok(s)
 }
 
 fn plural(n: i64, word: &str) -> String {
@@ -989,15 +838,6 @@ pub fn node(conn: &Connection, web: Option<&str>, now: i64) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn outcome_is_the_section_or_the_start() {
-        let d = "## Outcome\nShip it.\nAll of it.\n\n## Verify\n- CI";
-        assert_eq!(outcome(d), "Ship it.\nAll of it.");
-        assert_eq!(outcome("Just text"), "Just text");
-        assert_eq!(outcome(""), "");
-        assert_eq!(outcome(&"x".repeat(2000)).chars().count(), OUTCOME_CAP);
-    }
 
     #[test]
     fn fit_truncates_with_a_more_line() {
