@@ -9,7 +9,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     const ranges = await mockNode(page);
     await page.goto("/?server=http://axe.test");
     await page.getByRole("button", { name: "Node", exact: true }).click();
-    await expect(page).toHaveURL(/view=node/);
+    await expect(page).toHaveURL(/\/node(\/|\?|$)/);
     await expect(page.getByRole("heading", { name: "Node", level: 1 })).toBeVisible();
     const versions = page.getByLabel("Versions");
     for (const v of ["axe server 0.5.4 (5437bf3602b8)", "node 0.5.4 (5437bf3602b8)", "CLI 0.5.3 (7467135d8cb8)"])

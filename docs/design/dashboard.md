@@ -43,9 +43,10 @@ tokens are used.
 Tasks, Routines, Services, Bots, Goals and the Store share one grammar: a
 search and filter bar, the list, and the selected row opening its item in a
 right side pane (never inline below the list) with the same header (kind,
-state badge, Close/Esc, title), a field grid and titled sections. The item's
-URL parameter (`task`, `routine`, `service`, `bot`, `goal`, `blob`/`doc`) is
-its deep link; `j`/`k` move between rows, Enter opens, Escape closes the
+state badge, Close/Esc, title), a field grid and titled sections. Each view
+has its own path, and the item's path segment (`/tasks/12`, `/routines/9`,
+`/services/<name>`, `/bots/<name>`, `/goals/<name>`) or, in the Store, its
+`blob`/`doc` parameter is its deep link (`web/lib/route.ts`); `j`/`k` move between rows, Enter opens, Escape closes the
 topmost pane, and a task opened from an item stacks to its right. The shared
 pieces are `web/components/dashboard/side-pane.tsx`.
 Every side pane, the run page's details rail included, resizes with the

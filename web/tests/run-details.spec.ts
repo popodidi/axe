@@ -252,7 +252,7 @@ test("task run: times on every entry and a details rail with prompts", async ({
   // The task link goes to the task's runs without leaving the dashboard.
   await details.getByRole("link", { name: /#3 Fixture task/ }).click();
   await expect(dialog).toHaveCount(0);
-  expect(new URL(page.url()).searchParams.get("task")).toBe("3");
+  expect(new URL(page.url()).pathname).toBe("/tasks/3");
   expect(new URL(page.url()).searchParams.get("server")).toBe(
     "http://axe.test",
   );

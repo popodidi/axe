@@ -8,11 +8,19 @@ use std::borrow::Cow;
 #[folder = "../../web/out"]
 struct Assets;
 
+/// The dashboard's view paths (`/tasks`, `/bots/<name>`, `web/lib/route.ts`):
+/// each is the dashboard page, which reads the view from the path.
+const VIEWS: [&str; 9] = [
+    "tasks", "routines", "services", "bots", "goals", "store", "stats", "cost", "node",
+];
+
 /// The embedded file for a request path: the file itself, then `<path>.html`
-/// and `<path>/index.html` (the static export's routes); `/` is `index.html`.
+/// and `<path>/index.html` (the static export's routes); `/` and a view path
+/// (`/tasks`, `/tasks/12`, `/bots/cos`) are `index.html`.
 pub fn asset(path: &[String]) -> Option<(&'static str, Cow<'static, [u8]>)> {
     let joined = path.join("/");
-    let candidates = if joined.is_empty() {
+    let view = path.len() <= 2 && path.first().is_some_and(|p| VIEWS.contains(&p.as_str()));
+    let candidates = if joined.is_empty() || view {
         vec!["index.html".to_string()]
     } else {
         vec![

@@ -1567,7 +1567,7 @@ fn a_login_link_signs_in_once() {
     );
 }
 
-/// The pin's Web button opens `/?bot=<name>&tab=board` (task 2044): a
+/// The pin's Web button opens `/bots/<name>?tab=board` (task 2044): a
 /// browser with no session gets the sign-in page there, and signing in, by
 /// the token form or a link minted with `--next`, lands on that page, never
 /// on another host.
@@ -1575,12 +1575,12 @@ fn a_login_link_signs_in_once() {
 fn signing_in_returns_to_the_page_that_asked() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    let board = "/?bot=cos&tab=board";
+    let board = "/bots/cos?tab=board";
     match no_redirects().get(&format!("{}{board}", srv.url)).call() {
         Err(ureq::Error::Status(401, r)) => {
             let page = r.into_string().unwrap();
             assert!(
-                page.contains(r#"name="next" value="/?bot=cos&amp;tab=board""#),
+                page.contains(r#"name="next" value="/bots/cos?tab=board""#),
                 "{page}"
             );
             assert!(page.contains("brings you back to this page"), "{page}");
@@ -1603,7 +1603,7 @@ fn signing_in_returns_to_the_page_that_asked() {
     assert!(out.status.success(), "{out:?}");
     let link = String::from_utf8(out.stdout).unwrap().trim().to_string();
     assert!(
-        link.ends_with("&next=%2F%3Fbot%3Dcos%26tab%3Dboard"),
+        link.ends_with("&next=%2Fbots%2Fcos%3Ftab%3Dboard"),
         "{link}"
     );
     let path = link.split_once("127.0.0.1").unwrap().1;

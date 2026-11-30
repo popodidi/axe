@@ -9,7 +9,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     const reads = await mockBots(page);
     await page.goto(base);
     await page.getByRole("button", { name: "Bots", exact: true }).click();
-    await expect(page).toHaveURL(/view=bots/);
+    await expect(page).toHaveURL(/\/bots(\/|\?|$)/);
     const list = page.getByRole("region", { name: "Bots", exact: true });
     // Bot slots are counted apart from task slots, which are full.
     await expect(list).toContainText("Bot slots 1/2 · Task slots 5/5");
@@ -46,7 +46,7 @@ test("bot detail tabs, stats and the bot run log overlay", async ({ page }, info
   const reads = await mockBots(page);
   await page.goto(base + "&view=bots");
   await page.getByRole("button", { name: "ops-bot", exact: true }).click();
-  await expect(page).toHaveURL(/bot=ops-bot/);
+  await expect(page).toHaveURL(/\/bots\/ops-bot\?/);
   const detail = page.getByRole("region", { name: "Bot detail" });
   await expect(detail.getByRole("heading", { name: "ops-bot" })).toBeVisible();
   await expect(detail).toContainText("claude · 4 resumes");
@@ -146,22 +146,22 @@ test("bot detail tabs, stats and the bot run log overlay", async ({ page }, info
   await expect(log).toBeHidden();
   // Escape returns to the list, focusing the bot row.
   await page.keyboard.press("Escape");
-  await expect(page).not.toHaveURL(/bot=/);
+  await expect(page).toHaveURL(/\/bots\?/);
   await expect(page.locator("#bot-ops-bot button")).toBeFocused();
   expect(reads.every((r) => r.startsWith("GET "))).toBe(true);
 });
 test("a bare bot link opens the Bots view and g b navigates there", async ({ page }) => {
   await mockBots(page);
   await page.goto(base + "&bot=watch-bot");
-  await expect(page).toHaveURL(/view=bots/);
+  await expect(page).toHaveURL(/\/bots\/watch-bot\?/);
   const detail = page.getByRole("region", { name: "Bot detail" });
   await expect(detail).toContainText("Needs attention");
   await expect(detail).toContainText("Fresh on next run");
   await page.getByRole("button", { name: "Tasks", exact: true }).click();
-  await expect(page).not.toHaveURL(/bot=/);
+  await expect(page).toHaveURL(/\/tasks\?/);
   await page.keyboard.press("g");
   await page.keyboard.press("b");
-  await expect(page).toHaveURL(/view=bots/);
+  await expect(page).toHaveURL(/\/bots(\/|\?|$)/);
   await expect(page.getByRole("region", { name: "Bots", exact: true })).toBeVisible();
 });
 

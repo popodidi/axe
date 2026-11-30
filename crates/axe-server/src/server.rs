@@ -2336,7 +2336,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             struct B {
                 ttl: Option<i64>,
                 /// The page the link lands on after signing in (a path on
-                /// this server, e.g. `/?bot=cos&tab=board`); `/` without.
+                /// this server, e.g. `/bots/cos?tab=board`); `/` without.
                 next: Option<String>,
             }
             let b: B = req.json()?;

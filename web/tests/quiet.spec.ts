@@ -25,7 +25,7 @@ test("keyboard opening focuses the detail heading; Esc returns to the row", asyn
   await expect(rowButton(page, 3)).toBeFocused();
   // The exiting pane is inert while it leaves, then unmounts.
   await expect(page.locator(detail)).toHaveCount(0);
-  expect(new URL(page.url()).searchParams.has("task")).toBe(false);
+  expect(new URL(page.url()).pathname).toBe("/tasks");
 });
 
 test("pointer opening keeps row focus and shows selection separately", async ({

@@ -206,7 +206,7 @@ fn stored_lines_render_as_written_and_nothing_is_derived() {
     assert_eq!(
         (decide[0].link.as_deref(), decide[0].link_label.as_deref()),
         (
-            Some(&*format!("http://axe/?task={t1}")),
+            Some(&*format!("http://axe/tasks/{t1}")),
             Some(&*format!("task #{t1}"))
         )
     );

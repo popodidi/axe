@@ -13,7 +13,7 @@ and forms, which stay token-only (`private_read`); it also reads the store
 board's presses (`POST .../board/items/<id>/done|reopen` and
 `.../board/park`), from the server's own pages (`Origin` must match), recorded
 as the owner; the web portal no longer sends them (task 2094). A browser gets one from `axe web login-link` (a one-time code,
-`crates/axe-server/src/login.rs`; `--next board` lands on the bot's board), the token
+`crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), the token
 on `/login`, or `POST /api/session` with the token; `POST /api/session-end`
 clears it. Signing in on a page's login screen returns to that page. The server refuses a non-loopback listen address without a token
 file. Expose it only on a trusted network: reads include full agent logs. Bodies are JSON, errors are

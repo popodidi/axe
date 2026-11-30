@@ -9,7 +9,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     const reads = await mockGoals(page);
     await page.goto(base);
     await page.getByRole("button", { name: "Goals", exact: true }).click();
-    await expect(page).toHaveURL(/view=goals/);
+    await expect(page).toHaveURL(/\/goals(\/|\?|$)/);
     const list = page.getByRole("region", { name: "Goals", exact: true });
     await expect(list.getByRole("alert")).toHaveCount(0);
     const ci = list.locator("#goal-faster-ci");
@@ -75,7 +75,7 @@ test("goal detail: intent, trajectory, linked tasks and next wake", async ({ pag
   const reads = await mockGoals(page);
   await page.goto(base + "&view=goals");
   await page.getByRole("button", { name: "faster-ci", exact: true }).click();
-  await expect(page).toHaveURL(/goal=faster-ci/);
+  await expect(page).toHaveURL(/\/goals\/faster-ci\?/);
   const detail = page.getByRole("region", { name: "Goal detail" });
   await expect(detail.getByRole("heading", { name: "faster-ci" })).toBeVisible();
   await expect(detail).toContainText("Active");
@@ -137,8 +137,8 @@ test("goal detail: intent, trajectory, linked tasks and next wake", async ({ pag
   // goal stays on screen and the view stays Goals.
   await traj.getByRole("button", { name: "Open task #3" }).click();
   await expect(page).toHaveURL(/task=3/);
-  await expect(page).toHaveURL(/view=goals/);
-  await expect(page).toHaveURL(/goal=faster-ci/);
+  await expect(page).toHaveURL(/\/goals(\/|\?|$)/);
+  await expect(page).toHaveURL(/\/goals\/faster-ci\?/);
   await expect(page.locator("#task-detail")).toContainText(
     "Make dashboard Overview a desk page",
   );
@@ -150,28 +150,28 @@ test("goal detail: intent, trajectory, linked tasks and next wake", async ({ pag
   await page.locator("#task-detail").getByRole("button", { name: /^Back/ }).focus();
   await page.keyboard.press("Escape");
   await expect(page).not.toHaveURL(/task=/);
-  await expect(page).toHaveURL(/goal=faster-ci/);
+  await expect(page).toHaveURL(/\/goals\/faster-ci\?/);
   await expect(page.locator("#task-detail")).toHaveCount(0);
   await expect(detail.getByRole("heading", { name: "faster-ci" })).toBeVisible();
   await expect(page.locator('[data-open-task="3"]').first()).toBeFocused();
   // An open task row also opens the task in place, and Back closes it.
   await detail.locator("#goal-task-4").click();
   await expect(page).toHaveURL(/task=4/);
-  await expect(page).toHaveURL(/view=goals/);
+  await expect(page).toHaveURL(/\/goals(\/|\?|$)/);
   await expect(page.locator("#task-detail")).toBeVisible();
   await page.goBack();
   await expect(page).not.toHaveURL(/task=/);
   await expect(detail.getByRole("heading", { name: "faster-ci" })).toBeVisible();
   // A second Escape returns to the list with focus on its row.
   await page.keyboard.press("Escape");
-  await expect(page).not.toHaveURL(/goal=/);
+  await expect(page).toHaveURL(/\/goals\?/);
   await expect(page.locator("#goal-faster-ci button")).toBeFocused();
   expect(reads.every((r) => r.startsWith("GET "))).toBe(true);
 });
 test("goal without trajectory or wake, and a bare goal link", async ({ page }) => {
   await mockGoals(page);
   await page.goto(base + "&goal=lark-replies");
-  await expect(page).toHaveURL(/view=goals/);
+  await expect(page).toHaveURL(/\/goals\/lark-replies\?/);
   const detail = page.getByRole("region", { name: "Goal detail" });
   await expect(detail).toContainText("Paused");
   await expect(detail).toContainText("None scheduled");
@@ -208,7 +208,7 @@ test("g o opens goals", async ({ page }) => {
   await expect(page.locator("#list-pane tbody tr").first()).toBeVisible();
   await page.keyboard.press("g");
   await page.keyboard.press("o");
-  await expect(page).toHaveURL(/view=goals/);
+  await expect(page).toHaveURL(/\/goals(\/|\?|$)/);
 });
 test("an idle goal shows Idle in the list", async ({ page }) => {
   const idle = { ...goals[0], idle_since: new Date(Date.now() - 2 * 86400000).toISOString() };

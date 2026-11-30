@@ -56,7 +56,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await mockServices(page, true);
     await page.goto("/?server=http://axe.test");
     await page.getByRole("button", { name: "Services", exact: true }).click();
-    await expect(page).toHaveURL(/view=services/);
+    await expect(page).toHaveURL(/\/services(\/|\?|$)/);
     const vm = page.getByRole("region", { name: "Node hlab-vm" });
     await expect(vm.getByRole("button", { name: "feed", exact: true })).toBeVisible();
     await expect(vm.getByText("running", { exact: true })).toBeVisible();
@@ -78,7 +78,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     }
     // A row opens the service with its recent log.
     await vm.getByRole("button", { name: "feed", exact: true }).click();
-    await expect(page).toHaveURL(/service=trader%2Ffeed/);
+    await expect(page).toHaveURL(/\/services\/trader%2Ffeed\?/);
     const detail = page.getByRole("region", { name: "Service detail" });
     await expect(detail.getByText("python feed.py --live", { exact: true })).toBeVisible();
     await expect(detail.getByText("MODE", { exact: true })).toBeVisible();
@@ -111,7 +111,7 @@ test("service logs need the read session; Routines and Services link", async ({ 
   await detail.getByRole("button", { name: "Unlock" }).click();
   await expect(detail.getByText(/feed: tick 2/)).toBeVisible();
   await page.getByRole("button", { name: "Routines", exact: true }).last().click();
-  await expect(page).toHaveURL(/view=routines/);
+  await expect(page).toHaveURL(/\/routines(\/|\?|$)/);
   await page.getByRole("button", { name: "Services", exact: true }).last().click();
-  await expect(page).toHaveURL(/view=services/);
+  await expect(page).toHaveURL(/\/services(\/|\?|$)/);
 });

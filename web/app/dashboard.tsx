@@ -6,7 +6,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
+import { canonical, routeParams, routeUrl, views } from "../lib/route";
 import Markdown from "./markdown";
 import styles from "./dashboard.module.css";
 import {
@@ -92,7 +93,6 @@ const host = (base: string) => {
     return base;
   }
 };
-const views = ["tasks", "routines", "services", "bots", "goals", "store", "stats", "cost", "node"];
 const labels = ["Tasks", "Routines", "Services", "Bots", "Goals", "Store", "Stats", "Cost", "Node"];
 // The browser tab names the current view, e.g. "Axe OS · Cost"; app/layout.tsx
 // has the "Axe OS" fallback.
@@ -121,17 +121,12 @@ type Phase = "enter" | "opening" | "closing" | null;
 // of ours could record it.
 let userNavigation = false;
 export default function Dashboard() {
-  const search = useSearchParams();
-  const query = search.toString();
+  // The state is the path (view and item) plus the query (lib/route.ts).
+  const search = useSearchParams().toString();
+  const pathname = usePathname();
+  const query = routeParams({ pathname, search: search && "?" + search }).toString();
   const p = new URLSearchParams(query);
-  // A bare `?bot=<name>` or `?goal=<name>` link opens the Bots or Goals view.
-  const view = views.includes(p.get("view") || "")
-    ? p.get("view")!
-    : p.has("bot")
-      ? "bots"
-      : p.has("goal")
-        ? "goals"
-        : "tasks";
+  const view = p.get("view")!;
   if (!p.has("state")) p.set("state", "active");
   useEffect(() => setTabTitle(view), [view]);
   const selected = p.get("task");
@@ -185,35 +180,24 @@ export default function Dashboard() {
       const u = new URL(location.href);
       snapshotPaneScroll(u);
       if (u.href !== location.href) history.replaceState(history.state, "", u);
+      const q = routeParams(u);
       if (["task", "tab", "blob", "doc", "cluster"].some((k) => k in patch))
-        u.searchParams.delete("detailY");
+        q.delete("detailY");
       if (
         ["view", "project", "state", "goalstate", "status", "sstate", "q", "sort", "page"].some(
           (k) => k in patch,
         )
       )
-        u.searchParams.delete("listY");
-      Object.entries(patch).forEach(([k, v]) =>
-        v ? u.searchParams.set(k, v) : u.searchParams.delete(k),
-      );
-      window.history[replace ? "replaceState" : "pushState"](null, "", u);
+        q.delete("listY");
+      Object.entries(patch).forEach(([k, v]) => (v ? q.set(k, v) : q.delete(k)));
+      window.history[replace ? "replaceState" : "pushState"](null, "", routeUrl(q));
     },
     [],
   );
+  // A legacy link (`/?view=bots&bot=cos`, `/?task=12`) moves to its path.
   useEffect(() => {
-    const u = new URL(location.href);
-    if (!views.includes(u.searchParams.get("view") || "")) {
-      u.searchParams.set(
-        "view",
-        u.searchParams.has("bot")
-          ? "bots"
-          : u.searchParams.has("goal")
-            ? "goals"
-            : "tasks",
-      );
-      if (!u.searchParams.has("state")) u.searchParams.set("state", "active");
-      window.history.replaceState(null, "", u);
-    }
+    const url = canonical();
+    if (url) window.history.replaceState(null, "", url);
   }, [query]);
   useEffect(() => {
     let disposed = false;
@@ -395,7 +379,7 @@ export default function Dashboard() {
   };
   // Closing drops the tab too, so the next task opens on its spec.
   const closeTask = useCallback(() => {
-    const id = new URLSearchParams(location.search).get("task");
+    const id = routeParams().get("task");
     if (!id) return;
     if (
       document.getElementById("task-detail")?.contains(document.activeElement)
@@ -413,7 +397,7 @@ export default function Dashboard() {
   }, [selected]);
   // Closing a store item returns focus to its row.
   const closeStoreItem = useCallback(() => {
-    const item = storeItemKey(new URLSearchParams(location.search));
+    const item = storeItemKey(routeParams());
     if (!item) return;
     if (document.getElementById("store-detail")?.contains(document.activeElement))
       document
@@ -423,7 +407,7 @@ export default function Dashboard() {
   }, [update]);
   // Closing a cluster list returns focus to its dot or cluster.
   const closeCluster = useCallback(() => {
-    const ids = new URLSearchParams(location.search).get("cluster");
+    const ids = routeParams().get("cluster");
     if (!ids) return;
     if (document.getElementById("cluster-detail")?.contains(document.activeElement))
       document
@@ -443,7 +427,7 @@ export default function Dashboard() {
   // nowhere), before the pane unmounts.
   const closeItem = useCallback(() => {
     if (!itemParam) return;
-    const key = new URLSearchParams(location.search).get(itemParam);
+    const key = routeParams().get(itemParam);
     if (!key) return;
     const active = document.activeElement;
     if (
@@ -481,7 +465,7 @@ export default function Dashboard() {
             e.target.isContentEditable))
       )
         return;
-      const overlaid = new URLSearchParams(location.search);
+      const overlaid = routeParams();
       if (overlaid.has("run") || overlaid.has("botrun")) return;
       if (e.key === "g") {
         prefix.current = Date.now();
@@ -513,7 +497,7 @@ export default function Dashboard() {
       // Escape closes the topmost pane: the task, then its routine or store
       // item.
       if (e.key === "Escape") {
-        const q = new URLSearchParams(location.search);
+        const q = routeParams();
         if (q.has("task")) closeTask();
         else if (q.get("view") === "store" && storeItemKey(q)) closeStoreItem();
         else if (q.get("view") === "stats" && q.has("cluster")) closeCluster();
@@ -540,7 +524,7 @@ export default function Dashboard() {
         if (e.key === "j" || e.key === "k") {
           e.preventDefault();
           const currentFocus = Number(
-            new URLSearchParams(location.search).get("focus"),
+            routeParams().get("focus"),
           );
           const i = rows.findIndex((t) => t.id === currentFocus);
           const n = Math.max(
@@ -552,7 +536,7 @@ export default function Dashboard() {
           }
         }
         if (e.key === "Enter") {
-          const id = new URLSearchParams(location.search).get("focus");
+          const id = routeParams().get("focus");
           if (id) {
             e.preventDefault();
             focusDetail.current = Number(id);

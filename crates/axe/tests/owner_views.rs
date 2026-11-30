@@ -196,7 +196,7 @@ fn goals_lists_the_bots_open_goals_with_budget_bars() {
     assert_eq!(
         owner_views::goals(&c, "a", Some(WEB)).unwrap(),
         format!(
-            "{}\n<a href=\"http://axe.example/?view=goals\">Open goals</a>",
+            "{}\n<a href=\"http://axe.example/goals\">Open goals</a>",
             owner_views::EMPTY_GOALS
         )
     );
@@ -247,11 +247,11 @@ fn goals_lists_the_bots_open_goals_with_budget_bars() {
     );
     assert!(out.contains("\n<code>Attn ░░░░░░   0% 0/5</code>"), "{out}");
     assert!(
-        out.contains("<a href=\"http://axe.example/?goal=grow\">Open goal</a>"),
+        out.contains("<a href=\"http://axe.example/goals/grow\">Open goal</a>"),
         "{out}"
     );
     assert!(
-        out.ends_with("\n\n<a href=\"http://axe.example/?view=goals\">Open goals</a>"),
+        out.ends_with("\n\n<a href=\"http://axe.example/goals\">Open goals</a>"),
         "{out}"
     );
     assert!(
@@ -294,7 +294,7 @@ fn services_lists_state_policy_and_last_exit() {
     assert_eq!(
         owner_views::services(&c, "a", Some(WEB), now).unwrap(),
         format!(
-            "{}\n<a href=\"http://axe.example/?view=services&amp;q=a\">Open services</a>",
+            "{}\n<a href=\"http://axe.example/services?q=a\">Open services</a>",
             owner_views::EMPTY_SERVICES
         )
     );
@@ -326,7 +326,7 @@ fn services_lists_state_policy_and_last_exit() {
         "<b>bot a: 2 services</b>\n\
          • <b>feed</b> · running · restart always · up 2h · last exit 1\n\
          • <b>sync</b> · scheduled · daily 09:00 · last run 1h ago: exit 0 · next in 30m\n\
-         <a href=\"http://axe.example/?view=services&amp;q=a\">Open services</a>"
+         <a href=\"http://axe.example/services?q=a\">Open services</a>"
     );
     // Declared, never reported, no public URL.
     let out = owner_views::services(&c, "b", None, now).unwrap();
@@ -365,7 +365,7 @@ fn routines_lists_the_bots_routines_with_next_fire() {
         "<b>bot a: 2 routines</b>\n\
          • <b>digest</b> · daily 09:00 · <i>paused</i>\n\
          • <b>morning</b> · daily 09:00 · next in 1h\n\
-         <a href=\"http://axe.example/?view=routines\">Open routines</a>"
+         <a href=\"http://axe.example/routines\">Open routines</a>"
     );
 }
 
@@ -554,7 +554,7 @@ fn node_view_without_a_fresh_sample() {
         format!(
             "<b>Node · no samples yet</b>\nThe node reports every <code>[node_metrics] sample_seconds</code>.\n\
              Server <code>{server}</code> · node <code>?</code> · CLI <code>?</code>\n\
-             <a href=\"http://axe.example/?view=node\">Open node</a>"
+             <a href=\"http://axe.example/node\">Open node</a>"
         )
     );
     let s = axe::node_metrics::Sample {
@@ -617,7 +617,7 @@ fn node_view_idle_with_one_version() {
             "<code>Mem  ▓░░░░░░░░░   5%  1.0/20.0 GiB</code>",
             "<code>Disk ▓▓▓▓▓▓▓▓░░  78%  112.0/144.0 GiB</code>",
             &format!("Version <code>{server}</code>"),
-            "<a href=\"http://axe.example/?view=node\">Open node</a>",
+            "<a href=\"http://axe.example/node\">Open node</a>",
         ]
     );
 }

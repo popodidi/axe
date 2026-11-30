@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { routeParams } from "./route";
 type ScrollParam = "listY" | "detailY";
 // Browsers rate-limit history writes (Firefox warns after ~200 in 10s), so
 // scroll offsets are written at most once per interval. Navigation inside the
@@ -58,9 +59,9 @@ export function usePaneScroll(
     if (!ready || !pane?.clientHeight) return;
     const url = new URL(location.href);
     // Ignore events queued by the previous screen while this one is loading.
-    if (applied.current !== restorationKey(url.search, param)) return;
+    if (applied.current !== restorationKey(routeParams(url).toString(), param)) return;
     setOffset(url, param, pane.scrollTop);
-    applied.current = restorationKey(url.search, param);
+    applied.current = restorationKey(routeParams(url).toString(), param);
     if (url.href !== location.href)
       history.replaceState(history.state, "", url);
   }, [param, ready]);

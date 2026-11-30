@@ -49,7 +49,7 @@ regenerate it from the repository root with
 
 | What | Where |
 |---|---|
-| Page shell, URL state (`view`, `task`, `tab`, filters, pane scroll), keyboard shortcuts, live refresh | `app/dashboard.tsx`, `lib/use-pane-scroll.ts`, `lib/layout.ts` |
+| Page shell, URL state (view paths, `tab`, filters, pane scroll), keyboard shortcuts, live refresh | `app/dashboard.tsx`, `lib/route.ts`, `lib/use-pane-scroll.ts`, `lib/layout.ts` |
 | Task list and detail model, copyable commands | `lib/model.ts` (`lib/model.test.ts` pins the command strings) |
 | Views | `components/dashboard/` (`routines`, `services`, `bots`, `goals`, `stats`, `cost`) |
 | List/detail grammar: side pane header, state badge, field grid, sections, list empty state | `components/dashboard/side-pane.tsx` |
@@ -61,7 +61,12 @@ regenerate it from the repository root with
 | A doc's full page (`/doc?path=`): metadata and contents rails | `app/doc/page.tsx`, `components/dashboard/doc-page.tsx`, `lib/doc-toc.ts` |
 | Theme and tokens | `app/styles/`, `lib/theme-script.ts` |
 
-The URL is the state: every view, selection and filter is a query parameter
-on the single `/` route, so a link reproduces what you see. Live data comes
+The URL is the state, so a link reproduces what you see: each view has its
+own path and its selected item is a path segment (`/tasks`, `/tasks/12`,
+`/bots/cos`, `/routines/9`, `/cost`); filters, tabs, a task stacked over an
+item and pane scroll are query parameters (`lib/route.ts`). An older
+`/?view=...`, `/?task=12` or `/?bot=cos` link is rewritten to its path. The
+static export has one page, so `axe server` (`crates/axe-server/src/web.rs`)
+and `server.mjs` serve it for every view path. Live data comes
 from the server's change stream, with polling while disconnected; refreshes
 keep content, selection and scroll.

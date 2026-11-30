@@ -480,7 +480,7 @@ pub fn prompt_html(f: &Form, web: Option<&str>, link: &str, now: i64) -> String 
     let target = match &f.spec.target {
         sealed::Target::Task { task } => match web {
             Some(w) => format!(
-                "<a href=\"{}/?task={task}\">task {task}</a>",
+                "<a href=\"{}/tasks/{task}\">task {task}</a>",
                 attr(w.trim_end_matches('/'))
             ),
             None => format!("task {task}"),
@@ -801,7 +801,7 @@ mod tests {
         assert_eq!(
             t,
             format!(
-                "<b>Token</b>\nFor <a href=\"http://axe.hlab/?task=3\">task 3</a> · closes in 2m\n\n\
+                "<b>Token</b>\nFor <a href=\"http://axe.hlab/tasks/3\">task 3</a> · closes in 2m\n\n\
                  • <b>token</b> · secret · required\n\n<blockquote expandable>Encrypted on your \
                  phone to the node key <code>{fp}</code>; Telegram and the axe server see only \
                  ciphertext. Not in Telegram? <a href=\"https://p/form#f=a.b\">Open the form in \

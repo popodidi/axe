@@ -206,7 +206,7 @@ fn clip(s: &str, limit: usize) -> String {
     }
 }
 
-/// `<web>/?goal=<name>`, the goal's page in the web dashboard.
+/// `<web>/goals/<name>`, the goal's page in the web dashboard.
 pub(crate) fn goal_url(web: &str, name: &str) -> String {
     let mut q = String::new();
     for b in name.bytes() {
@@ -216,7 +216,7 @@ pub(crate) fn goal_url(web: &str, name: &str) -> String {
             q.push_str(&format!("%{b:02X}"));
         }
     }
-    format!("{}/?goal={q}", web.trim_end_matches('/'))
+    format!("{}/goals/{q}", web.trim_end_matches('/'))
 }
 
 /// The first prose line of a markdown intent: headings (`## Outcome`) are
@@ -481,7 +481,7 @@ mod tests {
              Next: H1: shorter sessions cut cold cache… #535 · Needs you: nothing\n\
              <code>Cost ░░░░░░   1% $0.33/35</code>\n\
              <code>Attn ░░░░░░   0% 0/3</code>\n\
-             <a href=\"http://axe.example/?goal=cut-cost\">Open goal</a>"
+             <a href=\"http://axe.example/goals/cut-cost\">Open goal</a>"
         );
     }
 
@@ -625,7 +625,7 @@ mod tests {
         assert_eq!(day("soon"), "soon");
         assert_eq!(money(9.5), "$9.50");
         assert_eq!(money(58.6), "$59");
-        assert_eq!(goal_url("http://h", "a b&c"), "http://h/?goal=a%20b%26c");
+        assert_eq!(goal_url("http://h", "a b&c"), "http://h/goals/a%20b%26c");
     }
 
     #[test]

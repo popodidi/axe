@@ -42,6 +42,26 @@ fn server_serves_the_dashboard_at_root() {
     let (status, mime, _) = get(&srv, script);
     assert_eq!((status, mime.as_str()), (200, "application/javascript"));
 
+    // Each view path is the dashboard page too, so a deep link loads and
+    // reloads (web/lib/route.ts); `/doc` is its own page.
+    for path in [
+        "/tasks",
+        "/tasks/12",
+        "/bots/tn-cos",
+        "/services/a%2Fb",
+        "/cost",
+    ] {
+        let (status, mime, page) = get(&srv, path);
+        assert_eq!(status, 200, "{path}");
+        assert!(mime.starts_with("text/html"), "{mime}");
+        assert_eq!(page, body, "{path}");
+    }
+    let (status, _, doc) = get(&srv, "/doc");
+    assert_eq!(status, 200);
+    assert_ne!(doc, body);
+    let (status, mime, _) = get(&srv, "/tasks/12/more");
+    assert_eq!((status, mime.as_str()), (404, "application/json"));
+
     // The API, health and unknown paths are unchanged.
     let (status, mime, body) = get(&srv, "/api/tasks");
     assert_eq!(
@@ -56,7 +76,7 @@ fn server_serves_the_dashboard_at_root() {
     assert_eq!((status, mime.as_str()), (404, "application/json"));
 
     // Without a sign-in the dashboard and its scripts get the login page.
-    for path in ["/", script] {
+    for path in ["/", "/bots/cos", script] {
         let (status, mime, body) = fetch(ureq::get(&format!("{}{path}", srv.url)));
         assert_eq!(status, 401, "{path}");
         assert!(mime.starts_with("text/html"), "{mime}");

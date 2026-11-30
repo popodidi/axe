@@ -45,6 +45,7 @@ import {
 } from "../ui";
 import { PaneResizer } from "./detail-resizer";
 import styles from "./run-log.module.css";
+import { routeParams, routeUrl } from "../../lib/route";
 
 // Bot runs (`kind="bot"`) use /api/bot-runs and carry `bot` instead of a task.
 type LogRun = Run & {
@@ -730,11 +731,11 @@ function When({ at }: { at?: string | null }) {
 /** Same dashboard, other parameters: run links keep `?server=`. */
 function hrefWith(params: Record<string, string | null>) {
   if (typeof window === "undefined") return "/";
-  const q = new URLSearchParams(window.location.search);
+  const q = routeParams();
   for (const [k, v] of Object.entries(params))
     if (v === null) q.delete(k);
     else q.set(k, v);
-  return "?" + q.toString();
+  return routeUrl(q);
 }
 
 function Link({

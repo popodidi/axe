@@ -23,7 +23,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 761, 760, 390,
       await page.route("http://axe.test/api/tasks/3/routine", route => route.fulfill({ json: { routine_id: 9, identity: "scheduled:1793696400" } }));
       await page.goto("/?server=http://axe.test&project=atlas&q=Acceptance");
       await page.getByRole("button", { name: "Routines", exact: true }).click();
-      await expect(page).toHaveURL(/view=routines/);
+      await expect(page).toHaveURL(/\/routines(\/|\?|$)/);
       // A row opens the routine in a side pane.
       await page.getByRole("button", { name: "Acceptance routine", exact: true }).click();
       const pane = page.getByRole("region", { name: "Routine detail", includeHidden: true });
@@ -40,7 +40,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 761, 760, 390,
       expect(routineScroll).toBeGreaterThan(0);
       const point = (await first.boundingBox())!;
       await page.touchscreen.tap(point.x + point.width / 2, point.y + point.height / 2);
-      await expect(page).toHaveURL(/routine=9/);
+      await expect(page).toHaveURL(/\/routines\/9\?/);
       await expect(page).toHaveURL(/task=3/);
       const task = page.getByLabel("Task detail", { exact: true });
       await expect(task.getByRole("button", { name: "Routine #9", exact: true })).toBeVisible();
@@ -90,7 +90,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 761, 760, 390,
       await expect(page).not.toHaveURL(/task=/);
       await expect(pane.getByText("Routine history", { exact: true })).toBeVisible();
       await page.keyboard.press("Escape");
-      await expect(page).not.toHaveURL(/routine=9/);
+      await expect(page).not.toHaveURL(/\/routines\/9\?/);
       await expect(pane).toHaveCount(0);
     });
   });
@@ -176,7 +176,7 @@ test.describe("routine status filter", () => {
     await expect(page.getByText(/^No matching routines/)).toBeVisible();
     // Clear filters keeps the view and drops its search and filters.
     await page.getByRole("button", { name: "Clear filters" }).click();
-    await expect(page).toHaveURL(/view=routines/);
+    await expect(page).toHaveURL(/\/routines(\/|\?|$)/);
     await expect(page).not.toHaveURL(/status=|project=/);
   });
   for (const width of [390, 320]) test(`fits and filters at phone width ${width}`, async ({ page }) => {

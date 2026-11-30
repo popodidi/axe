@@ -1367,7 +1367,7 @@ enum WebCmd {
         #[arg(long)]
         ttl: Option<String>,
         /// The page it lands on after signing in: a path such as
-        /// '/?bot=cos&tab=board' (a bot's board), or `board` for the board
+        /// '/bots/cos?tab=board' (a bot's board), or `board` for the board
         /// of --bot (default: the dashboard's first page)
         #[arg(long)]
         next: Option<String>,
@@ -1444,7 +1444,7 @@ fn run_web(c: &Client, command: WebCmd) -> Result<()> {
                     let b = bot
                         .as_deref()
                         .context("--next board needs --bot (or $AXE_BOT)")?;
-                    Some(format!("/?bot={}&tab=board", crate::channel::pct_encode(b)))
+                    Some(format!("/bots/{}?tab=board", crate::channel::pct_encode(b)))
                 }
                 n => n.map(str::to_string),
             };

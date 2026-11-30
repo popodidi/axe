@@ -2,6 +2,8 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 const root = resolve(process.env.STATIC_DIR || "out");
+// The dashboard's view paths (lib/route.ts).
+const views = ["tasks", "routines", "services", "bots", "goals", "store", "stats", "cost", "node"];
 const mime = {
   ".html": "text/html",
   ".js": "application/javascript",
@@ -44,10 +46,17 @@ createServer(async (req, res) => {
     return;
   }
   try {
-    // `/doc` is the static export's `doc.html`, as `axe server` resolves it.
-    const data = await readFile(file).catch((e) =>
-      extname(file) ? Promise.reject(e) : readFile(file + ".html"),
-    );
+    // `/doc` is the static export's `doc.html`, and each view path (`/tasks`,
+    // `/bots/cos`) the dashboard's `index.html`, as `axe server` resolves them.
+    const data = await readFile(file)
+      .catch((e) =>
+        extname(file) ? Promise.reject(e) : readFile(file + ".html"),
+      )
+      .catch((e) =>
+        views.includes(decoded.split("/")[1])
+          ? readFile(resolve(root, "index.html"))
+          : Promise.reject(e),
+      );
     res.setHeader(
       "Content-Type",
       mime[extname(file) || ".html"] || "application/octet-stream",

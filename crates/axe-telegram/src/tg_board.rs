@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn renders_sections_in_order_with_links_and_ages() {
         let mut t = l("task", 12, "Deploy <site>");
-        t.link = Some("http://axe/?task=12".into());
+        t.link = Some("http://axe/tasks/12".into());
         t.link_label = Some("task #12".into());
         t.since = NOW - 2 * 86_400;
         let mut doc = l("item", 3, "Core fixes");
@@ -240,7 +240,7 @@ mod tests {
             render(&b, NOW, "UTC"),
             "<b>cos</b> · Mon 30 Nov · 2 to decide\n\n\
              <b>Decide</b>\n\
-             1. ☐ Deploy &lt;site&gt; · <a href=\"http://axe/?task=12\">task #12</a> · 2d\n\
+             1. ☐ Deploy &lt;site&gt; · <a href=\"http://axe/tasks/12\">task #12</a> · 2d\n\
              2. ☐ Which one?\n\n\
              <b>Review</b>\n\
              ☐ Core fixes · <a href=\"http://axe/doc?path=a&amp;b\">doc</a>\n\n\

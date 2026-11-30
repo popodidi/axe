@@ -2892,7 +2892,7 @@ fn active_goals_are_lines_on_the_board() {
     let (_, _, t, _) = wait_board(&rig, "goal line", |t| t.contains("<b>Goals</b>"));
     assert!(
         t.contains(&format!(
-            "<b>Goals</b>\n<a href=\"{WEB}/?goal=grow\">grow</a> · active\n\
+            "<b>Goals</b>\n<a href=\"{WEB}/goals/grow\">grow</a> · active\n\
              <code>Cost ░░░░░░   0% $0.00/10</code>\n\
              <code>Attn ░░░░░░    - 0 no limit</code>"
         )),
@@ -3923,7 +3923,7 @@ fn node_command_shows_the_reported_sample() {
     // Which bot runs and its services are that bot's /status, not /node.
     assert!(!reply.contains("cos"), "{reply}");
     assert!(
-        reply.ends_with(&format!("<a href=\"{WEB}/?view=node\">Open node</a>")),
+        reply.ends_with(&format!("<a href=\"{WEB}/node\">Open node</a>")),
         "{reply}"
     );
     assert!(rig.message_wakes().is_empty(), "the command wakes no bot");
@@ -5195,14 +5195,14 @@ fn read_only_views_reply_without_waking_the_bot() {
     assert_eq!(
         text(1),
         format!(
-            "{}\n<a href=\"{WEB}/?view=goals\">Open goals</a>",
+            "{}\n<a href=\"{WEB}/goals\">Open goals</a>",
             axe::owner_views::EMPTY_GOALS
         )
     );
     assert_eq!(
         text(2),
         format!(
-            "{}\n<a href=\"{WEB}/?view=services&amp;q=cos\">Open services</a>",
+            "{}\n<a href=\"{WEB}/services?q=cos\">Open services</a>",
             axe::owner_views::EMPTY_SERVICES
         )
     );

@@ -270,11 +270,12 @@ fn encode(s: &str) -> String {
     q
 }
 
-/// `\n<a href="<web>/?<query>">label</a>`, or nothing without a public URL.
-fn view_link(web: Option<&str>, query: &str, label: &str) -> String {
+/// `\n<a href="<web>/<path>">label</a>` (a dashboard view's path, such as
+/// `goals` or `services?q=cos`), or nothing without a public URL.
+fn view_link(web: Option<&str>, path: &str, label: &str) -> String {
     match web {
         Some(w) => {
-            let url = format!("{}/?{query}", w.trim_end_matches('/'));
+            let url = format!("{}/{path}", w.trim_end_matches('/'));
             format!(
                 "\n<a href=\"{}\">{label}</a>",
                 escape(&url).replace('"', "&quot;")
@@ -484,7 +485,7 @@ pub const EMPTY_ROUTINES: &str = "<b>No routines.</b> A routine creates a task o
 pub fn goals(conn: &Connection, name: &str, web: Option<&str>) -> Result<String> {
     bot::get(conn, name)?;
     let lines = goal_board::lines(conn, name, web)?;
-    let link = view_link(web, "view=goals", "Open goals");
+    let link = view_link(web, "goals", "Open goals");
     if lines.is_empty() {
         return Ok(format!("{EMPTY_GOALS}{link}"));
     }
@@ -564,7 +565,7 @@ pub fn services(conn: &Connection, name: &str, web: Option<&str>, now: i64) -> R
     let list = crate::service::list(conn, Some(name))?;
     let link = view_link(
         web,
-        &format!("view=services&q={}", encode(name)),
+        &format!("services?q={}", encode(name)),
         "Open services",
     );
     if list.is_empty() {
@@ -591,7 +592,7 @@ pub fn routines(conn: &Connection, name: &str, web: Option<&str>, now: i64) -> R
         .filter(|r| !r.archived && r.template.owner.as_deref() == Some(owner.as_str()))
         .collect();
     list.sort_by(|a, b| a.template.name.cmp(&b.template.name));
-    let link = view_link(web, "view=routines", "Open routines");
+    let link = view_link(web, "routines", "Open routines");
     if list.is_empty() {
         return Ok(format!("{EMPTY_ROUTINES}{link}"));
     }
@@ -771,7 +772,7 @@ fn node_gauges(s: &crate::node_metrics::Sample) -> String {
 /// service and scheduled runs as counts), then the versions
 /// ([`node_versions`]). From the node's newest sample (`node_metrics.rs`).
 pub fn node(conn: &Connection, web: Option<&str>, now: i64) -> Result<String> {
-    let link = view_link(web, "view=node", "Open node");
+    let link = view_link(web, "node", "Open node");
     let Some(s) = crate::node_metrics::latest(conn)? else {
         return Ok(format!(
             "<b>Node · no samples yet</b>\nThe node reports every <code>[node_metrics] sample_seconds</code>.\n{}{link}",

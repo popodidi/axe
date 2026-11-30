@@ -1142,7 +1142,7 @@ fn link_of(conn: &Connection, r: &str, links: &Links) -> Result<(Option<String>,
     let (kind, rest) = r.split_once(':').unwrap_or((r, ""));
     Ok(match kind {
         "task" => (
-            web.map(|w| format!("{w}/?task={rest}")),
+            web.map(|w| format!("{w}/tasks/{rest}")),
             Some(format!("task #{rest}")),
         ),
         "goal" => {
