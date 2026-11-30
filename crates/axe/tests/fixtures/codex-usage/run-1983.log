@@ -1,0 +1,19 @@
+Reading additional input from stdin...
+{"type":"thread.started","thread_id":"01a21cee-3b5b-7d03-8507-2a1336b1fb0e"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"[scrubbed]"}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"[scrubbed]","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"[scrubbed]","aggregated_output":"[scrubbed]","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"[scrubbed]","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"[scrubbed]","aggregated_output":"[scrubbed]","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_3","type":"command_execution","command":"[scrubbed]","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_3","type":"command_execution","command":"[scrubbed]","aggregated_output":"[scrubbed]","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"[scrubbed]"}}
+{"type":"item.started","item":{"id":"item_5","type":"command_execution","command":"[scrubbed]","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_5","type":"command_execution","command":"[scrubbed]","aggregated_output":"","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_6","type":"command_execution","command":"[scrubbed]","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_6","type":"command_execution","command":"[scrubbed]","aggregated_output":"","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_7","type":"command_execution","command":"[scrubbed]","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_7","type":"command_execution","command":"[scrubbed]","aggregated_output":"[scrubbed]","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_8","type":"agent_message","text":"[scrubbed]"}}
+{"type":"turn.completed","usage":{"input_tokens":82507,"cached_input_tokens":65024,"cache_write_input_tokens":0,"output_tokens":240,"reasoning_output_tokens":8}}

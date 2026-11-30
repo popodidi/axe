@@ -1,4 +1,5 @@
-//! Per-run token usage and estimated cost, read from `claude -p` stream-json logs.
+//! Per-run token usage and estimated cost, read from `claude -p` stream-json logs
+//! and `codex exec --json` logs ([`parse_codex`]).
 //!
 //! `modelUsage` in a `result` event is a running total for the whole session, across
 //! resumes; the top-level `usage` covers only that one result and is not used. Each
@@ -11,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -89,7 +90,9 @@ fn count(v: &Value, key: &str) -> i64 {
 }
 
 /// Reads one finished log. Never fails: an unreadable log is an `unknown` result.
-pub fn parse_log(path: &Path) -> Parsed {
+/// `codex_logins` are the Codex login directories whose session transcripts may
+/// name the model of a Codex run.
+pub fn parse_log(path: &Path, codex_logins: &[PathBuf]) -> Parsed {
     let file = match File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return Parsed::unknown(LOG_MISSING),
@@ -102,17 +105,22 @@ pub fn parse_log(path: &Path) -> Parsed {
     let mut turns = 0;
     let mut first: Option<Value> = None;
     let mut last: Option<Value> = None;
+    let mut codex = Codex::default();
     loop {
         line.clear();
         match reader.read_until(b'\n', &mut line) {
             Ok(0) => break,
             Ok(_) => {}
-            Err(_) if results > 0 => break,
+            Err(_) if results > 0 || codex.usage.is_some() => break,
             Err(_) => return Parsed::unknown(UNREADABLE),
         }
-        // Most lines are neither kind; skip the JSON parse for them.
+        // Most lines are none of these kinds; skip the JSON parse for them.
         let text = String::from_utf8_lossy(&line);
-        if !text.contains("\"result\"") && !text.contains("\"assistant\"") {
+        if !text.contains("\"result\"")
+            && !text.contains("\"assistant\"")
+            && !text.contains("\"thread.started\"")
+            && !text.contains("\"turn.completed\"")
+        {
             continue;
         }
         let Ok(v) = serde_json::from_str::<Value>(&text) else {
@@ -150,8 +158,20 @@ pub fn parse_log(path: &Path) -> Parsed {
                     })
                     .collect();
             }
+            Some("thread.started") => {
+                codex.thread = v["thread_id"].as_str().map(str::to_owned);
+            }
+            Some("turn.completed") => {
+                codex.turns += 1;
+                if v["usage"].is_object() {
+                    codex.usage = Some(v["usage"].clone());
+                }
+            }
             _ => {}
         }
+    }
+    if let Some(thread) = codex.thread {
+        return parse_codex(thread, codex.turns, codex.usage, codex_logins);
     }
     if parsed.models.is_empty() || parsed.session_id.is_none() {
         return Parsed::unknown(if results == 0 {
@@ -174,6 +194,177 @@ pub fn parse_log(path: &Path) -> Parsed {
         }
     });
     parsed
+}
+
+#[derive(Default)]
+struct Codex {
+    thread: Option<String>,
+    turns: i64,
+    usage: Option<Value>,
+}
+
+/// A Codex model whose transcript is gone (or never named it): its tokens are
+/// kept, its cost is not known.
+pub const CODEX_UNKNOWN_MODEL: &str = "codex";
+
+/// A `codex exec --json` run. Each `turn.completed` carries the thread's running
+/// total (codex-rs `exec/src/event_processor_with_jsonl_output.rs` fills it from
+/// `ThreadTokenUsage.total`), across resumes, like Claude's `modelUsage`: the
+/// last one is the run's total and the thread id is the session. Its
+/// `input_tokens` include the cached and cache-write tokens, and
+/// `output_tokens` include the reasoning tokens (`codex-api/src/common.rs`).
+/// The stream does not name the model; the thread's transcript does.
+fn parse_codex(thread: String, turns: i64, usage: Option<Value>, logins: &[PathBuf]) -> Parsed {
+    let Some(u) = usage else {
+        return Parsed::unknown(NO_RESULT);
+    };
+    let cached = count(&u, "cached_input_tokens");
+    let write = count(&u, "cache_write_input_tokens");
+    let output = count(&u, "output_tokens");
+    let model = codex_model(&thread, logins);
+    let mut totals = Totals {
+        input: (count(&u, "input_tokens") - cached - write).max(0),
+        output,
+        thinking: count(&u, "reasoning_output_tokens").min(output),
+        cache_read: cached,
+        cache_write: write,
+        cost: 0.0,
+    };
+    totals.cost = model
+        .as_deref()
+        .and_then(openai_price)
+        .map_or(0.0, |p| p.cost(&totals));
+    Parsed {
+        unknown: None,
+        session_id: Some(thread),
+        models: BTreeMap::from([(
+            model.unwrap_or_else(|| CODEX_UNKNOWN_MODEL.to_owned()),
+            totals,
+        )]),
+        turns: Some(turns),
+        context_tokens: None,
+        cache_start: None,
+    }
+}
+
+/// The model of the last turn in thread `thread`'s transcript,
+/// `<login>/sessions/YYYY/MM/DD/rollout-<time>-<thread>.jsonl` (a
+/// `turn_context` record names it). Compressed transcripts are not read.
+fn codex_model(thread: &str, logins: &[PathBuf]) -> Option<String> {
+    let suffix = format!("-{thread}.jsonl");
+    for login in logins {
+        let mut stack = vec![(login.join("sessions"), 0)];
+        while let Some((dir, depth)) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let Ok(t) = entry.file_type() else { continue };
+                let name = entry.file_name().to_string_lossy().to_string();
+                if t.is_dir() && depth < 4 {
+                    stack.push((entry.path(), depth + 1));
+                } else if t.is_file() && name.starts_with("rollout-") && name.ends_with(&suffix) {
+                    if let Some(m) = rollout_model(&entry.path()) {
+                        return Some(m);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn rollout_model(path: &Path) -> Option<String> {
+    let reader = BufReader::new(File::open(path).ok()?);
+    let mut model = None;
+    for line in reader.split(b'\n').map_while(Result::ok) {
+        let text = String::from_utf8_lossy(&line);
+        if !text.contains("\"turn_context\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        if v["type"] == "turn_context" {
+            if let Some(m) = v["payload"]["model"].as_str().filter(|m| !m.is_empty()) {
+                model = Some(m.to_owned());
+            }
+        }
+    }
+    model
+}
+
+/// USD per million tokens.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Price {
+    pub input: f64,
+    pub cached: f64,
+    /// Cache writes; models without a listed write price bill them as input.
+    pub cache_write: f64,
+    pub output: f64,
+}
+
+impl Price {
+    pub fn cost(&self, t: &Totals) -> f64 {
+        (t.input as f64 * self.input
+            + t.cache_read as f64 * self.cached
+            + t.cache_write as f64 * self.cache_write
+            + t.output as f64 * self.output)
+            / 1e6
+    }
+}
+
+/// OpenAI API Standard-tier prices (short context, the 30-minute cache write),
+/// from <https://developers.openai.com/api/docs/pricing> on 2026-11-30. Codex's
+/// context window (258,400 tokens on gpt-6-astra) stays inside the short tier.
+/// Like Claude's `costUSD`, this is an API-price estimate, not what a ChatGPT
+/// plan bills; Fast mode (`service_tier = "priority"`) bills more and is not
+/// reflected.
+const OPENAI_PRICES: &[(&str, f64, f64, f64, f64)] = &[
+    // model, input, cached input, cache write, output
+    ("gpt-6.2-astra", 8.00, 0.40, 10.00, 40.00),
+    ("gpt-6.2-sol", 2.00, 0.10, 2.50, 10.00),
+    ("gpt-6-astra", 10.00, 1.00, 12.50, 50.00),
+    ("gpt-6.1-sol", 2.00, 0.10, 2.50, 10.00),
+    ("gpt-6.1-terra", 1.00, 0.05, 1.25, 5.00),
+    ("gpt-6-luna", 0.10, 0.01, 0.125, 0.50),
+    ("gpt-6-sol", 2.00, 0.20, 2.50, 10.00),
+    ("gpt-5.6-sol", 4.00, 0.40, 5.00, 20.00),
+    ("gpt-5.6-terra", 2.00, 0.20, 2.50, 12.00),
+    ("gpt-5.6-luna", 0.20, 0.02, 0.25, 1.20),
+    ("gpt-5.5", 5.00, 0.50, 5.00, 30.00),
+    ("gpt-5.4", 2.50, 0.25, 2.50, 15.00),
+    ("gpt-5.4-mini", 0.75, 0.075, 0.75, 4.50),
+    ("gpt-5.4-nano", 0.20, 0.02, 0.20, 1.25),
+    ("gpt-5.3-codex", 1.75, 0.175, 1.75, 14.00),
+    ("gpt-5.2", 1.75, 0.175, 1.75, 14.00),
+    ("gpt-5.1", 1.25, 0.125, 1.25, 10.00),
+    ("gpt-5", 1.25, 0.125, 1.25, 10.00),
+    ("gpt-5-mini", 0.25, 0.025, 0.25, 2.00),
+    ("gpt-5-nano", 0.05, 0.005, 0.05, 0.40),
+];
+
+/// The price of OpenAI model `model`; `None` for a model not in the table,
+/// whose cost then stays 0.
+pub fn openai_price(model: &str) -> Option<Price> {
+    OPENAI_PRICES.iter().find(|(m, ..)| *m == model).map(
+        |&(_, input, cached, cache_write, output)| Price {
+            input,
+            cached,
+            cache_write,
+            output,
+        },
+    )
+}
+
+/// The Codex login directories of the node's runtimes, for [`parse_log`].
+pub fn codex_logins(runtimes: &[crate::runtime::Runtime]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for rt in runtimes.iter().filter(|r| r.harness == "codex") {
+        if let Some(dir) = rt.login_root() {
+            if !out.contains(&dir) {
+                out.push(dir);
+            }
+        }
+    }
+    out
 }
 
 /// Stores one run's usage; returns whether anything changed. Known data is never

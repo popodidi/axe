@@ -599,7 +599,10 @@ impl Dispatcher {
                 run.session_id = agent_proc::parse_jsonl_session(&text, key).or(run.session_id);
             }
         }
-        let usage = crate::usage::parse_log(&run.log_path);
+        let usage = crate::usage::parse_log(
+            &run.log_path,
+            &crate::usage::codex_logins(&self.runtimes.runtimes),
+        );
         // A failed exit caused by quota, login or provider is not the bot's failure.
         let outage = (reason == "exit" && code != Some(0))
             .then(|| crate::failure::classify(&run.log_path))

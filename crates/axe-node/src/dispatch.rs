@@ -1655,7 +1655,10 @@ impl Dispatcher {
             session_id: id.clone(),
             resume_count: run.resume_count,
         });
-        let usage = crate::usage::parse_log(&run.log_path);
+        let usage = crate::usage::parse_log(
+            &run.log_path,
+            &crate::usage::codex_logins(&self.runtimes.runtimes),
+        );
         // Only a plain non-zero exit is classified; stops, drains and aborts keep their path.
         let failure = (code.is_some_and(|c| c != 0) && block_note.starts_with("session exited"))
             .then(|| crate::failure::classify(&run.log_path))

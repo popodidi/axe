@@ -491,7 +491,7 @@ fn parse_takes_the_last_cumulative_result_and_sums_turns() {
             result_line("s", 2.5, 90, 2),
         ],
     );
-    let u = usage::parse_log(&p);
+    let u = usage::parse_log(&p, &[]);
     assert_eq!(u.unknown, None);
     assert_eq!(u.session_id.as_deref(), Some("s"));
     assert_eq!(u.turns, Some(9));
@@ -504,12 +504,12 @@ fn parse_takes_the_last_cumulative_result_and_sums_turns() {
 #[test]
 fn logs_without_a_usable_result_are_unknown() {
     let d = tempfile::tempdir().unwrap();
-    let missing = usage::parse_log(&d.path().join("nope.log"));
+    let missing = usage::parse_log(&d.path().join("nope.log"), &[]);
     assert_eq!(missing.unknown.as_deref(), Some(usage::LOG_MISSING));
     let killed = d.path().join("killed.log");
     write(&killed, &[assistant_line(1, 1, false)]);
     assert_eq!(
-        usage::parse_log(&killed).unknown.as_deref(),
+        usage::parse_log(&killed, &[]).unknown.as_deref(),
         Some(usage::NO_RESULT)
     );
     let bare = d.path().join("bare.log");
@@ -518,11 +518,98 @@ fn logs_without_a_usable_result_are_unknown() {
         &[json!({"type":"result","session_id":"s","total_cost_usd":0.1}).to_string()],
     );
     assert_eq!(
-        usage::parse_log(&bare).unknown.as_deref(),
+        usage::parse_log(&bare, &[]).unknown.as_deref(),
         Some(usage::NO_MODEL_USAGE)
     );
-    let directory = usage::parse_log(d.path());
+    let directory = usage::parse_log(d.path(), &[]);
     assert_eq!(directory.unknown.as_deref(), Some(usage::UNREADABLE));
+}
+
+/// Real `codex exec --json` run logs (hlab task runs 1983-1 and 191-17/18,
+/// codex-cli 0.172/0.164) with their text and paths scrubbed, and the matching
+/// transcripts cut to the records that name the model.
+const CODEX_FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/codex-usage");
+
+/// A Codex login directory holding the fixture transcripts.
+fn codex_login() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    for entry in std::fs::read_dir(CODEX_FIXTURES).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().to_string();
+        if let Some(day) = name.strip_prefix("rollout-").map(|n| &n[..10]) {
+            let dir = d.path().join("sessions").join(day.replace('-', "/"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::copy(Path::new(CODEX_FIXTURES).join(&name), dir.join(&name)).unwrap();
+        }
+    }
+    d
+}
+
+fn codex_log(name: &str) -> std::path::PathBuf {
+    Path::new(CODEX_FIXTURES).join(name)
+}
+
+#[test]
+fn a_codex_run_records_its_tokens_and_prices_the_transcripts_model() {
+    let login = codex_login();
+    let u = usage::parse_log(&codex_log("run-1983.log"), &[login.path().to_path_buf()]);
+    assert_eq!(u.unknown, None);
+    assert_eq!(
+        u.session_id.as_deref(),
+        Some("01a21cee-3b5b-7d03-8507-2a1336b1fb0e"),
+        "the thread is the session"
+    );
+    assert_eq!(u.turns, Some(1));
+    let m = &u.models["gpt-6-astra"];
+    // turn.completed: input 82507 (65024 cached), output 240 (8 reasoning).
+    assert_eq!(
+        (m.input, m.cache_read, m.cache_write, m.output, m.thinking),
+        (17_483, 65_024, 0, 240, 8)
+    );
+    // gpt-6-astra: $10 input, $1 cached, $50 output per million.
+    let want = (17_483.0 * 10.0 + 65_024.0 * 1.0 + 240.0 * 50.0) / 1e6;
+    assert!((m.cost - want).abs() < 1e-9, "{} != {want}", m.cost);
+}
+
+#[test]
+fn a_codex_run_without_its_transcript_keeps_tokens_unpriced() {
+    let u = usage::parse_log(&codex_log("run-1983.log"), &[]);
+    assert_eq!(u.unknown, None);
+    let m = &u.models[usage::CODEX_UNKNOWN_MODEL];
+    assert_eq!((m.input, m.output, m.cost), (17_483, 240, 0.0));
+    let killed = tempfile::tempdir().unwrap();
+    let p = killed.path().join("1.log");
+    write(
+        &p,
+        &[json!({"type":"thread.started","thread_id":"t"}).to_string()],
+    );
+    assert_eq!(
+        usage::parse_log(&p, &[]).unknown.as_deref(),
+        Some(usage::NO_RESULT),
+        "a run killed before its first turn ended"
+    );
+}
+
+#[test]
+fn a_resumed_codex_thread_stores_the_delta_of_its_running_total() {
+    let dir = codex_login();
+    let login = [dir.path().to_path_buf()];
+    let (_d, c) = open();
+    seed_runs(&c, 2);
+    let first = usage::parse_log(&codex_log("run-191-17.log"), &login);
+    let second = usage::parse_log(&codex_log("run-191-18.log"), &login);
+    assert_eq!(first.session_id, second.session_id);
+    record(&c, 2, &second);
+    record(&c, 1, &first);
+    let (status, input, cost) = row(&c, 2, "gpt-6-astra");
+    assert_eq!(
+        (status.as_str(), input),
+        (
+            "known",
+            Some(77_780_081 - 76_169_472 - (73_639_073 - 72_118_656))
+        )
+    );
+    let want = (90_192.0 * 10.0 + 4_050_816.0 * 1.0 + 6_877.0 * 50.0) / 1e6;
+    assert!((cost.unwrap() - want).abs() < 1e-6, "{cost:?} != {want}");
 }
 
 #[test]

@@ -1,0 +1,2 @@
+{"timestamp":"2026-11-27T12:15:06.539Z","ordinal":0,"type":"session_meta","payload":{"session_id":"01a21cee-3b5b-7d03-8507-2a1336b1fb0e","id":"01a21cee-3b5b-7d03-8507-2a1336b1fb0e","timestamp":"2026-11-27T12:15:05.853Z","originator":"codex_exec","cli_version":"0.172.0","source":"exec"}}
+{"timestamp":"2026-11-27T12:15:08.352Z","ordinal":9,"type":"turn_context","payload":{"turn_id":"01a21cee-4325-7ea3-8547-fd7c6715b3c1","model":"gpt-6-astra"}}
