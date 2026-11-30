@@ -25,6 +25,8 @@ use crate::bot::{self, NewMessage};
 use crate::config;
 pub use crate::core::Axe;
 use crate::db::{Actor, Forbidden};
+use crate::routing::{self, Account, Routing};
+use crate::runtime_views::Clock;
 use crate::tg_board;
 use crate::transcribe;
 
@@ -89,7 +91,7 @@ pub const OWNER_COMMANDS: [(&str, &str); 13] = [
     ("pause", "Pause: no new wakes, stop the live run"),
     ("resume", "Resume a paused bot"),
     ("reset", "Clear the session; the next run starts fresh"),
-    ("runtimes", "Agent runtimes and their logins"),
+    ("runtimes", "Accounts, their logins, and routing"),
     (
         "board",
         "This chat's board pin: /board pin on|off, /board repost off|CRON",
@@ -109,64 +111,73 @@ pub const WEB_COMMAND: &str = "web";
 const WEB_OFF: &str = "The web portal is not enabled on this install.";
 /// The `/web` reply in a group, whose other members would see the link.
 const WEB_GROUP: &str = "A sign-in link goes only to my private chat: send /web there.";
-/// Callback data of the button on a runtime card.
+/// Callback data of the `/runtimes` screens and runtime cards (store doc
+/// harvis/research/20261130-runtime-tg-ux-proposal-v2.md): `runtimes` the
+/// accounts list (A1), `rtacct:<runtime>` one account (A2), `rtnew` pick a
+/// provider (A3), `rtadd:<harness>` add one and pick a login (A4),
+/// `rtlogin:<runtime>` its login methods, `rtlogin:<runtime>:<method>` start
+/// that login, `rtx:<runtime>` cancel a login (a new account that never
+/// logged in is dropped), `rtrm:<runtime>` confirm a removal (A6),
+/// `rtrm!:<runtime>` remove, `rtroute` the routing view (R1, read only) and
+/// `rtdone` close a card. On a screen a press edits it in place; on a card it
+/// replies with the screen. Routing has no buttons of its own: the owner
+/// asks the bot in free text.
 const RUNTIMES_BUTTON: &str = "runtimes";
-/// Callback data prefix of the runtime login buttons:
-/// `rtlogin:<runtime>` opens the method menu, `rtlogin:<runtime>:<method>`
-/// starts that login.
+const ACCOUNT_BUTTON: &str = "rtacct:";
+const NEW_BUTTON: &str = "rtnew";
+const ADD_BUTTON: &str = "rtadd:";
 const LOGIN_BUTTON: &str = "rtlogin:";
-/// `rtrm:<runtime>` asks to confirm removing a runtime; `rtrm!:<runtime>`
-/// removes it and `rtrm-` cancels.
+const LOGIN_CANCEL: &str = "rtx:";
 const REMOVE_BUTTON: &str = "rtrm:";
 const REMOVE_CONFIRM: &str = "rtrm!:";
-const REMOVE_CANCEL: &str = "rtrm-";
-/// `rtadd:<harness>` starts a login of a new runtime of that harness.
-const ADD_BUTTON: &str = "rtadd:";
-/// `rtpri:<runtime>` makes the runtime the chat bot's primary;
-/// `rtbak:<runtime>` its backup, and `rtbak-` clears its backup.
-const PRIMARY_BUTTON: &str = "rtpri:";
-const BACKUP_BUTTON: &str = "rtbak:";
-const NO_BACKUP: &str = "rtbak-";
+const ROUTING_BUTTON: &str = "rtroute";
+const DONE_BUTTON: &str = "rtdone";
+/// Buttons of the retired mixed `/runtimes` row (primary, backup, no
+/// backup, cancel a removal): a press on an old message only gets a toast.
+const RETIRED_BUTTONS: &[&str] = &["rtpri:", "rtbak:", "rtbak-", "rtrm-"];
+const RETIRED_TOAST: &str =
+    "This button is retired: /runtimes shows accounts; tell me to change routing.";
 /// Callback data prefix of the `/cost` reply's buttons: `cost:<group>`
 /// shows that breakdown ([`crate::owner_views::COST_SPLITS`]), `cost:` the daily
 /// bars again.
 const COST_BUTTON: &str = "cost:";
-/// What `/runtimes` says when no runtime is logged in yet.
-const NO_RUNTIME: &str = "Log in Claude or Codex to start me.";
 
-/// A press on a `/runtimes` button, by its callback data.
+/// A press on a `/runtimes` screen's or runtime card's button, by its
+/// callback data.
 #[derive(Debug, PartialEq)]
 enum RuntimePress<'a> {
-    /// A runtime card's button: the list.
     List,
-    /// Log in or Re-login: the runtime's login methods.
+    Account(&'a str),
+    New,
+    Add(&'a str),
+    /// Log in: the runtime's login methods.
     Menu(&'a str),
     Login(&'a str, &'a str),
+    CancelLogin(&'a str),
     Remove(&'a str),
     Confirm(&'a str),
-    Cancel,
-    Add(&'a str),
-    Primary(&'a str),
-    Backup(&'a str),
-    NoBackup,
+    Routing,
+    Done,
+    Retired,
 }
 
 impl<'a> RuntimePress<'a> {
     fn parse(data: &'a str) -> Option<RuntimePress<'a>> {
-        if data == RUNTIMES_BUTTON {
-            return Some(RuntimePress::List);
+        match data {
+            RUNTIMES_BUTTON => return Some(RuntimePress::List),
+            NEW_BUTTON => return Some(RuntimePress::New),
+            ROUTING_BUTTON => return Some(RuntimePress::Routing),
+            DONE_BUTTON => return Some(RuntimePress::Done),
+            _ => {}
         }
-        if data == REMOVE_CANCEL {
-            return Some(RuntimePress::Cancel);
+        if RETIRED_BUTTONS.iter().any(|r| data.starts_with(r)) {
+            return Some(RuntimePress::Retired);
         }
-        if data == NO_BACKUP {
-            return Some(RuntimePress::NoBackup);
+        if let Some(n) = data.strip_prefix(ACCOUNT_BUTTON) {
+            return Some(RuntimePress::Account(n));
         }
-        if let Some(n) = data.strip_prefix(PRIMARY_BUTTON) {
-            return Some(RuntimePress::Primary(n));
-        }
-        if let Some(n) = data.strip_prefix(BACKUP_BUTTON) {
-            return Some(RuntimePress::Backup(n));
+        if let Some(n) = data.strip_prefix(LOGIN_CANCEL) {
+            return Some(RuntimePress::CancelLogin(n));
         }
         if let Some(l) = data.strip_prefix(LOGIN_BUTTON) {
             return Some(match l.split_once(':') {
@@ -185,181 +196,197 @@ impl<'a> RuntimePress<'a> {
     }
 }
 
-/// Runtimes a [`crate::runtime::view`] shows: not those still waiting
-/// for their first login (a runtime exists once its login works).
-fn shown(view: &Value) -> Vec<Value> {
-    view["runtimes"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|r| r["pending"] != true)
+/// A screen: its text and keyboard rows of (label, callback data).
+type Screen = (String, Vec<Vec<(String, String)>>);
+
+fn button(label: impl Into<String>, data: impl Into<String>) -> (String, String) {
+    (label.into(), data.into())
+}
+
+/// Keyboard rows without buttons whose callback data Telegram would refuse.
+fn fit(rows: Vec<Vec<(String, String)>>) -> Vec<Vec<(String, String)>> {
+    rows.into_iter()
+        .map(|r| {
+            r.into_iter()
+                .filter(|(_, d)| d.len() <= CALLBACK_DATA_LIMIT)
+                .collect::<Vec<_>>()
+        })
+        .filter(|r| !r.is_empty())
         .collect()
 }
 
-/// The names of chat bot `me`'s primary and backup runtimes in `view`.
-fn roles(view: &Value, me: Option<&bot::Bot>) -> (Option<String>, Option<String>) {
-    let list = view["runtimes"].as_array().cloned().unwrap_or_default();
-    let name = |n: Option<&str>| {
-        n.and_then(|n| crate::runtime::resolve_listed(&list, n))
-            .and_then(|r| r["name"].as_str().map(String::from))
-    };
-    match me {
-        Some(b) => (name(Some(&b.agent)), name(b.backup.as_deref())),
-        None => (None, None),
-    }
+/// The flat buttons and row sizes [`keyboard`] takes.
+fn flat(rows: &[Vec<(String, String)>]) -> (Vec<(String, String)>, Vec<usize>) {
+    (rows.concat(), rows.iter().map(Vec::len).collect())
 }
 
-/// A harness for people: `Claude`, `Codex`.
-fn harness_name(h: &str) -> &str {
-    crate::harness::get(h).map_or(h, |x| x.display)
+/// The accounts list (A1): one button per account (`!` when it needs the
+/// owner, three a row), Add account and Routing; with no account, one
+/// login button per provider. A node that does not manage its runtimes
+/// gets no buttons.
+fn accounts_screen(r: &Routing, c: &Clock) -> Screen {
+    let text = crate::runtime_views::accounts_text(r, c);
+    if !r.managed {
+        return (text, vec![]);
+    }
+    if r.accounts.is_empty() {
+        let row = crate::harness::HARNESSES
+            .iter()
+            .map(|h| {
+                button(
+                    format!("Log in {}", h.display),
+                    format!("{ADD_BUTTON}{}", h.name),
+                )
+            })
+            .collect();
+        return (text, fit(vec![row]));
+    }
+    let mut rows: Vec<Vec<(String, String)>> = r
+        .accounts
+        .chunks(3)
+        .map(|c| {
+            c.iter()
+                .map(|a| {
+                    let mark = if a.attention() { " !" } else { "" };
+                    button(
+                        format!("{}{mark}", routing::display(&a.name)),
+                        format!("{ACCOUNT_BUTTON}{}", a.name),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    rows.push(vec![button("Add account", NEW_BUTTON)]);
+    rows.push(vec![button("Routing →", ROUTING_BUTTON)]);
+    (text, fit(rows))
 }
 
-/// A runtime's login state in plain words, with a limit's end.
-fn plain_state(r: &Value) -> String {
-    let until = r["until"].as_i64().map(bot::ts);
-    match r["state"].as_str().unwrap_or("?") {
-        crate::runtime::NEEDS_LOGIN if r["never_logged_in"] == true => "Not logged in".into(),
-        crate::runtime::NEEDS_LOGIN => "Login expired".into(),
-        crate::runtime::LIMITED => match until {
-            Some(u) => format!("Logged in, out of quota until {u}"),
-            None => "Logged in, out of quota".into(),
-        },
-        crate::runtime::DEGRADED => match until {
-            Some(u) => format!("Logged in, failing until {u}"),
-            None => "Logged in, failing".into(),
-        },
-        crate::runtime::DISABLED => "Disabled".into(),
-        _ => "Logged in".into(),
+/// One account (A2): Log in when it needs one, Remove…, Back.
+fn account_screen(r: &Routing, a: &Account, c: &Clock) -> Screen {
+    let mut rows = vec![];
+    let can_login = !crate::runtime::login_methods(&a.harness).is_empty();
+    if r.managed && can_login && a.state == crate::runtime::NEEDS_LOGIN {
+        rows.push(vec![button("Log in", format!("{LOGIN_BUTTON}{}", a.name))]);
     }
+    if r.managed {
+        rows.push(vec![button(
+            "Remove…",
+            format!("{REMOVE_BUTTON}{}", a.name),
+        )]);
+    }
+    rows.push(vec![button("Back", RUNTIMES_BUTTON)]);
+    (crate::runtime_views::account_text(a, c), fit(rows))
 }
 
-/// The `/runtimes` text: one line per runtime with its login state and
-/// uses, or [`NO_RUNTIME`] on a node that manages its runtimes and has
-/// none logged in.
-fn list_text(view: &Value) -> String {
-    let list = shown(view);
-    if list.is_empty() && view["managed"] == true && view["report_age_seconds"].is_u64() {
-        return NO_RUNTIME.into();
-    }
-    if list.is_empty() {
-        return crate::runtime_views::render(view);
-    }
-    let mut out = vec!["Runtimes".to_string()];
-    for r in &list {
-        let uses: Vec<&str> = r["uses"]
-            .as_array()
-            .map(|u| u.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
-        let mut line = format!(
-            "{} ({}): {}",
-            r["name"].as_str().unwrap_or("?"),
-            harness_name(r["harness"].as_str().unwrap_or("?")),
-            plain_state(r)
-        );
-        match uses.is_empty() {
-            true => line.push_str(". Not used"),
-            false => line.push_str(&format!(". {}", capitalize(&uses.join("; ")))),
-        }
-        out.push(line);
-    }
-    out.push(String::new());
-    out.push(
-        "Primary runs this bot. Backup runs it only while the primary is down, in a fresh \
-         session; it goes back to the primary once that works. Notes are kept."
-            .into(),
-    );
-    if view["stale"] == true {
-        out.push(format!(
-            "(stale: the node last reported {}s ago)",
-            view["report_age_seconds"].as_u64().unwrap_or(0)
-        ));
-    }
-    if let Some(fp) = view["key"]["fingerprint"].as_str() {
-        out.push(format!(
-            "dispatcher key {fp} (sealed forms show it; compare once)"
-        ));
-    }
-    out.join("\n")
-}
-
-/// The `/runtimes` list's keyboard on a node that manages its runtimes,
-/// for chat bot `me`: per runtime (one row each) Log in when its login
-/// expired, Primary and Backup (or No backup) for `me`, and Remove; then
-/// one login button per harness for a new runtime.
-fn list_buttons(view: &Value, me: Option<&bot::Bot>) -> (Vec<(String, String)>, Vec<usize>) {
-    if view["managed"] != true {
-        return (vec![], vec![]);
-    }
-    let (primary, backup) = roles(view, me);
-    let list = shown(view);
-    let mut buttons = Vec::new();
-    let mut rows = Vec::new();
-    for r in &list {
-        let Some(n) = r["name"].as_str() else {
-            continue;
-        };
-        let mut row = vec![];
-        let can_login =
-            !crate::runtime::login_methods(r["harness"].as_str().unwrap_or("")).is_empty();
-        if can_login && r["state"] == crate::runtime::NEEDS_LOGIN {
-            row.push((format!("Log in {n}"), format!("{LOGIN_BUTTON}{n}")));
-        }
-        if me.is_some() {
-            let is_primary = primary.as_deref() == Some(n);
-            if !is_primary {
-                row.push((format!("Primary {n}"), format!("{PRIMARY_BUTTON}{n}")));
-            }
-            if backup.as_deref() == Some(n) {
-                row.push(("No backup".into(), NO_BACKUP.into()));
-            } else if !is_primary {
-                row.push((format!("Backup {n}"), format!("{BACKUP_BUTTON}{n}")));
-            }
-        }
-        row.push((format!("Remove {n}"), format!("{REMOVE_BUTTON}{n}")));
-        row.retain(|(_, d)| d.len() <= CALLBACK_DATA_LIMIT);
-        if !row.is_empty() {
-            rows.push(row.len());
-            buttons.extend(row);
-        }
-    }
-    for h in crate::harness::HARNESSES {
-        let label = match list.is_empty() {
-            true => format!("Log in {}", h.display),
-            false => format!("Add {}", h.display),
-        };
-        buttons.push((label, format!("{ADD_BUTTON}{}", h.name)));
-    }
-    rows.push(crate::harness::HARNESSES.len());
-    (buttons, rows)
-}
-
-/// A runtime's login method menu: (text, one button per method). `added`:
-/// the runtime was just added for that harness.
-fn login_menu(name: &str, harness: &str, added: Option<&str>) -> (String, Vec<(String, String)>) {
-    let buttons: Vec<(String, String)> = crate::runtime::login_methods(harness)
+/// Pick a provider (A3).
+fn add_screen() -> Screen {
+    let row = crate::harness::HARNESSES
         .iter()
-        .map(|(m, _, label)| (capitalize(label), format!("{LOGIN_BUTTON}{name}:{m}")))
+        .map(|h| button(h.display, format!("{ADD_BUTTON}{}", h.name)))
+        .collect();
+    (
+        crate::runtime_views::add_text(),
+        fit(vec![row, vec![button("Cancel", RUNTIMES_BUTTON)]]),
+    )
+}
+
+/// A login method's button label.
+fn method_label(method: &str, label: &str) -> String {
+    match method {
+        "device" if label == "web sign-in" => "Sign in on web".into(),
+        "device" => "Device code".into(),
+        "token" => "Paste token".into(),
+        "api_key" => "Paste API key".into(),
+        _ => capitalize(label),
+    }
+}
+
+/// Log in runtime `name` of `harness` (A4): its methods, then Cancel.
+fn login_screen(name: &str, harness: &str) -> Screen {
+    let methods: Vec<(String, String)> = crate::runtime::login_methods(harness)
+        .iter()
+        .map(|(m, _, label)| button(method_label(m, label), format!("{LOGIN_BUTTON}{name}:{m}")))
+        .collect();
+    // The first method alone (the web sign-in), the pasted ones together.
+    let mut rows = match methods.split_first() {
+        Some((first, rest)) if methods.len() > 2 => vec![vec![first.clone()], rest.to_vec()],
+        _ => vec![methods],
+    };
+    rows.push(vec![button("Cancel", format!("{LOGIN_CANCEL}{name}"))]);
+    (crate::runtime_views::login_text(name, harness), fit(rows))
+}
+
+/// Confirm removing `a` (A6): Keep, or Remove.
+fn remove_screen(r: &Routing, a: &Account) -> Screen {
+    let text = crate::runtime_views::remove_text(a, r.primary_of(&a.name).len());
+    let rows = vec![
+        vec![button("Keep", format!("{ACCOUNT_BUTTON}{}", a.name))],
+        vec![button(
+            format!("Remove {}", routing::display(&a.name)),
+            format!("{REMOVE_CONFIRM}{}", a.name),
+        )],
+    ];
+    (text, fit(rows))
+}
+
+/// The routing view (R1): read only, one button back.
+fn routing_screen(r: &Routing, me: &str, c: &Clock) -> Screen {
+    (
+        crate::runtime_views::routing_text(r, Some(me), c),
+        vec![vec![button("← Runtimes", RUNTIMES_BUTTON)]],
+    )
+}
+
+/// A runtime card's buttons (A5, A7), and whether it is a state card that
+/// closes when the account works again (`flags.runtime_alert`) rather than
+/// a one-off outcome (`flags.runtime_ready`).
+fn card_buttons(a: &Value, r: &Routing) -> (Vec<(String, String)>, bool) {
+    use crate::runtime::{
+        ADD_REMOVED, DEGRADED, LIMITED, LOGIN_FAILED, LOGIN_OK, NEARLY_OUT, NEEDS_LOGIN, REMOVED,
+    };
+    let name = a["runtime"].as_str().unwrap_or_default();
+    let harness = a["harness"].as_str().unwrap_or_default();
+    let runtimes = || button("Runtimes", RUNTIMES_BUTTON);
+    let done = || button("Done", DONE_BUTTON);
+    let (buttons, state_card) = match (a["class"].as_str(), a["state"].as_str()) {
+        (Some(NEARLY_OUT), _) => (vec![runtimes()], true),
+        (Some(LOGIN_OK), _) => (vec![button("Routing →", ROUTING_BUTTON), done()], false),
+        (Some(LOGIN_FAILED), Some(REMOVED)) => (
+            vec![
+                button("Try again", format!("{ADD_BUTTON}{harness}")),
+                done(),
+            ],
+            false,
+        ),
+        (Some(LOGIN_FAILED), Some(NEEDS_LOGIN)) => (
+            vec![button("Try again", format!("{LOGIN_BUTTON}{name}")), done()],
+            true,
+        ),
+        (Some(LOGIN_FAILED), _) => (vec![done()], false),
+        (Some(ADD_REMOVED), _) => (vec![button("Add account", NEW_BUTTON), done()], false),
+        (_, Some(NEEDS_LOGIN)) => (
+            vec![
+                button("Log in", format!("{LOGIN_BUTTON}{name}")),
+                runtimes(),
+            ],
+            true,
+        ),
+        (_, Some(LIMITED | DEGRADED)) => {
+            let mut b = vec![runtimes()];
+            if r.effect(name, None).waits() {
+                b.insert(0, button("Routing →", ROUTING_BUTTON));
+            }
+            (b, true)
+        }
+        _ => (vec![], false),
+    };
+    let buttons = buttons
+        .into_iter()
         .filter(|(_, d)| d.len() <= CALLBACK_DATA_LIMIT)
         .collect();
-    let head = match added {
-        Some(h) => format!(
-            "Log in {} for a new runtime ({name}, its own login). It is added once the login \
-             works; nothing is added if it fails. ",
-            harness_name(h)
-        ),
-        None => String::new(),
-    };
-    let text = if buttons.is_empty() {
-        format!("{head}Runtime {name} cannot be logged in from here.")
-    } else {
-        format!(
-            "{head}Log in runtime {name} ({harness}). A credential goes through a sealed \
-             form, so only the node reads it."
-        )
-    };
-    (text, buttons)
+    (buttons, state_card)
 }
+
 /// First wait after a failed board edit; it doubles up to [`BOARD_RETRY_MAX`].
 const BOARD_RETRY: Duration = Duration::from_secs(5);
 const BOARD_RETRY_MAX: Duration = Duration::from_secs(300);
@@ -1443,8 +1470,9 @@ impl Gateway {
         }
     }
 
-    /// A press on a runtime card's or `/runtimes` list's button: replies
-    /// in place of waking a bot. False when the message is not ours.
+    /// A press on a `/runtimes` screen's or runtime card's button: on a
+    /// screen it edits that message to the next screen, on a card it replies
+    /// with the screen; no bot wakes. False when the message is not ours.
     #[allow(clippy::too_many_arguments)]
     fn runtimes_press(
         &self,
@@ -1459,163 +1487,189 @@ impl Gateway {
         let Some(press) = RuntimePress::parse(data) else {
             return Ok(false);
         };
-        let stored = store.message_at(&b.name(), chat, tg_msg)?;
-        let flags = stored.map(|m| m.flags).unwrap_or_default();
+        let Some(stored) = store.message_at(&b.name(), chat, tg_msg)? else {
+            return Ok(false);
+        };
+        let f = &stored.flags;
+        // Screens (and the menus and confirmations older versions sent).
+        let screen =
+            f["runtimes_list"] == true || f["runtime_menu"] == true || f["runtime_remove"] == true;
+        let card = f["runtime_alert"] == true || f["runtime_ready"] == true;
         let ours = match &press {
-            RuntimePress::List => flags["runtime_alert"] == true,
-            RuntimePress::Menu(_) | RuntimePress::Login(..) => {
-                flags["runtimes_list"] == true || flags["runtime_menu"] == true
-            }
-            RuntimePress::Remove(_)
+            RuntimePress::Done => card,
+            RuntimePress::List
+            | RuntimePress::Routing
+            | RuntimePress::Menu(_)
             | RuntimePress::Add(_)
-            | RuntimePress::Primary(_)
-            | RuntimePress::Backup(_)
-            | RuntimePress::NoBackup => flags["runtimes_list"] == true,
-            RuntimePress::Confirm(_) | RuntimePress::Cancel => flags["runtime_remove"] == true,
+            | RuntimePress::New
+            | RuntimePress::Retired => screen || card,
+            _ => screen,
         };
         if !ours {
             return Ok(false);
         }
         if let Some(qid) = query {
-            if let Err(e) = b
-                .api
-                .call("answerCallbackQuery", &json!({"callback_query_id": qid}))
-            {
+            let mut p = json!({"callback_query_id": qid});
+            if press == RuntimePress::Retired {
+                p["text"] = json!(RETIRED_TOAST);
+            }
+            if let Err(e) = b.api.call("answerCallbackQuery", &p) {
                 eprintln!("telegram: bot {}: {e}", b.name());
             }
         }
-        let say = |text: &str, buttons: &[(String, String)], extra: Value| {
-            let rows = vec![1; buttons.len()];
-            self.system_say(b, store, chat, tg_msg, text, buttons, &rows, extra);
-        };
-        let reported = |name: &str| {
+        let me = b.name();
+        let clock = Clock::new(&store.bot_timezone(&me).unwrap_or_default(), now());
+        let r = store.routing()?;
+        let raw = |name: &str| -> Option<Value> {
             store.runtimes()["runtimes"]
                 .as_array()
                 .and_then(|l| l.iter().find(|r| r["name"] == name).cloned())
         };
-        match press {
-            RuntimePress::List => self.runtimes_reply(b, store, chat, Some(tg_msg), None),
+        let account = |name: &str| -> Screen {
+            match r.account(name) {
+                Some(a) => account_screen(&r, a, &clock),
+                None => accounts_screen(&r, &clock),
+            }
+        };
+        let next: Screen = match press {
+            RuntimePress::Retired => return Ok(true),
+            RuntimePress::Done => {
+                store.claim_close(stored.id, &stored.text, "done")?;
+                self.clear_buttons(b, chat, tg_msg);
+                return Ok(true);
+            }
+            RuntimePress::List => accounts_screen(&r, &clock),
+            RuntimePress::Routing => routing_screen(&r, &me, &clock),
+            RuntimePress::Account(name) => account(name),
+            RuntimePress::New => add_screen(),
+            // A bot with no runtime yet starts on its first login (the action).
+            RuntimePress::Add(harness) => match store.runtime_add(actor, harness, Some(&me)) {
+                Ok(name) => login_screen(&name, harness),
+                Err(e) => {
+                    let (text, rows) = accounts_screen(&r, &clock);
+                    let p = routing::provider(harness);
+                    (format!("No {p} account added: {e:#}\n\n{text}"), rows)
+                }
+            },
             RuntimePress::Menu(name) => {
-                let harness = reported(name)
+                let harness = raw(name)
                     .and_then(|r| r["harness"].as_str().map(String::from))
                     .unwrap_or_default();
-                let (text, buttons) = login_menu(name, &harness, None);
-                say(&text, &buttons, json!({"runtime_menu": true}));
+                login_screen(name, &harness)
             }
             RuntimePress::Login(name, method) => {
-                let text = store
-                    .runtime_login(&b.name(), name, method)
-                    .unwrap_or_else(|e| format!("Login of runtime {name} not started: {e:#}"));
-                say(&text, &[], json!({}));
+                let text = store.runtime_login(&me, name, method).unwrap_or_else(|e| {
+                    format!(
+                        "The login of {} did not start: {e:#}",
+                        routing::display(name)
+                    )
+                });
+                (text, vec![vec![button("Back", RUNTIMES_BUTTON)]])
             }
-            // A bot with no runtime yet starts on its first login (the action).
-            RuntimePress::Add(harness) => {
-                match store.runtime_add(actor, harness, Some(&b.name())) {
-                    Ok(name) => {
-                        let (text, buttons) = login_menu(&name, harness, Some(harness));
-                        say(&text, &buttons, json!({"runtime_menu": true}));
+            // A new account that never logged in is dropped; an account
+            // that has logged in before goes back to its screen.
+            RuntimePress::CancelLogin(name) => match raw(name) {
+                Some(rt) if rt["pending"] == true => {
+                    if let Err(e) = store.runtime_remove(name) {
+                        eprintln!("telegram: bot {me}: drop {name}: {e:#}");
                     }
-                    Err(e) => say(
-                        &format!("No {harness} runtime added: {e:#}"),
-                        &[],
-                        json!({}),
-                    ),
+                    let mut r = r.clone();
+                    r.accounts.retain(|a| a.name != name);
+                    accounts_screen(&r, &clock)
                 }
-            }
-            RuntimePress::Remove(name) => {
-                let Some(r) = reported(name) else {
-                    say(
-                        &format!("The node reports no runtime {name}."),
-                        &[],
-                        json!({}),
-                    );
-                    return Ok(true);
-                };
-                // The node refuses a runtime with live runs (`Registry::remove`).
-                let harness = r["harness"].as_str().unwrap_or("?");
-                let mut text = format!(
-                    "Remove runtime {name} ({harness})? No run goes to it afterwards; a \
-                     session that ran on it starts fresh elsewhere. Its stored credentials \
-                     are deleted, and its login directory too when it has its own; the \
-                     CLI's default login is left in place."
-                );
-                let primaries: Vec<&str> = r["uses"]
-                    .as_array()
-                    .map(|u| u.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|u| u.strip_prefix("primary of "))
-                    .collect();
-                if !primaries.is_empty() {
-                    text.push_str(&format!(
-                        " It is the primary of {}: until you pick another primary, those bots \
-                         run only on their backup.",
-                        primaries.join(", ")
-                    ));
-                }
-                let buttons = vec![
-                    (format!("Remove {name}"), format!("{REMOVE_CONFIRM}{name}")),
-                    ("Cancel".to_string(), REMOVE_CANCEL.to_string()),
-                ];
-                let buttons: Vec<_> = buttons
-                    .into_iter()
-                    .filter(|(_, d)| d.len() <= CALLBACK_DATA_LIMIT)
-                    .collect();
-                say(
-                    &text,
-                    &buttons,
-                    json!({"runtime_remove": true, "runtime": name}),
-                );
-            }
+                _ => account(name),
+            },
+            RuntimePress::Remove(name) => match r.account(name) {
+                Some(a) => remove_screen(&r, a),
+                None => accounts_screen(&r, &clock),
+            },
+            // The node refuses a runtime with live runs (`Registry::remove`).
             RuntimePress::Confirm(name) => {
-                self.clear_buttons(b, chat, tg_msg);
-                let text = match store.runtime_remove(name) {
-                    Ok(note) if note.is_empty() => format!("Runtime {name} removed."),
-                    Ok(note) => format!("Runtime {name} removed: {note}."),
-                    Err(e) => format!("Runtime {name} not removed: {e:#}"),
-                };
-                say(&text, &[], json!({}));
+                let primaries = r.primary_of(name).len();
+                match store.runtime_remove(name) {
+                    Ok(_) => {
+                        let mut r = r.clone();
+                        r.accounts.retain(|a| a.name != name);
+                        let (text, rows) = accounts_screen(&r, &clock);
+                        let head = crate::runtime_views::removed_text(name, primaries);
+                        (format!("{head}\n\n{text}"), rows)
+                    }
+                    Err(e) => {
+                        let (text, rows) = account(name);
+                        (format!("Not removed: {e:#}\n\n{text}"), rows)
+                    }
+                }
             }
-            RuntimePress::Cancel => {
-                self.clear_buttons(b, chat, tg_msg);
-                say("Nothing removed.", &[], json!({}));
-            }
-            RuntimePress::Primary(name) | RuntimePress::Backup(name) => {
-                let primary = matches!(press, RuntimePress::Primary(_));
-                let e = bot::Edit {
-                    agent: primary.then(|| name.to_string()),
-                    backup: (!primary).then(|| name.to_string()),
-                    ..Default::default()
-                };
-                let me = b.name();
-                let why = "owner via /runtimes";
-                let text = match store.bot_edit(actor, &me, &e, why) {
-                    Ok(_) if primary => format!(
-                        "{name} is now the primary of {me}. Its next run starts a fresh session \
-                         there; notes are kept."
-                    ),
-                    Ok(_) => format!(
-                        "{name} is now the backup of {me}: it runs {me} only while the primary \
-                         is down."
-                    ),
-                    Err(e) => format!("Not changed: {e:#}"),
-                };
-                say(&text, &[], json!({}));
-            }
-            RuntimePress::NoBackup => {
-                let e = bot::Edit {
-                    backup: Some("none".into()),
-                    ..Default::default()
-                };
-                let me = b.name();
-                let text = match store.bot_edit(actor, &me, &e, "owner via /runtimes") {
-                    Ok(_) => format!("{me} has no backup runtime now."),
-                    Err(e) => format!("Not changed: {e:#}"),
-                };
-                say(&text, &[], json!({}));
-            }
+        };
+        match screen {
+            true => self.edit_screen(b, store, &stored, &next),
+            false => self.send_screen(b, store, chat, Some(tg_msg), None, &next),
         }
         Ok(true)
+    }
+
+    /// Edits screen message `m` in place to `screen` (best effort).
+    fn edit_screen(&self, b: &TgBot, store: &dyn Axe, m: &StoredMessage, screen: &Screen) {
+        let (text, rows) = screen;
+        let (buttons, sizes) = flat(rows);
+        let mut p = json!({"chat_id": m.chat_id, "message_id": m.message_id, "text": text,
+            "link_preview_options": {"is_disabled": true},
+            "reply_markup": {"inline_keyboard": []}});
+        if !buttons.is_empty() {
+            p["reply_markup"] = keyboard(&buttons, &sizes);
+        }
+        let r = match b.paced(store, m.chat_id, || b.api.call("editMessageText", &p)) {
+            Ok(_) => store.set_text_edited(m.id, text),
+            // A second press on the same button.
+            Err(e) if e.description.contains("message is not modified") => Ok(()),
+            Err(e) => Err(e.into()),
+        };
+        if let Err(e) = r {
+            eprintln!("telegram: bot {}: runtimes screen: {e:#}", b.name());
+        }
+    }
+
+    /// Sends `screen` as a new `/runtimes` message, in reply to `reply_to`.
+    fn send_screen(
+        &self,
+        b: &TgBot,
+        store: &dyn Axe,
+        chat: i64,
+        reply_to: Option<i64>,
+        thread: Option<i64>,
+        screen: &Screen,
+    ) {
+        let (text, rows) = screen;
+        let (buttons, sizes) = flat(rows);
+        let mut p = json!({"chat_id": chat, "text": text,
+            "link_preview_options": {"is_disabled": true}});
+        if let Some(r) = reply_to {
+            p["reply_parameters"] = json!({"message_id": r, "allow_sending_without_reply": true});
+        }
+        if let Some(t) = thread {
+            p["message_thread_id"] = json!(t);
+        }
+        if !buttons.is_empty() {
+            p["reply_markup"] = keyboard(&buttons, &sizes);
+        }
+        match b.paced(store, chat, || b.api.call("sendMessage", &p)) {
+            Ok(sent) => {
+                let r = record_out(
+                    store,
+                    &b.name(),
+                    &sent,
+                    "text",
+                    text,
+                    None,
+                    json!([]),
+                    json!({"system": true, "runtimes_list": true}),
+                );
+                if let Err(e) = r {
+                    eprintln!("telegram: bot {}: record runtimes screen: {e:#}", b.name());
+                }
+            }
+            Err(e) => eprintln!("telegram: bot {}: runtimes screen: {e}", b.name()),
+        }
     }
 
     /// Removes the keyboard of Telegram message `tg_msg` (best effort).
@@ -1627,8 +1681,7 @@ impl Gateway {
         }
     }
 
-    /// The runtime list, with a login button per runtime the node
-    /// manages, in reply to `reply_to`.
+    /// `/runtimes`: the accounts list (A1), in reply to `reply_to`.
     fn runtimes_reply(
         &self,
         b: &TgBot,
@@ -1637,80 +1690,12 @@ impl Gateway {
         reply_to: Option<i64>,
         thread: Option<i64>,
     ) {
-        let view = store.runtimes();
-        let text = list_text(&view);
-        let me = store.get_bot(&b.name()).ok();
-        let (buttons, rows) = list_buttons(&view, me.as_ref());
-        let mut p = json!({"chat_id": chat, "text": text});
-        if let Some(r) = reply_to {
-            p["reply_parameters"] = json!({"message_id": r, "allow_sending_without_reply": true});
-        }
-        if let Some(t) = thread {
-            p["message_thread_id"] = json!(t);
-        }
-        if !buttons.is_empty() {
-            p["reply_markup"] = keyboard(&buttons, &rows);
-        }
-        match b.paced(store, chat, || b.api.call("sendMessage", &p)) {
-            Ok(sent) => {
-                let r = record_out(
-                    store,
-                    &b.name(),
-                    &sent,
-                    "text",
-                    &text,
-                    None,
-                    json!([]),
-                    json!({"system": true, "runtimes_list": true}),
-                );
-                if let Err(e) = r {
-                    eprintln!("telegram: bot {}: record runtimes reply: {e:#}", b.name());
-                }
-            }
-            Err(e) => eprintln!("telegram: bot {}: runtimes reply: {e}", b.name()),
-        }
-    }
-
-    /// A system reply with optional inline buttons and extra flags.
-    #[allow(clippy::too_many_arguments)]
-    fn system_say(
-        &self,
-        b: &TgBot,
-        store: &dyn Axe,
-        chat: i64,
-        reply_to: i64,
-        text: &str,
-        buttons: &[(String, String)],
-        rows: &[usize],
-        extra: Value,
-    ) {
-        let mut p = json!({"chat_id": chat, "text": text,
-            "reply_parameters": {"message_id": reply_to, "allow_sending_without_reply": true},
-            "link_preview_options": {"is_disabled": true}});
-        if !buttons.is_empty() {
-            p["reply_markup"] = keyboard(buttons, rows);
-        }
-        let mut flags = json!({"system": true});
-        if let (Some(f), Some(e)) = (flags.as_object_mut(), extra.as_object()) {
-            f.extend(e.clone());
-        }
-        match b.paced(store, chat, || b.api.call("sendMessage", &p)) {
-            Ok(sent) => {
-                if let Err(e) = record_out(
-                    store,
-                    &b.name(),
-                    &sent,
-                    "text",
-                    text,
-                    None,
-                    json!([]),
-                    flags,
-                ) {
-                    eprintln!("telegram: bot {}: record reply: {e:#}", b.name());
-                }
-            }
-            Err(e) => eprintln!("telegram: bot {}: reply: {e}", b.name()),
-        }
+        let clock = Clock::new(&store.bot_timezone(&b.name()).unwrap_or_default(), now());
+        let screen = match store.routing() {
+            Ok(r) => accounts_screen(&r, &clock),
+            Err(e) => (format!("Runtimes\nNot available: {e:#}"), vec![]),
+        };
+        self.send_screen(b, store, chat, reply_to, thread, &screen);
     }
 
     /// Downloads a `.sealed` document's text.
@@ -1903,9 +1888,11 @@ impl Gateway {
     }
 
     /// Sends the owner one card for a runtime alert (`runtime::Alert`) from
-    /// the ops bot, in the owner's private chat when the bot may write there.
-    /// An alert of an ok runtime closes that runtime's open cards first
-    /// ([`close_runtime_card`]) and goes out without buttons.
+    /// the ops bot, in the owner's private chat when the bot may write there
+    /// (store doc section A7; a login check's outcome is A5). An alert of an
+    /// ok runtime (a login that works) closes that runtime's open cards
+    /// first ([`close_runtime_card`]). A nearly-out alert goes out once per
+    /// quota window: not while that window's card is open.
     pub fn runtime_alert(&self, store: &dyn Axe, a: &Value) -> Result<Value> {
         let Some(name) = self
             .ops
@@ -1923,8 +1910,20 @@ impl Gateway {
             .contains(&self.owner)
             .then_some(self.owner);
         let runtime = a["runtime"].as_str().unwrap_or_default();
-        let ok = a["state"] == crate::runtime::OK;
-        if ok {
+        let nearly = a["class"] == crate::runtime::NEARLY_OUT;
+        let window = a["quota"]["resets_at"].as_i64().or(a["until"].as_i64());
+        if nearly {
+            let open = store.open_runtime_cards(&name)?;
+            if open.iter().any(|m| {
+                card_runtime(m).as_deref() == Some(runtime)
+                    && m.flags["nearly_out"].as_i64() == window
+            }) {
+                return Ok(
+                    json!({"sent": false, "reason": "this window's nearly-out card is open"}),
+                );
+            }
+        }
+        if a["state"] == crate::runtime::OK && !nearly {
             let b = self.bot(&name)?;
             for m in store.open_runtime_cards(&name)? {
                 if card_runtime(&m).as_deref() == Some(runtime) {
@@ -1932,20 +1931,30 @@ impl Gateway {
                 }
             }
         }
+        let r = store.routing()?;
+        let clock = Clock::new(&store.bot_timezone(&name).unwrap_or_default(), now());
+        let text = crate::runtime_views::alert_text(a, &r, Some(&name), &clock);
+        let (buttons, state_card) = card_buttons(a, &r);
         let opts = SendOpts {
             chat,
-            buttons: match ok {
-                true => Vec::new(),
-                false => vec![("Runtimes".into(), RUNTIMES_BUTTON.into())],
-            },
+            buttons,
             ..SendOpts::default()
         };
-        let out = self.send(store, &name, &crate::runtime_views::alert_text(a), &opts)?;
+        let out = self.send(store, &name, &text, &opts)?;
         let id = out
             .last()
             .and_then(|m| m["id"].as_i64())
             .context("runtime card was not recorded")?;
-        store.mark_runtime_alert(id, runtime)?;
+        match state_card {
+            true => store.mark_runtime_alert(id, runtime)?,
+            false => {
+                store.set_flag(id, "$.runtime_ready", json!(true))?;
+                store.set_flag(id, "$.runtime", json!(runtime))?;
+            }
+        }
+        if let (true, Some(w)) = (nearly, window) {
+            store.set_flag(id, "$.nearly_out", json!(w))?;
+        }
         Ok(json!({"sent": true, "bot": name, "id": id}))
     }
 
@@ -2988,10 +2997,11 @@ fn task_cards(b: &TgBot, store: &dyn Axe) -> Result<()> {
 
 /// Open runtime cards ([`Gateway::runtime_alert`]) of runtimes the node
 /// reports ok again close ([`close_runtime_card`]); a runtime can recover
-/// without a card of its own (its periodic probe passes). Cards of runtimes
-/// the node no longer lists close too: the runtime was removed. Nothing
-/// closes on a stale report, nor as removed on a node that does not manage
-/// its runtimes (its list is not the registry).
+/// without a card of its own (its periodic probe passes). A nearly-out card
+/// closes when its quota window resets instead (its runtime is ok all
+/// along). Cards of runtimes the node no longer lists close too: the
+/// runtime was removed. Nothing closes on a stale report, nor as removed on
+/// a node that does not manage its runtimes (its list is not the registry).
 fn runtime_cards(b: &TgBot, store: &dyn Axe) -> Result<()> {
     let open = store.open_runtime_cards(&b.name())?;
     if open.is_empty() {
@@ -3007,6 +3017,13 @@ fn runtime_cards(b: &TgBot, store: &dyn Axe) -> Result<()> {
             continue;
         };
         let listed = list.iter().find(|r| r["name"] == name.as_str());
+        if let (Some(w), Some(r)) = (m.flags["nearly_out"].as_i64(), listed) {
+            let reported = r["quota"]["resets_at"].as_i64().unwrap_or(w);
+            if now() >= w || reported > w {
+                close_runtime_card(b, store, &m, &name, Closed::Reset)?;
+            }
+            continue;
+        }
         match listed {
             Some(r) if r["state"] == crate::runtime::OK => {
                 close_runtime_card(b, store, &m, &name, Closed::Ok)?
@@ -3027,6 +3044,8 @@ enum Closed {
     Ok,
     /// The runtime was removed from the node.
     Removed,
+    /// A nearly-out card's quota window reset.
+    Reset,
 }
 
 /// The runtime a card is about: `flags.runtime`, or (cards sent before it
@@ -3040,9 +3059,9 @@ fn card_runtime(m: &StoredMessage) -> Option<String> {
     Some(rest[..end].to_string()).filter(|r| !r.is_empty())
 }
 
-/// Closes runtime card `m` as task cards close: its keyboard goes (the
-/// text gains a resolved or closed line when it fits) and `flags.closed`
-/// says why. The stored card is claimed first, so a card closes once however
+/// Closes runtime card `m` as task cards close: its keyboard goes, its text
+/// becomes the outcome ("Claude 1 works again.") and `flags.closed` says
+/// why. The stored card is claimed first, so a card closes once however
 /// many passes see it; the Telegram edit is best effort (a refusal is logged).
 fn close_runtime_card(
     b: &TgBot,
@@ -3051,17 +3070,20 @@ fn close_runtime_card(
     runtime: &str,
     why: Closed,
 ) -> Result<()> {
+    // The card is edited to its outcome, in place of its old text (A7).
     let (reason, text) = match why {
-        Closed::Ok => {
-            let reason = format!("runtime {runtime} is ok");
-            let text = format!("{}\n\nResolved: {reason} again.", m.text);
-            (reason, text)
-        }
-        Closed::Removed => {
-            let reason = format!("runtime {runtime} was removed");
-            let text = format!("{}\n\nClosed: {reason}.", m.text);
-            (reason, text)
-        }
+        Closed::Ok => (
+            format!("runtime {runtime} is ok"),
+            crate::runtime_views::closed_text(runtime, "ok"),
+        ),
+        Closed::Removed => (
+            format!("runtime {runtime} was removed"),
+            crate::runtime_views::closed_text(runtime, "removed"),
+        ),
+        Closed::Reset => (
+            format!("runtime {runtime}'s quota window reset"),
+            crate::runtime_views::closed_text(runtime, "reset"),
+        ),
     };
     let fits = utf16_len(&text) <= TEXT_LIMIT && m.flags["html"] != true;
     if !store.claim_close(m.id, if fits { &text } else { &m.text }, &reason)? {
@@ -3651,6 +3673,550 @@ impl TgBot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `/runtimes` screens and runtime cards (store doc
+    /// harvis/research/20261130-runtime-tg-ux-proposal-v2.md, sections 3, 4
+    /// and A7), rendered from fixed data.
+    mod runtime_screens {
+        use super::*;
+        use axe_core::rule::Rule;
+
+        /// Sun 2026-11-29 12:00 UTC.
+        const NOW: i64 = 1_796_040_000;
+        /// Sat 2026-12-05 05:00 UTC: the week's reset.
+        const RESET: i64 = 1_796_533_200;
+
+        fn clock() -> Clock {
+            Clock {
+                tz: chrono_tz::UTC,
+                now: NOW,
+            }
+        }
+
+        fn bot(name: &str, primary: &str, backup: Option<&str>, state: &str) -> bot::Bot {
+            let mut b: bot::Bot = serde_json::from_value(json!({
+                "id": 1, "name": name, "project": "p", "agent": primary, "identity": "",
+                "conduct": "", "notes": "", "heartbeat_seconds": 0, "nudge_after_seconds": 0,
+                "state": state, "session_agent": null, "session_id": null, "resume_count": 0,
+                "failures": 0, "created_at": "", "updated_at": ""}))
+            .unwrap();
+            b.backup = backup.map(String::from);
+            b
+        }
+
+        fn rule(id: i64, m: &[&str], uses: &str) -> Rule {
+            let mut matcher = axe_core::rule::Match::default();
+            for p in m {
+                matcher.set(p).unwrap();
+            }
+            Rule {
+                id,
+                matcher,
+                uses: uses.split(' ').map(|u| u.parse().unwrap()).collect(),
+                priority: 0,
+                created_at: String::new(),
+            }
+        }
+
+        /// A runtime as the node reports it.
+        fn rt(name: &str, state: &str, week: Option<f64>, running: u64) -> Value {
+            let (harness, agent) = match name.starts_with("codex") {
+                true => ("codex", "codex"),
+                false => ("claude-code", "claude"),
+            };
+            json!({"name": name, "harness": harness, "agent": agent, "state": state,
+                   "healthy": state == "ok", "in_use": running,
+                   "never_logged_in": false,
+                   "until": (state == "limited").then_some(RESET),
+                   "last_failure": (state == "needs_login").then(|| json!({"class": "auth_invalid", "at": NOW - 6480})),
+                   "quota": week.map(|u| json!({"window": "seven_day", "utilization": u, "resets_at": RESET}))})
+        }
+
+        fn routing(list: Vec<Value>, bots: &[bot::Bot], rules: &[Rule]) -> Routing {
+            let v = json!({"managed": true, "runtimes": list, "report_age_seconds": 3,
+                           "stale": false});
+            Routing::build(&v, bots, rules)
+        }
+
+        /// The live install of 20261130: six bots on Claude 1, Codex 1 idle.
+        fn live(claude: &str, week: f64) -> Routing {
+            let bots = [
+                bot("tn-cos", "claude", None, "active"),
+                bot("axe-os", "claude", None, "active"),
+                bot("rake-quant", "claude", None, "active"),
+                bot("tt-ceo", "claude", None, "active"),
+                bot("hlab-admin", "claude", None, "active"),
+                bot("svc-test", "claude", None, "paused"),
+            ];
+            routing(
+                vec![
+                    rt("claude-1", claude, Some(week), 2),
+                    rt("codex-1", "ok", None, 0),
+                ],
+                &bots,
+                &[rule(1, &[], "claude-code")],
+            )
+        }
+
+        fn labels(rows: &[Vec<(String, String)>]) -> Vec<Vec<&str>> {
+            rows.iter()
+                .map(|r| r.iter().map(|(l, _)| l.as_str()).collect())
+                .collect()
+        }
+
+        fn data(rows: &[Vec<(String, String)>]) -> Vec<&str> {
+            rows.iter().flatten().map(|(_, d)| d.as_str()).collect()
+        }
+
+        /// Copy never shows file paths, rule ids or harness ids.
+        fn clean(text: &str) {
+            for bad in [
+                "claude-code",
+                "claude-1",
+                "codex-1",
+                "claude-2",
+                "rule:",
+                "rule #",
+                "/home",
+                "~/",
+                ".json",
+                ".toml",
+            ] {
+                assert!(!text.contains(bad), "{bad:?} in:\n{text}");
+            }
+        }
+
+        /// Every screen's copy is clean, and every keyboard keeps to the
+        /// conventions: at most 3 buttons a row, at most 16 characters.
+        fn check(screen: &Screen) -> String {
+            clean(&screen.0);
+            for row in &screen.1 {
+                assert!(row.len() <= 3, "{row:?}");
+                for (label, data) in row {
+                    assert!(label.chars().count() <= 16, "{label:?}");
+                    assert!(data.len() <= CALLBACK_DATA_LIMIT, "{data:?}");
+                }
+            }
+            screen.0.clone()
+        }
+
+        #[test]
+        fn a1_accounts_list() {
+            let c = clock();
+            let s = accounts_screen(&live("ok", 0.2), &c);
+            assert_eq!(
+                check(&s),
+                "Runtimes\n\
+                 Claude 1   working · 20% of week · 2 running\n\
+                 Codex 1    working · idle"
+            );
+            assert_eq!(
+                labels(&s.1),
+                [
+                    vec!["Claude 1", "Codex 1"],
+                    vec!["Add account"],
+                    vec!["Routing →"]
+                ]
+            );
+            assert_eq!(
+                data(&s.1),
+                ["rtacct:claude-1", "rtacct:codex-1", "rtnew", "rtroute"]
+            );
+            // Needs login, nearly out, out: the `!` line and the marked button.
+            let s = accounts_screen(&live("needs_login", 0.2), &c);
+            assert_eq!(
+                check(&s),
+                "Runtimes\n! Claude 1 needs a login.\n\
+                 Claude 1   needs login since 10:12\n\
+                 Codex 1    working · idle"
+            );
+            assert_eq!(labels(&s.1)[0], ["Claude 1 !", "Codex 1"]);
+            assert_eq!(
+                check(&accounts_screen(&live("ok", 0.86), &c)),
+                "Runtimes\n! Claude 1 is nearly out: 86% of week, resets Sun 05:00.\n\
+                 Claude 1   nearly out · 86% of week · 2 running\n\
+                 Codex 1    working · idle"
+            );
+            assert_eq!(
+                check(&accounts_screen(&live("limited", 1.0), &c)),
+                "Runtimes\n! Claude 1 is out until Sun 05:00.\n\
+                 Claude 1   out until Sun 05:00\n\
+                 Codex 1    working · idle"
+            );
+            // None set up: one login per provider, no Routing.
+            let none = routing(vec![], &[bot("tn-cos", "claude", None, "active")], &[]);
+            let s = accounts_screen(&none, &c);
+            assert_eq!(
+                check(&s),
+                "Runtimes\nNo account yet. Log in Claude or Codex to start your bots."
+            );
+            assert_eq!(labels(&s.1), [vec!["Log in Claude", "Log in Codex"]]);
+            assert_eq!(data(&s.1), ["rtadd:claude-code", "rtadd:codex"]);
+            // A pilot with one account.
+            let one = routing(
+                vec![rt("claude-1", "ok", Some(0.2), 1)],
+                &[bot("tn-cos", "claude", None, "active")],
+                &[],
+            );
+            assert_eq!(
+                check(&accounts_screen(&one, &c)),
+                "Runtimes\nClaude 1   working · 20% of week · 1 running\n\
+                 Only one account: if it runs out, work waits."
+            );
+            // The node is not reporting.
+            let mut stale = live("ok", 0.2);
+            (stale.stale, stale.report_age) = (true, Some(360));
+            assert!(check(&accounts_screen(&stale, &c))
+                .ends_with("\nData from 6m ago: the node is not reporting."));
+            // A node that does not manage its runtimes: no buttons.
+            let mut unmanaged = live("ok", 0.2);
+            unmanaged.managed = false;
+            assert!(accounts_screen(&unmanaged, &c).1.is_empty());
+        }
+
+        #[test]
+        fn a2_account_detail_and_a6_remove() {
+            let c = clock();
+            let r = live("ok", 0.2);
+            let s = account_screen(&r, &r.accounts[0], &c);
+            assert_eq!(
+                check(&s),
+                "Claude 1 · Claude\nWorking. 20% of week used, resets Sun 05:00.\nRunning now: 2"
+            );
+            assert_eq!(labels(&s.1), [vec!["Remove…"], vec!["Back"]]);
+            assert_eq!(data(&s.1), ["rtrm:claude-1", "runtimes"]);
+            let r = live("needs_login", 0.2);
+            let s = account_screen(&r, &r.accounts[0], &c);
+            assert_eq!(
+                check(&s),
+                "Claude 1 · Claude\nNeeds login since 10:12.\nRunning now: 2"
+            );
+            assert_eq!(
+                labels(&s.1),
+                [vec!["Log in"], vec!["Remove…"], vec!["Back"]]
+            );
+            assert_eq!(data(&s.1)[0], "rtlogin:claude-1");
+            let s = remove_screen(&r, &r.accounts[0]);
+            assert_eq!(
+                check(&s),
+                "Remove Claude 1?\n\
+                 · 2 runs are going: it can go once they finish.\n\
+                 · Its login is deleted from your node.\n\
+                 · 6 bots use it. They will need a new primary."
+            );
+            assert_eq!(labels(&s.1), [vec!["Keep"], vec!["Remove Claude 1"]]);
+            assert_eq!(data(&s.1), ["rtacct:claude-1", "rtrm!:claude-1"]);
+            let codex = r.account("codex-1").unwrap();
+            assert_eq!(
+                check(&remove_screen(&r, codex)),
+                "Remove Codex 1?\n· Its login is deleted from your node."
+            );
+            assert_eq!(
+                crate::runtime_views::removed_text("claude-1", 6),
+                "Removed Claude 1. 6 bots have no primary: tell me which account they should use."
+            );
+        }
+
+        #[test]
+        fn a3_add_and_a4_login() {
+            let s = add_screen();
+            assert_eq!(check(&s), "Add an account\nWhich provider?");
+            assert_eq!(labels(&s.1), [vec!["Claude", "Codex"], vec!["Cancel"]]);
+            assert_eq!(data(&s.1), ["rtadd:claude-code", "rtadd:codex", "runtimes"]);
+            let s = login_screen("claude-2", "claude-code");
+            assert_eq!(
+                check(&s),
+                "Log in Claude 2\nPick how. A token or key goes through a sealed form that \
+                 only your node can read."
+            );
+            assert_eq!(
+                labels(&s.1),
+                [
+                    vec!["Sign in on web"],
+                    vec!["Paste token", "Paste API key"],
+                    vec!["Cancel"]
+                ]
+            );
+            assert_eq!(
+                data(&s.1),
+                [
+                    "rtlogin:claude-2:device",
+                    "rtlogin:claude-2:token",
+                    "rtlogin:claude-2:api_key",
+                    "rtx:claude-2"
+                ]
+            );
+            let s = login_screen("codex-2", "codex");
+            assert_eq!(
+                labels(&s.1),
+                [vec!["Device code", "Paste API key"], vec!["Cancel"]]
+            );
+        }
+
+        #[test]
+        fn r1_routing_view_is_read_only() {
+            let c = clock();
+            let s = routing_screen(&live("ok", 0.2), "tn-cos", &c);
+            assert_eq!(
+                check(&s),
+                "Routing\nBots\n\
+                 tn-cos       Claude 1 · no backup  (this chat)\n\
+                 axe-os       Claude 1 · no backup\n\
+                 rake-quant   Claude 1 · no backup\n\
+                 tt-ceo       Claude 1 · no backup\n\
+                 hlab-admin   Claude 1 · no backup\n\
+                 svc-test     Claude 1 · no backup (paused)\n\
+                 \n\
+                 Tasks\n\
+                 All projects   Claude · then waits\n\
+                 \n\
+                 ! If Claude 1 runs out, everything waits.\n\
+                 \x20 Codex 1 is idle.\n\
+                 \n\
+                 To change any of this, just tell me, e.g.\n\
+                 \"give tn-cos Codex 1 as backup\"."
+            );
+            // The only button goes back; nothing on it changes routing.
+            assert_eq!(s.1, vec![vec![button("← Runtimes", "runtimes")]]);
+            // Backups, a bot's model, a project route and other rules.
+            let bots = [
+                bot("tn-cos", "claude", Some("codex-1"), "active"),
+                bot("rake-quant", "codex-1", Some("claude-1"), "active"),
+                bot("tt-ceo", "claude", None, "active"),
+            ];
+            let rules = [
+                rule(1, &[], "claude-code codex"),
+                rule(2, &["label=tiktape"], "claude-code:opus:high"),
+                rule(3, &["bot=rake-quant"], "codex:gpt-5:high"),
+                rule(4, &["repo=axe"], "codex"),
+                rule(5, &["workload=feature"], "codex"),
+            ];
+            let set = |state: &str| {
+                routing(
+                    vec![
+                        rt("claude-1", state, Some(0.86), 1),
+                        rt("codex-1", "ok", None, 0),
+                    ],
+                    &bots,
+                    &rules,
+                )
+            };
+            assert_eq!(
+                check(&routing_screen(&set("ok"), "tn-cos", &c)),
+                "Routing\n\
+                 ! Claude 1 is nearly out (86% of week).\n\
+                 \x20 If it runs out: tn-cos moves to Codex 1; tt-ceo and some tasks wait.\n\
+                 Bots\n\
+                 tn-cos       Claude 1 → Codex 1  (this chat)\n\
+                 rake-quant   Codex 1 → Claude 1 · gpt-5 high\n\
+                 tt-ceo       Claude 1 · no backup\n\
+                 \n\
+                 Tasks\n\
+                 All projects   Claude → Codex\n\
+                 tiktape        Claude · opus high · then waits\n\
+                 + 2 more rules (by repo or workload): axe rule list\n\
+                 \n\
+                 To change any of this, just tell me, e.g.\n\
+                 \"give tn-cos Codex 1 as backup\"."
+            );
+            // Failover active: who is on a backup and who waits.
+            let text = check(&routing_screen(&set("limited"), "tn-cos", &c));
+            for line in [
+                "! Claude 1 is out until Sun 05:00.",
+                "tn-cos       on Codex 1 (backup) · Claude 1 out  (this chat)",
+                "tt-ceo       waiting · Claude 1 out, no backup",
+                "All projects   on Codex (2nd) · Claude out",
+                "tiktape        waiting · Claude only",
+                "! If Codex 1 runs out: tn-cos, rake-quant and all tasks wait.",
+            ] {
+                assert!(text.contains(line), "{line:?} in:\n{text}");
+            }
+            // A pilot with one account.
+            let one = routing(
+                vec![rt("claude-1", "ok", Some(0.2), 1)],
+                &[bot("tn-cos", "claude", None, "active")],
+                &[],
+            );
+            assert_eq!(
+                check(&routing_screen(&one, "tn-cos", &c)),
+                "Routing\nEverything runs on Claude 1.\nBots: tn-cos\nTasks: all projects\n\
+                 No backup possible: add a second account."
+            );
+            // The node is not reporting: no live column.
+            let mut stale = set("limited");
+            (stale.stale, stale.report_age) = (true, Some(360));
+            let text = check(&routing_screen(&stale, "tn-cos", &c));
+            assert!(!text.contains("waiting") && !text.contains("! "), "{text}");
+            assert!(
+                text.ends_with("\nData from 6m ago: live state unknown."),
+                "{text}"
+            );
+        }
+
+        fn card(r: &Routing, runtime: &str, class: &str, state: &str, message: &str) -> Screen {
+            let a = json!({"runtime": runtime, "harness": if runtime.starts_with("codex") {"codex"} else {"claude-code"},
+                "state": state, "class": class, "message": message, "until": RESET,
+                "quota": {"window": "seven_day", "utilization": 0.9, "resets_at": RESET}});
+            let text = crate::runtime_views::alert_text(&a, r, Some("tn-cos"), &clock());
+            (text, vec![card_buttons(&a, r).0])
+        }
+
+        #[test]
+        fn a7_account_cards() {
+            let bots = [
+                bot("tn-cos", "claude", Some("codex-1"), "active"),
+                bot("axe-os", "claude", None, "active"),
+                bot("tt-ceo", "claude", None, "active"),
+            ];
+            let r = |state: &str| {
+                routing(
+                    vec![
+                        rt("claude-1", state, Some(0.9), 0),
+                        rt("codex-1", "ok", None, 0),
+                    ],
+                    &bots,
+                    &[rule(1, &[], "claude-code")],
+                )
+            };
+            let s = card(
+                &r("needs_login"),
+                "claude-1",
+                "auth_invalid",
+                "needs_login",
+                "401",
+            );
+            assert_eq!(
+                check(&s),
+                "Claude 1 needs a new login.\n\
+                 Meanwhile: tn-cos moved to Codex 1; axe-os and tt-ceo wait (no backup); tasks wait."
+            );
+            assert_eq!(labels(&s.1), [vec!["Log in", "Runtimes"]]);
+            assert_eq!(data(&s.1), ["rtlogin:claude-1", "runtimes"]);
+            // Nearly out (owner msg #6148): the card, nothing moves.
+            let s = card(&r("ok"), "claude-1", "nearly_out", "ok", "");
+            assert_eq!(
+                check(&s),
+                "Claude 1 is nearly out: 90% of week, resets Sun 05:00.\nNothing moves yet."
+            );
+            assert_eq!(labels(&s.1), [vec!["Runtimes"]]);
+            // Out: Routing, since something waits.
+            let s = card(&r("limited"), "claude-1", "quota_exhausted", "limited", "");
+            assert_eq!(
+                check(&s),
+                "Claude 1 is out until Sun 05:00.\n\
+                 Meanwhile: tn-cos moved to Codex 1; axe-os and tt-ceo wait (no backup); tasks wait."
+            );
+            assert_eq!(labels(&s.1), [vec!["Routing →", "Runtimes"]]);
+            // Out with nothing waiting (tn-cos only backs up to it): no Routing.
+            let s = card(&r("ok"), "codex-1", "quota_exhausted", "limited", "");
+            assert_eq!(
+                s.0,
+                "Codex 1 is out until Sun 05:00.\nMeanwhile: nothing waits."
+            );
+            assert_eq!(labels(&s.1), [vec!["Runtimes"]]);
+            let none = routing(
+                vec![
+                    rt("claude-1", "ok", None, 0),
+                    rt("codex-1", "limited", None, 0),
+                ],
+                &bots[1..],
+                &[],
+            );
+            let s = card(&none, "codex-1", "quota_exhausted", "limited", "");
+            assert_eq!(
+                s.0,
+                "Codex 1 is out until Sun 05:00.\nMeanwhile: nothing waits."
+            );
+            assert_eq!(labels(&s.1), [vec!["Runtimes"]]);
+            // Closed: edited to the outcome.
+            assert_eq!(
+                crate::runtime_views::closed_text("claude-1", "ok"),
+                "Claude 1 works again."
+            );
+        }
+
+        #[test]
+        fn a5_login_result_cards() {
+            let r = routing(
+                vec![
+                    rt("claude-1", "ok", Some(0.2), 1),
+                    rt("claude-2", "ok", None, 0),
+                ],
+                &[bot("tn-cos", "claude-1", None, "active")],
+                &[rule(1, &[], "codex")],
+            );
+            let s = card(&r, "claude-2", "login_ok", "ok", "");
+            assert_eq!(
+                check(&s),
+                "Claude 2 is ready.\nNot used yet. To use it, tell me (e.g. \"give tn-cos \
+                 Claude 2 as backup\"); Routing shows the result."
+            );
+            assert_eq!(labels(&s.1), [vec!["Routing →", "Done"]]);
+            // Picked up at once: tasks run on Claude.
+            let used = routing(
+                vec![
+                    rt("claude-1", "ok", Some(0.2), 1),
+                    rt("claude-2", "ok", None, 0),
+                ],
+                &[bot("tn-cos", "claude-1", None, "active")],
+                &[],
+            );
+            assert_eq!(
+                card(&used, "claude-2", "login_ok", "ok", "").0,
+                "Claude 2 is ready. It shares the Claude work."
+            );
+            let s = card(&r, "claude-2", "login_failed", "removed", "invalid token");
+            assert_eq!(
+                check(&s),
+                "Claude 2: the login didn't work.\nThe check said: invalid token\nNothing was added."
+            );
+            assert_eq!(labels(&s.1), [vec!["Try again", "Done"]]);
+            assert_eq!(data(&s.1), ["rtadd:claude-code", "rtdone"]);
+            let s = card(
+                &r,
+                "claude-2",
+                "login_failed",
+                "needs_login",
+                "invalid token",
+            );
+            assert!(
+                s.0.ends_with("It still needs a login (rechecked every 5 minutes)."),
+                "{}",
+                s.0
+            );
+            assert_eq!(data(&s.1), ["rtlogin:claude-2", "rtdone"]);
+            let s = card(&r, "claude-2", "add_removed", "removed", "");
+            assert_eq!(
+                check(&s),
+                "Claude 2 was not added: no login came within 70 minutes.\nNothing was added; \
+                 add it again from Runtimes."
+            );
+        }
+
+        #[test]
+        fn presses_parse_and_routing_has_no_edit_buttons() {
+            use RuntimePress as P;
+            assert_eq!(P::parse("runtimes"), Some(P::List));
+            assert_eq!(P::parse("rtacct:claude-1"), Some(P::Account("claude-1")));
+            assert_eq!(P::parse("rtnew"), Some(P::New));
+            assert_eq!(P::parse("rtadd:codex"), Some(P::Add("codex")));
+            assert_eq!(P::parse("rtadd:nope"), None);
+            assert_eq!(P::parse("rtlogin:claude-1"), Some(P::Menu("claude-1")));
+            assert_eq!(
+                P::parse("rtlogin:claude-1:token"),
+                Some(P::Login("claude-1", "token"))
+            );
+            assert_eq!(P::parse("rtx:claude-2"), Some(P::CancelLogin("claude-2")));
+            assert_eq!(P::parse("rtrm:claude-1"), Some(P::Remove("claude-1")));
+            assert_eq!(P::parse("rtrm!:claude-1"), Some(P::Confirm("claude-1")));
+            assert_eq!(P::parse("rtroute"), Some(P::Routing));
+            assert_eq!(P::parse("rtdone"), Some(P::Done));
+            // The retired routing buttons do nothing.
+            for old in ["rtpri:codex-1", "rtbak:codex-1", "rtbak-", "rtrm-"] {
+                assert_eq!(P::parse(old), Some(P::Retired), "{old}");
+            }
+        }
+    }
 
     fn view(pin: bool, repost: Option<&str>) -> board::View {
         board::View {

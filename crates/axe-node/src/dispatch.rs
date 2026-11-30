@@ -767,8 +767,12 @@ impl Dispatcher {
                         "axe node: runtime {} turned {}: card {v}",
                         a.runtime, a.state
                     );
-                    // A login check's card is no state episode of its own.
-                    if !matches!(a.class.as_str(), runtime::LOGIN_OK | runtime::LOGIN_FAILED) {
+                    // A login check's card, and a nearly-out card, is no
+                    // state episode of its own.
+                    if !matches!(
+                        a.class.as_str(),
+                        runtime::LOGIN_OK | runtime::LOGIN_FAILED | runtime::NEARLY_OUT
+                    ) {
                         self.runtimes.alerted(&a.runtime, &a.state);
                     }
                     self.alerts.remove(i);
@@ -796,7 +800,10 @@ impl Dispatcher {
         started_at: i64,
     ) {
         if let Some(q) = runtime::quota_from_log(log) {
-            self.runtimes.set_quota(name, q);
+            // Nearly out: one card per runtime per quota window.
+            if let Some(alert) = self.runtimes.set_quota(name, q) {
+                self.alerts.push(alert);
+            }
         }
         let Some(f) = failure else {
             return;

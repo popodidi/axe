@@ -5,8 +5,8 @@
 // The core modules the gateway uses, at the root so `crate::board` and the
 // like read the same as in axe-core.
 use axe_core::{
-    ask, board, bot, channel, config, core, db, form, harness, owner_views, remote, runtime,
-    runtime_views, sealed, transcribe,
+    ask, board, bot, channel, config, core, db, form, harness, owner_views, remote, routing,
+    runtime, runtime_views, sealed, transcribe,
 };
 
 pub mod telegram;

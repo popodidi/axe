@@ -2808,6 +2808,12 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             .map_err(|e| HttpError(400, format!("{e:#}")))?,
         ),
         ("GET", ["api", "runtimes"]) => ok(200, &runtimes_view(st)),
+        // What runs where (`routing::Routing`), the data of Telegram's
+        // read-only Routing view.
+        ("GET", ["api", "routing"]) => {
+            use crate::core::Axe as _;
+            ok(200, &st.routing()?)
+        }
         // A task's or bot's resolved runtime config, before runtime health
         // (`runtime_config`; the node config's limits as this server reads
         // them).

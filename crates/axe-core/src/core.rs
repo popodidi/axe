@@ -82,6 +82,17 @@ pub trait Axe: Send + Sync + 'static {
 
     // Queries.
 
+    /// What runs where ([`crate::routing::Routing`]): the node's runtimes,
+    /// every bot's primary and backup, and the rules. Read only.
+    fn routing(&self) -> Result<crate::routing::Routing> {
+        let view = self.runtimes();
+        let conn = self.db();
+        Ok(crate::routing::Routing::build(
+            &view,
+            &bot::list(&conn)?,
+            &crate::rule::list(&conn)?,
+        ))
+    }
     /// Bot `name`'s row id.
     fn bot_id(&self, name: &str) -> Result<i64> {
         channel::bot_id(&self.db(), name)

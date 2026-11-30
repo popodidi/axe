@@ -30,6 +30,7 @@ shows as "not logged in". The node reports each
 runtime's state, last failure and quota with its admission report, never a
 login directory or credential: `axe runtimes list`, `GET /api/runtimes` and the
 Telegram owner command `/runtimes` show them, and a runtime turning limited
-or needs_login sends the owner one card (`[telegram] ops_bot`, default the
-first bot). Without `[runtimes]`, every agent is a runtime on the default
+or needs_login, or its weekly quota reaching 80%, sends the owner one card
+(`[telegram] ops_bot`, default the first bot; see
+[runtimes from Telegram](../guides/runtimes-from-telegram.md)). Without `[runtimes]`, every agent is a runtime on the default
 login and always healthy.

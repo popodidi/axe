@@ -1,0 +1,582 @@
+//! What runs where, for the owner's Telegram screens (store doc
+//! harvis/research/20261130-runtime-tg-ux-proposal-v2.md): accounts
+//! (runtimes, one login each), each bot's primary and backup, and the task
+//! routes the selection rules give. It reads what exists (the node's
+//! runtime report, bots, rules) and changes nothing: routing is changed by
+//! `axe bot set` and `axe rule add|rm` (`docs/user/guides/runtimes-from-telegram.md`).
+//! The words live in `runtime_views.rs`.
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::rule::{Rule, Use};
+
+/// Quota at or above this share of the week is "nearly out".
+pub const NEARLY_OUT: f64 = 0.8;
+
+/// An account as the screens show it: a runtime of the node's report.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Account {
+    pub name: String,
+    pub harness: String,
+    /// The `[agents.*]` template it runs (`claude`), for bots whose
+    /// primary is a template.
+    pub agent: String,
+    /// `ok`, `limited`, `needs_login`, `degraded`, `disabled`.
+    pub state: String,
+    pub healthy: bool,
+    pub never_logged_in: bool,
+    /// When `limited` or `degraded` ends.
+    pub until: Option<i64>,
+    /// When the latest failure happened (a login that expired: since when).
+    pub failed_at: Option<i64>,
+    /// Share of the week used, when the harness reports a weekly window.
+    pub week: Option<f64>,
+    pub resets_at: Option<i64>,
+    pub running: u64,
+}
+
+impl Account {
+    fn of(r: &Value) -> Account {
+        let q = &r["quota"];
+        let week = q["window"]
+            .as_str()
+            .is_some_and(|w| w.starts_with("seven_day"))
+            .then(|| q["utilization"].as_f64())
+            .flatten();
+        Account {
+            name: r["name"].as_str().unwrap_or("?").into(),
+            harness: r["harness"].as_str().unwrap_or("?").into(),
+            agent: r["agent"].as_str().unwrap_or_default().into(),
+            state: r["state"].as_str().unwrap_or("?").into(),
+            healthy: r["healthy"] == true
+                || (r["healthy"].is_null() && r["state"] == crate::runtime::OK),
+            never_logged_in: r["never_logged_in"] == true,
+            until: r["until"].as_i64(),
+            failed_at: r["last_failure"]["at"].as_i64(),
+            week,
+            resets_at: week.and(q["resets_at"].as_i64()),
+            running: r["in_use"].as_u64().unwrap_or(0),
+        }
+    }
+
+    /// Working, with this week's quota at or above [`NEARLY_OUT`].
+    pub fn nearly_out(&self) -> bool {
+        self.healthy && self.week.is_some_and(|u| u >= NEARLY_OUT)
+    }
+
+    /// Not working: out of quota, needs a login, failing or disabled.
+    pub fn down(&self) -> bool {
+        !self.healthy
+    }
+
+    /// Needs the owner: down or nearly out.
+    pub fn attention(&self) -> bool {
+        self.down() || self.nearly_out()
+    }
+}
+
+/// `claude-1` as people read it: `Claude 1`. A name that is not
+/// `<agent>-<n>` stays as it is.
+pub fn display(name: &str) -> String {
+    match name.rsplit_once('-') {
+        Some((agent, n))
+            if !agent.is_empty()
+                && !n.is_empty()
+                && n.chars().all(|c| c.is_ascii_digit())
+                && agent.chars().all(|c| c.is_ascii_lowercase()) =>
+        {
+            let mut c = agent.chars();
+            let head: String = c
+                .next()
+                .map(|f| f.to_ascii_uppercase())
+                .into_iter()
+                .collect();
+            format!("{head}{} {n}", c.as_str())
+        }
+        _ => name.to_string(),
+    }
+}
+
+/// A harness as people read it: `Claude`, `Codex`.
+pub fn provider(harness: &str) -> String {
+    crate::harness::get(harness).map_or(harness.to_string(), |h| h.display.to_string())
+}
+
+/// One bot's routing.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BotRoute {
+    pub name: String,
+    /// The primary as stored: a runtime, or an agent template (`claude`).
+    pub primary: String,
+    pub backup: Option<String>,
+    pub paused: bool,
+    /// Model and effort of the bot's `bot=<name>` rule, if one is set.
+    pub with: Option<Use>,
+}
+
+/// One task route: the default rule (`label` none) or a `label=<project>`
+/// rule, and its ordered `use` list.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TaskRoute {
+    pub label: Option<String>,
+    pub uses: Vec<Use>,
+}
+
+/// What [`Routing::build`] reads, ready for the screens.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct Routing {
+    /// Logged-in accounts (pending ones are not accounts yet).
+    pub accounts: Vec<Account>,
+    pub bots: Vec<BotRoute>,
+    /// The default route first, then one per project.
+    pub tasks: Vec<TaskRoute>,
+    /// Rules of any other shape (repo, workload, goal, owner, several
+    /// keys): counted, not shown.
+    pub other_rules: usize,
+    /// The node manages its runtimes (accounts can be added and removed).
+    pub managed: bool,
+    /// The node report is old: live state is unknown.
+    pub stale: bool,
+    pub report_age: Option<u64>,
+}
+
+/// How an account being out changes what bots and tasks run on.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Effect {
+    /// Bots that move to their backup, by the account they move to.
+    pub moved: Vec<(String, Vec<String>)>,
+    /// Bots that wait (no working backup).
+    pub waiting: Vec<String>,
+    pub tasks: TaskEffect,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum TaskEffect {
+    /// No task route depends on the account alone.
+    #[default]
+    None,
+    /// Tasks go on to the next provider in their route.
+    Move(String),
+    /// Every route that used it waits.
+    Wait,
+    /// Some routes wait, some move.
+    Some,
+}
+
+impl Effect {
+    pub fn is_empty(&self) -> bool {
+        self.moved.is_empty() && self.waiting.is_empty() && self.tasks == TaskEffect::None
+    }
+
+    /// Something stops: a bot or tasks wait.
+    pub fn waits(&self) -> bool {
+        !self.waiting.is_empty() || matches!(self.tasks, TaskEffect::Wait | TaskEffect::Some)
+    }
+}
+
+/// Live routing of a bot: where it runs now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Live<'a> {
+    /// On its primary.
+    Primary(&'a Account),
+    /// On its backup while the primary is down.
+    Backup(&'a Account, &'a Account),
+    /// Waiting: the primary (if any) is down and no backup works.
+    Waiting(Option<&'a Account>),
+}
+
+impl Routing {
+    /// Reads `view` (`runtime::view` with `uses`), every bot and every rule.
+    pub fn build(view: &Value, bots: &[crate::bot::Bot], rules: &[Rule]) -> Routing {
+        let accounts = view["runtimes"]
+            .as_array()
+            .map(|l| {
+                l.iter()
+                    .filter(|r| r["pending"] != true)
+                    .map(Account::of)
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Rules by shape, each shape's winner as `rule::select` picks it.
+        let winner = |keep: &dyn Fn(&Rule) -> bool| -> Option<&Rule> {
+            rules
+                .iter()
+                .filter(|r| keep(r))
+                .max_by_key(|r| (r.priority, r.id))
+        };
+        let only_label = |r: &Rule| r.matcher.specificity() == 1 && r.matcher.label.is_some();
+        let only_bot = |r: &Rule| r.matcher.specificity() == 1 && r.matcher.bot.is_some();
+        let default = |r: &Rule| r.matcher.specificity() == 0;
+        let mut tasks = vec![TaskRoute {
+            label: None,
+            uses: winner(&default).map_or_else(
+                || {
+                    vec![Use {
+                        harness: crate::harness::DEFAULT_HARNESS.into(),
+                        model: None,
+                        effort: None,
+                    }]
+                },
+                |r| r.uses.clone(),
+            ),
+        }];
+        let mut labels: Vec<&String> = rules
+            .iter()
+            .filter(|r| only_label(r))
+            .filter_map(|r| r.matcher.label.as_ref())
+            .collect();
+        labels.sort();
+        labels.dedup();
+        for l in labels {
+            if let Some(r) =
+                winner(&|r: &Rule| only_label(r) && r.matcher.label.as_ref() == Some(l))
+            {
+                tasks.push(TaskRoute {
+                    label: Some(l.clone()),
+                    uses: r.uses.clone(),
+                });
+            }
+        }
+        let other_rules = rules
+            .iter()
+            .filter(|r| !default(r) && !only_label(r) && !only_bot(r))
+            .count();
+        let bots = bots
+            .iter()
+            .map(|b| BotRoute {
+                name: b.name.clone(),
+                primary: match b.agent.trim() {
+                    "" => crate::harness::DEFAULT_AGENT.to_string(),
+                    p => p.to_string(),
+                },
+                backup: b.backup.clone().filter(|b| !b.is_empty() && b != "none"),
+                paused: b.state == "paused",
+                with: winner(&|r: &Rule| {
+                    only_bot(r) && r.matcher.bot.as_deref() == Some(b.name.as_str())
+                })
+                .and_then(|r| r.uses.first().cloned())
+                .filter(|u| u.model.is_some() || u.effort.is_some()),
+            })
+            .collect();
+        Routing {
+            accounts,
+            bots,
+            tasks,
+            other_rules,
+            managed: view["managed"] == true,
+            stale: view["stale"] == true,
+            report_age: view["report_age_seconds"].as_u64(),
+        }
+    }
+
+    pub fn account(&self, name: &str) -> Option<&Account> {
+        self.accounts.iter().find(|a| a.name == name)
+    }
+
+    /// The account a bot's primary or backup `name` runs on, as
+    /// `runtime::resolve_listed` picks it: that runtime, else one of
+    /// template `name`, a working one first.
+    pub fn resolve(&self, name: &str) -> Option<&Account> {
+        self.resolve_without(name, None)
+    }
+
+    /// [`Routing::resolve`], with account `out` counted as down.
+    fn resolve_without(&self, name: &str, out: Option<&str>) -> Option<&Account> {
+        if let Some(a) = self.account(name) {
+            return Some(a);
+        }
+        let ok = |a: &&Account| a.healthy && Some(a.name.as_str()) != out;
+        let of = || self.accounts.iter().filter(|a| a.agent == name);
+        of().find(ok).or_else(|| of().next())
+    }
+
+    /// Whether `a` works, with account `out` counted as down.
+    fn works(a: &Account, out: Option<&str>) -> bool {
+        a.healthy && Some(a.name.as_str()) != out
+    }
+
+    /// Where bot `b` runs now, with account `out` counted as down.
+    fn live_without<'a>(&'a self, b: &BotRoute, out: Option<&str>) -> Live<'a> {
+        let primary = self.resolve_without(&b.primary, out);
+        if let Some(p) = primary.filter(|p| Self::works(p, out)) {
+            return Live::Primary(p);
+        }
+        let backup = b
+            .backup
+            .as_deref()
+            .and_then(|n| self.resolve_without(n, out))
+            .filter(|a| Self::works(a, out));
+        match (primary, backup) {
+            (Some(p), Some(k)) => Live::Backup(p, k),
+            (None, Some(k)) => Live::Primary(k),
+            (p, None) => Live::Waiting(p),
+        }
+    }
+
+    /// Where bot `b` runs now.
+    pub fn live(&self, b: &BotRoute) -> Live<'_> {
+        self.live_without(b, None)
+    }
+
+    /// Whether any working account (other than `out`) is of `harness`.
+    fn provider_works(&self, harness: &str, out: Option<&str>) -> bool {
+        self.accounts
+            .iter()
+            .any(|a| a.harness == harness && Self::works(a, out))
+    }
+
+    /// The index of the `use` entry a task route runs on now (the first
+    /// whose provider has a working account), with account `out` down.
+    pub fn task_live(&self, t: &TaskRoute, out: Option<&str>) -> Option<usize> {
+        t.uses
+            .iter()
+            .position(|u| self.provider_works(&u.harness, out))
+    }
+
+    /// Bots whose primary is account `name` (resolved), for Remove.
+    pub fn primary_of(&self, name: &str) -> Vec<String> {
+        self.bots
+            .iter()
+            .filter(|b| self.resolve(&b.primary).is_some_and(|a| a.name == name))
+            .map(|b| b.name.clone())
+            .collect()
+    }
+
+    /// Whether anything runs on account `name` of `harness`: a bot
+    /// (primary or backup, by name or resolved) or a task route of its
+    /// provider. It holds for an account the report does not list yet (a
+    /// login that just passed).
+    pub fn used(&self, name: &str, harness: &str) -> bool {
+        self.bots.iter().any(|b| {
+            [Some(b.primary.as_str()), b.backup.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|n| n == name || self.resolve(n).is_some_and(|r| r.name == name))
+        }) || self
+            .tasks
+            .iter()
+            .any(|t| t.uses.iter().any(|u| u.harness == harness))
+    }
+
+    /// What changes when account `name` is down, against the same state
+    /// with it working (a card goes out once it is down already); paused
+    /// bots run nothing and are left out. `me` comes first in each list.
+    pub fn effect(&self, name: &str, me: Option<&str>) -> Effect {
+        let mut up = self.clone();
+        if let Some(a) = up.accounts.iter_mut().find(|a| a.name == name) {
+            a.healthy = true;
+            a.state = crate::runtime::OK.into();
+        }
+        up.effect_from(name, me)
+    }
+
+    fn effect_from(&self, name: &str, me: Option<&str>) -> Effect {
+        let mut e = Effect::default();
+        let mut bots: Vec<&BotRoute> = self.bots.iter().filter(|b| !b.paused).collect();
+        bots.sort_by_key(|b| Some(b.name.as_str()) != me);
+        for b in bots {
+            let now = self.live_without(b, None);
+            let after = self.live_without(b, Some(name));
+            if now == after {
+                continue;
+            }
+            let on_it = match now {
+                Live::Primary(a) | Live::Backup(_, a) => a.name == name,
+                Live::Waiting(_) => false,
+            };
+            if !on_it {
+                continue;
+            }
+            match after {
+                Live::Primary(a) | Live::Backup(_, a) => {
+                    let to = a.name.clone();
+                    match e.moved.iter_mut().find(|(t, _)| *t == to) {
+                        Some((_, l)) => l.push(b.name.clone()),
+                        None => e.moved.push((to, vec![b.name.clone()])),
+                    }
+                }
+                Live::Waiting(_) => e.waiting.push(b.name.clone()),
+            }
+        }
+        let (mut moved, mut waited) = (None, 0);
+        let mut affected = 0;
+        for t in &self.tasks {
+            let now = self.task_live(t, None);
+            let after = self.task_live(t, Some(name));
+            if now == after {
+                continue;
+            }
+            affected += 1;
+            match after {
+                Some(i) => moved = Some(t.uses[i].harness.clone()),
+                None => waited += 1,
+            }
+        }
+        e.tasks = match (affected, moved, waited) {
+            (0, _, _) => TaskEffect::None,
+            (n, _, w) if w == n => TaskEffect::Wait,
+            (_, Some(h), 0) => TaskEffect::Move(h),
+            _ => TaskEffect::Some,
+        };
+        e
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rule::Match;
+    use serde_json::json;
+
+    pub(crate) fn bot(name: &str, primary: &str, backup: Option<&str>) -> crate::bot::Bot {
+        let mut b: crate::bot::Bot = serde_json::from_value(json!({
+            "id": 1, "name": name, "project": "p", "agent": primary, "identity": "",
+            "conduct": "", "notes": "", "heartbeat_seconds": 0, "nudge_after_seconds": 0,
+            "state": "active", "session_agent": null, "session_id": null, "resume_count": 0,
+            "failures": 0, "created_at": "", "updated_at": ""}))
+        .unwrap();
+        b.backup = backup.map(String::from);
+        b
+    }
+
+    fn rule(id: i64, m: &[&str], uses: &str) -> Rule {
+        let mut matcher = Match::default();
+        for p in m {
+            matcher.set(p).unwrap();
+        }
+        Rule {
+            id,
+            matcher,
+            uses: uses.split(' ').map(|u| u.parse().unwrap()).collect(),
+            priority: 0,
+            created_at: String::new(),
+        }
+    }
+
+    fn view(states: &[(&str, &str, &str)]) -> Value {
+        let list: Vec<Value> = states
+            .iter()
+            .map(|(n, agent, s)| {
+                let harness = if *agent == "codex" {
+                    "codex"
+                } else {
+                    "claude-code"
+                };
+                json!({"name": n, "harness": harness, "agent": agent, "state": s,
+                       "healthy": *s == "ok", "in_use": 0})
+            })
+            .collect();
+        json!({"managed": true, "runtimes": list, "report_age_seconds": 3, "stale": false})
+    }
+
+    #[test]
+    fn display_names_read_as_people_say_them() {
+        assert_eq!(display("claude-1"), "Claude 1");
+        assert_eq!(display("codex-12"), "Codex 12");
+        assert_eq!(display("work"), "work");
+        assert_eq!(display("my-box"), "my-box");
+        assert_eq!(provider("claude-code"), "Claude");
+    }
+
+    #[test]
+    fn routes_read_rules_by_shape() {
+        let rules = [
+            rule(1, &[], "claude-code"),
+            rule(2, &["label=tiktape"], "claude-code:opus:high codex"),
+            rule(3, &["bot=rake"], "codex:gpt-5:high"),
+            rule(4, &["repo=axe"], "codex"),
+            rule(5, &["label=a", "workload=feature"], "codex"),
+        ];
+        let r = Routing::build(
+            &view(&[("claude-1", "claude", "ok")]),
+            &[
+                bot("tn-cos", "claude", None),
+                bot("rake", "codex-1", Some("claude-1")),
+            ],
+            &rules,
+        );
+        assert_eq!(r.tasks.len(), 2);
+        assert_eq!(r.tasks[1].label.as_deref(), Some("tiktape"));
+        assert_eq!(r.other_rules, 2);
+        assert_eq!(
+            r.bots[1].with.as_ref().unwrap().model.as_deref(),
+            Some("gpt-5")
+        );
+        assert!(r.bots[0].with.is_none());
+        // No rule at all: tasks run on the default harness.
+        let r = Routing::build(&view(&[]), &[], &[]);
+        assert_eq!(r.tasks[0].uses[0].harness, "claude-code");
+    }
+
+    #[test]
+    fn effects_say_who_moves_and_who_waits() {
+        let v = view(&[("claude-1", "claude", "ok"), ("codex-1", "codex", "ok")]);
+        let bots = [
+            bot("tn-cos", "claude", Some("codex-1")),
+            bot("axe-os", "claude", None),
+            bot("tt", "claude", None),
+            bot("rake", "codex-1", None),
+        ];
+        let r = Routing::build(&v, &bots, &[rule(1, &[], "claude-code")]);
+        let e = r.effect("claude-1", Some("tn-cos"));
+        assert_eq!(
+            e.moved,
+            vec![("codex-1".to_string(), vec!["tn-cos".to_string()])]
+        );
+        assert_eq!(e.waiting, ["axe-os", "tt"]);
+        assert_eq!(e.tasks, TaskEffect::Wait);
+        // The same once Claude 1 is out (what its card says).
+        let out = view(&[
+            ("claude-1", "claude", "limited"),
+            ("codex-1", "codex", "ok"),
+        ]);
+        let down = Routing::build(&out, &bots, &[rule(1, &[], "claude-code")]);
+        assert_eq!(down.effect("claude-1", Some("tn-cos")), e);
+        // Codex out: only rake waits; tasks never used it.
+        let e = r.effect("codex-1", None);
+        assert_eq!(
+            (e.waiting.as_slice(), &e.tasks),
+            (&["rake".to_string()][..], &TaskEffect::None)
+        );
+        // A fallback in the task route: tasks move on.
+        let r = Routing::build(&v, &bots, &[rule(1, &[], "claude-code codex")]);
+        assert_eq!(
+            r.effect("claude-1", None).tasks,
+            TaskEffect::Move("codex".into())
+        );
+        // A second Claude account takes the template's bots, and the tasks
+        // never stop.
+        let v = view(&[("claude-1", "claude", "ok"), ("claude-2", "claude", "ok")]);
+        let r = Routing::build(&v, &bots[1..2], &[]);
+        let e = r.effect("claude-1", None);
+        assert_eq!(
+            e.moved,
+            vec![("claude-2".to_string(), vec!["axe-os".to_string()])]
+        );
+        assert!(!e.waits(), "{e:?}");
+    }
+
+    #[test]
+    fn live_routing_follows_health() {
+        let v = view(&[
+            ("claude-1", "claude", "limited"),
+            ("codex-1", "codex", "ok"),
+        ]);
+        let r = Routing::build(
+            &v,
+            &[
+                bot("a", "claude", Some("codex-1")),
+                bot("b", "claude", None),
+            ],
+            &[rule(1, &[], "claude-code codex")],
+        );
+        assert!(
+            matches!(r.live(&r.bots[0]), Live::Backup(p, k) if p.name == "claude-1" && k.name == "codex-1")
+        );
+        assert!(matches!(r.live(&r.bots[1]), Live::Waiting(Some(p)) if p.name == "claude-1"));
+        assert_eq!(r.task_live(&r.tasks[0], None), Some(1));
+        assert_eq!(r.primary_of("claude-1"), ["a", "b"]);
+        assert!(r.used("codex-1", "codex"));
+        assert!(r.used("claude-9", "claude-code"), "tasks run on Claude");
+    }
+}

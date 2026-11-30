@@ -31,6 +31,7 @@ pub mod remote;
 pub mod repo;
 pub mod retention;
 pub mod routine;
+pub mod routing;
 pub mod rule;
 pub mod run_meta;
 pub mod runtime;

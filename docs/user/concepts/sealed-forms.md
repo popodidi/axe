@@ -43,7 +43,7 @@ axe form ask --bot ops --purpose "Deploy token" --field token:secret:required:en
 
 - The node signs the form with its key (`dispatcher.key`, P-256, 0600,
   made on first start next to the config file; `axe form key` prints its
-  fingerprint, as do `axe runtimes list`, `/runtimes` and every form). Compare it
+  fingerprint, as do `axe runtimes list` and every form). Compare it
   once.
 - The link opens a static page (`[forms] page_url`, default
   [`DEFAULT_FORM_PAGE`](../../../crates/axe-core/src/config.rs)) with the signed spec in its

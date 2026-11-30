@@ -192,13 +192,39 @@ pub struct Alert {
     pub class: String,
     pub message: String,
     pub until: Option<i64>,
+    /// The quota report a [`NEARLY_OUT`] card is about.
+    pub quota: Option<Value>,
 }
 
 impl Alert {
     pub fn to_json(&self) -> Value {
-        json!({"runtime":self.runtime,"harness":self.harness,"state":self.state,
-               "class":self.class,"message":self.message,"until":self.until})
+        let mut v = json!({"runtime":self.runtime,"harness":self.harness,"state":self.state,
+               "class":self.class,"message":self.message,"until":self.until});
+        if let Some(q) = &self.quota {
+            v["quota"] = q.clone();
+        }
+        v
     }
+}
+
+/// Alert class of a working runtime whose weekly quota reached
+/// [`crate::routing::NEARLY_OUT`]: one card per runtime per quota window.
+pub const NEARLY_OUT: &str = "nearly_out";
+
+/// The weekly quota window (its reset, Unix seconds) that quota report `q`
+/// puts at or above [`crate::routing::NEARLY_OUT`], unless `alerted` (the
+/// window the owner already got a card for) is that window. A report of
+/// another window (five hours) never counts.
+pub fn nearly_out_window(q: &Value, alerted: Option<i64>) -> Option<i64> {
+    if !q["window"]
+        .as_str()
+        .is_some_and(|w| w.starts_with("seven_day"))
+    {
+        return None;
+    }
+    let used = q["utilization"].as_f64()?;
+    let window = q["resets_at"].as_i64()?;
+    (used >= crate::routing::NEARLY_OUT && alerted != Some(window)).then_some(window)
 }
 
 fn unix_now() -> i64 {
@@ -583,6 +609,10 @@ pub struct Registry {
     checks: std::collections::BTreeSet<String>,
     /// Check cards ready before their probe ran (it could not start).
     ready: Vec<Alert>,
+    /// The weekly quota window each runtime last got a nearly-out card for
+    /// ([`nearly_out_window`]). Kept in memory: after a restart the server
+    /// skips a card for a window whose card is still open.
+    nearly_out: BTreeMap<String, i64>,
 }
 
 impl Registry {
@@ -782,6 +812,7 @@ impl Registry {
             probed: BTreeMap::new(),
             checks: Default::default(),
             ready: Vec::new(),
+            nearly_out: BTreeMap::new(),
         }
     }
 
@@ -927,6 +958,7 @@ impl Registry {
             class: f.class.into(),
             message,
             until,
+            quota: None,
         });
         if let Err(e) = rt.save() {
             eprintln!("axe node: runtime {name}: {e:#}");
@@ -944,18 +976,34 @@ impl Registry {
         }
     }
 
-    /// Keeps the latest quota a run of `name` reported.
-    pub fn set_quota(&mut self, name: &str, quota: Value) {
-        let Some(rt) = self.get_mut(name) else {
-            return;
+    /// Keeps the latest quota a run of `name` reported. Returns the
+    /// nearly-out card when the report puts a working runtime's week at or
+    /// above [`crate::routing::NEARLY_OUT`] for the first time in its window.
+    pub fn set_quota(&mut self, name: &str, quota: Value) -> Option<Alert> {
+        let managed = self.managed;
+        let alerted = self.nearly_out.get(name).copied();
+        let rt = self.get_mut(name)?;
+        if rt.health.quota.as_ref() != Some(&quota) {
+            rt.health.quota = Some(quota.clone());
+            if let Err(e) = rt.save() {
+                eprintln!("axe node: runtime {name}: {e:#}");
+            }
+        }
+        if !managed || rt.health.state != OK {
+            return None;
+        }
+        let window = nearly_out_window(&quota, alerted)?;
+        let alert = Alert {
+            runtime: rt.name.clone(),
+            harness: rt.harness.clone(),
+            state: OK.into(),
+            class: NEARLY_OUT.into(),
+            message: String::new(),
+            until: Some(window),
+            quota: Some(quota),
         };
-        if rt.health.quota.as_ref() == Some(&quota) {
-            return;
-        }
-        rt.health.quota = Some(quota);
-        if let Err(e) = rt.save() {
-            eprintln!("axe node: runtime {name}: {e:#}");
-        }
+        self.nearly_out.insert(name.to_string(), window);
+        Some(alert)
     }
 
     /// Lapsed limits return to ok, and the card episode ends with them. A
@@ -1006,6 +1054,7 @@ impl Registry {
                 class: class.into(),
                 message: why,
                 until: None,
+                quota: None,
             }),
             Err(e) => {
                 eprintln!("axe node: runtime {name}: remove after a failed Add: {e:#}");
@@ -1180,6 +1229,7 @@ impl Registry {
             class: if ok { LOGIN_OK } else { LOGIN_FAILED }.into(),
             message,
             until: None,
+            quota: None,
         })
     }
 
@@ -1758,6 +1808,62 @@ echo "Login successful."
         // The periodic probe of an ok runtime never runs, nor makes a card.
         assert!(reg.probe().is_empty() && reg.probes.is_empty());
     }
+    /// Nearly out (owner msg #6148): a weekly quota at or above 80% sends
+    /// one card per runtime per quota window; a new window re-arms it.
+    #[test]
+    fn nearly_out_is_one_card_per_runtime_per_week_window() {
+        let week = |used: f64, window: i64| json!({"status":"allowed","window":"seven_day","utilization":used,"resets_at":window});
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("runtimes/claude-1");
+        let (cfg, _) = registry(tmp.path());
+        std::fs::write(dir.join("state.json"), r#"{"state":"ok"}"#).unwrap();
+        let mut reg = Registry::load(&cfg).unwrap();
+        let w1 = 1_800_000_000;
+        // 79%: no card.
+        assert_eq!(reg.set_quota("claude-1", week(0.79, w1)), None);
+        // 80%: the card, with the report it is about.
+        let a = reg
+            .set_quota("claude-1", week(0.8, w1))
+            .expect("a card at 80%");
+        assert_eq!(
+            (a.class.as_str(), a.state.as_str(), a.until),
+            (NEARLY_OUT, OK, Some(w1))
+        );
+        assert_eq!(a.to_json()["quota"]["utilization"], 0.8);
+        // A second report in the same window: no second card.
+        assert_eq!(reg.set_quota("claude-1", week(0.86, w1)), None);
+        assert_eq!(reg.set_quota("claude-1", week(0.95, w1)), None);
+        // A five-hour window never counts.
+        let five = json!({"window":"five_hour","utilization":0.99,"resets_at":w1 + 7});
+        assert_eq!(reg.set_quota("claude-1", five), None);
+        assert_eq!(
+            reg.get("claude-1").unwrap().health.quota.as_ref().unwrap()["window"],
+            "five_hour"
+        );
+        // A new window re-arms it: low first, then 80% again.
+        let w2 = w1 + 7 * 86_400;
+        assert_eq!(reg.set_quota("claude-1", week(0.1, w2)), None);
+        let a = reg
+            .set_quota("claude-1", week(0.81, w2))
+            .expect("a card in the new window");
+        assert_eq!(a.until, Some(w2));
+        // A runtime that is not working gets its own card, not this one.
+        let quota = Failure {
+            class: QUOTA_EXHAUSTED,
+            status: Some(429),
+            message: "limit".into(),
+            retry_at: Some(unix_now() + 3600),
+        };
+        let now = unix_now();
+        reg.mark("claude-1", &quota, 60, now, now);
+        assert_eq!(reg.set_quota("claude-1", week(0.9, w2 + 1)), None);
+        // The pure rule, as the unit it is.
+        assert_eq!(nearly_out_window(&week(0.79, w1), None), None);
+        assert_eq!(nearly_out_window(&week(0.8, w1), None), Some(w1));
+        assert_eq!(nearly_out_window(&week(0.8, w1), Some(w1)), None);
+        assert_eq!(nearly_out_window(&week(0.8, w2), Some(w1)), Some(w2));
+    }
+
     #[test]
     fn a_login_failure_from_a_run_older_than_the_confirmed_login_is_ignored() {
         let tmp = tempfile::tempdir().unwrap();

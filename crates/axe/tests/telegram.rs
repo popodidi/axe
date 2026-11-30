@@ -3955,16 +3955,25 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
     rig.stub.wait_confirmed(100);
     wait_for("the /runtimes reply", 20, || !rig.sent_to(OWNER).is_empty());
     let reply = rig.sent_to(OWNER)[0]["text"].as_str().unwrap().to_string();
-    // Plain login states and each runtime's use (selection rules send
-    // tasks to claude-code; a node this old names no agent template, so no
-    // bot resolves to a runtime).
+    // Accounts in plain words: no runtime or harness ids, no routing.
     assert!(
-        reply.contains("claude-1 (Claude): Login expired. Tasks"),
+        reply.starts_with("Runtimes\n! Claude 1 needs a login.\nClaude 1   needs login since "),
         "{reply}"
     );
     assert!(
-        reply.contains("codex-1 (Codex): Logged in. Not used"),
+        reply.ends_with("\nCodex 1    working · 1 running"),
         "{reply}"
+    );
+    assert_eq!(
+        keyboard_of(&rig.sent_to(OWNER)[0]),
+        kb(&[
+            &[
+                ("Claude 1 !", "rtacct:claude-1"),
+                ("Codex 1", "rtacct:codex-1")
+            ],
+            &[("Add account", "rtnew")],
+            &[("Routing →", "rtroute")]
+        ])
     );
     // `axe runtimes list` keeps the technical line, with the uses.
     let cli = rig.srv().ok(&["runtimes", "list"]);
@@ -3991,20 +4000,15 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
     );
     let card = rig.sent_to(OWNER).pop().unwrap();
     let text = card["text"].as_str().unwrap();
-    assert!(
-        text.starts_with("Runtime claude-1 (claude-code) needs a new login."),
-        "{text}"
-    );
-    assert!(
-        text.contains("auth_invalid OAuth token has expired"),
-        "{text}"
-    );
+    // Tasks run on Claude, and nothing else does: they wait.
+    assert_eq!(text, "Claude 1 needs a new login.\nMeanwhile: tasks wait.");
     assert_eq!(
         card["reply_markup"],
-        json!({"inline_keyboard":[[{"text":"Runtimes","callback_data":"runtimes"}]]})
+        json!({"inline_keyboard":[[{"text":"Log in","callback_data":"rtlogin:claude-1"},
+                                   {"text":"Runtimes","callback_data":"runtimes"}]]})
     );
 
-    // Its button lists the runtimes in place of waking the bot.
+    // Its Runtimes button replies with the accounts list in place of waking the bot.
     let tg_id = rig.messages().last().unwrap().3;
     rig.stub.push(
         json!({"update_id": 101, "callback_query": {"id": "q1", "from": user(OWNER),
@@ -4017,29 +4021,89 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
     assert!(listed["text"]
         .as_str()
         .unwrap()
-        .contains("claude-1 (Claude): Login expired"));
+        .starts_with("Runtimes\n! Claude 1 needs a login."));
     assert_eq!(listed["reply_parameters"]["message_id"], tg_id);
     assert_eq!(rig.stub.calls("answerCallbackQuery").len(), 1);
     assert!(rig.message_wakes().is_empty(), "the press wakes no bot");
 
+    // On the list, a press edits it in place: an account, then its Remove.
     // A runtime with live runs still gets the confirmation: the node refuses
     // the remove itself, once (`Registry::remove`).
     wait_for("the list recorded", 20, || {
-        rig.messages().last().unwrap().2.contains("codex-1")
+        rig.messages().last().unwrap().2.starts_with("Runtimes")
     });
     let list_tg = rig.messages().last().unwrap().3;
-    rig.stub.push(press(102, list_tg, "rtrm:codex-1"));
+    rig.stub.push(press(102, list_tg, "rtacct:codex-1"));
     rig.stub.wait_confirmed(102);
-    wait_for("the confirmation", 20, || rig.sent_to(OWNER).len() >= 4);
-    let confirm = rig.sent_to(OWNER).pop().unwrap();
-    assert!(
-        confirm["text"]
-            .as_str()
-            .unwrap()
-            .starts_with("Remove runtime codex-1 (codex)?"),
-        "{confirm}"
+    let detail = edit_of(&rig, list_tg, 1);
+    assert_eq!(detail["text"], "Codex 1 · Codex\nWorking.\nRunning now: 1");
+    assert_eq!(
+        keyboard_of(&detail),
+        kb(&[&[("Remove…", "rtrm:codex-1")], &[("Back", "runtimes")]])
     );
+    rig.stub.push(press(103, list_tg, "rtrm:codex-1"));
+    rig.stub.wait_confirmed(103);
+    let confirm = edit_of(&rig, list_tg, 2);
+    assert_eq!(
+        confirm["text"],
+        "Remove Codex 1?\n· 1 run is going: it can go once it finishes.\n\
+         · Its login is deleted from your node."
+    );
+    assert_eq!(
+        keyboard_of(&confirm),
+        kb(&[
+            &[("Keep", "rtacct:codex-1")],
+            &[("Remove Codex 1", "rtrm!:codex-1")]
+        ])
+    );
+    // The stored message follows the screen.
+    assert!(rig
+        .messages()
+        .last()
+        .unwrap()
+        .2
+        .starts_with("Remove Codex 1?"));
+    // Routing: read only, one way back.
+    rig.stub.push(press(104, list_tg, "rtroute"));
+    rig.stub.wait_confirmed(104);
+    let routing = edit_of(&rig, list_tg, 3);
+    let text = routing["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("Routing\n! Claude 1 needs a login.\nBots\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nTasks\nAll projects   waiting · Claude only\n"),
+        "{text}"
+    );
+    assert_eq!(keyboard_of(&routing), kb(&[&[("← Runtimes", "runtimes")]]));
+    assert_eq!(rig.sent_to(OWNER).len(), 3, "screens edit, never add");
     assert!(rig.message_wakes().is_empty(), "the press wakes no bot");
+}
+
+/// Keyboard rows from (label, data) pairs.
+fn kb(rows: &[&[(&str, &str)]]) -> Vec<Vec<(String, String)>> {
+    rows.iter()
+        .map(|r| {
+            r.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect()
+        })
+        .collect()
+}
+
+/// The `n`th (from 1) `editMessageText` of Telegram message `tg`, once sent.
+fn edit_of(rig: &Rig, tg: i64, n: usize) -> Value {
+    let of = || -> Vec<Value> {
+        rig.stub
+            .calls("editMessageText")
+            .into_iter()
+            .filter(|c| c.params["message_id"] == tg)
+            .map(|c| c.params)
+            .collect()
+    };
+    wait_for("the screen edit", 20, || of().len() >= n);
+    of()[n - 1].clone()
 }
 
 /// Reports runtime states (name, harness, state) as node `d1` of generation `g`.
@@ -4104,11 +4168,11 @@ fn runtime_cards_close_once_the_runtime_is_ok() {
     let codex = rig.messages().last().unwrap().3;
     assert_eq!(
         stored_card(&rig, claude).1["buttons"],
-        json!([["Runtimes", "runtimes"]])
+        json!([["Log in", "rtlogin:claude-1"], ["Runtimes", "runtimes"]])
     );
 
-    // A new login works: the needs-login card closes with a resolved line,
-    // and the ok message has no buttons.
+    // A new login works: the needs-login card is edited to "works again",
+    // and the login card says it is ready (a one-off: Routing, Done).
     report_runtimes(
         &rig,
         &g,
@@ -4120,22 +4184,18 @@ fn runtime_cards_close_once_the_runtime_is_ok() {
     let v = alert("claude-1", "claude-code", "ok", "login_ok");
     assert_eq!(v["sent"], true, "{v}");
     let ok = rig.sent_to(OWNER).pop().unwrap();
+    assert_eq!(ok["text"], "Claude 1 is ready. It shares the Claude work.");
     assert_eq!(
-        ok["text"],
-        "Runtime claude-1 (claude-code): the new login works; the runtime is ok."
+        keyboard_of(&ok),
+        kb(&[&[("Routing →", "rtroute"), ("Done", "rtdone")]])
     );
-    assert!(ok.get("reply_markup").is_none(), "{ok}");
     let edits = rig.stub.calls("editMessageText");
     assert_eq!(edits.len(), 1, "{edits:?}");
     let e = &edits[0].params;
     assert_eq!(e["message_id"], claude);
     assert_eq!(e["reply_markup"], json!({"inline_keyboard": []}));
     let text = e["text"].as_str().unwrap();
-    assert!(
-        text.starts_with("Runtime claude-1 (claude-code) needs a new login.")
-            && text.ends_with("\n\nResolved: runtime claude-1 is ok again."),
-        "{text}"
-    );
+    assert_eq!(text, "Claude 1 works again.");
     let (stored, flags) = stored_card(&rig, claude);
     assert_eq!(stored, text);
     assert_eq!(flags["closed"], "runtime claude-1 is ok");
@@ -4218,11 +4278,7 @@ fn runtime_cards_close_when_the_runtime_is_removed() {
     let (stored, flags) = stored_card(&rig, card);
     assert_eq!(flags["closed"], "runtime codex-2 was removed");
     assert!(flags.get("buttons").is_none(), "{flags}");
-    assert!(
-        stored.starts_with("Runtime codex-2 (codex) needs a new login.")
-            && stored.ends_with("\n\nClosed: runtime codex-2 was removed."),
-        "{stored}"
-    );
+    assert_eq!(stored, "Codex 2 was removed.");
     let edit = rig
         .stub
         .calls("editMessageText")
@@ -4643,72 +4699,72 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
             .contains("claude-1 (claude-code)")
     });
 
-    // /runtimes lists the runtime with Log in (it needs a login) and
-    // Remove, then Add. It is aux's primary (aux runs on agent claude, whose
-    // default login claude-1 adopts): no Primary or Backup button.
+    // /runtimes lists the account, marked (it needs a login); its screen
+    // has Log in and Remove. It is aux's primary (aux runs on agent claude,
+    // whose default login claude-1 adopts), which no account screen says.
     rig.stub
         .push_to(AUX_TOKEN, text_msg(100, 200, OWNER, OWNER, "/runtimes"));
     wait_for("the /runtimes reply", 20, || !rig.sent_to(OWNER).is_empty());
     let list = rig.sent_to(OWNER).pop().unwrap();
-    let kb = |rows: &[&[(&str, &str)]]| -> Vec<Vec<(String, String)>> {
-        rows.iter()
-            .map(|r| {
-                r.iter()
-                    .map(|(a, b)| (a.to_string(), b.to_string()))
-                    .collect()
-            })
-            .collect()
-    };
-    let add_row: &[(&str, &str)] = &[
-        ("Add Claude", "rtadd:claude-code"),
-        ("Add Codex", "rtadd:codex"),
-    ];
     assert_eq!(
         keyboard_of(&list),
         kb(&[
-            &[
-                ("Log in claude-1", "rtlogin:claude-1"),
-                ("Remove claude-1", "rtrm:claude-1")
-            ],
-            add_row
+            &[("Claude 1 !", "rtacct:claude-1")],
+            &[("Add account", "rtnew")],
+            &[("Routing →", "rtroute")]
         ])
     );
     wait_for("the list recorded", 20, || rig.messages().len() == 1);
     let list_tg = rig.messages().last().unwrap().3;
 
-    // The button offers the harness's methods.
     let press_on = |update: i64, tg: i64, data: &str| {
         rig.stub.push_to(AUX_TOKEN, press(update, tg, data));
         rig.stub.wait_confirmed(update);
     };
-    press_on(101, list_tg, "rtlogin:claude-1");
-    wait_for("the menu", 20, || rig.sent_to(OWNER).len() >= 2);
-    let menu = rig.sent_to(OWNER).pop().unwrap();
+    press_on(101, list_tg, "rtacct:claude-1");
+    let detail = edit_of(&rig, list_tg, 1);
+    assert!(
+        detail["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Claude 1 · Claude\nNot logged in.\nRunning now: 0"),
+        "{detail}"
+    );
+    assert_eq!(
+        keyboard_of(&detail),
+        kb(&[
+            &[("Log in", "rtlogin:claude-1")],
+            &[("Remove…", "rtrm:claude-1")],
+            &[("Back", "runtimes")]
+        ])
+    );
+    // Log in offers the harness's methods, on the same message.
+    press_on(102, list_tg, "rtlogin:claude-1");
+    let menu = edit_of(&rig, list_tg, 2);
     assert_eq!(
         keyboard_of(&menu),
-        vec![
-            vec![(
-                "Web sign-in".to_string(),
-                "rtlogin:claude-1:device".to_string()
-            )],
-            vec![(
-                "Setup-token token".to_string(),
-                "rtlogin:claude-1:token".to_string()
-            )],
-            vec![(
-                "API key".to_string(),
-                "rtlogin:claude-1:api_key".to_string()
-            )],
-        ]
+        kb(&[
+            &[("Sign in on web", "rtlogin:claude-1:device")],
+            &[
+                ("Paste token", "rtlogin:claude-1:token"),
+                ("Paste API key", "rtlogin:claude-1:api_key")
+            ],
+            &[("Cancel", "rtx:claude-1")]
+        ])
     );
-    wait_for("the menu recorded", 20, || rig.messages().len() == 2);
-    let menu_tg = rig.messages().last().unwrap().3;
 
-    // A method sends a sealed form for that runtime's login.
-    press_on(102, menu_tg, "rtlogin:claude-1:token");
-    wait_for("the form and its note", 20, || {
-        rig.sent_to(OWNER).len() >= 4
-    });
+    // A method sends a sealed form for that runtime's login; the screen
+    // says so.
+    press_on(103, list_tg, "rtlogin:claude-1:token");
+    wait_for("the form", 20, || rig.sent_to(OWNER).len() >= 2);
+    let started = edit_of(&rig, list_tg, 3);
+    assert!(
+        started["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Sealed form sent for runtime claude-1"),
+        "{started}"
+    );
     let sent = rig.sent_to(OWNER);
     let prompt = sent
         .iter()
@@ -4726,10 +4782,6 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
     let link = prompt["reply_markup"]["keyboard"][0][0]["web_app"]["url"]
         .as_str()
         .unwrap();
-    assert!(sent.iter().any(|p| p["text"]
-        .as_str()
-        .unwrap()
-        .starts_with("Sealed form sent for runtime claude-1")));
     let spec = form_spec(&json!({ "link": link }));
     assert_eq!(
         spec.target,
@@ -4748,12 +4800,12 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
     let sealed = axe::sealed::seal(&spec, &json!({"secret": wrapped})).unwrap();
     rig.stub.push_to(
         AUX_TOKEN,
-        json!({"update_id": 103, "message": {
+        json!({"update_id": 113, "message": {
         "message_id": 610, "date": 0, "from": user(OWNER),
         "chat": {"id": OWNER, "type": "private"},
         "web_app_data": {"data": sealed.text(), "button_text": "Open sealed form"}}}),
     );
-    rig.stub.wait_confirmed(103);
+    rig.stub.wait_confirmed(113);
     wait_for("the refusal", 20, || {
         rig.sent_to(OWNER).iter().any(|p| {
             p["text"]
@@ -4765,12 +4817,12 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
     let sealed = axe::sealed::seal(&spec, &json!({"secret": TOKEN_4411})).unwrap();
     rig.stub.push_to(
         AUX_TOKEN,
-        json!({"update_id": 104, "message": {
+        json!({"update_id": 114, "message": {
         "message_id": 600, "date": 0, "from": user(OWNER),
         "chat": {"id": OWNER, "type": "private"},
         "web_app_data": {"data": sealed.text(), "button_text": "Open sealed form"}}}),
     );
-    rig.stub.wait_confirmed(104);
+    rig.stub.wait_confirmed(114);
     wait_for("the delivery", 20, || {
         rig.sent_to(OWNER).iter().any(|p| {
             p["text"]
@@ -4783,9 +4835,9 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
     // The stored login is checked at once, not at the next periodic probe:
     // the runtime is ok and the owner gets its card.
     wait_for("the login check card", 20, || {
-        rig.sent_to(OWNER).iter().any(|p| {
-            p["text"] == "Runtime claude-1 (claude-code): the new login works; the runtime is ok."
-        })
+        rig.sent_to(OWNER)
+            .iter()
+            .any(|p| p["text"] == "Claude 1 is ready. It shares the Claude work.")
     });
     let state: Value =
         serde_json::from_slice(&std::fs::read(reg.join("claude-1/state.json")).unwrap()).unwrap();
@@ -4801,27 +4853,29 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
     });
     assert!(rig.message_wakes().is_empty(), "no bot was woken");
 
-    // Add Claude: the node makes claude-2 on its own login, waiting for its
-    // first login, and its login menu follows.
-    let sent = rig.sent_to(OWNER).len();
-    press_on(105, list_tg, "rtadd:claude-code");
-    wait_for("the added runtime's menu", 20, || {
-        rig.sent_to(OWNER).len() > sent
-    });
-    let added = rig.sent_to(OWNER).pop().unwrap();
+    // Add account → Claude: the node makes claude-2 on its own login,
+    // waiting for its first login, and the screen turns to its login menu.
+    press_on(115, list_tg, "rtnew");
+    let pick = edit_of(&rig, list_tg, 4);
+    assert_eq!(pick["text"], "Add an account\nWhich provider?");
+    press_on(116, list_tg, "rtadd:claude-code");
+    let added = edit_of(&rig, list_tg, 5);
     assert!(
         added["text"]
             .as_str()
             .unwrap()
-            .starts_with("Log in Claude for a new runtime (claude-2, its own login)."),
+            .starts_with("Log in Claude 2\nPick how."),
         "{added}"
     );
     assert_eq!(
         keyboard_of(&added),
         kb(&[
-            &[("Web sign-in", "rtlogin:claude-2:device")],
-            &[("Setup-token token", "rtlogin:claude-2:token")],
-            &[("API key", "rtlogin:claude-2:api_key")]
+            &[("Sign in on web", "rtlogin:claude-2:device")],
+            &[
+                ("Paste token", "rtlogin:claude-2:token"),
+                ("Paste API key", "rtlogin:claude-2:api_key")
+            ],
+            &[("Cancel", "rtx:claude-2")]
         ])
     );
     let toml = std::fs::read_to_string(reg.join("claude-2/runtime.toml")).unwrap();
@@ -4831,45 +4885,39 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
         out.contains("claude-1 (claude-code): ok")
             && out.contains("claude-2 (claude-code): not logged in, 0 live")
     });
-    let added_tg = rig
-        .messages()
-        .iter()
-        .rev()
-        .find(|m| m.2.starts_with("Log in Claude for a new runtime"))
-        .unwrap()
-        .3;
 
-    // A runtime exists once its login works: claude-2 is not listed yet,
-    // and claude-1, logged in now, has no Log in button.
+    // An account exists once its login works: Claude 2 is not listed yet,
+    // and Claude 1, logged in now, is not marked.
     let sent = rig.sent_to(OWNER).len();
     rig.stub
-        .push_to(AUX_TOKEN, text_msg(106, 201, OWNER, OWNER, "/runtimes"));
+        .push_to(AUX_TOKEN, text_msg(117, 201, OWNER, OWNER, "/runtimes"));
     wait_for("the second list", 20, || rig.sent_to(OWNER).len() > sent);
     let list = rig.sent_to(OWNER).pop().unwrap();
     assert_eq!(
         keyboard_of(&list),
-        kb(&[&[("Remove claude-1", "rtrm:claude-1")], add_row])
+        kb(&[
+            &[("Claude 1", "rtacct:claude-1")],
+            &[("Add account", "rtnew")],
+            &[("Routing →", "rtroute")]
+        ])
     );
     let text = list["text"].as_str().unwrap();
-    assert!(
-        text.contains("claude-1 (Claude): Logged in. Primary of cos, aux, grp; tasks"),
-        "{text}"
-    );
-    assert!(!text.contains("claude-2"), "{text}");
+    assert!(text.starts_with("Runtimes\nClaude 1   working"), "{text}");
+    assert!(!text.contains("Claude 2"), "{text}");
     wait_for("the list recorded", 20, || {
         rig.messages()
             .last()
             .unwrap()
             .2
-            .starts_with("Runtimes\nclaude-1")
+            .starts_with("Runtimes\nClaude 1")
     });
-    let list_tg = rig.messages().last().unwrap().3;
+    let list2_tg = rig.messages().last().unwrap().3;
 
     // Its login flow is the chosen runtime's: a sealed form for claude-2.
     let sent = rig.sent_to(OWNER).len();
-    press_on(107, added_tg, "rtlogin:claude-2:token");
+    press_on(118, list_tg, "rtlogin:claude-2:token");
     wait_for("the form for claude-2", 20, || {
-        rig.sent_to(OWNER).len() >= sent + 2
+        rig.sent_to(OWNER).len() > sent
     });
     let prompt = rig.sent_to(OWNER)[sent..]
         .iter()
@@ -4887,51 +4935,47 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
         }
     );
 
-    // Remove asks first and says what happens to the login.
-    let sent = rig.sent_to(OWNER).len();
-    press_on(108, list_tg, "rtrm:claude-2");
-    wait_for("the confirmation", 20, || rig.sent_to(OWNER).len() > sent);
-    let confirm = rig.sent_to(OWNER).pop().unwrap();
+    // Cancel drops the new account that never logged in.
+    press_on(119, list_tg, "rtlogin:claude-2");
+    edit_of(&rig, list_tg, 7);
+    press_on(120, list_tg, "rtx:claude-2");
+    let back = edit_of(&rig, list_tg, 8);
     assert!(
-        confirm["text"]
+        back["text"]
             .as_str()
             .unwrap()
-            .starts_with("Remove runtime claude-2 (claude-code)?"),
-        "{confirm}"
+            .starts_with("Runtimes\nClaude 1"),
+        "{back}"
+    );
+    assert!(!reg.join("claude-2").exists());
+    wait_for("claude-2 gone from the report", 20, || {
+        !rig.srv().ok(&["runtimes", "list"]).contains("claude-2")
+    });
+
+    // Remove asks first and says what it changes, in a count; Keep goes back.
+    press_on(121, list2_tg, "rtacct:claude-1");
+    edit_of(&rig, list2_tg, 1);
+    press_on(122, list2_tg, "rtrm:claude-1");
+    let confirm = edit_of(&rig, list2_tg, 2);
+    assert_eq!(
+        confirm["text"],
+        "Remove Claude 1?\n· Its login is deleted from your node.\n\
+         · 3 bots use it. They will need a new primary."
     );
     assert_eq!(
         keyboard_of(&confirm),
         kb(&[
-            &[("Remove claude-2", "rtrm!:claude-2")],
-            &[("Cancel", "rtrm-")]
+            &[("Keep", "rtacct:claude-1")],
+            &[("Remove Claude 1", "rtrm!:claude-1")]
         ])
     );
-    wait_for("the confirmation recorded", 20, || {
-        rig.messages()
-            .last()
-            .unwrap()
-            .2
-            .starts_with("Remove runtime")
-    });
-    let confirm_tg = rig.messages().last().unwrap().3;
-    let sent = rig.sent_to(OWNER).len();
-    press_on(109, confirm_tg, "rtrm!:claude-2");
-    wait_for("the removal", 20, || rig.sent_to(OWNER).len() > sent);
-    let done = rig.sent_to(OWNER).pop().unwrap();
-    assert_eq!(
-        done["text"],
-        "Runtime claude-2 removed: its login (stored credentials and login directory) was \
-         deleted with it."
-    );
-    assert!(!reg.join("claude-2").exists());
-    assert!(rig
-        .stub
-        .calls("editMessageReplyMarkup")
-        .iter()
-        .any(|c| c.params["message_id"] == confirm_tg));
-    wait_for("claude-2 gone from the report", 20, || {
-        !rig.srv().ok(&["runtimes", "list"]).contains("claude-2")
-    });
+    press_on(123, list2_tg, "rtacct:claude-1");
+    let kept = edit_of(&rig, list2_tg, 3);
+    assert!(kept["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("Claude 1 · Claude\nWorking."));
+    assert!(reg.join("claude-1").exists());
     assert!(rig.message_wakes().is_empty(), "no bot was woken");
 
     // Runtime login forms come only from the owner's Telegram.
@@ -5550,7 +5594,7 @@ esac
 /// runtime shows its use, and the chat bot's Primary and Backup buttons
 /// set its runtimes.
 #[test]
-fn runtimes_log_in_first_then_set_the_bots_primary_and_backup() {
+fn runtimes_log_in_first_and_routing_is_view_only() {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
@@ -5607,11 +5651,14 @@ fn runtimes_log_in_first_then_set_the_bots_primary_and_backup() {
             .collect()
     };
 
-    // No runtime: one login button per harness.
+    // No account: one login button per provider, no Routing.
     rig.stub
         .push_to(AUX_TOKEN, text_msg(100, 200, OWNER, OWNER, "/runtimes"));
     let list = next("the /runtimes reply", 0);
-    assert_eq!(list["text"], "Log in Claude or Codex to start me.");
+    assert_eq!(
+        list["text"],
+        "Runtimes\nNo account yet. Log in Claude or Codex to start your bots."
+    );
     assert_eq!(
         keyboard_of(&list),
         kb(&[&[
@@ -5619,18 +5666,17 @@ fn runtimes_log_in_first_then_set_the_bots_primary_and_backup() {
             ("Log in Codex", "rtadd:codex")
         ]])
     );
-    let list_tg = recorded("the list recorded", "Log in Claude or Codex");
+    let list_tg = recorded("the list recorded", "Runtimes\nNo account yet");
 
     // Log in Claude: claude-1 waits for its login (not listed yet) and aux,
     // which had no runtime, gets it as its primary.
-    let n = rig.sent_to(OWNER).len();
     press_on(101, list_tg, "rtadd:claude-code");
-    let menu = next("the login menu", n);
+    let menu = edit_of(&rig, list_tg, 1);
     assert!(
         menu["text"]
             .as_str()
             .unwrap()
-            .starts_with("Log in Claude for a new runtime (claude-1, its own login)."),
+            .starts_with("Log in Claude 1\nPick how."),
         "{menu}"
     );
     assert_eq!(keyboard_of(&menu)[0][0].1, "rtlogin:claude-1:device");
@@ -5640,35 +5686,24 @@ fn runtimes_log_in_first_then_set_the_bots_primary_and_backup() {
         .push_to(AUX_TOKEN, text_msg(102, 201, OWNER, OWNER, "/runtimes"));
     assert_eq!(
         next("the list while logging in", n)["text"],
-        "Log in Claude or Codex to start me."
+        "Runtimes\nNo account yet. Log in Claude or Codex to start your bots."
     );
-    let menu_tg = recorded("the menu recorded", "Log in Claude for a new runtime");
 
-    // Web sign-in: the claude.ai link and a sealed form for the code.
+    // Web sign-in: the claude.ai link on the screen, a sealed form for the code.
     let n = rig.sent_to(OWNER).len();
-    press_on(103, menu_tg, "rtlogin:claude-1:device");
-    wait_for("the link and the form", 30, || {
-        rig.sent_to(OWNER).len() >= n + 2
-    });
-    let sent = rig.sent_to(OWNER)[n..].to_vec();
-    let note = sent
-        .iter()
-        .find(|p| {
-            p["text"]
-                .as_str()
-                .unwrap()
-                .starts_with("Log in runtime claude-1")
-        })
-        .unwrap_or_else(|| panic!("{sent:?}"));
+    press_on(103, list_tg, "rtlogin:claude-1:device");
+    wait_for("the form", 30, || rig.sent_to(OWNER).len() > n);
+    let note = edit_of(&rig, list_tg, 2);
     let note = note["text"].as_str().unwrap();
     assert!(
         note.contains("sign in, then paste the code the page shows into the sealed form")
             && note.contains("https://claude.ai/oauth/authorize?code=true&state=t"),
         "{note}"
     );
-    let prompt = sent
+    let prompt = rig.sent_to(OWNER)[n..]
         .iter()
         .find(|p| p["reply_markup"]["keyboard"].is_array())
+        .cloned()
         .unwrap();
     let link = prompt["reply_markup"]["keyboard"][0][0]["web_app"]["url"]
         .as_str()
@@ -5690,28 +5725,20 @@ fn runtimes_log_in_first_then_set_the_bots_primary_and_backup() {
         "web_app_data": {"data": sealed.text(), "button_text": "Open sealed form"}}}),
     );
     rig.stub.wait_confirmed(104);
+    // The login result (A5): aux runs on it, so it is in use at once.
     wait_for("the login check card", 30, || {
-        rig.sent_to(OWNER).iter().any(|p| {
-            p["text"] == "Runtime claude-1 (claude-code): the new login works; the runtime is ok."
-        })
-    });
-    const DELIVERED: &str =
-        "Sealed form delivered: runtime claude-1 login (code). The code was passed to the login";
-    let delivered = rig.sent_to(OWNER);
-    assert!(
-        delivered
+        rig.sent_to(OWNER)
             .iter()
-            .any(|p| p["text"].as_str().unwrap().starts_with(DELIVERED)),
-        "{delivered:?}"
-    );
+            .any(|p| p["text"] == "Claude 1 is ready. It shares the Claude work.")
+    });
     assert!(reg.join("claude-1/home/.credentials.json").is_file());
-
-    // Log in Codex with an API key: codex-1, logged in, is listed too.
     wait_for("claude-1 ok", 20, || {
         rig.srv()
             .ok(&["runtimes", "list"])
             .contains("claude-1 (claude-code): ok")
     });
+
+    // Add a Codex account with an API key.
     let n = rig.sent_to(OWNER).len();
     rig.stub
         .push_to(AUX_TOKEN, text_msg(105, 202, OWNER, OWNER, "/runtimes"));
@@ -5719,21 +5746,23 @@ fn runtimes_log_in_first_then_set_the_bots_primary_and_backup() {
     assert_eq!(
         keyboard_of(&list),
         kb(&[
-            &[("Remove claude-1", "rtrm:claude-1")],
-            &[
-                ("Add Claude", "rtadd:claude-code"),
-                ("Add Codex", "rtadd:codex")
-            ]
+            &[("Claude 1", "rtacct:claude-1")],
+            &[("Add account", "rtnew")],
+            &[("Routing →", "rtroute")]
         ])
     );
-    let list_tg = recorded("the list recorded", "Runtimes\nclaude-1");
+    let list_tg = recorded("the list recorded", "Runtimes\nClaude 1");
+    press_on(106, list_tg, "rtnew");
+    edit_of(&rig, list_tg, 1);
+    press_on(107, list_tg, "rtadd:codex");
+    let menu = edit_of(&rig, list_tg, 2);
+    assert!(menu["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("Log in Codex 1\n"));
     let n = rig.sent_to(OWNER).len();
-    press_on(106, list_tg, "rtadd:codex");
-    next("the codex menu", n);
-    let menu_tg = recorded("the codex menu recorded", "Log in Codex for a new runtime");
-    let n = rig.sent_to(OWNER).len();
-    press_on(107, menu_tg, "rtlogin:codex-1:api_key");
-    wait_for("the codex form", 20, || rig.sent_to(OWNER).len() >= n + 2);
+    press_on(108, list_tg, "rtlogin:codex-1:api_key");
+    wait_for("the codex form", 20, || rig.sent_to(OWNER).len() > n);
     let prompt = rig.sent_to(OWNER)[n..]
         .iter()
         .find(|p| p["reply_markup"]["keyboard"].is_array())
@@ -5745,97 +5774,72 @@ fn runtimes_log_in_first_then_set_the_bots_primary_and_backup() {
         axe::sealed::seal(&spec, &json!({"secret": "sk-codex-dummy-xxxxxxxxxxxxxxxx"})).unwrap();
     rig.stub.push_to(
         AUX_TOKEN,
-        json!({"update_id": 108, "message": {
+        json!({"update_id": 109, "message": {
         "message_id": 701, "date": 0, "from": user(OWNER),
         "chat": {"id": OWNER, "type": "private"},
         "web_app_data": {"data": sealed.text(), "button_text": "Open sealed form"}}}),
     );
-    rig.stub.wait_confirmed(108);
+    rig.stub.wait_confirmed(109);
     wait_for("codex-1 ok", 30, || {
         rig.srv()
             .ok(&["runtimes", "list"])
             .contains("codex-1 (codex): ok")
     });
+    // Nothing runs on it yet: the card says how to use it.
+    wait_for("the codex card", 30, || {
+        rig.sent_to(OWNER).iter().any(|p| {
+            p["text"]
+                == "Codex 1 is ready.\nNot used yet. To use it, tell me (e.g. \"give cos \
+                    Codex 1 as backup\"); Routing shows the result."
+        })
+    });
 
-    // Each runtime's use; aux's buttons on the one it does not use.
+    // Routing (R1): what each bot and the tasks run on, read only. The only
+    // button goes back; routing is changed by telling the bot.
     let n = rig.sent_to(OWNER).len();
     rig.stub
-        .push_to(AUX_TOKEN, text_msg(109, 203, OWNER, OWNER, "/runtimes"));
-    let list = next("the list with both", n);
-    let text = list["text"].as_str().unwrap();
-    assert!(
-        text.contains("claude-1 (Claude): Logged in. Primary of cos, aux, grp; tasks"),
-        "{text}"
-    );
-    assert!(
-        text.contains("codex-1 (Codex): Logged in. Not used"),
-        "{text}"
-    );
-    assert_eq!(
-        keyboard_of(&list),
-        kb(&[
-            &[("Remove claude-1", "rtrm:claude-1")],
-            &[
-                ("Primary codex-1", "rtpri:codex-1"),
-                ("Backup codex-1", "rtbak:codex-1"),
-                ("Remove codex-1", "rtrm:codex-1")
-            ],
-            &[
-                ("Add Claude", "rtadd:claude-code"),
-                ("Add Codex", "rtadd:codex")
-            ]
-        ])
-    );
-    let list_tg = recorded(
-        "the list recorded",
-        "Runtimes\nclaude-1 (Claude): Logged in. Primary of cos, aux, grp; tasks\ncodex-1",
-    );
+        .push_to(AUX_TOKEN, text_msg(110, 203, OWNER, OWNER, "/runtimes"));
+    next("the list with both", n);
+    let list_tg = recorded("the list recorded", "Runtimes\nClaude 1");
+    press_on(111, list_tg, "rtroute");
+    let view = edit_of(&rig, list_tg, 1);
+    let text = view["text"].as_str().unwrap();
+    for line in [
+        "aux   Claude 1 · no backup  (this chat)",
+        "cos   Claude 1 · no backup (paused)",
+        "grp   Claude 1 · no backup",
+        "All projects   Claude · then waits",
+        "! If Claude 1 runs out, everything waits.",
+        "  Codex 1 is idle.",
+        "\"give aux Codex 1 as backup\".",
+    ] {
+        assert!(text.contains(line), "{line:?} in:\n{text}");
+    }
+    assert!(text.starts_with("Routing\nBots\naux "), "{text}");
+    assert_eq!(keyboard_of(&view), kb(&[&[("← Runtimes", "runtimes")]]));
 
-    // Backup, then Primary.
-    let n = rig.sent_to(OWNER).len();
-    press_on(110, list_tg, "rtbak:codex-1");
-    assert_eq!(
-        next("the backup reply", n)["text"],
-        "codex-1 is now the backup of aux: it runs aux only while the primary is down."
-    );
-    assert_eq!(rig.srv().get("/api/bots/aux")["backup"], "codex-1");
-    let n = rig.sent_to(OWNER).len();
-    rig.stub
-        .push_to(AUX_TOKEN, text_msg(111, 204, OWNER, OWNER, "/runtimes"));
-    let list = next("the list with a backup", n);
+    // The change the bot makes from free text (`axe bot set`) shows on the
+    // next look.
+    rig.srv().ok(&[
+        "bot",
+        "set",
+        "aux",
+        "--backup",
+        "codex-1",
+        "--why",
+        "owner msg #1",
+    ]);
+    press_on(112, list_tg, "runtimes");
+    edit_of(&rig, list_tg, 2);
+    press_on(113, list_tg, "rtroute");
+    let text = edit_of(&rig, list_tg, 3)["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert!(
-        list["text"]
-            .as_str()
-            .unwrap()
-            .contains("codex-1 (Codex): Logged in. Backup of aux"),
-        "{list}"
+        text.contains("aux   Claude 1 → Codex 1  (this chat)"),
+        "{text}"
     );
-    assert_eq!(
-        keyboard_of(&list)[1],
-        kb(&[&[
-            ("Primary codex-1", "rtpri:codex-1"),
-            ("No backup", "rtbak-"),
-            ("Remove codex-1", "rtrm:codex-1")
-        ]])[0]
-    );
-    let list_tg = recorded("the list recorded", "Runtimes\nclaude-1 (Claude): Logged in. Primary of cos, aux, grp; tasks\ncodex-1 (Codex): Logged in. Backup");
-    let n = rig.sent_to(OWNER).len();
-    press_on(112, list_tg, "rtpri:codex-1");
-    assert_eq!(
-        next("the primary reply", n)["text"],
-        "codex-1 is now the primary of aux. Its next run starts a fresh session there; notes \
-         are kept."
-    );
-    let aux = rig.srv().get("/api/bots/aux");
-    assert_eq!(
-        (&aux["agent"], &aux["backup"]),
-        (&json!("codex-1"), &Value::Null),
-        "{aux}"
-    );
-    assert!(rig
-        .srv()
-        .ok(&["runtimes", "list"])
-        .contains("codex-1 (codex): ok, 0 live; primary of aux"));
     assert!(rig.message_wakes().is_empty(), "no bot was woken");
 }
 
@@ -5960,12 +5964,12 @@ fn ok_runtimes(dir: &Path) -> String {
     )
 }
 
-/// Contract: the /runtimes Backup, Primary and No backup buttons record the
-/// same bot edits as `axe bot set --backup|--agent`.
+/// Routing is view only (owner msg #6140): the retired Primary, Backup, No
+/// backup and Cancel buttons of an old `/runtimes` message only get a toast;
+/// no bot changes and none wakes.
 #[test]
-fn runtime_buttons_and_bot_edit_record_the_same_actions() {
+fn retired_routing_buttons_change_nothing() {
     let rts = tempfile::tempdir().unwrap();
-    // Telegram: the chat bot's buttons on the /runtimes list.
     let tg = Rig::with(&ok_runtimes(rts.path()));
     tg.srv().ok(&["bot", "pause", "cos"]);
     let _node = tg.srv().dispatcher(&[], &[]);
@@ -5974,62 +5978,55 @@ fn runtime_buttons_and_bot_edit_record_the_same_actions() {
             .ok(&["runtimes", "list"])
             .contains("codex-1 (codex): ok")
     });
-    let tg_from = last_event(&tg);
-    let mut update = 300;
-    for data in ["rtbak:codex-1", "rtbak-", "rtbak:codex-1", "rtpri:codex-1"] {
-        let n = tg.sent_to(OWNER).len();
-        tg.stub
-            .push(text_msg(update, update + 1000, OWNER, OWNER, "/runtimes"));
-        wait_for("the /runtimes list", 20, || tg.sent_to(OWNER).len() > n);
-        let list = tg
-            .messages()
-            .iter()
-            .rev()
-            .find(|m| m.2.starts_with("Runtimes"))
-            .unwrap()
-            .3;
-        let n = tg.sent_to(OWNER).len();
-        tg.stub.push(press(update + 1, list, data));
-        tg.stub.wait_confirmed(update + 1);
-        wait_for("the press reply", 20, || tg.sent_to(OWNER).len() > n);
-        update += 2;
-    }
-    // The API.
-    let api_rts = tempfile::tempdir().unwrap();
-    let api = Rig::with(&ok_runtimes(api_rts.path()));
-    api.srv().ok(&["bot", "pause", "cos"]);
-    let _node = api.srv().dispatcher(&[], &[]);
-    wait_for("codex-1 reported", 30, || {
-        api.srv()
-            .ok(&["runtimes", "list"])
-            .contains("codex-1 (codex): ok")
-    });
-    let api_from = last_event(&api);
-    let why = "owner via /runtimes";
-    for a in [
-        &["bot", "set", "cos", "--backup", "codex-1", "--why", why][..],
-        &["bot", "set", "cos", "--backup", "none", "--why", why],
-        &["bot", "set", "cos", "--backup", "codex-1", "--why", why],
-        &["bot", "set", "cos", "--agent", "codex-1", "--why", why],
-    ] {
-        api.srv().ok(a);
-    }
-    let want = owner_trace(&api, api_from);
-    let kinds: Vec<&str> = want.iter().map(|(k, _)| k.as_str()).collect();
-    // A new primary that was the backup also clears the backup.
+    tg.stub.push(text_msg(300, 1300, OWNER, OWNER, "/runtimes"));
+    wait_for("the /runtimes list", 20, || !tg.sent_to(OWNER).is_empty());
+    let list = tg.sent_to(OWNER).pop().unwrap();
+    // Nothing on the list routes a bot.
+    let data: Vec<String> = keyboard_of(&list)
+        .into_iter()
+        .flatten()
+        .map(|(_, d)| d)
+        .collect();
     assert_eq!(
-        kinds,
-        [
-            "backup",
-            "backup",
-            "backup",
-            "agent",
-            "backup",
-            "queued wake"
-        ],
-        "{want:?}"
+        data,
+        ["rtacct:claude-1", "rtacct:codex-1", "rtnew", "rtroute"]
     );
-    assert_eq!(owner_trace(&tg, tg_from), want);
+    wait_for("the list recorded", 20, || {
+        tg.messages().iter().any(|m| m.2.starts_with("Runtimes"))
+    });
+    let list_tg = tg.messages().last().unwrap().3;
+    let from = last_event(&tg);
+    let before = tg.srv().get("/api/bots/cos");
+    for (update, data) in (301..).zip(["rtbak:codex-1", "rtbak-", "rtpri:codex-1", "rtrm-"]) {
+        tg.stub.push(press(update, list_tg, data));
+        tg.stub.wait_confirmed(update);
+    }
+    wait_for("the toasts", 20, || {
+        tg.stub
+            .calls("answerCallbackQuery")
+            .iter()
+            .filter(|c| {
+                c.params["text"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with("This button is retired"))
+            })
+            .count()
+            == 4
+    });
+    // No bot event (the trace's queued wakes are the rig's own).
+    let events: Vec<_> = owner_trace(&tg, from)
+        .into_iter()
+        .filter(|(k, _)| !k.starts_with("queued"))
+        .collect();
+    assert_eq!(events, vec![]);
+    let after = tg.srv().get("/api/bots/cos");
+    assert_eq!(
+        (&before["agent"], &before["backup"]),
+        (&after["agent"], &after["backup"])
+    );
+    assert!(tg.stub.calls("editMessageText").is_empty());
+    assert_eq!(tg.sent_to(OWNER).len(), 1);
+    assert!(tg.message_wakes().is_empty(), "no bot was woken");
 }
 
 /// A rig whose node has a runtime registry (empty) and fake `claude` and
@@ -6084,7 +6081,7 @@ fn runtime_add_and_remove_match_their_api_twins() {
     wait_for("the list recorded", 20, || {
         tg.messages()
             .iter()
-            .any(|m| m.2.starts_with("Log in Claude"))
+            .any(|m| m.2.starts_with("Runtimes\nNo account yet"))
     });
     let list = tg.messages().last().unwrap().3;
     tg.stub.push(press(101, list, "rtadd:claude-code"));
