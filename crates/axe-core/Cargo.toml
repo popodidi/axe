@@ -1,6 +1,6 @@
 [package]
 name = "axe-core"
-version = "0.5.9"
+version = "0.6.0"
 edition.workspace = true
 rust-version.workspace = true
 description = "axe's core: task, bot, service, routine, doc, blob and form primitives, their storage and actions, and the runtime resolver"

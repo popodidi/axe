@@ -110,7 +110,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "axe-core"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "axe-node"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axe-core",
@@ -163,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "axe-os"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axe-core",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "axe-server"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axe-core",
@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "axe-telegram"
-version = "0.5.9"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axe-core",
