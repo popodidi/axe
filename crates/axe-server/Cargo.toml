@@ -18,6 +18,7 @@ embed-ui = ["dep:rust-embed"]
 axe-core.workspace = true
 axe-telegram = { workspace = true, optional = true }
 anyhow.workspace = true
+chrono-tz.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true

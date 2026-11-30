@@ -5,6 +5,9 @@ export default defineConfig({
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     viewport: { width: 1440, height: 1000 },
+    // Charts use the browser's zone; fixtures are written for UTC unless a
+    // test sets its own (`test.use({ timezoneId })`).
+    timezoneId: "UTC",
   },
   webServer: {
     command: "npm start",

@@ -25,7 +25,7 @@ test("trend charts follow range, scope and split, with readable groups", async (
   for (const name of titles) {
     const f = trend(page, name);
     await expect(f).toContainText("per day");
-    await expect(f).toContainText("UTC completion date");
+    await expect(f).toContainText("Completion date (UTC)");
     await expect(f).toContainText(`${inRange(7)} known samples · 0 unknown`);
     await expect(f.locator("ul li")).toHaveCount(7);
   }
@@ -57,17 +57,17 @@ test("trend charts follow range, scope and split, with readable groups", async (
   await expect(runsChart).toContainText(`${inRange(30)} known samples`);
   await choose(page.getByLabel("Date range"), "90");
   await expect(runsChart).toContainText("per week");
-  await expect(runsChart).toContainText("UTC completion week");
+  await expect(runsChart).toContainText("Completion week from range start (UTC)");
   await expect(runsChart.locator("ul li")).toHaveCount(13);
   await expect(runsChart).toContainText(`${inRange(90)} known samples`);
   await section.screenshot({ path: test.info().outputPath("trends-weekly.png") });
 
   // Custom range: 32 inclusive days is weekly, 31 daily.
   await choose(page.getByLabel("Date range"), "custom");
-  await page.getByLabel("Start date (UTC)", { exact: true }).fill("2026-09-28");
-  await page.getByLabel("End date (UTC, inclusive)").fill("2026-10-29");
+  await page.getByLabel("Start date", { exact: true }).fill("2026-09-28");
+  await page.getByLabel("End date (inclusive)").fill("2026-10-29");
   await expect(runsChart.locator("ul li")).toHaveCount(5);
-  await page.getByLabel("Start date (UTC)", { exact: true }).fill("2026-09-29");
+  await page.getByLabel("Start date", { exact: true }).fill("2026-09-29");
   await expect(runsChart.locator("ul li")).toHaveCount(31);
   await expect(runsChart).toContainText("per day");
 
@@ -118,8 +118,8 @@ test("partial history and empty ranges stay explicit in trends", async ({ page }
   await expect(trend(page, titles[1])).toContainText(`${n} known samples · 0 unknown`);
   await expect(trend(page, titles[2])).toContainText(`${n} known samples · 0 unknown`);
   await choose(page.getByLabel("Date range"), "custom");
-  await page.getByLabel("Start date (UTC)", { exact: true }).fill("2025-01-01");
-  await page.getByLabel("End date (UTC, inclusive)").fill("2025-01-02");
+  await page.getByLabel("Start date", { exact: true }).fill("2025-01-01");
+  await page.getByLabel("End date (inclusive)").fill("2025-01-02");
   await expect(
     page.getByText("No known completed tasks in this range match the filters."),
   ).toBeVisible();

@@ -1,3 +1,4 @@
+import { addDays, daysBetween, parseLocalDate, startOfDay } from "./local-time";
 import { type Event, type Run, type Task, matchesTask } from "./model";
 /** The run fields Stats reads; `/api/stats/history` returns only these. */
 export type StatsRun = Pick<
@@ -35,7 +36,6 @@ export function typeScope(p: URLSearchParams): TypeScope {
 export const typeOf = (h: History, id: number): TaskType =>
   id in h.routines ? (h.routines[id] ? "routine" : "normal") : "unknown";
 export const stamp = (s: string | null) => (s ? Date.parse(s) : NaN);
-const DAY = 86400000;
 export type DateRange = { start: number; end: number; error?: string };
 /** The quick ranges every Period selector offers (`days=<n>`). */
 export const QUICK_DAYS = ["7", "14", "30", "90"];
@@ -49,22 +49,15 @@ export const quickDays = (p: URLSearchParams) =>
 /** A custom range is in the URL (`days=custom`, `start`, `end`). */
 export const isCustomRange = (p: URLSearchParams) =>
   p.has("start") || p.has("end") || p.get("days") === "custom";
-/** UTC calendar dates, start inclusive and end exclusive. Custom end date is inclusive. */
+/**
+ * Local calendar dates (the viewer's time zone), start inclusive and end
+ * exclusive, each at local midnight. Custom end date is inclusive.
+ */
 export function dateRange(p: URLSearchParams, now: number): DateRange {
-  const today = Math.floor(now / DAY) * DAY;
+  const today = startOfDay(now);
   if (isCustomRange(p)) {
-    const parse = (key: string) => {
-      const value = p.get(key) || "";
-      const n = /^\d{4}-\d{2}-\d{2}$/.test(value)
-        ? stamp(value + "T00:00:00Z")
-        : NaN;
-      return Number.isFinite(n) &&
-        new Date(n).toISOString().slice(0, 10) === value
-        ? n
-        : NaN;
-    };
-    const start = parse("start"),
-      last = parse("end");
+    const start = parseLocalDate(p.get("start") || ""),
+      last = parseLocalDate(p.get("end") || "");
     if (
       !Number.isFinite(start) ||
       !Number.isFinite(last) ||
@@ -75,12 +68,12 @@ export function dateRange(p: URLSearchParams, now: number): DateRange {
         start: NaN,
         end: NaN,
         error:
-          "Choose valid UTC dates, start on or before end, and end no later than today.",
+          "Choose valid dates, start on or before end, and end no later than today.",
       };
-    return { start, end: last + DAY };
+    return { start, end: addDays(last, 1) };
   }
   const days = Number(quickDays(p));
-  return { start: today - (days - 1) * DAY, end: today + DAY };
+  return { start: addDays(today, 1 - days), end: addDays(today, 1) };
 }
 /** Candidates include old tasks: creation date is not completion date. */
 export function completionCandidates(
@@ -217,7 +210,7 @@ export function breakdown(rows: TaskMetric[], key: (r: TaskMetric) => string) {
   });
 }
 export type Breakdown = ReturnType<typeof breakdown>[number];
-/** Per UTC day completion counts for each group index, from `start` for `days`. */
+/** Per local day completion counts for each group index, from `start` for `days`. */
 export function dailyCompletions(
   rows: TaskMetric[],
   start: number,
@@ -226,30 +219,31 @@ export function dailyCompletions(
   groupOf: (r: TaskMetric) => number,
 ) {
   const buckets = Array.from({ length: days }, (_, i) => ({
-    start: start + i * DAY,
+    start: addDays(start, i),
     counts: Array<number>(groups).fill(0),
   }));
   for (const r of rows) {
-    const day = Math.floor((r.completedAt - start) / DAY);
-    if (day >= 0 && day < days) buckets[day].counts[groupOf(r)]++;
+    if (r.completedAt < start) continue;
+    const day = daysBetween(start, r.completedAt);
+    if (day < days) buckets[day].counts[groupOf(r)]++;
   }
   return buckets;
 }
-/** Ranges up to this many UTC days trend daily; longer ranges trend weekly. */
+/** Ranges up to this many days trend daily; longer ranges trend weekly. */
 export const DAILY_TREND_MAX_DAYS = 31;
 export type TrendBucket = { start: number; end: number };
 /**
- * Trend buckets over [start, end): one per UTC day up to
- * DAILY_TREND_MAX_DAYS days, otherwise seven-day weeks counted from the range
- * start (the last week ends at the range end and may be shorter).
+ * Trend buckets over [start, end), both local midnights: one per local day up
+ * to DAILY_TREND_MAX_DAYS days, otherwise seven-day weeks counted from the
+ * range start (the last week ends at the range end and may be shorter).
  */
 export function trendBuckets(start: number, end: number) {
-  const days = Math.max(0, Math.round((end - start) / DAY));
-  const size = days > DAILY_TREND_MAX_DAYS ? 7 * DAY : DAY;
+  const days = Math.max(0, daysBetween(start, end));
+  const size = days > DAILY_TREND_MAX_DAYS ? 7 : 1;
   const buckets: TrendBucket[] = [];
-  for (let b = start; b < end; b += size)
-    buckets.push({ start: b, end: Math.min(b + size, end) });
-  return { weekly: size > DAY, buckets };
+  for (let b = start; b < end; b = addDays(b, size))
+    buckets.push({ start: b, end: Math.min(addDays(b, size), end) });
+  return { weekly: size > 1, buckets };
 }
 export type TrendPoint = TrendBucket & {
   /** Known samples; unknown metrics are excluded and counted separately. */

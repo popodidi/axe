@@ -5,6 +5,7 @@ import {
   type BotRun,
   type Wake,
 } from "./bots";
+import { addDays, daysBetween } from "./local-time";
 import {
   type DateRange,
   type TrendBucket,
@@ -17,7 +18,7 @@ import {
 // BOT_READ_LIMIT records). Every figure is over records whose own time falls in
 // [range.start, range.end): run start, wake creation, inbound message, task
 // event or bot event. Live runs have no runtime yet and are counted apart.
-const DAY = 86400000;
+// Days are local calendar days (the viewer's time zone).
 export type BotData = {
   runs: BotRun[];
   wakes: Wake[];
@@ -119,7 +120,9 @@ export function botStats(d: BotData, range: DateRange, botActor: string) {
     const t = stamp(s);
     return t >= range.start && t < range.end;
   };
-  const days = Math.max(0, Math.round((range.end - range.start) / DAY));
+  const days = Math.max(0, daysBetween(range.start, range.end));
+  // The local day of `t` within the range, or -1 before it.
+  const dayOf = (t: number) => (t < range.start ? -1 : daysBetween(range.start, t));
   const runs = d.runs.filter((r) => inRange(r.started_at));
   const finished = runs.filter((r) => r.ended_at);
   const durations = finished.map((r) => ({
@@ -128,11 +131,11 @@ export function botStats(d: BotData, range: DateRange, botActor: string) {
   }));
   const trend = trendBuckets(range.start, range.end);
   const perDay = Array.from({ length: days }, (_, i) => ({
-    start: range.start + i * DAY,
+    start: addDays(range.start, i),
     count: 0,
   }));
   for (const r of runs) {
-    const i = Math.floor((stamp(r.started_at) - range.start) / DAY);
+    const i = dayOf(stamp(r.started_at));
     if (perDay[i]) perDay[i].count++;
   }
   const wakes = d.wakes.filter((w) => inRange(w.created_at));
@@ -147,7 +150,7 @@ export function botStats(d: BotData, range: DateRange, botActor: string) {
   const byHuman = actions.filter((a) => a.actor === "human").length;
   const actionDays = perDay.map((p) => ({ start: p.start, bot: 0, human: 0 }));
   for (const a of actions) {
-    const i = Math.floor((stamp(a.at) - range.start) / DAY);
+    const i = dayOf(stamp(a.at));
     if (!actionDays[i]) continue;
     if (a.actor === botActor) actionDays[i].bot++;
     else if (a.actor === "human") actionDays[i].human++;

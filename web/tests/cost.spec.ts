@@ -99,7 +99,7 @@ test("shows every breakdown from one request and labels the estimate", async ({
     "Token type",
     "Context size at run end",
     "Task outcome",
-    "Week starting Monday (UTC)",
+    "Week starting Monday (local time)",
   ])
     await expect(page.getByRole("region", { name, exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Unknown runs" })).toContainText(
@@ -170,7 +170,7 @@ test("changing the period makes one more request", async ({ page }) => {
   expect(new URL(page.url()).searchParams.get("days")).toBe("30");
 });
 
-test("offers 14 days and custom UTC dates kept in the URL", async ({ page }) => {
+test("offers 14 days and custom dates kept in the URL", async ({ page }) => {
   const requests = await mockCost(page);
   await page.goto("/?server=http://axe.test&view=cost");
   await expect(page.getByText("4 / 5")).toBeVisible();
@@ -184,11 +184,11 @@ test("offers 14 days and custom UTC dates kept in the URL", async ({ page }) => 
   expect(span(requests[1])).toBe(14);
   // Custom dates start from the shown range, then follow the date fields.
   await choose(page.getByLabel("Date range"), "custom");
-  const from = page.getByLabel("From date (UTC)");
+  const from = page.getByLabel("From date");
   await expect(from).toBeVisible();
-  await expect(page.getByLabel("To date (UTC, inclusive)")).toBeVisible();
+  await expect(page.getByLabel("To date (inclusive)")).toBeVisible();
   await from.fill("2026-01-01");
-  await page.getByLabel("To date (UTC, inclusive)").fill("2026-01-10");
+  await page.getByLabel("To date (inclusive)").fill("2026-01-10");
   await expect
     .poll(() => requests.at(-1))
     .toContain("since=2026-01-01T00%3A00%3A00Z&until=2026-01-11T00%3A00%3A00Z");
@@ -282,4 +282,37 @@ test("fits a phone without horizontal page overflow", async ({ page }) => {
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test.describe("in the viewer's time zone", () => {
+  test.use({ timezoneId: "Asia/Taipei" });
+  test("asks for Taipei days and labels the charts with them", async ({ page }) => {
+    const requests: string[] = [];
+    await mockDesk(page);
+    // The server's Taipei buckets start at local midnight, 16:00Z the day before.
+    const shift = 8 * 3600;
+    const local = {
+      ...stats,
+      series: {
+        ...stats.series,
+        buckets: stats.series.buckets.map((b) => ({ ...b, start: b.start - shift, end: b.end - shift })),
+      },
+    };
+    await page.route("http://axe.test/api/stats/cost*", async (route) => {
+      requests.push(route.request().url());
+      await route.fulfill({ json: local });
+    });
+    await page.goto("/?server=http://axe.test&view=cost");
+    await expect(page.getByText("4 / 5")).toBeVisible();
+    const q = new URL(requests[0]).searchParams;
+    expect(q.get("tz")).toBe("Asia/Taipei");
+    expect(q.get("since")).toMatch(/T16:00:00Z$/);
+    expect(q.get("until")).toMatch(/T16:00:00Z$/);
+    const cost = page.getByRole("figure", { name: "Estimated cost", exact: true });
+    await expect(cost).toContainText("Run end date (Asia/Taipei)");
+    // 1793404800 is 2026-10-31T00:00Z; its Taipei bucket starts 2026-10-31 00:00 local.
+    await expect(cost).toContainText("10-31");
+    await expect(cost).not.toContainText("10-30");
+    await expect(page.getByText("per local run-end day").first()).toBeVisible();
+  });
 });

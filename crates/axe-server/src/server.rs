@@ -2400,6 +2400,14 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                     Some(days)
                 }
             };
+            // Calendar days of the series and the day/week keys; UTC by default.
+            let tz = match req.query("tz") {
+                None => None,
+                Some(s) => Some(
+                    s.parse::<chrono_tz::Tz>()
+                        .map_err(|_| HttpError(400, format!("invalid tz: {s}")))?,
+                ),
+            };
             let breakdown = req.query("breakdown");
             if let Some(b) = breakdown.filter(|b| !crate::usage::BREAKDOWNS.contains(b)) {
                 return Err(HttpError(400, format!("invalid breakdown: {b}")).into());
@@ -2415,6 +2423,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 model: req.query("model"),
                 breakdown,
                 options: req.flag("options"),
+                tz,
             };
             ok(
                 200,

@@ -1,6 +1,7 @@
 // The Node view's model: ranges, formatting and chart geometry over
 // `GET /api/node/metrics` (crates/axe-core/src/node_metrics.rs).
 import type { NodePoint, NodeRuns, NodeSample, NodeSeries } from "./api";
+import { addDays, localDateTime, startOfDay } from "./local-time";
 
 export type { NodePoint, NodeRuns, NodeSample, NodeSeries };
 
@@ -104,25 +105,36 @@ export function stackRuns(points: NodePoint[]): number[][] {
   });
 }
 
-/** Nice tick step (seconds) for a time axis of `span` seconds. */
+/**
+ * Nice ticks (epoch seconds) for a time axis of `span` seconds, on round
+ * local clock times: whole local hours within a day, local midnights beyond.
+ */
 export function timeTicks(from: number, to: number): number[] {
   const span = to - from;
   const steps = [600, 1800, 3600, 3 * 3600, 4 * 3600, 6 * 3600, 86400, 2 * 86400, 5 * 86400, 7 * 86400];
   const step = steps.find((s) => span / s <= 7) ?? steps.at(-1)!;
   const out: number[] = [];
-  for (let t = Math.ceil(from / step) * step; t < to; t += step) out.push(t);
+  if (step >= 86400) {
+    const days = step / 86400;
+    let t = startOfDay(from * 1000);
+    if (t < from * 1000) t = addDays(t, 1);
+    for (; t < to * 1000; t = addDays(t, days)) out.push(t / 1000);
+    return out;
+  }
+  // The zone's offset at `from`, so ticks fall on local hours and half hours.
+  const off = -new Date(from * 1000).getTimezoneOffset() * 60;
+  for (let t = Math.ceil((from + off) / step) * step - off; t < to; t += step) out.push(t);
   return out;
 }
 
-/** UTC clock time within a day, the date beyond. */
+/** Local clock time within a day, the local date beyond. */
 export function timeLabel(t: number, span: number): string {
-  const iso = new Date(t * 1000).toISOString();
-  return span <= 86400 * 1.5 ? iso.slice(11, 16) : iso.slice(5, 10);
+  const at = localDateTime(t * 1000);
+  return span <= 86400 * 1.5 ? at.slice(11, 16) : at.slice(5, 10);
 }
 
-/** UTC date and time of a point, for readouts. */
-export const stamp = (t: number) =>
-  new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+/** Local date and time of a point, for readouts. */
+export const stamp = (t: number) => localDateTime(t * 1000);
 
 /** A y-axis maximum at or above `n`: 1, 2 or 5 times a power of ten. */
 export function niceMax(n: number): number {

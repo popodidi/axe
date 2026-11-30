@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { clusterPoints, clusterRadius, majority } from "../../lib/scatter-cluster";
+import { localDate, timeZone } from "../../lib/local-time";
 import type { TrendPoint } from "../../lib/stats";
 import { cx } from "../ui";
 import styles from "./stats-charts.module.css";
@@ -349,7 +350,7 @@ export function Scatter({
 }
 
 const color = (i: number) => styles[`c${i % 6}`];
-const day = (n: number) => new Date(n).toISOString().slice(5, 10);
+const day = (n: number) => localDate(n).slice(5);
 /**
  * Mean per completion bucket with a shaded +/-1 SD band (lower bound clipped
  * at 0, or at one minute on a log axis). Empty buckets are gaps: no marker,
@@ -381,7 +382,7 @@ export function TrendChart({
   series: TrendPoint[][];
   weekly: boolean;
   yLabel: string;
-  /** What each bucket's date is: "UTC <xLabel> date". */
+  /** What each bucket's date is: "<xLabel> date" in the viewer's time zone. */
   xLabel?: string;
   log?: boolean;
   format: (n: number) => string;
@@ -579,7 +580,7 @@ export function TrendChart({
           ),
         )}
         <text x={(L + W - R) / 2} y={H - 3} className={styles.axis} fontSize={11} textAnchor="middle">
-          {weekly ? `UTC ${xLabel} week (from range start)` : `UTC ${xLabel} date`}
+          {`${xLabel[0].toUpperCase()}${xLabel.slice(1)} ${weekly ? "week from range start" : "date"} (${timeZone()})`}
         </text>
         <text
           x={12}

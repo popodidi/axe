@@ -200,6 +200,7 @@ dependencies = [
  "axe-core",
  "axe-telegram",
  "base64",
+ "chrono-tz",
  "rand_core 0.6.4",
  "rusqlite",
  "rust-embed",

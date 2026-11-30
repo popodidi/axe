@@ -33,6 +33,7 @@ import {
   quickRangeOptions,
   trendBuckets,
 } from "../../lib/stats";
+import { localDate, timeZone } from "../../lib/local-time";
 import {
   Alert,
   EmptyState,
@@ -166,7 +167,7 @@ function OverTime({
   const weekly = series.step_days > 1;
   const per = weekly ? "week" : "day";
   const gaps = series.buckets.map((b) => periodGap(b, series.first_known));
-  const estimate = `Estimated at API prices, per UTC run-end ${per}`;
+  const estimate = `Estimated at API prices, per local run-end ${per}`;
   const trend = {
     weekly,
     gaps,
@@ -206,7 +207,7 @@ function OverTime({
           <TrendChart
             {...trend}
             title="Total tokens"
-            subtitle={`Input, output, cache read and write, per UTC run-end ${per}`}
+            subtitle={`Input, output, cache read and write, per local run-end ${per}`}
             series={[totalSeries(series, bucketTokens)]}
             yLabel="Tokens"
             format={tokenCount}
@@ -227,7 +228,7 @@ function OverTime({
           ))}
         <Stacked
           title="Tokens by type"
-          subtitle={`Output includes thinking, per UTC run-end ${per}`}
+          subtitle={`Output includes thinking, per local run-end ${per}`}
           bars={tokenBars(series)}
           format={tokenCount}
           tick={tokenTick}
@@ -246,7 +247,7 @@ export function Cost({
   params: URLSearchParams;
   onRange: (patch: Record<string, string | null>) => void;
 }) {
-  // A quick range (`days`) or custom UTC dates (`days=custom&start&end`),
+  // A quick range (`days`) or custom local dates (`days=custom&start&end`),
   // the same URL format as Stats.
   const custom = isCustomRange(params);
   const rangeQuery = new URLSearchParams(
@@ -259,8 +260,8 @@ export function Cost({
     () => dateRange(new URLSearchParams(rangeQuery), now),
     [rangeQuery, now],
   );
-  const today = new Date(now).toISOString().slice(0, 10);
-  const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const today = localDate(now);
+  const isoDate = localDate;
   const breakdown = breakdownOf(params);
   const active = costFilters.some((f) => params.get(f.param));
   // One request whatever the range or filters: the server aggregates and buckets.
@@ -271,6 +272,7 @@ export function Cost({
         range,
         trendBuckets(range.start, range.end).weekly ? 7 : 1,
         costScope(params),
+        timeZone(),
       );
   const [state, setState] = useState<{
     path: string;
@@ -338,20 +340,20 @@ export function Cost({
           {custom && (
             <>
               <label className={styles.dateField}>
-                From (UTC)
+                From
                 <input
                   type="date"
-                  aria-label="From date (UTC)"
+                  aria-label="From date"
                   max={today}
                   value={params.get("start") || ""}
                   onChange={(e) => onRange({ start: e.target.value })}
                 />
               </label>
               <label className={styles.dateField}>
-                To (UTC, inclusive)
+                To (inclusive)
                 <input
                   type="date"
-                  aria-label="To date (UTC, inclusive)"
+                  aria-label="To date (inclusive)"
                   max={today}
                   value={params.get("end") || ""}
                   onChange={(e) => onRange({ end: e.target.value })}

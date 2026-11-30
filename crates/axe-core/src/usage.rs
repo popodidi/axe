@@ -14,11 +14,13 @@ use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
+use chrono::{Datelike, LocalResult, Offset, TimeZone};
+use chrono_tz::Tz;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use time::format_description::well_known::Rfc3339;
-use time::{Duration, OffsetDateTime, Weekday};
+use time::OffsetDateTime;
 
 /// v14: additive. Only these tables are written by ingest and backfill.
 pub const SCHEMA: &str = "
@@ -483,14 +485,40 @@ struct SeriesBucket {
 /// Longest allowed series, so a bad `step_days` cannot build a huge reply.
 pub const MAX_SERIES_BUCKETS: i64 = 400;
 
-fn series_buckets(since: i64, until: i64, step: i64) -> Vec<SeriesBucket> {
-    (0..((until - since).max(0) + step - 1) / step)
-        .map(|i| SeriesBucket {
-            start: since + i * step,
-            end: (since + (i + 1) * step).min(until),
+/// Buckets of `step_days` calendar days in `tz` from `since` up to `until` (the
+/// last may be shorter). A day is local midnight to local midnight, so across a
+/// daylight-saving change a bucket is an hour shorter or longer.
+fn series_buckets(since: i64, until: i64, step_days: i64, tz: Tz) -> Vec<SeriesBucket> {
+    let mut out = Vec::new();
+    let mut start = since;
+    for i in 1.. {
+        if start >= until {
+            break;
+        }
+        let end = add_local_days(since, i * step_days, tz).min(until);
+        out.push(SeriesBucket {
+            start,
+            end,
             ..Default::default()
-        })
-        .collect()
+        });
+        start = end;
+    }
+    out
+}
+
+/// `t` moved by `days` calendar days at the same local clock time in `tz`.
+/// A clock time a daylight-saving change skips keeps `t`'s offset.
+fn add_local_days(t: i64, days: i64, tz: Tz) -> i64 {
+    let Some(at) = chrono::DateTime::from_timestamp(t, 0).map(|d| d.with_timezone(&tz)) else {
+        return t + days * 86_400;
+    };
+    let local = at.naive_local() + chrono::Duration::days(days);
+    match tz.from_local_datetime(&local) {
+        LocalResult::Single(d) | LocalResult::Ambiguous(d, _) => d.timestamp(),
+        LocalResult::None => {
+            local.and_utc().timestamp() - i64::from(at.offset().fix().local_minus_utc())
+        }
+    }
 }
 
 struct RunFacts {
@@ -579,11 +607,14 @@ fn context_bucket(tokens: Option<i64>) -> &'static str {
     }
 }
 
-fn day_key(t: i64) -> Result<(String, String)> {
-    let at = OffsetDateTime::from_unix_timestamp(t)?;
-    let date = at.date();
-    let monday = date - Duration::days(i64::from(date.weekday().number_days_from_monday()));
-    debug_assert_eq!(monday.weekday(), Weekday::Monday);
+fn day_key(t: i64, tz: Tz) -> Result<(String, String)> {
+    let date = tz
+        .timestamp_opt(t, 0)
+        .single()
+        .context("run end time")?
+        .date_naive();
+    let monday = date - chrono::Days::new(u64::from(date.weekday().num_days_from_monday()));
+    debug_assert_eq!(monday.weekday(), chrono::Weekday::Mon);
     Ok((date.to_string(), monday.to_string()))
 }
 
@@ -866,6 +897,9 @@ pub struct CostQuery<'a> {
     pub breakdown: Option<&'a str>,
     /// Adds `filter_options`: every value in the period, ignoring the filters.
     pub options: bool,
+    /// The zone whose calendar days bound the series buckets and the `day` and
+    /// `week` keys; `None` is UTC.
+    pub tz: Option<Tz>,
 }
 
 impl<'a> CostQuery<'a> {
@@ -885,8 +919,9 @@ impl<'a> CostQuery<'a> {
 
 /// One JSON document with every Cost view breakdown over ended runs in
 /// `[since, until)` that `query` keeps. Every group covers every kept run, so all
-/// totals agree. `step_days` adds a time series of that bucket width, anchored on
-/// `since` (the last bucket ends at `until` and may be shorter).
+/// totals agree. `step_days` adds a time series of that bucket width in calendar
+/// days of `query.tz`, anchored on `since` (the last bucket ends at `until` and
+/// may be shorter).
 pub fn cost_stats(
     conn: &Connection,
     since: i64,
@@ -911,8 +946,8 @@ pub fn cost_stats(
     let mut coverage_by_agent: BTreeMap<String, Bucket> = BTreeMap::new();
     let mut finished: HashSet<i64> = HashSet::new();
     let mut finished_cost = 0.0;
-    let step = step_days.map(|d| d * 86_400);
-    let mut series = step.map_or_else(Vec::new, |s| series_buckets(since, until, s));
+    let tz = query.tz.unwrap_or(Tz::UTC);
+    let mut series = step_days.map_or_else(Vec::new, |d| series_buckets(since, until, d, tz));
     let mut options: BTreeMap<&'static str, BTreeSet<String>> = BTreeMap::new();
     for run in load_runs(conn, since, until)? {
         let key = (run.kind.to_owned(), run.id);
@@ -923,7 +958,7 @@ pub fn cost_stats(
         } else {
             &[]
         };
-        let (day, week) = day_key(run.ended)?;
+        let (day, week) = day_key(run.ended, tz)?;
         let routine = run.task.and_then(|t| routines.get(&t).cloned());
         let state = run.task.and_then(|t| states.get(&t).cloned());
         let source = match (&run.bot, &routine) {
@@ -1064,8 +1099,9 @@ pub fn cost_stats(
             }
             b.spend(d);
         }
-        if let Some(step) = step {
-            let bucket = &mut series[((run.ended - since) / step) as usize];
+        if step_days.is_some() {
+            let i = series.partition_point(|b| b.end <= run.ended);
+            let bucket = &mut series[i];
             bucket.totals.count(known);
             // Fixed splits come first, so a repeated choice cannot count twice.
             let chosen = query
@@ -1120,7 +1156,7 @@ pub fn cost_stats(
     let finished_tasks = finished.len() as i64;
     // The earliest run with usage, in any period: older periods have no data. Filters
     // do not move it: a project's quiet early days are not missing data.
-    let first_known = match step {
+    let first_known = match step_days {
         None => None,
         Some(_) => load_runs(conn, i64::MIN, i64::MAX)?
             .iter()

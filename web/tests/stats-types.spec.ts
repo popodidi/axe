@@ -100,8 +100,8 @@ test("type filter scopes the whole report and reuses classification", async ({
 
   // Date composition: the window's first UTC day.
   await choose(page.getByLabel("Date range"), "custom");
-  await page.getByLabel("Start date (UTC)", { exact: true }).fill("2026-10-22");
-  await page.getByLabel("End date (UTC, inclusive)").fill("2026-10-22");
+  await page.getByLabel("Start date", { exact: true }).fill("2026-10-22");
+  await page.getByLabel("End date (inclusive)").fill("2026-10-22");
   await expect(
     page.getByText(
       "No known completed normal tasks in this range match the filters.",

@@ -37,11 +37,13 @@ import {
   choices,
 } from "../ui";
 import { BarChart, Scatter, TrendChart, type ScatterSelection } from "./stats-charts";
+import {
+  daysBetween,
+  localDate,
+  localDateTime,
+  timeZone,
+} from "../../lib/local-time";
 import styles from "./stats.module.css";
-const DAY = 86400000;
-const date = (n: number) => new Date(n).toISOString().slice(0, 10);
-const utc = (n: number) =>
-  new Date(n).toISOString().slice(0, 16).replace("T", " ");
 const value = (n: number | null, unit: string) =>
   n === null ? "Unknown" : unit === "duration" ? formatDuration(n) : String(n);
 const compact = (ms: number) =>
@@ -217,7 +219,7 @@ export function Stats({
   const total = s?.total[0];
   const pct = (a: number, b: number) =>
     b ? `${Math.round((a / b) * 100)}%` : "—";
-  const days = s ? Math.round((s.end - s.start) / DAY) : 0;
+  const days = s ? daysBetween(s.start, s.end) : 0;
   // Trends keep at most six series (top five groups plus Other).
   const trendGroups = collapseGroups(groups);
   const trendRange = s ? trendBuckets(s.start, s.end) : null;
@@ -239,7 +241,7 @@ export function Stats({
               Delivery report
             </h1>
             <p className={styles.lede}>
-              Completed tasks in the selected UTC dates: how many runs,
+              Completed tasks in the selected local dates: how many runs,
               escalations and how much time they took.
             </p>
           </div>
@@ -269,8 +271,8 @@ export function Stats({
                 v === "custom"
                   ? {
                       days: "custom",
-                      start: date(range.start),
-                      end: date(range.end - 1),
+                      start: localDate(range.start),
+                      end: localDate(range.end - 1),
                     }
                   : { days: v, start: null, end: null },
               )
@@ -283,20 +285,20 @@ export function Stats({
           {custom && (
             <>
               <label className={styles.dateField}>
-                Start (UTC)
+                Start
                 <input
                   type="date"
-                  aria-label="Start date (UTC)"
+                  aria-label="Start date"
                   value={params.get("start") || ""}
                   onChange={(e) => onRange({ start: e.target.value })}
                 />
               </label>
               <label className={styles.dateField}>
-                End (UTC, inclusive)
+                End (inclusive)
                 <input
                   type="date"
-                  aria-label="End date (UTC, inclusive)"
-                  max={date(snapshot.at)}
+                  aria-label="End date (inclusive)"
+                  max={localDate(snapshot.at)}
                   value={params.get("end") || ""}
                   onChange={(e) => onRange({ end: e.target.value })}
                 />
@@ -354,7 +356,7 @@ export function Stats({
                 ? "all tasks (normal and routine)"
                 : `${scope} tasks only`}
             </strong>{" "}
-            · Snapshot {utc(history!.at)} UTC · {s.rows.length} completed{" "}
+            · Snapshot {localDateTime(history!.at)} ({timeZone()}) · {s.rows.length} completed{" "}
             {noun}cohort tasks · {s.open} open {noun}tasks (not sampled) ·{" "}
             {s.unknownCompletion} {noun}tasks with unknown completion.
             {s.unknownCompletion > 0 &&
@@ -377,7 +379,7 @@ export function Stats({
             manually triggered, including paused or archived routines), read
             from each task&apos;s routine link; Normal tasks have none. An
             unreadable link is Unknown type, never Normal.
-            Trends bucket by UTC completion date: daily up to{" "}
+            Trends bucket by local completion date ({timeZone()}): daily up to{" "}
             {DAILY_TREND_MAX_DAYS} days, otherwise seven-day weeks from the
             range start. Each point is the mean of known samples with a
             population SD band (one sample: SD 0) clipped at zero; buckets
@@ -435,7 +437,7 @@ export function Stats({
             <Panel className={styles.wide}>
               <BarChart
                 title="Completions per day"
-                subtitle="Completed tasks by UTC completion date"
+                subtitle="Completed tasks by local completion date"
                 groups={groups.map((g) => g.label)}
                 labelEvery={days > 31 ? 14 : days > 10 ? 5 : 1}
                 buckets={dailyCompletions(
@@ -445,7 +447,7 @@ export function Stats({
                   groups.length,
                   groupOf,
                 ).map((b) => ({
-                  label: date(b.start).slice(5),
+                  label: localDate(b.start).slice(5),
                   counts: b.counts,
                 }))}
               />
@@ -456,7 +458,7 @@ export function Stats({
                   Trends
                 </h2>
                 <p className={styles.sectionLede}>
-                  Mean per UTC completion {trendRange!.weekly ? "week" : "day"}{" "}
+                  Mean per local completion {trendRange!.weekly ? "week" : "day"}{" "}
                   with a shaded ±1 SD band and known samples (n) per{" "}
                   {trendRange!.weekly ? "week" : "day"}.
                   {groups.length > 1 &&

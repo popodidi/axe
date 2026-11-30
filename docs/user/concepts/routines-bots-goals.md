@@ -81,3 +81,11 @@ unknown usage are counted, never shown as $0.
 `/cost <bot>` is that bot's own runs only, with the same buttons but Bot.
 `GET /api/views/cost?arg=...` renders the same text; `by=owner|project|model|agent`
 in `arg` picks a breakdown.
+
+Every dashboard chart with a time axis (Cost, Stats, a bot's Stats tab, Node)
+labels and buckets time in the viewer's browser time zone: a day runs from
+local midnight to local midnight, and custom From/To dates are local dates.
+`GET /api/stats/cost` takes `tz=<IANA zone>` (for example `tz=Asia/Taipei`)
+for that: its `step_days` series and its `day` and `week` breakdowns then
+follow calendar days in that zone; without `tz` they are UTC, and an unknown
+zone is a 400.

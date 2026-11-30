@@ -23,6 +23,7 @@ import { BarChart, TrendChart } from "./stats-charts";
 import { formatDuration } from "../../lib/model";
 import { dateRange, quickDays, quickRangeOptions } from "../../lib/stats";
 import { botStats } from "../../lib/bot-stats";
+import { localDate, startOfDay, timeZone } from "../../lib/local-time";
 import {
   BOT_READ_LIMIT,
   type Activity,
@@ -59,7 +60,6 @@ const shortWhen = (s: string | null) =>
         minute: "2-digit",
       })
     : "—";
-const date = (n: number) => new Date(n).toISOString().slice(0, 10);
 const compact = (ms: number) =>
   ms < 3600000
     ? `${Math.round(ms / 60000)}m`
@@ -659,13 +659,13 @@ function BotStats({
 }) {
   const days = quickDays(params);
   // Recompute on data or range, not on the one-second clock.
-  const today = Math.floor(now / 86400000);
+  const today = startOfDay(now);
   const s = useMemo(() => {
-    const range = dateRange(new URLSearchParams({ days }), today * 86400000);
+    const range = dateRange(new URLSearchParams({ days }), today);
     return botStats(d, range, `bot:${d.bot.name}`);
   }, [d, days, today]);
   const labelEvery = s.days > 31 ? 14 : s.days > 10 ? 5 : 1;
-  const dayLabel = (n: number) => date(n).slice(5);
+  const dayLabel = (n: number) => localDate(n).slice(5);
   const r = s.runtime,
     l = s.latency,
     o = s.outcomes;
@@ -681,7 +681,7 @@ function BotStats({
           options={quickRangeOptions}
         />
         <p className={styles.note}>
-          UTC days through today · each read is the latest {BOT_READ_LIMIT}{" "}
+          Local days ({timeZone()}) through today · each read is the latest {BOT_READ_LIMIT}{" "}
           records
           {s.truncated.length > 0 &&
             ` · ${s.truncated.join(", ")} hit the cap; older records may be missing`}
@@ -718,7 +718,7 @@ function BotStats({
         <Panel>
           <BarChart
             title="Runs per day"
-            subtitle="Bot runs by UTC start date"
+            subtitle="Bot runs by local start date"
             groups={["Runs"]}
             labelEvery={labelEvery}
             buckets={s.runsPerDay.map((b) => ({

@@ -34,7 +34,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await runs.locator("svg[role=group]").scrollIntoViewIfNeeded();
     const box = (await runs.locator("svg[role=group]").boundingBox())!;
     await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
-    await expect(runs.locator("[aria-live=polite]")).toContainText(/UTC · Task runs \d/);
+    await expect(runs.locator("[aria-live=polite]")).toContainText(/\d\d:\d\d · Task runs \d/);
     await expect(runs.locator("[aria-live=polite]")).toContainText("Services 2");
     // Disk history: each point's least free space against the current total.
     const disk = page.getByRole("figure", { name: "Disk used" });

@@ -68,7 +68,7 @@ volume's free disk and its running runs by kind (task runs per project, bot
 runs per bot, services and scheduled service runs per bot) and sends them
 with its admission report; the server keeps raw samples and 5-minute rollups,
 pruned hourly (`[node_metrics]`, `node_metrics.rs`). The web Node view
-charts them (`GET /api/node/metrics`) and the Telegram owner command `/node`
+charts them in the viewer's local time (`GET /api/node/metrics`) and the Telegram owner command `/node`
 shows the latest sample.
 
 **Rollouts.** SIGUSR1 starts a bounded drain: nothing new is admitted, and

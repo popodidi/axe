@@ -19,6 +19,7 @@ import {
   type NodeSeries,
 } from "../../lib/node";
 import { getJson } from "../../lib/store";
+import { timeZone } from "../../lib/local-time";
 import { Alert, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th, cx } from "../ui";
 import { TimeChart } from "./node-chart";
 import stats from "./stats.module.css";
@@ -119,7 +120,7 @@ export function Node({
               Node
             </h1>
             <p className={stats.lede}>
-              Host load and running runs of the axe node. Times are UTC.
+              Host load and running runs of the axe node. Times are local ({timeZone()}).
             </p>
             {s && (
               <p className={styles.versions} aria-label="Versions">

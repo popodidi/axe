@@ -1,3 +1,4 @@
+import { localDate } from "./local-time";
 import type { DateRange, TrendPoint } from "./stats";
 
 /** One row of a breakdown from `GET /api/stats/cost`. */
@@ -96,8 +97,8 @@ export const costSections: { title: string; groups: CostGroup[] }[] = [
   {
     title: "Time",
     groups: [
-      { key: "day", title: "Day (UTC)", order: "time" },
-      { key: "week", title: "Week starting Monday (UTC)", order: "time" },
+      { key: "day", title: "Day (local time)", order: "time" },
+      { key: "week", title: "Week starting Monday (local time)", order: "time" },
     ],
   },
 ];
@@ -147,15 +148,21 @@ export function costScope(params: URLSearchParams) {
 const seconds = (ms: number) =>
   new Date(ms).toISOString().slice(0, 19) + "Z";
 
-/** The Cost view's only request: one aggregate, whatever the run count. */
+/**
+ * The Cost view's only request: one aggregate, whatever the run count. `tz`
+ * (the viewer's IANA zone) makes the server bucket the series and the day and
+ * week breakdowns by local calendar days; without it they are UTC.
+ */
 export const costPath = (
   range: DateRange,
   stepDays?: number,
   scope?: URLSearchParams,
+  tz?: string,
 ) =>
   `/api/stats/cost?since=${encodeURIComponent(seconds(range.start))}` +
   `&until=${encodeURIComponent(seconds(range.end))}` +
   (stepDays ? `&step_days=${stepDays}` : "") +
+  (tz ? `&tz=${encodeURIComponent(tz)}` : "") +
   (scope ? `&${scope}` : "");
 
 export function orderRows(rows: CostRow[], order?: CostGroup["order"]) {
@@ -226,8 +233,7 @@ export function totalSeries(
   });
 }
 
-const barLabel = (b: CostBucket) =>
-  new Date(b.start * 1000).toISOString().slice(5, 10);
+const barLabel = (b: CostBucket) => localDate(b.start * 1000).slice(5);
 
 /** Keeps every series color distinct; the remainder folds into "other". */
 const MAX_SPLIT_GROUPS = 5;

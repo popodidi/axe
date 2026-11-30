@@ -456,6 +456,57 @@ fn weekly_series_anchor_on_since_and_end_short() {
     );
 }
 
+#[test]
+fn a_time_zone_buckets_the_series_and_day_keys_by_local_calendar_days() {
+    let (_d, c) = open();
+    task(&c, 1, "done");
+    // 2026-11-01T00:00 in Taipei (UTC+8) is 2026-10-31T16:00Z.
+    let day0 = 1_793_491_200 - 8 * 3600;
+    // 2026-11-01T20:00Z is 2026-11-02 04:00 in Taipei, a UTC day earlier.
+    run(&c, 1, 1, Some("2026-11-01T20:00:00Z"), "x");
+    record(&c, 1, &known("a", &[("m1", totals(10, 2.0))]));
+    let taipei = CostQuery {
+        tz: Some(chrono_tz::Asia::Taipei),
+        ..CostQuery::default()
+    };
+    let s = usage::cost_stats(&c, day0, day0 + 3 * 86_400, Some(1), &taipei).unwrap();
+    let buckets = s["series"]["buckets"].as_array().unwrap();
+    assert_eq!(buckets.len(), 3);
+    assert_eq!(buckets[1]["start"], day0 + 86_400);
+    assert_eq!(buckets[1]["runs"], 1, "the Taipei day of the run end");
+    assert_eq!(s["breakdowns"]["day"][0]["key"], "2026-11-02");
+    assert_eq!(s["breakdowns"]["week"][0]["key"], "2026-11-02");
+    let utc = usage::cost_stats(&c, day0, day0 + 3 * 86_400, None, &CostQuery::default()).unwrap();
+    assert_eq!(
+        utc["breakdowns"]["day"][0]["key"], "2026-11-01",
+        "UTC by default"
+    );
+    assert_eq!(utc["breakdowns"]["week"][0]["key"], "2026-10-26");
+}
+
+#[test]
+fn local_day_buckets_follow_midnight_across_a_daylight_saving_change() {
+    let (_d, c) = open();
+    // New York leaves DST on 2026-11-01: that local day lasts 25 hours.
+    let since = 1_793_419_200; // 2026-10-31T00:00-04:00
+    let ny = CostQuery {
+        tz: Some(chrono_tz::America::New_York),
+        ..CostQuery::default()
+    };
+    let s = usage::cost_stats(&c, since, since + 3 * 86_400 + 3600, Some(1), &ny).unwrap();
+    let starts: Vec<i64> = s["series"]["buckets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["start"].as_i64().unwrap())
+        .collect();
+    assert_eq!(
+        starts,
+        [since, since + 86_400, since + 2 * 86_400 + 3600],
+        "local midnights: 2026-11-02 starts 25 hours after 2026-11-01"
+    );
+}
+
 fn result_line(session: &str, cost: f64, output: i64, turns: i64) -> String {
     json!({"type":"result","subtype":"success","session_id":session,"num_turns":turns,
         "total_cost_usd":cost,"usage":{"output_tokens":1},
@@ -1059,6 +1110,9 @@ fn the_cost_endpoint_applies_filters_and_rejects_bad_breakdowns() {
     );
     assert_eq!(s["filter_options"]["project"][2], "ops");
     assert_eq!(get("&breakdown=nope").err(), Some(true));
+    let local: Value = get("&tz=Asia%2FTaipei").unwrap().into_json().unwrap();
+    assert_eq!(local["series"]["buckets"].as_array().unwrap().len(), 5);
+    assert_eq!(get("&tz=Mars%2FOlympus").err(), Some(true));
 }
 
 #[test]

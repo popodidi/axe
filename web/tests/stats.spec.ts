@@ -29,8 +29,8 @@ test("completion ranges, custom dates and filters survive navigation", async ({
   await choose(page.getByLabel("Date range"), "90");
   await expect(scope).toContainText("4 completed cohort tasks");
   await choose(page.getByLabel("Date range"), "custom");
-  await page.getByLabel("Start date (UTC)", { exact: true }).fill("2026-10-28");
-  await page.getByLabel("End date (UTC, inclusive)").fill("2026-10-28");
+  await page.getByLabel("Start date", { exact: true }).fill("2026-10-28");
+  await page.getByLabel("End date (inclusive)").fill("2026-10-28");
   await expect(scope).toContainText("3 completed cohort tasks");
   await choose(page.getByLabel("project", { exact: true }), "atlas");
   await expect(scope).toContainText("1 completed cohort tasks");
@@ -38,23 +38,23 @@ test("completion ranges, custom dates and filters survive navigation", async ({
   await page.getByRole("button", { name: "Stats", exact: true }).click();
   await page.reload();
   await expect(
-    page.getByLabel("Start date (UTC)", { exact: true }),
+    page.getByLabel("Start date", { exact: true }),
   ).toHaveValue("2026-10-28");
   await expect(scope).toContainText("1 completed cohort tasks");
-  await page.getByLabel("Start date (UTC)", { exact: true }).fill("2026-10-29");
+  await page.getByLabel("Start date", { exact: true }).fill("2026-10-29");
   await expect(
     page.getByRole("alert").filter({ hasText: "Choose valid" }),
   ).toBeVisible();
   await expect(page.getByRole("figure")).toHaveCount(0);
-  await page.getByLabel("Start date (UTC)", { exact: true }).fill("2026-10-01");
-  await page.getByLabel("End date (UTC, inclusive)").fill("2026-10-01");
+  await page.getByLabel("Start date", { exact: true }).fill("2026-10-01");
+  await page.getByLabel("End date (inclusive)").fill("2026-10-01");
   await expect(
     page.getByText("No known completed tasks in this range match the filters."),
   ).toBeVisible();
   // Back restores the previous range (one history entry per date change).
   await page.goBack();
   await expect(
-    page.getByLabel("End date (UTC, inclusive)"),
+    page.getByLabel("End date (inclusive)"),
   ).toHaveValue("2026-10-28");
   await expect(scope).toContainText("completed cohort tasks");
 });
