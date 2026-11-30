@@ -5354,11 +5354,15 @@ fn command_menu_lists_the_routed_commands_for_the_owner_only() {
         .iter()
         .map(|(c, _)| *c)
         .collect();
-    assert_eq!(names.len(), 16, "{names:?}");
+    assert_eq!(names.len(), 13, "{names:?}");
     for c in [
-        "runtimes", "node", "tasks", "task", "cost", "goals", "services", "routines", "board",
+        "runtimes", "node", "cost", "goals", "services", "routines", "board",
     ] {
         assert!(names.contains(&c), "{c} in {names:?}");
+    }
+    // Retired (owner msg #5897).
+    for c in ["tasks", "task", "wake"] {
+        assert!(!names.contains(&c), "{c} in {names:?}");
     }
 
     // Every menu entry is routed: each gets a reply and none is stored as a
