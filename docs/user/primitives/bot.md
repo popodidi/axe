@@ -34,6 +34,10 @@ Telegram owner commands (`/status`, `/node`, `/cost`, `/runtimes`,
 `/board`, ...) are answered by the server without waking the bot. Each one is
 recorded in `axe bot log NAME` as a `command` event with the command name
 only, never its argument.
+Links to the web portal in Telegram (command replies, goal and task links
+on the board pin, a form's task) appear only with `[telegram] web_login` on;
+off, the default, none do. Blob links and sealed form buttons are not portal
+links. One gate: `Gateway::new` in `crates/axe-telegram/src/telegram.rs`.
 
 The bot protocol (runs, wakes, memory, authority, Telegram) is built in;
 bundles in the [store](store.md) only add opinions.

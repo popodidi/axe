@@ -611,7 +611,10 @@ pub struct TgBot {
     username: Mutex<Option<String>>,
     /// `getMe` user id, to recognise the bot's own service messages.
     id: Mutex<Option<i64>>,
-    /// The server's public URL, for the goal pins' links to the web goal page.
+    /// The web portal's base URL for every portal link this bot sends (view
+    /// links, goal and task links on pins, form targets): the server's public
+    /// URL only with `[telegram] web_login` on, else `None` and no portal
+    /// links at all ([`Gateway::new`]). Blob links do not use it.
     web: Option<String>,
     /// `[telegram] web_login`: `/web` replies with a login link.
     web_login: bool,
@@ -771,8 +774,11 @@ fn poll_recovered(b: &TgBot, store: &dyn Axe, since: i64, polls: u32, min_secs: 
 impl Gateway {
     /// Reads each bot's token file; a bot whose token cannot be read is skipped
     /// with a warning, so the server still starts. `web` is the server's
-    /// public URL (`[blobs] public_url`), which goal pins link to.
+    /// public URL (`[blobs] public_url`); Telegram links to the portal only
+    /// with `[telegram] web_login` on, so it is dropped here otherwise: the
+    /// one place every command, view, pin and card gets its portal base.
     pub fn new(cfg: &config::Telegram, web: Option<String>) -> Gateway {
+        let web = web.filter(|_| cfg.web_login);
         let mut bots = HashMap::new();
         for b in &cfg.bots {
             let token = match config::read_token(&config::expand_tilde(&b.token_file)) {

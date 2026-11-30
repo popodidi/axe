@@ -2875,9 +2875,10 @@ fn a_new_bots_first_send_gets_a_board_pin() {
     assert_eq!(views.as_array().unwrap().len(), 1);
 }
 
+/// With `[telegram] web_login` on, a goal line links to its web page.
 #[test]
 fn active_goals_are_lines_on_the_board() {
-    let rig = Rig::new();
+    let rig = Rig::with("web_login = true\n");
     make_board(&rig);
     let f = rig.dir.path().join("grow.json");
     std::fs::write(&f, json!({"name":"grow","project":"p","bots":["cos"],"intent":"Reach ten users.","budget_cost_week":10}).to_string()).unwrap();
@@ -3864,10 +3865,11 @@ fn post(rig: &Rig, path: &str, body: Value) -> Value {
 }
 
 /// A node sample carried on the admission report is stored, and `/node`
-/// replies with it in HTML without waking the bot.
+/// replies with it in HTML without waking the bot (and, with `[telegram]
+/// web_login` on, a link to the web node page).
 #[test]
 fn node_command_shows_the_reported_sample() {
-    let rig = Rig::new();
+    let rig = Rig::with("web_login = true\n");
     let g = post(
         &rig,
         "/api/dispatcher/register",
@@ -4353,7 +4355,9 @@ fn sealed_forms_go_out_as_a_mini_app_button_and_come_back_as_ciphertext() {
         text.starts_with("<b>API key for a test</b>\nFor "),
         "the purpose leads: {text}"
     );
-    assert!(text.contains("task 5</a> · closes in "), "{text}");
+    // No portal link to the task without `[telegram] web_login`.
+    assert!(text.contains("For task 5 · closes in "), "{text}");
+    assert!(!text.contains(WEB), "{text}");
     assert!(text.contains("• <b>key</b> · secret · required"), "{text}");
     assert!(text.contains("<blockquote expandable>"), "{text}");
     assert!(text.contains(v["fingerprint"].as_str().unwrap()), "{text}");
@@ -5212,12 +5216,13 @@ fn a_renamed_bot_keeps_its_telegram_bot_across_a_restart() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("renamed to chief"));
 }
 
-/// `/cost`, `/goals`, `/services` and `/routines` reply in HTML with links
-/// to the web pages, in the gateway like `/status` (no agent session needed),
-/// and neither wake the bot nor change anything.
+/// `/cost`, `/goals`, `/services` and `/routines` reply in HTML (with links
+/// to the web pages under `[telegram] web_login`), in the gateway like
+/// `/status` (no agent session needed), and neither wake the bot nor change
+/// anything.
 #[test]
 fn read_only_views_reply_without_waking_the_bot() {
-    let rig = Rig::new();
+    let rig = Rig::with("web_login = true\n");
     let before: i64 = rig
         .db()
         .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
@@ -5266,6 +5271,65 @@ fn read_only_views_reply_without_waking_the_bot() {
         .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
         .unwrap();
     assert_eq!(before, after, "read-only commands write no task events");
+}
+
+/// Without `[telegram] web_login` (the default) no owner command, view or
+/// board pin carries a web portal link, though `[blobs] public_url` is set
+/// (owner msg #6155): one gate for them all.
+#[test]
+fn no_portal_links_without_web_login() {
+    let rig = Rig::new();
+    make_board(&rig);
+    let f = rig.dir.path().join("grow.json");
+    std::fs::write(
+        &f,
+        json!({"name":"grow","project":"p","bots":["cos"],"intent":"Reach ten users."}).to_string(),
+    )
+    .unwrap();
+    rig.srv()
+        .ok(&["goal", "add", "--file", f.to_str().unwrap()]);
+    rig.srv().ok(&["goal", "activate", "grow", "--why", "go"]);
+    rig.srv()
+        .ok(&["task", "add", "--project", "p", "--title", "Deploy"]);
+    board_ok(&rig, &["add", "Deploy", "--ref", "task:1"]);
+    board_ok(&rig, &["add", "Spec", "--ref", "doc:a/b.md"]);
+    let (_, _, pin, _) = wait_board(&rig, "goal and items on the pin", |t| {
+        t.contains("<b>Goals</b>") && t.contains("Spec")
+    });
+    assert!(pin.contains("<b>grow</b> · active"), "{pin}");
+    assert!(pin.contains("Deploy · task #1"), "{pin}");
+    assert!(!pin.contains("href"), "{pin}");
+
+    let cmds = [
+        "/status",
+        "/cost",
+        "/goals",
+        "/services",
+        "/routines",
+        "/node",
+    ];
+    for (i, c) in cmds.iter().enumerate() {
+        rig.stub
+            .push(text_msg(500 + i as i64, 600 + i as i64, OWNER, OWNER, c));
+    }
+    wait_for("the replies", 20, || {
+        rig.sent_to(OWNER)
+            .iter()
+            .filter(|p| p["reply_parameters"]["message_id"].as_i64() >= Some(600))
+            .count()
+            == cmds.len()
+    });
+    for p in rig.sent_to(OWNER) {
+        let text = p["text"].as_str().unwrap_or_default();
+        assert!(!text.contains(WEB), "{text}");
+        assert!(!p["reply_markup"].to_string().contains(WEB), "{p}");
+    }
+    let goals = rig
+        .sent_to(OWNER)
+        .into_iter()
+        .find(|p| p["reply_parameters"]["message_id"] == 602)
+        .unwrap();
+    assert!(goals["text"].as_str().unwrap().contains("grow"), "{goals}");
 }
 
 /// `/cost` replies with the total and daily bars and a button per

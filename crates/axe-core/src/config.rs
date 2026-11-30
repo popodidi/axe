@@ -829,7 +829,8 @@ pub struct Telegram {
     /// The owner command `/web`: a one-time web portal login link (the one
     /// `axe web login-link` makes, on `[blobs] public_url`). Off (the
     /// default): not in the `/` menu, and `/web` says the portal is not
-    /// enabled, for a Telegram-only install.
+    /// enabled, for a Telegram-only install. It also gates every other
+    /// portal link Telegram shows (view, goal and task links): off, none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub web_login: bool,
 }
