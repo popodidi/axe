@@ -8,7 +8,7 @@ description: "The server, CLI, node and dashboard, and how the node selects, run
 | Server | Sole owner of the database; HTTP API, change stream, routine and schedule ticks, Telegram gateway | `server.rs`, `db.rs` |
 | CLI | HTTP client; rides out a server restart by retrying with one request id per write, so a write is applied once | `cli.rs`, `client.rs` |
 | Node | Holds a lease on the server, claims ready work, supervises agent processes, relays their logs | `dispatch.rs`, `remote.rs`, `agent_proc.rs` |
-| Dashboard | Read-only Next.js UI over the GET API | `web/` |
+| Dashboard | Read-only Next.js UI over the GET API; a browser's visible tabs share one change stream, hidden tabs hold none and catch up when shown | `web/`, `web/lib/shared-stream.ts` |
 
 Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-node/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
 
@@ -21,6 +21,7 @@ server-issued lease; its operations go through a journaled, replayable endpoint 
 outage is applied once (`remote.rs`). While the server is unreachable it
 admits nothing and keeps workers running; a node that finds unresolved
 runs refuses to start until `axe node --reconcile-note` escalates them.
+Its read operations (polled every tick) send no change on the stream.
 Worker logs stay on the node host and the server relays reads over the
 node's WebSocket without storing them (`run_log.rs`, `relay_log` in `server.rs`).
 Beside each log the node keeps when it saw each line, the run's user

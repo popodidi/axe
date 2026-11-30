@@ -889,6 +889,19 @@ fn authorized(st: &State, req: &Request) -> bool {
     bearer_ok(&req.headers, st.token.as_deref())
 }
 
+/// A node read (`remote::read_only`, e.g. `pending`, `bot_ready`) sent as
+/// `POST /api/dispatcher/operation`. It changes nothing, so it must not bump
+/// the change counter: the node polls these every tick, and each bump makes
+/// every open dashboard reload (task 2301).
+fn read_only_operation(req: &Request) -> bool {
+    req.path == ["api", "dispatcher", "operation"]
+        && req
+            .json::<serde_json::Value>()
+            .ok()
+            .and_then(|v| v["op"].as_str().map(remote::read_only))
+            .unwrap_or(false)
+}
+
 /// Whether a request may go on past the sign-in gate: with the token,
 /// anything; with a read session (`/api/session`, `/login`), every GET but
 /// message content ([`private_read`]), the store reads ([`store_read`]) and,
@@ -1210,7 +1223,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         None => route(st, &req).unwrap_or_else(|e| error_response(&e)),
     };
     observe(resp.status);
-    if !read && resp.status < 300 {
+    if !read && resp.status < 300 && !read_only_operation(&req) {
         st.notifier.bump();
     }
     Ok(write_response(

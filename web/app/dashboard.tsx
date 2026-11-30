@@ -65,6 +65,7 @@ import {
 import { usePaneScroll, snapshotPaneScroll } from "../lib/use-pane-scroll";
 import { useNavCollapsed } from "../lib/layout";
 import { buildLine } from "../lib/version";
+import { shareStream, type StreamStatus } from "../lib/shared-stream";
 import { motionMs, useMotionReady } from "../lib/motion";
 import {
   type Task,
@@ -264,34 +265,45 @@ export default function Dashboard() {
       }
     }
     void load();
-    const changed = () => {
+    reload.current = () => {
       setRevision((n) => n + 1);
       void load();
     };
-    reload.current = changed;
-    const stream = new EventSource(base + "/api/stream");
-    let live = false;
-    stream.onopen = () => {
-      live = true;
-      setConnection("Live · SSE");
-    };
-    stream.addEventListener("change", changed);
-    stream.onerror = () => {
-      live = false;
-      setConnection("Reconnecting · polling 5s");
-    };
-    const poll = setInterval(() => {
-      if (!live) changed();
-    }, 5000);
-    const tick = setInterval(() => setClock(Date.now()), 1000);
     return () => {
       disposed = true;
       controller.abort();
-      stream.close();
+    };
+  }, [base, selected]);
+  // Server changes: one stream shared by this browser's visible tabs, none in
+  // a hidden tab (`shared-stream.ts`, task 2301). Polls while it is down.
+  useEffect(() => {
+    let status: StreamStatus = "connecting";
+    const stop = shareStream(
+      base + "/api/stream",
+      () => reload.current(),
+      (s) => {
+        status = s;
+        setConnection(
+          s === "live"
+            ? "Live · SSE"
+            : s === "reconnecting"
+              ? "Reconnecting · polling 5s"
+              : s === "hidden"
+                ? "Paused · tab hidden"
+                : "Connecting",
+        );
+      },
+    );
+    const poll = setInterval(() => {
+      if (status === "reconnecting") reload.current();
+    }, 5000);
+    const tick = setInterval(() => setClock(Date.now()), 1000);
+    return () => {
+      stop();
       clearInterval(poll);
       clearInterval(tick);
     };
-  }, [base, selected]);
+  }, [base]);
   const sorting = taskSort(p.get("sort"));
   const filtered = selectTasks(data?.tasks || [], p);
   const page = pageNumber(p);

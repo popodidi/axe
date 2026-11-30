@@ -669,7 +669,54 @@ fn read_api_overview_sessions_cors_and_stream() {
     };
     let first = next_seq();
     srv.ok(&["task", "note", "1", "ping"]);
-    assert!(next_seq() > first);
+    let noted = next_seq();
+    assert!(noted > first);
+
+    // A node's read operations (polled every tick) change nothing, so they
+    // send no change event: only the durable claim after them does (task 2301).
+    let post = |path: &str, body: Value| -> Value {
+        ureq::post(&format!("{}{path}", srv.url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .send_json(body)
+            .unwrap()
+            .into_json()
+            .unwrap()
+    };
+    let reg = post(
+        "/api/dispatcher/register",
+        serde_json::json!({"id":"fixture","generation":""}),
+    );
+    let registered = next_seq();
+    let op = |name: &str, body: Value| -> Value {
+        post(
+            "/api/dispatcher/operation",
+            serde_json::json!({"dispatcher":"fixture","generation":reg["generation"],
+                "operation_id":uuid::Uuid::new_v4().to_string(),"op":name,"body":body}),
+        )
+    };
+    for _ in 0..3 {
+        op("pending", serde_json::json!({}));
+        op("bot_ready", serde_json::json!({}));
+        op("task", serde_json::json!({"task":1}));
+    }
+    op("claim", serde_json::json!({"project":"p","claim":"c"}));
+    // A fresh stream starts at the current counter: no read moved it.
+    let now = ureq::get(&format!("{}/api/stream", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .call()
+        .unwrap();
+    let current = BufReader::new(now.into_reader())
+        .lines()
+        .map(|l| l.unwrap())
+        .find_map(|l| {
+            l.strip_prefix("data: ").map(|d| {
+                serde_json::from_str::<Value>(d).unwrap()["seq"]
+                    .as_u64()
+                    .unwrap()
+            })
+        })
+        .unwrap();
+    assert_eq!(current, registered + 1);
 }
 
 #[test]
