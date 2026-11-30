@@ -204,6 +204,8 @@ test("goals empty state", async ({ page }) => {
 test("g o opens goals", async ({ page }) => {
   await mockGoals(page);
   await page.goto(base);
+  // Keys pressed before hydration have no listener yet.
+  await expect(page.locator("#list-pane tbody tr").first()).toBeVisible();
   await page.keyboard.press("g");
   await page.keyboard.press("o");
   await expect(page).toHaveURL(/view=goals/);
