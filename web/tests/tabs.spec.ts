@@ -36,7 +36,7 @@ test("seven tabs load and follow changes over one shared stream", async ({ conte
     const pages = [];
     for (let i = 0; i < 7; i++) {
       const page = await context.newPage();
-      await page.goto(`/?view=tasks&state=all&server=${encodeURIComponent(server)}`);
+      await page.goto(`/tasks?state=all&server=${encodeURIComponent(server)}`);
       await expect(page.locator("#list-pane tbody tr").first()).toBeVisible({
         timeout: 10_000,
       });
@@ -52,7 +52,7 @@ test("seven tabs load and follow changes over one shared stream", async ({ conte
     await expect.poll(() => taskReads - before).toBeGreaterThanOrEqual(7);
     // An eighth tab still loads.
     const eighth = await context.newPage();
-    await eighth.goto(`/?view=tasks&state=all&server=${encodeURIComponent(server)}`);
+    await eighth.goto(`/tasks?state=all&server=${encodeURIComponent(server)}`);
     await expect(eighth.locator("#list-pane tbody tr").first()).toBeVisible({
       timeout: 10_000,
     });
