@@ -61,3 +61,21 @@ an empty `ANTHROPIC_API_KEY`, never an Anthropic credential
 provider: a new key replaces only its own provider's. Each key's last check
 is kept per provider in `state.json` (`providers`) and reported with the
 runtime (ids and states only).
+
+**Picking by provider.** A rule's model may name its provider:
+`axe rule add --default --use claude-code:deepseek/deepseek-flash:high` (a
+provider-table id, then the model; `rule.rs`, `Use::fits`). Such an entry
+runs only on a runtime of that harness holding a login for that provider
+whose last key check did not fail (`Runtime::runs`); otherwise the node goes
+to the next `use` entry, and failover too needs a working login for that
+provider, so a DeepSeek rule never runs on a runtime without a DeepSeek key.
+Claude Code gets the model without the provider (`--model deepseek-flash`);
+a harness that takes the provider table gets `provider/model`, and a row's
+`model_effort_args` passes model and effort as one argument when a rule sets
+both (`harness.rs`). An entry naming no provider (`claude-code`,
+`claude-code:opus`) runs on a Claude runtime on an Anthropic login only, and a
+`claude` pin (`--agent claude`, a bot with no primary) prefers one too, so
+Claude and Codex picks are as before. A runtime picked by a pin, a bot's
+primary or backup, a resumed session or failover gets the rule's first entry
+for its harness that it serves, else its own default model, never a model
+it has no login for (`RuntimeConfig::with`).

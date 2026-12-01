@@ -36,7 +36,9 @@ limits and the most specific stored rule, `axe rule add/list/rm/log`,
 pin); the node only applies runtime health to the result (`Dispatcher::pick`).
 `axe rule explain --task N | --bot NAME` shows what a task or bot resolves to.
 A rule matches workload, repo, goal, label (the project counts), bot and
-owner; a bot sees only rules that name it. The node imports the config's
+owner; a bot sees only rules that name it. A `use` entry's model may be
+`provider/model`, which runs only on a runtime with that provider's login
+(see [Runtimes](runtimes.md)). The node imports the config's
 deprecated `[defaults]`/`[[rule]]` agent lists once
 (`Config::rules_to_import`; with `[runtimes]`, against the registry's
 runtimes). A node whose agent lists stored rules cannot express (two agent

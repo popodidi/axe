@@ -24,6 +24,16 @@ const RUNTIMES: &[(&str, &str, &str)] = &[
     ("claude-2", "claude-code", "claude"),
     ("codex-1", "codex", "codex"),
     ("codex-2", "codex", "codex"),
+    ("claude-ds", "claude-code", "claude"),
+    ("claude-or", "claude-code", "claude"),
+];
+
+/// Runtimes logged in with a provider key instead of an Anthropic login:
+/// (runtime, the key's file). Every case runs with them beside the
+/// Anthropic and Codex runtimes, so a pick without a provider never moves.
+const KEYS: &[(&str, &str)] = &[
+    ("claude-ds", "DEEPSEEK_API_KEY"),
+    ("claude-or", "OPENROUTER_API_KEY"),
 ];
 
 struct Rig {
@@ -71,6 +81,11 @@ impl Rig {
                 ),
             )
             .unwrap();
+        }
+        for (name, var) in KEYS {
+            let login = dir.join("runtimes").join(name).join("login");
+            std::fs::create_dir_all(&login).unwrap();
+            std::fs::write(login.join(var), "test-key-not-real-0123456789").unwrap();
         }
         for p in ["a", "b"] {
             std::fs::create_dir_all(dir.join("ws").join(p)).unwrap();
@@ -125,12 +140,14 @@ harness = "codex"
         rig
     }
 
-    /// Sets runtime `name`'s health: `ok`, `needs_login`, or `limited` for
-    /// a long time.
+    /// Sets runtime `name`'s health: `ok`, `needs_login`, `limited` for a
+    /// long time, or `<provider>=<state>`: the runtime ok, its login for
+    /// that provider in that state (its last key check).
     fn health(&self, name: &str, state: &str) {
-        let body = match state {
-            "limited" => json!({"state": state, "until": 4_000_000_000i64}),
-            s => json!({"state": s}),
+        let body = match state.split_once('=') {
+            _ if state == "limited" => json!({"state": state, "until": 4_000_000_000i64}),
+            Some((p, s)) => json!({"state": "ok", "providers": {p: s}}),
+            None => json!({"state": state}),
         };
         std::fs::write(
             self.dir().join("runtimes").join(name).join("state.json"),
@@ -405,6 +422,80 @@ const TASK_CASES: &[TaskCase] = &[
         task: &["--project", "a", "--agent", "codex"],
         want: None,
     },
+    // Provider/model rules (plan G4): a rule's model names its provider and
+    // runs only on a runtime holding a working login for it.
+    TaskCase {
+        name: "provider/model: the runtime with that login, the model without its provider",
+        rules: &[&[
+            "--default",
+            "--use",
+            "claude-code:deepseek/deepseek-flash:high",
+        ]],
+        health: &[],
+        task: &["--project", "a"],
+        want: Some((
+            "claude-ds",
+            "rule:1 (default)",
+            &["--model", "deepseek-flash", "--effort", "high"],
+        )),
+    },
+    TaskCase {
+        name: "provider/model: a second provider row picks its own runtime",
+        rules: &[&[
+            "--default",
+            "--use",
+            "claude-code:openrouter/~anthropic/claude-sonnet-latest",
+        ]],
+        health: &[],
+        task: &["--project", "a"],
+        want: Some((
+            "claude-or",
+            "rule:1 (default)",
+            &["--model", "~anthropic/claude-sonnet-latest"],
+        )),
+    },
+    TaskCase {
+        name: "provider/model: its login failed its key check, so the next entry runs",
+        rules: &[&[
+            "--default",
+            "--use",
+            "claude-code:deepseek/deepseek-flash",
+            "--use",
+            "claude-code:opus",
+        ]],
+        health: &[("claude-ds", "deepseek=needs_login")],
+        task: &["--project", "a"],
+        want: Some(("claude-1", "rule:1 (default)", &["--model", "opus"])),
+    },
+    TaskCase {
+        name: "provider/model: its login failed and no other runtime holds it: no run, \
+               no failover to a runtime without that login",
+        rules: &[&["--default", "--use", "claude-code:deepseek/deepseek-flash"]],
+        health: &[("claude-ds", "deepseek=needs_login")],
+        task: &["--project", "a"],
+        want: None,
+    },
+    TaskCase {
+        name: "provider/model: its runtime limited: the task waits",
+        rules: &[&["--default", "--use", "claude-code:deepseek/deepseek-flash"]],
+        health: &[("claude-ds", "limited")],
+        task: &["--project", "a"],
+        want: None,
+    },
+    TaskCase {
+        name: "a bare Claude rule never runs on a provider key, even with the Anthropic ones down",
+        rules: &[&["--default", "--use", "claude-code:opus"]],
+        health: &[("claude-1", "limited"), ("claude-2", "limited")],
+        task: &["--project", "a"],
+        want: None,
+    },
+    TaskCase {
+        name: "a template pin stays on the harness's own logins, never a provider key",
+        rules: &[],
+        health: &[("claude-1", "limited"), ("claude-2", "limited")],
+        task: &["--project", "a", "--agent", "claude"],
+        want: None,
+    },
 ];
 
 #[test]
@@ -416,6 +507,10 @@ fn task_runs_pick_their_runtime_model_and_effort() {
             let mut a = vec!["rule", "add"];
             a.extend_from_slice(r);
             rig.ok(&a);
+        }
+        // The server checks a pinned runtime against the node's report.
+        if case.task.contains(&"--agent") {
+            rig.dispatch_once();
         }
         for (name, state) in case.health {
             rig.health(name, state);
@@ -501,6 +596,37 @@ const BOT_CASES: &[BotCase] = &[
         rules: &[],
         health: &[("claude-1", "limited")],
         want: Some(("codex-1", "bot backup (claude-1 unhealthy)", &[])),
+    },
+    BotCase {
+        name: "a bot on a provider runtime drops a rule model it has no login for",
+        primary: "claude-ds",
+        backup: None,
+        rules: &[&["--match", "bot=b", "--use", "claude-code:sonnet:low"]],
+        health: &[],
+        want: Some(("claude-ds", "bot primary", &[])),
+    },
+    BotCase {
+        name: "a bot on a provider runtime takes the rule entry for its provider",
+        primary: "claude-ds",
+        backup: None,
+        rules: &[&[
+            "--match",
+            "bot=b",
+            "--use",
+            "claude-code:sonnet:low",
+            "--use",
+            "claude-code:deepseek/deepseek-flash",
+        ]],
+        health: &[],
+        want: Some(("claude-ds", "bot primary", &["--model", "deepseek-flash"])),
+    },
+    BotCase {
+        name: "a bot on the claude template never moves to a provider key",
+        primary: "claude",
+        backup: None,
+        rules: &[],
+        health: &[("claude-1", "limited"), ("claude-2", "limited")],
+        want: None,
     },
     BotCase {
         name: "no backup and the primary down: no run, even with a healthy sibling",

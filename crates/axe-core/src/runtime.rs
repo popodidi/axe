@@ -467,6 +467,25 @@ impl Runtime {
             .collect()
     }
 
+    /// Whether `u` runs on this runtime, health aside: its harness, and the
+    /// provider login the entry's model needs ([`crate::rule::Use::fits`]).
+    pub fn serves(&self, u: &crate::rule::Use) -> bool {
+        u.fits(&self.harness, &self.providers())
+    }
+
+    /// Whether `u` can run here at `now`: the runtime is healthy, serves it,
+    /// and the login for its model's provider passed its last key check
+    /// (or was not checked yet).
+    pub fn runs(&self, u: &crate::rule::Use, now: i64) -> bool {
+        self.healthy(now) && self.serves(u) && u.provider().is_none_or(|p| self.provider_ok(p.id))
+    }
+
+    /// Whether this runtime's login for provider `id` did not fail its last
+    /// key check: `ok`, or not checked yet.
+    pub fn provider_ok(&self, id: &str) -> bool {
+        self.health.providers.get(id).is_none_or(|s| s == OK)
+    }
+
     /// Whether its login can be checked: a probe command, or a provider key.
     fn checkable(&self) -> bool {
         !self.probe.is_empty() || !self.providers().is_empty()
@@ -1148,23 +1167,11 @@ impl Registry {
     /// When the earliest unhealthy runtime of `harnesses` may be healthy again
     /// (a lapsing limit, else the next login probe).
     pub fn next_healthy(&self, harnesses: &[&str], now: i64) -> i64 {
-        self.next_lapse(harnesses, now)
-            .unwrap_or(now + PROBE_EVERY.as_secs() as i64)
-    }
-
-    /// When the earliest limit or degradation of a runtime of `harnesses`
-    /// lapses on its own; `None`: none will (every unhealthy one needs a
-    /// login or is disabled), so only the owner can bring one back.
-    pub fn next_lapse(&self, harnesses: &[&str], now: i64) -> Option<i64> {
-        self.runtimes
+        let of = self
+            .runtimes
             .iter()
-            .filter(|r| harnesses.contains(&r.harness.as_str()) && !r.disabled)
-            .filter_map(|r| match r.health.state.as_str() {
-                LIMITED | DEGRADED => r.health.until,
-                _ => None,
-            })
-            .filter(|u| *u > now)
-            .min()
+            .filter(|r| harnesses.contains(&r.harness.as_str()));
+        next_healthy_of(of, now)
     }
 
     /// Records a run's failure class on its runtime (managed registries only).
@@ -1626,6 +1633,26 @@ fn check_logins(runtimes: &[Runtime]) -> Result<()> {
     Ok(())
 }
 
+/// When the earliest unhealthy runtime of `rts` may be healthy again (a
+/// lapsing limit, else the next login probe).
+pub fn next_healthy_of<'a>(rts: impl IntoIterator<Item = &'a Runtime>, now: i64) -> i64 {
+    next_lapse_of(rts, now).unwrap_or(now + PROBE_EVERY.as_secs() as i64)
+}
+
+/// When the earliest limit or degradation of a runtime of `rts` lapses on
+/// its own; `None`: none will (every unhealthy one needs a login or is
+/// disabled), so only the owner can bring one back.
+pub fn next_lapse_of<'a>(rts: impl IntoIterator<Item = &'a Runtime>, now: i64) -> Option<i64> {
+    rts.into_iter()
+        .filter(|r| !r.disabled)
+        .filter_map(|r| match r.health.state.as_str() {
+            LIMITED | DEGRADED => r.health.until,
+            _ => None,
+        })
+        .filter(|u| *u > now)
+        .min()
+}
+
 /// Whether provider key checks `checks` pass (one working key is enough:
 /// runs go to a provider whose key works), and their failures, one line.
 fn key_outcome(checks: &[(&'static str, crate::provider::KeyCheck)]) -> (bool, String) {
@@ -1810,25 +1837,30 @@ pub fn view(admission: &Value) -> Value {
 /// The listed runtime a bot's primary or backup `name` runs on, as the node
 /// resolves a pin (`Dispatcher::pin_runtime`): that runtime, or the one on
 /// agent `name`'s default login, else a runtime of agent template `name`, a
-/// healthy one first. Pending runtimes ([`Runtime::pending`]) are not runtimes yet.
+/// healthy one first, on the harness's own logins before a provider key.
+/// Pending runtimes ([`Runtime::pending`]) are not runtimes yet.
 pub fn resolve_listed<'a>(list: &'a [Value], name: &str) -> Option<&'a Value> {
     let shown = || list.iter().filter(|r| r["pending"] != true);
     let of = || shown().filter(move |r| r["agent"] == name);
+    let own = || of().filter(|r| r["providers"].as_array().is_none_or(|p| p.is_empty()));
     shown()
         .find(|r| r["name"] == name)
         .or_else(|| of().find(|r| r["default_login"] == true))
+        .or_else(|| own().find(|r| r["healthy"] == true))
+        .or_else(|| own().next())
         .or_else(|| of().find(|r| r["healthy"] == true))
         .or_else(|| of().next())
 }
 
 /// Adds each runtime's `uses` to a [`view`]: `primary of <bots>` and
 /// `backup of <bots>` from each bot `(name, primary, backup)`, and `tasks`
-/// when its harness is in `task_harnesses` (what selection rules pick for
-/// tasks).
+/// when it serves one of `task_uses` (what selection rules pick for tasks:
+/// its harness, and the provider login the entry's model needs,
+/// [`crate::rule::Use::fits`]).
 pub fn with_uses(
     view: &mut Value,
     bots: &[(String, String, Option<String>)],
-    task_harnesses: &[String],
+    task_uses: &[crate::rule::Use],
 ) {
     let list = view["runtimes"].as_array().cloned().unwrap_or_default();
     // runtime -> role -> bots
@@ -1854,7 +1886,13 @@ pub fn with_uses(
                 None => vec![],
             };
             let harness = r["harness"].as_str().unwrap_or_default();
-            if r["pending"] != true && task_harnesses.iter().any(|h| h == harness) {
+            let held: Vec<&str> = r["providers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p["id"].as_str())
+                .collect();
+            if r["pending"] != true && task_uses.iter().any(|u| u.fits(harness, &held)) {
                 u.push("tasks".into());
             }
             r["uses"] = json!(u);
@@ -2773,5 +2811,49 @@ exit 2
                 .unwrap();
         assert_eq!(saved.state, OK);
         assert!(saved.login_at.is_some());
+    }
+
+    /// The runtimes view resolves a template pin and marks task runtimes as
+    /// the node picks: a bare Claude entry or a `claude` pin stays on
+    /// Anthropic logins, a `provider/model` entry on that provider's.
+    #[test]
+    fn listed_uses_follow_provider_logins() {
+        let rt = |name: &str, providers: &[&str], healthy: bool| {
+            json!({"name": name, "harness": "claude-code", "agent": "claude",
+                   "healthy": healthy,
+                   "providers": providers.iter().map(|p| json!({"id": p, "state": "ok"})).collect::<Vec<_>>()})
+        };
+        let list = vec![
+            rt("claude-1", &[], false),
+            rt("claude-ds", &["deepseek"], true),
+        ];
+        assert_eq!(resolve_listed(&list, "claude").unwrap()["name"], "claude-1");
+        let only_ds = vec![rt("claude-ds", &["deepseek"], true)];
+        assert_eq!(
+            resolve_listed(&only_ds, "claude").unwrap()["name"],
+            "claude-ds"
+        );
+        let uses = |u: &[&str]| -> Vec<String> {
+            let mut v = json!({"runtimes": list.clone()});
+            let u: Vec<crate::rule::Use> = u.iter().map(|u| u.parse().unwrap()).collect();
+            with_uses(&mut v, &[], &u);
+            v["runtimes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r["uses"] == json!(["tasks"]))
+                .map(|r| r["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(uses(&["claude-code:opus"]), ["claude-1"]);
+        assert_eq!(
+            uses(&["claude-code:deepseek/deepseek-flash"]),
+            ["claude-ds"]
+        );
+        assert_eq!(
+            uses(&["claude-code:deepseek/deepseek-flash", "claude-code"]),
+            ["claude-1", "claude-ds"]
+        );
+        assert!(uses(&["codex"]).is_empty());
     }
 }

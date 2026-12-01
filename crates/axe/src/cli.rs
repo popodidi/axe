@@ -1809,7 +1809,9 @@ enum RuleCmd {
         #[arg(long, conflicts_with = "matches")]
         default: bool,
         /// HARNESS[:MODEL[:EFFORT]], repeatable, tried in order; harnesses:
-        /// claude-code, codex; an empty part is the harness's default
+        /// claude-code, codex; an empty part is the harness's default. A
+        /// MODEL of PROVIDER/MODEL (`claude-code:deepseek/deepseek-flash`)
+        /// runs only on a runtime with a working login for that provider
         #[arg(long = "use", value_name = "HARNESS[:MODEL[:EFFORT]]", required = true)]
         uses: Vec<String>,
         /// Breaks ties between equally specific rules; higher wins

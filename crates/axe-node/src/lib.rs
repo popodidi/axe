@@ -7,8 +7,8 @@
 // read the same as in axe-core.
 use axe_core::{
     activity, admission, blob, board, bot, client, config, db, doc, failure, harness, log_format,
-    node_metrics, remote, repo, routine, rule, runtime, runtime_config, sealed, service, trace,
-    transcribe, usage,
+    node_metrics, provider, remote, repo, routine, rule, runtime, runtime_config, sealed, service,
+    trace, transcribe, usage,
 };
 
 pub mod agent_proc;

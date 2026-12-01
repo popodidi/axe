@@ -137,7 +137,10 @@ impl fmt::Display for Match {
 }
 
 /// One `use` entry: `harness[:model[:effort]]`; an empty part is the
-/// harness's own default.
+/// harness's own default. A model may name its provider,
+/// `provider/model` (`deepseek/deepseek-flash`, a [`crate::provider`] row):
+/// the entry then runs only on a runtime holding a working login for that
+/// provider ([`Use::fits`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Use {
@@ -153,9 +156,9 @@ pub(crate) fn check_param(kind: &str, v: &str) -> Result<()> {
     let ok = !v.is_empty()
         && v.len() <= 64
         && v.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._-[]/".contains(c));
+            .all(|c| c.is_ascii_alphanumeric() || "._-[]/~".contains(c));
     if !ok {
-        bail!("invalid {kind} {v:?}: use letters, digits and . _ - [ ] /, at most 64 characters");
+        bail!("invalid {kind} {v:?}: use letters, digits and . _ - [ ] / ~, at most 64 characters");
     }
     Ok(())
 }
@@ -175,16 +178,92 @@ impl Use {
         if let Some(e) = &self.effort {
             check_param("effort", e)?;
         }
-        Ok(())
+        let h = crate::harness::get(&self.harness).expect("a known harness");
+        match (self.provider(), &self.model) {
+            (Some(p), _) if !h.takes_provider(p) => {
+                let of: Vec<&str> = crate::provider::of_harness(h.name)
+                    .filter(|p| h.takes_provider(p))
+                    .map(|p| p.id)
+                    .collect();
+                match of.as_slice() {
+                    [] => bail!("{} takes no provider/model", self.harness),
+                    of => bail!(
+                        "{} takes no provider {:?} (expected one of {})",
+                        self.harness,
+                        p.id,
+                        of.join(", ")
+                    ),
+                }
+            }
+            (None, Some(m)) if h.accumulates() => bail!(
+                "model {m:?}: {} runs provider/model (provider one of {})",
+                self.harness,
+                crate::provider::of_harness(h.name)
+                    .map(|p| p.id)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            _ => Ok(()),
+        }
     }
 
-    /// Arguments that pass this entry's model and effort to its harness's CLI.
+    /// The provider the model names: a provider-table id before its first
+    /// `/` (`deepseek/deepseek-flash`). `None`: the harness's own provider.
+    pub fn provider(&self) -> Option<&'static crate::provider::Provider> {
+        let (id, _) = self.model.as_deref()?.split_once('/')?;
+        crate::provider::get(id)
+    }
+
+    /// Whether a runtime of this entry's harness holding key logins for
+    /// `providers` (`Runtime::providers`) runs this entry, health aside:
+    /// - a `provider/model` entry needs that provider's login;
+    /// - on a harness that takes Anthropic by its own logins or one
+    ///   provider's key (Claude), an entry naming no provider needs an
+    ///   Anthropic login: a runtime on a provider key would otherwise take
+    ///   `opus` work on another provider's model;
+    /// - otherwise any runtime of the harness.
+    pub fn fits(&self, harness: &str, providers: &[&str]) -> bool {
+        if harness != self.harness {
+            return false;
+        }
+        match self.provider() {
+            Some(p) => providers.contains(&p.id),
+            None => {
+                !matches!(
+                    crate::harness::get(harness).map(|h| h.providers),
+                    Some(crate::harness::Providers::Fixed(_, Some(_)))
+                ) || providers.is_empty()
+            }
+        }
+    }
+
+    /// The model as the harness's CLI takes it: a harness that takes the
+    /// provider table runs `provider/model` as written; any other drops the
+    /// provider (Claude Code on DeepSeek's endpoint runs `deepseek-flash`).
+    pub fn cli_model(&self) -> Option<String> {
+        let m = self.model.as_deref()?;
+        let table = crate::harness::get(&self.harness).is_some_and(|h| h.accumulates());
+        match (self.provider(), m.split_once('/')) {
+            (Some(_), Some((_, model))) if !table => Some(model.to_string()),
+            _ => Some(m.to_string()),
+        }
+    }
+
+    /// Arguments that pass this entry's model and effort to its harness's
+    /// CLI: both together through the row's `model_effort_args` when it has
+    /// one (OpenCode `-m provider/model#effort`), else each on its own.
     pub fn args(&self) -> Vec<String> {
         let mut out = Vec::new();
         let Some(h) = crate::harness::get(&self.harness) else {
             return out;
         };
-        if let Some(m) = &self.model {
+        let model = self.cli_model();
+        if let (Some(m), Some(e), false) = (&model, &self.effort, h.model_effort_args.is_empty()) {
+            let args = crate::harness::fill(h.model_effort_args, "model", m);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            return crate::harness::fill(&args, "effort", e);
+        }
+        if let Some(m) = &model {
             out.extend(crate::harness::fill(h.model_args, "model", m));
         }
         if let Some(e) = &self.effort {
@@ -619,6 +698,75 @@ mod tests {
         );
         assert!("codex:a b".parse::<Use>().is_err());
         assert!("codex:m:$(x)".parse::<Use>().is_err());
+    }
+
+    /// A model may name its provider: the entry then needs that provider's
+    /// login, the Claude CLI gets the model without the prefix, a harness
+    /// that takes the provider table gets `provider/model` (with effort
+    /// through its `model_effort_args`), and a bare Claude entry needs an
+    /// Anthropic login.
+    #[test]
+    fn provider_models_fit_runtimes_with_that_login() {
+        let u: Use = "claude-code:deepseek/deepseek-flash:high".parse().unwrap();
+        assert_eq!(u.provider().map(|p| p.id), Some("deepseek"));
+        assert_eq!(u.to_string(), "claude-code:deepseek/deepseek-flash:high");
+        assert_eq!(u.args(), ["--model", "deepseek-flash", "--effort", "high"]);
+        assert!(u.fits("claude-code", &["deepseek"]));
+        assert!(!u.fits("claude-code", &["openrouter"]));
+        assert!(!u.fits("claude-code", &[]), "an Anthropic login");
+        assert!(!u.fits("codex", &["deepseek"]));
+        // OpenRouter's model ids carry their own slash and a `~`.
+        let u: Use = "claude-code:openrouter/~anthropic/claude-sonnet-latest"
+            .parse()
+            .unwrap();
+        assert_eq!(u.provider().map(|p| p.id), Some("openrouter"));
+        assert_eq!(u.args(), ["--model", "~anthropic/claude-sonnet-latest"]);
+        assert!(u.fits("claude-code", &["openrouter"]));
+        // A bare Claude entry, or a model naming no provider: Anthropic only.
+        for bare in ["claude-code", "claude-code:opus:high", "claude-code:x/y"] {
+            let u: Use = bare.parse().unwrap();
+            assert!(u.provider().is_none(), "{bare}");
+            assert!(u.fits("claude-code", &[]), "{bare}");
+            assert!(!u.fits("claude-code", &["deepseek"]), "{bare}");
+        }
+        assert_eq!(
+            "claude-code:x/y".parse::<Use>().unwrap().args(),
+            ["--model", "x/y"]
+        );
+        // Codex takes no provider; its entries fit every codex runtime.
+        let e = "codex:deepseek/deepseek-flash".parse::<Use>().unwrap_err();
+        assert!(
+            format!("{e:#}").contains("codex takes no provider/model"),
+            "{e:#}"
+        );
+        assert!("codex:gpt-5".parse::<Use>().unwrap().fits("codex", &[]));
+        // A harness that takes the provider table (the test row `keys-test`,
+        // providers `acme`, `acme2`): provider/model whole, one template for
+        // model and effort, and a model must name its provider.
+        let u: Use = "keys-test:acme2/big:high".parse().unwrap();
+        assert_eq!(u.args(), ["-m", "acme2/big#high"]);
+        assert_eq!(
+            "keys-test:acme2/big".parse::<Use>().unwrap().args(),
+            ["-m", "acme2/big"]
+        );
+        assert!(u.fits("keys-test", &["acme", "acme2"]));
+        assert!(!u.fits("keys-test", &["acme"]));
+        let any: Use = "keys-test".parse().unwrap();
+        assert!(any.fits("keys-test", &["acme"]));
+        let e = "keys-test:big".parse::<Use>().unwrap_err();
+        assert!(
+            format!("{e:#}")
+                .contains("keys-test runs provider/model (provider one of acme, acme2)"),
+            "{e:#}"
+        );
+        let e = "keys-test:deepseek/deepseek-flash"
+            .parse::<Use>()
+            .unwrap_err();
+        assert!(
+            format!("{e:#}")
+                .contains("takes no provider \"deepseek\" (expected one of acme, acme2)"),
+            "{e:#}"
+        );
     }
 
     #[test]

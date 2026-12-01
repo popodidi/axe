@@ -81,6 +81,10 @@ pub struct Harness {
     /// The model and effort arguments, with `{model}` / `{effort}`.
     pub model_args: &'static [&'static str],
     pub effort_args: &'static [&'static str],
+    /// Model and effort as one template, with `{model}` and `{effort}`,
+    /// used when a rule sets both (OpenCode takes `-m provider/model#effort`
+    /// only); empty: [`Harness::model_args`] then [`Harness::effort_args`].
+    pub model_effort_args: &'static [&'static str],
     /// How its CLI logs a run and keeps session transcripts: the parser of
     /// a run's usage, failure, activity and retention.
     pub log: LogFormat,
@@ -168,6 +172,7 @@ pub const HARNESSES: &[Harness] = &[
         ],
         model_args: &["--model", "{model}"],
         effort_args: &["--effort", "{effort}"],
+        model_effort_args: &[],
         log: LogFormat::Claude,
         inbox_hook: true,
     },
@@ -232,6 +237,7 @@ pub const HARNESSES: &[Harness] = &[
         ],
         model_args: &["-m", "{model}"],
         effort_args: &["-c", "model_reasoning_effort=\"{effort}\""],
+        model_effort_args: &[],
         log: LogFormat::Codex,
         inbox_hook: false,
     },
@@ -288,6 +294,7 @@ const TEST_HARNESSES: &[Harness] = &[Harness {
     bot_args: &[],
     model_args: &["-m", "{model}"],
     effort_args: &[],
+    model_effort_args: &["-m", "{model}#{effort}"],
     log: LogFormat::Codex,
     inbox_hook: false,
 }];
@@ -376,6 +383,10 @@ mod tests {
             assert!(!h.bot_args.is_empty(), "{n}: bot_args");
             assert!(h.model_args.iter().any(|a| a.contains("{model}")), "{n}");
             assert!(h.effort_args.iter().any(|a| a.contains("{effort}")), "{n}");
+            if !h.model_effort_args.is_empty() {
+                let t = h.model_effort_args.join(" ");
+                assert!(t.contains("{model}") && t.contains("{effort}"), "{n}");
+            }
             assert_eq!(by_bin(h.bin).map(|x| x.name), Some(n));
         }
         assert!(known(DEFAULT_HARNESS));

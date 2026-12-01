@@ -347,9 +347,9 @@ fn runtimes_view(st: &State) -> serde_json::Value {
             })
             .collect(),
     };
-    let tasks: Vec<String> = task_rules
+    let tasks: Vec<crate::rule::Use> = task_rules
         .iter()
-        .flat_map(|l| RuntimeConfig::resolve(l, limits).harnesses())
+        .flat_map(|l| RuntimeConfig::resolve(l, limits).uses)
         .collect();
     crate::runtime::with_uses(&mut v, &bots, &tasks);
     v

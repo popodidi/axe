@@ -186,29 +186,33 @@ impl RuntimeConfig {
         c
     }
 
-    /// The model and effort a run on `harness` gets from the matched rule.
-    pub fn with(&self, harness: &str) -> Option<Use> {
+    /// The model and effort a run on a runtime of `harness` holding key
+    /// logins for `providers` (`Runtime::providers`) gets from the matched
+    /// rule: its first entry the runtime serves ([`Use::fits`]). `None`: the
+    /// runtime's own default model, never a model it has no login for.
+    pub fn with(&self, harness: &str, providers: &[&str]) -> Option<Use> {
         self.rule_uses
             .as_ref()?
             .iter()
-            .find(|u| u.harness == harness)
+            .find(|u| u.fits(harness, providers))
             .cloned()
     }
 
-    /// What a bot run on a runtime of `harness` driven by `agent` splices
-    /// in: its [`bot_args`], then the matched rule's model and effort for
-    /// `harness`. `None`: the runtime cannot run bots.
-    pub fn bot_args(&self, harness: &str, agent: &Agent) -> Option<Vec<String>> {
+    /// What a bot run on a runtime of `harness` holding `providers` driven
+    /// by `agent` splices in: its [`bot_args`], then the matched rule's model
+    /// and effort for that runtime ([`RuntimeConfig::with`]). `None`: the
+    /// runtime cannot run bots.
+    pub fn bot_args(
+        &self,
+        harness: &str,
+        providers: &[&str],
+        agent: &Agent,
+    ) -> Option<Vec<String>> {
         let mut args = bot_args(Some(harness), agent)?;
-        if let Some(u) = self.with(harness) {
+        if let Some(u) = self.with(harness, providers) {
             args.extend(u.args());
         }
         Some(args)
-    }
-
-    /// Every harness this config may run on, for runtime use labels.
-    pub fn harnesses(&self) -> Vec<String> {
-        self.uses.iter().map(|u| u.harness.clone()).collect()
     }
 }
 
@@ -330,8 +334,8 @@ mod tests {
             assert_eq!(c.runtime.as_deref(), r.runtime, "{}", r.name);
             assert_eq!(c.why, r.why, "{}", r.name);
             assert_eq!(c.uses, r.uses, "{}", r.name);
-            assert_eq!(c.with("claude-code"), r.with_claude, "{}", r.name);
-            assert_eq!(c.with("codex"), r.with_codex, "{}", r.name);
+            assert_eq!(c.with("claude-code", &[]), r.with_claude, "{}", r.name);
+            assert_eq!(c.with("codex", &[]), r.with_codex, "{}", r.name);
             assert_eq!(c.max_runs, 6, "{}", r.name);
         }
         let b = RuntimeConfig::resolve(

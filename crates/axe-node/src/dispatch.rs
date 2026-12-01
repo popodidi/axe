@@ -478,34 +478,39 @@ impl Dispatcher {
         })
     }
 
-    /// The least-used healthy runtime of `harness` (then by name); bots also
-    /// need bot arguments. `Err(true)`: the harness has runtimes, none healthy.
-    fn least_used(&self, harness: &str, bot: bool, now: i64) -> std::result::Result<String, bool> {
-        let fit: Vec<&runtime::Runtime> = self
+    /// The runtimes `u` may run on, health aside ([`runtime::Runtime::serves`]:
+    /// its harness, and the provider login its model needs); bots also need
+    /// bot arguments.
+    fn fit(&self, u: &Use, bot: bool) -> Vec<&runtime::Runtime> {
+        self.runtimes
             .runtimes
-            .of(harness)
-            .filter(|r| self.can_run(&r.name, bot, false))
-            .collect();
+            .iter()
+            .filter(|r| r.serves(u) && self.can_run(&r.name, bot, false))
+            .collect()
+    }
+
+    /// The least-used runtime of `fit` that runs `u` now (then by name).
+    fn least_used<'a>(
+        &self,
+        fit: &[&'a runtime::Runtime],
+        u: &Use,
+        now: i64,
+    ) -> Option<&'a runtime::Runtime> {
         fit.iter()
-            .filter(|r| r.healthy(now))
+            .filter(|r| r.runs(u, now))
             .min_by_key(|r| self.in_use(&r.name))
-            .map(|r| r.name.clone())
-            .ok_or(!fit.is_empty())
+            .copied()
     }
 
     /// `name: state` of every unhealthy runtime of `harnesses`, for notes.
     fn unhealthy_states(&self, harnesses: &[&str], now: i64) -> String {
-        let s: Vec<String> = self
+        let rts: Vec<&runtime::Runtime> = self
             .runtimes
             .runtimes
             .iter()
-            .filter(|r| harnesses.contains(&r.harness.as_str()) && !r.healthy(now))
-            .map(|r| match r.health.until {
-                Some(u) => format!("{} {} until {}", r.name, r.state(now), crate::bot::ts(u)),
-                None => format!("{} {}", r.name, r.state(now)),
-            })
+            .filter(|r| harnesses.contains(&r.harness.as_str()))
             .collect();
-        s.join(", ")
+        down_states(&rts, None, now)
     }
 
     /// The resolved config's stored layers for a task or bot
@@ -535,10 +540,12 @@ impl Dispatcher {
     /// Bots also need bot arguments.
     fn pick(&self, c: &RuntimeConfig, bot: bool) -> std::result::Result<Pick, NoPick> {
         let now = now_unix();
+        // A pinned runtime takes the rule's first entry it serves, else
+        // runs on its own default model.
         let pick = |rt: &runtime::Runtime, why: String| Pick {
             agent: rt.name.clone(),
             rule: why,
-            with: c.with(&rt.harness),
+            with: c.with(&rt.harness, &rt.providers()),
             profile: None,
         };
         match (&c.runtime, bot) {
@@ -582,50 +589,64 @@ impl Dispatcher {
                 if rt.healthy(now) {
                     return Ok(pick(rt, c.why.clone()));
                 }
+                // A sibling on the same logins: a pin to a runtime on a
+                // provider key stays on that provider.
                 let harness = rt.harness.as_str();
-                match self.least_used(harness, bot, now) {
-                    Ok(other) => Ok(pick(
-                        self.runtimes.get(&other).expect("a listed runtime"),
-                        c.why.clone(),
-                    )),
-                    Err(_) => Err(NoPick::Unhealthy {
-                        until: self.runtimes.next_healthy(&[harness], now),
+                let held = rt.providers();
+                let siblings: Vec<&runtime::Runtime> = self
+                    .runtimes
+                    .of(harness)
+                    .filter(|r| r.providers() == held && self.can_run(&r.name, bot, false))
+                    .collect();
+                match siblings
+                    .iter()
+                    .filter(|r| r.healthy(now))
+                    .min_by_key(|r| self.in_use(&r.name))
+                {
+                    Some(other) => Ok(pick(other, c.why.clone())),
+                    None => Err(NoPick::Unhealthy {
+                        until: runtime::next_healthy_of(siblings.iter().copied(), now),
                         note: format!(
                             "{} {name}: no healthy {harness} runtime: {}",
                             c.why,
-                            self.unhealthy_states(&[harness], now)
+                            down_states(&siblings, None, now)
                         ),
                     }),
                 }
             }
             (None, _) => {
                 let key = &c.rule_key;
-                let mut unhealthy = Vec::new();
+                // Runtimes that serve an entry but cannot run it now, each
+                // with the first entry it was down for.
+                let mut down: Vec<(&runtime::Runtime, &Use)> = Vec::new();
                 for u in &c.uses {
-                    match self.least_used(&u.harness, bot, now) {
-                        Ok(name) => {
-                            return Ok(Pick {
-                                agent: name,
-                                rule: key.clone(),
-                                with: Some(u.clone()),
-                                profile: None,
-                            })
+                    let fit = self.fit(u, bot);
+                    if let Some(rt) = self.least_used(&fit, u, now) {
+                        return Ok(Pick {
+                            agent: rt.name.clone(),
+                            rule: key.clone(),
+                            with: Some(u.clone()),
+                            profile: None,
+                        });
+                    }
+                    for r in fit {
+                        if !down.iter().any(|(d, _)| d.name == r.name) {
+                            down.push((r, u));
                         }
-                        Err(true) => unhealthy.push(u.harness.as_str()),
-                        Err(false) => {}
                     }
                 }
                 let tried: Vec<String> = c.uses.iter().map(Use::to_string).collect();
-                if let Some(p) = self.failover(c, &unhealthy, bot, now) {
+                if let Some(p) = self.failover(c, &down, bot, now) {
                     return Ok(p);
                 }
-                if !unhealthy.is_empty() {
+                if !down.is_empty() {
+                    let rts: Vec<&runtime::Runtime> = down.iter().map(|(r, _)| *r).collect();
                     return Err(NoPick::Unhealthy {
-                        until: self.runtimes.next_healthy(&unhealthy, now),
+                        until: runtime::next_healthy_of(rts.iter().copied(), now),
                         note: format!(
                             "{key}: no healthy runtime for any use entry ({}): {}",
                             tried.join(", "),
-                            self.unhealthy_states(&unhealthy, now)
+                            down_states(&rts, Some(&down), now)
                         ),
                     });
                 }
@@ -637,29 +658,62 @@ impl Dispatcher {
         }
     }
 
-    /// The last resort of a rule's pick, once no `use` entry has a healthy
-    /// runtime: when they have runtimes and none will recover on its own
-    /// (each needs a login or is disabled), the least-used healthy runtime of
-    /// another harness (then by name), on that harness's own defaults. A
-    /// limit or outage that lapses keeps the task waiting for it, and so does
-    /// a pin; a rule naming only harnesses with no runtime still escalates.
-    fn failover(&self, c: &RuntimeConfig, unhealthy: &[&str], bot: bool, now: i64) -> Option<Pick> {
-        let listed: Vec<&str> = c.uses.iter().map(|u| u.harness.as_str()).collect();
-        if unhealthy.is_empty() || self.runtimes.next_lapse(&listed, now).is_some() {
+    /// The last resort of a rule's pick, once no `use` entry has a runtime
+    /// that can run it (`down`: the runtimes that serve an entry, each with
+    /// the entry): when none will recover on its own (each needs a login or
+    /// is disabled), the least-used healthy runtime of another harness (then
+    /// by name), on that runtime's own default model. When every down entry
+    /// names a provider (`provider/model`), that runtime needs a working
+    /// login for one of those providers: failover never leaves the provider.
+    /// A limit or outage that lapses keeps the task waiting for it, and so
+    /// does a pin; a rule naming only harnesses with no runtime still
+    /// escalates.
+    fn failover(
+        &self,
+        c: &RuntimeConfig,
+        down: &[(&runtime::Runtime, &Use)],
+        bot: bool,
+        now: i64,
+    ) -> Option<Pick> {
+        let serving = self
+            .runtimes
+            .runtimes
+            .iter()
+            .filter(|r| c.uses.iter().any(|u| r.serves(u)));
+        if down.is_empty() || runtime::next_lapse_of(serving, now).is_some() {
             return None;
         }
-        let rt = self
+        let listed: Vec<&str> = c.uses.iter().map(|u| u.harness.as_str()).collect();
+        let providers: Option<Vec<&crate::provider::Provider>> =
+            down.iter().map(|(_, u)| u.provider()).collect();
+        let (rt, provider) = self
             .runtimes
             .runtimes
             .iter()
             .filter(|r| !listed.contains(&r.harness.as_str()))
             .filter(|r| r.healthy(now) && self.can_run(&r.name, bot, false))
-            .min_by_key(|r| (self.in_use(&r.name), r.name.clone()))?;
-        let down = self.unhealthy_states(unhealthy, now);
+            .filter_map(|r| match &providers {
+                None => Some((r, None)),
+                Some(ps) => ps
+                    .iter()
+                    .find(|p| r.providers().contains(&p.id) && r.provider_ok(p.id))
+                    .map(|p| (r, Some(*p))),
+            })
+            .min_by_key(|(r, _)| (self.in_use(&r.name), r.name.clone()))?;
+        let rts: Vec<&runtime::Runtime> = down.iter().map(|(r, _)| *r).collect();
+        let states = down_states(&rts, Some(down), now);
+        // A runtime holding several providers' keys runs that provider's
+        // default model; any other runs its own default.
+        let table = crate::harness::get(&rt.harness).is_some_and(|h| h.accumulates());
+        let with = provider.filter(|_| table).map(|p| Use {
+            harness: rt.harness.clone(),
+            model: Some(format!("{}/{}", p.id, p.default_model)),
+            effort: None,
+        });
         Some(Pick {
             agent: rt.name.clone(),
-            rule: format!("{} failover ({down})", c.rule_key),
-            with: c.with(&rt.harness),
+            rule: format!("{} failover ({states})", c.rule_key),
+            with,
             profile: None,
         })
     }
@@ -667,17 +721,23 @@ impl Dispatcher {
     /// The runtime a pin names: that runtime (or the one adopting agent
     /// `name`'s default login), else a runtime of agent template `name`
     /// that no runtime adopts in place (`claude-1`, added from /runtimes with
-    /// its own login), a healthy one first.
+    /// its own login), a healthy one first. A template pin names the
+    /// harness's own provider, so its runtimes on that provider's logins come
+    /// before those on a provider key (a `claude` pin stays on Anthropic
+    /// while it has an Anthropic runtime).
     pub(crate) fn pin_runtime<'a>(
         &'a self,
         name: &'a str,
         now: i64,
     ) -> Option<&'a runtime::Runtime> {
         self.runtimes.resolve(name).or_else(|| {
-            self.runtimes
-                .of_agent(name)
+            let of = || self.runtimes.of_agent(name);
+            let own = || of().filter(|r| r.providers().is_empty());
+            own()
                 .find(|r| r.healthy(now))
-                .or_else(|| self.runtimes.of_agent(name).next())
+                .or_else(|| own().next())
+                .or_else(|| of().find(|r| r.healthy(now)))
+                .or_else(|| of().next())
         })
     }
 
@@ -1341,11 +1401,14 @@ impl Dispatcher {
         let picked = if let Some(name) = resume_on {
             // The stored session resumes on its own runtime, with the model
             // and effort the rule gives that runtime's harness.
-            let harness = self.runtimes.get(&name).map(|r| r.harness.clone());
+            let with = self
+                .runtimes
+                .get(&name)
+                .and_then(|r| config.with(&r.harness, &r.providers()));
             Ok(Pick {
                 agent: name,
                 rule: config.rule_key.clone(),
-                with: harness.and_then(|h| config.with(&h)),
+                with,
                 profile: None,
             })
         } else {
@@ -2019,6 +2082,36 @@ impl Dispatcher {
         }
         self.send_service_notices();
     }
+}
+
+/// `name state` of each runtime of `rts` that is unhealthy at `now` (`until`
+/// a lapsing end), and, with `down` (runtime, entry), `name provider state`
+/// of a healthy one whose login for the entry's provider failed its check.
+fn down_states(
+    rts: &[&runtime::Runtime],
+    down: Option<&[(&runtime::Runtime, &Use)]>,
+    now: i64,
+) -> String {
+    let s: Vec<String> = rts
+        .iter()
+        .filter_map(|r| {
+            if !r.healthy(now) {
+                return Some(match r.health.until {
+                    Some(u) => format!("{} {} until {}", r.name, r.state(now), crate::bot::ts(u)),
+                    None => format!("{} {}", r.name, r.state(now)),
+                });
+            }
+            let (_, u) = down?.iter().find(|(d, _)| d.name == r.name)?;
+            let p = u.provider()?;
+            let state = r
+                .health
+                .providers
+                .get(p.id)
+                .map_or("unchecked", |s| s.as_str());
+            Some(format!("{} {} {state}", r.name, p.id))
+        })
+        .collect();
+    s.join(", ")
 }
 
 fn sleep_interruptible(d: Duration, stop: &AtomicBool) {
