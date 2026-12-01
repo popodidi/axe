@@ -1358,3 +1358,178 @@ fn cost_per_run_and_per_task_split_by_model_and_runtime() {
     assert_eq!(plain["total"], s["total"]);
     assert_eq!(plain["finished"], s["finished"]);
 }
+
+/// Moves run `id`'s start, the time its tokens are priced at.
+fn started(c: &Connection, id: i64, at: &str) {
+    c.execute("UPDATE runs SET started_at=?2 WHERE id=?1", params![id, at])
+        .unwrap();
+}
+
+fn near(got: Option<f64>, want: f64) {
+    let got = got.unwrap();
+    assert!((got - want).abs() < 1e-12, "{got} != {want}");
+}
+
+/// Per million: input, cached, cache write, output.
+fn priced(t: &Totals, p: (f64, f64, f64, f64)) -> f64 {
+    (t.input as f64 * p.0
+        + t.cache_read as f64 * p.1
+        + t.cache_write as f64 * p.2
+        + t.output as f64 * p.3)
+        / 1e6
+}
+
+const FLASH_OFF_PEAK: (f64, f64, f64, f64) = (0.15, 0.003, 0.15, 0.60);
+const FLASH_PEAK: (f64, f64, f64, f64) = (0.30, 0.006, 0.30, 1.20);
+
+#[test]
+fn the_price_table_prices_by_provider_model_and_time_window() {
+    let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp();
+    let flash = |s: &str| usage::price_at("deepseek/deepseek-flash", at(s)).unwrap();
+    let off = flash("2026-11-28T02:00:00Z"); // Saturday: no peak at weekends
+    assert_eq!((off.input, off.cached, off.output), (0.15, 0.003, 0.60));
+    for peak in [
+        "2026-11-30T01:00:00Z",
+        "2026-11-30T03:59:59Z",
+        "2026-12-04T06:00:00Z",
+        "2026-12-04T09:59:00Z",
+    ] {
+        let p = flash(peak);
+        assert_eq!((p.input, p.cached, p.output), (0.30, 0.006, 1.20), "{peak}");
+    }
+    for off_peak in [
+        "2026-11-30T00:59:59Z",
+        "2026-11-30T04:00:00Z",
+        "2026-11-30T05:30:00Z",
+        "2026-11-30T10:00:00Z",
+        "2026-11-29T02:00:00Z",
+    ] {
+        assert_eq!(flash(off_peak), off, "{off_peak}");
+    }
+    // Claude Code's 1M-context suffix is not part of the model.
+    assert_eq!(
+        usage::price_at("deepseek/deepseek-flash[1m]", at("2026-11-30T02:00:00Z")),
+        Some(flash("2026-11-30T02:00:00Z"))
+    );
+    assert!(
+        usage::price_at("deepseek-flash", 0).is_none(),
+        "keyed provider/model"
+    );
+    assert!(usage::price_at("acme/unknown", 0).is_none());
+    // Codex prices through the same table, unchanged.
+    assert_eq!(
+        usage::openai_price("gpt-6-astra"),
+        usage::price_at("openai/gpt-6-astra", at("2026-11-30T02:00:00Z"))
+    );
+    assert_eq!(usage::openai_price("gpt-6-astra").unwrap().input, 10.0);
+}
+
+#[test]
+fn a_model_with_no_tool_cost_is_priced_per_run_at_its_own_window() {
+    let (_d, c) = open();
+    seed_runs(&c, 3);
+    started(&c, 1, "2026-11-28T02:00:00Z"); // Saturday, off-peak
+    started(&c, 2, "2026-11-30T02:30:00Z"); // Monday, peak
+    started(&c, 3, "2026-11-30T04:00:00Z"); // Monday, off-peak again
+    let m = "deepseek/deepseek-flash";
+    for (id, input) in [(1, 10_000), (2, 25_000), (3, 40_000)] {
+        record(&c, id, &known("s", &[(m, totals(input, 0.0))]));
+    }
+    let delta = totals(15_000, 0.0);
+    near(
+        row(&c, 1, m).2,
+        priced(&totals(10_000, 0.0), FLASH_OFF_PEAK),
+    );
+    near(row(&c, 2, m).2, priced(&delta, FLASH_PEAK));
+    near(row(&c, 3, m).2, priced(&delta, FLASH_OFF_PEAK));
+    // A peak run's tokens cost twice an off-peak run's.
+    let (peak, off) = (row(&c, 2, m).2.unwrap(), row(&c, 3, m).2.unwrap());
+    assert!((peak - 2.0 * off).abs() < 1e-12);
+    assert_eq!(row(&c, 3, m).0, "known", "a cheaper window is no reset");
+    // Every view sums the priced deltas.
+    let s = stats(&c);
+    let want = priced(&totals(10_000, 0.0), FLASH_OFF_PEAK)
+        + priced(&delta, FLASH_PEAK)
+        + priced(&delta, FLASH_OFF_PEAK);
+    assert!(
+        (s["total"]["cost"].as_f64().unwrap() - want).abs() < 1e-9,
+        "{s}"
+    );
+}
+
+#[test]
+fn the_tools_own_cost_comes_first() {
+    let (_d, c) = open();
+    seed_runs(&c, 2);
+    started(&c, 1, "2026-11-30T02:00:00Z");
+    started(&c, 2, "2026-11-30T03:00:00Z");
+    let m = "deepseek/deepseek-flash";
+    record(&c, 1, &known("s", &[(m, totals(10_000, 0.25))]));
+    record(&c, 2, &known("s", &[(m, totals(20_000, 0.75))]));
+    assert_eq!(row(&c, 1, m).2, Some(0.25));
+    assert_eq!(row(&c, 2, m).2, Some(0.5));
+    // A model in no row stays at $0, its tokens kept.
+    run(&c, 3, 1, ENDED, "x");
+    record(&c, 3, &known("t", &[("acme/big", totals(10_000, 0.0))]));
+    assert_eq!(
+        row(&c, 3, "acme/big"),
+        ("known".into(), Some(10_000), Some(0.0))
+    );
+}
+
+#[test]
+fn claude_code_on_a_provider_is_priced_from_the_table() {
+    // Claude Code on DeepSeek reports a made-up `costUSD` with
+    // `costBasis: "unknown"`: no cost, until axe's table prices it.
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/claude-provider/deepseek-ok.jsonl");
+    let u = LogFormat::Claude.usage(&p, &[]);
+    assert_eq!(u.cost_basis["deepseek-flash"], "unknown");
+    assert_eq!(u.models["deepseek-flash"].cost, 0.0);
+    // The same run on Anthropic's login is left as is.
+    assert_eq!(u.clone().on_provider(None), u);
+    let u = u.on_provider(Some("deepseek"));
+    let m = "deepseek/deepseek-flash";
+    assert_eq!(u.models.keys().collect::<Vec<_>>(), [m]);
+    assert_eq!(u.cost_basis[m], "unknown");
+    let (_d, c) = open();
+    seed_runs(&c, 1);
+    started(&c, 1, "2026-12-01T07:00:00Z"); // Tuesday, peak
+    record(&c, 1, &u);
+    near(row(&c, 1, m).2, priced(&u.models[m], FLASH_PEAK));
+
+    // `[1m]` and the plain tier are one model; a provider prefix is kept.
+    let both = known(
+        "s",
+        &[
+            ("deepseek-flash[1m]", totals(10, 0.0)),
+            ("deepseek-flash", totals(5, 0.0)),
+            ("deepseek/deepseek-v4-pro", totals(1, 0.0)),
+        ],
+    )
+    .on_provider(Some("deepseek"));
+    assert_eq!(
+        both.models.keys().collect::<Vec<_>>(),
+        ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"]
+    );
+    assert_eq!(both.models["deepseek/deepseek-flash"].input, 15);
+}
+
+#[test]
+fn claude_list_cost_is_trusted_and_others_are_not() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("run.log");
+    let result = |basis: Option<&str>| {
+        let mut m = json!({"inputTokens":10,"outputTokens":1,"costUSD":0.5});
+        if let Some(b) = basis {
+            m["costBasis"] = json!(b);
+        }
+        json!({"type":"result","session_id":"s","num_turns":1,"modelUsage":{"claude-opus-5-5":m}})
+            .to_string()
+    };
+    for (basis, cost) in [(None, 0.5), (Some("list"), 0.5), (Some("unknown"), 0.0)] {
+        write(&p, &[result(basis)]);
+        let u = LogFormat::Claude.usage(&p, &[]);
+        assert_eq!(u.models["claude-opus-5-5"].cost, cost, "{basis:?}");
+    }
+}

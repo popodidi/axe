@@ -79,7 +79,8 @@ pub struct Parsed {
     pub cache_start: Option<String>,
     /// How the CLI priced each model's cost, when it says: Claude Code's
     /// `costBasis` (`list` for a model it knows the price of, `unknown` for
-    /// one it priced like its default). Sent to the server, not stored.
+    /// one it priced like its default). Only a `list` cost is kept in
+    /// `models` ([`tool_cost_trusted`]). Sent to the server, not stored.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub cost_basis: BTreeMap<String, String>,
 }
@@ -166,7 +167,13 @@ pub fn parse_claude(path: &Path) -> Parsed {
                                 thinking: count(m, "thinkingTokens"),
                                 cache_read: count(m, "cacheReadInputTokens"),
                                 cache_write: count(m, "cacheCreationInputTokens"),
-                                cost: m["costUSD"].as_f64().unwrap_or(0.0),
+                                // A figure Claude Code made up for a model it
+                                // does not know is no cost: axe's table prices it.
+                                cost: if tool_cost_trusted(m["costBasis"].as_str()) {
+                                    m["costUSD"].as_f64().unwrap_or(0.0)
+                                } else {
+                                    0.0
+                                },
                             };
                             (name.clone(), totals)
                         })
@@ -335,47 +342,188 @@ impl Price {
     }
 }
 
-/// OpenAI API Standard-tier prices (short context, the 30-minute cache write),
-/// from <https://developers.openai.com/api/docs/pricing> on 2026-11-30. Codex's
-/// context window (258,400 tokens on gpt-6-astra) stays inside the short tier.
-/// Like Claude's `costUSD`, this is an API-price estimate, not what a ChatGPT
-/// plan bills; Fast mode (`service_tier = "priority"`) bills more and is not
-/// reflected.
-const OPENAI_PRICES: &[(&str, f64, f64, f64, f64)] = &[
-    // model, input, cached input, cache write, output
-    ("gpt-6.2-astra", 8.00, 0.40, 10.00, 40.00),
-    ("gpt-6.2-sol", 2.00, 0.10, 2.50, 10.00),
-    ("gpt-6-astra", 10.00, 1.00, 12.50, 50.00),
-    ("gpt-6.1-sol", 2.00, 0.10, 2.50, 10.00),
-    ("gpt-6.1-terra", 1.00, 0.05, 1.25, 5.00),
-    ("gpt-6-luna", 0.10, 0.01, 0.125, 0.50),
-    ("gpt-6-sol", 2.00, 0.20, 2.50, 10.00),
-    ("gpt-5.6-sol", 4.00, 0.40, 5.00, 20.00),
-    ("gpt-5.6-terra", 2.00, 0.20, 2.50, 12.00),
-    ("gpt-5.6-luna", 0.20, 0.02, 0.25, 1.20),
-    ("gpt-5.5", 5.00, 0.50, 5.00, 30.00),
-    ("gpt-5.4", 2.50, 0.25, 2.50, 15.00),
-    ("gpt-5.4-mini", 0.75, 0.075, 0.75, 4.50),
-    ("gpt-5.4-nano", 0.20, 0.02, 0.20, 1.25),
-    ("gpt-5.3-codex", 1.75, 0.175, 1.75, 14.00),
-    ("gpt-5.2", 1.75, 0.175, 1.75, 14.00),
-    ("gpt-5.1", 1.25, 0.125, 1.25, 10.00),
-    ("gpt-5", 1.25, 0.125, 1.25, 10.00),
-    ("gpt-5-mini", 0.25, 0.025, 0.25, 2.00),
-    ("gpt-5-nano", 0.05, 0.005, 0.05, 0.40),
+/// A UTC time range on some weekdays in which a provider bills another price.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Window {
+    pub days: &'static [chrono::Weekday],
+    /// Start and end, minutes after 00:00 UTC; the end is exclusive.
+    pub utc: (u32, u32),
+}
+
+impl Window {
+    fn holds(&self, at: chrono::DateTime<chrono::Utc>) -> bool {
+        use chrono::Timelike;
+        let minute = at.hour() * 60 + at.minute();
+        self.days.contains(&at.weekday()) && self.utc.0 <= minute && minute < self.utc.1
+    }
+}
+
+/// One row of axe's price table: a model at a provider.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PriceRow {
+    /// `provider/model`, as the run's usage records it.
+    pub key: &'static str,
+    /// The price outside every window.
+    pub price: Price,
+    /// Other prices by time, first match wins (DeepSeek's peak hours).
+    pub windows: &'static [(Window, Price)],
+}
+
+const fn flat(input: f64, cached: f64, cache_write: f64, output: f64) -> Price {
+    Price {
+        input,
+        cached,
+        cache_write,
+        output,
+    }
+}
+
+const WEEKDAYS: &[chrono::Weekday] = &[
+    chrono::Weekday::Mon,
+    chrono::Weekday::Tue,
+    chrono::Weekday::Wed,
+    chrono::Weekday::Thu,
+    chrono::Weekday::Fri,
 ];
 
-/// The price of OpenAI model `model`; `None` for a model not in the table,
-/// whose cost then stays 0.
-pub fn openai_price(model: &str) -> Option<Price> {
-    OPENAI_PRICES.iter().find(|(m, ..)| *m == model).map(
-        |&(_, input, cached, cache_write, output)| Price {
-            input,
-            cached,
-            cache_write,
-            output,
-        },
+/// DeepSeek's peak hours: 01:00-04:00 and 06:00-10:00 UTC, Monday to Friday.
+const fn deepseek_peak(price: Price) -> [(Window, Price); 2] {
+    [
+        (
+            Window {
+                days: WEEKDAYS,
+                utc: (60, 240),
+            },
+            price,
+        ),
+        (
+            Window {
+                days: WEEKDAYS,
+                utc: (360, 600),
+            },
+            price,
+        ),
+    ]
+}
+
+/// USD per million tokens, keyed `provider/model`. A model a tool prices
+/// itself (Claude Code's `costBasis: "list"`) needs no row; a row is for a
+/// model whose tool reports no price, or one axe does not trust.
+///
+/// - `openai/*`: OpenAI API Standard-tier prices (short context, the
+///   30-minute cache write), from <https://developers.openai.com/api/docs/pricing>
+///   on 2026-11-30. Codex's context window (258,400 tokens on gpt-6-astra)
+///   stays inside the short tier. Like Claude's `costUSD`, an API-price
+///   estimate, not what a ChatGPT plan bills; Fast mode
+///   (`service_tier = "priority"`) bills more and is not reflected.
+/// - `deepseek/*`: <https://api-docs.deepseek.com/quick_start/pricing> on
+///   2026-12-01: cache hit, cache miss and output, off-peak and peak.
+///   DeepSeek reports no cache writes (`cache_creation_input_tokens` "is
+///   currently 0"); any are billed as a cache miss.
+pub const PRICES: &[PriceRow] = &[
+    // model, input, cached input, cache write, output
+    openai("openai/gpt-6.2-astra", 8.00, 0.40, 10.00, 40.00),
+    openai("openai/gpt-6.2-sol", 2.00, 0.10, 2.50, 10.00),
+    openai("openai/gpt-6-astra", 10.00, 1.00, 12.50, 50.00),
+    openai("openai/gpt-6.1-sol", 2.00, 0.10, 2.50, 10.00),
+    openai("openai/gpt-6.1-terra", 1.00, 0.05, 1.25, 5.00),
+    openai("openai/gpt-6-luna", 0.10, 0.01, 0.125, 0.50),
+    openai("openai/gpt-6-sol", 2.00, 0.20, 2.50, 10.00),
+    openai("openai/gpt-5.6-sol", 4.00, 0.40, 5.00, 20.00),
+    openai("openai/gpt-5.6-terra", 2.00, 0.20, 2.50, 12.00),
+    openai("openai/gpt-5.6-luna", 0.20, 0.02, 0.25, 1.20),
+    openai("openai/gpt-5.5", 5.00, 0.50, 5.00, 30.00),
+    openai("openai/gpt-5.4", 2.50, 0.25, 2.50, 15.00),
+    openai("openai/gpt-5.4-mini", 0.75, 0.075, 0.75, 4.50),
+    openai("openai/gpt-5.4-nano", 0.20, 0.02, 0.20, 1.25),
+    openai("openai/gpt-5.3-codex", 1.75, 0.175, 1.75, 14.00),
+    openai("openai/gpt-5.2", 1.75, 0.175, 1.75, 14.00),
+    openai("openai/gpt-5.1", 1.25, 0.125, 1.25, 10.00),
+    openai("openai/gpt-5", 1.25, 0.125, 1.25, 10.00),
+    openai("openai/gpt-5-mini", 0.25, 0.025, 0.25, 2.00),
+    openai("openai/gpt-5-nano", 0.05, 0.005, 0.05, 0.40),
+    PriceRow {
+        key: "deepseek/deepseek-flash",
+        price: flat(0.15, 0.003, 0.15, 0.60),
+        windows: &deepseek_peak(flat(0.30, 0.006, 0.30, 1.20)),
+    },
+    PriceRow {
+        key: "deepseek/deepseek-v4-pro",
+        price: flat(0.66, 0.022, 0.66, 1.98),
+        windows: &deepseek_peak(flat(1.32, 0.044, 1.32, 3.96)),
+    },
+];
+
+const fn openai(key: &'static str, input: f64, cached: f64, write: f64, output: f64) -> PriceRow {
+    PriceRow {
+        key,
+        price: flat(input, cached, write, output),
+        windows: &[],
+    }
+}
+
+/// The price of `provider/model` key `key` at unix time `at`; `None` for a
+/// key not in [`PRICES`]. Claude Code's `[1m]` context suffix is not part
+/// of the model.
+pub fn price_at(key: &str, at: i64) -> Option<Price> {
+    let key = key.strip_suffix("[1m]").unwrap_or(key);
+    let row = PRICES.iter().find(|r| r.key == key)?;
+    let when = chrono::DateTime::from_timestamp(at, 0)?;
+    Some(
+        row.windows
+            .iter()
+            .find(|(w, _)| w.holds(when))
+            .map_or(row.price, |(_, p)| *p),
     )
+}
+
+/// The price of OpenAI model `model`; `None` for a model not in the table,
+/// whose cost then stays 0. OpenAI bills by no time window.
+pub fn openai_price(model: &str) -> Option<Price> {
+    price_at(&format!("openai/{model}"), 0)
+}
+
+/// Whether the tool's own cost for a model stands: Claude Code's `costUSD`
+/// only when it priced the model from its list (`costBasis: "list"`); a log
+/// that names no basis (every other tool, older Claude Code) is taken as is.
+fn tool_cost_trusted(basis: Option<&str>) -> bool {
+    basis.is_none_or(|b| b == "list")
+}
+
+impl Parsed {
+    /// The usage of a run on provider `provider`'s login (Claude Code on
+    /// DeepSeek): each model becomes `provider/model`, without Claude Code's
+    /// `[1m]` suffix, so the server prices it from [`PRICES`] when its tool
+    /// reported no trusted cost. Other runs keep their models.
+    pub fn on_provider(mut self, provider: Option<&str>) -> Parsed {
+        let Some(provider) = provider else {
+            return self;
+        };
+        let prefix = format!("{provider}/");
+        let mut models: BTreeMap<String, Totals> = BTreeMap::new();
+        let mut basis = BTreeMap::new();
+        for (name, t) in std::mem::take(&mut self.models) {
+            let bare = name.strip_suffix("[1m]").unwrap_or(&name);
+            let key = if bare.starts_with(&prefix) {
+                bare.to_owned()
+            } else {
+                format!("{prefix}{bare}")
+            };
+            if let Some(b) = self.cost_basis.get(&name) {
+                basis.insert(key.clone(), b.clone());
+            }
+            let m = models.entry(key).or_default();
+            m.input += t.input;
+            m.output += t.output;
+            m.thinking += t.thinking;
+            m.cache_read += t.cache_read;
+            m.cache_write += t.cache_write;
+            m.cost += t.cost;
+        }
+        self.models = models;
+        self.cost_basis = basis;
+        self
+    }
 }
 
 /// The login directories of the node's runtimes whose harness names a run's
@@ -495,25 +643,27 @@ fn went_down(cur: &Totals, prev: &Totals) -> bool {
         || cur.cost < prev.cost - COST_EPSILON
 }
 
-type SessionRun = (String, i64, BTreeMap<String, Totals>);
+/// A session's run: kind, id, unix start (when known) and running totals.
+type SessionRun = (String, i64, Option<i64>, BTreeMap<String, Totals>);
 
 fn session_runs(conn: &Connection, session: &str) -> Result<Vec<SessionRun>> {
     let mut stmt = conn.prepare(
-        "SELECT u.kind, u.run_id FROM run_usage u
+        "SELECT u.kind, u.run_id, COALESCE(t.started_at, b.started_at) FROM run_usage u
          LEFT JOIN runs t ON u.kind='task' AND t.id=u.run_id
          LEFT JOIN bot_runs b ON u.kind='bot' AND b.id=u.run_id
          WHERE u.session_id=?1 AND u.status IN ('known','reset')
          ORDER BY COALESCE(t.started_at, b.started_at), u.run_id",
     )?;
     let ids = stmt
-        .query_map([session], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<Vec<(String, i64)>>>()?;
+        .query_map([session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<(String, i64, Option<String>)>>>()?;
     let mut models = conn.prepare(
         "SELECT model, total_input, total_output, total_thinking, total_cache_read,
            total_cache_write, total_cost FROM run_usage_models WHERE kind=?1 AND run_id=?2",
     )?;
     let mut out = Vec::with_capacity(ids.len());
-    for (kind, run) in ids {
+    for (kind, run, started) in ids {
+        let started = started.and_then(|s| epoch(&s).ok());
         let totals = models
             .query_map(params![kind, run], |r| {
                 Ok((
@@ -529,15 +679,18 @@ fn session_runs(conn: &Connection, session: &str) -> Result<Vec<SessionRun>> {
                 ))
             })?
             .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
-        out.push((kind, run, totals));
+        out.push((kind, run, started, totals));
     }
     Ok(out)
 }
 
-/// Rederives every delta in a session from its stored running totals.
+/// Rederives every delta in a session from its stored running totals. A
+/// model whose tool reported no cost all session is priced from [`PRICES`]
+/// at the run's start: each run's new tokens at the price of its own time
+/// window, so a session that crosses peak hours keeps both prices.
 fn recompute_session(conn: &Connection, session: &str) -> Result<()> {
     let mut prev: BTreeMap<String, Totals> = BTreeMap::new();
-    for (kind, run, cur) in session_runs(conn, session)? {
+    for (kind, run, started, cur) in session_runs(conn, session)? {
         let zero = Totals::default();
         let reset = prev
             .iter()
@@ -553,13 +706,21 @@ fn recompute_session(conn: &Connection, session: &str) -> Result<()> {
         )?;
         for (model, t) in &cur {
             let p = prev.get(model).unwrap_or(&zero);
-            let delta = (!reset).then_some(Totals {
-                input: t.input - p.input,
-                output: t.output - p.output,
-                thinking: t.thinking - p.thinking,
-                cache_read: t.cache_read - p.cache_read,
-                cache_write: t.cache_write - p.cache_write,
-                cost: (t.cost - p.cost).max(0.0),
+            let delta = (!reset).then(|| {
+                let mut d = Totals {
+                    input: t.input - p.input,
+                    output: t.output - p.output,
+                    thinking: t.thinking - p.thinking,
+                    cache_read: t.cache_read - p.cache_read,
+                    cache_write: t.cache_write - p.cache_write,
+                    cost: (t.cost - p.cost).max(0.0),
+                };
+                if t.cost < COST_EPSILON {
+                    if let Some(price) = started.and_then(|at| price_at(model, at)) {
+                        d.cost = price.cost(&d);
+                    }
+                }
+                d
             });
             conn.execute(
                 "UPDATE run_usage_models SET input=?4, output=?5, thinking=?6, cache_read=?7,

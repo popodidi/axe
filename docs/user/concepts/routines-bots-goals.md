@@ -68,14 +68,22 @@ Delivery statistics (`axe stats`, `flow.rs`) and run cost (`usage.rs`) are
 computed from the event log and run usage; the only recorded classifications
 are an escalation's class (`axe task escalate --class`) and a task's workload.
 
-Run usage comes from the run log. A Claude run's cost is the `costUSD` that
-Claude Code reports. A Codex run's tokens come from the running total in
-`codex exec --json`. Its model comes from the Codex session transcript in the
-runtime's login directory. Its cost is estimated from OpenAI's Standard API
-prices (`usage::openai_price`). Neither figure is what a subscription plan
-bills. A Codex run whose transcript is gone, or whose model is not in the price
-table, keeps its tokens at $0, under the model `codex` when the model is not
-known. `axe usage backfill` reads Codex transcripts from the node's runtimes.
+Run usage comes from the run log. A run's cost is the tool's own figure
+first, else axe's price table (`usage::PRICES`), keyed `provider/model` with
+time windows such as DeepSeek's peak hours: each run's new tokens are priced
+at the window its run started in. A Claude run's cost is the `costUSD` that
+Claude Code reports when it priced the model from its list
+(`costBasis: "list"`); a figure it made up for a model it does not know
+counts as none. A run on a provider's login (Claude Code on DeepSeek) records
+its models as `provider/model`, without Claude Code's `[1m]` suffix. A Codex
+run's tokens come from the running total in `codex exec --json`. Its model
+comes from the Codex session transcript in the runtime's login directory. Its
+cost is estimated from the table's OpenAI Standard API prices
+(`usage::openai_price`). Neither Claude's nor Codex's figure is what a
+subscription plan bills. A model with no figure and no table row keeps its
+tokens at $0; a Codex run whose transcript is gone does so under the model
+`codex`. `axe usage backfill` reads Codex transcripts from the node's
+runtimes.
 
 Cost covers the whole install by default: the dashboard's Cost view and a
 bot's Telegram `/cost` (last 7 days) total every bot run and task run. Their

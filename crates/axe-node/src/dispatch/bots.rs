@@ -608,10 +608,12 @@ impl Dispatcher {
             }
         }
         let log = LogFormat::of(&run.harness, &run.log_path);
-        let usage = log.usage(
-            &run.log_path,
-            &crate::usage::transcript_logins(&self.runtimes.runtimes),
-        );
+        let usage = log
+            .usage(
+                &run.log_path,
+                &crate::usage::transcript_logins(&self.runtimes.runtimes),
+            )
+            .on_provider(self.priced_provider(&run.agent, run.provider));
         // A failed exit caused by quota, credit, login or provider is not the bot's failure.
         let outage = (reason == "exit" && code != Some(0))
             .then(|| log.failure(&run.log_path))

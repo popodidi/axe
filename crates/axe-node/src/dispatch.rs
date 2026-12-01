@@ -108,6 +108,25 @@ pub(crate) fn run_provider(rt: &runtime::Runtime, with: Option<&Use>) -> Option<
         .or_else(|| rt.providers().first().copied())
 }
 
+impl Dispatcher {
+    /// The provider that bills a run on runtime `agent`: its provider login
+    /// (`provider`, on a runtime whose logins accumulate), else the one
+    /// provider key the runtime holds (Claude Code on DeepSeek). `None` for
+    /// a runtime on its tool's own login. Its models are recorded as
+    /// `provider/model` ([`crate::usage::Parsed::on_provider`]).
+    pub(crate) fn priced_provider(
+        &self,
+        agent: &str,
+        provider: Option<&'static str>,
+    ) -> Option<&'static str> {
+        provider.or_else(|| {
+            self.runtimes
+                .resolve(agent)
+                .and_then(|r| r.providers().first().copied())
+        })
+    }
+}
+
 /// Progress of a bounded drain, from the first tick that saw SIGUSR1.
 struct Drain {
     abort_at: Instant,
@@ -1794,10 +1813,12 @@ impl Dispatcher {
             resume_count: run.resume_count,
         });
         let log = LogFormat::of(&run.harness, &run.log_path);
-        let usage = log.usage(
-            &run.log_path,
-            &crate::usage::transcript_logins(&self.runtimes.runtimes),
-        );
+        let usage = log
+            .usage(
+                &run.log_path,
+                &crate::usage::transcript_logins(&self.runtimes.runtimes),
+            )
+            .on_provider(self.priced_provider(&run.pick.agent, run.provider));
         // Only a plain non-zero exit is classified; stops, drains and aborts keep their path.
         let failure = (code.is_some_and(|c| c != 0) && block_note.starts_with("session exited"))
             .then(|| log.failure(&run.log_path))

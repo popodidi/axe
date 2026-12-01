@@ -61,7 +61,7 @@
         "deepseek-flash": {
           "cache_read": 5000,
           "cache_write": 200,
-          "cost": 0.012,
+          "cost": 0.0,
           "input": 1000,
           "output": 300,
           "thinking": 0

@@ -3,7 +3,8 @@
 //! `fixtures/log-format/golden.json`. The file was written by the parsers
 //! before they moved behind `LogFormat` (one log sniffed for either CLI);
 //! the only changes since are the Claude provider deltas: `cost_basis` per
-//! model and 402 as `out_of_credit`. `AXE_GOLDEN_WRITE=1` rewrites it.
+//! model, 402 as `out_of_credit`, and no cost for a `costBasis` other than
+//! `list` (`deepseek-ok`). `AXE_GOLDEN_WRITE=1` rewrites it.
 use std::path::{Path, PathBuf};
 
 use axe::activity;
