@@ -1,11 +1,16 @@
-//! Runtimes: a harness plus exactly one login, held by the node.
+//! Runtimes: a harness plus its logins, held by the node. A runtime has one
+//! login per provider, and a login is never shared between runtimes: Claude
+//! and Codex hold exactly one (Anthropic or OpenAI by their own logins, or
+//! for Claude one provider-table key, `provider.rs`), and a harness whose
+//! row takes the provider table holds one key per provider.
 //!
 //! With `[runtimes] dir` set, each `<dir>/<name>/runtime.toml` is one runtime:
 //! its harness, the `[agents.*]` command template that drives it and the login
 //! directory the CLI keeps its credentials in. The node never reads,
 //! copies or writes the login itself: it only points the CLI at its directory
-//! (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), and the CLI's own default directory is
-//! adopted in place by setting nothing. Each runtime's health (ok, limited
+//! ([`crate::harness::Harness::login_env`]), and the CLI's own default
+//! directory is adopted in place by setting nothing. Keys from a sealed form
+//! are stored in `<name>/login/<VAR>` and reach the CLI as variables. Each runtime's health (ok, limited
 //! until a time, needs_login, degraded, disabled) lives in `<name>/state.json`
 //! next to it; a run's failure class (`failure.rs`) moves it, and the server
 //! sees it only through [`Registry::heartbeat`], which carries no credential,
@@ -153,6 +158,10 @@ pub struct Health {
     /// removed when the login fails its check or after [`ADD_LOGIN_WAIT`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_at: Option<i64>,
+    /// Each provider key login's state by provider id (`ok`, `needs_login`,
+    /// `degraded`), as its last key check found it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub providers: BTreeMap<String, String>,
 }
 
 impl Runtime {
@@ -181,6 +190,7 @@ impl Default for Health {
             alerted: None,
             login_at: None,
             added_at: None,
+            providers: BTreeMap::new(),
         }
     }
 }
@@ -260,9 +270,63 @@ fn unix_now() -> i64 {
 /// Variables a runtime sets and removes in its CLI's environment.
 pub type LoginEnv = (Vec<(&'static str, String)>, Vec<&'static str>);
 
-/// The CLI's login directory variable and default directory, per harness.
-fn login_var(harness: &str) -> Option<(&'static str, &'static str)> {
-    crate::harness::get(harness).map(|h| h.login_var)
+/// The CLI's default login directory, per harness.
+fn default_login(harness: &str) -> Option<&'static str> {
+    crate::harness::get(harness).map(|h| h.default_login)
+}
+
+/// The provider `id` a runtime of `harness` can hold a key login for.
+pub fn login_provider(harness: &str, id: &str) -> Result<&'static crate::provider::Provider> {
+    let Some(h) = crate::harness::get(harness) else {
+        bail!("unknown harness {harness:?}");
+    };
+    let Some(p) = crate::provider::get(id) else {
+        bail!(
+            "unknown provider {id:?} (expected one of {})",
+            crate::provider::ids()
+        );
+    };
+    if !h.takes_provider(p) {
+        let of: Vec<&str> = crate::provider::of_harness(harness)
+            .filter(|p| h.takes_provider(p))
+            .map(|p| p.id)
+            .collect();
+        match of[..] {
+            [] => bail!("{harness} runtimes take no provider login"),
+            _ => bail!(
+                "{harness} runtimes take no {id} login (they take {})",
+                of.join(", ")
+            ),
+        }
+    }
+    Ok(p)
+}
+
+/// The variables Claude Code reads to reach provider `p`'s
+/// Anthropic-Messages endpoint with `key` as a bearer token, and those it
+/// must not see: an Anthropic key would be sent along to the provider
+/// (`x-api-key`), and a setup token would be read ahead of the login dir.
+fn anthropic_env(p: &crate::provider::Provider, key: String) -> LoginEnv {
+    let mut set = vec![
+        (
+            "ANTHROPIC_BASE_URL",
+            p.anthropic_url.unwrap_or_default().to_string(),
+        ),
+        ("ANTHROPIC_AUTH_TOKEN", key),
+        // Empty, not only removed: Claude Code reads a key kept in its
+        // login directory when the variable is unset (OpenRouter's guide).
+        ("ANTHROPIC_API_KEY", String::new()),
+        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1".into()),
+    ];
+    if let Some(m) = &p.claude_models {
+        set.extend([
+            ("ANTHROPIC_DEFAULT_OPUS_MODEL", m.opus.to_string()),
+            ("ANTHROPIC_DEFAULT_SONNET_MODEL", m.sonnet.to_string()),
+            ("ANTHROPIC_DEFAULT_HAIKU_MODEL", m.haiku.to_string()),
+            ("CLAUDE_CODE_SUBAGENT_MODEL", m.subagent.to_string()),
+        ]);
+    }
+    (set, vec!["CLAUDE_CODE_OAUTH_TOKEN"])
 }
 
 /// How each harness can be logged in ([`crate::harness::Harness::logins`]).
@@ -301,7 +365,7 @@ impl Runtime {
     /// The CLI's login directory, which also holds its session transcripts;
     /// `None` for a harness axe does not know.
     pub fn login_root(&self) -> Option<PathBuf> {
-        let (_, default) = login_var(&self.harness)?;
+        let default = default_login(&self.harness)?;
         Some(
             self.login_dir
                 .clone()
@@ -330,37 +394,133 @@ impl Runtime {
     }
 
     /// Variables to set and to remove in the CLI's environment: a runtime on
-    /// the CLI's default directory removes the variable, so the CLI finds its
-    /// login exactly where it always has.
+    /// the CLI's default directory removes the variables, so the CLI finds
+    /// its login exactly where it always has.
     pub fn env(&self) -> LoginEnv {
-        let Some((var, _)) = login_var(&self.harness) else {
+        let Some(h) = crate::harness::get(&self.harness) else {
             return (vec![], vec![]);
         };
-        let (mut set, remove) = match &self.login_dir {
-            Some(d) => (vec![(var, d.display().to_string())], vec![]),
-            None => (vec![], vec![var]),
+        let (mut set, mut remove) = (vec![], vec![]);
+        for (var, sub) in h.login_env {
+            match &self.login_dir {
+                Some(d) if sub.is_empty() => set.push((*var, d.display().to_string())),
+                Some(d) => set.push((*var, d.join(sub).display().to_string())),
+                None => remove.push(*var),
+            }
+        }
+        let Some(dir) = &self.login_secrets else {
+            return (set, remove);
         };
-        // A credential from a sealed form login: the CLI reads it from the
+        // Credentials from a sealed form login: the CLI reads them from the
         // environment, ahead of its login directory.
-        if let Some(dir) = &self.login_secrets {
-            for (_, v, _) in login_methods(&self.harness) {
-                let Some(v) = v else { continue };
-                if let Ok(value) = std::fs::read_to_string(dir.join(v)) {
-                    set.push((v, value.trim().to_string()));
-                }
+        let keys = self.provider_keys();
+        if let (
+            crate::harness::Providers::Fixed(_, Some(crate::harness::Endpoint::Anthropic)),
+            Some((p, key)),
+        ) = (h.providers, keys.into_iter().next())
+        {
+            // A provider login replaces the harness's own: its variables
+            // only, never an Anthropic credential next to them.
+            let (s, r) = anthropic_env(p, key);
+            set.extend(s);
+            remove.extend(r);
+            return (set, remove);
+        }
+        for (_, v, _) in login_methods(&self.harness) {
+            let Some(v) = v else { continue };
+            if let Ok(value) = std::fs::read_to_string(dir.join(v)) {
+                set.push((v, value.trim().to_string()));
+            }
+        }
+        if h.accumulates() {
+            for (p, key) in self.provider_keys() {
+                set.push((p.env, key));
             }
         }
         (set, remove)
     }
 
+    /// The provider keys this runtime holds, in provider-table order.
+    fn provider_keys(&self) -> Vec<(&'static crate::provider::Provider, String)> {
+        let (Some(dir), Some(h)) = (&self.login_secrets, crate::harness::get(&self.harness)) else {
+            return vec![];
+        };
+        crate::provider::of_harness(&self.harness)
+            .filter(|p| h.takes_provider(p))
+            .filter_map(|p| {
+                let key = std::fs::read_to_string(dir.join(p.env)).ok()?;
+                let key = key.trim();
+                (!key.is_empty()).then(|| (p, key.to_string()))
+            })
+            .collect()
+    }
+
+    /// The providers this runtime holds a key login for (by stored file;
+    /// no key is read).
+    pub fn providers(&self) -> Vec<&'static str> {
+        let (Some(dir), Some(h)) = (&self.login_secrets, crate::harness::get(&self.harness)) else {
+            return vec![];
+        };
+        crate::provider::of_harness(&self.harness)
+            .filter(|p| h.takes_provider(p) && dir.join(p.env).is_file())
+            .map(|p| p.id)
+            .collect()
+    }
+
+    /// Whether its login can be checked: a probe command, or a provider key.
+    fn checkable(&self) -> bool {
+        !self.probe.is_empty() || !self.providers().is_empty()
+    }
+
+    /// Every file a login stores for the CLI's environment: the login
+    /// methods' variables and the provider keys it can hold.
+    fn stored_vars(&self) -> Vec<&'static str> {
+        let h = crate::harness::get(&self.harness);
+        let mut v: Vec<&'static str> = login_methods(&self.harness)
+            .iter()
+            .filter_map(|(_, v, _)| *v)
+            .collect();
+        v.extend(
+            crate::provider::of_harness(&self.harness)
+                .filter(|p| h.is_some_and(|h| h.takes_provider(p)))
+                .map(|p| p.env),
+        );
+        v
+    }
+
     /// Logs this runtime in with `value` by `method` ([`login_methods`]):
     /// stores the credential the CLI reads from the environment (replacing
     /// the other one), or runs the CLI's own login with the value on stdin.
-    /// The value is never in an argument, a log or an error.
-    pub fn login(&self, cfg: &Config, method: &str, value: &str) -> Result<()> {
+    /// With `provider`, `value` is that provider's API key
+    /// ([`Runtime::login_key`]). The value is never in an argument, a log or
+    /// an error.
+    pub fn login(
+        &self,
+        cfg: &Config,
+        method: &str,
+        provider: Option<&str>,
+        value: &str,
+    ) -> Result<()> {
         let Some(dir) = &self.login_secrets else {
             bail!("runtime {} is not in the runtime registry", self.name);
         };
+        if let Some(id) = provider {
+            if method != "api_key" {
+                bail!("a {id} login is an API key (api_key), not {method}");
+            }
+            return self.login_key(id, value);
+        }
+        if crate::harness::get(&self.harness).is_some_and(|h| h.accumulates()) {
+            bail!(
+                "runtime {} ({}) logs in per provider: name one ({})",
+                self.name,
+                self.harness,
+                crate::provider::of_harness(&self.harness)
+                    .map(|p| p.id)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
         let Some((_, var, _)) = login_methods(&self.harness)
             .iter()
             .find(|(m, _, _)| *m == method)
@@ -386,16 +546,54 @@ impl Runtime {
         match var {
             Some(var) => {
                 crate::sealed::write_private_file(&dir.join(var), value.as_bytes())?;
-                for (_, other, _) in login_methods(&self.harness) {
-                    if let Some(o) = other.filter(|o| o != var) {
-                        let _ = std::fs::remove_file(dir.join(o));
-                    }
-                }
+                self.remove_stored(&[var]);
                 Ok(())
             }
             None => {
                 let args = crate::harness::get(&self.harness).map_or(&[][..], |h| h.stdin_login);
-                self.cli_login(cfg, args, value)
+                self.cli_login(cfg, args, value)?;
+                self.remove_stored(&[]);
+                Ok(())
+            }
+        }
+    }
+
+    /// Stores `key` as this runtime's login for provider `id`, to be checked
+    /// next ([`Registry::check_now`]). A harness that holds one login
+    /// ([`crate::harness::Providers::Fixed`]) drops its other credentials; one
+    /// that takes the provider table keeps its other providers' keys and
+    /// replaces only this provider's.
+    pub fn login_key(&self, id: &str, key: &str) -> Result<()> {
+        let Some(dir) = &self.login_secrets else {
+            bail!("runtime {} is not in the runtime registry", self.name);
+        };
+        let p =
+            login_provider(&self.harness, id).with_context(|| format!("runtime {}", self.name))?;
+        if key.is_empty() {
+            bail!("the {} API key is empty", p.label);
+        }
+        if let Some(problem) = p.check().problem(key) {
+            bail!("the {} API key {problem}", p.label);
+        }
+        if key.contains(['\n', '\r', '\0']) {
+            bail!("the credential must be one line");
+        }
+        crate::sealed::write_private_file(&dir.join(p.env), key.as_bytes())?;
+        if !crate::harness::get(&self.harness).is_some_and(|h| h.accumulates()) {
+            self.remove_stored(&[p.env]);
+        }
+        Ok(())
+    }
+
+    /// Deletes the stored credentials other than `keep`: a login that
+    /// replaces the last one.
+    fn remove_stored(&self, keep: &[&str]) {
+        let Some(dir) = &self.login_secrets else {
+            return;
+        };
+        for v in self.stored_vars() {
+            if !keep.contains(&v) {
+                let _ = std::fs::remove_file(dir.join(v));
             }
         }
     }
@@ -486,11 +684,9 @@ impl Runtime {
         }
         let name = self.name.clone();
         // A passing login replaces the credentials stored for the CLI's
-        // environment (Claude Code reads them ahead of its new login).
-        let stale: Vec<&'static str> = login_methods(&self.harness)
-            .iter()
-            .filter_map(|(_, v, _)| *v)
-            .collect();
+        // environment (Claude Code reads them ahead of its new login),
+        // provider keys included.
+        let stale = self.stored_vars();
         let printed = !lines.is_empty();
         let deadline =
             std::sync::Arc::new(std::sync::Mutex::new(Instant::now() + DEVICE_LOGIN_MAX));
@@ -637,8 +833,8 @@ pub struct Registry {
     /// `[runtimes] dir`, where [`Registry::create`] and [`Registry::remove`]
     /// keep their changes; `None` for implicit runtimes.
     dir: Option<PathBuf>,
-    /// Running probes: the child, when it started, and its Unix start.
-    probes: BTreeMap<String, (Child, Instant, i64)>,
+    /// Running probes: the check, when it started, and its Unix start.
+    probes: BTreeMap<String, (Probe, Instant, i64)>,
     probed: BTreeMap<String, Instant>,
     /// Probes that check a login just made: their outcome is a card.
     checks: std::collections::BTreeSet<String>,
@@ -648,6 +844,24 @@ pub struct Registry {
     /// ([`nearly_out_window`]). Kept in memory: after a restart the server
     /// skips a card for a window whose card is still open.
     nearly_out: BTreeMap<String, i64>,
+    /// Where key checks go instead of each provider's host (tests).
+    key_check_base: Option<String>,
+}
+
+/// A running login check: the harness's probe command, or the provider
+/// key checks of a runtime with key logins (a thread).
+enum Probe {
+    Cmd(Child),
+    Keys(std::sync::mpsc::Receiver<Vec<(&'static str, crate::provider::KeyCheck)>>),
+}
+
+impl Probe {
+    fn stop(self) {
+        if let Probe::Cmd(mut c) = self {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
 }
 
 impl Registry {
@@ -752,7 +966,13 @@ impl Registry {
                 std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))?;
             }
         }
-        if let Some((_, default)) = login_var(harness) {
+        for (_, sub) in crate::harness::get(harness).map_or(&[][..], |h| h.login_env) {
+            if !sub.is_empty() {
+                std::fs::create_dir_all(login_dir.join(sub))
+                    .with_context(|| format!("create {}", login_dir.join(sub).display()))?;
+            }
+        }
+        if let Some(default) = default_login(harness) {
             let default = expand_tilde(default);
             for e in shared_entries(harness) {
                 // Linked even when missing, so a later install shows up too.
@@ -816,22 +1036,21 @@ impl Registry {
             );
         }
         let home = dir.join(name);
-        let login = match (&rt.login_dir, login_var(&rt.harness)) {
+        let login = match (&rt.login_dir, default_login(&rt.harness)) {
             (Some(d), _) if d.starts_with(&home) => {
                 "its login (stored credentials and login directory) was deleted with it".to_string()
             }
             (Some(_), _) => "its stored credentials were deleted; its login directory outside \
                  the registry was left in place"
                 .to_string(),
-            (None, Some((_, default))) => format!(
+            (None, Some(default)) => format!(
                 "its stored credentials were deleted; the CLI's default login ({default}) was \
                  left in place"
             ),
             (None, None) => "its stored credentials were deleted".to_string(),
         };
-        if let Some((mut child, _, _)) = self.probes.remove(name) {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some((probe, _, _)) = self.probes.remove(name) {
+            probe.stop();
         }
         std::fs::remove_dir_all(&home).with_context(|| format!("remove {}", home.display()))?;
         self.probed.remove(name);
@@ -852,7 +1071,15 @@ impl Registry {
             checks: Default::default(),
             ready: Vec::new(),
             nearly_out: BTreeMap::new(),
+            key_check_base: None,
         }
+    }
+
+    /// Sends key checks to `base` (`http://127.0.0.1:port`), keeping each
+    /// provider's path: for tests against a local mock.
+    pub fn with_key_check_base(mut self, base: &str) -> Registry {
+        self.key_check_base = Some(base.trim_end_matches('/').to_string());
+        self
     }
 
     pub fn get(&self, name: &str) -> Option<&Runtime> {
@@ -1115,13 +1342,12 @@ impl Registry {
             eprintln!("axe node: runtime {name}: logged in, but not in this node's registry");
             return;
         };
-        if rt.disabled || rt.probe.is_empty() {
+        if rt.disabled || !rt.checkable() {
             eprintln!("axe node: runtime {name}: logged in; no login check (disabled or no probe)");
             return;
         }
-        if let Some((mut child, _, _)) = self.probes.remove(name) {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some((probe, _, _)) = self.probes.remove(name) {
+            probe.stop();
         }
         eprintln!("axe node: runtime {name}: logged in; checking the login now");
         self.checks.insert(name.to_string());
@@ -1132,6 +1358,36 @@ impl Registry {
         let Some(rt) = self.get(name) else {
             return;
         };
+        // A runtime on provider keys is checked by each provider's free key
+        // check: a CLI's own status command only sees that a key is set.
+        let keys = rt.provider_keys();
+        if !keys.is_empty() {
+            if let Some(log) = rt.probe_log() {
+                let _ = std::fs::remove_file(log);
+            }
+            let base = self.key_check_base.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let out = keys
+                    .into_iter()
+                    .map(|(p, key)| {
+                        let url = match &base {
+                            Some(b) => crate::provider::on_base(b, p.key_check),
+                            None => p.key_check.to_string(),
+                        };
+                        let timeout = crate::provider::KEY_CHECK_TIMEOUT;
+                        (p.id, crate::provider::check_key(&url, &key, timeout))
+                    })
+                    .collect();
+                let _ = tx.send(out);
+            });
+            self.probed.insert(name.to_string(), Instant::now());
+            self.probes.insert(
+                name.to_string(),
+                (Probe::Keys(rx), Instant::now(), unix_now()),
+            );
+            return;
+        }
         let argv = rt.probe.clone();
         let (set, remove) = rt.env();
         let out = rt.probe_log();
@@ -1156,8 +1412,10 @@ impl Registry {
         }
         match cmd.spawn() {
             Ok(child) => {
-                self.probes
-                    .insert(name.to_string(), (child, Instant::now(), started_at));
+                self.probes.insert(
+                    name.to_string(),
+                    (Probe::Cmd(child), Instant::now(), started_at),
+                );
             }
             Err(e) => {
                 eprintln!("axe node: runtime {name}: probe {argv:?}: {e}");
@@ -1176,27 +1434,41 @@ impl Registry {
     /// the cards of finished [`Registry::check_now`] checks.
     pub fn probe(&mut self) -> Vec<Alert> {
         let mut done = Vec::new();
-        for (name, (child, started, at)) in &mut self.probes {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    done.push((name.clone(), status.success(), status.to_string(), *at))
-                }
-                Ok(None) if started.elapsed() < PROBE_TIMEOUT => {}
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    done.push((
+        let timed_out = || format!("timed out after {}s", PROBE_TIMEOUT.as_secs());
+        for (name, (probe, started, at)) in &mut self.probes {
+            let late = started.elapsed() >= PROBE_TIMEOUT;
+            match probe {
+                Probe::Cmd(child) => match child.try_wait() {
+                    Ok(Some(status)) => done.push((
                         name.clone(),
-                        false,
-                        format!("timed out after {}s", PROBE_TIMEOUT.as_secs()),
+                        status.success(),
+                        status.to_string(),
                         *at,
-                    ));
-                }
+                        None,
+                    )),
+                    Ok(None) if !late => {}
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        done.push((name.clone(), false, timed_out(), *at, None));
+                    }
+                },
+                Probe::Keys(rx) => match rx.try_recv() {
+                    Ok(checks) => {
+                        let (ok, status) = key_outcome(&checks);
+                        done.push((name.clone(), ok, status, *at, Some(checks)));
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) if !late => {}
+                    Err(_) => done.push((name.clone(), false, timed_out(), *at, None)),
+                },
             }
         }
         let mut alerts = std::mem::take(&mut self.ready);
-        for (name, ok, status, at) in done {
+        for (name, ok, status, at, checks) in done {
             self.probes.remove(&name);
+            if let Some(checks) = checks {
+                self.provider_states(&name, &checks);
+            }
             alerts.extend(self.finished(&name, ok, &status, at));
         }
         if !self.managed {
@@ -1205,7 +1477,7 @@ impl Registry {
         let due: Vec<String> = self
             .runtimes
             .iter()
-            .filter(|r| r.health.state == NEEDS_LOGIN && !r.disabled && !r.probe.is_empty())
+            .filter(|r| r.health.state == NEEDS_LOGIN && !r.disabled && r.checkable())
             .filter(|r| !self.probes.contains_key(&r.name))
             .filter(|r| {
                 self.probed
@@ -1218,6 +1490,36 @@ impl Registry {
             self.start_probe(&name);
         }
         alerts
+    }
+
+    /// Records each provider key's state from its key check; drops the
+    /// state of providers the runtime no longer holds a key for.
+    fn provider_states(
+        &mut self,
+        name: &str,
+        checks: &[(&'static str, crate::provider::KeyCheck)],
+    ) {
+        use crate::provider::KeyCheck;
+        let Some(rt) = self.get_mut(name) else {
+            return;
+        };
+        let held = rt.providers();
+        let mut states = rt.health.providers.clone();
+        states.retain(|id, _| held.contains(&id.as_str()));
+        for (id, c) in checks {
+            let state = match c {
+                KeyCheck::Ok => OK,
+                KeyCheck::Bad(_) => NEEDS_LOGIN,
+                KeyCheck::Unknown(_) => DEGRADED,
+            };
+            states.insert(id.to_string(), state.into());
+        }
+        if states != rt.health.providers {
+            rt.health.providers = states;
+            if let Err(e) = rt.save() {
+                eprintln!("axe node: runtime {name}: {e:#}");
+            }
+        }
     }
 
     /// A probe of `name` started at `started_at` ended: a pass confirms the
@@ -1293,6 +1595,12 @@ impl Registry {
                     "until": (!r.healthy(now)).then_some(r.health.until).flatten(),
                     "last_failure": r.health.last_failure,
                     "quota": r.health.quota,
+                    // Provider key logins and their last key check (ids and
+                    // states only).
+                    "providers": r.providers().iter().map(|id| json!({
+                        "id": id,
+                        "state": r.health.providers.get(*id).map_or("unchecked", |s| s.as_str()),
+                    })).collect::<Vec<_>>(),
                     "in_use": in_use(&r.name),
                 })
             })
@@ -1318,6 +1626,28 @@ fn check_logins(runtimes: &[Runtime]) -> Result<()> {
     Ok(())
 }
 
+/// Whether provider key checks `checks` pass (one working key is enough:
+/// runs go to a provider whose key works), and their failures, one line.
+fn key_outcome(checks: &[(&'static str, crate::provider::KeyCheck)]) -> (bool, String) {
+    use crate::provider::KeyCheck;
+    let ok = checks.iter().any(|(_, c)| *c == KeyCheck::Ok);
+    let failed: Vec<String> = checks
+        .iter()
+        .filter_map(|(id, c)| {
+            let label = crate::provider::get(id).map_or(*id, |p| p.label);
+            match c {
+                KeyCheck::Ok => None,
+                KeyCheck::Bad(m) | KeyCheck::Unknown(m) => Some(format!("{label}: {m}")),
+            }
+        })
+        .collect();
+    let status = match (ok, failed.is_empty()) {
+        (true, true) => "key check passed".to_string(),
+        _ => failed.join("; ").chars().take(MAX_MESSAGE).collect(),
+    };
+    (ok, status)
+}
+
 /// What a runtime [`Registry::create`] adds shares with the CLI's default
 /// directory, as links ([`crate::harness::Harness::shared`]).
 fn shared_entries(harness: &str) -> &'static [&'static str] {
@@ -1339,7 +1669,7 @@ impl Runtime {
         crate::db::validate_name("runtime", name)?;
         let text = std::fs::read_to_string(path)?;
         let f: File = toml::from_str(&text)?;
-        let Some((_, default_dir)) = login_var(&f.harness) else {
+        let Some(default_dir) = default_login(&f.harness) else {
             bail!(
                 "unknown harness {:?} (expected one of {})",
                 f.harness,
@@ -1614,7 +1944,7 @@ exit 2
         let tmp = tempfile::tempdir().unwrap();
         let (cfg, reg) = registry(tmp.path());
         let rt = reg.get("claude-1").unwrap();
-        rt.login(&cfg, "token", OAT).unwrap();
+        rt.login(&cfg, "token", None, OAT).unwrap();
         let file = tmp
             .path()
             .join("runtimes/claude-1/login/CLAUDE_CODE_OAUTH_TOKEN");
@@ -1625,16 +1955,16 @@ exit 2
         );
         let (set, _) = rt.env();
         assert!(set.contains(&("CLAUDE_CODE_OAUTH_TOKEN", OAT.into())));
-        rt.login(&cfg, "api_key", KEY).unwrap();
+        rt.login(&cfg, "api_key", None, KEY).unwrap();
         let (set, _) = rt.env();
         assert!(set.contains(&("ANTHROPIC_API_KEY", KEY.into())));
         assert!(!set.iter().any(|(k, _)| *k == "CLAUDE_CODE_OAUTH_TOKEN"));
-        assert!(rt.login(&cfg, "device", "").is_err());
-        assert!(rt.login(&cfg, "bogus", "x").is_err());
-        assert!(rt.login(&cfg, "token", "a\nb").is_err());
+        assert!(rt.login(&cfg, "device", None, "").is_err());
+        assert!(rt.login(&cfg, "bogus", None, "x").is_err());
+        assert!(rt.login(&cfg, "token", None, "a\nb").is_err());
         // A malformed credential is refused by name and nothing is stored:
         // never trimmed or rewritten, never a later "Not logged in".
-        let err = |v: &str| rt.login(&cfg, "token", v).unwrap_err().to_string();
+        let err = |v: &str| rt.login(&cfg, "token", None, v).unwrap_err().to_string();
         let wrapped = format!("{} {}", &OAT[..50], &OAT[50..]);
         assert_eq!(
             err(&wrapped),
@@ -1661,7 +1991,7 @@ exit 2
         assert!(implicit
             .get("claude")
             .unwrap()
-            .login(&plain, "token", "x")
+            .login(&plain, "token", None, "x")
             .is_err());
     }
 
@@ -1670,14 +2000,14 @@ exit 2
         let tmp = tempfile::tempdir().unwrap();
         let (cfg, reg) = registry(tmp.path());
         let rt = reg.get("codex-1").unwrap();
-        rt.login(&cfg, "api_key", "sk-codex-9xxxxxxxxxxxxxxx")
+        rt.login(&cfg, "api_key", None, "sk-codex-9xxxxxxxxxxxxxxx")
             .unwrap();
         assert_eq!(
             std::fs::read_to_string(tmp.path().join("codex-home/key")).unwrap(),
             "sk-codex-9xxxxxxxxxxxxxxx"
         );
         let e = rt
-            .login(&cfg, "api_key", "sk-bad-key-1xxxxxxxxxxxx")
+            .login(&cfg, "api_key", None, "sk-bad-key-1xxxxxxxxxxxx")
             .unwrap_err()
             .to_string();
         assert!(e.contains("login failed"), "{e}");
@@ -1734,7 +2064,7 @@ exit 2
         let reg = Registry::load(&cfg).unwrap();
         let rt = reg.get("claude-2").unwrap();
         // A stored token would hide the new login: it goes once that works.
-        rt.login(&cfg, "token", OAT).unwrap();
+        rt.login(&cfg, "token", None, OAT).unwrap();
         let login = |code: &str| {
             let (tx, rx) = std::sync::mpsc::channel();
             let mut l = rt
@@ -1812,7 +2142,7 @@ exit 2
 
         // A bad login: checked now, the card says why and hides the value.
         let rt = reg.get("claude-1").unwrap().clone();
-        rt.login(&cfg, "token", "sk-ant-oat01-bad-oat-77xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx").unwrap();
+        rt.login(&cfg, "token", None, "sk-ant-oat01-bad-oat-77xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx").unwrap();
         reg.check_now("claude-1");
         let alerts = collect(&mut reg, |_, a| !a.is_empty());
         assert_eq!(alerts.len(), 1, "{alerts:?}");
@@ -1824,7 +2154,7 @@ exit 2
         assert_eq!(a.message, "Invalid token <redacted>");
 
         // A good login: checked now, ok again, and the card says so.
-        rt.login(&cfg, "token", "sk-ant-oat01-goodxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx").unwrap();
+        rt.login(&cfg, "token", None, "sk-ant-oat01-goodxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx").unwrap();
         reg.check_now("claude-1");
         let alerts = collect(&mut reg, |_, a| !a.is_empty());
         assert_eq!(alerts.len(), 1, "{alerts:?}");
@@ -1842,7 +2172,7 @@ exit 2
         assert_eq!(saved.state, OK);
 
         // An ok runtime is checked too; a failure reports but keeps it ok.
-        rt.login(&cfg, "token", "sk-ant-oat01-worsexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx").unwrap();
+        rt.login(&cfg, "token", None, "sk-ant-oat01-worsexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx").unwrap();
         reg.check_now("claude-1");
         let alerts = collect(&mut reg, |_, a| !a.is_empty());
         assert_eq!(
@@ -1852,6 +2182,235 @@ exit 2
         // The periodic probe of an ok runtime never runs, nor makes a card.
         assert!(reg.probe().is_empty() && reg.probes.is_empty());
     }
+    /// A Claude runtime takes one provider key instead of an Anthropic
+    /// login (still one login: each replaces the last), reaches it through
+    /// the provider's Anthropic endpoint with the key as a bearer only, and
+    /// its login check is the provider's free key check.
+    #[test]
+    fn a_claude_provider_login_replaces_the_last_and_is_a_bearer_only() {
+        const OAT: &str = "sk-ant-oat01-dummy123xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+        const DS: &str = "dummy-deepseek-key-0000000000";
+        let or = format!("sk-or-v1-{}", "0a".repeat(32));
+        let tmp = tempfile::tempdir().unwrap();
+        let (cfg, reg) = registry(tmp.path());
+        let login = tmp.path().join("runtimes/claude-1/login");
+        let rt = reg.get("claude-1").unwrap();
+        rt.login(&cfg, "token", None, OAT).unwrap();
+        rt.login(&cfg, "api_key", Some("deepseek"), DS).unwrap();
+        assert!(!login.join("CLAUDE_CODE_OAUTH_TOKEN").exists());
+        assert_eq!(
+            std::fs::read_to_string(login.join("DEEPSEEK_API_KEY")).unwrap(),
+            DS
+        );
+        assert_eq!(rt.providers(), ["deepseek"]);
+        let (set, remove) = rt.env();
+        let get = |k: &str| set.iter().find(|(x, _)| *x == k).map(|(_, v)| v.as_str());
+        assert_eq!(
+            get("ANTHROPIC_BASE_URL"),
+            Some("https://api.deepseek.com/anthropic")
+        );
+        assert_eq!(get("ANTHROPIC_AUTH_TOKEN"), Some(DS));
+        assert_eq!(get("ANTHROPIC_API_KEY"), Some(""), "never an x-api-key");
+        assert_eq!(
+            get("ANTHROPIC_DEFAULT_OPUS_MODEL"),
+            Some("deepseek-flash[1m]")
+        );
+        assert_eq!(
+            get("ANTHROPIC_DEFAULT_SONNET_MODEL"),
+            Some("deepseek-flash[1m]")
+        );
+        assert_eq!(get("ANTHROPIC_DEFAULT_HAIKU_MODEL"), Some("deepseek-flash"));
+        assert_eq!(get("CLAUDE_CODE_SUBAGENT_MODEL"), Some("deepseek-flash"));
+        assert_eq!(get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"), Some("1"));
+        assert_eq!(get("DEEPSEEK_API_KEY"), None);
+        assert_eq!(get("CLAUDE_CODE_OAUTH_TOKEN"), None);
+        assert!(remove.contains(&"CLAUDE_CODE_OAUTH_TOKEN"), "{remove:?}");
+        assert!(remove.contains(&"CLAUDE_CONFIG_DIR"), "default login kept");
+
+        // Another provider replaces it; an Anthropic login replaces that.
+        rt.login(&cfg, "api_key", Some("openrouter"), &or).unwrap();
+        assert!(!login.join("DEEPSEEK_API_KEY").exists());
+        let (set, _) = rt.env();
+        assert!(set.contains(&("ANTHROPIC_BASE_URL", "https://openrouter.ai/api".into())));
+        assert!(set.contains(&("ANTHROPIC_AUTH_TOKEN", or.clone())));
+        const KEY: &str = "sk-ant-api03-dummy1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+        rt.login(&cfg, "api_key", None, KEY).unwrap();
+        assert!(!login.join("OPENROUTER_API_KEY").exists());
+        assert!(rt.providers().is_empty());
+        let (set, _) = rt.env();
+        assert!(set.contains(&("ANTHROPIC_API_KEY", KEY.into())));
+        assert!(!set
+            .iter()
+            .any(|(k, _)| k.starts_with("ANTHROPIC_BASE") || *k == "ANTHROPIC_AUTH_TOKEN"));
+        // A passing web sign-in drops a provider key too.
+        assert!(rt.stored_vars().contains(&"DEEPSEEK_API_KEY"));
+
+        // Refused, naming why, and nothing stored.
+        let err =
+            |m: &str, p: &str, v: &str| format!("{:#}", rt.login(&cfg, m, Some(p), v).unwrap_err());
+        assert!(err("api_key", "nope", DS).contains("unknown provider \"nope\""));
+        assert!(err("token", "deepseek", DS).contains("is an API key"));
+        assert_eq!(
+            err("api_key", "openrouter", DS),
+            "the OpenRouter API key must start with sk-or-v1-"
+        );
+        assert_eq!(
+            err("api_key", "deepseek", "short"),
+            "the DeepSeek API key is too short (5 characters; expected at least 20)"
+        );
+        let codex = reg.get("codex-1").unwrap();
+        let e = codex
+            .login(&cfg, "api_key", Some("deepseek"), DS)
+            .unwrap_err();
+        assert!(
+            format!("{e:#}").contains("codex runtimes take no provider login"),
+            "{e:#}"
+        );
+        assert!(rt.providers().is_empty());
+
+        // The login check is the key check, not the CLI's status command
+        // (`false` here): a working key passes, a wrong one says why.
+        let (base, seen) = crate::provider::tests::mock(DS);
+        let mut reg = Registry::load(&cfg).unwrap().with_key_check_base(&base);
+        let rt = reg.get("claude-1").unwrap().clone();
+        rt.login(&cfg, "api_key", Some("deepseek"), DS).unwrap();
+        reg.check_now("claude-1");
+        let alerts = collect(&mut reg, |_, a| !a.is_empty());
+        assert_eq!(alerts.len(), 1, "{alerts:?}");
+        assert_eq!(
+            (alerts[0].class.as_str(), alerts[0].state.as_str()),
+            (LOGIN_OK, OK)
+        );
+        let head = seen.recv().unwrap();
+        assert!(head.starts_with("GET /models HTTP/1.1"), "{head}");
+        assert!(head.contains(&format!("Bearer {DS}")), "{head}");
+        let rt = reg.get("claude-1").unwrap();
+        assert_eq!(
+            rt.health.providers.get("deepseek").map(String::as_str),
+            Some(OK)
+        );
+        let hb = reg.heartbeat(|_| 0, 0);
+        assert_eq!(
+            hb["list"][0]["providers"],
+            json!([{"id": "deepseek", "state": "ok"}])
+        );
+        assert!(!hb.to_string().contains(DS));
+
+        let bad = "wrong-deepseek-key-00000000";
+        rt.login(&cfg, "api_key", Some("deepseek"), bad).unwrap();
+        reg.check_now("claude-1");
+        let alerts = collect(&mut reg, |_, a| !a.is_empty());
+        assert_eq!(alerts[0].class, LOGIN_FAILED, "{alerts:?}");
+        assert!(
+            alerts[0]
+                .message
+                .starts_with("DeepSeek: wrong API key (HTTP 401)"),
+            "{alerts:?}"
+        );
+        assert!(!alerts[0].message.contains(bad));
+        assert_eq!(
+            reg.get("claude-1")
+                .unwrap()
+                .health
+                .providers
+                .get("deepseek")
+                .map(String::as_str),
+            Some(NEEDS_LOGIN)
+        );
+    }
+
+    /// A harness that takes the provider table holds one key per provider:
+    /// logins accumulate (a new key replaces only its own provider's), each
+    /// reaches the CLI under its own variable, the login directory is the
+    /// row's variables, and each key's check sets that provider's health.
+    #[test]
+    fn provider_table_logins_accumulate_with_per_provider_health() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let home = dir.join("runtimes/keys-1/home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            dir.join("runtimes/keys-1/runtime.toml"),
+            format!(
+                "harness = \"keys-test\"\nlogin_dir = \"{}\"\n",
+                home.display()
+            ),
+        )
+        .unwrap();
+        let cfg = Config::parse(&format!(
+            "[runtimes]\ndir = \"{}\"\n[agents.kt]\ncmd = [\"keys-test\"]\nharness = \"keys-test\"\n",
+            dir.join("runtimes").display()
+        ))
+        .unwrap();
+        let (base, seen) = crate::provider::tests::mock("ak-good-key-1");
+        let mut reg = Registry::load(&cfg).unwrap().with_key_check_base(&base);
+        let rt = reg.get("keys-1").unwrap().clone();
+        assert_eq!(rt.health.state, OK, "no probe command: trusted until a key");
+        let e = rt
+            .login(&cfg, "api_key", None, "ak-good-key-1")
+            .unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("logs in per provider: name one (acme, acme2)"),
+            "{e}"
+        );
+
+        rt.login(&cfg, "api_key", Some("acme"), "ak-first-key")
+            .unwrap();
+        rt.login(&cfg, "api_key", Some("acme2"), "acme2-bad-key")
+            .unwrap();
+        rt.login(&cfg, "api_key", Some("acme"), "ak-good-key-1")
+            .unwrap();
+        assert_eq!(rt.providers(), ["acme", "acme2"]);
+        let (set, remove) = rt.env();
+        assert!(remove.is_empty(), "{remove:?}");
+        for (k, v) in [
+            ("XDG_CONFIG_HOME", home.join("config").display().to_string()),
+            ("XDG_DATA_HOME", home.join("data").display().to_string()),
+            ("ACME_API_KEY", "ak-good-key-1".into()),
+            ("ACME2_API_KEY", "acme2-bad-key".into()),
+        ] {
+            assert!(set.contains(&(k, v.clone())), "{k}={v} in {set:?}");
+        }
+
+        // One key works: the runtime works, and each provider has its state.
+        reg.check_now("keys-1");
+        let alerts = collect(&mut reg, |_, a| !a.is_empty());
+        assert_eq!(alerts[0].class, LOGIN_OK, "{alerts:?}");
+        let mut paths: Vec<String> = seen
+            .try_iter()
+            .map(|h| h.lines().next().unwrap().to_string())
+            .collect();
+        paths.sort();
+        assert_eq!(paths, ["GET /key HTTP/1.1", "GET /v1/models HTTP/1.1"]);
+        let states = &reg.get("keys-1").unwrap().health.providers;
+        assert_eq!(states.get("acme").map(String::as_str), Some(OK));
+        assert_eq!(states.get("acme2").map(String::as_str), Some(NEEDS_LOGIN));
+        let hb = reg.heartbeat(|_| 0, 0);
+        assert_eq!(
+            hb["list"][0]["providers"],
+            json!([{"id": "acme", "state": "ok"}, {"id": "acme2", "state": "needs_login"}])
+        );
+        // Persisted with the runtime's health; an older file without it loads.
+        let saved: Health =
+            serde_json::from_slice(&std::fs::read(dir.join("runtimes/keys-1/state.json")).unwrap())
+                .unwrap();
+        assert_eq!(saved.providers.len(), 2);
+        let old: Health = serde_json::from_str(r#"{"state":"ok"}"#).unwrap();
+        assert!(old.providers.is_empty());
+
+        // No working key: the check fails, naming each provider, no key.
+        rt.login(&cfg, "api_key", Some("acme"), "ak-revoked-1")
+            .unwrap();
+        reg.check_now("keys-1");
+        let alerts = collect(&mut reg, |_, a| !a.is_empty());
+        assert_eq!(alerts[0].class, LOGIN_FAILED, "{alerts:?}");
+        let m = &alerts[0].message;
+        assert!(m.starts_with("Acme: wrong API key (HTTP 401)"), "{m}");
+        assert!(m.contains("; Acme Two: wrong API key (HTTP 401)"), "{m}");
+        assert!(!m.contains("revoked") && !m.contains("bad-key"), "{m}");
+    }
+
     /// Nearly out (owner msg #6148): a weekly quota at or above 80% sends
     /// one card per runtime per quota window; a new window re-arms it.
     #[test]
@@ -1937,7 +2496,7 @@ exit 2
         // The new login is stored and its check passes: ok, login confirmed.
         let before_login = unix_now() - 1;
         let rt = reg.get("claude-1").unwrap().clone();
-        rt.login(&cfg, "token", "sk-ant-oat01-goodxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx").unwrap();
+        rt.login(&cfg, "token", None, "sk-ant-oat01-goodxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx").unwrap();
         reg.check_now("claude-1");
         collect(&mut reg, |_, a| !a.is_empty());
         let health = &reg.get("claude-1").unwrap().health;
@@ -2025,7 +2584,7 @@ exit 2
         );
         assert!(std::fs::symlink_metadata(home.join(".credentials.json")).is_err());
         // Its login goes to its own folder.
-        two.login(&cfg, "token", "sk-ant-oat01-oat-twoxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx").unwrap();
+        two.login(&cfg, "token", None, "sk-ant-oat01-oat-twoxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx").unwrap();
         assert!(dir.join("claude-2/login/CLAUDE_CODE_OAUTH_TOKEN").is_file());
 
         // A restart loads the same runtimes, with their state.

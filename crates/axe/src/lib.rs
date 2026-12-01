@@ -6,9 +6,9 @@
 pub use axe_core::{
     activity, admission, ask, blob, blob_refs, board, bot, channel, client, config, core, db, doc,
     failure, flow, form, goal, goal_board, harness, housekeeping, log_format, metrics,
-    node_metrics, owner_views, project, remote, repo, retention, routine, rule, run_meta, runtime,
-    runtime_config, runtime_views, schedule, sealed, service, subscription, task_policy, trace,
-    transcribe, url, usage, version,
+    node_metrics, owner_views, project, provider, remote, repo, retention, routine, rule, run_meta,
+    runtime, runtime_config, runtime_views, schedule, sealed, service, subscription, task_policy,
+    trace, transcribe, url, usage, version,
 };
 pub use axe_node::{
     agent_proc, context, dispatch, node_link, run_log, run_workspace, task_inbox, workspace,

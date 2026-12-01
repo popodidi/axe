@@ -28,6 +28,7 @@ pub mod metrics;
 pub mod node_metrics;
 pub mod owner_views;
 pub mod project;
+pub mod provider;
 pub mod remote;
 pub mod repo;
 pub mod retention;

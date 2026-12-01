@@ -2652,6 +2652,10 @@ enum RuntimesCmd {
         /// A login method of its harness (device, token, api_key)
         #[arg(long)]
         method: String,
+        /// With --method api_key: the key is for this provider (deepseek,
+        /// openrouter) instead of the harness's own
+        #[arg(long)]
+        provider: Option<String>,
         /// The bot that sends the owner the form or code
         #[arg(long)]
         bot: String,
@@ -5384,13 +5388,15 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             RuntimesCmd::Login {
                 runtime,
                 method,
+                provider,
                 bot,
             } => {
-                let v: Value = client().send(
-                    "POST",
-                    &format!("/api/runtimes/{runtime}/login"),
-                    json!({"method": method, "bot": bot}),
-                )?;
+                let mut body = json!({"method": method, "bot": bot});
+                if let Some(p) = provider {
+                    body["provider"] = json!(p);
+                }
+                let v: Value =
+                    client().send("POST", &format!("/api/runtimes/{runtime}/login"), body)?;
                 println!("{}", v["text"].as_str().unwrap_or_default());
             }
             RuntimesCmd::Rm { runtime } => {

@@ -7,8 +7,8 @@
 // read the same as in axe-core.
 use axe_core::{
     admission, ask, blob, blob_refs, board, bot, channel, config, core, db, doc, flow, form, goal,
-    harness, metrics, node_metrics, project, remote, repo, routine, rule, run_meta, runtime,
-    runtime_config, schedule, sealed, service, subscription, url, usage, version,
+    harness, metrics, node_metrics, project, provider, remote, repo, routine, rule, run_meta,
+    runtime, runtime_config, schedule, sealed, service, subscription, url, usage, version,
 };
 #[cfg(feature = "telegram")]
 use axe_telegram::telegram;

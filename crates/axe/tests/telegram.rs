@@ -4794,7 +4794,8 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
         spec.target,
         axe::sealed::Target::Runtime {
             runtime: "claude-1".into(),
-            login: "token".into()
+            login: "token".into(),
+            provider: None,
         }
     );
     // The form declares the token's format; a token pasted from a wrapped
@@ -4951,7 +4952,8 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
         form_spec(&json!({ "link": link })).target,
         axe::sealed::Target::Runtime {
             runtime: "claude-2".into(),
-            login: "token".into()
+            login: "token".into(),
+            provider: None,
         }
     );
 
@@ -5831,7 +5833,8 @@ fn runtimes_log_in_first_and_routing_is_view_only() {
         spec.target,
         axe::sealed::Target::Runtime {
             runtime: "claude-1".into(),
-            login: "code".into()
+            login: "code".into(),
+            provider: None,
         }
     );
     let sealed = axe::sealed::seal(&spec, &json!({"secret": "good#state"})).unwrap();
@@ -6270,6 +6273,81 @@ fn runtime_login_from_the_api_sends_the_sealed_form() {
         String::from_utf8_lossy(&o.stderr).contains("has no token login"),
         "{o:?}"
     );
+
+    // A provider key login: the form names the provider, asks for its key
+    // in its format, and only for a harness that takes the provider.
+    rig.srv().ok(&["runtimes", "add", "claude-code"]);
+    wait_for("claude-1 reported", 30, || {
+        rig.srv().ok(&["runtimes", "list"]).contains("claude-1")
+    });
+    let out = rig.srv().ok(&[
+        "runtimes",
+        "login",
+        "claude-1",
+        "--method",
+        "api_key",
+        "--provider",
+        "openrouter",
+        "--bot",
+        "cos",
+    ]);
+    assert!(
+        out.contains("paste your OpenRouter API key (get one at openrouter.ai/keys)"),
+        "{out}"
+    );
+    let mut spec = None;
+    wait_for("the provider form prompt", 20, || {
+        // With two forms open, the prompt has a button per form.
+        spec = rig
+            .sent_to(OWNER)
+            .iter()
+            .filter_map(|p| p["reply_markup"]["keyboard"].as_array().cloned())
+            .flatten()
+            .filter_map(|row| row[0]["web_app"]["url"].as_str().map(String::from))
+            .map(|link| form_spec(&json!({ "link": link })))
+            .find(|s| s.purpose.contains("claude-1"));
+        spec.is_some()
+    });
+    let spec = spec.unwrap();
+    assert_eq!(
+        spec.target,
+        axe::sealed::Target::Runtime {
+            runtime: "claude-1".into(),
+            login: "api_key".into(),
+            provider: Some("openrouter".into()),
+        }
+    );
+    assert_eq!(
+        spec.purpose,
+        "Log in runtime claude-1 (claude-code) with your OpenRouter API key"
+    );
+    let check = spec.fields[0].check.clone().expect("a key check");
+    assert_eq!((check.prefix.as_str(), check.min), ("sk-or-v1-", Some(73)));
+    for (args, want) in [
+        (
+            ["codex-1", "api_key", "deepseek"],
+            "codex runtimes take no provider login",
+        ),
+        (["claude-1", "api_key", "nope"], "unknown provider \"nope\""),
+        (["claude-1", "token", "deepseek"], "is an API key"),
+    ] {
+        let o = rig.srv().run(&[
+            "runtimes",
+            "login",
+            args[0],
+            "--method",
+            args[1],
+            "--provider",
+            args[2],
+            "--bot",
+            "cos",
+        ]);
+        assert!(!o.status.success(), "{o:?}");
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains(want),
+            "{want}: {o:?}"
+        );
+    }
 }
 
 /// A press is checked against the owner first (task 2076, P5): a

@@ -174,7 +174,7 @@ impl crate::core::Axe for State {
         Some(form::buttons(&open, self.cfg.forms.page()))
     }
     fn runtime_login(&self, bot: &str, runtime: &str, method: &str) -> Result<String> {
-        runtime_login(self, bot, runtime, method)
+        runtime_login(self, bot, runtime, method, None)
     }
     fn runtime_add(&self, actor: &db::Actor, harness: &str, bot: Option<&str>) -> Result<String> {
         let v = runtime_add(self, actor, harness, bot)?;
@@ -1965,6 +1965,9 @@ struct RuntimeAddBody {
 #[derive(Deserialize)]
 struct RuntimeLoginBody {
     method: String,
+    /// A provider-table row (`provider.rs`): the login is its API key.
+    #[serde(default)]
+    provider: Option<String>,
     /// The bot that sends the owner the sealed form or the device code.
     bot: String,
 }
@@ -2857,7 +2860,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         }
         ("POST", ["api", "runtimes", name, "login"]) => {
             let b: RuntimeLoginBody = req.json()?;
-            let text = runtime_login(st, &b.bot, name, &b.method)?;
+            let text = runtime_login(st, &b.bot, name, &b.method, b.provider.as_deref())?;
             ok(200, &json!({"runtime": name, "text": text}))
         }
         ("DELETE", ["api", "runtimes", name]) => {
@@ -4421,8 +4424,15 @@ fn sign_form(st: &State, req: &crate::sealed::Request, now: i64) -> Result<form:
 }
 
 /// A login of a node runtime started from the owner's Telegram: a
-/// sealed form for a credential, or the device code the CLI printed.
-fn runtime_login(st: &State, bot: &str, runtime: &str, method: &str) -> Result<String> {
+/// sealed form for a credential, or the device code the CLI printed. With
+/// `provider`, the form asks for that provider's API key.
+fn runtime_login(
+    st: &State,
+    bot: &str,
+    runtime: &str,
+    method: &str,
+    provider: Option<&str>,
+) -> Result<String> {
     let view = crate::runtime::view(&st.admission());
     let harness = view["runtimes"]
         .as_array()
@@ -4430,6 +4440,29 @@ fn runtime_login(st: &State, bot: &str, runtime: &str, method: &str) -> Result<S
         .and_then(|r| r["harness"].as_str())
         .with_context(|| format!("the node reports no runtime {runtime}"))?
         .to_string();
+    if let Some(id) = provider {
+        let p = crate::runtime::login_provider(&harness, id)
+            .with_context(|| format!("runtime {runtime}"))?;
+        if method != "api_key" {
+            bail!("a {id} login is an API key (--method api_key), not {method}");
+        }
+        let label = format!("{} API key", p.label);
+        login_form(st, bot, runtime, &harness, method, Some(p), &label)?;
+        return Ok(format!(
+            "Sealed form sent for runtime {runtime}: tap \"Open sealed form\" and paste your {} \
+             API key (get one at {}).",
+            p.label, p.console
+        ));
+    }
+    if crate::harness::get(&harness).is_some_and(|h| h.accumulates()) {
+        bail!(
+            "runtime {runtime} ({harness}) logs in per provider: name one with --provider ({})",
+            crate::provider::of_harness(&harness)
+                .map(|p| p.id)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     let Some((_, _, label)) = crate::runtime::login_methods(&harness)
         .iter()
         .find(|(m, _, _)| *m == method)
@@ -4457,6 +4490,7 @@ fn runtime_login(st: &State, bot: &str, runtime: &str, method: &str) -> Result<S
             runtime,
             &harness,
             "code",
+            None,
             "code from the sign-in page",
         )?;
         return Ok(format!(
@@ -4464,26 +4498,34 @@ fn runtime_login(st: &State, bot: &str, runtime: &str, method: &str) -> Result<S
              the code the page shows into the sealed form ({sent}).\n\n{output}"
         ));
     }
-    login_form(st, bot, runtime, &harness, method, label)?;
+    login_form(st, bot, runtime, &harness, method, None, label)?;
     Ok(format!(
         "Sealed form sent for runtime {runtime}: tap \"Open sealed form\"."
     ))
 }
 
-/// Sends the owner a sealed form for runtime `runtime`'s `login` value.
+/// Sends the owner a sealed form for runtime `runtime`'s `login` value
+/// (with `provider`, that provider's API key).
 fn login_form(
     st: &State,
     bot: &str,
     runtime: &str,
     harness: &str,
     login: &str,
+    provider: Option<&crate::provider::Provider>,
     label: &str,
 ) -> Result<&'static str> {
+    let check = match provider {
+        Some(p) => Some(p.check()),
+        None => crate::runtime::login_check(harness, login),
+    };
+    let article = if provider.is_some() { "your" } else { "a" };
     let req = crate::sealed::Request {
-        purpose: format!("Log in runtime {runtime} ({harness}) with a {label}"),
+        purpose: format!("Log in runtime {runtime} ({harness}) with {article} {label}"),
         target: crate::sealed::Target::Runtime {
             runtime: runtime.into(),
             login: login.into(),
+            provider: provider.map(|p| p.id.to_string()),
         },
         fields: vec![crate::sealed::Field {
             name: "secret".into(),
@@ -4493,7 +4535,7 @@ fn login_form(
             max: None,
             choices: vec![],
             env: None,
-            check: crate::runtime::login_check(harness, login),
+            check,
         }],
         ttl: None,
         from: "/runtimes".into(),

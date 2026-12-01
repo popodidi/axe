@@ -11,6 +11,25 @@ pub const DEFAULT_AGENT: &str = "claude";
 
 use crate::log_format::LogFormat;
 
+/// Who serves a harness's models ([`crate::provider`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Providers {
+    /// One provider (`anthropic`), logged in by [`Harness::logins`]; with an
+    /// endpoint shape, also by the key of one provider-table row that
+    /// serves it. One login at a time: a login replaces the last.
+    Fixed(&'static str, Option<Endpoint>),
+    /// The provider-table rows that list the harness, one key each: logins
+    /// accumulate, one per provider.
+    Table,
+}
+
+/// An API shape a provider-table row serves ([`crate::provider::Provider`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Endpoint {
+    /// Anthropic Messages ([`crate::provider::Provider::anthropic_url`]).
+    Anthropic,
+}
+
 #[derive(Debug)]
 pub struct Harness {
     /// The name rules, runtimes and agents use (`claude-code`).
@@ -33,8 +52,15 @@ pub struct Harness {
     /// How a run gets its session id: `preset` (axe passes a UUID as
     /// `{session_id}`) or `jsonl:<key>` (read from the CLI's JSON lines).
     pub session: &'static str,
-    /// The CLI's login directory variable and its default directory.
-    pub login_var: (&'static str, &'static str),
+    /// The CLI's login directory variables, each with the subdirectory of
+    /// a runtime's own login directory it points at (`""`: that directory).
+    /// A runtime on the CLI's default login sets none of them.
+    pub login_env: &'static [(&'static str, &'static str)],
+    /// The CLI's own default login directory, which a runtime with no
+    /// `login_dir` adopts in place.
+    pub default_login: &'static str,
+    /// Who serves its models, and so how its logins add up.
+    pub providers: Providers,
     /// Exits 0 while logged in.
     pub probe: &'static [&'static str],
     /// How a runtime can be logged in from a sealed form or a relayed
@@ -95,7 +121,11 @@ pub const HARNESSES: &[Harness] = &[
             "{prompt}",
         ],
         session: "preset",
-        login_var: ("CLAUDE_CONFIG_DIR", "~/.claude"),
+        login_env: &[("CLAUDE_CONFIG_DIR", "")],
+        default_login: "~/.claude",
+        // Anthropic by its own logins, or one provider-table row through
+        // the provider's Anthropic-Messages endpoint (`Runtime::env`).
+        providers: Providers::Fixed("anthropic", Some(Endpoint::Anthropic)),
         probe: &["claude", "auth", "status"],
         // `claude auth login` prints a claude.ai URL and reads the code the
         // page shows from stdin (relayed from a sealed form); Claude Code
@@ -173,7 +203,9 @@ pub const HARNESSES: &[Harness] = &[
             "{prompt}",
         ],
         session: "jsonl:thread_id",
-        login_var: ("CODEX_HOME", "~/.codex"),
+        login_env: &[("CODEX_HOME", "")],
+        default_login: "~/.codex",
+        providers: Providers::Fixed("openai", None),
         probe: &["codex", "login", "status"],
         // `codex login --with-api-key` reads the key on stdin;
         // `codex login --device-auth` prints a URL and a code.
@@ -205,10 +237,60 @@ pub const HARNESSES: &[Harness] = &[
     },
 ];
 
+impl Harness {
+    /// Whether a runtime of this harness can hold a key login for `p`.
+    pub fn takes_provider(&self, p: &crate::provider::Provider) -> bool {
+        p.tools.contains(&self.name)
+            && match self.providers {
+                Providers::Table => true,
+                Providers::Fixed(_, Some(Endpoint::Anthropic)) => p.anthropic_url.is_some(),
+                Providers::Fixed(_, None) => false,
+            }
+    }
+
+    /// Whether logins accumulate, one per provider ([`Providers::Table`]).
+    pub fn accumulates(&self) -> bool {
+        self.providers == Providers::Table
+    }
+}
+
 /// The harness named `name`.
 pub fn get(name: &str) -> Option<&'static Harness> {
-    HARNESSES.iter().find(|h| h.name == name)
+    HARNESSES
+        .iter()
+        .chain(TEST_HARNESSES)
+        .find(|h| h.name == name)
 }
+
+/// Rows only this crate's tests know: a harness that takes the provider
+/// table (logins accumulate), before a real one ships.
+#[cfg(not(test))]
+const TEST_HARNESSES: &[Harness] = &[];
+#[cfg(test)]
+const TEST_HARNESSES: &[Harness] = &[Harness {
+    name: "keys-test",
+    display: "Keys",
+    bin: "keys-test",
+    name_prefix: "keys",
+    agent: "keys-test",
+    launch: &["keys-test", "{prompt}"],
+    resume: &["keys-test", "{session_id}", "{prompt}"],
+    session: "preset",
+    login_env: &[("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data")],
+    default_login: "~/.keys-test",
+    providers: Providers::Table,
+    probe: &[],
+    logins: &[("api_key", None, "API key")],
+    login_checks: &[],
+    stdin_login: &[],
+    device_login: (&[], false),
+    shared: &[],
+    bot_args: &[],
+    model_args: &["-m", "{model}"],
+    effort_args: &[],
+    log: LogFormat::Codex,
+    inbox_hook: false,
+}];
 
 /// The harness whose CLI binary is `bin` (a file name).
 pub fn by_bin(bin: &str) -> Option<&'static Harness> {
@@ -257,9 +339,23 @@ mod tests {
                 "{n}: resume takes {{session_id}}"
             );
             assert!(
-                !h.login_var.0.is_empty() && !h.login_var.1.is_empty(),
+                !h.login_env.is_empty() && !h.default_login.is_empty(),
                 "{n}"
             );
+            for (var, sub) in h.login_env {
+                assert!(
+                    crate::sealed::check_env_name(var).is_err(),
+                    "{n}: {var} is reserved"
+                );
+                assert!(
+                    var.chars().all(|c| c.is_ascii_uppercase() || c == '_'),
+                    "{n}: {var}"
+                );
+                assert!(!sub.starts_with('/') && !sub.contains(".."), "{n}: {sub}");
+            }
+            if let Providers::Fixed(_, None) = h.providers {
+                assert_eq!(crate::provider::of_harness(n).count(), 0, "{n}");
+            }
             assert_eq!(h.probe.first(), Some(&h.bin), "{n}: probe runs the CLI");
             assert!(h.probe.len() > 1, "{n}: probe");
             assert!(!h.logins.is_empty(), "{n}: logins");

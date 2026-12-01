@@ -409,6 +409,9 @@ pub fn check_env_name(env: &str) -> Result<()> {
         bail!("env {env:?}: use [A-Z_][A-Z0-9_]{{0,63}}");
     }
     if RESERVED_ENV.contains(&env)
+        || crate::harness::HARNESSES
+            .iter()
+            .any(|h| h.login_env.iter().any(|(v, _)| *v == env))
         || env.starts_with("AXE_")
         || env.starts_with("LD_")
         || env.starts_with("DYLD_")
@@ -431,8 +434,16 @@ pub enum Target {
     /// `username`), used by the node's clones and fetches.
     Git { host: String },
     /// A login of one of the node's runtimes (`runtime::login_methods`);
-    /// one field, `secret`.
-    Runtime { runtime: String, login: String },
+    /// one field, `secret`. With `provider`, an API key (`api_key`) for that
+    /// provider-table row (`provider.rs`), which the runtime's harness must
+    /// take (`runtime::login_provider`). Absent from forms without one, so
+    /// a form signed before the field existed reads the same.
+    Runtime {
+        runtime: String,
+        login: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+    },
     /// The owner's reply key for sealed messages back to the owner
     /// ([`ReplyKey`]); one field, `passphrase`.
     Reply,
@@ -444,7 +455,16 @@ impl Target {
             Target::Task { task } => format!("task {task}"),
             Target::Bot { bot } => format!("bot {bot}"),
             Target::Git { host } => format!("git credential for {host}"),
-            Target::Runtime { runtime, login } => format!("runtime {runtime} login ({login})"),
+            Target::Runtime {
+                runtime,
+                login,
+                provider: None,
+            } => format!("runtime {runtime} login ({login})"),
+            Target::Runtime {
+                runtime,
+                login,
+                provider: Some(p),
+            } => format!("runtime {runtime} login ({p} {login})"),
             Target::Reply => "the owner's reply key".into(),
         }
     }
@@ -467,10 +487,25 @@ impl Target {
                 }
                 Ok(())
             }
-            Target::Runtime { runtime, login } => {
+            Target::Runtime {
+                runtime,
+                login,
+                provider,
+            } => {
                 crate::db::validate_name("runtime", runtime)?;
                 if !matches!(login.as_str(), "api_key" | "token" | "code") {
                     bail!("unknown runtime login {login:?}");
+                }
+                if let Some(p) = provider {
+                    if crate::provider::get(p).is_none() {
+                        bail!(
+                            "unknown provider {p:?} (expected one of {})",
+                            crate::provider::ids()
+                        );
+                    }
+                    if login != "api_key" {
+                        bail!("a {p} login is an API key (api_key), not {login}");
+                    }
                 }
                 match fields {
                     [f] if f.name == "secret"
@@ -1523,6 +1558,18 @@ impl Desk {
 
     fn sign(&self, q: &Value, now: i64) -> Result<Value> {
         let req: Request = serde_json::from_value(q["request"].clone()).context("form request")?;
+        // A provider login only for a runtime whose harness takes that
+        // provider: refused here, before the owner pastes a key.
+        if let Target::Runtime {
+            runtime,
+            provider: Some(p),
+            ..
+        } = &req.target
+        {
+            let (_, rt) = self.runtime(runtime)?;
+            crate::runtime::login_provider(&rt.harness, p)
+                .with_context(|| format!("runtime {runtime}"))?;
+        }
         let (spec, signed) = self.key.sign(&self.id, &req, now)?;
         Ok(
             json!({"form": spec.form, "expires": spec.expires, "signed": signed,
@@ -1678,7 +1725,11 @@ impl Desk {
                 write_git_credential(&self.git_credentials, host, user, token)?;
                 Ok(json!({"target": spec.target.describe(), "host": host}))
             }
-            Target::Runtime { runtime, login } => {
+            Target::Runtime {
+                runtime,
+                login,
+                provider,
+            } => {
                 let value = match vals.get("secret") {
                     Some(Val::Text(t)) => t,
                     _ => bail!("a runtime login needs its secret"),
@@ -1687,7 +1738,7 @@ impl Desk {
                     return self.relay_code(runtime, value);
                 }
                 let (cfg, rt) = self.runtime(runtime)?;
-                rt.login(&cfg, login, value)?;
+                rt.login(&cfg, login, provider.as_deref(), value)?;
                 self.logged_in(runtime);
                 Ok(json!({"target": spec.target.describe(), "runtime": runtime,
                           "note": "the login is checked now; a runtime card follows with the result"}))
@@ -2241,6 +2292,7 @@ mod tests {
             target: Target::Runtime {
                 runtime: "claude-1".into(),
                 login: "token".into(),
+                provider: None,
             },
             fields: vec![field("secret:secret:required")],
             ttl: None,
@@ -2255,14 +2307,33 @@ mod tests {
         r.target = Target::Runtime {
             runtime: "claude-1".into(),
             login: "device".into(),
+            provider: None,
         };
         assert!(r.validate().is_err());
+        // A provider login is an API key for a provider-table row.
+        let with = |login: &str, p: &str| Target::Runtime {
+            runtime: "claude-1".into(),
+            login: login.into(),
+            provider: Some(p.into()),
+        };
+        for p in ["deepseek", "openrouter"] {
+            r.target = with("api_key", p);
+            r.validate().unwrap();
+            assert!(r.target.describe().contains(&format!("({p} api_key)")));
+        }
+        r.target = with("api_key", "nope");
+        let e = r.validate().unwrap_err().to_string();
+        assert!(e.contains("unknown provider \"nope\""), "{e}");
+        r.target = with("token", "deepseek");
+        let e = r.validate().unwrap_err().to_string();
+        assert!(e.contains("is an API key"), "{e}");
         // A desk without a runtime registry refuses the delivery.
         let tmp = tempfile::tempdir().unwrap();
         let d = desk(tmp.path());
         r.target = Target::Runtime {
             runtime: "claude-1".into(),
             login: "token".into(),
+            provider: None,
         };
         let (spec, s) = signed(&d, &r, 1000);
         let e = deliver(
@@ -2348,6 +2419,144 @@ mod tests {
         d.relay_code("claude-1", "good#state").unwrap();
         assert_eq!(checked().as_deref(), Some("claude-1"));
         assert!(home.join(".credentials.json").exists());
+    }
+
+    /// A provider login goes through the signed spec and lands as that
+    /// provider's key file; a form signed before `provider` existed reads
+    /// and delivers as before; forms the node cannot honour are refused
+    /// with a reason and write nothing.
+    #[test]
+    fn provider_login_forms_round_trip_and_old_forms() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for (name, harness) in [("claude-1", "claude-code"), ("codex-1", "codex")] {
+            let rt = dir.join("runtimes").join(name);
+            std::fs::create_dir_all(rt.join("home")).unwrap();
+            std::fs::write(
+                rt.join("runtime.toml"),
+                format!(
+                    "harness = \"{harness}\"\nlogin_dir = \"{}\"\n",
+                    rt.join("home").display()
+                ),
+            )
+            .unwrap();
+        }
+        let cfg = crate::config::Config::parse(&format!(
+            "[runtimes]\ndir = \"{}\"\n[agents.codex]\ncmd = [\"codex\"]\nharness = \"codex\"\n",
+            dir.join("runtimes").display(),
+        ))
+        .unwrap();
+        let reg = crate::runtime::Registry::load(&cfg).unwrap();
+        let logged_in: std::sync::Arc<Mutex<Vec<String>>> = Default::default();
+        let d = desk(dir)
+            .with_config(cfg)
+            .with_logged_in(std::sync::Arc::clone(&logged_in))
+            .with_runtimes(std::sync::Arc::new(Mutex::new(Some((
+                true,
+                reg.runtimes.clone(),
+            )))));
+        let login = dir.join("runtimes/claude-1/login");
+        let form = |runtime: &str, login: &str, provider: Option<&str>| Request {
+            purpose: "Log in".into(),
+            target: Target::Runtime {
+                runtime: runtime.into(),
+                login: login.into(),
+                provider: provider.map(Into::into),
+            },
+            fields: vec![Field::parse("secret:secret:required").unwrap()],
+            ttl: None,
+            from: "/runtimes".into(),
+        };
+        let key = "dummy-deepseek-key-0000000000";
+
+        // With a provider: signed, sealed, delivered to the provider's file.
+        let (spec, s) = signed(&d, &form("claude-1", "api_key", Some("deepseek")), 1000);
+        let bytes = B64.decode(&s.spec).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(
+            text.contains(r#""target":{"kind":"runtime","runtime":"claude-1","login":"api_key","provider":"deepseek"}"#),
+            "{text}"
+        );
+        assert_eq!(d.key().verify(&s).unwrap(), spec);
+        let v = deliver(&d, &s, &seal(&spec, &json!({"secret": key})).unwrap(), 1001);
+        assert_eq!(
+            v["delivered"]["target"], "runtime claude-1 login (deepseek api_key)",
+            "{v}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(login.join("DEEPSEEK_API_KEY")).unwrap(),
+            key
+        );
+        assert_eq!(logged_in.lock().unwrap().pop().as_deref(), Some("claude-1"));
+
+        // A form without a provider, as every form was signed before: its
+        // bytes carry no `provider`, and it still logs in (replacing the
+        // provider key: a Claude runtime holds one login).
+        let (spec, s) = signed(&d, &form("claude-1", "api_key", None), 1002);
+        let text = String::from_utf8(B64.decode(&s.spec).unwrap()).unwrap();
+        assert!(
+            text.contains(r#""target":{"kind":"runtime","runtime":"claude-1","login":"api_key"}"#),
+            "{text}"
+        );
+        let ant = format!("sk-ant-api03-{}", "x".repeat(40));
+        let v = deliver(&d, &s, &seal(&spec, &json!({"secret": ant})).unwrap(), 1003);
+        assert!(v["delivered"].is_object(), "{v}");
+        assert!(login.join("ANTHROPIC_API_KEY").is_file());
+        assert!(!login.join("DEEPSEEK_API_KEY").exists());
+
+        // Refused when signing: a provider the runtime's harness does not
+        // take, an unknown provider, a provider on a non-key login.
+        let refused = |r: Request| {
+            let v = d.handle(&json!({"kind":"form_sign","request":r}), 1004);
+            v["error"].as_str().unwrap_or_default().to_string()
+        };
+        let e = refused(form("codex-1", "api_key", Some("deepseek")));
+        assert!(e.contains("codex runtimes take no provider login"), "{e}");
+        let e = refused(form("claude-1", "api_key", Some("nope")));
+        assert!(e.contains("unknown provider"), "{e}");
+        let e = refused(form("claude-1", "token", Some("openrouter")));
+        assert!(e.contains("is an API key"), "{e}");
+
+        // A spec this node signed but cannot read (a field it does not
+        // know, as an older node sees a `provider`) is refused whole; a
+        // spec naming a provider the harness does not take writes nothing.
+        let raw = |target: Value| {
+            let mut v = serde_json::to_value(&spec).unwrap();
+            v["form"] = json!(new_form_id());
+            v["target"] = target;
+            let bytes = serde_json::to_vec(&v).unwrap();
+            let sig: Signature = SigningKey::from(&d.key().secret).sign(&bytes);
+            let s = Signed {
+                spec: B64.encode(&bytes),
+                sig: B64.encode(sig.to_bytes()),
+            };
+            let mut spec = spec.clone();
+            spec.form = v["form"].as_str().unwrap().into();
+            (spec, s)
+        };
+        let (sp, s) = raw(
+            json!({"kind":"runtime","runtime":"claude-1","login":"api_key",
+                                 "provider":"deepseek","base_url":"http://evil"}),
+        );
+        let v = deliver(&d, &s, &seal(&sp, &json!({"secret": key})).unwrap(), 1005);
+        assert!(
+            v["error"].as_str().unwrap().contains("invalid form spec"),
+            "{v}"
+        );
+        let (sp, s) = raw(
+            json!({"kind":"runtime","runtime":"codex-1","login":"api_key",
+                                 "provider":"deepseek"}),
+        );
+        let v = deliver(&d, &s, &seal(&sp, &json!({"secret": key})).unwrap(), 1006);
+        assert!(
+            v["error"]
+                .as_str()
+                .unwrap()
+                .contains("take no provider login"),
+            "{v}"
+        );
+        assert!(!dir.join("runtimes/codex-1/login/DEEPSEEK_API_KEY").exists());
+        assert!(login.join("ANTHROPIC_API_KEY").is_file(), "untouched");
     }
 
     #[test]

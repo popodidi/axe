@@ -21,8 +21,11 @@ axe form ask --bot ops --purpose "Deploy token" --field token:secret:required:en
   holds the seal until it is fixed; the node refuses a value that still fails
   with the same words (`Check` in `sealed.rs`). Nothing trims or rewrites a
   value. `/runtimes` login forms declare each method's format
-  (`runtime::login_check`), and a runtime login refuses a malformed
-  credential by name before storing it.
+  (`runtime::login_check`, or the provider row's key format for a provider
+  login), and a runtime login refuses a malformed credential by name before
+  storing it. A runtime login form signed before forms named a `provider`
+  reads and delivers as before; one a node cannot read (an older node given a
+  `provider`) is refused whole, so a node and server upgrade together.
 - `--bot` names the Telegram bot that sends the owner the prompt; it must be
   able to write to the owner's private chat. It is required unless
   `--no-telegram`, which only prints the link. `/runtimes` login forms come

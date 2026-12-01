@@ -602,6 +602,8 @@ fn the_heartbeat_carries_state_and_quota_but_no_login_or_secret() {
         "until",
         "last_failure",
         "quota",
+        // Provider key logins: ids and states, never a key.
+        "providers",
         "in_use",
         // The agent template, whether it adopts the CLI's default login and
         // whether it waits for its first login: names and flags, so the
