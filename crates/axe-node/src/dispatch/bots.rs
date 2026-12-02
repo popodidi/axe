@@ -97,11 +97,35 @@ pub fn transcribe_voices(
         .collect()
 }
 
+/// The tools a bot's Antigravity agent may use. An agent file without
+/// `tools` gets none of the shell or file tools, so a bot could not run
+/// `axe`. Every name is one agy's `init.tools` reports
+/// (`crates/axe/tests/fixtures/antigravity/antigravity-run.jsonl`): an
+/// unmapped name may hang the process
+/// (https://antigravity.google/docs/subagents/).
+pub const BOT_AGENT_TOOLS: &[&str] = &[
+    "run_command",
+    "command_status",
+    "view_file",
+    "write_to_file",
+    "replace_file_content",
+    "grep_search",
+    "find_by_name",
+    "list_dir",
+    "search_web",
+    "read_url_content",
+];
+
 /// Writes bot `bot`'s system prompt as custom agent `name` at `path`
-/// (https://antigravity.google/docs/cli/commands/agents/: YAML `name` and
-/// `description`, then the prompt), when it changed.
+/// (https://antigravity.google/docs/cli/commands/agents/: YAML `name`,
+/// `description` and `tools`, then the prompt), when it changed.
 pub fn write_bot_agent(path: &Path, name: &str, bot: &str, system: &str) -> Result<()> {
-    let text = format!("---\nname: {name}\ndescription: axe bot {bot}\n---\n\n{system}");
+    let tools: String = BOT_AGENT_TOOLS
+        .iter()
+        .map(|t| format!("  - {t}\n"))
+        .collect();
+    let text =
+        format!("---\nname: {name}\ndescription: axe bot {bot}\ntools:\n{tools}---\n\n{system}");
     if std::fs::read_to_string(path).ok().as_deref() == Some(text.as_str()) {
         return Ok(());
     }

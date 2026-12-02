@@ -249,8 +249,8 @@ fn parses_antigravity_conversation_id() {
 }
 
 /// A bot on Antigravity gets its system prompt as a custom agent file
-/// (https://antigravity.google/docs/cli/commands/agents/), rewritten only
-/// when it changed.
+/// (https://antigravity.google/docs/cli/commands/agents/) with the shell and
+/// file tools, rewritten only when it changed.
 #[test]
 fn a_bot_system_prompt_is_an_antigravity_agent_file() {
     let d = tempfile::tempdir().unwrap();
@@ -258,8 +258,21 @@ fn a_bot_system_prompt_is_an_antigravity_agent_file() {
     axe::dispatch::write_bot_agent(&path, "axe-os", "os", "You are os.\n").unwrap();
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
-        "---\nname: axe-os\ndescription: axe bot os\n---\n\nYou are os.\n"
+        "---\nname: axe-os\ndescription: axe bot os\ntools:\n  - run_command\n  - command_status\n  \
+         - view_file\n  - write_to_file\n  - replace_file_content\n  - grep_search\n  \
+         - find_by_name\n  - list_dir\n  - search_web\n  - read_url_content\n---\n\nYou are os.\n"
     );
+    // Every tool is one agy reports; an unmapped name may hang it.
+    let init = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/antigravity/antigravity-run.jsonl"),
+    )
+    .unwrap();
+    let init: serde_json::Value = serde_json::from_str(init.lines().next().unwrap()).unwrap();
+    let reported = init["init"]["tools"].as_array().unwrap();
+    for t in axe::dispatch::BOT_AGENT_TOOLS {
+        assert!(reported.iter().any(|r| r == t), "{t} not in init.tools");
+    }
     let before = std::fs::metadata(&path).unwrap().modified().unwrap();
     axe::dispatch::write_bot_agent(&path, "axe-os", "os", "You are os.\n").unwrap();
     assert_eq!(
