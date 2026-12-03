@@ -216,9 +216,11 @@ commands. `/node` is the node's latest sample, the same for every bot
 budget-style bars, runs by kind, one versions line; no quote block). Which bot runs and its services
 and schedules stay in that bot's `/status`, so the two never repeat.
 `/web` replies in the owner's private chat with a one-time web login link, only with `[telegram] web_login = true` (off by default, for Telegram-only installs; `Gateway::web_reply` in `telegram.rs`, the key in `config.rs`). The same key gates every other portal link Telegram shows (view links, board goal and task links, a form's task): `Gateway::new` drops the public URL when it is off.
-`[telegram] thinking_status = true` (off by default, task 2528, store doc
-`harvis/research/20261203-telegram-rich-entities.md`) adds a status line next to
-`typing`. In a private chat it is a `sendRichMessageDraft` of one
+A status line next to `typing` is the only waking/working UX (task 2528,
+store doc `harvis/research/20261203-telegram-rich-entities.md`; always on
+since task 2587, owner msg #7108: the `thinking_status` flag and the 👀 ack
+reaction are gone, the key still loads and is ignored, `Telegram::warnings`
+in `config.rs`). In a private chat it is a `sendRichMessageDraft` of one
 `<tg-thinking>WORD</tg-thinking>` block (owner msgs #6913-#6931: no phases
 and no spinner, as a 0.5 s spinner felt slow; the word changes at random
 every 8 s, Claude CLI style; `THINKING_WORDS`). With `[telegram]
@@ -238,9 +240,9 @@ reply to the owner's message or the pressed card, recorded with flags
 built in, not left to the prompt; `TgBot::trace`). The Bot API has no way to
 keep or finalize a draft: a draft is a 30-second preview, persisted only by a
 real `sendMessage`. The server adds it, so the
-model writes no markup. With the flag on the server sets no 👀 ack reaction
-in any chat (task 2535): the status line is the ack, and emoji reactions are
-left for the bot's real replies.
+model writes no markup. The server sets no ack reaction in any chat (task
+2535): the status line is the ack, and emoji reactions are left for the
+bot's real replies.
 
 ### Board
 

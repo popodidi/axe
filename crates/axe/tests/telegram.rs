@@ -710,16 +710,9 @@ fn sender_filter_matrix_drops_everything_but_the_owner() {
         .iter()
         .all(|w| w.message.as_ref().is_none_or(|m| m.text.is_empty())));
 
-    // Accepted messages are acknowledged with 👀 and typing; drops are not.
-    let reactions = rig.stub.calls("setMessageReaction");
-    let acked: Vec<i64> = reactions
-        .iter()
-        .map(|c| c.params["message_id"].as_i64().unwrap())
-        .collect();
-    assert_eq!(acked, [15, 16]);
-    assert!(reactions
-        .iter()
-        .all(|c| c.params["reaction"] == json!([{"type":"emoji","emoji":"👀"}])));
+    // Accepted messages are acknowledged with typing (and the status
+    // line), never a reaction; drops are not.
+    assert!(rig.stub.calls("setMessageReaction").is_empty());
     let typing = rig.stub.calls("sendChatAction");
     assert_eq!(typing.len(), 2);
     assert!(typing
@@ -984,32 +977,8 @@ fn start_run(rig: &Rig) -> (rusqlite::Connection, i64) {
 }
 
 #[test]
-fn thinking_status_off_sends_typing_only() {
+fn thinking_line_streams_a_draft_until_the_bot_replies() {
     let rig = Rig::new();
-    rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
-    rig.stub.wait_confirmed(30);
-    let _run = start_run(&rig);
-    wait_for("typing refreshes", 30, || {
-        rig.stub.calls("sendChatAction").len() >= 3
-    });
-    // Today's calls, unchanged: the exact typing payload and no draft.
-    for c in rig.stub.calls("sendChatAction") {
-        assert_eq!(c.params, json!({"chat_id": OWNER, "action": "typing"}));
-    }
-    assert!(rig.stub.calls("sendRichMessageDraft").is_empty());
-    assert!(rig.stub.calls("sendMessageDraft").is_empty());
-    // The 👀 ack, as today.
-    let acks = rig.stub.calls("setMessageReaction");
-    assert_eq!(acks.len(), 1);
-    assert_eq!(
-        acks[0].params,
-        json!({"chat_id": OWNER, "message_id": 50, "reaction": [{"type":"emoji","emoji":"👀"}]})
-    );
-}
-
-#[test]
-fn thinking_status_on_streams_a_thinking_draft_until_the_bot_replies() {
-    let rig = Rig::with("thinking_status = true");
     let drafts = || rig.stub.calls("sendRichMessageDraft");
     let draft =
         |html: &str| json!({"chat_id": OWNER, "draft_id": 1, "rich_message": {"html": html}});
@@ -1074,7 +1043,7 @@ fn thinking_status_on_streams_a_thinking_draft_until_the_bot_replies() {
             .any(|c| c.params["chat_id"] == GROUP)
     });
     assert!(drafts().iter().all(|c| c.params["chat_id"] == OWNER));
-    // The status line replaces the 👀 ack, in every chat (task 2535).
+    // No ack reaction in any chat (task 2587).
     assert!(rig.stub.calls("setMessageReaction").is_empty());
     bot::finish(
         &conn,
@@ -1089,8 +1058,8 @@ fn thinking_status_on_streams_a_thinking_draft_until_the_bot_replies() {
 }
 
 #[test]
-fn thinking_status_line_stops_when_a_silent_run_ends_and_pauses_after_a_429() {
-    let rig = Rig::with("thinking_status = true");
+fn thinking_line_stops_when_a_silent_run_ends_and_pauses_after_a_429() {
+    let rig = Rig::new();
     let drafts = || rig.stub.calls("sendRichMessageDraft");
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
@@ -1139,8 +1108,8 @@ fn traces(rig: &Rig) -> Vec<Value> {
 }
 
 #[test]
-fn thinking_status_silent_run_leaves_one_trace_in_reply_to_the_owner() {
-    let rig = Rig::with("thinking_status = true");
+fn thinking_line_silent_run_leaves_one_trace_in_reply_to_the_owner() {
+    let rig = Rig::new();
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
     wait_for("status line", 20, || {
@@ -1173,8 +1142,8 @@ fn thinking_status_silent_run_leaves_one_trace_in_reply_to_the_owner() {
 }
 
 #[test]
-fn thinking_status_run_that_only_edited_a_card_leaves_a_trace() {
-    let rig = Rig::with("thinking_status = true");
+fn thinking_line_run_that_only_edited_a_card_leaves_a_trace() {
+    let rig = Rig::new();
     rig.tg_ok(&["send", "card"]);
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "tick it"));
     rig.stub.wait_confirmed(30);
@@ -1189,8 +1158,8 @@ fn thinking_status_run_that_only_edited_a_card_leaves_a_trace() {
 }
 
 #[test]
-fn thinking_status_run_that_replied_leaves_no_trace() {
-    let rig = Rig::with("thinking_status = true");
+fn thinking_line_run_that_replied_leaves_no_trace() {
+    let rig = Rig::new();
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
     let (conn, run) = start_run(&rig);
@@ -1207,22 +1176,8 @@ fn thinking_status_run_that_replied_leaves_no_trace() {
 }
 
 #[test]
-fn thinking_status_off_silent_run_leaves_no_trace() {
-    let rig = Rig::new();
-    rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
-    rig.stub.wait_confirmed(30);
-    let (conn, run) = start_run(&rig);
-    wait_for("the live run's typing", 20, || {
-        rig.stub.calls("sendChatAction").len() >= 2
-    });
-    end_run(&conn, run);
-    std::thread::sleep(Duration::from_secs(4));
-    assert!(rig.sent_to(OWNER).is_empty(), "{:?}", rig.sent_to(OWNER));
-}
-
-#[test]
 fn thinking_activity_adds_the_runs_activity_in_italic_on_a_second_line() {
-    let rig = Rig::with("thinking_status = true\nthinking_activity = true");
+    let rig = Rig::with("thinking_activity = true");
     let drafts = || rig.stub.calls("sendRichMessageDraft");
     let html = |c: &Call| {
         c.params["rich_message"]["html"]
@@ -1289,7 +1244,7 @@ fn thinking_activity_adds_the_runs_activity_in_italic_on_a_second_line() {
 
 #[test]
 fn thinking_activity_spinner_turns_every_second_and_holds_after_a_429() {
-    let rig = Rig::with("thinking_status = true\nthinking_activity = true");
+    let rig = Rig::with("thinking_activity = true");
     let drafts = || rig.stub.calls("sendRichMessageDraft");
     let frame = |c: &Call| {
         let h = c.params["rich_message"]["html"].as_str().unwrap();
@@ -1350,8 +1305,8 @@ fn thinking_activity_spinner_turns_every_second_and_holds_after_a_429() {
 }
 
 #[test]
-fn thinking_status_on_adds_no_ack_even_when_the_draft_fails() {
-    let rig = Rig::with("thinking_status = true");
+fn thinking_line_adds_no_ack_even_when_the_draft_fails() {
+    let rig = Rig::new();
     rig.send_faults("sendRichMessageDraft", &[SendFault::Status(400)]);
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
@@ -1629,11 +1584,7 @@ fn offset_advances_only_after_commit_and_redelivery_dedupes_across_restart() {
         })
     });
     assert_eq!(rig.inbound().len(), 2, "each message is stored once");
-    assert_eq!(
-        rig.stub.calls("setMessageReaction").len(),
-        2,
-        "no second ack"
-    );
+    assert_eq!(rig.stub.calls("sendChatAction").len(), 2, "no second ack");
 }
 
 /// A voice message reaches the bot's run as a marked transcript: the node
@@ -2135,8 +2086,9 @@ fn bursts_media_groups_and_quick_edits_share_one_due_time() {
         "l83",
         "largest size kept"
     );
-    // The edit is acknowledged with typing only.
-    assert_eq!(rig.stub.calls("setMessageReaction").len(), 5);
+    // Each is acknowledged with typing, the edit too; never a reaction.
+    assert_eq!(rig.stub.calls("sendChatAction").len(), 6);
+    assert!(rig.stub.calls("setMessageReaction").is_empty());
 
     // The rule itself (3 s quiet, 15 s cap), with a controlled clock.
     let dir = tempfile::tempdir().unwrap();
@@ -2423,6 +2375,17 @@ fn telegram_config_is_validated() {
     let w = t.warnings();
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(w[0].contains("web_url is ignored"), "{}", w[0]);
+    // The retired thinking_status (the status line is always on) still
+    // loads, either value, with a warning.
+    for v in ["true", "false"] {
+        let t = Config::parse(&base(&format!("thinking_status = {v}\n")))
+            .unwrap()
+            .telegram
+            .unwrap();
+        let w = t.warnings();
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].contains("thinking_status is ignored"), "{}", w[0]);
+    }
     assert!(
         Config::parse("").unwrap().telegram.is_none(),
         "disabled when absent"

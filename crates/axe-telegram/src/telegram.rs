@@ -51,8 +51,7 @@ pub const DOWNLOAD_LIMIT: u64 = 20 * 1024 * 1024;
 const TOAST_LIMIT: usize = 200;
 /// `typing` lasts 5 s or less; a live run's chats get it again this often.
 const TYPING_REFRESH: Duration = Duration::from_secs(4);
-/// `[telegram] thinking_status`: the `sendRichMessageDraft` id of the
-/// status line (non-zero; one per chat, so a change of text is animated).
+/// The `sendRichMessageDraft` id of the status line (non-zero; one per chat, so a change of text is animated).
 const THINKING_DRAFT: i64 = 1;
 /// The words of the status line, one shimmering `<tg-thinking>` block from
 /// an accepted owner message until the bot answers or its run ends: the
@@ -91,14 +90,11 @@ const LINE_MIN_INTERVAL: Duration = Duration::from_secs(1);
 const THINKING_MAX: Duration = Duration::from_secs(300);
 /// After a 429 without `retry_after`, the line pauses this long.
 const THINKING_BACKOFF: Duration = Duration::from_secs(5);
-/// `[telegram] thinking_status`: what a run woken by the owner leaves when it
+/// What a run woken by the owner leaves when it
 /// ends without sending the chat a message (owner msgs #6873, #6875), sent
 /// silently in reply to the owner's message ([`TgBot::trace`]); otherwise
 /// the status line would just vanish.
 pub const TRACE_TEXT: &str = "Noted";
-/// Reaction set on every accepted owner message, unless `[telegram]
-/// thinking_status` is on.
-pub const ACK_EMOJI: &str = "👀";
 /// About one message per second per chat.
 const SEND_INTERVAL: Duration = Duration::from_secs(1);
 const SEND_ATTEMPTS: usize = 3;
@@ -833,8 +829,6 @@ pub struct TgBot {
     web: Option<String>,
     /// `[telegram] web_login`: `/web` replies with a login link.
     web_login: bool,
-    /// `[telegram] thinking_status`: a draft status line besides `typing`.
-    thinking: bool,
     /// `[telegram] thinking_activity`: the line adds the run's activity.
     thinking_activity: bool,
     /// When the owner's last accepted message or press in each chat (and
@@ -1056,7 +1050,6 @@ impl Gateway {
                     id: Mutex::new(None),
                     web: web.clone(),
                     web_login: cfg.web_login,
-                    thinking: cfg.thinking_status,
                     thinking_activity: cfg.thinking_activity,
                     woke: Mutex::new(HashMap::new()),
                 }),
@@ -1571,18 +1564,9 @@ impl Gateway {
             },
         )?;
         if !dup {
-            // Acknowledge: the owner sees the message arrived. With
-            // `[telegram] thinking_status` the status line replaces the
-            // emoji, in every chat (emoji reactions are for real replies).
-            if !edit && !b.thinking {
-                let r = b.api.call(
-                    "setMessageReaction",
-                    &json!({"chat_id":chat,"message_id":tg_id,"reaction":[{"type":"emoji","emoji":ACK_EMOJI}]}),
-                );
-                if let Err(e) = r {
-                    eprintln!("telegram: bot {}: ack #{msg}: {e}", b.name());
-                }
-            }
+            // Acknowledge: `typing`, and the status line in a private chat
+            // ([`TgBot::accepted`]); no reaction in any chat (emoji
+            // reactions are for real replies).
             if !edit && voice {
                 voice_ack(b, store, chat, m["message_thread_id"].as_i64(), tg_id, msg);
             }
@@ -3182,7 +3166,7 @@ pub fn thinking_draft(chat: i64, html: &str) -> Value {
 /// [`TYPING_REFRESH`] in each chat whose message or button woke that run
 /// (wakes claimed at start or delivered through the hook). It stops when the
 /// run ends; runs without a chat wake (schedules, self-wakes) show nothing.
-/// With `[telegram] thinking_status` the [`thinking_line`] stays up in each
+/// The [`thinking_line`] stays up in each
 /// private chat awaiting the bot's reply ([`thinking_pass`]).
 fn typing_loop(b: &TgBot, store: &dyn Axe) {
     let mut last: HashMap<(i64, Option<i64>), Instant> = HashMap::new();
@@ -4158,13 +4142,13 @@ impl TgBot {
         Ok(())
     }
 
-    /// An owner message or press was accepted in `chat`: `typing`, and with
-    /// `[telegram] thinking_status` the [`thinking_line`] in a private chat
+    /// An owner message or press was accepted in `chat`: `typing`, and the
+    /// [`thinking_line`] in a private chat
     /// ([`thinking_pass`] keeps it up).
     /// `to` is what a [`TRACE_TEXT`] would reply to ([`Woke::to`]).
     fn accepted(&self, chat: i64, thread: Option<i64>, to: Option<(i64, i64)>) {
         self.typing(chat, thread);
-        if !self.thinking || chat <= 0 {
+        if chat <= 0 {
             return;
         }
         let mut woke = self.woke.lock().unwrap_or_else(|e| e.into_inner());
@@ -4175,10 +4159,10 @@ impl TgBot {
         self.thinking(chat, thread, &thinking_line(spin, THINKING_WORDS[0], None));
     }
 
-    /// With `[telegram] thinking_status`: the owner's last message or press
+    /// The owner's last message or press
     /// in this private chat came after the bot's last message there.
     fn awaits_reply(&self, chat: i64, thread: Option<i64>) -> bool {
-        if !self.thinking || chat <= 0 {
+        if chat <= 0 {
             return false;
         }
         let woke = self.woke.lock().unwrap_or_else(|e| e.into_inner());
@@ -4213,7 +4197,7 @@ impl TgBot {
         woke.iter().map(|(k, t)| (*k, *t)).collect()
     }
 
-    /// `[telegram] thinking_status`: the run woken by `w` in `chat` ended
+    /// The run woken by `w` in `chat` ended
     /// without sending it a message (editing a card does not count), so the
     /// status line would just vanish: [`TRACE_TEXT`] instead, silently, in
     /// reply to the owner's message ([`Woke::to`]). Recorded as a system

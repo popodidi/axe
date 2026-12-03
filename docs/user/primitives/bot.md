@@ -39,11 +39,9 @@ Links to the web portal in Telegram (command replies, goal and task links
 on the board pin, a form's task) appear only with `[telegram] web_login` on;
 off, the default, none do. Blob links and sealed form buttons are not portal
 links. One gate: `Gateway::new` in `crates/axe-telegram/src/telegram.rs`.
-The server acknowledges each accepted owner message with a 👀 reaction, and
-while a bot works on it the chat shows Telegram's `typing` status. With
-`[telegram] thinking_status = true` (off by default), the owner's private
-chat also shows a shimmering status line from the moment the message
-arrives until the bot's next message there or the end of its run: one word,
+While a bot works on an accepted owner message the chat shows Telegram's
+`typing` status, and the owner's private chat also shows a shimmering
+status line from the moment the message arrives until the bot's next message there or the end of its run: one word,
 "Thinking…" first, then another every few seconds. With `[telegram]
 thinking_activity = true` (off by default) it adds a second, italic line
 with what the run is doing now, as on the portal's bots list (for example
@@ -52,8 +50,8 @@ spinner before the word ("⠋ Thinking…", a frame every second; it stops
 turning if Telegram rate-limits the chat). If the run ends
 without sending a message there (for example it only edited a card), the
 line does not just vanish: the server replies "Noted" to the owner's
-message, silently. The server adds no 👀
-reaction in any chat. Groups get `typing` only, and a client without draft support shows
+message, silently. The server sets no ack reaction in any chat; reactions
+are left for the bot's real replies. Groups get `typing` only, and a client without draft support shows
 `typing` only. See `TgBot::accepted` and `typing_loop` in
 `crates/axe-telegram/src/telegram.rs`.
 

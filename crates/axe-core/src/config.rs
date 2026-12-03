@@ -837,16 +837,14 @@ pub struct Telegram {
     /// portal link Telegram shows (view, goal and task links): off, none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub web_login: bool,
-    /// A "thinking" status in the owner's private chats: while a woken bot
-    /// has not yet answered, it also streams a `sendRichMessageDraft` with a
-    /// `<tg-thinking>` block (Bot API 10.1), shown as an animated status
-    /// line, and the server sets no 👀 ack reaction in any chat. Off (the
-    /// default): `typing` and the reaction, as before.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub thinking_status: bool,
-    /// With `thinking_status`: the status line also shows what the woken
-    /// run is doing now (its current activity, as on the portal's bots
-    /// list), in italic on a second line. Off (the default): the word only.
+    /// Ignored: the owner's private chats always show the thinking status
+    /// line and no ack reaction (task 2587). Accepted so older configs
+    /// still load, with a warning ([`Telegram::warnings`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_status: Option<bool>,
+    /// The thinking status line also shows what the woken run is doing now
+    /// (its current activity, as on the portal's bots list), in italic on a
+    /// second line, after a turning spinner. Off (the default): the word only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub thinking_activity: bool,
 }
@@ -878,6 +876,12 @@ impl Telegram {
         if self.web_url.is_some() {
             out.push(
                 "[telegram] web_url is ignored: the board pin has no buttons or web links"
+                    .to_string(),
+            );
+        }
+        if self.thinking_status.is_some() {
+            out.push(
+                "[telegram] thinking_status is ignored: the thinking status line is always on (thinking_activity adds the second line)"
                     .to_string(),
             );
         }
