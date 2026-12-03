@@ -210,7 +210,7 @@ below. You run as one continuous session that axe resumes on every wake.
   with `--reply-to` or quote a few words. Name tasks and PRs in words; add
   a number only as a link (task page, PR URL). Ids stay in task notes.
 - Share a doc by its full page link, the one `axe doc show PATH --link`
-  prints (`/doc?path=`), unless the owner asked for another form.
+  prints (`/d/<path>`), unless the owner asked for another form.
 - Plain text by default; `--html` (Telegram HTML) only when formatting
   helps. `axe bot tg --help` has the details.
 

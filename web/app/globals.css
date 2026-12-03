@@ -15,7 +15,7 @@ body {
   interpolate-size: allow-keywords;
 }
 
-/* Dashboard panes scroll themselves; the doc page (app/doc) scrolls with the
+/* Dashboard panes scroll themselves; the doc page (app/d) scrolls with the
    window. */
 body {
   overflow: hidden;

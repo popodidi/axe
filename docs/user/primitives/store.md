@@ -28,7 +28,7 @@ The store is what the server keeps besides work items. It has two parts:
 | `axe doc set PATH FILE_OR_DIR` | Write a doc, or a folder such as a skill |
 | `axe doc attach PATH SCOPE` / `detach` | Make it part of every run in a scope |
 | `axe doc show PATH` / `list` / `log` / `diff` | Read it, list, see history |
-| `axe doc show PATH --link` | Its share link: the full page `<web>/doc?path=PATH` (`axe doc set` prints it too) |
+| `axe doc show PATH --link` | Its share link: the full page `<web>/d/PATH` (`axe doc set` prints it too) |
 | `axe context explain TASK` | What a run gets, and why each doc was included or skipped |
 | `axe workspace TASK_OR_BOT` | Build that run folder on your machine; `axe workspace sync` writes edits back |
 | `axe blob add FILE --link 7d` | Store a file and print a signed link |

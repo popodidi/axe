@@ -1,5 +1,5 @@
 "use client";
-// A doc's full page (app/doc): a table of contents for a long markdown or
+// A doc's full page (app/d): a table of contents for a long markdown or
 // HTML doc (components/ui/toc.tsx) in a sticky left rail, its metadata in a sticky right rail, the body in a wide center
 // column. Narrower windows fold the contents into a "Contents" disclosure
 // first, then stack the metadata above the body. The page scrolls with the

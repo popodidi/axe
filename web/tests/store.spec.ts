@@ -368,7 +368,7 @@ test("the store page lists, searches and opens blobs and docs", async ({ page })
   await expect(docFull).toHaveAttribute("target", "_blank");
   const href = (await docFull.getAttribute("href"))!;
   expect(href).toBe(
-    "/doc?path=harvis%2Fdocs%2Freference%2Fbrand-guide.md&server=http%3A%2F%2Faxe.test",
+    "/d/harvis/docs/reference/brand-guide.md?server=http%3A%2F%2Faxe.test",
   );
   // A linked task opens from its blob.
   await page.getByRole("tab", { name: "blobs" }).click();
@@ -455,7 +455,7 @@ test("store rows stay on one line and docs browse as folders", async ({ page }) 
 test("the doc page scrolls with the window to the doc's end", async ({ page }) => {
   await mockStore(page, true);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`/doc?server=http://axe.test&path=${longDocPath}`);
+  await page.goto(`/d/${longDocPath}?server=http://axe.test`);
   const end = page.getByText("The end of the long report.");
   await expect(end).toBeAttached();
   // The window scrolls, not a capped box inside the page.
@@ -485,7 +485,7 @@ test("the doc page renders code, images, tables and falls back to text", async (
   await mockStore(page, true);
   await page.setViewportSize({ width: 1440, height: 900 });
   const open = async (path: string, kind: string) => {
-    await page.goto(`/doc?server=http://axe.test&path=${encodeURIComponent(path)}`);
+    await page.goto(`/d/${path}?server=http://axe.test`);
     const body = page.locator(`[data-doc-kind='${kind}']`);
     await expect(body).toBeVisible();
     // The metadata rail for every kind; contents only for markdown.
@@ -523,12 +523,12 @@ test("the doc page renders code, images, tables and falls back to text", async (
 test("a stored HTML doc renders sandboxed and cannot reach the app", async ({ page }) => {
   await mockStore(page, true);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/doc?server=http://axe.test");
+  await page.goto("/d?server=http://axe.test");
   await page.evaluate(() => {
     document.cookie = "axe_session=app-secret; path=/";
     localStorage.setItem("app", "secret");
   });
-  await page.goto("/doc?server=http://axe.test&path=research%2Freport.html");
+  await page.goto("/d/research/report.html?server=http://axe.test");
   const frame = page.locator("iframe[title='Rendered research/report.html']");
   await expect(frame).toBeVisible();
   const sandbox = (await frame.getAttribute("sandbox"))!.split(/\s+/);
@@ -590,7 +590,7 @@ test("the doc page shows its metadata and contents beside the body", async ({ pa
   await mockStore(page, true);
   await page.setViewportSize({ width: 1440, height: 900 });
   // The store's metadata for a listed doc.
-  await page.goto("/doc?server=http://axe.test&path=harvis/docs/reference/brand-guide.md");
+  await page.goto("/d/harvis/docs/reference/brand-guide.md?server=http://axe.test");
   const details = page.getByLabel("Doc details");
   await expect(details).toContainText("120 B");
   await expect(details).toContainText("label:harvis");
@@ -600,7 +600,7 @@ test("the doc page shows its metadata and contents beside the body", async ({ pa
   await expect(hash).toHaveText("c".repeat(40));
   expect(await hash.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
 
-  await page.goto(`/doc?server=http://axe.test&path=${longDocPath}`);
+  await page.goto(`/d/${longDocPath}?server=http://axe.test`);
   const meta = page.getByRole("complementary", { name: "Doc metadata" });
   const body = page.locator("article");
   const toc = page.getByRole("navigation", { name: "Contents" });
@@ -727,7 +727,7 @@ test("the doc page shows its metadata and contents beside the body", async ({ pa
   );
   await page.mouse.move(700, 600);
   await page.emulateMedia({ reducedMotion: null });
-  await page.goto(`/doc?server=http://axe.test&path=${longDocPath}`);
+  await page.goto(`/d/${longDocPath}?server=http://axe.test`);
   // The keyboard reaches the rail: focus opens it, Enter on the pin button
   // keeps it open, and the choice survives a reload.
   await pin.focus();
@@ -755,7 +755,7 @@ test("the doc page shows its metadata and contents beside the body", async ({ pa
   await expect(unpin).toHaveAttribute("aria-pressed", "true");
   await expect(unpin).toBeFocused();
   expect(await page.evaluate(() => localStorage.getItem("axe-toc-pinned"))).toBe("1");
-  await page.goto(`/doc?server=http://axe.test&path=${longDocPath}`);
+  await page.goto(`/d/${longDocPath}?server=http://axe.test`);
   await expect(unpin).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Contents", { exact: true }).first()).toBeVisible();
   // Restored on load, the pinned rail does not animate.
@@ -962,16 +962,33 @@ test("the doc page shows its metadata and contents beside the body", async ({ pa
   await expect(page).toHaveURL(/#section-2$/);
   await page.emulateMedia({ reducedMotion: null });
   // A shared link opens at its section once the doc loads.
-  await page.goto(`/doc?server=http://axe.test&path=${longDocPath}#section-4`);
+  await page.goto(`/d/${longDocPath}?server=http://axe.test#section-4`);
   await expect(page.getByRole("heading", { name: "Section 4" })).toBeInViewport();
   await expect(toc.getByRole("link", { name: "Section 4" })).toHaveAttribute("aria-current", "location");
+});
+
+test("an old /doc link opens the doc's /d link, with the wordmark back home", async ({ page }) => {
+  await mockStore(page, true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/doc?path=harvis%2Fdocs%2Freference%2Fbrand-guide.md&server=http%3A%2F%2Faxe.test");
+  await expect(page).toHaveURL(/\/d\/harvis\/docs\/reference\/brand-guide\.md\?server=http%3A%2F%2Faxe\.test$/);
+  await expect(page.locator("article").getByRole("heading", { name: "Quiet" })).toBeVisible();
+  const home = page.getByRole("link", { name: "Axe OS home" });
+  await expect(home).toHaveText("Axe OS");
+  await expect(home).toHaveAttribute("href", "/?server=http%3A%2F%2Faxe.test");
+  // Wide, it sits in the top left corner, clear of the contents rail.
+  const box = (await home.boundingBox())!;
+  expect(box.x).toBeLessThan(100);
+  expect(box.y).toBeLessThan(40);
+  await home.click();
+  await expect(page).toHaveURL(/\/tasks\?/);
 });
 
 test("the doc page lists versions, opens an older one and shows the changes", async ({ page }) => {
   const store = await mockStore(page, true);
   await page.setViewportSize({ width: 1440, height: 900 });
   const path = "harvis/docs/reference/brand-guide.md";
-  await page.goto(`/doc?server=http://axe.test&path=${path}`);
+  await page.goto(`/d/${path}?server=http://axe.test`);
   // Newest first: when, who, why; the current one is open.
   const history = page.getByRole("list", { name: "Doc history" });
   const entries = history.getByRole("listitem");
@@ -1026,7 +1043,7 @@ test("the doc page lists versions, opens an older one and shows the changes", as
 test("a narrow doc page stacks the metadata and folds the contents", async ({ page }) => {
   await mockStore(page, true);
   await page.setViewportSize({ width: 1024, height: 900 });
-  await page.goto(`/doc?server=http://axe.test&path=${longDocPath}`);
+  await page.goto(`/d/${longDocPath}?server=http://axe.test`);
   const meta = page.getByRole("complementary", { name: "Doc metadata" });
   const body = page.locator("article");
   await expect(meta.getByLabel("Frontmatter")).toContainText("Long report");
@@ -1055,7 +1072,7 @@ test("a narrow doc page stacks the metadata and folds the contents", async ({ pa
 test("a doc that is not markdown has no contents", async ({ page }) => {
   await mockStore(page, true);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/doc?server=http://axe.test&path=notes/plain.txt");
+  await page.goto("/d/notes/plain.txt?server=http://axe.test");
   await expect(page.getByText("# Quiet")).toBeVisible();
   await expect(page.getByText("doc · version cccccccccccc")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Contents" })).toHaveCount(0);
@@ -1065,11 +1082,11 @@ test("a doc that is not markdown has no contents", async ({ page }) => {
 test("a long HTML doc gets contents that follow its frame and stay sandboxed", async ({ page }) => {
   await mockStore(page, true);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/doc?server=http://axe.test");
+  await page.goto("/d?server=http://axe.test");
   await page.evaluate(() => {
     document.cookie = "axe_session=app-secret; path=/";
   });
-  await page.goto("/doc?server=http://axe.test&path=research%2Flong.html");
+  await page.goto("/d/research/long.html?server=http://axe.test");
   const frame = page.locator("iframe[title='Rendered research/long.html']");
   const inner = page.frameLocator("iframe[title='Rendered research/long.html']");
   const toc = page.getByRole("navigation", { name: "Contents" });
@@ -1121,7 +1138,7 @@ test("an HTML doc with its own contents or few headings gets none", async ({ pag
   await mockStore(page, true);
   await page.setViewportSize({ width: 1440, height: 900 });
   for (const path of ["research/own-toc.html", "research/report.html"]) {
-    await page.goto(`/doc?server=http://axe.test&path=${encodeURIComponent(path)}`);
+    await page.goto(`/d/${path}?server=http://axe.test`);
     const frame = page.locator(`iframe[title='Rendered ${path}']`);
     await expect(frame).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Contents" })).toHaveCount(0);
@@ -1136,7 +1153,7 @@ test("the doc page's theme toggle stays in place while the window scrolls", asyn
     [390, 844],
   ]) {
     await page.setViewportSize({ width, height });
-    await page.goto(`/doc?server=http://axe.test&path=${longDocPath}`);
+    await page.goto(`/d/${longDocPath}?server=http://axe.test`);
     await expect(page.getByText("The end of the long report.")).toBeAttached();
     const toggle = page.getByRole("button", { name: "Light theme" });
     const before = (await toggle.boundingBox())!;
@@ -1166,7 +1183,7 @@ test("the doc page's theme toggle stays in place while the window scrolls", asyn
 test("the doc page's theme toggle is the portal's, on the same saved choice", async ({ page }) => {
   await mockStore(page, true);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/doc?server=http://axe.test&path=harvis/docs/reference/brand-guide.md");
+  await page.goto("/d/harvis/docs/reference/brand-guide.md?server=http://axe.test");
   await expect(page.getByLabel("Doc details")).toBeVisible();
   const toggle = page.getByRole("button", { name: "Light theme" });
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
@@ -1184,7 +1201,7 @@ test("the doc page's theme toggle is the portal's, on the same saved choice", as
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByRole("button", { name: "Light theme" }).click();
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
-  await page.goto("/doc?server=http://axe.test&path=harvis/docs/reference/brand-guide.md");
+  await page.goto("/d/harvis/docs/reference/brand-guide.md?server=http://axe.test");
   await expect(page.getByRole("button", { name: "Light theme" })).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
 });

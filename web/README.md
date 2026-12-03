@@ -58,7 +58,7 @@ regenerate it from the repository root with
 | Node view: ranges, run kinds, time-series chart | `lib/node.ts`, `components/dashboard/node.tsx`, `node-chart.tsx` |
 | Stats, bot stats, cost and goal calculations | `lib/stats.ts`, `lib/bot-stats.ts`, `lib/cost.ts`, `lib/goals.ts` |
 | Store view, store previews and the read session | `components/dashboard/store.tsx`, `store-viewer.tsx`, `lib/store.ts` |
-| A doc's full page (`/doc?path=`): metadata and contents rails | `app/doc/page.tsx`, `components/dashboard/doc-page.tsx`, `lib/doc-toc.ts` |
+| A doc's full page (`/d/<path>`): metadata and contents rails | `app/d/page.tsx`, `lib/doc-link.ts`, `components/dashboard/doc-page.tsx`, `lib/doc-toc.ts` |
 | Theme and tokens | `app/styles/`, `lib/theme-script.ts` |
 
 The URL is the state, so a link reproduces what you see: each view has its

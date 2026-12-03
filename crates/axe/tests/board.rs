@@ -262,7 +262,7 @@ fn links_are_built_at_render_time() {
     );
     assert_eq!(
         all[0].link.as_deref(),
-        Some("http://axe/doc?path=harvis%2Fdocs%2Fx%20y.md")
+        Some("http://axe/d/harvis/docs/x%20y.md")
     );
     assert_eq!(all[0].link_label.as_deref(), Some("doc"));
     assert_eq!(all[1].link.as_deref(), Some(&*format!("http://blob/{sha}")));

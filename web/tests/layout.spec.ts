@@ -47,7 +47,7 @@ test("the brand reads Control plane and the tab title names the view", async ({
   await expect(page).toHaveTitle("Axe OS · Routines");
   await page.goto(base + "&view=cost");
   await expect(page).toHaveTitle("Axe OS · Cost");
-  await page.goto("/doc?server=http://axe.test&path=notes/x.md");
+  await page.goto("/d/notes/x.md?server=http://axe.test");
   await expect(page).toHaveTitle("Axe OS");
 });
 

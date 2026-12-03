@@ -74,7 +74,7 @@ export const board: Board = {
         line({ kind: "item", id: 40, item: 40, text: "Which host?", ref: "card:40" }),
       ],
     },
-    { key: "review", title: "Review", lines: [line({ kind: "item", id: 3, item: 3, text: "Core fixes", link: "http://axe.test/doc?path=a.md", link_label: "doc" })] },
+    { key: "review", title: "Review", lines: [line({ kind: "item", id: 3, item: 3, text: "Core fixes", link: "http://axe.test/d/a.md", link_label: "doc" })] },
     {
       key: "goals",
       title: "Goals",

@@ -648,6 +648,7 @@ fn reason(status: u16) -> &'static str {
         206 => "Partial Content",
         302 => "Found",
         303 => "See Other",
+        308 => "Permanent Redirect",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
@@ -977,6 +978,27 @@ fn is_page(path: &[String]) -> bool {
     )
 }
 
+/// Where an old doc link (`/doc?path=P&...`) goes: the doc's page `/d/P`,
+/// with the other query parameters kept as sent.
+fn doc_redirect(target: &str) -> String {
+    let query = target.split_once('?').map_or("", |(_, q)| q);
+    let (path, rest): (Vec<&str>, Vec<&str>) = query
+        .split('&')
+        .filter(|kv| !kv.is_empty())
+        .partition(|kv| kv.split_once('=').map_or(*kv, |(k, _)| k) == "path");
+    let path = path
+        .first()
+        .and_then(|kv| kv.split_once('='))
+        .map(|(_, v)| pct_decode(v, true))
+        .unwrap_or_default();
+    let mut to = doc::page_path(&path);
+    if !rest.is_empty() {
+        to.push('?');
+        to.push_str(&rest.join("&"));
+    }
+    to
+}
+
 /// `/login`: the sign-in page. `GET ?code=` redeems a one-time login code
 /// (`POST /api/login-links`) and `POST` a form with the token; both set the
 /// read-session cookie and go to `next` (a page of this server, else `/`),
@@ -1201,6 +1223,20 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         let (status, page, extra) = login_route(st, &req);
         observe(status);
         return Ok(write_page(&mut w, status, &page, &extra)?);
+    }
+    if req.path == ["doc"] && matches!(req.method.as_str(), "GET" | "HEAD") {
+        // The old doc link, `/doc?path=P&...`, is `/d/P?...` forever.
+        observe(308);
+        let to = doc_redirect(&req.target);
+        write_head(
+            &mut w,
+            308,
+            "text/plain",
+            Some(0),
+            None,
+            &format!("Location: {to}\r\n"),
+        )?;
+        return Ok(w.flush()?);
     }
     let read = req.method == "GET";
     if !allowed(st, &req) {
@@ -4777,7 +4813,23 @@ fn connect_dispatcher(
 
 #[cfg(test)]
 mod tests {
-    use super::{byte_range, reason, ByteRange::*};
+    use super::{byte_range, doc_redirect, reason, ByteRange::*};
+
+    #[test]
+    fn old_doc_links_go_to_the_short_link() {
+        for (from, to) in [
+            ("/doc?path=a%2Fb.md&version=X", "/d/a/b.md?version=X"),
+            (
+                "/doc?server=http%3A%2F%2Fs&path=a/b.md&diff=1&from=1&to=2",
+                "/d/a/b.md?server=http%3A%2F%2Fs&diff=1&from=1&to=2",
+            ),
+            ("/doc?path=x.md", "/d/x.md"),
+            ("/doc", "/d"),
+        ] {
+            assert_eq!(doc_redirect(from), to, "{from}");
+        }
+        assert_eq!(reason(308), "Permanent Redirect");
+    }
 
     #[test]
     fn blob_statuses_have_their_reason() {

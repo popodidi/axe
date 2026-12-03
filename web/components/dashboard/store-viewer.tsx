@@ -18,6 +18,7 @@ import {
   type StoreLink,
 } from "../../lib/store";
 import { Alert, Button, CodeBlock, cx, Input, Skeleton } from "../ui";
+import { docPath } from "../../lib/doc-link";
 import styles from "./store.module.css";
 
 // A full local timestamp, or a dash.
@@ -372,11 +373,12 @@ export type DocInfo = { size: number; updatedAt: string; scopes: string[] };
 // write's `-m` message.
 export type DocVersion = { version: string; at: string; author?: string; message?: string };
 
-// The doc's full page (app/doc): this dashboard, pointed at the same server.
+// The doc's full page (app/d), `/d/<path>`: this dashboard, pointed at the
+// same server.
 export function docPageHref(base: string, path: string) {
-  const q = new URLSearchParams({ path });
-  if (typeof location !== "undefined" && base !== location.origin) q.set("server", base);
-  return `/doc?${q}`;
+  if (typeof location !== "undefined" && base !== location.origin)
+    return `${docPath(path)}?${new URLSearchParams({ server: base })}`;
+  return docPath(path);
 }
 
 export function DocViewer({

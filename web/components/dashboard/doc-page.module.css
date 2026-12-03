@@ -1,6 +1,6 @@
 @value bp-doc-rails from "../../app/styles/breakpoints.module.css";
 
-/* The doc page (app/doc). Narrow: one column, the contents folded first,
+/* The doc page (app/d). Narrow: one column, the contents folded first,
    then the metadata above the body. Wide: the contents rail (224px, the
    same collapsed or pinned open, so the body never moves), body up to
    1080px, metadata rail 240px, the rails sticky while the window scrolls. */
@@ -8,21 +8,27 @@
   position: relative;
   padding: var(--pane-padding);
 }
-/* The theme toggle: one icon at the top right that stays put while the
-   window scrolls, like the rails. Narrow, its own sticky row above the doc,
-   on the page background so the doc scrolls under it, not under the icon;
-   wide, fixed in the window's corner, out of the flow, with the metadata
-   rail keeping its top clear of it (above the rail, which can reach the
-   corner). */
+/* The Axe OS wordmark (back to the portal) at the top left and the theme
+   toggle at the top right, both staying put while the window scrolls, like
+   the rails. Narrow, their own sticky row above the doc, on the page
+   background so the doc scrolls under it; wide, fixed in the window's
+   corners, out of the flow, with both rails keeping their tops clear of
+   them (above the rails, which can reach the corners). */
 .bar {
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   margin: calc(var(--space-snug) * -1) 0 var(--space-1);
   padding-top: var(--space-snug);
   background: var(--bg);
+}
+.home {
+  font-size: var(--text-h3);
+  line-height: var(--lh-label);
+  text-decoration: none;
 }
 .layout {
   --doc-meta-width: calc(var(--space-8) * 2);
@@ -203,13 +209,19 @@
     position: fixed;
     top: var(--space-snug);
     right: var(--space-2);
+    left: var(--space-2);
     margin: 0;
     padding: 0;
     background: none;
+    pointer-events: none;
   }
-  /* The metadata rail keeps its top clear of the toggle; that band is
-     clipped, so the rail's own scrolling never shows under the icon. */
-  .meta {
+  .bar > * {
+    pointer-events: auto;
+  }
+  /* The rails keep their tops clear of the wordmark and the toggle; that
+     band is clipped, so a rail's own scrolling never shows under them. */
+  .meta,
+  .layout .tocRail {
     --doc-bar-clear: calc(var(--control-min-height) + var(--space-1));
 
     padding-top: var(--doc-bar-clear);

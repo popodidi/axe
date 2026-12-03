@@ -398,7 +398,7 @@ fn docs_survive_a_restart() {
     assert!(dir.path().join("docs.git/HEAD").is_file());
 }
 
-/// A doc's share link is its full page, `<public_url>/doc?path=<encoded>`:
+/// A doc's share link is its full page, `<public_url>/d/<path>`:
 /// `axe doc set` prints it under the version line, `axe doc show --link`
 /// prints only it, and doc replies carry it as `url`. Without a
 /// `public_url` there is no link (task 2360).
@@ -409,7 +409,7 @@ fn share_link_is_the_full_doc_page() {
     let config = dir.path().join("config.toml");
     std::fs::write(&config, "[blobs]\npublic_url = \"http://axe.test/\"\n").unwrap();
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
-    let page = "http://axe.test/doc?path=notes%2Fmy_plan.md";
+    let page = "http://axe.test/d/notes/my_plan.md";
 
     let mut child = srv
         .cli(&["doc", "set", "notes/my_plan.md"])

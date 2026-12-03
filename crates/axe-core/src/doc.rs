@@ -298,20 +298,27 @@ fn check_name(name: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// A doc's (or folder's) share link: its full page on the web portal at
+/// `web` (`[blobs] public_url`), `<web>/d/<path>`. The one link format for a
+/// doc: board `doc:` refs and `axe doc set`/`show` print it.
+pub fn page_url(web: &str, path: &str) -> String {
+    format!("{}{}", web.trim_end_matches('/'), page_path(path))
+}
+
+/// The portal path of a doc's full page: `/d/<path>`, each segment
+/// percent-encoded (a valid doc path needs none), or `/d` for no path.
+pub fn page_path(path: &str) -> String {
+    let mut out = "/d".to_string();
+    for seg in path.split('/').filter(|s| !s.is_empty()) {
+        out.push('/');
+        out.push_str(&crate::channel::pct_encode(seg));
+    }
+    out
+}
+
 /// Checks a doc or folder path: slash-separated segments of letters,
 /// digits, `.`, `_` and `-`, none starting with `.`. Returns it without
 /// leading or trailing slashes.
-/// A doc's (or folder's) share link: its full page on the web portal at
-/// `web` (`[blobs] public_url`). The one link format for a doc: board
-/// `doc:` refs and `axe doc set`/`show` print it.
-pub fn page_url(web: &str, path: &str) -> String {
-    format!(
-        "{}/doc?path={}",
-        web.trim_end_matches('/'),
-        crate::channel::pct_encode(path.trim_matches('/'))
-    )
-}
-
 pub fn check_path(path: &str) -> Result<String> {
     let p = path.trim_matches('/');
     if p.is_empty() || p.len() > 512 {
@@ -1298,6 +1305,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::open(&Docs::default(), &dir.path().join("axe.db")).unwrap();
         (dir, s)
+    }
+
+    #[test]
+    fn page_url_is_the_short_doc_link() {
+        assert_eq!(
+            page_url("http://axe.hlab/", "/harvis/docs/x.md"),
+            "http://axe.hlab/d/harvis/docs/x.md"
+        );
+        assert_eq!(page_path("a b/c?d"), "/d/a%20b/c%3Fd");
+        assert_eq!(page_path(""), "/d");
     }
 
     #[test]

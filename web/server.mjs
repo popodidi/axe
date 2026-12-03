@@ -14,7 +14,8 @@ const mime = {
   ".txt": "text/plain",
 };
 createServer(async (req, res) => {
-  const path = new URL(req.url, "http://localhost").pathname;
+  const url = new URL(req.url, "http://localhost");
+  const path = url.pathname;
   if (!["GET", "HEAD"].includes(req.method)) {
     res.writeHead(405);
     res.end();
@@ -29,6 +30,16 @@ createServer(async (req, res) => {
           : { commit: process.env.GIT_COMMIT || "development" },
       ),
     );
+    return;
+  }
+  // An old doc link, `/doc?path=P&...`, is `/d/P?...` (as `axe server`).
+  if (path === "/doc") {
+    const p = url.searchParams.get("path") || "";
+    url.searchParams.delete("path");
+    const segs = p.split("/").filter(Boolean).map(encodeURIComponent);
+    const q = url.searchParams.toString();
+    res.writeHead(308, { Location: `/d${segs.map((s) => "/" + s).join("")}${q ? "?" + q : ""}` });
+    res.end();
     return;
   }
   let decoded;
@@ -46,9 +57,11 @@ createServer(async (req, res) => {
     return;
   }
   try {
-    // `/doc` is the static export's `doc.html`, and each view path (`/tasks`,
-    // `/bots/cos`) the dashboard's `index.html`, as `axe server` resolves them.
-    const data = await readFile(file)
+    // A route is the static export's `<route>.html`, each view path
+    // (`/tasks`, `/bots/cos`) the dashboard's `index.html` and a doc's page
+    // (`/d/<doc path>`) `d.html`, as `axe server` resolves them.
+    const doc = decoded.split("/")[1] === "d";
+    const data = await (doc ? readFile(resolve(root, "d.html")) : readFile(file))
       .catch((e) =>
         extname(file) ? Promise.reject(e) : readFile(file + ".html"),
       )
@@ -59,7 +72,7 @@ createServer(async (req, res) => {
       );
     res.setHeader(
       "Content-Type",
-      mime[extname(file) || ".html"] || "application/octet-stream",
+      mime[doc ? ".html" : extname(file) || ".html"] || "application/octet-stream",
     );
     res.end(req.method === "HEAD" ? undefined : data);
   } catch {

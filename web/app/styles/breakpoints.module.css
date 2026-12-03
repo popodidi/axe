@@ -17,7 +17,7 @@
    (components/dashboard/run-log.module.css). */
 @value bp-run-details: (min-width: 1024px);
 
-/* The doc page (app/doc) shows its metadata and contents rails from here. */
+/* The doc page (app/d) shows its metadata and contents rails from here. */
 @value bp-doc-rails: (min-width: 1280px);
 
 /* A rendered run prompt shows its contents beside the text, not folded

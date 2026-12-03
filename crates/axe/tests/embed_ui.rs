@@ -43,7 +43,7 @@ fn server_serves_the_dashboard_at_root() {
     assert_eq!((status, mime.as_str()), (200, "application/javascript"));
 
     // Each view path is the dashboard page too, so a deep link loads and
-    // reloads (web/lib/route.ts); `/doc` is its own page.
+    // reloads (web/lib/route.ts); a doc's page `/d/<path>` is its own page.
     for path in [
         "/tasks",
         "/tasks/12",
@@ -56,9 +56,29 @@ fn server_serves_the_dashboard_at_root() {
         assert!(mime.starts_with("text/html"), "{mime}");
         assert_eq!(page, body, "{path}");
     }
-    let (status, _, doc) = get(&srv, "/doc");
+    let (status, mime, doc) = get(&srv, "/d/a/b.md");
     assert_eq!(status, 200);
+    assert!(mime.starts_with("text/html"), "{mime}");
     assert_ne!(doc, body);
+    for path in ["/d", "/d/x.md", "/d/a%2Fb.md"] {
+        assert_eq!(get(&srv, path).2, doc, "{path}");
+    }
+    // An old doc link answers 308 to its `/d/` link, other parameters kept,
+    // with or without a sign-in.
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
+    let old = format!("{}/doc?path=a%2Fb.md&version=X", srv.url);
+    for signed_in in [true, false] {
+        let mut r = agent.get(&old);
+        if signed_in {
+            r = r.set("Authorization", &format!("Bearer {}", common::TOKEN));
+        }
+        let resp = match r.call() {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+            Err(e) => panic!("{e}"),
+        };
+        assert_eq!(resp.status(), 308, "signed in: {signed_in}");
+        assert_eq!(resp.header("location"), Some("/d/a/b.md?version=X"));
+    }
     let (status, mime, _) = get(&srv, "/tasks/12/more");
     assert_eq!((status, mime.as_str()), (404, "application/json"));
 

@@ -629,7 +629,7 @@ enum DocCmd {
     /// Print a doc (or write it, or a folder, to --output), or its share link
     Show {
         path: String,
-        /// Print only its share link: the full page `<web>/doc?path=<path>`
+        /// Print only its share link: the full page `<web>/d/<path>`
         /// (needs the server's `[blobs] public_url`)
         #[arg(long, conflicts_with_all = ["version", "output", "json"])]
         link: bool,

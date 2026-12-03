@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import styles from "./prose.module.css";
 import { cx } from "./cx";
 // compact: tighter type and spacing for the detail side pane.
-// document: a doc on its own page (app/doc), set for reading.
+// document: a doc on its own page (app/d), set for reading.
 export function Prose({
   children,
   compact = false,

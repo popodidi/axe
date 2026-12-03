@@ -16,12 +16,15 @@ const VIEWS: [&str; 9] = [
 
 /// The embedded file for a request path: the file itself, then `<path>.html`
 /// and `<path>/index.html` (the static export's routes); `/` and a view path
-/// (`/tasks`, `/tasks/12`, `/bots/cos`) are `index.html`.
+/// (`/tasks`, `/tasks/12`, `/bots/cos`) are `index.html`, and a doc's page
+/// (`/d/<doc path>`, `app/d`) is `d.html`, which reads the doc path from the URL.
 pub fn asset(path: &[String]) -> Option<(&'static str, Cow<'static, [u8]>)> {
     let joined = path.join("/");
     let view = path.len() <= 2 && path.first().is_some_and(|p| VIEWS.contains(&p.as_str()));
     let candidates = if joined.is_empty() || view {
         vec!["index.html".to_string()]
+    } else if path[0] == "d" {
+        vec!["d.html".to_string()]
     } else {
         vec![
             joined.clone(),

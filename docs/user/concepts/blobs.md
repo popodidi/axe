@@ -24,7 +24,7 @@ server's own host redirect to it.
 
 The dashboard's Store view lists and searches blobs and docs; a selected
 item shows its metadata and an "Open full" link (the signed `/b/` URL, or
-`/doc?path=` for a doc) beside a preview. A task's
+`/d/<path>` for a doc) beside a preview. A task's
 artifacts preview store links inline (images, text, Markdown, sandboxed
 HTML), re-signing an expired link from its sha256. Older artifact URLs open
 too when a link-map doc (any doc path ending in `.links.tsv`, with `url` and
