@@ -223,8 +223,10 @@ and schedules stay in that bot's `/status`, so the two never repeat.
 and no spinner, as a 0.5 s spinner felt slow; the word changes at random
 every 8 s, Claude CLI style; `THINKING_WORDS`). With `[telegram]
 thinking_activity` the live run's `current_activity` (the portal's line)
-follows as `<br><i>ACTIVITY</i>`, cut to 60 characters (`thinking_line`).
-It goes out on accept, then every 4 s and on each change (at most once a
+follows as `<br><i>ACTIVITY</i>`, cut to 60 characters (`thinking_line`),
+and a braille spinner leads the word again (`⠋ WORD`, `SPINNER`; owner msg
+#6961): one frame per 0.5 s at most (the fastest rate without a 429, task
+2545), holding its frame for the rest of the line after a 429. It goes out on accept, then every 4 s and on each change (at most once a
 second) until the run woken there ends, or 5 minutes if none starts; a 429
 pauses it (`thinking_pass`). It stops once the bot sends to that chat
 (`TgBot::awaits_reply`); Telegram clears the draft then, or after 30 s.

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use axe::bot::{self, NewMessage};
 use axe::db;
-use axe::telegram::{THINKING_WORDS, TRACE_TEXT};
+use axe::telegram::{SPINNER, THINKING_WORDS, TRACE_TEXT};
 use common::{Server, Worker, TOKEN};
 use serde_json::{json, Value};
 
@@ -1044,6 +1044,7 @@ fn thinking_status_on_streams_a_thinking_draft_until_the_bot_replies() {
     wait_for("a new word", 30, || {
         drafts().iter().any(|c| c.params != line)
     });
+    // No spinner without `thinking_activity`.
     assert!(drafts().iter().all(word_only), "{:?}", drafts());
     for w in drafts().windows(2) {
         assert!(w[1].at - w[0].at >= Duration::from_millis(900), "too often");
@@ -1231,9 +1232,9 @@ fn thinking_activity_adds_the_runs_activity_in_italic_on_a_second_line() {
     };
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
-    // Before the run: the word only.
-    wait_for("status line", 20, || drafts().len() == 1);
-    assert_eq!(html(&drafts()[0]), "<tg-thinking>Thinking…</tg-thinking>");
+    // Before the run: the spinner and the word (owner msg #6961).
+    wait_for("status line", 20, || !drafts().is_empty());
+    assert_eq!(html(&drafts()[0]), "<tg-thinking>⠋ Thinking…</tg-thinking>");
 
     // The run's activity (as on the portal) goes on a second line, in
     // italic, escaped, and cut to 60 characters with "…".
@@ -1253,12 +1254,14 @@ fn thinking_activity_adds_the_runs_activity_in_italic_on_a_second_line() {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    let word = shown
+    let first = shown
         .strip_prefix("<tg-thinking>")
         .unwrap()
         .split("<br>")
         .next()
         .unwrap();
+    let (frame, word) = first.split_once(' ').unwrap();
+    assert!(SPINNER.contains(&frame), "{shown}");
     assert!(THINKING_WORDS.contains(&word), "{shown}");
     assert!(
         shown.ends_with(&format!("<br><i>{cut}…</i></tg-thinking>")),
@@ -1282,6 +1285,68 @@ fn thinking_activity_adds_the_runs_activity_in_italic_on_a_second_line() {
         axe::remote::epoch(),
     )
     .unwrap();
+}
+
+#[test]
+fn thinking_activity_spinner_turns_every_half_second_and_holds_after_a_429() {
+    let rig = Rig::with("thinking_status = true\nthinking_activity = true");
+    let drafts = || rig.stub.calls("sendRichMessageDraft");
+    let frame = |c: &Call| {
+        let h = c.params["rich_message"]["html"].as_str().unwrap();
+        let first = h.strip_prefix("<tg-thinking>").unwrap();
+        SPINNER
+            .iter()
+            .position(|f| first.starts_with(&format!("{f} ")))
+            .unwrap_or_else(|| panic!("no spinner: {h}"))
+    };
+    rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
+    rig.stub.wait_confirmed(30);
+    // Before the run and in it, the frame turns ⠋ ⠙ ⠹ …, one frame per
+    // 0.5 s at most (task 2545), with a little slack.
+    wait_for("frames before the run", 20, || drafts().len() >= 4);
+    let (conn, run) = start_run(&rig);
+    bot::set_activity(&conn, run, "Bash: cargo test").unwrap();
+    let n = drafts().len();
+    wait_for("frames in the run", 20, || drafts().len() >= n + 4);
+    let spun = drafts();
+    for (i, c) in spun.iter().enumerate() {
+        assert_eq!(frame(c), i % SPINNER.len(), "{:?}", c.params);
+    }
+    for w in spun.windows(2) {
+        assert!(w[1].at - w[0].at >= Duration::from_millis(450), "too fast");
+    }
+    assert!(
+        spun.iter().any(|c| c.params["rich_message"]["html"]
+            .as_str()
+            .unwrap()
+            .ends_with("<br><i>Bash: cargo test</i></tg-thinking>")),
+        "the activity line stays"
+    );
+
+    // A 429: the spinner holds its frame from then on; the line still
+    // refreshes (after the pause) with that frame.
+    rig.send_faults("sendRichMessageDraft", &[SendFault::Status(429)]);
+    let n = drafts().len();
+    wait_for("the 429", 20, || drafts().len() > n);
+    let failed = drafts()[n].clone();
+    let held = frame(&drafts()[n - 1]);
+    wait_for("a refresh after the pause", 20, || drafts().len() >= n + 2);
+    std::thread::sleep(Duration::from_secs(5));
+    let after = drafts();
+    assert!(
+        after[n + 1].at - failed.at >= Duration::from_millis(4500),
+        "no pause"
+    );
+    for c in &after[n + 1..] {
+        assert_eq!(frame(c), held, "the frame holds after a 429");
+    }
+    for w in after[n + 1..].windows(2) {
+        assert!(
+            w[1].at - w[0].at >= Duration::from_millis(900),
+            "still turning"
+        );
+    }
+    end_run(&conn, run);
 }
 
 #[test]

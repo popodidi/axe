@@ -57,7 +57,8 @@ const THINKING_DRAFT: i64 = 1;
 /// The words of the status line, one shimmering `<tg-thinking>` block from
 /// an accepted owner message until the bot answers or its run ends: the
 /// first, then a random other one every [`WORD_CHANGE`] (owner msgs #6917,
-/// #6919, #6931; no spinner).
+/// #6919, #6931). With `[telegram] thinking_activity` a turning [`SPINNER`]
+/// frame leads the word (owner msg #6961); without it, no spinner.
 pub const THINKING_WORDS: [&str; 10] = [
     "Thinking…",
     "Pondering…",
@@ -70,6 +71,13 @@ pub const THINKING_WORDS: [&str; 10] = [
     "Working…",
     "Musing…",
 ];
+/// `[telegram] thinking_activity`: the braille spinner before the word,
+/// one frame further every [`SPIN_INTERVAL`] ([`thinking_pass`]).
+pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// One spinner frame per chat at most this often: the fastest rate Telegram
+/// sustained for drafts without a 429 (task 2545). After a 429 the spinner
+/// holds its frame for the rest of the line.
+const SPIN_INTERVAL: Duration = Duration::from_millis(500);
 /// How often the status line's word changes.
 const WORD_CHANGE: Duration = Duration::from_secs(8);
 /// `[telegram] thinking_activity`: the run's activity on the second line is
@@ -3195,14 +3203,20 @@ fn typing_loop(b: &TgBot, store: &dyn Axe) {
             }
         }
         let live = last.keys().copied().collect::<Vec<_>>();
-        thinking_pass(b, store, &live, &mut lines);
-        std::thread::sleep(Duration::from_millis(500));
+        let spinning = thinking_pass(b, store, &live, &mut lines);
+        let tick = if spinning { 100 } else { 500 };
+        std::thread::sleep(Duration::from_millis(tick));
     }
 }
 
-/// The status line (rich HTML): the word, and `activity` (cut to
-/// [`ACTIVITY_MAX`]) in italic on a second line, in one `<tg-thinking>` block.
-pub fn thinking_line(word: &str, activity: Option<&str>) -> String {
+/// The status line (rich HTML): [`SPINNER`] frame `spin` (if any) and the
+/// word, and `activity` (cut to [`ACTIVITY_MAX`]) in italic on a second line,
+/// in one `<tg-thinking>` block.
+pub fn thinking_line(spin: Option<usize>, word: &str, activity: Option<&str>) -> String {
+    let word = match spin {
+        Some(i) => format!("{} {word}", SPINNER[i % SPINNER.len()]),
+        None => word.to_string(),
+    };
     match activity {
         None => format!("<tg-thinking>{word}</tg-thinking>"),
         Some(a) => {
@@ -3240,6 +3254,10 @@ struct Line {
     sent_at: Instant,
     /// No send before this (after a 429).
     paused: Option<Instant>,
+    /// [`SPINNER`] frame shown (`thinking_activity` only), and whether it
+    /// holds after a 429.
+    spin: Option<usize>,
+    spin_held: bool,
     /// A run for the chat was live since `woke`.
     seen_live: bool,
     /// [`TgBot::trace`] was tried after that run ended.
@@ -3247,15 +3265,18 @@ struct Line {
 }
 
 impl Line {
-    fn new(woke: Instant) -> Line {
-        // accepted() sent the first word at `woke`.
+    fn new(woke: Instant, spin: bool) -> Line {
+        // accepted() sent the first word (and frame) at `woke`.
+        let spin = spin.then_some(0);
         Line {
             woke,
             word: 0,
             word_at: woke,
-            sent: thinking_line(THINKING_WORDS[0], None),
+            sent: thinking_line(spin, THINKING_WORDS[0], None),
             sent_at: woke,
             paused: None,
+            spin,
+            spin_held: false,
             seen_live: false,
             traced: false,
         }
@@ -3267,15 +3288,18 @@ impl Line {
 /// with a live run): sent again every [`TYPING_REFRESH`] (a draft lasts
 /// 30 s) and when it changes (a new word every [`WORD_CHANGE`]; with
 /// `[telegram] thinking_activity` the live run's activity), at most every
-/// [`LINE_MIN_INTERVAL`]. It stops after [`THINKING_MAX`] if no run starts,
-/// and pauses after a 429 (its `retry_after` or [`THINKING_BACKOFF`]): real
-/// sends share the chat's budget.
+/// [`LINE_MIN_INTERVAL`]. With `thinking_activity` the [`SPINNER`] also
+/// turns one frame every [`SPIN_INTERVAL`] and holds its frame after a 429.
+/// It stops after [`THINKING_MAX`] if no run starts, and pauses after a 429
+/// (its `retry_after` or [`THINKING_BACKOFF`]): real sends share the chat's
+/// budget. True while a spinner turns.
 fn thinking_pass(
     b: &TgBot,
     store: &dyn Axe,
     live: &[(i64, Option<i64>)],
     lines: &mut HashMap<(i64, Option<i64>), Line>,
-) {
+) -> bool {
+    let mut spinning = false;
     let waiting: Vec<_> = b
         .woken()
         .into_iter()
@@ -3294,9 +3318,10 @@ fn thinking_pass(
     };
     for (key, w) in waiting {
         let woke = w.at;
-        let l = lines.entry(key).or_insert_with(|| Line::new(woke));
+        let spin = b.thinking_activity;
+        let l = lines.entry(key).or_insert_with(|| Line::new(woke, spin));
         if l.woke != woke {
-            *l = Line::new(woke);
+            *l = Line::new(woke, spin);
         }
         let is_live = live.contains(&key);
         if is_live {
@@ -3320,9 +3345,19 @@ fn thinking_pass(
             l.word_at = Instant::now();
         }
         let act = activity.as_deref().filter(|_| is_live);
-        let html = thinking_line(THINKING_WORDS[l.word], act);
         let since = l.sent_at.elapsed();
-        let due = since >= TYPING_REFRESH || (html != l.sent && since >= LINE_MIN_INTERVAL);
+        // The next frame, once SPIN_INTERVAL has passed.
+        let turning = l.spin.is_some() && !l.spin_held;
+        spinning |= turning;
+        let spin = if turning && since >= SPIN_INTERVAL {
+            l.spin.map(|f| f + 1)
+        } else {
+            l.spin
+        };
+        let html = thinking_line(spin, THINKING_WORDS[l.word], act);
+        let due = since >= TYPING_REFRESH
+            || (spin != l.spin)
+            || (html != l.sent && since >= LINE_MIN_INTERVAL);
         if !due {
             continue;
         }
@@ -3330,17 +3365,21 @@ fn thinking_pass(
         match b.draft(key.0, key.1, &html) {
             Ok(()) => {
                 l.sent = html;
+                l.spin = spin;
                 l.paused = None;
             }
             Err(e) => {
                 eprintln!("telegram: bot {}: {e}", b.name());
                 if e.code == Some(429) {
+                    // Hold the frame: real sends share the chat's budget.
+                    l.spin_held = true;
                     let wait = e.retry_after.map_or(THINKING_BACKOFF, Duration::from_secs);
                     l.paused = Some(Instant::now() + wait);
                 }
             }
         }
     }
+    spinning
 }
 
 /// Keeps the bot's board pins in step with stored state ([`board_pass`]): a pass
@@ -4131,7 +4170,8 @@ impl TgBot {
         let at = Instant::now();
         woke.insert((chat, thread), Woke { at, to });
         drop(woke);
-        self.thinking(chat, thread, &thinking_line(THINKING_WORDS[0], None));
+        let spin = self.thinking_activity.then_some(0);
+        self.thinking(chat, thread, &thinking_line(spin, THINKING_WORDS[0], None));
     }
 
     /// With `[telegram] thinking_status`: the owner's last message or press

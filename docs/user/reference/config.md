@@ -20,7 +20,8 @@ chat while a woken bot has not answered yet, made with
 reaction, which is then never added, and a run that ends without a message
 there leaves a silent "Noted" in reply) and `thinking_activity` (with
 `thinking_status`: a second, italic line in it with what the run is doing
-now, the activity the portal's bots list shows, cut to 60 characters); see
+now, the activity the portal's bots list shows, cut to 60 characters, and a
+turning braille spinner before the word); see
 [bots](../primitives/bot.md).
 `crates/axe-core/src/config.rs` defines every table, default and check;
 `axe config` validates and prints the resolved file, including the built-in
