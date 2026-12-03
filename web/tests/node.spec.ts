@@ -22,10 +22,10 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(kpis).toContainText("6.2 GiB");
     await expect(kpis).toContainText("of 16.0 GiB");
     await expect(kpis).not.toContainText("39%");
-    // Disk used, as /node's "disk N%": (500 - 120.4) / 500 GiB.
+    // Disk used as an amount too (owner #6909), percent as a detail: 500 - 120.4 GiB.
     await expect(kpis).toContainText("Disk used");
-    await expect(kpis).toContainText("76%");
-    await expect(kpis).toContainText("379.6 GiB of 500.0 GiB · /srv/axe/.runs");
+    await expect(kpis).toContainText("379.6 GiB");
+    await expect(kpis).toContainText("of 500.0 GiB · 76% · /srv/axe/.runs");
     await expect(kpis).toContainText("3 task runs · 1 bot runs · 2 services · 0 scheduled runs");
     for (const name of ["CPU", "Memory used", "Disk used", "Running runs by kind"])
       await expect(page.getByRole("figure", { name })).toBeVisible();
@@ -65,10 +65,13 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     // Disk history: each point's least free space against the current total.
     const disk = page.getByRole("figure", { name: "Disk used" });
     await expect(disk).toContainText("of the current 500.0 GiB");
+    await expect(disk).toContainText("total 500.0 GiB");
+    await expect(disk).toContainText("GiB");
+    await expect(disk).not.toContainText("Used %");
     await disk.locator("svg[role=group]").scrollIntoViewIfNeeded();
     const dbox = (await disk.locator("svg[role=group]").boundingBox())!;
     await page.mouse.move(dbox.x + dbox.width * 0.3, dbox.y + dbox.height / 2);
-    await expect(disk.locator("[aria-live=polite]")).toContainText("Disk used 76%");
+    await expect(disk.locator("[aria-live=polite]")).toContainText(/Disk used \d+\.\d GiB \(\d+%\)/);
     // No horizontal overflow at any width.
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);

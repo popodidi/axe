@@ -86,6 +86,23 @@ export function diskUsedPercent(free: number | null | undefined, total: number |
   return (100 * Math.max(0, total - free)) / total;
 }
 
+/** Disk used in bytes, `total - free`, against the current total like {@link diskUsedPercent}. */
+export function diskUsedBytes(free: number | null | undefined, total: number | null | undefined): number | null {
+  if (free === null || free === undefined || !total) return null;
+  return Math.max(0, total - free);
+}
+
+/**
+ * The disk chart's axis top in whole GiB for a `total` of bytes with
+ * headroom: a multiple of two tenths of the next nice value, so the midline
+ * tick is a whole GiB count (500 GiB: 600, 300) without doubling the axis.
+ */
+export function diskTopGib(total: number): number {
+  const v = (total * 1.05) / GIB;
+  const step = (2 * niceMax(v)) / 10;
+  return Math.max(2, step * Math.ceil(v / step));
+}
+
 export const runTotal = (by: Record<string, number> | undefined) =>
   Object.values(by ?? {}).reduce((a, b) => a + b, 0);
 

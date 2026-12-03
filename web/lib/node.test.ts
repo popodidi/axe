@@ -6,6 +6,8 @@ import {
   cpuCores,
   cpuTop,
   currentCores,
+  diskTopGib,
+  diskUsedBytes,
   diskUsedPercent,
   gib,
   niceMax,
@@ -85,6 +87,23 @@ describe("node view model", () => {
     expect(diskUsedPercent(null, 480)).toBeNull();
     expect(diskUsedPercent(120, null)).toBeNull();
     expect(diskUsedPercent(120, 0)).toBeNull();
+  });
+
+  it("disk used in bytes and its GiB axis top", () => {
+    expect(diskUsedBytes(120, 480)).toBe(360);
+    expect(diskUsedBytes(500, 480)).toBe(0);
+    expect(diskUsedBytes(null, 480)).toBeNull();
+    expect(diskUsedBytes(120, 0)).toBeNull();
+    const G = 2 ** 30;
+    expect(diskTopGib(500 * G)).toBe(600);
+    expect(diskTopGib(30 * G)).toBe(40);
+    expect(diskTopGib(100 * G)).toBe(120);
+    expect(diskTopGib(1 * G)).toBe(2);
+    for (const t of [8, 30, 64, 100, 250, 500, 1000, 2000]) {
+      const top = diskTopGib(t * G);
+      expect(top).toBeGreaterThanOrEqual(t * 1.05);
+      expect(Number.isInteger(top / 2)).toBe(true);
+    }
   });
 
   it("formats values and ages", () => {

@@ -8,6 +8,8 @@ import {
   cpuCores,
   cpuTop,
   currentCores,
+  diskTopGib,
+  diskUsedBytes,
   diskUsedPercent,
   gib,
   load,
@@ -292,10 +294,10 @@ export function Node({
             />
             <Kpi
               label="Disk used"
-              value={pct(diskUsedPercent(diskFree, diskTotal))}
+              value={gib(diskUsedBytes(diskFree, diskTotal))}
               detail={
                 diskTotal && diskFree !== null
-                  ? `${gib(Math.max(0, diskTotal - diskFree))} of ${gib(diskTotal)} · ${cur.disk_path || "run volume"}`
+                  ? `of ${gib(diskTotal)} · ${pct(diskUsedPercent(diskFree, diskTotal))} · ${cur.disk_path || "run volume"}`
                   : `total unknown · ${cur.disk_path || "run volume"}`
               }
             />
@@ -351,17 +353,19 @@ export function Node({
                   step={s.step_seconds}
                   from={s.from}
                   to={s.to}
-                  yMax={100}
+                  reference={{ value: diskTotal, label: `total ${gib(diskTotal)}` }}
+                  // Whole GiB ticks, like memory; percent stays in the readout.
+                  yMax={diskTopGib(diskTotal) * GIB}
                   series={[
                     {
                       label: "Disk used",
                       slot: 1,
-                      values: s.points.map((p) => diskUsedPercent(p.disk_free_min, diskTotal)),
+                      values: s.points.map((p) => diskUsedBytes(p.disk_free_min, diskTotal)),
                     },
                   ]}
-                  format={pct}
-                  tick={(n) => `${n}%`}
-                  yLabel="Used %"
+                  format={(n) => `${gib(n)} (${pct((100 * n) / diskTotal)})`}
+                  tick={(n) => `${Math.round(n / GIB)}`}
+                  yLabel="GiB"
                 />
               </Panel>
             ) : null}
