@@ -333,6 +333,10 @@ const TWINS: &[(&str, &str)] = &[
     ("ratings", r#"("GET", ["api", "asks"])"#),
     ("bot_retro", r#"("GET", ["api", "asks", "retro"])"#),
     ("get_bot", r#"("GET", ["api", "bots", name])"#),
+    (
+        "bot_change",
+        r#"("POST", ["api", "bots", name, action @ ("pause" | "resume" | "stop" | "reset")])"#,
+    ),
     ("bot_runs", r#"("GET", ["api", "bot-runs"])"#),
     ("add_wake", r#"("POST", ["api", "bots", name, "wakes"])"#),
     ("runtimes", r#"("GET", ["api", "runtimes"])"#),
