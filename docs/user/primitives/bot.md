@@ -30,7 +30,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot set NAME --notes-file F --why …` | Replace its notebook (12 KiB cap; over it is refused) |
 | `axe bot notes archive --bot NAME --file F` | Append done history to its notes archive, the store doc `bots/NAME/notes-archive.md` |
 | `axe bot set NAME …` | Change identity, conduct, repos, runtime or session rotation (with `--why`) |
-| `axe bot pause` / `resume` / `stop` | Control its runs (also Telegram `/pause`, `/resume`, `/stop`) |
+| `axe bot pause` / `resume` / `stop` | Control its runs (Telegram `/cancel` aborts the live run and keeps queued messages; an automatic pause alert has a *Resume* button) |
 | `axe bot reset NAME` | Operator only: clear its agent session so the next run starts fresh |
 
 ## Notes and fresh sessions
@@ -52,6 +52,10 @@ Telegram owner commands (`/status`, `/node`, `/cost`, `/runtimes`,
 `/board`, ...) are answered by the server without waking the bot. Each one is
 recorded in `axe bot log NAME` as a `command` event with the command name
 only, never its argument.
+`/cancel` aborts the live run and keeps the session and queued messages,
+which run next; the bot stays active ("Nothing is running" when idle). `/stop`
+still works as `/cancel` but is not in the menu; `/pause` and `/resume` were
+removed from Telegram and only say so (`axe bot pause` / `resume` remain).
 Links to the web portal in Telegram (command replies, goal and task links
 on the board pin, a form's task) appear only with `[telegram] web_login` on;
 off, the default, none do. Blob links and sealed form buttons are not portal

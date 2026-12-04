@@ -112,8 +112,9 @@ const UPDATE_ATTEMPTS: u32 = 3;
 /// `/` menu shows ([`Gateway::publish_commands`]). `BotCommand`: the command
 /// is 1-32 lowercase letters, digits and underscores; the description 1-256
 /// characters. `/web` is listed only with `[telegram] web_login`
-/// ([`WEB_COMMAND`]).
-pub const OWNER_COMMANDS: [(&str, &str); 12] = [
+/// ([`WEB_COMMAND`]). Typed by habit but not in the menu:
+/// [`HIDDEN_COMMANDS`].
+pub const OWNER_COMMANDS: [(&str, &str); 10] = [
     (
         "status",
         "This bot: state, live run, wakes, services, schedules",
@@ -129,9 +130,7 @@ pub const OWNER_COMMANDS: [(&str, &str); 12] = [
     ("goals", "This bot's goals and budgets"),
     ("services", "This bot's services and their state"),
     ("routines", "Routines this bot owns, next fire"),
-    ("stop", "Stop the live run; queued wakes are kept"),
-    ("pause", "Pause: no new wakes, stop the live run"),
-    ("resume", "Resume a paused bot"),
+    ("cancel", "Abort the current run; your messages are kept"),
     ("runtimes", "Runtimes, their logins, and routing"),
     (
         "board",
@@ -148,6 +147,15 @@ pub const COMMAND_EVENT: &str = "command";
 /// The owner command that replies with a web login link; it is in the menu
 /// and answers with a link only when `[telegram] web_login` is on.
 pub const WEB_COMMAND: &str = "web";
+/// Owner commands that are handled but not in the menu: `/stop` acts as
+/// `/cancel`; `/pause` and `/resume` were removed and only say so (an
+/// unknown `/command` would reach the bot as a plain message instead).
+pub const HIDDEN_COMMANDS: [&str; 3] = ["stop", "pause", "resume"];
+/// The reply to a removed `/pause` or `/resume`.
+const REMOVED_COMMAND: &str = "removed; ask your bot or the admin (/cancel aborts the current run)";
+/// Callback data of the *Resume* button on a bot's automatic-pause alert
+/// ([`Gateway::attention_alerts`]).
+const RESUME_BUTTON: &str = "bot:resume";
 /// The `/web` reply when `[telegram] web_login` is off.
 const WEB_OFF: &str = "The web portal is not enabled on this install.";
 /// The `/web` reply in a group, whose other members would see the link.
@@ -1383,14 +1391,78 @@ impl Gateway {
             *last = *max;
         }
         for (_, body) in events {
-            self.notify_owner(b, store, &format!("axe bot {}: {body}", b.name()));
+            let keyboard = json!({"inline_keyboard": [[
+                {"text": "Resume", "callback_data": RESUME_BUTTON}
+            ]]});
+            self.send_owner(
+                b,
+                store,
+                &format!("axe bot {}: {body}", b.name()),
+                Some(keyboard),
+                json!({"system": true, "attention": true}),
+            );
         }
         Ok(())
     }
 
+    /// A press on the *Resume* button of an automatic-pause alert: resumes
+    /// the bot (as `axe bot resume`) and drops the button; no bot wake.
+    /// False when it is not that button on such an alert.
+    #[allow(clippy::too_many_arguments)]
+    fn resume_press(
+        &self,
+        b: &TgBot,
+        store: &dyn Axe,
+        actor: &Actor,
+        chat: i64,
+        tg_msg: i64,
+        data: &str,
+        query: Option<&str>,
+    ) -> Result<bool> {
+        if data != RESUME_BUTTON {
+            return Ok(false);
+        }
+        let Some(m) = store.message_at(&b.name(), chat, tg_msg)? else {
+            return Ok(false);
+        };
+        if m.flags["attention"] != true {
+            return Ok(false);
+        }
+        match store.bot_change(actor, &b.name(), "resume") {
+            Ok(_) => {
+                self.toast(b, query, "Resumed");
+                let p = json!({"chat_id": m.chat_id, "message_id": m.message_id,
+                    "reply_markup": {"inline_keyboard": []}});
+                if let Err(e) = b.paced(store, m.chat_id, || {
+                    b.api.call("editMessageReplyMarkup", &p)
+                }) {
+                    eprintln!("telegram: bot {}: drop the Resume button: {e}", b.name());
+                }
+            }
+            Err(e) => self.toast(b, query, &format!("Resume: {e:#}")),
+        }
+        Ok(true)
+    }
+
     /// A server-originated message to the owner's private chat.
     fn notify_owner(&self, b: &TgBot, store: &dyn Axe, text: &str) {
-        let params = json!({"chat_id": self.owner, "text": text});
+        self.send_owner(b, store, text, None, json!({"system": true}));
+    }
+
+    /// [`Self::notify_owner`] with an optional inline keyboard and the
+    /// stored message's flags.
+    fn send_owner(
+        &self,
+        b: &TgBot,
+        store: &dyn Axe,
+        text: &str,
+        keyboard: Option<Value>,
+        flags: Value,
+    ) {
+        let mut params = json!({"chat_id": self.owner, "text": text});
+        if let Some(k) = keyboard {
+            params["reply_markup"] = k;
+        }
         match b.paced(store, self.owner, || b.api.call("sendMessage", &params)) {
             Ok(sent) => {
                 if let Err(e) = record_out(
@@ -1401,7 +1473,7 @@ impl Gateway {
                     text,
                     None,
                     json!([]),
-                    json!({"system": true}),
+                    flags,
                 ) {
                     eprintln!("telegram: bot {}: record alert: {e:#}", b.name());
                 }
@@ -1602,6 +1674,9 @@ impl Gateway {
                 return Ok(());
             }
             if self.cost_press(b, store, chat, t, &data, q)? {
+                return Ok(());
+            }
+            if self.resume_press(b, store, &actor, chat, t, &data, q)? {
                 return Ok(());
             }
         }
@@ -2626,8 +2701,8 @@ impl Gateway {
     }
 
     /// `/status`, `/node`, `/cost`, `/goals`, `/services`, `/routines`,
-    /// `/stop`, `/pause`, `/resume`, `/runtimes`, `/board`, `/web`:
-    /// handled here, never waking the bot, so they
+    /// `/cancel`, `/runtimes`, `/board`, `/web` (and the hidden `/stop`,
+    /// `/pause`, `/resume`): handled here, never waking the bot, so they
     /// work with no agent runtime logged in. The reply is recorded.
     #[allow(clippy::too_many_arguments)]
     fn owner_command(
@@ -2663,15 +2738,15 @@ impl Gateway {
             let r = match cmd {
                 v if view => store.view(v, &b.name(), arg, web),
                 "runtimes" => Ok(crate::runtime_views::render(&store.runtimes())),
-                "stop" => store
-                    .bot_change(actor, &b.name(), "stop")
-                    .map(|_| "stopping the live run; queued wakes are kept".to_string()),
-                "pause" => store
-                    .bot_change(actor, &b.name(), "pause")
-                    .map(|_| "paused: no new wakes; a live run is stopped".to_string()),
-                "resume" => store
-                    .bot_change(actor, &b.name(), "resume")
-                    .map(|_| "resumed".to_string()),
+                // `/stop` is the hidden alias (typed by habit).
+                "cancel" | "stop" => match store.get_bot(&b.name()) {
+                    Ok(bot) if bot.live_run.is_none() => Ok("Nothing is running".to_string()),
+                    Ok(_) => store
+                        .bot_change(actor, &b.name(), "stop")
+                        .map(|_| "Cancelled the current run; queued messages run next".to_string()),
+                    Err(e) => Err(e),
+                },
+                "pause" | "resume" => Ok(format!("/{cmd} was {REMOVED_COMMAND}")),
                 "board" => {
                     self.board_command(b, store, actor, chat, m["message_thread_id"].as_i64(), arg)
                 }
@@ -4078,8 +4153,10 @@ fn command<'a>(text: &'a str, me: Option<&str>) -> Option<(&'static str, &'a str
     }
     OWNER_COMMANDS
         .iter()
-        .find(|(c, _)| *c == cmd)
-        .map(|(c, _)| (*c, arg.trim()))
+        .map(|(c, _)| c)
+        .chain(HIDDEN_COMMANDS.iter())
+        .find(|c| **c == cmd)
+        .map(|c| (*c, arg.trim()))
 }
 
 /// The `BotCommandScope`s of the owner's command menu: the owner's private

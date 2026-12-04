@@ -2146,7 +2146,8 @@ fn bursts_media_groups_and_quick_edits_share_one_due_time() {
 #[test]
 fn owner_commands_are_handled_without_waking_the_bot() {
     let rig = Rig::new();
-    // A live run, so /stop has something to stop.
+    // A live run, so /cancel has something to cancel, and a queued wake
+    // that cancelling keeps.
     {
         let mut conn = rig.db();
         let tx = conn.transaction().unwrap();
@@ -2172,14 +2173,26 @@ fn owner_commands_are_handled_without_waking_the_bot() {
         };
         let t = axe::remote::epoch();
         axe::schedule::add(&mut conn, &axe::db::Actor::new("t"), "cos", &sched, "w", t).unwrap();
+        let me = axe::db::Actor::new("t");
+        bot::add_wake(&mut conn, &me, "cos", t + 3600, "later", None, t).unwrap();
     }
-    let cmds = ["/status", "/stop", "/pause", "/resume@cos_bot"];
+    let session = |rig: &Rig| -> (Option<String>, Option<String>) {
+        rig.db()
+            .query_row("SELECT session_agent, session_id FROM bots", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap()
+    };
+    let before = session(&rig);
+    // `/stop` is the hidden alias of `/cancel`; `/pause` and `/resume`
+    // only say they were removed.
+    let cmds = ["/status", "/cancel", "/stop", "/pause", "/resume@cos_bot"];
     for (i, c) in cmds.iter().enumerate() {
         rig.stub
             .push(text_msg(100 + i as i64, 200 + i as i64, OWNER, OWNER, c));
     }
-    rig.stub.wait_confirmed(103);
-    wait_for("4 replies", 20, || rig.sent_to(OWNER).len() >= 4);
+    rig.stub.wait_confirmed(104);
+    wait_for("5 replies", 20, || rig.sent_to(OWNER).len() >= 5);
     let replies: Vec<String> = rig
         .sent_to(OWNER)
         .iter()
@@ -2197,15 +2210,27 @@ fn owner_commands_are_handled_without_waking_the_bot() {
         replies[0]
     );
     assert_eq!(rig.sent_to(OWNER)[0]["parse_mode"], "HTML");
-    assert!(replies[1].contains("stopping the live run"));
-    assert!(replies[2].starts_with("paused"));
-    assert_eq!(replies[3], "resumed");
+    assert_eq!(
+        replies[1],
+        "Cancelled the current run; queued messages run next"
+    );
+    assert_eq!(replies[2], replies[1], "/stop acts as /cancel");
+    assert!(
+        replies[3].starts_with("/pause was removed; ask your bot or the admin"),
+        "{}",
+        replies[3]
+    );
+    assert!(
+        replies[4].starts_with("/resume was removed; ask your bot or the admin"),
+        "{}",
+        replies[4]
+    );
     let replied_to: Vec<i64> = rig
         .sent_to(OWNER)
         .iter()
         .map(|p| p["reply_parameters"]["message_id"].as_i64().unwrap())
         .collect();
-    assert_eq!(replied_to, [200, 201, 202, 203]);
+    assert_eq!(replied_to, [200, 201, 202, 203, 204]);
 
     assert!(
         rig.inbound().is_empty(),
@@ -2222,7 +2247,16 @@ fn owner_commands_are_handled_without_waking_the_bot() {
     let state: String = conn
         .query_row("SELECT state FROM bots", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(state, "active");
+    assert_eq!(state, "active", "cancel leaves the bot active");
+    assert_eq!(session(&rig), before, "and keeps the session");
+    let wakes: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM bot_wakes WHERE kind='wake' AND body LIKE '%later%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(wakes, 1, "and the queued wakes");
     let kinds: Vec<String> = conn
         .prepare("SELECT kind FROM bot_events WHERE actor='owner' AND kind!='command' ORDER BY id")
         .unwrap()
@@ -2230,7 +2264,7 @@ fn owner_commands_are_handled_without_waking_the_bot() {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(kinds, ["stop", "pause", "resume"]);
+    assert_eq!(kinds, ["stop", "stop"]);
     // Every command is counted, a failed one too, by name only: never
     // its argument.
     let counted: Vec<String> = conn
@@ -2244,6 +2278,7 @@ fn owner_commands_are_handled_without_waking_the_bot() {
         counted,
         [
             r#"{"command":"status"}"#,
+            r#"{"command":"cancel"}"#,
             r#"{"command":"stop"}"#,
             r#"{"command":"pause"}"#,
             r#"{"command":"resume"}"#,
@@ -2254,7 +2289,26 @@ fn owner_commands_are_handled_without_waking_the_bot() {
         "commands are answered, not acked"
     );
     // Replies are part of the conversation history.
-    assert_eq!(rig.messages().len(), 4);
+    assert_eq!(rig.messages().len(), 5);
+}
+
+#[test]
+fn cancel_with_nothing_running_says_so() {
+    let rig = Rig::new();
+    rig.stub.push(text_msg(100, 200, OWNER, OWNER, "/cancel"));
+    rig.stub.wait_confirmed(100);
+    wait_for("a reply", 20, || !rig.sent_to(OWNER).is_empty());
+    assert_eq!(rig.sent_to(OWNER)[0]["text"], "Nothing is running");
+    assert!(rig.inbound().is_empty() && rig.message_wakes().is_empty());
+    let stops: i64 = rig
+        .db()
+        .query_row(
+            "SELECT COUNT(*) FROM bot_events WHERE kind='stop'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stops, 0);
 }
 
 #[test]
@@ -2498,11 +2552,52 @@ fn pausing_after_repeated_failures_alerts_the_owner() {
         bot::finish(&conn, c.run, Some(1), "exit", None, None, now).unwrap();
     }
     wait_for("attention alert", 20, || !rig.sent_to(OWNER).is_empty());
-    let alert = rig.sent_to(OWNER)[0]["text"].as_str().unwrap().to_string();
+    let sent = rig.sent_to(OWNER)[0].clone();
+    let alert = sent["text"].as_str().unwrap().to_string();
     assert!(
         alert.contains("axe bot cos: paused after 3 consecutive failed runs"),
         "{alert}"
     );
+    // `/resume` is gone from Telegram: the alert has a Resume button.
+    assert_eq!(
+        sent["reply_markup"],
+        json!({"inline_keyboard": [[{"text": "Resume", "callback_data": "bot:resume"}]]})
+    );
+    let state = |rig: &Rig| -> (String, i64) {
+        rig.db()
+            .query_row("SELECT state, failures FROM bots", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap()
+    };
+    assert_eq!(state(&rig).0, "paused");
+    let tg_id = rig.messages()[0].3;
+    rig.stub
+        .push(json!({"update_id": 30, "callback_query": {"id": "q-resume",
+        "from": user(OWNER), "chat_instance": "ci", "data": "bot:resume",
+        "message": {"message_id": tg_id, "date": 0, "chat": {"id": OWNER, "type": "private"}}}}));
+    rig.stub.wait_confirmed(30);
+    wait_for("resume toast", 20, || {
+        !rig.stub.calls("answerCallbackQuery").is_empty()
+    });
+    assert_eq!(state(&rig), ("active".to_string(), 0));
+    assert_eq!(
+        rig.stub.calls("answerCallbackQuery")[0].params["text"],
+        "Resumed"
+    );
+    wait_for("button dropped", 20, || {
+        !rig.stub.calls("editMessageReplyMarkup").is_empty()
+    });
+    assert!(rig.message_wakes().is_empty(), "the press wakes no bot");
+    let resumes: Vec<String> = rig
+        .db()
+        .prepare("SELECT actor FROM bot_events WHERE kind='resume'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(resumes, ["owner"]);
 }
 
 #[test]
@@ -6508,14 +6603,14 @@ fn command_menu_lists_the_routed_commands_for_the_owner_only() {
         .iter()
         .map(|(c, _)| *c)
         .collect();
-    assert_eq!(names.len(), 12, "{names:?}");
+    assert_eq!(names.len(), 10, "{names:?}");
     for c in [
-        "runtimes", "node", "cost", "goals", "services", "routines", "board",
+        "runtimes", "node", "cost", "goals", "services", "routines", "board", "cancel",
     ] {
         assert!(names.contains(&c), "{c} in {names:?}");
     }
     // Retired (owner msgs #5897, #6598).
-    for c in ["tasks", "task", "wake", "reset"] {
+    for c in ["tasks", "task", "wake", "reset", "stop", "pause", "resume"] {
         assert!(!names.contains(&c), "{c} in {names:?}");
     }
 
@@ -7019,7 +7114,7 @@ fn last_event(rig: &Rig) -> i64 {
 
 /// Contract (layering review, section 4): each owner command with an API
 /// twin records the same core action whichever way it comes in. Telegram
-/// `/stop /pause /resume /reset` against `axe bot stop|pause|resume|reset`.
+/// `/cancel` and its alias `/stop` against `axe bot stop`.
 #[test]
 fn owner_commands_and_their_api_twins_record_the_same_actions() {
     let live_run = |rig: &Rig| {
@@ -7034,21 +7129,17 @@ fn owner_commands_and_their_api_twins_record_the_same_actions() {
     let tg = Rig::new();
     live_run(&tg);
     let tg_from = last_event(&tg);
-    for (i, c) in ["/stop", "/pause", "/resume"].iter().enumerate() {
+    for (i, c) in ["/cancel", "/stop"].iter().enumerate() {
         tg.stub
             .push(text_msg(100 + i as i64, 200 + i as i64, OWNER, OWNER, c));
     }
-    tg.stub.wait_confirmed(102);
-    wait_for("3 replies", 20, || tg.sent_to(OWNER).len() >= 3);
+    tg.stub.wait_confirmed(101);
+    wait_for("2 replies", 20, || tg.sent_to(OWNER).len() >= 2);
     // The API.
     let api = Rig::new();
     live_run(&api);
     let api_from = last_event(&api);
-    for a in [
-        &["bot", "stop", "cos"][..],
-        &["bot", "pause", "cos"],
-        &["bot", "resume", "cos"],
-    ] {
+    for a in [&["bot", "stop", "cos"][..], &["bot", "stop", "cos"]] {
         let _ = api.srv().run(a);
     }
     let want = owner_trace(&api, api_from);

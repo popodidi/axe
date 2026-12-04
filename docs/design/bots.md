@@ -144,8 +144,10 @@ history moves to a per-bot store doc, `bots/<home>/notes-archive.md`
   ends. The same hook adds a nudge to offload when a run is long.
 - **Fallback for any agent.** Wakes still undelivered when a run exits make
   the bot ready again at once, and the next run resumes the same session.
-- **Owner interrupt.** Telegram `/stop` kills the live run without counting a
-  failure; the next wake resumes the session. `/pause` also stops new wakes.
+- **Owner interrupt.** Telegram `/cancel` (`/stop` still works) kills the live
+  run without counting a failure; the next wake resumes the session. Pausing
+  (no new wakes) is `axe bot pause`, or automatic after repeated failures; the
+  owner's alert for the latter has a *Resume* button.
 - **Failures.** A failed run returns its wakes for redelivery. Repeated
   failures first clear the session, then pause the bot and alert the owner.
   A bot whose runtime does not exist yet is never claimed: its wakes wait,
