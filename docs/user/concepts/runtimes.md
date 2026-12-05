@@ -46,6 +46,23 @@ or needs_login, or its weekly quota reaching 80%, sends the owner one card
 [runtimes from Telegram](../guides/runtimes-from-telegram.md)). Without `[runtimes]`, every agent the config sets, plus `claude`, is a runtime on the default
 login and always healthy.
 
+**Installed.** A runtime can run and log in only when the program its agent
+template starts (the harness row's `bin` for the built-in agents: `claude`,
+`codex`, `agy`, `opencode`, `pi`) is on the node's `PATH`
+(`harness::on_path`). The node checks it with every report: a runtime whose
+CLI is missing reports state `not_installed` (`runtime::NOT_INSTALLED`, never
+stored; not healthy) with its `install` pointer, and the report lists the
+harnesses whose CLI is missing (`not_installed`). `axe runtimes list` shows
+it as `not installed (install: ...)`, `/runtimes` offers it no login, and
+Add refuses the harness ("Antigravity is not installed on this node (agy is
+not on its PATH). Install: ..."; `Registry::create`). It comes back as
+before once the CLI is installed. The install pointer is the row's
+(`Harness::install`): `npm install -g <package>@<version>` for a CLI with an
+npm package axe is verified with (OpenCode, Pi), otherwise
+`npm install -g @anthropic-ai/claude-code` (Claude),
+`npm install -g @openai/codex` (Codex) and
+<https://antigravity.google/docs/cli/install> (Antigravity).
+
 **Providers.** A provider is who serves and bills the model; the provider
 table holds one row each (`provider.rs`: `deepseek`, `openrouter`, `openai`,
 `anthropic`, `google`, and `other`), with the variable the key is read

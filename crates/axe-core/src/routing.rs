@@ -21,7 +21,8 @@ pub struct Account {
     /// The `[agents.*]` template it runs (`claude`), for bots whose
     /// primary is a template.
     pub agent: String,
-    /// `ok`, `limited`, `needs_login`, `degraded`, `disabled`.
+    /// `ok`, `limited`, `needs_login`, `degraded`, `disabled`,
+    /// `not_installed`.
     pub state: String,
     pub healthy: bool,
     pub never_logged_in: bool,
@@ -45,6 +46,9 @@ pub struct Account {
     /// Its provider key logins (id, state: `ok`, `unchecked`,
     /// `needs_login`, `degraded`, `out_of_credit`).
     pub providers: Vec<(String, String)>,
+    /// How to install its CLI, when it is not installed
+    /// ([`crate::runtime::NOT_INSTALLED`]).
+    pub install: Option<String>,
 }
 
 impl Account {
@@ -90,6 +94,7 @@ impl Account {
             spend: r["spend_7d"].as_f64().filter(|_| meter == Meter::Spend),
             out_of_credit: r["out_of_credit"] == true,
             providers,
+            install: r["install"].as_str().map(String::from),
         }
     }
 
@@ -200,6 +205,8 @@ pub struct Routing {
     pub other_rules: usize,
     /// The node manages its runtimes (runtimes can be added and removed).
     pub managed: bool,
+    /// Harnesses whose CLI the node lacks: Add offers them no login.
+    pub not_installed: Vec<String>,
     /// The node report is old: live state is unknown.
     pub stale: bool,
     pub report_age: Option<u64>,
@@ -329,6 +336,12 @@ impl Routing {
             tasks,
             other_rules,
             managed: view["managed"] == true,
+            not_installed: view["not_installed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|h| h.as_str().map(String::from))
+                .collect(),
             stale: view["stale"] == true,
             report_age: view["report_age_seconds"].as_u64(),
         }

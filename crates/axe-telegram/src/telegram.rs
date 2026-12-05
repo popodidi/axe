@@ -311,16 +311,15 @@ fn flat(rows: &[Vec<(String, String)>]) -> (Vec<(String, String)>, Vec<usize>) {
 
 /// The runtimes list (A1): one button per runtime (`!` when it needs the
 /// owner, three a row), Add runtime and Routing; with no runtime, one
-/// login button per provider. A node that does not manage its runtimes
-/// gets no buttons.
+/// login button per tool the node has installed. A node that does not
+/// manage its runtimes gets no buttons.
 fn runtimes_screen(r: &Routing, c: &Clock) -> Screen {
     let text = crate::runtime_views::runtimes_text(r, c);
     if !r.managed {
         return (text, vec![]);
     }
     if r.accounts.is_empty() {
-        let buttons: Vec<_> = crate::harness::HARNESSES
-            .iter()
+        let buttons: Vec<_> = installed(r)
             .map(|h| {
                 let verb = if h.accumulates() { "Set up" } else { "Log in" };
                 // A long name alone (`Antigravity`): buttons stay 16 wide.
@@ -372,7 +371,8 @@ fn runtime_screen(r: &Routing, a: &Account, c: &Clock) -> Screen {
             && crate::provider::of_harness(h.name)
                 .any(|p| h.takes_provider(p) && !a.providers.iter().any(|(id, _)| id == p.id))
     });
-    if r.managed && more && a.state != crate::runtime::NEEDS_LOGIN {
+    let usable = a.state != crate::runtime::NEEDS_LOGIN && a.state != crate::runtime::NOT_INSTALLED;
+    if r.managed && more && usable {
         rows.push(vec![button(
             "Add provider",
             format!("{PROVIDER_BUTTON}{}", a.name),
@@ -388,15 +388,23 @@ fn runtime_screen(r: &Routing, a: &Account, c: &Clock) -> Screen {
     (crate::runtime_views::runtime_text(a, c), fit(rows))
 }
 
-/// Pick a provider (A3).
-fn add_screen() -> Screen {
-    let buttons: Vec<_> = crate::harness::HARNESSES
+/// The harnesses the node has installed: a login of any other could not
+/// start ([`crate::runtime::NOT_INSTALLED`]).
+fn installed(r: &Routing) -> impl Iterator<Item = &'static crate::harness::Harness> + '_ {
+    crate::harness::HARNESSES
         .iter()
+        .filter(|h| !r.not_installed.iter().any(|n| n == h.name))
+}
+
+/// Pick a provider (A3): the tools the node has installed, then a line
+/// on how to install each other one.
+fn add_screen(r: &Routing) -> Screen {
+    let buttons: Vec<_> = installed(r)
         .map(|h| button(h.display, format!("{ADD_BUTTON}{}", h.name)))
         .collect();
     let mut rows: Vec<_> = buttons.chunks(3).map(<[_]>::to_vec).collect();
     rows.push(vec![button("Cancel", RUNTIMES_BUTTON)]);
-    (crate::runtime_views::add_text(), fit(rows))
+    (crate::runtime_views::add_text(&r.not_installed), fit(rows))
 }
 
 /// Pick a provider for runtime `name` of `harness` (O-a): one button per
@@ -1932,7 +1940,7 @@ impl Gateway {
             RuntimePress::List => runtimes_screen(&r, &clock),
             RuntimePress::Routing => routing_screen(&r, &me, &clock),
             RuntimePress::Account(name) => account(name),
-            RuntimePress::New => add_screen(),
+            RuntimePress::New => add_screen(&r),
             // A bot with no runtime yet starts on its first login (the action).
             RuntimePress::Add(harness) => match store.runtime_add(actor, harness, Some(&me)) {
                 Ok(name) => {
@@ -4684,9 +4692,70 @@ mod tests {
             );
         }
 
+        /// A harness whose CLI the node lacks (`agy` not on its PATH): its
+        /// runtime shows "not installed" with how to install it and no
+        /// login, and Add offers it no button (task 2734).
+        #[test]
+        fn a_harness_not_installed_offers_no_login() {
+            let c = Clock::new("Asia/Taipei", NOW);
+            let install = "https://antigravity.google/docs/cli/install";
+            let agy = json!({"name": "antigravity-1", "harness": "antigravity",
+                             "agent": "antigravity", "state": "not_installed",
+                             "healthy": false, "in_use": 0, "never_logged_in": true,
+                             "install": install});
+            let v = json!({"managed": true, "report_age_seconds": 3, "stale": false,
+                           "runtimes": [rt("claude-1", "ok", None, 0), agy],
+                           "not_installed": ["antigravity"]});
+            let r = Routing::build(&v, &[], &[]);
+            let (text, _) = runtimes_screen(&r, &c);
+            assert!(
+                text.contains(&format!(
+                    "! Antigravity 1 is not installed on the node. Install: {install}"
+                )),
+                "{text}"
+            );
+            assert!(text.contains("Antigravity 1   not installed"), "{text}");
+            let a = r.account("antigravity-1").unwrap();
+            let (text, rows) = runtime_screen(&r, a, &c);
+            assert!(
+                text.starts_with("Antigravity 1 · Antigravity\nNot installed."),
+                "{text}"
+            );
+            assert!(
+                text.contains(&format!("Install it on the node: {install}")),
+                "{text}"
+            );
+            assert_eq!(labels(&rows), [vec!["Remove…"], vec!["Back"]]);
+            let (text, rows) = add_screen(&r);
+            assert_eq!(
+                text,
+                format!(
+                    "Add a runtime\nWhich one?\nAntigravity is not installed on the node. \
+                     Install: {install}"
+                )
+            );
+            assert_eq!(
+                labels(&rows),
+                [
+                    vec!["Claude", "Codex", "OpenCode"],
+                    vec!["Pi"],
+                    vec!["Cancel"]
+                ]
+            );
+            // No runtime yet: no login button for it either.
+            let v = json!({"managed": true, "report_age_seconds": 3, "stale": false,
+                           "runtimes": [], "not_installed": ["antigravity"]});
+            let (text, rows) = runtimes_screen(&Routing::build(&v, &[], &[]), &c);
+            assert!(text.ends_with(&format!("Install: {install}")), "{text}");
+            assert!(
+                !data(&rows).iter().any(|d| d.contains("antigravity")),
+                "{rows:?}"
+            );
+        }
+
         #[test]
         fn a3_add_and_a4_login() {
-            let s = add_screen();
+            let s = add_screen(&routing(vec![], &[], &[]));
             assert_eq!(check(&s), "Add a runtime\nWhich one?");
             assert_eq!(
                 labels(&s.1),

@@ -10,7 +10,7 @@ node with its own logins: one for Claude and Codex, one per provider for a
 tool that takes the provider table. Telegram calls it by its display name (`claude-1` is *Claude 1*,
 `routing::display`). On a node with `[runtimes] dir`, `/runtimes` lists every
 logged-in runtime on one line: its state (working, needs login, nearly out,
-out until a time, out of credit, failing), its one meter and its live runs,
+out until a time, out of credit, failing, not installed), its one meter and its live runs,
 with an `!` line on top for the first runtime that needs you
 (`runtime_views::runtimes_text`). The meter comes from the login
 (`Runtime::meter`, `harness::Meter`): a subscription login (Claude web
@@ -22,14 +22,21 @@ Codex shows none. One button per runtime (marked
 "No runtime yet. Set up Claude, Codex, Antigravity, OpenCode or Pi to start your bots." and
 one button per tool, three a row (*Log in Claude*, *Log in Codex*, *Antigravity*, *Set up OpenCode*,
 *Set up Pi*: a label that would pass 16 characters is the tool's name alone), both from the harness rows
-(`runtime_views::tools`, `telegram::runtimes_screen`). Every button edits
+(`runtime_views::tools`, `telegram::runtimes_screen`). A tool whose CLI the
+node has not installed gets no button there or under *Add runtime*, only a
+line with how to install it ("Antigravity is not installed on the node.
+Install: ..."; see [Runtimes](../concepts/runtimes.md), Installed), so a
+sign-in that could not start is never offered. Every button edits
 the same message in place (`Gateway::runtimes_press`); runtime screens
 never change what a bot or task runs on.
 
 - **A runtime** shows its state, its week or spend and live runs (and, on
   a runtime that holds several provider keys, one line per provider), with
   *Log in* when it needs one, *Check* when it is out of credit, *Remove…*
-  and *Back* (`telegram::runtime_screen`).
+  and *Back* (`telegram::runtime_screen`). A runtime whose CLI is not
+  installed on the node shows "Not installed." and how to install it, with
+  no *Log in* or *Add provider* (only *Remove…* and *Back*); it works as
+  before once the CLI is installed.
 - **Add runtime** asks "Which one?" (the tool), then the login method
   (`telegram::add_screen`, `telegram::login_screen`). Add (login first)
   writes `<dir>/<name>/runtime.toml` under the next free name (`claude-2`)

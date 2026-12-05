@@ -37,6 +37,10 @@ pub const LIMITED: &str = "limited";
 pub const NEEDS_LOGIN: &str = "needs_login";
 pub const DEGRADED: &str = "degraded";
 pub const DISABLED: &str = "disabled";
+/// Reported, never stored: the runtime's CLI is not on the node's `PATH`
+/// ([`crate::harness::on_path`]), so it can neither run nor log in; it
+/// comes back by itself once the CLI is installed.
+pub const NOT_INSTALLED: &str = "not_installed";
 
 /// Alert classes of a login check right after a login ([`Registry::check_now`]).
 pub const LOGIN_OK: &str = "login_ok";
@@ -949,7 +953,7 @@ impl Runtime {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .with_context(|| format!("runtime {}: start the device login", self.name))?;
+            .map_err(|e| self.not_started(cfg, "the device login", e))?;
         let code = child.stdin.take();
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         for pipe in [
@@ -1050,6 +1054,26 @@ impl Runtime {
             .with_context(|| format!("runtime {}: agent {} has no command", self.name, self.agent))
     }
 
+    /// Why `what` (a login) did not start: a CLI that is not installed
+    /// says so, with how to install it ([`crate::harness::Harness::install`]).
+    fn not_started(&self, cfg: &Config, what: &str, e: std::io::Error) -> anyhow::Error {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return anyhow::Error::new(e).context(format!("runtime {}: start {what}", self.name));
+        }
+        let program = self.program(cfg).unwrap_or_default();
+        let mut t = format!(
+            "runtime {}: {program} is not installed on this node (not on its PATH)",
+            self.name
+        );
+        if let Some(i) = crate::harness::get(&self.harness)
+            .map(|h| h.install())
+            .filter(|i| !i.is_empty())
+        {
+            t.push_str(&format!("; install: {i}"));
+        }
+        anyhow::anyhow!(t)
+    }
+
     /// The runtime's CLI with `args` in its login environment.
     pub fn cli(&self, cfg: &Config, args: &[&str]) -> Result<Command> {
         let mut cmd = Command::new(self.program(cfg)?);
@@ -1072,7 +1096,7 @@ impl Runtime {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .with_context(|| format!("runtime {}: start the login", self.name))?;
+            .map_err(|e| self.not_started(cfg, "the login", e))?;
         if let Some(mut stdin) = child.stdin.take() {
             stdin.write_all(value.as_bytes())?;
         }
@@ -1160,6 +1184,13 @@ pub struct Registry {
     nearly_out: BTreeMap<String, i64>,
     /// Where key checks go instead of each provider's host (tests).
     key_check_base: Option<String>,
+    /// The program each `[agents.*]` template starts (its command's first
+    /// word), with the harness it drives: what must be installed for a
+    /// runtime on it to run or log in ([`Registry::installed`]).
+    programs: BTreeMap<String, (Option<String>, String)>,
+    /// The `PATH` installs are looked up in; `None`: the node's own (in
+    /// unit tests: everything counts as installed).
+    path: Option<std::ffi::OsString>,
 }
 
 /// A running login check: the harness's probe command, or the provider
@@ -1181,6 +1212,19 @@ impl Probe {
 impl Registry {
     /// The registry `cfg` describes; see the module docs.
     pub fn load(cfg: &Config) -> Result<Registry> {
+        let mut reg = Registry::load_runtimes(cfg)?;
+        reg.programs = cfg
+            .agents
+            .iter()
+            .filter_map(|(name, a)| {
+                let program = a.cmd.first()?.clone();
+                Some((name.clone(), (a.harness().map(String::from), program)))
+            })
+            .collect();
+        Ok(reg)
+    }
+
+    fn load_runtimes(cfg: &Config) -> Result<Registry> {
         let Some(section) = &cfg.runtimes else {
             // A harness's built-in agent is no runtime here unless it is the
             // default one: a node without `[runtimes]` runs the agents its
@@ -1253,6 +1297,12 @@ impl Registry {
         let Some(prefix) = name_prefix(harness) else {
             bail!("runtimes of harness {harness:?} cannot be added here");
         };
+        // A login could not start: say how to install the CLI instead.
+        if let Some(agent) = self.add_agent(harness) {
+            if !self.agent_installed(&agent) {
+                bail!("{}", self.not_installed_text(harness, &agent));
+            }
+        }
         // One login at a time per harness: a runtime still waiting for its
         // first login is reused, its wait started again.
         if let Some(rt) = self
@@ -1402,7 +1452,75 @@ impl Registry {
             ready: Vec::new(),
             nearly_out: BTreeMap::new(),
             key_check_base: None,
+            programs: BTreeMap::new(),
+            path: None,
         }
+    }
+
+    /// Looks installs up in `path` instead of the node's `PATH` (tests).
+    pub fn with_path(mut self, path: impl Into<std::ffi::OsString>) -> Registry {
+        self.path = Some(path.into());
+        self
+    }
+
+    /// Whether the program agent template `agent` starts is installed; an
+    /// agent the registry was not loaded with counts as installed.
+    fn agent_installed(&self, agent: &str) -> bool {
+        // Unit tests run on hosts with or without the real CLIs: only a
+        // test that sets a `PATH` checks.
+        if cfg!(test) && self.path.is_none() {
+            return true;
+        }
+        self.programs
+            .get(agent)
+            .is_none_or(|(_, p)| crate::harness::on_path(p, self.path.as_deref()))
+    }
+
+    /// Whether runtime `rt`'s CLI is installed: it can run and log in.
+    pub fn installed(&self, rt: &Runtime) -> bool {
+        self.agent_installed(&rt.agent)
+    }
+
+    /// The agent template a new runtime of `harness` gets ([`Registry::create`]):
+    /// that of a runtime of it, else the first `[agents.*]` entry driving it.
+    fn add_agent(&self, harness: &str) -> Option<String> {
+        self.of(harness)
+            .next()
+            .map(|r| r.agent.clone())
+            .or_else(|| {
+                self.programs
+                    .iter()
+                    .find(|(_, (h, _))| h.as_deref() == Some(harness))
+                    .map(|(n, _)| n.clone())
+            })
+    }
+
+    /// `Antigravity is not installed on this node (agy is not on its
+    /// PATH). Install: <pointer>`.
+    fn not_installed_text(&self, harness: &str, agent: &str) -> String {
+        let h = crate::harness::get(harness);
+        let program = self.programs.get(agent).map_or("", |(_, p)| p.as_str());
+        let mut t = format!(
+            "{} is not installed on this node ({program} is not on its PATH).",
+            h.map_or(harness, |h| h.display)
+        );
+        if let Some(i) = h.map(|h| h.install()).filter(|i| !i.is_empty()) {
+            t.push_str(&format!(" Install: {i}"));
+        }
+        t
+    }
+
+    /// The harnesses a runtime could be added for whose CLI is not
+    /// installed: Add offers them no login.
+    pub fn not_installed(&self) -> Vec<&'static str> {
+        crate::harness::HARNESSES
+            .iter()
+            .filter(|h| {
+                self.add_agent(h.name)
+                    .is_some_and(|a| !self.agent_installed(&a))
+            })
+            .map(|h| h.name)
+            .collect()
     }
 
     /// Sends key checks to `base` (`http://127.0.0.1:port`), keeping each
@@ -2009,16 +2127,23 @@ impl Registry {
             .runtimes
             .iter()
             .map(|r| {
-                json!({
+                // Not installed: it can neither run nor log in (a disabled
+                // runtime stays disabled).
+                let missing = !r.disabled && !self.installed(r);
+                let state = match missing {
+                    true => NOT_INSTALLED,
+                    false => r.state(now),
+                };
+                let mut v = json!({
                     "name": r.name,
                     "harness": r.harness,
                     "agent": r.agent,
                     "default_login": r.login_dir.is_none(),
                     "pending": r.pending(),
                     "plan": r.plan,
-                    "state": r.state(now),
+                    "state": state,
                     "never_logged_in": r.health.never_logged_in(),
-                    "healthy": r.healthy(now),
+                    "healthy": !missing && r.healthy(now),
                     "until": (!r.healthy(now)).then_some(r.health.until).flatten(),
                     "last_failure": r.health.last_failure,
                     "quota": r.health.quota,
@@ -2032,10 +2157,14 @@ impl Registry {
                         "state": r.health.providers.get(*id).map_or("unchecked", |s| s.as_str()),
                     })).collect::<Vec<_>>(),
                     "in_use": in_use(&r.name),
-                })
+                });
+                if missing {
+                    v["install"] = json!(crate::harness::get(&r.harness).map(|h| h.install()));
+                }
+                v
             })
             .collect();
-        json!({"managed": self.managed, "list": list})
+        json!({"managed": self.managed, "list": list, "not_installed": self.not_installed()})
     }
 }
 
@@ -2250,6 +2379,8 @@ pub fn view(admission: &Value) -> Value {
     let stale = age.is_none_or(|a| a > crate::admission::REPORT_STALE.as_secs());
     json!({
         "managed": admission["runtimes"]["managed"],
+        // Harnesses whose CLI the node lacks: no Add login for them.
+        "not_installed": admission["runtimes"]["not_installed"].as_array().cloned().unwrap_or_default(),
         "runtimes": admission["runtimes"]["list"].as_array().cloned().unwrap_or_default(),
         "report_age_seconds": age,
         "stale": stale,
@@ -2576,6 +2707,75 @@ exit 2
                 .any(|(k, _)| *k == "CLAUDE_CODE_OAUTH_TOKEN"),
             "the stale token was removed"
         );
+    }
+
+    /// A runtime whose CLI is not on the node's PATH reports
+    /// `not_installed` with how to install it, Add refuses its harness, and
+    /// it is back as before once the CLI is installed (task 2734).
+    #[test]
+    fn a_runtime_whose_cli_is_not_installed_reports_so_and_takes_no_add() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let rd = dir.join("runtimes/antigravity-1");
+        std::fs::create_dir_all(&rd).unwrap();
+        std::fs::write(rd.join("runtime.toml"), "harness = \"antigravity\"\n").unwrap();
+        std::fs::write(rd.join("state.json"), r#"{"state":"ok"}"#).unwrap();
+        let cfg = Config::parse(&format!(
+            "[runtimes]\ndir = \"{}\"\n",
+            dir.join("runtimes").display()
+        ))
+        .unwrap();
+        let mut reg = Registry::load(&cfg).unwrap().with_path(&bin);
+        let hb = reg.heartbeat(|_| 0, unix_now());
+        let rt = &hb["list"][0];
+        assert_eq!(rt["state"], NOT_INSTALLED);
+        assert_eq!(rt["healthy"], false);
+        assert_eq!(rt["install"], "https://antigravity.google/docs/cli/install");
+        // Every built-in harness's CLI is missing from this PATH.
+        assert_eq!(
+            hb["not_installed"],
+            json!(crate::harness::HARNESSES
+                .iter()
+                .map(|h| h.name)
+                .collect::<Vec<_>>())
+        );
+        let e = reg.create(&cfg, "antigravity").unwrap_err().to_string();
+        assert_eq!(
+            e,
+            "Antigravity is not installed on this node (agy is not on its PATH). \
+             Install: https://antigravity.google/docs/cli/install"
+        );
+        let e = reg.create(&cfg, "pi").unwrap_err().to_string();
+        assert!(
+            e.ends_with("Install: npm install -g @earendil-works/pi-coding-agent@1.7.0"),
+            "{e}"
+        );
+        let e = reg
+            .get("antigravity-1")
+            .unwrap()
+            .device_login(&cfg, Duration::from_millis(100), |_| {})
+            .err()
+            .unwrap();
+        // The process's PATH, which the login spawns with, may have `agy`:
+        // only a login that did not start must say why.
+        if !crate::harness::on_path("agy", None) {
+            assert!(e.to_string().contains("agy is not installed"), "{e:#}");
+        }
+        // Installed: as before.
+        let agy = bin.join("agy");
+        std::fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let hb = reg.heartbeat(|_| 0, unix_now());
+        assert_eq!(hb["list"][0]["state"], OK);
+        assert_eq!(hb["list"][0]["healthy"], true);
+        assert!(hb["list"][0].get("install").is_none());
+        assert!(!hb["not_installed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("antigravity")));
+        assert_eq!(reg.create(&cfg, "antigravity").unwrap(), "antigravity-2");
     }
 
     /// An Antigravity runtime from Add: its own home as `HOME` (the CLI

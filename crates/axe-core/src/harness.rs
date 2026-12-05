@@ -160,6 +160,9 @@ pub struct Harness {
     /// for installs (`npm install -g <package>@<version>`); `None`: the
     /// CLI is installed by hand.
     pub package: Option<(&'static str, &'static str)>,
+    /// How people install a CLI that has no [`Harness::package`]: an npm
+    /// command or a link ([`Harness::install`]; docs/user/concepts/runtimes.md).
+    pub install: &'static str,
     /// Variables every launch of the CLI gets (runs, logins, probes), on
     /// any login: Antigravity's self-update off, as axe pins the version.
     pub cli_env: &'static [(&'static str, &'static str)],
@@ -397,6 +400,7 @@ pub const HARNESSES: &[Harness] = &[
         inbox_hook: true,
         config: ConfigFile::None,
         package: None,
+        install: "npm install -g @anthropic-ai/claude-code",
         cli_env: &[],
         home_own: &[],
         bot_agent_file: None,
@@ -472,6 +476,7 @@ pub const HARNESSES: &[Harness] = &[
         inbox_hook: false,
         config: ConfigFile::None,
         package: None,
+        install: "npm install -g @openai/codex",
         cli_env: &[],
         home_own: &[],
         bot_agent_file: None,
@@ -543,6 +548,7 @@ pub const HARNESSES: &[Harness] = &[
         inbox_hook: false,
         config: ConfigFile::None,
         package: None,
+        install: "https://antigravity.google/docs/cli/install",
         // `AGY_CLI_DISABLE_AUTO_UPDATE`: https://antigravity.google/docs/cli/troubleshooting/.
         // `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` is undocumented (seen in 1.5.21
         // and 1.5.22 logs: "Using file-based token storage because
@@ -630,6 +636,7 @@ pub const HARNESSES: &[Harness] = &[
         inbox_hook: false,
         config: ConfigFile::OpenCode,
         package: Some(("@opencode/cli", "2.4.3")),
+        install: "",
         cli_env: &[],
         home_own: &[],
         bot_agent_file: None,
@@ -698,6 +705,7 @@ pub const HARNESSES: &[Harness] = &[
         inbox_hook: false,
         config: ConfigFile::Pi,
         package: Some(("@earendil-works/pi-coding-agent", "1.7.0")),
+        install: "",
         cli_env: &[],
         home_own: &[],
         bot_agent_file: None,
@@ -717,6 +725,15 @@ impl Harness {
                 }
                 Providers::Fixed(_, None) => false,
             }
+    }
+
+    /// How people install its CLI: `npm install -g <package>@<version>`
+    /// ([`Harness::package`]), else the row's [`Harness::install`] pointer.
+    pub fn install(&self) -> String {
+        match self.package {
+            Some((p, v)) => format!("npm install -g {p}@{v}"),
+            None => self.install.to_string(),
+        }
     }
 
     /// Whether logins accumulate, one per provider ([`Providers::Table`]).
@@ -777,6 +794,7 @@ const TEST_HARNESSES: &[Harness] = &[Harness {
     inbox_hook: false,
     config: ConfigFile::None,
     package: None,
+    install: "",
     cli_env: &[],
     home_own: &[],
     bot_agent_file: None,
@@ -785,6 +803,24 @@ const TEST_HARNESSES: &[Harness] = &[Harness {
 /// The harness whose CLI binary is `bin` (a file name).
 pub fn by_bin(bin: &str) -> Option<&'static Harness> {
     HARNESSES.iter().find(|h| h.bin == bin)
+}
+
+/// Whether `program` (an agent command's first word: a harness's
+/// [`Harness::bin`] for the built-in agents) can start: a path names an
+/// executable file, a bare name one in a directory of `path` (a `PATH`
+/// value; `None`: the process's). A runtime whose CLI is not installed shows
+/// as such and offers no login ([`crate::runtime::NOT_INSTALLED`]).
+pub fn on_path(program: &str, path: Option<&std::ffi::OsStr>) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    let exec = |p: &std::path::Path| {
+        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if program.contains('/') {
+        return exec(std::path::Path::new(program));
+    }
+    let env = std::env::var_os("PATH");
+    path.or(env.as_deref())
+        .is_some_and(|path| std::env::split_paths(path).any(|d| exec(&d.join(program))))
 }
 
 /// Whether axe knows harness `name`.

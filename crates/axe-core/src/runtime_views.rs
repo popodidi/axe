@@ -11,7 +11,7 @@ use crate::failure::OUT_OF_CREDIT;
 use crate::routing::{display, tool_name, Account, Effect, Live, Routing, TaskEffect};
 use crate::runtime::{
     ADD_LOGIN_WAIT, ADD_REMOVED, CREDIT_FAILED, CREDIT_OK, DEGRADED, DISABLED, LIMITED,
-    LOGIN_FAILED, LOGIN_OK, NEARLY_OUT, NEEDS_LOGIN, OK, PROBE_EVERY, REMOVED,
+    LOGIN_FAILED, LOGIN_OK, NEARLY_OUT, NEEDS_LOGIN, NOT_INSTALLED, OK, PROBE_EVERY, REMOVED,
 };
 
 fn when(t: &Value) -> String {
@@ -23,6 +23,7 @@ fn state_label(state: &str) -> &str {
     match state {
         NEEDS_LOGIN => "needs login",
         DEGRADED => "failing",
+        NOT_INSTALLED => "not installed",
         s => s,
     }
 }
@@ -42,6 +43,7 @@ pub fn render(v: &Value) -> String {
     for r in &list {
         let state = r["state"].as_str().unwrap_or("?");
         let label = match (r["never_logged_in"] == true, r["out_of_credit"] == true) {
+            _ if state == NOT_INSTALLED => state_label(state),
             (true, _) => "not logged in",
             (_, true) => "out of credit",
             _ => state_label(state),
@@ -52,6 +54,9 @@ pub fn render(v: &Value) -> String {
             r["harness"].as_str().unwrap_or("?"),
             label
         );
+        if let Some(i) = r["install"].as_str().filter(|i| !i.is_empty()) {
+            line.push_str(&format!(" (install: {i})"));
+        }
         if !r["until"].is_null() {
             line.push_str(&format!(" until {}", when(&r["until"])));
         }
@@ -167,6 +172,7 @@ fn status(a: &Account, c: &Clock) -> String {
         None => w.to_string(),
     };
     match a.state.as_str() {
+        NOT_INSTALLED => "not installed".into(),
         NEEDS_LOGIN if a.never_logged_in => "not logged in".into(),
         NEEDS_LOGIN => match a.failed_at {
             Some(t) => format!("needs login since {}", c.at(t)),
@@ -190,6 +196,10 @@ fn banner(a: &Account, c: &Clock) -> Option<String> {
         None => format!("! {n} is {w}."),
     };
     Some(match a.state.as_str() {
+        NOT_INSTALLED => match a.install.as_deref().filter(|i| !i.is_empty()) {
+            Some(i) => format!("! {n} is not installed on the node. Install: {i}"),
+            None => format!("! {n} is not installed on the node."),
+        },
         NEEDS_LOGIN => format!("! {n} needs a login."),
         LIMITED if a.out_of_credit => format!("! {n} is out of credit."),
         LIMITED => until("out"),
@@ -226,10 +236,12 @@ fn banner(a: &Account, c: &Clock) -> Option<String> {
 /// week, live runs.
 pub fn runtimes_text(r: &Routing, c: &Clock) -> String {
     if r.accounts.is_empty() && r.managed && r.report_age.is_some() {
-        return format!(
+        let mut out = vec![format!(
             "Runtimes\nNo runtime yet. Set up {} to start your bots.",
             tools()
-        );
+        )];
+        out.extend(install_lines(&r.not_installed));
+        return out.join("\n");
     }
     let mut out = vec!["Runtimes".to_string()];
     if let Some(b) = r.accounts.iter().find_map(|a| banner(a, c)) {
@@ -298,6 +310,9 @@ pub fn runtime_text(a: &Account, c: &Clock) -> String {
         line.push_str(" Top up, then tap Check.");
     }
     out.push(line);
+    if let Some(i) = a.install.as_deref().filter(|i| !i.is_empty()) {
+        out.push(format!("Install it on the node: {i}"));
+    }
     // One line per provider login of a runtime that holds several.
     if crate::harness::get(&a.harness).is_some_and(|h| h.accumulates()) {
         let labels: Vec<String> = a.providers.iter().map(|(p, _)| provider_label(p)).collect();
@@ -310,9 +325,24 @@ pub fn runtime_text(a: &Account, c: &Clock) -> String {
     out.join("\n")
 }
 
-/// Add a runtime (A3): pick the tool.
-pub fn add_text() -> String {
-    "Add a runtime\nWhich one?".into()
+/// Add a runtime (A3): pick the tool, with [`install_lines`].
+pub fn add_text(not_installed: &[String]) -> String {
+    let mut out = vec!["Add a runtime\nWhich one?".to_string()];
+    out.extend(install_lines(not_installed));
+    out.join("\n")
+}
+
+/// One line per tool the node has not installed (`not_installed`, harness
+/// names), on how to install it: the screens offer it no login.
+pub fn install_lines(not_installed: &[String]) -> Vec<String> {
+    not_installed
+        .iter()
+        .filter_map(|n| crate::harness::get(n))
+        .map(|h| match h.install() {
+            i if i.is_empty() => format!("{} is not installed on the node.", h.display),
+            i => format!("{} is not installed on the node. Install: {i}", h.display),
+        })
+        .collect()
 }
 
 /// The tools a runtime can be set up with, for people, from the harness
@@ -864,6 +894,22 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// `axe runtimes list`: a runtime whose CLI the node lacks says so,
+    /// with how to install it (task 2734).
+    #[test]
+    fn the_list_says_not_installed_with_the_install_pointer() {
+        let v = json!({"runtimes": [
+            {"name":"antigravity-1","harness":"antigravity","state":"not_installed",
+             "never_logged_in":true,"in_use":0,"last_failure":null,
+             "install":"https://antigravity.google/docs/cli/install"}],
+            "report_age_seconds": 1, "stale": false});
+        assert_eq!(
+            render(&v),
+            "antigravity-1 (antigravity): not installed \
+             (install: https://antigravity.google/docs/cli/install), 0 live"
+        );
+    }
+
     #[test]
     fn the_list_is_one_line_per_runtime_with_failures_only_when_not_ok() {
         let v = json!({"runtimes": [
@@ -974,7 +1020,7 @@ mod tests {
         // The empty state and A3 name tools from the harness rows; runtime
         // is the noun, never "account".
         assert_eq!(tools(), "Claude, Codex, Antigravity, OpenCode or Pi");
-        assert_eq!(add_text(), "Add a runtime\nWhich one?");
+        assert_eq!(add_text(&[]), "Add a runtime\nWhich one?");
         // Claude takes the Anthropic-shaped provider rows: one step for them.
         assert_eq!(other_provider("claude-code"), Some("Other provider…"));
         // Codex takes no row; a table harness picks its providers directly.
