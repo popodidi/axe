@@ -827,7 +827,16 @@ fn codex_runtimes_need_no_agent_entry() {
     std::fs::create_dir_all(&reg_dir).unwrap();
     let q = serde_json::to_string(&reg_dir.display().to_string()).unwrap();
     let cfg = axe::config::Config::parse(&format!("[runtimes]\ndir = {q}\n")).unwrap();
-    let mut reg = axe::runtime::Registry::load(&cfg).unwrap();
+    // Add needs the CLI installed (task 2734): a stub `codex` on the PATH.
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("codex"), "#!/bin/sh\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+    }
+    let mut reg = axe::runtime::Registry::load(&cfg).unwrap().with_path(&bin);
     assert_eq!(reg.create(&cfg, "codex").unwrap(), "codex-1");
     let toml = std::fs::read_to_string(reg_dir.join("codex-1/runtime.toml")).unwrap();
     assert!(toml.contains("agent = \"codex\""), "{toml}");

@@ -97,10 +97,35 @@ impl Server {
             .env("AXE_DB", "/nonexistent/forbidden.sqlite")
             .env("AXE_BIN", BIN)
             .envs(env.iter().copied())
+            .env("PATH", self.harness_path(env))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         Worker(c.spawn().unwrap())
     }
+    /// The node's `PATH`: the test's own (`env`'s `PATH`, else the
+    /// process's), then a directory with a stub (exits 1: signed out) for
+    /// every harness CLI. A node offers no login for a CLI it lacks (task
+    /// 2734), so tests behave the same on hosts with and without the real
+    /// CLIs; a test's own fakes, earlier on the PATH, still win.
+    fn harness_path(&self, env: &[(&str, &str)]) -> String {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = self.config.with_file_name("harness-stubs");
+        std::fs::create_dir_all(&dir).unwrap();
+        for h in axe::harness::HARNESSES {
+            let stub = dir.join(h.bin);
+            if !stub.exists() {
+                std::fs::write(&stub, "#!/bin/sh\nexit 1\n").unwrap();
+                std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        let path = env
+            .iter()
+            .find(|(k, _)| *k == "PATH")
+            .map(|(_, v)| v.to_string())
+            .unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
+        format!("{path}:{}", dir.display())
+    }
+
     /// CLI command pointed at this server; writes authenticate via the token file.
     pub fn cli(&self, args: &[&str]) -> Command {
         let mut c = Command::new(BIN);
