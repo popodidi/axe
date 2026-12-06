@@ -1,6 +1,6 @@
 [package]
 name = "axe-server"
-version = "0.6.5"
+version = "0.6.6"
 edition.workspace = true
 rust-version.workspace = true
 description = "axe's HTTP server: the API, the dashboard and the node protocol over axe-core, and the host of the Telegram gateway"
