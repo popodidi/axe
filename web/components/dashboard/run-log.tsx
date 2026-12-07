@@ -301,7 +301,11 @@ export function RunLog({
       });
     return () => controller.abort();
   }, [base, id, kind, ended, revision]);
-  const transcript = useMemo(() => buildTranscript(lines), [lines]);
+  const harness = runtimeOf(meta).harness;
+  const transcript = useMemo(
+    () => buildTranscript(lines, harness),
+    [lines, harness],
+  );
   const startMs = epochMs(run?.started_at);
   const timed = transcript.some((e) => e.at !== undefined);
   const status = !run

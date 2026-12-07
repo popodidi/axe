@@ -54,7 +54,7 @@ regenerate it from the repository root with
 | Views | `components/dashboard/` (`routines`, `services`, `bots`, `goals`, `stats`, `cost`) |
 | List/detail grammar: side pane header, state badge, field grid, sections, list empty state | `components/dashboard/side-pane.tsx` |
 | Services page model (state, uptime, per node) | `lib/services.ts` |
-| Run page: trace with event times, conversation replay and the details rail | `components/dashboard/run-log.tsx`, `lib/run-log.ts`, `lib/transcript.ts`, `lib/run-meta.ts` |
+| Run page: trace with event times, conversation replay and the details rail | `components/dashboard/run-log.tsx`, `lib/run-log.ts`, `lib/transcript/` (one parser per harness; `index.ts` picks by the run's harness), `lib/run-meta.ts` |
 | Node view: ranges, run kinds, time-series chart | `lib/node.ts`, `components/dashboard/node.tsx`, `node-chart.tsx` |
 | Stats, bot stats, cost and goal calculations | `lib/stats.ts`, `lib/bot-stats.ts`, `lib/cost.ts`, `lib/goals.ts` |
 | Store view, store previews and the read session | `components/dashboard/store.tsx`, `store-viewer.tsx`, `lib/store.ts` |
