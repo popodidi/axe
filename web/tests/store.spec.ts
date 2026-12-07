@@ -99,7 +99,11 @@ type Store = {
   tokens: string[];
   signed: string[];
   diffs: string[];
+  exports: string[];
 };
+
+// A doc's stored file, frontmatter and all, as Export downloads it.
+const exportedDoc = "---\ntitle: Quiet\ntags: [design]\n---\n\n# Quiet\n\nGroup café first.\n";
 
 // The store's diff between the two logged versions, as git prints it; one
 // added line is long enough to wrap on a phone.
@@ -118,7 +122,7 @@ const versionDiff = [
 ].join("\n");
 
 async function mockStore(page: Page, read: boolean) {
-  const store: Store = { read, tokens: [], signed: [], diffs: [] };
+  const store: Store = { read, tokens: [], signed: [], diffs: [], exports: [] };
   await page.route("http://axe.test/**", async (route: Route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -191,6 +195,20 @@ async function mockStore(page: Page, read: boolean) {
           from: url.searchParams.get("from"),
           to: url.searchParams.get("to"),
           diff: url.searchParams.get("from") === url.searchParams.get("to") ? "" : versionDiff,
+        });
+      }
+      // Export: the stored bytes as an attachment (server.rs `doc_download`).
+      if (p === "/api/docs/file" && url.searchParams.get("download") === "1") {
+        store.exports.push(`${url.searchParams.get("path")}@${url.searchParams.get("version")}`);
+        const name = (url.searchParams.get("path") || "").split("/").pop();
+        return route.fulfill({
+          status: 200,
+          body: exportedDoc,
+          headers: {
+            ...cors,
+            "Content-Type": "text/markdown; charset=utf-8",
+            "Content-Disposition": `attachment; filename="${name}"; filename*=UTF-8''${name}`,
+          },
         });
       }
       if (p === "/api/docs/file" && url.searchParams.get("version") === "e".repeat(40))
@@ -1219,4 +1237,35 @@ test("the doc page's theme toggle is the portal's, on the same saved choice", as
   await page.goto("/d/harvis/docs/reference/brand-guide.md?server=http://axe.test");
   await expect(page.getByRole("button", { name: "Light theme" })).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
+});
+
+test("Export downloads a doc's stored file from the doc page and the store", async ({ page }) => {
+  await mockDesk(page);
+  const store = await mockStore(page, true);
+  const saved = async (click: () => Promise<void>) => {
+    const [download] = await Promise.all([page.waitForEvent("download"), click()]);
+    const chunks: Buffer[] = [];
+    for await (const c of (await download.createReadStream())!) chunks.push(c as Buffer);
+    return { name: download.suggestedFilename(), bytes: Buffer.concat(chunks) };
+  };
+  await page.goto("/d/harvis/docs/reference/brand-guide.md?server=http://axe.test");
+  const meta = page.getByRole("complementary", { name: "Doc metadata" });
+  const exp = meta.getByRole("link", { name: "Export" });
+  await expect(exp).toHaveAttribute(
+    "href",
+    `http://axe.test/api/docs/file?path=harvis%2Fdocs%2Freference%2Fbrand-guide.md&download=1&version=${"c".repeat(40)}`,
+  );
+  let got = await saved(() => exp.click());
+  expect(got.name).toBe("brand-guide.md");
+  expect(got.bytes.equals(Buffer.from(exportedDoc))).toBe(true);
+
+  await page.goto("/?server=http://axe.test&view=store&kind=docs&doc=harvis%2Fdocs%2Freference%2Fbrand-guide.md");
+  const pane = page.getByRole("region", { name: "Store item" });
+  got = await saved(() => pane.getByRole("link", { name: "Export" }).click());
+  expect(got.name).toBe("brand-guide.md");
+  expect(got.bytes.equals(Buffer.from(exportedDoc))).toBe(true);
+  expect(store.exports).toEqual([
+    `harvis/docs/reference/brand-guide.md@${"c".repeat(40)}`,
+    `harvis/docs/reference/brand-guide.md@${"c".repeat(40)}`,
+  ]);
 });

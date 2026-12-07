@@ -22,7 +22,11 @@ still attaches unless `--detach`, which detaches it from every scope in the
 same commit, and always refuses a path inside an attached folder.
 A doc's share link is its full page, `<public_url>/d/<path>`
 (`doc::page_url`), with the Axe OS wordmark back to the portal; it opens the
-latest version, and the page links older versions and diffs. An older
+latest version, and the page links older versions and diffs. Its Export
+control (also beside a doc in the dashboard Store) downloads the shown
+version's stored file, frontmatter intact, named after the doc
+(`GET /api/docs/file?path=<path>&download=1`, an attachment with the same read
+rights as the doc read; `server.rs`, `doc_download`). An older
 `<public_url>/doc?path=<path>` link redirects there (308). `axe doc set` prints it under the version line, `axe doc
 show <path> --link` prints only it, `/api/docs` replies carry it as `url`, and
 board `doc:` refs use it. It needs `[blobs] public_url`.

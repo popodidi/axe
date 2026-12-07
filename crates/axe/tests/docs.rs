@@ -446,3 +446,89 @@ fn share_link_is_the_full_doc_page() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("public_url"), "{err}");
 }
+
+/// The portal's Export (task 2853): `?download=1` on the doc read sends the
+/// stored bytes, frontmatter and all, as a file named after the doc, to the
+/// same readers as the JSON read (a read session, not anyone).
+#[test]
+fn export_downloads_the_stored_bytes_as_a_named_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let text = "---\ntitle: Egress gateway\ntags: [a, b]\n---\n\n# Plan\n\nnon-ascii: café\n";
+    let v1 = put(&srv, "plans/egress-gateway.md", text, &[]);
+    put(&srv, "plans/egress-gateway.md", "second\n", &[]);
+    put(&srv, "plans/folder/a.md", "a\n", &[]);
+    let url = |q: &str| format!("{}/api/docs/file?{q}", srv.url);
+    let fetch = |u: &str, cookie: Option<&str>| {
+        let mut r = ureq::get(u);
+        if let Some(c) = cookie {
+            r = r.set("Cookie", c);
+        }
+        match r.call() {
+            Ok(r) => (r.status(), r),
+            Err(ureq::Error::Status(c, r)) => (c, r),
+            Err(e) => panic!("GET {u}: {e}"),
+        }
+    };
+    let q = format!(
+        "path=plans/egress-gateway.md&download=1&version={}",
+        v1["version"].as_str().unwrap()
+    );
+
+    // No token, no session: refused like the JSON read.
+    assert_eq!(fetch(&url(&q), None).0, 401);
+
+    let set = ureq::post(&format!("{}/api/session", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .call()
+        .unwrap()
+        .header("set-cookie")
+        .unwrap()
+        .to_string();
+    let cookie = set.split(';').next().unwrap().to_string();
+    let (status, r) = fetch(&url(&q), Some(&cookie));
+    assert_eq!(status, 200);
+    assert_eq!(
+        r.header("content-disposition"),
+        Some("attachment; filename=\"egress-gateway.md\"; filename*=UTF-8''egress-gateway.md")
+    );
+    assert_eq!(
+        r.header("content-type"),
+        Some("text/markdown; charset=utf-8")
+    );
+    assert_eq!(r.header("content-security-policy"), Some("sandbox"));
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut r.into_reader(), &mut bytes).unwrap();
+    assert_eq!(bytes, text.as_bytes());
+    // The bytes `axe doc show` prints, at that version.
+    assert_eq!(
+        srv.ok(&[
+            "doc",
+            "show",
+            "plans/egress-gateway.md",
+            "--version",
+            v1["version"].as_str().unwrap()
+        ])
+        .as_bytes(),
+        &bytes[..]
+    );
+
+    // Without a version, the current one.
+    let (_, r) = fetch(
+        &url("path=plans/egress-gateway.md&download=1"),
+        Some(&cookie),
+    );
+    assert_eq!(r.into_string().unwrap(), "second\n");
+    // A folder has no single file; a missing doc is a 404.
+    assert_eq!(
+        fetch(&url("path=plans/folder&download=1"), Some(&cookie)).0,
+        400
+    );
+    assert_eq!(
+        fetch(&url("path=plans/nope.md&download=1"), Some(&cookie)).0,
+        404
+    );
+    // Without the flag the read is the JSON it always was.
+    let (_, r) = fetch(&url("path=plans/egress-gateway.md"), Some(&cookie));
+    assert_eq!(json(&r.into_string().unwrap())["content"], "second\n");
+}

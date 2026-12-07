@@ -158,6 +158,15 @@ export async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   return r.json();
 }
 
+// A doc's Export: the server's doc read with `download=1`, which answers with
+// the stored bytes as an attachment named after the doc (server.rs
+// `doc_download`). A plain link, so phone in-app browsers get a real file.
+export function docExportHref(base: string, path: string, version?: string) {
+  const q = new URLSearchParams({ path, download: "1" });
+  if (version) q.set("version", version);
+  return `${base}/api/docs/file?${q}`;
+}
+
 // A fresh signed path for a blob, made by the server (needs a read session).
 export async function signLink(base: string, sha: string, name: string, ttl = 3600) {
   const r = await getJson<{ path: string }>(`${base}/api/blobs/${sha}/link`, {

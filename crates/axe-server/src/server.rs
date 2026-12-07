@@ -1320,6 +1320,9 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     if read && req.path.len() >= 6 && private_read(&req.path) && req.path[4] == "file" {
         return tg_file(st, &mut w, &req, &observe);
     }
+    if read && req.path == ["api", "docs", "file"] && req.query("download").is_some() {
+        return doc_download(st, &mut w, &req, &observe);
+    }
     if read && req.path == ["metrics"] {
         let body = st.metrics.render(st.connections.load(Ordering::SeqCst));
         observe(200);
@@ -1720,6 +1723,78 @@ fn blob_api(
     Ok(write_response(w, &r, None)?)
 }
 
+/// A `Content-Disposition` file name: `; filename="ascii"; filename*=UTF-8''..`.
+fn file_name_param(n: &str) -> String {
+    let ascii: String = n
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() && c != '"' && c != '\\' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!(
+        "; filename=\"{ascii}\"; filename*=UTF-8''{}",
+        channel::pct_encode(n)
+    )
+}
+
+/// `GET /api/docs/file?path=P[&version=V]&download=1`: the doc's stored
+/// bytes as a file named after its last path segment (the portal's Export,
+/// task 2853), with the same read rights as the JSON read. A folder has no
+/// single file to export.
+fn doc_download(st: &State, w: &mut TcpStream, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
+    let result = (|| -> Result<doc::Got> {
+        let docs = st.docs.as_ref().ok_or_else(|| {
+            HttpError(503, "the doc store is disabled (is git installed?)".into())
+        })?;
+        let path = req
+            .query("path")
+            .ok_or_else(|| HttpError(400, "path is required".into()))?;
+        let got = docs.get(path, req.query("version"))?;
+        if got.content.is_none() {
+            return Err(HttpError(
+                400,
+                format!("{} is a folder; export one of its files", got.path),
+            )
+            .into());
+        }
+        Ok(got)
+    })();
+    let got = match result {
+        Ok(got) => got,
+        Err(e) => {
+            let r = error_response(&e);
+            observe(r.status);
+            return Ok(write_response(w, &r, None)?);
+        }
+    };
+    let body = got.content.unwrap_or_default();
+    let name = got.path.rsplit('/').next().unwrap_or(&got.path);
+    let mime = if name.to_ascii_lowercase().ends_with(".md") {
+        "text/markdown; charset=utf-8"
+    } else {
+        "application/octet-stream"
+    };
+    observe(200);
+    write_head(
+        w,
+        200,
+        mime,
+        Some(body.len()),
+        None,
+        &format!(
+            "Content-Disposition: attachment{}\r\nX-Content-Type-Options: nosniff\r\n\
+             Content-Security-Policy: sandbox\r\n",
+            file_name_param(name)
+        ),
+    )?;
+    w.write_all(body.as_bytes())?;
+    Ok(w.flush()?)
+}
+
 /// `GET /b/<sha>[/<name>]?exp=..&sig=..`: a signed link, readable without the
 /// token until it expires. The blob renders inline in a sandbox, so HTML
 /// cannot act on this server's origin. On a separate blob site
@@ -1760,24 +1835,7 @@ fn blob_link_get(
     })();
     match result {
         Ok((meta, body, name)) => {
-            let file = name
-                .map(|n| {
-                    let ascii: String = n
-                        .chars()
-                        .map(|c| {
-                            if c.is_ascii_graphic() && c != '"' && c != '\\' {
-                                c
-                            } else {
-                                '_'
-                            }
-                        })
-                        .collect();
-                    format!(
-                        "; filename=\"{ascii}\"; filename*=UTF-8''{}",
-                        channel::pct_encode(n)
-                    )
-                })
-                .unwrap_or_default();
+            let file = name.map(file_name_param).unwrap_or_default();
             let status = send_blob(
                 w,
                 req,

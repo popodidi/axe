@@ -6,6 +6,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import Markdown from "../../app/markdown";
 import {
+  docExportHref,
   formatBytes,
   getJson,
   previewKind,
@@ -427,11 +428,18 @@ export function DocViewer({
             {doc.kind} · version <span className={styles.mono}>{doc.version.slice(0, 12)}</span>
           </span>
         )}
-        {info && (
+        {(info || doc.kind === "doc") && (
           <span className={styles.actions}>
-            <a href={docPageHref(base, doc.path)} target="_blank" rel="noopener noreferrer">
-              Open full
-            </a>
+            {info && (
+              <a href={docPageHref(base, doc.path)} target="_blank" rel="noopener noreferrer">
+                Open full
+              </a>
+            )}
+            {doc.kind === "doc" && (
+              <a href={docExportHref(base, doc.path, doc.version)} download>
+                Export
+              </a>
+            )}
           </span>
         )}
       </div>
