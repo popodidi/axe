@@ -922,6 +922,44 @@ pub fn add_task_full(
     Ok(id)
 }
 
+/// The note a node leaves when it holds a task for a healthy runtime
+/// (`dispatch.rs`); [`wake_held`] finds those tasks by it.
+pub const HELD_NOTE: &str = "held for a healthy runtime";
+
+/// Wakes every pending task whose latest event is the node's "held for a
+/// healthy runtime" note and whose wake time is still ahead, so the next
+/// claim can pick it up now. Returns their ids. A task the owner has since
+/// rescheduled (a later event) keeps its wake time.
+fn wake_held_in(tx: &Transaction, actor: &Actor) -> Result<Vec<i64>> {
+    let ids: Vec<(i64, String)> = {
+        let mut stmt = tx.prepare(
+            "SELECT t.id, t.not_before FROM tasks t
+             WHERE t.state = 'pending' AND t.not_before IS NOT NULL
+               AND t.not_before > strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+               AND (SELECT e.kind || ':' || COALESCE(e.body, '') FROM events e
+                    WHERE e.task_id = t.id ORDER BY e.id DESC LIMIT 1)
+                   LIKE 'note:' || ?1 || '%'",
+        )?;
+        let rows = stmt.query_map([HELD_NOTE], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let mut woken = vec![];
+    for (id, was) in ids {
+        tx.execute("UPDATE tasks SET not_before = NULL WHERE id = ?1", [id])?;
+        write_event(tx, actor, id, "wake", Some(&was), None, None)?;
+        woken.push(id);
+    }
+    Ok(woken)
+}
+
+/// [`wake_held_in`] in its own transaction.
+pub fn wake_held(conn: &mut Connection, actor: &Actor) -> Result<Vec<i64>> {
+    let tx = conn.transaction()?;
+    let woken = wake_held_in(&tx, actor)?;
+    tx.commit()?;
+    Ok(woken)
+}
+
 /// Gives back the run a node counted for task `id` (a drain, an outage or a
 /// release before any work).
 pub fn refund_run(tx: &Transaction, id: i64) -> Result<()> {
@@ -2289,4 +2327,70 @@ pub fn overview(conn: &Connection) -> Result<Overview> {
         ops_queue,
         running,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add(c: &mut Connection) -> i64 {
+        add_task(
+            c,
+            &Actor::new("human"),
+            &NewTask {
+                agent: None,
+                project: "p",
+                title: "t",
+                detail: "",
+                state: "pending",
+            },
+        )
+        .unwrap()
+    }
+
+    fn hold(c: &mut Connection, id: i64, note: &str) {
+        let tx = c.transaction().unwrap();
+        let changes = Changes {
+            state: Some("pending".into()),
+            not_before: Some("+3600s".into()),
+            note: Some(note.into()),
+            ..Default::default()
+        };
+        apply_changes(&tx, &Actor::new("dispatcher"), id, &changes, None).unwrap();
+        tx.commit().unwrap();
+    }
+
+    fn wake(c: &mut Connection) -> Vec<i64> {
+        wake_held(c, &Actor::new("server")).unwrap()
+    }
+
+    /// Only a task the node held for a healthy runtime, and not touched
+    /// since, is woken; its wake time is cleared and the wake is recorded.
+    #[test]
+    fn wake_held_wakes_only_tasks_held_for_a_healthy_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = open(&dir.path().join("t.db")).unwrap();
+        let held = add(&mut c);
+        let other = add(&mut c); // delayed by the owner, no hold note
+        let moved = add(&mut c); // held, then rescheduled by the owner
+        let note = format!("{HELD_NOTE}, retrying in 3600s: codex-1 limited");
+        hold(&mut c, held, &note);
+        hold(&mut c, other, "see you later");
+        hold(&mut c, moved, &note);
+        let tx = c.transaction().unwrap();
+        let later = Changes {
+            not_before: Some("+7200s".into()),
+            ..Default::default()
+        };
+        apply_changes(&tx, &Actor::new("owner"), moved, &later, None).unwrap();
+        tx.commit().unwrap();
+
+        assert_eq!(wake(&mut c), [held]);
+        let t = get_task(&c, held).unwrap();
+        assert_eq!((t.state.as_str(), t.not_before), ("pending", None));
+        assert!(get_task(&c, other).unwrap().not_before.is_some());
+        assert!(get_task(&c, moved).unwrap().not_before.is_some());
+        // Nothing left to wake.
+        assert!(wake(&mut c).is_empty());
+    }
 }

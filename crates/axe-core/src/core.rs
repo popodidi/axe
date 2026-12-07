@@ -97,6 +97,12 @@ pub trait Axe: Send + Sync + 'static {
     fn runtime_check(&self, _runtime: &str) -> Result<()> {
         anyhow::bail!("runtime checks need an axe server")
     }
+    /// Clears node runtime `runtime`'s limited or degraded state now
+    /// (`runtime::Registry::retry`) and wakes the tasks held for a healthy
+    /// runtime; returns the node's note and the woken task ids.
+    fn runtime_retry(&self, _runtime: &str) -> Result<(String, Vec<i64>)> {
+        anyhow::bail!("runtime retries need an axe server")
+    }
 
     // Queries.
 

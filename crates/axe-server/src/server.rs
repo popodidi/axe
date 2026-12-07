@@ -214,6 +214,9 @@ impl crate::core::Axe for State {
         eprintln!("axe server: runtime {runtime}: check requested");
         Ok(())
     }
+    fn runtime_retry(&self, runtime: &str) -> Result<(String, Vec<i64>)> {
+        runtime_retry(self, runtime)
+    }
     fn login_link(&self) -> Result<(String, i64)> {
         let base = self
             .blobs
@@ -339,6 +342,21 @@ fn runtime_job(st: &State, job: serde_json::Value) -> Result<serde_json::Value> 
         bail!("the node is too old to change its runtimes");
     }
     Ok(v)
+}
+
+/// Clears runtime `name`'s limited or degraded state on the node, then wakes
+/// the tasks it held "for a healthy runtime" so they are claimed now. The
+/// node answers first: a refused retry (unknown runtime, needs a login)
+/// wakes nothing.
+fn runtime_retry(st: &State, name: &str) -> Result<(String, Vec<i64>)> {
+    let v = runtime_job(st, json!({"kind": "runtime_retry", "runtime": name}))?;
+    let note = v["note"].as_str().unwrap_or_default().to_string();
+    let woken = db::wake_held(&mut st.conn(), &Actor::new("server"))?;
+    eprintln!(
+        "axe server: runtime {name}: retry: {note}; woke {} held task(s)",
+        woken.len()
+    );
+    Ok((note, woken))
 }
 
 /// The node's runtimes ([`crate::runtime::view`]) with each one's uses:
@@ -3201,6 +3219,12 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         ("POST", ["api", "runtimes", name, "check"]) => {
             runtime_job(st, json!({"kind": "runtime_check", "runtime": name}))?;
             ok(200, &json!({"runtime": name, "checking": true}))
+        }
+        // Clears a limited or degraded runtime now and wakes the tasks held
+        // for a healthy runtime (`axe runtimes retry`, /runtimes Retry).
+        ("POST", ["api", "runtimes", name, "retry"]) => {
+            let (note, woken) = runtime_retry(st, name)?;
+            ok(200, &json!({"runtime": name, "note": note, "woken": woken}))
         }
         // The node installs a runtime's (or a harness's) pinned CLI, or
         // upgrades CLIs within their line, in the background (task 2735);

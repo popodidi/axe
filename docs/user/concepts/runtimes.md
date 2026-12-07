@@ -46,6 +46,17 @@ or needs_login, or its weekly quota reaching 80%, sends the owner one card
 [runtimes from Telegram](../guides/runtimes-from-telegram.md)). Without `[runtimes]`, every agent the config sets, plus `claude`, is a runtime on the default
 login and always healthy.
 
+**Retrying a limited runtime.** A limit or degraded state ends by itself at its
+end time. When the owner knows it is over sooner (a quota the provider
+already lifted, or one a multi-account proxy in front of the runtime never
+really had), `axe runtimes retry <runtime>` (`POST /api/runtimes/<name>/retry`,
+*Retry now* on the runtime's screen and limited card in `/runtimes`) sets the
+runtime back to ok at once, in the node's memory and in `state.json`, and
+wakes the tasks held "for a healthy runtime" so they are claimed on the next
+pass. It does not run the login probe, and a runtime that needs a login is
+refused (log it in instead). The last failure stays on record, and a
+runtime that fails again is marked again.
+
 **Installed.** The node installs each runtime's CLI itself, at the version
 axe pins. Each harness row pins its CLI (`Harness::cli`, `harness_cli.rs`): a
 source, and the version axe was verified with. The source is an npm package

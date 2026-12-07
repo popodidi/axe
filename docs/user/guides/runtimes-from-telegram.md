@@ -34,7 +34,7 @@ never change what a bot or task runs on.
 
 - **A runtime** shows its state, its week or spend and live runs (and, on
   a runtime that holds several provider keys, one line per provider), with
-  *Log in* when it needs one, *Check* when it is out of credit, *Remove…*
+  *Log in* when it needs one, *Check* when it is out of credit, *Retry now* when it is limited or degraded (clears the limit and wakes held tasks), *Remove…*
   and *Back* (`telegram::runtime_screen`). A runtime whose CLI is not
   installed on the node shows "Not installed." and why, with *Install* (the
   node installs axe's pinned version; then its card offers *Log in*) and no

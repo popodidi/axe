@@ -195,6 +195,7 @@ const REMOVE_CONFIRM: &str = "rtrm!:";
 const ROUTING_BUTTON: &str = "rtroute";
 const DONE_BUTTON: &str = "rtdone";
 const CHECK_BUTTON: &str = "rtcheck:";
+const RETRY_BUTTON: &str = "rtretry:";
 const PROVIDER_BUTTON: &str = "rtprov:";
 const KEY_BUTTON: &str = "rtkey:";
 /// Install a runtime's pinned CLI on the node (task 2735).
@@ -234,6 +235,8 @@ enum RuntimePress<'a> {
     Confirm(&'a str),
     /// Check a login now: a passing check ends out of credit.
     Check(&'a str),
+    /// Clear a limited or degraded state now and wake held tasks.
+    Retry(&'a str),
     /// Install a runtime's CLI on the node.
     Install(&'a str),
     Routing,
@@ -258,6 +261,9 @@ impl<'a> RuntimePress<'a> {
         }
         if let Some(n) = data.strip_prefix(CHECK_BUTTON) {
             return Some(RuntimePress::Check(n));
+        }
+        if let Some(n) = data.strip_prefix(RETRY_BUTTON) {
+            return Some(RuntimePress::Retry(n));
         }
         if let Some(n) = data.strip_prefix(INSTALL_BUTTON) {
             return Some(RuntimePress::Install(n));
@@ -379,6 +385,18 @@ fn runtime_screen(r: &Routing, a: &Account, c: &Clock) -> Screen {
             .any(|(_, s)| s == crate::failure::OUT_OF_CREDIT);
     if r.managed && credit {
         rows.push(vec![button("Check", format!("{CHECK_BUTTON}{}", a.name))]);
+    }
+    if r.managed
+        && !credit
+        && matches!(
+            a.state.as_str(),
+            crate::runtime::LIMITED | crate::runtime::DEGRADED
+        )
+    {
+        rows.push(vec![button(
+            "Retry now",
+            format!("{RETRY_BUTTON}{}", a.name),
+        )]);
     }
     // A runtime whose logins accumulate takes one more provider's key.
     let more = crate::harness::get(&a.harness).is_some_and(|h| {
@@ -626,7 +644,10 @@ fn card_buttons(a: &Value, r: &Routing) -> (Vec<(String, String)>, bool) {
             true,
         ),
         (_, Some(LIMITED | DEGRADED)) => {
-            let mut b = vec![runtimes()];
+            let mut b = vec![
+                button("Retry now", format!("{RETRY_BUTTON}{name}")),
+                runtimes(),
+            ];
             if r.effect(name, None).waits() {
                 b.insert(0, button("Routing →", ROUTING_BUTTON));
             }
@@ -1934,6 +1955,7 @@ impl Gateway {
             | RuntimePress::Add(_)
             | RuntimePress::New
             | RuntimePress::Check(_)
+            | RuntimePress::Retry(_)
             | RuntimePress::Install(_)
             | RuntimePress::Retired => screen || card,
             _ => screen,
@@ -1951,6 +1973,17 @@ impl Gateway {
                     format!("Checking {}…", routing::display(name))
                 }
                 Err(e) => format!("The check did not start: {e:#}")
+                    .chars()
+                    .take(190)
+                    .collect(),
+            }),
+            RuntimePress::Retry(name) => Some(match store.runtime_retry(name) {
+                Ok((_, woken)) => format!(
+                    "{} is ok again; woke {} held task(s)",
+                    routing::display(name),
+                    woken.len()
+                ),
+                Err(e) => format!("The retry did not run: {e:#}")
                     .chars()
                     .take(190)
                     .collect(),
@@ -1989,7 +2022,7 @@ impl Gateway {
             }
             RuntimePress::List => runtimes_screen(&r, &clock),
             RuntimePress::Routing => routing_screen(&r, &me, &clock),
-            RuntimePress::Account(name) => account(name),
+            RuntimePress::Account(name) | RuntimePress::Retry(name) => account(name),
             RuntimePress::New => add_screen(&r),
             // A bot with no runtime yet starts on its first login (the action).
             // A tool the node lacks is installed first: its card offers the
@@ -5074,14 +5107,14 @@ mod tests {
                 "Claude 1 is out until Sun 05:00.\n\
                  Meanwhile: tn-cos moved to Codex 1; axe-os and tt-ceo wait (no backup); tasks wait."
             );
-            assert_eq!(labels(&s.1), [vec!["Routing →", "Runtimes"]]);
+            assert_eq!(labels(&s.1), [vec!["Routing →", "Retry now", "Runtimes"]]);
             // Out with nothing waiting (tn-cos only backs up to it): no Routing.
             let s = card(&r("ok"), "codex-1", "quota_exhausted", "limited", "");
             assert_eq!(
                 s.0,
                 "Codex 1 is out until Sun 05:00.\nMeanwhile: nothing waits."
             );
-            assert_eq!(labels(&s.1), [vec!["Runtimes"]]);
+            assert_eq!(labels(&s.1), [vec!["Retry now", "Runtimes"]]);
             let none = routing(
                 vec![
                     rt("claude-1", "ok", None, 0),
@@ -5095,7 +5128,7 @@ mod tests {
                 s.0,
                 "Codex 1 is out until Sun 05:00.\nMeanwhile: nothing waits."
             );
-            assert_eq!(labels(&s.1), [vec!["Runtimes"]]);
+            assert_eq!(labels(&s.1), [vec!["Retry now", "Runtimes"]]);
             // Closed: edited to the outcome.
             assert_eq!(
                 crate::runtime_views::closed_text("claude-1", "ok"),
@@ -5572,6 +5605,10 @@ mod tests {
             assert_eq!(
                 RuntimePress::parse("rtcheck:claude-3"),
                 Some(RuntimePress::Check("claude-3"))
+            );
+            assert_eq!(
+                RuntimePress::parse("rtretry:codex-1"),
+                Some(RuntimePress::Retry("codex-1"))
             );
         }
 

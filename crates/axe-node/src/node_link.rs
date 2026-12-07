@@ -446,6 +446,7 @@ impl Store {
                                     | "runtime_install"
                                     | "runtime_upgrade"
                                     | "runtime_check"
+                                    | "runtime_retry"
                             )
                         ) {
                             match &desk {

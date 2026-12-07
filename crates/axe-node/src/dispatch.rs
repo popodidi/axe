@@ -862,7 +862,7 @@ impl Dispatcher {
         self.store.request::<bool>(
             "release",
             json!({"task":task_id,"claim":claim,"wait":wait,
-                   "note":format!("held for a healthy runtime, retrying in {wait}s: {note}")}),
+                   "note":format!("{}, retrying in {wait}s: {note}", crate::db::HELD_NOTE)}),
         )?;
         Ok(())
     }
@@ -884,6 +884,13 @@ impl Dispatcher {
                     self.runtimes.install(q["target"].as_str().unwrap_or(""))
                 }
                 Some("runtime_upgrade") => self.runtimes.upgrade(q["runtime"].as_str()),
+                // `axe runtimes retry`, /runtimes Retry: back to ok now.
+                Some("runtime_retry") => {
+                    let name = q["runtime"].as_str().unwrap_or("");
+                    self.runtimes
+                        .retry(name)
+                        .map(|note| json!({"runtime": name, "note": note}))
+                }
                 Some("runtime_remove") => {
                     let name = q["runtime"].as_str().unwrap_or("");
                     let live = self.in_use(name);

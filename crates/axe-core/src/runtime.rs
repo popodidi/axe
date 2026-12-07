@@ -1913,6 +1913,46 @@ impl Registry {
         alert
     }
 
+    /// Clears `name`'s `limited` or `degraded` state back to ok, in memory
+    /// and in its state file, whatever its end time (`axe runtimes retry`,
+    /// /runtimes Retry): for a limit the runtime's own provider has already
+    /// lifted, or one a proxy in front of it never really had. Not gated on
+    /// the login probe. Returns what happened; a runtime that needs a login
+    /// is refused, since a retry cannot fix it.
+    pub fn retry(&mut self, name: &str) -> Result<String> {
+        if !self.managed {
+            bail!("this node has no runtime registry ([runtimes] dir)");
+        }
+        let rt = self
+            .get_mut(name)
+            .with_context(|| format!("no runtime {name} on this node"))?;
+        let stuck: Vec<String> = rt
+            .health
+            .providers
+            .iter()
+            .filter(|(_, s)| matches!(s.as_str(), OUT_OF_CREDIT | DEGRADED))
+            .map(|(p, _)| p.clone())
+            .collect();
+        match rt.health.state.as_str() {
+            LIMITED | DEGRADED => {}
+            NEEDS_LOGIN => bail!("runtime {name} needs a login; a retry cannot fix that"),
+            _ if !stuck.is_empty() => {}
+            s => return Ok(format!("runtime {name} is already {s}")),
+        }
+        let was = rt.health.state.clone();
+        if matches!(was.as_str(), LIMITED | DEGRADED) {
+            rt.health.state = OK.into();
+            rt.health.until = None;
+            rt.health.alerted = None;
+        }
+        for p in stuck {
+            rt.health.providers.insert(p, OK.into());
+        }
+        rt.save()?;
+        self.credit_checks.remove(name);
+        Ok(format!("runtime {name} cleared from {was} to ok"))
+    }
+
     /// The owner got the card for `state` of `name`.
     pub fn alerted(&mut self, name: &str, state: &str) {
         if let Some(rt) = self.get_mut(name) {
@@ -3827,6 +3867,70 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         assert_eq!(nearly_out_window(&week(0.8, w1), None), Some(w1));
         assert_eq!(nearly_out_window(&week(0.8, w1), Some(w1)), None);
         assert_eq!(nearly_out_window(&week(0.8, w2), Some(w1)), Some(w2));
+    }
+
+    /// `retry` forces a limited or degraded runtime back to ok, in memory and
+    /// in `state.json`, ahead of its end time; it refuses a runtime that needs
+    /// a login and leaves an ok one alone.
+    #[test]
+    fn retry_clears_a_limit_before_its_end() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (cfg, _) = registry(tmp.path());
+        let mut reg = Registry::load(&cfg).unwrap();
+        let now = unix_now();
+        let quota = Failure {
+            class: QUOTA_EXHAUSTED,
+            status: Some(429),
+            message: "quota exhausted".into(),
+            retry_at: None,
+        };
+        reg.mark("codex-1", &quota, 60, now, now);
+        let rt = reg.get("codex-1").unwrap();
+        assert_eq!(rt.health.state, LIMITED);
+        assert!(!rt.healthy(now), "limited for an hour");
+
+        let note = reg.retry("codex-1").unwrap();
+        assert!(note.contains("limited to ok"), "{note}");
+        let rt = reg.get("codex-1").unwrap();
+        assert!(rt.healthy(now));
+        assert_eq!((rt.health.until, rt.health.alerted.clone()), (None, None));
+        let saved =
+            std::fs::read_to_string(tmp.path().join("runtimes/codex-1/state.json")).unwrap();
+        let saved: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(saved["state"], OK, "{saved}");
+        assert!(saved.get("until").is_none(), "{saved}");
+        // The last failure stays on record.
+        assert_eq!(saved["last_failure"]["class"], QUOTA_EXHAUSTED);
+
+        // Degraded clears the same way; an ok runtime is left alone.
+        reg.mark(
+            "codex-1",
+            &Failure {
+                class: PROVIDER_UNAVAILABLE,
+                status: Some(503),
+                message: "down".into(),
+                retry_at: None,
+            },
+            600,
+            now,
+            now,
+        );
+        assert_eq!(reg.get("codex-1").unwrap().health.state, DEGRADED);
+        assert!(reg.retry("codex-1").unwrap().contains("degraded to ok"));
+        assert!(reg.retry("codex-1").unwrap().contains("already ok"));
+
+        // Needs a login: a retry cannot fix it.
+        let expired = Failure {
+            class: AUTH_INVALID,
+            status: None,
+            message: "expired".into(),
+            retry_at: None,
+        };
+        reg.mark("claude-1", &expired, 60, now, now);
+        let err = reg.retry("claude-1").unwrap_err().to_string();
+        assert!(err.contains("needs a login"), "{err}");
+        assert_eq!(reg.get("claude-1").unwrap().health.state, NEEDS_LOGIN);
+        assert!(reg.retry("nope-1").is_err());
     }
 
     #[test]

@@ -3040,6 +3040,11 @@ enum RuntimesCmd {
         /// A runtime, or a harness
         target: String,
     },
+    /// Clear a limited or degraded runtime back to ok now, whatever its end
+    /// time, and wake the tasks held for a healthy runtime so they are
+    /// claimed at once. Does not run the login probe; a runtime that needs
+    /// a login is refused
+    Retry { runtime: String },
     /// Upgrade a runtime's CLI (every runtime's, with none) to the latest
     /// release in axe's pinned line, printing old -> new; the node never
     /// upgrades on its own
@@ -5871,6 +5876,13 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 if !wait_clis(&client(), &[h], since)? {
                     std::process::exit(1);
                 }
+            }
+            RuntimesCmd::Retry { runtime } => {
+                let v: Value =
+                    client().send("POST", &format!("/api/runtimes/{runtime}/retry"), json!({}))?;
+                println!("{}", v["note"].as_str().unwrap_or_default());
+                let woken = v["woken"].as_array().map_or(0, Vec::len);
+                println!("woke {woken} held task(s)");
             }
             RuntimesCmd::Upgrade { runtime } => {
                 let v: Value =
