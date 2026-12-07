@@ -6,18 +6,33 @@ export const answer =
   "## Result\n\nThe transcript is readable.\n\n1. Messages retain their formatting.\n2. Tool details stay available.\n\n```sh\nnpm test\n```";
 export async function conversationFixture(page: Page, agent = "claude") {
   await mockDesk(page);
-  const values: unknown[] = [
-    {
-      type: "system",
-      subtype: "init",
-      diagnostic: "routine diagnostic metadata",
-    },
-    {
-      type: "user",
-      uuid: "u1",
-      message: { content: [{ type: "text", text: markdown }] },
-    },
-  ];
+  // Each harness's own records: the run view reads a log by its harness.
+  const values: unknown[] =
+    agent === "claude"
+      ? [
+          {
+            type: "system",
+            subtype: "init",
+            diagnostic: "routine diagnostic metadata",
+          },
+          {
+            type: "user",
+            uuid: "u1",
+            message: { content: [{ type: "text", text: markdown }] },
+          },
+        ]
+      : [
+          {
+            type: "thread.started",
+            thread_id: "t",
+            diagnostic: "routine diagnostic metadata",
+          },
+          { type: "turn.started" },
+          {
+            type: "item.completed",
+            item: { id: "m", type: "agent_message", text: markdown },
+          },
+        ];
   if (agent === "claude")
     values.push(
       {
