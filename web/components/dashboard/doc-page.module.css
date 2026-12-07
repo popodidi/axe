@@ -74,6 +74,23 @@
   line-height: var(--lh-caption);
   color: var(--text-secondary);
 }
+/* Export: a link like the rail's others (doc-history.module.css), the
+   shown version as a file; a full touch target on a phone. */
+.export {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min-height);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--link);
+  text-underline-offset: 0.18em;
+}
+@media (pointer: coarse) {
+  .export {
+    min-height: calc(var(--space-5) - var(--space-half));
+  }
+}
 
 /* A rail group: a small muted label over key/value rows, keys in one
    column (at least 48px) so the values line up. Values wrap at words; long unbroken ones

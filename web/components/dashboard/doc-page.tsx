@@ -12,6 +12,7 @@ import { tocEntries } from "../../lib/doc-toc";
 import { docKind } from "../../lib/doc-render";
 import { docTitle, tabTitle } from "../../lib/doc-title";
 import {
+  docExportHref,
   docScopes,
   formatBytes,
   getJson,
@@ -127,6 +128,16 @@ export function DocPage({
             <span className={styles.version}>
               {doc.kind} · version <span className={styles.mono}>{doc.version.slice(0, 12)}</span>
             </span>
+            {single && (
+              // The shown version's stored file, as a download (task 2853).
+              <a
+                className={styles.export}
+                href={docExportHref(base, doc.path, doc.version)}
+                download={name}
+              >
+                Export
+              </a>
+            )}
           </header>
           <RailFacts
             title="Details"
