@@ -79,7 +79,9 @@ which run next; the bot stays active ("Nothing is running" when idle). `/stop`
 still works as `/cancel` but is not in the menu; `/pause` and `/resume` were
 removed from Telegram and only say so (`axe bot pause` / `resume` remain).
 A bot's page on the web portal has its board, profile (with its schedules
-and its open [tunnels](tunnel.md)), wakes, runs, events and stats, read-only.
+and its open [tunnels](tunnel.md)), wakes, runs, events and stats, read-only,
+and a Settings tab for its basics and its Telegram channel; the portal also
+creates bots ([Bots and Telegram from the portal](../guides/bots-from-the-portal.md)).
 Links to the web portal in Telegram (command replies, goal and task links
 on the board pin, a form's task) appear only with the channel option
 `web_links` on (`axe bot channel telegram set BOT --web-links on`, see

@@ -9,10 +9,13 @@ are open, and a page without either gets the login page (`allowed` and
 `login_route` in `crates/axe-server/src/server.rs`). The session is an HttpOnly
 cookie that makes reads for 30 days, except Telegram message content, asks
 and forms, which stay token-only (`private_read`); it also reads the store
-(blobs, docs) and service logs (`store_read`). Its only writes are the web
-board's presses (`POST .../board/items/<id>/done|reopen` and
-`.../board/park`), from the server's own pages (`Origin` must match), recorded
-as the owner; the web portal no longer sends them (task 2094). A browser gets one from `axe web login-link` (a one-time code,
+(blobs, docs) and service logs (`store_read`). Its only writes are the owner's
+control-plane writes in `portal_write` (board presses, runtime management,
+bots and their channels, the owner reset, and the setup dismissals
+`POST /api/setup/dismissals` and `DELETE /api/setup/dismissals/<id>`), from
+the server's own pages (`Origin` must match), recorded as the owner.
+`GET /api/setup` is the progressive-setup checklist
+([What to set up next](../guides/progressive-setup.md)). A browser gets one from `axe web login-link` (a one-time code,
 `crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), the token
 on `/login`, or `POST /api/session` with the token; `POST /api/session-end`
 clears it. Signing in on a page's login screen returns to that page. The server refuses a non-loopback listen address without a token

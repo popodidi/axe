@@ -9,7 +9,7 @@ import { layoutScript } from "../lib/layout-script";
 // apple-icon.png (Next.js file conventions).
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 export const metadata = {
-  description: "Read-only Axe OS control plane dashboard",
+  description: "Axe OS control plane dashboard",
 };
 export default function Layout({ children }: { children: ReactNode }) {
   return (

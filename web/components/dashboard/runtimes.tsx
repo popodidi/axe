@@ -1,0 +1,396 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import {
+  ADDABLE,
+  managedRows,
+  methodLabel,
+  sealedFor,
+  type RuntimeLogin,
+  type RuntimeReport,
+  type RuntimesView,
+  type WebLogin,
+} from "../../lib/runtimes";
+import { getJson } from "../../lib/store";
+import { portalWrite } from "../../lib/portal-write";
+import { age } from "../../lib/node";
+import { Alert, Button, EmptyState, Panel, PanelHead, Skeleton, Table, Td, Th } from "../ui";
+import stats from "./stats.module.css";
+import styles from "./runtimes.module.css";
+
+/** How often the view refetches: logins and installs finish on the node. */
+const REFRESH_MS = 5000;
+
+const write = portalWrite;
+
+function useRuntimes(base: string) {
+  const [state, setState] = useState<{ data?: RuntimesView; error?: string } | null>(null);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const c = new AbortController();
+    const load = () =>
+      getJson<RuntimesView>(`${base}/api/runtimes`, { signal: c.signal })
+        .then((data) => setState({ data }))
+        .catch((e) => {
+          if (!c.signal.aborted) setState((s) => ({ data: s?.data, error: String(e) }));
+        });
+    void load();
+    const timer = setInterval(load, REFRESH_MS);
+    return () => {
+      c.abort();
+      clearInterval(timer);
+    };
+  }, [base, tick]);
+  return { state, reload: useCallback(() => setTick((n) => n + 1), []) };
+}
+
+/** A login in the portal: choose a method, then open the link or form it gives. */
+type Login = { runtime: RuntimeReport; started?: WebLogin; busy?: boolean };
+
+function LoginPanel({
+  base,
+  login,
+  onStart,
+  onClose,
+  onDone,
+}: {
+  base: string;
+  login: Login;
+  onStart: (m: RuntimeLogin) => void;
+  onClose: () => void;
+  onDone: (note: string) => void;
+}) {
+  const [reply, setReply] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const r = login.runtime;
+  const s = login.started;
+  const form = s?.form;
+  const send = async () => {
+    if (!form) return;
+    const sealed = sealedFor(reply, form.form);
+    if (!sealed) {
+      setError(`Paste the whole reply the form page made: it starts with sealed.v1.${form.form.slice(0, 8)}…`);
+      return;
+    }
+    setSending(true);
+    setError(null);
+    try {
+      const v = await write<{ state: string; error?: string | null }>(
+        base,
+        "POST",
+        `/api/forms/${form.form}/submit`,
+        { sealed },
+      );
+      if (v.error) setError(v.error);
+      else onDone(`Sent to the node (${v.state}). ${r.name} is checked next; its state updates here.`);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <Panel aria-label={`Log in ${r.name}`} className={styles.login}>
+      <PanelHead label={`Log in ${r.name}`}>
+        <Button variant="ghost" onClick={onClose}>
+          Close
+        </Button>
+      </PanelHead>
+      {!s ? (
+        <div className={styles.methods} role="group" aria-label="Login method">
+          {(r.logins ?? []).map((m) => (
+            <Button key={m.method} disabled={login.busy} onClick={() => onStart(m)}>
+              {methodLabel(m)}
+            </Button>
+          ))}
+        </div>
+      ) : (
+        <div className={styles.steps}>
+          {s.device?.url && (
+            <p>
+              Sign in:{" "}
+              <a href={s.device.url} target="_blank" rel="noopener noreferrer">
+                {s.device.url}
+              </a>
+              {s.device.code && (
+                <>
+                  {" "}
+                  and enter the code <code className={styles.code}>{s.device.code}</code>
+                </>
+              )}
+            </p>
+          )}
+          {s.device && !s.device.url && <pre className={styles.output}>{s.device.output}</pre>}
+          {form && (
+            <>
+              <p>
+                {s.device ? "Then paste the code the page shows into " : "Put the secret in "}
+                the{" "}
+                <a href={form.link} target="_blank" rel="noopener noreferrer">
+                  sealed form
+                </a>
+                : it encrypts in your browser to the node&apos;s key
+                {form.fingerprint ? (
+                  <>
+                    {" "}
+                    (fingerprint <code>{form.fingerprint}</code>)
+                  </>
+                ) : null}
+                , so the server never sees it. Copy the sealed reply it gives and paste it here.
+              </p>
+              <label className={styles.reply}>
+                <span>Sealed reply</span>
+                <textarea
+                  rows={3}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder={`sealed.v1.${form.form.slice(0, 8)}…`}
+                  value={reply}
+                  onChange={(e) => setReply(e.target.value)}
+                />
+              </label>
+              <div>
+                <Button variant="primary" disabled={sending || !reply.trim()} onClick={send}>
+                  Send to node
+                </Button>
+              </div>
+            </>
+          )}
+          {!form && s.device && (
+            <p className={styles.muted}>The runtime turns ok here once the sign-in completes.</p>
+          )}
+        </div>
+      )}
+      {error && <Alert>{error}</Alert>}
+    </Panel>
+  );
+}
+
+/**
+ * The node's runtimes and their management (design §3.3, task 2993): add a
+ * Claude or Codex runtime, install its CLI, log in or re-login (a sealed
+ * form encrypted to the node's key, or a device sign-in link), check,
+ * retry and remove, without Telegram. Each action is a portal write.
+ * `inline`: the same actions without the view's header, as a step inside
+ * another surface (the New Bot dialog, progressive setup, task 2996).
+ */
+export function Runtimes({ base, inline = false }: { base: string; inline?: boolean }) {
+  const { state, reload } = useRuntimes(base);
+  const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [login, setLogin] = useState<Login | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const v = state?.data;
+  const rows = v ? managedRows(v) : [];
+  const act = async (key: string, run: () => Promise<string>) => {
+    setBusy(key);
+    setNote(null);
+    try {
+      setNote({ text: await run() });
+    } catch (e) {
+      setNote({ text: String(e), error: true });
+    } finally {
+      setBusy(null);
+      reload();
+    }
+  };
+  const add = (harness: string) =>
+    act(`add:${harness}`, async () => {
+      const r = await write<{ runtime: string }>(base, "POST", "/api/runtimes", { harness });
+      return `Added ${r.runtime}. Log it in to start using it.`;
+    });
+  const startLogin = async (r: RuntimeReport, m: RuntimeLogin) => {
+    setLogin({ runtime: r, busy: true });
+    setNote(null);
+    try {
+      const started = await write<WebLogin>(base, "POST", `/api/runtimes/${r.name}/login`, {
+        method: m.method,
+        via: "web",
+      });
+      setLogin({ runtime: r, started });
+    } catch (e) {
+      setLogin({ runtime: r });
+      setNote({ text: String(e), error: true });
+    }
+  };
+  const openLogin = (r: RuntimeReport) => {
+    const methods = r.logins ?? [];
+    if (methods.length === 1) void startLogin(r, methods[0]);
+    else setLogin({ runtime: r });
+  };
+  const meta = !v
+    ? undefined
+    : v.stale
+      ? v.report_age_seconds === null || v.report_age_seconds === undefined
+        ? "no node report yet"
+        : `reported ${age(v.report_age_seconds)} ago`
+      : "live";
+  const addButtons = v?.managed && (
+    <div className={styles.toolbar}>
+      {ADDABLE.map((a) => (
+        <Button key={a.harness} disabled={!!busy} onClick={() => add(a.harness)}>
+          {a.label}
+          {v.not_installed?.includes(a.harness) ? " (installs the CLI)" : ""}
+        </Button>
+      ))}
+    </div>
+  );
+  return (
+    <div className={inline ? undefined : stats.desk}>
+      {inline ? addButtons : (
+      <Panel aria-label="Runtimes scope" className={stats.header}>
+        <div className={stats.titleRow}>
+          <div>
+            <h1 id="list-heading" tabIndex={-1} className={stats.title}>
+              Runtimes
+            </h1>
+            <p className={stats.lede}>
+              The logins the node runs tasks and bots on. Secrets go through a sealed form encrypted to the node&apos;s
+              key
+              {v?.key?.fingerprint ? (
+                <>
+                  {" "}
+                  (<code>{v.key.fingerprint}</code>)
+                </>
+              ) : null}
+              ; the server never sees them.
+            </p>
+          </div>
+        </div>
+        {addButtons}
+      </Panel>
+      )}
+      {note && (note.error ? <Alert>{note.text}</Alert> : <p role="status" className={styles.note}>{note.text}</p>)}
+      {login && (
+        <LoginPanel
+          key={`${login.runtime.name}:${login.started?.form?.form ?? login.started?.device?.url ?? ""}`}
+          base={base}
+          login={login}
+          onStart={(m) => startLogin(login.runtime, m)}
+          onClose={() => setLogin(null)}
+          onDone={(text) => {
+            setLogin(null);
+            setNote({ text });
+            reload();
+          }}
+        />
+      )}
+      <Panel aria-label="Runtimes">
+        <PanelHead label="Runtimes" meta={meta} />
+        {state?.error && !v ? (
+          <Alert>Could not load runtimes: {state.error}</Alert>
+        ) : !v ? (
+          <Skeleton label="Loading runtimes…" lines={2} />
+        ) : v.managed === false ? (
+          <EmptyState>
+            This node has no runtime registry ([runtimes] dir), so its runtimes are its [agents.*] entries.
+          </EmptyState>
+        ) : rows.length === 0 ? (
+          <EmptyState>No runtime yet. Add Claude or Codex to run tasks and bots.</EmptyState>
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>Runtime</Th>
+                <Th>Tool</Th>
+                <Th>State</Th>
+                <Th>Last error</Th>
+                <Th numeric>Running</Th>
+                <Th>Actions</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ report: r, ...row }) => (
+                <tr key={r.name} data-runtime={r.name}>
+                  <Td primary>{row.name}</Td>
+                  <Td>{row.tool}</Td>
+                  <Td>{row.attention ? <strong>{row.state}</strong> : row.state}</Td>
+                  <Td className={styles.error}>{row.error ?? "–"}</Td>
+                  <Td numeric>{row.running}</Td>
+                  <Td>
+                    {removing === r.name ? (
+                      <span className={styles.actions} role="group" aria-label={`Remove ${row.name}?`}>
+                        <Button onClick={() => setRemoving(null)}>Keep</Button>
+                        <Button
+                          variant="primary"
+                          disabled={!!busy}
+                          onClick={() => {
+                            setRemoving(null);
+                            if (login?.runtime.name === r.name) setLogin(null);
+                            void act(`rm:${r.name}`, async () => {
+                              const x = await write<{ note: string }>(base, "DELETE", `/api/runtimes/${r.name}`);
+                              const why = x.note ? ` ${x.note[0].toUpperCase()}${x.note.slice(1)}.` : "";
+                              return `Removed ${r.name}.${why}`;
+                            });
+                          }}
+                        >
+                          Remove {row.name}
+                        </Button>
+                      </span>
+                    ) : (
+                      <span className={styles.actions}>
+                        {row.actions.install && (
+                          <Button
+                            disabled={!!busy}
+                            onClick={() =>
+                              act(`install:${r.name}`, async () => {
+                                await write(base, "POST", `/api/runtimes/${r.name}/install`);
+                                return `Installing the ${row.tool} CLI on the node; ${r.name} updates here.`;
+                              })
+                            }
+                          >
+                            Install CLI
+                          </Button>
+                        )}
+                        {row.actions.login && (
+                          <Button disabled={!!busy || login?.busy} onClick={() => openLogin(r)}>
+                            {row.actions.login}
+                          </Button>
+                        )}
+                        {row.actions.check && (
+                          <Button
+                            disabled={!!busy}
+                            onClick={() =>
+                              act(`check:${r.name}`, async () => {
+                                await write(base, "POST", `/api/runtimes/${r.name}/check`);
+                                return `Checking ${r.name}'s login now.`;
+                              })
+                            }
+                          >
+                            Check
+                          </Button>
+                        )}
+                        {row.actions.retry && (
+                          <Button
+                            disabled={!!busy}
+                            onClick={() =>
+                              act(`retry:${r.name}`, async () => {
+                                const x = await write<{ note: string; woken: number[] }>(
+                                  base,
+                                  "POST",
+                                  `/api/runtimes/${r.name}/retry`,
+                                );
+                                return `${x.note}${x.woken.length ? `; woke ${x.woken.length} held task(s)` : ""}.`;
+                              })
+                            }
+                          >
+                            Retry
+                          </Button>
+                        )}
+                        {row.actions.remove && (
+                          <Button variant="ghost" disabled={!!busy} onClick={() => setRemoving(r.name)}>
+                            Remove…
+                          </Button>
+                        )}
+                      </span>
+                    )}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </Panel>
+    </div>
+  );
+}

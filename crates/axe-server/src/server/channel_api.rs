@@ -10,7 +10,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{ok, HttpError, Request, Response, State, Who};
+use super::{ok, writer, HttpError, Request, Response, State};
 use crate::channels::{self, Channel, Key, Options, ACTIVE, DISABLED, ERROR, PAIRING, TELEGRAM};
 use crate::db::Actor;
 
@@ -134,6 +134,13 @@ fn start(st: &State, gw: &Arc<Gateway>, c: &Channel) {
             );
             drop(conn);
             changed(st);
+            // Once through any working channel (progressive setup's
+            // `attention`, task 2996); the portal shows it on the bot.
+            let _ = super::owner_alert(
+                st,
+                &c.bot,
+                &format!("Telegram channel of bot {} stopped: {msg}", c.bot),
+            );
         }
     }
 }
@@ -155,8 +162,6 @@ struct Connect {
     ops: bool,
     #[serde(default)]
     options: Option<OptionsPatch>,
-    #[serde(flatten)]
-    who: Who,
 }
 
 #[derive(Deserialize, Default)]
@@ -191,8 +196,6 @@ struct Patch {
     new_bot: bool,
     #[serde(default)]
     take_over: bool,
-    #[serde(flatten)]
-    who: Who,
 }
 
 /// The channel and owner identity routes; `None` when the path is not one.
@@ -227,20 +230,22 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
         }
         ("PUT", ["api", "bots", name, "channels", kind]) => {
             channels::check_kind(kind).map_err(|e| bad(format!("{e:#}")))?;
-            connect(st, name, req.json()?)
+            let actor = writer(st, req, req.json()?);
+            connect(st, name, req.json()?, actor)
         }
         ("PATCH", ["api", "bots", name, "channels", kind]) => {
             channels::check_kind(kind).map_err(|e| bad(format!("{e:#}")))?;
-            patch(st, name, req.json()?)
+            let actor = writer(st, req, req.json()?);
+            patch(st, name, req.json()?, actor)
         }
         ("POST", ["api", "bots", name, "channels", kind, "pair"]) => {
             channels::check_kind(kind).map_err(|e| bad(format!("{e:#}")))?;
-            let who: Who = req.json()?;
-            repair(st, name, who.actor())
+            let actor = writer(st, req, req.json()?);
+            repair(st, name, actor)
         }
         ("DELETE", ["api", "bots", name, "channels", kind]) => {
             channels::check_kind(kind).map_err(|e| bad(format!("{e:#}")))?;
-            let actor = req.json::<Who>()?.actor();
+            let actor = writer(st, req, req.json()?);
             remove(st, name, actor)
         }
         ("GET", ["api", "owner", "identities"]) => ok(
@@ -249,7 +254,7 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
         ),
         ("DELETE", ["api", "owner", "identities", kind]) => {
             channels::check_kind(kind).map_err(|e| bad(format!("{e:#}")))?;
-            let actor = req.json::<Who>()?.actor();
+            let actor = writer(st, req, req.json()?);
             let removed = {
                 let conn = st.conn();
                 let removed = channels::delete_owner(&conn, kind)?;
@@ -333,13 +338,13 @@ fn pair_url(username: Option<&str>, code: &str) -> String {
 }
 
 #[cfg(not(feature = "telegram"))]
-fn connect(_: &State, _: &str, _: Connect) -> Result<Response> {
+fn connect(_: &State, _: &str, _: Connect, _: Actor) -> Result<Response> {
     Err(conflict(super::NO_TELEGRAM))
 }
 
 /// `PUT /api/bots/{n}/channels/telegram`.
 #[cfg(feature = "telegram")]
-fn connect(st: &State, name: &str, b: Connect) -> Result<Response> {
+fn connect(st: &State, name: &str, b: Connect, actor: Actor) -> Result<Response> {
     let gw = st
         .telegram
         .clone()
@@ -352,7 +357,6 @@ fn connect(st: &State, name: &str, b: Connect) -> Result<Response> {
     }
     let token = b.token.trim().to_string();
     let me = check(&token, b.take_over)?;
-    let actor = b.who.actor();
     let options = b
         .options
         .as_ref()
@@ -443,20 +447,19 @@ fn connect(st: &State, name: &str, b: Connect) -> Result<Response> {
 }
 
 #[cfg(not(feature = "telegram"))]
-fn patch(_: &State, _: &str, _: Patch) -> Result<Response> {
+fn patch(_: &State, _: &str, _: Patch, _: Actor) -> Result<Response> {
     Err(conflict(super::NO_TELEGRAM))
 }
 
 /// `PATCH /api/bots/{n}/channels/telegram`: enable or disable, the ops
 /// flag, options, or a new token; restarts only that channel's poller.
 #[cfg(feature = "telegram")]
-fn patch(st: &State, name: &str, b: Patch) -> Result<Response> {
+fn patch(st: &State, name: &str, b: Patch, actor: Actor) -> Result<Response> {
     let gw = st
         .telegram
         .clone()
         .ok_or_else(|| conflict("the telegram gateway is not running"))?;
     let c = channel_of(st, name, TELEGRAM)?;
-    let actor = b.who.actor();
     let mut pairing = None;
     let mut changes = serde_json::Map::new();
     if let Some(token) = &b.token {

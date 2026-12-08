@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import { goalReady, goals, runtimeMissing, runtimeWaitAction, runtimeWaitText, startPanelDismissed, type Setup } from "./setup";
+
+const fresh: Setup = {
+  steps: [
+    { id: "node", state: "done", detail: "node online" },
+    { id: "runtime", state: "todo", unlocks: ["run tasks"], detail: "connect Claude or Codex" },
+    { id: "bot", state: "blocked", needs: ["runtime"] },
+    { id: "channel", state: "blocked", needs: ["bot"] },
+  ],
+  dismissed: [],
+};
+const goal = (id: string) => goals.find((g) => g.id === id)!;
+
+describe("progressive setup", () => {
+  it("lists the four goals by what the owner came for", () => {
+    expect(goals.map((g) => g.id)).toEqual(["docs", "tasks", "agent", "service"]);
+  });
+
+  it("marks goals ready from the steps they need", () => {
+    expect(goalReady(fresh, goal("docs"))).toBe(true);
+    expect(goalReady(fresh, goal("service"))).toBe(true);
+    expect(goalReady(fresh, goal("tasks"))).toBe(false);
+    const withBot: Setup = {
+      ...fresh,
+      steps: fresh.steps.map((s) => (s.id === "runtime" || s.id === "bot" ? { ...s, state: "done" } : s)),
+    };
+    expect(goalReady(withBot, goal("tasks"))).toBe(true);
+    // Telegram is optional for an agent that works on its own.
+    expect(goalReady(withBot, goal("agent"))).toBe(true);
+  });
+
+  it("says why work waits for a runtime, and the one action", () => {
+    const r = runtimeMissing(fresh)!;
+    expect(runtimeWaitText(r)).toBe("Waiting for a runtime:");
+    expect(runtimeWaitAction(r)).toBe("Connect Claude or Codex");
+    const broke = { id: "runtime" as const, state: "attention" as const, detail: "claude-1 needs login" };
+    expect(runtimeWaitText(broke)).toBe("Waiting for a runtime: claude-1 needs login.");
+    expect(runtimeWaitAction(broke)).toBe("Fix in Runtimes");
+    expect(runtimeMissing({ ...fresh, steps: [{ id: "runtime", state: "done" }] })).toBeNull();
+    expect(runtimeMissing(null)).toBeNull();
+  });
+
+  it("reads the start panel dismissal", () => {
+    expect(startPanelDismissed(fresh)).toBe(false);
+    expect(startPanelDismissed({ ...fresh, dismissed: ["start_panel"] })).toBe(true);
+  });
+});

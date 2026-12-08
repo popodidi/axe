@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { display, meterText, money, runtimeRows, stateText, type RuntimeReport } from "./runtimes";
+import {
+  display,
+  lastError,
+  managedRows,
+  meterText,
+  methodLabel,
+  money,
+  runtimeActions,
+  runtimeRows,
+  sealedFor,
+  stateText,
+  type RuntimeReport,
+} from "./runtimes";
 
 const at = (t: number) => `t${t}`;
 const rt = (r: Partial<RuntimeReport>): RuntimeReport => ({ name: "claude-1", harness: "claude-code", state: "ok", ...r });
@@ -54,5 +66,56 @@ describe("runtimes view", () => {
       { name: "Claude 1", tool: "Claude", state: "working", meter: "20% of week", running: 2, attention: false },
       { name: "Claude 2", tool: "Claude", state: "out of credit", meter: "$12.00 this week", running: 0, attention: true },
     ]);
+  });
+
+  it("offers the actions /runtimes offers for each state", () => {
+    const logins = [
+      { method: "device", label: "web sign-in" },
+      { method: "token", label: "setup-token token" },
+    ];
+    const acts = (r: Partial<RuntimeReport>, managed = true) => runtimeActions(rt({ logins, ...r }), managed);
+    expect(acts({ state: "needs_login" })).toEqual({ install: false, login: "Log in", check: false, retry: false, remove: true });
+    expect(acts({ state: "ok" }).login).toBe("Re-login");
+    expect(acts({ state: "not_installed" })).toMatchObject({ install: true, login: null });
+    expect(acts({ state: "installing" })).toMatchObject({ install: false, login: null });
+    expect(acts({ state: "degraded" }).retry).toBe(true);
+    expect(acts({ state: "limited" }).retry).toBe(true);
+    // Out of credit: Check, not Retry.
+    expect(acts({ state: "limited", out_of_credit: true })).toMatchObject({ check: true, retry: false });
+    // A per-provider runtime has no login here; an unmanaged node no actions.
+    expect(acts({ state: "needs_login", logins: [] }).login).toBe(null);
+    expect(acts({ state: "degraded" }, false)).toEqual({ install: false, login: null, check: false, retry: false, remove: false });
+  });
+
+  it("labels login methods as the Telegram buttons do", () => {
+    expect(methodLabel({ method: "device", label: "web sign-in" })).toBe("Sign in on web");
+    expect(methodLabel({ method: "device", label: "device code" })).toBe("Device code");
+    expect(methodLabel({ method: "device", label: "Google sign-in" })).toBe("Google sign-in");
+    expect(methodLabel({ method: "token", label: "setup-token token" })).toBe("Paste token");
+    expect(methodLabel({ method: "api_key", label: "API key" })).toBe("Paste API key");
+  });
+
+  it("lists pending runtimes with their last error", () => {
+    const rows = managedRows({
+      managed: true,
+      runtimes: [
+        rt({ name: "codex-1", harness: "codex", state: "needs_login", pending: true, never_logged_in: true }),
+        rt({ state: "degraded", until: 9, last_failure: { class: "overloaded", at: 7 } }),
+        rt({ name: "claude-2", state: "not_installed", install: "claude is not on PATH" }),
+      ],
+    }, at);
+    expect(rows.map((r) => [r.name, r.state, r.error])).toEqual([
+      ["Codex 1", "waiting for its first login", null],
+      ["Claude 1", "failing until t9", "overloaded (t7)"],
+      ["Claude 2", "CLI not installed", "claude is not on PATH"],
+    ]);
+    expect(lastError(rt({ state: "ok", last_failure: { class: "overloaded", at: 7 } }), at)).toBe(null);
+  });
+
+  it("takes only a sealed reply to the open form", () => {
+    expect(sealedFor("  sealed.v1.ab12.QUJD\n", "ab12")).toBe("sealed.v1.ab12.QUJD");
+    expect(sealedFor("sealed.v1.ff00.QUJD", "ab12")).toBe(null);
+    expect(sealedFor("sk-plain-secret", "ab12")).toBe(null);
+    expect(sealedFor("sealed.v1.ab12.QU JD", "ab12")).toBe(null);
   });
 });

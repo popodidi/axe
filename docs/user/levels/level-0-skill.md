@@ -24,7 +24,7 @@ time.
 |---|---|---|
 | Your agent knows how to use axe | the `axe` skill | `axe skill install` |
 | Skills and docs every run gets | [Store](../primitives/store.md) | `axe doc set`, `axe doc attach` |
-| Work that runs without your session | [Task](../primitives/task.md) | `axe task add`, `axe node` |
+| Work that runs without your session | [Task](../primitives/task.md) | `axe task add`, `axe mono` |
 | See what a run would get | [Store](../primitives/store.md) | `axe context explain <task>`, `axe workspace <task>` |
 
 ## Done when

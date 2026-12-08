@@ -2213,12 +2213,6 @@ fn voice_ack_is_voice_only_and_says_when_not_transcribed() {
         !String::from_utf8_lossy(&o.stderr).contains("transcribing voice"),
         "{o:?}"
     );
-    wait_for("the ack edit", 10, || {
-        !rig.stub.calls("editMessageText").is_empty()
-    });
-    let edits = rig.stub.calls("editMessageText");
-    assert_eq!(edits.len(), 1);
-    assert_eq!(edits[0].params["text"], "Not transcribed.");
     let ack_tg: i64 = rig
         .db()
         .query_row(
@@ -2227,7 +2221,19 @@ fn voice_ack_is_voice_only_and_says_when_not_transcribed() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(edits[0].params["message_id"], ack_tg);
+    // A run with no reply also edits the status line; count only the ack's own edits.
+    let ack_edits = || -> Vec<Value> {
+        rig.stub
+            .calls("editMessageText")
+            .into_iter()
+            .filter(|c| c.params["message_id"] == ack_tg)
+            .map(|c| c.params)
+            .collect()
+    };
+    wait_for("the ack edit", 10, || !ack_edits().is_empty());
+    let edits = ack_edits();
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert_eq!(edits[0]["text"], "Not transcribed.");
 }
 
 #[test]

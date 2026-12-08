@@ -17,3 +17,4 @@ export { Wordmark } from "./wordmark";
 export { MermaidDiagram } from "./mermaid-diagram";
 export { Callout } from "./callout";
 export { MathFormula } from "./math-formula";
+export { QrCode } from "./qr-code";

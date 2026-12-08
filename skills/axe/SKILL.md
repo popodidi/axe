@@ -27,20 +27,25 @@ own skills and instructions.
 
 ## First run on one machine
 
-Asked to set up axe, and `axe task list` cannot reach a server (no
-`~/.config/axe/config.toml`): run `axe mono` (server and node in one
-process, no sign-in on loopback). The built-in `claude` agent needs Claude
-Code installed and logged in.
+Asked to set up axe, and `axe task list` cannot reach a server: start
+`axe mono` (server and node in one process, built-in defaults, no config
+file, no sign-in on loopback) in the background, then report what is ready:
 
 ```bash
-axe init && mkdir -p ~/.local/state/axe     # starter config: a `stub` agent, 5 s node poll
-nohup axe mono > ~/.local/state/axe/mono.log 2>&1 &   # portal http://127.0.0.1:8790; one `claude` session per new task
-axe task add --project demo --title "first task" --agent stub && sleep 10 && axe task list --all   # 1 demo done
+mkdir -p ~/.local/state/axe
+nohup axe mono > ~/.local/state/axe/mono.log 2>&1 &   # portal http://127.0.0.1:8790
+axe setup     # node, runtime, bot, Telegram: done or to do, and what each unlocks
 ```
 
-Then queue a first real task (project `demo`, no repo), follow it to done
-and show its `axe task log`. Tell the user `axe mono` stops with this
-machine's session; running it as a service is their call.
+Tell the user to open http://127.0.0.1:8790: its start panel lists the
+steps per goal. Docs (`axe doc set`) and the task board work at once. Tasks
+run once a runtime is ready: with the defaults, the built-in `claude` agent
+on the user's own Claude Code login (`axe setup` shows "claude ready").
+With none, queue a first task anyway (project `demo`, no repo) and tell the
+user it waits for one. Otherwise follow it to done and show its
+`axe task log`. Leave bots and Telegram to the user (portal **Bots** →
+**New bot**, its **Settings** tab pairs Telegram). Tell the user `axe mono`
+stops with this machine's session; running it as a service is their call.
 
 ## States
 

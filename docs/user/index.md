@@ -3,12 +3,14 @@ title: "axe"
 description: "A self-hosted task queue for coding agents."
 ---
 
-A self-hosted task queue for coding agents. `axe server` owns a SQLite
-database and serves an HTTP JSON API; `axe node` is a separate process
-(optionally on another machine) that starts one headless coding-agent session
-(Claude Code, Codex, or any command you configure) per ready task. Every
-command other than `server`, including `node`, is an HTTP client of the
-server.
+A self-hosted task queue for coding agents. `axe mono` runs it on one
+machine and serves the portal at http://127.0.0.1:8790
+([Quickstart](getting-started/quickstart.md)). It is two parts in one
+process: `axe server` owns a SQLite database and serves an HTTP JSON API,
+and `axe node` (optionally a separate process on another machine) starts
+one headless coding-agent session (Claude Code, Codex, or any command you
+configure) per ready task. Every command other than `server`, including
+`node`, is an HTTP client of the server.
 
 These pages explain the concepts and where each lives in the code. The code
 is the source of truth: `axe --help` lists the commands by primitive (task,
@@ -20,8 +22,8 @@ the exact rules. Every noun takes the same verbs where they apply (`add`,
 
 ## How these docs are organised
 
-- [Get started](getting-started/quickstart.md): every command from install
-  to the point where your agent drives axe on its own.
+- [Get started](getting-started/quickstart.md): install, `axe mono`, the
+  portal, then only the steps your goal needs.
 - [Levels](levels/index.md): the mental model for how you work with agents,
   from Level 0 (skill) to Level 2 (autonomy).
 - [Primitives](primitives/index.md): what axe gives you to get there: task,

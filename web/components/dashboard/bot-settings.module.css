@@ -1,0 +1,137 @@
+/* Bot pane Settings tab: the Telegram card (connect, pairing link and QR,
+   options, actions) and the bot's basics form. */
+.card {
+  gap: var(--space-snug);
+}
+
+.form {
+  display: grid;
+  gap: var(--space-snug);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) + var(--space-4)), 1fr));
+  gap: var(--space-snug);
+}
+
+.field {
+  display: grid;
+  gap: var(--space-half);
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.text {
+  font-family: var(--font-mono);
+  font-size: var(--text-control);
+  line-height: var(--lh-label);
+  color: var(--text-primary);
+  background: var(--card-bg);
+  border: var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  min-width: 0;
+  resize: vertical;
+}
+
+.steps {
+  margin: 0;
+  padding-inline-start: var(--space-3);
+  display: grid;
+  gap: var(--space-half);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.note {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  color: var(--text-secondary);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) + var(--space-2)), 1fr));
+  gap: var(--space-1) var(--space-snug);
+  margin: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+.fact {
+  min-width: 0;
+}
+
+.fact dt {
+  color: var(--text-secondary);
+}
+
+.fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.toggles {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+.legend {
+  padding: 0;
+  margin-block-end: var(--space-half);
+  color: var(--text-secondary);
+}
+
+.toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  cursor: pointer;
+}
+
+.toggle input {
+  margin-block-start: var(--space-quarter);
+}
+
+.hint {
+  display: block;
+  color: var(--text-secondary);
+}
+
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-snug);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+.pairText {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1 1 calc(var(--space-8) + var(--space-5));
+  min-width: 0;
+}
+
+.pairText p {
+  margin: 0;
+}
+
+.link {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}

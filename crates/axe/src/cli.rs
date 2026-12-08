@@ -199,6 +199,17 @@ enum Cmd {
     },
     /// Validate and print the local config ($AXE_CONFIG)
     Config,
+    /// What to set up next: node, runtime, bot and channel, and what each unlocks
+    ///
+    /// The same checklist the portal's start panel shows (`GET /api/setup`):
+    /// each step is done, todo, blocked (a step it needs is missing) or
+    /// attention (it worked and broke). Nothing here is required: the store,
+    /// tasks and services work without a runtime or a bot.
+    Setup {
+        /// Print the API's JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Write a starter config ($AXE_CONFIG); never overwrites
     ///
     /// The config has a `stub` agent that needs no model; the command prints
@@ -5596,6 +5607,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "runtimes",
             "housekeeping",
             "config",
+            "setup",
             "init",
             "backup",
             "web",
@@ -5956,6 +5968,12 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
         }
     }
     std::io::Write::flush(&mut std::io::stdout())?;
+    {
+        let client = Client::at(url.clone(), "owner".into());
+        std::thread::spawn(move || {
+            print_mono_checklist(client, std::time::Duration::from_secs(15))
+        });
+    }
     let node = run_node(&cfg, false, None, None, Some(client), Arc::clone(&stop));
     server_stop.store(true, Ordering::SeqCst);
     let served = server
@@ -5965,6 +5983,44 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
     served.context("axe server")?;
     println!("axe mono: stopped");
     Ok(())
+}
+
+/// `axe setup`'s checklist, with where to act on it.
+fn setup_text(s: axe_core::setup::Setup) -> String {
+    let mut out = axe_core::setup::render(&s);
+    if s.steps.iter().any(|st| st.state != axe_core::setup::DONE) {
+        out.push_str(
+            "Set up from the portal's Runtimes and Bots views, or `axe runtimes add`, \
+             `axe bot add` and `axe bot channel telegram connect`.\n",
+        );
+    }
+    out
+}
+
+/// Prints the setup checklist once the in-process node has reported, or
+/// after `wait` without it (`axe mono`'s start).
+fn print_mono_checklist(client: Client, wait: std::time::Duration) {
+    let start = std::time::Instant::now();
+    loop {
+        let s: Option<axe_core::setup::Setup> = client
+            .get::<Value>("/api/setup", &[])
+            .ok()
+            .and_then(|v| serde_json::from_value(v).ok());
+        let node_done = s.as_ref().is_some_and(|s| {
+            s.steps
+                .iter()
+                .any(|st| st.id == "node" && st.state == axe_core::setup::DONE)
+        });
+        if node_done || start.elapsed() >= wait {
+            if let Some(s) = s {
+                println!("axe mono: setup (`axe setup` shows it again)");
+                print!("{}", setup_text(s));
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            }
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
 }
 
 /// The portal address to open: an unspecified listen address (`0.0.0.0`,
@@ -6083,6 +6139,13 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Tunnel { command } => run_tunnel(&client(), command.clone())?,
         Cmd::Form { command } => run_form(&client(), command.clone())?,
         Cmd::Web { command } => run_web(&client(), command.clone())?,
+        Cmd::Setup { json } => {
+            let v: Value = client().get("/api/setup", &[])?;
+            match json {
+                true => println!("{}", serde_json::to_string_pretty(&v)?),
+                false => print!("{}", setup_text(serde_json::from_value(v)?)),
+            }
+        }
         Cmd::Routine { command } => {
             let c = client();
             let value: Value = match command {

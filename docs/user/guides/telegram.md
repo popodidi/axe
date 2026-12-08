@@ -7,8 +7,9 @@ Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-server/
 
 A bot talks on Telegram through a **channel**: its BotFather token and the
 chats it may use, stored by the server in its database
-(`channels.rs`). Channels are managed with `axe bot channel telegram` (or
-the API below) while the server runs: connecting, pausing, replacing a
+(`channels.rs`). Channels are managed with `axe bot channel telegram`, the
+web portal (a bot's Settings tab, [Bots and Telegram from the
+portal](bots-from-the-portal.md)) or the API below while the server runs: connecting, pausing, replacing a
 token or removing one starts or stops only that bot's poller.
 
 ## Connect a bot
@@ -85,7 +86,8 @@ No API response, log line or audit event contains a token.
 
 ## API
 
-Bearer-token routes (`crates/axe-server/src/server/channel_api.rs`); each
+Bearer-token routes (`crates/axe-server/src/server/channel_api.rs`), also
+portal writes from the portal's own pages (recorded as the owner); each
 change wakes the portal's change stream.
 
 | Method and path | Purpose |

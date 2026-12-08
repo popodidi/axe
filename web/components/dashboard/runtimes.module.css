@@ -1,0 +1,68 @@
+/* Runtimes view: Add buttons, the runtime table with its row actions, and
+   the login panel (method, sign-in link, sealed form and its reply). */
+.toolbar,
+.methods,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.note {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  color: var(--text-secondary);
+}
+
+.error {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.login {
+  gap: var(--space-snug);
+}
+
+.steps {
+  display: grid;
+  gap: var(--space-snug);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  overflow-wrap: anywhere;
+}
+
+.code {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  letter-spacing: var(--tracking-heading);
+}
+
+.output {
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  color: var(--text-secondary);
+}
+
+.muted {
+  color: var(--text-secondary);
+}
+
+.reply {
+  display: grid;
+  gap: var(--space-half);
+  color: var(--text-secondary);
+}
+
+.reply textarea {
+  font-family: var(--font-mono);
+  font-size: var(--text-control);
+  line-height: var(--lh-label);
+  color: var(--text-primary);
+  background: var(--card-bg);
+  border: var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  min-width: 0;
+  resize: vertical;
+}

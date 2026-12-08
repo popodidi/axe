@@ -688,6 +688,9 @@ fn the_heartbeat_carries_state_and_quota_but_no_login_or_secret() {
         "default_login",
         "pending",
         "uses",
+        // The login methods the portal offers (`{method, label}` from the
+        // harness table, task 2993): names, never a credential.
+        "logins",
     ];
     for r in list {
         let mut got: Vec<&str> = r.as_object().unwrap().keys().map(|k| k.as_str()).collect();
@@ -696,7 +699,12 @@ fn the_heartbeat_carries_state_and_quota_but_no_login_or_secret() {
         want.sort();
         assert_eq!(got, want, "{r}");
     }
-    let text = v.to_string();
+    // No credential: method names ("token", "setup-token token") aside.
+    let mut bare = v.clone();
+    for r in bare["runtimes"].as_array_mut().unwrap() {
+        r.as_object_mut().unwrap().remove("logins");
+    }
+    let text = bare.to_string();
     assert!(!text.contains("secret-login-dir"), "{text}");
     assert!(!text.to_lowercase().contains("token"), "{text}");
     let claude = &list[0];

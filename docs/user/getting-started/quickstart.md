@@ -1,141 +1,155 @@
 ---
 title: "Quickstart"
-description: "Every command from install to your agent driving axe and a first bot, in about five minutes on one machine."
+description: "Install, run axe mono, open the portal, then set up only what your goal needs: docs, coding tasks, an agent that reports on Telegram, or a service."
 ---
 
-One machine, a loopback server, the built-in defaults, about five minutes.
-At the end your coding agent has the axe skill and queues, runs and follows
-tasks itself ([Level 0](../levels/level-0-skill.md)), and a first bot turns
-a message into a finished task. Each step names the command;
-`axe <command> --help` has every flag.
+One machine, no config file, no sign-in. Three commands get you a working
+portal; each goal after that adds only the steps it needs.
 
-## 1. Install axe
+## 1. Install
 
 ```sh
 curl -fsSL https://axe-os.io/install.sh | sh   # axe to ~/.local/bin, plus its agent skill
-axe --version
 ```
 
-Linux x86_64 and macOS arm64; other platforms build from source with
-`cargo`, see [Install](install.md). If the installer says `~/.local/bin` is
-not on your `PATH`, add it as it shows.
+Linux x86_64 and macOS arm64; other platforms build from source, see
+[Install](install.md). If the installer says `~/.local/bin` is not on your
+`PATH`, add it as it shows.
 
-Prefer to hand it over? Ask your coding agent to "Set up axe.": the skill's
-first-run section does steps 2 to 4 for you.
+## 2. Start axe
 
-## 2. Write a config
-
-`axe mono` runs without one (built-in defaults), but the starter config adds
-a `stub` agent for the first task below:
+In its own terminal, and leave it running (Ctrl-C stops it):
 
 ```sh
-axe init      # writes ~/.config/axe/config.toml with a `stub` agent (no model)
-axe config    # validates it and prints the resolved config, built-in `claude` agent included
+axe mono
 ```
 
-The starter config has the node check for new tasks every 5 seconds
-(`poll_seconds`; 60 without it).
+`axe mono` runs the server and the node in one process with the built-in
+defaults: database in `~/.local/share/axe/axe.db`, task folders under
+`~/workspace/.runs/`. Once its node is online it prints what is set up and
+what each next step unlocks; `axe setup` prints it again any time.
 
-## 3. Start axe
+On `127.0.0.1` there is no sign-in and no token: the portal and the API
+are open to anyone on this machine. For another address, a sign-in, or the
+server and node as separate processes, see [Split server and
+node](split-server-and-node.md).
 
-In its own terminal, and leave it running. `axe mono` runs the server and
-the node together and stops both on Ctrl-C:
+## 3. Open the portal
+
+Open http://127.0.0.1:8790. The **Get started** panel asks what you want
+axe for and lists only the steps that goal needs, with live checkmarks.
+Nothing is required in order; close the panel and **Get started** in the
+nav opens it again ([What to set up next](../guides/progressive-setup.md)).
+
+| Goal | Needs | Section |
+|---|---|---|
+| Keep docs and notes for agents | nothing | [4](#4-keep-docs-for-agents) |
+| Run coding tasks | a runtime | [5](#5-run-coding-tasks) |
+| An agent that works on its own and reports to you | a runtime, a bot, Telegram (optional) | [6](#6-an-agent-that-works-on-its-own) |
+| Run a service or a scheduled job | a bot to own it (no runtime) | [7](#7-run-a-service) |
+
+## 4. Keep docs for agents
+
+Works right away. Write a doc, then find it in the portal's **Store**:
 
 ```sh
-axe mono      # portal at http://127.0.0.1:8790, database in ~/.local/share/axe/axe.db
+printf '# Conventions\n\nCommit messages: `<type>: <summary>`.\n' > conventions.md
+axe doc set docs/conventions.md conventions.md
+axe doc attach docs/conventions.md global        # every task and bot run gets it
 ```
 
-On a loopback address there is no sign-in and no token: the portal and the
-API are open to anyone on this machine. `axe mono --auth` requires a sign-in
-anyway (it writes `~/.config/axe/token` if missing and prints a one-time
-sign-in link). On any other address, `axe mono --listen 0.0.0.0:8790`
-requires the token or a sign-in unless you pass `--no-auth`, which prints a
-loud warning. The split form, `axe server` plus `axe node` (optionally on
-other machines), works as before and always requires the token when one
-exists.
+Skills go in the same way (`axe doc set skills/<name> <dir>`). See
+[Store](../primitives/store.md).
 
-## 4. Run a first task, without a model
+## 5. Run coding tasks
 
-The `stub` agent notes where it ran and marks its task done, so this checks
-the whole loop before any model is involved. Each task runs in its own
-folder, `~/workspace/.runs/task-<id>`, created by the node.
+Queue a task now: it shows on the portal's **Tasks** board and waits for a
+runtime.
 
 ```sh
-axe task add --project demo --title "first task" --agent stub   # prints the task id
-axe task list --all  # within a few seconds: 1  demo  done  1  first task
-axe task log 1       # created, claimed, the stub's note, done
+axe task add --project demo --title "Write hello.md with one line about axe"   # prints the task id
 ```
 
-## 5. Install and log in to your agent
-
-Already using [Claude Code](https://docs.anthropic.com/en/docs/claude-code)?
-Skip to step 6. Otherwise install it and run `claude` once to log in. Codex
-works too: a Codex runtime ([Runtimes](../concepts/runtimes.md)) runs the
-built-in `codex` agent with no config entry. On a node without
-`[runtimes]`, Codex or any other command goes in an `[agents.<name>]` table
-([Configuration](../reference/config.md)).
-
-## 6. Check your agent has the axe skill
+A runtime is a coding-agent CLI and its login. With the built-in defaults
+it is the `claude` you are logged in to: install
+[Claude Code](https://docs.anthropic.com/en/docs/claude-code) and run
+`claude` once to log in. The node sees it within seconds, no restart, and
+the waiting task starts in its own session, in its own folder
+(`~/workspace/.runs/task-<id>`). Follow it on its task page, or:
 
 ```sh
-axe skill show      # up to date (<version>)
-axe skill install   # only if ~/.claude/skills/axe is missing (Claude Code installed after axe)
+axe setup            # Connect a runtime: done
+axe task list --all
+axe task log 1       # created, claimed, the agent's notes, done
 ```
 
-The installer wrote the skill to `~/.agents/skills/axe` and linked
-`~/.claude/skills/axe` when `~/.claude` existed. It is built into the
-binary and teaches the agent the task states, the commands and the spec
-format. `axe upgrade` refreshes it with the binary.
+To add and log in runtimes from the portal instead (Claude or Codex, the
+CLI installed for you, several logins), give the node a runtime registry
+and restart `axe mono`:
 
-## 7. Let your agent drive
+```sh
+mkdir -p ~/.config/axe/runtimes
+printf '[runtimes]\ndir = "~/.config/axe/runtimes"\n' >> ~/.config/axe/config.toml
+```
 
-Keep `axe mono` running: its node starts a `claude` session for each task
-not pinned to another agent. Then, in your agent, ask in plain words, for example:
+Then **Runtimes** → **Add Claude** or **Add Codex** → **Log in**, or
+`axe runtimes add claude-code` from the terminal
+([Runtimes from the portal](../guides/runtimes-from-the-portal.md),
+[Runtimes](../concepts/runtimes.md)).
+
+To work on a Git repo, register it first: `axe repo set <name> <url>`, then
+`axe task add --repo <name> …`.
+
+## 6. An agent that works on its own
+
+A [bot](../primitives/bot.md) is an agent that stays: one resumed session,
+woken by your messages, schedules and task events, that turns requests into
+tasks and reports back. Its runs need a runtime (section 5).
+
+In the portal: **Bots** → **New bot**: a name, a project and a runtime. It
+opens on its **Settings** tab. To chat with it from your phone, connect
+Telegram there:
+
+1. In Telegram, message `@BotFather`, send `/newbot` and copy the token.
+2. Paste it into the bot's **Telegram** card and press **Connect**.
+3. Open the pairing link (or scan its QR code) and tap **Start**.
+
+The card turns **Active**, and your Telegram account becomes this axe's
+owner. Without Telegram the bot works through the portal and the CLI.
+Details: [Bots and Telegram from the
+portal](../guides/bots-from-the-portal.md), [Telegram](../guides/telegram.md).
+
+From the terminal:
+
+```sh
+echo '{"name": "ops", "project": "demo"}' > bot.json
+axe bot add --file bot.json
+axe bot wake ops --now --note "Queue a task: write a two-line poem about queues to poem.md. Follow it to done."
+axe bot channel telegram connect ops   # asks for the token, prints the pairing link
+```
+
+## 7. Run a service
+
+The node keeps a command running, or runs it on a schedule; each service
+belongs to a bot (it runs in the bot's folder), which needs no runtime for
+this. Its state and log are in the portal's **Services**:
+
+```sh
+axe service set uptime --bot ops --command 'curl -fsS https://example.com >/dev/null && echo ok' --cron "*/5 * * * *"
+axe service list
+axe service log uptime --bot ops
+```
+
+See [Service](../primitives/service.md).
+
+## Let your coding agent drive
+
+The installer also installed the axe skill for your coding agent
+(`axe skill show` checks it). In Claude Code or Codex, ask in plain words:
 
 > Use the axe skill. Queue a task in project demo: add a README with one
 > line describing the project. Then follow it until it is done and show me
 > the log.
 
-From here your agent queues tasks with an `## Outcome` and a `## Verify`,
-the node runs each one in its own session, and you read results with
-`axe task list` and `axe task log <id>`. Anything that needs you shows up in
-`axe task list --state escalated`.
-
-## 8. A first bot
-
-A [bot](../primitives/bot.md) is an agent that stays: one resumed session,
-woken by your messages, schedules and task events. With `axe mono` from step
-3 still running:
-
-```sh
-cat > bot.json <<'JSON'
-{
-  "name": "ops",
-  "project": "demo",
-  "identity": "You are ops, the owner's chief of staff for the demo project.",
-  "conduct": "Turn requests into tasks with an Outcome and a Verify. Follow them to done. Escalate only decisions."
-}
-JSON
-axe bot add --file bot.json
-axe bot wake ops --now --note "Queue a task with no repo: write a two-line poem about queues to poem.md and quote it in a note. Follow it to done."
-axe bot log ops       # the wake, its run, the task it queued
-axe task list --all   # the bot's task, done within a minute
-```
-
-A task that names a repo needs it registered first (see Next). Telegram is
-the bot's usual interface: connect it with a BotFather token and a one-tap
-pairing (`axe bot channel telegram connect ops`, [Telegram](../guides/telegram.md));
-see also [Bot](../primitives/bot.md) and
-[Runtimes from Telegram](../guides/runtimes-from-telegram.md).
-
-## Next
-
-- To work on a Git repo, register it: `axe repo set <name> <url>` (or a
-  clone at `~/workspace/<name>` whose `origin/HEAD` is set), then
-  `axe task add --repo <name> …`. Without it a run naming the repo
-  escalates with "has no worktree base".
-- Learn the [level model](../levels/index.md) and the
-  [primitives](../primitives/index.md).
-- Off loopback (a node on another machine) run `axe server` and `axe node`
-  separately; the server needs a bearer token: see
-  [Configuration](../reference/config.md).
+Next: the [level model](../levels/index.md) and the
+[primitives](../primitives/index.md).

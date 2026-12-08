@@ -7,8 +7,9 @@ description: "Install axe, verify a release, and keep the binary and its agent s
 curl -fsSL https://axe-os.io/install.sh | sh
 ```
 
-Then ask your coding agent to "Set up axe.": the installer also installs the
-agent skill it follows. [`install.sh`](../../../install.sh) (the
+Then run `axe mono` and open http://127.0.0.1:8790
+([Quickstart](quickstart.md)), or ask your coding agent to "Set up axe.":
+the installer also installs the agent skill it follows. [`install.sh`](../../../install.sh) (the
 release asset `https://github.com/popodidi/axe/releases/latest/download/install.sh`,
 which that URL redirects to) installs the Linux x86_64 or macOS arm64 release
 binary to `~/.local/bin` after checking it against the release's

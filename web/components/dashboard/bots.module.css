@@ -229,3 +229,21 @@
 .boardAge {
   color: var(--text-tertiary);
 }
+
+/* The bot's Telegram badge in the list: its @handle, and the state when it
+   is not active (pairing, disabled, error). */
+.channel {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.channel[data-state="pairing"],
+.channel[data-state="disabled"] {
+  color: var(--warn);
+}
+
+.channel[data-state="error"] {
+  color: var(--status-danger);
+}

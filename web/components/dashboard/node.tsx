@@ -93,7 +93,7 @@ function useRuntimes(base: string) {
 /**
  * The node's runtimes, read only: state and the one meter each line shows
  * (share of the week, or the week's spend for a runtime billed per use).
- * Runtimes are set up and changed from Telegram (/runtimes).
+ * Runtimes are set up and changed in the Runtimes view (or Telegram /runtimes).
  */
 function Runtimes({ base }: { base: string }) {
   const state = useRuntimes(base);

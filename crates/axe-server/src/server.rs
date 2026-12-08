@@ -134,6 +134,9 @@ struct State {
     refs: crate::blob_refs::Cache,
     /// Sealed forms; open ones kept in `forms.json` next to the db (`form.rs`).
     forms: form::Forms,
+    /// What the owner dismissed of the progressive setup (`setup.json` next
+    /// to the db, `setup.rs`).
+    setup: crate::setup::Dismissals,
     /// Open web login codes (`login.rs`).
     logins: crate::login::Codes,
     /// Tunnels are on: `[server] domain` is set and `[tunnels] enabled` is
@@ -201,7 +204,11 @@ impl crate::core::Axe for State {
         provider: Option<&str>,
     ) -> Result<String> {
         // Telegram shows the returned text on the owner's own screen.
-        runtime_login(self, bot, runtime, method, provider, false)
+        let via = LoginVia::Telegram {
+            bot,
+            tell_owner: false,
+        };
+        runtime_login(self, via, runtime, method, provider).map(|l| l.text)
     }
     fn runtime_add(&self, actor: &db::Actor, harness: &str, bot: Option<&str>) -> Result<String> {
         let v = runtime_add(self, actor, harness, bot)?;
@@ -414,7 +421,65 @@ fn runtimes_view(st: &State) -> serde_json::Value {
         .collect();
     crate::runtime::with_uses(&mut v, &bots, &tasks);
     with_spend(st, &mut v);
+    with_logins(&mut v);
     v
+}
+
+/// `GET /api/setup`: the progressive-setup checklist (`setup::readiness`)
+/// from the node's link and last report, the bots and their channels.
+fn setup_view(st: &State) -> Result<crate::setup::Setup> {
+    let admission = st.admission();
+    let report_age = admission["report_age_seconds"].as_u64();
+    let fresh = report_age.is_some_and(|a| a <= crate::admission::REPORT_STALE.as_secs());
+    let connected = st.relay.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    let (ever, bots, channels) = {
+        let conn = st.conn();
+        let ever = crate::remote::lease(&conn)?.is_some();
+        let bots = crate::bot::list(&conn)?;
+        let channels = crate::channels::list(&conn)?;
+        (ever, bots, channels)
+    };
+    // Online once it has reported (its runtimes come with the report); a
+    // node that connected and has not reported yet is still starting.
+    let inputs = crate::setup::Inputs {
+        node: crate::setup::NodeSeen {
+            online: fresh,
+            ever: ever || connected || report_age.is_some(),
+            report_age,
+            starting: connected && !fresh,
+        },
+        runtimes: crate::runtime::view(&admission)["runtimes"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
+        bots: bots.into_iter().map(|b| b.name).collect(),
+        channels: channels
+            .into_iter()
+            .map(|c| (c.bot, c.state, c.username, c.last_error))
+            .collect(),
+    };
+    Ok(crate::setup::readiness(&inputs, st.setup.list()))
+}
+
+/// Adds `logins` to each runtime of a view: the methods
+/// `POST /api/runtimes/<name>/login` takes for it (`{method, label}`, the
+/// harness's table), none for a harness that logs in per provider.
+fn with_logins(view: &mut serde_json::Value) {
+    let Some(list) = view["runtimes"].as_array_mut() else {
+        return;
+    };
+    for r in list.iter_mut() {
+        let harness = r["harness"].as_str().unwrap_or_default().to_string();
+        let per_provider = crate::harness::get(&harness).is_some_and(|h| h.accumulates());
+        let logins: Vec<serde_json::Value> = match per_provider {
+            true => vec![],
+            false => crate::runtime::login_methods(&harness)
+                .iter()
+                .map(|(m, _, label)| json!({"method": m, "label": label}))
+                .collect(),
+        };
+        r["logins"] = json!(logins);
+    }
 }
 
 /// Adds `spend_7d` (USD, last 7 days, axe's own cost records) to each
@@ -542,6 +607,7 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join("forms.json");
+    let setup_path = crate::setup::Dismissals::path_for(&opts.db_path);
     let state = Arc::new(State {
         metrics: crate::metrics::Metrics::new(&cfg.metrics.projects),
         cfg: cfg.clone(),
@@ -570,6 +636,7 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         docs,
         refs: crate::blob_refs::Cache::default(),
         forms: form::Forms::open(forms_path, remote::epoch()),
+        setup: crate::setup::Dismissals::open(setup_path),
         logins: crate::login::Codes::default(),
         tunnels_on: cfg.tunnels_enabled(),
         tunnel_codes: crate::login::Codes::default(),
@@ -871,17 +938,46 @@ fn store_read(req: &Request) -> bool {
     }
 }
 
-/// The owner's board presses a dashboard read session may make (task 2044):
-/// tick or reopen an item and park a decision, as the Telegram pin's buttons
-/// do. Nothing else a session sends writes.
-fn board_press(req: &Request) -> bool {
+/// The control-plane owner writes a portal session may make, only from this
+/// server's own pages ([`same_origin`]; single owner, so no roles): the
+/// board presses (tick or reopen an item, park a decision, as the Telegram
+/// pin's buttons do; task 2044) and runtime management (add, install, log
+/// in, check, retry, remove, and the sealed reply to a login form; task
+/// 2993), bot creation and edits, each bot's channels (connect, change,
+/// re-pair, disconnect), the owner identity reset (task 2995) and the
+/// setup dismissals (the start panel, task 2996). Nothing else a session
+/// sends writes.
+fn portal_write(req: &Request) -> bool {
     let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
-    req.method == "POST"
-        && matches!(
-            p.as_slice(),
+    matches!(
+        (req.method.as_str(), p.as_slice()),
+        (
+            "POST",
             ["api", "bots", _, "board", "items", _, "done" | "reopen"]
                 | ["api", "bots", _, "board", "park"]
-        )
+                | ["api", "runtimes"]
+                | [
+                    "api",
+                    "runtimes",
+                    _,
+                    "login" | "install" | "check" | "retry"
+                ]
+                | ["api", "forms", _, "submit"]
+                | ["api", "bots"]
+                | ["api", "bots", _, "channels", _, "pair"]
+                | ["api", "setup", "dismissals"]
+        ) | (
+            "PATCH",
+            ["api", "bots", _] | ["api", "bots", _, "channels", _]
+        ) | ("PUT", ["api", "bots", _, "channels", _])
+            | (
+                "DELETE",
+                ["api", "runtimes", _]
+                    | ["api", "bots", _, "channels", _]
+                    | ["api", "owner", "identities", _]
+                    | ["api", "setup", "dismissals", _]
+            )
+    )
 }
 
 /// The request comes from a page of this server: its `Origin` names the
@@ -936,8 +1032,8 @@ fn session(st: &State, req: &Request) -> Option<i64> {
 
 /// A new read-session cookie and its expiry. `SameSite=Lax`, so a sign-in
 /// link opened from another app lands signed in. The cookie reads; its only
-/// writes are the owner's board presses from this server's own pages
-/// ([`board_press`], [`same_origin`]), so it carries no cross-site write.
+/// writes are the owner's control-plane writes from this server's own pages
+/// ([`portal_write`], [`same_origin`]), so it carries no cross-site write.
 fn session_cookie(st: &State) -> (String, i64) {
     let exp = remote::epoch() + blob::SESSION_SECS;
     let (name, secure) = session_cookie_name(st);
@@ -951,8 +1047,8 @@ fn session_cookie(st: &State) -> (String, i64) {
 
 /// `/api/session` and `/api/session-end`: the browser's read session. A
 /// `POST /api/session` with the token (or a redeemed login code, `/login`)
-/// sets an HttpOnly cookie that lets the browser make reads (and board
-/// presses, [`allowed`])
+/// sets an HttpOnly cookie that lets the browser make reads (and the
+/// owner's control-plane writes, [`allowed`])
 /// for [`blob::SESSION_SECS`], so the page keeps no token. `GET` reports it;
 /// `POST /api/session-end` clears it. Returns the response and the
 /// `Set-Cookie` value, if any.
@@ -1069,7 +1165,8 @@ fn read_only_operation(req: &Request) -> bool {
 /// Whether a request may go on past the sign-in gate: with the token,
 /// anything; with a read session (`/api/session`, `/login`), every GET but
 /// message content ([`private_read`]), the store reads ([`store_read`]) and,
-/// from this server's own pages, the board presses ([`board_press`]).
+/// from this server's own pages, the owner's control-plane writes
+/// ([`portal_write`]).
 /// `/healthz` and `/metrics` (counters for the scraper) need neither. With
 /// no token configured (loopback only), everything may.
 fn allowed(st: &State, req: &Request) -> bool {
@@ -1083,12 +1180,12 @@ fn allowed(st: &State, req: &Request) -> bool {
     session(st, req).is_some()
         && ((read && !private_read(&req.path))
             || store_read(req)
-            || (board_press(req) && same_origin(st, req)))
+            || (portal_write(req) && same_origin(st, req)))
 }
 
-/// Who a board press is from: the body's actor with the token; the owner
-/// from a read session, which cannot name anyone else.
-fn presser(st: &State, req: &Request, who: Who) -> Actor {
+/// Who a portal write ([`portal_write`]) is from: the body's actor with the
+/// token; the owner from a read session, which cannot name anyone else.
+fn writer(st: &State, req: &Request, who: Who) -> Actor {
     if authorized(st, req) {
         who.actor()
     } else {
@@ -2301,8 +2398,14 @@ struct RuntimeLoginBody {
     /// A provider-table row (`provider.rs`): the login is its API key.
     #[serde(default)]
     provider: Option<String>,
-    /// The bot that sends the owner the sealed form or the device code.
-    bot: String,
+    /// The bot that sends the owner the sealed form or the device code
+    /// (`via` telegram, the default).
+    #[serde(default)]
+    bot: Option<String>,
+    /// `web`: the response carries the form link and the device link and
+    /// code, and nothing goes to Telegram (the portal, task 2993).
+    #[serde(default)]
+    via: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -3220,6 +3323,23 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             .map_err(|e| HttpError(400, format!("{e:#}")))?,
         ),
         ("GET", ["api", "runtimes"]) => ok(200, &runtimes_view(st)),
+        ("GET", ["api", "setup"]) => ok(200, &setup_view(st)?),
+        ("POST", ["api", "setup", "dismissals"]) => {
+            let b: serde_json::Value = req.json()?;
+            let id = b["id"]
+                .as_str()
+                .ok_or_else(|| HttpError(400, "id is required".into()))?;
+            st.setup
+                .set(id, true)
+                .map_err(|e| HttpError(400, format!("{e:#}")))?;
+            ok(200, &setup_view(st)?)
+        }
+        ("DELETE", ["api", "setup", "dismissals", id]) => {
+            st.setup
+                .set(id, false)
+                .map_err(|e| HttpError(400, format!("{e:#}")))?;
+            ok(200, &setup_view(st)?)
+        }
         // What runs where (`routing::Routing`), the data of Telegram's
         // read-only Routing view.
         ("GET", ["api", "routing"]) => {
@@ -3248,16 +3368,43 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         }
         ("POST", ["api", "runtimes"]) => {
             let b: RuntimeAddBody = req.json()?;
-            ok(
-                201,
-                &runtime_add(st, &b.who.actor(), &b.harness, b.bot.as_deref())?,
-            )
+            let actor = writer(st, req, b.who);
+            ok(201, &runtime_add(st, &actor, &b.harness, b.bot.as_deref())?)
         }
         ("POST", ["api", "runtimes", name, "login"]) => {
             let b: RuntimeLoginBody = req.json()?;
-            // From the CLI: the owner gets the sign-in link from the bot.
-            let text = runtime_login(st, &b.bot, name, &b.method, b.provider.as_deref(), true)?;
-            ok(200, &json!({"runtime": name, "text": text}))
+            let via = match (b.via.as_deref(), b.bot.as_deref()) {
+                (Some("web"), _) => LoginVia::Web,
+                // From the CLI: the owner gets the sign-in link from the bot.
+                (None | Some("telegram"), Some(bot)) => LoginVia::Telegram {
+                    bot,
+                    tell_owner: true,
+                },
+                (None | Some("telegram"), None) => return Err(HttpError(
+                    400,
+                    "name the bot that sends the owner the login (bot), or use \"via\": \"web\""
+                        .into(),
+                )
+                .into()),
+                (Some(v), _) => {
+                    return Err(HttpError(
+                        400,
+                        format!("unknown via {v:?} (expected web or telegram)"),
+                    )
+                    .into())
+                }
+            };
+            let l = runtime_login(st, via, name, &b.method, b.provider.as_deref())?;
+            let page = st.cfg.forms.page();
+            let mut out = json!({"runtime": name, "text": l.text});
+            if let LoginVia::Web = via {
+                out["via"] = json!("web");
+                // The form page link (the spec signed by the node, in its
+                // fragment) and the id the sealed reply goes back to.
+                out["form"] = l.form.map_or(json!(null), |f| f.view(page));
+                out["device"] = l.device.unwrap_or(json!(null));
+            }
+            ok(200, &out)
         }
         // Checks a runtime's login now (Check on an out-of-credit card).
         ("POST", ["api", "runtimes", name, "check"]) => {
@@ -4955,7 +5102,25 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             ok(200, &json!({"removed": true}))
         }
         ("GET", ["api", "bots"]) => {
-            let bots: Vec<_> = bot::list(&st.conn())?.iter().map(bot::summary).collect();
+            let (list, channels) = {
+                let conn = st.conn();
+                (bot::list(&conn)?, crate::channels::list(&conn)?)
+            };
+            // Each bot's Telegram channel for the list's badge (task 2995).
+            let bots: Vec<_> = list
+                .iter()
+                .map(|b| {
+                    let mut v = bot::summary(b);
+                    v["telegram"] = channels
+                        .iter()
+                        .find(|c| c.bot == b.name && c.kind == crate::channels::TELEGRAM)
+                        .map_or(
+                            json!(null),
+                            |c| json!({"state": c.state, "username": c.username, "ops": c.ops}),
+                        );
+                    v
+                })
+                .collect();
             ok(200, &bots)
         }
         ("GET", ["api", "bots", name]) => ok(200, &bot::get(&st.conn(), name)?),
@@ -5031,14 +5196,16 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
                     .as_deref()
                     .unwrap_or(crate::harness::DEFAULT_AGENT),
             )?;
-            let created = bot::create(&mut st.conn(), &b.who.actor(), &b.bot, now)?;
+            let actor = writer(st, req, b.who);
+            let created = bot::create(&mut st.conn(), &actor, &b.bot, now)?;
             ok(201, &created)
         }
         ("PATCH", ["api", "bots", name]) => {
             let b: EditBody = req.json()?;
+            let actor = writer(st, req, b.who);
             ok(
                 200,
-                &crate::core::Axe::bot_edit(st, &b.who.actor(), name, &b.edit, &b.why)?,
+                &crate::core::Axe::bot_edit(st, &actor, name, &b.edit, &b.why)?,
             )
         }
         ("PUT", ["api", "bots", name, "notes"]) => {
@@ -5156,7 +5323,7 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
                 why: String,
             }
             let b: Body = req.json()?;
-            let actor = presser(st, req, b.who);
+            let actor = writer(st, req, b.who);
             ok(
                 200,
                 &st.board_state(&actor, name, task_id(id)?, action, &b.why)?,
@@ -5176,7 +5343,7 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             let b: Body = req.json()?;
             // The owner parking from the web asks the bot for its doc.
             let wake = b.wake || !authorized(st, req);
-            let actor = presser(st, req, b.who);
+            let actor = writer(st, req, b.who);
             ok(201, &st.board_park(&actor, name, &b.park, wake)?)
         }
         ("GET", ["api", "bots", name, "board", "views"]) => ok(200, &st.board_views(name)?),
@@ -5745,20 +5912,50 @@ fn sign_form(st: &State, req: &crate::sealed::Request, now: i64) -> Result<form:
         .map_err(|e| HttpError(502, format!("{e:#}")))?)
 }
 
+/// Where a runtime login's sealed form and device link go.
+#[derive(Clone, Copy)]
+enum LoginVia<'a> {
+    /// The owner's Telegram chat with `bot`. Started from the owner's
+    /// Telegram, the returned text is shown there; started elsewhere
+    /// (`tell_owner`, the CLI), `bot` also sends the owner a device login's
+    /// link and instructions, since the caller is not the one who signs in.
+    Telegram { bot: &'a str, tell_owner: bool },
+    /// The HTTP response (the portal, `"via": "web"`): nothing is sent; the
+    /// caller is the owner and opens the form link or the device link
+    /// itself. The form is still sealed to the node's key.
+    Web,
+}
+
+/// A started runtime login: what to tell the owner, the sealed form it
+/// opened (if any) and, for a device login, what the CLI printed.
+struct LoginStarted {
+    text: String,
+    form: Option<form::Form>,
+    device: Option<serde_json::Value>,
+}
+
 /// A login of a node runtime: a sealed form for a credential, or the
 /// device code the CLI printed. With `provider`, the form asks for that
-/// provider's API key. Started from the owner's Telegram, the returned text
-/// is shown there; started elsewhere (`tell_owner`, the CLI), `bot` also
-/// sends the owner a device login's link and instructions, since the
-/// caller is not the one who signs in.
+/// provider's API key. `via` says where the form and link go.
 fn runtime_login(
     st: &State,
-    bot: &str,
+    via: LoginVia,
     runtime: &str,
     method: &str,
     provider: Option<&str>,
-    tell_owner: bool,
-) -> Result<String> {
+) -> Result<LoginStarted> {
+    let web = matches!(via, LoginVia::Web);
+    // On Telegram the form is a button; in the portal, a link.
+    let open = if web {
+        "open the sealed form"
+    } else {
+        "tap \"Open sealed form\""
+    };
+    let started = |text: String, form: Option<form::Form>| LoginStarted {
+        text,
+        form,
+        device: None,
+    };
     let view = crate::runtime::view(&st.admission());
     let harness = view["runtimes"]
         .as_array()
@@ -5773,21 +5970,30 @@ fn runtime_login(
             bail!("a {id} login is an API key (--method api_key), not {method}");
         }
         let label = format!("{} API key", p.label);
-        login_form(st, bot, runtime, &harness, method, Some(p), &label)?;
+        let f = login_form(st, via, runtime, &harness, method, Some(p), &label)?;
         if p.custom {
             let api = match crate::harness::get(&harness).is_some_and(|h| h.accumulates()) {
                 true => "OpenAI-compatible",
                 false => "Anthropic-compatible",
             };
-            return Ok(format!(
-                "Sealed form sent for runtime {runtime}: tap \"Open sealed form\", then give the \
-                 server's {api} base URL and its API key."
+            return Ok(started(
+                format!(
+                    "Sealed form {} for runtime {runtime}: {open}, then give the server's {api} \
+                     base URL and its API key.",
+                    if web { "ready" } else { "sent" }
+                ),
+                f,
             ));
         }
-        return Ok(format!(
-            "Sealed form sent for runtime {runtime}: tap \"Open sealed form\" and paste your {} \
-             API key (get one at {}).",
-            p.label, p.console
+        return Ok(started(
+            format!(
+                "Sealed form {} for runtime {runtime}: {open} and paste your {} API key (get one \
+                 at {}).",
+                if web { "ready" } else { "sent" },
+                p.label,
+                p.console
+            ),
+            f,
         ));
     }
     if crate::harness::get(&harness).is_some_and(|h| h.accumulates()) {
@@ -5813,32 +6019,44 @@ fn runtime_login(
         }
         eprintln!("axe server: runtime {runtime}: device login started");
         let output = v["output"].as_str().unwrap_or("");
-        let text = if v["code"] != true {
-            format!(
-                "Log in runtime {runtime} ({harness}) with a device code: open the link below \
-                 and enter the code. The runtime is ok again at its next login check.\n\n{output}"
+        let device = Some(device_view(output));
+        let (text, form) = if v["code"] != true {
+            (
+                format!(
+                    "Log in runtime {runtime} ({harness}) with a device code: open the link below \
+                     and enter the code. The runtime is ok again at its next login check.\n\n\
+                     {output}"
+                ),
+                None,
             )
         } else {
             // The CLI waits for the code the page shows: a sealed form takes it.
-            let sent = login_form(
+            let f = login_form(
                 st,
-                bot,
+                via,
                 runtime,
                 &harness,
                 "code",
                 None,
                 "code from the sign-in page",
             )?;
-            format!(
-                "Log in runtime {runtime} ({harness}): open the link below and sign in, then \
-                 paste the code the page shows into the sealed form ({sent}).\n\n{output}"
+            (
+                format!(
+                    "Log in runtime {runtime} ({harness}): open the link below and sign in, then \
+                     paste the code the page shows into the sealed form ({open}).\n\n{output}"
+                ),
+                f,
             )
         };
-        if !tell_owner {
-            return Ok(text);
-        }
+        let LoginVia::Telegram {
+            bot,
+            tell_owner: true,
+        } = via
+        else {
+            return Ok(LoginStarted { text, form, device });
+        };
         let told = owner_alert(st, bot, &text);
-        return Ok(match told["sent"].as_bool() {
+        let text = match told["sent"].as_bool() {
             Some(true) => format!(
                 "Sent the owner the sign-in link from {}.\n\n{text}",
                 told["bot"].as_str().unwrap_or(bot)
@@ -5848,25 +6066,55 @@ fn runtime_login(
                  {text}",
                 told["reason"].as_str().unwrap_or("unknown")
             ),
-        });
+        };
+        return Ok(LoginStarted { text, form, device });
     }
-    login_form(st, bot, runtime, &harness, method, None, label)?;
-    Ok(format!(
-        "Sealed form sent for runtime {runtime}: tap \"Open sealed form\"."
+    let f = login_form(st, via, runtime, &harness, method, None, label)?;
+    Ok(started(
+        format!(
+            "Sealed form {} for runtime {runtime}: {open}.",
+            if web { "ready" } else { "sent" }
+        ),
+        f,
     ))
 }
 
-/// Sends the owner a sealed form for runtime `runtime`'s `login` value
-/// (with `provider`, that provider's API key).
+/// A device login's sign-in link and one-time code as the CLI printed them
+/// (`codex login --device-auth`: a URL and a code; `claude auth login`: a
+/// URL only, its code comes from the page), with the whole output.
+fn device_view(output: &str) -> serde_json::Value {
+    let url = output
+        .split_whitespace()
+        .find(|w| w.starts_with("https://"))
+        .map(|w| w.trim_end_matches(['.', ',', ')', '"', '\'']));
+    // A one-time code: capitals and digits in dash-joined groups (ABCD-1234).
+    let code = output
+        .split(|c: char| c.is_whitespace() || c == ':')
+        .find(|w| {
+            let groups: Vec<&str> = w.split('-').collect();
+            groups.len() >= 2
+                && groups.iter().all(|g| {
+                    g.len() >= 4
+                        && g.chars()
+                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                })
+        });
+    json!({"url": url, "code": code, "output": output})
+}
+
+/// Opens a sealed form for runtime `runtime`'s `login` value (with
+/// `provider`, that provider's API key): sent to the owner on Telegram, or
+/// returned for the portal ([`LoginVia::Web`]). `None` only when Telegram
+/// takes it and there is nothing for the caller to open.
 fn login_form(
     st: &State,
-    bot: &str,
+    via: LoginVia,
     runtime: &str,
     harness: &str,
     login: &str,
     provider: Option<&crate::provider::Provider>,
     label: &str,
-) -> Result<&'static str> {
+) -> Result<Option<form::Form>> {
     let check = match provider {
         Some(p) => Some(p.check()),
         None => crate::runtime::login_check(harness, login),
@@ -5910,22 +6158,33 @@ fn login_form(
             f
         },
         ttl: None,
-        from: "/runtimes".into(),
+        from: match via {
+            LoginVia::Telegram { .. } => "/runtimes".into(),
+            LoginVia::Web => "portal".into(),
+        },
     };
     let now = remote::epoch();
     let f = sign_form(st, &req, now)?;
     // One open form per runtime login: this one replaces an earlier one.
+    let bot = match via {
+        LoginVia::Telegram { bot, .. } => bot,
+        LoginVia::Web => "",
+    };
     for old in st.forms.supersede(&f.spec.form, bot, now) {
         eprintln!("axe server: form {old}: replaced by form {}", f.spec.form);
     }
-    let sent = form_prompt(st, &f, bot);
     eprintln!(
-        "axe server: form {}: asked for {}",
+        "axe server: form {}: asked for {}{}",
         f.spec.form,
-        f.spec.target.describe()
+        f.spec.target.describe(),
+        if bot.is_empty() { " (portal)" } else { "" }
     );
+    if bot.is_empty() {
+        return Ok(Some(f));
+    }
+    let sent = form_prompt(st, &f, bot);
     match sent["sent"].as_bool() {
-        Some(true) => Ok("tap \"Open sealed form\""),
+        Some(true) => Ok(None),
         _ => bail!(
             "the form could not be sent: {}",
             sent["reason"].as_str().unwrap_or("unknown")
@@ -6053,7 +6312,98 @@ fn connect_dispatcher(
 
 #[cfg(test)]
 mod tests {
-    use super::{byte_range, doc_redirect, origin_matches, reason, ByteRange::*};
+    use super::{
+        byte_range, device_view, doc_redirect, origin_matches, portal_write, reason, ByteRange::*,
+        Request,
+    };
+
+    fn req(method: &str, path: &str) -> Request {
+        Request {
+            method: method.into(),
+            target: path.into(),
+            path: path
+                .trim_start_matches('/')
+                .split('/')
+                .map(String::from)
+                .collect(),
+            query: Default::default(),
+            headers: Default::default(),
+            raw_headers: vec![],
+            body: vec![],
+            streamed: None,
+        }
+    }
+
+    #[test]
+    fn portal_writes_are_an_explicit_allowlist() {
+        for (m, p) in [
+            ("POST", "/api/bots/cos/board/items/3/done"),
+            ("POST", "/api/bots/cos/board/items/3/reopen"),
+            ("POST", "/api/bots/cos/board/park"),
+            ("POST", "/api/runtimes"),
+            ("POST", "/api/runtimes/claude-1/login"),
+            ("POST", "/api/runtimes/claude-1/install"),
+            ("POST", "/api/runtimes/codex/install"),
+            ("POST", "/api/runtimes/claude-1/check"),
+            ("POST", "/api/runtimes/claude-1/retry"),
+            ("DELETE", "/api/runtimes/claude-1"),
+            ("POST", "/api/forms/abc/submit"),
+            // Bots and their channels, the owner reset (task 2995).
+            ("POST", "/api/bots"),
+            ("PATCH", "/api/bots/cos"),
+            ("PUT", "/api/bots/cos/channels/telegram"),
+            ("PATCH", "/api/bots/cos/channels/telegram"),
+            ("POST", "/api/bots/cos/channels/telegram/pair"),
+            ("DELETE", "/api/bots/cos/channels/telegram"),
+            ("DELETE", "/api/owner/identities/telegram"),
+            // Setup dismissals (task 2996).
+            ("POST", "/api/setup/dismissals"),
+            ("DELETE", "/api/setup/dismissals/start_panel"),
+        ] {
+            assert!(portal_write(&req(m, p)), "{m} {p}");
+        }
+        for (m, p) in [
+            ("POST", "/api/bots/cos/board/items/3/drop"),
+            ("POST", "/api/bots/cos/board/items"),
+            ("POST", "/api/runtimes/upgrade"),
+            ("GET", "/api/runtimes/claude-1/login"),
+            ("DELETE", "/api/runtimes"),
+            ("POST", "/api/forms"),
+            ("POST", "/api/tasks"),
+            ("POST", "/api/dispatcher/runtime-alert"),
+            ("DELETE", "/api/bots/cos"),
+            ("POST", "/api/bots/cos/rename"),
+            ("POST", "/api/bots/cos/pause"),
+            ("POST", "/api/bots/cos/wakes"),
+            ("PUT", "/api/bots/cos/notes"),
+            ("POST", "/api/bots/cos/tg/send"),
+            ("POST", "/api/bots/cos/channels/telegram"),
+            ("GET", "/api/bots/cos/channels/telegram/events"),
+            ("POST", "/api/owner/identities/telegram"),
+            ("PUT", "/api/setup"),
+            ("DELETE", "/api/setup/dismissals"),
+        ] {
+            assert!(!portal_write(&req(m, p)), "{m} {p}");
+        }
+    }
+
+    #[test]
+    fn a_device_login_gives_its_link_and_code() {
+        let codex =
+            "Follow these steps:\n1. Open this link\n   https://auth.openai.com/codex/device\n\
+                     2. Enter this one-time code (expires in 15 minutes)\n   ABCD-1E2FG\n";
+        let v = device_view(codex);
+        assert_eq!(v["url"], "https://auth.openai.com/codex/device");
+        assert_eq!(v["code"], "ABCD-1E2FG");
+        assert_eq!(v["output"], codex);
+        let claude = "If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&state=t\nPaste code here if prompted > ";
+        let v = device_view(claude);
+        assert_eq!(
+            v["url"],
+            "https://claude.ai/oauth/authorize?code=true&state=t"
+        );
+        assert!(v["code"].is_null(), "{v}");
+    }
 
     #[test]
     fn session_writes_need_the_portal_origin_over_its_scheme() {

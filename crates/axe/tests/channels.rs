@@ -387,6 +387,17 @@ impl Rig {
     }
 }
 
+/// Step `id` of `GET /api/setup` (progressive setup, task 2996).
+fn setup_step(rig: &Rig, id: &str) -> Value {
+    rig.srv().get("/api/setup")["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id)
+        .cloned()
+        .unwrap()
+}
+
 fn base_config(dir: &Path) -> String {
     format!(
         "workspace_root = \"{}\"\nlog_dir = \"{}\"\n",
@@ -444,6 +455,10 @@ fn connect_pair_disable_enable_rotate_delete_without_restart() {
     assert!(out.contains("pairing"), "{out}");
     let code = pair_code(&out, "cos_bot");
     let c = rig.wait_state("cos", "pairing");
+    // Progressive setup (task 2996): pairing is still to do.
+    let ch = setup_step(&rig, "channel");
+    assert_eq!(ch["state"], "todo", "{ch}");
+    assert!(ch["detail"].as_str().unwrap().contains("/start"), "{ch}");
     assert_eq!(c["username"], "cos_bot");
     assert_eq!(c["external_id"], "999");
     assert_eq!(c["owner_paired"], false);
@@ -686,6 +701,10 @@ fn pairing_rejects_a_second_owner_expired_and_guessed_codes() {
     rig.stub
         .push(AUX, text_msg(21, OWNER, OWNER, &format!("/start {code}")));
     rig.wait_state("aux", "active");
+    // The reply follows the state change.
+    wait_for("connected reply", 10, || {
+        !rig.stub.sent(AUX, OWNER).is_empty()
+    });
     assert_eq!(rig.stub.sent(AUX, OWNER), vec!["Connected to axe bot aux."]);
 
     // The escape hatch cannot name another owner; resetting the owner can.
@@ -842,6 +861,16 @@ fn lost_key_file_turns_channels_error_and_server_still_starts() {
         c["last_error"].as_str().unwrap().contains("replace token"),
         "{c}"
     );
+    // Progressive setup (task 2996): a channel in error needs attention.
+    let ch = setup_step(&rig, "channel");
+    assert_eq!(ch["state"], "attention", "{ch}");
+    assert!(
+        ch["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("cos (@cos_bot): "),
+        "{ch}"
+    );
     assert_eq!(c["running"], false);
     // The server serves; replacing the token recovers the channel.
     rig.ch_ok(&[
@@ -851,6 +880,7 @@ fn lost_key_file_turns_channels_error_and_server_still_starts() {
         rig.token_file(COS).to_str().unwrap(),
     ]);
     rig.wait_state("cos", "active");
+    assert_eq!(setup_step(&rig, "channel")["state"], "done");
     rig.stub
         .push(COS, text_msg(1, OWNER, OWNER, "after key loss"));
     wait_for("message", 10, || {
@@ -931,4 +961,187 @@ fn telegram_config_is_a_startup_error_and_channels_start_from_the_database() {
             .contains(&"from the database".to_string())
     });
     rig.stop();
+}
+
+/// The portal (task 2995): a read session's cookie, never the token, and an
+/// `Origin` unless `None`. Returns (status, body).
+fn portal(
+    rig: &Rig,
+    cookie: &str,
+    method: &str,
+    path: &str,
+    origin: Option<&str>,
+    body: Value,
+) -> (u16, Value) {
+    let mut r = ureq::request(method, &format!("{}{path}", rig.srv().url))
+        .set("Cookie", cookie)
+        .timeout(Duration::from_secs(30));
+    if let Some(o) = origin {
+        r = r.set("Origin", o);
+    }
+    let (status, v): (u16, Value) = match r.send_json(body) {
+        Ok(r) => (r.status(), r.into_json().unwrap_or_default()),
+        Err(ureq::Error::Status(s, r)) => (s, r.into_json().unwrap_or_default()),
+        Err(e) => panic!("{method} {path}: {e}"),
+    };
+    no_token(&v.to_string(), path);
+    (status, v)
+}
+
+#[test]
+fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
+    let rig = Rig::new();
+    let cookie = ureq::post(&format!("{}/api/session", rig.srv().url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .call()
+        .unwrap()
+        .header("set-cookie")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let own = rig.srv().url.clone();
+    let tg = "/api/bots/web/channels/telegram";
+    let writes: [(&str, &str, Value); 7] = [
+        (
+            "POST",
+            "/api/bots",
+            json!({"bot": {"name": "web", "project": "p"}}),
+        ),
+        (
+            "PATCH",
+            "/api/bots/web",
+            json!({"project": "q", "why": "x"}),
+        ),
+        ("PUT", tg, json!({"token": COS})),
+        ("PATCH", tg, json!({"enabled": false})),
+        ("POST", &format!("{tg}/pair"), json!({})),
+        ("DELETE", tg, json!({})),
+        ("DELETE", "/api/owner/identities/telegram", json!({})),
+    ];
+    // Another site, or no Origin, cannot write with the session.
+    for origin in [Some("http://evil.test"), None] {
+        for (method, path, body) in &writes {
+            let (status, v) = portal(&rig, &cookie, method, path, origin, body.clone());
+            assert_eq!(status, 401, "{method} {path} from {origin:?}: {v}");
+        }
+    }
+    assert_eq!(rig.get("/api/bots"), json!([]));
+    assert!(rig.stub.calls(COS, "getMe").is_empty());
+    let me = Some(own.as_str());
+
+    // New bot, recorded as the owner whatever actor the body names.
+    let (status, v) = portal(
+        &rig,
+        &cookie,
+        "POST",
+        "/api/bots",
+        me,
+        json!({"bot": {"name": "web", "project": "p", "identity": "A web bot."}, "actor": "bot:x"}),
+    );
+    assert_eq!(status, 201, "{v}");
+    rig.srv().ok(&["bot", "pause", "web"]);
+    let (status, v) = portal(
+        &rig,
+        &cookie,
+        "PATCH",
+        "/api/bots/web",
+        me,
+        json!({"project": "q", "why": "edited in the portal"}),
+    );
+    assert_eq!((status, &v["project"]), (200, &json!("q")), "{v}");
+    let events = rig.get("/api/bots/web/events?limit=50");
+    let actors: Vec<&str> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "created" || e["kind"] == "project")
+        .map(|e| e["actor"].as_str().unwrap())
+        .collect();
+    assert!(
+        !actors.is_empty() && actors.iter().all(|a| *a == "owner"),
+        "{events}"
+    );
+    // Not on the allowlist: still refused from the portal's own pages.
+    let (status, _) = portal(&rig, &cookie, "POST", "/api/bots/web/resume", me, json!({}));
+    assert_eq!(status, 401);
+
+    // Connect: pairing with a link; no badge state but pairing yet.
+    let (status, v) = portal(&rig, &cookie, "PUT", tg, me, json!({"token": COS}));
+    assert_eq!((status, &v["state"]), (201, &json!("pairing")), "{v}");
+    let url = v["pair_url"].as_str().unwrap().to_string();
+    let code = pair_code(&url, "cos_bot");
+    assert_eq!(
+        rig.get("/api/bots")[0]["telegram"],
+        json!({"state": "pairing", "username": "cos_bot", "ops": false})
+    );
+    rig.stub
+        .push(COS, text_msg(1, OWNER, OWNER, &format!("/start {code}")));
+    rig.wait_state("web", "active");
+    assert_eq!(rig.get("/api/bots")[0]["telegram"]["state"], "active");
+
+    // Toggles, disable/enable, re-pair, replace token.
+    for (body, want) in [
+        (
+            json!({"ops": true, "options": {"web_links": true, "thinking_activity": true}}),
+            "active",
+        ),
+        (json!({"enabled": false}), "disabled"),
+        (json!({"enabled": true}), "active"),
+        (json!({"token": COS2}), "active"),
+    ] {
+        let (status, v) = portal(&rig, &cookie, "PATCH", tg, me, body.clone());
+        assert_eq!((status, &v["state"]), (200, &json!(want)), "{body}: {v}");
+    }
+    let c = rig.channel("web").unwrap();
+    assert_eq!(
+        (&c["ops"], &c["options"]["web_links"]),
+        (&json!(true), &json!(true)),
+        "{c}"
+    );
+    let (status, v) = portal(&rig, &cookie, "POST", &format!("{tg}/pair"), me, json!({}));
+    assert!(status == 200 && v["pair_url"].is_string(), "{v}");
+
+    // Owner reset, then disconnect.
+    let (status, v) = portal(
+        &rig,
+        &cookie,
+        "DELETE",
+        "/api/owner/identities/telegram",
+        me,
+        json!({}),
+    );
+    assert_eq!((status, &v["removed"]), (200, &json!(true)), "{v}");
+    assert_eq!(rig.get("/api/owner/identities")["identities"], json!([]));
+    let (status, v) = portal(&rig, &cookie, "DELETE", tg, me, json!({}));
+    assert_eq!((status, &v["deleted"]), (200, &json!(true)), "{v}");
+    assert!(rig.channel("web").is_none());
+    assert_eq!(rig.get("/api/bots")[0]["telegram"], Value::Null);
+    // Every channel event from the portal is the owner's.
+    let kinds: Vec<(String, String)> = rig
+        .db()
+        .prepare("SELECT kind, actor FROM channel_events WHERE actor != 'telegram' ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    for k in [
+        "connect",
+        "set",
+        "disable",
+        "enable",
+        "rotate",
+        "pair_code",
+        "owner_reset",
+        "delete",
+    ] {
+        assert!(
+            kinds
+                .iter()
+                .any(|(kind, actor)| kind == k && actor == "owner"),
+            "{k}: {kinds:?}"
+        );
+    }
 }

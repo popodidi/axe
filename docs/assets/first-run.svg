@@ -1,20 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="473" viewBox="0 0 760 473" role="img" aria-label="Install axe, then a first agent task and a first bot, all done">
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="529" viewBox="0 0 760 529" role="img" aria-label="Install axe, run axe mono, open the portal and pick a goal, then a first doc written and a first task queued">
 <style>text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:13px;white-space:pre}</style>
-<rect x="0.5" y="0.5" width="759" height="472" rx="12" fill="#181818" stroke="#383838"/>
+<rect x="0.5" y="0.5" width="759" height="528" rx="12" fill="#181818" stroke="#383838"/>
 <line x1="0.5" y1="36.5" x2="759.5" y2="36.5" stroke="#383838"/>
-<text x="28" y="23" fill="#777777">first run · about a minute of machine time</text>
-<text x="28" y="68" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">curl -fsSL https://axe-os.io/install.sh | sh</tspan><tspan fill="#777777">   # 4 s</tspan></text>
-<text x="28" y="91" xml:space="preserve"><tspan fill="#b0b0b0">axe: installed axe 0.6.5 to ~/.local/bin/axe</tspan></text>
-<text x="28" y="114" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">axe init &amp;&amp; axe server &amp;</tspan></text>
-<text x="28" y="137" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">axe node &amp;</tspan></text>
-<text x="28" y="183" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">claude "Use the axe skill. Queue a task in project demo: add a README</tspan></text>
-<text x="28" y="206" xml:space="preserve"><tspan fill="#a0a0a0">  </tspan><tspan fill="#ededed">with one line describing the project. Follow it until it is done."</tspan><tspan fill="#777777">   # 22 s</tspan></text>
-<text x="28" y="252" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">axe bot add --file bot.json</tspan></text>
-<text x="28" y="275" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">axe bot wake ops --now --note "Queue a task with no repo: write a</tspan></text>
-<text x="28" y="298" xml:space="preserve"><tspan fill="#a0a0a0">  </tspan><tspan fill="#ededed">two-line poem about queues. Follow it to done."</tspan><tspan fill="#777777">   # 18 s</tspan></text>
-<text x="28" y="344" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">axe task list --all</tspan></text>
-<text x="28" y="367" xml:space="preserve"><tspan fill="#777777">ID  PROJECT  STATE  RUNS  TITLE</tspan></text>
-<text x="28" y="390" xml:space="preserve"><tspan fill="#b0b0b0">1   demo     </tspan><tspan fill="#9bc6ac">done</tspan><tspan fill="#b0b0b0">   1     first task</tspan></text>
-<text x="28" y="413" xml:space="preserve"><tspan fill="#b0b0b0">2   demo     </tspan><tspan fill="#9bc6ac">done</tspan><tspan fill="#b0b0b0">   1     Add a README with a one-line project description</tspan></text>
-<text x="28" y="436" xml:space="preserve"><tspan fill="#b0b0b0">3   demo     </tspan><tspan fill="#9bc6ac">done</tspan><tspan fill="#b0b0b0">   1     Write a two-line poem about queues</tspan></text>
+<text x="28" y="23" fill="#777777">first run · install, axe mono, the portal, a first result</text>
+<rect x="28.5" y="253.5" width="703" height="150" rx="8" fill="#202020" stroke="#383838"/>
+<text x="716" y="273" fill="#777777" text-anchor="end">http://127.0.0.1:8790</text>
+<text x="28" y="68" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">curl -fsSL https://axe-os.io/install.sh | sh</tspan><tspan fill="#777777">   # a few seconds</tspan></text>
+<text x="28" y="91" xml:space="preserve"><tspan fill="#b0b0b0">axe: installed axe 0.8.0 to ~/.local/bin/axe</tspan></text>
+<text x="28" y="114" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">axe mono</tspan><tspan fill="#777777">   # server + node, no config, no sign-in on loopback</tspan></text>
+<text x="28" y="137" xml:space="preserve"><tspan fill="#b0b0b0">axe mono: portal at </tspan><tspan fill="#ededed">http://127.0.0.1:8790</tspan></text>
+<text x="28" y="160" xml:space="preserve"><tspan fill="#9bc6ac">[x]</tspan><tspan fill="#b0b0b0"> Node               done: node online</tspan></text>
+<text x="28" y="183" xml:space="preserve"><tspan fill="#b0b0b0">[ ] Connect a runtime  todo; unlocks run tasks, routines, bots</tspan></text>
+<text x="28" y="206" xml:space="preserve"><tspan fill="#777777">[-] Create a bot       blocked (needs runtime)</tspan></text>
+<text x="28" y="229" xml:space="preserve"><tspan fill="#777777">[-] Connect Telegram   blocked (needs bot)</tspan></text>
+<text x="28" y="433" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">axe doc set docs/conventions.md conventions.md</tspan></text>
+<text x="28" y="456" xml:space="preserve"><tspan fill="#b0b0b0">5da26773…  docs/conventions.md  </tspan><tspan fill="#9bc6ac">written</tspan></text>
+<text x="28" y="479" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">axe task add --project demo --title "Write hello.md"</tspan><tspan fill="#777777">   # waits for a runtime</tspan></text>
+<text x="28" y="502" xml:space="preserve"><tspan fill="#b0b0b0">1</tspan></text>
+<text x="48" y="283" xml:space="preserve"><tspan fill="#ededed">What do you want axe for?</tspan></text>
+<text x="48" y="309" xml:space="preserve"><tspan fill="#9bc6ac">✓ </tspan><tspan fill="#b0b0b0">Keep docs and notes for agents       </tspan><tspan fill="#777777">nothing to set up</tspan></text>
+<text x="48" y="331" xml:space="preserve"><tspan fill="#d9c27a">○ </tspan><tspan fill="#b0b0b0">Run coding tasks                     </tspan><tspan fill="#777777">a runtime</tspan></text>
+<text x="48" y="353" xml:space="preserve"><tspan fill="#d9c27a">○ </tspan><tspan fill="#b0b0b0">An agent that reports on Telegram    </tspan><tspan fill="#777777">runtime, bot, Telegram</tspan></text>
+<text x="48" y="375" xml:space="preserve"><tspan fill="#9bc6ac">✓ </tspan><tspan fill="#b0b0b0">Run a service or a scheduled job     </tspan><tspan fill="#777777">node online</tspan></text>
 </svg>

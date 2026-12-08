@@ -1,0 +1,68 @@
+---
+title: "Bots and Telegram from the portal"
+description: "Create a bot, edit its basics and connect its Telegram channel in the web portal: token, pairing link and QR, then live."
+---
+
+Paths in `web/` unless noted.
+
+The web portal creates bots and manages each bot's Telegram channel with no
+CLI and no config edit (store doc
+`harvis/docs/decisions/axe-channels-and-cloud-login.md` §3.4.1, §3.4.8).
+`axe mono` on loopback needs no sign-in; otherwise sign in once per browser
+with `axe web login-link`.
+
+## Create a bot
+
+On **Bots**, press **New bot** (`components/dashboard/new-bot.tsx`): a
+name (lowercase letters, digits and `-`), a project and a runtime, and
+optionally an identity. The runtime list is the node's runtimes, the first
+ready one chosen; with none ready, the runtime step is inside the dialog:
+add Claude or Codex, install its CLI and log in, as on **Runtimes**
+([Runtimes from the portal](runtimes-from-the-portal.md)), and the dialog
+picks the runtime once it is ready. A bot on a runtime that is not logged
+in yet waits for it. The new bot wakes once
+and opens on its **Settings** tab.
+
+## A bot's Settings tab
+
+`components/dashboard/bot-settings.tsx`:
+
+- **Telegram**, one card through the channel's states:
+  - *Not connected*: BotFather's three steps and a password field for the
+    token. **Connect** checks it with Telegram and stores it sealed; the
+    token is never shown again. A token whose bot delivers to a webhook is
+    refused with a **Take over the webhook and connect** button.
+  - *Pairing*: the one-use link (`https://t.me/<bot>?start=<code>`, 10
+    minutes) and its QR code. Open it on your phone and tap **Start**; the
+    card turns **Active** by itself. The first account to pair becomes the
+    owner of this axe ([Telegram](telegram.md)). **New link** makes another.
+  - *Active*: the `@handle`, the owner, the chats, and the options
+    **Ops bot**, **Portal links** (`web_links`) and **Activity line**
+    (`thinking_activity`); **Re-pair**, **Disable**, **Replace token** and
+    **Disconnect…** (confirmed; message history stays).
+  - *Disabled*: **Enable**, **Replace token**, **Disconnect…**.
+  - *Error*: the reason and its one fix: **Replace token** for an
+    unreadable, missing or revoked token, **Take over the webhook**, or
+    **Retry** (for another poller on the same token, once it is stopped).
+- **Basics**: project, runtime, identity and conduct, saved with
+  `PATCH /api/bots/{name}` (changing the runtime starts a fresh session;
+  refused while a run is live).
+
+The bots list shows each bot's Telegram `@handle`, with its state when it is
+not active (`GET /api/bots` `telegram`).
+
+## Settings → Owner
+
+**Settings** (`components/dashboard/settings.tsx`) shows the install's
+owner: the Telegram account the first pairing set, and **Reset owner…**
+(`DELETE /api/owner/identities/telegram`, confirmed), after which the next
+pairing sets a new owner.
+
+## Portal writes
+
+Each action is a portal write: the read session's cookie, from the
+server's own pages only (`portal_write` and `same_origin` in
+`crates/axe-server/src/server.rs`), recorded as the owner. A write from
+another site, or with no `Origin`, gets 401. The routes are
+`POST /api/bots`, `PATCH /api/bots/{name}`, the channel routes in
+[Telegram](telegram.md#api) and the owner reset.

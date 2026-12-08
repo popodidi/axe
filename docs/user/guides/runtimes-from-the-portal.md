@@ -1,0 +1,59 @@
+---
+title: "Runtimes from the portal"
+description: "Add, install, log in, check, retry and remove runtimes in the web portal's Runtimes view, with no Telegram: web logins through a sealed form or a device link."
+---
+
+Paths in `crates/axe-server/src/` or `web/` unless noted.
+
+**The Runtimes view** (`/runtimes`, `g u`; `components/dashboard/runtimes.tsx`)
+lists every runtime the node reports: its tool, state (working, not logged
+in, waiting for its first login, needs login, out until a time, out of
+credit, failing, CLI not installed, installing CLI), last error and live
+runs, and offers the actions Telegram's `/runtimes` offers
+([runtimes from Telegram](runtimes-from-telegram.md)), on a node with
+`[runtimes] dir`:
+
+- *Add Claude* / *Add Codex* (`POST /api/runtimes`): the next free name with
+  its own login directory, waiting for its first login; the node installs a
+  missing CLI first. As from Telegram, a runtime whose first login fails or
+  never comes within about 70 minutes is removed again.
+- *Install CLI* (`POST /api/runtimes/<name>/install`) when its CLI is not
+  installed.
+- *Log in* while it needs one, *Re-login* otherwise: pick a method (Claude:
+  *Sign in on web*, *Paste token*, *Paste API key*; Codex: *Device code*,
+  *Paste API key*). A runtime that logs in per provider is logged in from
+  the CLI or Telegram.
+- *Check* when it is out of credit, *Retry* when it is limited or degraded
+  (see [Runtimes](../concepts/runtimes.md), Retrying).
+- *Remove…*, confirmed; the node refuses a runtime with live runs.
+
+**Web logins** (`POST /api/runtimes/<name>/login` with `"via": "web"`,
+`runtime_login` and `LoginVia` in `server.rs`) send nothing to Telegram; the
+response carries what the owner opens:
+
+- A pasted credential (token, API key): `form`, a sealed form whose `link`
+  opens the form page with the spec the node signed. The page encrypts the
+  value in the browser to the node's key (`crates/axe-core/src/sealed.rs`;
+  the fingerprint shows in the view and in `axe runtimes list`) and gives a
+  sealed reply (`sealed.v1.<form>.…`). Paste it into the view's *Sealed
+  reply* box; it goes to `POST /api/forms/<form>/submit`, so neither the
+  portal nor the server ever holds the credential. The runtime turns
+  working once the node's login check passes.
+- A device login: `device`, the sign-in `url` and, for Codex, the one-time
+  `code` the CLI printed (`output` has the whole text). Claude's web sign-in
+  also returns a `form` for the code the sign-in page shows.
+
+Without `"via"`, the login is sent through Telegram from `bot` as before
+(`axe runtimes login <runtime> --method <m> --bot <b>`).
+
+**Portal writes.** `axe mono` on loopback has no sign-in: every request may
+read and write. Elsewhere the portal signs in with a read session (`axe web
+login-link`) and keeps no token. A read session may make only the
+control-plane owner writes on the server's allowlist (`portal_write`: the
+runtime routes above, the sealed reply to a form, the board presses, and
+bot creation, bot edits, channels and the owner reset from
+[Bots and Telegram from the portal](bots-from-the-portal.md)),
+recorded as the owner, and only from the server's own pages: the request's
+`Origin` must name the host it was sent to (`same_origin`), so a write from
+another site, or with no `Origin`, gets 401. A standalone dashboard build on
+another origin (`?server=`) can read but not write.

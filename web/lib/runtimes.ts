@@ -1,8 +1,9 @@
-// The Node view's runtimes, read only, over `GET /api/runtimes` (the node's
-// last report, `runtime::Registry::heartbeat`, plus `spend_7d` from the
-// server): one row per runtime with its state and its one meter, as
-// Telegram's /runtimes list shows them (`runtime_views.rs`). No actions:
-// runtimes are changed from Telegram.
+// Runtimes over `GET /api/runtimes` (the node's last report,
+// `runtime::Registry::heartbeat`, plus `spend_7d` and `logins` from the
+// server): the Node view's read-only lines (state and the one meter, as
+// Telegram's /runtimes list shows them, `runtime_views.rs`) and the Runtimes
+// view's actions, the same ones /runtimes offers (`runtime_screen` in
+// `telegram.rs`), sent as portal writes (task 2993).
 import { localDateTime } from "./local-time";
 
 /** One runtime as the node reports it (the fields this view reads). */
@@ -21,13 +22,24 @@ export type RuntimeReport = {
   spend_7d?: number;
   quota?: { window?: string | null; utilization?: number | null } | null;
   providers?: { id: string; state: string }[];
+  /** Why its CLI is not installed (`not_installed`). */
+  install?: string | null;
+  last_failure?: { class?: string; message?: string; at?: number } | null;
+  /** The login methods `POST /api/runtimes/<name>/login` takes for it. */
+  logins?: RuntimeLogin[];
 };
+
+export type RuntimeLogin = { method: string; label: string };
 
 export type RuntimesView = {
   managed?: boolean | null;
   stale?: boolean;
   report_age_seconds?: number | null;
   runtimes?: RuntimeReport[];
+  /** Harnesses whose CLI the node lacks (Add installs it first). */
+  not_installed?: string[];
+  /** The node's form key: sealed forms are encrypted to it. */
+  key?: { fingerprint?: string } | null;
 };
 
 export type RuntimeRow = {
@@ -67,6 +79,10 @@ export function stateText(r: RuntimeReport, at: (unixSeconds: number) => string)
       return until("failing");
     case "disabled":
       return "turned off";
+    case "not_installed":
+      return "CLI not installed";
+    case "installing":
+      return "installing CLI";
   }
   if (providers.length > 0 && providers.every((p) => p.state === "out_of_credit")) return "out of credit";
   const out = providers.filter((p) => p.state === "out_of_credit").map((p) => p.id);
@@ -100,4 +116,87 @@ export function runtimeRows(v: RuntimesView, at = (t: number) => localDateTime(t
         attention: state !== "working",
       };
     });
+}
+
+/** The harnesses the Runtimes view adds (`/runtimes` Add Claude, Add Codex). */
+export const ADDABLE = [
+  { harness: "claude-code", label: "Add Claude" },
+  { harness: "codex", label: "Add Codex" },
+];
+
+/** What the owner can do to a runtime, as /runtimes offers it. */
+export type RuntimeActions = {
+  install: boolean;
+  /** `Log in` while it needs one, `Re-login` otherwise; null when it has no login here. */
+  login: "Log in" | "Re-login" | null;
+  check: boolean;
+  retry: boolean;
+  remove: boolean;
+};
+
+/** A runtime's actions; none on a node without a runtime registry. */
+export function runtimeActions(r: RuntimeReport, managed: boolean): RuntimeActions {
+  const none = { install: false, login: null, check: false, retry: false, remove: false };
+  if (!managed) return none;
+  const credit = !!r.out_of_credit || (r.providers ?? []).some((p) => p.state === "out_of_credit");
+  const cliMissing = r.state === "not_installed" || r.state === "installing";
+  const canLogin = (r.logins ?? []).length > 0 && !cliMissing;
+  return {
+    install: r.state === "not_installed",
+    login: canLogin ? (r.state === "needs_login" ? "Log in" : "Re-login") : null,
+    check: credit,
+    retry: !credit && (r.state === "limited" || r.state === "degraded"),
+    remove: true,
+  };
+}
+
+/** A login method as a button says it (`method_label` in `telegram.rs`). */
+export function methodLabel(l: RuntimeLogin): string {
+  if (l.method === "device") {
+    if (l.label === "web sign-in") return "Sign in on web";
+    if (l.label.endsWith(" sign-in")) return l.label[0].toUpperCase() + l.label.slice(1);
+    return "Device code";
+  }
+  if (l.method === "token") return "Paste token";
+  if (l.method === "api_key") return "Paste API key";
+  return l.label[0].toUpperCase() + l.label.slice(1);
+}
+
+/** The last failure in a few words, while the runtime is not ok: `auth_invalid at …`. */
+export function lastError(r: RuntimeReport, at: (unixSeconds: number) => string): string | null {
+  const f = r.last_failure;
+  if (!f?.class || r.state === "ok") return r.install || null;
+  const what = f.message ? `${f.class}: ${f.message}` : f.class;
+  return f.at ? `${what} (${at(f.at)})` : what;
+}
+
+/** The Runtimes view's rows: every runtime, those waiting for their first login too. */
+export function managedRows(v: RuntimesView, at = (t: number) => localDateTime(t * 1000)) {
+  const managed = !!v.managed;
+  return (v.runtimes ?? []).map((r) => ({
+    report: r,
+    name: display(r.name),
+    tool: TOOLS[r.harness] ?? r.harness,
+    state: r.pending ? "waiting for its first login" : stateText(r, at),
+    attention: r.pending || stateText(r, at) !== "working",
+    error: lastError(r, at),
+    running: r.in_use ?? 0,
+    actions: runtimeActions(r, managed),
+  }));
+}
+
+/** A login started from the portal (`"via": "web"`). */
+export type WebLogin = {
+  runtime: string;
+  text: string;
+  /** The sealed form to open (`link`) and send the reply back to (`form`). */
+  form?: { form: string; link: string; purpose: string; fingerprint?: string; expires?: string } | null;
+  /** A device login: the sign-in link and one-time code the CLI printed. */
+  device?: { url?: string | null; code?: string | null; output: string } | null;
+};
+
+/** A sealed reply as the form page makes it: `sealed.v1.<form>.<ciphertext>`. */
+export function sealedFor(text: string, form: string): string | null {
+  const t = text.trim();
+  return t.startsWith(`sealed.v1.${form}.`) && !/\s/.test(t) ? t : null;
 }

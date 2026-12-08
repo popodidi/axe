@@ -1,0 +1,81 @@
+---
+title: "What to set up next"
+description: "The setup checklist (node, runtime, bot, Telegram), the portal's start panel and the prompts where something is missing. No wizard: set up only what your goal needs."
+---
+
+Much of axe works on a fresh `axe mono` with nothing set up: the store,
+the task board, goals, services and scheduled services. More unlocks step
+by step, and only the steps you need (store doc
+`harvis/docs/decisions/axe-channels-and-cloud-login.md` §3.6):
+
+| Step | Unlocks | Set up in |
+|---|---|---|
+| Node | services, and running anything | `axe mono` (or `axe node`) |
+| Runtime | running tasks, routines' tasks, bots | **Runtimes** ([Runtimes from the portal](runtimes-from-the-portal.md)) |
+| Bot | an agent that works on its own | **Bots** → **New bot** ([Bots and Telegram from the portal](bots-from-the-portal.md)) |
+| Telegram | chatting with a bot from your phone (optional) | the bot's **Settings** tab |
+
+There is no wizard and no pre-made bot: a task queued before any runtime
+is ready waits for one, and a bot works through the portal and the CLI
+without Telegram.
+
+## The checklist
+
+`GET /api/setup` derives each step on every call from what exists (the
+node's link and last report, the runtimes, the bots, their channels;
+`crates/axe-core/src/setup.rs`). A step is:
+
+- `done`;
+- `todo`: the next thing to do for what it unlocks;
+- `blocked`: a step it `needs` is not done yet (no runtime before a node);
+- `attention`: it worked and broke: a runtime that needs a login again or
+  is out of quota, a Telegram channel in error, a node that stopped
+  reporting.
+
+In the terminal, `axe mono` prints the checklist once its node is online,
+and `axe setup` prints it any time (`axe setup --json` for the API's JSON):
+
+```sh
+axe setup
+# [x] Node               done: node online
+# [ ] Connect a runtime  todo: claude CLI not installed; unlocks run tasks, routines, bots
+# [-] Create a bot       blocked (needs runtime); unlocks agent that works on its own
+# [-] Connect Telegram   blocked (needs bot); unlocks chat from Telegram
+```
+
+The only thing stored is what you dismiss: the start panel, in
+`setup.json` next to the database.
+
+## The start panel
+
+On your first visit the portal opens a panel that asks what you want axe
+for (`web/components/dashboard/start-panel.tsx`). Each goal lists only the
+steps it needs, with live checkmarks:
+
+- *Keep docs and notes for agents*: nothing to set up; open the store.
+- *Run coding tasks*: a runtime.
+- *Have an agent that works on its own and reports to me*: a runtime, a
+  bot, and Telegram if you want it.
+- *Run a service or a scheduled job*: nothing beyond the node.
+
+**Don't show again** dismisses it for this axe (every browser); **Get
+started** in the nav opens it again.
+
+## Prompts where something is missing
+
+Each surface says what it lacks where you hit it, with the one action:
+
+- A pending task, while no runtime is ready: "Waiting for a runtime:
+  **Connect Claude or Codex**" on the task and above the task list. A
+  runtime that broke names itself (`claude-1 needs login`) with **Fix in
+  Runtimes**. The prompt goes away once a runtime is ready.
+- **Routines**, while no runtime is ready: routines still fire on time, and
+  their tasks wait until a runtime is connected.
+- **New bot** with no runtime ready: the runtime step is inside the dialog
+  (add Claude or Codex, install its CLI, log in).
+- A bot with no Telegram channel, or one in error: a line on the bot
+  pointing to its **Settings** tab; the bot keeps working through the
+  portal and the CLI.
+- A channel that stops (its token cannot be read) also sends the owner one
+  message through any other working bot. A runtime that needs a login
+  already does (its runtime card).

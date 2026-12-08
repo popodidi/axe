@@ -3,6 +3,7 @@
   "defaultOpen": true,
   "pages": [
     "quickstart",
-    "install"
+    "install",
+    "split-server-and-node"
   ]
 }

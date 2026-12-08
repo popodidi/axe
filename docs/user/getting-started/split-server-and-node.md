@@ -1,0 +1,87 @@
+---
+title: "Split server and node"
+description: "A config file, axe server and axe node as separate processes (optionally on other machines), a model-free stub agent and a bot from a JSON file."
+---
+
+The [Quickstart](quickstart.md) runs everything with `axe mono` and the
+built-in defaults. This page is the longer form: a config file, the server
+and the node as two processes (the node optionally on another machine), a
+first task with no model, and a bot created from the CLI. `axe <command>
+--help` has every flag.
+
+## 1. Write a config
+
+The starter config adds a `stub` agent for the model-free task below and
+has the node check for new tasks every 5 seconds (`poll_seconds`; 60
+without it):
+
+```sh
+axe init      # writes ~/.config/axe/config.toml with a `stub` agent (no model)
+axe config    # validates it and prints the resolved config, built-in `claude` agent included
+```
+
+Every key is in [Configuration](../reference/config.md).
+
+## 2. Start the server and the node
+
+Each in its own terminal, and leave both running:
+
+```sh
+axe server    # http://127.0.0.1:8790, database in ~/.local/share/axe/axe.db
+axe node      # starts one agent session per ready task
+```
+
+`axe mono` is the same two in one process. The split form always requires
+the bearer token when one exists (`~/.config/axe/token`, `$AXE_TOKEN` or
+`$AXE_TOKEN_FILE`); a node or CLI on another machine needs it, and
+`$AXE_SERVER` pointing at the server. A browser signs in once with a link
+from `axe web login-link`.
+
+On one machine `axe mono` also takes the other addresses:
+`axe mono --auth` requires a sign-in on loopback (it writes the token if
+missing and prints a one-time sign-in link), and
+`axe mono --listen 0.0.0.0:8790` requires the token or a sign-in unless you
+pass `--no-auth`, which prints a loud warning.
+
+## 3. Run a first task, without a model
+
+The `stub` agent notes where it ran and marks its task done, so this checks
+the whole loop before any model is involved. Each task runs in its own
+folder, `~/workspace/.runs/task-<id>`, created by the node.
+
+```sh
+axe task add --project demo --title "first task" --agent stub   # prints the task id
+axe task list --all  # within a few seconds: 1  demo  done  1  first task
+axe task log 1       # created, claimed, the stub's note, done
+```
+
+## 4. Agents without runtimes
+
+A node with `[runtimes]` runs Claude Code, Codex and the other harnesses
+with their own logins ([Runtimes](../concepts/runtimes.md)). On a node
+without `[runtimes]`, the built-in `claude` agent runs the `claude` you are
+logged in to, and Codex or any other command goes in an `[agents.<name>]`
+table ([Configuration](../reference/config.md)).
+
+## 5. A bot from a file
+
+The portal's **New bot** does the same ([Bots and Telegram from the
+portal](../guides/bots-from-the-portal.md)). From the CLI:
+
+```sh
+cat > bot.json <<'JSON'
+{
+  "name": "ops",
+  "project": "demo",
+  "identity": "You are ops, the owner's chief of staff for the demo project.",
+  "conduct": "Turn requests into tasks with an Outcome and a Verify. Follow them to done. Escalate only decisions."
+}
+JSON
+axe bot add --file bot.json
+axe bot wake ops --now --note "Queue a task with no repo: write a two-line poem about queues to poem.md and quote it in a note. Follow it to done."
+axe bot log ops       # the wake, its run, the task it queued
+axe task list --all   # the bot's task, done within a minute
+```
+
+Connect it to Telegram with `axe bot channel telegram connect ops`
+([Telegram](../guides/telegram.md)).

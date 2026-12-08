@@ -1,3 +1,4 @@
+import type { ChannelBadge } from "./channels";
 import type { Run } from "./model";
 // Read shapes of the axe bot API (crates/axe-core/src/bot.rs). Message text is never
 // read: wakes come back redacted and `activity` is metadata only.
@@ -13,6 +14,8 @@ export type BotSummary = {
   next_wake: string | null;
   queued: number;
   last_run_end: string | null;
+  /** The bot's Telegram channel for the list badge; absent from older servers. */
+  telegram?: ChannelBadge;
 };
 export type Bot = BotSummary & {
   id: number;
@@ -113,7 +116,7 @@ export function botHold(a: Admission | null) {
 export const BOT_READ_LIMIT = 1000;
 // The board is first: what the owner should see about the bot
 // (crates/axe-core/src/board.rs), the same model a Telegram pin renders.
-export const botTabs = ["board", "profile", "wakes", "runs", "events", "stats"];
+export const botTabs = ["board", "profile", "wakes", "runs", "events", "stats", "settings"];
 export function botStatus(b: Pick<BotSummary, "state" | "attention">) {
   return b.attention ? "Needs attention" : b.state === "paused" ? "Paused" : "Active";
 }

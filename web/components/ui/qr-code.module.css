@@ -1,0 +1,23 @@
+/* A scannable QR code: dark modules on a light square in both themes. */
+.qr {
+  display: block;
+  inline-size: calc(var(--space-8) + var(--space-5));
+  block-size: auto;
+  border-radius: var(--radius-sm);
+}
+
+.light {
+  fill: var(--action-bg);
+}
+
+.dark {
+  fill: var(--action-fg);
+}
+
+:global(:root[data-theme="light"]) .light {
+  fill: var(--bg);
+}
+
+:global(:root[data-theme="light"]) .dark {
+  fill: var(--text-primary);
+}

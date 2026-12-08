@@ -4,7 +4,7 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 # A `vX.Y.Z[-pre]` tag publishes, from one Docker build on the self-hosted CI VM:
 # - image ghcr.io/popodidi/axe:<tag> (its digest is in the release notes)
 # - axe-<tag>-linux-x86_64.tar.gz: the image's `axe` binary (dashboard embedded)
-# - axe-<tag>-macos-aarch64.tar.gz: a macOS arm64 `axe` (default features),
+# - axe-<tag>-macos-aarch64.tar.gz: a macOS arm64 `axe` (dashboard embedded),
 #   built by the `macos` job on a GitHub-hosted runner
 # - axe-skills-<tag>.tar.gz: skills/axe
 # - install.sh, the one-line installer (releases/latest/download/install.sh)
@@ -47,9 +47,9 @@ jobs:
     with:
       full: true
 
-  # The macOS arm64 binary. Packaged and published by the release job with the
-  # other assets. Default features: the dashboard is embedded in the Linux
-  # image only.
+  # The macOS arm64 binary, with the dashboard embedded (embed-ui, as the
+  # Linux image's Dockerfile builds it). Packaged and published by the release
+  # job with the other assets.
   macos:
     needs: gate
     runs-on: macos-15
@@ -59,10 +59,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build the dashboard for embedding
+        run: cd web && npm ci --no-audit --no-fund && npm run build
       - name: Build
         env:
           AXE_GIT_COMMIT: ${{ github.sha }}
-        run: cargo build --release --locked -p axe-os
+        run: cargo build --release --locked -p axe-os --features embed-ui
       - name: Check the binary
         run: |
           set -euo pipefail
@@ -74,6 +79,25 @@ jobs:
           home=$(mktemp -d)
           HOME="$home" target/release/axe skill install --no-link
           diff -r -x .axe-skill.json skills/axe "$home/.agents/skills/axe"
+          # `axe server` serves the embedded dashboard at / (and its scripts),
+          # not only the API; disposable state.
+          state=$(mktemp -d)
+          echo fixture > "$state/token"
+          AXE_DB="$state/axe.db" AXE_CONFIG="$state/missing" AXE_TOKEN_FILE="$state/token" \
+            target/release/axe server --listen 127.0.0.1:8790 > "$state/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          get() { curl -fsS -H 'Authorization: Bearer fixture' "http://127.0.0.1:8790$1"; }
+          for _ in $(seq 30); do get /healthz >/dev/null 2>&1 && break; sleep 1; done
+          get /healthz | grep -q '"ok":true' || { cat "$state/server.log"; exit 1; }
+          page=$(get /)
+          grep -q '<title>Axe OS</title>' <<<"$page"
+          re='src="(/_next/[^"]*\.js)"'
+          [[ $page =~ $re ]]
+          script=${BASH_REMATCH[1]}
+          curl -fsS -o /dev/null -w '%{content_type}\n' -H 'Authorization: Bearer fixture' \
+            "http://127.0.0.1:8790$script" | grep -q '^application/javascript'
+          echo "portal served at / ($script)"
       - uses: actions/upload-artifact@v4
         with:
           name: axe-macos-aarch64
