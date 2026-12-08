@@ -2073,13 +2073,22 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
         history.contains("[voice message, auto-transcribed, may contain errors] ship it on friday"),
         "{history}"
     );
-    // The same acks are edited into the transcript and the failure line.
-    wait_for("two ack edits", 10, || {
-        rig.stub.calls("editMessageText").len() == 2
-    });
-    let edits: Vec<(i64, String)> = rig
-        .stub
-        .calls("editMessageText")
+    // The same acks are edited into the transcript and the failure line
+    // (the run's status line has its own edits).
+    let ack_edits = || -> Vec<Call> {
+        let status = status_ids(&rig);
+        rig.stub
+            .calls("editMessageText")
+            .into_iter()
+            .filter(|c| {
+                !c.params["message_id"]
+                    .as_i64()
+                    .is_some_and(|id| status.contains(&id))
+            })
+            .collect()
+    };
+    wait_for("two ack edits", 10, || ack_edits().len() == 2);
+    let edits: Vec<(i64, String)> = ack_edits()
         .iter()
         .map(|c| {
             (
@@ -2124,7 +2133,7 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
         "{history}"
     );
     std::thread::sleep(Duration::from_millis(1500));
-    assert_eq!(rig.stub.calls("editMessageText").len(), 2);
+    assert_eq!(ack_edits().len(), 2);
     assert_eq!(acks().len(), 2);
 
     // The wake view, which never carries message content, hides it too.
