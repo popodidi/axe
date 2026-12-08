@@ -87,7 +87,13 @@ async function fixture(
     withTimes = true,
     meta = true,
     systemPrompt,
-  }: { withTimes?: boolean; meta?: boolean; systemPrompt?: string } = {},
+    prompt,
+  }: {
+    withTimes?: boolean;
+    meta?: boolean;
+    systemPrompt?: string;
+    prompt?: string;
+  } = {},
 ) {
   await mockDesk(page);
   const run = {
@@ -180,6 +186,8 @@ async function fixture(
             }
           : files,
   };
+  if (prompt && body.files)
+    body.files.prompt = { text: prompt, bytes: prompt.length, source: "run" };
   await page.route(`http://axe.test/api/${path}/*/meta`, (route) =>
     meta
       ? route.fulfill({ json: body })
@@ -486,3 +494,58 @@ test("a long rendered prompt has contents that follow its scroll", async ({
   await details.getByText("User prompt").click();
   await expect(details.getByRole("navigation", { name: "Contents" })).toHaveCount(1);
 });
+
+// Run 5730's wake: a quote inside a list item and no headings, so no
+// contents. A box wide enough for the rail (a phone held sideways, or a
+// wide details pane) once put the text in the rail's empty column, one
+// or two letters wide.
+const quotePrompt = [
+  "Run 5730 (resumed). Wakes:",
+  "- [message #8281 07:44Z] > ☐ tn-mono-v2 platform->util rename + depguard (PR 3) waits for drafts #15/#8 to land",
+  "",
+  "> ☐ Eng plan: new MCP + OAuth, Turnkey wallet, server-side trading",
+  "> ☐ Share the eng plan in Ops chat",
+  "",
+  "- [wake by axe 07:44Z] Task events since your last run:",
+  "  > ☐ Merge tn-clam PR 173 (TrueNorth Wiki how-to for agents)",
+].join("\n");
+
+for (const [width, height] of [
+  [390, 844],
+  [844, 390],
+]) {
+  test(`a rendered prompt without contents fills its box at ${width}px`, async ({
+    page,
+  }) => {
+    await fixture(page, "task", { prompt: quotePrompt });
+    await page.setViewportSize({ width, height });
+    await page.goto("/?server=http://axe.test&run=11");
+    const dialog = page.getByRole("dialog", { name: "Run log" });
+    await dialog.getByRole("button", { name: "Details", exact: true }).click();
+    const details = dialog.getByRole("complementary", { name: "Run details" });
+    await details.getByText("User prompt").click();
+    const view = details.getByRole("group", { name: "User prompt view" });
+    await view.getByRole("button", { name: "Rendered" }).click();
+    const prompt = details.locator("details", {
+      has: page.getByRole("group", { name: "User prompt view" }),
+    });
+    const first = prompt.getByText("Run 5730 (resumed). Wakes:");
+    await expect(first).toBeVisible();
+    await expect(prompt.locator("li blockquote")).toHaveCount(1);
+    // The first line is one line, and the text spans the box.
+    expect(
+      await first.evaluate(
+        (p) => (p as HTMLElement).offsetHeight < 2 * parseFloat(getComputedStyle(p).lineHeight),
+      ),
+    ).toBe(true);
+    const [boxW, textW] = await first.evaluate((p) => [
+      p.closest("details")!.getBoundingClientRect().width,
+      p.getBoundingClientRect().width,
+    ]);
+    expect(textW).toBeGreaterThan(boxW - 48);
+    await first.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: test.info().outputPath(`prompt-quotes-${width}.png`),
+    });
+  });
+}

@@ -396,7 +396,8 @@
 }
 /* A long prompt's contents (components/ui/toc.tsx): folded above the text
    in a narrow box; in a wide one, a sticky rail beside it (ticks, or the
-   list when pinned open). */
+   list when pinned open). A prompt without contents has no rail, so it
+   keeps one column: the text would land in the rail's. */
 .promptLayout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -412,7 +413,7 @@
   display: none;
 }
 @container bp-prompt-toc {
-  .promptLayout {
+  .promptLayout:has(> .promptTocRail) {
     grid-template-columns: var(--space-4) minmax(0, 1fr);
     gap: var(--space-2);
     align-items: start;
