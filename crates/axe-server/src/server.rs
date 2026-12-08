@@ -47,13 +47,6 @@ mod channel_api;
 enum Gateway {}
 
 #[cfg(not(feature = "telegram"))]
-impl Gateway {
-    fn names(&self) -> Vec<String> {
-        match *self {}
-    }
-}
-
-#[cfg(not(feature = "telegram"))]
 const NO_TELEGRAM: &str = "this server was built without the telegram feature";
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
@@ -130,6 +123,7 @@ struct State {
     /// The current pause episode of task admission, if any.
     pause: Mutex<Option<PauseEpisode>>,
     /// Telegram gateway; `None` without the telegram feature.
+    #[cfg_attr(not(feature = "telegram"), allow(dead_code))]
     telegram: Option<Arc<Gateway>>,
     blobs: blob::Store,
     /// `[server] domain`'s host model; `None`: every host is the portal.
