@@ -1,0 +1,13 @@
+/* A display formula: centered; a wide one scrolls sideways. */
+.display {
+  overflow: auto hidden;
+}
+
+.error {
+  font-size: var(--text-caption);
+  color: var(--status-danger);
+}
+
+.errorLine {
+  margin-top: var(--space-half);
+}

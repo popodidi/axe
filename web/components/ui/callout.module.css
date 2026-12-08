@@ -1,0 +1,54 @@
+/* A Markdown callout (callout.tsx): a colored left rule and tint per type. */
+.callout {
+  --callout: var(--status-info);
+  --callout-bg: var(--status-info-bg);
+
+  border-left: var(--space-quarter) solid var(--callout);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: var(--callout-bg);
+  padding: var(--space-1) var(--space-2);
+  color: var(--text-primary);
+}
+
+.callout > * + * {
+  margin-top: var(--space-1);
+}
+
+.tip {
+  --callout: var(--status-success);
+  --callout-bg: var(--status-success-bg);
+}
+
+.important {
+  --callout: var(--accent-purple);
+  --callout-bg: var(--accent-purple-bg);
+}
+
+.warning {
+  --callout: var(--status-warning);
+  --callout-bg: var(--status-warning-bg);
+}
+
+.caution {
+  --callout: var(--status-danger);
+  --callout-bg: var(--status-danger-bg);
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: var(--weight-semibold);
+  color: var(--callout);
+}
+
+.icon {
+  flex-shrink: 0;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

@@ -3,17 +3,23 @@ import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
 import rehypeHighlight from "rehype-highlight";
 import type { Element, ElementContent } from "hast";
-import { CodeBlock, MermaidDiagram, Prose, Table } from "../components/ui";
+import { Callout, CodeBlock, MathFormula, MermaidDiagram, Prose, Table } from "../components/ui";
 import { rehypeHeadingIds } from "../lib/doc-toc";
-// The source of a ```mermaid fence (`<pre><code class="language-mermaid">`,
-// after sanitizing), or undefined for any other block.
-function mermaidSource(pre: Element | undefined): string | undefined {
+import { rehypeCallouts, type CalloutType } from "../lib/markdown-callouts";
+import { remarkMathSafe } from "../lib/markdown-math";
+const text = (n: ElementContent): string =>
+  n.type === "text" ? n.value : n.type === "element" ? n.children.map(text).join("") : "";
+const isLanguage = (code: Element | undefined, lang: string) => {
+  const cls = code?.properties.className;
+  return Array.isArray(cls) && cls.includes(`language-${lang}`);
+};
+// The source of a ```<lang> fence (`<pre><code class="language-<lang>">`,
+// after sanitizing), or undefined for any other block. Display math
+// (`$$` on its own lines) is a ```math fence by now.
+function fenceSource(pre: Element | undefined, lang: string): string | undefined {
   const code = pre?.children[0];
   if (code?.type !== "element" || code.tagName !== "code") return undefined;
-  const cls = code.properties.className;
-  if (!(Array.isArray(cls) && cls.includes("language-mermaid"))) return undefined;
-  const text = (n: ElementContent): string =>
-    n.type === "text" ? n.value : n.type === "element" ? n.children.map(text).join("") : "";
+  if (!isLanguage(code, lang)) return undefined;
   return text(code).replace(/\n$/, "");
 }
 export default function Markdown({
@@ -32,9 +38,11 @@ export default function Markdown({
   return (
     <Prose compact={compact} document={document}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkMathSafe]}
         rehypePlugins={[
+          // Sanitize first: callouts and math work on the sanitized tree.
           rehypeSanitize,
+          rehypeCallouts,
           rehypeHighlight,
           ...(headingIds === undefined
             ? []
@@ -52,11 +60,25 @@ export default function Markdown({
             ),
           table: ({ node, ...props }) => <Table {...props} />,
           pre: ({ node, ...props }) => {
-            const mermaid = mermaidSource(node);
-            return mermaid === undefined ? (
-              <CodeBlock {...props} />
+            const mermaid = fenceSource(node, "mermaid");
+            if (mermaid !== undefined) return <MermaidDiagram source={mermaid} />;
+            const math = fenceSource(node, "math");
+            if (math !== undefined) return <MathFormula source={math} display />;
+            return <CodeBlock {...props} />;
+          },
+          // Inline math (`$...$`, `$$...$$`); a code block's <code> is drawn by `pre`.
+          code: ({ node, ...props }) =>
+            node && isLanguage(node, "math") ? (
+              <MathFormula source={text(node)} display={false} />
             ) : (
-              <MermaidDiagram source={mermaid} />
+              <code {...props} />
+            ),
+          blockquote: ({ node, ...props }) => {
+            const type = node?.properties.dataCallout;
+            return typeof type === "string" ? (
+              <Callout type={type as CalloutType}>{props.children}</Callout>
+            ) : (
+              <blockquote {...props} />
             );
           },
         }}

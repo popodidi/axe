@@ -36,6 +36,18 @@ dark theme (`web/components/ui/mermaid-diagram.tsx`). Mermaid loads only
 when a diagram is shown, runs with `securityLevel: "strict"` and SVG text
 labels, and a fence that does not parse stays a code block with an error
 line.
+GitHub alert blockquotes (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
+`[!WARNING]`, `[!CAUTION]` on the quote's first line) draw as callout boxes
+(`web/lib/markdown-callouts.ts`, after sanitizing). Math typesets with KaTeX
+(`web/components/ui/math-formula.tsx`, loaded with its CSS and fonts only on
+a doc that has math, `trust: false`): `$$...$$` inline or on its own lines,
+` ```math ` fences, and `$...$` inline on one line when the opening `$`
+follows no letter or digit and is followed by no space, digit or closing
+punctuation, and the closing `$` follows a non-space and is followed by no
+letter or digit (`web/lib/markdown-math.ts`). So dollar amounts in prose
+(`$19 base and $29 pro`) stay text; write `\$` for a literal dollar inside
+math and `$$2^n$$` for a formula that starts with a digit. A formula that
+does not parse shows its source with an error line.
 Back the repository up with git (`git clone --mirror`); `axe backup` covers
 the database only.
 

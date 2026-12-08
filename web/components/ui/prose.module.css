@@ -155,7 +155,7 @@
   --doc-measure: clamp(76ch, 76ch + (100vw - var(--space-8) * 10) / 10, 83ch);
 }
 
-.document > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, dl) {
+.document > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, dl, [data-callout]) {
   max-width: var(--doc-measure);
   margin-inline: auto;
 }

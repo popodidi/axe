@@ -15,3 +15,5 @@ export { TocRail, TocFold, useHeadings, useScrollSpy } from "./toc";
 export { ThemeToggle } from "./theme-toggle";
 export { Wordmark } from "./wordmark";
 export { MermaidDiagram } from "./mermaid-diagram";
+export { Callout } from "./callout";
+export { MathFormula } from "./math-formula";

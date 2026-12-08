@@ -74,6 +74,25 @@ const typedDocs: Record<string, string> = {
     "```",
     "",
   ].join("\n"),
+  // GitHub alert callouts, KaTeX math, a formula that does not parse, math
+  // that tries a link, and dollar amounts that must stay text.
+  "research/math.md": [
+    "# Math",
+    "",
+    ...["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"].flatMap((t) => [`> [!${t}]`, `> A ${t.toLowerCase()}.`, ""]),
+    "Euler: $e^{i\\pi} + 1 = 0$; prices stay: $19 base / $0.08 vCPU-h / $0.25 GiB egress.",
+    "",
+    "$$",
+    "\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}",
+    "$$",
+    "",
+    "```math",
+    "\\int_0^1 x^2\\,dx = \\tfrac{1}{3}",
+    "```",
+    "",
+    "Broken: $\\frac{1}{$ and a link $\\href{javascript:document.body.dataset.pwned=1}{click}$.",
+    "",
+  ].join("\n"),
   "research/report.html": [
     "<!doctype html><html><head><title>Report</title></head><body>",
     "<h1>HTML report</h1><p>See <a href='https://example.com/'>out</a>",
@@ -1369,4 +1388,91 @@ test("the doc page draws Mermaid fences in the theme, safely, with a fallback", 
   await page.getByRole("button", { name: "Light theme" }).click();
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
   await expect.poll(digest).toBe(await token("--bg"));
+});
+
+test("KaTeX loads only on a doc with math", async ({ browser }) => {
+  const requests = async (path: string, ready: (p: Page) => Promise<void>) => {
+    const page = await browser.newPage();
+    const urls: string[] = [];
+    page.on("request", (r) => urls.push(new URL(r.url()).pathname));
+    await mockStore(page, true);
+    await page.goto(path);
+    await ready(page);
+    await page.close();
+    return urls;
+  };
+  const plain = await requests("/d/harvis/docs/reference/brand-guide.md?server=http://axe.test", (p) =>
+    expect(p.locator("article")).toContainText("Group with"),
+  );
+  const math = await requests("/d/research/math.md?server=http://axe.test", (p) =>
+    expect(p.locator('[data-math="rendered"] .katex').first()).toBeVisible(),
+  );
+  const katexAsset = (u: string) => /\.css$|KaTeX_.*\.woff2$/.test(u);
+  expect(plain.filter(katexAsset).filter((u) => !math.includes(u))).toEqual([]);
+  const extra = math.filter((u) => !plain.includes(u));
+  expect(extra.some((u) => u.endsWith(".css"))).toBe(true);
+  expect(extra.some((u) => /KaTeX_.*\.woff2$/.test(u))).toBe(true);
+});
+
+test("the doc page draws callouts and KaTeX math in the theme, safely", async ({ page }) => {
+  await mockStore(page, true);
+  await page.goto("/d/research/math.md?server=http://axe.test");
+  const body = page.locator("article");
+  // One callout per type, with its label and the type's token color.
+  const color = (name: string) =>
+    page.evaluate((n) => {
+      const el = document.createElement("div");
+      el.style.color = `var(${n})`;
+      document.body.append(el);
+      const c = getComputedStyle(el).color;
+      el.remove();
+      return c;
+    }, name);
+  const types = [
+    ["note", "Note", "--status-info"],
+    ["tip", "Tip", "--status-success"],
+    ["important", "Important", "--accent-purple"],
+    ["warning", "Warning", "--status-warning"],
+    ["caution", "Caution", "--status-danger"],
+  ];
+  const check = async () => {
+    for (const [type, label, token] of types) {
+      const box = body.locator(`[data-callout="${type}"]`);
+      await expect(box).toHaveCount(1);
+      await expect(box.locator("p").first()).toHaveText(label);
+      await expect(box).toContainText(`A ${type}.`);
+      await expect(box.locator("svg")).toBeVisible();
+      expect(await box.evaluate((e) => getComputedStyle(e).borderLeftColor)).toBe(await color(token));
+      expect(await box.locator("p").first().evaluate((e) => getComputedStyle(e).color)).toBe(await color(token));
+    }
+  };
+  await check();
+  const dark = await color("--status-info");
+  await page.getByRole("button", { name: "Light theme" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  expect(await color("--status-info")).not.toBe(dark);
+  await check();
+
+  // Inline, block ($$) and fenced math typeset; the block ones in display mode.
+  const drawn = body.locator('[data-math="rendered"]');
+  await expect(drawn).toHaveCount(4);
+  await expect(drawn.nth(0).locator(".katex")).toBeVisible();
+  await expect(drawn.nth(0).locator(".katex-display")).toHaveCount(0);
+  await expect(drawn.nth(1).locator(".katex-display")).toBeVisible();
+  await expect(drawn.nth(2).locator(".katex-display")).toBeVisible();
+  await expect(drawn.nth(0).locator("annotation")).toHaveText("e^{i\\pi} + 1 = 0");
+  // KaTeX's CSS applied: the MathML copy is visually hidden.
+  expect(await drawn.nth(0).locator(".katex-mathml").evaluate((e) => getComputedStyle(e).position)).toBe("absolute");
+  // Dollar amounts in prose stay text.
+  await expect(body).toContainText("prices stay: $19 base / $0.08 vCPU-h / $0.25 GiB egress.");
+
+  // A formula that does not parse shows its source and a small error line.
+  const failed = body.locator('[data-math="error"]');
+  await expect(failed).toHaveCount(1);
+  await expect(failed.locator("code")).toHaveText("\\frac{1}{");
+  await expect(failed.getByRole("note")).toContainText("Math not rendered");
+  // \href is not trusted: no link, no handler, nothing ran.
+  await expect(body.locator("a", { hasText: "click" })).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.dataset.pwned)).toBeUndefined();
+  expect(await body.locator("script").count()).toBe(0);
 });
