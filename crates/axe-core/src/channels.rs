@@ -1,8 +1,9 @@
 //! API-managed bot channels (store doc
 //! `harvis/docs/decisions/axe-channels-and-cloud-login.md`, section 3.4):
 //! each bot's Telegram connection, its allowlisted chats, its token sealed
-//! at rest, owner pairing codes, the instance owner identity, an audit log,
-//! and the one-time import of the old `[telegram]` server config.
+//! at rest, owner pairing codes, the instance owner identity and an audit
+//! log. The retired `[telegram]` server config is refused
+//! (`config::TELEGRAM_REMOVED`).
 //!
 //! Telegram is the only kind today; the tables are named for channels so a
 //! later kind adds rows, not tables. Messages stay in `bot_messages`
@@ -27,7 +28,6 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::bot;
-use crate::config;
 use crate::db::Actor;
 
 pub const SCHEMA: &str = "
@@ -86,7 +86,8 @@ pub const KEY_FILE: &str = "channel.key";
 /// `last_error` when a sealed token cannot be opened (the key file was lost
 /// or replaced).
 pub const TOKEN_UNREADABLE: &str = "token unreadable (the server key changed?): replace token";
-/// `last_error` of an imported bot whose token file was missing.
+/// `last_error` of a channel with no stored token (one imported from
+/// `[telegram]` whose token file was missing).
 pub const TOKEN_MISSING: &str = "token missing: replace token";
 /// The `/start` reply when someone else pairs.
 pub const OTHER_OWNER: &str = "This axe already has an owner.";
@@ -95,7 +96,7 @@ pub const OTHER_OWNER: &str = "This axe already has an owner.";
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Options {
     /// Telegram shows portal links (`/web`, view, goal and task links) when
-    /// the server knows its public URL; the old `[telegram] web_login`.
+    /// the server knows its public URL.
     #[serde(default)]
     pub web_links: bool,
     /// The thinking status line adds the woken run's current activity.
@@ -504,15 +505,6 @@ pub fn clear_chats(conn: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
-/// When the first `[telegram]` import ran, if one did.
-pub fn first_import(conn: &Connection) -> Result<Option<String>> {
-    Ok(conn.query_row(
-        "SELECT MIN(at) FROM channel_events WHERE kind='import'",
-        [],
-        |r| r.get(0),
-    )?)
-}
-
 /// Deletes the channel, its chats, secret and pairings; its events stay.
 pub fn delete(conn: &Connection, id: i64) -> Result<()> {
     conn.execute("DELETE FROM channel_pairings WHERE channel_id=?1", [id])?;
@@ -760,230 +752,6 @@ pub fn pairing_open(conn: &Connection, id: i64, at: i64) -> Result<bool> {
         params![id, bot::ts(at)],
         |r| r.get(0),
     )?)
-}
-
-// ---------------------------------------------------------------------------
-// Import of `[telegram]` (release N).
-
-/// One `[[telegram.bot]]` in an import plan.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ImportBot {
-    /// Its `name` in the config.
-    pub config: String,
-    /// The axe bot it stands for now (`bot::bound_name`); `None`: no such bot.
-    pub bot: Option<String>,
-    pub chats: Vec<i64>,
-    pub ops: bool,
-    pub options: Options,
-    /// The token file could be read and holds a token.
-    pub token_readable: bool,
-    /// What happens: `import`, `import as error` (no token), `wait for bot`
-    /// (imported once the bot exists), `skip: ...`.
-    pub action: String,
-}
-
-/// What an import would do.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ImportPlan {
-    /// The config's `owner_user_id`.
-    pub owner: i64,
-    /// The owner identity in the database, when one is set.
-    pub current_owner: Option<String>,
-    pub bots: Vec<ImportBot>,
-}
-
-impl ImportPlan {
-    /// The bots this import inserts now.
-    pub fn importing(&self) -> impl Iterator<Item = &ImportBot> {
-        self.bots.iter().filter(|b| b.action.starts_with("import"))
-    }
-
-    /// Every configured bot was imported before (or is not importable at
-    /// all): `[telegram]` is only a leftover.
-    pub fn settled(&self) -> bool {
-        self.bots.iter().all(|b| b.action.starts_with("skip"))
-    }
-
-    /// The plan as lines for an operator; never a token.
-    pub fn render(&self) -> String {
-        let mut out = format!(
-            "owner: telegram user {} (database: {})\n",
-            self.owner,
-            self.current_owner
-                .as_deref()
-                .unwrap_or("none, set by this import")
-        );
-        if self.bots.is_empty() {
-            out.push_str("no [[telegram.bot]] entries\n");
-        }
-        for b in &self.bots {
-            out.push_str(&format!(
-                "bot {}{}: {}; chats {:?}; ops {}; web_links {}; thinking_activity {}; token readable {}\n",
-                b.config,
-                match &b.bot {
-                    Some(n) if n != &b.config => format!(" (axe bot {n})"),
-                    Some(_) => String::new(),
-                    None => " (no such axe bot)".into(),
-                },
-                b.action,
-                b.chats,
-                if b.ops { "yes" } else { "no" },
-                if b.options.web_links { "on" } else { "off" },
-                if b.options.thinking_activity { "on" } else { "off" },
-                if b.token_readable { "yes" } else { "no" },
-            ));
-        }
-        out
-    }
-}
-
-fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
-        [name],
-        |r| r.get(0),
-    )?)
-}
-
-/// Whether `[[telegram.bot]] name` was imported before (its `import` event).
-fn imported(conn: &Connection, config_name: &str) -> Result<bool> {
-    if !table_exists(conn, "channel_events")? {
-        return Ok(false);
-    }
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM channel_events
-           WHERE kind='import' AND json_extract(detail,'$.config')=?1)",
-        [config_name],
-        |r| r.get(0),
-    )?)
-}
-
-/// What importing `cfg` into the database would do. Read only: works on a
-/// database of an older schema (no channel tables yet) and reads each token
-/// file only to say whether it holds a token.
-pub fn import_plan(conn: &Connection, cfg: &config::Telegram) -> Result<ImportPlan> {
-    let tables = table_exists(conn, "channels")?;
-    let current_owner = if tables {
-        owner(conn, TELEGRAM)?.map(|o| o.external_user_id)
-    } else {
-        None
-    };
-    let ops_name = cfg
-        .ops_bot
-        .clone()
-        .or_else(|| cfg.bots.first().map(|b| b.name.clone()));
-    let options = Options {
-        web_links: cfg.web_login,
-        thinking_activity: cfg.thinking_activity,
-    };
-    let mut bots = Vec::new();
-    for b in &cfg.bots {
-        let bound = bot::bound_name(conn, &b.name)?;
-        let token_readable = matches!(
-            config::read_token(&config::expand_tilde(&b.token_file)),
-            Ok(Some(_))
-        );
-        let existing = match (&bound, tables) {
-            (Some(name), true) => for_bot(conn, name, TELEGRAM)?.is_some(),
-            _ => false,
-        };
-        let action = if imported(conn, &b.name)? {
-            "skip: imported before".to_string()
-        } else if bound.is_none() {
-            "wait for bot: imported when the axe bot is created".to_string()
-        } else if existing {
-            "skip: the bot already has a Telegram channel".to_string()
-        } else if token_readable {
-            "import".to_string()
-        } else {
-            format!("import as error ({TOKEN_MISSING})")
-        };
-        bots.push(ImportBot {
-            config: b.name.clone(),
-            bot: bound,
-            chats: b.chats.clone(),
-            ops: ops_name.as_deref() == Some(b.name.as_str()),
-            options: options.clone(),
-            token_readable,
-            action,
-        });
-    }
-    Ok(ImportPlan {
-        owner: cfg.owner_user_id,
-        current_owner,
-        bots,
-    })
-}
-
-/// Imports `cfg` in one transaction: the owner identity (when none is set),
-/// then each `[[telegram.bot]]` not imported before whose axe bot exists,
-/// as an `active` channel with its chats, ops flag and options and its
-/// token sealed under `key` (`error` when its token file is missing). Each
-/// imported bot gets an `import` event, which also keeps it from being
-/// imported again. Returns the plan it carried out.
-pub fn import(
-    conn: &mut Connection,
-    key: &Key,
-    cfg: &config::Telegram,
-    actor: &Actor,
-) -> Result<ImportPlan> {
-    let plan = import_plan(conn, cfg)?;
-    if plan.importing().next().is_none() {
-        return Ok(plan);
-    }
-    let tx = conn.transaction()?;
-    let owner_set = owner(&tx, TELEGRAM)?.is_none();
-    if owner_set {
-        set_owner(
-            &tx,
-            TELEGRAM,
-            &cfg.owner_user_id.to_string(),
-            Some("imported from [telegram]"),
-        )?;
-    }
-    for b in plan.importing() {
-        let name = b.bot.as_deref().expect("importing bots exist");
-        let bot_id: i64 =
-            tx.query_row("SELECT id FROM bots WHERE name=?1", [name], |r| r.get(0))?;
-        let token = config::read_token(&config::expand_tilde(
-            &cfg.bots
-                .iter()
-                .find(|c| c.name == b.config)
-                .expect("planned from cfg")
-                .token_file,
-        ))
-        .ok()
-        .flatten();
-        let id = insert(
-            &tx,
-            &NewChannel {
-                bot_id,
-                kind: TELEGRAM,
-                external_id: None,
-                username: None,
-                state: if token.is_some() { ACTIVE } else { ERROR },
-                ops: b.ops,
-                options: b.options.clone(),
-                last_error: token.is_none().then(|| TOKEN_MISSING.to_string()),
-            },
-        )?;
-        if let Some(t) = &token {
-            set_secret(&tx, id, &key.seal(id, t))?;
-        }
-        for chat in &b.chats {
-            add_chat(&tx, id, *chat, None)?;
-        }
-        event(
-            &tx,
-            Some(id),
-            "import",
-            actor,
-            &json!({"config": b.config, "bot": name, "chats": b.chats, "ops": b.ops,
-                "options": b.options, "token": token.is_some(), "owner_set": owner_set}),
-        )?;
-    }
-    tx.commit()?;
-    Ok(plan)
 }
 
 #[cfg(test)]

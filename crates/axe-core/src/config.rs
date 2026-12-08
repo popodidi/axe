@@ -168,9 +168,6 @@ pub struct Config {
     /// clone; a repo not listed is `<workspace_root>/<name>`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repos: BTreeMap<String, Repo>,
-    /// Telegram gateway (server only); omitted means disabled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub telegram: Option<Telegram>,
     #[serde(default)]
     pub otel: Otel,
     #[serde(default)]
@@ -927,133 +924,6 @@ impl Prompts {
     }
 }
 
-/// `[telegram]` from releases before API-managed channels: the server
-/// imports it into the database once (`channels::import`) and then ignores
-/// it, with a warning to remove it. `api_base` and `poll_timeout` still
-/// apply while it is there. Channels are managed with `axe bot channel`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Telegram {
-    /// Numeric Telegram user id of the only person who may control the bots.
-    pub owner_user_id: i64,
-    /// Bot API base URL (tests point this at a stub).
-    #[serde(default = "default_telegram_api")]
-    pub api_base: String,
-    /// `getUpdates` long-poll timeout in seconds.
-    #[serde(default = "default_telegram_poll")]
-    pub poll_timeout: u64,
-    /// Ignored: the pinned overview it configured is retired. Accepted so
-    /// older configs still load.
-    #[serde(default)]
-    pub board: BoardMode,
-    #[serde(rename = "bot", default)]
-    pub bots: Vec<TelegramBot>,
-    /// Ignored: each bot's retro card is set on the bot (`axe bot set
-    /// --retro*`). Accepted so older configs still load, with a warning
-    /// ([`Telegram::warnings`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retro: Option<RetroSend>,
-    /// The bot that sends the owner runtime cards (a runtime needs a login
-    /// or hit its limit); default the first `[[telegram.bot]]`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ops_bot: Option<String>,
-    /// Ignored: it set the board pin's "Web board" button, removed with
-    /// the pin's other buttons. Accepted so older configs still load, with
-    /// a warning ([`Telegram::warnings`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub web_url: Option<String>,
-    /// The owner command `/web`: a one-time web portal login link (the one
-    /// `axe web login-link` makes, on `[blobs] public_url`). Off (the
-    /// default): not in the `/` menu, and `/web` says the portal is not
-    /// enabled, for a Telegram-only install. It also gates every other
-    /// portal link Telegram shows (view, goal and task links): off, none.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub web_login: bool,
-    /// Ignored: the owner's private chats always show the thinking status
-    /// line and no ack reaction (task 2587). Accepted so older configs
-    /// still load, with a warning ([`Telegram::warnings`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thinking_status: Option<bool>,
-    /// The thinking status line also shows what the woken run is doing now
-    /// (its current activity, as on the portal's bots list), in italic on a
-    /// second line, after a turning spinner. Off (the default): the word only.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub thinking_activity: bool,
-}
-
-/// The retired `telegram.retro` table (one global retro slot, and a home
-/// bot for asks no bot raised). Its keys are still accepted and ignored.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RetroSend {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bot: Option<String>,
-}
-
-impl Telegram {
-    /// Settings that load but do nothing, one line each, for the server to
-    /// print at startup.
-    pub fn warnings(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.retro.is_some() {
-            out.push(
-                "[telegram.retro] is ignored: each bot's retro is set on the bot (axe bot set <bot> --retro on|off --retro-every 7d --retro-at \"mon 01:00\" --retro-size 5)"
-                    .to_string(),
-            );
-        }
-        if self.web_url.is_some() {
-            out.push(
-                "[telegram] web_url is ignored: the board pin has no buttons or web links"
-                    .to_string(),
-            );
-        }
-        if self.thinking_status.is_some() {
-            out.push(
-                "[telegram] thinking_status is ignored: the thinking status line is always on (thinking_activity adds the second line)"
-                    .to_string(),
-            );
-        }
-        out
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TelegramBot {
-    /// The axe bot this Telegram bot talks for.
-    pub name: String,
-    /// File holding the BotFather token (a mounted Secret).
-    pub token_file: String,
-    /// Chats this bot accepts messages from and may send to.
-    pub chats: Vec<i64>,
-}
-
-/// `telegram.board`: how the retired pinned overview reached the chat. It
-/// has no effect; the values are still accepted.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BoardMode {
-    /// Send the new overview silently at the bottom of the chat, pin it,
-    /// unpin the old one and delete it (or edit it to "Moved below (#new)"),
-    /// so the overview is always the newest pin.
-    #[default]
-    Repost,
-    /// Edit the overview in place; it is still re-posted when a pinned card
-    /// is newer than it.
-    Edit,
-}
-
-fn default_telegram_api() -> String {
-    "https://api.telegram.org".into()
-}
-fn default_telegram_poll() -> u64 {
-    30
-}
-
 /// Every run works in a run workspace, `<run_root>/task-<id>` or
 /// `<run_root>/bot-<name>` (`run_workspace.rs`). Unknown keys from older
 /// configs are ignored.
@@ -1433,6 +1303,15 @@ pub fn expand_tilde(p: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
+/// Why a config with `[telegram]` does not load: Telegram channels live in
+/// the database, managed with `axe bot channel telegram` (store doc
+/// `harvis/docs/decisions/axe-channels-and-cloud-login.md`, section 3.4.7).
+pub const TELEGRAM_REMOVED: &str =
+    "[telegram] is no longer read from config.toml: Telegram channels \
+live in the database. To import it, run `axe server import-channels` (or start the server once) \
+with the previous axe release, or connect each bot with `axe bot channel telegram connect`; \
+then remove [telegram] and its token files.";
+
 impl Config {
     pub fn load(path: &Path) -> Result<Config> {
         match std::fs::read_to_string(path) {
@@ -1443,6 +1322,10 @@ impl Config {
     }
 
     pub fn parse(s: &str) -> Result<Config> {
+        let raw: toml::Table = toml::from_str(s)?;
+        if raw.contains_key("telegram") {
+            bail!("{TELEGRAM_REMOVED}");
+        }
         let mut cfg: Config = toml::from_str(s)?;
         // Each harness row's built-in agent, unless the file names that
         // agent (it replaces it whole) or, but for the default agent that
@@ -1584,31 +1467,6 @@ impl Config {
             r.validate()?;
         }
         crate::housekeeping::Rules::new(self).context("housekeeping")?;
-        if let Some(t) = &self.telegram {
-            if t.owner_user_id <= 0 {
-                bail!("telegram.owner_user_id must be the owner's numeric user id");
-            }
-            if t.poll_timeout == 0 || t.poll_timeout > 50 {
-                bail!("telegram.poll_timeout must be 1..=50 seconds");
-            }
-            if let Some(name) = &t.ops_bot {
-                if !t.bots.iter().any(|b| &b.name == name) {
-                    bail!("telegram.ops_bot {name:?} is not a [[telegram.bot]]");
-                }
-            }
-            let mut names = std::collections::BTreeSet::new();
-            for b in &t.bots {
-                if !names.insert(&b.name) {
-                    bail!("telegram.bot {:?} is configured twice", b.name);
-                }
-                if b.chats.is_empty() {
-                    bail!("telegram.bot {:?}: chats allowlist is empty", b.name);
-                }
-                if b.token_file.trim().is_empty() {
-                    bail!("telegram.bot {:?}: token_file is empty", b.name);
-                }
-            }
-        }
         Ok(())
     }
 

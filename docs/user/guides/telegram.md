@@ -101,26 +101,19 @@ change wakes the portal's change stream.
 ## Moving from `[telegram]` in config.toml
 
 Earlier releases configured Telegram in the server config (`[telegram]`
-with `owner_user_id` and `[[telegram.bot]]` entries). At startup the server
-imports that section once, in one transaction: the owner, then for each
-`[[telegram.bot]]` an `active` channel with its chats, the ops bot
-(`ops_bot`, else the first bot) and the options (`web_login` becomes
-`web_links`, `thinking_activity` stays), its token file's token sealed in
-the database. A bot whose token file is missing is imported as `error`
-("token missing: replace token"). An entry whose axe bot does not exist
-yet is imported when the bot is created. Each entry is imported only once:
-after that the section is ignored, and the server says so at every start
-until you remove it. Remove it, and the token files, once
-`axe bot channel telegram status` shows your bots `active`; a later
-release refuses to start with it.
+with `owner_user_id` and `[[telegram.bot]]` entries). This release no
+longer reads it: a config with `[telegram]` fails to load, and the server
+does not start, with an error that says how to move on. Either:
 
-To see what the import would do first, run
-`axe server import-channels --dry-run` with the same `$AXE_CONFIG` and
-`$AXE_DB` (or a copy of the database): it prints the owner and each bot's
-chats, ops flag, options and whether its token file is readable, never a
-token, and changes nothing. Without `--dry-run` it imports into that
-database the same way the server does at startup.
+- Import it with the previous release: start that release's server once
+  (it imports the section into the database at startup) or run its
+  `server import-channels` command (`--dry-run` to see the plan first). Then
+  check `axe bot channel telegram status` shows your bots `active`.
+- Or connect each bot again with `axe bot channel telegram connect`
+  ([Scripted installs](#scripted-installs) keeps the same owner and chats).
 
-`api_base` and `poll_timeout` are not owner settings: a test stub sets
-`$AXE_TELEGRAM_API_BASE` on the server; a leftover `[telegram]` still
-supplies both until it is removed.
+Then remove `[telegram]` and the token files, and upgrade.
+
+The Bot API base URL and the long-poll timeout are not settings: a test
+stub sets `$AXE_TELEGRAM_API_BASE` (and `$AXE_TELEGRAM_POLL_TIMEOUT`,
+1-50 s, default 30) on the server.

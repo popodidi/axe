@@ -129,7 +129,7 @@ struct State {
     admission: Mutex<Option<(serde_json::Value, Instant)>>,
     /// The current pause episode of task admission, if any.
     pause: Mutex<Option<PauseEpisode>>,
-    /// Telegram gateway, when `[telegram]` is configured.
+    /// Telegram gateway; `None` without the telegram feature.
     telegram: Option<Arc<Gateway>>,
     blobs: blob::Store,
     /// `[server] domain`'s host model; `None`: every host is the portal.
@@ -565,8 +565,8 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         pause: Mutex::new(None),
         #[cfg(feature = "telegram")]
         telegram: Some(Arc::new(Gateway::new(
-            &channel_api::api_base(&cfg),
-            channel_api::poll_timeout(&cfg),
+            &channel_api::api_base(),
+            channel_api::poll_timeout(),
             cfg.blobs.public_url.clone(),
         ))),
         #[cfg(not(feature = "telegram"))]
@@ -3308,11 +3308,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             None => Err(HttpError(404, format!("session {sid} not found")).into()),
         },
         ("GET", ["api", "config"]) => {
-            // Telegram ids and token paths are not public.
-            let mut config = serde_json::to_value(&st.cfg)?;
-            if let Some(t) = config.get_mut("telegram") {
-                *t = json!({"bots": st.telegram.as_ref().map(|g| g.names())});
-            }
+            let config = serde_json::to_value(&st.cfg)?;
             ok(
                 200,
                 &json!({
@@ -5042,7 +5038,6 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
                     .unwrap_or(crate::harness::DEFAULT_AGENT),
             )?;
             let created = bot::create(&mut st.conn(), &b.who.actor(), &b.bot, now)?;
-            channel_api::bot_created(st, &created.name);
             ok(201, &created)
         }
         ("PATCH", ["api", "bots", name]) => {

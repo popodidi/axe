@@ -412,8 +412,7 @@ fn renamed_to(conn: &Connection, old: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
-/// The bot a name held outside the database (the server config's
-/// `[[telegram.bot]]`, `ops_bot`, `retro.bot`) stands for: the bot of that
+/// The bot a name held outside the bots table stands for: the bot of that
 /// name, else the bot renamed away from it. `None`: no such bot.
 pub fn bound_name(conn: &Connection, name: &str) -> Result<Option<String>> {
     let exists: bool = conn.query_row(

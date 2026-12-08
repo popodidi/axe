@@ -9,7 +9,7 @@ repository.workspace = true
 readme = "../../README.md"
 
 [features]
-# The Telegram gateway for bots (`[telegram]` in the server config).
+# The Telegram gateway for bots (channels managed with `axe bot channel telegram`).
 telegram = ["dep:axe-telegram"]
 # Serves the built dashboard (`web/out`, build it first) at `/`.
 embed-ui = ["dep:rust-embed"]

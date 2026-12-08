@@ -68,8 +68,7 @@ stale): stop it or let the run end first. A name in use is refused, and so is
 a former name of another bot: an old name stays reserved and resolves to the
 renamed bot in two places only. `axe bot show OLD` fails with "renamed to
 NEW". A Telegram channel belongs to the bot's row (`channels.bot_id`), so it
-follows the rename on the live gateway at once; a `[[telegram.bot]] name`
-not imported yet still binds through the old name (`bot::bound_name`). `[housekeeping.alert] bot` in the
+follows the rename on the live gateway at once. `[housekeeping.alert] bot` in the
 node config is not resolved and must be edited by hand.
 
 On the node host a bot's folders (run folder `bot-<home>`, its
@@ -324,7 +323,7 @@ view; Telegram's 4096 limit drops Done today, then items, then Review before
 Decide, with a "+N more" line. The pin has no buttons (owner, task 2234):
 the owner reads it and asks the bot; a press on a button of a pin sent
 before then only gets a toast, and the pin's next edit clears them. The
-`board_views.keyboard` column and `[telegram] web_url` are ignored. A goal line
+`board_views.keyboard` column is ignored. A goal line
 shows status, cost and attention against the weekly budgets. `/board pin on|off` and
 `/board repost off|CRON` set the chat's view. A bot's first send makes a
 view (pin on) in that chat when it has none, and the bot's first pinned view

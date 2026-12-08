@@ -4,7 +4,7 @@
 //! already keeps; nothing new is stored:
 //!
 //! - a Telegram message the owner sent any bot (`bot_messages`, inbound,
-//!   from `[telegram] owner_user_id`): `message` (text, photo, file, ...),
+//!   from the Telegram owner identity): `message` (text, photo, file, ...),
 //!   `voice` (voice note, audio, video note), `press` (a button) or
 //!   `reaction`. An edit of a message already sent is not counted again;
 //! - an `approval` a person gave outside Telegram (portal or CLI). A bot's

@@ -156,8 +156,6 @@ enum Cmd {
         /// `[server] no_auth`); warns loudly on a non-loopback address
         #[arg(long)]
         no_auth: bool,
-        #[command(subcommand)]
-        command: Option<ServerCmd>,
     },
     /// Run the server and a node together: one command for one machine
     ///
@@ -2930,18 +2928,6 @@ enum BotCmd {
     Channel {
         #[command(subcommand)]
         command: ChannelCmd,
-    },
-}
-
-#[derive(Subcommand)]
-enum ServerCmd {
-    /// Import the old `[telegram]` config section into the database as
-    /// Telegram channels (the server does this at startup, once per
-    /// `[[telegram.bot]]`); --dry-run only prints what it would import and
-    /// changes nothing. Uses $AXE_CONFIG and $AXE_DB
-    ImportChannels {
-        #[arg(long)]
-        dry_run: bool,
     },
 }
 
@@ -6141,48 +6127,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             };
             println!("{}", serde_json::to_string_pretty(&value)?);
         }
-        Cmd::Server {
-            command: Some(ServerCmd::ImportChannels { dry_run }),
-            ..
-        } => {
-            let config_path = config::default_path()?;
-            let cfg = Config::load(&config_path)?;
-            let Some(t) = &cfg.telegram else {
-                println!(
-                    "no [telegram] in {}; nothing to import",
-                    config_path.display()
-                );
-                return Ok(());
-            };
-            let db_path = db::default_path()?;
-            if *dry_run {
-                // Read only: no migration, no key file, no write.
-                let conn = rusqlite::Connection::open_with_flags(
-                    &db_path,
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-                )
-                .with_context(|| format!("open {} read-only", db_path.display()))?;
-                let plan = crate::channels::import_plan(&conn, t)?;
-                print!("{}", plan.render());
-                println!("dry run: nothing changed ({})", db_path.display());
-            } else {
-                let mut conn = db::open(&db_path)?;
-                let key = crate::channels::Key::load_or_create(&crate::channels::Key::path_for(
-                    &db_path,
-                ))?;
-                let plan = crate::channels::import(&mut conn, &key, t, &db::Actor::new("import"))?;
-                print!("{}", plan.render());
-                println!(
-                    "imported {} bot(s); a running server starts them at its next start",
-                    plan.importing().count()
-                );
-            }
-        }
-        Cmd::Server {
-            listen,
-            no_auth,
-            command: None,
-        } => {
+        Cmd::Server { listen, no_auth } => {
             let config_path = config::default_path()?;
             let cfg = Config::load(&config_path)?;
             let stop = Arc::new(AtomicBool::new(false));

@@ -1,8 +1,7 @@
 //! API-managed channels on the server (store doc
 //! `harvis/docs/decisions/axe-channels-and-cloud-login.md`, sections
-//! 3.4.4-3.4.7): the startup import of `[telegram]`, starting each stored
-//! channel in the gateway supervisor, and the channel and owner identity
-//! routes. Storage is `channels.rs`; the pollers are `telegram.rs`.
+//! 3.4.4-3.4.6): starting each stored channel in the gateway supervisor,
+//! and the channel and owner identity routes. Storage is `channels.rs`; the pollers are `telegram.rs`.
 // Without the gateway, only the reads and deletes are live.
 #![cfg_attr(not(feature = "telegram"), allow(dead_code, unused_imports))]
 use std::sync::Arc;
@@ -18,19 +17,23 @@ use crate::db::Actor;
 #[cfg(feature = "telegram")]
 use crate::telegram::{self, ChannelSpec, Gateway};
 
-/// The Bot API base URL: `AXE_TELEGRAM_API_BASE` (test stubs), else the
-/// leftover `[telegram] api_base`, else Telegram's.
-pub(super) fn api_base(cfg: &crate::config::Config) -> String {
+/// The Bot API base URL: `AXE_TELEGRAM_API_BASE` (test stubs), else
+/// Telegram's.
+pub(super) fn api_base() -> String {
     std::env::var("AXE_TELEGRAM_API_BASE")
         .ok()
         .filter(|s| !s.is_empty())
-        .or_else(|| cfg.telegram.as_ref().map(|t| t.api_base.clone()))
         .unwrap_or_else(|| "https://api.telegram.org".into())
 }
 
-/// The long-poll timeout: the leftover `[telegram] poll_timeout`, else 30 s.
-pub(super) fn poll_timeout(cfg: &crate::config::Config) -> u64 {
-    cfg.telegram.as_ref().map_or(30, |t| t.poll_timeout)
+/// The `getUpdates` long-poll timeout in seconds: 30, or
+/// `AXE_TELEGRAM_POLL_TIMEOUT` (1..=50; test stubs).
+pub(super) fn poll_timeout() -> u64 {
+    std::env::var("AXE_TELEGRAM_POLL_TIMEOUT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|t| (1..=50).contains(t))
+        .unwrap_or(30)
 }
 
 /// Wakes the change stream (`/api/events`): the portal refetches.
@@ -70,61 +73,13 @@ fn running(_: &State, _: i64) -> bool {
 // ---------------------------------------------------------------------------
 // Startup.
 
-/// Imports `[telegram]` (bots not imported before whose axe bot exists),
-/// printing what it did; `[telegram]` itself is otherwise ignored.
-#[cfg(feature = "telegram")]
-fn import_config(st: &State) {
-    let Some(t) = &st.cfg.telegram else {
-        return;
-    };
-    for w in t.warnings() {
-        eprintln!("telegram: {w}");
-    }
-    let r = key(st).and_then(|k| channels::import(&mut st.conn(), &k, t, &Actor::new("import")));
-    match r {
-        Ok(plan) => {
-            for b in plan.importing() {
-                eprintln!(
-                    "axe server: imported [[telegram.bot]] {} into the database ({})",
-                    b.config, b.action
-                );
-            }
-            for b in plan.bots.iter().filter(|b| b.action.starts_with("wait")) {
-                eprintln!(
-                    "axe server: [[telegram.bot]] {}: no axe bot of that name yet; imported when it is created",
-                    b.config
-                );
-            }
-            if plan.importing().next().is_some() {
-                changed(st);
-            } else if plan.settled() {
-                eprintln!(
-                    "axe server: [telegram] was imported into the database{}; remove it from config.toml. \
-                     Manage channels with `axe bot channel` or the portal.",
-                    imported_on(st).map(|d| format!(" on {d}")).unwrap_or_default()
-                );
-            }
-        }
-        Err(e) => {
-            eprintln!("axe server: [telegram] import failed, retried at the next start: {e:#}")
-        }
-    }
-}
-
-/// When the first `[telegram]` import ran.
-#[cfg(feature = "telegram")]
-fn imported_on(st: &State) -> Option<String> {
-    channels::first_import(&st.conn()).ok().flatten()
-}
-
-/// At server start: imports `[telegram]`, sets the owner, starts every
+/// At server start: sets the owner, starts every
 /// `active` and `pairing` channel, then the gateway's threads.
 #[cfg(feature = "telegram")]
 pub(super) fn startup(st: &Arc<State>) {
     let Some(gw) = st.telegram.clone() else {
         return;
     };
-    import_config(st);
     match channels::telegram_owner(&st.conn()) {
         Ok(o) => gw.set_owner(o),
         Err(e) => eprintln!("axe server: owner identity: {e:#}"),
@@ -144,14 +99,7 @@ pub(super) fn startup(st: &Arc<State>) {
 }
 
 #[cfg(not(feature = "telegram"))]
-pub(super) fn startup(st: &Arc<State>) {
-    if st.cfg.telegram.is_some() {
-        eprintln!(
-            "axe server: [telegram] is configured but {}; ignoring it",
-            super::NO_TELEGRAM
-        );
-    }
-}
+pub(super) fn startup(_: &Arc<State>) {}
 
 /// Starts channel `c` in the gateway; a token that cannot be unsealed
 /// turns it `error` (replace token) instead.
@@ -189,36 +137,6 @@ fn start(st: &State, gw: &Arc<Gateway>, c: &Channel) {
         }
     }
 }
-
-/// After bot `name` is created: imports its `[[telegram.bot]]`, if the
-/// config has one not imported yet, and starts it.
-#[cfg(feature = "telegram")]
-pub(super) fn bot_created(st: &State, name: &str) {
-    let (Some(t), Some(gw)) = (&st.cfg.telegram, &st.telegram) else {
-        return;
-    };
-    let pending = channels::import_plan(&st.conn(), t)
-        .map(|p| p.importing().any(|b| b.bot.as_deref() == Some(name)))
-        .unwrap_or(false);
-    if !pending {
-        return;
-    }
-    import_config(st);
-    let owner = channels::telegram_owner(&st.conn());
-    if let Ok(o) = owner {
-        gw.set_owner(o);
-    }
-    // Not in the `if let`: its guard would still hold the connection.
-    let c = channels::for_bot(&st.conn(), name, TELEGRAM);
-    if let Ok(Some(c)) = c {
-        if c.state == ACTIVE || c.state == PAIRING {
-            start(st, gw, &c);
-        }
-    }
-}
-
-#[cfg(not(feature = "telegram"))]
-pub(super) fn bot_created(_: &State, _: &str) {}
 
 // ---------------------------------------------------------------------------
 // Routes.
@@ -374,9 +292,9 @@ struct Checked {
 /// token), and no webhook may be set (409) unless `take_over`, which
 /// deletes it. The token never appears in an error.
 #[cfg(feature = "telegram")]
-fn check(st: &State, token: &str, take_over: bool) -> Result<Checked> {
+fn check(token: &str, take_over: bool) -> Result<Checked> {
     channels::check_token(token).map_err(|e| bad(format!("{e:#}")))?;
-    let api = telegram::Api::new(&super::channel_api::api_base(&st.cfg), token, 0);
+    let api = telegram::Api::new(&api_base(), token, 0);
     let me = api.call("getMe", &json!({})).map_err(|e| match e.code {
         Some(401 | 404) => bad(format!("invalid token: Telegram says {}", e.description)),
         _ => HttpError(502, format!("Telegram getMe failed: {e}")).into(),
@@ -433,7 +351,7 @@ fn connect(st: &State, name: &str, b: Connect) -> Result<Response> {
         )));
     }
     let token = b.token.trim().to_string();
-    let me = check(st, &token, b.take_over)?;
+    let me = check(&token, b.take_over)?;
     let actor = b.who.actor();
     let options = b
         .options
@@ -543,7 +461,7 @@ fn patch(st: &State, name: &str, b: Patch) -> Result<Response> {
     let mut changes = serde_json::Map::new();
     if let Some(token) = &b.token {
         let token = token.trim().to_string();
-        let me = check(st, &token, b.take_over)?;
+        let me = check(&token, b.take_over)?;
         let same = c.external_id.as_deref().is_none_or(|e| e == me.id);
         if !same && !b.new_bot {
             return Err(conflict(

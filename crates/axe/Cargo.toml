@@ -20,7 +20,7 @@ path = "src/main.rs"
 
 [features]
 default = ["telegram"]
-# The Telegram gateway for bots (`[telegram]` in the server config).
+# The Telegram gateway for bots (channels managed with `axe bot channel telegram`).
 telegram = ["dep:axe-telegram", "axe-server/telegram"]
 # Serves the built dashboard (`web/out`, build it first) at `/` from `axe server`.
 embed-ui = ["axe-server/embed-ui"]

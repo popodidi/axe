@@ -3,8 +3,8 @@
 //! harvis/docs/decisions/axe-channels-and-cloud-login.md, section 3.4):
 //! connect, owner pairing, disable/enable, token rotation and removal with
 //! no restart; wrong, expired and foreign pairings; `getUpdates` 409 and
-//! webhooks; the `[telegram]` import; a lost server key. No token may show
-//! in an API response, the CLI, the audit events or the server log.
+//! webhooks; `[telegram]` in the config refused; a lost server key. No
+//! token may show in an API response, the CLI, the audit events or the server log.
 mod common;
 
 use std::collections::{HashMap, HashSet};
@@ -859,139 +859,76 @@ fn lost_key_file_turns_channels_error_and_server_still_starts() {
     rig.stop();
 }
 
-/// `[telegram]` lines for bots cos (two chats), aux (the ops bot) and gone
-/// (no token file), with options on.
-fn telegram_config(dir: &Path, stub: &str) -> String {
-    let cos = dir.join("cos-token");
-    let aux = dir.join("aux-token");
-    std::fs::write(&cos, format!("{COS}\n")).unwrap();
-    std::fs::write(&aux, AUX).unwrap();
+/// The `[telegram]` section of an earlier release.
+fn telegram_config(dir: &Path) -> String {
     format!(
-        "{}\n[blobs]\npublic_url = \"http://axe.example/\"\n\n[telegram]\nowner_user_id = {OWNER}\napi_base = \"{stub}\"\npoll_timeout = 1\nops_bot = \"aux\"\nweb_login = true\nthinking_activity = true\n\
-         [[telegram.bot]]\nname = \"cos\"\ntoken_file = \"{}\"\nchats = [{OWNER}, {GROUP}]\n\
-         [[telegram.bot]]\nname = \"aux\"\ntoken_file = \"{}\"\nchats = [{OWNER}]\n\
-         [[telegram.bot]]\nname = \"gone\"\ntoken_file = \"{}\"\nchats = [{OWNER}]\n",
+        "{}\n[telegram]\nowner_user_id = {OWNER}\n\n[[telegram.bot]]\nname = \"cos\"\ntoken_file = \"{}\"\nchats = [{OWNER}]\n",
         base_config(dir),
-        cos.display(),
-        aux.display(),
-        dir.join("missing-token").display(),
+        dir.join("cos-token").display(),
     )
 }
 
 #[test]
-fn telegram_config_is_imported_once_at_startup() {
+fn telegram_config_is_a_startup_error_and_channels_start_from_the_database() {
     let mut rig = Rig::new();
-    for b in ["cos", "aux", "gone"] {
-        rig.add_bot(b);
-    }
+    rig.add_bot("cos");
+    rig.ch_ok(&[
+        "connect",
+        "cos",
+        "--owner",
+        &OWNER.to_string(),
+        "--chat",
+        &OWNER.to_string(),
+        "--chat",
+        &GROUP.to_string(),
+        "--token-file",
+        rig.token_file(COS).to_str().unwrap(),
+    ]);
+    rig.wait_state("cos", "active");
     rig.stop();
-    std::fs::write(&rig.cfg, telegram_config(rig.dir.path(), &rig.stub.url)).unwrap();
 
-    // The dry run reads a copy of the database and changes nothing.
-    let db = rig.dir.path().join("t.db");
+    // `[telegram]` left in config.toml: the server refuses to start and
+    // points to the import and to `axe bot channel`.
+    std::fs::write(&rig.cfg, telegram_config(rig.dir.path())).unwrap();
+    let out = common::server_cmd(
+        &rig.dir.path().join("t.db"),
+        &rig.cfg,
+        &rig.dir.path().join("token"),
+        &["--listen", "127.0.0.1:0"],
+    )
+    .env("AXE_TELEGRAM_API_BASE", &rig.stub.url)
+    .output()
+    .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    for want in [
+        "[telegram] is no longer read from config.toml",
+        "axe server import-channels",
+        "previous axe release",
+        "axe bot channel telegram connect",
+    ] {
+        assert!(err.contains(want), "{want:?} in {err}");
+    }
+    assert!(String::from_utf8_lossy(&out.stdout).is_empty(), "{out:?}");
+    // The import verb is gone with the section.
     let out = std::process::Command::new(common::BIN)
         .args(["server", "import-channels", "--dry-run"])
         .env("AXE_CONFIG", &rig.cfg)
-        .env("AXE_DB", &db)
         .output()
         .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).to_string();
-    assert!(out.status.success(), "{out:?}");
-    no_token(&text, "dry run");
-    assert!(
-        text.contains(&format!("owner: telegram user {OWNER}")),
-        "{text}"
-    );
-    assert!(text.contains("bot cos: import; chats [111, -500]; ops no; web_links on; thinking_activity on; token readable yes"), "{text}");
-    assert!(
-        text.contains("bot aux: import; chats [111]; ops yes"),
-        "{text}"
-    );
-    assert!(
-        text.contains("bot gone: import as error") && text.contains("token readable no"),
-        "{text}"
-    );
-    assert!(text.contains("dry run: nothing changed"), "{text}");
-    let tables: i64 = rusqlite::Connection::open(&db)
-        .unwrap()
-        .query_row("SELECT COUNT(*) FROM channel_events", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(tables, 0);
+    assert!(!out.status.success(), "{out:?}");
 
-    // Startup imports: same owner, chats, ops bot and options as the config.
+    // Without it, the channel starts from the database: same chats, and
+    // the bot answers.
+    std::fs::write(&rig.cfg, base_config(rig.dir.path())).unwrap();
     rig.start();
     let cos = rig.wait_state("cos", "active");
     assert_eq!(cos["chats"], json!([OWNER, GROUP]));
-    assert_eq!(cos["ops"], false);
-    assert_eq!(
-        cos["options"],
-        json!({"web_links": true, "thinking_activity": true})
-    );
-    let aux = rig.wait_state("aux", "active");
-    assert_eq!(aux["ops"], true);
-    assert_eq!(aux["chats"], json!([OWNER]));
-    let gone = rig.wait_state("gone", "error");
-    assert_eq!(gone["last_error"], "token missing: replace token");
-    let owners = rig.get("/api/owner/identities");
-    assert_eq!(
-        owners["identities"][0]["external_user_id"],
-        OWNER.to_string()
-    );
-    // getMe fills in the handle; the bots answer as before.
-    wait_for("handle", 10, || {
-        rig.channel("cos").unwrap()["username"] == "cos_bot"
-    });
     rig.stub
-        .push(COS, text_msg(1, OWNER, GROUP, "in the group"));
-    rig.stub.push(AUX, text_msg(1, OWNER, OWNER, "to aux"));
-    rig.stub
-        .push(COS, text_msg(2, STRANGER, STRANGER, "stranger"));
-    wait_for("cos inbound", 10, || {
-        rig.inbound("cos").contains(&"in the group".to_string())
-    });
-    wait_for("aux inbound", 10, || {
-        rig.inbound("aux").contains(&"to aux".to_string())
-    });
-    rig.stub.wait_confirmed(COS, 2);
-    assert!(!rig.inbound("cos").contains(&"stranger".to_string()));
-    let imports = rig.events().iter().filter(|e| e.0 == "import").count();
-    assert_eq!(imports, 3);
-
-    // Idempotent: a restart imports nothing again and warns to remove the
-    // section; a channel deleted since is not brought back.
-    rig.ch_ok(&["rm", "gone"]);
-    let log = rig.stop();
-    assert!(log.contains("imported [[telegram.bot]] cos"), "{log}");
-    rig.start();
-    rig.wait_state("cos", "active");
-    assert!(rig.channel("gone").is_none());
-    assert_eq!(rig.events().iter().filter(|e| e.0 == "import").count(), 3);
-    let log = rig.stop();
-    assert!(
-        log.contains("[telegram] was imported into the database on"),
-        "{log}"
-    );
-    assert!(log.contains("remove it from config.toml"), "{log}");
-}
-
-#[test]
-fn a_configured_bot_created_after_startup_is_imported_then() {
-    let mut rig = Rig::new();
-    rig.stop();
-    std::fs::write(&rig.cfg, telegram_config(rig.dir.path(), &rig.stub.url)).unwrap();
-    rig.start();
-    // No axe bots yet: nothing imported, the owner neither.
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(rig.get("/api/channels")["channels"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-    rig.add_bot("cos");
-    let cos = rig.wait_state("cos", "active");
-    assert_eq!(cos["chats"], json!([OWNER, GROUP]));
-    rig.stub.push(COS, text_msg(1, OWNER, OWNER, "hello"));
-    wait_for("hello", 10, || {
-        rig.inbound("cos").contains(&"hello".to_string())
+        .push(COS, text_msg(1, OWNER, GROUP, "from the database"));
+    wait_for("message", 10, || {
+        rig.inbound("cos")
+            .contains(&"from the database".to_string())
     });
     rig.stop();
 }

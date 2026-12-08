@@ -224,26 +224,6 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
     ),
     ("run_cmd", "let cfg = Config::load(&cfg_path)?;", "config"),
     (
-        "run_cmd",
-        "let cfg = Config::load(&config_path)?;",
-        "server import-channels: runs on the server host",
-    ),
-    (
-        "run_cmd",
-        "let conn = rusqlite::Connection::open_with_flags(",
-        "server import-channels --dry-run: read-only, on the server host",
-    ),
-    (
-        "run_cmd",
-        "rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,",
-        "server import-channels --dry-run: read-only, on the server host",
-    ),
-    (
-        "run_cmd",
-        "let mut conn = db::open(&db_path)?;",
-        "server import-channels: the server's own import, on its host",
-    ),
-    (
         "run_mono",
         "let mut cfg = Config::load(&config_path)?;",
         "mono: server and node on this host",
