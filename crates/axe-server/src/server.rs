@@ -467,16 +467,26 @@ fn setup_view(st: &State) -> Result<crate::setup::Setup> {
     Ok(crate::setup::readiness(&inputs, st.setup.list()))
 }
 
-/// Adds `logins` to each runtime of a view: the methods
-/// `POST /api/runtimes/<name>/login` takes for it (`{method, label}`, the
-/// harness's table), none for a harness that logs in per provider.
+/// Adds what a view's logins can be: `harnesses`, every harness
+/// `POST /api/runtimes` adds (`{harness, display}`, the harness table, as
+/// `axe runtimes add` takes them), and to each runtime `logins`, the
+/// methods `POST /api/runtimes/<name>/login` takes for it (`{method,
+/// label}`), none for a harness that logs in per provider, and
+/// `login_providers`, the providers whose API key it takes with
+/// `"method": "api_key", "provider": <id>` (`{id, label, custom,
+/// console}`, `Other…` last as on Telegram).
 fn with_logins(view: &mut serde_json::Value) {
+    view["harnesses"] = json!(crate::harness::HARNESSES
+        .iter()
+        .map(|h| json!({"harness": h.name, "display": h.display}))
+        .collect::<Vec<_>>());
     let Some(list) = view["runtimes"].as_array_mut() else {
         return;
     };
     for r in list.iter_mut() {
         let harness = r["harness"].as_str().unwrap_or_default().to_string();
-        let per_provider = crate::harness::get(&harness).is_some_and(|h| h.accumulates());
+        let h = crate::harness::get(&harness);
+        let per_provider = h.is_some_and(|h| h.accumulates());
         let logins: Vec<serde_json::Value> = match per_provider {
             true => vec![],
             false => crate::runtime::login_methods(&harness)
@@ -484,7 +494,16 @@ fn with_logins(view: &mut serde_json::Value) {
                 .map(|(m, _, label)| json!({"method": m, "label": label}))
                 .collect(),
         };
+        let mut providers: Vec<&crate::provider::Provider> = crate::provider::of_harness(&harness)
+            .filter(|p| h.is_some_and(|h| h.takes_provider(p)))
+            .collect();
+        providers.sort_by_key(|p| p.custom);
+        let providers: Vec<serde_json::Value> = providers
+            .into_iter()
+            .map(|p| json!({"id": p.id, "label": p.label, "custom": p.custom, "console": p.console}))
+            .collect();
         r["logins"] = json!(logins);
+        r["login_providers"] = json!(providers);
     }
 }
 

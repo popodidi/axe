@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  addChoices,
   display,
   lastError,
   managedRows,
   meterText,
   methodLabel,
   money,
+  providerLabel,
   runtimeActions,
   runtimeRows,
   sealedFor,
@@ -14,6 +16,13 @@ import {
 } from "./runtimes";
 
 const at = (t: number) => `t${t}`;
+const harnesses = [
+  { harness: "claude-code", display: "Claude" },
+  { harness: "codex", display: "Codex" },
+  { harness: "antigravity", display: "Antigravity" },
+  { harness: "opencode", display: "OpenCode" },
+  { harness: "pi", display: "Pi" },
+];
 const rt = (r: Partial<RuntimeReport>): RuntimeReport => ({ name: "claude-1", harness: "claude-code", state: "ok", ...r });
 
 describe("runtimes view", () => {
@@ -59,6 +68,7 @@ describe("runtimes view", () => {
           rt({ name: "claude-2", meter: "spend", state: "limited", out_of_credit: true, healthy: false, spend_7d: 12 }),
           rt({ name: "claude-3", pending: true, state: "needs_login" }),
         ],
+        harnesses,
       },
       at,
     );
@@ -82,9 +92,27 @@ describe("runtimes view", () => {
     expect(acts({ state: "limited" }).retry).toBe(true);
     // Out of credit: Check, not Retry.
     expect(acts({ state: "limited", out_of_credit: true })).toMatchObject({ check: true, retry: false });
-    // A per-provider runtime has no login here; an unmanaged node no actions.
+    // A per-provider runtime logs in with a provider's key, then adds more.
+    const login_providers = [{ id: "deepseek", label: "DeepSeek" }];
+    expect(acts({ state: "needs_login", logins: [], login_providers }).login).toBe("Log in");
+    expect(acts({ state: "ok", logins: [], login_providers }).login).toBe("Add provider");
+    // No login at all, or an unmanaged node: no actions.
     expect(acts({ state: "needs_login", logins: [] }).login).toBe(null);
     expect(acts({ state: "degraded" }, false)).toEqual({ install: false, login: null, check: false, retry: false, remove: false });
+  });
+
+  it("adds every harness the server lists, noting a missing CLI", () => {
+    expect(addChoices({ harnesses, not_installed: ["pi"] })).toEqual([
+      { value: "claude-code", display: "Claude", label: "Claude" },
+      { value: "codex", display: "Codex", label: "Codex" },
+      { value: "antigravity", display: "Antigravity", label: "Antigravity" },
+      { value: "opencode", display: "OpenCode", label: "OpenCode" },
+      { value: "pi", display: "Pi", label: "Pi (installs the CLI)" },
+    ]);
+    // An older server lists none: no add control rather than a guess.
+    expect(addChoices({})).toEqual([]);
+    expect(providerLabel({ id: "openrouter", label: "OpenRouter" })).toBe("OpenRouter");
+    expect(providerLabel({ id: "other", label: "Other", custom: true })).toBe("Other…");
   });
 
   it("labels login methods as the Telegram buttons do", () => {
@@ -102,13 +130,17 @@ describe("runtimes view", () => {
         rt({ name: "codex-1", harness: "codex", state: "needs_login", pending: true, never_logged_in: true }),
         rt({ state: "degraded", until: 9, last_failure: { class: "overloaded", at: 7 } }),
         rt({ name: "claude-2", state: "not_installed", install: "claude is not on PATH" }),
+        rt({ name: "pi-1", harness: "pi", state: "needs_login", pending: true }),
       ],
+      harnesses,
     }, at);
     expect(rows.map((r) => [r.name, r.state, r.error])).toEqual([
       ["Codex 1", "waiting for its first login", null],
       ["Claude 1", "failing until t9", "overloaded (t7)"],
       ["Claude 2", "CLI not installed", "claude is not on PATH"],
+      ["Pi 1", "waiting for its first login", null],
     ]);
+    expect(rows.map((r) => r.tool)).toEqual(["Codex", "Claude", "Claude", "Pi"]);
     expect(lastError(rt({ state: "ok", last_failure: { class: "overloaded", at: 7 } }), at)).toBe(null);
   });
 

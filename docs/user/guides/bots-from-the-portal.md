@@ -17,7 +17,7 @@ On **Bots**, press **New bot** (`components/dashboard/new-bot.tsx`): a
 name (lowercase letters, digits and `-`), a project and a runtime, and
 optionally an identity. The runtime list is the node's runtimes, the first
 ready one chosen; with none ready, the runtime step is inside the dialog:
-add Claude or Codex, install its CLI and log in, as on **Runtimes**
+add a runtime of any tool, install its CLI and log in, as on **Runtimes**
 ([Runtimes from the portal](runtimes-from-the-portal.md)), and the dialog
 picks the runtime once it is ready. A bot on a runtime that is not logged
 in yet waits for it. The new bot wakes once

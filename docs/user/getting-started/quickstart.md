@@ -83,8 +83,8 @@ axe task list --all
 axe task log 1       # created, claimed, the agent's notes, done
 ```
 
-To add and log in runtimes from the portal instead (Claude or Codex, the
-CLI installed for you, several logins), give the node a runtime registry
+To add and log in runtimes from the portal instead (Claude, Codex,
+Antigravity, OpenCode or Pi, the CLI installed for you, several logins), give the node a runtime registry
 and restart `axe mono`:
 
 ```sh
@@ -92,7 +92,7 @@ mkdir -p ~/.config/axe/runtimes
 printf '[runtimes]\ndir = "~/.config/axe/runtimes"\n' >> ~/.config/axe/config.toml
 ```
 
-Then **Runtimes** → **Add Claude** or **Add Codex** → **Log in**, or
+Then **Runtimes** → pick the tool → **Add** → its login, or
 `axe runtimes add claude-code` from the terminal
 ([Runtimes from the portal](../guides/runtimes-from-the-portal.md),
 [Runtimes](../concepts/runtimes.md)).

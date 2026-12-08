@@ -51,6 +51,10 @@ async function mockSettings(page: Page, opts: { runtimesReady?: boolean } = {}) 
       { name: "claude-1", harness: "claude-code", state: ready ? "ok" : "needs_login", healthy: ready, logins: [] },
       { name: "codex-1", harness: "codex", state: "needs_login", healthy: false, logins: [] },
     ],
+    harnesses: [
+      { harness: "claude-code", display: "Claude" },
+      { harness: "codex", display: "Codex" },
+    ],
   };
   await page.route(/^http:\/\/axe\.test\/api\/(bots|owner|runtimes)(\/.*)?(\?.*)?$/, async (route) => {
     const req = route.request();

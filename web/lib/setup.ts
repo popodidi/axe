@@ -119,4 +119,4 @@ export function runtimeWaitText(r: SetupStep): string {
 
 /** The prompt's action: connect one, or fix the one that broke. */
 export const runtimeWaitAction = (r: SetupStep) =>
-  r.state === "attention" ? "Fix in Runtimes" : r.state === "blocked" ? "Open Node" : "Connect Claude or Codex";
+  r.state === "attention" ? "Fix in Runtimes" : r.state === "blocked" ? "Open Node" : "Connect a runtime";

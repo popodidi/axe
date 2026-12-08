@@ -33,7 +33,7 @@ describe("progressive setup", () => {
   it("says why work waits for a runtime, and the one action", () => {
     const r = runtimeMissing(fresh)!;
     expect(runtimeWaitText(r)).toBe("Waiting for a runtime:");
-    expect(runtimeWaitAction(r)).toBe("Connect Claude or Codex");
+    expect(runtimeWaitAction(r)).toBe("Connect a runtime");
     const broke = { id: "runtime" as const, state: "attention" as const, detail: "claude-1 needs login" };
     expect(runtimeWaitText(broke)).toBe("Waiting for a runtime: claude-1 needs login.");
     expect(runtimeWaitAction(broke)).toBe("Fix in Runtimes");

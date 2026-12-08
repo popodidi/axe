@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
-import { mockDesk } from "./fixtures";
+import { choose, mockDesk } from "./fixtures";
 
 // The Runtimes view (task 2993): the node's runtimes with state and last
 // error, and their management as portal writes: Add, Log in through the web
@@ -18,11 +18,40 @@ const codexLogins = [
   { method: "device", label: "device code" },
   { method: "api_key", label: "API key" },
 ];
+// The server's harness rows (`harness.rs`) and provider rows (`provider.rs`).
+const HARNESSES = [
+  { harness: "claude-code", display: "Claude" },
+  { harness: "codex", display: "Codex" },
+  { harness: "antigravity", display: "Antigravity" },
+  { harness: "opencode", display: "OpenCode" },
+  { harness: "pi", display: "Pi" },
+];
+const tableProviders = [
+  { id: "deepseek", label: "DeepSeek", custom: false, console: "platform.deepseek.com/api_keys" },
+  { id: "openrouter", label: "OpenRouter", custom: false, console: "openrouter.ai/keys" },
+  { id: "openai", label: "OpenAI", custom: false, console: "platform.openai.com/api-keys" },
+  { id: "anthropic", label: "Anthropic", custom: false, console: "console.anthropic.com" },
+  { id: "google", label: "Google Gemini", custom: false, console: "aistudio.google.com/apikey" },
+  { id: "other", label: "Other", custom: true, console: "" },
+];
+const claudeProviders = [tableProviders[1], tableProviders[0], tableProviders[5]];
+const agyLogins = [{ method: "device", label: "Google sign-in" }];
+/** A new runtime of each harness, as the node reports it once added. */
+const added = (name: string, harness: string): Rt => ({
+  name,
+  harness,
+  state: "needs_login",
+  pending: true,
+  never_logged_in: true,
+  in_use: 0,
+  logins: harness === "codex" ? codexLogins : harness === "antigravity" ? agyLogins : harness === "claude-code" ? claudeLogins : [],
+  login_providers: harness === "opencode" || harness === "pi" ? tableProviders : harness === "claude-code" ? claudeProviders : [],
+});
 
 async function mockRuntimes(page: Page) {
   const calls: { method: string; path: string; body: unknown }[] = [];
   const list: Rt[] = [
-    { name: "claude-1", harness: "claude-code", state: "ok", healthy: true, in_use: 1, meter: "window", logins: claudeLogins },
+    { name: "claude-1", harness: "claude-code", state: "ok", healthy: true, in_use: 1, meter: "window", logins: claudeLogins, login_providers: claudeProviders },
     {
       name: "claude-2",
       harness: "claude-code",
@@ -32,6 +61,7 @@ async function mockRuntimes(page: Page) {
       last_failure: { class: "overloaded", at: Math.floor(Date.now() / 1000) - 60 },
       in_use: 0,
       logins: claudeLogins,
+      login_providers: claudeProviders,
     },
     { name: "codex-1", harness: "codex", state: "needs_login", pending: true, never_logged_in: true, in_use: 0, logins: codexLogins },
   ];
@@ -46,12 +76,15 @@ async function mockRuntimes(page: Page) {
     const path = new URL(req.url()).pathname;
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     if (req.method() === "GET" && path === "/api/runtimes")
-      return reply(route, { managed: true, stale: false, report_age_seconds: 3, runtimes: list, not_installed: [], key: { fingerprint: "SHA256:ab12cd34" } });
+      return reply(route, { managed: true, stale: false, report_age_seconds: 3, runtimes: list, not_installed: ["pi"], harnesses: HARNESSES, key: { fingerprint: "SHA256:ab12cd34" } });
     const body = req.postData() ? JSON.parse(req.postData()!) : null;
     calls.push({ method: req.method(), path, body });
     if (path === "/api/runtimes") {
-      list.push({ name: "codex-2", harness: "codex", state: "needs_login", pending: true, never_logged_in: true, in_use: 0, logins: codexLogins });
-      return reply(route, { runtime: "codex-2", primary_of: null }, 201);
+      const harness = body.harness as string;
+      const prefix = harness === "claude-code" ? "claude" : harness;
+      const name = `${prefix}-${list.filter((r) => r.harness === harness).length + 1}`;
+      list.push(added(name, harness));
+      return reply(route, { runtime: name, primary_of: null }, 201);
     }
     const m = path.match(/^\/api\/runtimes\/([^/]+)(?:\/(\w+))?$/);
     if (m && m[2] === "login" && body.method === "api_key")
@@ -59,8 +92,16 @@ async function mockRuntimes(page: Page) {
         runtime: m[1],
         via: "web",
         text: `Sealed form ready for runtime ${m[1]}: open the sealed form.`,
-        form: { form: FORM, link: `${PAGE}#f=spec.sig`, purpose: `Log in runtime ${m[1]} (codex) with a API key`, fingerprint: "SHA256:ab12cd34", state: "open" },
+        form: { form: FORM, link: `${PAGE}#f=spec.sig`, purpose: `Log in runtime ${m[1]} with a API key`, fingerprint: "SHA256:ab12cd34", state: "open" },
         device: null,
+      });
+    if (m && m[2] === "login" && m[1].startsWith("antigravity"))
+      return reply(route, {
+        runtime: m[1],
+        via: "web",
+        text: "Log in runtime …",
+        form: { form: FORM, link: `${PAGE}#f=code.sig`, purpose: `Log in runtime ${m[1]} with a code`, fingerprint: "SHA256:ab12cd34", state: "open" },
+        device: { url: "https://accounts.google.com/o/oauth2/auth?client_id=agy", code: null, output: "…" },
       });
     if (m && m[2] === "login" && body.method === "device")
       return reply(route, {
@@ -71,8 +112,12 @@ async function mockRuntimes(page: Page) {
         device: { url: "https://auth.openai.com/codex/device", code: "WXYZ-12AB3", output: "…" },
       });
     if (path === `/api/forms/${FORM}/submit`) {
-      const rt = list.find((r) => r.name === "codex-1")!;
+      // The runtime whose login started last turns ok.
+      const last = [...calls].reverse().find((c) => c.path.endsWith("/login"))!;
+      const rt = list.find((r) => r.name === last.path.split("/")[3])!;
+      const provider = (last.body as { provider?: string }).provider;
       Object.assign(rt, { state: "ok", healthy: true, pending: false, never_logged_in: false });
+      if (provider) rt.providers = [{ id: provider, state: "ok" }];
       return reply(route, { form: FORM, state: "delivered", error: null });
     }
     if (m && m[2] === "retry") return reply(route, { runtime: m[1], note: `runtime ${m[1]} retried`, woken: [12] });
@@ -107,10 +152,15 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(row("Claude 1").getByRole("button", { name: "Retry" })).toHaveCount(0);
     await page.screenshot({ path: info.outputPath(`runtimes-${theme}-${width}.png`), fullPage: true });
 
-    // Add Codex.
-    await page.getByRole("button", { name: "Add Codex" }).click();
+    // Add Codex: its login opens once the node reports it.
+    const adder = page.getByRole("group", { name: "Add runtime" });
+    await choose(adder.getByLabel("Tool to add"), "codex");
+    await adder.getByRole("button", { name: "Add Codex" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Added codex-2" })).toBeVisible();
     await expect(row("Codex 2")).toBeVisible();
+    const fresh = page.getByRole("region", { name: "Log in codex-2" });
+    await expect(fresh.getByRole("button", { name: "Device code" })).toBeVisible();
+    await fresh.getByRole("button", { name: "Close" }).click();
 
     // Log in Codex 1 with an API key through the sealed form.
     await row("Codex 1").getByRole("button", { name: "Log in" }).click();
@@ -153,6 +203,82 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
       'POST /api/runtimes/codex-1/login {"method":"device","via":"web"}',
       "POST /api/runtimes/claude-2/retry {}",
       "DELETE /api/runtimes/codex-2 {}",
+    ]);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+}
+
+// Every harness the server lists is in the add control (task 3015), and a
+// per-provider harness (OpenCode) adds and logs in with a provider's key;
+// Antigravity signs in with Google; Claude offers other providers.
+for (const width of [1440, 390]) {
+  test(`runtimes add every harness ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await mockDesk(page);
+    const calls = await mockRuntimes(page);
+    await page.goto("/?server=http://axe.test");
+    await page.getByRole("button", { name: "Runtimes", exact: true }).click();
+    const table = page.getByRole("region", { name: "Runtimes", exact: true });
+    const row = (name: string) => table.getByRole("row").filter({ hasText: name });
+    const adder = page.getByRole("group", { name: "Add runtime" });
+    const picker = adder.getByLabel("Tool to add");
+    await picker.click();
+    const options = page.locator('[role="listbox"] [role="option"]');
+    await expect(options).toHaveText(["Claude", "Codex", "Antigravity", "OpenCode", "Pi (installs the CLI)"]);
+    await page.screenshot({ path: info.outputPath(`runtimes-add-${width}.png`), fullPage: true, animations: "disabled" });
+    await page.keyboard.press("Escape");
+
+    // OpenCode: add, then its login is a provider pick, then that key's form.
+    await choose(picker, "opencode");
+    await adder.getByRole("button", { name: "Add OpenCode" }).click();
+    await expect(row("Opencode 1")).toContainText("waiting for its first login");
+    const panel = page.getByRole("region", { name: "Log in opencode-1" });
+    const providers = panel.getByRole("group", { name: "Provider" });
+    await expect(providers.getByRole("button")).toHaveText(["DeepSeek", "OpenRouter", "OpenAI", "Anthropic", "Google Gemini", "Other…"]);
+    await expect(panel.getByRole("group", { name: "Login method" })).toHaveCount(0);
+    await panel.screenshot({ path: info.outputPath(`runtimes-provider-${width}.png`) });
+    await providers.getByRole("button", { name: "OpenRouter" }).click();
+    await expect(panel).toContainText("Paste your OpenRouter API key in the form.");
+    await expect(panel.getByRole("link", { name: "openrouter.ai/keys" })).toHaveAttribute("href", "https://openrouter.ai/keys");
+    await panel.getByLabel("Sealed reply").fill(`sealed.v1.${FORM}.QUJDRA`);
+    await panel.getByRole("button", { name: "Send to node" }).click();
+    await expect(row("Opencode 1")).toContainText("working");
+    // Working: one more provider.
+    await row("Opencode 1").getByRole("button", { name: "Add provider" }).click();
+    await expect(page.getByRole("region", { name: "Log in opencode-1" }).getByRole("group", { name: "Provider" })).toBeVisible();
+    await page.getByRole("region", { name: "Log in opencode-1" }).getByRole("button", { name: "Close" }).click();
+
+    // Antigravity: the Google sign-in link, then the code in the form.
+    await choose(picker, "antigravity");
+    await adder.getByRole("button", { name: "Add Antigravity" }).click();
+    const agy = page.getByRole("region", { name: "Log in antigravity-1" });
+    await agy.getByRole("button", { name: "Google sign-in" }).click();
+    await expect(agy.getByRole("link", { name: /accounts\.google\.com/ })).toBeVisible();
+    await expect(agy).toContainText("Then paste the code the page shows");
+    await agy.getByRole("button", { name: "Close" }).click();
+
+    // Pi: its CLI is missing, so Add says it installs it.
+    await choose(picker, "pi");
+    await expect(adder.getByLabel("Tool to add")).toContainText("Pi (installs the CLI)");
+    await expect(adder.getByRole("button", { name: "Add Pi" })).toBeVisible();
+
+    // Claude: its own methods, and other providers one step away.
+    await row("Claude 1").getByRole("button", { name: "Re-login" }).click();
+    const claude = page.getByRole("region", { name: "Log in claude-1" });
+    await expect(claude.getByRole("group", { name: "Provider" })).toHaveCount(0);
+    await claude.getByRole("button", { name: "Other provider…" }).click();
+    await expect(claude.getByRole("group", { name: "Provider" }).getByRole("button")).toHaveText(["OpenRouter", "DeepSeek", "Other…"]);
+    await claude.getByRole("button", { name: "Other…" }).click();
+    await expect(claude).toContainText("Give the server's base URL and its API key in the form.");
+
+    expect(calls.map((c) => `${c.method} ${c.path} ${JSON.stringify(c.body)}`)).toEqual([
+      'POST /api/runtimes {"harness":"opencode"}',
+      'POST /api/runtimes/opencode-1/login {"method":"api_key","provider":"openrouter","via":"web"}',
+      `POST /api/forms/${FORM}/submit {"sealed":"sealed.v1.${FORM}.QUJDRA"}`,
+      'POST /api/runtimes {"harness":"antigravity"}',
+      'POST /api/runtimes/antigravity-1/login {"method":"device","via":"web"}',
+      'POST /api/runtimes/claude-1/login {"method":"api_key","provider":"other","via":"web"}',
     ]);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);

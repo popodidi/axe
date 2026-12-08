@@ -78,7 +78,7 @@ test("a pending task waits for a runtime until one is connected", async ({ page 
   await page.goto("/tasks/4?server=http://axe.test");
   const detail = page.getByRole("region", { name: "Task detail" });
   await expect(detail.getByTestId("setup-prompt")).toContainText("Waiting for a runtime:");
-  await expect(detail.getByRole("button", { name: "Connect Claude or Codex" })).toBeVisible();
+  await expect(detail.getByRole("button", { name: "Connect a runtime" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Tasks" }).getByTestId("setup-prompt")).toContainText(
     "Pending tasks are waiting for a runtime.",
   );
@@ -98,7 +98,7 @@ test("a pending task waits for a runtime until one is connected", async ({ page 
   await expect(page.getByRole("region", { name: "Task detail" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Task detail" }).getByTestId("setup-prompt")).toHaveCount(0);
   // Its action opens the Runtimes view.
-  await page.getByRole("region", { name: "Tasks" }).getByRole("button", { name: "Connect Claude or Codex" }).click();
+  await page.getByRole("region", { name: "Tasks" }).getByRole("button", { name: "Connect a runtime" }).click();
   await expect(page).toHaveURL(/\/runtimes(\?|$)/);
 });
 

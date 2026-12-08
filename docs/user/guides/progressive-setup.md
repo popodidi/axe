@@ -66,13 +66,13 @@ started** in the nav opens it again.
 Each surface says what it lacks where you hit it, with the one action:
 
 - A pending task, while no runtime is ready: "Waiting for a runtime:
-  **Connect Claude or Codex**" on the task and above the task list. A
+  **Connect a runtime**" on the task and above the task list. A
   runtime that broke names itself (`claude-1 needs login`) with **Fix in
   Runtimes**. The prompt goes away once a runtime is ready.
 - **Routines**, while no runtime is ready: routines still fire on time, and
   their tasks wait until a runtime is connected.
 - **New bot** with no runtime ready: the runtime step is inside the dialog
-  (add Claude or Codex, install its CLI, log in).
+  (add any tool, install its CLI, log in).
 - A bot with no Telegram channel, or one in error: a line on the bot
   pointing to its **Settings** tab; the bot keeps working through the
   portal and the CLI.

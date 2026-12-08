@@ -172,7 +172,7 @@ pub fn readiness(inputs: &Inputs, dismissed: Vec<String>) -> Setup {
     } else {
         let detail = match shown.first() {
             Some(r) => why_not(r),
-            None => "connect Claude or Codex".into(),
+            None => format!("connect {}", crate::runtime_views::tools()),
         };
         Step {
             unlocks: runtime_unlocks,

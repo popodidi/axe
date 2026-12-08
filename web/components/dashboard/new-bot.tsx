@@ -77,7 +77,7 @@ export function NewBot({
           <Alert>
             {choices.length
               ? "No runtime is ready yet: log one in here, or create the bot now and it waits until one is."
-              : "No runtime yet: a bot needs one to run. Add Claude or Codex here."}{" "}
+              : "No runtime yet: a bot needs one to run. Add one here."}{" "}
             <Button variant="link" onClick={onOpenRuntimes}>
               Open Runtimes
             </Button>

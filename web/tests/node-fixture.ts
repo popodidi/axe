@@ -100,6 +100,10 @@ export const runtimesView = {
       meter: "spend", out_of_credit: true, spend_7d: 12 },
     { name: "codex-1", harness: "codex", state: "ok", healthy: true, in_use: 0, meter: "none", out_of_credit: false },
   ],
+  harnesses: [
+    { harness: "claude-code", display: "Claude" },
+    { harness: "codex", display: "Codex" },
+  ],
 };
 
 /** The desk plus `GET /api/node/metrics` and `GET /api/runtimes`; returns the ranges requested. */
