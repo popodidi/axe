@@ -30,6 +30,12 @@ rights as the doc read; `server.rs`, `doc_download`). An older
 `<public_url>/doc?path=<path>` link redirects there (308). `axe doc set` prints it under the version line, `axe doc
 show <path> --link` prints only it, `/api/docs` replies carry it as `url`, and
 board `doc:` refs use it. It needs `[blobs] public_url`.
+The page and the dashboard render Markdown sanitized (GFM, highlighted
+code) and draw ` ```mermaid ` fences as diagrams in the portal's light or
+dark theme (`web/components/ui/mermaid-diagram.tsx`). Mermaid loads only
+when a diagram is shown, runs with `securityLevel: "strict"` and SVG text
+labels, and a fence that does not parse stays a code block with an error
+line.
 Back the repository up with git (`git clone --mirror`); `axe backup` covers
 the database only.
 

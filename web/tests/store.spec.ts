@@ -52,6 +52,28 @@ const longDoc = [
 
 // One stored doc of each kind the doc page renders.
 const typedDocs: Record<string, string> = {
+  // Mermaid fences: a flowchart, a label that tries script injection, and one
+  // that does not parse.
+  "research/diagrams.md": [
+    "# Diagrams",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  A[Ingest] --> B[Digest]:::ok",
+    "  classDef ok fill:#d8f0dc",
+    "```",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    '  X["<img src=x onerror=\'document.body.dataset.pwned=1\'><script>document.body.dataset.pwned=2</script>Safe"] --> Y',
+    "```",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  A --> --> ((",
+    "```",
+    "",
+  ].join("\n"),
   "research/report.html": [
     "<!doctype html><html><head><title>Report</title></head><body>",
     "<h1>HTML report</h1><p>See <a href='https://example.com/'>out</a>",
@@ -1268,4 +1290,83 @@ test("Export downloads a doc's stored file from the doc page and the store", asy
     `harvis/docs/reference/brand-guide.md@${"c".repeat(40)}`,
     `harvis/docs/reference/brand-guide.md@${"c".repeat(40)}`,
   ]);
+});
+
+// The JS chunks a page loads.
+async function scripts(page: Page, path: string, ready: (p: Page) => Promise<void>) {
+  const urls: string[] = [];
+  page.on("request", (r) => {
+    if (r.resourceType() === "script") urls.push(new URL(r.url()).pathname);
+  });
+  await mockStore(page, true);
+  await page.goto(path);
+  await ready(page);
+  return urls;
+}
+
+test("Mermaid loads only on a doc with a diagram", async ({ browser }) => {
+  const plain = await browser.newPage();
+  const without = await scripts(plain, "/d/harvis/docs/reference/brand-guide.md?server=http://axe.test", (p) =>
+    expect(p.locator("article")).toContainText("Group with"),
+  );
+  const diagrams = await browser.newPage();
+  const withMermaid = await scripts(diagrams, "/d/research/diagrams.md?server=http://axe.test", (p) =>
+    expect(p.locator('[data-mermaid="rendered"]')).toHaveCount(2),
+  );
+  const extra = withMermaid.filter((u) => !without.includes(u));
+  expect(extra.length).toBeGreaterThan(0);
+  await plain.close();
+  await diagrams.close();
+});
+
+test("the doc page draws Mermaid fences in the theme, safely, with a fallback", async ({ page }) => {
+  await mockStore(page, true);
+  await page.goto("/d/research/diagrams.md?server=http://axe.test");
+  const body = page.locator("article");
+  const drawn = body.locator('[data-mermaid="rendered"]');
+  await expect(drawn).toHaveCount(2);
+  await expect(drawn.first().locator("svg")).toBeVisible();
+  await expect(drawn.first()).toContainText("Ingest");
+  await expect(drawn.first()).toContainText("Digest");
+  // The injected label is text: no element ran, no script or handler kept.
+  await expect(drawn.nth(1)).toContainText("Safe");
+  expect(await page.evaluate(() => document.body.dataset.pwned)).toBeUndefined();
+  expect(await drawn.nth(1).locator("script, img, foreignObject").count()).toBe(0);
+  expect(
+    await drawn.nth(1).evaluate((e) =>
+      [...e.querySelectorAll("*")].flatMap((n) => [...n.attributes].map((a) => a.name)),
+    ),
+  ).not.toContainEqual(expect.stringMatching(/^on/));
+  // A fence that does not parse stays a code block with an error line.
+  const failed = body.locator('[data-mermaid="error"]');
+  await expect(failed.locator("pre")).toContainText("A --> --> ((");
+  await expect(failed.getByRole("note")).toContainText("Diagram not rendered");
+
+  // Node fill follows the portal tokens and redraws on the theme switch.
+  const fill = () =>
+    drawn.first().locator(".node rect, .node polygon").first().evaluate((e) => getComputedStyle(e).fill);
+  const token = (name: string) =>
+    page.evaluate((n) => {
+      const el = document.createElement("div");
+      el.style.color = `var(${n})`;
+      document.body.append(el);
+      const c = getComputedStyle(el).color;
+      el.remove();
+      return c;
+    }, name);
+  const dark = await token("--surface-2");
+  expect(await fill()).toBe(dark);
+  await page.getByRole("button", { name: "Light theme" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  const light = await token("--surface-2");
+  expect(light).not.toBe(dark);
+  await expect.poll(fill).toBe(light);
+  // A node the source fills light keeps a dark label in the light theme...
+  const digest = () =>
+    drawn.first().locator(".node", { hasText: "Digest" }).locator("text").first().evaluate((e) => getComputedStyle(e).fill);
+  expect(await digest()).toBe(await token("--text-primary"));
+  // ...and in the dark theme, where the theme's text is light.
+  await page.getByRole("button", { name: "Light theme" }).click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
+  await expect.poll(digest).toBe(await token("--bg"));
 });

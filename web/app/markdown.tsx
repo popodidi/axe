@@ -2,8 +2,20 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
 import rehypeHighlight from "rehype-highlight";
-import { CodeBlock, Prose, Table } from "../components/ui";
+import type { Element, ElementContent } from "hast";
+import { CodeBlock, MermaidDiagram, Prose, Table } from "../components/ui";
 import { rehypeHeadingIds } from "../lib/doc-toc";
+// The source of a ```mermaid fence (`<pre><code class="language-mermaid">`,
+// after sanitizing), or undefined for any other block.
+function mermaidSource(pre: Element | undefined): string | undefined {
+  const code = pre?.children[0];
+  if (code?.type !== "element" || code.tagName !== "code") return undefined;
+  const cls = code.properties.className;
+  if (!(Array.isArray(cls) && cls.includes("language-mermaid"))) return undefined;
+  const text = (n: ElementContent): string =>
+    n.type === "text" ? n.value : n.type === "element" ? n.children.map(text).join("") : "";
+  return text(code).replace(/\n$/, "");
+}
 export default function Markdown({
   body,
   compact = false,
@@ -39,7 +51,14 @@ export default function Markdown({
               </a>
             ),
           table: ({ node, ...props }) => <Table {...props} />,
-          pre: ({ node, ...props }) => <CodeBlock {...props} />,
+          pre: ({ node, ...props }) => {
+            const mermaid = mermaidSource(node);
+            return mermaid === undefined ? (
+              <CodeBlock {...props} />
+            ) : (
+              <MermaidDiagram source={mermaid} />
+            );
+          },
         }}
       >
         {body}

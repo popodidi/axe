@@ -14,3 +14,4 @@ export { cx } from "./cx";
 export { TocRail, TocFold, useHeadings, useScrollSpy } from "./toc";
 export { ThemeToggle } from "./theme-toggle";
 export { Wordmark } from "./wordmark";
+export { MermaidDiagram } from "./mermaid-diagram";

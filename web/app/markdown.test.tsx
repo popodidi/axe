@@ -20,4 +20,13 @@ describe("task context Markdown", () => {
     expect(html).not.toContain("<script>");
     expect(html).not.toContain('href="javascript:');
   });
+  it("keeps a mermaid fence as sanitized code until the browser draws it", () => {
+    const html = renderToStaticMarkup(
+      <Markdown body={'```mermaid\nflowchart LR\n  A["<script>x</script>"] --> B\n```'} />,
+    );
+    expect(html).toContain('data-mermaid="pending"');
+    expect(html).toContain('<code class="language-mermaid">flowchart LR');
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("hljs");
+  });
 });

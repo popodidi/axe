@@ -1,0 +1,15 @@
+/* A Mermaid diagram: on the page, no frame; wide ones scroll sideways. */
+.diagram {
+  overflow-x: auto;
+  text-align: center;
+}
+
+.diagram svg {
+  height: auto;
+}
+
+.error {
+  margin-top: var(--space-half);
+  font-size: var(--text-caption);
+  color: var(--status-danger);
+}
