@@ -691,6 +691,9 @@ fn the_heartbeat_carries_state_and_quota_but_no_login_or_secret() {
         // The login methods the portal offers (`{method, label}` from the
         // harness table, task 2993): names, never a credential.
         "logins",
+        // The providers whose key it takes (`{id, label, custom, console}`
+        // from the provider table, task 3015): names and sites, never a key.
+        "login_providers",
     ];
     for r in list {
         let mut got: Vec<&str> = r.as_object().unwrap().keys().map(|k| k.as_str()).collect();

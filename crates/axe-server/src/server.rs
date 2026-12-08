@@ -500,7 +500,9 @@ fn with_logins(view: &mut serde_json::Value) {
         providers.sort_by_key(|p| p.custom);
         let providers: Vec<serde_json::Value> = providers
             .into_iter()
-            .map(|p| json!({"id": p.id, "label": p.label, "custom": p.custom, "console": p.console}))
+            .map(
+                |p| json!({"id": p.id, "label": p.label, "custom": p.custom, "console": p.console}),
+            )
             .collect();
         r["logins"] = json!(logins);
         r["login_providers"] = json!(providers);

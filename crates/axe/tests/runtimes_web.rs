@@ -480,7 +480,14 @@ fn a_portal_session_adds_and_logs_in_every_harness() {
         assert_eq!(r["logins"], json!([]), "{r}");
         assert_eq!(
             ids(&r),
-            ["deepseek", "openrouter", "openai", "anthropic", "google", "other"],
+            [
+                "deepseek",
+                "openrouter",
+                "openai",
+                "anthropic",
+                "google",
+                "other"
+            ],
             "{r}"
         );
         let other = &r["login_providers"][5];
@@ -527,7 +534,10 @@ fn a_portal_session_adds_and_logs_in_every_harness() {
     );
     assert_eq!(status, 400, "{v}");
     assert!(
-        v["error"].as_str().unwrap().contains("logs in per provider"),
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("logs in per provider"),
         "{v}"
     );
 
