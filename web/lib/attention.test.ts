@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { attentionPath, botBars, kindBars, ratingBars, type AttentionStats } from "./attention";
+import {
+  attentionPath,
+  botBars,
+  heatOpacity,
+  heatRange,
+  hourSpan,
+  kindBars,
+  ratingBars,
+  type AttentionStats,
+} from "./attention";
 
 const t = (interactions: number) => ({ interactions, kinds: {}, asks: 0, ratings: {} });
 const stats: AttentionStats = {
@@ -22,7 +31,7 @@ const stats: AttentionStats = {
 describe("attention view helpers", () => {
   it("asks for the aggregate with the range, step, zone and bot", () => {
     expect(attentionPath({ start: 0, end: 86400000 }, 1, "Asia/Taipei", "a b")).toBe(
-      "/api/stats/attention?since=1970-01-01T00%3A00%3A00Z&until=1970-01-02T00%3A00%3A00Z&step_days=1&tz=Asia%2FTaipei&bot=a%20b",
+      "/api/stats/attention?since=1970-01-01T00%3A00%3A00Z&until=1970-01-02T00%3A00%3A00Z&step_days=1&tz=Asia%2FTaipei&bot=a%20b&heatmap_days=14",
     );
   });
   it("stacks bots busiest first and folds the rest into other", () => {
@@ -41,5 +50,23 @@ describe("attention view helpers", () => {
     expect(kindBars(stats, 0).groups).toEqual(["Messages", "Button presses"]);
     expect(ratingBars(stats, 0).groups).toEqual(["Needed", "Avoidable", "Unrated"]);
     expect(ratingBars(stats, 0).buckets[1].counts).toEqual([0, 0, 1]);
+  });
+  it("scales heatmap cells from the lowest to the highest non-zero count", () => {
+    const grid = [
+      [0, 2, 0],
+      [5, 0, 1],
+    ];
+    const range = heatRange(grid);
+    expect(range).toEqual({ min: 1, max: 5 });
+    expect(heatOpacity(0, range)).toBe(0);
+    expect(heatOpacity(1, range)).toBeCloseTo(0.2);
+    expect(heatOpacity(5, range)).toBe(1);
+    expect(heatOpacity(3, range)).toBeCloseTo(0.6);
+    expect(heatRange([[0, 0]])).toBeNull();
+    expect(heatOpacity(4, { min: 4, max: 4 })).toBe(1);
+  });
+  it("names an hour cell by its local span", () => {
+    expect(hourSpan(0)).toBe("00:00–01:00");
+    expect(hourSpan(23)).toBe("23:00–00:00");
   });
 });

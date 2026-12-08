@@ -38,7 +38,23 @@ const stats = {
   },
   goals: [{ name: "rake-funbet", project: "rake", spent: 6, week: 10 }],
   bot_options: ["axe-os", "no bot", "tn-cos"],
+  heatmap: {
+    days: Array.from({ length: 14 }, (_, i) =>
+      new Date(Date.UTC(2026, 10, 25 + i)).toISOString().slice(0, 10),
+    ),
+    // Owner: 22 at 2026-12-08 14:00, 1 at 2026-12-07 03:00.
+    owner: grid({ 13: { 14: 22 }, 12: { 3: 1 } }),
+    // Runs: 23 at 2026-12-08 00:00, 2 at 2026-11-25 23:00.
+    runs: grid({ 13: { 0: 23 }, 0: { 23: 2 } }),
+  },
 };
+
+/** 14 days of 24 hours, zero but for `set[day][hour]`. */
+function grid(set: Record<number, Record<number, number>>) {
+  return Array.from({ length: 14 }, (_, d) =>
+    Array.from({ length: 24 }, (_, h) => set[d]?.[h] ?? 0),
+  );
+}
 
 async function mockAttention(page: Page, body: object = stats) {
   const requests: string[] = [];
@@ -78,6 +94,7 @@ test("shows owner attention from one request, with no actions or commands", asyn
   const q = new URL(requests[0]).searchParams;
   expect(q.get("step_days")).toBe("1");
   expect(q.get("tz")).toBeTruthy();
+  expect(q.get("heatmap_days")).toBe("14");
   // Read-only: no action buttons and no CLI hints in the view.
   const view = page.locator("#list-pane");
   await expect(view.getByText(/\baxe (task|ask|bot|goal)\b/)).toHaveCount(0);
@@ -119,4 +136,75 @@ test("says so when the period has no attention", async ({ page }) => {
   await mockAttention(page, empty);
   await page.goto("/?server=http://axe.test&view=attention");
   await expect(page.getByText("No interactions or asks in this period.")).toBeVisible();
+  // The heatmaps cover the last 14 days, whatever the period.
+  await expect(
+    page.getByRole("figure", { name: "Runs by start hour", exact: true }),
+  ).toBeVisible();
+});
+
+test("heatmaps show day by hour with a min-max scale and a tooltip per cell", async ({ page }) => {
+  await mockAttention(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/?server=http://axe.test&view=attention");
+  const section = page.getByRole("region", { name: "By hour of day" });
+  const owner = section.getByRole("figure", { name: "Owner activity by hour of day", exact: true });
+  const runs = section.getByRole("figure", { name: "Runs by start hour", exact: true });
+  await expect(owner).toBeVisible();
+  // Hours in the viewer's zone (the browser tests run in UTC), last 14 days.
+  await expect(owner).toContainText("Last 14 days, hours in UTC");
+  // Day on x (every other day labelled, ending today), hour 0-23 on y.
+  await expect(owner).toContainText("12-08");
+  await expect(owner).toContainText("11-26");
+  expect(await owner.locator("rect[data-cell]").count()).toBe(14 * 24);
+  // The scale names the lowest and highest non-zero count.
+  await expect(owner.getByLabel("Color scale")).toHaveText(/^1.*22.*interactions per hour$/);
+  await expect(runs.getByLabel("Color scale")).toHaveText(/^2.*23.*runs per hour$/);
+  // Cell colour: empty cells are blank, the busiest is full strength.
+  await expect(owner.locator('rect[data-cell="2026-12-08 14"]')).toHaveAttribute("fill-opacity", "1");
+  await expect(owner.locator('rect[data-cell="2026-12-07 3"]')).toHaveAttribute("fill-opacity", "0.2");
+  await expect(owner.locator('rect[data-cell="2026-12-07 4"]')).not.toHaveAttribute("fill-opacity");
+  // Hovering a cell names its day, hour and count; hour 23 is the top row.
+  const cells = owner.getByRole("img");
+  const box = (await cells.boundingBox())!;
+  await page.mouse.move(box.x + (13.5 / 14) * box.width, box.y + ((23 - 14 + 0.5) / 24) * box.height);
+  await expect(owner).toContainText("Tue, Dec 8, 14:00–15:00");
+  await expect(owner).toContainText("22 interactions");
+  // Arrow keys move the inspected cell.
+  await cells.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(owner).toContainText("Tue, Dec 8, 13:00–14:00");
+  await expect(owner).toContainText("0 interactions");
+  // Exact counts are in text for assistive technology.
+  await expect(runs.locator("ul li")).toHaveText([
+    "Wed, Nov 25, 23:00–00:00: 2 runs",
+    "Tue, Dec 8, 00:00–01:00: 23 runs",
+  ]);
+  // Side by side on a desktop.
+  const a = (await owner.boundingBox())!;
+  const b = (await runs.boundingBox())!;
+  expect(Math.abs(a.y - b.y)).toBeLessThan(2);
+  expect(b.x).toBeGreaterThan(a.x + a.width - 1);
+  // Read-only: no buttons in the section.
+  await expect(section.getByRole("button")).toHaveCount(0);
+});
+
+test("heatmaps stack on a phone", async ({ page }) => {
+  await mockAttention(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?server=http://axe.test&view=attention");
+  const section = page.getByRole("region", { name: "By hour of day" });
+  const owner = section.getByRole("figure", { name: "Owner activity by hour of day", exact: true });
+  const runs = section.getByRole("figure", { name: "Runs by start hour", exact: true });
+  await runs.scrollIntoViewIfNeeded();
+  const a = (await owner.boundingBox())!;
+  const b = (await runs.boundingBox())!;
+  expect(b.y).toBeGreaterThanOrEqual(a.y + a.height);
+  expect(Math.abs(a.x - b.x)).toBeLessThan(2);
+  // Nothing overflows the phone width.
+  expect(a.x + a.width).toBeLessThanOrEqual(390);
+  // A tap shows the cell's tooltip.
+  const cells = owner.getByRole("img");
+  const box = (await cells.boundingBox())!;
+  await page.mouse.click(box.x + (13.5 / 14) * box.width, box.y + ((23 - 14 + 0.5) / 24) * box.height);
+  await expect(owner).toContainText("22 interactions");
 });

@@ -6,9 +6,11 @@ import {
   botBars,
   botRows,
   count,
+  HEATMAP_DAYS,
   kindBars,
   percent,
   ratingBars,
+  type AttentionHeatmap,
   type AttentionStats,
   type Bars,
 } from "../../lib/attention";
@@ -33,6 +35,8 @@ import {
   Th,
 } from "../ui";
 import { BarChart } from "./stats-charts";
+import { Heatmap } from "./heatmap";
+import heat from "./heatmap.module.css";
 import styles from "./stats.module.css";
 import own from "./cost.module.css";
 
@@ -124,6 +128,38 @@ function Budgets({ goals }: { goals: AttentionStats["goals"] }) {
         </tbody>
       </Table>
     </Panel>
+  );
+}
+
+/** When activity happens: the last two weeks by local hour, whatever the period. */
+function ByHour({ heatmap }: { heatmap: AttentionHeatmap }) {
+  const subtitle = `Last ${HEATMAP_DAYS} days, hours in ${timeZone()}`;
+  return (
+    <section aria-label="By hour of day" className={own.section}>
+      <h2 className={own.sectionTitle}>By hour of day</h2>
+      <div className={heat.pair}>
+        <Panel>
+          <Heatmap
+            title="Owner activity by hour of day"
+            subtitle={subtitle}
+            days={heatmap.days}
+            grid={heatmap.owner}
+            unit={["interaction", "interactions"]}
+            slot={0}
+          />
+        </Panel>
+        <Panel>
+          <Heatmap
+            title="Runs by start hour"
+            subtitle={`${subtitle}; task and bot runs`}
+            days={heatmap.days}
+            grid={heatmap.runs}
+            unit={["run", "runs"]}
+            slot={1}
+          />
+        </Panel>
+      </div>
+    </section>
   );
 }
 
@@ -317,6 +353,7 @@ export function Attention({
           </section>
         </>
       )}
+      {!range.error && !current?.error && stats?.heatmap && <ByHour heatmap={stats.heatmap} />}
     </div>
   );
 }

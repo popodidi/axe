@@ -31,7 +31,20 @@ export type AttentionStats = {
   series?: { step_days: number; buckets: AttentionBucket[] };
   goals: { name: string; project: string; spent: number; week: number }[];
   bot_options: string[];
+  /** Present when asked with `heatmap_days`. */
+  heatmap?: AttentionHeatmap;
 };
+/** Counts per local day and hour of day, the last days up to now. */
+export type AttentionHeatmap = {
+  /** Local dates (`YYYY-MM-DD`), oldest first, ending today. */
+  days: string[];
+  /** Per day, the owner's interactions per local hour 0-23. */
+  owner: number[][];
+  /** Per day, task and bot runs started per local hour 0-23. */
+  runs: number[][];
+};
+/** The heatmaps cover the last two weeks, whatever the period. */
+export const HEATMAP_DAYS = 14;
 
 export const attentionKinds = [
   { key: "message", label: "Messages" },
@@ -61,7 +74,8 @@ export const attentionPath = (
   `&until=${encodeURIComponent(seconds(range.end))}` +
   `&step_days=${stepDays}` +
   (tz ? `&tz=${encodeURIComponent(tz)}` : "") +
-  (bot ? `&bot=${encodeURIComponent(bot)}` : "");
+  (bot ? `&bot=${encodeURIComponent(bot)}` : "") +
+  `&heatmap_days=${HEATMAP_DAYS}`;
 
 export type Bars = {
   groups: string[];
@@ -138,3 +152,20 @@ export const botRows = (stats: AttentionStats) =>
 export const count = (n: number) => n.toLocaleString("en-US");
 export const percent = (part: number, whole: number) =>
   whole > 0 ? `${Math.round((part / whole) * 100)}%` : "–";
+
+/** The lowest and highest non-zero cell; null when every cell is zero. */
+export function heatRange(grid: number[][]) {
+  const counts = grid.flat().filter((n) => n > 0);
+  return counts.length ? { min: Math.min(...counts), max: Math.max(...counts) } : null;
+}
+
+/** A cell's fill opacity: none for zero, then linear from faint (min) to full (max). */
+export function heatOpacity(n: number, range: { min: number; max: number } | null) {
+  if (n <= 0 || !range) return 0;
+  if (range.max === range.min) return 1;
+  return 0.2 + (0.8 * (n - range.min)) / (range.max - range.min);
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+/** The local hour `h` as a span, e.g. `14:00–15:00`. */
+export const hourSpan = (h: number) => `${pad2(h)}:00–${pad2((h + 1) % 24)}:00`;

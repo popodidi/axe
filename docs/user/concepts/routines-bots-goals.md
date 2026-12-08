@@ -154,6 +154,16 @@ and each active goal's weekly attention budget. Nothing new is stored: it
 reads the message log, the asks and the task events
 (`attention::stats`, `GET /api/stats/attention?since&until&step_days&tz&bot`).
 
+Below them, two heatmaps show when activity happens over the last 14 days,
+whatever the period: "Owner activity by hour of day" counts the same owner
+interactions and "Runs by start hour" counts every task and bot run by its
+start (with the bot filter, that bot's runs and the runs of tasks it owns).
+Each has the local day across and the local hour 0-23 up, a color scale from
+the lowest to the highest non-zero count, and each cell's day, hour and count
+on hover, tap or arrow keys. The request adds `heatmap_days=14` (1-90 local
+days ending today in `tz`); the reply's `heatmap` holds `days` and, per day,
+24 hourly counts in `owner` and `runs`.
+
 Every dashboard chart with a time axis (Cost, Attention, Stats, a bot's Stats
 tab, Node) labels and buckets time in the viewer's browser time zone: a day runs from
 local midnight to local midnight, and custom From/To dates are local dates.

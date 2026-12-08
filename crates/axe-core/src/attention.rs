@@ -15,6 +15,9 @@
 //! bots asked of the owner, split by the owner's rating into needed,
 //! avoidable (`could_decide`, `should_not_exist`) and unrated. Weekly goal
 //! attention budgets come from [`crate::goal`].
+//!
+//! The activity heatmaps (task 2934) count the same interactions, and every
+//! task and bot run by its start, per local calendar day and hour of day.
 use std::collections::BTreeMap;
 
 use anyhow::{bail, Result};
@@ -28,6 +31,8 @@ use crate::bot::{epoch_of, ts};
 pub const KINDS: [&str; 5] = ["message", "voice", "press", "reaction", "approval"];
 /// Ask rating groups, in display order.
 pub const RATINGS: [&str; 3] = ["needed", "avoidable", "unrated"];
+/// The most local days a heatmap spans.
+pub const MAX_HEATMAP_DAYS: i64 = 90;
 /// The bot key of an approval or ask with no bot (a task no bot owns).
 pub const NO_BOT: &str = crate::usage::NO_BOT;
 
@@ -108,6 +113,21 @@ pub struct Stats {
     pub goals: Vec<GoalBudget>,
     /// Every bot with an interaction or ask in the period, for the filter.
     pub bot_options: Vec<String>,
+    /// Present when asked with `heatmap_days`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heatmap: Option<Heatmap>,
+}
+
+/// Activity per local calendar day and hour of day over the last days up to
+/// now, whatever the period: the owner's interactions and runs by start.
+#[derive(Debug, Default, Clone, Serialize, PartialEq)]
+pub struct Heatmap {
+    /// Local dates (`YYYY-MM-DD`), oldest first, ending today.
+    pub days: Vec<String>,
+    /// Per day, interactions per local hour 0-23.
+    pub owner: Vec<[u64; 24]>,
+    /// Per day, task and bot runs started per local hour 0-23.
+    pub runs: Vec<[u64; 24]>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, PartialEq)]
@@ -127,8 +147,10 @@ pub struct Query<'a> {
     pub owner: Option<i64>,
     /// Only this bot (interactions and asks).
     pub bot: Option<&'a str>,
-    /// Now, for the goal budgets' 7-day window.
+    /// Now, for the goal budgets' 7-day window and the heatmap's last day.
     pub now: i64,
+    /// Local calendar days of the heatmap, ending today; none when `None`.
+    pub heatmap_days: Option<i64>,
 }
 
 /// One counted interaction: when, which bot, which kind.
@@ -261,6 +283,10 @@ pub fn stats(conn: &Connection, q: &Query) -> Result<Stats> {
     out.needed_share = (all > 0).then(|| rated("needed") as f64 / all as f64);
     out.bot_options = out.bots.keys().cloned().collect();
     out.series = q.step_days.map(|step_days| Series { step_days, buckets });
+    out.heatmap = q
+        .heatmap_days
+        .map(|days| heatmap(conn, q, days, tz))
+        .transpose()?;
     let spent = crate::goal::attention(conn, q.now - 7 * 86_400, q.now + 1)?;
     out.goals = crate::goal::list(conn, None, Some("active"))?
         .into_iter()
@@ -274,6 +300,70 @@ pub fn stats(conn: &Connection, q: &Query) -> Result<Stats> {
             })
         })
         .collect();
+    Ok(out)
+}
+
+/// Start times of task and bot runs in `[since, until)`; with `bot`, only
+/// that bot's runs and runs of tasks it owns.
+fn run_starts(conn: &Connection, since: i64, until: i64, bot: Option<&str>) -> Result<Vec<i64>> {
+    let mut out = Vec::new();
+    // `started_at` is fixed-width UTC, so string bounds select the window.
+    for sql in [
+        "SELECT r.started_at FROM runs r JOIN tasks t ON t.id=r.task_id
+         WHERE r.started_at >= ?1 AND r.started_at < ?2
+           AND (?3 IS NULL OR t.owner='bot:'||?3)",
+        "SELECT r.started_at FROM bot_runs r JOIN bots b ON b.id=r.bot_id
+         WHERE r.started_at >= ?1 AND r.started_at < ?2
+           AND (?3 IS NULL OR b.name=?3)",
+    ] {
+        let mut stmt = conn.prepare(sql)?;
+        let mut rows = stmt.query(params![ts(since), ts(until), bot])?;
+        while let Some(r) = rows.next()? {
+            out.extend(epoch_of(&r.get::<_, String>(0)?));
+        }
+    }
+    Ok(out)
+}
+
+/// The heatmap over the `days` local dates in `tz` ending with today's.
+fn heatmap(conn: &Connection, q: &Query, days: i64, tz: Tz) -> Result<Heatmap> {
+    use chrono::{Days, Timelike};
+    let local = |t: i64| chrono::DateTime::from_timestamp(t, 0).map(|d| d.with_timezone(&tz));
+    let Some(today) = local(q.now).map(|d| d.date_naive()) else {
+        bail!("now out of range");
+    };
+    let dates: Vec<chrono::NaiveDate> = (0..days.max(1) as u64)
+        .rev()
+        .filter_map(|i| today.checked_sub_days(Days::new(i)))
+        .collect();
+    let mut out = Heatmap {
+        days: dates.iter().map(|d| d.to_string()).collect(),
+        owner: vec![[0; 24]; dates.len()],
+        runs: vec![[0; 24]; dates.len()],
+    };
+    // A UTC window wide enough for any offset; local dates pick the cells.
+    let since = dates[0].and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp() - 86_400;
+    let until = q.now + 1;
+    let cell = |t: i64| {
+        let d = local(t)?;
+        let day = dates.binary_search(&d.date_naive()).ok()?;
+        Some((day, d.hour() as usize))
+    };
+    let window = Query {
+        since,
+        until,
+        ..q.clone()
+    };
+    for e in interactions(conn, &window)? {
+        if let Some((d, h)) = cell(e.at) {
+            out.owner[d][h] += 1;
+        }
+    }
+    for t in run_starts(conn, since, until, q.bot)? {
+        if let Some((d, h)) = cell(t) {
+            out.runs[d][h] += 1;
+        }
+    }
     Ok(out)
 }
 

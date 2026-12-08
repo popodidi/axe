@@ -2808,6 +2808,15 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 owner: st.cfg.telegram.as_ref().map(|t| t.owner_user_id),
                 bot: req.query("bot").filter(|b| !b.is_empty()),
                 now,
+                heatmap_days: match req.query("heatmap_days") {
+                    None => None,
+                    Some(s) => Some(
+                        s.parse::<i64>()
+                            .ok()
+                            .filter(|d| (1..=crate::attention::MAX_HEATMAP_DAYS).contains(d))
+                            .ok_or_else(|| HttpError(400, format!("invalid heatmap_days: {s}")))?,
+                    ),
+                },
             };
             ok(200, &crate::attention::stats(&st.conn(), &query)?)
         }

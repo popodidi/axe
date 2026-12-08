@@ -1,6 +1,7 @@
 //! Owner attention (`attention.rs`, the portal's Attention view): each kind
 //! of owner interaction, asks by rating, the time range and buckets, the bot
-//! filter, goal attention budgets and `GET /api/stats/attention`.
+//! filter, goal attention budgets, the activity heatmaps (local day and hour
+//! boundaries) and `GET /api/stats/attention`.
 mod common;
 
 use axe::ask;
@@ -93,6 +94,7 @@ fn query(since: i64, until: i64) -> Query<'static> {
         owner: Some(OWNER),
         bot: None,
         now: now(),
+        heatmap_days: None,
     }
 }
 
@@ -222,6 +224,147 @@ fn lists_active_goals_with_an_attention_budget() {
     );
 }
 
+/// A run started at `at`: of bot `bot`, or of a task owned by `owner`.
+fn run(c: &mut Connection, bot: Option<&str>, owner: Option<&str>, at: i64) {
+    if let Some(b) = bot {
+        c.execute(
+            "INSERT INTO bot_runs (bot_id, agent, mode, claim, dispatcher, generation, started_at)
+             SELECT id, 'fake', 'new', 'c', 'd', 'g', ?2 FROM bots WHERE name=?1",
+            rusqlite::params![b, ts(at)],
+        )
+        .unwrap();
+        return;
+    }
+    let t = NewTask {
+        agent: None,
+        project: "p",
+        title: "t",
+        detail: "",
+        state: "pending",
+    };
+    let id = db::add_task(c, &human(), &t).unwrap();
+    if owner.is_some() {
+        let ch = Changes {
+            owner: owner.map(Into::into),
+            ..Default::default()
+        };
+        db::set_task(c, &human(), id, &ch).unwrap();
+    }
+    c.execute(
+        "INSERT INTO runs (task_id, project, agent, mode, claim, started_at, log_path)
+         VALUES (?1, 'p', 'fake', 'new', 'c', ?2, '')",
+        rusqlite::params![id, ts(at)],
+    )
+    .unwrap();
+}
+
+/// Epoch seconds of a UTC `YYYY-MM-DDTHH:MM:SSZ`.
+fn at(s: &str) -> i64 {
+    bot::epoch_of(s).unwrap()
+}
+
+/// The (day, hour) cells with a count, as `(date, hour, count)`.
+fn cells(days: &[String], grid: &[[u64; 24]]) -> Vec<(String, usize, u64)> {
+    let mut out = Vec::new();
+    for (d, row) in grid.iter().enumerate() {
+        for (h, n) in row.iter().enumerate() {
+            if *n > 0 {
+                out.push((days[d].clone(), h, *n));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn heatmap_buckets_by_local_day_and_hour() {
+    let (_d, mut c) = setup();
+    // 11:00 on 2026-12-08 in Taipei (UTC+8), so the 14 days start 2026-11-25.
+    let now = at("2026-12-08T03:00:00Z");
+    let msgs = [
+        ("2026-11-24T15:59:59Z", OWNER, "text"), // Taipei 11-24 23:59: before the window
+        ("2026-11-24T16:00:00Z", OWNER, "text"), // Taipei 11-25 00:00: first cell
+        ("2026-12-07T15:59:59Z", OWNER, "button"), // Taipei 12-07 23:59
+        ("2026-12-07T16:00:00Z", OWNER, "voice"), // Taipei 12-08 00:00
+        ("2026-12-07T16:30:00Z", OWNER, "edit"), // an edit: not counted
+        ("2026-12-07T16:40:00Z", 99, "text"),    // not the owner
+        ("2026-12-08T02:59:59Z", OWNER, "text"), // Taipei 12-08 10:59
+    ];
+    for (i, (t, from, kind)) in msgs.iter().enumerate() {
+        inbound(&mut c, "a", i as i64 + 1, kind, *from, at(t));
+    }
+    run(&mut c, Some("a"), None, at("2026-12-07T15:00:00Z")); // Taipei 12-07 23:00
+    run(&mut c, None, Some("bot:b"), at("2026-12-07T16:05:00Z")); // Taipei 12-08 00:05
+    run(&mut c, None, None, at("2026-12-07T16:10:00Z")); // a task no bot owns
+    run(&mut c, Some("b"), None, at("2026-12-08T03:00:01Z")); // after now
+    let q = |tz, bot| Query {
+        tz: Some(tz),
+        bot,
+        now,
+        heatmap_days: Some(14),
+        ..query(now - 30 * DAY, now + 1)
+    };
+    let h = attention::stats(&c, &q(chrono_tz::Asia::Taipei, None))
+        .unwrap()
+        .heatmap
+        .unwrap();
+    assert_eq!(h.days.len(), 14);
+    assert_eq!(
+        (h.days[0].as_str(), h.days[13].as_str()),
+        ("2026-11-25", "2026-12-08")
+    );
+    let cell = |d: &str, h: usize, n: u64| (d.to_string(), h, n);
+    assert_eq!(
+        cells(&h.days, &h.owner),
+        vec![
+            cell("2026-11-25", 0, 1),
+            cell("2026-12-07", 23, 1),
+            cell("2026-12-08", 0, 1),
+            cell("2026-12-08", 10, 1),
+        ]
+    );
+    assert_eq!(
+        cells(&h.days, &h.runs),
+        vec![cell("2026-12-07", 23, 1), cell("2026-12-08", 0, 2)]
+    );
+
+    // The same instants in UTC: other days and hours.
+    let h = attention::stats(&c, &q(chrono_tz::UTC, None))
+        .unwrap()
+        .heatmap
+        .unwrap();
+    assert_eq!(
+        (h.days[0].as_str(), h.days[13].as_str()),
+        ("2026-11-25", "2026-12-08")
+    );
+    assert_eq!(
+        cells(&h.days, &h.owner),
+        vec![
+            cell("2026-12-07", 15, 1),
+            cell("2026-12-07", 16, 1),
+            cell("2026-12-08", 2, 1),
+        ]
+    );
+    assert_eq!(
+        cells(&h.days, &h.runs),
+        vec![cell("2026-12-07", 15, 1), cell("2026-12-07", 16, 2)]
+    );
+
+    // A bot filter keeps that bot's runs and the runs of tasks it owns.
+    let h = attention::stats(&c, &q(chrono_tz::Asia::Taipei, Some("b")))
+        .unwrap()
+        .heatmap
+        .unwrap();
+    assert!(cells(&h.days, &h.owner).is_empty());
+    assert_eq!(cells(&h.days, &h.runs), vec![cell("2026-12-08", 0, 1)]);
+
+    // No heatmap unless asked.
+    assert!(attention::stats(&c, &query(now - DAY, now))
+        .unwrap()
+        .heatmap
+        .is_none());
+}
+
 #[test]
 fn api_serves_the_aggregate_and_checks_its_parameters() {
     let dir = tempfile::tempdir().unwrap();
@@ -234,7 +377,18 @@ fn api_serves_the_aggregate_and_checks_its_parameters() {
     assert_eq!(v["total"]["interactions"], 0);
     assert_eq!(v["series"]["step_days"], 1);
     assert_eq!(v["series"]["buckets"].as_array().unwrap().len(), 8);
-    for bad in ["step_days=0", "tz=Nowhere", "since=1d&until=2d"] {
+    assert!(v.get("heatmap").is_none());
+    let v = srv.get("/api/stats/attention?since=7d&heatmap_days=14&tz=Asia/Taipei");
+    assert_eq!(v["heatmap"]["days"].as_array().unwrap().len(), 14);
+    assert_eq!(v["heatmap"]["owner"][0].as_array().unwrap().len(), 24);
+    assert_eq!(v["heatmap"]["runs"].as_array().unwrap().len(), 14);
+    for bad in [
+        "step_days=0",
+        "tz=Nowhere",
+        "since=1d&until=2d",
+        "heatmap_days=0",
+        "heatmap_days=91",
+    ] {
         let r = srv.request(&format!("/api/stats/attention?{bad}")).call();
         assert!(
             matches!(r, Err(ureq::Error::Status(400, _))),
