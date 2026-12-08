@@ -51,13 +51,12 @@ pub const DOWNLOAD_LIMIT: u64 = 20 * 1024 * 1024;
 const TOAST_LIMIT: usize = 200;
 /// `typing` lasts 5 s or less; a live run's chats get it again this often.
 const TYPING_REFRESH: Duration = Duration::from_secs(4);
-/// The `sendRichMessageDraft` id of the status line (non-zero; one per chat, so a change of text is animated).
-const THINKING_DRAFT: i64 = 1;
-/// The words of the status line, one shimmering `<tg-thinking>` block from
-/// an accepted owner message until the bot answers or its run ends: the
-/// first, then a random other one every [`WORD_CHANGE`] (owner msgs #6917,
-/// #6919, #6931). With `[telegram] thinking_activity` a turning [`SPINNER`]
-/// frame leads the word (owner msg #6961); without it, no spinner.
+/// The words of the status line, one silent bot message edited in place
+/// from the start of the run an owner message woke until the bot answers or
+/// that run ends ([`thinking_pass`]): the first, then a random other one
+/// every [`WORD_CHANGE`] (owner msgs #6917, #6919, #6931). With `[telegram]
+/// thinking_activity` a turning [`SPINNER`] frame leads the word (owner msg
+/// #6961); without it, no spinner.
 pub const THINKING_WORDS: [&str; 10] = [
     "Thinking…",
     "Pondering…",
@@ -85,9 +84,6 @@ const WORD_CHANGE: Duration = Duration::from_secs(8);
 pub const ACTIVITY_MAX: usize = 60;
 /// A changed status line goes out at most this often per chat.
 const LINE_MIN_INTERVAL: Duration = Duration::from_secs(1);
-/// The line stops after this long if no run starts (a wake that is not
-/// claimed soon, e.g. a paused bot).
-const THINKING_MAX: Duration = Duration::from_secs(300);
 /// After a 429 without `retry_after`, the line pauses this long.
 const THINKING_BACKOFF: Duration = Duration::from_secs(5);
 /// The status line's word while an owner message waits for the bot's live
@@ -99,11 +95,13 @@ pub const READ_WORD: &str = "Read";
 /// [`READ_WORD`] quotes this many characters of the message.
 pub const READ_QUOTE: usize = 40;
 /// The last status line frame when a run that took an owner message ends
-/// without sending the chat a message ([`TgBot::read_done`]): a draft, so it
-/// leaves nothing in the chat history (owner msg #7218; it replaced a
-/// "Noted" reply). A press leaves nothing: its card edit acknowledges it
-/// (owner msg #7509).
+/// without sending the chat a message: shown for [`READ_DONE_HOLD`], then
+/// the line is deleted, so it leaves nothing in the chat history (owner msg
+/// #7218; it replaced a "Noted" reply). A press leaves nothing: its card
+/// edit acknowledges it (owner msg #7509).
 pub const READ_DONE: &str = "Read, no reply needed";
+/// How long [`READ_DONE`] stays before the line is deleted.
+const READ_DONE_HOLD: Duration = Duration::from_secs(10);
 /// About one message per second per chat.
 const SEND_INTERVAL: Duration = Duration::from_secs(1);
 const SEND_ATTEMPTS: usize = 3;
@@ -804,17 +802,23 @@ impl Api {
 
     /// Calls a method with a JSON body.
     pub fn call(&self, method: &str, params: &Value) -> Result<Value, ApiError> {
+        let r = self.call_unnoted(method, params);
+        if r.is_ok() {
+            self.note_sent(method, params["chat_id"].as_i64());
+        }
+        r
+    }
+
+    /// [`Api::call`] without [`Api::note_sent`]: for the status line, which
+    /// is not the bot's answer.
+    fn call_unnoted(&self, method: &str, params: &Value) -> Result<Value, ApiError> {
         let url = format!("{}/bot{}/{method}", self.base, self.token);
         let agent = if method == "getUpdates" {
             &self.poll_agent
         } else {
             &self.agent
         };
-        let r = self.finish(method, agent.post(&url).send_json(params.clone()));
-        if r.is_ok() {
-            self.note_sent(method, params["chat_id"].as_i64());
-        }
-        r
+        self.finish(method, agent.post(&url).send_json(params.clone()))
     }
 
     /// Uploads one file with multipart/form-data.
@@ -3344,18 +3348,12 @@ impl Gateway {
     }
 }
 
-/// The `sendRichMessageDraft` parameters of the status line `html`
-/// ([`thinking_line`]) in `chat`.
-pub fn thinking_draft(chat: i64, html: &str) -> Value {
-    json!({"chat_id": chat, "draft_id": THINKING_DRAFT, "rich_message": {"html": html}})
-}
-
 /// Keeps `typing` showing while the bot has a live run: about every
 /// [`TYPING_REFRESH`] in each chat whose message or button woke that run
 /// (wakes claimed at start or delivered through the hook). It stops when the
 /// run ends; runs without a chat wake (schedules, self-wakes) show nothing.
-/// The [`thinking_line`] stays up in each
-/// private chat awaiting the bot's reply ([`thinking_pass`]).
+/// The [`thinking_line`] shows in each private chat whose live run has not
+/// answered yet ([`thinking_pass`]).
 fn typing_loop(b: &TgBot, store: &dyn Axe) {
     let mut last: HashMap<(i64, Option<i64>), Instant> = HashMap::new();
     let mut lines: HashMap<(i64, Option<i64>), Line> = HashMap::new();
@@ -3382,16 +3380,16 @@ fn typing_loop(b: &TgBot, store: &dyn Axe) {
     }
 }
 
-/// The status line (rich HTML): [`SPINNER`] frame `spin` (if any) and the
-/// word, and `activity` (cut to [`ACTIVITY_MAX`]) in italic on a second line,
-/// in one `<tg-thinking>` block.
+/// The status line (Telegram HTML): [`SPINNER`] frame `spin` (if any) and
+/// the word, and `activity` (cut to [`ACTIVITY_MAX`]) in italic on a second
+/// line; both escaped.
 pub fn thinking_line(spin: Option<usize>, word: &str, activity: Option<&str>) -> String {
     let word = match spin {
-        Some(i) => format!("{} {word}", SPINNER[i % SPINNER.len()]),
-        None => word.to_string(),
+        Some(i) => format!("{} {}", SPINNER[i % SPINNER.len()], html_escape(word)),
+        None => html_escape(word),
     };
     match activity {
-        None => format!("<tg-thinking>{word}</tg-thinking>"),
+        None => word,
         Some(a) => {
             let a = if a.chars().count() > ACTIVITY_MAX {
                 let cut: String = a.chars().take(ACTIVITY_MAX - 1).collect();
@@ -3399,10 +3397,7 @@ pub fn thinking_line(spin: Option<usize>, word: &str, activity: Option<&str>) ->
             } else {
                 a.to_string()
             };
-            format!(
-                "<tg-thinking>{word}<br><i>{}</i></tg-thinking>",
-                html_escape(&a)
-            )
+            format!("{word}\n<i>{}</i>", html_escape(&a))
         }
     }
 }
@@ -3444,6 +3439,8 @@ fn next_word(prev: usize) -> usize {
 /// The status line of one chat (and thread), for the accept at `woke`.
 struct Line {
     woke: Instant,
+    /// The line's message (its Telegram id), once sent.
+    msg: Option<i64>,
     /// Index into [`THINKING_WORDS`], and when it last changed.
     word: usize,
     word_at: Instant,
@@ -3458,8 +3455,10 @@ struct Line {
     spin_held: bool,
     /// A run for the chat was live since `woke`.
     seen_live: bool,
-    /// [`TgBot::read_done`] was tried after that run ended.
+    /// The run that took the owner's message ended without answering.
     done: bool,
+    /// When the line's message goes after [`READ_DONE`].
+    delete_at: Option<Instant>,
     /// A hook took the owner's message: [`read_word`] shows from then for
     /// one [`WORD_CHANGE`].
     read_at: Option<Instant>,
@@ -3467,34 +3466,48 @@ struct Line {
 
 impl Line {
     fn new(woke: Instant, spin: bool) -> Line {
-        // accepted() sent the first word (and frame) at `woke`.
-        let spin = spin.then_some(0);
         Line {
             woke,
+            msg: None,
             word: 0,
             word_at: woke,
-            sent: thinking_line(spin, THINKING_WORDS[0], None),
+            sent: String::new(),
             sent_at: woke,
             paused: None,
-            spin,
+            spin: spin.then_some(0),
             spin_held: false,
             seen_live: false,
             done: false,
+            delete_at: None,
             read_at: None,
         }
     }
+
+    /// Deletes the line's message, if any.
+    fn clear(&mut self, b: &TgBot, chat: i64) {
+        if let Some(id) = self.msg.take() {
+            b.status_delete(chat, id);
+        }
+        self.delete_at = None;
+    }
 }
 
-/// Keeps the status line up in each private chat awaiting the bot's reply,
-/// from the accept until the run woken there ends (`live` holds the chats
-/// with a live run): sent again every [`TYPING_REFRESH`] (a draft lasts
-/// 30 s) and when it changes (a new word every [`WORD_CHANGE`]; with
-/// `[telegram] thinking_activity` the live run's activity), at most every
+/// Keeps the status line in each private chat awaiting the bot's reply,
+/// while the run woken there is live (`live` holds the chats with a live
+/// run; the line starts with the run, owner msg #8325). It is one silent bot
+/// message, sent at the first frame and then edited in place when it
+/// changes (a new word every [`WORD_CHANGE`]; with `[telegram]
+/// thinking_activity` the live run's activity), at most every
 /// [`LINE_MIN_INTERVAL`]. With `thinking_activity` the [`SPINNER`] also
 /// turns one frame every [`SPIN_INTERVAL`] and holds its frame after a 429.
-/// It stops after [`THINKING_MAX`] if no run starts, and pauses after a 429
-/// (its `retry_after` or [`THINKING_BACKOFF`]): real sends share the chat's
-/// budget. True while a spinner turns.
+/// Not a `sendMessageDraft`: while a bot draft is live in the chat Telegram
+/// holds the owner's own messages until the bot sends one or the draft
+/// lapses (task 2974), so a hook could never take them mid-run. The line's
+/// message is deleted once the bot answers, the owner writes again (the next
+/// line starts below) or, after [`READ_DONE`], once the run ended without
+/// answering; it pauses after a 429 (its `retry_after` or
+/// [`THINKING_BACKOFF`]): real sends share the chat's budget. True while a
+/// spinner turns.
 fn thinking_pass(
     b: &TgBot,
     store: &dyn Axe,
@@ -3507,7 +3520,14 @@ fn thinking_pass(
         .into_iter()
         .filter(|(k, _)| b.awaits_reply(k.0, k.1))
         .collect();
-    lines.retain(|k, _| waiting.iter().any(|(w, _)| w == k));
+    // The bot answered there: the line goes.
+    lines.retain(|k, l| {
+        let keep = waiting.iter().any(|(w, _)| w == k);
+        if !keep {
+            l.clear(b, k.0);
+        }
+        keep
+    });
     let activity = if b.thinking_activity && !waiting.is_empty() && !live.is_empty() {
         let runs = store.bot_runs(&b.name(), true, 1).unwrap_or_default();
         runs.into_iter()
@@ -3523,6 +3543,8 @@ fn thinking_pass(
         let spin = b.thinking_activity;
         let l = lines.entry(key).or_insert_with(|| Line::new(woke, spin));
         if l.woke != woke {
+            // The owner wrote again: a new line, below that message.
+            l.clear(b, key.0);
             *l = Line::new(woke, spin);
         }
         // Where the owner's message stands: queued for the live run, or
@@ -3538,15 +3560,25 @@ fn thinking_pass(
         if is_live {
             l.seen_live = true;
         } else if l.seen_live && !untaken {
-            // The run that took it ended without a reply: the last frame,
-            // once.
+            // The run that took it ended without a reply: after a message,
+            // the last frame for a while; after a press, nothing (its card
+            // edit is the acknowledgement).
             if !l.done {
                 l.done = true;
-                b.read_done(key.0, key.1, w);
+                match l.msg.filter(|_| w.msg.is_some()) {
+                    Some(id) => match b.status_edit(key.0, id, &html_escape(READ_DONE)) {
+                        Ok(()) => l.delete_at = Some(Instant::now() + READ_DONE_HOLD),
+                        Err(_) => l.clear(b, key.0),
+                    },
+                    None => l.clear(b, key.0),
+                }
+            }
+            if l.delete_at.is_some_and(|t| Instant::now() >= t) {
+                l.clear(b, key.0);
             }
             continue;
-        } else if woke.elapsed() >= THINKING_MAX {
-            // No run started.
+        } else {
+            // No run yet, or between runs while it waits for the next one.
             continue;
         }
         if l.paused.is_some_and(|p| Instant::now() < p) {
@@ -3568,37 +3600,44 @@ fn thinking_pass(
         } else {
             THINKING_WORDS[l.word]
         };
-        let act = activity.as_deref().filter(|_| is_live);
+        let act = activity.as_deref();
         let since = l.sent_at.elapsed();
         // The next frame, once SPIN_INTERVAL has passed.
         let turning = l.spin.is_some() && !l.spin_held;
         spinning |= turning;
-        let spin = if turning && since >= SPIN_INTERVAL {
+        let spin = if turning && l.msg.is_some() && since >= SPIN_INTERVAL {
             l.spin.map(|f| f + 1)
         } else {
             l.spin
         };
         let html = thinking_line(spin, word, act);
-        let due = since >= TYPING_REFRESH
-            || (spin != l.spin)
-            || (html != l.sent && since >= LINE_MIN_INTERVAL);
+        let due = l.msg.is_none() || (html != l.sent && since >= LINE_MIN_INTERVAL);
         if !due {
             continue;
         }
         l.sent_at = Instant::now();
-        match b.draft(key.0, key.1, &html) {
+        let r = match l.msg {
+            None => b
+                .status_send(key.0, key.1, &html)
+                .map(|id| l.msg = Some(id)),
+            Some(id) => b.status_edit(key.0, id, &html),
+        };
+        match r {
             Ok(()) => {
                 l.sent = html;
                 l.spin = spin;
                 l.paused = None;
             }
             Err(e) => {
-                eprintln!("telegram: bot {}: {e}", b.name());
+                eprintln!("telegram: bot {}: status line: {e}", b.name());
                 if e.code == Some(429) {
                     // Hold the frame: real sends share the chat's budget.
                     l.spin_held = true;
                     let wait = e.retry_after.map_or(THINKING_BACKOFF, Duration::from_secs);
                     l.paused = Some(Instant::now() + wait);
+                } else if e.description.contains("message to edit not found") {
+                    // Deleted by the owner: send a new one.
+                    l.msg = None;
                 }
             }
         }
@@ -4384,8 +4423,8 @@ impl TgBot {
     }
 
     /// An owner message (stored as `msg`) or press (`None`) was accepted in
-    /// `chat`: `typing`, and the [`thinking_line`] in a private chat
-    /// ([`thinking_pass`] keeps it up).
+    /// `chat`: `typing`; in a private chat [`thinking_pass`] shows the
+    /// [`thinking_line`] once a run woken there is live.
     fn accepted(&self, chat: i64, thread: Option<i64>, msg: Option<i64>) {
         self.typing(chat, thread);
         if chat <= 0 {
@@ -4394,9 +4433,6 @@ impl TgBot {
         let mut woke = self.woke.lock().unwrap_or_else(|e| e.into_inner());
         let at = Instant::now();
         woke.insert((chat, thread), Woke { at, msg });
-        drop(woke);
-        let spin = self.thinking_activity.then_some(0);
-        self.thinking(chat, thread, &thinking_line(spin, THINKING_WORDS[0], None));
     }
 
     /// The owner's last message or press
@@ -4412,22 +4448,40 @@ impl TgBot {
         self.api.last_sent(chat).is_none_or(|s| s < w.at)
     }
 
-    /// The status line: a `sendRichMessageDraft` (private chats only, a
-    /// 30-second preview Telegram clears when the bot sends a message) of
-    /// `html`, best effort.
-    fn thinking(&self, chat: i64, thread: Option<i64>, html: &str) {
-        if let Err(e) = self.draft(chat, thread, html) {
-            eprintln!("telegram: bot {}: {e}", self.name());
-        }
-    }
-
-    /// One `sendRichMessageDraft` of the status line `html`.
-    fn draft(&self, chat: i64, thread: Option<i64>, html: &str) -> Result<(), ApiError> {
-        let mut p = thinking_draft(chat, html);
+    /// Sends the status line `html` as a silent message (not the bot's
+    /// answer: [`Api::call_unnoted`]); its Telegram id.
+    fn status_send(&self, chat: i64, thread: Option<i64>, html: &str) -> Result<i64, ApiError> {
+        let mut p = json!({"chat_id": chat, "text": html, "parse_mode": "HTML",
+            "disable_notification": true});
         if let Some(t) = thread {
             p["message_thread_id"] = json!(t);
         }
-        self.api.call("sendRichMessageDraft", &p).map(|_| ())
+        let m = self.api.call_unnoted("sendMessage", &p)?;
+        m["message_id"].as_i64().ok_or_else(|| ApiError {
+            method: "sendMessage".into(),
+            code: None,
+            description: "sent message without message_id".into(),
+            retry_after: None,
+            network: false,
+        })
+    }
+
+    /// Edits the status line's message `id` to `html` (an unchanged text is
+    /// not an error).
+    fn status_edit(&self, chat: i64, id: i64, html: &str) -> Result<(), ApiError> {
+        let p = json!({"chat_id": chat, "message_id": id, "text": html, "parse_mode": "HTML"});
+        match self.api.call_unnoted("editMessageText", &p) {
+            Err(e) if e.description.contains("message is not modified") => Ok(()),
+            r => r.map(|_| ()),
+        }
+    }
+
+    /// Deletes the status line's message `id`, best effort.
+    fn status_delete(&self, chat: i64, id: i64) {
+        let p = json!({"chat_id": chat, "message_id": id});
+        if let Err(e) = self.api.call_unnoted("deleteMessage", &p) {
+            eprintln!("telegram: bot {}: status line: {e}", self.name());
+        }
     }
 
     /// The chats (and threads) with an accepted owner message or press, and
@@ -4435,17 +4489,6 @@ impl TgBot {
     fn woken(&self) -> Vec<((i64, Option<i64>), Woke)> {
         let woke = self.woke.lock().unwrap_or_else(|e| e.into_inner());
         woke.iter().map(|(k, t)| (*k, *t)).collect()
-    }
-
-    /// The run that took the owner's message `w` in `chat` ended without
-    /// sending it a message (editing a card does not count): the line's last
-    /// frame is [`READ_DONE`] (Telegram clears the draft after about 30 s),
-    /// so nothing goes into the chat history. After a press, nothing: the
-    /// card edit is the acknowledgement. Best effort, never retried.
-    fn read_done(&self, chat: i64, thread: Option<i64>, w: Woke) {
-        if w.msg.is_some() {
-            self.thinking(chat, thread, &html_escape(READ_DONE));
-        }
     }
 
     /// `sendChatAction typing`, best effort.

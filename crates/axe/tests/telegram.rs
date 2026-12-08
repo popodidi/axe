@@ -37,6 +37,8 @@ struct Call {
     /// Raw body for multipart uploads.
     raw: Vec<u8>,
     at: Instant,
+    /// The `message_id` a send returned.
+    sent_id: Option<i64>,
 }
 
 #[derive(Default)]
@@ -59,6 +61,37 @@ struct StubState {
     /// Method -> failures its next calls get, in order, before the call has
     /// any effect.
     send_faults: HashMap<String, VecDeque<SendFault>>,
+    /// Like Telegram (task 2974): while a bot draft is live in a chat (sent
+    /// less than this long ago, and no message from the bot since), the
+    /// owner's messages there are held, not delivered.
+    draft_hold: Option<Duration>,
+}
+
+impl StubState {
+    /// A bot draft is live in `chat` ([`StubState::draft_hold`]).
+    fn draft_live(&self, token: &str, chat: &Value) -> bool {
+        let Some(hold) = self.draft_hold else {
+            return false;
+        };
+        let mine = |c: &&Call| c.token == token && c.params["chat_id"] == *chat;
+        let draft = |c: &&Call| c.method.ends_with("MessageDraft");
+        let sent = |c: &&Call| c.method.starts_with("send") && c.sent_id.is_some();
+        let last_draft = self
+            .calls
+            .iter()
+            .filter(mine)
+            .filter(draft)
+            .map(|c| c.at)
+            .max();
+        let last_sent = self
+            .calls
+            .iter()
+            .filter(mine)
+            .filter(sent)
+            .map(|c| c.at)
+            .max();
+        last_draft.is_some_and(|d| d.elapsed() < hold && last_sent.is_none_or(|s| s < d))
+    }
 }
 
 /// One failed outbound call (task 1718).
@@ -177,6 +210,7 @@ fn serve(st: &Mutex<StubState>, stream: TcpStream) -> std::io::Result<()> {
                     params: Value::Null,
                     raw: Vec::new(),
                     at: Instant::now(),
+                    sent_id: None,
                 });
             }
             f
@@ -256,6 +290,7 @@ fn api(st: &Mutex<StubState>, token: &str, method: &str, body: &[u8]) -> (u16, V
                     params: params.clone(),
                     raw: Vec::new(),
                     at,
+                    sent_id: None,
                 });
             }
             f
@@ -290,6 +325,7 @@ fn api(st: &Mutex<StubState>, token: &str, method: &str, body: &[u8]) -> (u16, V
                 .filter(|(t, u)| {
                     t == token && offset.is_none_or(|o| u["update_id"].as_i64().unwrap() >= o)
                 })
+                .filter(|(t, u)| !s.draft_live(t, &u["message"]["chat"]["id"]))
                 .map(|(_, u)| u.clone())
                 .collect();
             if !ready.is_empty() || Instant::now() >= end {
@@ -299,6 +335,7 @@ fn api(st: &Mutex<StubState>, token: &str, method: &str, body: &[u8]) -> (u16, V
                     params,
                     raw: Vec::new(),
                     at,
+                    sent_id: None,
                 });
                 return (200, json!({"ok": true, "result": ready}));
             }
@@ -313,6 +350,7 @@ fn api(st: &Mutex<StubState>, token: &str, method: &str, body: &[u8]) -> (u16, V
         params: params.clone(),
         raw: if upload { body.to_vec() } else { Vec::new() },
         at,
+        sent_id: None,
     });
     if let Some(n) = s.too_many.get_mut(method).filter(|n| **n > 0) {
         *n -= 1;
@@ -375,6 +413,11 @@ fn api(st: &Mutex<StubState>, token: &str, method: &str, body: &[u8]) -> (u16, V
         }
         _ => json!(true),
     };
+    if let (Some(id), Some(c)) = (result["message_id"].as_i64(), s.calls.last_mut()) {
+        if c.method.starts_with("send") {
+            c.sent_id = Some(id);
+        }
+    }
     (200, json!({"ok": true, "result": result}))
 }
 
@@ -606,12 +649,12 @@ impl Rig {
             .unwrap()
     }
 
-    /// Texts sent to `chat`, oldest first.
+    /// Texts sent to `chat`, oldest first, not counting the status line.
     fn sent_to(&self, chat: i64) -> Vec<Value> {
         self.stub
             .calls("sendMessage")
             .into_iter()
-            .filter(|c| c.params["chat_id"] == chat)
+            .filter(|c| c.params["chat_id"] == chat && !is_status(&c.params))
             .map(|c| c.params)
             .collect()
     }
@@ -976,63 +1019,190 @@ fn start_run(rig: &Rig) -> (rusqlite::Connection, i64) {
     (conn, c.run)
 }
 
-#[test]
-fn thinking_line_streams_a_draft_until_the_bot_replies() {
-    let rig = Rig::new();
-    let drafts = || rig.stub.calls("sendRichMessageDraft");
-    let draft =
-        |html: &str| json!({"chat_id": OWNER, "draft_id": 1, "rich_message": {"html": html}});
-    let line = draft("<tg-thinking>Thinking…</tg-thinking>");
-    // A word-only line: one of the words, never a second line.
-    let word_only = |c: &Call| {
-        let h = c.params["rich_message"]["html"].as_str().unwrap();
-        c.params["draft_id"] == 1
-            && THINKING_WORDS
-                .iter()
-                .any(|w| h == format!("<tg-thinking>{w}</tg-thinking>"))
+/// A status line send: silent, HTML, and a line's text (an optional
+/// spinner frame, then a word, "Queued…" or "Read…").
+fn is_status(p: &Value) -> bool {
+    let Some(text) = p["text"].as_str() else {
+        return false;
     };
-    // Accepted: typing as before, plus the status line: one shimmering
-    // word, "Thinking…" first (owner msgs #6917, #6919, #6931).
+    let first = text.lines().next().unwrap_or_default();
+    let word = SPINNER
+        .iter()
+        .find_map(|f| first.strip_prefix(&format!("{f} ")))
+        .unwrap_or(first);
+    p["disable_notification"] == true
+        && p["parse_mode"] == "HTML"
+        && (THINKING_WORDS.contains(&word) || word == QUEUED_WORD || word.starts_with("Read"))
+}
+
+/// The status line's messages so far: the Telegram id of each one sent.
+fn status_ids(rig: &Rig) -> Vec<i64> {
+    rig.stub
+        .calls("sendMessage")
+        .iter()
+        .filter(|c| is_status(&c.params))
+        .filter_map(|c| c.sent_id)
+        .collect()
+}
+
+/// Every frame of the status line so far, oldest first: the text of each
+/// status line send and of each edit of one.
+fn lines(rig: &Rig) -> Vec<String> {
+    let ids = status_ids(rig);
+    let st = rig.stub.state.lock().unwrap();
+    st.calls
+        .iter()
+        .filter(|c| match c.method.as_str() {
+            "sendMessage" => is_status(&c.params) && c.sent_id.is_some(),
+            "editMessageText" => c.params["message_id"]
+                .as_i64()
+                .is_some_and(|id| ids.contains(&id)),
+            _ => false,
+        })
+        .map(|c| c.params["text"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The status line frames with their call times.
+fn frames(rig: &Rig) -> Vec<(String, Instant)> {
+    let ids = status_ids(rig);
+    let st = rig.stub.state.lock().unwrap();
+    st.calls
+        .iter()
+        .filter(|c| match c.method.as_str() {
+            "sendMessage" => is_status(&c.params) && c.sent_id.is_some(),
+            "editMessageText" => c.params["message_id"]
+                .as_i64()
+                .is_some_and(|id| ids.contains(&id)),
+            _ => false,
+        })
+        .map(|c| (c.params["text"].as_str().unwrap().to_string(), c.at))
+        .collect()
+}
+
+/// Message ids deleted so far.
+fn deleted(rig: &Rig) -> Vec<i64> {
+    rig.stub
+        .calls("deleteMessage")
+        .iter()
+        .filter_map(|c| c.params["message_id"].as_i64())
+        .collect()
+}
+
+/// No Telegram draft, ever: while one is live Telegram holds the owner's
+/// messages (task 2974).
+fn assert_no_drafts(rig: &Rig) {
+    for m in ["sendMessageDraft", "sendRichMessageDraft"] {
+        assert!(rig.stub.calls(m).is_empty(), "{m}: {:?}", rig.stub.calls(m));
+    }
+}
+
+/// Ends `run` (exit 0).
+fn end_run(conn: &rusqlite::Connection, run: i64) {
+    bot::finish(conn, run, Some(0), "exit", None, None, axe::remote::epoch()).unwrap();
+}
+
+/// Task 2974: an owner message sent while a run is live reaches the gateway
+/// during that run and its hook takes it, so it starts no extra run. The
+/// stub holds the owner's messages while a bot draft is live, as Telegram
+/// does; the status line used to be one, refreshed every few seconds, so a
+/// follow-up only arrived after the run ended.
+#[test]
+fn follow_up_during_a_live_run_arrives_in_that_run_and_its_hook_takes_it() {
+    let rig = Rig::new();
+    rig.stub.state.lock().unwrap().draft_hold = Some(Duration::from_secs(30));
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
-    wait_for("status line", 20, || drafts().len() == 1);
-    assert_eq!(drafts()[0].params, line);
-    assert_eq!(rig.stub.calls("sendChatAction").len(), 1);
-    // Re-sent about every 4 s before the run starts too (a draft lasts 30 s).
-    wait_for("refresh before the run", 20, || drafts().len() == 2);
-    let d = drafts();
+    let (mut conn, run) = start_run(&rig);
+    // The run works for a while, then the owner writes again.
+    std::thread::sleep(Duration::from_secs(3));
+    rig.stub
+        .push(text_msg(31, 51, OWNER, OWNER, "also bump the version"));
+    wait_for("the follow-up, during the run", 10, || {
+        rig.inbound().iter().any(|m| m.2 == "also bump the version")
+    });
+    // The run's next hook takes it: one wake, delivered to the live run.
+    let inbox = bot::inbox(
+        &mut conn,
+        &axe::db::Actor::new("bot:cos"),
+        "cos",
+        Some(run),
+        true,
+        Some("post-tool"),
+        None,
+        axe::remote::epoch(),
+    )
+    .unwrap();
+    assert_eq!(inbox.wakes.len(), 1, "{:?}", inbox.wakes);
+    wait_for("read", 20, || {
+        lines(&rig).contains(&"Read: \"also bump the version\"".to_string())
+    });
+    end_run(&conn, run);
+    // Nothing is left for another run.
     assert!(
-        d[1].at - d[0].at >= Duration::from_millis(3500),
-        "too often"
+        conn.query_row(
+            "SELECT COUNT(*) FROM bot_wakes WHERE run_id IS NULL AND kind != 'wake'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap()
+            == 0
     );
+    assert_no_drafts(&rig);
+}
 
-    // The live run: the line goes on, its word changing about every 8 s;
-    // without `thinking_activity` the run's activity is not shown.
+#[test]
+fn thinking_line_is_a_silent_message_from_the_run_start_until_the_bot_replies() {
+    let rig = Rig::new();
+    let word_only = |l: &String| THINKING_WORDS.contains(&l.as_str());
+    // Accepted: typing, and no line until a run starts (owner msg #8325).
+    rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
+    rig.stub.wait_confirmed(30);
+    wait_for("typing", 20, || rig.stub.calls("sendChatAction").len() == 1);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(lines(&rig).is_empty(), "{:?}", lines(&rig));
+
+    // The run starts: one silent message, "Thinking…" first (owner msgs
+    // #6917, #6919, #6931), then its word changes about every 8 s, in
+    // place; without `thinking_activity` the run's activity is not shown.
     let (conn, run) = start_run(&rig);
     bot::set_activity(&conn, run, "Bash: cargo test").unwrap();
-    wait_for("a new word", 30, || {
-        drafts().iter().any(|c| c.params != line)
-    });
-    // No spinner without `thinking_activity`.
-    assert!(drafts().iter().all(word_only), "{:?}", drafts());
-    for w in drafts().windows(2) {
-        assert!(w[1].at - w[0].at >= Duration::from_millis(900), "too often");
+    wait_for("status line", 20, || !lines(&rig).is_empty());
+    let sent: Vec<Value> = rig
+        .stub
+        .calls("sendMessage")
+        .iter()
+        .map(|c| c.params.clone())
+        .collect();
+    assert_eq!(
+        sent,
+        vec![
+            json!({"chat_id": OWNER, "text": "Thinking…", "parse_mode": "HTML",
+            "disable_notification": true})
+        ]
+    );
+    wait_for("a new word", 30, || lines(&rig).len() >= 2);
+    assert_eq!(status_ids(&rig).len(), 1, "edited in place");
+    assert!(lines(&rig).iter().all(word_only), "{:?}", lines(&rig));
+    for w in frames(&rig).windows(2) {
+        assert!(w[1].1 - w[0].1 >= Duration::from_millis(900), "too often");
     }
-    for c in rig.stub.calls("sendChatAction") {
-        assert_eq!(c.params, json!({"chat_id": OWNER, "action": "typing"}));
-    }
+    // Not the bot's answer: nothing recorded, and typing goes on.
+    let h: Vec<Value> = serde_json::from_str(&rig.tg_ok(&["log", "--json"])).unwrap();
+    assert_eq!(h.len(), 1, "{h:?}");
 
-    // The bot answers: Telegram clears the draft, and no new one follows
-    // while typing goes on.
+    // The bot answers: the line's message goes, and no new one follows.
     rig.tg_ok(&["send", "done"]);
-    let n = drafts().len();
+    let id = status_ids(&rig)[0];
+    wait_for("the line deleted", 20, || deleted(&rig) == vec![id]);
+    let n = lines(&rig).len();
     let t = rig.stub.calls("sendChatAction").len();
     wait_for("typing goes on", 30, || {
         rig.stub.calls("sendChatAction").len() >= t + 2
     });
-    assert_eq!(drafts().len(), n, "no draft after the reply");
+    assert_eq!(lines(&rig).len(), n, "no line after the reply");
 
-    // A group gets typing only: drafts are for private chats.
+    // A group gets typing only.
     rig.stub
         .push(text_msg(31, 51, OWNER, GROUP, "in the group"));
     rig.stub.wait_confirmed(31);
@@ -1042,102 +1212,44 @@ fn thinking_line_streams_a_draft_until_the_bot_replies() {
             .iter()
             .any(|c| c.params["chat_id"] == GROUP)
     });
-    assert!(drafts().iter().all(|c| c.params["chat_id"] == OWNER));
-    // No ack reaction in any chat (task 2587).
+    assert_eq!(status_ids(&rig).len(), 1);
+    // No ack reaction in any chat (task 2587), and no draft.
     assert!(rig.stub.calls("setMessageReaction").is_empty());
-    bot::finish(
-        &conn,
-        run,
-        Some(0),
-        "exit",
-        None,
-        None,
-        axe::remote::epoch(),
-    )
-    .unwrap();
+    assert_no_drafts(&rig);
+    end_run(&conn, run);
 }
 
 #[test]
-fn thinking_line_stops_when_a_silent_run_ends_and_pauses_after_a_429() {
+fn thinking_line_silent_run_ends_on_read_then_goes() {
     let rig = Rig::new();
-    let drafts = || rig.stub.calls("sendRichMessageDraft");
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
-    wait_for("status line", 20, || drafts().len() == 1);
-    // A 429 on the next refresh: the line waits 5 s before trying again.
-    rig.send_faults("sendRichMessageDraft", &[SendFault::Status(429)]);
-    wait_for("the 429", 20, || drafts().len() == 2);
-    let failed = drafts()[1].at;
-    wait_for("after the pause", 20, || drafts().len() == 3);
-    assert!(
-        drafts()[2].at - failed >= Duration::from_millis(4500),
-        "no pause"
-    );
-
-    // The run ends without a reply: the line is not sent again.
     let (conn, run) = start_run(&rig);
-    let n = drafts().len();
-    wait_for("refresh in the run", 20, || drafts().len() > n);
-    bot::finish(
-        &conn,
-        run,
-        Some(0),
-        "exit",
-        None,
-        None,
-        axe::remote::epoch(),
-    )
-    .unwrap();
-    std::thread::sleep(Duration::from_secs(1));
-    let n = drafts().len();
-    std::thread::sleep(Duration::from_secs(6));
-    assert_eq!(drafts().len(), n, "no line after the run ended");
-}
-
-/// Ends `run` (exit 0).
-fn end_run(conn: &rusqlite::Connection, run: i64) {
-    bot::finish(conn, run, Some(0), "exit", None, None, axe::remote::epoch()).unwrap();
-}
-
-/// The status line HTML of each draft sent so far.
-fn lines(rig: &Rig) -> Vec<String> {
-    rig.stub
-        .calls("sendRichMessageDraft")
-        .iter()
-        .map(|c| {
-            c.params["rich_message"]["html"]
-                .as_str()
-                .unwrap()
-                .to_string()
-        })
-        .collect()
-}
-
-#[test]
-fn thinking_line_silent_run_ends_on_read_and_adds_nothing_to_the_chat() {
-    let rig = Rig::new();
-    rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
-    rig.stub.wait_confirmed(30);
     wait_for("status line", 20, || !lines(&rig).is_empty());
-    let (conn, run) = start_run(&rig);
-    wait_for("the live run's typing", 20, || {
-        rig.stub.calls("sendChatAction").len() >= 2
-    });
     // Taken into the run's prompt: the run start is the read, no Read frame.
     assert!(lines(&rig).iter().all(|l| !l.contains("Read")));
     end_run(&conn, run);
-    // The run ended without a message: the line's last frame says so, as a
-    // draft (owner msg #7218); no "Noted" message, nothing in history.
+    // The run ended without a message: the last frame says so (owner msg
+    // #7218), then the line goes; no "Noted" message, nothing in history.
     wait_for("the last frame", 20, || {
         lines(&rig).last().map(String::as_str) == Some(READ_DONE)
     });
+    let shown = Instant::now();
+    let id = status_ids(&rig)[0];
+    wait_for("the line deleted", 30, || deleted(&rig) == vec![id]);
+    assert!(
+        shown.elapsed() >= Duration::from_secs(8),
+        "{:?}",
+        shown.elapsed()
+    );
     assert!(rig.sent_to(OWNER).is_empty(), "{:?}", rig.sent_to(OWNER));
     let h: Vec<Value> = serde_json::from_str(&rig.tg_ok(&["log", "--json"])).unwrap();
     assert!(h.iter().all(|m| m["direction"] == "in"), "{h:?}");
     // Once only, and no line after it.
     let n = lines(&rig).len();
-    std::thread::sleep(Duration::from_secs(6));
+    std::thread::sleep(Duration::from_secs(3));
     assert_eq!(lines(&rig).len(), n);
+    assert_eq!(status_ids(&rig).len(), 1);
 }
 
 #[test]
@@ -1147,8 +1259,8 @@ fn thinking_line_run_that_only_edited_a_card_ends_on_read() {
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "tick it"));
     rig.stub.wait_confirmed(30);
     let (conn, run) = start_run(&rig);
+    wait_for("status line", 20, || !lines(&rig).is_empty());
     rig.tg_ok(&["set", "1", "card, ticked"]);
-    assert_eq!(rig.stub.calls("editMessageText").len(), 1);
     std::thread::sleep(Duration::from_secs(1));
     assert!(!lines(&rig).iter().any(|l| l == READ_DONE), "still live");
     end_run(&conn, run);
@@ -1158,8 +1270,8 @@ fn thinking_line_run_that_only_edited_a_card_ends_on_read() {
     assert_eq!(rig.sent_to(OWNER).len(), 1, "only the card");
 }
 
-/// A press whose run only edits its card leaves nothing: no trace, no read
-/// frame (owner msg #7509).
+/// A press whose run only edits its card leaves nothing: no read frame, and
+/// the line goes with the run (owner msg #7509).
 #[test]
 fn thinking_line_after_a_press_leaves_nothing_when_the_run_only_edits_the_card() {
     let rig = Rig::new();
@@ -1171,11 +1283,12 @@ fn thinking_line_after_a_press_leaves_nothing_when_the_run_only_edits_the_card()
         "message": {"message_id": tg_id, "date": 0, "chat": {"id": OWNER, "type": "private"}}}}),
     );
     rig.stub.wait_confirmed(40);
-    wait_for("status line", 20, || !lines(&rig).is_empty());
     let (conn, run) = start_run(&rig);
+    wait_for("status line", 20, || !lines(&rig).is_empty());
     rig.tg_ok(&["set", "1", "Deploy? Decided: yes", "--clear-buttons"]);
     end_run(&conn, run);
-    std::thread::sleep(Duration::from_secs(4));
+    let id = status_ids(&rig)[0];
+    wait_for("the line deleted", 20, || deleted(&rig) == vec![id]);
     assert!(
         lines(&rig).iter().all(|l| !l.contains("Read")),
         "{:?}",
@@ -1184,19 +1297,26 @@ fn thinking_line_after_a_press_leaves_nothing_when_the_run_only_edits_the_card()
     assert_eq!(rig.sent_to(OWNER).len(), 1, "only the card");
 }
 
-/// A follow-up while a run is live: "Queued for the bot…" until a hook takes
-/// it, then `Read: "…"` for one word cycle, then the usual words.
+/// A follow-up while a run is live: the line moves below it, "Queued for the
+/// bot…" until a hook takes it, then `Read: "…"` for one word cycle, then
+/// the usual words.
 #[test]
 fn thinking_line_shows_queued_then_read_when_a_hook_takes_a_follow_up() {
     let rig = Rig::new();
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
     let (mut conn, run) = start_run(&rig);
-    let long = "please also bump the version and tag the release afterwards";
+    wait_for("status line", 20, || !lines(&rig).is_empty());
+    let first = status_ids(&rig)[0];
+    let long = "please also bump the <version> & tag the release afterwards";
     rig.stub.push(text_msg(31, 51, OWNER, OWNER, long));
     rig.stub.wait_confirmed(31);
-    let queued = format!("<tg-thinking>{QUEUED_WORD}</tg-thinking>");
-    wait_for("queued", 20, || lines(&rig).contains(&queued));
+    wait_for("queued", 20, || {
+        lines(&rig).contains(&QUEUED_WORD.to_string())
+    });
+    // A new line message below the follow-up; the old one is gone.
+    assert_eq!(status_ids(&rig).len(), 2);
+    assert_eq!(deleted(&rig), vec![first]);
     let inbox = bot::inbox(
         &mut conn,
         &axe::db::Actor::new("bot:cos"),
@@ -1210,22 +1330,26 @@ fn thinking_line_shows_queued_then_read_when_a_hook_takes_a_follow_up() {
     .unwrap();
     assert_eq!(inbox.wakes.len(), 1);
     let cut: String = long.chars().take(40).collect();
-    let read = format!("<tg-thinking>Read: \"{cut}…\"</tg-thinking>");
+    let read = format!(
+        "Read: \"{}…\"",
+        cut.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    );
     wait_for("read", 20, || lines(&rig).contains(&read));
     // Then back to the usual words, after one word cycle (8 s).
     let at = Instant::now();
     wait_for("words again", 20, || {
-        lines(&rig).last().is_some_and(|l| {
-            THINKING_WORDS
-                .iter()
-                .any(|w| *l == format!("<tg-thinking>{w}</tg-thinking>"))
-        })
+        lines(&rig)
+            .last()
+            .is_some_and(|l| THINKING_WORDS.contains(&l.as_str()))
     });
     assert!(at.elapsed() >= Duration::from_secs(5), "{:?}", at.elapsed());
     end_run(&conn, run);
     wait_for("the last frame", 20, || {
         lines(&rig).last().map(String::as_str) == Some(READ_DONE)
     });
+    assert_no_drafts(&rig);
 }
 
 #[test]
@@ -1234,10 +1358,12 @@ fn thinking_line_run_that_replied_leaves_no_last_frame() {
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
     let (conn, run) = start_run(&rig);
+    wait_for("status line", 20, || !lines(&rig).is_empty());
     rig.tg_ok(&["send", "done"]);
     end_run(&conn, run);
     std::thread::sleep(Duration::from_secs(4));
     assert!(!lines(&rig).iter().any(|l| l == READ_DONE));
+    assert_eq!(deleted(&rig), status_ids(&rig));
     let texts: Vec<_> = rig
         .sent_to(OWNER)
         .iter()
@@ -1249,145 +1375,132 @@ fn thinking_line_run_that_replied_leaves_no_last_frame() {
 #[test]
 fn thinking_activity_adds_the_runs_activity_in_italic_on_a_second_line() {
     let rig = Rig::with("thinking_activity = true");
-    let drafts = || rig.stub.calls("sendRichMessageDraft");
-    let html = |c: &Call| {
-        c.params["rich_message"]["html"]
-            .as_str()
-            .unwrap()
-            .to_string()
-    };
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
-    // Before the run: the spinner and the word (owner msg #6961).
-    wait_for("status line", 20, || !drafts().is_empty());
-    assert_eq!(html(&drafts()[0]), "<tg-thinking>⠋ Thinking…</tg-thinking>");
+    // The spinner and the word (owner msg #6961).
+    let (conn, run) = start_run(&rig);
+    wait_for("status line", 20, || !lines(&rig).is_empty());
+    assert_eq!(lines(&rig)[0], "⠋ Thinking…");
 
     // The run's activity (as on the portal) goes on a second line, in
     // italic, escaped, and cut to 60 characters with "…".
-    let (conn, run) = start_run(&rig);
     let long = format!("Bash: grep -n '<a & b>' {}", "x".repeat(80));
     bot::set_activity(&conn, run, &long).unwrap();
     wait_for("activity line", 20, || {
-        drafts().iter().any(|c| html(c).contains("<br><i>"))
+        lines(&rig).iter().any(|l| l.contains("\n<i>"))
     });
-    let shown = drafts()
-        .iter()
-        .map(html)
-        .find(|h| h.contains("<br><i>"))
+    let shown = lines(&rig)
+        .into_iter()
+        .find(|l| l.contains("\n<i>"))
         .unwrap();
     let cut: String = long.chars().take(59).collect();
     let cut = cut
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    let first = shown
-        .strip_prefix("<tg-thinking>")
-        .unwrap()
-        .split("<br>")
-        .next()
-        .unwrap();
+    let first = shown.split('\n').next().unwrap();
     let (frame, word) = first.split_once(' ').unwrap();
     assert!(SPINNER.contains(&frame), "{shown}");
     assert!(THINKING_WORDS.contains(&word), "{shown}");
-    assert!(
-        shown.ends_with(&format!("<br><i>{cut}…</i></tg-thinking>")),
-        "{shown}"
-    );
+    assert!(shown.ends_with(&format!("\n<i>{cut}…</i>")), "{shown}");
 
     // A new activity goes out within about a second.
     bot::set_activity(&conn, run, "result: done").unwrap();
     wait_for("new activity", 10, || {
-        drafts()
+        lines(&rig)
             .iter()
-            .any(|c| html(c).ends_with("<br><i>result: done</i></tg-thinking>"))
+            .any(|l| l.ends_with("\n<i>result: done</i>"))
     });
-    bot::finish(
-        &conn,
-        run,
-        Some(0),
-        "exit",
-        None,
-        None,
-        axe::remote::epoch(),
-    )
-    .unwrap();
+    end_run(&conn, run);
 }
 
 #[test]
 fn thinking_activity_spinner_turns_every_second_and_holds_after_a_429() {
     let rig = Rig::with("thinking_activity = true");
-    let drafts = || rig.stub.calls("sendRichMessageDraft");
-    let frame = |c: &Call| {
-        let h = c.params["rich_message"]["html"].as_str().unwrap();
-        let first = h.strip_prefix("<tg-thinking>").unwrap();
+    let frame = |l: &str| {
         SPINNER
             .iter()
-            .position(|f| first.starts_with(&format!("{f} ")))
-            .unwrap_or_else(|| panic!("no spinner: {h}"))
+            .position(|f| l.starts_with(&format!("{f} ")))
+            .unwrap_or_else(|| panic!("no spinner: {l}"))
     };
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
-    // Before the run and in it, the frame turns ⠋ ⠙ ⠹ …, one frame per
-    // second at most (owner msg #7006), with a little slack.
-    wait_for("frames before the run", 20, || drafts().len() >= 3);
+    // In the run, the frame turns ⠋ ⠙ ⠹ …, one frame per second at most
+    // (owner msg #7006), with a little slack.
     let (conn, run) = start_run(&rig);
     bot::set_activity(&conn, run, "Bash: cargo test").unwrap();
-    let n = drafts().len();
-    wait_for("frames in the run", 20, || drafts().len() >= n + 4);
-    let spun = drafts();
-    for (i, c) in spun.iter().enumerate() {
-        assert_eq!(frame(c), i % SPINNER.len(), "{:?}", c.params);
+    wait_for("frames in the run", 20, || lines(&rig).len() >= 5);
+    let spun = frames(&rig);
+    for (i, (l, _)) in spun.iter().enumerate() {
+        assert_eq!(frame(l), i % SPINNER.len(), "{l}");
     }
     for w in spun.windows(2) {
-        assert!(w[1].at - w[0].at >= Duration::from_millis(950), "too fast");
+        assert!(w[1].1 - w[0].1 >= Duration::from_millis(950), "too fast");
     }
     assert!(
-        spun.iter().any(|c| c.params["rich_message"]["html"]
-            .as_str()
-            .unwrap()
-            .ends_with("<br><i>Bash: cargo test</i></tg-thinking>")),
+        spun.iter()
+            .any(|(l, _)| l.ends_with("\n<i>Bash: cargo test</i>")),
         "the activity line stays"
     );
 
     // A 429: the spinner holds its frame from then on; the line still
-    // refreshes (after the pause) with that frame.
-    rig.send_faults("sendRichMessageDraft", &[SendFault::Status(429)]);
-    let n = drafts().len();
-    wait_for("the 429", 20, || drafts().len() > n);
-    let failed = drafts()[n].clone();
-    let held = frame(&drafts()[n - 1]);
-    wait_for("a refresh after the pause", 20, || drafts().len() >= n + 2);
-    std::thread::sleep(Duration::from_secs(5));
-    let after = drafts();
+    // changes (after the pause) with that frame.
+    rig.stub
+        .state
+        .lock()
+        .unwrap()
+        .too_many
+        .insert("editMessageText".into(), 1);
+    let n = rig.stub.calls("editMessageText").len();
+    wait_for("the 429", 20, || {
+        rig.stub.calls("editMessageText").len() > n
+    });
+    let failed = rig.stub.calls("editMessageText")[n].at;
+    // The last frame that went out before the failed edit.
+    let held = frame(
+        &frames(&rig)
+            .into_iter()
+            .rfind(|(_, at)| *at < failed)
+            .unwrap()
+            .0,
+    );
+    bot::set_activity(&conn, run, "Bash: cargo build").unwrap();
+    wait_for("a change after the pause", 20, || {
+        lines(&rig)
+            .last()
+            .is_some_and(|l| l.ends_with("cargo build</i>"))
+    });
+    let after = rig.stub.calls("editMessageText");
     assert!(
-        after[n + 1].at - failed.at >= Duration::from_millis(4500),
+        after[n + 1].at - failed >= Duration::from_millis(900),
         "no pause"
     );
-    for c in &after[n + 1..] {
-        assert_eq!(frame(c), held, "the frame holds after a 429");
-    }
-    for w in after[n + 1..].windows(2) {
-        assert!(
-            w[1].at - w[0].at >= Duration::from_millis(900),
-            "still turning"
-        );
-    }
+    std::thread::sleep(Duration::from_secs(3));
+    let last = lines(&rig);
+    assert_eq!(
+        frame(last.last().unwrap()),
+        held,
+        "the frame holds after a 429"
+    );
     end_run(&conn, run);
 }
 
 #[test]
-fn thinking_line_adds_no_ack_even_when_the_draft_fails() {
+fn thinking_line_adds_no_ack_even_when_its_message_fails() {
     let rig = Rig::new();
-    rig.send_faults("sendRichMessageDraft", &[SendFault::Status(400)]);
+    rig.stub
+        .state
+        .lock()
+        .unwrap()
+        .fail
+        .insert("sendMessage".into(), "Bad Request: chat not found".into());
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
-    wait_for("typing", 20, || {
-        !rig.stub.calls("sendChatAction").is_empty()
+    let (conn, _run) = start_run(&rig);
+    wait_for("failed line", 20, || {
+        !rig.stub.calls("sendMessage").is_empty()
     });
-    wait_for("failed draft", 20, || {
-        !rig.stub.calls("sendRichMessageDraft").is_empty()
-    });
-    // A group message too: no draft there, and no emoji either.
+    // A group message too: no line there, and no emoji either.
     rig.stub
         .push(text_msg(31, 51, OWNER, GROUP, "in the group"));
     rig.stub.wait_confirmed(31);
@@ -1398,6 +1511,7 @@ fn thinking_line_adds_no_ack_even_when_the_draft_fails() {
             .any(|c| c.params["chat_id"] == GROUP)
     });
     assert!(rig.stub.calls("setMessageReaction").is_empty());
+    drop(conn);
 }
 
 #[test]

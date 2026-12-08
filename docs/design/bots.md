@@ -258,30 +258,37 @@ A status line next to `typing` is the only waking/working UX (task 2528,
 store doc `harvis/research/20261203-telegram-rich-entities.md`; always on
 since task 2587, owner msg #7108: the `thinking_status` flag and the 👀 ack
 reaction are gone, the key still loads and is ignored, `Telegram::warnings`
-in `config.rs`). In a private chat it is a `sendRichMessageDraft` of one
-`<tg-thinking>WORD</tg-thinking>` block (owner msgs #6913-#6931: no phases
-and no spinner, as a 0.5 s spinner felt slow; the word changes at random
-every 8 s, Claude CLI style; `THINKING_WORDS`). With `[telegram]
+in `config.rs`). In a private chat it is one silent bot message (owner
+msgs #6913-#6931: one word, no phases; the word changes at random every
+8 s, Claude CLI style; `THINKING_WORDS`), sent when the run woken there
+starts (owner msg #8325) and edited in place. With `[telegram]
 thinking_activity` the live run's `current_activity` (the portal's line)
-follows as `<br><i>ACTIVITY</i>`, cut to 60 characters (`thinking_line`),
-and a braille spinner leads the word again (`⠋ WORD`, `SPINNER`; owner msg
-#6961): one frame per second at most (`SPIN_INTERVAL`; 0.5 s drew live 429s
-around the bot's replies, owner msg #7006), holding its frame for the rest of the line after a 429. It goes out on accept, then every 4 s and on each change (at most once a
-second) until the run woken there ends, or 5 minutes if none starts; a 429
-pauses it (`thinking_pass`). It stops once the bot sends to that chat
-(`TgBot::awaits_reply`); Telegram clears the draft then, or after 30 s.
+follows as a second `<i>ACTIVITY</i>` line, cut to 60 characters
+(`thinking_line`), and a braille spinner leads the word (`⠋ WORD`,
+`SPINNER`; owner msg #6961): one frame per second at most
+(`SPIN_INTERVAL`; 0.5 s drew live 429s around the bot's replies, owner msg
+#7006), holding its frame for the rest of the line after a 429. It changes
+at most once a second; a 429 pauses it (`thinking_pass`). It is deleted
+once the bot sends to that chat (`TgBot::awaits_reply`; the line's own
+sends do not count, `Api::call_unnoted`), and a new owner message moves it
+below that message. It was a `sendRichMessageDraft` `<tg-thinking>` block
+until task 2974: while any bot draft is live in the chat, Telegram holds
+the owner's own outgoing messages (clock icon) until the bot sends a
+message or about 20 s after the last draft frame, so messages written
+during a run reached axe only after it ended and woke another run (live
+repro 20261208: a message sent at 08:24Z arrived 08:29:17Z, 20 s after the
+draft stopped; without a draft, at once).
 The line also reads the owner message's wake (`bot::message_wake`):
 stored while a run is live but not yet taken, its word is `QUEUED_WORD`;
 once a hook takes it, `Read: "<first 40 chars>"` for one word cycle
 (`read_word`), then the usual words; taken into a new run's prompt, nothing
 changes (the run start is the read). A run that ends without sending that
-chat a message (editing a card or reacting does not count) leaves the last
-frame `READ_DONE` ("Read, no reply needed"), once (`TgBot::read_done`), and
-nothing in the chat history (task 2710, owner msg #7218; it replaced task
+chat a message (editing a card or reacting does not count) shows the last
+frame `READ_DONE` ("Read, no reply needed") for `READ_DONE_HOLD` (10 s),
+then deletes the line, leaving nothing in the chat history (task 2710, owner msg #7218; it replaced task
 2537's silent "Noted" reply). After a button press it leaves nothing: the
 card edit is the acknowledgement (owner msg #7509). The Bot API has no read
-receipt for bots and no way to keep or finalize a draft: a draft is a
-30-second preview, persisted only by a real `sendMessage`. The server adds it, so the
+receipt for bots. The server adds it, so the
 model writes no markup. The server sets no ack reaction in any chat (task
 2535): the status line is the ack, and emoji reactions are left for the
 bot's real replies.

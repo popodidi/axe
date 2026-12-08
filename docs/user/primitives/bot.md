@@ -85,22 +85,27 @@ on the board pin, a form's task) appear only with `[telegram] web_login` on;
 off, the default, none do. Blob links and sealed form buttons are not portal
 links. One gate: `Gateway::new` in `crates/axe-telegram/src/telegram.rs`.
 While a bot works on an accepted owner message the chat shows Telegram's
-`typing` status, and the owner's private chat also shows a shimmering
-status line from the moment the message arrives until the bot's next message there or the end of its run: one word,
-"Thinking…" first, then another every few seconds. With `[telegram]
+`typing` status, and the owner's private chat also shows a status line
+while the run that message woke is live, until the bot's next message
+there: one silent bot message, edited in place, with one word, "Thinking…"
+first, then another every few seconds. With `[telegram]
 thinking_activity = true` (off by default) it adds a second, italic line
 with what the run is doing now, as on the portal's bots list (for example
 "Bash: cargo test", cut to 60 characters with "…"), and a turning braille
 spinner before the word ("⠋ Thinking…", a frame every second; it stops
 turning if Telegram rate-limits the chat). A message sent while a run is
-live shows "Queued for the bot…" until the run takes it, then `Read:
-"<first 40 characters>"` for one word cycle. If the run ends without sending
-a message there (for example it only edited a card), the line's last frame
-is "Read, no reply needed", which Telegram clears after about 30 seconds:
-nothing is added to the chat. A button press that the run answers only by
-editing its card leaves nothing either. The server sets no ack reaction in any chat; reactions
-are left for the bot's real replies. Groups get `typing` only, and a client without draft support shows
-`typing` only. See `TgBot::accepted` and `typing_loop` in
+live goes through at once, and the line says "Queued for
+the bot…" until the run takes it at its next step, then `Read: "<first 40
+characters>"` for one word cycle; it starts no extra run. Each new owner
+message moves the line below it. The line is deleted when the bot answers;
+if the run ends without sending a message there (for example it only
+edited a card), its last frame is "Read, no reply needed" for about 10
+seconds, then it is deleted: nothing stays in the chat. A button press that
+the run answers only by editing its card leaves nothing either. The line is
+not a Telegram draft: while a bot's draft shows, Telegram holds the owner's
+own messages until the draft ends. The server sets no ack reaction in any
+chat; reactions are left for the bot's real replies. Groups get `typing`
+only. See `TgBot::accepted` and `typing_loop` in
 `crates/axe-telegram/src/telegram.rs`.
 
 The bot protocol (runs, wakes, memory, authority, Telegram) is built in;
