@@ -202,6 +202,15 @@ export async function mockDesk(page: Page, list: FixtureTask[] = tasks) {
       await route.abort();
       return;
     }
+    // Tunnels are off unless a test turns them on (tunnels.spec.ts).
+    if (url.pathname === "/api/tunnels") {
+      await route.fulfill({
+        status: 404,
+        json: { error: "tunnels are not enabled on this server" },
+        headers: { "Access-Control-Allow-Origin": "*" },
+      });
+      return;
+    }
     const match = url.pathname.match(/^\/api\/tasks\/(\d+)(\/events)?$/);
     const task = match && list.find((t) => t.id === Number(match[1]));
     const result =

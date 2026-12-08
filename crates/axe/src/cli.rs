@@ -2145,6 +2145,13 @@ enum ServiceCmd {
         /// No catch-up run at node start for a run time missed while down
         #[arg(long, requires = "cron")]
         no_catch_up: bool,
+        /// Open a tunnel to this port on the node's loopback while the
+        /// service is on, named <bot>-<service>, with the same address
+        /// across restarts; the service gets it in AXE_TUNNEL_URL.
+        /// Long-running only; needs tunnels on the server
+        #[arg(long, value_name = "PORT", conflicts_with = "cron",
+            value_parser = clap::value_parser!(u16).range(1..))]
+        tunnel: Option<u16>,
         #[arg(long, env = "AXE_BOT")]
         bot: String,
     },
@@ -2194,10 +2201,15 @@ fn parse_service_timeout(s: &str) -> std::result::Result<u64, String> {
     u64::try_from(secs).map_err(|_| "must be positive".to_string())
 }
 
-/// `bot/` then [`crate::service::Service::summary`], then the command.
+/// `bot/` then [`crate::service::Service::summary`], then the command and
+/// its tunnel's address, if it has one.
 fn format_service(s: &crate::service::Service) -> String {
     let now = crate::remote::epoch();
-    format!("{}/{}\t{}", s.bot, s.summary(now), s.spec.command)
+    let mut line = format!("{}/{}\t{}", s.bot, s.summary(now), s.spec.command);
+    if let Some(url) = &s.tunnel_url {
+        line.push_str(&format!("\ttunnel {url}"));
+    }
+    line
 }
 
 fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
@@ -2217,6 +2229,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             timezone,
             timeout,
             no_catch_up,
+            tunnel,
             bot,
         } => {
             let schedule = cron.map(|cron| crate::service::Schedule {
@@ -2242,6 +2255,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 env: vars,
                 restart,
                 schedule,
+                tunnel,
             };
             let s: Service = c.send("PUT", &path(&bot, &name)?, json!({"service": new}))?;
             println!("{}", format_service(&s));

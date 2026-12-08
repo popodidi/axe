@@ -3549,14 +3549,25 @@ struct TunnelView {
     #[serde(flatten)]
     tunnel: tunnel::Tunnel,
     url: String,
+    /// `<bot>/<service>` for a service's tunnel (`axe service set --tunnel`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service: Option<String>,
+    /// Its use over the last day (lists only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    access: Option<tunnel::Access>,
 }
 
 fn tunnel_view(h: &Hosts, t: tunnel::Tunnel) -> TunnelView {
     TunnelView {
         url: format!("{}/", h.tunnel_url(&t.id)),
         tunnel: t,
+        service: None,
+        access: None,
     }
 }
+
+/// The window a tunnel list's access summary covers.
+const TUNNEL_ACCESS_WINDOW: i64 = 86_400;
 
 /// Tunnels (`tunnel.rs`): `axe tunnel` verbs. With tunnels off every route
 /// is a 404 that says so. `None`: not a tunnel route.
@@ -3584,8 +3595,17 @@ fn tunnel_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Respo
     tunnel::expire_due(&mut st.conn(), now)?;
     let r = match (req.method.as_str(), path) {
         ("GET", ["api", "tunnels"]) => {
-            let all = tunnel::list(&st.conn(), req.flag("all"))?;
-            let views: Vec<_> = all.into_iter().map(|t| tunnel_view(h, t)).collect();
+            let conn = st.conn();
+            let all = tunnel::list(&conn, req.flag("all"))?;
+            let services = crate::service::tunnel_services(&conn)?;
+            let since = tunnel::at(now - TUNNEL_ACCESS_WINDOW);
+            let mut views = Vec::with_capacity(all.len());
+            for t in all {
+                let mut v = tunnel_view(h, t);
+                v.access = Some(tunnel::access(&conn, &v.tunnel.id, &since)?);
+                v.service = services.get(&v.tunnel.id).cloned();
+                views.push(v);
+            }
             ok(200, &views)
         }
         ("POST", ["api", "tunnels"]) => {
@@ -3615,7 +3635,9 @@ fn tunnel_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Respo
             let t = tunnel::get(&st.conn(), id)?;
             let events = tunnel::events(&st.conn(), id)?;
             let requests = tunnel::requests(&st.conn(), id, limit(req, TUNNEL_REQUESTS_SHOWN)?)?;
-            let mut v = serde_json::to_value(tunnel_view(h, t))?;
+            let mut view = tunnel_view(h, t);
+            view.service = crate::service::tunnel_services(&st.conn())?.remove(*id);
+            let mut v = serde_json::to_value(view)?;
             v["events"] = serde_json::to_value(events)?;
             v["requests"] = serde_json::to_value(requests)?;
             ok(200, &v)
@@ -4271,6 +4293,35 @@ fn tunnel_response(
 /// Most log lines `GET .../services/<name>/logs` returns.
 const SERVICE_LOG_LINES_MAX: u64 = 2000;
 
+/// How service tunnels open on this server; `None` with tunnels off.
+fn service_tunnels(st: &State) -> Option<crate::service::Tunnels> {
+    st.tunnels_on.then(|| crate::service::Tunnels {
+        ttl: i64::try_from(st.cfg.tunnels.default_ttl_seconds).unwrap_or(i64::MAX),
+        caps: tunnel::Caps {
+            per_owner: st.cfg.tunnels.max_per_owner,
+            open: st.cfg.tunnels.max_open,
+        },
+        node: st
+            .relay
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(id, _, _)| id.clone()),
+    })
+}
+
+/// A service as the API returns it: with its tunnel's address while
+/// tunnels are on (the node passes it on as `AXE_TUNNEL_URL`).
+fn service_view(st: &State, mut s: crate::service::Service) -> crate::service::Service {
+    s.tunnel_url = match (&st.hosts, &s.tunnel_id) {
+        (Some(h), Some(id)) if st.tunnels_on && s.spec.tunnel.is_some() => {
+            Some(format!("{}/", h.tunnel_url(id)))
+        }
+        _ => None,
+    };
+    s
+}
+
 /// Services (`service.rs`): bot-owned declarations, and the node's sync
 /// and notices. `None`: not a service route.
 fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
@@ -4288,28 +4339,36 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
         #[serde(default)]
         statuses: std::collections::BTreeMap<String, service::Status>,
     }
+    let view = |s| service_view(st, s);
+    let views = |all: Vec<service::Service>| all.into_iter().map(view).collect::<Vec<_>>();
     let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "services"]) => ok(200, &service::list(&st.conn(), None)?),
+        ("GET", ["api", "services"]) => ok(200, &views(service::list(&st.conn(), None)?)),
         ("GET", ["api", "bots", bot, "services"]) => {
-            ok(200, &service::list(&st.conn(), Some(bot))?)
+            ok(200, &views(service::list(&st.conn(), Some(bot))?))
         }
         ("GET", ["api", "bots", bot, "services", name]) => {
-            ok(200, &service::get(&st.conn(), bot, name)?)
+            ok(200, &view(service::get(&st.conn(), bot, name)?))
         }
         ("PUT", ["api", "bots", bot, "services", name]) => {
             let b: Put = req.json()?;
-            ok(
-                200,
-                &service::put(&mut st.conn(), &b.who.actor(), bot, name, &b.service)?,
-            )
+            let tunnels = service_tunnels(st);
+            let s = service::put(
+                &mut st.conn(),
+                &b.who.actor(),
+                bot,
+                name,
+                &b.service,
+                tunnels.as_ref(),
+            )?;
+            ok(200, &view(s))
         }
         ("POST", ["api", "bots", bot, "services", name, action @ ("start" | "stop")]) => {
             let b: Who = req.json()?;
             let on = *action == "start";
-            ok(
-                200,
-                &service::set_enabled(&mut st.conn(), &b.actor(), bot, name, on)?,
-            )
+            let tunnels = service_tunnels(st);
+            let s =
+                service::set_enabled(&mut st.conn(), &b.actor(), bot, name, on, tunnels.as_ref())?;
+            ok(200, &view(s))
         }
         ("DELETE", ["api", "bots", bot, "services", name]) => {
             let b: Who = req.json()?;
@@ -4329,7 +4388,7 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
                     })?,
                 None => 100,
             };
-            let s = service::get(&st.conn(), bot, name)?;
+            let s = view(service::get(&st.conn(), bot, name)?);
             let query = json!({"kind":"service_log","home":s.home,"service":s.name,"lines":lines});
             let mut response = relay(st, s.status.dispatcher.clone(), query);
             response["service"] = serde_json::to_value(&s)?;
@@ -4337,10 +4396,15 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
         }
         ("POST", ["api", "dispatcher", "services"]) => {
             let b: Report = req.json()?;
-            ok(
-                200,
-                &service::report(&mut st.conn(), &b.id, &b.generation, &b.statuses)?,
-            )
+            let tunnels = service_tunnels(st);
+            let all = service::report(
+                &mut st.conn(),
+                &b.id,
+                &b.generation,
+                &b.statuses,
+                tunnels.as_ref(),
+            )?;
+            ok(200, &views(all))
         }
         ("POST", ["api", "dispatcher", "service-notice"]) => {
             let n: service::Notice = req.json()?;

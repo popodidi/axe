@@ -394,6 +394,16 @@ home: string, name: string, enabled: boolean,
  */
 status: ServiceStatus, created_at: string, updated_at: string, 
 /**
+ * The id of its tunnel ([`NewService::tunnel`]), kept while the tunnel
+ * is declared so its address stays the same.
+ */
+tunnel_id?: string, 
+/**
+ * Its tunnel's address, set by the server while tunnels are on: the
+ * node gives it to the process as `AXE_TUNNEL_URL`.
+ */
+tunnel_url?: string, 
+/**
  * A shell command (`sh -c`).
  */
 command: string, 
@@ -409,7 +419,14 @@ restart: string,
 /**
  * Set: a scheduled service, run at these times instead of kept running.
  */
-schedule?: ServiceSchedule, };
+schedule?: ServiceSchedule, 
+/**
+ * Set: a long-running service's tunnel to this port on the node's
+ * loopback, named `<bot>-<service>`, open while the service is on, with
+ * one id for the service's life; the service gets its address in
+ * `AXE_TUNNEL_URL`.
+ */
+tunnel?: number, };
 
 export type ServiceStatus = { 
 /**
@@ -476,6 +493,47 @@ timeout_seconds: number,
  * One run at node start when a run time passed while it was down.
  */
 catch_up: boolean, };
+
+export type Tunnel = { id: string, name: string | null, 
+/**
+ * `bot:<name>` or `task:<N>`: what it belongs to and closes with.
+ */
+owner: string, 
+/**
+ * The node that binds the target: the one connected when it was added.
+ */
+node: string | null, 
+/**
+ * `http://<host>:<port>` on the node.
+ */
+target: string, 
+/**
+ * `target` (the app sees the target's host) or `preserve`.
+ */
+host_header: string, expires_at: string, created_by: string, created_at: string, closed_at: string | null, 
+/**
+ * `open`, `closed` or `expired`.
+ */
+state: string, 
+/**
+ * Bytes from browsers to the app, over the tunnel's life.
+ */
+bytes_in: number, 
+/**
+ * Bytes from the app to browsers, over the tunnel's life.
+ */
+bytes_out: number, };
+
+export type TunnelAccess = { 
+/**
+ * Requests (and WebSockets) since the window's start, among the kept
+ * access log lines.
+ */
+requests: number, 
+/**
+ * The latest request, if any is kept.
+ */
+last_at?: string, last_status?: number, };
 
 export type ServerVersion = { 
 /**

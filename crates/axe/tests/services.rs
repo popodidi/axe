@@ -376,10 +376,10 @@ fn migrates_v21_to_the_services_table_and_keeps_it_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 29);
+    assert_eq!(v, 30);
     let new: axe::service::NewService =
         serde_json::from_value(json!({"command":"sleep 1"})).unwrap();
-    axe::service::put(&mut c, &db::Actor::new("t"), "b", "s", &new).unwrap();
+    axe::service::put(&mut c, &db::Actor::new("t"), "b", "s", &new, None).unwrap();
     c.pragma_update(None, "user_version", 21).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
@@ -400,7 +400,7 @@ fn migrates_v22_to_the_schedule_column_and_keeps_it_after_downgrade() {
     .unwrap();
     let long: axe::service::NewService =
         serde_json::from_value(json!({"command":"sleep 1"})).unwrap();
-    axe::service::put(&mut c, &db::Actor::new("t"), "b", "long", &long).unwrap();
+    axe::service::put(&mut c, &db::Actor::new("t"), "b", "long", &long, None).unwrap();
     c.execute_batch("ALTER TABLE services DROP COLUMN schedule; PRAGMA user_version=22;")
         .unwrap();
     drop(c);
@@ -408,7 +408,7 @@ fn migrates_v22_to_the_schedule_column_and_keeps_it_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 29);
+    assert_eq!(v, 30);
     assert_eq!(
         axe::service::get(&c, "b", "long").unwrap().spec.schedule,
         None
@@ -418,7 +418,7 @@ fn migrates_v22_to_the_schedule_column_and_keeps_it_after_downgrade() {
         json!({"command":"true","schedule":{"cron":"*/5 * * * *","timezone":"Asia/Taipei"}}),
     )
     .unwrap();
-    let s = axe::service::put(&mut c, &db::Actor::new("t"), "b", "cron", &new).unwrap();
+    let s = axe::service::put(&mut c, &db::Actor::new("t"), "b", "cron", &new, None).unwrap();
     assert_eq!((s.kind(), s.spec.restart.as_str()), ("scheduled", "never"));
     c.pragma_update(None, "user_version", 22).unwrap();
     drop(c);
@@ -743,4 +743,155 @@ fn a_notice_wakes_its_bot_once_per_key_and_escalation_has_owner_text() {
     let mut n4 = n("stopping", "k4");
     n4.bot = "nobody".into();
     assert!(axe::service::notify(&mut c, &n4).is_err());
+}
+
+/// A service tunnel follows node reports: bound to the reporting node,
+/// renewed past half its life, opened again under the same id after it
+/// expired (the node was away) or tunnels came back on, and closed while
+/// tunnels are off.
+#[test]
+fn node_reports_renew_and_reopen_a_service_tunnel_under_one_id() {
+    use axe::{service, tunnel};
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = db::open(&dir.path().join("t.db")).unwrap();
+    axe::bot::create(
+        &mut c,
+        &db::Actor::new("test"),
+        &serde_json::from_value(json!({"name":"b","project":"a","agent":"claude"})).unwrap(),
+        1_800_000_000,
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO dispatcher VALUES(1,'d','g',?1)",
+        [axe::remote::epoch() + 600],
+    )
+    .unwrap();
+    let on = service::Tunnels {
+        ttl: 100,
+        caps: tunnel::Caps::default(),
+        node: None,
+    };
+    let new: service::NewService =
+        serde_json::from_value(json!({"command":"sleep 30","tunnel":5173})).unwrap();
+    let s = service::put(
+        &mut c,
+        &db::Actor::new("bot:b"),
+        "b",
+        "web",
+        &new,
+        Some(&on),
+    )
+    .unwrap();
+    let id = s.tunnel_id.clone().unwrap();
+    let t = tunnel::get(&c, &id).unwrap();
+    assert_eq!((t.node, t.name.as_deref()), (None, Some("b-web")));
+    let report = |c: &mut rusqlite::Connection, tunnels: Option<&service::Tunnels>| {
+        let st = service::Status {
+            state: "running".into(),
+            ..Default::default()
+        };
+        let m = std::collections::BTreeMap::from([("b/web".to_string(), st)]);
+        let all = service::report(c, "d", "g", &m, tunnels).unwrap();
+        assert_eq!(all[0].tunnel_id.as_deref(), Some(id.as_str()));
+    };
+    let kinds = |c: &rusqlite::Connection| -> Vec<String> {
+        tunnel::events(c, &id)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.kind)
+            .collect()
+    };
+    let set_expiry = |c: &rusqlite::Connection, at: i64| {
+        c.execute(
+            "UPDATE tunnels SET expires_at=?1 WHERE id=?2",
+            rusqlite::params![tunnel::at(at), id],
+        )
+        .unwrap();
+    };
+
+    // Bound to the reporting node; not renewed before half its life.
+    report(&mut c, Some(&on));
+    let t = tunnel::get(&c, &id).unwrap();
+    assert_eq!(t.node.as_deref(), Some("d"));
+    assert_eq!(kinds(&c), ["add"]);
+    // Past half its life: renewed by the server.
+    set_expiry(&c, axe::remote::epoch() + 10);
+    report(&mut c, Some(&on));
+    let t = tunnel::get(&c, &id).unwrap();
+    assert!(tunnel::epoch_of(&t.expires_at).unwrap() >= axe::remote::epoch() + 90);
+    assert_eq!(kinds(&c), ["add", "extend"]);
+    assert_eq!(tunnel::events(&c, &id).unwrap()[1].actor, "server");
+    // Expired while the node was away: the next report opens the same id.
+    set_expiry(&c, axe::remote::epoch() - 1);
+    report(&mut c, Some(&on));
+    assert_eq!(tunnel::get(&c, &id).unwrap().state, "open");
+    assert_eq!(kinds(&c), ["add", "extend", "expire", "add"]);
+    // Tunnels off: closed, the id kept; back on: the same id again.
+    report(&mut c, None);
+    assert_eq!(tunnel::get(&c, &id).unwrap().state, "closed");
+    report(&mut c, Some(&on));
+    assert_eq!(tunnel::get(&c, &id).unwrap().state, "open");
+    // A cap that refuses it fails no report.
+    let off = service::Tunnels {
+        caps: tunnel::Caps {
+            per_owner: 0,
+            open: 0,
+        },
+        ..on.clone()
+    };
+    service::set_enabled(&mut c, &db::Actor::new("t"), "b", "web", false, Some(&off)).unwrap();
+    assert_eq!(tunnel::get(&c, &id).unwrap().state, "closed");
+    c.execute("UPDATE services SET enabled=1", []).unwrap();
+    report(&mut c, Some(&off));
+    assert_eq!(tunnel::get(&c, &id).unwrap().state, "closed");
+}
+
+/// v30 adds only `services.tunnel` and `services.tunnel_id`: a v29
+/// database upgrades in place, and one lowered to v29 keeps them.
+#[test]
+fn migrates_v29_to_the_service_tunnel_columns_and_keeps_them_after_downgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v29.db");
+    let mut c = db::open(&path).unwrap();
+    axe::bot::create(
+        &mut c,
+        &db::Actor::new("test"),
+        &serde_json::from_value(json!({"name":"b","project":"a","agent":"claude"})).unwrap(),
+        1_800_000_000,
+    )
+    .unwrap();
+    let long: axe::service::NewService =
+        serde_json::from_value(json!({"command":"sleep 1"})).unwrap();
+    axe::service::put(&mut c, &db::Actor::new("t"), "b", "long", &long, None).unwrap();
+    c.execute_batch(
+        "ALTER TABLE services DROP COLUMN tunnel; ALTER TABLE services DROP COLUMN tunnel_id;
+         PRAGMA user_version=29;",
+    )
+    .unwrap();
+    drop(c);
+    let mut c = db::open(&path).unwrap();
+    let v: i64 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 30);
+    assert_eq!(
+        axe::service::get(&c, "b", "long").unwrap().spec.tunnel,
+        None
+    );
+    let on = axe::service::Tunnels {
+        ttl: 100,
+        caps: axe::tunnel::Caps::default(),
+        node: None,
+    };
+    let new: axe::service::NewService =
+        serde_json::from_value(json!({"command":"sleep 1","tunnel":8080})).unwrap();
+    let s = axe::service::put(&mut c, &db::Actor::new("t"), "b", "web", &new, Some(&on)).unwrap();
+    c.pragma_update(None, "user_version", 29).unwrap();
+    drop(c);
+    let c = db::open(&path).unwrap();
+    let back = axe::service::get(&c, "b", "web").unwrap();
+    assert_eq!(
+        (back.spec.tunnel, back.tunnel_id),
+        (Some(8080), s.tunnel_id)
+    );
 }

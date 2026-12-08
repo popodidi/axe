@@ -113,6 +113,7 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Tunnel {
     pub id: String,
     pub name: Option<String>,
@@ -275,6 +276,64 @@ impl Default for Caps {
     }
 }
 
+/// Refuses another open tunnel for `owner` past `caps`.
+fn check_caps(tx: &Transaction, owner: &str, caps: Caps) -> Result<()> {
+    let (mine, all): (u32, u32) = tx.query_row(
+        "SELECT COUNT(*) FILTER (WHERE owner=?1), COUNT(*) FROM tunnels WHERE state='open'",
+        [owner],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if mine >= caps.per_owner {
+        bail!(
+            "{owner} has {mine} open tunnels, the most one owner may have ([tunnels] max_per_owner): close one with `axe tunnel rm`"
+        );
+    }
+    if all >= caps.open {
+        bail!(
+            "this server has {all} open tunnels, its most ([tunnels] max_open): close one with `axe tunnel rm`"
+        );
+    }
+    Ok(())
+}
+
+/// Inserts an open tunnel with a new id and its `add` event.
+#[allow(clippy::too_many_arguments)]
+fn insert_in(
+    tx: &Transaction,
+    actor: &Actor,
+    name: Option<&str>,
+    owner: &str,
+    node: Option<&str>,
+    target: &str,
+    host_header: &str,
+    expires: &str,
+    now: i64,
+) -> Result<String> {
+    let id = loop {
+        let id = new_id();
+        if get_in(tx, &id)?.is_none() {
+            break id;
+        }
+    };
+    tx.execute(
+        "INSERT INTO tunnels (id, name, owner, node, target, host_header, expires_at,
+         created_by, created_at, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open')",
+        params![
+            id,
+            name,
+            owner,
+            node,
+            target,
+            host_header,
+            expires,
+            actor.name,
+            at(now)
+        ],
+    )?;
+    event(tx, actor, &id, "add", None, Some(expires), Some(target))?;
+    Ok(id)
+}
+
 /// Adds an open tunnel bound to `node`, expiring `ttl_seconds` (else
 /// `default_ttl`) from `now`, within `caps`.
 pub fn add(
@@ -304,47 +363,125 @@ pub fn add(
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     check_owner(&tx, &t.owner)?;
     expire_in(&tx, now)?;
-    let (mine, all): (u32, u32) = tx.query_row(
-        "SELECT COUNT(*) FILTER (WHERE owner=?1), COUNT(*) FROM tunnels WHERE state='open'",
-        [&t.owner],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    if mine >= caps.per_owner {
-        bail!(
-            "{} has {mine} open tunnels, the most one owner may have ([tunnels] max_per_owner): close one with `axe tunnel rm`",
-            t.owner
-        );
-    }
-    if all >= caps.open {
-        bail!(
-            "this server has {all} open tunnels, its most ([tunnels] max_open): close one with `axe tunnel rm`"
-        );
-    }
+    check_caps(&tx, &t.owner, caps)?;
     let expires = at(now.saturating_add(ttl));
-    let id = loop {
-        let id = new_id();
-        if get_in(&tx, &id)?.is_none() {
-            break id;
-        }
-    };
-    tx.execute(
-        "INSERT INTO tunnels (id, name, owner, node, target, host_header, expires_at,
-         created_by, created_at, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open')",
-        params![
-            id,
-            name,
-            t.owner,
-            node,
-            target,
-            host_header,
-            expires,
-            actor.name,
-            at(now)
-        ],
+    let id = insert_in(
+        &tx,
+        actor,
+        name,
+        &t.owner,
+        node,
+        &target,
+        host_header,
+        &expires,
+        now,
     )?;
-    event(&tx, actor, &id, "add", None, Some(&expires), Some(&target))?;
     tx.commit()?;
     get(conn, &id)
+}
+
+/// What a service's tunnel is: the service holds it open while it is on
+/// ([`hold_in`]), renewing it before it expires, so its id (and its address)
+/// stays the same across restarts.
+#[derive(Debug, Clone)]
+pub struct Held<'a> {
+    /// `bot:<name>`.
+    pub owner: &'a str,
+    /// `<bot>-<service>`.
+    pub name: &'a str,
+    /// The loopback port on the node.
+    pub port: u16,
+    /// The node that runs the service, when known.
+    pub node: Option<&'a str>,
+    /// How long it stays open past the last renewal.
+    pub ttl: i64,
+    pub caps: Caps,
+}
+
+/// Keeps tunnel `id` open as `h` says, inside the caller's transaction, or
+/// opens a new one when there is no `id` (or it is gone). An open one past
+/// half its life is renewed (an `extend` event); a closed or expired one is
+/// opened again under the same id (an `add` event from its old state), as is
+/// a changed target. Returns the id.
+pub fn hold_in(
+    tx: &Transaction,
+    actor: &Actor,
+    id: Option<&str>,
+    h: &Held,
+    now: i64,
+) -> Result<String> {
+    if h.ttl <= 0 {
+        bail!("tunnel ttl must be positive");
+    }
+    let target = format!("http://127.0.0.1:{}", h.port);
+    let expires = at(now.saturating_add(h.ttl));
+    expire_in(tx, now)?;
+    let Some(t) = id.map(|id| get_in(tx, id)).transpose()?.flatten() else {
+        check_caps(tx, h.owner, h.caps)?;
+        return insert_in(
+            tx,
+            actor,
+            Some(h.name),
+            h.owner,
+            h.node,
+            &target,
+            "target",
+            &expires,
+            now,
+        );
+    };
+    let node = h.node.or(t.node.as_deref());
+    if t.state != "open" {
+        check_caps(tx, h.owner, h.caps)?;
+    }
+    if t.state != "open" || t.target != target {
+        tx.execute(
+            "UPDATE tunnels SET state='open', closed_at=NULL, target=?2, name=?3, node=?4,
+             expires_at=?5, owner=?6 WHERE id=?1",
+            params![t.id, target, h.name, node, expires, h.owner],
+        )?;
+        event(
+            tx,
+            actor,
+            &t.id,
+            "add",
+            Some(&t.state),
+            Some(&expires),
+            Some(&target),
+        )?;
+        return Ok(t.id);
+    }
+    if t.node.as_deref() != node || t.name.as_deref() != Some(h.name) || t.owner != h.owner {
+        tx.execute(
+            "UPDATE tunnels SET node=?2, name=?3, owner=?4 WHERE id=?1",
+            params![t.id, node, h.name, h.owner],
+        )?;
+    }
+    if epoch_of(&t.expires_at)?.saturating_sub(now) < h.ttl / 2 {
+        tx.execute(
+            "UPDATE tunnels SET expires_at=?2 WHERE id=?1",
+            params![t.id, expires],
+        )?;
+        event(
+            tx,
+            actor,
+            &t.id,
+            "extend",
+            Some(&t.expires_at),
+            Some(&expires),
+            None,
+        )?;
+    }
+    Ok(t.id)
+}
+
+/// Closes tunnel `id` if it is open, inside the caller's transaction, with
+/// `why` on its `close` event.
+pub fn close_in_tx(tx: &Transaction, actor: &Actor, id: &str, why: &str) -> Result<()> {
+    if let Some(t) = get_in(tx, id)?.filter(|t| t.state == "open") {
+        close_in(tx, actor, &t, crate::remote::epoch(), Some(why))?;
+    }
+    Ok(())
 }
 
 pub fn get(conn: &Connection, id: &str) -> Result<Tunnel> {
@@ -576,6 +713,43 @@ pub fn requests(conn: &Connection, id: &str, limit: i64) -> Result<Vec<Request>>
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A tunnel's recent use, for its row on the bot and node pages.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "TunnelAccess"))]
+pub struct Access {
+    /// Requests (and WebSockets) since the window's start, among the kept
+    /// access log lines.
+    pub requests: i64,
+    /// The latest request, if any is kept.
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_at: Option<String>,
+    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_status: Option<u16>,
+}
+
+/// Tunnel `id`'s requests since `since` (a stored time) and its latest one.
+pub fn access(conn: &Connection, id: &str, since: &str) -> Result<Access> {
+    let requests = conn.query_row(
+        "SELECT COUNT(*) FROM tunnel_requests WHERE tunnel_id=?1 AND at>=?2",
+        params![id, since],
+        |r| r.get(0),
+    )?;
+    let last: Option<(String, u16)> = conn
+        .query_row(
+            "SELECT at, status FROM tunnel_requests WHERE tunnel_id=?1 ORDER BY id DESC LIMIT 1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(Access {
+        requests,
+        last_at: last.as_ref().map(|l| l.0.clone()),
+        last_status: last.map(|l| l.1),
+    })
 }
 
 /// What a `[tunnels] allow` entry names: a host name, or an address range.

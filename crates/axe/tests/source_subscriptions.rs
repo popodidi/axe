@@ -50,8 +50,9 @@ fn rig() -> (tempfile::TempDir, Connection) {
         env: BTreeMap::new(),
         restart: "on-failure".into(),
         schedule: None,
+        tunnel: None,
     };
-    service::put(&mut c, &who(), "b", "s", &svc).unwrap();
+    service::put(&mut c, &who(), "b", "s", &svc, None).unwrap();
     (dir, c)
 }
 
@@ -81,7 +82,7 @@ fn bodies(c: &bot::Claimed) -> String {
 fn report(c: &mut Connection, st: Status) {
     let mut m = BTreeMap::new();
     m.insert("b/s".to_string(), st);
-    service::report(c, "d", "g", &m).unwrap();
+    service::report(c, "d", "g", &m, None).unwrap();
 }
 
 fn running(started: &str, failures: u64) -> Status {

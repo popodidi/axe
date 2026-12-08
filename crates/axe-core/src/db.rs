@@ -12,7 +12,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 29;
+const SCHEMA_VERSION: i64 = 30;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -208,7 +208,7 @@ pub fn default_path() -> Result<PathBuf> {
         .context("cannot determine home directory")
 }
 
-/// Opens the database: creates a fresh v28 schema, or migrates v8-v27 to v28. Older
+/// Opens the database: creates a fresh v30 schema, or migrates v8-v29 to v30. Older
 /// schemas are refused; migrate them to v8 with an earlier axe release first.
 /// v12, v13 and v15 only add bot tables (`bot::SCHEMA`), v14 only adds usage
 /// tables (`usage::SCHEMA`), v16 only adds goal tables and a nullable column
@@ -224,8 +224,9 @@ pub fn default_path() -> Result<PathBuf> {
 /// old inbox chat (`board::migrate`) and v27 only adds `bot_schedules.uses`
 /// and `bot_wakes.uses` ([`migrate_uses`]) and v28 only adds the tunnel
 /// tables (`tunnel::SCHEMA`) and v29 only adds the tunnel access log and
-/// byte meter (`tunnel::migrate`), so a database lowered to
-/// `user_version` 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12 or 11
+/// byte meter (`tunnel::migrate`) and v30 only adds `services.tunnel` and
+/// `services.tunnel_id` (`service::migrate`), so a database lowered to
+/// `user_version` 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12 or 11
 /// still opens with that binary and upgrades again in place.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -271,7 +272,7 @@ pub fn open(path: &Path) -> Result<Connection> {
         tx.commit()?;
         return Ok(conn);
     }
-    if (11..=28).contains(&version) {
+    if (11..=29).contains(&version) {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(crate::rule::SCHEMA)?;
         tx.execute_batch(crate::bot::SCHEMA)?;

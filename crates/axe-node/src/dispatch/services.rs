@@ -46,8 +46,9 @@ use crate::service::{Notice, Service, Status};
 
 /// Variables a service never inherits from the node: they belong to
 /// task and bot runs.
-const ENV_REMOVE: [&str; 5] = [
+const ENV_REMOVE: [&str; 6] = [
     "AXE_TASK",
+    "AXE_TUNNEL_URL",
     "AXE_WORKTREE",
     "AXE_BOT_RUN",
     "AXE_SESSION",
@@ -376,7 +377,8 @@ impl Supervisor {
                 self.procs.insert(key, Proc::new(d.clone(), now, epoch));
                 continue;
             };
-            let changed = p.svc.spec != d.spec || p.svc.home != d.home;
+            let changed =
+                p.svc.spec != d.spec || p.svc.home != d.home || p.svc.tunnel_url != d.tunnel_url;
             if d.enabled && !p.want {
                 // Started again: a fresh start, no backoff.
                 p.want = true;
@@ -849,6 +851,9 @@ fn spawn(
         cmd.env("AXE_SECRETS_DIR", secrets);
     }
     cmd.envs(&svc.spec.env);
+    if let Some(url) = &svc.tunnel_url {
+        cmd.env("AXE_TUNNEL_URL", url);
+    }
     #[cfg(target_os = "linux")]
     unsafe {
         cmd.pre_exec(|| {
@@ -892,11 +897,14 @@ mod tests {
                 env: BTreeMap::from([("GREETING".to_string(), "hi".to_string())]),
                 restart: restart.into(),
                 schedule: None,
+                tunnel: None,
             },
             enabled: true,
             status: Status::default(),
             created_at: String::new(),
             updated_at: String::new(),
+            tunnel_id: None,
+            tunnel_url: None,
         }
     }
 
@@ -966,6 +974,30 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(r.sup.alive_by_bot()["b"], ["s"]);
+        r.sup.kill_all();
+    }
+
+    #[test]
+    fn a_service_tunnel_address_is_in_axe_tunnel_url_on_every_start() {
+        let mut r = Rig::new(cfg());
+        let mut s = svc("s", "echo \"url=$AXE_TUNNEL_URL\"; exit 1", "on-failure");
+        s.spec.tunnel = Some(5173);
+        s.tunnel_id = Some("abc123".into());
+        s.tunnel_url = Some("http://t-abc123.axe.lan/".into());
+        r.sup.apply(std::slice::from_ref(&s), r.at(0.0));
+        r.until(0.0, |s| s.state == "backoff");
+        r.until(1.1, |s| s.restarts >= 1 && s.state == "backoff");
+        let want = "url=http://t-abc123.axe.lan/\n";
+        assert_eq!(r.log().matches(want).count(), 2, "{}", r.log());
+        // Its address changing (tunnels turned on or off) restarts it.
+        s.tunnel_url = None;
+        r.sup.apply(std::slice::from_ref(&s), r.at(1.2));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !r.log().contains("url=\n") {
+            r.sup.tick(r.at(5.0));
+            assert!(Instant::now() < deadline, "{}", r.log());
+            std::thread::sleep(Duration::from_millis(20));
+        }
         r.sup.kill_all();
     }
 

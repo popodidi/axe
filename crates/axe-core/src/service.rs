@@ -45,14 +45,23 @@ CREATE TABLE IF NOT EXISTS services (
 /// long-running service. Additive and idempotent, so a database lowered to
 /// `user_version` 22 still opens with that binary (which runs no schedule:
 /// a scheduled service is stored `restart never`, so it would run once).
+/// v30: `services.tunnel`, the port of the service's tunnel
+/// ([`NewService::tunnel`]), and `services.tunnel_id`, its id, kept across
+/// restarts; additive as well (that binary ignores both columns).
 pub fn migrate(tx: &rusqlite::Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('services') WHERE name='schedule')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch("ALTER TABLE services ADD COLUMN schedule TEXT")?;
+    for (col, ty) in [
+        ("schedule", "TEXT"),
+        ("tunnel", "INTEGER"),
+        ("tunnel_id", "TEXT"),
+    ] {
+        let has: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('services') WHERE name=?1)",
+            [col],
+            |r| r.get(0),
+        )?;
+        if !has {
+            tx.execute_batch(&format!("ALTER TABLE services ADD COLUMN {col} {ty}"))?;
+        }
     }
     Ok(())
 }
@@ -140,6 +149,13 @@ pub struct NewService {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub schedule: Option<Schedule>,
+    /// Set: a long-running service's tunnel to this port on the node's
+    /// loopback, named `<bot>-<service>`, open while the service is on, with
+    /// one id for the service's life; the service gets its address in
+    /// `AXE_TUNNEL_URL`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tunnel: Option<u16>,
 }
 
 fn on_failure() -> String {
@@ -191,6 +207,12 @@ impl NewService {
             if self.restart != "never" {
                 bail!("a scheduled service has no restart policy (restart never)");
             }
+            if self.tunnel.is_some() {
+                bail!("a scheduled service cannot declare a tunnel: --tunnel is for long-running services");
+            }
+        }
+        if self.tunnel == Some(0) {
+            bail!("tunnel port must be 1-65535");
         }
         Ok(())
     }
@@ -273,6 +295,16 @@ pub struct Service {
     pub status: Status,
     pub created_at: String,
     pub updated_at: String,
+    /// The id of its tunnel ([`NewService::tunnel`]), kept while the tunnel
+    /// is declared so its address stays the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tunnel_id: Option<String>,
+    /// Its tunnel's address, set by the server while tunnels are on: the
+    /// node gives it to the process as `AXE_TUNNEL_URL`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tunnel_url: Option<String>,
 }
 
 impl Service {
@@ -392,7 +424,8 @@ pub const STALE_SECONDS: i64 = 60;
 /// `home` as [`bot::Bot::home`]: the name before the bot's first rename, else its name.
 const SELECT: &str = "SELECT b.name, (SELECT json_extract(e.body,'$.from') FROM bot_events e
  WHERE e.bot_id=b.id AND e.kind='rename' ORDER BY e.id LIMIT 1), s.name, s.command, s.cwd, s.env, s.restart,
- s.enabled, s.status, s.created_at, s.updated_at, s.schedule FROM services s JOIN bots b ON b.id=s.bot_id";
+ s.enabled, s.status, s.created_at, s.updated_at, s.schedule, s.tunnel,
+ s.tunnel_id FROM services s JOIN bots b ON b.id=s.bot_id";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
     let json_col = |i: usize, raw: String| -> rusqlite::Result<Value> {
@@ -418,11 +451,14 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
             env: serde_json::from_value(env).unwrap_or_default(),
             restart: r.get(6)?,
             schedule,
+            tunnel: r.get(12)?,
         },
         enabled: r.get(7)?,
         status: serde_json::from_value(status).unwrap_or_default(),
         created_at: r.get(9)?,
         updated_at: r.get(10)?,
+        tunnel_id: r.get(13)?,
+        tunnel_url: None,
     })
 }
 
@@ -441,6 +477,16 @@ pub fn list(conn: &Connection, bot: Option<&str>) -> Result<Vec<Service>> {
             .collect::<rusqlite::Result<_>>()?,
     };
     Ok(rows)
+}
+
+/// Each service tunnel's id with its service, `<bot>/<name>`.
+pub fn tunnel_services(conn: &Connection) -> Result<BTreeMap<String, String>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.tunnel_id, b.name || '/' || s.name FROM services s JOIN bots b ON b.id=s.bot_id
+         WHERE s.tunnel_id IS NOT NULL",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 fn find(conn: &Connection, bot_id: i64, name: &str) -> Result<Option<Service>> {
@@ -471,6 +517,7 @@ pub fn put(
     bot: &str,
     name: &str,
     new: &NewService,
+    tunnels: Option<&Tunnels>,
 ) -> Result<Service> {
     db::validate_name("service", name)?;
     let mut new = new.clone();
@@ -478,6 +525,9 @@ pub fn put(
         new.restart = "never".into();
     }
     new.validate()?;
+    if new.tunnel.is_some() && tunnels.is_none() {
+        bail!("{TUNNELS_OFF}");
+    }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = bot::get(&tx, bot)?;
     let now = db::now();
@@ -499,12 +549,12 @@ pub fn put(
         }
     }
     tx.execute(
-        "INSERT INTO services (bot_id, name, command, cwd, env, restart, enabled, created_at, updated_at, schedule)
-         VALUES (?1,?2,?3,?4,?5,?6,1,?7,?7,?8)
+        "INSERT INTO services (bot_id, name, command, cwd, env, restart, enabled, created_at, updated_at, schedule, tunnel)
+         VALUES (?1,?2,?3,?4,?5,?6,1,?7,?7,?8,?9)
          ON CONFLICT(bot_id, name) DO UPDATE SET command=excluded.command, cwd=excluded.cwd,
            env=excluded.env, restart=excluded.restart, updated_at=excluded.updated_at,
-           schedule=excluded.schedule",
-        params![b.id, name, new.command, new.cwd, env, new.restart, now, schedule],
+           schedule=excluded.schedule, tunnel=excluded.tunnel",
+        params![b.id, name, new.command, new.cwd, env, new.restart, now, schedule, new.tunnel],
     )?;
     if old.is_none() {
         let id: i64 = tx.query_row(
@@ -522,12 +572,95 @@ pub fn put(
         "service",
         &json!({"service":name,"action":action,"command":new.command,"cwd":new.cwd,
             "env":new.env.keys().collect::<Vec<_>>(),"restart":new.restart,
-            "schedule":new.schedule})
+            "schedule":new.schedule,"tunnel":new.tunnel})
         .to_string(),
     )?;
     let s = find(&tx, b.id, name)?.expect("service just written");
+    sync_tunnel(&tx, actor, b.id, &s, tunnels, None)?;
+    let s = find(&tx, b.id, name)?.expect("service just written");
     tx.commit()?;
     Ok(s)
+}
+
+/// Why `--tunnel` is refused on a server without tunnels.
+pub const TUNNELS_OFF: &str =
+    "tunnels are not enabled on this server, so a service cannot declare \
+     --tunnel: tunnels need [server] domain (a wildcard host for t-<id> sites) and [tunnels] \
+     enabled not set to false";
+
+/// How the server opens service tunnels (`[tunnels]`); `None` where
+/// tunnels are off.
+#[derive(Debug, Clone)]
+pub struct Tunnels {
+    /// A service tunnel's life past its last renewal; the server renews it
+    /// at every node report while the service is on.
+    pub ttl: i64,
+    pub caps: crate::tunnel::Caps,
+    /// The node connected now, which binds a new tunnel until the node
+    /// running the service reports.
+    pub node: Option<String>,
+}
+
+/// Brings service `s`'s tunnel in line with its definition, inside the
+/// caller's transaction: on, with a port and tunnels on, its tunnel is held
+/// open (opened under its kept id, or a new one that is then kept);
+/// otherwise it is closed, and its id forgotten once no port is declared.
+/// `node` is the node reporting the service, if this is a report.
+fn sync_tunnel(
+    tx: &rusqlite::Transaction,
+    actor: &Actor,
+    bot_id: i64,
+    s: &Service,
+    tunnels: Option<&Tunnels>,
+    node: Option<&str>,
+) -> Result<()> {
+    let set_id = |id: Option<&str>| -> Result<()> {
+        tx.execute(
+            "UPDATE services SET tunnel_id=?3 WHERE bot_id=?1 AND name=?2",
+            params![bot_id, s.name, id],
+        )?;
+        Ok(())
+    };
+    match (s.spec.tunnel, tunnels) {
+        (Some(port), Some(t)) if s.enabled => {
+            let owner = format!("bot:{}", s.bot);
+            let name = format!("{}-{}", s.bot, s.name);
+            let held = crate::tunnel::Held {
+                owner: &owner,
+                name: &name,
+                port,
+                node: node.or(t.node.as_deref()),
+                ttl: t.ttl,
+                caps: t.caps,
+            };
+            let id = crate::tunnel::hold_in(
+                tx,
+                actor,
+                s.tunnel_id.as_deref(),
+                &held,
+                crate::remote::epoch(),
+            )?;
+            if s.tunnel_id.as_deref() != Some(&id) {
+                set_id(Some(&id))?;
+            }
+        }
+        (port, _) => {
+            if let Some(id) = &s.tunnel_id {
+                let why = if port.is_none() {
+                    "service tunnel removed"
+                } else if !s.enabled {
+                    "service stopped"
+                } else {
+                    "tunnels are off"
+                };
+                crate::tunnel::close_in_tx(tx, actor, id, why)?;
+                if port.is_none() {
+                    set_id(None)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Turns a service on (`start`) or off (`stop`); the node follows.
@@ -537,6 +670,7 @@ pub fn set_enabled(
     bot: &str,
     name: &str,
     enabled: bool,
+    tunnels: Option<&Tunnels>,
 ) -> Result<Service> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = bot::get(&tx, bot)?;
@@ -555,6 +689,8 @@ pub fn set_enabled(
         "service",
         &json!({"service":name,"action":action}).to_string(),
     )?;
+    let s = find(&tx, b.id, name)?.expect("service exists");
+    sync_tunnel(&tx, actor, b.id, &s, tunnels, None)?;
     let s = find(&tx, b.id, name)?.expect("service exists");
     tx.commit()?;
     Ok(s)
@@ -578,6 +714,9 @@ pub fn remove(conn: &mut Connection, actor: &Actor, bot: &str, name: &str) -> Re
         &format!("{}{id}", crate::subscription::SERVICE_PREFIX),
         "service removed",
     )?;
+    if let Some(t) = &s.tunnel_id {
+        crate::tunnel::close_in_tx(&tx, actor, t, "service removed")?;
+    }
     tx.execute(
         "DELETE FROM services WHERE bot_id=?1 AND name=?2",
         params![b.id, name],
@@ -602,6 +741,7 @@ pub fn report(
     dispatcher: &str,
     generation: &str,
     statuses: &BTreeMap<String, Status>,
+    tunnels: Option<&Tunnels>,
 ) -> Result<Vec<Service>> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current: bool = tx.query_row(
@@ -643,6 +783,26 @@ pub fn report(
                 format!("{key}: {detail}")
             };
             crate::subscription::service_event(&tx, id, bot_id, event, &line)?;
+        }
+    }
+    // Service tunnels follow their services: renewed while on, bound to
+    // the node that runs them, closed when off or when tunnels are off. A
+    // tunnel that cannot open (a cap) does not fail the report.
+    let actor = Actor::new(crate::tunnel::EXPIRER);
+    for s in list(&tx, None)? {
+        if s.spec.tunnel.is_none() && s.tunnel_id.is_none() {
+            continue;
+        }
+        let bot_id: i64 =
+            tx.query_row("SELECT id FROM bots WHERE name=?1", [&s.bot], |r| r.get(0))?;
+        let node = s.status.dispatcher.as_deref().filter(|d| *d == dispatcher);
+        tx.execute_batch("SAVEPOINT service_tunnel")?;
+        match sync_tunnel(&tx, &actor, bot_id, &s, tunnels, node) {
+            Ok(()) => tx.execute_batch("RELEASE service_tunnel")?,
+            Err(e) => {
+                tx.execute_batch("ROLLBACK TO service_tunnel; RELEASE service_tunnel")?;
+                eprintln!("axe server: service {} tunnel: {e:#}", s.key());
+            }
         }
     }
     let all = list(&tx, None)?;
@@ -800,11 +960,14 @@ mod tests {
                 env: BTreeMap::new(),
                 restart: "on-failure".into(),
                 schedule: None,
+                tunnel: None,
             },
             enabled,
             status,
             created_at: bot::ts(0),
             updated_at: bot::ts(0),
+            tunnel_id: None,
+            tunnel_url: None,
         }
     }
 
@@ -912,6 +1075,7 @@ mod tests {
             env: BTreeMap::new(),
             restart: "never".into(),
             schedule: sched("0 9 * * 1-5"),
+            tunnel: None,
         };
         n.validate().unwrap();
         n.restart = "always".into();

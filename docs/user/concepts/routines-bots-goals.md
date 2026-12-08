@@ -35,11 +35,11 @@ code gains no branches for them.
   long-running processes a bot declares: name, shell command, cwd (default
   the bot's run folder), env and restart policy (`always`, `on-failure`,
   `never`). `axe service set <name> --command <cmd> [--cwd D] [--env K=V]
-  [--restart P]`, `list`, `start`, `stop`, `log [-n N]` and `rm`, with
-  `--bot` defaulting to `$AXE_BOT`. The server stores the declarations; a
-  long-running `axe node` runs every enabled one as its own child process
-  group (`sh -c`, with `AXE_BOT`, `AXE_SERVICE`, `AXE_SERVER` and the bot's
-  sealed values), its output in `<log_dir>/services/<bot>/<name>.log`
+  [--restart P] [--tunnel PORT]`, `list`, `start`, `stop`, `log [-n N]` and
+  `rm`, with `--bot` defaulting to `$AXE_BOT`. The server stores the
+  declarations; a long-running `axe node` runs every enabled one as its own
+  child process group (`sh -c`, with `AXE_BOT`, `AXE_SERVICE`, `AXE_SERVER`,
+  `AXE_TUNNEL_URL` for a service with a tunnel, and the bot's sealed values), its output in `<log_dir>/services/<bot>/<name>.log`
   (rotated past `[services] log_bytes`, one old file kept). An exit is
   restarted by the policy with a delay that doubles per quick crash; a crash
   loop wakes the bot, and one still going `escalate_after_seconds` later
@@ -56,7 +56,11 @@ code gains no branches for them.
   run past its timeout (SIGTERM, then SIGKILL) and reports its last exit,
   end and next run; a timeout or a non-zero exit is a `failed` service
   event. Run times missed while the node was down are not replayed: at most
-  one catch-up run when it starts (`dispatch/services.rs`). Routines stay
+  one catch-up run when it starts (`dispatch/services.rs`). `--tunnel PORT`
+  (long-running only, tunnels on) holds a [tunnel](../primitives/tunnel.md)
+  `<bot>-<service>` open while the service is on, under one id kept in
+  `services.tunnel_id` so its address survives restarts (`service.rs`
+  `sync_tunnel`, `tunnel.rs` `hold_in`). Routines stay
   server-side and create tasks. Bot `/status`, `axe bot show` and the
   dashboard's Services page (per node, with recent logs) show each
   service's kind, state (crash-looping included), restarts and uptime, or

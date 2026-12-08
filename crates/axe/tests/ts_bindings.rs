@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use axe::{ask, board, bot, db, goal, node_metrics, schedule, service, version};
+use axe::{ask, board, bot, db, goal, node_metrics, schedule, service, tunnel, version};
 use ts_rs::{Config, TS};
 
 fn bindings() -> String {
@@ -43,6 +43,8 @@ fn bindings() -> String {
         service::Service::decl(&cfg),
         service::Status::decl(&cfg),
         service::Schedule::decl(&cfg),
+        tunnel::Tunnel::decl(&cfg),
+        tunnel::Access::decl(&cfg),
         version::Version::decl(&cfg),
         node_metrics::Series::decl(&cfg),
         node_metrics::Point::decl(&cfg),

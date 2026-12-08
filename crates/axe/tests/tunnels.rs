@@ -508,3 +508,237 @@ fn owner_hand_off_on_both_host_layouts() {
         assert_eq!(status, 404);
     }
 }
+
+fn ops_bot(srv: &Server, dir: &std::path::Path) {
+    let bot = dir.join("bot.json");
+    std::fs::write(
+        &bot,
+        json!({"name":"ops","project":"p","agent":"claude","identity":"I","conduct":"C"})
+            .to_string(),
+    )
+    .unwrap();
+    srv.ok(&["bot", "add", "--file", bot.to_str().unwrap()]);
+}
+
+fn service(srv: &Server, name: &str) -> Value {
+    serde_json::from_str::<Value>(&srv.ok(&["service", "list", "--bot", "ops", "--json"]))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == name)
+        .cloned()
+        .unwrap_or_else(|| panic!("no service {name}"))
+}
+
+fn tunnel_state(srv: &Server, id: &str) -> Value {
+    serde_json::from_str(&srv.ok(&["tunnel", "show", id, "--json"])).unwrap()
+}
+
+/// Milestone 5: `axe service set --tunnel <port>` declares a tunnel named
+/// `<bot>-<service>` with one id for the service's life: a changed
+/// definition, a stop and a start keep it (so a link sent in chat stays
+/// good), the service gets its address as `tunnel_url` (the node's
+/// `AXE_TUNNEL_URL`), and removing the tunnel or the service closes it.
+#[test]
+fn a_service_tunnel_keeps_its_id_across_restarts() {
+    let (dir, srv) = start("[server]\ndomain = \"axe.lan\"\n");
+    ops_bot(&srv, dir.path());
+    let out = srv.ok(&[
+        "service",
+        "set",
+        "web",
+        "--command",
+        "sleep 30",
+        "--tunnel",
+        "5173",
+        "--bot",
+        "ops",
+    ]);
+    let s = service(&srv, "web");
+    let id = s["tunnel_id"].as_str().unwrap().to_string();
+    let url = format!("http://t-{id}.axe.lan/");
+    assert_eq!(s["tunnel"], 5173);
+    assert_eq!(s["tunnel_url"], url.as_str());
+    assert!(out.contains(&format!("tunnel {url}")), "{out}");
+    let t = tunnel_state(&srv, &id);
+    assert_eq!(
+        (&t["name"], &t["owner"], &t["target"], &t["state"]),
+        (
+            &json!("ops-web"),
+            &json!("bot:ops"),
+            &json!("http://127.0.0.1:5173"),
+            &json!("open")
+        )
+    );
+    assert_eq!(t["service"], "ops/web");
+
+    // A changed definition keeps the id; a new port retargets it.
+    srv.ok(&[
+        "service",
+        "set",
+        "web",
+        "--command",
+        "sleep 60",
+        "--tunnel",
+        "5174",
+        "--bot",
+        "ops",
+    ]);
+    assert_eq!(service(&srv, "web")["tunnel_id"], id.as_str());
+    assert_eq!(tunnel_state(&srv, &id)["target"], "http://127.0.0.1:5174");
+
+    // Stop closes it; start opens the same id again.
+    srv.ok(&["service", "stop", "web", "--bot", "ops"]);
+    assert_eq!(tunnel_state(&srv, &id)["state"], "closed");
+    let (status, _, _) = get(&srv, &format!("t-{id}.axe.lan"), "/", NAVIGATE);
+    assert_eq!(status, 404);
+    let out = srv.ok(&["service", "start", "web", "--bot", "ops"]);
+    assert!(out.contains(&url), "{out}");
+    let t = tunnel_state(&srv, &id);
+    assert_eq!(t["state"], "open");
+    let kinds: Vec<_> = t["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["add", "add", "close", "add"]);
+    let (status, _, _) = get(&srv, &format!("t-{id}.axe.lan"), "/", NAVIGATE);
+    assert_eq!(status, 302, "the owner hand-off, as any open tunnel");
+
+    // The tunnel list the portal reads: the service and the access summary.
+    let list = srv.get("/api/tunnels");
+    let row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(row["service"], "ops/web");
+    assert_eq!(row["url"], url.as_str());
+    assert_eq!(row["access"]["requests"], 0);
+
+    // Dropping --tunnel closes it and forgets the id; a new one is new.
+    srv.ok(&[
+        "service",
+        "set",
+        "web",
+        "--command",
+        "sleep 60",
+        "--bot",
+        "ops",
+    ]);
+    let s = service(&srv, "web");
+    assert!(
+        s.get("tunnel_id").is_none() && s.get("tunnel_url").is_none(),
+        "{s}"
+    );
+    assert_eq!(tunnel_state(&srv, &id)["state"], "closed");
+    srv.ok(&[
+        "service",
+        "set",
+        "web",
+        "--command",
+        "sleep 60",
+        "--tunnel",
+        "5173",
+        "--bot",
+        "ops",
+    ]);
+    let id2 = service(&srv, "web")["tunnel_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(id2, id);
+
+    // Removing the service closes its tunnel.
+    srv.ok(&["service", "rm", "web", "--bot", "ops"]);
+    let t = tunnel_state(&srv, &id2);
+    assert_eq!(t["state"], "closed");
+    assert_eq!(
+        t["events"].as_array().unwrap().last().unwrap()["body"],
+        "service removed"
+    );
+}
+
+/// `--tunnel` is refused on a scheduled service (by the CLI and by the
+/// server) and on a server with tunnels off, with a clear error; nothing is
+/// declared.
+#[test]
+fn a_service_tunnel_needs_a_long_running_service_and_tunnels_on() {
+    let (dir, srv) = start("[server]\ndomain = \"axe.lan\"\n");
+    ops_bot(&srv, dir.path());
+    let out = srv.run(&[
+        "service",
+        "set",
+        "job",
+        "--command",
+        "true",
+        "--cron",
+        "*/5 * * * *",
+        "--tunnel",
+        "3000",
+        "--bot",
+        "ops",
+    ]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--tunnel"),
+        "{out:?}"
+    );
+    let r = ureq::put(&format!("{}/api/bots/ops/services/job", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({"service":{"command":"true","tunnel":3000,
+            "schedule":{"cron":"*/5 * * * *"}}}));
+    let ureq::Error::Status(400, r) = r.unwrap_err() else {
+        panic!("want 400")
+    };
+    let err = r.into_string().unwrap();
+    assert!(
+        err.contains("a scheduled service cannot declare a tunnel"),
+        "{err}"
+    );
+    assert!(srv
+        .ok(&["service", "list", "--bot", "ops"])
+        .contains("no services"));
+
+    for cfg in [
+        "",
+        "[server]\ndomain = \"axe.lan\"\n[tunnels]\nenabled = false\n",
+    ] {
+        let (dir, srv) = start(cfg);
+        ops_bot(&srv, dir.path());
+        let out = srv.run(&[
+            "service",
+            "set",
+            "web",
+            "--command",
+            "sleep 30",
+            "--tunnel",
+            "3000",
+            "--bot",
+            "ops",
+        ]);
+        assert!(!out.status.success(), "{cfg}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("tunnels are not enabled on this server"),
+            "{cfg}: {err}"
+        );
+        assert!(srv
+            .ok(&["service", "list", "--bot", "ops"])
+            .contains("no services"));
+        // Without --tunnel a service is fine.
+        srv.ok(&[
+            "service",
+            "set",
+            "web",
+            "--command",
+            "sleep 30",
+            "--bot",
+            "ops",
+        ]);
+    }
+}

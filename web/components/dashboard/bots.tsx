@@ -45,6 +45,7 @@ import {
 import type { Board, BoardGoal, BoardLine } from "../../lib/api";
 import { budgetMeter, usd } from "../../lib/goals";
 import { BudgetBar } from "./budget-bar";
+import { Tunnels } from "./tunnels";
 import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge } from "./side-pane";
 import styles from "./bots.module.css";
 // Generic bot monitoring. Read-only
@@ -386,6 +387,7 @@ export function BotPane({
             <BotStats detail={d} params={params} now={now} onChange={onChange} />
           ) : (
             <>
+              <Tunnels base={base} owner={`bot:${d.bot.name}`} now={now} />
               <Schedules schedules={d.schedules} />
               <Profile bot={d.bot} events={d.events} />
             </>

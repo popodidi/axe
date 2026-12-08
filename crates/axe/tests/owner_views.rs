@@ -279,8 +279,9 @@ fn service(c: &mut Connection, bot: &str, name: &str, schedule: Option<&str>, st
             timeout_seconds: 60,
             catch_up: true,
         }),
+        tunnel: None,
     };
-    axe::service::put(c, &human(), bot, name, &new).unwrap();
+    axe::service::put(c, &human(), bot, name, &new, None).unwrap();
     c.execute(
         "UPDATE services SET status=?1 WHERE name=?2",
         params![status, name],

@@ -50,6 +50,21 @@ The app sees the request with `Host` set to its own address (`127.0.0.1:5173`,
 which dev servers accept); `--host-header preserve` passes the tunnel's host
 instead.
 
+A [service](service.md) declares its own tunnel with `axe service set NAME
+--command CMD --tunnel PORT`: named `<bot>-<service>`, open while the
+service is on, with the same id (and address) across restarts, given to the
+service as `AXE_TUNNEL_URL`. It counts toward the bot's open tunnels.
+
+## In the web portal
+
+The bot page's Profile tab and the Node page have a read-only Tunnels
+section: each open tunnel with its link, target and node, when it closes
+("with service" for a service's tunnel), its requests over the last day with
+the latest one, and its bytes; the Node page adds the owner. With none open
+it says so; on a server with tunnels off the section is not shown.
+`GET /api/tunnels` gives each tunnel its `service` (`<bot>/<service>`) and
+`access` (`requests` in the last 24 hours, `last_at`, `last_status`).
+
 ## Example
 
 ```sh
@@ -138,4 +153,5 @@ cookie get `401`, so open the tunnel's address in the browser first.
   host-only, so the tunnel hosts never receive it, and a tunnel cookie opens
   only its own tunnel, never the portal.
 
-More: [Bot](bot.md), [Task](task.md), [configuration](../reference/config.md).
+More: [Bot](bot.md), [Task](task.md), [Service](service.md),
+[configuration](../reference/config.md).

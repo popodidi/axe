@@ -2341,8 +2341,17 @@ fn owner_commands_are_handled_without_waking_the_bot() {
             env: Default::default(),
             restart: "always".into(),
             schedule: None,
+            tunnel: None,
         };
-        axe::service::put(&mut conn, &axe::db::Actor::new("t"), "cos", "feed", &new).unwrap();
+        axe::service::put(
+            &mut conn,
+            &axe::db::Actor::new("t"),
+            "cos",
+            "feed",
+            &new,
+            None,
+        )
+        .unwrap();
         // And a schedule.
         let sched = axe::schedule::NewSchedule {
             name: "review".into(),

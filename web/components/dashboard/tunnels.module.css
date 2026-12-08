@@ -1,0 +1,26 @@
+@value bp-list-narrow from "../../app/styles/breakpoints.module.css";
+
+.name a {
+  font-weight: var(--weight-medium);
+  text-decoration: underline;
+  text-underline-offset: var(--space-quarter);
+  overflow-wrap: break-word;
+}
+
+.sub {
+  margin-top: var(--space-quarter);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+@container bp-list-narrow {
+  .optional {
+    display: none;
+  }
+}
