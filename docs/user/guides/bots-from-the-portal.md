@@ -65,5 +65,6 @@ Each action is a portal write: the read session's cookie, from the
 server's own pages only (`portal_write` and `same_origin` in
 `crates/axe-server/src/server.rs`), recorded as the owner. A write from
 another site, or with no `Origin`, gets 401. The routes are
-`POST /api/bots`, `PATCH /api/bots/{name}`, the channel routes in
+`POST /api/bots`, `PATCH /api/bots/{name}` with only `agent` (and `why`;
+any other field gets 401), the channel routes in
 [Telegram](telegram.md#api) and the owner reset.
