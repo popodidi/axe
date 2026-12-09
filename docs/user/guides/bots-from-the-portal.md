@@ -44,9 +44,10 @@ and opens on its **Settings** tab.
   - *Error*: the reason and its one fix: **Replace token** for an
     unreadable, missing or revoked token, **Take over the webhook**, or
     **Retry** (for another poller on the same token, once it is stopped).
-- **Basics**: project, runtime, identity and conduct, saved with
-  `PATCH /api/bots/{name}` (changing the runtime starts a fresh session;
-  refused while a run is live).
+- **Runtime**: the bot's runtime, saved with `PATCH /api/bots/{name}`
+  (changing it starts a fresh session; refused while a run is live). The
+  portal edits no other basic: project, identity and conduct show on the
+  bot page and change through the CLI or API.
 
 The bots list shows each bot's Telegram `@handle`, with its state when it is
 not active (`GET /api/bots` `telegram`).

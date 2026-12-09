@@ -1,5 +1,5 @@
 /* Bot pane Settings tab: the Telegram card (connect, pairing link and QR,
-   options, actions) and the bot's basics form. */
+   options, actions), the runtime form and the archive card. */
 .card {
   gap: var(--space-snug);
 }
@@ -11,30 +11,11 @@
   line-height: var(--lh-control);
 }
 
-.row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) + var(--space-4)), 1fr));
-  gap: var(--space-snug);
-}
-
 .field {
   display: grid;
   gap: var(--space-half);
   min-width: 0;
   color: var(--text-secondary);
-}
-
-.text {
-  font-family: var(--font-mono);
-  font-size: var(--text-control);
-  line-height: var(--lh-label);
-  color: var(--text-primary);
-  background: var(--card-bg);
-  border: var(--border-control);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
-  min-width: 0;
-  resize: vertical;
 }
 
 .steps {

@@ -978,10 +978,14 @@ fn store_read(req: &Request) -> bool {
 /// in, check, retry, remove, and the sealed reply to a login form; task
 /// 2993), bot creation and edits, each bot's channels (connect, change,
 /// re-pair, disconnect), the owner identity reset (task 2995) and the
-/// setup dismissals (the start panel, task 2996). Nothing else a session
-/// sends writes.
+/// setup dismissals (the start panel, task 2996). A bot edit may change
+/// only its runtime (task 3046, owner msg #8490): project, identity and
+/// conduct change with the token. Nothing else a session sends writes.
 fn portal_write(req: &Request) -> bool {
     let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
+    if let ("PATCH", ["api", "bots", _]) = (req.method.as_str(), p.as_slice()) {
+        return runtime_only_edit(&req.body);
+    }
     matches!(
         (req.method.as_str(), p.as_slice()),
         (
@@ -1000,10 +1004,8 @@ fn portal_write(req: &Request) -> bool {
                 | ["api", "bots", _, "archive" | "unarchive"]
                 | ["api", "bots", _, "channels", _, "pair"]
                 | ["api", "setup", "dismissals"]
-        ) | (
-            "PATCH",
-            ["api", "bots", _] | ["api", "bots", _, "channels", _]
-        ) | ("PUT", ["api", "bots", _, "channels", _])
+        ) | ("PATCH", ["api", "bots", _, "channels", _])
+            | ("PUT", ["api", "bots", _, "channels", _])
             | (
                 "DELETE",
                 ["api", "runtimes", _]
@@ -1012,6 +1014,14 @@ fn portal_write(req: &Request) -> bool {
                     | ["api", "setup", "dismissals", _]
             )
     )
+}
+
+/// A bot edit body that names the runtime (`agent`) and nothing else but
+/// its `why`.
+fn runtime_only_edit(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(body).is_ok_and(|m| {
+        m.contains_key("agent") && m.keys().all(|k| matches!(k.as_str(), "agent" | "why"))
+    })
 }
 
 /// The request comes from a page of this server: its `Origin` names the
@@ -6404,7 +6414,6 @@ mod tests {
             ("POST", "/api/forms/abc/submit"),
             // Bots and their channels, the owner reset (task 2995).
             ("POST", "/api/bots"),
-            ("PATCH", "/api/bots/cos"),
             ("PUT", "/api/bots/cos/channels/telegram"),
             ("PATCH", "/api/bots/cos/channels/telegram"),
             ("POST", "/api/bots/cos/channels/telegram/pair"),
@@ -6441,6 +6450,26 @@ mod tests {
             ("DELETE", "/api/setup/dismissals"),
         ] {
             assert!(!portal_write(&req(m, p)), "{m} {p}");
+        }
+        // A bot edit changes only the runtime (task 3046).
+        let edit = |body: &str| {
+            let mut r = req("PATCH", "/api/bots/cos");
+            r.body = body.as_bytes().to_vec();
+            portal_write(&r)
+        };
+        assert!(edit(r#"{"agent":"codex-1","why":"edited in the portal"}"#));
+        assert!(edit(r#"{"agent":"codex-1"}"#));
+        for body in [
+            r#"{"project":"lab-2","why":"edited in the portal"}"#,
+            r#"{"agent":"codex-1","identity":"x","why":"w"}"#,
+            r#"{"agent":"codex-1","conduct":"x","why":"w"}"#,
+            r#"{"agent":"codex-1","project":"x","why":"w"}"#,
+            r#"{"agent":"codex-1","actor":"bot:cos","why":"w"}"#,
+            r#"{"why":"w"}"#,
+            "",
+            "not json",
+        ] {
+            assert!(!edit(body), "{body}");
         }
     }
 

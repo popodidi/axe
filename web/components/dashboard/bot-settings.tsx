@@ -23,8 +23,8 @@ const enc = encodeURIComponent;
 const PAIRING_POLL_MS = 3000;
 
 /**
- * The bot pane's Settings tab (design §3.4.1, §3.4.8; task 2995): the bot's
- * basics (project, runtime, identity, conduct) and its Telegram card.
+ * The bot pane's Settings tab (design §3.4.1, §3.4.8; task 2995): its
+ * Telegram card, runtime (the one basic the portal edits, task 3046) and archive.
  */
 export function BotSettings({
   base,
@@ -42,7 +42,7 @@ export function BotSettings({
   return (
     <>
       <TelegramCard base={base} bot={bot.name} revision={revision} now={now} />
-      <Basics key={bot.name} base={base} bot={bot} onOpenRuntimes={onOpenRuntimes} />
+      <RuntimeCard key={bot.name} base={base} bot={bot} onOpenRuntimes={onOpenRuntimes} />
       <ArchiveCard key={`archive ${bot.name}`} base={base} bot={bot} />
     </>
   );
@@ -561,12 +561,13 @@ function ReplaceToken({
   );
 }
 
-/** The bot's basics over `PATCH /api/bots/<name>`: project, runtime, identity, conduct. */
-function Basics({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenRuntimes: () => void }) {
-  const [project, setProject] = useState(bot.project);
+/**
+ * The bot's runtime over `PATCH /api/bots/<name>` (task 3046, owner msg #8490):
+ * the only basic the portal edits; project, identity and conduct are shown
+ * elsewhere on the bot page and change through the CLI or API.
+ */
+function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenRuntimes: () => void }) {
   const [agent, setAgent] = useState(bot.agent);
-  const [identity, setIdentity] = useState(bot.identity);
-  const [conduct, setConduct] = useState(bot.conduct);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
   const [runtimes, setRuntimes] = useState<string[]>([]);
@@ -577,16 +578,11 @@ function Basics({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenR
       .catch(() => {});
     return () => c.abort();
   }, [base]);
-  const edit: Record<string, string> = {};
-  if (project.trim() !== bot.project) edit.project = project.trim();
-  if (agent !== bot.agent) edit.agent = agent;
-  if (identity !== bot.identity) edit.identity = identity;
-  if (conduct !== bot.conduct) edit.conduct = conduct;
-  const dirty = Object.keys(edit).length > 0;
+  const dirty = agent !== bot.agent;
   const agents = Array.from(new Set([bot.agent, ...runtimes]));
   return (
-    <Panel aria-label="Basics" className={styles.card}>
-      <PanelHead label="Basics" />
+    <Panel aria-label="Runtime" className={styles.card}>
+      <PanelHead label="Runtime" />
       <form
         className={styles.form}
         onSubmit={async (e) => {
@@ -595,8 +591,8 @@ function Basics({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenR
           setBusy(true);
           setNote(null);
           try {
-            await portalWrite(base, "PATCH", `/api/bots/${enc(bot.name)}`, { ...edit, why: "edited in the portal" });
-            setNote({ text: `Saved ${Object.keys(edit).join(", ")}.` });
+            await portalWrite(base, "PATCH", `/api/bots/${enc(bot.name)}`, { agent, why: "edited in the portal" });
+            setNote({ text: `Saved runtime ${agent}.` });
           } catch (err) {
             setNote({ text: errorText(err), error: true });
           } finally {
@@ -604,20 +600,14 @@ function Basics({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenR
           }
         }}
       >
-        <div className={styles.row}>
-          <label className={styles.field}>
-            <span>Project</span>
-            <Input value={project} onChange={(e) => setProject(e.target.value)} />
-          </label>
-          <div className={styles.field}>
-            <span>Runtime</span>
-            <Select
-              ariaLabel="Runtime"
-              value={agent}
-              options={agents.map((a) => ({ value: a, label: a }))}
-              onChange={setAgent}
-            />
-          </div>
+        <div className={styles.field}>
+          <span>Runtime</span>
+          <Select
+            ariaLabel="Runtime"
+            value={agent}
+            options={agents.map((a) => ({ value: a, label: a }))}
+            onChange={setAgent}
+          />
         </div>
         <p className={styles.note}>
           Changing the runtime starts a fresh session; notes and history stay. Manage logins in{" "}
@@ -626,28 +616,12 @@ function Basics({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenR
           </Button>
           .
         </p>
-        <label className={styles.field}>
-          <span>Identity</span>
-          <textarea className={styles.text} rows={4} value={identity} onChange={(e) => setIdentity(e.target.value)} />
-        </label>
-        <label className={styles.field}>
-          <span>Conduct</span>
-          <textarea className={styles.text} rows={4} value={conduct} onChange={(e) => setConduct(e.target.value)} />
-        </label>
         <div className={styles.actions}>
           <Button type="submit" variant="primary" disabled={busy || !dirty}>
             Save
           </Button>
           {dirty && (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setProject(bot.project);
-                setAgent(bot.agent);
-                setIdentity(bot.identity);
-                setConduct(bot.conduct);
-              }}
-            >
+            <Button variant="ghost" onClick={() => setAgent(bot.agent)}>
               Revert
             </Button>
           )}

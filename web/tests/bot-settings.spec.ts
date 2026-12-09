@@ -272,12 +272,20 @@ for (const [theme, width] of [
       `DELETE {}`,
     ]);
 
-    // Basics: a project edit is a PATCH with a reason.
-    await pane.getByLabel("Project").fill("lab-2");
-    await pane.getByRole("button", { name: "Save" }).click();
-    await expect(pane.getByRole("region", { name: "Basics" }).getByRole("status")).toContainText("Saved project");
+    // Runtime is the only basic the portal edits (task 3046): no project,
+    // identity or conduct fields; a runtime change is a PATCH with a reason.
+    await expect(pane.getByRole("region", { name: "Basics" })).toHaveCount(0);
+    for (const gone of ["Project", "Identity", "Conduct"]) {
+      await expect(pane.getByLabel(gone, { exact: true })).toHaveCount(0);
+    }
+    const runtimeCard = pane.getByRole("region", { name: "Runtime" });
+    await expect(runtimeCard).toContainText("Changing the runtime starts a fresh session");
+    await expect(runtimeCard.getByRole("button", { name: "Save" })).toBeDisabled();
+    await choose(runtimeCard.getByLabel("Runtime", { exact: true }), "codex-1");
+    await runtimeCard.getByRole("button", { name: "Save" }).click();
+    await expect(runtimeCard.getByRole("status")).toContainText("Saved runtime codex-1");
     expect(calls.find((c) => c.method === "PATCH" && c.path === "/api/bots/scratch")?.body).toEqual({
-      project: "lab-2",
+      agent: "codex-1",
       why: "edited in the portal",
     });
 
