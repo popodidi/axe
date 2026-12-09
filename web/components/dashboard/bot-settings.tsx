@@ -666,9 +666,10 @@ function ArchiveCard({ base, bot }: { base: string; bot: Bot }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
-  // The write's outcome shows at once; the next read of the bot catches up.
-  const [archived, setArchived] = useState(!!bot.archived);
-  useEffect(() => setArchived(!!bot.archived), [bot.archived]);
+  // The write's outcome shows at once, until the next read of the bot
+  // moves off the value it had before the write.
+  const [done, setDone] = useState<{ from: boolean; to: boolean } | null>(null);
+  const archived = done && done.from === !!bot.archived ? done.to : !!bot.archived;
   const run = async (action: "archive" | "unarchive") => {
     setConfirm(false);
     setBusy(true);
@@ -676,7 +677,7 @@ function ArchiveCard({ base, bot }: { base: string; bot: Bot }) {
     try {
       const c = await portalWrite<ArchiveChange>(base, "POST", `/api/bots/${enc(bot.name)}/${action}`);
       setNote({ text: archiveSummary(action, c) });
-      setArchived(action === "archive");
+      setDone({ from: !!bot.archived, to: action === "archive" });
     } catch (e) {
       setNote({ text: errorText(e), error: true });
     } finally {
