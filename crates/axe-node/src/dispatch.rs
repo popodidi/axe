@@ -1638,7 +1638,14 @@ impl Dispatcher {
             }
         }
         let skills = pick.profile.as_ref().and_then(|p| p.skills.as_deref());
-        crate::run_workspace::build(&self.cfg, task, Some(&self.store.client), skills)
+        let server = self.store.server.lock().unwrap().clone();
+        crate::run_workspace::build(
+            &self.cfg,
+            task,
+            Some(&self.store.client),
+            skills,
+            Some(&server),
+        )
     }
 
     /// The profile of the routine that created `task`; none for other
