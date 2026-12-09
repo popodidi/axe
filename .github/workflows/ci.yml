@@ -112,6 +112,10 @@ jobs:
       # front matter and meta.json the docs site reads.
       - name: Doc links
         run: python3 scripts/check_doc_links.py
+      # CHANGELOG.md has the current version's What's new section, so a
+      # version bump without release notes fails here, not at the tag.
+      - name: Release notes
+        run: python3 scripts/release_notes.py
 
   web:
     # Same-repository branches only: fork pull requests get no CI.

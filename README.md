@@ -69,7 +69,8 @@ x86_64 and macOS arm64 binary tarballs and the `skills/axe` tarball from a
 `vX.Y.Z` tag, with sha256 sums; verify with `gh release download <tag> -R popodidi/axe && sha256sum -c
 SHA256SUMS`, or without a GitHub login `curl -LO
 https://github.com/popodidi/axe/releases/download/<tag>/<asset>`. Other
-platforms install from source with `--tag <tag>`.
+platforms install from source with `--tag <tag>`. Each release's notes open
+with its "What's new" section from [CHANGELOG.md](CHANGELOG.md).
 
 This README describes `main`, and releases can lag it: a release may lack
 commands or flags named here (`axe <command> --help` is authoritative for the
