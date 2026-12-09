@@ -176,3 +176,59 @@ fn bot_routes_have_bounded_labels() {
     assert_eq!(r(&["api", "runs", "9", "meta"]), "/api/runs/:id/meta");
     assert_eq!(r(&["api", "store", "stats"]), "/api/store/stats");
 }
+
+/// Over the global connection cap (256) a connection gets a 503 with
+/// `Retry-After` instead of being dropped, and `/metrics` counts it.
+#[test]
+fn over_the_connection_cap_answers_503_and_counts_it() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let addr = srv.url.trim_start_matches("http://").to_string();
+    let gauge = |body: &str, name: &str| -> u64 {
+        body.lines()
+            .find_map(|l| l.strip_prefix(&format!("{name} ")))
+            .unwrap_or_else(|| panic!("{name} missing"))
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(gauge(&scrape(&srv), "axe_connections_rejected_total"), 0);
+    // Idle connections each hold a server thread (as SSE streams do).
+    let mut held: Vec<TcpStream> = (0..256)
+        .map(|_| TcpStream::connect(&addr).unwrap())
+        .collect();
+    // Until every held connection is accepted a probe may still get a slot
+    // (a full listen backlog retries SYNs), so probe until one gets a 503.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let reply = loop {
+        let mut probe = TcpStream::connect(&addr).unwrap();
+        probe
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        probe
+            .write_all(b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut reply = String::new();
+        probe.read_to_string(&mut reply).unwrap();
+        if reply.starts_with("HTTP/1.1 503 ") {
+            break reply;
+        }
+        assert!(Instant::now() < deadline, "never got a 503: {reply}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(reply.contains("\r\nRetry-After: 1\r\n"), "{reply}");
+    // Free slots, then the scrape gets through and shows the rejection.
+    held.truncate(200);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let body = loop {
+        if let Ok(r) = ureq::get(&format!("{}/metrics", srv.url)).call() {
+            break r.into_string().unwrap();
+        }
+        assert!(Instant::now() < deadline, "server never freed a slot");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(gauge(&body, "axe_connections_rejected_total"), 1);
+    assert!(gauge(&body, "axe_connections") >= 201);
+    drop(held);
+}

@@ -686,6 +686,8 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
             Ok((stream, _)) => {
                 if state.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
                     state.connections.fetch_sub(1, Ordering::SeqCst);
+                    state.metrics.connection_rejected();
+                    reject_busy(stream);
                     continue;
                 }
                 let st = Arc::clone(&state);
@@ -701,6 +703,27 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         }
     }
     Ok(())
+}
+
+/// Answers a connection over [`MAX_CONNECTIONS`] with a minimal 503 on the
+/// accept thread: never blocks (the socket is non-blocking and the reply fits
+/// an empty send buffer) and spawns nothing. The request bytes already
+/// received are read first so that closing does not reset the connection
+/// before the client reads the reply.
+fn reject_busy(mut stream: TcpStream) {
+    const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 34\r\nConnection: close\r\n\r\nserver busy: too many connections\n";
+    if stream.set_nonblocking(true).is_err() {
+        return;
+    }
+    let mut buf = [0u8; 4096];
+    for _ in 0..16 {
+        match stream.read(&mut buf) {
+            Ok(n) if n > 0 => {}
+            _ => break,
+        }
+    }
+    let _ = stream.write_all(BUSY);
+    let _ = stream.shutdown(std::net::Shutdown::Write);
 }
 
 struct Request {

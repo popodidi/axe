@@ -55,7 +55,10 @@ domain = "axe.example"   # or "localhost:8790"
 `/metrics` with no credentials; `false` makes `/metrics` a 404 that no longer
 answers on unknown hosts. The portal's Stats views read the API and do not
 need it. `projects` lists the projects reported under their own `project`
-label (the rest are `other`).
+label (the rest are `other`). The server holds at most 256 connections at
+once, each portal event stream and tunnelled request or WebSocket among them;
+more get `503` with `Retry-After: 1`, counted in
+`axe_connections_rejected_total` beside the `axe_connections` gauge.
 
 ```toml
 [metrics]

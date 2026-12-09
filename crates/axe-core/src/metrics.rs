@@ -29,6 +29,8 @@ pub struct Metrics {
     /// Bytes through tunnels: browser to app, app to browser.
     tunnel_in: std::sync::atomic::AtomicU64,
     tunnel_out: std::sync::atomic::AtomicU64,
+    /// Connections answered 503 because the server was at its cap.
+    connections_rejected: std::sync::atomic::AtomicU64,
 }
 
 /// The route label of every request to a tunnel's host `t-<id>{sep}D`
@@ -253,6 +255,12 @@ impl Metrics {
         self.tunnel_out.fetch_add(bytes_out, Relaxed);
     }
 
+    /// Counts one connection turned away at the connection cap.
+    pub fn connection_rejected(&self) {
+        self.connections_rejected
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// The scrape: the last snapshot, open `connections`, tunnelled
     /// connections in flight and the HTTP histograms.
     pub fn render(&self, connections: usize, tunnel_connections: usize) -> String {
@@ -275,6 +283,16 @@ impl Metrics {
             "Accepted open connections including streams and this scrape.",
         );
         writeln!(out, "axe_connections {connections}").unwrap();
+        header(
+            &mut out,
+            "connections_rejected_total",
+            "counter",
+            "Connections answered 503 because the server was at its connection cap.",
+        );
+        let rejected = self
+            .connections_rejected
+            .load(std::sync::atomic::Ordering::Relaxed);
+        writeln!(out, "axe_connections_rejected_total {rejected}").unwrap();
         header(
             &mut out,
             "tunnel_connections",
