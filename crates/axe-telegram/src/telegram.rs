@@ -1040,7 +1040,7 @@ struct Login {
 }
 
 /// How long a started login keeps its chat: the longest a result can take
-/// (an Add with no login is dropped after `runtime::ADD_LOGIN_WAIT`), plus
+/// (an Add with no login is dropped by `runtime::ADD_LOGIN_WAIT` at the latest), plus
 /// slack for the node's report.
 const LOGIN_CHAT_TTL: i64 = crate::runtime::ADD_LOGIN_WAIT + 600;
 
@@ -2358,7 +2358,7 @@ impl Gateway {
             // that has logged in before goes back to its screen.
             RuntimePress::CancelLogin(name) => match raw(name) {
                 Some(rt) if rt["pending"] == true => {
-                    if let Err(e) = store.runtime_remove(name) {
+                    if let Err(e) = store.runtime_cancel_add(name) {
                         eprintln!("telegram: bot {me}: drop {name}: {e:#}");
                     }
                     let mut r = r.clone();
@@ -5510,7 +5510,7 @@ mod tests {
             let s = card(&r, "claude-2", "add_removed", "removed", "");
             assert_eq!(
                 check(&s),
-                "Claude 2 was not added: no login came within 70 minutes.\nNothing was added; \
+                "Claude 2 was not added: no login was finished in time.\nNothing was added; \
                  add it again from Runtimes."
             );
         }

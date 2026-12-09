@@ -18,8 +18,13 @@ runs, and offers the actions Telegram's `/runtimes` offers
   *Add <tool>* (`POST /api/runtimes`): the next free name with its own login
   directory, waiting for its first login, whose login opens once the node
   reports it; the node installs a missing CLI first (the choice says
-  "installs the CLI"). As from Telegram, a runtime whose first login fails
-  or never comes within about 70 minutes is removed again.
+  "installs the CLI"). The runtime is added once its first login passes:
+  while it waits, its login panel says so and closes with *Cancel*, which
+  removes it (`DELETE /api/runtimes/<name>?pending=1`, refused and kept
+  once the login passed). Leaving the view with the panel open cancels it
+  too, unless a device sign-in with no form is under way. As from
+  Telegram, a runtime whose first login fails, or whose login was not
+  finished in time, is removed by the node ([abandoned adds](runtimes-from-telegram.md)).
 - *Install CLI* (`POST /api/runtimes/<name>/install`) when its CLI is not
   installed.
 - *Log in* while it needs one, *Re-login* otherwise: pick a method (each

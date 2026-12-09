@@ -891,12 +891,24 @@ impl Dispatcher {
                         .retry(name)
                         .map(|note| json!({"runtime": name, "note": note}))
                 }
+                // `"pending": true`: the portal's Cancel of an add, refused
+                // once the runtime's first login passed.
                 Some("runtime_remove") => {
                     let name = q["runtime"].as_str().unwrap_or("");
                     let live = self.in_use(name);
+                    match q["pending"] == true {
+                        true => self.runtimes.cancel_add(name, live),
+                        false => self.runtimes.remove(name, live),
+                    }
+                    .map(|note| json!({"runtime": name, "note": note}))
+                }
+                // A login started (a form signed, a web login run): an
+                // added runtime waits for it. Nobody waits for the answer.
+                Some("runtime_login_started") => {
+                    let name = q["runtime"].as_str().unwrap_or("");
                     self.runtimes
-                        .remove(name, live)
-                        .map(|note| json!({"runtime": name, "note": note}))
+                        .login_started(name, q["until"].as_i64().unwrap_or(0));
+                    Ok(json!({"runtime": name}))
                 }
                 // `axe admission hold|release` through the server: the hold
                 // stays a file on this host, read before every claim.

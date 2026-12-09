@@ -10,9 +10,9 @@ use serde_json::Value;
 use crate::failure::OUT_OF_CREDIT;
 use crate::routing::{display, tool_name, Account, Effect, Live, Routing, TaskEffect};
 use crate::runtime::{
-    ADD_LOGIN_WAIT, ADD_REMOVED, CREDIT_FAILED, CREDIT_OK, DEGRADED, DISABLED, INSTALLED,
-    INSTALLING, INSTALL_FAILED, LIMITED, LOGIN_FAILED, LOGIN_OK, NEARLY_OUT, NEEDS_LOGIN,
-    NOT_INSTALLED, OK, PROBE_EVERY, REMOVED,
+    ADD_REMOVED, CREDIT_FAILED, CREDIT_OK, DEGRADED, DISABLED, INSTALLED, INSTALLING,
+    INSTALL_FAILED, LIMITED, LOGIN_FAILED, LOGIN_OK, NEARLY_OUT, NEEDS_LOGIN, NOT_INSTALLED, OK,
+    PROBE_EVERY, REMOVED,
 };
 
 fn when(t: &Value) -> String {
@@ -863,9 +863,8 @@ pub fn alert_text(a: &Value, r: &Routing, me: Option<&str>, c: &Clock) -> String
             format!("{n}: the login didn't work.{said}\nNothing was added.")
         }
         (Some(ADD_REMOVED), _) => format!(
-            "{n} was not added: no login came within {} minutes.\nNothing was added; add it \
-             again from Runtimes.",
-            ADD_LOGIN_WAIT / 60
+            "{n} was not added: no login was finished in time.\nNothing was added; add it \
+             again from Runtimes."
         ),
         (Some(LOGIN_FAILED), Some(NEEDS_LOGIN)) => format!(
             "{n}: the login didn't work.{said}\nIt still needs a login (rechecked every {} \

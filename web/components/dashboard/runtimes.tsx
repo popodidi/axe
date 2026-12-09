@@ -1,7 +1,8 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   addChoices,
+  display,
   managedRows,
   methodLabel,
   providerLabel,
@@ -53,12 +54,15 @@ type Login = { runtime: RuntimeReport; started?: WebLogin; busy?: boolean; via?:
 function LoginPanel({
   base,
   login,
+  pending,
   onStart,
   onClose,
   onDone,
 }: {
   base: string;
   login: Login;
+  /** Still waiting for its first login: closing cancels the add. */
+  pending: boolean;
   onStart: (m: RuntimeLogin) => void;
   onClose: () => void;
   onDone: (note: string) => void;
@@ -104,9 +108,14 @@ function LoginPanel({
     <Panel aria-label={`Log in ${r.name}`} className={styles.login}>
       <PanelHead label={`Log in ${r.name}`}>
         <Button variant="ghost" onClick={onClose}>
-          Close
+          {pending ? "Cancel" : "Close"}
         </Button>
       </PanelHead>
+      {pending && (
+        <p className={styles.muted}>
+          {display(r.name)} is added once this login passes. Cancel removes it.
+        </p>
+      )}
       {!s ? (
         <div className={styles.steps}>
           {methods.length > 0 && (
@@ -290,6 +299,38 @@ export function Runtimes({ base, inline = false }: { base: string; inline?: bool
     setAdded(null);
     if (fresh.actions.login && !login) setLogin({ runtime: fresh.report });
   }
+  // An add the owner abandons leaves no runtime (task 3017): the login
+  // panel of a runtime still waiting for its first login cancels the add
+  // when closed. The server keeps a runtime whose login passed meanwhile.
+  const loginPending =
+    !!login && !!(rows.find((x) => x.report.name === login.runtime.name)?.report ?? login.runtime).pending;
+  const cancelAdd = (name: string) =>
+    act(`cancel:${name}`, async () => {
+      await write(base, "DELETE", `/api/runtimes/${name}?pending=1`);
+      return `Cancelled: ${display(name)} was not added.`;
+    });
+  // The same when the panel goes away with its surface (the New Bot dialog
+  // closed, another view opened) before a login was sent. A device login
+  // with no form may still finish on its own: the node removes that one if
+  // it does not.
+  const abandoned = useRef<string | null>(null);
+  useEffect(() => {
+    const deviceOnly = !!login?.started?.device && !login?.started?.form;
+    abandoned.current = loginPending && !deviceOnly ? login!.runtime.name : null;
+  });
+  useEffect(
+    () => () => {
+      const name = abandoned.current;
+      if (name)
+        void fetch(`${base}/api/runtimes/${name}?pending=1`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+          keepalive: true,
+        }).catch(() => {});
+    },
+    [base],
+  );
   const meta = !v
     ? undefined
     : v.stale
@@ -337,8 +378,12 @@ export function Runtimes({ base, inline = false }: { base: string; inline?: bool
           key={`${login.runtime.name}:${login.started?.form?.form ?? login.started?.device?.url ?? ""}`}
           base={base}
           login={login}
+          pending={loginPending}
           onStart={(m) => startLogin(login.runtime, m)}
-          onClose={() => setLogin(null)}
+          onClose={() => {
+            setLogin(null);
+            if (loginPending) void cancelAdd(login.runtime.name);
+          }}
           onDone={(text) => {
             setLogin(null);
             setNote({ text });

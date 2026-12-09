@@ -3154,7 +3154,8 @@ enum RuntimesCmd {
     },
     /// Add a runtime of a harness on the node (its own login, next free
     /// name). It takes no run before its first login passes; log it in with
-    /// `axe runtimes login`
+    /// `axe runtimes login`. With no login passed, it is removed when its
+    /// login form expires (20 minutes after the add if none was started)
     Add {
         #[arg(help = harness_help())]
         harness: String,

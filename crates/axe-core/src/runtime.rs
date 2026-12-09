@@ -60,14 +60,19 @@ fn status_name(s: &crate::harness_cli::Status) -> &'static str {
 pub const LOGIN_OK: &str = "login_ok";
 pub const LOGIN_FAILED: &str = "login_failed";
 /// Alert class and state of a runtime `/runtimes` Add made that was removed
-/// again: its first login failed its check, or none came within
-/// [`ADD_LOGIN_WAIT`].
+/// again: its first login failed its check, or none came in time
+/// ([`Health::login_by`]).
 pub const ADD_REMOVED: &str = "add_removed";
 pub const REMOVED: &str = "removed";
-/// How long a runtime `/runtimes` Add made waits for its first login
-/// before it is removed: the longest sealed form, plus a margin for its
-/// login check.
-pub const ADD_LOGIN_WAIT: i64 = crate::sealed::MAX_TTL + 600;
+/// Time to deliver and check a login that came at its form's last moment.
+pub const LOGIN_MARGIN: i64 = 300;
+/// How long a runtime Add made waits for a login to start: a login form's
+/// default life, plus [`LOGIN_MARGIN`].
+pub const ADD_START_WAIT: i64 = crate::sealed::DEFAULT_TTL + LOGIN_MARGIN;
+/// The longest a runtime Add made can wait for its first login: the
+/// longest sealed form or web login, plus [`LOGIN_MARGIN`]. A runtime saved
+/// before [`Health::login_by`] existed waits this long from its Add.
+pub const ADD_LOGIN_WAIT: i64 = crate::sealed::MAX_TTL + LOGIN_MARGIN;
 
 /// Longest a web login (`codex login --device-auth`, `claude auth login`)
 /// may wait for the owner before it is stopped: the longest sealed form.
@@ -174,9 +179,15 @@ pub struct Health {
     pub login_at: Option<i64>,
     /// Unix seconds when `/runtimes` Add made this runtime; cleared by its
     /// first passing login. A runtime still waiting for that login is
-    /// removed when the login fails its check or after [`ADD_LOGIN_WAIT`].
+    /// removed when the login fails its check or at `login_by`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_at: Option<i64>,
+    /// Unix seconds by which a runtime Add made must have its first login:
+    /// [`ADD_START_WAIT`] after the Add, moved to the end of each login
+    /// started on it (its form's expiry, a web login's longest wait) plus
+    /// [`LOGIN_MARGIN`]. An abandoned add leaves nothing behind for long.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_by: Option<i64>,
     /// Each provider key login's state by provider id (`ok`, `needs_login`,
     /// `degraded`), as its last key check found it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -209,6 +220,7 @@ impl Default for Health {
             alerted: None,
             login_at: None,
             added_at: None,
+            login_by: None,
             providers: BTreeMap::new(),
         }
     }
@@ -1354,7 +1366,9 @@ impl Registry {
             .iter_mut()
             .find(|r| r.harness == harness && r.pending())
         {
-            rt.health.added_at = Some(unix_now());
+            let now = unix_now();
+            rt.health.added_at = Some(now);
+            rt.health.login_by = rt.health.login_by.max(Some(now + ADD_START_WAIT));
             rt.save()?;
             return Ok(rt.name.clone());
         }
@@ -1410,10 +1424,12 @@ impl Registry {
                 toml_str(&agent),
                 toml_str(&login_dir.display().to_string())
             );
+            let now = unix_now();
             let health = Health {
                 state: NEEDS_LOGIN.into(),
                 alerted: Some(NEEDS_LOGIN.into()),
-                added_at: Some(unix_now()),
+                added_at: Some(now),
+                login_by: Some(now + ADD_START_WAIT),
                 ..Health::default()
             };
             std::fs::write(home.join("state.json"), serde_json::to_vec_pretty(&health)?)?;
@@ -1997,20 +2013,24 @@ impl Registry {
     }
 
     /// Lapsed limits return to ok, and the card episode ends with them. A
-    /// runtime `/runtimes` Add made that got no login within
-    /// [`ADD_LOGIN_WAIT`] is removed; returns its card.
+    /// runtime `/runtimes` Add made that got no login by its
+    /// [`Health::login_by`] is removed; returns its card.
     pub fn tick(&mut self, now: i64) -> Vec<Alert> {
         let abandoned: Vec<(String, String)> = self
             .runtimes
             .iter()
             .filter(|r| r.health.never_logged_in() && !self.checks.contains(&r.name))
-            .filter(|r| r.health.added_at.is_some_and(|a| now - a >= ADD_LOGIN_WAIT))
+            .filter(|r| {
+                let by =
+                    (r.health.login_by).or_else(|| r.health.added_at.map(|a| a + ADD_LOGIN_WAIT));
+                r.health.added_at.is_some() && by.is_some_and(|b| now >= b)
+            })
             .map(|r| (r.name.clone(), r.harness.clone()))
             .collect();
         let mut alerts = self.tick_clis();
         for (name, harness) in abandoned {
-            let wait = format!("no login within {} minutes of Add", ADD_LOGIN_WAIT / 60);
-            alerts.extend(self.remove_added(&name, &harness, ADD_REMOVED, wait));
+            let why = "no login was finished in time".to_string();
+            alerts.extend(self.remove_added(&name, &harness, ADD_REMOVED, why));
         }
         for rt in &mut self.runtimes {
             if matches!(rt.health.state.as_str(), LIMITED | DEGRADED)
@@ -2030,6 +2050,35 @@ impl Registry {
 
     /// Removes runtime `name`, which `/runtimes` Add made and which never
     /// logged in (so it never took a run), and returns the owner's card.
+    /// A login of runtime `name` started that can finish until `until` (its
+    /// form's expiry, a web login's longest wait): a runtime Add made waits
+    /// for it, plus [`LOGIN_MARGIN`]. Other runtimes are unchanged.
+    pub fn login_started(&mut self, name: &str, until: i64) {
+        let Some(rt) = self.get_mut(name).filter(|r| r.pending()) else {
+            return;
+        };
+        let by = Some(until + LOGIN_MARGIN);
+        if rt.health.login_by < by {
+            rt.health.login_by = by;
+            if let Err(e) = rt.save() {
+                eprintln!("axe node: runtime {name}: {e:#}");
+            }
+        }
+    }
+
+    /// The owner abandoned the add of runtime `name` (the portal's Cancel):
+    /// removed if it is still waiting for its first login, else refused and
+    /// kept, so a login that passed meanwhile is not lost.
+    pub fn cancel_add(&mut self, name: &str, live: usize) -> Result<String> {
+        match self.get(name) {
+            None => bail!("unknown runtime {name:?}"),
+            Some(r) if !r.pending() => {
+                bail!("runtime {name} is not waiting for its first login; it was kept")
+            }
+            Some(_) => self.remove(name, live),
+        }
+    }
+
     fn remove_added(
         &mut self,
         name: &str,
@@ -2313,6 +2362,7 @@ impl Registry {
         if ok && rt.health.login_at.is_none_or(|l| l < started_at) {
             rt.health.login_at = Some(started_at);
             rt.health.added_at = None;
+            rt.health.login_by = None;
             if rt.health.state != NEEDS_LOGIN {
                 if let Err(e) = rt.save() {
                     eprintln!("axe node: runtime {name}: {e:#}");
@@ -4177,11 +4227,12 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         let (cfg, mut reg) = registry(tmp.path());
         let mut reg = add_codex(&cfg, &mut reg, "[\"false\"]");
         let added = reg.get("codex-2").unwrap().health.added_at.unwrap();
-        assert!(reg.tick(added + ADD_LOGIN_WAIT - 1).is_empty());
+        // No login started: it waits a login form's life, not the longest.
+        assert!(reg.tick(added + ADD_START_WAIT - 1).is_empty());
         assert!(reg.get("codex-2").is_some());
-        // It survives a node restart with its Add time.
+        // It survives a node restart with its deadline.
         let mut reg = Registry::load(&cfg).unwrap();
-        let alerts = reg.tick(added + ADD_LOGIN_WAIT);
+        let alerts = reg.tick(added + ADD_START_WAIT);
         assert_eq!(alerts.len(), 1, "{alerts:?}");
         assert_eq!(
             (alerts[0].class.as_str(), alerts[0].state.as_str()),
@@ -4201,6 +4252,57 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         assert_eq!((h.state.as_str(), h.added_at), (OK, None));
         assert!(reg.tick(unix_now() + 10 * ADD_LOGIN_WAIT).is_empty());
         assert!(reg.get("codex-2").is_some());
+    }
+
+    #[test]
+    fn an_added_runtime_waits_for_the_login_started_on_it_then_goes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (cfg, mut reg) = registry(tmp.path());
+        let mut reg = add_codex(&cfg, &mut reg, "[\"false\"]");
+        let added = reg.get("codex-2").unwrap().health.added_at.unwrap();
+        // A web login that can run for an hour: kept until it ends.
+        let until = added + crate::sealed::MAX_TTL;
+        reg.login_started("codex-2", until);
+        // A later form expiring sooner does not cut that wait short.
+        reg.login_started("codex-2", added + 60);
+        let mut reg = Registry::load(&cfg).unwrap();
+        assert!(reg.tick(added + ADD_START_WAIT).is_empty());
+        assert!(reg.tick(until + LOGIN_MARGIN - 1).is_empty());
+        // Its form expired with no login: removed, with a card.
+        let alerts = reg.tick(until + LOGIN_MARGIN);
+        assert_eq!(
+            (alerts.len(), alerts[0].class.as_str()),
+            (1, ADD_REMOVED),
+            "{alerts:?}"
+        );
+        assert!(reg.get("codex-2").is_none());
+        assert!(!cfg_dir(&cfg).join("codex-2").exists());
+
+        // A runtime that is not waiting for its first login has no deadline.
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, mut reg) = registry(tmp.path());
+        reg.login_started("codex-1", 0);
+        assert_eq!(reg.get("codex-1").unwrap().health.login_by, None);
+    }
+
+    #[test]
+    fn cancelling_an_add_removes_only_a_runtime_still_waiting_for_its_login() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (cfg, mut reg) = registry(tmp.path());
+        let mut reg = add_codex(&cfg, &mut reg, "[\"true\"]");
+        reg.cancel_add("codex-2", 0).unwrap();
+        assert!(reg.get("codex-2").is_none());
+        assert!(!cfg_dir(&cfg).join("codex-2").exists());
+        // Its login passed first: Cancel keeps it.
+        let mut reg = add_codex(&cfg, &mut reg, "[\"true\"]");
+        reg.check_now("codex-2");
+        let alerts = collect(&mut reg, |_, a| !a.is_empty());
+        assert_eq!(alerts[0].class, LOGIN_OK);
+        let err = reg.cancel_add("codex-2", 0).unwrap_err().to_string();
+        assert!(err.contains("not waiting for its first login"), "{err}");
+        assert!(reg.get("codex-2").is_some());
+        assert!(reg.cancel_add("codex-1", 0).is_err());
+        assert!(reg.cancel_add("nope", 0).is_err());
     }
 
     #[test]

@@ -601,3 +601,91 @@ fn a_portal_session_adds_and_logs_in_every_harness() {
         assert_eq!(leaked, 0);
     }
 }
+
+/// Task 3017: an add the owner abandons leaves no runtime. Cancel removes
+/// a runtime still waiting for its first login (`?pending=1`), a started
+/// login form moves its deadline to the form's expiry (the node removes it
+/// then, `runtime::Registry::tick`), and a login that passed is never
+/// removed by Cancel: success adds exactly one runtime.
+#[test]
+fn an_abandoned_portal_add_leaves_no_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let (srv, _node) = rig(dir.path());
+    let p = Portal {
+        cookie: session_cookie(&srv),
+        srv: &srv,
+    };
+    let add = || {
+        let (status, v) = p.write("POST", "/api/runtimes", json!({"harness": "codex"}));
+        assert_eq!((status, &v["runtime"]), (201, &json!("codex-1")), "{v}");
+        wait_for("codex-1 reported", 30, || {
+            runtime(&srv, "codex-1").is_object()
+        });
+        assert_eq!(runtime(&srv, "codex-1")["pending"], true);
+    };
+    let start = || {
+        let (status, v) = p.write(
+            "POST",
+            "/api/runtimes/codex-1/login",
+            json!({"method": "api_key", "via": "web"}),
+        );
+        assert_eq!(status, 200, "{v}");
+        form_spec(&v["form"])
+    };
+    let home = dir.path().join("runtimes/codex-1");
+
+    // Its login form opened: the runtime waits until the form expires
+    // (plus a margin to check a last-moment login), then goes.
+    add();
+    let spec = start();
+    let want = spec.expires_at().unwrap() + axe::runtime::LOGIN_MARGIN;
+    wait_for("codex-1 to wait for its form", 30, || {
+        let state = std::fs::read(home.join("state.json")).unwrap();
+        serde_json::from_slice::<Value>(&state).unwrap()["login_by"] == want
+    });
+
+    // The dialog's Cancel: removed at once, its login directory too, and
+    // the abandoned form cannot bring it back.
+    let (status, v) = p.write("DELETE", "/api/runtimes/codex-1?pending=1", json!({}));
+    assert_eq!(status, 200, "{v}");
+    wait_for("codex-1 gone from the report", 30, || {
+        runtime(&srv, "codex-1").is_null()
+    });
+    assert!(!home.exists());
+    let reply = axe::sealed::seal(&spec, &json!({"secret": "sk-late-key-0123456789"})).unwrap();
+    p.write(
+        "POST",
+        &format!("/api/forms/{}/submit", spec.form),
+        json!({"sealed": reply.text()}),
+    );
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(srv.get("/api/runtimes")["runtimes"], json!([]));
+
+    // Success: one runtime, and a Cancel that comes after its login passed
+    // keeps it.
+    add();
+    let spec = start();
+    let reply = axe::sealed::seal(&spec, &json!({"secret": "sk-good-key-0123456789"})).unwrap();
+    let (status, v) = p.write(
+        "POST",
+        &format!("/api/forms/{}/submit", spec.form),
+        json!({"sealed": reply.text()}),
+    );
+    assert_eq!(status, 200, "{v}");
+    wait_for("codex-1 ok", 30, || {
+        runtime(&srv, "codex-1")["state"] == "ok"
+    });
+    let (status, v) = p.write("DELETE", "/api/runtimes/codex-1?pending=1", json!({}));
+    assert_ne!(status, 200, "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("not waiting for its first login"),
+        "{v}"
+    );
+    let list = srv.get("/api/runtimes")["runtimes"].clone();
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list[0]["name"], "codex-1");
+    assert_eq!(list[0]["pending"], false, "{list}");
+}

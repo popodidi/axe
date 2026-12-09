@@ -73,12 +73,13 @@ async function mockRuntimes(page: Page) {
   const reply = (route: Route, json: unknown, status = 200) => route.fulfill({ status, json, headers: cors });
   await page.route(/http:\/\/axe\.test\/api\/(runtimes|forms)(\/.*)?$/, async (route) => {
     const req = route.request();
-    const path = new URL(req.url()).pathname;
+    const url = new URL(req.url());
+    const path = url.pathname;
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     if (req.method() === "GET" && path === "/api/runtimes")
       return reply(route, { managed: true, stale: false, report_age_seconds: 3, runtimes: list, not_installed: ["pi"], harnesses: HARNESSES, key: { fingerprint: "SHA256:ab12cd34" } });
     const body = req.postData() ? JSON.parse(req.postData()!) : null;
-    calls.push({ method: req.method(), path, body });
+    calls.push({ method: req.method(), path: path + url.search, body });
     if (path === "/api/runtimes") {
       const harness = body.harness as string;
       const prefix = harness === "claude-code" ? "claude" : harness;
@@ -122,6 +123,10 @@ async function mockRuntimes(page: Page) {
     }
     if (m && m[2] === "retry") return reply(route, { runtime: m[1], note: `runtime ${m[1]} retried`, woken: [12] });
     if (m && req.method() === "DELETE") {
+      // `?pending=1` (an add's Cancel) removes only a runtime still waiting
+      // for its first login, as the node does.
+      if (url.searchParams.has("pending") && !list.find((r) => r.name === m[1])?.pending)
+        return reply(route, { error: `runtime ${m[1]} is not waiting for its first login; it was kept` }, 400);
       list.splice(list.findIndex((r) => r.name === m[1]), 1);
       return reply(route, { runtime: m[1], note: "" });
     }
@@ -160,7 +165,20 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(row("Codex 2")).toBeVisible();
     const fresh = page.getByRole("region", { name: "Log in codex-2" });
     await expect(fresh.getByRole("button", { name: "Device code" })).toBeVisible();
-    await fresh.getByRole("button", { name: "Close" }).click();
+    // Aborting the add leaves no runtime behind (task 3017).
+    await expect(fresh).toContainText("Codex 2 is added once this login passes. Cancel removes it.");
+    await fresh.getByRole("button", { name: "Cancel" }).click();
+    await expect(fresh).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: "Cancelled: Codex 2 was not added." })).toBeVisible();
+    await expect(row("Codex 2")).toHaveCount(0);
+
+    // Its form opened, then Cancel: the same.
+    await adder.getByRole("button", { name: "Add Codex" }).click();
+    const again = page.getByRole("region", { name: "Log in codex-2" });
+    await again.getByRole("button", { name: "Paste API key" }).click();
+    await expect(again.getByRole("link", { name: "sealed form" })).toBeVisible();
+    await again.getByRole("button", { name: "Cancel" }).click();
+    await expect(row("Codex 2")).toHaveCount(0);
 
     // Log in Codex 1 with an API key through the sealed form.
     await row("Codex 1").getByRole("button", { name: "Log in" }).click();
@@ -184,25 +202,31 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     const device = page.getByRole("region", { name: "Log in codex-1" });
     await expect(device.getByRole("link", { name: "https://auth.openai.com/codex/device" })).toBeVisible();
     await expect(device).toContainText("WXYZ-12AB3");
+    // Logged in: Close, not Cancel.
+    await expect(device.getByRole("button", { name: "Cancel" })).toHaveCount(0);
     await device.getByRole("button", { name: "Close" }).click();
 
     // Retry, then Remove (confirmed).
     await row("Claude 2").getByRole("button", { name: "Retry" }).click();
     await expect(page.getByRole("status").filter({ hasText: "runtime claude-2 retried; woke 1 held task(s)." })).toBeVisible();
-    await row("Codex 2").getByRole("button", { name: "Remove…" }).click();
-    await row("Codex 2").getByRole("button", { name: "Keep" }).click();
-    await row("Codex 2").getByRole("button", { name: "Remove…" }).click();
-    await row("Codex 2").getByRole("button", { name: "Remove Codex 2" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Removed codex-2." })).toBeVisible();
-    await expect(row("Codex 2")).toHaveCount(0);
+    await row("Claude 2").getByRole("button", { name: "Remove…" }).click();
+    await row("Claude 2").getByRole("button", { name: "Keep" }).click();
+    await row("Claude 2").getByRole("button", { name: "Remove…" }).click();
+    await row("Claude 2").getByRole("button", { name: "Remove Claude 2" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Removed claude-2." })).toBeVisible();
+    await expect(row("Claude 2")).toHaveCount(0);
 
     expect(calls.map((c) => `${c.method} ${c.path} ${JSON.stringify(c.body)}`)).toEqual([
       'POST /api/runtimes {"harness":"codex"}',
+      "DELETE /api/runtimes/codex-2?pending=1 {}",
+      'POST /api/runtimes {"harness":"codex"}',
+      'POST /api/runtimes/codex-2/login {"method":"api_key","via":"web"}',
+      "DELETE /api/runtimes/codex-2?pending=1 {}",
       'POST /api/runtimes/codex-1/login {"method":"api_key","via":"web"}',
       `POST /api/forms/${FORM}/submit {"sealed":"sealed.v1.${FORM}.QUJDRA"}`,
       'POST /api/runtimes/codex-1/login {"method":"device","via":"web"}',
       "POST /api/runtimes/claude-2/retry {}",
-      "DELETE /api/runtimes/codex-2 {}",
+      "DELETE /api/runtimes/claude-2 {}",
     ]);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
@@ -256,7 +280,8 @@ for (const width of [1440, 390]) {
     await agy.getByRole("button", { name: "Google sign-in" }).click();
     await expect(agy.getByRole("link", { name: /accounts\.google\.com/ })).toBeVisible();
     await expect(agy).toContainText("Then paste the code the page shows");
-    await agy.getByRole("button", { name: "Close" }).click();
+    await agy.getByRole("button", { name: "Cancel" }).click();
+    await expect(row("Antigravity 1")).toHaveCount(0);
 
     // Pi: its CLI is missing, so Add says it installs it.
     await choose(picker, "pi");
@@ -278,9 +303,28 @@ for (const width of [1440, 390]) {
       `POST /api/forms/${FORM}/submit {"sealed":"sealed.v1.${FORM}.QUJDRA"}`,
       'POST /api/runtimes {"harness":"antigravity"}',
       'POST /api/runtimes/antigravity-1/login {"method":"device","via":"web"}',
+      "DELETE /api/runtimes/antigravity-1?pending=1 {}",
       'POST /api/runtimes/claude-1/login {"method":"api_key","provider":"other","via":"web"}',
     ]);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
   });
 }
+
+// An add abandoned by leaving the view (another page, or the New Bot
+// dialog closed) cancels it too: no runtime left waiting (task 3017).
+test("runtimes add abandoned by leaving the view", async ({ page }) => {
+  await mockDesk(page);
+  const calls = await mockRuntimes(page);
+  await page.goto("/?server=http://axe.test");
+  await page.getByRole("button", { name: "Runtimes", exact: true }).click();
+  const adder = page.getByRole("group", { name: "Add runtime" });
+  await choose(adder.getByLabel("Tool to add"), "codex");
+  await adder.getByRole("button", { name: "Add Codex" }).click();
+  await expect(page.getByRole("region", { name: "Log in codex-2" })).toBeVisible();
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Log in codex-2" })).toHaveCount(0);
+  await expect
+    .poll(() => calls.map((c) => `${c.method} ${c.path}`))
+    .toEqual(["POST /api/runtimes", "DELETE /api/runtimes/codex-2?pending=1"]);
+});

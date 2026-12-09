@@ -54,9 +54,17 @@ never change what a bot or task runs on.
   the new one as its primary; if an older axe had paused it because its runs
   failed for want of a runtime, it resumes and its queued messages run once
   the login passes (`bot::edit`). An Add that does not end in a login leaves nothing
-  behind: *Cancel* drops it at once, and it is removed when its first login
-  fails its check, or when none passed within `runtime::ADD_LOGIN_WAIT`
-  (`added_at` in its `state.json`), with a card saying so.
+  behind: *Cancel* drops it at once (only while it is still waiting,
+  `Registry::cancel_add`), and it is removed when its first login fails its
+  check, or when none passed by its deadline (`login_by` in its
+  `state.json`), with a card saying so. The deadline is
+  `runtime::ADD_START_WAIT` (20 minutes) after the Add, moved to the end of
+  each login started on it: its sealed form's expiry, or a web sign-in's
+  longest wait, plus `runtime::LOGIN_MARGIN` (5 minutes) to check a login
+  that came at the last moment (`Registry::login_started`). The same holds
+  for `axe runtimes add` with `axe runtimes login`: the CLI has no dialog
+  to cancel, so an abandoned add is removed at that deadline, or at once
+  with `axe runtimes rm`.
 - **Remove…** asks to confirm, saying how many runs are going and how many
   bots use the runtime as their primary (`runtime_views::remove_text`). The
   node refuses while the runtime has live runs and deletes `<dir>/<name>`

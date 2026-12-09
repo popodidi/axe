@@ -224,7 +224,10 @@ impl crate::core::Axe for State {
         bot_runtime_ok(self, name)
     }
     fn runtime_remove(&self, runtime: &str) -> Result<String> {
-        runtime_remove(self, runtime)
+        runtime_remove(self, runtime, false)
+    }
+    fn runtime_cancel_add(&self, runtime: &str) -> Result<String> {
+        runtime_remove(self, runtime, true)
     }
     fn runtime_install(&self, target: &str) -> Result<serde_json::Value> {
         runtime_install(self, target)
@@ -326,8 +329,11 @@ fn runtime_add(
 
 /// Removes node runtime `runtime` (`runtime::Registry::remove`, which
 /// refuses one with live runs); returns what happened to its login files.
-fn runtime_remove(st: &State, runtime: &str) -> Result<String> {
-    let v = runtime_job(st, json!({"kind": "runtime_remove", "runtime": runtime}))?;
+/// `pending`: only while it waits for its first login
+/// (`runtime::Registry::cancel_add`).
+fn runtime_remove(st: &State, runtime: &str, pending: bool) -> Result<String> {
+    let job = json!({"kind": "runtime_remove", "runtime": runtime, "pending": pending});
+    let v = runtime_job(st, job)?;
     eprintln!("axe server: runtime {runtime} removed");
     Ok(v["note"].as_str().unwrap_or("").to_string())
 }
@@ -3458,8 +3464,10 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 )?,
             )
         }
+        // `?pending=1`: the portal's Cancel of an add; refused once the
+        // runtime's first login passed, so a finished login is kept.
         ("DELETE", ["api", "runtimes", name]) => {
-            let note = runtime_remove(st, name)?;
+            let note = runtime_remove(st, name, req.query("pending").is_some())?;
             ok(200, &json!({"runtime": name, "note": note}))
         }
         // A runtime turned needs_login or limited: one card to the owner.

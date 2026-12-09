@@ -1563,6 +1563,16 @@ impl Desk {
         push_login(&self.logged_in, runtime, provider);
     }
 
+    /// Tells the node a login of `runtime` can finish until `until`
+    /// (`runtime::Registry::login_started`), without waiting for it.
+    fn login_started(&self, runtime: &str, until: i64) {
+        if let Some(jobs) = &self.runtime_jobs {
+            let (tx, _) = std::sync::mpsc::sync_channel(1);
+            let q = json!({"kind": "runtime_login_started", "runtime": runtime, "until": until});
+            jobs.lock().unwrap_or_else(|e| e.into_inner()).push((q, tx));
+        }
+    }
+
     /// The desk writing the owner's reply key to `path`.
     pub fn with_reply_key(mut self, path: PathBuf) -> Desk {
         self.reply_key = path;
@@ -1584,7 +1594,7 @@ impl Desk {
         let r = match q["kind"].as_str() {
             Some("form_sign") => self.sign(q, now),
             Some("form_deliver") => self.deliver(q, now),
-            Some("runtime_login") => self.device_login(q),
+            Some("runtime_login") => self.device_login(q, now),
             Some(
                 "runtime_add" | "runtime_remove" | "runtime_install" | "runtime_upgrade"
                 | "runtime_retry",
@@ -1610,6 +1620,9 @@ impl Desk {
                 .with_context(|| format!("runtime {runtime}"))?;
         }
         let (spec, signed) = self.key.sign(&self.id, &req, now)?;
+        if let Target::Runtime { runtime, .. } = &req.target {
+            self.login_started(runtime, spec.expires_at()?);
+        }
         Ok(
             json!({"form": spec.form, "expires": spec.expires, "signed": signed,
                   "fingerprint": self.key.fingerprint()}),
@@ -1637,7 +1650,7 @@ impl Desk {
     }
 
     /// Starts a runtime's device code login; returns what the CLI printed.
-    fn device_login(&self, q: &Value) -> Result<Value> {
+    fn device_login(&self, q: &Value, now: i64) -> Result<Value> {
         let name = q["runtime"].as_str().context("missing runtime")?;
         let (cfg, rt) = self.runtime(name)?;
         if !self
@@ -1675,6 +1688,10 @@ impl Desk {
                 return Err(e);
             }
         };
+        self.login_started(
+            name,
+            now + crate::runtime::DEVICE_LOGIN_MAX.as_secs() as i64,
+        );
         let code = login.code.is_some();
         if let Some(input) = login.code {
             guard.insert(name.to_string(), input);
@@ -2387,6 +2404,17 @@ mod tests {
             1001,
         );
         assert!(e["error"].as_str().unwrap().contains("node config"), "{e}");
+        // A signed login form tells the node how long the runtime's login
+        // can take (an added runtime waits that long), without waiting.
+        let jobs: RuntimeJobs = Default::default();
+        let d = desk(tmp.path()).with_runtime_jobs(std::sync::Arc::clone(&jobs));
+        let (spec, _) = signed(&d, &r, 1000);
+        let (q, _) = jobs.lock().unwrap().pop().unwrap();
+        assert_eq!(
+            q,
+            json!({"kind": "runtime_login_started", "runtime": "claude-1",
+                   "until": spec.expires_at().unwrap()})
+        );
     }
 
     /// A code login that never ends after its code (the CLI asks again)
