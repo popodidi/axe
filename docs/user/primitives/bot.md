@@ -78,8 +78,10 @@ Owner messages that arrive while a run is live reach it through hooks the
 node installs for Claude Code, Codex, OpenCode, Pi and Antigravity runs
 (OpenCode through a plugin the node writes for each run, loaded from inline
 config; Pi through an extension loaded with `-e`; Antigravity through
-`.agents/hooks.json` in the bot's run folder). A message is waiting about 1
-second after the last one of a burst for a new run; a hook takes it at once.
+`.agents/hooks.json` in the bot's run folder). A message starts a new run
+about 0.5 seconds after the last one of a burst in its chat (at most 15
+seconds after the burst's first), so forwarded messages, a media group or a
+quick edit land in one run; a hook takes it at once.
 If one is waiting when the model calls a tool, that call is denied with the
 message as the reason (every call of a parallel batch is denied, and the
 message is delivered once). One that arrives while a tool runs or the model

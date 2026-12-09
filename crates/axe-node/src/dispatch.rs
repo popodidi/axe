@@ -28,6 +28,10 @@ pub mod services;
 pub use bots::{splice_bot_args, voice_wakes, write_bot_agent, BOT_AGENT_TOOLS};
 
 const TICK: Duration = Duration::from_secs(2);
+/// How often an idle node asks for ready bots: a message wake is due 0.5 s
+/// after the owner's last message (`bot::QUIET_MS`), and this bounds the
+/// delay past that. One cheap read per tick.
+const BOT_TICK: Duration = Duration::from_millis(250);
 /// Longest gap between admission reports while no new sample was taken.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
 /// How often a drain past its deadline re-checks protected runs.
@@ -1300,6 +1304,7 @@ impl Dispatcher {
         let poll = Duration::from_secs(self.cfg.poll_seconds);
         let mut next_poll = Instant::now();
         let mut next_bot_poll = Instant::now();
+        let mut next_slow = Instant::now();
         let mut scheduled = false;
         loop {
             if stop.load(Ordering::SeqCst) {
@@ -1308,12 +1313,20 @@ impl Dispatcher {
             }
             self.reap()?;
             self.reap_bots()?;
-            self.update_activity()?;
+            // Run logs and runtime logins keep the general tick's pace, not
+            // the bot tick's (a single pass runs them every step, as before).
+            let slow = once || Instant::now() >= next_slow;
+            if slow {
+                next_slow = Instant::now() + TICK;
+                self.update_activity()?;
+            }
             if !once {
                 self.services_tick();
             }
             let reopened = self.gate.as_mut().is_some_and(|g| g.tick());
-            self.runtime_tick();
+            if slow {
+                self.runtime_tick();
+            }
             self.report_admission();
             if self.store.draining.load(Ordering::SeqCst) {
                 if self.drain_step()? {
@@ -1358,12 +1371,12 @@ impl Dispatcher {
             if reopened || Instant::now() >= next_poll {
                 self.schedule()?;
                 next_poll = Instant::now() + poll;
-                next_bot_poll = Instant::now() + TICK;
+                next_bot_poll = Instant::now() + BOT_TICK;
             }
-            // Bot wakes (messages) are latency sensitive: check them every tick.
+            // Bot wakes (messages) are latency sensitive: check them every bot tick.
             if Instant::now() >= next_bot_poll {
                 self.schedule_bots()?;
-                next_bot_poll = Instant::now() + TICK;
+                next_bot_poll = Instant::now() + BOT_TICK;
             }
             let until_poll = next_poll.saturating_duration_since(Instant::now());
             let mut wait = TICK
