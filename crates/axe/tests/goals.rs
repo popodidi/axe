@@ -298,6 +298,14 @@ fn two_bots_share_one_trajectory() {
             ("bot:b".to_string(), "V1".to_string(), None),
         ]
     );
+    // A limit keeps the latest trajectory events (the portal shows them
+    // newest first), returned oldest first.
+    let latest: Vec<String> = goal::events(&c, "shared", 2, true)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.body)
+        .collect();
+    assert_eq!(latest, ["T1", "V1"]);
     assert_eq!(
         kinds(&c, "shared"),
         [

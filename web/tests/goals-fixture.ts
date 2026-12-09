@@ -89,7 +89,7 @@ export const detail: GoalDetail = {
   next_wake: ago(-1, 9),
 };
 /** Every goals read the dashboard made, for the read-only check. */
-export async function mockGoals(page: Page, list: Goal[] = goals) {
+export async function mockGoals(page: Page, list: Goal[] = goals, events: GoalEvent[] = trajectory) {
   const reads: string[] = [];
   await mockDesk(page);
   const json = (body: unknown) => ({
@@ -105,8 +105,9 @@ export async function mockGoals(page: Page, list: Goal[] = goals) {
     if (!g) return route.fulfill({ status: 404, json: { error: `goal ${path[0]} not found` } });
     const own = g.name === detail.name;
     if (path[1] === "events") {
-      const events = own ? trajectory : [];
-      return route.fulfill(json(events));
+      // As the server: the latest `limit` events, oldest first.
+      const limit = Number(url.searchParams.get("limit") ?? 100);
+      return route.fulfill(json(own ? events.slice(-limit) : []));
     }
     return route.fulfill(
       json(own ? detail : { ...g, tasks: [], trajectory: [], next_wake: null }),
