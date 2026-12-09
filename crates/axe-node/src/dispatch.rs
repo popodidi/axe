@@ -1314,8 +1314,8 @@ impl Dispatcher {
             self.reap()?;
             self.reap_bots()?;
             // Run logs and runtime logins keep the general tick's pace, not
-            // the bot tick's.
-            let slow = Instant::now() >= next_slow;
+            // the bot tick's (a single pass runs them every step, as before).
+            let slow = once || Instant::now() >= next_slow;
             if slow {
                 next_slow = Instant::now() + TICK;
                 self.update_activity()?;
