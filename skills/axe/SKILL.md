@@ -39,9 +39,10 @@ axe setup     # node, runtime, bot, Telegram: done or to do, and what each unloc
 
 Tell the user to open http://127.0.0.1:8790: its start panel lists the
 steps per goal. Docs (`axe doc set`) and the task board work at once. Tasks
-run once a runtime is ready: with the defaults, the built-in `claude` agent
-on the user's own Claude Code login (`axe setup` shows "claude ready").
-With none, queue a first task anyway (project `demo`, no repo) and tell the
+run once a runtime is ready (`axe setup` shows "claude-1 ready"): the user
+adds one from the portal's **Runtimes** view or with `axe runtimes add
+claude-code` and logs it in; a CLI already logged in on the machine is not
+picked up by itself. With none, queue a first task anyway (project `demo`, no repo) and tell the
 user it waits for one. Otherwise follow it to done and show its
 `axe task log`. Leave bots and Telegram to the user (portal **Bots** →
 **New bot**, its **Settings** tab pairs Telegram). Tell the user `axe mono`

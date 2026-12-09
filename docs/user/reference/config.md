@@ -115,9 +115,10 @@ resume commands and session mode and gives a built-in agent: `claude`
 (OpenCode) and `pi` (Pi), so a node needs no
 `[agents.*]` table to run any of them. An `[agents.<name>]` table of the same name replaces a built-in
 agent whole; another table driving the same harness keeps the built-in
-`codex` out (`claude` always stays: bots and unpinned tasks name it). On a
-node without `[runtimes]`, only `claude` and the agents the file sets are
-runtimes.
+`codex` out (`claude` always stays: bots and unpinned tasks name it). An
+agent runs only through a runtime in the node's registry, `[runtimes] dir`
+(default `runtimes` next to the config file, `~/.config/axe/runtimes`): with
+no runtime, tasks and bot wakes wait ([Runtimes](../concepts/runtimes.md)).
 
 | What | Default | Override |
 |---|---|---|

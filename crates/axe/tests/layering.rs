@@ -269,6 +269,16 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
         "mono --auth: this host's token file",
     ),
     ("run_cmd", "std::fs::create_dir_all(dir)", "init"),
+    (
+        "run_cmd",
+        "std::fs::create_dir_all(dir)",
+        "init: the stub agent's runtime",
+    ),
+    (
+        "run_cmd",
+        "std::fs::write(&rt, config::STARTER_RUNTIME)",
+        "init: the stub agent's runtime",
+    ),
     ("run_cmd", "std::fs::OpenOptions::new()", "init"),
     (
         "run_usage",

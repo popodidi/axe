@@ -152,7 +152,10 @@ fn connect_draining(
     gate: Gate,
 ) -> (Server, Arc<AtomicBool>, Arc<AtomicBool>, Dispatcher) {
     let config = env.dir.path().join("config.toml");
+    let mut cfg = cfg;
+    cfg.runtimes.dir = Some(env.dir.path().join("runtimes").display().to_string());
     std::fs::write(&config, toml::to_string(&cfg).unwrap()).unwrap();
+    common::test_runtimes(&config);
     let srv = Server::start_with(env.dir.path(), &config, Some(TOKEN), &[], &[]);
     let stop = Arc::new(AtomicBool::new(false));
     let client = axe::client::Client::at(srv.url.clone(), "dispatcher".into()).with_token(TOKEN);

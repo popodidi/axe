@@ -11,12 +11,13 @@ first task with no model, and a bot created from the CLI. `axe <command>
 
 ## 1. Write a config
 
-The starter config adds a `stub` agent for the model-free task below and
+The starter config adds a `stub` agent for the model-free task below, with
+its runtime (`~/.config/axe/runtimes/stub/runtime.toml`), and
 has the node check for new tasks every 5 seconds (`poll_seconds`; 60
 without it):
 
 ```sh
-axe init      # writes ~/.config/axe/config.toml with a `stub` agent (no model)
+axe init      # writes ~/.config/axe/config.toml with a `stub` agent (no model) and its runtime
 axe config    # validates it and prints the resolved config, built-in `claude` agent included
 ```
 
@@ -55,13 +56,15 @@ axe task list --all  # within a few seconds: 1  demo  done  1  first task
 axe task log 1       # created, claimed, the stub's note, done
 ```
 
-## 4. Agents without runtimes
+## 4. Runtimes
 
-A node with `[runtimes]` runs Claude Code, Codex and the other harnesses
-with their own logins ([Runtimes](../concepts/runtimes.md)). On a node
-without `[runtimes]`, the built-in `claude` agent runs the `claude` you are
-logged in to, and Codex or any other command goes in an `[agents.<name>]`
-table ([Configuration](../reference/config.md)).
+A node runs only the runtimes in its registry (`~/.config/axe/runtimes`):
+Claude Code, Codex and the other harnesses with their own logins, added with
+`axe runtimes add <harness>` or from the portal
+([Runtimes](../concepts/runtimes.md)). With none, tasks wait. Another
+command goes in an `[agents.<name>]` table
+([Configuration](../reference/config.md)) and runs once a
+`<name>/runtime.toml` in the registry names it (`agent = "<name>"`).
 
 ## 5. A bot from a file
 

@@ -828,9 +828,7 @@ fn an_added_runtime_survives_a_restart_and_shares_the_work() {
 }
 
 /// Task 2366: Codex runs on its harness row's built-in agent, so a node
-/// config with no `[agents.codex]` still adds and loads Codex runtimes. A
-/// node without `[runtimes]` runs only the agents its file sets, plus
-/// `claude`, as before.
+/// config with no `[agents.codex]` still adds and loads Codex runtimes.
 #[test]
 fn codex_runtimes_need_no_agent_entry() {
     let dir = tempfile::tempdir().unwrap();
@@ -861,8 +859,4 @@ fn codex_runtimes_need_no_agent_entry() {
     std::fs::write(reg_dir.join("codex-9/runtime.toml"), CODEX).unwrap();
     let reg = axe::runtime::Registry::load(&cfg).unwrap();
     assert_eq!(reg.get("codex-9").unwrap().agent, "codex");
-
-    let implicit = axe::runtime::Registry::load(&axe::config::Config::default()).unwrap();
-    assert!(implicit.get("claude").is_some());
-    assert!(implicit.get("codex").is_none(), "no implicit codex runtime");
 }

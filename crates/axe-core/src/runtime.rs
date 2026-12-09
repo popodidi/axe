@@ -1765,12 +1765,17 @@ impl Registry {
     /// does: a runtime name, else a runtime of that template), when every
     /// runtime of that harness runs the same agent template (its logins are
     /// interchangeable), for the one-time rule import
-    /// ([`Config::rules_to_import_with`]).
+    /// ([`Config::rules_to_import_with`]). An agent template no runtime
+    /// runs yet stands for its own harness: rules pick harnesses, and a
+    /// runtime added later serves them.
     pub fn sole_harness(&self, name: &str) -> std::result::Result<String, String> {
-        let rt = self
-            .resolve(name)
-            .or_else(|| self.of_agent(name).next())
-            .ok_or(format!("no runtime for agent {name:?}"))?;
+        let Some(rt) = self.resolve(name).or_else(|| self.of_agent(name).next()) else {
+            return match self.programs.get(name) {
+                Some((Some(h), _)) => Ok(h.clone()),
+                Some((None, _)) => Err(format!("agent {name:?} has no harness")),
+                None => Err(format!("no runtime for agent {name:?}")),
+            };
+        };
         if rt.harness.is_empty() {
             return Err(format!("runtime {:?} has no harness", rt.name));
         }
@@ -1795,9 +1800,12 @@ impl Registry {
         self.runtimes.iter().filter(move |r| r.agent == agent)
     }
 
-    /// Runtimes of `harness`.
+    /// Runtimes of `harness`; none for `""`: plain commands (no harness)
+    /// never stand in for each other.
     pub fn of<'a>(&'a self, harness: &'a str) -> impl Iterator<Item = &'a Runtime> + 'a {
-        self.runtimes.iter().filter(move |r| r.harness == harness)
+        self.runtimes
+            .iter()
+            .filter(move |r| !harness.is_empty() && r.harness == harness)
     }
 
     /// Whether any runtime can take a run now.
@@ -2454,7 +2462,8 @@ impl Registry {
 fn check_logins(runtimes: &[Runtime]) -> Result<()> {
     for (i, a) in runtimes.iter().enumerate() {
         for b in &runtimes[i + 1..] {
-            if a.harness == b.harness && a.login_dir == b.login_dir {
+            // A plain command (no harness) has no login to share.
+            if !a.harness.is_empty() && a.harness == b.harness && a.login_dir == b.login_dir {
                 bail!(
                     "runtimes {} and {} share one {} login; give each its own login_dir",
                     a.name,

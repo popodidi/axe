@@ -369,9 +369,10 @@ impl Drop for LogRelay {
 
 /// A node runs only the runtimes in its registry. For a config whose
 /// registry does not exist yet, writes one runtime per agent the file sets
-/// (`agent = "<name>"`, no login probe), so a rig's fake agents run as
-/// before; a test that sets up its own registry, or wants none, makes the
-/// directory first. A config that does not load is left to the node.
+/// (`agent = "<name>"`; one of a harness gets its own login directory and
+/// no login probe), so a rig's fake agents run as before; a test that sets
+/// up its own registry, or wants none, makes the directory first. A config
+/// that does not load is left to the node.
 pub fn test_runtimes(config: &Path) {
     let Ok(text) = std::fs::read_to_string(config) else {
         return;
@@ -389,14 +390,16 @@ pub fn test_runtimes(config: &Path) {
     for (name, a) in cfg.agents.iter().filter(|(_, a)| !a.builtin) {
         let rt = dir.join(name);
         std::fs::create_dir_all(&rt).unwrap();
-        let probe = if a.harness().is_some() {
-            "probe = []\n"
-        } else {
-            ""
+        let login = match a.harness() {
+            Some(_) => format!(
+                "probe = []\nlogin_dir = {:?}\n",
+                rt.join("home").display().to_string()
+            ),
+            None => String::new(),
         };
         std::fs::write(
             rt.join("runtime.toml"),
-            format!("agent = {name:?}\n{probe}"),
+            format!("agent = {name:?}\n{login}"),
         )
         .unwrap();
     }

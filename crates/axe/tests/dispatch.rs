@@ -532,6 +532,10 @@ fn builtin_claude_launches_without_a_system_prompt() {
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
+    // The built-in agent runs only through a runtime of it.
+    let rt = dir.path().join("runtimes/claude");
+    std::fs::create_dir_all(&rt).unwrap();
+    std::fs::write(rt.join("runtime.toml"), "agent = \"claude\"\nprobe = []\n").unwrap();
     let once = || {
         let srv = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
         let out = srv
@@ -646,6 +650,10 @@ fn removed_agent_and_missing_resume_template_fall_back() {
                 .join("\n")
         };
         std::fs::write(&cfg, text).unwrap();
+        if removed {
+            // The registry follows: `first` goes, `second` now runs Codex.
+            std::fs::remove_dir_all(dir.path().join("runtimes")).unwrap();
+        }
         run_dispatch_once(dir.path(), &path, &cfg);
         let runs = starts(&conn, id);
         assert_eq!(runs[1]["mode"], "fresh");
@@ -1143,9 +1151,11 @@ session = "preset"
         "{note}"
     );
 
-    // The backoff passes: the same session resumes, and the next outage waits longer.
+    // The backoff passes (the task's and its runtime's): the same session
+    // resumes, and the next outage waits longer.
     conn.execute("UPDATE tasks SET not_before=NULL WHERE id=?1", [id])
         .unwrap();
+    let _ = std::fs::remove_file(dir.path().join("runtimes/outage/state.json"));
     run_dispatch_once(dir.path(), &path, &config);
     let t = db::get_task(&conn, id).unwrap();
     assert_eq!((t.state.as_str(), t.runs), ("pending", 0));
@@ -1304,4 +1314,59 @@ fn quota_and_auth_failures_retry_without_escalating_and_task_errors_escalate() {
     }
     let t = db::get_task(&conn, real).unwrap();
     assert_eq!((t.state.as_str(), t.runs), ("escalated", 1));
+}
+
+/// A node runs only its registry: with no runtime, a queued task stays
+/// pending and unclaimed (no run, no budget), even with a logged-in CLI on
+/// the PATH, and the node says why. A runtime added later runs it.
+#[test]
+fn a_node_without_runtimes_holds_its_tasks_until_one_is_added() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\n\"$AXE_BIN\" task set \"$AXE_TASK\" --state done --note ran\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cfg = dir.path().join("config.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "workspace_root = \"{0}/ws\"\nlog_dir = \"{0}/logs\"\n",
+            dir.path().display()
+        ),
+    )
+    .unwrap();
+    let path = dir.path().join("t.db");
+    let mut conn = db::open(&path).unwrap();
+    let id = add(&mut conn, "a");
+    let env_path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let once = || {
+        let srv = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
+        let out = srv
+            .dispatcher(&["--once"], &[("PATH", env_path.as_str())])
+            .wait();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    let err = once();
+    assert!(err.contains("claims held: no runtime"), "{err}");
+    let t = db::get_task(&conn, id).unwrap();
+    assert_eq!((t.state.as_str(), t.runs), ("pending", 0));
+    assert!(starts(&conn, id).is_empty());
+
+    let rt = dir.path().join("runtimes/claude-1");
+    std::fs::create_dir_all(&rt).unwrap();
+    std::fs::write(rt.join("runtime.toml"), "agent = \"claude\"\nprobe = []\n").unwrap();
+    once();
+    assert_eq!(db::get_task(&conn, id).unwrap().state, "done");
+    assert_eq!(starts(&conn, id)[0]["agent"], "claude-1");
 }

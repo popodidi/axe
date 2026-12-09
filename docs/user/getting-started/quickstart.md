@@ -73,10 +73,11 @@ runtime.
 axe task add --project demo --title "Write hello.md with one line about axe"   # prints the task id
 ```
 
-A runtime is a coding-agent CLI and its login. With the built-in defaults
-it is the `claude` you are logged in to: install
-[Claude Code](https://docs.anthropic.com/en/docs/claude-code) and run
-`claude` once to log in. The node sees it within seconds, no restart, and
+A runtime is a coding-agent CLI and its login, kept in the node's registry
+(`~/.config/axe/runtimes`). Until you add one, tasks wait. In the portal:
+**Runtimes** → pick the tool (Claude, Codex, Antigravity, OpenCode or Pi)
+→ **Add** → its login; or from the terminal, `axe runtimes add
+claude-code`. The node installs a missing CLI first. Once the login passes,
 the waiting task starts in its own session, in its own folder
 (`~/workspace/.runs/task-<id>`). Follow it on its task page, or:
 
@@ -86,17 +87,7 @@ axe task list --all
 axe task log 1       # created, claimed, the agent's notes, done
 ```
 
-To add and log in runtimes from the portal instead (Claude, Codex,
-Antigravity, OpenCode or Pi, the CLI installed for you, several logins), give the node a runtime registry
-and restart `axe mono`:
-
-```sh
-mkdir -p ~/.config/axe/runtimes
-printf '[runtimes]\ndir = "~/.config/axe/runtimes"\n' >> ~/.config/axe/config.toml
-```
-
-Then **Runtimes** → pick the tool → **Add** → its login, or
-`axe runtimes add claude-code` from the terminal
+More logins of one tool, and the other tools, are added the same way
 ([Runtimes from the portal](../guides/runtimes-from-the-portal.md),
 [Runtimes](../concepts/runtimes.md)).
 

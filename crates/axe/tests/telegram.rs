@@ -7183,7 +7183,7 @@ fn runtimes_log_in_first_and_routing_is_view_only() {
     wait_for("the empty report", 30, || {
         rig.srv()
             .ok(&["runtimes", "list"])
-            .contains("none reported")
+            .contains("runtimes: none;")
     });
     let press_on = |update: i64, tg: i64, data: &str| {
         rig.stub.push_to(AUX_TOKEN, press(update, tg, data));
@@ -7617,7 +7617,7 @@ fn registry_rig(dir: &Path) -> (Rig, Worker) {
     wait_for("the empty report", 30, || {
         rig.srv()
             .ok(&["runtimes", "list"])
-            .contains("none reported")
+            .contains("runtimes: none;")
     });
     (rig, node)
 }
@@ -7873,7 +7873,7 @@ fn a_cli_device_login_sends_the_owner_the_link_and_one_form() {
     wait_for("the empty report", 30, || {
         rig.srv()
             .ok(&["runtimes", "list"])
-            .contains("none reported")
+            .contains("runtimes: none;")
     });
     rig.srv().ok(&["runtimes", "add", "claude-code"]);
     wait_for("claude-1 reported", 30, || {

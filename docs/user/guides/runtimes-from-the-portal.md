@@ -11,8 +11,7 @@ lists every runtime the node reports: its tool, state (working, not logged
 in, waiting for its first login, needs login, out until a time, out of
 credit, failing, CLI not installed, installing CLI), last error and live
 runs, and offers the actions Telegram's `/runtimes` offers
-([runtimes from Telegram](runtimes-from-telegram.md)), on a node with
-`[runtimes] dir`:
+([runtimes from Telegram](runtimes-from-telegram.md)):
 
 - *Add*: pick the tool (Claude, Codex, Antigravity, OpenCode or Pi: every
   harness `axe runtimes add` takes, from the response's `harnesses`), then

@@ -792,7 +792,7 @@ impl Dispatcher {
             .runtimes
             .runtimes
             .iter()
-            .filter(|r| !listed.contains(&r.harness.as_str()))
+            .filter(|r| !r.harness.is_empty() && !listed.contains(&r.harness.as_str()))
             .filter(|r| r.healthy(now) && self.can_run(&r.name, bot, false))
             .filter_map(|r| match &providers {
                 None => Some((r, None)),

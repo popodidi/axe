@@ -34,13 +34,14 @@ fn state_label(state: &str) -> &str {
 /// plan, live runs and quota when known.
 pub fn render(v: &Value) -> String {
     let list = v["runtimes"].as_array().cloned().unwrap_or_default();
-    if list.is_empty() {
-        return match v["report_age_seconds"].as_u64() {
-            None => "runtimes: unknown (no node has reported since the server started)".into(),
-            Some(_) => "runtimes: none reported".into(),
-        };
-    }
     let mut out = Vec::new();
+    if list.is_empty() {
+        out.push(match v["report_age_seconds"].as_u64() {
+            None => "runtimes: unknown (no node has reported since the server started)".into(),
+            // Its tasks and bot wakes wait for one.
+            Some(_) => "runtimes: none; add one with `axe runtimes add <harness>` or the portal's Runtimes view".to_string(),
+        });
+    }
     for r in &list {
         let state = r["state"].as_str().unwrap_or("?");
         let label = match (r["never_logged_in"] == true, r["out_of_credit"] == true) {

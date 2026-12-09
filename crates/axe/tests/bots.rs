@@ -978,17 +978,10 @@ fn a_bot_without_a_runtime_waits_and_runs_once_one_is_added() {
         .query_row("SELECT COUNT(*) FROM run_usage", [], |r| r.get(0))
         .unwrap();
     assert_eq!(usage, 0);
-    // The runtime is added (here: an agent of that name in the node's config).
-    let cfg = rig.srv.config.clone();
-    let text = std::fs::read_to_string(&cfg).unwrap();
-    let fake = text
-        .split("[agents.fake]")
-        .nth(1)
-        .unwrap()
-        .split("\n\n")
-        .next()
-        .unwrap();
-    std::fs::write(&cfg, format!("{text}\n[agents.claude-1]{fake}\n")).unwrap();
+    // The runtime is added to the node's registry (here: on the fake agent).
+    let rt = rig.srv.config.with_file_name("runtimes/claude-1");
+    std::fs::create_dir_all(&rt).unwrap();
+    std::fs::write(rt.join("runtime.toml"), "agent = \"fake\"\n").unwrap();
     rig.dispatcher(true, "exit0").wait();
     let runs = rig.runs();
     assert_eq!(runs.len(), 1, "{runs:?}");

@@ -51,8 +51,7 @@ owner; a bot sees only rules that name it. A `use` entry's model may be
 `provider/model`, which runs only on a runtime with that provider's login
 (see [Runtimes](runtimes.md)). The node imports the config's
 deprecated `[defaults]`/`[[rule]]` agent lists once
-(`Config::rules_to_import`; with `[runtimes]`, against the registry's
-runtimes). A node whose agent lists stored rules cannot express (two agent
+(`Config::rules_to_import_with`, against the registry's runtimes). A node whose agent lists stored rules cannot express (two agent
 templates on one harness, `strategy = "round_robin"`) refuses to start and
 names the fix: drop `agents`/`strategy` and pick with `axe rule add`.
 
