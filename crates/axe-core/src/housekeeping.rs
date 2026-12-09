@@ -59,7 +59,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::admission::{self, Probe};
 use crate::client::Client;
-use crate::config::{expand_tilde, Config, Housekeep};
+use crate::config::{expand_tilde, Config};
 use crate::retention::{self, Item};
 
 /// How often the node runs a housekeeping tick.
@@ -1044,8 +1044,6 @@ pub struct Keeper {
     last_sweep: Option<Instant>,
     last_trim: Option<Instant>,
     last_logs: Option<Instant>,
-    /// Only `[housekeeping.logs]` (the node's `housekeep = "off"`).
-    logs_only: bool,
     episode: PathBuf,
     /// Task rows looked up during this tick; re-checks bypass it.
     tasks: RefCell<HashMap<u64, Result<TaskRow, String>>>,
@@ -1064,7 +1062,6 @@ impl Keeper {
             last_sweep: None,
             last_trim: None,
             last_logs: None,
-            logs_only: false,
             episode: episode_path(),
             tasks: RefCell::default(),
             task_events: RefCell::default(),
@@ -1075,12 +1072,6 @@ impl Keeper {
     /// Sweeps on every tick instead of hourly while there is no pressure.
     pub fn one_off(mut self) -> Keeper {
         self.one_off = true;
-        self
-    }
-
-    /// Runs `[housekeeping.logs]` only.
-    pub fn logs_only(mut self) -> Keeper {
-        self.logs_only = true;
         self
     }
 
@@ -1874,9 +1865,6 @@ impl Keeper {
                 out.ok &= self.sweep_logs(l, stop, &mut out.lines);
             }
         }
-        if self.logs_only {
-            return out;
-        }
         if let (Some(alert), Some(view), true) = (&rules.alert, admission, self.apply) {
             // An unknown status says nothing: the episode file stays.
             let outcome = match paused_on_disk(view) {
@@ -2115,15 +2103,15 @@ pub fn once(cfg: &Config, client: Client) -> Result<bool> {
     Ok(tick.ok)
 }
 
-/// Starts the node's housekeeping thread, or nothing when `mode` is
-/// off. It ticks every [`TICK`] until `stop` is set.
+/// Starts the node's housekeeping thread, which removes what the rules
+/// allow (`axe housekeeping --dry-run` only reports). It ticks every
+/// [`TICK`] until `stop` is set.
 pub fn start(
     cfg: &Config,
-    mode: Housekeep,
     client: Client,
     admission: admission::Handle,
     stop: Arc<AtomicBool>,
-) -> Result<Option<JoinHandle<()>>> {
+) -> Result<JoinHandle<()>> {
     let rules = Rules::new(cfg)?;
     let logs = rules.logs.as_ref().map(|l| {
         format!(
@@ -2133,32 +2121,14 @@ pub fn start(
             l.limits.max_size
         )
     });
-    let (apply, logs_only) = match (mode, &logs) {
-        (Housekeep::Off, None) => {
-            eprintln!("axe node: housekeeping off");
-            return Ok(None);
-        }
-        (Housekeep::Off, Some(logs)) => {
-            eprintln!("axe node: housekeeping off except [housekeeping.logs]: {logs}");
-            (true, true)
-        }
-        (Housekeep::DryRun, _) => (false, false),
-        (Housekeep::Apply, _) => (true, false),
-    };
-    if !logs_only {
-        eprintln!(
-            "axe node: housekeeping {} every {}s, retention {}s, roots under {}; {}",
-            if apply { "apply" } else { "dry-run" },
-            TICK.as_secs(),
-            rules.retention,
-            rules.worktrees.display(),
-            logs.as_deref().unwrap_or("[housekeeping.logs] off")
-        );
-    }
-    let mut keeper = Keeper::new(rules, client, apply);
-    if logs_only {
-        keeper = keeper.logs_only();
-    }
+    eprintln!(
+        "axe node: housekeeping every {}s, retention {}s, roots under {}; {}",
+        TICK.as_secs(),
+        rules.retention,
+        rules.worktrees.display(),
+        logs.as_deref().unwrap_or("[housekeeping.logs] off")
+    );
+    let mut keeper = Keeper::new(rules, client, true);
     let handle = std::thread::Builder::new()
         .name("housekeeping".into())
         .spawn(move || {
@@ -2171,7 +2141,7 @@ pub fn start(
                 }
             }
         })?;
-    Ok(Some(handle))
+    Ok(handle)
 }
 
 #[cfg(test)]
@@ -2514,13 +2484,11 @@ mod tests {
     #[test]
     fn rules_from_config() {
         let cfg = Config::parse(
-            "workspace_root = \"/w\"\n[dispatcher]\nhousekeep = \"dry-run\"\n\
-             [housekeeping]\ntask_paths = [\"/c/task-{id}-target\"]\n\
+            "workspace_root = \"/w\"\n[housekeeping]\ntask_paths = [\"/c/task-{id}-target\"]\n\
              [housekeeping.pressure]\nfree_below_gib = 30\ncache_trim = [[\"/bin/true\"]]\n\
              [housekeeping.alert]\nbot = \"ops\"\n",
         )
         .unwrap();
-        assert_eq!(cfg.dispatcher.housekeep, Housekeep::DryRun);
         let r = Rules::new(&cfg).unwrap();
         assert_eq!(r.worktrees, PathBuf::from("/w/.worktrees"));
         assert_eq!(r.retention, 21600);
@@ -2544,9 +2512,7 @@ mod tests {
         assert!(t.shared.iter().any(|p| p == "node-compile-cache"));
         let o = r.orphans.unwrap();
         assert_eq!((o.roots, o.unused), (vec![PathBuf::from("/c")], 604800));
-        assert_eq!(Config::default().dispatcher.housekeep, Housekeep::Off);
         for bad in [
-            "[dispatcher]\nhousekeep = \"yes\"\n",
             "[housekeeping]\nretention = \"soon\"\n",
             "[housekeeping]\nextra = 1\n",
             "[housekeeping]\nretention = \"1h\"\n[housekeeping.pressure]\nfree_below_gib = 1\nretention = \"2h\"\n",

@@ -25,10 +25,6 @@ pub struct Defaults {
     pub strategy: Strategy,
     #[serde(default = "default_max_runs")]
     pub max_runs: i64,
-    /// Bot voice messages reach the bot as a local transcript
-    /// (`transcribe.rs`); `false` turns it off. Omitted: on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub transcribe_voice: Option<bool>,
 }
 
 impl Default for Defaults {
@@ -38,7 +34,6 @@ impl Default for Defaults {
             agents: default_agents(),
             strategy: default_strategy(),
             max_runs: default_max_runs(),
-            transcribe_voice: None,
         }
     }
 }
@@ -180,11 +175,8 @@ pub struct Config {
     pub node_metrics: NodeMetrics,
     #[serde(default)]
     pub prompts: Prompts,
-    /// `[dispatcher]`, also accepted as `[node]` (the dispatcher's new name).
-    #[serde(default, alias = "node")]
-    pub dispatcher: DispatcherSection,
-    /// Worktree and task-path cleanup rules; used when `[dispatcher]
-    /// housekeep` is not `off` (see `housekeeping.rs`).
+    /// Worktree and task-path cleanup rules the node's housekeeping
+    /// applies (see `housekeeping.rs`).
     #[serde(default)]
     pub housekeeping: Housekeeping,
     /// `[blobs]`: the server's content-addressed blob store (`blob.rs`).
@@ -196,10 +188,6 @@ pub struct Config {
     /// `[forms]`: sealed forms (`sealed.rs`, `form.rs`).
     #[serde(default)]
     pub forms: Forms,
-    /// `[cli]`: the local CLI's skill refresh and release check (`skill.rs`,
-    /// `upgrade.rs`).
-    #[serde(default)]
-    pub cli: CliSection,
     /// `[services]`: how the node runs bot services
     /// (`dispatch/services.rs`).
     #[serde(default)]
@@ -207,6 +195,10 @@ pub struct Config {
     /// `[tunnels]`: the server's tunnels (`tunnel.rs`).
     #[serde(default)]
     pub tunnels: Tunnels,
+    /// One line per removed key the file still sets ([`deprecated`]); the
+    /// server and the node print them at start.
+    #[serde(skip)]
+    pub deprecated: Vec<String>,
 }
 
 /// `[tunnels]`: whether the server offers tunnels (`t-<id>{host_sep}D`),
@@ -297,8 +289,6 @@ impl Tunnels {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Services {
-    /// Run declared services at all.
-    pub enabled: bool,
     /// After SIGTERM, how long a stopping service has before SIGKILL. Keep
     /// it under the unit's stop timeout (systemd `TimeoutStopSec`).
     pub stop_grace_seconds: u64,
@@ -324,7 +314,6 @@ pub struct Services {
 impl Default for Services {
     fn default() -> Self {
         Services {
-            enabled: true,
             stop_grace_seconds: 10,
             stop_warn_seconds: 30,
             restart_delay_seconds: 1,
@@ -350,57 +339,6 @@ impl Services {
         }
         Ok(())
     }
-}
-
-/// `[cli]`: how the local `axe` keeps itself and its skill current. Both
-/// default on; each also has an env switch (`AXE_SKILL_REFRESH`,
-/// `AXE_UPDATE_CHECK`, `0` or `false` turns it off).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CliSection {
-    /// Rewrite an `axe skill install` copy that is older than this binary.
-    #[serde(default = "yes")]
-    pub skill_refresh: bool,
-    /// Check the latest GitHub release about once a day and print a hint.
-    #[serde(default = "yes")]
-    pub update_check: bool,
-}
-
-fn yes() -> bool {
-    true
-}
-
-impl Default for CliSection {
-    fn default() -> Self {
-        CliSection {
-            skill_refresh: true,
-            update_check: true,
-        }
-    }
-}
-
-/// Whether a `[cli]` switch is on: `$env` when set (`0`, `false`, `off` or
-/// `no` is off), else `[cli] <key>` in the config file, else on. Reads the
-/// file leniently: a missing or invalid config leaves the default.
-pub fn cli_switch(env: &str, key: &str) -> bool {
-    if let Some(v) = std::env::var_os(env).filter(|v| !v.is_empty()) {
-        let v = v.to_string_lossy().trim().to_ascii_lowercase();
-        return !matches!(v.as_str(), "0" | "false" | "off" | "no");
-    }
-    let Ok(path) = default_path() else {
-        return true;
-    };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return true;
-    };
-    let Ok(value) = text.parse::<toml::Table>() else {
-        return true;
-    };
-    value
-        .get("cli")
-        .and_then(|c| c.get(key))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true)
 }
 
 /// The static sealed form page every form link opens.
@@ -572,28 +510,6 @@ fn default_s3_region() -> String {
 }
 fn default_true() -> bool {
     true
-}
-
-/// `[dispatcher]` (or `[node]`): switches of `axe node`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DispatcherSection {
-    /// Housekeeping tick inside the node; `axe node --housekeep`
-    /// overrides it.
-    #[serde(default)]
-    pub housekeep: Housekeep,
-}
-
-/// Whether the node's housekeeping tick reports or removes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
-#[serde(rename_all = "kebab-case")]
-pub enum Housekeep {
-    #[default]
-    Off,
-    /// Print each decision, delete nothing.
-    DryRun,
-    /// Delete what the rules allow.
-    Apply,
 }
 
 /// `[housekeeping]`: when a done task's worktrees and task paths go.
@@ -838,7 +754,7 @@ pub struct MetricsConfig {
 #[serde(deny_unknown_fields, default)]
 pub struct NodeMetrics {
     /// How often the node samples its host and running runs and reports
-    /// them (default 15 s); 0 turns sampling off.
+    /// them (default 15 s, at least 1 s): sampling is always on.
     pub sample_seconds: u64,
     /// How long the server keeps raw samples (default 48 h).
     pub raw_retention_hours: u64,
@@ -866,6 +782,9 @@ impl Default for NodeMetrics {
 
 impl NodeMetrics {
     fn validate(&self) -> Result<()> {
+        if self.sample_seconds == 0 {
+            bail!("node_metrics.sample_seconds must be >= 1 (node metrics are always on)");
+        }
         if self.rollup_seconds < 60 || 86400 % self.rollup_seconds != 0 {
             bail!("node_metrics.rollup_seconds must be >= 60 and divide a day");
         }
@@ -1309,8 +1228,6 @@ fn default_pause_wake_seconds() -> u64 {
 pub struct Resolved {
     pub max_resumes: Option<u64>,
     pub max_runs: i64,
-    /// `[defaults] transcribe_voice`.
-    pub transcribe_voice: Option<bool>,
 }
 
 fn default_workspace_root() -> String {
@@ -1443,7 +1360,11 @@ impl Config {
     }
 
     pub fn parse(s: &str) -> Result<Config> {
-        let mut cfg: Config = toml::from_str(s)?;
+        let (mut cfg, deprecated) = match deprecated::strip(s)? {
+            None => (toml::from_str::<Config>(s)?, vec![]),
+            Some((rest, lines)) => (rest.try_into::<Config>()?, lines),
+        };
+        cfg.deprecated = deprecated;
         // Each harness row's built-in agent, unless the file names that
         // agent (it replaces it whole) or, but for the default agent that
         // bots and unpinned tasks name, has its own agent of the harness.
@@ -1771,7 +1692,6 @@ impl Config {
         let mut out = Resolved {
             max_resumes: d.max_resumes,
             max_runs: d.max_runs,
-            transcribe_voice: d.transcribe_voice,
         };
         for r in rules {
             if let Some(m) = r.max_resumes {
@@ -1851,4 +1771,140 @@ fn check_vars(arg: &str, extra: &[&str]) -> Result<()> {
         rest = &after[end + 1..];
     }
     Ok(())
+}
+
+/// Keys removed for good (store doc `harvis/docs/decisions/axe-feature-flags.md`,
+/// PR 3): the behaviour each switched is always on. For one release a file
+/// that still sets one loads, with a warning, instead of failing on an
+/// unknown field. The next release deletes this module, and such a file
+/// fails to load.
+pub mod deprecated {
+    use anyhow::Result;
+
+    /// `(section, key, why)`; key `*` is the whole section. `[node]` is
+    /// the `[dispatcher]` alias.
+    const REMOVED: [(&str, &str, &str); 5] = [
+        (
+            "defaults",
+            "transcribe_voice",
+            "voice transcription is always on",
+        ),
+        ("services", "enabled", "the node always supervises services"),
+        (
+            "dispatcher",
+            "housekeep",
+            "the node always applies housekeeping (`axe housekeeping --dry-run` reports)",
+        ),
+        (
+            "node",
+            "housekeep",
+            "the node always applies housekeeping (`axe housekeeping --dry-run` reports)",
+        ),
+        (
+            "cli",
+            "*",
+            "the skill refresh is always on; AXE_UPDATE_CHECK=0 turns the release check off",
+        ),
+    ];
+
+    /// `None` when `text` sets no removed key (or is not TOML: the normal
+    /// parse reports that); else the table without them and one warning
+    /// line per key. `[dispatcher]`/`[node]` left empty goes too.
+    pub fn strip(text: &str) -> Result<Option<(toml::Table, Vec<String>)>> {
+        let Ok(mut table) = text.parse::<toml::Table>() else {
+            return Ok(None);
+        };
+        let mut lines = Vec::new();
+        for (section, key, why) in REMOVED {
+            let Some(toml::Value::Table(t)) = table.get_mut(section) else {
+                continue;
+            };
+            if key == "*" {
+                table.remove(section);
+                lines.push(format!("[{section}] is ignored and will be refused in the next release: {why}; remove it"));
+                continue;
+            }
+            if t.remove(key).is_none() {
+                continue;
+            }
+            lines.push(format!(
+                "[{section}] {key} is ignored and will be refused in the next release: {why}; remove it"
+            ));
+            if matches!(section, "dispatcher" | "node") && t.is_empty() {
+                table.remove(section);
+            }
+        }
+        Ok((!lines.is_empty()).then_some((table, lines)))
+    }
+
+    /// Prints each of `cfg`'s warnings to stderr as `<who>: config: <line>`.
+    pub fn warn(cfg: &super::Config, who: &str) {
+        for l in &cfg.deprecated {
+            eprintln!("{who}: config: {l}");
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::super::Config;
+
+        #[test]
+        fn removed_keys_load_with_one_warning_each() {
+            let cfg = Config::parse(
+                "[defaults]\ntranscribe_voice = false\nmax_runs = 4\n\
+                 [services]\nenabled = false\nlog_bytes = 8192\n\
+                 [dispatcher]\nhousekeep = \"apply\"\n\
+                 [cli]\nskill_refresh = false\nupdate_check = false\n",
+            )
+            .unwrap();
+            // The keys around them still apply.
+            assert_eq!(cfg.defaults.max_runs, 4);
+            assert_eq!(cfg.services.log_bytes, 8192);
+            assert_eq!(cfg.deprecated.len(), 4, "{:?}", cfg.deprecated);
+            for (w, key) in cfg.deprecated.iter().zip([
+                "[defaults] transcribe_voice",
+                "[services] enabled",
+                "[dispatcher] housekeep",
+                "[cli]",
+            ]) {
+                assert!(w.starts_with(key), "{w}");
+                assert!(w.contains("next release"), "{w}");
+            }
+            // hlab's line, under the `[node]` alias too.
+            for section in ["dispatcher", "node"] {
+                let cfg = Config::parse(&format!("[{section}]\nhousekeep = \"apply\"\n")).unwrap();
+                assert_eq!(cfg.deprecated.len(), 1);
+                assert!(cfg.deprecated[0].starts_with(&format!("[{section}] housekeep")));
+            }
+        }
+
+        #[test]
+        fn clean_configs_have_no_warnings_and_unknown_keys_still_fail() {
+            assert!(Config::parse("").unwrap().deprecated.is_empty());
+            assert!(Config::parse(crate::config::STARTER)
+                .unwrap()
+                .deprecated
+                .is_empty());
+            for bad in [
+                "[services]\nenabled = true\nbogus = 1\n",
+                "[dispatcher]\nhousekeep = \"apply\"\nbogus = 1\n",
+                "[defaults]\nbogus = 1\n",
+                "[node_metrics]\nsample_seconds = 0\n",
+            ] {
+                assert!(Config::parse(bad).is_err(), "{bad}");
+            }
+            let err = Config::parse("[node_metrics]\nsample_seconds = 0\n").unwrap_err();
+            assert!(
+                format!("{err:#}").contains("node_metrics.sample_seconds"),
+                "{err:#}"
+            );
+            assert_eq!(
+                Config::parse("[node_metrics]\nsample_seconds = 1\n")
+                    .unwrap()
+                    .node_metrics
+                    .sample_seconds,
+                1
+            );
+        }
+    }
 }

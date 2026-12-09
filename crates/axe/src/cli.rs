@@ -187,14 +187,10 @@ enum Cmd {
         /// audit note and exit without claiming work
         #[arg(long)]
         reconcile_note: Option<String>,
-        /// Housekeeping tick, overriding `[dispatcher] housekeep`; a bare
-        /// `--housekeep` means dry-run
-        #[arg(long, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "dry-run")]
-        housekeep: Option<config::Housekeep>,
     },
     /// One dry-run housekeeping sweep: prints each decision, deletes nothing
     ///
-    /// Removal runs only inside `axe node` (`[dispatcher] housekeep`)
+    /// Removal runs only inside `axe node`, on every tick
     Housekeeping {
         #[arg(long, required = true)]
         dry_run: bool,
@@ -311,8 +307,7 @@ enum Cmd {
     /// The agent skill built into this binary: install it, show its state
     ///
     /// Other commands refresh a copy `axe skill install` wrote when this
-    /// binary is newer; `[cli] skill_refresh = false` or
-    /// `AXE_SKILL_REFRESH=0` turns that off
+    /// binary is newer
     Skill {
         #[command(subcommand)]
         command: SkillCmd,
@@ -322,7 +317,7 @@ enum Cmd {
     /// Verifies the release's sha256 and swaps the binary in one rename. A
     /// platform without a release binary gets the `cargo install` command.
     /// Commands hint at a newer release once a day on a terminal;
-    /// `[cli] update_check = false` or `AXE_UPDATE_CHECK=0` turns that off
+    /// `AXE_UPDATE_CHECK=0` turns that off
     Upgrade {
         /// A release tag, such as v0.6.0 (default: the latest release)
         #[arg(long, value_name = "TAG")]
@@ -5926,13 +5921,13 @@ fn run_node(
     cfg: &Config,
     once: bool,
     reconcile_note: Option<&str>,
-    housekeep: Option<config::Housekeep>,
     client: Option<Client>,
     stop: Arc<AtomicBool>,
 ) -> Result<()> {
     // Runs, logins and probes find the node's own harness CLIs
     // first (task 2735); set before any thread starts.
     crate::harness_cli::put_first_on_path(&cfg.cli_dir().join("bin"));
+    config::deprecated::warn(cfg, "axe node");
     // The node owns the runtime registry: a broken `[runtimes] dir`
     // stops it here, not the server or the CLI.
     crate::runtime::Registry::load(cfg).context("runtimes")?;
@@ -5944,23 +5939,19 @@ fn run_node(
     }
     signal_hook::flag::register(signal_hook::consts::SIGUSR1, Arc::clone(&store.draining))?;
     store.start_control(cfg)?;
-    let mode = housekeep.unwrap_or(cfg.dispatcher.housekeep);
     let keeper_client =
         crate::client::Client::at(store.client.base().to_string(), "housekeeper".into());
     let mut dispatcher = crate::dispatch::Dispatcher::new(cfg.clone(), store);
     let keeper = crate::housekeeping::start(
         cfg,
-        mode,
         keeper_client,
         dispatcher.admission(),
         Arc::clone(&stop),
     )?;
     let result = dispatcher.run(once, Arc::clone(&stop));
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
-    if let Some(keeper) = keeper {
-        // Finishes the candidate in progress, so no removal is cut short.
-        let _ = keeper.join();
-    }
+    // Finishes the candidate in progress, so no removal is cut short.
+    let _ = keeper.join();
     result
 }
 
@@ -6056,7 +6047,7 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
             print_mono_checklist(client, std::time::Duration::from_secs(15))
         });
     }
-    let node = run_node(&cfg, false, None, None, Some(client), Arc::clone(&stop));
+    let node = run_node(&cfg, false, None, Some(client), Arc::clone(&stop));
     server_stop.store(true, Ordering::SeqCst);
     let served = server
         .join()
@@ -6316,6 +6307,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         } => {
             let config_path = config::default_path()?;
             let cfg = Config::load(&config_path)?;
+            config::deprecated::warn(&cfg, "axe server");
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -6347,20 +6339,12 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Node {
             once,
             reconcile_note,
-            housekeep,
         } => {
             let cfg = Config::load(&config::default_path()?)?;
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
-            run_node(
-                &cfg,
-                *once,
-                reconcile_note.as_deref(),
-                *housekeep,
-                None,
-                stop,
-            )?;
+            run_node(&cfg, *once, reconcile_note.as_deref(), None, stop)?;
         }
         Cmd::Config => {
             let cfg_path = config::default_path()?;
@@ -7146,21 +7130,11 @@ mod tests {
         for name in ["node", "dispatch"] {
             let cli = Cli::from_arg_matches(
                 &command()
-                    .try_get_matches_from(["axe", name, "--once", "--housekeep=off"])
+                    .try_get_matches_from(["axe", name, "--once"])
                     .unwrap(),
             )
             .unwrap();
-            assert!(
-                matches!(
-                    cli.cmd,
-                    Cmd::Node {
-                        once: true,
-                        housekeep: Some(crate::config::Housekeep::Off),
-                        ..
-                    }
-                ),
-                "{name}"
-            );
+            assert!(matches!(cli.cmd, Cmd::Node { once: true, .. }), "{name}");
         }
     }
 

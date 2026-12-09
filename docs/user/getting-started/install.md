@@ -70,10 +70,9 @@ only reports. A platform without a release binary gets the `cargo install
 release about once a day (cached under the user cache dir, `~/.cache/axe` on
 Linux) and print a hint when it is newer; never in an agent session
 (`$AXE_TASK` or `$AXE_BOT` set), and a network error only skips the hint.
-`skill.rs` and `upgrade.rs` hold the rules. To switch either off:
+`skill.rs` and `upgrade.rs` hold the rules. The skill refresh is always on.
+For an air-gapped shell, switch the release check off with the environment:
 
-```toml
-[cli]
-skill_refresh = false   # or AXE_SKILL_REFRESH=0
-update_check = false    # or AXE_UPDATE_CHECK=0
+```bash
+export AXE_UPDATE_CHECK=0
 ```

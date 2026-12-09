@@ -6,7 +6,7 @@ description: "One TOML file read at startup by the server and the node."
 One TOML file, `$AXE_CONFIG` (default `~/.config/axe/config.toml`; built-in
 defaults when missing), read once at startup by both `axe server` and
 `axe node`. The server uses `[server]`, `[tunnels]`, `[metrics]`,
-`[blobs]`, `[docs]` and the agent names; every local command reads `[cli]`;
+`[blobs]`, `[docs]` and the agent names;
 the node uses the rest, so keep agent
 names aligned when they run on different machines. Unknown keys fail validation.
 Telegram is not configured here: each bot's channel (token, chats, ops bot,
@@ -14,6 +14,11 @@ Telegram is not configured here: each bot's channel (token, chats, ops bot,
 `axe bot channel telegram` ([Telegram](../guides/telegram.md)). A
 `[telegram]` section from an earlier release is imported into the database
 once at server start and then ignored, with a warning to remove it.
+Removed switches whose behaviour is now always on (`[defaults]
+transcribe_voice`, `[services] enabled`, `[dispatcher]`/`[node] housekeep`
+and the whole `[cli]` section) still load for one release: `axe server` and
+`axe node` print a warning per key to remove; the release after refuses
+them as unknown keys. `[node_metrics] sample_seconds = 0` is refused.
 `crates/axe-core/src/config.rs` defines every table, default and check;
 `axe config` validates and prints the resolved file, including the built-in
 agents.
@@ -99,7 +104,7 @@ runtimes.
 | Admission hold (node host) | `~/.local/state/axe/admission-hold.json` | `$AXE_ADMISSION_HOLD` |
 | Agent logs and node journal | `~/.local/state/axe/logs` | `log_dir` |
 | Harness CLIs the node installs ([Runtimes](../concepts/runtimes.md), Installed) | `~/.local/state/axe/clis` | `cli_dir`; `$AXE_CLI_DIR` wins |
-| Speech engine and model (node) | `~/.cache/axe/stt`, fetched on first use | `[defaults] transcribe_voice = false` turns voice transcription off |
+| Speech engine and model (node) | `~/.cache/axe/stt`, fetched on first use | none: voice transcription is always on |
 
 Outbound HTTP (blob store, model providers, downloads, Telegram, `axe upgrade`)
 goes through a forward proxy when the environment sets one: `HTTPS_PROXY` for

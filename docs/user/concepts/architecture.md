@@ -12,8 +12,8 @@ description: "The server, CLI, node and dashboard, and how the node selects, run
 
 Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-node/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
 
-**Node.** `axe node` (formerly the dispatcher; `axe dispatch` still works,
-and the config section may be `[dispatcher]` or `[node]`) is the server's
+**Node.** `axe node` (formerly the dispatcher; `axe dispatch` still works)
+is the server's
 worker on one machine. Wire names keep `dispatcher` (the event actor,
 `/api/dispatcher/*`, `dispatch:` claims, `dispatcher.key`) so an older
 server or node keeps working with a newer one. One node at a time holds a
@@ -91,7 +91,8 @@ cgroup memory limit when set, else of the host total), load, the run
 volume's free disk and its running runs by kind (task runs per project, bot
 runs per bot, services and scheduled service runs per bot) and sends them
 with its admission report; the server keeps raw samples and 5-minute rollups,
-pruned hourly (`[node_metrics]`, `node_metrics.rs`). The web Stats › Node tab
+pruned hourly (`[node_metrics]`, `node_metrics.rs`). Sampling is always on;
+`sample_seconds` (default 15) sets its interval and `0` is refused. The web Stats › Node tab
 shows CPU in cores and memory and disk used in GiB and charts them in the viewer's local time (`GET /api/node/metrics`), then the runtimes and, with tunnels on, the open [tunnels](../primitives/tunnel.md); the Telegram owner command `/node`
 shows the latest sample.
 

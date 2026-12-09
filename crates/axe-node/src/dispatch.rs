@@ -260,9 +260,8 @@ pub struct Dispatcher {
     service_sync_failed: bool,
     /// A drain woke the owning bots: services keep running until then.
     services_warned_until: Option<Instant>,
-    /// Node observability samples (`node_metrics.rs`); `None` when
-    /// `[node_metrics] sample_seconds` is 0.
-    node_sampler: Option<node_metrics::Sampler>,
+    /// Node observability samples (`node_metrics.rs`).
+    node_sampler: node_metrics::Sampler,
     /// When the next sample is due.
     next_sample: Instant,
 }
@@ -523,8 +522,7 @@ impl Dispatcher {
             service_sync: None,
             service_sync_failed: false,
             services_warned_until: None,
-            node_sampler: (cfg.node_metrics.sample_seconds > 0)
-                .then(|| node_metrics::Sampler::new(cfg.run_root())),
+            node_sampler: node_metrics::Sampler::new(cfg.run_root()),
             next_sample: Instant::now(),
             cfg,
         }
@@ -1177,13 +1175,13 @@ impl Dispatcher {
 
     /// A node sample when one is due (every `[node_metrics] sample_seconds`).
     fn node_sample(&mut self) -> Option<node_metrics::Sample> {
-        if self.node_sampler.is_none() || Instant::now() < self.next_sample {
+        if Instant::now() < self.next_sample {
             return None;
         }
         let runs = self.running();
         let every = Duration::from_secs(self.cfg.node_metrics.sample_seconds);
         self.next_sample = Instant::now() + every;
-        self.node_sampler.as_mut().map(|s| s.sample(runs))
+        Some(self.node_sampler.sample(runs))
     }
 
     /// Fresh-session fallbacks waiting for resource admission.
@@ -2143,9 +2141,6 @@ impl Dispatcher {
     /// them and sends their notices. The server being unreachable changes
     /// nothing that runs: the last declarations stay in force.
     fn services_tick(&mut self) {
-        if !self.cfg.services.enabled {
-            return;
-        }
         let now = Instant::now();
         if self
             .service_sync
@@ -2262,9 +2257,6 @@ impl Dispatcher {
             );
         }
         self.services.stop_all();
-        if !self.cfg.services.enabled {
-            return;
-        }
         let (id, generation) = {
             let j = self.store.journal.lock().unwrap();
             (j.id.clone(), j.generation.clone())

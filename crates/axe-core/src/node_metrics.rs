@@ -310,14 +310,13 @@ pub fn parse_cli_version(out: &str) -> Option<String> {
 }
 
 /// `axe --version` of the CLI on this host: the first `axe` on `$PATH`, else
-/// `~/.local/bin/axe` (where the installer puts it). Its update check and
-/// skill refresh are off for this call.
+/// `~/.local/bin/axe` (where the installer puts it). Its update check is
+/// off for this call.
 pub fn cli_version() -> Option<String> {
     let run = |bin: &std::ffi::OsStr| {
         std::process::Command::new(bin)
             .arg("--version")
             .env("AXE_UPDATE_CHECK", "0")
-            .env("AXE_SKILL_REFRESH", "0")
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .output()

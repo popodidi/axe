@@ -347,10 +347,9 @@ pub fn cache_dir() -> Option<PathBuf> {
 /// Run before every command except `skill` and `upgrade`: rewrites a stale
 /// stamped copy at [`default_dir`] with one stderr line, and hints (at most
 /// once a day per state, never in an agent session) at an unstamped or
-/// hand-edited copy that differs from this binary. Off with `[cli]
-/// skill_refresh = false` or `AXE_SKILL_REFRESH=0`. Never fails.
+/// hand-edited copy that differs from this binary. Never fails.
 pub fn auto_refresh() {
-    if SKILL_FILES.is_empty() || !crate::config::cli_switch("AXE_SKILL_REFRESH", "skill_refresh") {
+    if SKILL_FILES.is_empty() {
         return;
     }
     let Ok(dir) = default_dir() else {

@@ -220,11 +220,7 @@ impl Dispatcher {
             else {
                 continue;
             };
-            let voices = if config.transcribe_voice {
-                voice_wakes(&c)
-            } else {
-                Vec::new()
-            };
+            let voices = voice_wakes(&c);
             if !voices.is_empty() {
                 self.prepare_bot(c, Some(pick), config, voices);
                 continue;
@@ -353,20 +349,10 @@ impl Dispatcher {
             return Ok(());
         }
         // An older server has no such operation: nothing to do.
-        let queued: Vec<bot::QueuedVoice> = self
+        let voices: Vec<bot::QueuedVoice> = self
             .store
             .request("bot_queued_voices", json!({}))
             .unwrap_or_default();
-        let mut voices = Vec::new();
-        for v in queued {
-            let on = self
-                .runtime_config(json!({"bot":v.bot}), "")
-                .map(|c| c.transcribe_voice)
-                .unwrap_or(false);
-            if on {
-                voices.push(v);
-            }
-        }
         if voices.is_empty() {
             return Ok(());
         }
