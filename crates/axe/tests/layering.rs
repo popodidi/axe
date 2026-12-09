@@ -393,7 +393,10 @@ const TWINS: &[(&str, &str)] = &[
     ("runtime_add", r#"("POST", ["api", "runtimes"])"#),
     ("runtime_remove", r#"("DELETE", ["api", "runtimes", name])"#),
     // `?pending=1` on the same route.
-    ("runtime_cancel_add", r#"("DELETE", ["api", "runtimes", name])"#),
+    (
+        "runtime_cancel_add",
+        r#"("DELETE", ["api", "runtimes", name])"#,
+    ),
     (
         "runtime_install",
         r#"("POST", ["api", "runtimes", target, "install"])"#,
