@@ -151,7 +151,7 @@ is kept per provider in `state.json` (`providers`) and reported with the
 runtime (ids and states only).
 
 **OpenCode.** The `opencode` row runs OpenCode 2 (npm `@opencode/cli`,
-verified on 2.4.3: `Harness::package`) as `opencode run --standalone
+verified on 2.4.3: `Harness::cli`) as `opencode run --standalone
 --format json --auto --title axe -s ses_<session> <prompt>`: a private
 server per run, and `-s` creates the session on the first run and resumes it
 after. It takes the provider table (`deepseek`, `openrouter`, `openai`,
@@ -179,7 +179,7 @@ provider (`failure::opencode`). OpenCode keeps sessions in its own database,
 so retention prunes no transcripts for it.
 
 **Pi.** The `pi` row runs Pi (npm `@earendil-works/pi-coding-agent`,
-verified on 1.7.0: `Harness::package`) as `pi --mode json -p --no-approve
+verified on 1.7.0: `Harness::cli`) as `pi --mode json -p --no-approve
 --offline --session-id <session> <prompt>`: `--session-id` creates the
 session on the first run and resumes it after, `--no-approve` ignores
 Pi files in the run folder, and `--offline` skips Pi's startup update check
