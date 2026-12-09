@@ -140,6 +140,10 @@ failures. To rename a bot
 and keep everything it has: `axe bot rename OLD NEW --why "..." --owner-ref
 "msg #N"` (an owner decision; refused while it runs). The old name stays
 reserved, and the Telegram bot keeps talking for it without a config change.
+To retire a bot and keep all its data: `axe bot archive NAME` (kills its
+live run, cancels queued wakes, pauses it, its schedules, services and
+Telegram channel, and hides it from `axe bot list`; `--all` shows it);
+`axe bot unarchive NAME` turns back on only what archiving turned off.
 To rename a project (its tasks, runs, bots, subscriptions, goals, routines,
 label and `OLD/` docs at once): `axe project rename OLD NEW --why "..."
 --owner-ref "msg #N" --dry-run` first, then without `--dry-run` (an owner

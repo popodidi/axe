@@ -2624,10 +2624,13 @@ enum BotCmd {
         #[arg(long)]
         file: PathBuf,
     },
-    /// Every bot with its state
+    /// Every bot with its state (archived bots only with --all)
     List {
         #[arg(long)]
         json: bool,
+        /// Include archived bots
+        #[arg(long)]
+        all: bool,
     },
     /// Show a bot's state, identity and conduct (--notes: its notebook only)
     Show {
@@ -2798,6 +2801,12 @@ enum BotCmd {
         #[arg(env = "AXE_BOT")]
         name: String,
     },
+    /// Retire a bot, keeping all its data: kill its live run, cancel its
+    /// queued wakes, pause it and its schedules, stop its services and its
+    /// Telegram channel, and hide it from lists (`bot list --all` shows it)
+    Archive { name: String },
+    /// Undo `bot archive`: turn back on what archiving turned off
+    Unarchive { name: String },
     /// Create or change a task-event subscription (defaults on creation:
     /// wake on escalated, new and done ride along, batch 5m), or a service or
     /// routine one (`--service`, `--routine`; default: wake on failures, batch 1m)
@@ -5052,8 +5061,12 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             let bot: Bot = c.send("POST", "/api/bots", json!({ "bot": b }))?;
             println!("{}", bot.name);
         }
-        BotCmd::List { json } => {
-            let bots: Vec<Value> = c.get("/api/bots", &[])?;
+        BotCmd::List { json, all } => {
+            let mut bots: Vec<Value> = c.get("/api/bots", &[])?;
+            let archived = bots.iter().filter(|b| b["archived"] == true).count();
+            if !*all {
+                bots.retain(|b| b["archived"] != true);
+            }
             if *json {
                 return print_json(&bots);
             }
@@ -5062,7 +5075,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 "NAME", "PROJECT", "AGENT", "STATE", "LIVE", "QUEUED"
             );
             for b in bots {
-                let state = if b["attention"] == true {
+                let state = if b["archived"] == true {
+                    "archived"
+                } else if b["attention"] == true {
                     "paused!"
                 } else {
                     b["state"].as_str().unwrap_or("?")
@@ -5077,6 +5092,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                     b["queued"],
                     b["next_wake"].as_str().unwrap_or("-"),
                 );
+            }
+            if archived > 0 && !*all {
+                eprintln!("{archived} archived (--all shows them)");
             }
         }
         BotCmd::Show { name, json, notes } => {
@@ -5553,8 +5571,57 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             let b: Bot = c.send("POST", &format!("/api/bots/{name}/{action}"), json!({}))?;
             println!("bot {}: {action} ({})", b.name, b.state);
         }
+        BotCmd::Archive { name } | BotCmd::Unarchive { name } => {
+            let action = if matches!(command, BotCmd::Archive { .. }) {
+                "archive"
+            } else {
+                "unarchive"
+            };
+            let r: crate::bot_archive::Change =
+                c.send("POST", &format!("/api/bots/{name}/{action}"), json!({}))?;
+            print_archive(action, &r);
+        }
     }
     Ok(())
+}
+
+/// `axe bot archive` / `unarchive` output: what was turned off or back on.
+fn print_archive(action: &str, r: &crate::bot_archive::Change) {
+    let list = |l: &[String]| {
+        if l.is_empty() {
+            "-".to_string()
+        } else {
+            l.join(", ")
+        }
+    };
+    let archive = action == "archive";
+    println!("bot {}: {action}d", r.bot);
+    if archive {
+        println!("  state       {} -> paused", r.state);
+        if let Some(run) = r.live_run {
+            println!("  live run    {run} killed");
+        }
+        println!("  wakes       {} cancelled", r.wakes);
+        println!("  schedules   paused: {}", list(&r.schedules));
+        println!("  services    stopped: {}", list(&r.services));
+        println!(
+            "  telegram    {}",
+            r.telegram
+                .as_deref()
+                .map_or("-".into(), |s| format!("{s} -> disabled"))
+        );
+    } else {
+        println!("  state       {}", r.state);
+        println!("  wakes       {} queued while archived, dropped", r.wakes);
+        println!("  schedules   resumed: {}", list(&r.schedules));
+        println!("  services    started: {}", list(&r.services));
+        println!(
+            "  telegram    {}",
+            r.telegram
+                .as_deref()
+                .map_or("-".into(), |s| format!("back {s}"))
+        );
+    }
 }
 
 /// `axe project rename` output: rows per table, then the doc store part.

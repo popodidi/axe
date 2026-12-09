@@ -61,6 +61,7 @@ import { Stats } from "../components/dashboard/stats";
 import { ClusterList } from "../components/dashboard/cluster-list";
 import { clusterIds } from "../lib/scatter-cluster";
 import { BotList, BotPane, useBots } from "../components/dashboard/bots";
+import { visibleBots } from "../lib/bots";
 import { GoalList, GoalPane, useGoals } from "../components/dashboard/goals";
 import { Facts, PaneHeader } from "../components/dashboard/side-pane";
 import { goalStateFilters } from "../lib/goals";
@@ -863,7 +864,7 @@ export default function Dashboard() {
                           : Array.from(
                               new Set(
                                 view === "bots"
-                                  ? (bots.bots || []).map((b) => b.project)
+                                  ? visibleBots(bots.bots || [], false).map((b) => b.project)
                                   : view === "goals"
                                     ? (goals.goals || []).map((g) => g.project)
                                     : (data?.tasks || []).map((t) => t.project),

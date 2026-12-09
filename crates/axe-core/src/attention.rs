@@ -281,6 +281,16 @@ pub fn stats(conn: &Connection, q: &Query) -> Result<Stats> {
     let rated = |g: &str| out.total.ratings.get(g).copied().unwrap_or(0);
     let all = rated("needed") + rated("avoidable");
     out.needed_share = (all > 0).then(|| rated("needed") as f64 / all as f64);
+    // Archived bots leave Who and the filter (the totals keep their
+    // interactions), unless the query names one.
+    for b in crate::bot::list(conn)?.into_iter().filter(|b| b.archived) {
+        if q.bot != Some(b.name.as_str()) {
+            out.bots.remove(&b.name);
+            for bucket in &mut buckets {
+                bucket.bots.remove(&b.name);
+            }
+        }
+    }
     out.bot_options = out.bots.keys().cloned().collect();
     out.series = q.step_days.map(|step_days| Series { step_days, buckets });
     out.heatmap = q

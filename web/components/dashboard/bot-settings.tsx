@@ -12,7 +12,7 @@ import {
   type Channel,
   type Identity,
 } from "../../lib/channels";
-import type { Bot } from "../../lib/bots";
+import { archiveSummary, type ArchiveChange, type Bot } from "../../lib/bots";
 import type { RuntimesView } from "../../lib/runtimes";
 import { Alert, Button, Input, Panel, PanelHead, QrCode, Select } from "../ui";
 import { StateBadge } from "./side-pane";
@@ -43,6 +43,7 @@ export function BotSettings({
     <>
       <TelegramCard base={base} bot={bot.name} revision={revision} now={now} />
       <Basics key={bot.name} base={base} bot={bot} onOpenRuntimes={onOpenRuntimes} />
+      <ArchiveCard key={`archive ${bot.name}`} base={base} bot={bot} />
     </>
   );
 }
@@ -653,6 +654,68 @@ function Basics({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenR
         </div>
         <Status note={note} />
       </form>
+    </Panel>
+  );
+}
+
+/**
+ * Archive or unarchive the bot (task 3032, owner msg #8432): a reversible
+ * retire that keeps all its data. Archiving asks first; unarchiving does not.
+ */
+function ArchiveCard({ base, bot }: { base: string; bot: Bot }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  // The write's outcome shows at once; the next read of the bot catches up.
+  const [archived, setArchived] = useState(!!bot.archived);
+  useEffect(() => setArchived(!!bot.archived), [bot.archived]);
+  const run = async (action: "archive" | "unarchive") => {
+    setConfirm(false);
+    setBusy(true);
+    setNote(null);
+    try {
+      const c = await portalWrite<ArchiveChange>(base, "POST", `/api/bots/${enc(bot.name)}/${action}`);
+      setNote({ text: archiveSummary(action, c) });
+      setArchived(action === "archive");
+    } catch (e) {
+      setNote({ text: errorText(e), error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel aria-label="Archive" className={styles.card}>
+      <PanelHead label="Archive" />
+      {archived ? (
+        <div className={styles.actions}>
+          <span className={styles.note}>
+            Archived{bot.archived && bot.archived_at ? ` since ${bot.archived_at.slice(0, 10)}` : ""}: no runs, schedules, services or
+            Telegram, and hidden from lists. Unarchiving turns back on only what archiving turned off.
+          </span>
+          <Button disabled={busy} onClick={() => void run("unarchive")}>
+            Unarchive
+          </Button>
+        </div>
+      ) : confirm ? (
+        <div className={styles.actions} role="group" aria-label={`Archive ${bot.name}?`}>
+          <span className={styles.note}>
+            Stops its live run, cancels queued wakes, pauses it and its schedules, stops its services and its Telegram
+            channel, and hides it from lists. Nothing is deleted; Unarchive turns it back on.
+          </span>
+          <Button onClick={() => setConfirm(false)}>Keep</Button>
+          <Button variant="primary" disabled={busy} onClick={() => void run("archive")}>
+            Archive {bot.name}
+          </Button>
+        </div>
+      ) : (
+        <div className={styles.actions}>
+          <span className={styles.note}>Retire a bot you no longer use. Its data stays and it can be unarchived.</span>
+          <Button variant="ghost" disabled={busy} onClick={() => setConfirm(true)}>
+            Archive…
+          </Button>
+        </div>
+      )}
+      <Status note={note} />
     </Panel>
   );
 }

@@ -34,6 +34,30 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot set NAME …` | Change identity, conduct, repos, runtime or session rotation (with `--why`) |
 | `axe bot pause` / `resume` / `stop` | Control its runs (Telegram `/cancel` aborts the live run and keeps queued messages; an automatic pause alert has a *Resume* button; a bot pauses after 3 failed runs in a row, and when all 3 failed with the same CLI error the alert quotes that error in plain words instead of pointing at `axe bot log`) |
 | `axe bot reset NAME` | Operator only: clear its agent session so the next run starts fresh |
+| `axe bot archive NAME` / `axe bot unarchive NAME` | Retire a bot you no longer use, keeping all its data (runs, messages, notes, board, declarations); also *Archive* in the portal's bot Settings. See [Archiving a bot](#archiving-a-bot) |
+| `axe bot list --all` | Include archived bots (hidden by default) |
+
+## Archiving a bot
+
+`axe bot archive NAME` retires a bot without deleting anything. In one step
+it kills the live run, cancels its queued wakes, pauses the bot (no wake
+starts a run), pauses its enabled schedules, stops its enabled services and
+disables its Telegram channel (the token, chats and routing stay stored).
+While archived, `resume`, `wake`, `service start` and turning its channel back
+on are refused with a pointer to `unarchive`.
+
+An archived bot is hidden from `axe bot list` (which says how many are
+hidden; `--all` shows them as `archived`), the portal's Bots view (its
+*Archived (N)* toggle shows them), the project filter, and Attention's Who
+and bot filter (the totals keep its interactions). An escalation card goes to
+another bot of the project first.
+
+`axe bot unarchive NAME` turns back on only what archiving turned off and
+is still off: the bot is active again only if it was active before, and only
+the schedules, services and channel that archive stopped come back. Wakes
+queued while it was archived (task events of its subscriptions) are dropped,
+so it does not wake on a backlog. Both steps are `archive` / `unarchive`
+events in `axe bot log`. There is no hard delete.
 
 ## Notes and fresh sessions
 

@@ -106,7 +106,17 @@ attention: boolean,
  * name, so a rename keeps them and the agent session that lives in them.
  * `None` from servers that predate renames: the name.
  */
-home: string | null, };
+home: string | null, 
+/**
+ * Derived: archived ([`crate::bot_archive`]): hidden from lists, no
+ * runs, schedules, services or Telegram until unarchived. Kept as the
+ * latest `archive`/`unarchive` event, so it needs no column.
+ */
+archived: boolean, 
+/**
+ * Derived: when it was archived, while it is.
+ */
+archived_at: string | null, };
 
 export type RetroConfig = { 
 /**

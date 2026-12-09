@@ -11,8 +11,10 @@ import {
 import {
   asRun,
   botHold,
+  archiveSummary,
   botStatus,
   poolSummary,
+  visibleBots,
   profileHistory,
   type BotRun,
   type Wake,
@@ -237,6 +239,23 @@ describe("bot model", () => {
     expect(botStatus({ state: "paused", attention: true })).toBe("Needs attention");
     expect(botStatus({ state: "paused", attention: false })).toBe("Paused");
     expect(botStatus({ state: "active", attention: false })).toBe("Active");
+    expect(botStatus({ state: "paused", attention: true, archived: true })).toBe("Archived");
+  });
+  it("hides archived bots unless asked, and says what archiving did", () => {
+    const bots = [{ name: "a" }, { name: "b", archived: true }, { name: "c", archived: false }];
+    expect(visibleBots(bots, false).map((b) => b.name)).toEqual(["a", "c"]);
+    expect(visibleBots(bots, true)).toHaveLength(3);
+    const off = { bot: "b", state: "active", live_run: 7, wakes: 2, schedules: ["daily"], services: ["web", "db"], telegram: "active" };
+    expect(archiveSummary("archive", off)).toBe(
+      "Archived: live run #7 stopped; 2 queued wakes cancelled; schedules paused: daily; services stopped: web, db; Telegram disabled.",
+    );
+    expect(archiveSummary("archive", { bot: "b", state: "paused", wakes: 0, schedules: [], services: [] })).toBe("Archived.");
+    expect(archiveSummary("unarchive", { bot: "b", state: "paused", wakes: 0, schedules: [], services: [] })).toBe(
+      "Unarchived: still paused.",
+    );
+    expect(archiveSummary("unarchive", { ...off, telegram: "active" })).toBe(
+      "Unarchived: active again; schedules resumed: daily; services started: web, db; Telegram back on.",
+    );
   });
   it("maps bot runs to RunList runs", () => {
     const r = asRun(run(9, t(0), t(0, 1), { session_id: "abc" }), { project: "tundra-desk" });

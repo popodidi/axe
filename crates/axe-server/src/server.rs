@@ -997,6 +997,7 @@ fn portal_write(req: &Request) -> bool {
                 ]
                 | ["api", "forms", _, "submit"]
                 | ["api", "bots"]
+                | ["api", "bots", _, "archive" | "unarchive"]
                 | ["api", "bots", _, "channels", _, "pair"]
                 | ["api", "setup", "dismissals"]
         ) | (
@@ -5300,6 +5301,19 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             )?;
             ok(200, &bot_renamed(st, &actor, renamed, moved))
         }
+        ("POST", ["api", "bots", name, action @ ("archive" | "unarchive")]) => {
+            let who: Who = req.json()?;
+            let tunnels = service_tunnels(st);
+            let f = if *action == "archive" {
+                crate::bot_archive::archive
+            } else {
+                crate::bot_archive::unarchive
+            };
+            let change = f(&mut st.conn(), &who.actor(), name, tunnels.as_ref())?;
+            channel_api::bot_archived(st, &change.bot);
+            crate::core::Axe::changed(st);
+            ok(200, &change)
+        }
         ("POST", ["api", "bots", name, action @ ("pause" | "resume" | "stop" | "reset")]) => {
             let who: Who = req.json()?;
             ok(
@@ -6396,6 +6410,9 @@ mod tests {
             ("POST", "/api/bots/cos/channels/telegram/pair"),
             ("DELETE", "/api/bots/cos/channels/telegram"),
             ("DELETE", "/api/owner/identities/telegram"),
+            // Archive and unarchive a bot (task 3032, owner msg #8432).
+            ("POST", "/api/bots/cos/archive"),
+            ("POST", "/api/bots/cos/unarchive"),
             // Setup dismissals (task 2996).
             ("POST", "/api/setup/dismissals"),
             ("DELETE", "/api/setup/dismissals/start_panel"),

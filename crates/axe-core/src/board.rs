@@ -357,7 +357,7 @@ fn escalated_tasks(conn: &Connection) -> Result<Vec<Escalated>> {
 }
 
 /// The one bot woken to post the card of an escalated task: its owner bot (`owner` is `bot:<name>`, renames followed), else
-/// the bot whose home project is the task's (an active one first, then the
+/// the bot whose home project is the task's (an unarchived one first, an active one next, then the
 /// oldest). `None`: neither exists, and every bot subscribed to the project
 /// gets it.
 fn card_bot(conn: &Connection, owner: Option<&str>, project: &str) -> Result<Option<i64>> {
@@ -368,7 +368,10 @@ fn card_bot(conn: &Connection, owner: Option<&str>, project: &str) -> Result<Opt
     }
     Ok(conn
         .query_row(
-            "SELECT id FROM bots WHERE project=?1 ORDER BY state!='active', id LIMIT 1",
+            "SELECT id FROM bots b WHERE project=?1 ORDER BY
+               (SELECT e.kind='archive' FROM bot_events e WHERE e.bot_id=b.id
+                  AND e.kind IN ('archive','unarchive') ORDER BY e.id DESC LIMIT 1) IS 1,
+               state!='active', id LIMIT 1",
             [project],
             |r| r.get(0),
         )

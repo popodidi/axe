@@ -674,8 +674,25 @@ pub fn set_enabled(
 ) -> Result<Service> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = bot::get(&tx, bot)?;
-    if find(&tx, b.id, name)?.is_none() {
-        bail!("bot {bot} has no service {name}");
+    if enabled && b.archived {
+        bail!("bot {bot} is archived; unarchive it first");
+    }
+    let s = set_enabled_in(&tx, actor, &b, name, enabled, tunnels)?;
+    tx.commit()?;
+    Ok(s)
+}
+
+/// [`set_enabled`] inside the caller's transaction, for bot `b`.
+pub(crate) fn set_enabled_in(
+    tx: &rusqlite::Transaction,
+    actor: &Actor,
+    b: &bot::Bot,
+    name: &str,
+    enabled: bool,
+    tunnels: Option<&Tunnels>,
+) -> Result<Service> {
+    if find(tx, b.id, name)?.is_none() {
+        bail!("bot {} has no service {name}", b.name);
     }
     tx.execute(
         "UPDATE services SET enabled=?3, updated_at=?4 WHERE bot_id=?1 AND name=?2",
@@ -683,17 +700,15 @@ pub fn set_enabled(
     )?;
     let action = if enabled { "start" } else { "stop" };
     bot::event(
-        &tx,
+        tx,
         b.id,
         actor,
         "service",
         &json!({"service":name,"action":action}).to_string(),
     )?;
-    let s = find(&tx, b.id, name)?.expect("service exists");
-    sync_tunnel(&tx, actor, b.id, &s, tunnels, None)?;
-    let s = find(&tx, b.id, name)?.expect("service exists");
-    tx.commit()?;
-    Ok(s)
+    let s = find(tx, b.id, name)?.expect("service exists");
+    sync_tunnel(tx, actor, b.id, &s, tunnels, None)?;
+    Ok(find(tx, b.id, name)?.expect("service exists"))
 }
 
 /// Removes a service; the node stops it. Returns what it held.

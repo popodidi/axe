@@ -1208,3 +1208,60 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
         );
     }
 }
+
+/// Archiving a bot (task 3032) disables its live channel and stops its
+/// poller with the token and chats kept; the channel cannot be turned back
+/// on while archived; unarchive restores it and the update sent meanwhile
+/// arrives. A channel the owner had disabled stays disabled.
+#[test]
+fn archive_stops_telegram_and_unarchive_restores_it() {
+    let rig = Rig::new();
+    rig.add_bot("cos");
+    rig.add_bot("aux");
+    for (bot, token) in [("cos", COS), ("aux", AUX)] {
+        rig.ch_ok(&[
+            "connect",
+            bot,
+            "--owner",
+            &OWNER.to_string(),
+            "--token-file",
+            rig.token_file(token).to_str().unwrap(),
+        ]);
+        rig.wait_state(bot, "active");
+    }
+    rig.ch_ok(&["set", "aux", "--disable"]);
+    rig.wait_state("aux", "disabled");
+
+    let out = rig.srv().ok(&["bot", "archive", "cos"]);
+    assert!(out.contains("telegram    active -> disabled"), "{out}");
+    let c = rig.wait_state("cos", "disabled");
+    assert_eq!(c["chats"], json!([OWNER]), "chats stay");
+    assert_eq!(c["has_token"], true, "the token stays");
+    std::thread::sleep(Duration::from_millis(800));
+    let polls = rig.stub.polls(COS);
+    rig.stub
+        .push(COS, text_msg(9, OWNER, OWNER, "while archived"));
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(
+        rig.stub.polls(COS),
+        polls,
+        "an archived bot's channel does not poll"
+    );
+    assert!(!rig.inbound("cos").contains(&"while archived".to_string()));
+    let (ok, out) = rig.ch(&["set", "cos", "--enable"]);
+    assert!(!ok && out.contains("archived"), "{out}");
+
+    let out = rig.srv().ok(&["bot", "archive", "aux"]);
+    assert!(out.contains("telegram    -"), "{out}");
+
+    let out = rig.srv().ok(&["bot", "unarchive", "cos"]);
+    assert!(out.contains("telegram    back active"), "{out}");
+    rig.wait_state("cos", "active");
+    wait_for("update after unarchive", 10, || {
+        rig.inbound("cos").contains(&"while archived".to_string())
+    });
+    rig.srv().ok(&["bot", "unarchive", "aux"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(rig.channel("aux").unwrap()["state"], "disabled");
+    no_token(&format!("{:?}", rig.events()), "channel_events");
+}

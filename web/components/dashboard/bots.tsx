@@ -39,6 +39,7 @@ import {
   asRun,
   botHold,
   botStatus,
+  visibleBots,
   poolSummary,
   botTabs,
   profileHistory,
@@ -84,9 +85,10 @@ function lastMessages(messages: MessageMeta[]) {
     messages.filter((m) => m.direction === d).at(-1)?.at ?? null;
   return { in: last("in"), out: last("out") };
 }
-function Status({ bot }: { bot: Pick<BotSummary, "state" | "attention"> }) {
+function Status({ bot }: { bot: Pick<BotSummary, "state" | "attention" | "archived"> }) {
+  const tone = bot.archived ? "neutral" : bot.attention ? "bad" : bot.state === "paused" ? "warn" : "ok";
   return (
-    <StateBadge tone={bot.attention ? "bad" : bot.state === "paused" ? "warn" : "ok"}>
+    <StateBadge tone={tone}>
       {botStatus(bot)}
     </StateBadge>
   );
@@ -156,14 +158,16 @@ export function BotList({
   onOpenRuntimes: () => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const selected = params.get("bot");
   const q = (params.get("q") || "").toLowerCase();
-  const filtered = bots?.filter(
+  const archived = (bots ?? []).filter((b) => b.archived).length;
+  const filtered = (bots && visibleBots(bots, showArchived))?.filter(
     (b) =>
       (!params.get("project") || b.project === params.get("project")) &&
       `${b.name} ${b.project} ${b.agent}`.toLowerCase().includes(q),
   );
-  const projects = Array.from(new Set((bots ?? []).map((b) => b.project))).sort();
+  const projects = Array.from(new Set(visibleBots(bots ?? [], false).map((b) => b.project))).sort();
   if (params.get("project")) projects.unshift(params.get("project")!);
   return (
     <div className={styles.stack}>
@@ -190,6 +194,15 @@ export function BotList({
             label="Bots"
             meta={poolSummary(admission) || undefined}
           >
+            {archived > 0 && (
+              <Button
+                variant="ghost"
+                aria-pressed={showArchived}
+                onClick={() => setShowArchived((v) => !v)}
+              >
+                {showArchived ? "Hide archived" : `Archived (${archived})`}
+              </Button>
+            )}
             {!adding && <Button onClick={() => setAdding(true)}>New bot</Button>}
           </PanelHead>
           {botHold(admission) && (
@@ -222,6 +235,7 @@ export function BotList({
                     key={b.name}
                     id={"bot-" + b.name}
                     data-interactive=""
+                    data-archived={b.archived ? "" : undefined}
                     aria-selected={b.name === selected}
                     onClick={(e) => onOpen(b.name, e.detail === 0)}
                   >
@@ -304,7 +318,7 @@ export function BotList({
           </Table>
           {!filtered?.length && (
             <ListEmpty
-              total={bots.length}
+              total={visibleBots(bots, showArchived).length}
               noun="bots"
               empty="No bots yet"
               onClear={onClearFilters}

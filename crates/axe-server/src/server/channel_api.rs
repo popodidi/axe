@@ -227,6 +227,27 @@ pub(super) fn bot_created(st: &State, name: &str) {
 #[cfg(not(feature = "telegram"))]
 pub(super) fn bot_created(_: &State, _: &str) {}
 
+/// After bot `name` is archived or unarchived: its Telegram poller follows
+/// its channel's state (a disabled channel stops, a re-enabled one starts).
+#[cfg(feature = "telegram")]
+pub(super) fn bot_archived(st: &State, name: &str) {
+    let Some(gw) = &st.telegram else {
+        return;
+    };
+    // Not in the `if let`: its guard would still hold the connection.
+    let c = channels::for_bot(&st.conn(), name, TELEGRAM);
+    if let Ok(Some(c)) = c {
+        if c.state == ACTIVE || c.state == PAIRING {
+            start(st, gw, &c);
+        } else {
+            gw.stop_channel(c.id);
+        }
+    }
+}
+
+#[cfg(not(feature = "telegram"))]
+pub(super) fn bot_archived(_: &State, _: &str) {}
+
 // ---------------------------------------------------------------------------
 // Routes.
 
@@ -598,6 +619,11 @@ fn patch(st: &State, name: &str, b: Patch, actor: Actor) -> Result<Response> {
             changes.insert("options".into(), serde_json::to_value(&next)?);
         }
         if let Some(on) = b.enabled {
+            if on && crate::bot::get(&conn, name)?.archived {
+                return Err(conflict(format!(
+                    "bot {name} is archived; unarchive it to turn its channel back on"
+                )));
+            }
             let cur: String = channels::get(&conn, c.id)?.state;
             if on && cur == DISABLED {
                 let next = if c.chats.is_empty() { PAIRING } else { ACTIVE };

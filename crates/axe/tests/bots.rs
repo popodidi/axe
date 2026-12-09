@@ -3592,3 +3592,169 @@ fn record_msg(
 ) -> anyhow::Result<(i64, Option<i64>)> {
     bot::record_message(conn, &Actor::new("owner"), name, m, now)
 }
+
+/// `axe bot archive` (task 3032): kills the live run, cancels queued wakes,
+/// pauses the bot and its enabled schedules, stops its enabled services,
+/// refuses resume and new wakes, and hides it from `bot list`.
+/// `unarchive` turns back on only what archive turned off and drops the
+/// wakes queued while archived; an owner-paused bot stays paused.
+#[test]
+fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
+    let rig = Rig::new(1);
+    std::fs::write(rig.out.join("hold"), "").unwrap();
+    rig.create(json!({}));
+    let sched = |args: &[&str]| {
+        let mut a = vec!["bot", "schedule", "--bot", "b"];
+        a.extend_from_slice(args);
+        rig.srv.ok(&a)
+    };
+    for name in ["on", "off"] {
+        sched(&[
+            "add",
+            name,
+            "--cron",
+            "0 9 * * *",
+            "--objective",
+            "x",
+            "--why",
+            "t",
+        ]);
+    }
+    sched(&["pause", "off", "--why", "t"]);
+    for name in ["up", "down"] {
+        rig.srv.ok(&[
+            "service",
+            "set",
+            name,
+            "--bot",
+            "b",
+            "--command",
+            "sleep 60",
+        ]);
+    }
+    rig.srv.ok(&["service", "stop", "down", "--bot", "b"]);
+    let enabled = |table: &str| -> Vec<(String, bool)> {
+        rig.db()
+            .prepare(&format!("SELECT name, enabled FROM {table} ORDER BY name"))
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let on_off = |on: bool, off: bool| vec![("off".to_string(), off), ("on".to_string(), on)];
+    let up_down = |up: bool, down: bool| vec![("down".to_string(), down), ("up".to_string(), up)];
+
+    let _d = rig.dispatcher(false, "wait");
+    wait_for("live run", 20, || {
+        rig.runs().first().is_some_and(|r| r["live"] == true)
+    });
+    rig.srv
+        .ok(&["bot", "wake", "b", "--now", "--note", "queued during run"]);
+    let out = rig.srv.ok(&["bot", "archive", "b"]);
+    for line in [
+        "bot b: archived",
+        "state       active -> paused",
+        "live run    1 killed",
+        "wakes       1 cancelled",
+        "schedules   paused: on",
+        "services    stopped: up",
+    ] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
+    wait_for("run 1 killed", 20, || rig.runs()[0]["live"] == false);
+    let b = rig.bot();
+    assert_eq!(
+        (&b["state"], &b["archived"]),
+        (&json!("paused"), &json!(true))
+    );
+    assert!(b["archived_at"].is_string(), "{b}");
+    assert_eq!(enabled("bot_schedules"), on_off(false, false));
+    assert_eq!(enabled("services"), up_down(false, false));
+    // A killed run's prompt wake does not come back as a run; nothing runs.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(rig.runs().len(), 1, "an archived bot does not run");
+
+    // Refused while archived: archive again, resume, a wake, a service start.
+    for args in [
+        &["bot", "archive", "b"][..],
+        &["bot", "resume", "b"],
+        &["bot", "wake", "b", "--now", "--note", "x"],
+        &["service", "start", "up", "--bot", "b"],
+    ] {
+        let out = rig.srv.run(args);
+        assert!(!out.status.success(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("archived"),
+            "{out:?}"
+        );
+    }
+
+    // Hidden from `bot list` unless --all; the JSON carries `archived`.
+    let out = rig.srv.cli(&["bot", "list"]).output().unwrap();
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(!stdout.contains("\nb "), "{stdout}");
+    assert!(stderr.contains("1 archived (--all shows them)"), "{stderr}");
+    assert!(rig.srv.ok(&["bot", "list", "--all"]).contains("archived"));
+    let all: Vec<Value> =
+        serde_json::from_str(&rig.srv.ok(&["bot", "list", "--all", "--json"])).unwrap();
+    assert_eq!(all[0]["archived"], true);
+    let shown: Vec<Value> = serde_json::from_str(&rig.srv.ok(&["bot", "list", "--json"])).unwrap();
+    assert!(shown.is_empty());
+
+    // A wake queued while archived (here straight in the db, as a
+    // subscription would) is dropped on unarchive, not run.
+    bot::add_wake(
+        &mut rig.db(),
+        &Actor::new("dispatcher"),
+        "b",
+        remote::epoch(),
+        "backlog",
+        None,
+        remote::epoch(),
+    )
+    .unwrap();
+    let out = rig.srv.ok(&["bot", "unarchive", "b"]);
+    for line in [
+        "bot b: unarchived",
+        "state       active",
+        "wakes       ",
+        "schedules   resumed: on",
+        "services    started: up",
+    ] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
+    let b = rig.bot();
+    assert_eq!(
+        (&b["state"], &b["archived"]),
+        (&json!("active"), &json!(false))
+    );
+    assert_eq!(enabled("bot_schedules"), on_off(true, false));
+    assert_eq!(enabled("services"), up_down(true, false));
+    assert!(
+        rig.wakes().iter().all(|w| w["run_id"].is_number()),
+        "{:?}",
+        rig.wakes()
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(rig.runs().len(), 1, "no backlog run after unarchive");
+    assert!(!rig.srv.run(&["bot", "unarchive", "b"]).status.success());
+
+    // An owner-paused bot is archived and unarchived still paused.
+    rig.srv.ok(&["bot", "pause", "b"]);
+    assert!(rig
+        .srv
+        .ok(&["bot", "archive", "b"])
+        .contains("state       paused -> paused"));
+    rig.srv.ok(&["bot", "unarchive", "b"]);
+    assert_eq!(rig.bot()["state"], "paused");
+    let kinds: Vec<Value> = serde_json::from_value(rig.srv.get("/api/bots/b/events")).unwrap();
+    let kinds: Vec<&str> = kinds.iter().filter_map(|e| e["kind"].as_str()).collect();
+    assert!(
+        kinds.contains(&"archive") && kinds.contains(&"unarchive"),
+        "{kinds:?}"
+    );
+}

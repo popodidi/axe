@@ -1,0 +1,216 @@
+//! Archiving a bot (task 3032): a reversible retire that keeps all its data.
+//!
+//! [`archive`] turns off everything that makes a bot act or show, in one
+//! transaction: it pauses the bot (the node kills a live run, `bot::control`,
+//! and no wake starts a run), cancels its queued wakes, pauses its enabled
+//! schedules, stops its enabled services and disables its live Telegram
+//! channel (token, chats and routing stay stored; the server stops the
+//! poller). The `archive` event records exactly what it turned off, and the
+//! bot reads as archived while that is its latest `archive`/`unarchive`
+//! event ([`crate::bot::Bot::archived`]), so archiving needs no column.
+//!
+//! [`unarchive`] turns back on only what that event lists and is still off:
+//! the bot's state (active again only if archive paused it), the schedules,
+//! the services and the Telegram channel. Wakes queued while it was
+//! archived (task events of its subscriptions, a killed run's returned
+//! prompt) are dropped, so it does not wake on a backlog.
+//!
+//! Nothing is deleted: runs, messages, notes, board, events and the
+//! declarations stay. Hard delete is a separate owner decision.
+use anyhow::{bail, Result};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::bot::{self, ts};
+use crate::channels::{self, ACTIVE, DISABLED, PAIRING, TELEGRAM};
+use crate::db::Actor;
+use crate::service::{self, Tunnels};
+
+/// What [`archive`] turned off, or what [`unarchive`] turned back on. The
+/// body of the `archive` and `unarchive` events.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub bot: String,
+    /// The bot's state before archiving (`active` or `paused`); on
+    /// unarchive, the state it is in now.
+    pub state: String,
+    /// The live run the node kills (archive only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_run: Option<i64>,
+    /// Queued wakes cancelled (archive) or dropped as backlog (unarchive).
+    #[serde(default)]
+    pub wakes: usize,
+    /// Schedules paused (archive) or resumed (unarchive).
+    #[serde(default)]
+    pub schedules: Vec<String>,
+    /// Services stopped (archive) or started (unarchive).
+    #[serde(default)]
+    pub services: Vec<String>,
+    /// The Telegram channel's state before it was disabled (archive), or
+    /// the state it is back in (unarchive); `None`: left alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telegram: Option<String>,
+}
+
+/// Cancels every queued wake of bot `id` (and the task events batched into
+/// them); returns how many.
+fn drop_queued(tx: &Transaction, id: i64) -> Result<usize> {
+    tx.execute(
+        "DELETE FROM bot_feed WHERE wake_id IN
+           (SELECT id FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL)",
+        [id],
+    )?;
+    Ok(tx.execute(
+        "DELETE FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL",
+        [id],
+    )?)
+}
+
+/// Archives bot `name` (refused when it already is); returns what it
+/// turned off. The caller stops the Telegram poller when `telegram` is set.
+pub fn archive(
+    conn: &mut Connection,
+    actor: &Actor,
+    name: &str,
+    tunnels: Option<&Tunnels>,
+) -> Result<Change> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let b = bot::get(&tx, name)?;
+    if b.archived {
+        bail!("bot {name} is already archived");
+    }
+    let now = ts(crate::remote::epoch());
+    let mut c = Change {
+        bot: b.name.clone(),
+        state: b.state.clone(),
+        live_run: b.live_run,
+        ..Default::default()
+    };
+    if b.state != "paused" {
+        tx.execute(
+            "UPDATE bots SET state='paused', updated_at=?1 WHERE id=?2",
+            params![now, b.id],
+        )?;
+    }
+    c.wakes = drop_queued(&tx, b.id)?;
+    c.schedules = tx
+        .prepare("SELECT name FROM bot_schedules WHERE bot_id=?1 AND enabled=1 ORDER BY name")?
+        .query_map([b.id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    tx.execute(
+        "UPDATE bot_schedules SET enabled=0, updated_at=?1 WHERE bot_id=?2 AND enabled=1",
+        params![now, b.id],
+    )?;
+    for s in service::list(&tx, Some(&b.name))? {
+        if s.enabled {
+            service::set_enabled_in(&tx, actor, &b, &s.name, false, tunnels)?;
+            c.services.push(s.name);
+        }
+    }
+    if let Some(ch) = channels::for_bot(&tx, &b.name, TELEGRAM)? {
+        if ch.state == ACTIVE || ch.state == PAIRING {
+            channels::set_state(&tx, ch.id, DISABLED, None)?;
+            channels::event(
+                &tx,
+                Some(ch.id),
+                "disable",
+                actor,
+                &json!({"why": "bot archived"}),
+            )?;
+            c.telegram = Some(ch.state);
+        }
+    }
+    bot::event(&tx, b.id, actor, "archive", &serde_json::to_string(&c)?)?;
+    tx.commit()?;
+    Ok(c)
+}
+
+/// What the bot's latest `archive` event turned off.
+fn archived_change(conn: &Connection, id: i64) -> Result<Change> {
+    let body: Option<String> = conn
+        .query_row(
+            "SELECT body FROM bot_events WHERE bot_id=?1 AND kind='archive'
+             ORDER BY id DESC LIMIT 1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(body
+        .and_then(|b| serde_json::from_str(&b).ok())
+        .unwrap_or_default())
+}
+
+/// Unarchives bot `name` (refused when it is not archived): turns back on
+/// what [`archive`] turned off and is still off. The caller starts the
+/// Telegram poller when `telegram` is set.
+pub fn unarchive(
+    conn: &mut Connection,
+    actor: &Actor,
+    name: &str,
+    tunnels: Option<&Tunnels>,
+) -> Result<Change> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let b = bot::get(&tx, name)?;
+    if !b.archived {
+        bail!("bot {name} is not archived");
+    }
+    let off = archived_change(&tx, b.id)?;
+    let epoch = crate::remote::epoch();
+    let now = ts(epoch);
+    let mut c = Change {
+        bot: b.name.clone(),
+        state: b.state.clone(),
+        ..Default::default()
+    };
+    // Dropped before the state changes, so no backlog wake starts a run.
+    c.wakes = drop_queued(&tx, b.id)?;
+    if off.state == "active" && b.state == "paused" {
+        tx.execute(
+            "UPDATE bots SET state='active', updated_at=?1 WHERE id=?2",
+            params![now, b.id],
+        )?;
+        c.state = "active".into();
+    }
+    for name in &off.schedules {
+        let s: Option<(i64, String, String)> = tx
+            .query_row(
+                "SELECT id, cron, timezone FROM bot_schedules
+                 WHERE bot_id=?1 AND name=?2 AND enabled=0",
+                params![b.id, name],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((id, cron, tz)) = s else { continue };
+        let next = ts(crate::routine::next_after(&cron, &tz, epoch)?);
+        tx.execute(
+            "UPDATE bot_schedules SET enabled=1, next_at=?1, updated_at=?2 WHERE id=?3",
+            params![next, now, id],
+        )?;
+        c.schedules.push(name.clone());
+    }
+    let services = service::list(&tx, Some(&b.name))?;
+    for name in &off.services {
+        if services.iter().any(|s| &s.name == name && !s.enabled) {
+            service::set_enabled_in(&tx, actor, &b, name, true, tunnels)?;
+            c.services.push(name.clone());
+        }
+    }
+    if let (Some(_), Some(ch)) = (&off.telegram, channels::for_bot(&tx, &b.name, TELEGRAM)?) {
+        if ch.state == DISABLED {
+            let next = if ch.chats.is_empty() { PAIRING } else { ACTIVE };
+            channels::set_state(&tx, ch.id, next, None)?;
+            channels::event(
+                &tx,
+                Some(ch.id),
+                "enable",
+                actor,
+                &json!({"why": "bot unarchived"}),
+            )?;
+            c.telegram = Some(next.into());
+        }
+    }
+    bot::event(&tx, b.id, actor, "unarchive", &serde_json::to_string(&c)?)?;
+    tx.commit()?;
+    Ok(c)
+}

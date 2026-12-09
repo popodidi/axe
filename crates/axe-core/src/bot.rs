@@ -333,6 +333,14 @@ pub struct Bot {
     /// `None` from servers that predate renames: the name.
     #[serde(default)]
     pub home: Option<String>,
+    /// Derived: archived ([`crate::bot_archive`]): hidden from lists, no
+    /// runs, schedules, services or Telegram until unarchived. Kept as the
+    /// latest `archive`/`unarchive` event, so it needs no column.
+    #[serde(default)]
+    pub archived: bool,
+    /// Derived: when it was archived, while it is.
+    #[serde(default)]
+    pub archived_at: Option<String>,
 }
 
 const BOT_COLS: &str = "b.*,
@@ -343,7 +351,9 @@ const BOT_COLS: &str = "b.*,
  (SELECT json_extract(e.body,'$.from') FROM bot_events e WHERE e.bot_id=b.id AND e.kind='rename'
   ORDER BY e.id LIMIT 1) AS first_name,
  (SELECT json_extract(e.body,'$.to') FROM bot_events e WHERE e.bot_id=b.id AND e.kind='rotation'
-  ORDER BY e.id DESC LIMIT 1) AS rotation";
+  ORDER BY e.id DESC LIMIT 1) AS rotation,
+ (SELECT CASE WHEN e.kind='archive' THEN e.at END FROM bot_events e
+  WHERE e.bot_id=b.id AND e.kind IN ('archive','unarchive') ORDER BY e.id DESC LIMIT 1) AS archived_at";
 
 impl Bot {
     fn from_row(r: &Row) -> rusqlite::Result<Self> {
@@ -389,6 +399,8 @@ impl Bot {
                 r.get::<_, Option<String>>("first_name")?
                     .map_or_else(|| r.get("name"), Ok)?,
             ),
+            archived: r.get::<_, Option<String>>("archived_at")?.is_some(),
+            archived_at: r.get("archived_at")?,
         })
     }
 
@@ -456,7 +468,8 @@ pub fn summary(b: &Bot) -> Value {
         "name": b.name, "project": b.project, "agent": b.agent, "state": b.state,
         "attention": b.attention, "failures": b.failures, "live_run": b.live_run,
         "next_wake": b.next_wake, "queued": b.queued, "last_run_end": b.last_run_end,
-        "heartbeat_seconds": b.heartbeat_seconds,
+        "heartbeat_seconds": b.heartbeat_seconds, "archived": b.archived,
+        "archived_at": b.archived_at,
     })
 }
 
@@ -1005,7 +1018,12 @@ pub fn edit(
     // A bot axe paused only because it had no runtime resumes once it is
     // given one; a pause by the owner or by other failures stays.
     let runtime_given = e.agent.is_some() || (backup.is_some() && backup != b.backup);
-    if changed && runtime_given && b.state == "paused" && paused_for_missing_runtime(&tx, b.id)? {
+    if changed
+        && runtime_given
+        && b.state == "paused"
+        && !b.archived
+        && paused_for_missing_runtime(&tx, b.id)?
+    {
         tx.execute(
             "UPDATE bots SET state='active', failures=0 WHERE id=?1",
             [b.id],
@@ -1123,6 +1141,9 @@ pub fn request_wake(
     w: &WakeRequest,
     now: i64,
 ) -> Result<(i64, String)> {
+    if get(conn, name)?.archived {
+        bail!("bot {name} is archived; unarchive it first");
+    }
     let due = match (w.in_seconds, &w.at, w.now) {
         (Some(s), None, false) if s > 0 => now + s,
         (None, Some(at), false) => {
@@ -1569,6 +1590,9 @@ pub fn change(conn: &mut Connection, actor: &Actor, name: &str, action: &str) ->
                 "UPDATE bots SET state='paused', updated_at=?1 WHERE id=?2",
                 params![now, b.id],
             )?;
+        }
+        "resume" if b.archived => {
+            bail!("bot {name} is archived; unarchive it instead (axe bot unarchive {name})");
         }
         "resume" => {
             tx.execute(

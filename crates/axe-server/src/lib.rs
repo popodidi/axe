@@ -6,10 +6,10 @@
 // The core modules the server uses, at the root so `crate::db` and the like
 // read the same as in axe-core.
 use axe_core::{
-    admission, ask, attention, blob, blob_refs, board, bot, channel, channels, config, core, db,
-    doc, flow, form, goal, harness, hosts, metrics, node_metrics, project, provider, remote, repo,
-    routine, rule, run_meta, runtime, runtime_config, schedule, sealed, service, setup,
-    subscription, tunnel, tunnel_wire, url, usage, version,
+    admission, ask, attention, blob, blob_refs, board, bot, bot_archive, channel, channels, config,
+    core, db, doc, flow, form, goal, harness, hosts, metrics, node_metrics, project, provider,
+    remote, repo, routine, rule, run_meta, runtime, runtime_config, schedule, sealed, service,
+    setup, subscription, tunnel, tunnel_wire, url, usage, version,
 };
 #[cfg(feature = "telegram")]
 use axe_telegram::telegram;
