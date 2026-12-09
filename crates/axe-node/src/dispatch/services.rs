@@ -1107,7 +1107,7 @@ mod tests {
         std::fs::write(&old, "before\n").unwrap();
         std::fs::write(old.with_extension("log.1"), "older\n").unwrap();
         // Not moved yet: the tail reads the older place.
-        assert_eq!(tail(&logs, "b", "s", 5).unwrap(), "before");
+        assert_eq!(tail(&logs, "b", "s", 5).unwrap(), "older\nbefore");
         r.sup
             .apply(&[svc("s", "echo after; sleep 30", "always")], r.at(0.0));
         r.until(0.0, |s| s.state == "running");
