@@ -308,6 +308,14 @@ pub struct Bot {
     /// folder with no repos.
     #[serde(default)]
     pub repos: Option<Vec<String>>,
+    /// What the bot works on (`bots.labels`, in order): its runs get the
+    /// docs attached to `label:<l>` for each, an earlier label first
+    /// (`context::bot_scopes`). A new bot starts with its project. With
+    /// none (every label removed, or a server that predates bot labels),
+    /// its project stands in.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub labels: Vec<String>,
     /// The bot's retro card settings (`bots.retro`): the stored ones, else
     /// the defaults. `None` from servers that predate per-bot retros.
     #[serde(default)]
@@ -393,6 +401,7 @@ impl Bot {
             repos: r
                 .get::<_, Option<String>>("repos")?
                 .and_then(|s| serde_json::from_str(&s).ok()),
+            labels: serde_json::from_str(&r.get::<_, String>("labels")?).unwrap_or_default(),
             retro: Some(
                 r.get::<_, Option<String>>("retro")?
                     .and_then(|s| serde_json::from_str(&s).ok())
@@ -482,8 +491,63 @@ pub fn summary(b: &Bot) -> Value {
         "attention": b.attention, "failures": b.failures, "live_run": b.live_run,
         "next_wake": b.next_wake, "queued": b.queued, "last_run_end": b.last_run_end,
         "heartbeat_seconds": b.heartbeat_seconds, "archived": b.archived,
-        "archived_at": b.archived_at,
+        "archived_at": b.archived_at, "labels": b.labels, "repos": b.repos,
     })
+}
+
+/// True when bot `b` carries every label in `labels` (AND) and, given a
+/// `repo`, works in it: the `axe bot list --label/--repo` filter.
+pub fn matches(b: &Bot, labels: &[String], repo: Option<&str>) -> bool {
+    crate::db::has_labels(&b.labels, labels)
+        && repo.is_none_or(|r| {
+            b.repos
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|x| x == r)
+        })
+}
+
+/// A new bot's or goal's labels: its project first (when it is a valid
+/// label name), then `labels`, validated and de-duplicated.
+pub(crate) fn project_first(project: &str, labels: &[String]) -> Result<Vec<String>> {
+    let project = project.trim();
+    let mut all: Vec<String> = Vec::new();
+    if crate::db::validate_name("label", project).is_ok() {
+        all.push(project.to_string());
+    }
+    all.extend(labels.iter().cloned());
+    crate::db::names("label", &all)
+}
+
+/// `old -> new` for a label or repo list change event (`-` for none).
+pub(crate) fn list_change(old: &[String], new: &[String]) -> String {
+    let show = |l: &[String]| {
+        if l.is_empty() {
+            "-".to_string()
+        } else {
+            l.join(",")
+        }
+    };
+    format!("{} -> {}", show(old), show(new))
+}
+
+/// `labels` with `add` appended (validated, skipping ones it holds) and
+/// `remove` taken out: `--label`/`--unlabel` on `bot set`, `goal set` and
+/// `service set`, as on `task set`.
+pub(crate) fn relabel(labels: &[String], add: &[String], remove: &[String]) -> Result<Vec<String>> {
+    crate::db::names("label", remove)?;
+    let mut out: Vec<String> = labels
+        .iter()
+        .filter(|l| !remove.contains(l))
+        .cloned()
+        .collect();
+    for l in crate::db::names("label", add)? {
+        if !out.contains(&l) {
+            out.push(l);
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) fn event(
@@ -555,6 +619,9 @@ pub struct NewBot {
     /// Duration after which the PostToolUse hook nudges a long run; default 10m.
     #[serde(default)]
     pub nudge_after: Option<String>,
+    /// Labels after the project, which is always the first ([`Bot::labels`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 /// The heartbeat was removed. Older CLIs always send the key, as null when
@@ -581,6 +648,7 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
         .clone()
         .unwrap_or_else(|| crate::harness::DEFAULT_AGENT.into());
     let nudge = b.nudge_after.as_deref().map_or(Ok(600), parse_duration)?;
+    let labels = project_first(&b.project, &b.labels)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM bots WHERE name=?1)",
@@ -599,9 +667,19 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
     let at = ts(now);
     tx.execute(
         "INSERT INTO bots (name, project, agent, identity, conduct, notes,
-           nudge_after_seconds, state, created_at, updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,'active',?8,?8)",
-        params![b.name, b.project, agent, b.identity, b.conduct, b.notes, nudge, at],
+           nudge_after_seconds, state, created_at, updated_at, labels)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,'active',?8,?8,?9)",
+        params![
+            b.name,
+            b.project,
+            agent,
+            b.identity,
+            b.conduct,
+            b.notes,
+            nudge,
+            at,
+            serde_json::to_string(&labels)?
+        ],
     )?;
     let id = tx.last_insert_rowid();
     event(
@@ -609,7 +687,8 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
         id,
         actor,
         "created",
-        &json!({"project":b.project,"agent":agent,"nudge_after_seconds":nudge}).to_string(),
+        &json!({"project":b.project,"agent":agent,"nudge_after_seconds":nudge,"labels":labels})
+            .to_string(),
     )?;
     // A new bot's board is bot-kept from the start.
     event(&tx, id, actor, crate::board::CONVERTED, "{\"new\":true}")?;
@@ -759,6 +838,11 @@ pub struct Edit {
     /// project they name.
     #[serde(default)]
     pub project: Option<String>,
+    /// Labels to add (after the ones it has) and to remove ([`Bot::labels`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add_labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove_labels: Vec<String>,
     /// Changes the retro card settings; unset fields keep their value. The
     /// retro is the owner's attention budget: an actor other than `human`
     /// needs `owner_ref`.
@@ -973,6 +1057,7 @@ pub fn edit(
         )?;
         changed = true;
     }
+    let mut labels = b.labels.clone();
     if let Some(new) = e.project.as_deref().map(str::trim) {
         if new.is_empty() || new.chars().any(char::is_whitespace) {
             bail!("invalid project {new:?}");
@@ -986,6 +1071,29 @@ pub fn edit(
                 "project",
                 &format!("why: {why}\n{} -> {new}", b.project),
             )?;
+            // The project's label moves with it, so the bot's runs keep
+            // following its project's docs.
+            if labels.contains(&b.project) {
+                let mut moved: Vec<String> = Vec::new();
+                for l in &labels {
+                    let l = if *l == b.project { new } else { l.as_str() };
+                    if !moved.iter().any(|m| m == l) {
+                        moved.push(l.to_string());
+                    }
+                }
+                tx.execute(
+                    "UPDATE bots SET labels=?1 WHERE id=?2",
+                    params![serde_json::to_string(&moved)?, b.id],
+                )?;
+                event(
+                    &tx,
+                    b.id,
+                    actor,
+                    "labels",
+                    &format!("why: {why}\n{}", list_change(&labels, &moved)),
+                )?;
+                labels = moved;
+            }
             changed = true;
         }
     }
@@ -1011,19 +1119,29 @@ pub fn edit(
         if new != old {
             let json = (!new.is_empty()).then(|| serde_json::to_string(&new).expect("names"));
             tx.execute("UPDATE bots SET repos=?1 WHERE id=?2", params![json, b.id])?;
-            let show = |l: &[String]| {
-                if l.is_empty() {
-                    "-".to_string()
-                } else {
-                    l.join(",")
-                }
-            };
             event(
                 &tx,
                 b.id,
                 actor,
                 "repos",
-                &format!("why: {why}\n{} -> {}", show(&old), show(&new)),
+                &format!("why: {why}\n{}", list_change(&old, &new)),
+            )?;
+            changed = true;
+        }
+    }
+    if !e.add_labels.is_empty() || !e.remove_labels.is_empty() {
+        let new = relabel(&labels, &e.add_labels, &e.remove_labels)?;
+        if new != labels {
+            tx.execute(
+                "UPDATE bots SET labels=?1 WHERE id=?2",
+                params![serde_json::to_string(&new)?, b.id],
+            )?;
+            event(
+                &tx,
+                b.id,
+                actor,
+                "labels",
+                &format!("why: {why}\n{}", list_change(&labels, &new)),
             )?;
             changed = true;
         }

@@ -2742,7 +2742,12 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         return form_route(st, req, &path);
     }
     match (req.method.as_str(), path.as_slice()) {
-        ("GET", ["api", "routines"]) => ok(200, &routine::list(&st.conn())?),
+        ("GET", ["api", "routines"]) => {
+            let labels = db::label_filter(req.query("label"))?;
+            let mut list = routine::list(&st.conn())?;
+            list.retain(|r| r.matches(req.query("owner"), &labels, req.query("repo")));
+            ok(200, &list)
+        }
         ("GET", ["api", "routines", id]) => ok(200, &routine::get(&st.conn(), task_id(id)?)?),
         ("GET", ["api", "routines", id, kind @ ("history" | "events")]) => {
             let before = req
@@ -2871,14 +2876,16 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             if let Some(s) = state {
                 db::validate_state(s)?;
             }
+            let labels = db::label_filter(req.query("label"))?;
             let tasks = db::list_tasks(
                 &st.conn(),
                 &Filter {
                     state,
                     project: req.query("project"),
                     include_done: req.flag("all"),
-                    label: req.query("label"),
+                    labels: &labels,
                     owner: req.query("owner"),
+                    repo: req.query("repo"),
                 },
             )?;
             ok(200, &tasks)
@@ -4577,6 +4584,11 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
     #[derive(Deserialize)]
     struct Put {
         service: service::NewService,
+        /// Labels to add and to remove (`service set --label/--unlabel`).
+        #[serde(default)]
+        label: Vec<String>,
+        #[serde(default)]
+        unlabel: Vec<String>,
         #[serde(flatten)]
         who: Who,
     }
@@ -4590,9 +4602,26 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
     let view = |s| service_view(st, s);
     let views = |all: Vec<service::Service>| all.into_iter().map(view).collect::<Vec<_>>();
     let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "services"]) => ok(200, &views(service::list(&st.conn(), None)?)),
+        ("GET", ["api", "services"]) => {
+            // `owner=bot:<name>`: one bot's services (`service list --owner`).
+            let owner = match req.query("owner") {
+                Some(o) => Some(o.strip_prefix("bot:").ok_or_else(|| {
+                    HttpError(400, format!("owner {o:?}: a service's owner is bot:<name>"))
+                })?),
+                None => None,
+            };
+            let labels = db::label_filter(req.query("label"))?;
+            ok(
+                200,
+                &views(service::list_labeled(&st.conn(), owner, &labels)?),
+            )
+        }
         ("GET", ["api", "bots", bot, "services"]) => {
-            ok(200, &views(service::list(&st.conn(), Some(bot))?))
+            let labels = db::label_filter(req.query("label"))?;
+            ok(
+                200,
+                &views(service::list_labeled(&st.conn(), Some(bot), &labels)?),
+            )
         }
         ("GET", ["api", "bots", bot, "services", name]) => {
             ok(200, &view(service::get(&st.conn(), bot, name)?))
@@ -4600,13 +4629,15 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
         ("PUT", ["api", "bots", bot, "services", name]) => {
             let b: Put = req.json()?;
             let tunnels = service_tunnels(st);
-            let s = service::put(
+            let s = service::put_labeled(
                 &mut st.conn(),
                 &b.who.actor(),
                 bot,
                 name,
                 &b.service,
                 tunnels.as_ref(),
+                &b.label,
+                &b.unlabel,
             )?;
             ok(200, &view(s))
         }
@@ -4751,10 +4782,13 @@ fn goal_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Respons
         who: Who,
     }
     let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "goals"]) => ok(
-            200,
-            &goal::list(&st.conn(), req.query("bot"), req.query("state"))?,
-        ),
+        ("GET", ["api", "goals"]) => {
+            let labels = db::label_filter(req.query("label"))?;
+            ok(
+                200,
+                &goal::list_labeled(&st.conn(), req.query("bot"), req.query("state"), &labels)?,
+            )
+        }
         ("GET", ["api", "goals", name]) => ok(200, &goal::detail(&st.conn(), name)?),
         ("GET", ["api", "goals", name, "events"]) => ok(
             200,
@@ -5125,10 +5159,12 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             ok(200, &json!({"removed": true}))
         }
         ("GET", ["api", "bots"]) => {
-            let (list, channels) = {
+            let labels = db::label_filter(req.query("label"))?;
+            let (mut list, channels) = {
                 let conn = st.conn();
                 (bot::list(&conn)?, crate::channels::list(&conn)?)
             };
+            list.retain(|b| bot::matches(b, &labels, req.query("repo")));
             // Each bot's Telegram channel for the list's badge (task 2995).
             let bots: Vec<_> = list
                 .iter()

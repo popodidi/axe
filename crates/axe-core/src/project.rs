@@ -2,7 +2,8 @@
 //!
 //! A project has no table of its own: it is the name tasks, runs, bots,
 //! subscriptions, the bot feed, goals, routines and their occurrences carry,
-//! and the label a task (and a selection rule) matches it by. A rename moves
+//! and the label a task (and a selection rule) matches it by and tasks, bots,
+//! goals and services carry in their label lists. A rename moves
 //! every one of those in one database transaction, and the doc store's
 //! `OLD/` folder, the attachments naming paths under it and the
 //! `label:OLD` scope in one doc store commit ([`crate::doc::Store::rename_prefix`]).
@@ -141,6 +142,21 @@ fn uses(tx: &Transaction, name: &str) -> Result<BTreeMap<String, usize>> {
         ),
         ("bot_feed", "SELECT COUNT(*) FROM bot_feed WHERE project=?1"),
         ("goals", "SELECT COUNT(*) FROM goals WHERE project=?1"),
+        (
+            "bots.labels",
+            "SELECT COUNT(*) FROM bots WHERE EXISTS
+             (SELECT 1 FROM json_each(bots.labels) WHERE value=?1)",
+        ),
+        (
+            "goals.labels",
+            "SELECT COUNT(*) FROM goals WHERE EXISTS
+             (SELECT 1 FROM json_each(goals.labels) WHERE value=?1)",
+        ),
+        (
+            "services.labels",
+            "SELECT COUNT(*) FROM services WHERE EXISTS
+             (SELECT 1 FROM json_each(services.labels) WHERE value=?1)",
+        ),
     ] {
         let n = count(tx, sql, name)?;
         if n > 0 {
@@ -258,17 +274,21 @@ pub fn rename(
     ] {
         tx.execute(sql, params![from, to])?;
     }
-    let labelled: Vec<(i64, String)> = tx
-        .prepare(LABELLED)?
-        .query_map([from], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    for (id, text) in labelled {
-        let mut v: Value = serde_json::from_str(&text)?;
-        rename_in_list(&mut v, from, to);
-        tx.execute(
-            "UPDATE tasks SET labels=?2 WHERE id=?1",
-            params![id, serde_json::to_string(&v)?],
-        )?;
+    // The label, wherever a list holds it: tasks, and bots, goals and
+    // services (v32).
+    for table in ["tasks", "bots", "goals", "services"] {
+        let labelled: Vec<(i64, String)> = tx
+            .prepare(&LABELLED.replace("tasks", table))?
+            .query_map([from], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, text) in labelled {
+            let mut v: Value = serde_json::from_str(&text)?;
+            rename_in_list(&mut v, from, to);
+            tx.execute(
+                &format!("UPDATE {table} SET labels=?2 WHERE id=?1"),
+                params![id, serde_json::to_string(&v)?],
+            )?;
+        }
     }
     let audit = json!({"from": from, "to": to, "why": req.why, "owner_ref": owner_ref});
     // Bots and goals record a project change as `why: ...\nOLD -> NEW`, as

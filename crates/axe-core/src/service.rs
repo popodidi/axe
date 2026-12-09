@@ -305,6 +305,12 @@ pub struct Service {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub tunnel_url: Option<String>,
+    /// What the service is about (`services.labels`, in order); `service
+    /// set --label/--unlabel` changes them. Not sent when empty, so a node
+    /// from before service labels still reads an unlabelled service.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub labels: Vec<String>,
 }
 
 impl Service {
@@ -425,7 +431,7 @@ pub const STALE_SECONDS: i64 = 60;
 const SELECT: &str = "SELECT b.name, (SELECT json_extract(e.body,'$.from') FROM bot_events e
  WHERE e.bot_id=b.id AND e.kind='rename' ORDER BY e.id LIMIT 1), s.name, s.command, s.cwd, s.env, s.restart,
  s.enabled, s.status, s.created_at, s.updated_at, s.schedule, s.tunnel,
- s.tunnel_id FROM services s JOIN bots b ON b.id=s.bot_id";
+ s.tunnel_id, s.labels FROM services s JOIN bots b ON b.id=s.bot_id";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
     let json_col = |i: usize, raw: String| -> rusqlite::Result<Value> {
@@ -459,6 +465,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
         updated_at: r.get(10)?,
         tunnel_id: r.get(13)?,
         tunnel_url: None,
+        labels: serde_json::from_str(&r.get::<_, String>(14)?).unwrap_or_default(),
     })
 }
 
@@ -477,6 +484,17 @@ pub fn list(conn: &Connection, bot: Option<&str>) -> Result<Vec<Service>> {
             .collect::<rusqlite::Result<_>>()?,
     };
     Ok(rows)
+}
+
+/// [`list`], keeping only services carrying every label in `labels` (AND).
+pub fn list_labeled(
+    conn: &Connection,
+    bot: Option<&str>,
+    labels: &[String],
+) -> Result<Vec<Service>> {
+    let mut all = list(conn, bot)?;
+    all.retain(|s| db::has_labels(&s.labels, labels));
+    Ok(all)
 }
 
 /// Each service tunnel's id with its service, `<bot>/<name>`.
@@ -518,6 +536,23 @@ pub fn put(
     name: &str,
     new: &NewService,
     tunnels: Option<&Tunnels>,
+) -> Result<Service> {
+    put_labeled(conn, actor, bot, name, new, tunnels, &[], &[])
+}
+
+/// [`put`], also adding the labels `add` (after the ones it has) and
+/// removing `remove` ([`Service::labels`]; a `labels` bot event when they
+/// change). Labels alone do not restart it.
+#[allow(clippy::too_many_arguments)]
+pub fn put_labeled(
+    conn: &mut Connection,
+    actor: &Actor,
+    bot: &str,
+    name: &str,
+    new: &NewService,
+    tunnels: Option<&Tunnels>,
+    add: &[String],
+    remove: &[String],
 ) -> Result<Service> {
     db::validate_name("service", name)?;
     let mut new = new.clone();
@@ -575,6 +610,21 @@ pub fn put(
             "schedule":new.schedule,"tunnel":new.tunnel})
         .to_string(),
     )?;
+    let old_labels = old.as_ref().map(|o| o.labels.clone()).unwrap_or_default();
+    let labels = bot::relabel(&old_labels, add, remove)?;
+    if labels != old_labels {
+        tx.execute(
+            "UPDATE services SET labels=?3 WHERE bot_id=?1 AND name=?2",
+            params![b.id, name, serde_json::to_string(&labels)?],
+        )?;
+        bot::event(
+            &tx,
+            b.id,
+            actor,
+            "labels",
+            &json!({"service":name,"change":bot::list_change(&old_labels, &labels)}).to_string(),
+        )?;
+    }
     let s = find(&tx, b.id, name)?.expect("service just written");
     sync_tunnel(&tx, actor, b.id, &s, tunnels, None)?;
     let s = find(&tx, b.id, name)?.expect("service just written");
@@ -983,6 +1033,7 @@ mod tests {
             updated_at: bot::ts(0),
             tunnel_id: None,
             tunnel_url: None,
+            labels: Vec::new(),
         }
     }
 

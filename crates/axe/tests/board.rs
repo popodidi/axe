@@ -31,6 +31,7 @@ fn setup() -> (tempfile::TempDir, Connection) {
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
+            labels: Vec::new(),
         };
         bot::create(&mut c, &human(), &b, T0).unwrap();
     }
@@ -633,6 +634,7 @@ fn convert_turns_derived_decide_lines_into_stored_lines_once() {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     };
     bot::create(&mut c, &human(), &nb, T0).unwrap();
     assert_eq!(board::convert(&mut c, T0 + 300).unwrap(), 0);
@@ -743,6 +745,7 @@ fn migrates_v25_inbox_chats_into_views() {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     };
     bot::create(&mut c, &human(), &b, T0).unwrap();
     for (msg, chat, thread, flags) in [
@@ -774,7 +777,7 @@ fn migrates_v25_inbox_chats_into_views() {
     let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 31);
+    assert_eq!(version, 32);
     let v = board::views(&c, "cos").unwrap();
     assert_eq!(v.len(), 1, "the latest board message's chat: {v:?}");
     assert_eq!((v[0].chat_id, v[0].thread_id, v[0].pin), (-500, 9, true));

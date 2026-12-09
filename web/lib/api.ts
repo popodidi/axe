@@ -64,6 +64,14 @@ heartbeat_seconds: number, nudge_after_seconds: number, state: string, session_a
  */
 repos: Array<string> | null, 
 /**
+ * What the bot works on (`bots.labels`, in order): its runs get the
+ * docs attached to `label:<l>` for each, an earlier label first
+ * (`context::bot_scopes`). A new bot starts with its project. With
+ * none (every label removed, or a server that predates bot labels),
+ * its project stands in.
+ */
+labels?: Array<string>, 
+/**
  * The bot's retro card settings (`bots.retro`): the stored ones, else
  * the defaults. `None` from servers that predate per-bot retros.
  */
@@ -326,6 +334,11 @@ use?: Array<string>, };
 
 export type Goal = { id: number, name: string, project: string, state: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
 /**
+ * What the goal is about (`goals.labels`, in order); a new goal starts
+ * with its project. Empty from servers that predate goal labels.
+ */
+labels?: Array<string>, 
+/**
  * Attached bot names.
  */
 bots: Array<string>, 
@@ -380,6 +393,11 @@ export type GoalDetail = { tasks: Array<GoalTask>, trajectory: Array<GoalEvent>,
  */
 next_wake: string | null, id: number, name: string, project: string, state: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
 /**
+ * What the goal is about (`goals.labels`, in order); a new goal starts
+ * with its project. Empty from servers that predate goal labels.
+ */
+labels?: Array<string>, 
+/**
  * Attached bot names.
  */
 bots: Array<string>, 
@@ -413,6 +431,12 @@ tunnel_id?: string,
  * node gives it to the process as `AXE_TUNNEL_URL`.
  */
 tunnel_url?: string, 
+/**
+ * What the service is about (`services.labels`, in order); `service
+ * set --label/--unlabel` changes them. Not sent when empty, so a node
+ * from before service labels still reads an unlabelled service.
+ */
+labels?: Array<string>, 
 /**
  * A shell command (`sh -c`).
  */
