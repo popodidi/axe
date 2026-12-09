@@ -13,7 +13,7 @@ pub enum Strategy {
 
 /// `[defaults]`. `agents` and `strategy` are deprecated: stored rules pick
 /// agents (`rule.rs`); the node imports these once at start
-/// ([`Config::rules_to_import`]) and refuses to start when it cannot.
+/// ([`Config::rules_to_import_with`]) and refuses to start when it cannot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Defaults {
@@ -142,10 +142,10 @@ pub struct Config {
     pub defaults: Defaults,
     #[serde(default)]
     pub agents: BTreeMap<String, Agent>,
-    /// `[runtimes]`: the node's runtime registry (`runtime.rs`);
-    /// omitted means each agent is a runtime on the default login.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runtimes: Option<crate::runtime::Section>,
+    /// `[runtimes]`: the node's runtime registry (`runtime.rs`), the only
+    /// runtimes it runs; omitted means `runtimes` next to the config file.
+    #[serde(default)]
+    pub runtimes: crate::runtime::Section,
     #[serde(rename = "rule", default)]
     pub rules: Vec<Rule>,
     #[serde(default)]
@@ -396,7 +396,7 @@ impl Forms {
 }
 
 /// `name` in the config file's directory (`~/.config/axe` by default).
-fn beside_config(name: &str) -> PathBuf {
+pub(crate) fn beside_config(name: &str) -> PathBuf {
     default_path()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
@@ -1603,32 +1603,6 @@ impl Config {
                 .any(|r| r.agents.is_some() || r.strategy.is_some())
     }
 
-    /// Agent `a`'s harness, when it is the only `[agents.*]` template of
-    /// it (a node without `[runtimes]` runs each template as a runtime).
-    fn sole_harness(&self, a: &str) -> std::result::Result<String, String> {
-        let agent = self.agents.get(a).ok_or(format!("unknown agent {a:?}"))?;
-        let h = agent
-            .harness()
-            .ok_or(format!("agent {a:?} has no harness"))?;
-        let shared: Vec<&String> = self
-            .agents
-            .iter()
-            .filter(|(_, x)| x.harness() == Some(h))
-            .map(|(n, _)| n)
-            .collect();
-        if shared.len() > 1 {
-            return Err(format!(
-                "agents {} share harness {h}",
-                shared
-                    .iter()
-                    .map(|n| format!("{n:?}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-        Ok(h.to_string())
-    }
-
     /// `[defaults]` and `[[rule]]` agent lists as stored rules, for the one-time
     /// import: the default rule, then one rule per `[[rule]]` with `agents`
     /// (`match.project` becomes `match.label`; its file position is its
@@ -1636,14 +1610,9 @@ impl Config {
     /// its harness. Refused, with the reason, when that could change
     /// selection: an agent with no harness, an agent that is not the only
     /// agent of its harness, or a round-robin strategy.
-    pub fn rules_to_import(&self) -> std::result::Result<Vec<crate::rule::NewRule>, String> {
-        self.rules_to_import_with(&|a| self.sole_harness(a))
-    }
-
-    /// [`Config::rules_to_import`] with `harness` naming each agent's
-    /// harness, or why it has none it alone runs: on a node with `[runtimes]`
-    /// the registry's runtimes back the agents
-    /// (`runtime::Registry::sole_harness`), not the `[agents.*]` templates.
+    /// `harness` names each agent's harness, or why it has none it alone
+    /// runs: the registry's runtimes back the agents
+    /// (`runtime::Registry::sole_harness`).
     pub fn rules_to_import_with(
         &self,
         harness: &dyn Fn(&str) -> std::result::Result<String, String>,
@@ -1716,7 +1685,8 @@ impl Config {
 pub const TEMPLATE_VARS: [&str; 5] = ["session_id", "prompt", "cwd", "task_id", "project"];
 
 /// The config `axe init` writes: a `stub` agent for a first run without a
-/// model. It must parse (`tests/config.rs`).
+/// model, with [`STARTER_RUNTIME`] as its runtime. It must parse
+/// (`tests/config.rs`).
 pub const STARTER: &str = r#"# axe config: `axe config` prints it resolved; every field is in `Config`
 # (crates/axe-core/src/config.rs). The server checks `--agent` names against this
 # file; restart `axe server` after other edits.
@@ -1728,16 +1698,22 @@ workspace_root = "~/workspace"
 # How often `axe node` checks for new tasks, in seconds (default 60).
 poll_seconds = 5
 
+# A node runs only the runtimes in [runtimes] dir (default `runtimes` next
+# to this file): with none, tasks wait. Add one from the portal's Runtimes
+# view or with `axe runtimes add claude-code`.
+#
 # A stub agent: no model. It notes where it ran and marks its task done.
+# `axe init` also writes its runtime, `runtimes/stub/runtime.toml`.
 #   axe task add --project demo --title "first task" --agent stub
 #   axe node --once
-# The built-in `claude` agent (unpinned tasks) needs the Claude Code CLI
-# installed and logged in on the node host; the built-in `codex` agent, the
-# Codex CLI. An [agents.claude] or [agents.codex] table replaces one.
 [agents.stub]
 cmd = ["sh", "-c", "axe task note \"$AXE_TASK\" \"stub agent ran in $PWD\" && axe task set \"$AXE_TASK\" --state done"]
 session = "none"
 "#;
+
+/// `runtimes/stub/runtime.toml`, which `axe init` writes next to
+/// [`STARTER`]: the stub agent's runtime (a plain command: no login).
+pub const STARTER_RUNTIME: &str = "agent = \"stub\"\n";
 
 /// Extra placeholders only `bot_args` may use. `system_prompt_toml` and
 /// `hooks_toml` are the system prompt and the inbox

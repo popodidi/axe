@@ -91,6 +91,7 @@ impl Server {
     }
 
     pub fn dispatcher(&self, args: &[&str], env: &[(&str, &str)]) -> Worker {
+        test_runtimes(&self.config);
         let mut c = self.cli(&["dispatch"]);
         c.args(args)
             .env("AXE_CONFIG", &self.config)
@@ -364,4 +365,40 @@ impl Drop for LogRelay {
     fn drop(&mut self) {
         let _ = self.socket.shutdown(std::net::Shutdown::Both);
     }
+}
+
+/// A node runs only the runtimes in its registry. For a config whose
+/// registry does not exist yet, writes one runtime per agent the file sets
+/// (`agent = "<name>"`, no login probe), so a rig's fake agents run as
+/// before; a test that sets up its own registry, or wants none, makes the
+/// directory first. A config that does not load is left to the node.
+pub fn test_runtimes(config: &Path) {
+    let Ok(text) = std::fs::read_to_string(config) else {
+        return;
+    };
+    let Ok(cfg) = axe::config::Config::parse(&text) else {
+        return;
+    };
+    let dir = match &cfg.runtimes.dir {
+        Some(d) => axe::config::expand_tilde(d),
+        None => config.with_file_name("runtimes"),
+    };
+    if dir.exists() {
+        return;
+    }
+    for (name, a) in cfg.agents.iter().filter(|(_, a)| !a.builtin) {
+        let rt = dir.join(name);
+        std::fs::create_dir_all(&rt).unwrap();
+        let probe = if a.harness().is_some() {
+            "probe = []\n"
+        } else {
+            ""
+        };
+        std::fs::write(
+            rt.join("runtime.toml"),
+            format!("agent = {name:?}\n{probe}"),
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
 }

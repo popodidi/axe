@@ -6402,6 +6402,19 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 .and_then(|mut f| std::io::Write::write_all(&mut f, config::STARTER.as_bytes()))
                 .with_context(|| format!("write {}", path.display()))?;
             println!("wrote {}", path.display());
+            let rt = Config::parse(config::STARTER)?
+                .runtimes
+                .path()
+                .join("stub/runtime.toml");
+            if !rt.exists() {
+                if let Some(dir) = rt.parent() {
+                    std::fs::create_dir_all(dir)
+                        .with_context(|| format!("create {}", dir.display()))?;
+                }
+                std::fs::write(&rt, config::STARTER_RUNTIME)
+                    .with_context(|| format!("write {}", rt.display()))?;
+                println!("wrote {}", rt.display());
+            }
             println!("first task, with the stub agent (no model):");
             println!("  axe server &");
             println!("  axe task add --project demo --title \"first task\" --agent stub");

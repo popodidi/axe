@@ -343,6 +343,17 @@ fn repo_url_is_optional_and_never_embeds_credentials() {
     Config::parse("[repos.a]\nurl = \"ssh://git@github.com/o/a.git\"").unwrap();
 }
 
+/// The one-time rule import, each agent standing for its own harness.
+fn import(cfg: &Config) -> Result<Vec<axe::rule::NewRule>, String> {
+    cfg.rules_to_import_with(&|a| {
+        cfg.agents
+            .get(a)
+            .and_then(|x| x.harness())
+            .map(String::from)
+            .ok_or(format!("agent {a:?} has no harness"))
+    })
+}
+
 #[test]
 fn agents_infer_their_harness_and_configs_import_as_rules() {
     // A claude agent and a codex agent, claude by default: one default rule.
@@ -361,7 +372,7 @@ session = "jsonl:thread_id"
     .unwrap();
     assert_eq!(cfg.agents["claude"].harness(), Some("claude-code"));
     assert_eq!(cfg.agents["codex"].harness(), Some("codex"));
-    let rules = cfg.rules_to_import().unwrap();
+    let rules = import(&cfg).unwrap();
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].matcher, axe::rule::Match::default());
     assert_eq!(rules[0].uses, ["claude-code".parse().unwrap()]);
@@ -369,11 +380,11 @@ session = "jsonl:thread_id"
 
     // CFG: a project rule becomes a label rule; round-robin cannot import.
     let cfg = Config::parse(CFG).unwrap();
-    let err = cfg.rules_to_import().unwrap_err();
+    let err = import(&cfg).unwrap_err();
     assert!(err.contains("round_robin"), "{err}");
     assert!(cfg.sets_legacy_selection());
     let cfg = Config::parse(&CFG.replace("strategy = \"round_robin\"", "")).unwrap();
-    let rules = cfg.rules_to_import().unwrap();
+    let rules = import(&cfg).unwrap();
     let got: Vec<(Option<&str>, Vec<String>, i64)> = rules
         .iter()
         .map(|r| {
@@ -400,7 +411,7 @@ session = "jsonl:thread_id"
     // A custom command has no harness unless it says so.
     let cfg = Config::parse("[agents.x]\ncmd = [\"sh\"]\n[defaults]\nagents = [\"x\"]").unwrap();
     assert_eq!(cfg.agents["x"].harness(), None);
-    assert!(cfg.rules_to_import().unwrap_err().contains("no harness"));
+    assert!(import(&cfg).unwrap_err().contains("no harness"));
     let cfg = Config::parse("[agents.x]\ncmd = [\"/opt/bin/codex\"]\n").unwrap();
     assert_eq!(cfg.agents["x"].harness(), Some("codex"));
     // `x` drives codex, so the built-in `codex` agent stays out and the

@@ -1635,12 +1635,9 @@ impl Desk {
             .clone()
             .context("runtime logins need the node config")?;
         let snapshot = self.runtimes.lock().unwrap_or_else(|e| e.into_inner());
-        let Some((managed, list)) = snapshot.as_ref() else {
+        let Some(list) = snapshot.as_ref() else {
             bail!("the node has not loaded its runtimes yet; try again in a moment");
         };
-        if !managed {
-            bail!("this node has no runtime registry ([runtimes] dir)");
-        }
         let rt = list
             .iter()
             .find(|r| r.name == name)
@@ -2449,10 +2446,7 @@ mod tests {
         let mut d = desk(dir)
             .with_config(cfg)
             .with_logged_in(std::sync::Arc::clone(&logged_in))
-            .with_runtimes(std::sync::Arc::new(Mutex::new(Some((
-                true,
-                reg.runtimes.clone(),
-            )))));
+            .with_runtimes(std::sync::Arc::new(Mutex::new(Some(reg.runtimes.clone()))));
         d.code_wait = std::time::Duration::from_millis(500);
         let start = || d.handle(&json!({"kind": "runtime_login", "runtime": "claude-1"}), 0);
         let checked = || {
@@ -2523,10 +2517,7 @@ mod tests {
         let d = desk(dir)
             .with_config(cfg)
             .with_logged_in(std::sync::Arc::clone(&logged_in))
-            .with_runtimes(std::sync::Arc::new(Mutex::new(Some((
-                true,
-                reg.runtimes.clone(),
-            )))));
+            .with_runtimes(std::sync::Arc::new(Mutex::new(Some(reg.runtimes.clone()))));
         let login = dir.join("runtimes/claude-1/login");
         let form = |runtime: &str, login: &str, provider: Option<&str>| Request {
             purpose: "Log in".into(),

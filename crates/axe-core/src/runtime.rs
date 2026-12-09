@@ -4,7 +4,8 @@
 //! for Claude one provider-table key, `provider.rs`), and a harness whose
 //! row takes the provider table holds one key per provider.
 //!
-//! With `[runtimes] dir` set, each `<dir>/<name>/runtime.toml` is one runtime:
+//! Each `<dir>/<name>/runtime.toml` in `[runtimes] dir` (default `runtimes`
+//! next to the config file, `~/.config/axe/runtimes`) is one runtime:
 //! its harness, the `[agents.*]` command template that drives it and the login
 //! directory the CLI keeps its credentials in. The node never reads,
 //! copies or writes the login itself: it only points the CLI at its directory
@@ -17,9 +18,9 @@
 //! sees it only through [`Registry::heartbeat`], which carries no credential,
 //! path or token.
 //!
-//! Without `[runtimes]`, every `[agents.*]` entry is a runtime of its own on
-//! the node's default login, always healthy: selection and retries work
-//! as before.
+//! A node runs nothing but these: with no runtime, its queued tasks and
+//! bot wakes wait. A runtime whose agent template has no harness (a plain
+//! command, such as the starter `stub`) has no login and no probe.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -126,15 +127,28 @@ const MAX_MESSAGE: usize = 200;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Section {
-    /// The registry: one `<name>/runtime.toml` per runtime.
-    pub dir: String,
+    /// The registry: one `<name>/runtime.toml` per runtime; default
+    /// `runtimes` next to the config file ([`Section::path`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+}
+
+impl Section {
+    /// `dir`, else `runtimes` next to the config file.
+    pub fn path(&self) -> PathBuf {
+        match &self.dir {
+            Some(d) => expand_tilde(d),
+            None => crate::config::beside_config("runtimes"),
+        }
+    }
 }
 
 /// `<dir>/<name>/runtime.toml`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
-    harness: String,
+    /// Default: the harness of `agent` (none for a plain command).
+    harness: Option<String>,
     /// The `[agents.*]` command template; default: the only agent of `harness`.
     agent: Option<String>,
     /// Where the CLI keeps this runtime's login; default: the CLI's own
@@ -232,10 +246,10 @@ impl Default for Health {
 /// scratch run against a local provider mock.
 pub const KEY_CHECK_BASE_ENV: &str = "AXE_KEY_CHECK_BASE";
 
-/// The node's registry as its main loop last saw it (`managed`, runtimes),
-/// for the sealed form desk: one registry per node, owned by the loop.
-/// `None` until the loop has published it.
-pub type Snapshot = std::sync::Arc<std::sync::Mutex<Option<(bool, Vec<Runtime>)>>>;
+/// The node's runtimes as its main loop last saw them, for the sealed form
+/// desk: one registry per node, owned by the loop. `None` until the loop
+/// has published it.
+pub type Snapshot = std::sync::Arc<std::sync::Mutex<Option<Vec<Runtime>>>>;
 
 #[derive(Debug, Clone)]
 pub struct Runtime {
@@ -248,10 +262,10 @@ pub struct Runtime {
     pub plan: Option<String>,
     pub disabled: bool,
     probe: Vec<String>,
-    /// `state.json`; `None` for implicit runtimes (nothing is persisted).
+    /// `state.json`; `None` only for runtimes built in memory (tests).
     state_path: Option<PathBuf>,
     /// `<name>/login/`: credentials a sealed form login wrote (0600 files
-    /// named by the variable the CLI reads); `None` for implicit runtimes.
+    /// named by the variable the CLI reads).
     login_secrets: Option<PathBuf>,
     pub health: Health,
 }
@@ -1186,10 +1200,8 @@ impl Runtime {
 
 pub struct Registry {
     pub runtimes: Vec<Runtime>,
-    /// Loaded from `[runtimes] dir`: health is tracked and acted on.
-    pub managed: bool,
     /// `[runtimes] dir`, where [`Registry::create`] and [`Registry::remove`]
-    /// keep their changes; `None` for implicit runtimes.
+    /// keep their changes; `None` only for a registry built in memory.
     dir: Option<PathBuf>,
     /// Running probes: the check, when it started, and its Unix start.
     probes: BTreeMap<String, (Probe, Instant, i64)>,
@@ -1263,35 +1275,16 @@ impl Registry {
     }
 
     fn load_runtimes(cfg: &Config) -> Result<Registry> {
-        let Some(section) = &cfg.runtimes else {
-            // A harness's built-in agent is no runtime here unless it is the
-            // default one: a node without `[runtimes]` runs the agents its
-            // file sets, plus `claude`.
-            let runtimes = cfg
-                .agents
-                .iter()
-                .filter(|(name, a)| !a.builtin || *name == crate::harness::DEFAULT_AGENT)
-                .map(|(name, a)| Runtime {
-                    name: name.clone(),
-                    harness: a.harness().unwrap_or("").to_string(),
-                    agent: name.clone(),
-                    login_dir: None,
-                    plan: None,
-                    disabled: false,
-                    probe: vec![],
-                    state_path: None,
-                    login_secrets: None,
-                    health: Health::default(),
-                })
-                .collect();
-            return Ok(Registry::new(runtimes, false));
-        };
-        let dir = expand_tilde(&section.dir);
+        let dir = cfg.runtimes.path();
         let mut runtimes = Vec::new();
-        let entries =
-            std::fs::read_dir(&dir).with_context(|| format!("runtimes.dir {}", dir.display()))?;
+        // No registry yet: no runtime, so nothing runs until one is added.
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e.collect::<std::io::Result<Vec<_>>>(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+            Err(e) => Err(e),
+        }
+        .with_context(|| format!("runtimes.dir {}", dir.display()))?;
         for entry in entries {
-            let entry = entry?;
             let file = entry.path().join("runtime.toml");
             if !file.is_file() {
                 continue;
@@ -1307,7 +1300,7 @@ impl Registry {
         }
         runtimes.sort_by(|a, b| a.name.cmp(&b.name));
         check_logins(&runtimes)?;
-        let mut reg = Registry::new(runtimes, true);
+        let mut reg = Registry::new(runtimes);
         reg.dir = Some(dir);
         // Key checks against a local provider stand-in (tests, a scratch
         // node): the key would go there instead of to the provider.
@@ -1499,10 +1492,9 @@ impl Registry {
         Ok(login)
     }
 
-    pub fn new(runtimes: Vec<Runtime>, managed: bool) -> Registry {
+    pub fn new(runtimes: Vec<Runtime>) -> Registry {
         Registry {
             runtimes,
-            managed,
             dir: None,
             probes: BTreeMap::new(),
             probed: BTreeMap::new(),
@@ -1823,7 +1815,7 @@ impl Registry {
         next_healthy_of(of, now)
     }
 
-    /// Records a run's failure class on its runtime (managed registries only).
+    /// Records a run's failure class on its runtime.
     /// Quota limits it until the reset (an hour when unknown), an invalid login
     /// needs a new one, an unavailable provider degrades it for `backoff`
     /// seconds. Returns the card to send when the runtime newly turned
@@ -1858,9 +1850,6 @@ impl Registry {
         now: i64,
         started_at: i64,
     ) -> Option<Alert> {
-        if !self.managed {
-            return None;
-        }
         let rt = self.get_mut(name)?;
         if f.class == AUTH_INVALID && rt.health.login_at.is_some_and(|l| started_at < l) {
             eprintln!(
@@ -1936,9 +1925,6 @@ impl Registry {
     /// the login probe. Returns what happened; a runtime that needs a login
     /// is refused, since a retry cannot fix it.
     pub fn retry(&mut self, name: &str) -> Result<String> {
-        if !self.managed {
-            bail!("this node has no runtime registry ([runtimes] dir)");
-        }
         let rt = self
             .get_mut(name)
             .with_context(|| format!("no runtime {name} on this node"))?;
@@ -1983,7 +1969,6 @@ impl Registry {
     /// nearly-out card when the report puts a working runtime's week at or
     /// above [`crate::routing::NEARLY_OUT`] for the first time in its window.
     pub fn set_quota(&mut self, name: &str, quota: Value) -> Option<Alert> {
-        let managed = self.managed;
         let alerted = self.nearly_out.get(name).copied();
         let rt = self.get_mut(name)?;
         if rt.health.quota.as_ref() != Some(&quota) {
@@ -1994,7 +1979,7 @@ impl Registry {
         }
         // Nearly out is a subscription window's: a runtime billed per use
         // gets no such card (#6261).
-        if !managed || rt.health.state != OK || rt.meter() != crate::harness::Meter::Window {
+        if rt.health.state != OK || rt.meter() != crate::harness::Meter::Window {
             return None;
         }
         let window = nearly_out_window(&quota, alerted)?;
@@ -2120,9 +2105,6 @@ impl Registry {
     /// check is dropped, so nothing was added. The runtime's other keys
     /// are checked too, for their states.
     pub fn check_login(&mut self, name: &str, provider: Option<&str>) {
-        if !self.managed {
-            return;
-        }
         let Some(rt) = self.get(name) else {
             eprintln!("axe node: runtime {name}: logged in, but not in this node's registry");
             return;
@@ -2285,9 +2267,6 @@ impl Registry {
                 }
             }
             alerts.extend(card);
-        }
-        if !self.managed {
-            return alerts;
         }
         let due: Vec<String> = self
             .runtimes
@@ -2466,7 +2445,7 @@ impl Registry {
                 v
             })
             .collect();
-        json!({"managed": self.managed, "list": list, "not_installed": self.not_installed(),
+        json!({"managed": true, "list": list, "not_installed": self.not_installed(),
                "clis": self.clis_report()})
     }
 }
@@ -2551,47 +2530,52 @@ impl Runtime {
         crate::db::validate_name("runtime", name)?;
         let text = std::fs::read_to_string(path)?;
         let f: File = toml::from_str(&text)?;
-        let Some(default_dir) = default_login(&f.harness) else {
-            bail!(
-                "unknown harness {:?} (expected one of {})",
-                f.harness,
-                crate::harness::names()
-            );
-        };
-        let agent = match f.agent {
-            Some(a) => {
+        let (harness, agent) = match (f.harness, f.agent) {
+            (h, Some(a)) => {
                 let Some(t) = cfg.agents.get(&a) else {
                     bail!("agent {a:?} is not in [agents]");
                 };
-                if t.harness() != Some(f.harness.as_str()) {
-                    bail!("agent {a:?} does not drive harness {}", f.harness);
+                let own = t.harness().unwrap_or("");
+                match h {
+                    Some(h) if h != own => bail!("agent {a:?} does not drive harness {h}"),
+                    _ => (own.to_string(), a),
                 }
-                a
             }
-            None => {
+            (Some(h), None) => {
                 let of: Vec<&String> = cfg
                     .agents
                     .iter()
-                    .filter(|(_, a)| a.harness() == Some(f.harness.as_str()))
+                    .filter(|(_, a)| a.harness() == Some(h.as_str()))
                     .map(|(n, _)| n)
                     .collect();
-                match of[..] {
+                let agent = match of[..] {
                     [one] => one.clone(),
-                    [] => bail!("no [agents.*] entry drives harness {}", f.harness),
+                    [] => bail!("no [agents.*] entry drives harness {h}"),
                     _ => bail!(
-                        "several agents drive harness {} ({}); set agent",
-                        f.harness,
+                        "several agents drive harness {h} ({}); set agent",
                         of.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
                     ),
-                }
+                };
+                (h, agent)
             }
+            (None, None) => bail!("set harness or agent"),
+        };
+        // A plain command (no harness) has no login to point at.
+        let default_dir = match harness.as_str() {
+            "" => None,
+            h => Some(default_login(h).with_context(|| {
+                format!(
+                    "unknown harness {h:?} (expected one of {})",
+                    crate::harness::names()
+                )
+            })?),
         };
         // The CLI's default directory is adopted in place: nothing is set.
         let login_dir = f
             .login_dir
             .map(|d| expand_tilde(&d))
-            .filter(|d| *d != expand_tilde(default_dir));
-        let probe = f.probe.unwrap_or_else(|| default_probe(&f.harness));
+            .filter(|d| Some(d.clone()) != default_dir.map(expand_tilde));
+        let probe = f.probe.unwrap_or_else(|| default_probe(&harness));
         let state_path = path.with_file_name("state.json");
         let health = match std::fs::read(&state_path) {
             Ok(b) => serde_json::from_slice(&b)
@@ -2609,7 +2593,7 @@ impl Runtime {
         };
         Ok(Runtime {
             name: name.into(),
-            harness: f.harness,
+            harness,
             agent,
             login_dir,
             plan: f.plan,
@@ -2899,16 +2883,6 @@ exit 2
             "the token is too short (60 characters; expected at least 90)"
         );
         assert!(rt.env().0.contains(&("ANTHROPIC_API_KEY", KEY.into())));
-        // Without a registry there is nowhere to keep a login.
-        let plain =
-            Config::parse("[agents.claude]\ncmd = [\"claude\"]\nharness = \"claude-code\"\n")
-                .unwrap();
-        let implicit = Registry::load(&plain).unwrap();
-        assert!(implicit
-            .get("claude")
-            .unwrap()
-            .login(&plain, "token", None, "x")
-            .is_err());
     }
 
     #[test]
@@ -4143,14 +4117,50 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         assert_eq!(reg.create(&cfg, "claude-code").unwrap(), "claude-3");
         let reg = Registry::load(&cfg).unwrap();
         assert_eq!(names(&reg), ["claude-3", "codex-2"]);
+    }
 
-        // Implicit runtimes cannot change.
-        let plain =
-            Config::parse("[agents.claude]\ncmd = [\"claude\"]\nharness = \"claude-code\"\n")
-                .unwrap();
-        let mut implicit = Registry::load(&plain).unwrap();
-        assert!(implicit.create(&plain, "claude-code").is_err());
-        assert!(implicit.remove("claude", 0).is_err());
+    /// A node runs only its registry: none on disk is no runtime, never one
+    /// per agent on the default login. A plain command (no harness) is a
+    /// runtime only when the registry names it, with no login or probe.
+    #[test]
+    fn the_registry_is_the_only_source_of_runtimes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("runtimes");
+        let cfg = Config::parse(&format!(
+            "[runtimes]\ndir = {:?}\n[agents.claude]\ncmd = [\"claude\"]\n\
+             [agents.stub]\ncmd = [\"true\"]\nsession = \"none\"\n",
+            dir.to_str().unwrap()
+        ))
+        .unwrap();
+        let mut reg = Registry::load(&cfg).unwrap();
+        assert!(reg.runtimes.is_empty());
+        assert!(!reg.any_healthy(0));
+        // The first add makes the directory.
+        assert_eq!(reg.create(&cfg, "claude-code").unwrap(), "claude-1");
+        std::fs::create_dir_all(dir.join("stub")).unwrap();
+        std::fs::write(dir.join("stub/runtime.toml"), "agent = \"stub\"\n").unwrap();
+        let reg = Registry::load(&cfg).unwrap();
+        let names: Vec<&str> = reg.runtimes.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["claude-1", "stub"]);
+        let stub = reg.get("stub").unwrap();
+        assert_eq!((stub.harness.as_str(), stub.agent.as_str()), ("", "stub"));
+        assert!(stub.healthy(0) && stub.probe.is_empty());
+        // A harness the agent does not drive, or neither key, is refused.
+        std::fs::write(
+            dir.join("stub/runtime.toml"),
+            "agent = \"stub\"\nharness = \"codex\"\n",
+        )
+        .unwrap();
+        assert!(Registry::load(&cfg).is_err());
+        std::fs::write(dir.join("stub/runtime.toml"), "plan = \"x\"\n").unwrap();
+        assert!(Registry::load(&cfg).is_err());
+        // Omitted, the directory is `runtimes` next to the config file.
+        assert_eq!(
+            Config::parse("").unwrap().runtimes.path(),
+            crate::config::default_path()
+                .unwrap()
+                .with_file_name("runtimes")
+        );
     }
 
     /// Adds codex-2 as /runtimes Add does, with `probe` as its login check.
@@ -4164,7 +4174,7 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
     }
 
     fn cfg_dir(cfg: &Config) -> PathBuf {
-        expand_tilde(&cfg.runtimes.as_ref().unwrap().dir)
+        cfg.runtimes.path()
     }
 
     #[test]

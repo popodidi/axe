@@ -467,14 +467,10 @@ impl Dispatcher {
             None => admission::handle(None),
         };
         // `axe node` checked the registry at startup; a registry that broke
-        // since then leaves runs on the default logins, loudly.
+        // since then runs nothing, loudly.
         let runtimes = Registry::load(&cfg).unwrap_or_else(|e| {
-            eprintln!(
-                "axe node: runtimes unavailable ({e:#}); each agent runs on the default login"
-            );
-            let mut plain = cfg.clone();
-            plain.runtimes = None;
-            Registry::load(&plain).expect("implicit runtimes always load")
+            eprintln!("axe node: runtimes unavailable ({e:#}); nothing runs until it loads");
+            Registry::new(Vec::new())
         });
         // The node installs its runtimes' CLIs into `cli_dir` (first on its
         // PATH since `axe node` started; task 2735).
@@ -531,15 +527,12 @@ impl Dispatcher {
     /// Imports the config's `[defaults]`/`[[rule]]` agent lists as stored
     /// rules the first time (`rule::import`), once at start; stored rules
     /// pick every agent. A config that sets agent lists stored rules cannot
-    /// express ([`Config::rules_to_import`]; with `[runtimes]`, the
-    /// registry's runtimes back the agents) refuses to start, naming the fix.
+    /// express ([`Config::rules_to_import_with`], against the registry's
+    /// runtimes) refuses to start, naming the fix.
     pub fn init_rules(&mut self) -> Result<()> {
-        let rules = match self.runtimes.managed {
-            true => self
-                .cfg
-                .rules_to_import_with(&|a| self.runtimes.sole_harness(a)),
-            false => self.cfg.rules_to_import(),
-        };
+        let rules = self
+            .cfg
+            .rules_to_import_with(&|a| self.runtimes.sole_harness(a));
         let rules = match rules {
             Ok(r) => r,
             Err(reason) if self.cfg.sets_legacy_selection() => anyhow::bail!(
@@ -933,11 +926,7 @@ impl Dispatcher {
     fn runtime_tick(&mut self) {
         self.runtime_jobs();
         // The one registry: the sealed form desk logs in from this copy.
-        *self.store.runtimes.lock().unwrap() =
-            Some((self.runtimes.managed, self.runtimes.runtimes.clone()));
-        if !self.runtimes.managed {
-            return;
-        }
+        *self.store.runtimes.lock().unwrap() = Some(self.runtimes.runtimes.clone());
         let removed = self.runtimes.tick(now_unix());
         self.alerts.extend(removed);
         let logins = std::mem::take(&mut *self.store.logins.lock().unwrap());
@@ -1042,14 +1031,12 @@ impl Dispatcher {
         {
             self.alerts.push(alert);
         }
-        if self.runtimes.managed {
-            let r = self.runtimes.get(name);
-            eprintln!(
-                "axe node: runtime {name}: {} -> {}",
-                f.class,
-                r.map_or("?", |r| r.health.state.as_str())
-            );
-        }
+        let r = self.runtimes.get(name);
+        eprintln!(
+            "axe node: runtime {name}: {} -> {}",
+            f.class,
+            r.map_or("?", |r| r.health.state.as_str())
+        );
     }
 
     /// Replaces the resource gate (tests use controlled samples and clocks).
@@ -1285,16 +1272,14 @@ impl Dispatcher {
             .pool_bots()
             .map_or("one per active bot".to_string(), |n| n.to_string());
         eprintln!("axe node: pool total={} bots={bots}", self.cfg.pool_total());
-        if self.runtimes.managed {
-            let now = now_unix();
-            let list: Vec<String> = self
-                .runtimes
-                .runtimes
-                .iter()
-                .map(|r| format!("{} ({}, {})", r.name, r.harness, r.state(now)))
-                .collect();
-            eprintln!("axe node: runtimes {}", list.join(", "));
-        }
+        let now = now_unix();
+        let list: Vec<String> = self
+            .runtimes
+            .runtimes
+            .iter()
+            .map(|r| format!("{} ({}, {})", r.name, r.harness, r.state(now)))
+            .collect();
+        eprintln!("axe node: runtimes {}", list.join(", "));
         match &self.gate {
             Some(g) => eprintln!("axe node: resource admission {}", g.summary()),
             None => eprintln!("axe node: resource admission off (no [resources])"),
@@ -1487,29 +1472,31 @@ impl Dispatcher {
                 return Ok(());
             }
             // No healthy runtime: claim nothing (no run budget spent).
-            if self.runtimes.managed {
-                let now = now_unix();
-                let held = (!self.runtimes.any_healthy(now)).then(|| {
-                    let all: Vec<&str> = self
-                        .runtimes
-                        .runtimes
-                        .iter()
-                        .map(|r| r.harness.as_str())
-                        .collect();
-                    self.unhealthy_states(&all, now)
-                });
-                if held != self.runtime_hold_logged {
-                    match &held {
-                        Some(why) => {
-                            eprintln!("axe node: claims held: no healthy runtime ({why})")
-                        }
-                        None => eprintln!("axe node: a runtime is healthy again; claiming"),
+            let now = now_unix();
+            let held = (!self.runtimes.any_healthy(now)).then(|| {
+                let all: Vec<&str> = self
+                    .runtimes
+                    .runtimes
+                    .iter()
+                    .map(|r| r.harness.as_str())
+                    .collect();
+                self.unhealthy_states(&all, now)
+            });
+            if held != self.runtime_hold_logged {
+                match &held {
+                    Some(_) if self.runtimes.runtimes.is_empty() => eprintln!(
+                        "axe node: claims held: no runtime; add one with `axe runtimes add <harness>` \
+                         or the portal's Runtimes view"
+                    ),
+                    Some(why) => {
+                        eprintln!("axe node: claims held: no healthy runtime ({why})")
                     }
-                    self.runtime_hold_logged = held.clone();
+                    None => eprintln!("axe node: a runtime is healthy again; claiming"),
                 }
-                if held.is_some() {
-                    return Ok(());
-                }
+                self.runtime_hold_logged = held.clone();
+            }
+            if held.is_some() {
+                return Ok(());
             }
             // Fresh resource sample before every claim, so each slot gets its own
             // decision and a paused gate claims nothing (no run budget spent).
@@ -1840,10 +1827,8 @@ impl Dispatcher {
         if let Some(p) = &pick.profile {
             body["routine"] = json!(p);
         }
-        if self.runtimes.managed {
-            body["runtime"] = json!(rt.name);
-            body["harness"] = json!(rt.harness);
-        }
+        body["runtime"] = json!(rt.name);
+        body["harness"] = json!(rt.harness);
         // The task carries the runtime it ran on as a `runtime:<name>` label.
         let label = format!("runtime:{agent_name}");
         let label = db::validate_name("label", &label).is_ok().then_some(label);
