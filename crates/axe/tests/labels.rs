@@ -231,8 +231,10 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
     assert!(srv
         .ok(&["service", "list", "--bot", "beta"])
         .contains("\tlabels a,b"));
-    let out = srv.run(&["service", "list", "--owner", "human"]);
-    assert!(!out.status.success(), "{out:?}");
+    // Services no bot owns have their own owners: none here.
+    assert!(srv
+        .ok(&["service", "list", "--owner", "human"])
+        .starts_with("no services"));
 
     // `axe context explain --bot`: the bot's scopes, its labels in order.
     let explain: Value =
