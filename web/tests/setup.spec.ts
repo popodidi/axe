@@ -14,7 +14,7 @@ async function mockSetup(page: Page) {
     done: false,
     calls: [] as { method: string; path: string; body: unknown }[],
   };
-  const steps = (): Step[] => st.done ? ["node", "runtime", "bot", "channel"].map((id) => ({ id, state: "done" })) : [
+  const steps = (): Step[] => st.done ? ["node", "runtime", "bot", "channel"].map((id) => ({ id, state: "done", detail: id === "channel" ? "tn-cos (@tn_cos_bot), axe-os (@axe_os_bot), rake-quant (@rake_quant_bot)" : undefined })) : [
     { id: "node", state: "done", detail: "node online" },
     st.runtime,
     st.runtime.state === "done"
@@ -134,7 +134,7 @@ test("old Runtimes links and g u land on Settings' Runtimes section", async ({ p
 for (const width of [1440, 390]) {
   test(`settings and the hint at ${width}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
-    await mockSetup(page);
+    const st = await mockSetup(page);
     await page.route(/^http:\/\/axe\.test\/api\/owner\/identities$/, (route) =>
       route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { identities: [] } }),
     );
@@ -159,6 +159,14 @@ for (const width of [1440, 390]) {
     await page.goto("/settings?server=http://axe.test");
     await expect(page.getByRole("region", { name: "Get started" }).locator("[data-goal=tasks]")).toBeVisible();
     await expect(page.getByRole("region", { name: "Runtimes", exact: true }).getByRole("row").filter({ hasText: "Claude 1" })).toBeVisible();
+    // A step's mark stays on its text's first line at every width, long
+    // details too (every step done).
+    st.done = true;
+    await page.getByRole("button", { name: "Refresh now" }).click();
+    await expect(page.getByRole("region", { name: "Get started" }).locator("[data-goal=agent] [data-step=channel]")).toContainText("rake-quant");
+    const line = page.getByRole("region", { name: "Get started" }).locator("[data-goal=agent] [data-step=channel]");
+    const [mark, text] = await Promise.all([line.locator("span").nth(0).boundingBox(), line.locator("span").nth(1).boundingBox()]);
+    expect(Math.abs(mark!.y - text!.y)).toBeLessThan(4);
     // Nothing overflows the page sideways.
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     // The panes scroll on their own: a tall viewport shows every section.
