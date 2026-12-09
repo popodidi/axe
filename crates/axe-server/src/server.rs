@@ -31,30 +31,13 @@ use crate::remote;
 use crate::routine;
 use crate::schedule;
 use crate::subscription;
-#[cfg(feature = "telegram")]
 use crate::telegram;
-#[cfg(feature = "telegram")]
 use crate::telegram::Gateway;
 use crate::tunnel;
 use crate::url::pct_decode;
 use crate::version::version;
 
 mod channel_api;
-
-/// Stands in for the Telegram gateway in a build without the `telegram`
-/// feature: it has no values, so `State::telegram` is always `None`.
-#[cfg(not(feature = "telegram"))]
-enum Gateway {}
-
-#[cfg(not(feature = "telegram"))]
-impl Gateway {
-    fn names(&self) -> Vec<String> {
-        match *self {}
-    }
-}
-
-#[cfg(not(feature = "telegram"))]
-const NO_TELEGRAM: &str = "this server was built without the telegram feature";
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
 
@@ -656,14 +639,11 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         relay: Mutex::new(None),
         admission: Mutex::new(None),
         pause: Mutex::new(None),
-        #[cfg(feature = "telegram")]
         telegram: Some(Arc::new(Gateway::new(
             &channel_api::api_base(&cfg),
             channel_api::poll_timeout(&cfg),
             cfg.blobs.public_url.clone(),
         ))),
-        #[cfg(not(feature = "telegram"))]
-        telegram: None,
         blobs,
         hosts: cfg.server.hosts()?,
         docs,
@@ -1048,7 +1028,6 @@ fn origin_matches(origin: &str, host: &str, scheme: Option<&str>) -> bool {
 }
 
 /// Longest sealed message link a Telegram button carries.
-#[cfg(feature = "telegram")]
 const SEALED_LINK_MAX: usize = 4096;
 
 /// The dashboard's read-session cookie name and attributes. Over `https`
@@ -1612,12 +1591,25 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         w.write_all(body.as_bytes())?;
         return Ok(w.flush()?);
     }
-    #[cfg(feature = "embed-ui")]
     if read && crate::web::is_ui_path(&req.path) {
         if let Some((mime, body)) = crate::web::asset(&req.path) {
             observe(200);
             write_head(&mut w, 200, mime, Some(body.len()), None, "")?;
             w.write_all(&body)?;
+            return Ok(w.flush()?);
+        }
+        if req.path.is_empty() && !crate::web::built() {
+            let body = crate::web::NOT_BUILT;
+            observe(404);
+            write_head(
+                &mut w,
+                404,
+                "text/plain; charset=utf-8",
+                Some(body.len()),
+                None,
+                "",
+            )?;
+            w.write_all(body.as_bytes())?;
             return Ok(w.flush()?);
         }
     }
@@ -2170,14 +2162,6 @@ fn blob_error(e: &anyhow::Error) -> Response {
     r
 }
 
-#[cfg(not(feature = "telegram"))]
-fn tg_file(_: &State, w: &mut TcpStream, _: &Request, observe: &dyn Fn(u16)) -> Result<()> {
-    let r = error_response(&HttpError(409, NO_TELEGRAM.into()).into());
-    observe(r.status);
-    Ok(write_response(w, &r, None)?)
-}
-
-#[cfg(feature = "telegram")]
 fn tg_file(st: &State, w: &mut TcpStream, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let result = (|| -> Result<(String, String, Vec<u8>)> {
         let gw = st
@@ -4682,7 +4666,6 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
 
 /// Sends `text` to the owner from bot `bot` (else the ops bot), when the
 /// Telegram gateway is configured. Best effort: the result says what happened.
-#[cfg(feature = "telegram")]
 fn owner_alert(st: &State, bot: &str, text: &str) -> serde_json::Value {
     match &st.telegram {
         Some(gw) => gw
@@ -4690,11 +4673,6 @@ fn owner_alert(st: &State, bot: &str, text: &str) -> serde_json::Value {
             .unwrap_or_else(|e| json!({"sent": false, "reason": format!("{e:#}")})),
         None => json!({"sent": false, "reason": "telegram is not configured on this server"}),
     }
-}
-
-#[cfg(not(feature = "telegram"))]
-fn owner_alert(_: &State, _: &str, _: &str) -> serde_json::Value {
-    json!({"sent": false, "reason": NO_TELEGRAM})
 }
 
 /// Public wake view: message text, attachments and owner wake notes (from
@@ -4894,13 +4872,10 @@ fn bot_renamed(st: &State, actor: &Actor, b: bot::Bot, moved: bot::Renamed) -> s
             )),
         }
     }
-    #[cfg(feature = "telegram")]
     let telegram = st
         .telegram
         .as_ref()
         .and_then(|gw| gw.renamed(&moved.from, &moved.to));
-    #[cfg(not(feature = "telegram"))]
-    let telegram: Option<String> = None;
     json!({"bot": b, "moved": moved, "docs": docs, "telegram": telegram, "warnings": warnings})
 }
 
@@ -5448,11 +5423,6 @@ fn asks_until(req: &Request, now: i64) -> Result<i64> {
     }
 }
 
-#[cfg(not(feature = "telegram"))]
-fn runtime_alert(_: &State, _: &serde_json::Value) -> Result<serde_json::Value> {
-    Ok(json!({"sent": false, "reason": NO_TELEGRAM}))
-}
-
 /// A retro card's `limit` (query or body): a positive count, at most
 /// `ask::RETRO_ITEMS`; none is the default.
 fn retro_limit(s: Option<&str>) -> Result<Option<usize>> {
@@ -5488,7 +5458,6 @@ fn retro_preview(st: &State, bot: Option<&str>, limit: Option<usize>) -> Result<
 }
 
 /// Sends a runtime card through the gateway, when one is configured.
-#[cfg(feature = "telegram")]
 fn runtime_alert(st: &State, b: &serde_json::Value) -> Result<serde_json::Value> {
     match &st.telegram {
         Some(gw) => gw.runtime_alert(st, b),
@@ -5497,13 +5466,6 @@ fn runtime_alert(st: &State, b: &serde_json::Value) -> Result<serde_json::Value>
 }
 
 /// `POST /api/bots/<name>/tg/<action>`: outbound Telegram calls.
-#[cfg(not(feature = "telegram"))]
-fn tg_route(_: &State, _: &Request, _: &str, _: &str) -> Result<Response> {
-    Err(HttpError(409, NO_TELEGRAM.into()).into())
-}
-
-/// `POST /api/bots/<name>/tg/<action>`: outbound Telegram calls.
-#[cfg(feature = "telegram")]
 fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Response> {
     #[derive(Deserialize)]
     struct Send {
@@ -5829,15 +5791,11 @@ fn form_loop(st: &State) {
 
 /// Tells the owner a form's outcome where its prompt went; `open` (the open
 /// forms' buttons there) replaces the prompt's keyboard (none: removes it).
-#[cfg(feature = "telegram")]
 fn form_notify(st: &State, f: &form::Form, open: Option<&[(String, String)]>) {
     if let (Some(gw), Some(p)) = (&st.telegram, &f.prompt) {
         gw.form_outcome(st, &p.bot, p.chat, f, open);
     }
 }
-
-#[cfg(not(feature = "telegram"))]
-fn form_notify(_: &State, _: &form::Form, _: Option<&[(String, String)]>) {}
 
 /// `/api/forms` routes (the token was checked: forms are private reads).
 fn form_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
@@ -6257,7 +6215,6 @@ fn login_form(
 }
 
 /// Checks that bot `name` can send a form's Telegram prompt.
-#[cfg(feature = "telegram")]
 fn form_sender(st: &State, name: &str) -> Result<()> {
     let gw = st
         .telegram
@@ -6266,13 +6223,7 @@ fn form_sender(st: &State, name: &str) -> Result<()> {
     gw.form_sender(name).map(|_| ())
 }
 
-#[cfg(not(feature = "telegram"))]
-fn form_sender(_: &State, _: &str) -> Result<()> {
-    bail!(NO_TELEGRAM)
-}
-
 /// Sends the form's Telegram prompt from bot `name`; returns what happened.
-#[cfg(feature = "telegram")]
 fn form_prompt(st: &State, f: &form::Form, name: &str) -> serde_json::Value {
     let Some(gw) = &st.telegram else {
         return json!({"sent": false, "reason": "telegram is not configured on this server"});
@@ -6288,11 +6239,6 @@ fn form_prompt(st: &State, f: &form::Form, name: &str) -> serde_json::Value {
             json!({"sent": false, "reason": format!("{e:#}")})
         }
     }
-}
-
-#[cfg(not(feature = "telegram"))]
-fn form_prompt(_: &State, _: &form::Form, _: &str) -> serde_json::Value {
-    json!({"sent": false, "reason": NO_TELEGRAM})
 }
 
 fn connect_dispatcher(

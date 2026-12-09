@@ -3,8 +3,6 @@
 //! 3.4.4-3.4.7): the startup import of `[telegram]`, starting each stored
 //! channel in the gateway supervisor, and the channel and owner identity
 //! routes. Storage is `channels.rs`; the pollers are `telegram.rs`.
-// Without the gateway, only the reads and deletes are live.
-#![cfg_attr(not(feature = "telegram"), allow(dead_code, unused_imports))]
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -15,7 +13,6 @@ use super::{ok, writer, HttpError, Request, Response, State};
 use crate::channels::{self, Channel, Key, Options, ACTIVE, DISABLED, ERROR, PAIRING, TELEGRAM};
 use crate::db::Actor;
 
-#[cfg(feature = "telegram")]
 use crate::telegram::{self, ChannelSpec, Gateway};
 
 /// The Bot API base URL: `AXE_TELEGRAM_API_BASE` (test stubs), else the
@@ -57,14 +54,8 @@ fn view(st: &State, c: &Channel) -> Value {
     v
 }
 
-#[cfg(feature = "telegram")]
 fn running(st: &State, id: i64) -> bool {
     st.telegram.as_ref().is_some_and(|g| g.is_running(id))
-}
-
-#[cfg(not(feature = "telegram"))]
-fn running(_: &State, _: i64) -> bool {
-    false
 }
 
 // ---------------------------------------------------------------------------
@@ -72,7 +63,6 @@ fn running(_: &State, _: i64) -> bool {
 
 /// Imports `[telegram]` (bots not imported before whose axe bot exists),
 /// printing what it did; `[telegram]` itself is otherwise ignored.
-#[cfg(feature = "telegram")]
 fn import_config(st: &State) {
     let Some(t) = &st.cfg.telegram else {
         return;
@@ -112,14 +102,12 @@ fn import_config(st: &State) {
 }
 
 /// When the first `[telegram]` import ran.
-#[cfg(feature = "telegram")]
 fn imported_on(st: &State) -> Option<String> {
     channels::first_import(&st.conn()).ok().flatten()
 }
 
 /// At server start: imports `[telegram]`, sets the owner, starts every
 /// `active` and `pairing` channel, then the gateway's threads.
-#[cfg(feature = "telegram")]
 pub(super) fn startup(st: &Arc<State>) {
     let Some(gw) = st.telegram.clone() else {
         return;
@@ -143,19 +131,8 @@ pub(super) fn startup(st: &Arc<State>) {
     gw.start(Arc::clone(st) as Arc<dyn crate::core::Axe>);
 }
 
-#[cfg(not(feature = "telegram"))]
-pub(super) fn startup(st: &Arc<State>) {
-    if st.cfg.telegram.is_some() {
-        eprintln!(
-            "axe server: [telegram] is configured but {}; ignoring it",
-            super::NO_TELEGRAM
-        );
-    }
-}
-
 /// Starts channel `c` in the gateway; a token that cannot be unsealed
 /// turns it `error` (replace token) instead.
-#[cfg(feature = "telegram")]
 fn start(st: &State, gw: &Arc<Gateway>, c: &Channel) {
     let token = (|| -> Result<String> {
         let sealed = channels::secret(&st.conn(), c.id)?
@@ -199,7 +176,6 @@ fn start(st: &State, gw: &Arc<Gateway>, c: &Channel) {
 
 /// After bot `name` is created: imports its `[[telegram.bot]]`, if the
 /// config has one not imported yet, and starts it.
-#[cfg(feature = "telegram")]
 pub(super) fn bot_created(st: &State, name: &str) {
     let (Some(t), Some(gw)) = (&st.cfg.telegram, &st.telegram) else {
         return;
@@ -224,12 +200,8 @@ pub(super) fn bot_created(st: &State, name: &str) {
     }
 }
 
-#[cfg(not(feature = "telegram"))]
-pub(super) fn bot_created(_: &State, _: &str) {}
-
 /// After bot `name` is archived or unarchived: its Telegram poller follows
 /// its channel's state (a disabled channel stops, a re-enabled one starts).
-#[cfg(feature = "telegram")]
 pub(super) fn bot_archived(st: &State, name: &str) {
     let Some(gw) = &st.telegram else {
         return;
@@ -244,9 +216,6 @@ pub(super) fn bot_archived(st: &State, name: &str) {
         }
     }
 }
-
-#[cfg(not(feature = "telegram"))]
-pub(super) fn bot_archived(_: &State, _: &str) {}
 
 // ---------------------------------------------------------------------------
 // Routes.
@@ -366,7 +335,6 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 }
                 removed
             };
-            #[cfg(feature = "telegram")]
             if let Some(gw) = &st.telegram {
                 gw.set_owner(None);
             }
@@ -390,7 +358,6 @@ fn channel_of(st: &State, bot: &str, kind: &str) -> Result<Channel> {
 }
 
 /// What `getMe` and `getWebhookInfo` say about a token.
-#[cfg(feature = "telegram")]
 struct Checked {
     id: String,
     username: Option<String>,
@@ -399,7 +366,6 @@ struct Checked {
 /// Checks a token against Telegram: `getMe` must answer (400 invalid
 /// token), and no webhook may be set (409) unless `take_over`, which
 /// deletes it. The token never appears in an error.
-#[cfg(feature = "telegram")]
 fn check(st: &State, token: &str, take_over: bool) -> Result<Checked> {
     channels::check_token(token).map_err(|e| bad(format!("{e:#}")))?;
     let api = telegram::Api::new(&super::channel_api::api_base(&st.cfg), token, 0);
@@ -440,13 +406,7 @@ fn pair_url(username: Option<&str>, code: &str) -> String {
     )
 }
 
-#[cfg(not(feature = "telegram"))]
-fn connect(_: &State, _: &str, _: Connect, _: Actor) -> Result<Response> {
-    Err(conflict(super::NO_TELEGRAM))
-}
-
 /// `PUT /api/bots/{n}/channels/telegram`.
-#[cfg(feature = "telegram")]
 fn connect(st: &State, name: &str, b: Connect, actor: Actor) -> Result<Response> {
     let gw = st
         .telegram
@@ -549,14 +509,8 @@ fn connect(st: &State, name: &str, b: Connect, actor: Actor) -> Result<Response>
     ok(201, &out)
 }
 
-#[cfg(not(feature = "telegram"))]
-fn patch(_: &State, _: &str, _: Patch, _: Actor) -> Result<Response> {
-    Err(conflict(super::NO_TELEGRAM))
-}
-
 /// `PATCH /api/bots/{n}/channels/telegram`: enable or disable, the ops
 /// flag, options, or a new token; restarts only that channel's poller.
-#[cfg(feature = "telegram")]
 fn patch(st: &State, name: &str, b: Patch, actor: Actor) -> Result<Response> {
     let gw = st
         .telegram
@@ -708,7 +662,6 @@ fn repair(st: &State, name: &str, actor: Actor) -> Result<Response> {
 /// the channel, its secret and pairings; message history stays.
 fn remove(st: &State, name: &str, actor: Actor) -> Result<Response> {
     let c = channel_of(st, name, TELEGRAM)?;
-    #[cfg(feature = "telegram")]
     if let Some(gw) = &st.telegram {
         gw.stop_channel(c.id);
     }

@@ -1,6 +1,6 @@
 //! axe's HTTP server (`axe server`): the API, the read-session sign-in, the
 //! embedded dashboard and the node protocol's server side, over axe-core. It
-//! implements `core::Axe` for the Telegram gateway (feature `telegram`) and
+//! implements `core::Axe` for the Telegram gateway (axe-telegram) and
 //! hosts it; it names no node or CLI code.
 
 // The core modules the server uses, at the root so `crate::db` and the like
@@ -11,10 +11,8 @@ use axe_core::{
     remote, repo, routine, rule, run_meta, runtime, runtime_config, schedule, sealed, service,
     setup, subscription, tunnel, tunnel_wire, url, usage, version,
 };
-#[cfg(feature = "telegram")]
 use axe_telegram::telegram;
 
 pub mod login;
 pub mod server;
-#[cfg(feature = "embed-ui")]
 pub mod web;

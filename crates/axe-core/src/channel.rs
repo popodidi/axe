@@ -1,6 +1,6 @@
 //! The bot message channel: stored messages and the limits and helpers that
 //! the CLI and the server use with or without a channel gateway. Today's one
-//! gateway is Telegram (`telegram.rs`, cargo feature `telegram`); messages are
+//! gateway is Telegram (`telegram.rs`, crate `axe-telegram`); messages are
 //! stored with `channel = 'telegram'`.
 
 use anyhow::{bail, Context, Result};

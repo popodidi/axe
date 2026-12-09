@@ -29,13 +29,15 @@ screenshots use synthetic fixtures only.
 
 ## Embedded in the server
 
-`npm run build` writes a static export to `web/out`. Building the crate with
-the `embed-ui` feature embeds it (`crates/axe-server/src/web.rs`) and `axe server`
-serves it at `/`:
+`npm run build` writes a static export to `web/out`. Building the crate after
+it embeds it (`crates/axe-server/src/web.rs`) and `axe server` serves it at
+`/`; a build without `web/out` answers `/` with "axe portal not built". A
+binary built before `web/out` existed does not re-embed on its own: touch
+`crates/axe-server/src/web.rs` (or `cargo clean -p axe-server`) first.
 
 ```sh
 (cd web && npm ci && npm run build)
-cargo build --release --features embed-ui
+cargo build --release
 ```
 
 The embedded page reads the server that serves it. A standalone build points

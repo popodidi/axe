@@ -1,5 +1,5 @@
-//! `embed-ui`: `axe server` serves the built dashboard next to the API.
-#![cfg(feature = "embed-ui")]
+//! `axe server` serves the built dashboard next to the API when `web/out`
+//! was built before the binary; without it, `/` says the portal is not built.
 
 mod common;
 
@@ -22,8 +22,36 @@ fn fetch(req: ureq::Request) -> (u16, String, String) {
     (status, mime, r.into_string().unwrap())
 }
 
+/// Whether `web/out` (the dashboard's static export) exists, so the binary
+/// under test embeds it.
+fn built() -> bool {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../web/out/index.html")
+        .exists()
+}
+
+#[test]
+fn root_says_the_portal_is_not_built_without_web_out() {
+    if built() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let (status, mime, body) = get(&srv, "/");
+    assert_eq!(status, 404);
+    assert!(mime.starts_with("text/plain"), "{mime}");
+    assert_eq!(body.lines().count(), 1, "{body}");
+    assert!(body.starts_with("axe portal not built"), "{body}");
+    // The API is unchanged.
+    let (status, _, body) = get(&srv, "/api/tasks");
+    assert_eq!((status, body.as_str()), (200, "[]"));
+}
+
 #[test]
 fn server_serves_the_dashboard_at_root() {
+    if !built() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
 
