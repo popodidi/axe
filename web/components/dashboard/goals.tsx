@@ -177,7 +177,8 @@ export function GoalPane({
         get<GoalDetail>(path, signal),
         get<GoalEvent[]>(`${path}/events?trajectory=1&limit=${TRAJECTORY_LIMIT}`, signal),
       ]);
-      return { goal, trajectory };
+      // The route returns the latest events oldest first; show newest first.
+      return { goal, trajectory: trajectory.reverse() };
     },
     `${base} ${name}`,
     revision,
