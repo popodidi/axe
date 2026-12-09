@@ -1,4 +1,3 @@
-#![cfg(feature = "telegram")]
 //! Telegram gateway against a stub Bot API server: the sender filter, buttons,
 //! group hygiene, the outbound allowlist and queue, offsets and dedupe,
 //! file limits, burst debounce, owner commands, acknowledgement, read

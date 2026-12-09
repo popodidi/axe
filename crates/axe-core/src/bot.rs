@@ -1514,7 +1514,7 @@ pub fn next_wake_uses(
     let row: Option<(i64, String, String)> = conn
         .query_row(
             "SELECT id, actor, uses FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL
-               AND due_at<=?2 AND uses IS NOT NULL ORDER BY due_at, id LIMIT 1",
+               AND due_at<=?2 AND uses IS NOT NULL ORDER BY julianday(due_at), id LIMIT 1",
             params![bot_id, ts(now)],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -1840,9 +1840,6 @@ pub struct Wake {
     pub uses: Option<Vec<String>>,
 }
 
-/// Wakes by due time, then id. Due times mix whole seconds (`…:19Z`) and
-/// milliseconds (`…:19.500Z`, a message's quiet window), which sort wrong as
-/// text ('.' < 'Z'), so they are ordered as times.
 fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Result<Vec<Wake>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT w.id, w.kind, w.body, w.due_at, w.created_at, w.actor, w.run_id, w.delivered_via,
@@ -2574,7 +2571,7 @@ pub fn inbox(
     let ids: Vec<i64> = tx
         .prepare(&format!(
             "SELECT id FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL{due}{held}
-             ORDER BY due_at, id"
+             ORDER BY julianday(due_at), id"
         ))?
         .query_map(params![b.id, ts(now)], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;

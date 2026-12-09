@@ -8,15 +8,9 @@ license.workspace = true
 repository.workspace = true
 readme = "../../README.md"
 
-[features]
-# The Telegram gateway for bots (`[telegram]` in the server config).
-telegram = ["dep:axe-telegram"]
-# Serves the built dashboard (`web/out`, build it first) at `/`.
-embed-ui = ["dep:rust-embed"]
-
 [dependencies]
 axe-core.workspace = true
-axe-telegram = { workspace = true, optional = true }
+axe-telegram.workspace = true
 anyhow.workspace = true
 chrono-tz.workspace = true
 rusqlite.workspace = true
@@ -28,7 +22,7 @@ base64.workspace = true
 time.workspace = true
 uuid.workspace = true
 tungstenite.workspace = true
-rust-embed = { workspace = true, optional = true }
+rust-embed.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

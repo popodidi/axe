@@ -58,11 +58,11 @@ cargo install --locked --git https://github.com/popodidi/axe axe-os   # binary `
 The crate is `axe-os`; the binary and the library are `axe`. It sits on the
 workspace's lower layers: `axe-core` (primitives, storage, actions),
 `axe-telegram` (the gateway), `axe-node` (the node) and `axe-server` (the
-HTTP server); `axe-os` itself is the CLI. Cargo features (`crates/axe/Cargo.toml`):
-`telegram` (default on) adds the Telegram gateway
-for bots; `embed-ui` serves the dashboard from `web/` at `/` (build `web/`
-first, see [web/README.md](web/README.md)); `ts` generates the dashboard's
-TypeScript API types.
+HTTP server); `axe-os` itself is the CLI. `axe server` serves the dashboard
+built from `web/` at `/` when `web/out` exists at build time (build `web/`
+first, see [web/README.md](web/README.md); without it `/` says the portal is
+not built). The Cargo feature `ts` (`crates/axe/Cargo.toml`) generates the
+dashboard's TypeScript API types.
 
 Releases (`.github/workflows/release.yml`) publish a server image, Linux
 x86_64 and macOS arm64 binary tarballs and the `skills/axe` tarball from a

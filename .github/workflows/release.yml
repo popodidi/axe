@@ -9,8 +9,8 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 # - axe-skills-<tag>.tar.gz: skills/axe
 # - install.sh, the one-line installer (releases/latest/download/install.sh)
 # - a .sha256 file per asset and SHA256SUMS
-# The `gate` job first runs ci.yml in full on GitHub-hosted runners (feature
-# variants, embed-ui, web); nothing is built or published unless it passes,
+# The `gate` job first runs ci.yml in full on GitHub-hosted runners (Rust
+# checks with the dashboard embedded, web); nothing is built or published unless it passes,
 # and nothing is published unless the tagged commit is on main. Each binary
 # embeds skills/axe (`axe skill install`); `axe upgrade` downloads the binary
 # tarball for its platform and checks it against `<asset>.sha256`.
@@ -50,8 +50,8 @@ jobs:
     with:
       full: true
 
-  # The macOS arm64 binary, with the dashboard embedded (embed-ui, as the
-  # Linux image's Dockerfile builds it). Packaged and published by the release
+  # The macOS arm64 binary, with the dashboard embedded (web/out built first,
+  # as the Linux image's Dockerfile does). Packaged and published by the release
   # job with the other assets.
   macos:
     needs: gate
@@ -70,7 +70,7 @@ jobs:
       - name: Build
         env:
           AXE_GIT_COMMIT: ${{ github.sha }}
-        run: cargo build --release --locked -p axe-os --features embed-ui
+        run: cargo build --release --locked -p axe-os
       - name: Check the binary
         run: |
           set -euo pipefail

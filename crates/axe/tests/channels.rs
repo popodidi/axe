@@ -1,4 +1,3 @@
-#![cfg(feature = "telegram")]
 //! API-managed Telegram channels against a stub Bot API (store doc
 //! harvis/docs/decisions/axe-channels-and-cloud-login.md, section 3.4):
 //! connect, owner pairing, disable/enable, token rotation and removal with

@@ -4,30 +4,21 @@
 `scope` (ci.yml) writes `ui=true|false` to $GITHUB_OUTPUT (stdout without it).
 
 A pull request sets `ui` when `web/` or the dashboard-serving Rust code changed
-(`web.rs`, `tests/embed_ui.rs`, or a Rust file mentioning
-`feature = "embed-ui"` before or after the change). Changes to the build or to
+(`web.rs`, `tests/embed_ui.rs`). Changes to the build or to
 CI (`Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain*`, `.github/`,
 `scripts/ci_*`) set it too. Any other event sets it: the release gate
 (ci.yml with `full: true`) runs everything without asking.
 """
 
 import os
-import re
 import subprocess
 import sys
 
-EMBED_UI_CFG = re.compile(r'feature\s*=\s*"embed-ui"')
 UI_RUST = {'crates/axe-server/src/web.rs', 'crates/axe/tests/embed_ui.rs'}
 
 
 def git(*args):
     return subprocess.run(('git',) + args, check=True, capture_output=True, text=True).stdout
-
-
-def blob(rev, path):
-    """The file at `rev`, or '' when it does not exist there."""
-    done = subprocess.run(('git', 'show', f'{rev}:{path}'), capture_output=True, text=True)
-    return done.stdout if done.returncode == 0 else ''
 
 
 def runs_everything(path):
@@ -36,14 +27,9 @@ def runs_everything(path):
             or path.startswith('.github/') or path.startswith('scripts/ci_'))
 
 
-def needs_ui(paths, versions):
-    """Whether a pull request changing `paths` needs the web job; `versions(path)` yields its texts."""
-    for path in paths:
-        if runs_everything(path) or path.startswith('web/') or path in UI_RUST:
-            return True
-        if path.endswith('.rs') and any(EMBED_UI_CFG.search(t) for t in versions(path)):
-            return True
-    return False
+def needs_ui(paths):
+    """Whether a pull request changing `paths` needs the web job."""
+    return any(runs_everything(p) or p.startswith('web/') or p in UI_RUST for p in paths)
 
 
 def pull_request_ui():
@@ -53,7 +39,7 @@ def pull_request_ui():
     print(f'{len(paths)} changed file(s) against {base[:12]}:')
     for path in paths:
         print(f'  {path}')
-    return needs_ui(paths, lambda path: (blob(base, path), blob('HEAD', path)))
+    return needs_ui(paths)
 
 
 def scope():

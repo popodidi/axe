@@ -2,7 +2,7 @@
 //! runs every role from one binary. The layers below it are re-exported at
 //! the root, so `axe::db`, `axe::server`, `crate::bot` and the like name one
 //! module wherever they are used: axe-core (primitives, storage, actions),
-//! axe-node, axe-server and, with the `telegram` feature, axe-telegram.
+//! axe-node, axe-server and axe-telegram.
 pub use axe_core::{
     activity, admission, ask, attention, blob, blob_refs, board, bot, bot_archive, channel,
     channels, client, config, core, db, doc, failure, flow, form, goal, goal_board, harness,
@@ -15,10 +15,8 @@ pub use axe_node::{
     agent_proc, context, dispatch, node_link, run_log, run_workspace, task_inbox, workspace,
     worktree,
 };
-#[cfg(feature = "embed-ui")]
 pub use axe_server::web;
 pub use axe_server::{login, server};
-#[cfg(feature = "telegram")]
 pub use axe_telegram::{telegram, tg_board};
 
 pub mod cli;
