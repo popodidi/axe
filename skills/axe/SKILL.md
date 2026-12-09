@@ -131,7 +131,9 @@ Node task sessions cannot approve their own task.
 Bots are a separate primitive with their own commands under `axe bot`
 (and `axe bot tg` for the Telegram gateway); see `axe bot --help` and
 `axe bot tg --help`. A bot follows a task with `axe bot watch <task>`, or all
-tasks it owns with `axe bot subscribe --owned-wake done,escalated`. Service and
+tasks it owns with `axe bot subscribe --owned-wake done,escalated`; `axe bot
+subscribe --label L` follows the tasks, routines and services carrying label
+`L` (`--all` everything; `--project` is a deprecated alias of `--label`). Service and
 routine events use the same commands: `axe bot subscribe --service NAME
 --wake started,stopped,failed,crash_loop,run_finished` or `--routine ID --wake
 fired,failed` (`--all-services`, `--all-routines`; `unsubscribe` takes the

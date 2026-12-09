@@ -138,9 +138,13 @@ fn uses(tx: &Transaction, name: &str) -> Result<BTreeMap<String, usize>> {
         ("bots", "SELECT COUNT(*) FROM bots WHERE project=?1"),
         (
             "bot_subscriptions",
-            "SELECT COUNT(*) FROM bot_subscriptions WHERE project=?1",
+            "SELECT COUNT(*) FROM bot_subscriptions WHERE target_kind='label' AND target_id=?1",
         ),
-        ("bot_feed", "SELECT COUNT(*) FROM bot_feed WHERE project=?1"),
+        (
+            "bot_feed",
+            "SELECT COUNT(*) FROM bot_feed WHERE EXISTS
+             (SELECT 1 FROM json_each(bot_feed.labels) WHERE value=?1)",
+        ),
         ("goals", "SELECT COUNT(*) FROM goals WHERE project=?1"),
         (
             "bots.labels",
@@ -269,14 +273,13 @@ pub fn rename(
     for sql in [
         "UPDATE tasks SET project=?2 WHERE project=?1",
         "UPDATE runs SET project=?2 WHERE project=?1",
-        "UPDATE bot_subscriptions SET project=?2 WHERE project=?1",
-        "UPDATE bot_feed SET project=?2 WHERE project=?1",
+        "UPDATE bot_subscriptions SET target_id=?2 WHERE target_kind='label' AND target_id=?1",
     ] {
         tx.execute(sql, params![from, to])?;
     }
     // The label, wherever a list holds it: tasks, and bots, goals and
-    // services (v32).
-    for table in ["tasks", "bots", "goals", "services"] {
+    // services (v32), and the bot feed's snapshots (v34).
+    for table in ["tasks", "bots", "goals", "services", "bot_feed"] {
         let labelled: Vec<(i64, String)> = tx
             .prepare(&LABELLED.replace("tasks", table))?
             .query_map([from], |r| Ok((r.get(0)?, r.get(1)?)))?

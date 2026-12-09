@@ -34,7 +34,6 @@ use crate::bot::{self, epoch_of};
 use crate::channel::{bot_id, get_message};
 use crate::db::Actor;
 use crate::goal_board::{self, GoalLine};
-use crate::subscription::ALL_PROJECTS;
 
 /// The board tables (schema v26, `db::open`). `board_views.keyboard` is
 /// unused: the pin's buttons were removed (kept to avoid a schema change).
@@ -297,22 +296,28 @@ pub struct CardNeed {
     pub since: i64,
 }
 
-/// The bot's subscribed projects: (every project, the named ones).
-pub(crate) fn projects(conn: &Connection, bot: i64) -> Result<(bool, Vec<String>)> {
-    let projects: Vec<String> = conn
-        .prepare(
-            "SELECT project FROM bot_subscriptions WHERE bot_id=?1 AND project NOT LIKE '#%'
-          AND project NOT LIKE 'service:%' AND project NOT LIKE 'routine:%'",
-        )?
-        .query_map([bot], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok((projects.iter().any(|p| p == ALL_PROJECTS), projects))
+/// Whether bot `bot` follows an escalated task: it subscribes to all, to
+/// one of the task's labels (its project counts as one), or watches it.
+fn follows(conn: &Connection, bot: i64, task: &Escalated) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_subscriptions WHERE bot_id=?1 AND (target_kind='all'
+           OR (target_kind='task' AND target_id=?2)
+           OR (target_kind='label' AND target_id IN (SELECT value FROM json_each(?3)))))",
+        params![
+            bot,
+            task.id.to_string(),
+            serde_json::json!(task.labels).to_string()
+        ],
+        |r| r.get(0),
+    )?)
 }
 
 /// An escalated task, in any project.
 struct Escalated {
     id: i64,
     project: String,
+    /// The task's project, then its labels.
+    labels: Vec<String>,
     title: String,
     /// When it was escalated (epoch seconds).
     since: i64,
@@ -325,7 +330,7 @@ fn escalated_tasks(conn: &Connection) -> Result<Vec<Escalated>> {
         "SELECT t.id, t.project, t.title, t.updated_at,
                 (SELECT MAX(e.at) FROM events e WHERE e.task_id=t.id
                    AND e.kind='state' AND e.to_value='escalated'),
-                t.owner
+                t.owner, t.labels
          FROM tasks t WHERE t.state='escalated' ORDER BY t.id",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -336,11 +341,12 @@ fn escalated_tasks(conn: &Connection) -> Result<Vec<Escalated>> {
             r.get::<_, String>(3)?,
             r.get::<_, Option<String>>(4)?,
             r.get::<_, Option<String>>(5)?,
+            r.get::<_, Option<String>>(6)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, project, title, updated, escalated, owner) = row?;
+        let (id, project, title, updated, escalated, owner, labels) = row?;
         let since = escalated
             .as_deref()
             .and_then(epoch_of)
@@ -348,6 +354,7 @@ fn escalated_tasks(conn: &Connection) -> Result<Vec<Escalated>> {
             .unwrap_or(0);
         out.push(Escalated {
             id,
+            labels: crate::subscription::label_list(Some(&project), labels.as_deref()),
             project,
             title,
             since,
@@ -357,26 +364,17 @@ fn escalated_tasks(conn: &Connection) -> Result<Vec<Escalated>> {
     Ok(out)
 }
 
-/// The one bot woken to post the card of an escalated task: its owner bot (`owner` is `bot:<name>`, renames followed), else
-/// the bot whose home project is the task's (an unarchived one first, an active one next, then the
-/// oldest). `None`: neither exists, and every bot subscribed to the project
-/// gets it.
-fn card_bot(conn: &Connection, owner: Option<&str>, project: &str) -> Result<Option<i64>> {
+/// The one bot woken to post the card of an escalated task: its owner bot
+/// (`owner` is `bot:<name>`, renames followed). `None`: it has none, and every
+/// bot following the task ([`follows`]) gets it; with no such bot, the task
+/// waits for the owner directly.
+fn card_bot(conn: &Connection, owner: Option<&str>) -> Result<Option<i64>> {
     if let Some(name) = owner.and_then(|o| o.strip_prefix("bot:")) {
         if let Some(name) = bot::bound_name(conn, name)? {
             return Ok(Some(bot_id(conn, &name)?));
         }
     }
-    Ok(conn
-        .query_row(
-            "SELECT id FROM bots b WHERE project=?1 ORDER BY
-               (SELECT e.kind='archive' FROM bot_events e WHERE e.bot_id=b.id
-                  AND e.kind IN ('archive','unarchive') ORDER BY e.id DESC LIMIT 1) IS 1,
-               state!='active', id LIMIT 1",
-            [project],
-            |r| r.get(0),
-        )
-        .optional()?)
+    Ok(None)
 }
 
 /// SQL condition on `bot_messages` for an open card.
@@ -434,12 +432,11 @@ fn first_line(text: &str, flags: &serde_json::Value) -> String {
 /// oldest first.
 pub fn card_needs(conn: &Connection, name: &str) -> Result<Vec<CardNeed>> {
     let b = bot::get(conn, name)?;
-    let (all, projects) = projects(conn, b.id)?;
     let mut out = Vec::new();
     for e in escalated_tasks(conn)? {
-        let mine = match card_bot(conn, e.owner.as_deref(), &e.project)? {
+        let mine = match card_bot(conn, e.owner.as_deref())? {
             Some(id) => id == b.id,
-            None => all || projects.contains(&e.project),
+            None => follows(conn, b.id, &e)?,
         };
         if !mine {
             continue;
@@ -1351,17 +1348,14 @@ pub fn convert(conn: &mut Connection, now: i64) -> Result<usize> {
                 Ok(f["task"].as_i64())
             })
             .collect::<Result<_>>()?;
-        let (all, projects) = projects(&tx, *b)?;
-        if all || !projects.is_empty() {
-            for t in escalated_tasks(&tx)? {
-                if (all || projects.contains(&t.project)) && !card_tasks.contains(&Some(t.id)) {
-                    derived.push((
-                        format!("task:{}", t.id),
-                        None,
-                        short(&t.title),
-                        bot::ts(t.since),
-                    ));
-                }
+        for t in escalated_tasks(&tx)? {
+            if follows(&tx, *b, &t)? && !card_tasks.contains(&Some(t.id)) {
+                derived.push((
+                    format!("task:{}", t.id),
+                    None,
+                    short(&t.title),
+                    bot::ts(t.since),
+                ));
             }
         }
         for (c, task) in cards.iter().zip(&card_tasks) {

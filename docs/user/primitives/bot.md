@@ -26,7 +26,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot inbox --take --hook pre-tool --format codex` | Run by a live run's hooks, never by hand: `--hook pre-tool`, `post-tool` or `stop`, `--format claude` (default), `codex`, `agy` (Antigravity) or `text` (the message alone, for the OpenCode plugin and the Pi extension); delivers new owner messages mid-run (see below) |
 | `axe bot schedule add SCHEDULE --bot NAME --cron … --objective … --why …` | A recurring wake |
 | `axe bot wake NAME --now --note TEXT --use codex:gpt-5:high` / `axe bot schedule set SCHEDULE --bot NAME --use … --why …` | Run that wake (or each firing) on a harness, model and effort; it lifts the bot's primary for that run, and the bot's rule entries follow as fallbacks (`--no-use` on `set` clears it) |
-| `axe bot subscribe NAME --why …` / `axe bot watch ID --bot NAME --why …` | Wake on task, service or routine events, or on one task |
+| `axe bot subscribe NAME --why …` / `axe bot watch ID --bot NAME --why …` | Wake on task, service or routine events, or on one task: `--label L` follows the tasks, routines and services carrying label `L` (a task's project counts as one of its labels; `--project` is a deprecated alias), `--all` everything, `--service NAME` / `--routine ID` one (`--all-services`, `--all-routines`) |
 | `axe bot show NAME` / `axe bot log NAME` / `axe bot show NAME --notes` | State, history, notebook |
 | `axe bot board show` | What the owner should see (`--bot NAME`) |
 | `axe bot set NAME --notes-file F --why …` | Replace its notebook (12 KiB cap; over it is refused; `--notes-file -` reads stdin) |

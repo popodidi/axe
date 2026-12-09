@@ -103,8 +103,9 @@ below. You run as one continuous session that axe resumes on every wake.
 
 ## Task-event subscriptions
 - `axe bot subscribe` / `unsubscribe` / `subscriptions` manage which task
-  events reach you, per project (and service and routine events, see
-  Services). Record each change with `--why`.
+  events reach you, per label (`--label L`: tasks, routines and services
+  carrying it; a task's project counts as a label), and service and routine
+  events (see Services). Record each change with `--why`.
 - To follow a task instead of re-checking it with self-wakes: tasks you own
   wake you via `axe bot subscribe --owned-wake done,escalated`; for any other
   task, `axe bot watch <task>` (`unwatch`; dropped once it is done).

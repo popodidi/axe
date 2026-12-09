@@ -381,25 +381,29 @@ fn routines_subscribe_their_owning_bot_to_failures_and_wake_on_them() {
 }
 
 #[test]
-fn service_rows_are_not_projects() {
+fn service_rows_are_not_labels() {
     let (_d, mut c) = rig();
-    assert!(sub::subscribe(
+    // Targets are typed: a label that looks like a pre-v34 service key is a
+    // label, not the service.
+    let odd = sub::subscribe(
         &mut c,
         &who(),
         "b",
         &Change {
-            project: Some("service:1".into()),
+            label: Some("service:1".into()),
             ..Change::default()
         },
         "x",
-        epoch()
+        epoch(),
     )
-    .is_err());
+    .unwrap();
+    assert_eq!((odd.target_kind.as_str(), odd.service), ("label", None));
+    sub::unsubscribe(&mut c, &who(), "b", Some("service:1"), "x").unwrap();
     // A task-event subscription and the service default live side by side.
     sub::subscribe(&mut c, &who(), "b", &Change::default(), "tasks", epoch()).unwrap();
     let subs = sub::list(&c, "b").unwrap();
     assert_eq!(subs.len(), 2);
-    assert_eq!(subs[0].project, "a");
+    assert_eq!(subs[0].label.as_deref(), Some("a"));
     assert!(subs[1].service.is_some());
     crash(&mut c);
     let run = claim(&mut c, "b", epoch() + PAST_BATCH).unwrap();

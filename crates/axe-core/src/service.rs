@@ -834,10 +834,9 @@ pub fn declare(
            updated_at=excluded.updated_at, schedule=excluded.schedule, tunnel=excluded.tunnel",
         params![bot_id, owner, name, new.command, new.cwd, env, new.restart, now, schedule, new.tunnel],
     )?;
-    let (id, _) = ids(&tx, name)?.expect("service just written");
     if let Some(b) = &b {
         if old.is_none() || moved {
-            crate::subscription::default_service(&tx, actor, b.id, id)?;
+            crate::subscription::default_service(&tx, actor, b.id, name)?;
         }
     }
     let action = if old.is_some() { "update" } else { "add" };
@@ -1019,12 +1018,7 @@ pub fn remove(conn: &mut Connection, actor: &Actor, name: &str) -> Result<Servic
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let s = get(&tx, name)?;
     let (id, bot_id) = ids(&tx, name)?.expect("service exists");
-    crate::subscription::drop_source(
-        &tx,
-        actor,
-        &format!("{}{id}", crate::subscription::SERVICE_PREFIX),
-        "service removed",
-    )?;
+    crate::subscription::drop_source(&tx, actor, "service", &s.name, "service removed")?;
     if let Some(t) = &s.tunnel_id {
         crate::tunnel::close_in_tx(&tx, actor, t, "service removed")?;
     }

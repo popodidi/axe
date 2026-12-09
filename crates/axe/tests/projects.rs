@@ -70,15 +70,17 @@ fn fixture(dir: &std::path::Path) -> (Connection, Store, i64) {
     for p in ["old", "keep"] {
         exec(
             &c,
-            "INSERT INTO bot_subscriptions (bot_id, project, wake_events, ride_events,
-             batch_seconds, created_at, updated_at) VALUES (?1, ?2, '[]', '[]', 300, ?3, ?3)",
+            "INSERT INTO bot_subscriptions (bot_id, target_kind, target_id, wake_events,
+             ride_events, batch_seconds, created_at, updated_at)
+             VALUES (?1, 'label', ?2, '[]', '[]', 300, ?3, ?3)",
             params![bot, p, NOW],
         );
     }
     exec(
         &c,
-        "INSERT INTO bot_feed (bot_id, event_id, project, task_id, event, title, mode, at)
-         VALUES (?1, 1, 'old', ?2, 'new', 't', 'ride', ?3)",
+        "INSERT INTO bot_feed (bot_id, event_id, source_kind, source_id, labels, task_id, event,
+           title, mode, at)
+         VALUES (?1, 1, 'task', ?2, '[\"old\"]', ?2, 'new', 't', 'ride', ?3)",
         params![bot, t1, NOW],
     );
     exec(
@@ -166,8 +168,8 @@ fn left(c: &Connection, name: &str) -> i64 {
         + q("SELECT COUNT(*) FROM tasks WHERE labels LIKE '%\"' || ?1 || '\"%'")
         + q("SELECT COUNT(*) FROM runs WHERE project=?1")
         + q("SELECT COUNT(*) FROM bots WHERE project=?1")
-        + q("SELECT COUNT(*) FROM bot_subscriptions WHERE project=?1")
-        + q("SELECT COUNT(*) FROM bot_feed WHERE project=?1")
+        + q("SELECT COUNT(*) FROM bot_subscriptions WHERE target_kind='label' AND target_id=?1")
+        + q("SELECT COUNT(*) FROM bot_feed WHERE labels LIKE '%\"' || ?1 || '\"%'")
         + q("SELECT COUNT(*) FROM goals WHERE project=?1")
         + q("SELECT COUNT(*) FROM routines WHERE config LIKE '%\"' || ?1 || '\"%'")
         + q("SELECT COUNT(*) FROM routine_occurrences WHERE snapshot LIKE '%\"' || ?1 || '\"%'")
@@ -219,7 +221,7 @@ fn rename_moves_every_keyed_row_and_the_docs() {
     assert_eq!(
         n(
             &c,
-            "SELECT COUNT(*) FROM bot_subscriptions WHERE project='keep'"
+            "SELECT COUNT(*) FROM bot_subscriptions WHERE target_id='keep'"
         ),
         1
     );

@@ -76,7 +76,7 @@ const CHANNEL_ALLOWLIST: &[(&str, &str, usize)] = &[
     ("telegram.rs", "sql", 0),
     ("telegram.rs", "conn", 0),
     ("owner_views.rs", "sql", 1),
-    ("board.rs", "sql", 64),
+    ("board.rs", "sql", 61),
     ("channel.rs", "sql", 42),
     ("server.rs", "sql", 1),
     ("server.rs", "bot_write", 1),

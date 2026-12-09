@@ -202,13 +202,23 @@ the transaction that writes the task event, so nothing lags or replays.
 Following single tasks (2026-11-13) extends the same path: events on tasks a
 bot owns (`--owned-wake`) or watches (`axe bot watch`) wake it on a 1m batch,
 so it need not subscribe to a whole project's `done` or poll with self-wakes.
-A watch is a `bot_subscriptions` row keyed `#<task>` (`subscription.rs`).
-Service and routine events (2026-11-25, owner msgs #4022/#4028) take the same
-path on rows keyed `service:<id>` / `routine:<id>` (or `*`), wake events only:
+A watch is a `bot_subscriptions` row with target `task <id>`
+(`subscription.rs`). Service and routine events (2026-11-25, owner msgs
+#4022/#4028) take the same path on rows with target `service <name>` /
+`routine <id>` (or `*`), wake events only:
 a service's from the change between two node reports
 (`service::events`), a routine's from the tasks it creates (`fired`) and their
 escalation (`failed`). A new service, and a new routine owned by a bot,
 subscribe the owning bot to failures only; removal or archival drops the rows.
+Typed targets (2026-12-09, schema v34, design
+`harvis/docs/decisions/axe-project-model.md`) replaced the overloaded
+`project` key: a row's `(target_kind, target_id)` is `label <l>`, `all *`,
+`task <id>`, `service <name|*>` or `routine <id|*>`. A label row follows the
+tasks, routines and services carrying the label (a task's project counts as
+one until the project noun is retired); a label or all row hears service and
+routine events its wake list names. An escalated task's card goes to its
+owner bot, else to every bot following it by label, all or watch, else to
+the owner directly; a bot's home project no longer routes it.
 
 ## Telegram and security
 

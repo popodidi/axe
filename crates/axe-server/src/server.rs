@@ -5063,7 +5063,11 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
     }
     #[derive(Deserialize)]
     struct UnsubscribeBody {
+        label: Option<String>,
+        /// Deprecated name of `label`.
         project: Option<String>,
+        #[serde(default)]
+        all: bool,
         task: Option<i64>,
         service: Option<String>,
         routine: Option<String>,
@@ -5191,7 +5195,8 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             let target = match (&b.service, &b.routine) {
                 (Some(s), _) => subscription::Target::Service(s),
                 (_, Some(r)) => subscription::Target::Routine(r),
-                _ => subscription::Target::Project(b.project.as_deref()),
+                _ if b.all => subscription::Target::All,
+                _ => subscription::Target::Label(b.label.as_deref().or(b.project.as_deref())),
             };
             match b.task {
                 Some(task) => {

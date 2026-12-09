@@ -343,7 +343,8 @@ pub fn change(conn: &mut Connection, actor: &Actor, id: i64, action: &str, now: 
         crate::subscription::drop_source(
             &tx,
             actor,
-            &format!("{}{id}", crate::subscription::ROUTINE_PREFIX),
+            "routine",
+            &id.to_string(),
             "routine archived",
         )?;
     }

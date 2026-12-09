@@ -2987,16 +2987,24 @@ enum BotCmd {
     Archive { name: String },
     /// Undo `bot archive`: turn back on what archiving turned off
     Unarchive { name: String },
-    /// Create or change a task-event subscription (defaults on creation:
-    /// wake on escalated, new and done ride along, batch 5m), or a service or
-    /// routine one (`--service`, `--routine`; default: wake on failures, batch 1m)
+    /// Create or change a label subscription (defaults on creation: wake on
+    /// escalated, new and done ride along, batch 5m), or a service or routine
+    /// one (`--service`, `--routine`; default: wake on failures, batch 1m)
     Subscribe {
         #[arg(env = "AXE_BOT")]
         name: String,
-        /// Project to watch (default: the bot's own project)
-        #[arg(long, conflicts_with_all = ["all_projects", "service", "all_services", "routine", "all_routines"])]
+        /// Label to follow: tasks, routines and services carrying it (a
+        /// task's project counts as a label; default: the bot's own project)
+        #[arg(long, conflicts_with_all = ["project", "all", "all_projects", "service", "all_services", "routine", "all_routines"])]
+        label: Option<String>,
+        /// Deprecated: same as --label
+        #[arg(long, conflicts_with_all = ["all", "all_projects", "service", "all_services", "routine", "all_routines"])]
         project: Option<String>,
-        /// Watch every project
+        /// Follow everything: every task, and every routine and service for
+        /// the routine and service events in --wake
+        #[arg(long, conflicts_with_all = ["all_projects", "service", "all_services", "routine", "all_routines"])]
+        all: bool,
+        /// Deprecated: same as --all
         #[arg(long, conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
         all_projects: bool,
         /// A service's events instead: its NAME (BOT/NAME also names a bot's own).
@@ -3015,16 +3023,16 @@ enum BotCmd {
         #[arg(long)]
         all_routines: bool,
         /// Events that wake the bot, comma separated: new, pending, blocked,
-        /// escalated, done (or the service and routine events above). "" for
-        /// none
+        /// escalated, done (or the service and routine events above, which a
+        /// label or --all subscription also takes). "" for none
         #[arg(long)]
         wake: Option<String>,
         /// Events that only ride along on the next run; same names. "" for
         /// none. Task events only
         #[arg(long)]
         ride: Option<String>,
-        /// Events on tasks this bot owns (`--owner bot:NAME`) in the project
-        /// that wake it within 1m; same names. "" for none
+        /// Events on tasks this bot owns (`--owner bot:NAME`) with the label
+        /// that wake it within 1m; task event names. "" for none
         #[arg(long)]
         owned_wake: Option<String>,
         /// Batch period for wake events (1m to 24h), e.g. 5m
@@ -3033,14 +3041,20 @@ enum BotCmd {
         #[arg(long)]
         why: String,
     },
-    /// Remove a task-event, service or routine subscription
+    /// Remove a label, service or routine subscription
     Unsubscribe {
         #[arg(env = "AXE_BOT")]
         name: String,
-        /// Project to stop watching (default: the bot's own project)
-        #[arg(long, conflicts_with_all = ["all_projects", "service", "all_services", "routine", "all_routines"])]
+        /// Label to stop following (default: the bot's own project)
+        #[arg(long, conflicts_with_all = ["project", "all", "all_projects", "service", "all_services", "routine", "all_routines"])]
+        label: Option<String>,
+        /// Deprecated: same as --label
+        #[arg(long, conflicts_with_all = ["all", "all_projects", "service", "all_services", "routine", "all_routines"])]
         project: Option<String>,
-        /// Remove the all-projects subscription
+        /// Remove the subscription to everything (--all)
+        #[arg(long, conflicts_with_all = ["all_projects", "service", "all_services", "routine", "all_routines"])]
+        all: bool,
+        /// Deprecated: same as --all
         #[arg(long, conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
         all_projects: bool,
         /// Remove a service subscription: NAME (or BOT/NAME)
@@ -5200,14 +5214,6 @@ fn all_or(one: &Option<String>, all: bool) -> Option<String> {
     }
 }
 
-fn subscription_project(project: &Option<String>, all: bool) -> Option<String> {
-    if all {
-        Some(crate::subscription::ALL_PROJECTS.to_string())
-    } else {
-        project.clone()
-    }
-}
-
 /// `axe task inbox --hook post-tool`: hook JSON on stdout, or nothing. Never
 /// fails, so a server problem cannot break the agent's tool calls. Runs in a
 /// node task run (`$AXE_WORKTREE` holds the cursor); elsewhere it is silent.
@@ -5636,7 +5642,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
         }
         BotCmd::Subscribe {
             name,
+            label,
             project,
+            all,
             all_projects,
             service,
             all_services,
@@ -5666,7 +5674,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 body["service"] = json!(service);
                 body["routine"] = json!(routine);
             } else {
-                body["project"] = json!(subscription_project(project, *all_projects));
+                body["label"] = json!(label.as_ref().or(project.as_ref()));
+                body["all"] = json!(*all || *all_projects);
                 body["ride"] = json!(event_list(ride));
                 body["owned"] = json!(event_list(owned_wake));
             }
@@ -5676,7 +5685,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
         }
         BotCmd::Unsubscribe {
             name,
+            label,
             project,
+            all,
             all_projects,
             service,
             all_services,
@@ -5687,7 +5698,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             let _: Value = c.send(
                 "POST",
                 &format!("/api/bots/{name}/subscriptions/remove"),
-                json!({"project": subscription_project(project, *all_projects),
+                json!({"label": label.as_ref().or(project.as_ref()),
+                    "all": *all || *all_projects,
                     "service": all_or(service, *all_services),
                     "routine": all_or(routine, *all_routines), "why": why}),
             )?;

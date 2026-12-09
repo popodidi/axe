@@ -146,7 +146,7 @@ fn several_projects_share_one_batch_and_an_event_is_delivered_once() {
     let (_d, _p, mut c) = rig();
     subscribe_default(&mut c);
     let all = Change {
-        project: Some(sub::ALL_PROJECTS.into()),
+        all: true,
         ..Default::default()
     };
     sub::subscribe(&mut c, &who(), "b", &all, "all", epoch()).unwrap();

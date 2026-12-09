@@ -55,14 +55,18 @@ CREATE TABLE IF NOT EXISTS bot_events (
  at TEXT NOT NULL, actor TEXT NOT NULL, session TEXT, kind TEXT NOT NULL, body TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS bot_subscriptions (
- id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id), project TEXT NOT NULL,
+ id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
+ target_kind TEXT NOT NULL CHECK (target_kind IN ('label','task','service','routine','all')),
+ target_id TEXT NOT NULL,
  wake_events TEXT NOT NULL, ride_events TEXT NOT NULL, batch_seconds INTEGER NOT NULL,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- UNIQUE (bot_id, project)
+ UNIQUE (bot_id, target_kind, target_id)
 );
 CREATE TABLE IF NOT EXISTS bot_feed (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id), event_id INTEGER NOT NULL,
- project TEXT NOT NULL, task_id INTEGER NOT NULL, event TEXT NOT NULL, title TEXT NOT NULL,
+ source_kind TEXT NOT NULL CHECK (source_kind IN ('task','service','routine')),
+ source_id TEXT NOT NULL, labels TEXT NOT NULL DEFAULT '[]',
+ task_id INTEGER NOT NULL, event TEXT NOT NULL, title TEXT NOT NULL,
  mode TEXT NOT NULL CHECK (mode IN ('wake','ride')), wake_id INTEGER REFERENCES bot_wakes(id),
  run_id INTEGER REFERENCES bot_runs(id), at TEXT NOT NULL,
  UNIQUE (bot_id, event_id)
@@ -3411,4 +3415,120 @@ pub fn activity(conn: &Connection, name: &str, limit: i64) -> Result<Activity> {
         messages,
         task_actions,
     })
+}
+
+/// v34: typed subscription targets (`subscription.rs`) and feed sources. Rebuilds
+/// `bot_subscriptions` and `bot_feed`, replacing their overloaded `project`
+/// string with `(target_kind, target_id)` and `(source_kind, source_id,
+/// labels)`. Legacy subscription keys map as `*` -> `all *`, `#<id>` ->
+/// `task <id>`, `service:*` -> `service *`, `service:<id>` -> `service <name>`
+/// (dropped when the service is gone), `routine:<id|*>` -> `routine <id|*>`
+/// and any other project -> `label <project>`. A feed row keyed `service:<id>`
+/// or `routine:<id>` becomes that source; any other is a task event whose
+/// labels snapshot is its project. Runs after `service::migrate_owner`, so
+/// services have their final names. Idempotent: tables already typed are left
+/// alone.
+pub(crate) fn migrate_targets(tx: &rusqlite::Transaction) -> Result<()> {
+    use crate::subscription::{ALL, ROUTINE_PREFIX, SERVICE_PREFIX, WATCH_PREFIX};
+    let typed: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bot_subscriptions')
+           WHERE name='target_kind')",
+        [],
+        |r| r.get(0),
+    )?;
+    if typed {
+        return Ok(());
+    }
+    let service_name = |id: &str| -> Result<Option<String>> {
+        Ok(tx
+            .query_row("SELECT name FROM services WHERE id=?1", [id], |r| r.get(0))
+            .optional()?)
+    };
+    tx.execute_batch(
+        "CREATE TABLE bot_subscriptions_new (
+ id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
+ target_kind TEXT NOT NULL CHECK (target_kind IN ('label','task','service','routine','all')),
+ target_id TEXT NOT NULL,
+ wake_events TEXT NOT NULL, ride_events TEXT NOT NULL, batch_seconds INTEGER NOT NULL,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ UNIQUE (bot_id, target_kind, target_id)
+);
+CREATE TABLE bot_feed_new (
+ id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id), event_id INTEGER NOT NULL,
+ source_kind TEXT NOT NULL CHECK (source_kind IN ('task','service','routine')),
+ source_id TEXT NOT NULL, labels TEXT NOT NULL DEFAULT '[]',
+ task_id INTEGER NOT NULL, event TEXT NOT NULL, title TEXT NOT NULL,
+ mode TEXT NOT NULL CHECK (mode IN ('wake','ride')), wake_id INTEGER REFERENCES bot_wakes(id),
+ run_id INTEGER REFERENCES bot_runs(id), at TEXT NOT NULL,
+ UNIQUE (bot_id, event_id)
+);",
+    )?;
+    type SubRow = (i64, i64, String, String, String, i64, String, String);
+    let subs: Vec<SubRow> = tx
+        .prepare(
+            "SELECT id, bot_id, project, wake_events, ride_events, batch_seconds, created_at,
+               updated_at FROM bot_subscriptions ORDER BY id",
+        )?
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, bot_id, key, wake, ride, batch, created, updated) in subs {
+        let target = if key == ALL {
+            Some(("all", ALL.to_string()))
+        } else if let Some(t) = key.strip_prefix(WATCH_PREFIX) {
+            Some(("task", t.to_string()))
+        } else if let Some(s) = key.strip_prefix(SERVICE_PREFIX) {
+            match s {
+                ALL => Some(("service", ALL.to_string())),
+                id => service_name(id)?.map(|n| ("service", n)),
+            }
+        } else if let Some(r) = key.strip_prefix(ROUTINE_PREFIX) {
+            Some(("routine", r.to_string()))
+        } else {
+            Some(("label", key))
+        };
+        let Some((kind, target)) = target else {
+            continue;
+        };
+        tx.execute(
+            "INSERT OR IGNORE INTO bot_subscriptions_new (id, bot_id, target_kind, target_id,
+               wake_events, ride_events, batch_seconds, created_at, updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![id, bot_id, kind, target, wake, ride, batch, created, updated],
+        )?;
+    }
+    tx.execute_batch(
+        "INSERT INTO bot_feed_new (id, bot_id, event_id, source_kind, source_id, labels, task_id,
+   event, title, mode, wake_id, run_id, at)
+ SELECT f.id, f.bot_id, f.event_id,
+   CASE WHEN f.project LIKE 'service:%' THEN 'service'
+        WHEN f.project LIKE 'routine:%' THEN 'routine' ELSE 'task' END,
+   CASE WHEN f.project LIKE 'service:%' THEN COALESCE(
+          (SELECT s.name FROM services s WHERE s.id=CAST(substr(f.project, 9) AS INTEGER)),
+          substr(f.project, 9))
+        WHEN f.project LIKE 'routine:%' THEN substr(f.project, 9)
+        ELSE CAST(f.task_id AS TEXT) END,
+   CASE WHEN f.project LIKE 'service:%' OR f.project LIKE 'routine:%' THEN '[]'
+        ELSE json_array(f.project) END,
+   f.task_id, f.event, f.title, f.mode, f.wake_id, f.run_id, f.at
+ FROM bot_feed f;
+DROP TABLE bot_subscriptions;
+ALTER TABLE bot_subscriptions_new RENAME TO bot_subscriptions;
+DROP TABLE bot_feed;
+ALTER TABLE bot_feed_new RENAME TO bot_feed;
+CREATE INDEX IF NOT EXISTS bot_feed_wake ON bot_feed(wake_id);
+CREATE INDEX IF NOT EXISTS bot_feed_ride ON bot_feed(bot_id, mode, run_id);
+CREATE INDEX IF NOT EXISTS bot_feed_run ON bot_feed(run_id);",
+    )?;
+    Ok(())
 }

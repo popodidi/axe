@@ -655,7 +655,8 @@ fn card_wake_asks_for_the_card_and_the_decide_line() {
     let (_d, mut c) = setup();
     let t = task(&mut c, "Deploy");
     escalate(&mut c, t);
-    // Task in project p: its project bot is cos (the oldest), not other.
+    // Task in project p, no owner: cos follows label p; other only has p as
+    // its home project, which no longer routes cards.
     let needs = board::card_needs(&c, "cos").unwrap();
     assert_eq!(needs.len(), 1);
     assert!(board::card_needs(&c, "other").unwrap().is_empty());
@@ -777,7 +778,7 @@ fn migrates_v25_inbox_chats_into_views() {
     let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 33);
+    assert_eq!(version, 34);
     let v = board::views(&c, "cos").unwrap();
     assert_eq!(v.len(), 1, "the latest board message's chat: {v:?}");
     assert_eq!((v[0].chat_id, v[0].thread_id, v[0].pin), (-500, 9, true));
