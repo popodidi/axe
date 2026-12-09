@@ -19,6 +19,45 @@
   font-family: var(--font-mono);
 }
 
+
+/* The Tunnels view. */
+.stack {
+  display: grid;
+  gap: var(--section-gap);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.rowButton {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+.link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: var(--space-quarter);
+  overflow-wrap: anywhere;
+}
+
+.path {
+  overflow-wrap: anywhere;
+}
+
+.bad {
+  color: var(--status-danger);
+}
+
 @container bp-list-narrow {
   .optional {
     display: none;
