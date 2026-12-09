@@ -1840,6 +1840,9 @@ pub struct Wake {
     pub uses: Option<Vec<String>>,
 }
 
+/// Wakes by due time, then id. Due times mix whole seconds (`…:19Z`) and
+/// milliseconds (`…:19.500Z`, a message's quiet window), which sort wrong as
+/// text ('.' < 'Z'), so they are ordered as times.
 fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Result<Vec<Wake>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT w.id, w.kind, w.body, w.due_at, w.created_at, w.actor, w.run_id, w.delivered_via,
@@ -1847,7 +1850,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
            t.text, w.uses
          FROM bot_wakes w LEFT JOIN bot_messages m ON m.id=w.message_ref
            LEFT JOIN bot_messages t ON t.id=m.reply_to AND t.bot_id=m.bot_id
-         WHERE {clause} ORDER BY w.due_at, w.id"
+         WHERE {clause} ORDER BY julianday(w.due_at), w.id"
     ))?;
     let rows = stmt.query_map(p, |r| {
         let msg: Option<i64> = r.get(9)?;

@@ -300,3 +300,20 @@ bot_args = ["--system", "{{system_prompt_file}}", "--settings", "{{settings_file
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains(&format!("wake {id} not found")), "{err}");
 }
+
+/// Wakes list by due time even when due times mix whole seconds and
+/// milliseconds (a message's quiet window): `…:00.500Z` is after `…:00Z`,
+/// though it sorts before it as text.
+#[test]
+fn wakes_list_by_due_time_across_second_and_millisecond_due_times() {
+    let (_d, mut c) = setup();
+    let first = wake(&mut c, T0, "on the second");
+    let second = wake(&mut c, T0, "half a second later");
+    c.execute(
+        "UPDATE bot_wakes SET due_at=?1 WHERE id=?2",
+        rusqlite::params![bot::ts_ms(T0 * 1000 + 500), second],
+    )
+    .unwrap();
+    let order: Vec<i64> = queued(&c).iter().map(|w| w.id).collect();
+    assert_eq!(order, [first, second]);
+}
