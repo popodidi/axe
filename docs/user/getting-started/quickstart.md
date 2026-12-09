@@ -133,14 +133,14 @@ axe bot channel telegram connect ops   # asks for the token, prints the pairing 
 
 ## 7. Run a service
 
-The node keeps a command running, or runs it on a schedule; each service
-belongs to a bot (it runs in the bot's folder), which needs no runtime for
-this. Its state and log are in the portal's **Services**:
+The node keeps a command running, or runs it on a schedule, with no runtime
+needed. A service owned by a bot runs in the bot's folder and wakes the bot
+on failures; one you own (the default outside a bot) runs in its own folder. Its state and log are in the portal's **Services**:
 
 ```sh
 axe service set uptime --bot ops --command 'curl -fsS https://example.com >/dev/null && echo ok' --cron "*/5 * * * *"
 axe service list
-axe service log uptime --bot ops
+axe service log uptime
 ```
 
 See [Service](../primitives/service.md).

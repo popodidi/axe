@@ -1,5 +1,5 @@
 //! Retention of what runs leave on the node: run logs under `log_dir` (task
-//! runs, `bots/<bot>/`, `services/<bot>/`, each log with the files named
+//! runs, `bots/<bot>/`, `services/` and the older `services/<bot>/`, each log with the files named
 //! after it) and the session transcripts of the node's runtimes (Claude Code
 //! `<login>/projects/<dir>/<session>.jsonl` with its `<session>/` folder,
 //! Codex `<login>/sessions/**/rollout-*-<session>.jsonl`).
@@ -188,13 +188,14 @@ fn run_stem(stem: &str) -> bool {
     }
 }
 
-/// Run logs under `root`: in it, and in each `bots/<bot>/` and
-/// `services/<bot>/`. Files group by the name before the first `.`
+/// Run logs under `root`: in it, in `services/`, and in each `bots/<bot>/`
+/// and `services/<bot>/` (service logs from before service names were
+/// unique on the server). Files group by the name before the first `.`
 /// (`12-3.log`, `12-3.prompt.md`, `12-3.fresh.log`); a group is a run log
 /// when it holds a `.log` (or a rotated `.log.1`) or has a run's name.
 /// Hidden files, folders and other files (a bot's `system.md`) stay.
 pub fn scan_logs(root: &Path) -> Vec<Item> {
-    let mut dirs = vec![root.to_path_buf()];
+    let mut dirs = vec![root.to_path_buf(), root.join("services")];
     for sub in ["bots", "services"] {
         dirs.extend(subdirs(&root.join(sub)));
     }
@@ -592,6 +593,8 @@ mod tests {
         put(&root.join("bots/ops/settings.json"), 10, 0);
         put(&root.join("services/ops/probe.log"), 10, 0);
         put(&root.join("services/ops/probe.log.1"), 10, 0);
+        put(&root.join("services/feed.log"), 10, 0);
+        put(&root.join("services/feed.log.1"), 10, 0);
         let mut groups: Vec<Vec<String>> = scan_logs(root)
             .iter()
             .map(|i| {
@@ -609,6 +612,7 @@ mod tests {
                 vec!["12-4.prompt.md"],
                 vec!["bots/ops/7.log", "bots/ops/7.times"],
                 vec!["manual.log", "manual.sid"],
+                vec!["services/feed.log", "services/feed.log.1"],
                 vec!["services/ops/probe.log", "services/ops/probe.log.1"],
             ]
         );

@@ -32,6 +32,11 @@ const services = [
     bot: "cos", home: "cos", name: "watch", enabled: true, command: "watch.sh", restart: "on-failure",
     created_at: at(-60), updated_at: at(-60), status: { state: "", restarts: 0 },
   },
+  {
+    bot: "", home: "", owner: "human", name: "backup", enabled: true, command: "./backup.sh", restart: "always",
+    cwd: "data", created_at: at(-900), updated_at: at(-900),
+    status: { state: "running", pid: 77, started_at: at(-600), restarts: 0, dispatcher: "laptop", ...reported },
+  },
 ];
 
 async function mockServices(page: Page, read: boolean) {
@@ -43,7 +48,7 @@ async function mockServices(page: Page, read: boolean) {
   });
   await page.route("http://axe.test/api/services", (route) => route.fulfill({ json: services }));
   await page.route("http://axe.test/api/routines", (route) => route.fulfill({ json: [] }));
-  await page.route("http://axe.test/api/bots/*/services/*/logs**", (route) =>
+  await page.route("http://axe.test/api/services/*/logs**", (route) =>
     session.read
       ? route.fulfill({ json: { text: "feed: connected\nfeed: tick 1\nfeed: tick 2", service: services[0] } })
       : route.fulfill({ status: 401, json: { error: "unauthorized" } }),
@@ -79,11 +84,12 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     }
     // A row opens the service with its recent log.
     await vm.getByRole("button", { name: "feed", exact: true }).click();
-    await expect(page).toHaveURL(/\/services\/trader%2Ffeed\?/);
+    await expect(page).toHaveURL(/\/services\/feed\?/);
     const detail = page.getByRole("region", { name: "Service detail" });
     await expect(detail.getByText("python feed.py --live", { exact: true })).toBeVisible();
     await expect(detail.getByText("MODE", { exact: true })).toBeVisible();
     await expect(detail.getByText(/feed: tick 2/)).toBeVisible();
+    await expect(detail.getByText("bot:trader", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`services-${theme}-${width}.png`), fullPage: true });
     await page.keyboard.press("Escape");
@@ -94,6 +100,13 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(detail.getByText("10m", { exact: true })).toBeVisible();
     await expect(detail.getByText("next run in 1m", { exact: true })).toBeVisible();
     await expect(detail.getByText("exit 3, 3m ago", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(detail).toBeHidden();
+    // A service no bot owns: its owner and its own folder.
+    await expect(laptop.getByText("owner human", { exact: true })).toBeVisible();
+    await laptop.getByRole("button", { name: "backup", exact: true }).click();
+    await expect(detail.getByText("human", { exact: true })).toBeVisible();
+    await expect(detail.getByText("data in <run_root>/service-backup/", { exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(detail).toBeHidden();
     // The state filter.

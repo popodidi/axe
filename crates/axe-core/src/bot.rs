@@ -801,6 +801,10 @@ pub fn rename(
         &format!("bot:{}", b.name),
         &format!("bot:{new}"),
     )?;
+    tx.execute(
+        "UPDATE services SET owner=?2 WHERE bot_id=?1",
+        params![b.id, format!("bot:{new}")],
+    )?;
     let rules = crate::rule::rename_bot(&tx, actor, &b.name, new)?;
     let routines = crate::routine::rename_bot(&tx, actor, &b.name, new)?;
     let moved = Renamed {

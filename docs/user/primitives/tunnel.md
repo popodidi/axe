@@ -51,9 +51,10 @@ which dev servers accept); `--host-header preserve` passes the tunnel's host
 instead.
 
 A [service](service.md) declares its own tunnel with `axe service set NAME
---command CMD --tunnel PORT`: named `<bot>-<service>`, open while the
-service is on, with the same id (and address) across restarts, given to the
-service as `AXE_TUNNEL_URL`. It counts toward the bot's open tunnels.
+--command CMD --tunnel PORT`: named `<bot>-<service>` (or after the service
+when no bot owns it), open while the service is on, with the same id (and
+address) across restarts, given to the service as `AXE_TUNNEL_URL`. A bot's
+counts toward the bot's open tunnels.
 
 ## In the web portal
 

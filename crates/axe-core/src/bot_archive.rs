@@ -104,7 +104,7 @@ pub fn archive(
     )?;
     for s in service::list(&tx, Some(&b.name))? {
         if s.enabled {
-            service::set_enabled_in(&tx, actor, &b, &s.name, false, tunnels)?;
+            service::set_enabled_in(&tx, actor, &s.name, false, tunnels)?;
             c.services.push(s.name);
         }
     }
@@ -192,7 +192,7 @@ pub fn unarchive(
     let services = service::list(&tx, Some(&b.name))?;
     for name in &off.services {
         if services.iter().any(|s| &s.name == name && !s.enabled) {
-            service::set_enabled_in(&tx, actor, &b, name, true, tunnels)?;
+            service::set_enabled_in(&tx, actor, name, true, tunnels)?;
             c.services.push(name.clone());
         }
     }

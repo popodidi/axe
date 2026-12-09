@@ -90,11 +90,12 @@ enum Cmd {
         #[command(subcommand)]
         command: BotCmd,
     },
-    /// Services: long-running processes a bot declares, run by the node
+    /// Services: long-running or scheduled processes the node runs
     ///
     /// The node starts every declared, enabled service, restarts it by
-    /// its policy with backoff, wakes the bot on a crash loop and before a
-    /// restart stops it. --bot defaults to $AXE_BOT
+    /// its policy with backoff, wakes the owning bot on a crash loop and
+    /// before a restart stops it. Names are unique on the server; the owner
+    /// is bot:$AXE_BOT from a bot, else human
     Service {
         #[command(subcommand)]
         command: ServiceCmd,
@@ -2173,8 +2174,14 @@ fn run_repo(c: &Client, command: RepoCmd) -> Result<()> {
 #[derive(Subcommand, Clone)]
 enum ServiceCmd {
     /// Declare a service, or replace its definition (a running one restarts
-    /// with it). A new service starts at once. Env values are stored on the
-    /// server in plain text: keep secrets in sealed forms ($AXE_SECRETS_DIR).
+    /// with it). A new service starts at once. Names are unique on the
+    /// server. Env values are stored on the server in plain text: keep
+    /// secrets in sealed forms ($AXE_SECRETS_DIR).
+    ///
+    /// Its owner is bot:$AXE_BOT from a bot, else human; --owner or --bot
+    /// sets it (a declared service keeps its owner otherwise). A bot's
+    /// service runs in the bot's run folder and wakes the bot on failures; a
+    /// service no bot owns runs in <run_root>/service-<name>/.
     ///
     /// With --cron it is a scheduled service instead: the node runs it at
     /// each cron time (one run at a time; a run time while the last run is
@@ -2188,8 +2195,9 @@ enum ServiceCmd {
         /// The shell command (`sh -c`); it should run in the foreground
         #[arg(long)]
         command: String,
-        /// Working directory: absolute, or relative to the bot's run folder
-        /// (the default)
+        /// Working directory: absolute, or relative to the service's folder
+        /// (the default: its bot's run folder, else
+        /// <run_root>/service-<name>/)
         #[arg(long)]
         cwd: Option<String>,
         /// An environment variable, KEY=VALUE (repeat)
@@ -2212,9 +2220,9 @@ enum ServiceCmd {
         #[arg(long, requires = "cron")]
         no_catch_up: bool,
         /// Open a tunnel to this port on the node's loopback while the
-        /// service is on, named <bot>-<service>, with the same address
-        /// across restarts; the service gets it in AXE_TUNNEL_URL.
-        /// Long-running only; needs tunnels on the server
+        /// service is on, named <bot>-<service> (a bot's) or <service>,
+        /// with the same address across restarts; the service gets it in
+        /// AXE_TUNNEL_URL. Long-running only; needs tunnels on the server
         #[arg(long, value_name = "PORT", conflicts_with = "cron",
             value_parser = clap::value_parser!(u16).range(1..))]
         tunnel: Option<u16>,
@@ -2224,44 +2232,62 @@ enum ServiceCmd {
         /// Remove labels (repeat or comma-separate)
         #[arg(long, value_delimiter = ',')]
         unlabel: Vec<String>,
-        #[arg(long, env = "AXE_BOT")]
-        bot: String,
-    },
-    /// A bot's services with their state (every bot's with --all or no bot)
-    List {
-        #[arg(long, env = "AXE_BOT", conflicts_with = "owner")]
-        bot: Option<String>,
-        /// Only this owner's services: bot:<name> (as --bot, over $AXE_BOT)
-        #[arg(long)]
+        /// Its owner: bot:<name>, a person (human) or none
+        #[arg(long, conflicts_with = "bot")]
         owner: Option<String>,
+        /// Owned by this bot (as --owner bot:<name>)
+        #[arg(long)]
+        bot: Option<String>,
+    },
+    /// Services with their state: a bot's own from a bot ($AXE_BOT), else
+    /// every one; --all lists every one, the filters narrow it
+    List {
+        /// Only this owner's services: bot:<name>, a person (human) or none
+        #[arg(long, conflicts_with = "bot")]
+        owner: Option<String>,
+        /// Only this bot's services (as --owner bot:<name>)
+        #[arg(long)]
+        bot: Option<String>,
         /// Only those with this label; repeat or comma-separate for those
         /// with every one
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
-
+        /// Only long-running (daemon) or scheduled (cron) services
+        #[arg(long, value_parser = PossibleValuesParser::new(crate::service::KINDS))]
+        kind: Option<String>,
+        /// Every service, not only $AXE_BOT's
         #[arg(long)]
         all: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// One service: its state, owner, command, folder and labels
+    Show {
+        name: String,
         #[arg(long)]
         json: bool,
     },
     /// Turn a service on: the node starts it
     Start {
         name: String,
-        #[arg(long, env = "AXE_BOT")]
-        bot: String,
+        /// Refuse unless this bot owns it
+        #[arg(long, hide = true)]
+        bot: Option<String>,
     },
     /// Turn a service off: the node stops it (SIGTERM, then SIGKILL
     /// after the grace period); it stays declared
     Stop {
         name: String,
-        #[arg(long, env = "AXE_BOT")]
-        bot: String,
+        /// Refuse unless this bot owns it
+        #[arg(long, hide = true)]
+        bot: Option<String>,
     },
     /// The tail of a service's log, read from the node running it
     Log {
         name: String,
-        #[arg(long, env = "AXE_BOT")]
-        bot: String,
+        /// Refuse unless this bot owns it
+        #[arg(long, hide = true)]
+        bot: Option<String>,
         /// Lines to show (1-2000)
         #[arg(short = 'n', long, default_value_t = 100)]
         lines: u64,
@@ -2269,8 +2295,9 @@ enum ServiceCmd {
     /// Remove a service; the node stops it
     Rm {
         name: String,
-        #[arg(long, env = "AXE_BOT")]
-        bot: String,
+        /// Refuse unless this bot owns it
+        #[arg(long, hide = true)]
+        bot: Option<String>,
     },
 }
 
@@ -2281,11 +2308,17 @@ fn parse_service_timeout(s: &str) -> std::result::Result<u64, String> {
     u64::try_from(secs).map_err(|_| "must be positive".to_string())
 }
 
-/// `bot/` then [`crate::service::Service::summary`], then the command and
-/// its tunnel's address, if it has one.
+/// `$AXE_BOT`, when set.
+fn env_bot() -> Option<String> {
+    std::env::var("AXE_BOT").ok().filter(|b| !b.is_empty())
+}
+
+/// [`crate::service::Service::summary`], then the command, its owner (`-`
+/// for none), its tunnel's address and its labels, if it has them.
 fn format_service(s: &crate::service::Service) -> String {
     let now = crate::remote::epoch();
-    let mut line = format!("{}/{}\t{}", s.bot, s.summary(now), s.spec.command);
+    let owner = s.owner().unwrap_or_else(|| "-".into());
+    let mut line = format!("{}\t{}\towner {owner}", s.summary(now), s.spec.command);
     if let Some(url) = &s.tunnel_url {
         line.push_str(&format!("\ttunnel {url}"));
     }
@@ -2297,9 +2330,13 @@ fn format_service(s: &crate::service::Service) -> String {
 
 fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
     use crate::service::{NewService, Service};
-    let path = |bot: &str, name: &str| -> Result<String> {
+    // By name; with --bot, through the bot's route, which refuses another's.
+    let path = |bot: &Option<String>, name: &str| -> Result<String> {
         db::validate_name("service", name)?;
-        Ok(format!("/api/bots/{bot}/services/{name}"))
+        Ok(match bot {
+            Some(b) => format!("/api/bots/{b}/services/{name}"),
+            None => format!("/api/services/{name}"),
+        })
     };
     match command {
         ServiceCmd::Set {
@@ -2315,6 +2352,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             tunnel,
             label,
             unlabel,
+            owner,
             bot,
         } => {
             let schedule = cron.map(|cron| crate::service::Schedule {
@@ -2342,30 +2380,34 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 schedule,
                 tunnel,
             };
+            let owner = owner.or(bot.map(|b| format!("bot:{b}")));
+            let default_owner = env_bot().map(|b| format!("bot:{b}"));
             let s: Service = c.send(
                 "PUT",
-                &path(&bot, &name)?,
-                json!({"service": new, "label": label, "unlabel": unlabel}),
+                &path(&None, &name)?,
+                json!({"service": new, "owner": owner, "default_owner": default_owner,
+                    "label": label, "unlabel": unlabel}),
             )?;
-            // A server from before service labels ignores the fields.
             if label.iter().any(|l| !s.labels.contains(l))
                 || unlabel
                     .iter()
                     .any(|l| !label.contains(l) && s.labels.contains(l))
             {
-                anyhow::bail!(
-                    "the server did not apply the label change; it predates service labels"
-                );
+                anyhow::bail!("the server did not apply the label change");
             }
             println!("{}", format_service(&s));
         }
         ServiceCmd::List {
-            bot,
             owner,
+            bot,
             label,
+            kind,
             all,
             json,
         } => {
+            let owner = owner
+                .or(bot.map(|b| format!("bot:{b}")))
+                .or_else(|| env_bot().filter(|_| !all).map(|b| format!("bot:{b}")));
             let labels = label.join(",");
             let mut q: Vec<(&str, &str)> = Vec::new();
             if !labels.is_empty() {
@@ -2374,10 +2416,10 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             if let Some(o) = &owner {
                 q.push(("owner", o));
             }
-            let services: Vec<Service> = match bot.filter(|_| !all && owner.is_none()) {
-                Some(b) => c.get(&format!("/api/bots/{b}/services"), &q)?,
-                None => c.get("/api/services", &q)?,
-            };
+            if let Some(k) = &kind {
+                q.push(("kind", k));
+            }
+            let services: Vec<Service> = c.get("/api/services", &q)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&services)?);
             } else if services.is_empty() {
@@ -2386,6 +2428,32 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 for s in &services {
                     println!("{}", format_service(s));
                 }
+            }
+        }
+        ServiceCmd::Show { name, json } => {
+            let s: Service = c.get(&path(&None, &name)?, &[])?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&s)?);
+                return Ok(());
+            }
+            println!("{}", s.summary(crate::remote::epoch()));
+            println!("owner\t{}", s.owner().unwrap_or_else(|| "none".into()));
+            println!("command\t{}", s.spec.command);
+            let folder = if s.bot.is_empty() {
+                format!("<run_root>/service-{}/", s.name)
+            } else {
+                format!("<run_root>/bot-{}/", s.home)
+            };
+            match &s.spec.cwd {
+                Some(d) if d.starts_with('/') => println!("cwd\t{d}"),
+                Some(d) => println!("cwd\t{folder}{d}"),
+                None => println!("cwd\t{folder}"),
+            }
+            if let Some(url) = &s.tunnel_url {
+                println!("tunnel\t{url}");
+            }
+            if !s.labels.is_empty() {
+                println!("labels\t{}", s.labels.join(","));
             }
         }
         ServiceCmd::Start { name, bot } => {
@@ -2411,7 +2479,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
         }
         ServiceCmd::Rm { name, bot } => {
             let s: Service = c.send("DELETE", &path(&bot, &name)?, json!({}))?;
-            println!("service {}/{} removed", s.bot, s.name);
+            println!("service {} removed", s.name);
         }
     }
     Ok(())
@@ -2931,7 +2999,7 @@ enum BotCmd {
         /// Watch every project
         #[arg(long, conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
         all_projects: bool,
-        /// A service's events instead: BOT/NAME, or NAME for this bot's own.
+        /// A service's events instead: its NAME (BOT/NAME also names a bot's own).
         /// Events: started, stopped, failed, crash_loop, run_finished
         /// (default failed,crash_loop)
         #[arg(long, conflicts_with_all = ["all_services", "routine", "all_routines"])]
@@ -2975,7 +3043,7 @@ enum BotCmd {
         /// Remove the all-projects subscription
         #[arg(long, conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
         all_projects: bool,
-        /// Remove a service subscription: BOT/NAME, or NAME for this bot's own
+        /// Remove a service subscription: NAME (or BOT/NAME)
         #[arg(long, conflicts_with_all = ["all_services", "routine", "all_routines"])]
         service: Option<String>,
         /// Remove the all-services subscription

@@ -32,14 +32,20 @@ code gains no branches for them.
   (`telegram.rs` `voice_acks`).
   Design: [docs/design/bots.md](../../../docs/design/bots.md).
 - **Services** (`axe service`, `service.rs`, `dispatch/services.rs`) are
-  long-running processes a bot declares: name, shell command, cwd (default
-  the bot's run folder), env and restart policy (`always`, `on-failure`,
-  `never`). `axe service set <name> --command <cmd> [--cwd D] [--env K=V]
-  [--restart P] [--tunnel PORT]`, `list`, `start`, `stop`, `log [-n N]` and
-  `rm`, with `--bot` defaulting to `$AXE_BOT`. The server stores the
+  long-running processes the node runs: a name unique on the server, an
+  owner (`bot:<name>`, a person such as `human`, or none; `bot:$AXE_BOT`
+  from a bot, else `human`), shell command, cwd (default the owning bot's run
+  folder, else `<run_root>/service-<name>/`; a relative `--cwd` is inside
+  it), env and restart policy (`always`, `on-failure`, `never`).
+  `axe service set <name> --command <cmd> [--owner O | --bot B] [--cwd D]
+  [--env K=V] [--restart P] [--tunnel PORT]`, `list [--owner O] [--kind
+  daemon|cron] [--label L]`, `show`, `start`, `stop`, `log [-n N]` and `rm`,
+  each by name. The server stores the
   declarations; a long-running `axe node` runs every enabled one as its own
-  child process group (`sh -c`, with `AXE_BOT`, `AXE_SERVICE`, `AXE_SERVER`,
-  `AXE_TUNNEL_URL` for a service with a tunnel, and the bot's sealed values), its output in `<log_dir>/services/<bot>/<name>.log`
+  child process group (`sh -c`, with `AXE_SERVICE`, `AXE_SERVER`,
+  `AXE_TUNNEL_URL` for a service with a tunnel, and for a bot's service
+  `AXE_BOT` and the bot's sealed values; any other has `AXE_ACTOR`
+  `service:<name>`), its output in `<log_dir>/services/<name>.log`
   (rotated past `[services] log_bytes`, one old file kept). An exit is
   restarted by the policy with a delay that doubles per quick crash; a crash
   loop wakes the bot, and one still going `escalate_after_seconds` later

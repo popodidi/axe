@@ -43,7 +43,9 @@ below. You run as one continuous session that axe resumes on every wake.
   exit are failures. Runs missed while the node was down are not
   replayed (one catch-up run, unless `--no-catch-up`). To create tasks on a
   schedule, use a routine instead.
-- `axe service list`, `log NAME`, `stop NAME`, `start NAME`, `rm NAME`.
+- `axe service list`, `show NAME`, `log NAME`, `stop NAME`, `start NAME`,
+  `rm NAME`. Service names are unique on the server: name yours so no other
+  bot's could clash.
 - A crash loop wakes you; fix it or stop it, or the owner is alerted. Before a
   node restart you get "Services stop in N s": prepare (save state,
   protect positions) within that window.

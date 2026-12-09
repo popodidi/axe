@@ -412,11 +412,27 @@ budget?: Budget,
  */
 idle_since?: string, };
 
-export type Service = { bot: string, 
+export type Service = { 
 /**
- * The bot's folder key (`Bot::home`): where its run folder and logs are.
+ * The owning bot; empty when no bot owns it.
  */
-home: string, name: string, enabled: boolean, 
+bot: string, 
+/**
+ * The owning bot's folder key (`Bot::home`): where its run folder is;
+ * empty when no bot owns it.
+ */
+home: string, 
+/**
+ * The owner of a service no bot owns (`human` or another person); not
+ * set when a bot owns it (see `bot`) or nobody does. [`Self::owner`]
+ * reads both. Not sent for a bot's service, so a node from before
+ * service owners still reads it.
+ */
+owner?: string, 
+/**
+ * Unique on the server.
+ */
+name: string, enabled: boolean, 
 /**
  * Empty (`state` "") until a node reported it.
  */
@@ -442,8 +458,8 @@ labels?: Array<string>,
  */
 command: string, 
 /**
- * Where it runs: absolute, or relative to the bot's run folder (the
- * default).
+ * Where it runs: absolute, or relative to its default folder (the
+ * owning bot's run folder, else `<run_root>/service-<name>/`).
  */
 cwd?: string, env?: { [key in string]: string }, 
 /**
