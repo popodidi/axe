@@ -37,6 +37,7 @@ fn setup() -> (tempfile::TempDir, Connection) {
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
+            labels: Vec::new(),
         };
         bot::create(&mut c, &human(), &b, now()).unwrap();
     }

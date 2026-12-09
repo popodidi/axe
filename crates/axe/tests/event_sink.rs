@@ -24,6 +24,7 @@ fn subscriber(c: &mut Connection) {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     };
     bot::create(c, &who, &b, epoch()).unwrap();
     let all = Change {

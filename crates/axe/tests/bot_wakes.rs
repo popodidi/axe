@@ -21,6 +21,7 @@ fn new_bot(c: &mut Connection, name: &str) {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     };
     bot::create(c, &Actor::new("human"), &b, T0 - 10).unwrap();
     // Consume the "bot created" wake so only the test's wakes are queued.

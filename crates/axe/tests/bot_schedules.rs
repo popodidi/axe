@@ -24,6 +24,7 @@ fn setup() -> (tempfile::TempDir, Connection) {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     };
     bot::create(&mut c, &who(), &b, T0 - 10).unwrap();
     // Consume the "bot created" wake so counts below are only schedule wakes.
@@ -163,6 +164,7 @@ fn restart_mid_window_neither_loses_nor_doubles_a_firing() {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     };
     bot::create(&mut c, &who(), &b, T0).unwrap();
     add(&mut c, "digest", "0 9 * * *");

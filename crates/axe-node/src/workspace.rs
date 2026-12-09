@@ -444,7 +444,7 @@ fn rebuild(c: &Client, cfg: &Config, loaded: Loaded, dir: &Path) -> Result<()> {
             run_workspace::build_task(cfg, &t, &repos, Some(&store), dir, Mode::Local, None)?
         }
         Loaded::Bot(b) => {
-            let scopes = context::bot_scopes(&b.name, &b.project);
+            let scopes = context::bot_scopes(&b);
             let store = Cached::new(c);
             let attached = step("resolve the attached docs and skills", || {
                 context::resolve(&store, &scopes, &[])

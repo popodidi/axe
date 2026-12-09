@@ -20,7 +20,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 
 | Command | What it does |
 |---|---|
-| `axe bot add --file bot.json` | Create a bot: `name`, `project`, `agent`, `identity`, `conduct` |
+| `axe bot add --file bot.json` | Create a bot: `name`, `project`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; the project is always its first label) |
 | `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later) |
 | `axe bot inbox NAME` / `axe bot wake rm ID` / `axe bot wake set ID --in 4h` | List its queued wakes, cancel one, change one's time or `--note` |
 | `axe bot inbox --take --hook pre-tool --format codex` | Run by a live run's hooks, never by hand: `--hook pre-tool`, `post-tool` or `stop`, `--format claude` (default), `codex`, `agy` (Antigravity) or `text` (the message alone, for the OpenCode plugin and the Pi extension); delivers new owner messages mid-run (see below) |
@@ -31,11 +31,13 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot board show` | What the owner should see (`--bot NAME`) |
 | `axe bot set NAME --notes-file F --why …` | Replace its notebook (12 KiB cap; over it is refused; `--notes-file -` reads stdin) |
 | `axe bot notes archive --bot NAME --file F` | Append done history to its notes archive, the store doc `bots/NAME/notes-archive.md` |
-| `axe bot set NAME …` | Change identity, conduct, repos, runtime or session rotation (with `--why`) |
+| `axe bot set NAME …` | Change identity, conduct, repos, labels (`--label`, `--unlabel`), runtime or session rotation (with `--why`) |
 | `axe bot pause` / `resume` / `stop` | Control its runs (Telegram `/cancel` aborts the live run and keeps queued messages; an automatic pause alert has a *Resume* button; a bot pauses after 3 failed runs in a row, and when all 3 failed with the same CLI error the alert quotes that error in plain words instead of pointing at `axe bot log`) |
 | `axe bot reset NAME` | Operator only: clear its agent session so the next run starts fresh |
 | `axe bot archive NAME` / `axe bot unarchive NAME` | Retire a bot you no longer use, keeping all its data (runs, messages, notes, board, declarations); also *Archive* in the portal's bot Settings. See [Archiving a bot](#archiving-a-bot) |
 | `axe bot list --all` | Include archived bots (hidden by default) |
+| `axe bot list --label web --label ops --repo axe` | Only bots with every label (repeat `--label`) and, with `--repo`, working in that repo |
+| `axe context explain --bot NAME` | What its runs get from the doc store and why: its repos, `owner:bot:NAME`, its labels in order, `global` |
 
 ## Board lines and task events
 

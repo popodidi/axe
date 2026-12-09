@@ -30,6 +30,7 @@ fn new_bot(c: &mut Connection, name: &str) {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     };
     bot::create(c, &who(), &b, epoch()).unwrap();
     let first = claim(c, name, epoch()).expect("creation run");

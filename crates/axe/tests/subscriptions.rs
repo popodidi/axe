@@ -27,6 +27,7 @@ fn rig() -> (tempfile::TempDir, std::path::PathBuf, Connection) {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     };
     bot::create(&mut c, &who(), &b, epoch()).unwrap();
     let first = claim(&mut c, epoch()).expect("creation run");

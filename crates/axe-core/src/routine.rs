@@ -184,6 +184,25 @@ pub struct Routine {
     pub updated_at: String,
     pub latest_task: Option<i64>,
 }
+impl Routine {
+    /// True when the tasks it creates have owner `owner`, every label in
+    /// `labels` (AND; the project counts as one, as for tasks) and, given a
+    /// `repo`, work in it: the `axe routine list` filters.
+    pub fn matches(&self, owner: Option<&str>, labels: &[String], repo: Option<&str>) -> bool {
+        let t = &self.template;
+        owner.is_none_or(|o| t.owner.as_deref() == Some(o))
+            && labels
+                .iter()
+                .all(|l| *l == t.project || t.labels.contains(l))
+            && repo.is_none_or(|r| {
+                t.repos
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|x| x == r)
+            })
+    }
+}
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Routine> {
     let raw: String = r.get(1)?;
     let template = serde_json::from_str(&raw).map_err(|e| {
