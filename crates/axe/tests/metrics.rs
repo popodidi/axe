@@ -17,30 +17,41 @@ fn scrape(srv: &Server) -> String {
 fn aggregate_snapshot_is_read_only_bounded_and_survives_reset() {
     let dir = tempfile::tempdir().unwrap();
     let conn = db::open(&dir.path().join("fixture.db")).unwrap();
-    conn.execute_batch("INSERT INTO tasks (project,title,detail,state,created_at,updated_at) VALUES
-        ('orchid','private-title','private-detail','pending','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
-        ('secret-project','hidden','secret','done','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+    conn.execute_batch("INSERT INTO tasks (project,title,detail,state,created_at,updated_at,owner,labels) VALUES
+        ('orchid','private-title','private-detail','pending','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','bot:ops','[\"web\"]'),
+        ('secret-project','hidden','secret','done','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',NULL,'[\"web\",\"secret-label\"]');
         INSERT INTO runs(task_id,project,agent,mode,claim,started_at,ended_at,log_path) VALUES
         (1,'orchid','secret-agent','fresh','secret-claim','2026-01-01T00:00:00Z',NULL,'private-path'),
         (2,'secret-project','secret-agent','fresh','secret-claim','2026-01-01T00:00:00Z','2026-01-01T00:01:00Z','private-path');").unwrap();
     let changes = conn.total_changes();
-    // Without `[metrics] projects`, every project is `other`.
+    // Without `[metrics] owners`, every owner is `other`; no task owner is
+    // `unowned`; without `[metrics] labels`, no label series.
     let unlisted = Metrics::default();
     unlisted.refresh(&conn).unwrap();
-    assert!(unlisted
-        .render(0, 0)
-        .contains("axe_active_runs{project=\"other\"} 1\n"));
-    assert!(!unlisted.render(0, 0).contains("orchid"));
-    let m = Metrics::new(&["orchid".into()]);
+    let body = unlisted.render(0, 0);
+    assert!(body.contains("axe_active_runs{owner=\"other\"} 1\n"));
+    assert!(body.contains("axe_completed_runs{owner=\"unowned\"} 1\n"));
+    assert!(!body.contains("bot:ops"));
+    assert!(!body.contains("axe_label_"));
+    assert!(!body.contains("project="));
+    let m = Metrics::new(&["bot:ops".into()], &["orchid".into(), "web".into()]);
     m.refresh(&conn).unwrap();
     let body = m.render(0, 0);
-    assert!(body.contains("axe_tasks{project=\"all\",state=\"pending\"} 1\n"));
-    assert!(body.contains("axe_tasks{project=\"other\",state=\"done\"} 1\n"));
-    assert!(body.contains("axe_active_runs{project=\"orchid\"} 1\n"));
-    assert!(body.contains("axe_completed_runs{project=\"other\"} 1\n"));
+    assert!(body.contains("axe_tasks{owner=\"all\",state=\"pending\"} 1\n"));
+    assert!(body.contains("axe_tasks{owner=\"unowned\",state=\"done\"} 1\n"));
+    assert!(body.contains("axe_active_runs{owner=\"bot:ops\"} 1\n"));
+    assert!(body.contains("axe_completed_runs{owner=\"other\"} 0\n"));
+    // Label series count a task under each listed label it carries (its
+    // project counts), so they overlap and have no `all` or `other`.
+    assert!(body.contains("axe_label_tasks{label=\"orchid\",state=\"pending\"} 1\n"));
+    assert!(body.contains("axe_label_tasks{label=\"web\",state=\"pending\"} 1\n"));
+    assert!(body.contains("axe_label_tasks{label=\"web\",state=\"done\"} 1\n"));
+    assert!(body.contains("axe_label_active_runs{label=\"web\"} 1\n"));
+    assert!(body.contains("axe_label_completed_runs{label=\"web\"} 1\n"));
+    assert!(!body.contains("label=\"all\""));
     let seconds: f64 = body
         .lines()
-        .find(|s| s.starts_with("axe_completed_run_duration_seconds{project=\"all\"}"))
+        .find(|s| s.starts_with("axe_completed_run_duration_seconds{owner=\"all\"}"))
         .unwrap()
         .split_whitespace()
         .last()
@@ -55,12 +66,12 @@ fn aggregate_snapshot_is_read_only_bounded_and_survives_reset() {
     // Rendering is cache-only, even if the underlying connection is unavailable.
     drop(conn);
     assert_eq!(body, m.render(0, 0));
-    let fresh = Metrics::new(&["orchid".into()]);
+    let fresh = Metrics::new(&["bot:ops".into()], &[]);
     let conn = db::open(&dir.path().join("fixture.db")).unwrap();
     fresh.refresh(&conn).unwrap();
     assert!(fresh
         .render(0, 0)
-        .contains("axe_completed_runs{project=\"all\"} 1\n"));
+        .contains("axe_completed_runs{owner=\"all\"} 1\n"));
     assert!(!fresh.render(0, 0).contains("axe_http_requests_total{"));
 }
 
@@ -68,12 +79,18 @@ fn aggregate_snapshot_is_read_only_bounded_and_survives_reset() {
 fn real_http_metrics_auth_errors_cache_and_restart() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
-    std::fs::write(&config, "[metrics]\nprojects = [\"orchid\"]\n").unwrap();
+    // `projects` is the deprecated name of `labels`.
+    std::fs::write(
+        &config,
+        "[metrics]\nowners = [\"bot:ops\"]\nprojects = [\"orchid\"]\n",
+    )
+    .unwrap();
     let start = || Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
     let srv = start();
     let initial = scrape(&srv);
-    assert!(initial.contains("axe_tasks{project=\"all\",state=\"pending\"} 0\n"));
-    assert!(initial.contains("axe_pending_oldest_age_seconds{project=\"all\"} 0\n"));
+    assert!(initial.contains("axe_tasks{owner=\"all\",state=\"pending\"} 0\n"));
+    assert!(initial.contains("axe_pending_oldest_age_seconds{owner=\"all\"} 0\n"));
+    assert!(initial.contains("axe_label_tasks{label=\"orchid\",state=\"pending\"} 0\n"));
     assert_eq!(srv.get("/healthz")["ok"], true);
     for n in 0..20 {
         let e = srv
@@ -95,12 +112,14 @@ fn real_http_metrics_auth_errors_cache_and_restart() {
         "private-title",
         "--state",
         "blocked",
+        "--owner",
+        "bot:ops",
     ]);
     let before = srv.get("/api/tasks/1/events");
     let deadline = Instant::now() + Duration::from_secs(20);
     let body = loop {
         let body = scrape(&srv);
-        if body.contains("axe_tasks{project=\"orchid\",state=\"blocked\"} 1\n") {
+        if body.contains("axe_label_tasks{label=\"orchid\",state=\"blocked\"} 1\n") {
             break body;
         }
         assert!(Instant::now() < deadline, "snapshot did not refresh");
@@ -123,7 +142,8 @@ fn real_http_metrics_auth_errors_cache_and_restart() {
     let srv = start();
     let body = scrape(&srv);
     assert!(!body.contains("route=\"unknown\""));
-    assert!(body.contains("axe_tasks{project=\"orchid\",state=\"blocked\"} 1\n"));
+    assert!(body.contains("axe_label_tasks{label=\"orchid\",state=\"blocked\"} 1\n"));
+    assert!(body.contains("axe_tasks{owner=\"bot:ops\",state=\"blocked\"} 1\n"));
 }
 
 #[test]

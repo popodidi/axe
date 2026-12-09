@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { type Task, formatDuration, matchesTask } from "../../lib/model";
+import { type Task, formatDuration, matchesTask, taskScope } from "../../lib/model";
+import { scopeChoices } from "../../lib/scope";
 import {
   DAILY_TREND_MAX_DAYS,
   calculateStats,
@@ -161,13 +162,13 @@ export function Stats({
     null,
   );
   const range = dateRange(params, snapshot.at);
-  const key = [params.get("project"), range.start, range.end, snapshot.at].join(
+  const key = [params.get("owner"), params.get("label"), range.start, range.end, snapshot.at].join(
     "|",
   );
   const scope = typeScope(params);
   const query = new URLSearchParams(
     Object.fromEntries(
-      ["project", "days", "start", "end"]
+      ["owner", "label", "days", "start", "end"]
         .filter((k) => params.has(k))
         .map((k) => [k, params.get(k)!]),
     ),
@@ -200,11 +201,11 @@ export function Stats({
   const history = result?.key === key ? result.history : null;
   const s = history && calculateStats(snapshot.tasks, history, params);
   const custom = isCustomRange(params);
-  const projects = Array.from(new Set(tasks.map((t) => t.project))).sort();
+  const scopes = tasks.map(taskScope);
   const groups: Breakdown[] = !s
     ? []
-    : split === "project"
-      ? s.projects
+    : split === "label"
+      ? s.labels
       : split === "agent"
         ? s.agents
         : split === "type"
@@ -216,8 +217,9 @@ export function Stats({
       groups.findIndex(
         (g) =>
           g.label ===
-          (split === "project"
-            ? r.task.project
+          (split === "label"
+            ? // A chart point takes its task's first label's group.
+              taskScope(r.task).labels[0]
             : split === "agent"
               ? r.agents
               : split === "type"
@@ -267,11 +269,24 @@ export function Stats({
         </div>
         <div className={styles.filters}>
           <Filter
-            label="Project"
-            aria-label="project"
-            value={params.get("project") || ""}
-            onChange={(v) => onRange({ project: v || null })}
-            options={[{ value: "", label: "All projects" }, ...choices(projects)]}
+            label="Owner"
+            aria-label="owner"
+            value={params.get("owner") || ""}
+            onChange={(v) => onRange({ owner: v || null })}
+            options={[
+              { value: "", label: "All owners" },
+              ...choices(scopeChoices(scopes, "owner", params.get("owner"))),
+            ]}
+          />
+          <Filter
+            label="Label"
+            aria-label="label"
+            value={params.get("label") || ""}
+            onChange={(v) => onRange({ label: v || null })}
+            options={[
+              { value: "", label: "All labels" },
+              ...choices(scopeChoices(scopes, "label", params.get("label"))),
+            ]}
           />
           <Select
             label="Period"
@@ -334,7 +349,7 @@ export function Stats({
             onChange={setSplit}
             options={[
               { value: "none", label: "None" },
-              { value: "project", label: "Project" },
+              { value: "label", label: "Label" },
               { value: "agent", label: "Coding agent" },
               { value: "type", label: "Task type" },
             ]}
@@ -564,7 +579,10 @@ export function Stats({
               groups={s.total}
             />
             <Comparison title="By task type" groups={s.taskTypes} />
-            <Comparison title="By project" groups={s.projects} />
+            <Comparison
+              title="By label (a task counts under each of its labels)"
+              groups={s.labels}
+            />
             <Comparison title="By coding agent" groups={s.agents} />
           </>
         ))}

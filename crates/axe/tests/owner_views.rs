@@ -695,8 +695,12 @@ fn cost_without_a_bot_is_the_whole_install_split_by_owner_bot() {
             "<code>no bot  $0.50  2 runs, 1 unknown</code>",
         ]
     );
+    // By label: each task run under its task's labels (the project counts).
     assert_eq!(
-        section("project", "By project"),
+        section(
+            "label",
+            "By label (a task counts under each of its labels: rows overlap)"
+        ),
         [
             "<code>p  $3.00  2 runs</code>",
             "<code>q  $4.50  3 runs, 1 unknown</code>",
@@ -740,24 +744,33 @@ fn cost_without_a_bot_is_the_whole_install_split_by_owner_bot() {
 }
 
 /// A breakdown shows the top five keys and folds the rest into one
-/// `others` line; six keys all show.
+/// `others` line; six keys all show. A label breakdown, whose rows overlap,
+/// only counts the rest.
 #[test]
 fn cost_breakdown_folds_past_the_top_five_into_others() {
     let now = now().div_euclid(DAY) * DAY + DAY / 2;
-    let rows = |n: i64| {
+    let rows = |n: i64, split: &str| {
         let (_d, mut c) = setup();
-        let task = add(&mut c, "p", "t", "");
         for i in 0..n {
             let p = format!("p{i}");
+            let task = add(&mut c, &p, "t", "");
+            set(
+                &mut c,
+                task,
+                Changes {
+                    owner: Some(format!("bot:{p}")),
+                    ..Default::default()
+                },
+            );
             task_run(&c, 100 + i, task, &p, now - 60, Some(10.0 - i as f64));
         }
-        let out = owner_views::cost(&c, "by=project", now).unwrap();
+        let out = owner_views::cost(&c, &format!("by={split}"), now).unwrap();
         out.lines().skip(2).map(String::from).collect::<Vec<_>>()
     };
-    let six = rows(6);
+    let six = rows(6, "owner");
     assert_eq!(six.len(), 6, "{six:?}");
     assert_eq!(six[5], "<code>p5   $5.00  1 run</code>");
-    let eight = rows(8);
+    let eight = rows(8, "owner");
     assert_eq!(
         eight[4..],
         [
@@ -766,6 +779,11 @@ fn cost_breakdown_folds_past_the_top_five_into_others() {
         ]
     );
     assert_eq!(eight.len(), 6);
+    let labels = rows(8, "label");
+    assert_eq!(
+        labels[4..],
+        ["<code>p4   $6.00  1 run</code>", "<code>+3 more</code>"]
+    );
 }
 
 /// The `/cost` buttons for an argument.
@@ -777,15 +795,15 @@ fn cost_buttons_offer_each_other_breakdown() {
             .map(|b| b.0)
             .collect()
     };
-    assert_eq!(keys(""), ["owner", "project", "model", "agent"]);
+    assert_eq!(keys(""), ["owner", "label", "model", "agent"]);
     assert_eq!(
         owner_views::cost_buttons("")
             .into_iter()
             .map(|b| b.1)
             .collect::<Vec<_>>(),
-        ["Bot", "Project", "Model", "Runtime"]
+        ["Bot", "Label", "Model", "Runtime"]
     );
-    assert_eq!(keys("by=model"), ["owner", "project", "agent"]);
-    assert_eq!(keys("a"), ["project", "model", "agent"]);
-    assert_eq!(keys("a by=agent"), ["project", "model"]);
+    assert_eq!(keys("by=model"), ["owner", "label", "agent"]);
+    assert_eq!(keys("a"), ["label", "model", "agent"]);
+    assert_eq!(keys("a by=agent"), ["label", "model"]);
 }

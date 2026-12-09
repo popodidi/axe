@@ -19,6 +19,12 @@ transcribe_voice`, `[services] enabled`, `[dispatcher]`/`[node] housekeep`
 and the whole `[cli]` section) still load for one release: `axe server` and
 `axe node` print a warning per key to remove; the release after refuses
 them as unknown keys. `[node_metrics] sample_seconds = 0` is refused.
+A `[[rule]]`'s run limits (`max_runs`, `max_resumes`) match a task by
+`match = { label = "...", owner = "..." }` (either or both; `project` is the
+old name of `label` and still loads): catch-all rules apply first, then
+rules by how many keys they match, each in file order, so the last most
+specific one wins. `[prompts]` templates replace `{id}`; `{project}` still
+works in older templates and gives the task's first label.
 `crates/axe-core/src/config.rs` defines every table, default and check;
 `axe config` validates and prints the resolved file, including the built-in
 agents.
@@ -59,8 +65,13 @@ domain = "axe.example"   # or "localhost:8790"
 `[metrics] enabled` (default `true`) serves Prometheus counters on
 `/metrics` with no credentials; `false` makes `/metrics` a 404 that no longer
 answers on unknown hosts. The portal's Stats views read the API and do not
-need it. `projects` lists the projects reported under their own `project`
-label (the rest are `other`). The server holds at most 256 connections at
+need it. Task and run gauges (`axe_tasks`, `axe_pending_oldest_age_seconds`,
+`axe_active_runs`, `axe_completed_runs`) carry an `owner` label: `owners`
+lists the task owners reported by name, every other owner is `other`, a
+task with no owner `unowned`, and `all` sums them. `labels` (optional; its
+old name `projects` still loads) adds the same gauges as `axe_label_*`
+with a `label` label, one series per listed label a task carries (its project
+counts as a label), so they overlap and do not sum. The server holds at most 256 connections at
 once, each portal event stream and tunnelled request or WebSocket among them;
 more get `503` with `Retry-After: 1`, counted in
 `axe_connections_rejected_total` beside the `axe_connections` gauge.
@@ -68,7 +79,8 @@ more get `503` with `Retry-After: 1`, counted in
 ```toml
 [metrics]
 enabled = true
-projects = ["axe"]
+owners = ["bot:ops"]
+labels = ["axe"]
 ```
 
 `[server] no_auth = true` is `axe server --no-auth`: no bearer-token or

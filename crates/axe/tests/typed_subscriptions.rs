@@ -326,7 +326,7 @@ fn a_label_subscription_hears_tasks_routines_and_services_carrying_it() {
     let run = claim(&mut c, "b", epoch() + PAST_BATCH).expect("a batch");
     let text = bodies(&run);
     assert!(
-        text.contains(&format!("#{labelled} other escalated: Labelled task")),
+        text.contains(&format!("#{labelled} [other, x] escalated: Labelled task")),
         "{text}"
     );
     assert!(!text.contains(&format!("#{plain} ")), "{text}");

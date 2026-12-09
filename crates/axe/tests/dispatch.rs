@@ -330,7 +330,7 @@ fn log_truncates_long_body_lines_unless_full() {
 fn prompts_are_exact() {
     assert_eq!(
         fresh_prompt(7, "orchid"),
-        "Work axe task 7 in project orchid: run axe task show 7 and axe task log 7, then carry it to done. Around a merge or deploy: axe task protect 7, then --clear."
+        "Work axe task 7: run axe task show 7 and axe task log 7, then carry it to done. Around a merge or deploy: axe task protect 7, then --clear."
     );
     assert_eq!(
         resume_prompt(7),

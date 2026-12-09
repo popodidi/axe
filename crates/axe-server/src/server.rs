@@ -378,7 +378,7 @@ fn runtimes_view(st: &State) -> serde_json::Value {
     // Each bot's primary and backup, and the harnesses tasks may run on,
     // as the resolver gives them (`runtime_config`).
     use crate::runtime_config::{BotLayer, Layers, Limits, RuntimeConfig};
-    let limits = Limits::of(&st.cfg, "");
+    let limits = Limits::of(&st.cfg, &[], None);
     let bots: Vec<(String, String, Option<String>)> = bots
         .into_iter()
         .map(|b| {
@@ -632,7 +632,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         .join("forms.json");
     let setup_path = crate::setup::Dismissals::path_for(&opts.db_path);
     let state = Arc::new(State {
-        metrics: crate::metrics::Metrics::new(&cfg.metrics.projects),
+        metrics: crate::metrics::Metrics::new(&cfg.metrics.owners, &cfg.metrics.labels),
         cfg: cfg.clone(),
         config_path: opts.config_path,
         db_path: opts.db_path,
@@ -2958,7 +2958,9 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 return Err(HttpError(400, format!("invalid breakdown: {b}")).into());
             }
             let query = crate::usage::CostQuery {
-                project: req.query("project"),
+                // `project` is the deprecated name of `label`.
+                label: req.query("label").or_else(|| req.query("project")),
+                owner: req.query("owner"),
                 source: req.query("source"),
                 bot: req.query("bot"),
                 routine: req.query("routine"),
@@ -3044,7 +3046,8 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             let f = crate::ask::Filter {
                 since: bound("since", "7d")?,
                 until: asks_until(req, now)?,
-                project: req.query("project"),
+                // `project` is the deprecated name of `label`.
+                label: req.query("label").or_else(|| req.query("project")),
                 bot: req.query("bot"),
                 kind: req.query("kind"),
                 unrated: req
@@ -3065,7 +3068,12 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             }
             ok(
                 200,
-                &crate::ask::stats(&st.conn(), req.query("project"), since, until)?,
+                &crate::ask::stats(
+                    &st.conn(),
+                    req.query("label").or_else(|| req.query("project")),
+                    since,
+                    until,
+                )?,
             )
         }
         ("GET", ["api", "asks", "retro"]) => {
@@ -3420,18 +3428,19 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         ("GET", ["api", "runtime-config"]) => {
             use crate::runtime_config::{Layers, Limits, RuntimeConfig};
             let conn = st.conn();
-            let (layers, project) = match (req.query("task"), req.query("bot")) {
+            let (layers, limits) = match (req.query("task"), req.query("bot")) {
                 (Some(t), None) => {
                     let id = task_id(t)?;
+                    let task = db::get_task(&conn, id)?;
                     (
                         Layers::of_task(&conn, id)?,
-                        db::get_task(&conn, id)?.project,
+                        Limits::of(&st.cfg, &task.all_labels(), task.owner.as_deref()),
                     )
                 }
-                (None, Some(b)) => (Layers::of_bot(&conn, b)?, String::new()),
+                (None, Some(b)) => (Layers::of_bot(&conn, b)?, Limits::of(&st.cfg, &[], None)),
                 _ => bail!("give exactly one of task or bot"),
             };
-            let config = RuntimeConfig::resolve(&layers, Limits::of(&st.cfg, &project));
+            let config = RuntimeConfig::resolve(&layers, limits);
             ok(200, &json!({"layers": layers, "config": config}))
         }
         ("POST", ["api", "runtimes"]) => {
@@ -3562,9 +3571,9 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             // The server config is not the database's: name what still
             // carries the old name for the owner to edit.
             let mut warnings = Vec::new();
-            if st.cfg.metrics.projects.iter().any(|p| p == name) {
+            if st.cfg.metrics.labels.iter().any(|p| p == name) {
                 warnings.push(format!(
-                    "server config [metrics] projects names {name}: change it to {} and restart the server",
+                    "server config [metrics] labels names {name}: change it to {} and restart the server",
                     renamed.to
                 ));
             }
@@ -3572,10 +3581,10 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 .cfg
                 .rules
                 .iter()
-                .any(|r| r.matcher.project.as_deref() == Some(name))
+                .any(|r| r.matcher.label.as_deref() == Some(name))
             {
                 warnings.push(format!(
-                    "a server config [[rule]] matches project {name}: change it to {} (and on each node's config)",
+                    "a server config [[rule]] matches label {name}: change it to {} (and on each node's config)",
                     renamed.to
                 ));
             }

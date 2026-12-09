@@ -7,6 +7,7 @@ import {
   costFilters,
   costPath,
   costScope,
+  isAdditive,
   orderRows,
   periodGap,
   ratioLines,
@@ -112,7 +113,7 @@ const series: CostSeries = {
       output: 2,
       cache_read: 30,
       cache_write: 4,
-      splits: { project: { a: 4, b: 2 }, model: { m: 6 } },
+      splits: { owner: { a: 4, b: 2 }, model: { m: 6 } },
     }),
     bucket(2, { runs: 2, unknown_runs: 2 }),
     bucket(3, {
@@ -123,7 +124,7 @@ const series: CostSeries = {
       output: 20,
       cache_read: 300,
       cache_write: 40,
-      splits: { project: { a: 3 }, model: { m: 3 } },
+      splits: { owner: { a: 3 }, model: { m: 3 } },
     }),
   ],
 };
@@ -152,7 +153,7 @@ describe("cost time series", () => {
     expect(gap(bucket(9, {}), null)).toMatch(/before usage data/);
   });
   it("splits sum to each period's total", () => {
-    const bars = splitBars(series, "project");
+    const bars = splitBars(series, "owner");
     expect(bars.groups).toEqual(["a", "b"]);
     bars.buckets.forEach((b, i) =>
       expect(b.counts.reduce((n, c) => n + c, 0)).toBe(series.buckets[i].cost),
@@ -165,12 +166,12 @@ describe("cost time series", () => {
     );
   });
   it("folds small groups into other without losing cost", () => {
-    const project = Object.fromEntries(
+    const owner = Object.fromEntries(
       ["a", "b", "c", "d", "e", "f", "g"].map((k, i) => [k, 7 - i]),
     );
     const bars = splitBars(
-      { ...series, buckets: [bucket(0, { cost: 28, known_runs: 1, runs: 1, splits: { project } })] },
-      "project",
+      { ...series, buckets: [bucket(0, { cost: 28, known_runs: 1, runs: 1, splits: { owner } })] },
+      "owner",
     );
     expect(bars.groups).toEqual(["a", "b", "c", "d", "e", "other"]);
     expect(bars.buckets[0].counts).toEqual([7, 6, 5, 4, 3, 3]);
@@ -196,28 +197,39 @@ describe("cost filters and breakdown", () => {
     // The page's URL survives a serialize and parse unchanged.
     expect(new URLSearchParams(url.toString()).get("cost_bot")).toBe("bot value");
   });
-  it("keeps bot and routine out of the keys other views read", () => {
+  it("keeps bot, routine and owner out of the keys other views read", () => {
     const params = costFilters.map((f) => f.param as string);
     expect(params).not.toContain("bot");
     expect(params).not.toContain("routine");
+    expect(params).not.toContain("owner");
+    // The label filter is the one every view shares.
+    expect(params).toContain("label");
+  });
+  it("marks label as not additive, also for servers that predate the flag", () => {
+    expect(isAdditive({ additive: { label: false, owner: true } }, "label")).toBe(false);
+    expect(isAdditive({ additive: { label: false, owner: true } }, "owner")).toBe(true);
+    expect(isAdditive({}, "label")).toBe(false);
+    expect(isAdditive({}, "model")).toBe(true);
   });
   it("sends no filters or default breakdown when none are set", () => {
     expect(costScope(new URLSearchParams("view=cost")).toString()).toBe("options=1");
     expect(costPath(range, 1, costScope(new URLSearchParams()))).toMatch(
       /&step_days=1&options=1$/,
     );
-    expect(costScope(new URLSearchParams("breakdown=project")).has("breakdown")).toBe(false);
+    expect(costScope(new URLSearchParams("breakdown=owner")).has("breakdown")).toBe(false);
   });
   it("falls back to the default for an unknown breakdown", () => {
-    expect(breakdownOf(new URLSearchParams("breakdown=nope"))).toBe("project");
+    expect(breakdownOf(new URLSearchParams("breakdown=nope"))).toBe("owner");
+    // Servers no longer break down by project: an old link falls back too.
+    expect(breakdownOf(new URLSearchParams("breakdown=project"))).toBe("owner");
     expect(breakdownOf(new URLSearchParams("breakdown=wake"))).toBe("wake");
   });
   it("offers every breakdown table as a chart stack", () => {
     expect(costBreakdowns.map((g) => g.key)).toEqual(
-      expect.arrayContaining(["owner", "project", "source", "bot", "routine", "workload",
+      expect.arrayContaining(["owner", "label", "source", "bot", "routine", "workload",
         "wake", "agent", "model", "mode", "cache", "context", "outcome", "day", "week"]),
     );
-    expect(breakdownTitle("project")).toBe("Cost by project");
+    expect(breakdownTitle("label")).toBe("Cost by label");
     expect(breakdownTitle("wake")).toBe("Cost by bot wake reason");
     expect(breakdownTitle("owner")).toBe("Cost by bot, with the tasks it owns");
   });

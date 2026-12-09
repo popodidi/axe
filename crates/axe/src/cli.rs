@@ -3499,8 +3499,10 @@ enum AskCmd {
         /// RFC3339 or an age; default now
         #[arg(long)]
         until: Option<String>,
-        #[arg(long)]
-        project: Option<String>,
+        /// Only asks about this label: a task carrying it (its project
+        /// counts), a card from a bot carrying it (`--project`: its old name)
+        #[arg(long, alias = "project")]
+        label: Option<String>,
         #[arg(long)]
         bot: Option<String>,
         /// Only asks of this kind (approval, decision, choice, confirm,
@@ -3557,8 +3559,9 @@ enum AskCmd {
         /// RFC3339 or an age; default now
         #[arg(long)]
         until: Option<String>,
-        #[arg(long)]
-        project: Option<String>,
+        /// Only asks about this label (`--project`: its old name)
+        #[arg(long, alias = "project")]
+        label: Option<String>,
         /// Only the overall series and this breakdown
         #[arg(long, value_parser = PossibleValuesParser::new(["kind", "bot"]))]
         by: Option<String>,
@@ -3827,7 +3830,7 @@ fn run_ask(c: &Client, command: &AskCmd) -> Result<()> {
         AskCmd::List {
             since,
             until,
-            project,
+            label,
             bot,
             kind,
             unrated,
@@ -3838,8 +3841,8 @@ fn run_ask(c: &Client, command: &AskCmd) -> Result<()> {
             if let Some(u) = until {
                 q.push(("until", u));
             }
-            if let Some(p) = project {
-                q.push(("project", p));
+            if let Some(l) = label {
+                q.push(("label", l));
             }
             if let Some(b) = bot {
                 q.push(("bot", b));
@@ -3922,15 +3925,15 @@ fn run_ask(c: &Client, command: &AskCmd) -> Result<()> {
         AskCmd::Stats {
             since,
             until,
-            project,
+            label,
             by,
         } => {
             let mut q = vec![("since", since.as_str())];
             if let Some(u) = until {
                 q.push(("until", u));
             }
-            if let Some(p) = project {
-                q.push(("project", p));
+            if let Some(l) = label {
+                q.push(("label", l));
             }
             let mut v: Value = c.get_private("/api/asks/stats", &q)?;
             if let (Some(by), Some(o)) = (by, v.as_object_mut()) {

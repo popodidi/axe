@@ -45,6 +45,7 @@ import {
   RoutineBacklink,
   RoutineList,
   RoutinePane,
+  routineScope,
   routineStatuses,
   useRoutines,
 } from "../components/dashboard/routines";
@@ -62,17 +63,18 @@ import {
 } from "../lib/setup";
 import { ServiceList, ServicePane, useServices } from "../components/dashboard/services";
 import { TunnelList, TunnelPane, useTunnels } from "../components/dashboard/tunnels";
-import { serviceStates } from "../lib/services";
+import { serviceScope, serviceStates } from "../lib/services";
+import { scopeChoices, scopeOf, type Scope } from "../lib/scope";
 import { Cost } from "../components/dashboard/cost";
 import { Attention } from "../components/dashboard/attention";
 import { Stats } from "../components/dashboard/stats";
 import { ClusterList } from "../components/dashboard/cluster-list";
 import { clusterIds } from "../lib/scatter-cluster";
 import { BotList, BotPane, useBots } from "../components/dashboard/bots";
-import { visibleBots } from "../lib/bots";
+import { botLabels, visibleBots } from "../lib/bots";
 import { GoalList, GoalPane, useGoals } from "../components/dashboard/goals";
 import { Facts, PaneHeader } from "../components/dashboard/side-pane";
-import { goalStateFilters } from "../lib/goals";
+import { goalScope, goalStateFilters } from "../lib/goals";
 import { Dependencies } from "../components/dashboard/dependencies";
 import {
   DetailResizer,
@@ -89,6 +91,7 @@ import {
   type Run,
   states,
   selectTasks,
+  taskScope,
   taskSort,
   taskSortColumns,
   selectArtifacts,
@@ -225,7 +228,7 @@ export default function Dashboard() {
       if (["task", "tab", "blob", "doc", "cluster"].some((k) => k in patch))
         q.delete("detailY");
       if (
-        ["view", "project", "state", "goalstate", "status", "sstate", "q", "sort", "page"].some(
+        ["view", "owner", "label", "state", "goalstate", "status", "sstate", "q", "sort", "page"].some(
           (k) => k in patch,
         )
       )
@@ -704,12 +707,23 @@ export default function Dashboard() {
     detailHeading.current?.focus();
   }, [activeDetail]);
   const artifacts = selectArtifacts(activeDetail?.events || []);
+  // The current list's owners and labels, for the Owner and Label filters.
+  const listScopes = (): Scope[] =>
+    view === "bots"
+      ? visibleBots(bots.bots || [], false).map((b) => scopeOf(null, botLabels(b)))
+      : view === "goals"
+        ? (goals.goals || []).map(goalScope)
+        : view === "routines"
+          ? (routines.rows || []).map(routineScope)
+          : view === "services"
+            ? (services.rows || []).map(serviceScope)
+            : (data?.tasks || []).map(taskScope);
   const changeFilter = (k: string, v: string) =>
     update({ [k]: v, page: null, focus: null });
   const openTask = (id: number) => update({ task: String(id) });
   // An item list's "Clear filters": its search and filters, not the view.
   const clearFilters = () =>
-    update({ q: null, project: null, status: null, sstate: null, goalstate: null });
+    update({ q: null, owner: null, label: null, status: null, sstate: null, goalstate: null });
   const [collapsed, toggleNav] = useNavCollapsed();
   // Phones show the views as one menu under a button naming the current
   // view (task 3033); it closes on a pick, Escape or a press outside it.
@@ -925,7 +939,14 @@ export default function Dashboard() {
                 value={p.get("q") || ""}
                 onChange={(e) => changeFilter("q", e.target.value)}
               />
-              {(view === "tasks" ? ["project", "state"] : view === "services" || view === "tunnels" ? [] : ["project"]).map(
+              {(view === "tasks"
+                ? ["owner", "label", "state"]
+                : view === "tunnels"
+                  ? []
+                  : view === "bots"
+                    ? ["label"]
+                    : ["owner", "label"]
+              ).map(
                 (k) => (
                   <Filter
                     key={k}
@@ -943,15 +964,7 @@ export default function Dashboard() {
                       ...choices(
                         k === "state"
                           ? ["active", "all", ...states]
-                          : Array.from(
-                              new Set(
-                                view === "bots"
-                                  ? visibleBots(bots.bots || [], false).map((b) => b.project)
-                                  : view === "goals"
-                                    ? (goals.goals || []).map((g) => g.project)
-                                    : (data?.tasks || []).map((t) => t.project),
-                              ),
-                            ).sort(),
+                          : scopeChoices(listScopes(), k as "owner" | "label", p.get(k)),
                       ),
                     ]}
                   />
@@ -1134,7 +1147,7 @@ export default function Dashboard() {
                         const direction = sorting?.key === key ? sorting.direction : null;
                         return (
                           <Th key={key} scope="col"
-                            className={key === "project" || key === "created_at" ? styles.optional : undefined}
+                            className={key === "owner" || key === "created_at" ? styles.optional : undefined}
                             aria-sort={direction === "asc" ? "ascending" : direction === "desc" ? "descending" : "none"}>
                             <Button variant="ghost"
                               aria-label={`Sort by ${label}`}
@@ -1178,7 +1191,10 @@ export default function Dashboard() {
                           </button>
                         </Td>
                         <Td className={styles.optional}>
-                          <Tag>{t.project}</Tag>
+                          {t.owner || "-"}{" "}
+                          {taskScope(t).labels.map((l) => (
+                            <Tag key={l}>{l}</Tag>
+                          ))}
                         </Td>
                         <Td>
                           <StatusPill task={t} />
@@ -1200,7 +1216,8 @@ export default function Dashboard() {
                           onClick={() =>
                             update({
                               q: null,
-                              project: null,
+                              owner: null,
+                              label: null,
                               state: "all",
                               page: null,
                               focus: null,
@@ -1403,7 +1420,8 @@ export default function Dashboard() {
                   )}
                   <Facts
                     items={[
-                      { label: "Project", value: activeDetail.task.project },
+                      { label: "Owner", value: activeDetail.task.owner || "-" },
+                      { label: "Labels", value: taskScope(activeDetail.task).labels.join(", ") || "-" },
                       { label: "Runs", value: activeDetail.runs.length },
                       { label: "Created", value: when(activeDetail.task.created_at) },
                       { label: "Updated", value: when(activeDetail.task.updated_at) },

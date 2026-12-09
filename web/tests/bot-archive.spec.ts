@@ -3,7 +3,7 @@ import { bot as fixtureBot, bots as fixtureBots, mockBots } from "./bots-fixture
 
 // Archive and unarchive a bot in the portal (task 3032, owner msg #8432):
 // the Settings tab's Archive card asks first, the Bots list hides archived
-// bots behind a quiet "Archived (N)" toggle, and so does the project filter.
+// bots behind a quiet "Archived (N)" toggle, and so does the label filter.
 // Synthetic fixtures; each write is recorded.
 test("archive a bot, the Archived toggle, unarchive", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -54,7 +54,7 @@ test("archive a bot, the Archived toggle, unarchive", async ({ page }, info) => 
   const toggle = panel.getByRole("button", { name: "Archived (1)" });
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await page.screenshot({ path: info.outputPath("bots-archived-hidden.png") });
-  // The project filter does not offer an archived bot's project.
+  // The label filter does not offer an archived bot's label.
   await expect(page.locator("body")).not.toContainText("sandbox");
   await toggle.click();
   await expect(panel.locator("#bot-old-trial")).toContainText("old-trial");

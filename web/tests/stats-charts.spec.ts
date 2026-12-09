@@ -128,7 +128,7 @@ test("a large completed cohort loads with one history read and no per-task reads
   // Changing project mid-load cancels the all-project read.
   await page.goto(base);
   await expect.poll(() => reads).toBeGreaterThanOrEqual(1);
-  await choose(page.getByLabel("project", { exact: true }), "orbit");
+  await choose(page.getByLabel("label", { exact: true }), "orbit");
   await expect(scope).toContainText(`${orbit.length} completed cohort tasks`);
   await expect(scope).toContainText("0 tasks with unknown completion");
   await expectDaily(orbit, "All tasks");
@@ -137,7 +137,7 @@ test("a large completed cohort loads with one history read and no per-task reads
   // one read; the reopened task 202 is not counted.
   await expect.poll(() => active).toBe(0);
   reads = 0;
-  await choose(page.getByLabel("project", { exact: true }), "");
+  await choose(page.getByLabel("label", { exact: true }), "");
   await expect(scope).toContainText("75 completed cohort tasks");
   expect(reads).toBe(1);
   expect(perTask).toEqual([]);
@@ -159,7 +159,7 @@ test("a large completed cohort loads with one history read and no per-task reads
       .locator("tbody tr")
       .first(),
   ).toContainText("All tasks75");
-  const byProject = page.getByRole("region", { name: "By project" });
+  const byProject = page.getByRole("region", { name: "By label (a task counts under each of its labels)" });
   for (const p of projects)
     await expect(
       byProject.locator("tbody tr", { hasText: p }).first(),
@@ -167,7 +167,7 @@ test("a large completed cohort loads with one history read and no per-task reads
 
   // Group-by is a pure view change: no history reload.
   const before = reads;
-  await choose(page.getByLabel("Split by", { exact: true }), "project");
+  await choose(page.getByLabel("Split by", { exact: true }), "label");
   await expect(daily.locator("li", { hasText: "10-23:" })).toContainText(
     "atlas:",
   );

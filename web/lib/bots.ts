@@ -1,10 +1,13 @@
 import type { ChannelBadge } from "./channels";
 import type { Run } from "./model";
+import { labelsOf } from "./scope";
 // Read shapes of the axe bot API (crates/axe-core/src/bot.rs). Message text is never
 // read: wakes come back redacted and `activity` is metadata only.
 export type BotSummary = {
   name: string;
   project: string;
+  /** What the bot works on (`bots.labels`); absent from older servers. */
+  labels?: string[];
   agent: string;
   state: string;
   /** Paused by repeated failures: needs the owner. */
@@ -156,6 +159,9 @@ export function archiveSummary(action: "archive" | "unarchive", c: ArchiveChange
   if (c.telegram) parts.push("Telegram back on");
   return `Unarchived: ${parts.join("; ")}.`;
 }
+/** A bot's labels, its project standing in on servers before bot labels. */
+export const botLabels = (b: Pick<BotSummary, "labels" | "project">) =>
+  b.labels?.length ? labelsOf(b.labels) : labelsOf([], b.project);
 /** A bot run in the task-run shape, so `RunList` renders it unchanged. */
 export function asRun(
   r: BotRun,

@@ -31,7 +31,9 @@ import {
   staleFor,
   stateTone,
   type Service,
+  serviceScope,
 } from "../../lib/services";
+import { matchesScope } from "../../lib/scope";
 import { StoreUnlock } from "./store-viewer";
 import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Fact } from "./side-pane";
 import styles from "./services.module.css";
@@ -105,6 +107,7 @@ export function ServiceList({
   const filtered = rows?.filter(
     (s) =>
       (!wanted || serviceState(s) === wanted) &&
+      matchesScope(serviceScope(s), params) &&
       `${serviceOwner(s)} ${s.name} ${s.command} ${s.status.dispatcher || ""}`
         .toLowerCase()
         .includes(q),

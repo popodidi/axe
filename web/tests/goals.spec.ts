@@ -52,12 +52,12 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`goals-list-${theme}-${width}.png`), fullPage: true });
-    // Search and project filter apply to goals.
+    // Search and the label filter apply to goals.
     await page.getByLabel("Search goals").fill("digest");
     await expect(ci).toHaveCount(0);
     await expect(digest).toBeVisible();
     await page.getByLabel("Search goals").fill("");
-    await choose(page.getByLabel("project", { exact: true }), "orbit");
+    await choose(page.getByLabel("label", { exact: true }), "orbit");
     await expect(ci).toHaveCount(0);
     await expect(list.locator("#goal-old-backtests")).toBeVisible();
     // A single state; the filter survives a reload from the URL.

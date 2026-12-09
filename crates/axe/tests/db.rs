@@ -1314,3 +1314,56 @@ fn migrates_v31_to_v32_labels_with_project_backfill_in_place() {
     let c = db::open(&path).unwrap();
     assert_eq!(axe::bot::get(&c, "late").unwrap().labels, ["p"]);
 }
+
+/// Admission is fair by owner: one ready task per owner, the owner with the
+/// fewest tasks in progress first, ties to the oldest; unowned tasks share
+/// one first-in-first-out queue. A claim by task takes that task only while
+/// it is still ready.
+#[test]
+fn ready_heads_are_fair_by_owner_and_claims_take_that_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
+    let a = Actor::new("human");
+    let add = |conn: &mut rusqlite::Connection, project: &str, owner: Option<&str>| {
+        let id = db::add_task(conn, &a, &new_task(project)).unwrap();
+        conn.execute(
+            "UPDATE tasks SET owner=?1, labels='[\"x\",\"p\"]' WHERE id=?2",
+            rusqlite::params![owner, id],
+        )
+        .unwrap();
+        id
+    };
+    let a1 = add(&mut conn, "p", Some("bot:a"));
+    let a2 = add(&mut conn, "p", Some("bot:a"));
+    let b1 = add(&mut conn, "q", Some("bot:b"));
+    let u1 = add(&mut conn, "p", None);
+    let u2 = add(&mut conn, "p", None);
+    let heads = |conn: &rusqlite::Connection| -> Vec<i64> {
+        db::ready_heads(conn)
+            .unwrap()
+            .iter()
+            .map(|r| r.id)
+            .collect()
+    };
+    // Nothing runs: oldest first, one per owner.
+    assert_eq!(heads(&conn), [a1, b1, u1]);
+    let first = &db::ready_heads(&conn).unwrap()[0];
+    assert_eq!(first.owner.as_deref(), Some("bot:a"));
+    assert_eq!(first.labels, ["p", "x"], "project first, each label once");
+    // bot:a has one in progress: the others go first.
+    let tx = conn.transaction().unwrap();
+    let claimed = db::claim_in(&tx, &a, db::Pick::Task(a1), "n", None).unwrap();
+    tx.commit().unwrap();
+    assert!(matches!(claimed, Claim::Claimed(t) if t.id == a1));
+    assert_eq!(heads(&conn), [b1, u1, a2]);
+    // A task no longer ready is not claimed by id.
+    let tx = conn.transaction().unwrap();
+    let again = db::claim_in(&tx, &a, db::Pick::Task(a1), "n", None).unwrap();
+    tx.commit().unwrap();
+    assert!(matches!(again, Claim::None));
+    // Unowned tasks queue first in first out.
+    let tx = conn.transaction().unwrap();
+    db::claim_in(&tx, &a, db::Pick::Task(u1), "n", None).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(heads(&conn), [b1, a2, u2]);
+}

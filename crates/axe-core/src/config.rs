@@ -93,23 +93,46 @@ impl Agent {
     }
 }
 
+/// A `[[rule]]`'s `match`: a task label and/or owner; neither matches every
+/// task. `project` is the deprecated name of `label` (a task's project
+/// counts as one of its labels).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Match {
-    pub project: Option<String>,
+    #[serde(default, alias = "project", skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 impl Match {
-    fn matches(&self, project: &str) -> bool {
-        self.project.as_deref().is_none_or(|p| p == project)
+    fn matches(&self, labels: &[String], owner: Option<&str>) -> bool {
+        self.label.as_ref().is_none_or(|l| labels.contains(l))
+            && self.owner.as_deref().is_none_or(|o| owner == Some(o))
+    }
+
+    /// How many keys it sets: more specific rules apply later.
+    fn specificity(&self) -> usize {
+        usize::from(self.label.is_some()) + usize::from(self.owner.is_some())
     }
 
     pub fn key(&self) -> String {
-        format!("project={}", self.project.as_deref().unwrap_or("*"))
+        let mut parts = Vec::new();
+        if let Some(l) = &self.label {
+            parts.push(format!("label={l}"));
+        }
+        if let Some(o) = &self.owner {
+            parts.push(format!("owner={o}"));
+        }
+        if parts.is_empty() {
+            "*".into()
+        } else {
+            parts.join(",")
+        }
     }
 }
 
-/// `[[rule]]`, matched on project. `agents` and `strategy` are deprecated
+/// `[[rule]]`, matched on a task's labels and owner. `agents` and `strategy` are deprecated
 /// like those of [`Defaults`]; `max_runs` and `max_resumes` still apply.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -741,10 +764,17 @@ pub struct MetricsConfig {
     /// path. The portal's Stats views read the API and do not need it.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Projects reported under their own `project` label; every other
-    /// project is reported as `other`, so labels stay bounded.
+    /// Task owners (`bot:<name>` or a person) reported under their own
+    /// `owner` label; every other owner is reported as `other` (no owner:
+    /// `unowned`), so labels stay bounded. Owner series partition the tasks.
     #[serde(default)]
-    pub projects: Vec<String>,
+    pub owners: Vec<String>,
+    /// Task labels reported in the `axe_label_*` series, which count a task
+    /// under each listed label it carries (its project counts as one), so
+    /// they do not sum. None: no label series. `projects` is its deprecated
+    /// name.
+    #[serde(default, alias = "projects")]
+    pub labels: Vec<String>,
 }
 
 /// `[node_metrics]`: node observability (`node_metrics.rs`). The node reads
@@ -800,8 +830,9 @@ impl NodeMetrics {
     }
 }
 
-/// `[prompts]`: the node's task prompts. `{id}` and `{project}` are
-/// replaced; omitted keys use the built-in text.
+/// `[prompts]`: the node's task prompts. `{id}` is replaced, and so is
+/// `{project}` (deprecated: the task's first label, its project until the
+/// noun is retired) for older templates; omitted keys use the built-in text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prompts {
@@ -827,7 +858,7 @@ impl Default for Prompts {
 }
 
 fn default_fresh_prompt() -> String {
-    "Work axe task {id} in project {project}: run axe task show {id} and axe task log {id}, then carry it to done. Around a merge or deploy: axe task protect {id}, then --clear.".into()
+    "Work axe task {id}: run axe task show {id} and axe task log {id}, then carry it to done. Around a merge or deploy: axe task protect {id}, then --clear.".into()
 }
 fn default_resume_prompt() -> String {
     "Task {id} resumed; run axe task log {id} for what changed.".into()
@@ -837,7 +868,8 @@ fn default_interrupted_prompt() -> String {
 }
 
 impl Prompts {
-    /// `template` with `{id}` and `{project}` replaced.
+    /// `template` with `{id}` and `{project}` (the task's first label)
+    /// replaced.
     pub fn render(template: &str, id: i64, project: &str) -> String {
         template
             .replace("{id}", &id.to_string())
@@ -1183,7 +1215,8 @@ impl Default for MetricsConfig {
     fn default() -> Self {
         MetricsConfig {
             enabled: true,
-            projects: Vec::new(),
+            owners: Vec::new(),
+            labels: Vec::new(),
         }
     }
 }
@@ -1230,7 +1263,7 @@ fn default_pause_wake_seconds() -> u64 {
     600
 }
 
-/// Effective dispatch settings for one project.
+/// Effective dispatch settings for one task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolved {
     pub max_resumes: Option<u64>,
@@ -1490,16 +1523,21 @@ impl Config {
                 check_agents(a, &format!("rule[{i}] ({})", r.matcher.key()))?;
             }
         }
-        for p in &self.metrics.projects {
-            if p.is_empty()
-                || !p
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-            {
-                bail!("metrics.projects: {p:?} must be ASCII letters, digits, '-', '_' or '.'");
-            }
-            if crate::metrics::RESERVED_PROJECTS.contains(&p.as_str()) {
-                bail!("metrics.projects: {p:?} is a reserved label");
+        for (key, names, extra) in [
+            ("metrics.owners", &self.metrics.owners, "-_.:@"),
+            ("metrics.labels", &self.metrics.labels, "-_."),
+        ] {
+            for p in names {
+                if p.is_empty()
+                    || !p
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+                {
+                    bail!("{key}: {p:?} must be ASCII letters, digits or one of {extra:?}");
+                }
+                if crate::metrics::RESERVED.contains(&p.as_str()) {
+                    bail!("{key}: {p:?} is a reserved label");
+                }
             }
         }
         if self.pool.total == 0 {
@@ -1605,7 +1643,8 @@ impl Config {
 
     /// `[defaults]` and `[[rule]]` agent lists as stored rules, for the one-time
     /// import: the default rule, then one rule per `[[rule]]` with `agents`
-    /// (`match.project` becomes `match.label`; its file position is its
+    /// (`match.label`, or its old name `match.project`, and `match.owner`
+    /// carry over; its file position is its
     /// priority, so the last applicable rule still wins). Each agent becomes
     /// its harness. Refused, with the reason, when that could change
     /// selection: an agent with no harness, an agent that is not the only
@@ -1644,7 +1683,8 @@ impl Config {
             let Some(agents) = &r.agents else { continue };
             out.push(crate::rule::NewRule {
                 matcher: crate::rule::Match {
-                    label: r.matcher.project.clone(),
+                    label: r.matcher.label.clone(),
+                    owner: r.matcher.owner.clone(),
                     ..Default::default()
                 },
                 uses: uses(agents)?,
@@ -1654,15 +1694,17 @@ impl Config {
         Ok(out)
     }
 
-    pub fn resolve(&self, project: &str) -> Resolved {
-        // Catch-all rules first, then project rules, each in file order, so the last
-        // applicable rule wins.
+    /// The run limits of a task with `labels` (its project first) and
+    /// `owner`.
+    pub fn resolve(&self, labels: &[String], owner: Option<&str>) -> Resolved {
+        // Catch-all rules first, then by how many keys they match, each in
+        // file order, so the last most specific applicable rule wins.
         let mut rules: Vec<&Rule> = self
             .rules
             .iter()
-            .filter(|r| r.matcher.matches(project))
+            .filter(|r| r.matcher.matches(labels, owner))
             .collect();
-        rules.sort_by_key(|r| r.matcher.project.is_some());
+        rules.sort_by_key(|r| r.matcher.specificity());
 
         let d = &self.defaults;
         let mut out = Resolved {

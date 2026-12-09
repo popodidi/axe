@@ -133,7 +133,7 @@ fn three_escalations_in_a_window_are_one_run_listing_all() {
     let body = bodies(&run);
     for id in ids {
         assert!(
-            body.contains(&format!("#{id} a escalated: a task title")),
+            body.contains(&format!("#{id} [a] escalated: a task title")),
             "{body}"
         );
     }
@@ -156,12 +156,12 @@ fn several_projects_share_one_batch_and_an_event_is_delivered_once() {
     assert_eq!(batches(&run), 1, "{:?}", run.wakes);
     let body = bodies(&run);
     assert_eq!(
-        body.matches(&format!("#{in_a} a escalated")).count(),
+        body.matches(&format!("#{in_a} [a] escalated")).count(),
         1,
         "{body}"
     );
     assert_eq!(
-        body.matches(&format!("#{in_z} z escalated")).count(),
+        body.matches(&format!("#{in_z} [z] escalated")).count(),
         1,
         "{body}"
     );
@@ -181,7 +181,7 @@ fn a_task_created_escalated_counts_as_an_escalation() {
     let id = db::add_task(&mut c, &who(), &t).unwrap();
     let run = claim(&mut c, epoch() + PAST_BATCH).expect("wakes");
     let body = bodies(&run);
-    assert!(body.contains(&format!("#{id} a escalated")), "{body}");
+    assert!(body.contains(&format!("#{id} [a] escalated")), "{body}");
 }
 
 #[test]
@@ -330,12 +330,12 @@ fn restart_mid_batch_loses_and_duplicates_nothing() {
     assert_eq!(batches(&run), 1);
     let body = bodies(&run);
     assert_eq!(
-        body.matches(&format!("#{before} a escalated")).count(),
+        body.matches(&format!("#{before} [a] escalated")).count(),
         1,
         "{body}"
     );
     assert_eq!(
-        body.matches(&format!("#{after} a escalated")).count(),
+        body.matches(&format!("#{after} [a] escalated")).count(),
         1,
         "{body}"
     );
@@ -360,7 +360,7 @@ fn run_lost_to_a_restart_redelivers_once_and_ride_alongs_do_not_force_a_run() {
     let again = claim(&mut c, epoch() + PAST_BATCH).expect("redelivered");
     let body = bodies(&again);
     assert_eq!(
-        body.matches(&format!("#{esc} a escalated")).count(),
+        body.matches(&format!("#{esc} [a] escalated")).count(),
         1,
         "{body}"
     );
@@ -458,10 +458,10 @@ fn owned_done_wakes_on_the_follow_batch_and_unrelated_done_only_rides() {
     let run = claim(&mut c, epoch() + FOLLOW + 2).expect("owned done wakes");
     let body = bodies(&run);
     assert!(
-        body.contains(&format!("#{mine} a done: a task title")),
+        body.contains(&format!("#{mine} [a] done: a task title")),
         "{body}"
     );
-    assert!(!body.contains(&format!("#{other} a done:")), "{body}");
+    assert!(!body.contains(&format!("#{other} [a] done:")), "{body}");
 }
 
 #[test]
@@ -513,7 +513,7 @@ fn a_watched_task_wakes_on_the_follow_batch_and_the_watch_drops_at_done() {
     let run = claim(&mut c, epoch() + FOLLOW + 2).expect("watched done wakes");
     let body = bodies(&run);
     assert!(
-        body.contains(&format!("#{watched} z done: a task title")),
+        body.contains(&format!("#{watched} [z] done: a task title")),
         "{body}"
     );
     assert!(!body.contains(&format!("#{unrelated} ")), "{body}");
@@ -541,7 +541,7 @@ fn a_watch_overrides_project_rules_only_for_its_events() {
     set(&mut c, watched, "blocked", &who());
     let run = claim(&mut c, epoch() + FOLLOW + 2).expect("blocked wakes");
     assert_eq!(batches(&run), 1, "{:?}", run.wakes);
-    assert!(bodies(&run).contains(&format!("#{watched} a blocked")));
+    assert!(bodies(&run).contains(&format!("#{watched} [a] blocked")));
 }
 
 #[test]
@@ -555,8 +555,8 @@ fn follow_joins_an_open_project_batch_and_pulls_it_forward() {
     let run = claim(&mut c, epoch() + FOLLOW + 2).expect("one run");
     assert_eq!(batches(&run), 1, "{:?}", run.wakes);
     let body = bodies(&run);
-    assert!(body.contains(&format!("#{esc} a escalated")), "{body}");
-    assert!(body.contains(&format!("#{watched} z done")), "{body}");
+    assert!(body.contains(&format!("#{esc} [a] escalated")), "{body}");
+    assert!(body.contains(&format!("#{watched} [z] done")), "{body}");
 }
 
 #[test]
@@ -664,7 +664,7 @@ fn task_events_citing_a_board_lines_doc_are_marked() {
     let mark = format!("-> board item {line} (doc:{doc})");
     assert!(
         body.contains(&format!(
-            "#{id} a escalated: Build P1b: channels in SQLite {mark}"
+            "#{id} [a] escalated: Build P1b: channels in SQLite {mark}"
         )),
         "{body}"
     );
@@ -673,7 +673,7 @@ fn task_events_citing_a_board_lines_doc_are_marked() {
         "ride-along carries it: {body}"
     );
     assert!(!body.contains(&format!("board item {other}")), "{body}");
-    assert!(!body.contains(&format!("#{plain} a new ->")), "{body}");
+    assert!(!body.contains(&format!("#{plain} [a] new ->")), "{body}");
     assert!(!body.contains(&format!("board: #{plain}")), "{body}");
 }
 
@@ -709,7 +709,7 @@ fn task_lines_goals_and_prerequisites_mark_their_lines() {
     set(&mut c, id, "escalated", &who());
     let body = bodies(&claim(&mut c, epoch() + PAST_BATCH).expect("batch run"));
     let want = format!(
-        "#{id} a escalated: Follow-up -> board item {by_goal} (goal:{}), \
+        "#{id} [a] escalated: Follow-up -> board item {by_goal} (goal:{}), \
          board item {by_pre} (task:{pre}), board item {by_cite} (task:{cited})",
         g.id
     );

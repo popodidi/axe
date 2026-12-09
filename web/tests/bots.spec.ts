@@ -30,12 +30,12 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`bots-list-${theme}-${width}.png`), fullPage: true });
-    // Search and project filter apply to bots.
+    // Search and the label filter apply to bots.
     await page.getByLabel("Search bots").fill("watch");
     await expect(ops).toHaveCount(0);
     await expect(watch).toBeVisible();
     await page.getByLabel("Search bots").fill("");
-    await choose(page.getByLabel("project", { exact: true }), "orbit");
+    await choose(page.getByLabel("label", { exact: true }), "orbit");
     await expect(ops).toHaveCount(0);
     // Read-only: GETs only, and never the inbox.
     expect(reads.every((r) => r.startsWith("GET ") && !r.includes("/inbox"))).toBe(true);

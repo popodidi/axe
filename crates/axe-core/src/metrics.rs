@@ -17,13 +17,16 @@ struct Histogram {
     buckets: [u64; 8],
 }
 
-/// Labels every project falls back to (`other`) or is summed into (`all`).
-pub const RESERVED_PROJECTS: [&str; 2] = ["other", "all"];
+/// Owner values every unlisted owner falls back to (`other`), a task with
+/// no owner reports as (`unowned`), or every owner is summed into (`all`).
+pub const RESERVED: [&str; 3] = ["other", "all", "unowned"];
 
 #[derive(Default)]
 pub struct Metrics {
-    /// Projects with their own label (`[metrics] projects`).
-    projects: Vec<String>,
+    /// Owners with their own `owner` value (`[metrics] owners`).
+    owners: Vec<String>,
+    /// Labels with `axe_label_*` series (`[metrics] labels`).
+    labels: Vec<String>,
     http: Mutex<BTreeMap<Key, Histogram>>,
     snapshot: Mutex<(String, f64)>,
     /// Bytes through tunnels: browser to app, app to browser.
@@ -105,20 +108,141 @@ fn header(out: &mut String, name: &str, kind: &str, help: &str) {
     writeln!(out, "# HELP axe_{name} {help}\n# TYPE axe_{name} {kind}").unwrap();
 }
 
+/// Task and run gauges by one label (`owner` or `label`), every listed
+/// value present (zero when nothing matches).
+struct Series {
+    counts: BTreeMap<(String, String), i64>,
+    pending: BTreeMap<String, f64>,
+    active: BTreeMap<String, i64>,
+    completed: BTreeMap<String, (i64, f64)>,
+}
+
+impl Series {
+    fn new(values: &[&str]) -> Series {
+        let mut s = Series {
+            counts: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            active: BTreeMap::new(),
+            completed: BTreeMap::new(),
+        };
+        for v in values {
+            for st in crate::db::STATES {
+                s.counts.insert((v.to_string(), st.to_string()), 0);
+            }
+            s.pending.insert(v.to_string(), 0.);
+            s.active.insert(v.to_string(), 0);
+            s.completed.insert(v.to_string(), (0, 0.));
+        }
+        s
+    }
+
+    fn task(&mut self, value: &str, state: &str, n: i64, age: f64) {
+        if let Some(c) = self.counts.get_mut(&(value.to_string(), state.to_string())) {
+            *c += n;
+        }
+        if state == "pending" {
+            if let Some(v) = self.pending.get_mut(value) {
+                *v = v.max(age);
+            }
+        }
+    }
+
+    fn run(&mut self, value: &str, running: bool, n: i64, seconds: f64) {
+        if running {
+            if let Some(v) = self.active.get_mut(value) {
+                *v += n;
+            }
+        } else if let Some(v) = self.completed.get_mut(value) {
+            v.0 += n;
+            v.1 += seconds;
+        }
+    }
+
+    /// The families `axe_<prefix>tasks` and the rest, labelled `key`.
+    fn write(&self, out: &mut String, prefix: &str, key: &str, note: &str) {
+        header(
+            out,
+            &format!("{prefix}tasks"),
+            "gauge",
+            &format!("Stored tasks by state; waiting tasks retain their database state.{note}"),
+        );
+        for ((v, s), n) in &self.counts {
+            writeln!(out, "axe_{prefix}tasks{{{key}=\"{v}\",state=\"{s}\"}} {n}").unwrap();
+        }
+        header(
+            out,
+            &format!("{prefix}pending_oldest_age_seconds"),
+            "gauge",
+            &format!("Oldest pending task time since last update; includes held tasks.{note}"),
+        );
+        for (v, n) in &self.pending {
+            writeln!(
+                out,
+                "axe_{prefix}pending_oldest_age_seconds{{{key}=\"{v}\"}} {n}"
+            )
+            .unwrap();
+        }
+        header(
+            out,
+            &format!("{prefix}active_runs"),
+            "gauge",
+            &format!("Stored runs with no end timestamp; includes disconnected workers.{note}"),
+        );
+        for (v, n) in &self.active {
+            writeln!(out, "axe_{prefix}active_runs{{{key}=\"{v}\"}} {n}").unwrap();
+        }
+        header(
+            out,
+            &format!("{prefix}completed_runs"),
+            "gauge",
+            &format!("Retained ended runs; database-derived, not a process counter.{note}"),
+        );
+        header(
+            out,
+            &format!("{prefix}completed_run_duration_seconds"),
+            "gauge",
+            &format!("Sum of retained ended run durations; database-derived.{note}"),
+        );
+        for (v, (n, seconds)) in &self.completed {
+            writeln!(out, "axe_{prefix}completed_runs{{{key}=\"{v}\"}} {n}\naxe_{prefix}completed_run_duration_seconds{{{key}=\"{v}\"}} {seconds}").unwrap();
+        }
+    }
+}
+
 impl Metrics {
-    /// Metrics that label `projects` by name and every other project `other`.
-    pub fn new(projects: &[String]) -> Metrics {
+    /// Metrics that report `owners` by name (every other owner `other`)
+    /// and, per label in `labels`, the label series.
+    pub fn new(owners: &[String], labels: &[String]) -> Metrics {
         Metrics {
-            projects: projects.to_vec(),
+            owners: owners.to_vec(),
+            labels: labels.to_vec(),
             ..Default::default()
         }
     }
 
-    fn project<'a>(&'a self, raw: &str) -> &'a str {
-        self.projects
+    fn owner<'a>(&'a self, raw: Option<&str>) -> &'a str {
+        let Some(raw) = raw.filter(|o| !o.is_empty()) else {
+            return "unowned";
+        };
+        self.owners
             .iter()
             .find(|p| *p == raw)
             .map_or("other", String::as_str)
+    }
+
+    /// The listed labels among a task's project and labels.
+    fn listed<'a>(&'a self, project: &str, labels: Option<&str>) -> Vec<&'a str> {
+        if self.labels.is_empty() {
+            return Vec::new();
+        }
+        let theirs: Vec<String> = labels
+            .and_then(|l| serde_json::from_str(l).ok())
+            .unwrap_or_default();
+        self.labels
+            .iter()
+            .filter(|l| *l == project || theirs.contains(l))
+            .map(String::as_str)
+            .collect()
     }
 
     pub fn observe(&self, method: &str, route: &'static str, status: u16, start: Instant) {
@@ -145,103 +269,71 @@ impl Metrics {
     /// Called by the scheduler at most once per 15 seconds, never by a scrape.
     /// Aggregate only narrow columns; never read task content or event bodies.
     pub fn refresh(&self, conn: &Connection) -> Result<()> {
-        let mut counts = BTreeMap::new();
-        let mut pending = BTreeMap::new();
-        let mut active = BTreeMap::new();
-        let mut completed = BTreeMap::new();
-        let labels = self
-            .projects
+        let owners: Vec<&str> = self
+            .owners
             .iter()
             .map(String::as_str)
-            .chain(RESERVED_PROJECTS);
-        for p in labels {
-            for s in crate::db::STATES {
-                counts.insert((p.to_string(), s.to_string()), 0i64);
-            }
-            pending.insert(p.to_string(), 0f64);
-            active.insert(p.to_string(), 0i64);
-            completed.insert(p.to_string(), (0i64, 0f64));
-        }
-        let mut tasks = conn.prepare("SELECT project, state, count(*), COALESCE(MAX(MAX(0, (julianday('now') - julianday(updated_at))*86400)),0) FROM tasks GROUP BY project,state")?;
+            .chain(RESERVED)
+            .collect();
+        let mut by_owner = Series::new(&owners);
+        let labels: Vec<&str> = self.labels.iter().map(String::as_str).collect();
+        let mut by_label = Series::new(&labels);
+        let mut tasks = conn.prepare(
+            "SELECT owner, project, labels, state, count(*),
+               COALESCE(MAX(MAX(0, (julianday('now') - julianday(updated_at))*86400)),0)
+             FROM tasks GROUP BY owner, project, labels, state",
+        )?;
         for row in tasks.query_map([], |r| {
             Ok((
-                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(0)?,
                 r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, f64>(3)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, f64>(5)?,
             ))
         })? {
-            let (p, s, n, age) = row?;
-            for label in [self.project(&p), "all"] {
-                *counts.get_mut(&(label.to_string(), s.clone())).unwrap() += n;
-                if s == "pending" {
-                    let v = pending.get_mut(label).unwrap();
-                    *v = v.max(age);
-                }
+            let (o, p, l, s, n, age) = row?;
+            for owner in [self.owner(o.as_deref()), "all"] {
+                by_owner.task(owner, &s, n, age);
+            }
+            for label in self.listed(&p, l.as_deref()) {
+                by_label.task(label, &s, n, age);
             }
         }
-        let mut runs = conn.prepare("SELECT project, ended_at IS NULL, count(*), COALESCE(SUM(MAX(0, (julianday(ended_at)-julianday(started_at))*86400)),0) FROM runs GROUP BY project, ended_at IS NULL")?;
+        let mut runs = conn.prepare(
+            "SELECT t.owner, r.project, t.labels, r.ended_at IS NULL, count(*),
+               COALESCE(SUM(MAX(0, (julianday(r.ended_at)-julianday(r.started_at))*86400)),0)
+             FROM runs r LEFT JOIN tasks t ON t.id = r.task_id
+             GROUP BY t.owner, r.project, t.labels, r.ended_at IS NULL",
+        )?;
         for row in runs.query_map([], |r| {
             Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, bool>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, f64>(3)?,
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, bool>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, f64>(5)?,
             ))
         })? {
-            let (p, running, n, seconds) = row?;
-            for label in [self.project(&p), "all"] {
-                if running {
-                    *active.get_mut(label).unwrap() += n;
-                } else {
-                    let v = completed.get_mut(label).unwrap();
-                    v.0 += n;
-                    v.1 += seconds;
-                }
+            let (o, p, l, running, n, seconds) = row?;
+            for owner in [self.owner(o.as_deref()), "all"] {
+                by_owner.run(owner, running, n, seconds);
+            }
+            for label in self.listed(&p, l.as_deref()) {
+                by_label.run(label, running, n, seconds);
             }
         }
         let mut out = String::new();
-        header(
-            &mut out,
-            "tasks",
-            "gauge",
-            "Stored tasks by state; waiting tasks retain their database state.",
-        );
-        for ((p, s), n) in counts {
-            writeln!(out, "axe_tasks{{project=\"{p}\",state=\"{s}\"}} {n}").unwrap();
-        }
-        header(
-            &mut out,
-            "pending_oldest_age_seconds",
-            "gauge",
-            "Oldest pending task time since last update; includes held tasks.",
-        );
-        for (p, n) in pending {
-            writeln!(out, "axe_pending_oldest_age_seconds{{project=\"{p}\"}} {n}").unwrap();
-        }
-        header(
-            &mut out,
-            "active_runs",
-            "gauge",
-            "Stored runs with no end timestamp; includes disconnected workers.",
-        );
-        for (p, n) in active {
-            writeln!(out, "axe_active_runs{{project=\"{p}\"}} {n}").unwrap();
-        }
-        header(
-            &mut out,
-            "completed_runs",
-            "gauge",
-            "Retained ended runs; database-derived, not a process counter.",
-        );
-        header(
-            &mut out,
-            "completed_run_duration_seconds",
-            "gauge",
-            "Sum of retained ended run durations; database-derived.",
-        );
-        for (p, (n, seconds)) in completed {
-            writeln!(out, "axe_completed_runs{{project=\"{p}\"}} {n}\naxe_completed_run_duration_seconds{{project=\"{p}\"}} {seconds}").unwrap();
+        by_owner.write(&mut out, "", "owner", "");
+        if !labels.is_empty() {
+            by_label.write(
+                &mut out,
+                "label_",
+                "label",
+                " Per listed label a task carries ([metrics] labels); does not sum.",
+            );
         }
         let now = time::OffsetDateTime::now_utc().unix_timestamp() as f64;
         *self.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = (out, now);

@@ -125,7 +125,7 @@ describe("completed task distributions", () => {
         (r) => r.task.id,
       ),
     ).toEqual([1, 2]);
-    expect(calc(ts, [], events, "project=orbit").rows).toEqual([]);
+    expect(calc(ts, [], events, "label=orbit").rows).toEqual([]);
     expect(calc(ts, [], events, "q=missing").rows).toEqual([]);
   });
   it("reports unclassifiable completion separately, never assumes updated_at or zero", () => {
@@ -204,7 +204,7 @@ describe("completed task distributions", () => {
     );
     expect(s.rows[0].agents).toBe("Mixed: claude + codex");
     expect(s.rows[1].agents).toBe("No recorded agent");
-    for (const groups of [s.total, s.projects, s.agents]) {
+    for (const groups of [s.total, s.labels, s.agents]) {
       expect(groups.reduce((n, g) => n + g.tasks, 0)).toBe(2);
       for (const g of groups)
         for (const m of metrics)
@@ -220,7 +220,7 @@ describe("completed task distributions", () => {
       max: 2,
     });
     expect(
-      s.projects.find((g) => g.label === "atlas")!.metrics.runtime.median,
+      s.labels.find((g) => g.label === "atlas")!.metrics.runtime.median,
     ).toBe(7200000);
     expect(calc([task()], [run(1, "legacy")]).rows[0].agents).toBe("legacy");
   });
@@ -270,7 +270,7 @@ describe("completed task distributions", () => {
     expect(calc([], [], {})).toMatchObject({
       rows: [],
       total: [],
-      projects: [],
+      labels: [],
       agents: [],
       unknownCompletion: 0,
       open: 0,
@@ -349,20 +349,20 @@ describe("large completed cohort", () => {
     expect(s.unknownCompletion).toBe(1);
     expect(s.open).toBe(1);
     const groupOf = (r: (typeof s.rows)[number]) =>
-      s.projects.findIndex((g) => g.label === r.task.project);
+      s.labels.findIndex((g) => g.label === r.task.project);
     const days = dailyCompletions(
       s.rows,
       s.start,
       7,
-      s.projects.length,
+      s.labels.length,
       groupOf,
     );
     expect(days[0].counts.reduce((a, b) => a + b)).toBeGreaterThan(0);
     expect(days.flatMap((d) => d.counts).reduce((a, b) => a + b)).toBe(75);
-    for (const [g, group] of s.projects.entries())
+    for (const [g, group] of s.labels.entries())
       expect(days.reduce((n, d) => n + d.counts[g], 0)).toBe(group.tasks);
-    expect(s.projects.map((g) => g.tasks)).toEqual([25, 25, 25]);
-    for (const groups of [s.total, s.projects, s.agents]) {
+    expect(s.labels.map((g) => g.tasks)).toEqual([25, 25, 25]);
+    for (const groups of [s.total, s.labels, s.agents]) {
       expect(groups.reduce((n, g) => n + g.tasks, 0)).toBe(75);
       for (const g of groups)
         for (const m of metrics) {
@@ -374,8 +374,8 @@ describe("large completed cohort", () => {
     }
     expect(s.total[0].metrics.runCount).toMatchObject({ n: 75, unknown: 0 });
   });
-  it("filters by project and UTC range without dropping older or low-ID tasks", () => {
-    const orbit = calc(ts, runs, events, "days=7&project=orbit");
+  it("filters by label (the project counts) and UTC range without dropping older or low-ID tasks", () => {
+    const orbit = calc(ts, runs, events, "days=7&label=orbit");
     expect(orbit.rows.map((r) => r.task.id).sort((a, b) => a - b)).toEqual(
       inRange.filter((id) => id % 3 === 2),
     );
@@ -585,7 +585,7 @@ describe("normal and routine task types", () => {
     expect(normal.unknownCompletion).toBe(2); // 101 and 121
     expect(normal.excludedUnknownType).toBe(4); // 76, 77, 115, 122
     expect(normal.total[0]).toMatchObject({ label: "Normal tasks", tasks: 15 });
-    for (const groups of [normal.total, normal.projects, normal.agents])
+    for (const groups of [normal.total, normal.labels, normal.agents])
       expect(groups.reduce((n, g) => n + g.tasks, 0)).toBe(15);
     expect(normal.total[0].metrics.runCount).toMatchObject({
       n: 15,
@@ -601,8 +601,8 @@ describe("normal and routine task types", () => {
     // Unrecognized type values fall back to the All default.
     expect(stats("days=7&type=bogus").rows).toHaveLength(77);
   });
-  it("composes type with project and UTC date boundaries", () => {
-    const atlas = stats("days=7&project=atlas&type=routine");
+  it("composes type with label and UTC date boundaries", () => {
+    const atlas = stats("days=7&label=atlas&type=routine");
     expect(ids(atlas)).toEqual(range(1, 60).filter((id) => id % 3 === 0));
     expect(atlas.open).toBe(
       [110, 111, 112].filter((id) => projects[id % 3] === "atlas").length,
@@ -761,8 +761,8 @@ describe("metric trends", () => {
     const { buckets } = trendBuckets(s.start, s.end);
     const total = trends(s.rows, buckets, 1, () => 0);
     const groupOf = (r: (typeof s.rows)[number]) =>
-      s.projects.findIndex((g) => g.label === r.task.project);
-    const split = trends(s.rows, buckets, s.projects.length, groupOf);
+      s.labels.findIndex((g) => g.label === r.task.project);
+    const split = trends(s.rows, buckets, s.labels.length, groupOf);
     for (const m of metrics)
       buckets.forEach((_, i) => {
         const parts = split[m.key].map((g) => g[i]);

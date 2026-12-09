@@ -76,7 +76,12 @@ or `--for`) is refunded too, so a task that waits daily never reaches
 optional resource gate is open, and no admission hold is set
 (`admission.rs`). Bots have their own pool and are held only at the resource
 gate's hard floor, so a full task queue never delays a bot's reply. Waiting
-tasks stay `pending` and spend nothing. `axe admission show`, `axe task show` and
+tasks stay `pending` and spend nothing. Each claim takes one owner's oldest
+ready task: the owner with the fewest tasks in progress goes first, ties to
+the oldest ready task, so one owner's backlog never holds back another's;
+tasks with no owner share one first-in-first-out queue (`db::ready_heads`).
+Its run limits come from the node's `[[rule]]` matching the task's labels
+and owner. `axe admission show`, `axe task show` and
 `axe task list` show why; a pause or hold lasting past `[server]
 pause_wake_seconds` (10 min) wakes the owning bot of each ready task once per
 episode, naming the cause (`server.rs` `watch_pause`). A draining node reports
@@ -87,7 +92,7 @@ pause and wakes no bot.
 **Node observability.** The node samples CPU (cores in use of its capacity:
 a cgroup CPU limit, as in a pod, else the host's cores), memory (used of a
 cgroup memory limit when set, else of the host total), load, the run
-volume's free disk and its running runs by kind (task runs per project, bot
+volume's free disk and its running runs by kind (task runs per task owner, bot
 runs per bot, services and scheduled service runs per bot) and sends them
 with its admission report; the server keeps raw samples and 5-minute rollups,
 pruned hourly (`[node_metrics]`, `node_metrics.rs`). Sampling is always on;

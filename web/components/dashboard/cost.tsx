@@ -10,6 +10,8 @@ import {
   costScope,
   costSections,
   DEFAULT_BREAKDOWN,
+  isAdditive,
+  NON_ADDITIVE_NOTE,
   orderRows,
   periodGap,
   ratioLines,
@@ -71,9 +73,13 @@ function Kpi({
 
 function Breakdown({ group, stats }: { group: CostGroup; stats: CostStats }) {
   const rows = orderRows(stats.breakdowns[group.key] ?? [], group.order);
+  const additive = isAdditive(stats, group.key);
   return (
     <Panel aria-label={group.title}>
-      <PanelHead label={group.title} />
+      <PanelHead
+        label={group.title}
+        meta={additive ? undefined : NON_ADDITIVE_NOTE}
+      />
       <Table>
         <thead>
           <tr>
@@ -159,10 +165,13 @@ function Stacked({
 function OverTime({
   series,
   breakdown,
+  additive,
   onBreakdown,
 }: {
   series: CostSeries;
   breakdown: string;
+  /** Whether `breakdown`'s stacks sum to the total. */
+  additive: boolean;
   onBreakdown: (key: string) => void;
 }) {
   const weekly = series.step_days > 1;
@@ -221,7 +230,11 @@ function OverTime({
             <Stacked
               key={key}
               title={breakdownTitle(key)}
-              subtitle={estimate}
+              subtitle={
+                key === breakdown && !additive
+                  ? `${estimate}. ${NON_ADDITIVE_NOTE}`
+                  : estimate
+              }
               bars={splitBars(series, key)}
               format={usd}
               tick={usdTick}
@@ -492,6 +505,7 @@ export function Cost({
             <OverTime
               series={stats.series}
               breakdown={breakdown}
+              additive={isAdditive(stats, breakdown)}
               onBreakdown={(key) =>
                 onRange({
                   breakdown: key === DEFAULT_BREAKDOWN ? null : key,

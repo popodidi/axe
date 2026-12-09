@@ -24,7 +24,7 @@ fn set(conn: &mut rusqlite::Connection, id: i64, c: Changes) -> anyhow::Result<b
 
 fn claim(conn: &mut rusqlite::Connection) -> Option<i64> {
     let tx = conn.transaction().unwrap();
-    let c = db::claim_in(&tx, &Actor::new("dispatcher"), None, "d1", None).unwrap();
+    let c = db::claim_in(&tx, &Actor::new("dispatcher"), db::Pick::Oldest, "d1", None).unwrap();
     tx.commit().unwrap();
     match c {
         Claim::Claimed(t) => Some(t.id),

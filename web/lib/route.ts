@@ -58,17 +58,17 @@ const scroll = ["listY", "detailY"];
 const stacked = [...scroll, "task", "tab", "run"];
 /** The query parameters each view reads; any other is dropped from its URL. */
 export const viewParams: Record<string, string[]> = {
-  tasks: [...stacked, "q", "project", "state", "sort", "page", "focus"],
-  routines: [...stacked, "routine", "q", "project", "status"],
-  services: [...stacked, "service", "q", "sstate"],
+  tasks: [...stacked, "q", "owner", "label", "state", "sort", "page", "focus"],
+  routines: [...stacked, "routine", "q", "owner", "label", "status"],
+  services: [...stacked, "service", "q", "owner", "label", "sstate"],
   tunnels: [...scroll, "tunnel", "q"],
   // `tab` is also the bot pane's tab; `days` its activity range.
-  bots: [...stacked, "bot", "botrun", "days", "q", "project"],
-  goals: [...stacked, "goal", "q", "project", "goalstate"],
+  bots: [...stacked, "bot", "botrun", "days", "q", "label"],
+  goals: [...stacked, "goal", "q", "owner", "label", "goalstate"],
   store: [...stacked, "kind", "q", "blob", "doc"],
   // Stats' tabs each own theirs (`stats/<tab>`); switching tabs starts the
   // tab clean (`navigate`).
-  "stats/delivery": [...stacked, "cluster", "clabel", "project", "type", "days", "start", "end"],
+  "stats/delivery": [...stacked, "cluster", "clabel", "owner", "label", "type", "days", "start", "end"],
   "stats/cost": [...scroll, "section", "days", "start", "end", "breakdown", ...costFilters.map((f) => f.param)],
   "stats/attention": [...scroll, "section", "days", "start", "end", "abot"],
   "stats/node": [...scroll, "section", "range"],

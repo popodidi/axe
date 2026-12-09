@@ -7,6 +7,7 @@ import {
   serviceFolder,
   serviceKind,
   serviceOwner,
+  serviceScope,
   serviceState,
   serviceTime,
   span,
@@ -97,5 +98,9 @@ describe("services", () => {
     expect(serviceFolder(svc({ cwd: "/srv" }))).toBe("/srv");
     expect(serviceFolder(svc())).toBe("the run folder of bot b");
     expect([isService(svc(), "feed"), isService(svc(), "b/feed"), isService(own, "/backup")]).toEqual([true, true, false]);
+    // The Owner and Label filters: no owner is none, labels as given.
+    expect(serviceScope({ ...own, labels: ["ops"] })).toEqual({ owners: ["human"], labels: ["ops"] });
+    expect(serviceScope({ ...own, owner: undefined })).toEqual({ owners: [], labels: [] });
+    expect(serviceScope(svc()).owners).toEqual(["bot:b"]);
   });
 });

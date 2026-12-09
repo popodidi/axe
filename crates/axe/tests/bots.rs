@@ -237,7 +237,7 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
     assert_eq!(
         system,
         format!(
-            "{}\n\n## Environment\n- Portal links: off (no domain)\n\n# Identity (bot b, project a)\n\nIDENTITY-TEXT\n\n# Code of conduct\n\nCONDUCT-TEXT\n",
+            "{}\n\n## Environment\n- Portal links: off (no domain)\n\n# Identity (bot b)\n\nlabels: a\n\nIDENTITY-TEXT\n\n# Code of conduct\n\nCONDUCT-TEXT\n",
             bot::protocol(&off).trim_end()
         )
     );
@@ -647,7 +647,7 @@ fn the_protocol_and_the_shipped_bundle_build_the_golden_system_prompt() {
         store.attach(&path, &scope, true, "t").unwrap();
     }
     let b: bot::Bot = serde_json::from_value(json!({
-        "id":1,"name":"golden","project":"proj","agent":"claude",
+        "id":1,"name":"golden","project":"proj","labels":["proj","ops"],"agent":"claude",
         "identity":"You are the golden bot.\n","conduct":"## Owner preferences\n- Be brief.\n",
         "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
@@ -691,9 +691,7 @@ fn a_bot_with_no_bundles_gets_the_whole_protocol() {
     ] {
         assert!(system.contains(section), "{section}");
     }
-    assert!(
-        system.ends_with("# Identity (bot bare, project proj)\n\nI.\n\n# Code of conduct\n\nC.\n")
-    );
+    assert!(system.ends_with("# Identity (bot bare)\n\nI.\n\n# Code of conduct\n\nC.\n"));
 }
 
 #[test]
@@ -715,7 +713,7 @@ fn attaching_and_detaching_a_bundle_changes_the_next_runs_system_prompt() {
     assert!(
         system.contains("## Authority\n")
             && system.contains("\n\n## Owner attention\n")
-            && system.contains("\n\n# Identity (bot b, project a)\n\nIDENTITY-TEXT\n"),
+            && system.contains("\n\n# Identity (bot b)\n\nlabels: a\n\nIDENTITY-TEXT\n"),
         "{system}"
     );
     assert!(
@@ -736,7 +734,7 @@ fn attaching_and_detaching_a_bundle_changes_the_next_runs_system_prompt() {
     assert!(
         system.contains("## Authority\n")
             && !system.contains("## Owner attention")
-            && system.contains("\n\n# Identity (bot b, project a)\n"),
+            && system.contains("\n\n# Identity (bot b)\n\nlabels: a\n"),
         "{system}"
     );
 }

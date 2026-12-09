@@ -246,7 +246,7 @@ impl Dispatcher {
     /// messages are transcribed and gives the run's bot arguments.
     fn bot_pick(&self, name: &str) -> Result<(RuntimeConfig, std::result::Result<Pick, NoPick>)> {
         // Bots run no task, so the config's task limits do not apply.
-        let config = self.runtime_config(json!({"bot":name}), "")?;
+        let config = self.runtime_config(json!({"bot":name}), self.limits(&[], None))?;
         let pick = self.pick(&config, true);
         Ok((config, pick))
     }

@@ -656,7 +656,8 @@ cli_version: string | null, };
 
 export type NodeRuns = { 
 /**
- * Task runs (agent sessions and routine pre-checks) per project.
+ * Task runs (agent sessions and routine pre-checks) per task owner
+ * (`unowned` for none; nodes before owner admission: per project).
  */
 task: { [key in string]: number }, 
 /**

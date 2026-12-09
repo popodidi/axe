@@ -49,9 +49,9 @@ const OWNED_TAG: &str = "owned:";
 /// Task lines one batch lists before collapsing the rest to ids.
 const BATCH_LINE_CAP: usize = 50;
 const BATCH_MORE_IDS: usize = 20;
-/// Ride-along digest limits: task ids per event, and projects (one line each).
+/// Ride-along digest limits: task ids per event, and labels (one line each).
 const RIDE_ID_CAP: usize = 10;
-const RIDE_PROJECT_CAP: usize = 12;
+const RIDE_LABEL_CAP: usize = 12;
 const TITLE_CAP: usize = 80;
 const WHY_CAP: usize = 1024;
 
@@ -1109,7 +1109,7 @@ fn fan_out_source(
 }
 
 /// The bot's undelivered batch, or a new one. A batch is per bot, not per
-/// subscription, so several projects still cost one run; the shortest
+/// subscription, so several labels still cost one run; the shortest
 /// period that joined it decides when it is due.
 fn open_batch(conn: &Connection, bot_id: i64, event_id: i64, batch: i64, now: i64) -> Result<i64> {
     let due = ts(now + batch);
@@ -1144,12 +1144,22 @@ fn open_batch(conn: &Connection, bot_id: i64, event_id: i64, batch: i64, now: i6
 }
 
 /// The first label of a feed row's labels snapshot (a task's project, until
-/// the noun is retired), or `-`.
+/// the noun is retired), or `-`: the ride-along digest's group.
 fn first_label(labels: &str) -> String {
     parse_list(labels.to_string())
         .into_iter()
         .next()
         .unwrap_or_else(|| "-".into())
+}
+
+/// A batch line's labels, ` [a, b]`, or nothing when unlabeled.
+fn bracket_labels(labels: &str) -> String {
+    let all = parse_list(labels.to_string());
+    if all.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", all.join(", "))
+    }
 }
 
 fn batch_body(conn: &Connection, wake: i64) -> Result<String> {
@@ -1183,8 +1193,8 @@ fn batch_body(conn: &Connection, wake: i64) -> Result<String> {
     for (task, kind, _, labels, event, title) in rows.iter().take(BATCH_LINE_CAP) {
         if kind == "task" {
             let mark = crate::task_refs::mark(conn, &lines, *task);
-            let label = first_label(labels);
-            s.push_str(&format!("\n  #{task} {label} {event}: {title}{mark}"));
+            let labels = bracket_labels(labels);
+            s.push_str(&format!("\n  #{task}{labels} {event}: {title}{mark}"));
         } else {
             s.push_str(&format!("\n  {kind} {event}: {title}"));
         }
@@ -1263,20 +1273,21 @@ pub(crate) fn refresh_batches(conn: &Connection, bot_id: i64, now: i64) -> Resul
     Ok(())
 }
 
-/// The ride-along digest: task ids grouped by project and event, then one
+/// The ride-along digest: task ids grouped by first label (`-`: none) and
+/// event, then one
 /// `board:` line per task event that `mark` ties to an open board line.
 fn ride_digest(rows: &[(String, String, i64)], mark: impl Fn(i64) -> String) -> String {
     let mut grouped: BTreeMap<&str, BTreeMap<&str, Vec<i64>>> = BTreeMap::new();
-    for (project, event, task) in rows {
+    for (label, event, task) in rows {
         grouped
-            .entry(project)
+            .entry(label)
             .or_default()
             .entry(event)
             .or_default()
             .push(*task);
     }
     let mut s = String::from("Task events since your last run (for awareness; do not relay):");
-    for (project, events) in grouped.iter().take(RIDE_PROJECT_CAP) {
+    for (label, events) in grouped.iter().take(RIDE_LABEL_CAP) {
         let parts: Vec<String> = events
             .iter()
             .map(|(event, tasks)| {
@@ -1294,22 +1305,22 @@ fn ride_digest(rows: &[(String, String, i64)], mark: impl Fn(i64) -> String) -> 
                 format!("{event} {} ({}{suffix})", tasks.len(), ids.join(" "))
             })
             .collect();
-        s.push_str(&format!("\n  {project}: {}", parts.join("; ")));
+        s.push_str(&format!("\n  {label}: {}", parts.join("; ")));
     }
-    if grouped.len() > RIDE_PROJECT_CAP {
+    if grouped.len() > RIDE_LABEL_CAP {
         s.push_str(&format!(
-            "\n  +{} more projects",
-            grouped.len() - RIDE_PROJECT_CAP
+            "\n  +{} more labels",
+            grouped.len() - RIDE_LABEL_CAP
         ));
     }
     let mut marked = BTreeSet::new();
-    for (project, event, task) in rows {
+    for (label, event, task) in rows {
         if marked.len() >= BATCH_LINE_CAP || !marked.insert((*task, event.as_str())) {
             continue;
         }
         let m = mark(*task);
         if !m.is_empty() {
-            s.push_str(&format!("\n  board: #{task} {project} {event}{m}"));
+            s.push_str(&format!("\n  board: #{task} {label} {event}{m}"));
         }
     }
     s

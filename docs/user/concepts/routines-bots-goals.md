@@ -125,14 +125,30 @@ bot's Telegram `/cost` (last 7 days) total every bot run and task run. Their
 split by bot counts each run once, under one bot: a bot's own runs plus the
 runs of tasks it owns (`--owner bot:<name>`), everything else under `no bot`
 (`usage::owner_bot`). Telegram `/cost` is short: one headline line (total,
-runs, how many have unknown usage) and a bar per day. Its Bot, Project, Model
+runs, how many have unknown usage) and a bar per day. Its Bot, Label, Model
 and Runtime buttons edit the reply in place to that one breakdown (the top 5
-and the rest as one "others" line), and ‹ Total goes back; the server answers
+and the rest as one "others" line; Label, whose rows overlap, only counts
+the rest), and ‹ Total goes back; the server answers
 the presses, with no bot wake. It has no web link or button. Runs with
 unknown usage are counted, never shown as $0.
 `/cost <bot>` is that bot's own runs only, with the same buttons but Bot.
-`GET /api/views/cost?arg=...` renders the same text; `by=owner|project|model|agent`
+`GET /api/views/cost?arg=...` renders the same text; `by=owner|label|model|agent`
 in `arg` picks a breakdown.
+
+The `label` breakdown is the one that does not add up: a task run counts
+under each of its task's labels (its project counts as one; tokens are not
+split), a bot run under its bot's label when it has one, under
+`multi-label` when it has several (its session mixes them, as a bot run
+whose wakes mix goals counts under no goal) and `unlabeled` when it has
+none. `GET /api/stats/cost` says so in `additive` (`label: false`), and the
+Cost tab marks the label table and chart as overlapping; use the owner split
+for totals that sum to 100%. Every other breakdown, and the series' fixed
+`owner`, `source` and `model` splits, partitions the spend. The Cost tab and
+the API filter by `owner` (a bot, as in the owner split) and `label` (runs
+counted under it; `project` is its old name); inside a filter, every
+additive breakdown sums to the filtered total. `axe ask list` and
+`axe ask stats` take `--label` (`--project` is its old name): asks about
+tasks carrying it and cards from bots carrying it.
 
 The Cost tab's "Per run and per task" charts plot, per day (per week past
 31 days), the cost per run and the cost per finished task, each as an "All"

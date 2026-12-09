@@ -1214,7 +1214,7 @@ fn admission_hold_and_release_cli_round_trip() {
 
 /// The node's admission report carries a node sample (`node_metrics.rs`):
 /// the server stores it with the running task run counted under its
-/// project, and serves it at `GET /api/node/metrics`.
+/// owner (`unowned` for none), and serves it at `GET /api/node/metrics`.
 #[test]
 fn node_samples_ride_on_the_admission_report() {
     let (env, cfg) = env(2, WAIT_AGENT);
@@ -1225,12 +1225,12 @@ fn node_samples_ride_on_the_admission_report() {
     let mut d = live(&env, cfg, gate);
     d.poll().unwrap();
     assert_eq!(d.live(), 1, "the task run started");
-    assert_eq!(d.running().task.get("a"), Some(&1));
+    assert_eq!(d.running().task.get("unowned"), Some(&1));
     let m = d.srv.get("/api/node/metrics?range=1h");
     assert_eq!(m["source"], "raw", "{m}");
     assert_eq!(m["sample_seconds"], 15);
     let cur = &m["current"];
-    assert_eq!(cur["runs"]["task"]["a"], 1, "{m}");
+    assert_eq!(cur["runs"]["task"]["unowned"], 1, "{m}");
     assert!(cur["mem_total_bytes"].as_u64().unwrap() > 0, "{cur}");
     assert!(cur["disk_total_bytes"].as_u64().unwrap() > 0, "{cur}");
     // The node names its binary; the server adds its own version.
@@ -1460,18 +1460,19 @@ fn a_long_pause_wakes_each_owning_bot_once_per_episode() {
     // Still the same episode: no more wakes.
     pass(&mut d, 1500);
     assert_eq!((pause_wakes("b1").len(), pause_wakes("b2").len()), (1, 1));
-    // The pause ends: the two slots take b1's tasks. A new pause is a new
-    // episode: b2, whose task still waits, gets one more wake; b1 none.
+    // The pause ends: the two slots go one per owner (b1's oldest, then
+    // b2's, fair by owner). A new pause is a new episode: b1, whose second
+    // task still waits, gets one more wake; b2 none.
     rig.set_disk(Ok(100 * GIB));
     pass(&mut d, 600);
-    assert_eq!(admissions(&conn), [t1, t2]);
+    assert_eq!(admissions(&conn), [t1, t3]);
     rig.set_disk(Ok(10 * GIB));
     pass(&mut d, 3000);
     assert_eq!(
         db::ready_bot_owned(&conn).unwrap(),
-        [("b2".to_string(), t3)]
+        [("b1".to_string(), t2)]
     );
-    assert_eq!((pause_wakes("b1").len(), pause_wakes("b2").len()), (1, 2));
+    assert_eq!((pause_wakes("b1").len(), pause_wakes("b2").len()), (2, 1));
     env.go();
     d.shutdown().unwrap();
 }

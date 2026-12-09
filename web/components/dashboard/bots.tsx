@@ -37,6 +37,7 @@ import {
   type MessageMeta,
   type Wake,
   asRun,
+  botLabels,
   botHold,
   botStatus,
   visibleBots,
@@ -164,11 +165,12 @@ export function BotList({
   const archived = (bots ?? []).filter((b) => b.archived).length;
   const filtered = (bots && visibleBots(bots, showArchived))?.filter(
     (b) =>
-      (!params.get("project") || b.project === params.get("project")) &&
-      `${b.name} ${b.project} ${b.agent}`.toLowerCase().includes(q),
+      (!params.get("label") || botLabels(b).includes(params.get("label")!)) &&
+      `${b.name} ${botLabels(b).join(" ")} ${b.agent}`.toLowerCase().includes(q),
   );
-  const projects = Array.from(new Set(visibleBots(bots ?? [], false).map((b) => b.project))).sort();
-  if (params.get("project")) projects.unshift(params.get("project")!);
+  // A new bot's first label: the filtered label, then the others in use.
+  const labels = Array.from(new Set(visibleBots(bots ?? [], false).flatMap(botLabels))).sort();
+  if (params.get("label")) labels.unshift(params.get("label")!);
   return (
     <div className={styles.stack}>
       {error && (
@@ -177,7 +179,7 @@ export function BotList({
       {adding && (
         <NewBot
           base={base}
-          projects={Array.from(new Set(projects))}
+          projects={Array.from(new Set(labels))}
           onClose={() => setAdding(false)}
           onCreated={(name) => {
             setAdding(false);
@@ -250,9 +252,9 @@ export function BotList({
                       </button>
                       <div
                         className={cx(styles.sub, styles.line)}
-                        title={`${b.project} · ${b.agent}`}
+                        title={`${botLabels(b).join(", ") || "-"} · ${b.agent}`}
                       >
-                        {b.project} · {b.agent}
+                        {botLabels(b).join(", ") || "-"} · {b.agent}
                       </div>
                       {b.telegram && (
                         <div className={styles.line}>
@@ -405,7 +407,7 @@ export function BotPane({
         <>
           <Facts
             items={[
-              { label: "Project", value: d.bot.project },
+              { label: "Labels", value: botLabels(d.bot).join(", ") || "-" },
               { label: "Agent", value: d.bot.agent },
               { label: "Live run", value: d.bot.live_run ? `#${d.bot.live_run}` : "Idle" },
               { label: "Next wake", value: `${when(d.bot.next_wake)} · ${d.bot.queued} queued` },

@@ -54,7 +54,7 @@ fn missing_file_uses_builtin_defaults() {
         cfg.agents["codex"].session_mode().unwrap(),
         SessionMode::Jsonl("thread_id".into())
     );
-    let r = cfg.resolve("orchid");
+    let r = cfg.resolve(&["orchid".into()], None);
     assert_eq!(r.max_runs, 6);
     assert_eq!(r.max_resumes, None);
     assert_eq!(cfg.pool_total(), 1);
@@ -101,13 +101,16 @@ fn project_rules_override_catch_all_rules_fieldwise() {
     let cfg = Config::parse(CFG).unwrap();
 
     // Catch-all rule only.
-    assert_eq!(cfg.resolve("orchid").max_runs, 6);
+    assert_eq!(cfg.resolve(&["orchid".into()], None).max_runs, 6);
 
     // The last project rule wins max_runs.
-    assert_eq!(cfg.resolve("ivy-ops").max_runs, 4);
+    assert_eq!(cfg.resolve(&["ivy-ops".into()], None).max_runs, 4);
 
     // No rules: defaults.
-    assert_eq!(Config::default().resolve("fern").max_runs, 6);
+    assert_eq!(
+        Config::default().resolve(&["fern".into()], None).max_runs,
+        6
+    );
 }
 
 #[test]
@@ -122,8 +125,8 @@ max_resumes = 2
 "#,
     )
     .unwrap();
-    assert_eq!(cfg.resolve("a").max_resumes, Some(2));
-    assert_eq!(cfg.resolve("b").max_resumes, Some(8));
+    assert_eq!(cfg.resolve(&["a".into()], None).max_resumes, Some(2));
+    assert_eq!(cfg.resolve(&["b".into()], None).max_resumes, Some(8));
     assert!(Config::parse("[defaults]\nmax_resumes = -1").is_err());
 }
 
@@ -255,7 +258,7 @@ fresh = "Do task {id} of {project}."
     for a in cfg.agents.values() {
         assert!(a.resume_cmd.is_some());
     }
-    assert_eq!(cfg.metrics.projects, ["alpha", "beta"]);
+    assert_eq!(cfg.metrics.labels, ["alpha", "beta"]);
     assert_eq!(
         cfg.otel.attributes(&[("task_id", "7")]),
         [
@@ -275,7 +278,7 @@ fresh = "Do task {id} of {project}."
 fn neutral_defaults() {
     let cfg = Config::default();
     assert!(cfg.server.cors_origins.is_empty());
-    assert!(cfg.metrics.projects.is_empty());
+    assert!(cfg.metrics.labels.is_empty());
     assert!(cfg.otel.resource.is_empty());
     assert_eq!(
         cfg.otel.attributes(&[("run", "dispatch:1")]),
@@ -291,13 +294,19 @@ fn neutral_defaults() {
     );
     assert_eq!(
         Prompts::render(&cfg.prompts.fresh, 3, "alpha"),
-        "Work axe task 3 in project alpha: run axe task show 3 and axe task log 3, then carry it to done. Around a merge or deploy: axe task protect 3, then --clear."
+        "Work axe task 3: run axe task show 3 and axe task log 3, then carry it to done. Around a merge or deploy: axe task protect 3, then --clear."
     );
     assert_eq!(axe::client::DEFAULT_SERVER, "http://127.0.0.1:8790");
 }
 
 #[test]
-fn metrics_projects_are_validated() {
+fn metrics_owners_and_labels_are_validated() {
+    assert!(Config::parse("[metrics]\nowners = [\"unowned\"]").is_err());
+    assert!(Config::parse("[metrics]\nowners = [\"bot:ops\", \"a@b.c\"]").is_ok());
+    assert!(Config::parse("[metrics]\nowners = [\"a\\\"b\"]").is_err());
+    assert!(Config::parse("[metrics]\nlabels = [\"a:b\"]").is_err());
+    assert!(Config::parse("[metrics]\nlabels = [\"all\"]").is_err());
+    // `projects` is the deprecated name of `labels`.
     assert!(Config::parse("[metrics]\nprojects = [\"other\"]").is_err());
     assert!(Config::parse("[metrics]\nprojects = [\"all\"]").is_err());
     assert!(Config::parse("[metrics]\nprojects = [\"a\\\"b\"]").is_err());

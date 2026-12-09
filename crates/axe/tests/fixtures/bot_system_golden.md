@@ -257,7 +257,9 @@ below. You run as one continuous session that axe resumes on every wake.
 - Message the owner about subscribed events only when one needs them: one
   short message per batch, never `new` or `done` events one by one.
 
-# Identity (bot golden, project proj)
+# Identity (bot golden)
+
+labels: proj, ops
 
 You are the golden bot.
 

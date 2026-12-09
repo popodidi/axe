@@ -23,11 +23,11 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 761, 760, 390,
       await page.route("http://axe.test/api/routines**", route => route.fulfill({ json: route.request().url().includes("history") ? Array.from({ length: 30 }, (_, i) => ({ id: i + 1, task_id: i === 0 ? 3 : 4, identity: `scheduled:${1793696400 - i}`, title: "Record acceptance", state: "in_progress", created_at: "2026-11-03T09:00:00Z" })) : [routine] }));
       await page.route("http://axe.test/api/tasks/3/routine", route => route.fulfill({ json: { routine_id: 9, identity: "scheduled:1793696400" } }));
       // Switching views starts clean (lib/route.ts), so the filters are the routine list's own.
-      await page.goto("/?server=http://axe.test&project=atlas&q=Acceptance");
+      await page.goto("/?server=http://axe.test&label=atlas&q=Acceptance");
       await openView(page, "Routines");
       await expect(page).toHaveURL(/\/routines(\/|\?|$)/);
-      await expect(page).not.toHaveURL(/project=|q=/);
-      await page.goto("/routines?server=http://axe.test&project=atlas&q=Acceptance");
+      await expect(page).not.toHaveURL(/label=|q=/);
+      await page.goto("/routines?server=http://axe.test&label=atlas&q=Acceptance");
       // A row opens the routine in a side pane.
       await page.getByRole("button", { name: "Acceptance routine", exact: true }).click();
       const pane = page.getByRole("region", { name: "Routine detail", includeHidden: true });
@@ -77,7 +77,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 761, 760, 390,
       await page.getByRole("button", { name: /^Back to routine/ }).click();
       await expect(pane).toBeVisible();
       await expect.poll(() => pane.evaluate(el => el.scrollTop)).toBe(routineScroll);
-      await expect(page).toHaveURL(/project=atlas/);
+      await expect(page).toHaveURL(/label=atlas/);
       await expect(page).toHaveURL(/q=Acceptance/);
       await page.goBack();
       await assertPanels();
@@ -165,23 +165,23 @@ test.describe("routine status filter", () => {
     await status.click();
     await expect(page.locator('[role="listbox"] [role="option"]')).toHaveText(["All", "Enabled", "Paused", "Archived"]);
   });
-  test("combines with Project and search and survives reload", async ({ page }) => {
-    const status = await open(page, "&project=orbit");
+  test("combines with Label and search and survives reload", async ({ page }) => {
+    const status = await open(page, "&label=orbit");
     await expect(shown(page)).toHaveText(["Weekly archived", "Weekly enabled"]);
     await choose(status, "archived");
     await expect(shown(page)).toHaveText(["Weekly archived"]);
-    await expect(page).toHaveURL(/project=orbit/);
+    await expect(page).toHaveURL(/label=orbit/);
     await page.reload();
     await expect(page.getByLabel("status", { exact: true })).toHaveAttribute("data-value", "archived");
     await expect(shown(page)).toHaveText(["Weekly archived"]);
     await page.goto("/?server=http://axe.test&view=routines&status=archived&q=nightly");
     await expect(shown(page)).toHaveText(["Nightly archived"]);
-    await page.goto("/?server=http://axe.test&view=routines&status=paused&project=orbit");
+    await page.goto("/?server=http://axe.test&view=routines&status=paused&label=orbit");
     await expect(page.getByText(/^No matching routines/)).toBeVisible();
     // Clear filters keeps the view and drops its search and filters.
     await page.getByRole("button", { name: "Clear filters" }).click();
     await expect(page).toHaveURL(/\/routines(\/|\?|$)/);
-    await expect(page).not.toHaveURL(/status=|project=/);
+    await expect(page).not.toHaveURL(/status=|label=/);
   });
   for (const width of [390, 320]) test(`fits and filters at phone width ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

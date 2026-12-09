@@ -2,6 +2,7 @@
 // dashboard shows them, per node. The labels match `Service::summary` (bot
 // /status and `axe bot show`).
 import type { Service } from "./api";
+import { labelsOf, scopeOf } from "./scope";
 
 export type { Service };
 
@@ -95,6 +96,12 @@ export const isService = (s: Pick<Service, "bot" | "name">, id: string | null) =
 // As `Service::owner`: `bot:<name>` for a bot's, else its owner, else "none".
 export const serviceOwner = (s: Pick<Service, "bot" | "owner">): string =>
   s.bot ? `bot:${s.bot}` : s.owner || "none";
+
+// The Owner and Label filters' view of a service.
+export const serviceScope = (s: Pick<Service, "bot" | "owner" | "labels">) => {
+  const owner = serviceOwner(s);
+  return scopeOf(owner === "none" ? null : owner, labelsOf(s.labels));
+};
 
 // Where it runs by default (`dispatch/services.rs` default_dir), with its cwd.
 export function serviceFolder(s: Pick<Service, "bot" | "home" | "name" | "cwd">): string {

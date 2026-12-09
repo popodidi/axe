@@ -6917,9 +6917,9 @@ fn no_portal_links_without_a_domain() {
 #[test]
 fn cost_buttons_edit_the_reply_in_place_with_no_web_button() {
     let cb = |label: &str, data: &str| json!({"text": label, "callback_data": data});
-    let (bot, project, model, runtime, total) = (
+    let (bot, label, model, runtime, total) = (
         cb("Bot", "cost:owner"),
-        cb("Project", "cost:project"),
+        cb("Label", "cost:label"),
         cb("Model", "cost:model"),
         cb("Runtime", "cost:agent"),
         cb("‹ Total", "cost:"),
@@ -6949,16 +6949,16 @@ fn cost_buttons_edit_the_reply_in_place_with_no_web_button() {
     );
     assert_eq!(
         sent["reply_markup"]["inline_keyboard"],
-        json!([[bot, project, model, runtime]])
+        json!([[bot, label, model, runtime]])
     );
     let tg = last_out(&rig);
     let edits = |rig: &Rig| rig.stub.calls("editMessageText").len();
     let presses = [
-        ("cost:project", json!([[total, bot, model, runtime]])),
-        ("cost:owner", json!([[total, project, model, runtime]])),
-        ("cost:model", json!([[total, bot, project, runtime]])),
-        ("cost:agent", json!([[total, bot, project, model]])),
-        ("cost:", json!([[bot, project, model, runtime]])),
+        ("cost:label", json!([[total, bot, model, runtime]])),
+        ("cost:owner", json!([[total, label, model, runtime]])),
+        ("cost:model", json!([[total, bot, label, runtime]])),
+        ("cost:agent", json!([[total, bot, label, model]])),
+        ("cost:", json!([[bot, label, model, runtime]])),
     ];
     for (i, (data, kb)) in presses.iter().enumerate() {
         rig.stub.push(press(501 + i as i64, tg, data));
@@ -7007,14 +7007,14 @@ fn cost_buttons_edit_the_reply_in_place_with_no_web_button() {
     let sent = rig.sent_to(OWNER).remove(0);
     assert_eq!(
         sent["reply_markup"]["inline_keyboard"],
-        json!([[project, model, runtime]])
+        json!([[label, model, runtime]])
     );
     let tg = last_out(&rig);
     rig.stub.push(press(501, tg, "cost:model"));
     wait_for("model breakdown", 20, || edits(&rig) == 1);
     assert_eq!(
         last_edit(&rig, tg).unwrap()["reply_markup"]["inline_keyboard"],
-        json!([[total, project, runtime]])
+        json!([[total, label, runtime]])
     );
 }
 

@@ -35,9 +35,17 @@ describe("URL task selection", () => {
     expect(
       selectTasks(
         [task(1), task(2, "done")],
-        new URLSearchParams("state=done&project=atlas&q=Task+2"),
+        new URLSearchParams("state=done&label=atlas&q=Task+2"),
       ).map((t) => t.id),
     ).toEqual([2]));
+  it("filters by owner (none: unowned) and label (the project counts)", () => {
+    const rows = [task(1), { ...task(2), owner: "bot:ops", labels: ["web"] }];
+    const pick = (q: string) => selectTasks(rows, new URLSearchParams(q)).map((t) => t.id);
+    expect(pick("owner=bot:ops")).toEqual([2]);
+    expect(pick("owner=none")).toEqual([1]);
+    expect(pick("label=web")).toEqual([2]);
+    expect(pick("label=atlas")).toEqual([2, 1]);
+  });
   it("legacy view=ops no longer narrows the task list", () =>
     expect(
       selectTasks(
@@ -170,16 +178,16 @@ describe("timed waits", () => {
 });
 
 describe("column sorting", () => {
-  const rows = [
-    { ...task(10), title: "alpha", project: "z", state: "pending", waiting_on: [1], created_at: "2026-01-01T01:00:00+02:00" },
-    { ...task(2), title: "Beta", project: "a", state: "done", created_at: "2026-01-01T00:00:00Z" },
-    { ...task(3), title: "Alpha", project: "z", state: "pending", created_at: "2026-01-01T00:00:00Z" },
+  const rows: Task[] = [
+    { ...task(10), title: "alpha", owner: "z", state: "pending", waiting_on: [1], created_at: "2026-01-01T01:00:00+02:00" },
+    { ...task(2), title: "Beta", owner: "a", state: "done", created_at: "2026-01-01T00:00:00Z" },
+    { ...task(3), title: "Alpha", owner: "z", state: "pending", created_at: "2026-01-01T00:00:00Z" },
   ];
   const ids = (sort: string, list = rows) => selectTasks(list, new URLSearchParams({ sort })).map(t => t.id);
   it.each([
     ["id", [2, 3, 10], [10, 3, 2]],
     ["title", [3, 10, 2], [2, 3, 10]],
-    ["project", [2, 3, 10], [3, 10, 2]],
+    ["owner", [2, 3, 10], [3, 10, 2]],
     ["state", [10, 2, 3], [3, 2, 10]],
     ["created_at", [10, 2, 3], [2, 3, 10]],
   ])("sorts %s both ways with stable ID ties", (key, ascending, descending) => {
@@ -187,8 +195,8 @@ describe("column sorting", () => {
     expect(ids(`${key}:desc`, [...rows].reverse())).toEqual(descending);
   });
   it("keeps empty text and invalid dates last without mutating input", () => {
-    const list = [{ ...task(1), title: "  ", project: "", state: "", created_at: "invalid" }, ...rows];
-    for (const key of ["title", "project", "state", "created_at"])
+    const list: Task[] = [{ ...task(1), title: "  ", owner: null, state: "", created_at: "invalid" }, ...rows];
+    for (const key of ["title", "owner", "state", "created_at"])
       for (const direction of ["asc", "desc"])
         expect(ids(`${key}:${direction}`, list).at(-1)).toBe(1);
     expect(list.map(t => t.id)).toEqual([1, 10, 2, 3]);

@@ -33,13 +33,13 @@ test("completion ranges, custom dates and filters survive Back and reload", asyn
   await page.getByLabel("Start date", { exact: true }).fill("2026-10-28");
   await page.getByLabel("End date (inclusive)").fill("2026-10-28");
   await expect(scope).toContainText("3 completed cohort tasks");
-  await choose(page.getByLabel("project", { exact: true }), "atlas");
+  await choose(page.getByLabel("label", { exact: true }), "atlas");
   await expect(scope).toContainText("1 completed cohort tasks");
   // Another view starts without the range (lib/route.ts); Back restores it.
   await openView(page, "Tasks");
-  await expect(page).not.toHaveURL(/start=|project=/);
+  await expect(page).not.toHaveURL(/start=|label=/);
   await openView(page, "Stats");
-  await expect(page).not.toHaveURL(/start=|project=/);
+  await expect(page).not.toHaveURL(/start=|label=/);
   await page.goBack();
   await expect(page).toHaveURL(/\/tasks\?/);
   await page.goBack();
@@ -136,12 +136,12 @@ for (const width of [1440, 390])
       await page.keyboard.press("Enter");
       await page.keyboard.press("Escape");
       await expect(page.getByLabel("Split by", { exact: true })).toHaveAttribute("data-value", 
-        "project",
+        "label",
       );
       await expect(chart).toContainText("atlas: 1");
       await expect(chart).toContainText("orbit: 1");
       await page.screenshot({
-        path: test.info().outputPath(`project-${width}-${theme}.png`),
+        path: test.info().outputPath(`label-${width}-${theme}.png`),
       });
       await choose(page.getByLabel("Split by", { exact: true }), "agent");
       await expect(chart).toContainText("Mixed: claude + codex: 1");

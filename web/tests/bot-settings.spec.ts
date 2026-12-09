@@ -173,7 +173,7 @@ for (const [theme, width] of [
     await expect(dialog).toContainText("Lowercase letters");
     await expect(dialog.getByRole("button", { name: "Create bot" })).toBeDisabled();
     await dialog.getByLabel("Name").fill("scratch");
-    await dialog.getByLabel("Project").fill("lab");
+    await dialog.getByLabel("Label").fill("lab");
     await expect(dialog.getByLabel("Runtime")).toContainText("Claude 1");
     await dialog.getByLabel("Identity (optional)").fill("A scratch bot.");
     await page.screenshot({ path: info.outputPath(`new-bot-${theme}-${width}.png`), fullPage: true });

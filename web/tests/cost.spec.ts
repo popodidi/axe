@@ -15,7 +15,7 @@ const row = (key: string, cost: number, runs = 2, unknown_runs = 0) => ({
   cache_read: 300,
   cache_write: 40,
 });
-const all = [row("alpha", 7.5, 3), row("a-very-long-project-name-for-phones", 2.5, 2, 1)];
+const all = [row("alpha", 7.5, 3), row("a-very-long-label-name-for-phones", 2.5, 2, 1)];
 const noTasks = { tasks: 0, cost: 0, unknown_runs: 0, unknown_tasks: 0, splits: {} };
 const stats = {
   since: 0,
@@ -27,7 +27,7 @@ const stats = {
   ],
   breakdowns: Object.fromEntries(
     [
-      "owner", "project", "source", "bot", "routine", "workload", "wake", "agent",
+      "owner", "label", "source", "bot", "routine", "workload", "wake", "agent",
       "model", "mode", "cache", "context", "outcome", "day", "week",
     ].map((k) => [k, all]),
   ),
@@ -39,8 +39,10 @@ const stats = {
     by_agent: all,
   },
   finished: { tasks: 2, cost: 8, cost_per_task: 4 },
+  additive: { owner: true, label: false, source: true, model: true },
   filter_options: {
-    project: ["alpha", "a-very-long-project-name-for-phones"],
+    owner: ["axe", "no bot"],
+    label: ["alpha", "a-very-long-label-name-for-phones"],
     source: ["bot", "one-off task", "routine"],
     bot: ["axe"],
     routine: ["nightly"],
@@ -63,7 +65,8 @@ const stats = {
         end,
         ...row("", 2, 2, i === 3 ? 1 : 0),
         splits: {
-          project: { alpha: 1.5, "a-very-long-project-name-for-phones": 0.5 },
+          owner: { axe: 1.5, "no bot": 0.5 },
+          label: { alpha: 1.5, "a-very-long-label-name-for-phones": 1 },
           source: { bot: 0.5, "one-off task": 1.5 },
           model: { "claude-opus-5-5": 2 },
           wake: { heartbeat: 2 },
@@ -113,7 +116,7 @@ test("shows every breakdown from one request and labels the estimate", async ({
   await expect(figures).toContainText("$4.00");
   for (const name of [
     "Bot, with the tasks it owns",
-    "Project",
+    "Label",
     "Bot wake reason",
     "Model",
     "Token type",
@@ -139,7 +142,7 @@ test("draws time series from the same single request", async ({ page }) => {
   for (const name of [
     "Estimated cost",
     "Total tokens",
-    "Cost by project",
+    "Cost by bot, with the tasks it owns",
     "Cost by bot, routine or one-off task",
     "Cost by model",
     "Tokens by type",
@@ -196,8 +199,8 @@ test("shades incomplete periods and plots no zero for them", async ({ page }) =>
   // Seven buckets, two with no known usage: five points and three shaded columns.
   await expect(cost.locator("circle")).toHaveCount(5);
   await expect(cost.locator('rect[class*="gap"]')).toHaveCount(3);
-  const project = page.getByRole("figure", { name: "Cost by project", exact: true });
-  await expect(project.locator("rect[data-gap]")).toHaveCount(3);
+  const owner = page.getByRole("figure", { name: "Cost by bot, with the tasks it owns", exact: true });
+  await expect(owner.locator("rect[data-gap]")).toHaveCount(3);
 });
 
 test("uses weekly buckets past 31 days", async ({ page }) => {
@@ -268,7 +271,8 @@ test("each filter and breakdown is one request kept in the URL", async ({ page }
   await expect(page.getByText("4 / 5")).toBeVisible();
   expect(requests).toHaveLength(1);
   for (const [label, value, param, api] of [
-    ["project", "alpha", "project", "project"],
+    ["owner", "axe", "cost_owner", "owner"],
+    ["label", "alpha", "label", "label"],
     ["source", "bot", "source", "source"],
     ["bot", "axe", "cost_bot", "bot"],
     ["routine", "nightly", "cost_routine", "routine"],
@@ -289,11 +293,12 @@ test("each filter and breakdown is one request kept in the URL", async ({ page }
   expect(new URL(page.url()).searchParams.get("breakdown")).toBe("wake");
   const last = new URL(requests.at(-1)!).searchParams;
   expect(last.get("breakdown")).toBe("wake");
-  expect(last.get("project")).toBe("alpha");
+  expect(last.get("label")).toBe("alpha");
+  expect(last.get("owner")).toBe("axe");
   await expect(
     page.getByRole("figure", { name: "Cost by bot wake reason", exact: true }),
   ).toBeVisible();
-  await expect(page.getByRole("figure", { name: "Cost by project", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("figure", { name: "Cost by bot, with the tasks it owns", exact: true })).toHaveCount(0);
   await page.reload();
   await expect(page.getByLabel("Filter by bot")).toHaveAttribute("data-value", "axe");
   await expect(page.getByLabel("Stack cost chart by")).toHaveAttribute("data-value", "wake");
@@ -305,6 +310,20 @@ test("each filter and breakdown is one request kept in the URL", async ({ page }
   expect(new URL(page.url()).searchParams.get("routine")).toBeNull();
 });
 
+test("says a label breakdown does not add up, in its table and chart", async ({ page }) => {
+  await mockCost(page);
+  await page.goto("/?server=http://axe.test&view=cost&breakdown=label");
+  const note = /Not additive: a task counts under each of its labels/;
+  await expect(page.getByRole("region", { name: "Label", exact: true })).toContainText(note);
+  await expect(
+    page.getByRole("figure", { name: "Cost by label", exact: true }),
+  ).toContainText(note);
+  // Owner partitions the spend: no note on it.
+  await expect(
+    page.getByRole("region", { name: "Bot, with the tasks it owns", exact: true }),
+  ).not.toContainText(note);
+});
+
 test("says when filters match nothing", async ({ page }) => {
   await mockDesk(page);
   await page.route("http://axe.test/api/stats/cost*", (route) =>
@@ -312,9 +331,9 @@ test("says when filters match nothing", async ({ page }) => {
       json: { ...stats, coverage: { ...stats.coverage, runs: 0 } },
     }),
   );
-  await page.goto("/?server=http://axe.test&view=cost&project=gone");
+  await page.goto("/?server=http://axe.test&view=cost&label=gone");
   await expect(page.getByText("No finished runs match these filters.")).toBeVisible();
-  await expect(page.getByLabel("Filter by project")).toHaveAttribute("data-value", "gone");
+  await expect(page.getByLabel("Filter by label")).toHaveAttribute("data-value", "gone");
 });
 
 test("reports a failed load", async ({ page }) => {
@@ -330,7 +349,7 @@ test("fits a phone without horizontal page overflow", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   await mockCost(page);
   await page.goto(
-    "/?server=http://axe.test&view=cost&project=a-very-long-project-name-for-phones&model=claude-opus-5-5&breakdown=context",
+    "/?server=http://axe.test&view=cost&label=a-very-long-label-name-for-phones&model=claude-opus-5-5&breakdown=context",
   );
   await expect(page.getByText("4 / 5")).toBeVisible();
   await expect(page.getByLabel("Stack cost chart by")).toBeVisible();

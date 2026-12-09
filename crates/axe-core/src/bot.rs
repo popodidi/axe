@@ -3015,10 +3015,14 @@ pub fn system_prompt(b: &Bot, facts: &Facts, parts: &[String]) -> String {
         s.push_str(p.trim_end());
         s.push_str("\n\n");
     }
+    let labels = if b.labels.is_empty() {
+        String::new()
+    } else {
+        format!("labels: {}\n\n", b.labels.join(", "))
+    };
     s.push_str(&format!(
-        "# Identity (bot {name}, project {project})\n\n{identity}\n\n# Code of conduct\n\n{conduct}\n",
+        "# Identity (bot {name})\n\n{labels}{identity}\n\n# Code of conduct\n\n{conduct}\n",
         name = b.name,
-        project = b.project,
         identity = b.identity.trim_end(),
         conduct = b.conduct.trim_end(),
     ));

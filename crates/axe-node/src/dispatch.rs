@@ -99,8 +99,8 @@ struct Run {
     resume_count: u64,
     resumed: bool,
     task_id: i64,
-    /// The task's project, for the node's run counts.
-    project: String,
+    /// The task's owner (`unowned` for none), for the node's run counts.
+    owner: String,
     claim: String,
     session_mode: SessionMode,
     session_id: Option<String>,
@@ -616,15 +616,21 @@ impl Dispatcher {
     }
 
     /// The resolved config's stored layers for a task or bot
-    /// (`runtime_layers`), resolved with this node's limits for `project`.
-    fn runtime_config(&self, subject: Value, project: &str) -> Result<RuntimeConfig> {
+    /// (`runtime_layers`), resolved with this node's `limits`.
+    fn runtime_config(
+        &self,
+        subject: Value,
+        limits: runtime_config::Limits,
+    ) -> Result<RuntimeConfig> {
         let layers = self
             .store
             .request::<runtime_config::Layers>("runtime_layers", subject)?;
-        Ok(RuntimeConfig::resolve(
-            &layers,
-            runtime_config::Limits::of(&self.cfg, project),
-        ))
+        Ok(RuntimeConfig::resolve(&layers, limits))
+    }
+
+    /// This node's run limits for a task with `labels` and `owner`.
+    fn limits(&self, labels: &[String], owner: Option<&str>) -> runtime_config::Limits {
+        runtime_config::Limits::of(&self.cfg, labels, owner)
     }
 
     /// Applies runtime health to a resolved config, the node's only part in
@@ -1145,13 +1151,13 @@ impl Dispatcher {
     /// Running runs by kind, for node samples (`node_metrics::Runs`).
     pub fn running(&self) -> node_metrics::Runs {
         let mut r = node_metrics::Runs::default();
-        let projects = self
+        let owners = self
             .runs
             .iter()
-            .map(|x| &x.project)
-            .chain(self.pre_checks.iter().map(|p| &p.project));
-        for p in projects {
-            *r.task.entry(p.clone()).or_default() += 1;
+            .map(|x| &x.owner)
+            .chain(self.pre_checks.iter().map(|p| &p.owner));
+        for o in owners {
+            *r.task.entry(o.clone()).or_default() += 1;
         }
         for b in &self.bots {
             *r.bot.entry(b.name.clone()).or_default() += 1;
@@ -1457,10 +1463,10 @@ impl Dispatcher {
             }
         }
         while self.live_tasks() + self.deferred.len() < self.cfg.pool_total() {
-            // Projects come ordered by their oldest ready task.
-            let Some(project) = self
+            // One ready task per owner, fairest first (`db::ready_heads`).
+            let Some(next) = self
                 .store
-                .request::<Vec<String>>("pending", json!({}))?
+                .request::<Vec<db::Ready>>("ready", json!({}))?
                 .into_iter()
                 .next()
             else {
@@ -1505,26 +1511,26 @@ impl Dispatcher {
                     return Ok(());
                 }
             }
-            if !self.admit_one(&project)? {
-                return Ok(());
-            }
+            self.admit_one(&next)?;
         }
         Ok(())
     }
 
-    /// Claims and spawns the oldest ready task in `project`; false when none was
-    /// left to claim.
-    fn admit_one(&mut self, project: &str) -> Result<bool> {
-        let limits = runtime_config::Limits::of(&self.cfg, project);
+    /// Claims and spawns `next` with the limits its labels and owner
+    /// resolve to. A task someone else claimed meanwhile is skipped: the
+    /// caller lists the ready tasks again.
+    fn admit_one(&mut self, next: &db::Ready) -> Result<()> {
+        let limits = self.limits(&next.labels, next.owner.as_deref());
         let claim_id = format!("dispatch:{}", uuid::Uuid::new_v4());
         let task = match self.store.request::<Claim>(
             "claim",
-            json!({"project":project,"claim":claim_id,"max_runs":limits.max_runs}),
+            json!({"task":next.id,"claim":claim_id,"max_runs":limits.max_runs}),
         )? {
             Claim::Claimed(t) => *t,
-            Claim::Blocked(_) => return Ok(true),
-            Claim::None => return Ok(false),
+            Claim::Blocked(_) | Claim::None => return Ok(()),
         };
+        // The claimed task's own labels and owner, should they have changed.
+        let limits = self.limits(&task.all_labels(), task.owner.as_deref());
         let mut resume = self
             .store
             .request::<Option<db::Session>>("session", json!({"task":task.id}))?;
@@ -1563,7 +1569,7 @@ impl Dispatcher {
             };
             rt.filter(|_| fallback.is_none()).map(|r| r.name.clone())
         });
-        let config = self.runtime_config(json!({"task":task.id}), project)?;
+        let config = self.runtime_config(json!({"task":task.id}), limits)?;
         let picked = if let Some(name) = resume_on {
             // The stored session resumes on its own runtime, with the model
             // and effort the rule gives that runtime's harness.
@@ -1584,11 +1590,11 @@ impl Dispatcher {
             Ok(p) => Pick { profile, ..p },
             Err(NoPick::Unhealthy { until, note }) => {
                 self.release(task.id, &claim_id, until, note)?;
-                return Ok(true);
+                return Ok(());
             }
             Err(e) => {
                 self.block_claimed(task.id, &claim_id, e.note())?;
-                return Ok(true);
+                return Ok(());
             }
         };
         if let Some(reason) = fallback {
@@ -1601,13 +1607,13 @@ impl Dispatcher {
                 if let Err(e) = self.start_pre_check(&task, &pick, &claim_id, &cmd) {
                     self.block_claimed(task.id, &claim_id, format!("pre-check: {e:#}"))?;
                 }
-                return Ok(true);
+                return Ok(());
             }
         }
         if let Err(e) = self.spawn(&task, &pick, &claim_id, resume.as_ref(), interrupted) {
             self.block_claimed(task.id, &claim_id, format!("{e:#}"))?;
         }
-        Ok(true)
+        Ok(())
     }
 
     /// The folder a run of `task` works in, `$AXE_WORKTREE` and its cwd: its
@@ -1724,14 +1730,16 @@ impl Dispatcher {
             (session_mode == SessionMode::Preset).then(|| uuid::Uuid::new_v4().to_string())
         });
         let prompts = &self.cfg.prompts;
+        // `{project}` in an older template: the task's first label.
+        let first_label = task.all_labels().into_iter().next().unwrap_or_default();
         let mut prompt = match resume {
-            Some(_) => Prompts::render(&prompts.resume, task.id, &task.project),
-            None => Prompts::render(&prompts.fresh, task.id, &task.project),
+            Some(_) => Prompts::render(&prompts.resume, task.id, &first_label),
+            None => Prompts::render(&prompts.fresh, task.id, &first_label),
         };
         if interrupted {
             prompt = format!(
                 "{prompt} {}",
-                Prompts::render(&prompts.interrupted, task.id, &task.project)
+                Prompts::render(&prompts.interrupted, task.id, &first_label)
             );
         }
         // Follows the log name: a refunded run number must not overwrite a prompt.
@@ -1861,7 +1869,7 @@ impl Dispatcher {
             resume_count,
             resumed: resume.is_some(),
             task_id: task.id,
-            project: task.project.clone(),
+            owner: task.owner_key(),
             claim: claim.to_string(),
             session_mode,
             session_id,
@@ -1976,7 +1984,10 @@ impl Dispatcher {
             let pick = match &task.agent {
                 Some(a) if pinned(a).as_ref() != Some(&run.pick.agent) => {
                     let picked = self
-                        .runtime_config(json!({"task":task.id}), &task.project)
+                        .runtime_config(
+                            json!({"task":task.id}),
+                            self.limits(&task.all_labels(), task.owner.as_deref()),
+                        )
                         .map(|c| self.pick(&c, false));
                     match picked? {
                         Ok(p) => Pick {

@@ -79,8 +79,8 @@ test("type filter scopes the whole report and reuses classification", async ({
   // Toggling type reuses the loaded history: no further reads.
   expect(urls.length).toBe(before);
 
-  // Composes with project and reload.
-  await choose(page.getByLabel("project", { exact: true }), "orbit");
+  // Composes with label and reload.
+  await choose(page.getByLabel("label", { exact: true }), "orbit");
   await expect(scope).toContainText("25 completed routine cohort tasks");
   await page.reload();
   await expect(page.getByLabel("Task type", { exact: true })).toHaveAttribute(
@@ -88,7 +88,7 @@ test("type filter scopes the whole report and reuses classification", async ({
     "routine",
   );
   await expect(scope).toContainText("25 completed routine cohort tasks");
-  // Back/Forward restore the type and project scope.
+  // Back/Forward restore the type and label scope.
   await page.goBack();
   await expect(scope).toContainText("50 completed routine cohort tasks");
   await page.goBack();

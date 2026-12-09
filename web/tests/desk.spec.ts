@@ -40,7 +40,7 @@ test("explicit filters survive legacy redirect; keyboard, pagination and search 
   await expect(
     page.getByText("38 results · Page 2 / 2", { exact: true }),
   ).toBeVisible();
-  await choose(page.getByLabel("project", { exact: true }), "orbit");
+  await choose(page.getByLabel("label", { exact: true }), "orbit");
   await choose(page.getByLabel("state", { exact: true }), "escalated");
   await choose(page.getByLabel("Sort", { exact: true }), "oldest");
   await page.getByLabel("Search tasks").fill("orbit");

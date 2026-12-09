@@ -378,18 +378,18 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
             }
             finished
         }
+        // Nodes before owner admission list projects, then claim by one.
         "pending" => json!(db::pending_projects(&tx)?),
+        "ready" => json!(db::ready_heads(&tx)?),
         "events" => json!(db::events(&tx, task()?)?),
         "task" => json!(db::get_task(&tx, task()?)?),
         "session" => json!(db::session(&tx, task()?)?),
         "claim" => {
-            let result = db::claim_in(
-                &tx,
-                &actor,
-                b["project"].as_str(),
-                claim()?,
-                b["max_runs"].as_i64(),
-            )?;
+            let pick = match b["task"].as_i64() {
+                Some(t) => db::Pick::Task(t),
+                None => db::Pick::from(b["project"].as_str()),
+            };
+            let result = db::claim_in(&tx, &actor, pick, claim()?, b["max_runs"].as_i64())?;
             if matches!(result, db::Claim::Claimed(_)) {
                 tx.execute(
                     "INSERT INTO dispatch_claims VALUES(?1,?2,?3)",

@@ -63,13 +63,13 @@ describe("route", () => {
   it("switching views keeps only the shared parameters", () => {
     const from = routeParams(at("/stats/cost?days=30&project=axe&server=http://s"));
     expect(routeUrl(navigate(from, { view: "tasks" }))).toBe("/tasks?server=http%3A%2F%2Fs");
-    const tasks = routeParams(at("/tasks/12?q=x&project=axe&tab=runs"));
+    const tasks = routeParams(at("/tasks/12?q=x&label=axe&tab=runs"));
     expect(routeUrl(navigate(tasks, { view: "bots", bot: "tn-cos" }))).toBe("/bots/tn-cos");
     // The same view keeps its state.
     expect(routeUrl(navigate(tasks, { view: "tasks", task: null, tab: null }))).toBe(
-      "/tasks?q=x&project=axe",
+      "/tasks?q=x&label=axe",
     );
-    expect(routeUrl(navigate(tasks, { page: "2" }))).toBe("/tasks/12?q=x&project=axe&tab=runs&page=2");
+    expect(routeUrl(navigate(tasks, { page: "2" }))).toBe("/tasks/12?q=x&label=axe&tab=runs&page=2");
   });
   it("opens the former Cost, Attention and Node views on their Stats tab (task 3033)", () => {
     expect(canonical(at("/cost?days=30&cost_bot=cos"))).toBe("/stats/cost?days=30&cost_bot=cos");
