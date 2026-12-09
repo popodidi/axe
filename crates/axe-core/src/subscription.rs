@@ -17,7 +17,7 @@
 //! service and the created task for a routine. A new service, and a new
 //! routine owned by a bot, subscribe their owning bot to failures.
 //! Design: `docs/design/bots.md`.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -1014,6 +1014,10 @@ fn batch_body(conn: &Connection, wake: i64) -> Result<String> {
         )?
         .query_map([wake], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    let bot_id: i64 = conn.query_row("SELECT bot_id FROM bot_wakes WHERE id=?1", [wake], |r| {
+        r.get(0)
+    })?;
+    let lines = crate::task_refs::open_lines(conn, bot_id)?;
     let tasks_only = rows
         .iter()
         .all(|r| !r.1.starts_with(SERVICE_PREFIX) && !r.1.starts_with(ROUTINE_PREFIX));
@@ -1028,7 +1032,8 @@ fn batch_body(conn: &Connection, wake: i64) -> Result<String> {
         } else if project.starts_with(ROUTINE_PREFIX) {
             s.push_str(&format!("\n  routine {event}: {title}"));
         } else {
-            s.push_str(&format!("\n  #{task} {project} {event}: {title}"));
+            let mark = crate::task_refs::mark(conn, &lines, *task);
+            s.push_str(&format!("\n  #{task} {project} {event}: {title}{mark}"));
         }
     }
     let rest = &rows[rows.len().min(BATCH_LINE_CAP)..];
@@ -1066,6 +1071,7 @@ pub(crate) fn attach_ride(conn: &Connection, bot_id: i64, run: i64, now: i64) ->
     if rows.is_empty() {
         return Ok(());
     }
+    let lines = crate::task_refs::open_lines(conn, bot_id)?;
     conn.execute(
         "UPDATE bot_feed SET run_id=?1 WHERE bot_id=?2 AND mode='ride' AND run_id IS NULL",
         params![run, bot_id],
@@ -1076,7 +1082,7 @@ pub(crate) fn attach_ride(conn: &Connection, bot_id: i64, run: i64, now: i64) ->
         "wake",
         &format!("{RIDE_PREFIX}{run}"),
         None,
-        &ride_digest(&rows),
+        &ride_digest(&rows, |t| crate::task_refs::mark(conn, &lines, t)),
         &ts(now),
         &ts(now),
         &Actor::new("axe"),
@@ -1084,7 +1090,30 @@ pub(crate) fn attach_ride(conn: &Connection, bot_id: i64, run: i64, now: i64) ->
     Ok(())
 }
 
-fn ride_digest(rows: &[(String, String, i64)]) -> String {
+/// Re-renders bot `bot_id`'s due, undelivered batch wakes, so their board
+/// marks ([`crate::task_refs`]) reflect the board and the tasks (goal, deps)
+/// as they are when the run starts, not when each event was written.
+pub(crate) fn refresh_batches(conn: &Connection, bot_id: i64, now: i64) -> Result<()> {
+    let ids: Vec<i64> = conn
+        .prepare(
+            "SELECT id FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL AND due_at<=?2
+               AND key LIKE 'sub:%'",
+        )?
+        .query_map(params![bot_id, ts(now)], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        let body = batch_body(conn, id)?;
+        conn.execute(
+            "UPDATE bot_wakes SET body=?1 WHERE id=?2",
+            params![body, id],
+        )?;
+    }
+    Ok(())
+}
+
+/// The ride-along digest: task ids grouped by project and event, then one
+/// `board:` line per task event that `mark` ties to an open board line.
+fn ride_digest(rows: &[(String, String, i64)], mark: impl Fn(i64) -> String) -> String {
     let mut grouped: BTreeMap<&str, BTreeMap<&str, Vec<i64>>> = BTreeMap::new();
     for (project, event, task) in rows {
         grouped
@@ -1120,6 +1149,16 @@ fn ride_digest(rows: &[(String, String, i64)]) -> String {
             "\n  +{} more projects",
             grouped.len() - RIDE_PROJECT_CAP
         ));
+    }
+    let mut marked = BTreeSet::new();
+    for (project, event, task) in rows {
+        if marked.len() >= BATCH_LINE_CAP || !marked.insert((*task, event.as_str())) {
+            continue;
+        }
+        let m = mark(*task);
+        if !m.is_empty() {
+            s.push_str(&format!("\n  board: #{task} {project} {event}{m}"));
+        }
     }
     s
 }

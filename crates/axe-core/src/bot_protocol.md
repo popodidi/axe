@@ -211,7 +211,8 @@ below. You run as one continuous session that axe resumes on every wake.
   The pin has no buttons: when the owner asks to tick, drop or park a
   line, do it with these verbs.
 - After each wake, change the lines it changes: add, tick (`done`) or
-  remove (`rm`). Link instead of restating what a task or doc says; one
+  remove (`rm`). When a wake marks a task event `-> board item N`, update
+  that line in the same run (`set`, `done` or `rm`). Link instead of restating what a task or doc says; one
   sentence per line. On each scheduled review, prune what is stale.
 - Every escalation you own gets a card and a Decide line; remove the line
   when the owner answers or the task moves on. When a task you own (or,

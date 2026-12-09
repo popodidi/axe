@@ -1876,6 +1876,7 @@ pub fn claim(
     )?;
     let run = tx.last_insert_rowid();
     crate::subscription::attach_ride(tx, bot_id, run, now)?;
+    crate::subscription::refresh_batches(tx, bot_id, now)?;
     tx.execute(
         "UPDATE bot_wakes SET run_id=?1, delivered_via='prompt'
          WHERE bot_id=?2 AND run_id IS NULL AND due_at<=?3",

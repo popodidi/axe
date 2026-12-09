@@ -37,6 +37,17 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot archive NAME` / `axe bot unarchive NAME` | Retire a bot you no longer use, keeping all its data (runs, messages, notes, board, declarations); also *Archive* in the portal's bot Settings. See [Archiving a bot](#archiving-a-bot) |
 | `axe bot list --all` | Include archived bots (hidden by default) |
 
+## Board lines and task events
+
+Nobody tags a task for a bot's board. When a task event (a subscribed or
+followed wake, or a `new` or `done` ride-along) reaches a bot, the wake marks
+it with the bot's open board lines whose ref the task cites, for example
+`#2992 axe-os new: Build P1b -> board item 436 (doc:harvis/docs/x.md)`;
+ride-alongs list these as `board:` lines. A task cites its own id, the tasks
+it is blocked by, its goal, and the task numbers, goal and doc paths or page
+links in its title and spec. The bot updates the marked lines in the same run.
+Rules: `crates/axe-core/src/task_refs.rs`.
+
 ## Archiving a bot
 
 `axe bot archive NAME` retires a bot without deleting anything. In one step

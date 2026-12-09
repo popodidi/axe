@@ -52,6 +52,7 @@ pub mod service;
 pub mod setup;
 pub mod subscription;
 pub mod task_policy;
+pub mod task_refs;
 pub mod trace;
 pub mod transcribe;
 pub mod tunnel;
