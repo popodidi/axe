@@ -753,6 +753,185 @@ pub fn access(conn: &Connection, id: &str, since: &str) -> Result<Access> {
     })
 }
 
+/// How many tunnels the stats break out by name; the rest sum as one.
+pub const STATS_TOP: usize = 3;
+
+/// One step of [`Stats`]: `[t, t + step)`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "TunnelStatsPoint"))]
+pub struct StatsPoint {
+    pub t: i64,
+    /// The most tunnels open at once in the step.
+    pub open: i64,
+    /// Requests (a WebSocket counts once, at its start) begun in the step.
+    pub requests: i64,
+    /// Bytes from browsers to apps of those requests.
+    pub bytes_in: i64,
+    /// Bytes from apps to browsers of those requests.
+    pub bytes_out: i64,
+}
+
+/// One of the range's busiest tunnels, per step (aligned with
+/// [`Stats::points`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "TunnelStatsTunnel"))]
+pub struct StatsTunnel {
+    pub id: String,
+    pub name: Option<String>,
+    pub requests: Vec<i64>,
+    pub bytes_in: Vec<i64>,
+    pub bytes_out: Vec<i64>,
+}
+
+/// `GET /api/node/tunnels`: tunnel use on the Node view's time grid
+/// ([`crate::node_metrics::grid`]), from the tunnels and their access logs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "TunnelStats"))]
+pub struct Stats {
+    pub range: String,
+    pub step_seconds: i64,
+    /// Points cover `[from, to)`, server time, one per step with zeros
+    /// where nothing happened.
+    pub from: i64,
+    pub to: i64,
+    pub now: i64,
+    pub points: Vec<StatsPoint>,
+    /// Up to [`STATS_TOP`] tunnels with the most bytes in the range, most
+    /// first.
+    pub tunnels: Vec<StatsTunnel>,
+    /// Requests and bytes are complete from this time on: a tunnel keeps
+    /// its latest [`REQUESTS_KEPT`] lines, so one that dropped older lines
+    /// inside the range undercounts before it. `None`: complete.
+    pub complete_since: Option<i64>,
+    pub requests_kept: i64,
+}
+
+/// Tunnel use over `grid`: open tunnels from their lives (closed and
+/// expired ones end at `closed_at`, open ones at `expires_at`), requests
+/// and bytes from the kept access log lines.
+pub fn stats(conn: &Connection, grid: &crate::node_metrics::Grid, now: i64) -> Result<Stats> {
+    let (from, to, step) = (grid.from, grid.to, grid.step.max(1));
+    let n = usize::try_from((to - from) / step).unwrap_or(0);
+    let mut points: Vec<StatsPoint> = (0..n)
+        .map(|i| StatsPoint {
+            t: from + i as i64 * step,
+            ..Default::default()
+        })
+        .collect();
+    let slot = |t: i64| usize::try_from((t - from) / step).ok().filter(|i| *i < n);
+
+    // Open tunnels: +1 at each start and -1 at each end, swept in time order.
+    let mut changes: Vec<(i64, i64)> = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT created_at, COALESCE(closed_at, expires_at) FROM tunnels
+             WHERE created_at < ?1 AND COALESCE(closed_at, expires_at) > ?2",
+        )?;
+        let rows = stmt.query_map(params![at(to), at(from)], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (start, end) = row?;
+            changes.push((epoch_of(&start)?, 1));
+            changes.push((epoch_of(&end)?, -1));
+        }
+    }
+    // Ends before starts at the same second: a tunnel replaced in the same
+    // second is not two at once.
+    changes.sort();
+    let (mut open, mut c) = (0i64, 0usize);
+    for p in points.iter_mut() {
+        while c < changes.len() && changes[c].0 <= p.t {
+            open += changes[c].1;
+            c += 1;
+        }
+        let mut peak = open;
+        while c < changes.len() && changes[c].0 < p.t + step {
+            open += changes[c].1;
+            peak = peak.max(open);
+            c += 1;
+        }
+        p.open = peak;
+    }
+
+    // Requests and bytes, in total and per tunnel.
+    let mut per: std::collections::HashMap<String, StatsTunnel> = Default::default();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT tunnel_id, at, bytes_in, bytes_out FROM tunnel_requests
+             WHERE at >= ?1 AND at < ?2",
+        )?;
+        let rows = stmt.query_map(params![at(from), at(to)], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, when, bytes_in, bytes_out) = row?;
+            let Some(i) = slot(epoch_of(&when)?) else {
+                continue;
+            };
+            let p = &mut points[i];
+            p.requests += 1;
+            p.bytes_in += bytes_in;
+            p.bytes_out += bytes_out;
+            let t = per.entry(id).or_insert_with_key(|id| StatsTunnel {
+                id: id.clone(),
+                name: None,
+                requests: vec![0; n],
+                bytes_in: vec![0; n],
+                bytes_out: vec![0; n],
+            });
+            t.requests[i] += 1;
+            t.bytes_in[i] += bytes_in;
+            t.bytes_out[i] += bytes_out;
+        }
+    }
+    let total = |t: &StatsTunnel| {
+        (
+            t.bytes_in.iter().chain(&t.bytes_out).sum::<i64>(),
+            t.requests.iter().sum::<i64>(),
+        )
+    };
+    let mut tunnels: Vec<StatsTunnel> = per.into_values().collect();
+    tunnels.sort_by(|a, b| total(b).cmp(&total(a)).then_with(|| a.id.cmp(&b.id)));
+    tunnels.truncate(STATS_TOP);
+    for t in &mut tunnels {
+        t.name = conn
+            .query_row("SELECT name FROM tunnels WHERE id=?1", [&t.id], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .flatten();
+    }
+
+    // The latest first-kept line among tunnels that dropped lines.
+    let complete_since: Option<String> = conn.query_row(
+        "SELECT MAX(first) FROM (SELECT MIN(at) AS first FROM tunnel_requests
+         GROUP BY tunnel_id HAVING COUNT(*) >= ?1)",
+        [REQUESTS_KEPT],
+        |r| r.get(0),
+    )?;
+    let complete_since = complete_since
+        .map(|s| epoch_of(&s))
+        .transpose()?
+        .filter(|t| *t > from);
+    Ok(Stats {
+        range: grid.name.into(),
+        step_seconds: step,
+        from,
+        to,
+        now,
+        points,
+        tunnels,
+        complete_since,
+        requests_kept: REQUESTS_KEPT,
+    })
+}
+
 /// What a `[tunnels] allow` entry names: a host name, or an address range.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AllowHost {
@@ -1150,6 +1329,89 @@ mod tests {
         assert_eq!(last.len(), 2);
         assert_eq!(last[1], line(REQUESTS_KEPT + 4));
         assert_eq!(last[0].path, format!("/p{}", REQUESTS_KEPT + 3));
+    }
+
+    #[test]
+    fn stats_count_open_tunnels_requests_and_bytes_per_step() {
+        let (_d, mut c) = conn();
+        let a = Actor::new("test");
+        let n = task(&mut c);
+        let owner = format!("task:{n}");
+        let grid = crate::node_metrics::Grid {
+            name: "1h",
+            source: crate::node_metrics::Source::Raw,
+            step: 60,
+            from: 6_000,
+            to: 6_300,
+        };
+        let new = |name: &str| NewTunnel {
+            target: "3000".into(),
+            owner: owner.clone(),
+            name: Some(name.into()),
+            ..Default::default()
+        };
+        // web: 6_030 to its close at 6_150; api: 6_100 on, until 9_000.
+        let web = add(&mut c, &a, &new("web"), None, 1_000, Caps::default(), 6_030).unwrap();
+        let api = add(&mut c, &a, &new("api"), None, 2_900, Caps::default(), 6_100).unwrap();
+        close(&mut c, &a, &web.id, 6_150).unwrap();
+        // Before the range: counted in no step.
+        let old = add(&mut c, &a, &new("old"), None, 10, Caps::default(), 100).unwrap();
+        let line = |t: i64, b_in: i64, b_out: i64| Request {
+            at: at(t),
+            method: "GET".into(),
+            path: "/".into(),
+            status: 200,
+            bytes_in: b_in,
+            bytes_out: b_out,
+            duration_ms: 1,
+            who: "owner".into(),
+            client_ip: "192.168.0.9".into(),
+            websocket: false,
+        };
+        for (id, t, i, o) in [
+            (&web.id, 6_031, 10, 100),
+            (&web.id, 6_059, 10, 100),
+            (&web.id, 6_140, 20, 200),
+            (&api.id, 6_101, 1, 5000),
+            (&api.id, 6_299, 1, 1),
+            (&api.id, 6_300, 1, 1),
+        ] {
+            log_request(&mut c, id, &line(t, i, o)).unwrap();
+        }
+        let s = stats(&c, &grid, 6_290).unwrap();
+        assert_eq!(s.step_seconds, 60);
+        let ts: Vec<i64> = s.points.iter().map(|p| p.t).collect();
+        assert_eq!(ts, [6_000, 6_060, 6_120, 6_180, 6_240]);
+        let col = |f: fn(&StatsPoint) -> i64| s.points.iter().map(f).collect::<Vec<_>>();
+        assert_eq!(col(|p| p.open), [1, 2, 2, 1, 1]);
+        assert_eq!(col(|p| p.requests), [2, 1, 1, 0, 1]);
+        assert_eq!(col(|p| p.bytes_in), [20, 1, 20, 0, 1]);
+        assert_eq!(col(|p| p.bytes_out), [200, 5000, 200, 0, 1]);
+        // Busiest first by bytes; a tunnel without lines in the range is out.
+        let names: Vec<_> = s.tunnels.iter().map(|t| t.name.as_deref()).collect();
+        assert_eq!(names, [Some("api"), Some("web")]);
+        assert_eq!(s.tunnels[1].requests, [2, 0, 1, 0, 0]);
+        assert!(s.tunnels.iter().all(|t| t.id != old.id));
+        assert_eq!(s.complete_since, None);
+
+        // A tunnel that dropped lines: complete from its first kept one.
+        let busy = add(
+            &mut c,
+            &a,
+            &new("busy"),
+            None,
+            2_900,
+            Caps::default(),
+            6_000,
+        )
+        .unwrap();
+        for i in 0..REQUESTS_KEPT + 3 {
+            log_request(&mut c, &busy.id, &line(6_010 + i / 5, 1, 1)).unwrap();
+        }
+        let s = stats(&c, &grid, 6_290).unwrap();
+        assert_eq!(s.complete_since, Some(6_010));
+        assert_eq!(s.tunnels[0].name.as_deref(), Some("api"));
+        assert_eq!(s.tunnels.len(), STATS_TOP);
     }
 
     #[test]

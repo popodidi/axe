@@ -97,7 +97,7 @@ runs per bot, services and scheduled service runs per bot) and sends them
 with its admission report; the server keeps raw samples and 5-minute rollups,
 pruned hourly (`[node_metrics]`, `node_metrics.rs`). Sampling is always on;
 `sample_seconds` (default 15) sets its interval and `0` is refused. The web Stats › Node tab
-shows CPU in cores and memory and disk used in GiB and charts them in the viewer's local time (`GET /api/node/metrics`), then the runtimes (open [tunnels](../primitives/tunnel.md) have their own Tunnels view); the Telegram owner command `/node`
+shows CPU in cores and memory and disk used in GiB and charts them in the viewer's local time (`GET /api/node/metrics`), then [tunnel](../primitives/tunnel.md) use over the same range when the server has tunnels on (`GET /api/node/tunnels`; the tunnel list is the Tunnels view), then the runtimes; the Telegram owner command `/node`
 shows the latest sample.
 
 **Rollouts.** SIGUSR1 starts a bounded drain: nothing new is admitted, and

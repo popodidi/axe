@@ -3398,6 +3398,21 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             )
             .map_err(|e| HttpError(400, format!("{e:#}")))?,
         ),
+        // The Node view's tunnel charts, on its time grid; 404 like every
+        // tunnel route when tunnels are off.
+        ("GET", ["api", "node", "tunnels"]) => {
+            if st.hosts.is_none() || !st.tunnels_on {
+                return Err(HttpError(404, TUNNELS_OFF.into()).into());
+            }
+            let now = remote::epoch();
+            let grid = node_metrics::grid(
+                req.query("range").unwrap_or("1h"),
+                now,
+                &st.cfg.node_metrics,
+            )
+            .map_err(|e| HttpError(400, format!("{e:#}")))?;
+            ok(200, &tunnel::stats(&st.conn(), &grid, now)?)
+        }
         ("GET", ["api", "runtimes"]) => ok(200, &runtimes_view(st)),
         ("GET", ["api", "setup"]) => ok(200, &setup_view(st)?),
         ("POST", ["api", "setup", "dismissals"]) => {

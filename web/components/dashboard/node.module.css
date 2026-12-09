@@ -114,3 +114,15 @@
   font-size: var(--text-caption);
   color: var(--text-primary);
 }
+
+/* Tunnels: a titled group of charts below the host charts. */
+.section {
+  display: grid;
+  gap: var(--space-snug);
+  min-width: 0;
+}
+
+/* Four tunnel charts: two by two where two fit, one column on a phone. */
+.pairs {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--space-8) * 4)), 1fr));
+}

@@ -106,8 +106,59 @@ export const runtimesView = {
   ],
 };
 
-/** The desk plus `GET /api/node/metrics` and `GET /api/runtimes`; returns the ranges requested. */
-export async function mockNode(page: Page, empty = false) {
+/**
+ * `GET /api/node/tunnels` on the same grid: two named tunnels and a third
+ * folded into Other, a busy stretch, and lines dropped before a third of
+ * the range.
+ */
+export function tunnelStats(range: string, now: number) {
+  const [span, step] = steps[range] ?? steps["6h"];
+  const to = Math.floor(now / step) * step + step;
+  const from = to - span - step;
+  const points = [];
+  const named = [
+    { id: "k3x9q2m7pa", name: "vite", requests: [] as number[], bytes_in: [] as number[], bytes_out: [] as number[] },
+    { id: "p8w2n4c6za", name: null, requests: [] as number[], bytes_in: [] as number[], bytes_out: [] as number[] },
+  ];
+  for (let t = from; t < to; t += step) {
+    const k = (t - from) / span;
+    const busy = k > 0.4 && k < 0.7 ? 1 : 0.2;
+    const a = Math.round(step * 0.5 * busy);
+    const b = Math.round(step * 0.2 * busy);
+    const other = k > 0.8 ? Math.round(step * 0.1) : 0;
+    named[0].requests.push(a);
+    named[0].bytes_in.push(a * 600);
+    named[0].bytes_out.push(a * 24000);
+    named[1].requests.push(b);
+    named[1].bytes_in.push(b * 300);
+    named[1].bytes_out.push(b * 4000);
+    points.push({
+      t,
+      open: k > 0.8 ? 3 : 2,
+      requests: a + b + other,
+      bytes_in: a * 600 + b * 300 + other * 200,
+      bytes_out: a * 24000 + b * 4000 + other * 1000,
+    });
+  }
+  return {
+    range,
+    step_seconds: step,
+    from,
+    to,
+    now,
+    points,
+    tunnels: named,
+    complete_since: from + Math.round(span / 3),
+    requests_kept: 1000,
+  };
+}
+
+/**
+ * The desk plus `GET /api/node/metrics`, `GET /api/node/tunnels` (404 with
+ * `tunnelsOff`, as a server with tunnels off answers) and `GET /api/runtimes`;
+ * returns the ranges requested.
+ */
+export async function mockNode(page: Page, empty = false, tunnelsOff = false) {
   await mockDesk(page);
   await page.route("http://axe.test/api/runtimes", (route: Route) => route.fulfill({ json: runtimesView }));
   const ranges: string[] = [];
@@ -117,6 +168,12 @@ export async function mockNode(page: Page, empty = false) {
     const now = Math.floor(Date.now() / 1000);
     const s = nodeSeries(range, now);
     return route.fulfill({ json: empty ? { ...s, points: [], current: null } : s });
+  });
+  await page.route("http://axe.test/api/node/tunnels**", (route: Route) => {
+    if (tunnelsOff)
+      return route.fulfill({ status: 404, json: { error: "tunnels are not enabled on this server" } });
+    const range = new URL(route.request().url()).searchParams.get("range") || "1h";
+    return route.fulfill({ json: tunnelStats(range, Math.floor(Date.now() / 1000)) });
   });
   return ranges;
 }

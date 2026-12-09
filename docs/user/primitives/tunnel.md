@@ -71,6 +71,17 @@ the Tasks view, and the bot page has no Tunnels section.
 `GET /api/tunnels` gives each tunnel its `service` (the service's name) and
 `access` (`requests` in the last 24 hours, `last_at`, `last_status`).
 
+Stats › Node has a Tunnels section of charts over the page's range (no list):
+open tunnels (the most open at once per step), requests per second, and
+ingress (browsers to apps) and egress (apps to browsers) in bytes per second,
+stacked by the three busiest tunnels of the range plus Other. A request
+counts at its start; a WebSocket counts once, at its start, with its whole
+bytes, after it closes. Requests and bytes come from the access log, which
+keeps each tunnel's latest 1000 requests: when a busy tunnel dropped older
+ones inside the range, the section says from when the counts are complete.
+The section is hidden on a server with tunnels off (`GET /api/node/tunnels`
+answers 404, like every tunnel route).
+
 ## Example
 
 ```sh

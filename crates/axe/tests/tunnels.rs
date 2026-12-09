@@ -128,6 +128,10 @@ fn tunnels_are_off_without_a_domain_or_when_disabled() {
         let (status, _, body) = get(&srv, portal, "/tunnel/auth?tunnel=abc&next=/", &bearer);
         assert_eq!(status, 404, "{cfg}");
         assert!(body.contains("not enabled"), "{cfg}: {body}");
+        // The Node view's tunnel charts are off too.
+        let (status, _, body) = get(&srv, portal, "/api/node/tunnels?range=1h", &bearer);
+        assert_eq!(status, 404, "{cfg}");
+        assert!(body.contains("not enabled"), "{cfg}: {body}");
         // A t-<id> host: unknown with a domain; the portal without one.
         let host = if portal == "axe.lan" {
             "t-abc.axe.lan"
@@ -178,6 +182,22 @@ fn tunnel_verbs_and_lifecycle() {
         list.contains(&format!("task:{n}")) && list.contains("vite"),
         "{list}"
     );
+    // The Node view's tunnel charts: the open tunnel on the range's grid.
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let (status, _, body) = get(&srv, "axe.lan", "/api/node/tunnels?range=1h", &bearer);
+    assert_eq!(status, 200, "{body}");
+    let stats: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(stats["range"], "1h");
+    let points = stats["points"].as_array().unwrap();
+    assert_eq!(
+        points.len() as i64,
+        (stats["to"].as_i64().unwrap() - stats["from"].as_i64().unwrap())
+            / stats["step_seconds"].as_i64().unwrap()
+    );
+    assert_eq!(points.last().unwrap()["open"], 1, "{body}");
+    assert_eq!(stats["requests_kept"], 1000);
+    let (status, _, _) = get(&srv, "axe.lan", "/api/node/tunnels?range=2y", &bearer);
+    assert_eq!(status, 400);
 
     // --task wins over $AXE_BOT; a bot owner must exist.
     let other = task(&srv);

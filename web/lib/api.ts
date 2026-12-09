@@ -591,6 +591,44 @@ export type TunnelRequest = { at: string, method: string, path: string, status: 
  */
 who: string, client_ip: string, websocket: boolean, };
 
+export type TunnelStats = { range: string, step_seconds: number, 
+/**
+ * Points cover `[from, to)`, server time, one per step with zeros
+ * where nothing happened.
+ */
+from: number, to: number, now: number, points: Array<TunnelStatsPoint>, 
+/**
+ * Up to [`STATS_TOP`] tunnels with the most bytes in the range, most
+ * first.
+ */
+tunnels: Array<TunnelStatsTunnel>, 
+/**
+ * Requests and bytes are complete from this time on: a tunnel keeps
+ * its latest [`REQUESTS_KEPT`] lines, so one that dropped older lines
+ * inside the range undercounts before it. `None`: complete.
+ */
+complete_since: number | null, requests_kept: number, };
+
+export type TunnelStatsPoint = { t: number, 
+/**
+ * The most tunnels open at once in the step.
+ */
+open: number, 
+/**
+ * Requests (a WebSocket counts once, at its start) begun in the step.
+ */
+requests: number, 
+/**
+ * Bytes from browsers to apps of those requests.
+ */
+bytes_in: number, 
+/**
+ * Bytes from apps to browsers of those requests.
+ */
+bytes_out: number, };
+
+export type TunnelStatsTunnel = { id: string, name: string | null, requests: Array<number>, bytes_in: Array<number>, bytes_out: Array<number>, };
+
 export type ServerVersion = { 
 /**
  * What `axe --version` prints: the crate version, plus the short commit

@@ -631,8 +631,19 @@ pub struct Series {
     pub server_version: String,
 }
 
-/// The points of `range` (one of [`RANGES`]) ending at `now`.
-pub fn query(conn: &Connection, range: &str, now: i64, cfg: &Cfg) -> Result<Series> {
+/// A range's time grid: its steps cover `[from, to)`, the last one holding
+/// `now`. The Node view's tunnel charts share it ([`crate::tunnel::stats`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grid {
+    pub name: &'static str,
+    pub source: Source,
+    pub step: i64,
+    pub from: i64,
+    pub to: i64,
+}
+
+/// The grid of `range` (one of [`RANGES`]) ending at `now`.
+pub fn grid(range: &str, now: i64, cfg: &Cfg) -> Result<Grid> {
     let Some(&(name, span, source, step)) = RANGES.iter().find(|r| r.0 == range) else {
         let names: Vec<&str> = RANGES.iter().map(|r| r.0).collect();
         bail!("range must be one of {}", names.join(", "));
@@ -645,7 +656,24 @@ pub fn query(conn: &Connection, range: &str, now: i64, cfg: &Cfg) -> Result<Seri
         Source::Rollup => (step.max(width) + width - 1) / width * width,
     };
     let to = now.div_euclid(step) * step + step;
-    let from = to - span - step;
+    Ok(Grid {
+        name,
+        source,
+        step,
+        from: to - span - step,
+        to,
+    })
+}
+
+/// The points of `range` (one of [`RANGES`]) ending at `now`.
+pub fn query(conn: &Connection, range: &str, now: i64, cfg: &Cfg) -> Result<Series> {
+    let Grid {
+        name,
+        source,
+        step,
+        from,
+        to,
+    } = grid(range, now, cfg)?;
     let sql = match source {
         Source::Raw => {
             "SELECT (at / ?3) * ?3 AS b, count(*), avg(cpu), max(cpu), avg(mem_used), max(mem_used),

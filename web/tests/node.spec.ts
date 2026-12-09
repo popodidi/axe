@@ -73,6 +73,24 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     const dbox = (await disk.locator("svg[role=group]").boundingBox())!;
     await page.mouse.move(dbox.x + dbox.width * 0.3, dbox.y + dbox.height / 2);
     await expect(disk.locator("[aria-live=polite]")).toContainText(/Disk used \d+\.\d GiB \(\d+%\)/);
+    // Tunnels: use over the range, stacked by the busiest tunnels; no list.
+    const tunnels = page.getByRole("region", { name: "Tunnels" });
+    await expect(tunnels.getByRole("heading", { name: "Tunnels", level: 2 })).toBeVisible();
+    await expect(tunnels).toContainText("3 open now.");
+    await expect(tunnels).toContainText("each tunnel keeps its latest 1000 requests");
+    for (const name of ["Open tunnels", "Requests per second", "Ingress", "Egress"])
+      await expect(tunnels.getByRole("figure", { name })).toBeVisible();
+    await expect(tunnels.getByRole("table")).toHaveCount(0);
+    const reqs = tunnels.getByRole("figure", { name: "Requests per second" });
+    await expect(reqs).toContainText("averaged per 1 min; stacked by tunnel");
+    for (const k of ["vite", "p8w2n4c6za", "Other"])
+      await expect(reqs.getByRole("list", { name: "Legend" })).toContainText(k);
+    const egress = tunnels.getByRole("figure", { name: "Egress" });
+    await egress.locator("svg[role=group]").scrollIntoViewIfNeeded();
+    const ebox = (await egress.locator("svg[role=group]").boundingBox())!;
+    await page.mouse.move(ebox.x + ebox.width * 0.55, ebox.y + ebox.height / 2);
+    await expect(egress.locator("[aria-live=polite]")).toContainText(/vite \d+(\.\d+)? KiB\/s/);
+    await tunnels.screenshot({ path: info.outputPath(`tunnels-${theme}-${width}.png`) });
     // No horizontal overflow at any width.
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
@@ -92,4 +110,13 @@ test("node view before any sample", async ({ page }) => {
   await mockNode(page, true);
   await page.goto("/?server=http://axe.test&view=node");
   await expect(page.getByText("No node samples yet.")).toBeVisible();
+});
+
+test("node view hides tunnels when the server has them off", async ({ page }) => {
+  await mockNode(page, false, true);
+  await page.goto("/?server=http://axe.test&view=node");
+  await expect(page.getByRole("figure", { name: "CPU" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Runtimes" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Tunnels" })).toHaveCount(0);
+  await expect(page.getByText("Could not load tunnel stats")).toHaveCount(0);
 });
