@@ -16,7 +16,7 @@ export async function statsTypesFixture(page: Page) {
     ...tasks[7],
     id,
     title: routine ? `Ship feature ${id}` : `Routine: daily digest ${id}`,
-    project: id % 2 ? "orbit" : "atlas",
+    labels: [id % 2 ? "orbit" : "atlas"],
     state: "done",
     created_at: "2026-10-01T00:00:00Z",
   });
@@ -28,7 +28,7 @@ export async function statsTypesFixture(page: Page) {
       ...tasks[3],
       id,
       title: `Open ${id}`,
-      project: id % 2 ? "orbit" : "atlas",
+      labels: [id % 2 ? "orbit" : "atlas"],
     })),
   ];
   await mockDesk(page, list);

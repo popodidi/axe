@@ -428,7 +428,7 @@ export function calculateStats(
         ? 0
         : types.unknown + openTypes.unknown + unknownCompletionTypes.unknown,
     taskTypes: breakdown(rows, (r) => typeLabels[r.type]),
-    // A task counts under each of its labels (its project first).
+    // A task counts under each of its labels.
     labels: breakdown(rows, (r) => taskScope(r.task).labels),
     agents: breakdown(rows, (r) => r.agents),
     total: breakdown(rows, () => scopeLabels[scope]),

@@ -19,22 +19,26 @@ function DepList({
     <div className={styles.list} aria-label={label} role="list">
       <SectionLabel>{label}</SectionLabel>
       {refs.length ? (
-        refs.map((d) => (
-          <div className={styles.row} key={d.id} role="listitem">
-            <Button
-              variant="link"
-              className={styles.id}
-              onClick={() => onOpen(d.id)}
-            >
-              #{d.id}
-            </Button>
-            <StatusPill task={tasks.find((t) => t.id === d.id) || d} />
-            <span className={styles.title} title={d.title}>
-              {d.title}
-            </span>
-            <Tag>{d.project}</Tag>
-          </div>
-        ))
+        refs.map((d) => {
+          const t = tasks.find((x) => x.id === d.id);
+          const label = t?.labels?.[0];
+          return (
+            <div className={styles.row} key={d.id} role="listitem">
+              <Button
+                variant="link"
+                className={styles.id}
+                onClick={() => onOpen(d.id)}
+              >
+                #{d.id}
+              </Button>
+              <StatusPill task={t || d} />
+              <span className={styles.title} title={d.title}>
+                {d.title}
+              </span>
+              {label && <Tag>{label}</Tag>}
+            </div>
+          );
+        })
       ) : (
         <span className={styles.none}>none</span>
       )}

@@ -8,7 +8,7 @@ async function mockServer(page: Page) {
   const tasks = Array.from({ length: 30 }, (_, i) => ({
     id: 30 - i,
     title: `Dashboard task ${30 - i}`,
-    project: "other",
+    labels: ["other"],
     state: "pending",
     detail: longSpec,
     created_at: new Date(Date.UTC(2026, 9, 27, 0, 30 - i)).toISOString(),

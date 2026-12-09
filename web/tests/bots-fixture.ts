@@ -18,7 +18,7 @@ const today = Math.floor(Date.now() / DAY) * DAY;
 export const ago = (day: number, h = 0, m = 0, s = 0) =>
   new Date(today - day * DAY + h * 3600000 + m * 60000 + s * 1000).toISOString();
 const summary = (b: Partial<BotSummary> & { name: string }): BotSummary => ({
-  project: "atlas",
+  labels: ["atlas"],
   agent: "claude",
   state: "active",
   attention: false,
@@ -38,7 +38,7 @@ export const bots: BotSummary[] = [
   }),
   summary({
     name: "watch-bot",
-    project: "orbit",
+    labels: ["orbit"],
     state: "paused",
     attention: true,
     failures: 3,

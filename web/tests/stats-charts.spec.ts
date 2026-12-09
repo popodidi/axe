@@ -48,7 +48,7 @@ test("a large completed cohort loads with one history read and no per-task reads
   // Fixed "now" is 2026-10-29T12:00Z, so Last 7 days is 2026-10-23 .. 10-29 UTC.
   await page.clock.setFixedTime(new Date("2026-10-29T12:00:00Z"));
   const DAY = 86400000;
-  const projects = ["atlas", "orbit", "tundra-desk"];
+  const labels = ["atlas", "orbit", "tundra-desk"];
   const completion: Record<number, string> = {};
   for (let id = 1; id <= 75; id++)
     completion[id] =
@@ -68,7 +68,7 @@ test("a large completed cohort loads with one history read and no per-task reads
       ...tasks[7],
       id,
       title: `Cohort task ${id}`,
-      project: id <= 75 ? projects[id % 3] : "atlas",
+      labels: [id <= 75 ? labels[id % 3] : "atlas"],
       created_at: "2026-09-01T00:00:00Z",
     };
   });
@@ -125,7 +125,7 @@ test("a large completed cohort loads with one history read and no per-task reads
   const cohort = Array.from({ length: 75 }, (_, i) => i + 1);
   const orbit = cohort.filter((id) => id % 3 === 1);
 
-  // Changing project mid-load cancels the all-project read.
+  // Changing label mid-load cancels the all-label read.
   await page.goto(base);
   await expect.poll(() => reads).toBeGreaterThanOrEqual(1);
   await choose(page.getByLabel("label", { exact: true }), "orbit");
@@ -133,7 +133,7 @@ test("a large completed cohort loads with one history read and no per-task reads
   await expect(scope).toContainText("0 tasks with unknown completion");
   await expectDaily(orbit, "All tasks");
 
-  // Back to all projects: a complete, consistent cohort larger than 50, from
+  // Back to all labels: a complete, consistent cohort larger than 50, from
   // one read; the reopened task 202 is not counted.
   await expect.poll(() => active).toBe(0);
   reads = 0;
@@ -159,10 +159,10 @@ test("a large completed cohort loads with one history read and no per-task reads
       .locator("tbody tr")
       .first(),
   ).toContainText("All tasks75");
-  const byProject = page.getByRole("region", { name: "By label (a task counts under each of its labels)" });
-  for (const p of projects)
+  const byLabel = page.getByRole("region", { name: "By label (a task counts under each of its labels)" });
+  for (const p of labels)
     await expect(
-      byProject.locator("tbody tr", { hasText: p }).first(),
+      byLabel.locator("tbody tr", { hasText: p }).first(),
     ).toContainText(`${p}25`);
 
   // Group-by is a pure view change: no history reload.

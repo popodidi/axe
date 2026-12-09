@@ -22,14 +22,14 @@ with tempfile.TemporaryDirectory(prefix="axe-log-fixture-") as tmp:
     try:
         url = server.stdout.readline().strip().split()[-1]
         for agent in ["claude", "codex"]:
-            body = json.dumps({"project": "atlas", "title": f"{agent.title()} viewer fixture"}).encode()
+            body = json.dumps({"labels": ["atlas"], "title": f"{agent.title()} viewer fixture"}).encode()
             with urllib.request.urlopen(urllib.request.Request(url + "/api/tasks", body, {"Content-Type": "application/json"})) as response:
                 json.load(response)
         db = sqlite3.connect(scratch / "axe.db")
         def record(run_id, agent, finished=False):
             path = scratch / f"{run_id}.log"
             path.touch()
-            db.execute("INSERT INTO runs (id,task_id,project,agent,mode,claim,started_at,ended_at,exit_code,log_path) VALUES (?,?,?,?,?,?,?,?,?,?)", (run_id, 2 if agent == "codex" else 1, "atlas", agent, "fresh", f"fixture-{run_id}", "2026-10-28T00:00:00Z", "2026-10-28T00:01:00Z" if finished else None, 0 if finished else None, str(path)))
+            db.execute("INSERT INTO runs (id,task_id,agent,mode,claim,started_at,ended_at,exit_code,log_path) VALUES (?,?,?,?,?,?,?,?,?)", (run_id, 2 if agent == "codex" else 1, agent, "fresh", f"fixture-{run_id}", "2026-10-28T00:00:00Z", "2026-10-28T00:01:00Z" if finished else None, 0 if finished else None, str(path)))
             db.commit()
             return path
         def append(path, value):

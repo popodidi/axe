@@ -1,7 +1,6 @@
 import { labelsOf, matchesScope, scopeOf } from "./scope";
 export type Task = {
   id: number;
-  project: string;
   title: string;
   detail: string;
   state: string;
@@ -16,17 +15,15 @@ export type Task = {
   deps?: { blocked_by: DepRef[]; blocks: DepRef[] };
   /** Who follows the task up: `bot:<name>` or a person; none: null. */
   owner?: string | null;
-  /** Free-form labels; the project also counts as one ([`taskScope`]). */
+  /** Free-form labels: what the task is about. */
   labels?: string[];
 };
-/** A task's owner and labels for the Owner and Label filters: its project
- * counts as its first label until the noun is retired. */
-export const taskScope = (t: Pick<Task, "owner" | "labels" | "project">) =>
-  scopeOf(t.owner, labelsOf(t.labels, t.project));
+/** A task's owner and labels for the Owner and Label filters. */
+export const taskScope = (t: Pick<Task, "owner" | "labels">) =>
+  scopeOf(t.owner, labelsOf(t.labels));
 /** The other end of a dependency edge, with its own status. */
 export type DepRef = {
   id: number;
-  project: string;
   title: string;
   state: string;
   status: string;
@@ -43,7 +40,6 @@ export type Event = {
 export type Run = {
   id: number;
   task_id: number;
-  project: string;
   agent: string;
   mode: string;
   started_at: string;

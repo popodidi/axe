@@ -7,7 +7,7 @@ import {
 import type { ComponentProps, ReactNode } from "react";
 import { cx } from "./cx";
 import styles from "./badge.module.css";
-// Neutral tag for project, agent, and event kinds.
+// Neutral tag for labels, agents, and event kinds.
 export function Tag({
   children,
   mono,

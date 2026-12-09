@@ -5,7 +5,6 @@ import { labelsOf } from "./scope";
 // read: wakes come back redacted and `activity` is metadata only.
 export type BotSummary = {
   name: string;
-  project: string;
   /** What the bot works on (`bots.labels`); absent from older servers. */
   labels?: string[];
   agent: string;
@@ -159,18 +158,13 @@ export function archiveSummary(action: "archive" | "unarchive", c: ArchiveChange
   if (c.telegram) parts.push("Telegram back on");
   return `Unarchived: ${parts.join("; ")}.`;
 }
-/** A bot's labels, its project standing in on servers before bot labels. */
-export const botLabels = (b: Pick<BotSummary, "labels" | "project">) =>
-  b.labels?.length ? labelsOf(b.labels) : labelsOf([], b.project);
+/** A bot's labels. */
+export const botLabels = (b: Pick<BotSummary, "labels">) => labelsOf(b.labels);
 /** A bot run in the task-run shape, so `RunList` renders it unchanged. */
-export function asRun(
-  r: BotRun,
-  b: Pick<BotSummary, "project">,
-): Run {
+export function asRun(r: BotRun): Run {
   return {
     id: r.id,
     task_id: 0,
-    project: b.project,
     agent: r.agent,
     mode: r.mode,
     started_at: r.started_at,

@@ -61,7 +61,7 @@ describe("route", () => {
     expect(canonical(at("/stats/cost?range=30d&days=30"))).toBe("/stats/cost?days=30");
   });
   it("switching views keeps only the shared parameters", () => {
-    const from = routeParams(at("/stats/cost?days=30&project=axe&server=http://s"));
+    const from = routeParams(at("/stats/cost?days=30&label=axe&server=http://s"));
     expect(routeUrl(navigate(from, { view: "tasks" }))).toBe("/tasks?server=http%3A%2F%2Fs");
     const tasks = routeParams(at("/tasks/12?q=x&label=axe&tab=runs"));
     expect(routeUrl(navigate(tasks, { view: "bots", bot: "tn-cos" }))).toBe("/bots/tn-cos");

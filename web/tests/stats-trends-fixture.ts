@@ -1,11 +1,11 @@
 import type { Page } from "@playwright/test";
 import { mockDesk, mockStatsHistory, tasks, runs } from "./fixtures";
 // Synthetic trend cohort, snapshot 2026-10-29 12:00 UTC: 150 completions spread
-// over the last 90 days across three projects and two agents, every fourth a
+// over the last 90 days across three labels and two agents, every fourth a
 // Routine. Task 3000 completes today; completions are 0.6 days apart.
 const DAY = 86400000;
 const now = Date.parse("2026-10-29T12:00:00Z");
-const projects = ["atlas", "orbit", "tundra-desk"];
+const labels = ["atlas", "orbit", "tundra-desk"];
 export const trendIds = Array.from({ length: 150 }, (_, i) => 3000 + i);
 const k = (id: number) => id - 3000;
 export const completedAt = (id: number) =>
@@ -23,11 +23,11 @@ export async function statsTrendsFixture(
       ...tasks[7],
       id,
       title: `Trend task ${id}`,
-      project: projects[k(id) % 3],
+      labels: [labels[k(id) % 3]],
       state: "done",
       created_at: new Date(createdAt(id)).toISOString(),
     })),
-    { ...tasks[3], id: 3100, title: "Open trend task", project: "atlas" },
+    { ...tasks[3], id: 3100, title: "Open trend task", labels: ["atlas"] },
   ]);
   const at = (t: number) => new Date(t).toISOString();
   const list = trendIds.flatMap((id) =>
@@ -35,7 +35,6 @@ export async function statsTrendsFixture(
       ...runs[1],
       id: id * 10 + r,
       task_id: id,
-      project: projects[k(id) % 3],
       agent: k(id) % 2 ? "claude" : "codex",
       started_at: new Date(createdAt(id) + r * 600000).toISOString(),
       ended_at: new Date(

@@ -1,6 +1,6 @@
 // The Owner and Label filters every list view shares (URL keys `owner` and
-// `label`): who owns an item and what it is about, replacing the old
-// `project` filter (design: axe-project-model.md, section 4).
+// `label`): who owns an item and what it is about (design:
+// axe-project-model.md, section 4).
 
 /** The `owner` filter value for items with no owner. */
 export const NO_OWNER = "none";
@@ -8,11 +8,10 @@ export const NO_OWNER = "none";
 /** An item's owner (`bot:<name>` or a person; none: null) and labels. */
 export type Scope = { owners: string[]; labels: string[] };
 
-/** Labels, each once, empty ones dropped; `project` first when given (it
- * counts as a label until the noun is retired). */
-export function labelsOf(labels?: string[] | null, project?: string | null): string[] {
+/** Labels, each once, empty ones dropped. */
+export function labelsOf(labels?: string[] | null): string[] {
   const out: string[] = [];
-  for (const l of [project, ...(labels || [])])
+  for (const l of labels || [])
     if (l && !out.includes(l)) out.push(l);
   return out;
 }

@@ -47,7 +47,7 @@ export function ClusterList({
                 {t ? (
                   <>
                     <span className={styles.title}>{t.title}</span>{" "}
-                    <Tag>{t.project}</Tag>
+                    {t.labels?.[0] && <Tag>{t.labels[0]}</Tag>}
                   </>
                 ) : (
                   <span className={styles.unknown}>Not in the current task list</span>

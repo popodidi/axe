@@ -12,7 +12,7 @@ import {
 const goal = (g: Partial<Goal> = {}): Goal => ({
   id: 1,
   name: "faster-ci",
-  project: "atlas",
+  labels: ["atlas"],
   state: "active",
   intent: "Cut CI time",
   deadline: null,
@@ -61,13 +61,11 @@ describe("goal meters", () => {
 });
 describe("goal lists", () => {
   it("filters by label, owner (a member bot) and searches name, bots and intent", () => {
-    const goals = [goal(), goal({ id: 2, name: "docs", project: "orbit", intent: "", bots: [] })];
+    const goals = [goal(), goal({ id: 2, name: "docs", labels: ["orbit"], intent: "", bots: [] })];
     const p = (q: string) => new URLSearchParams(q);
     expect(selectGoals(goals, p("label=orbit")).map((g) => g.name)).toEqual(["docs"]);
     expect(selectGoals(goals, p("owner=bot:ops-bot")).map((g) => g.name)).toEqual(["faster-ci"]);
     expect(selectGoals(goals, p("owner=none")).map((g) => g.name)).toEqual(["docs"]);
-    // The old project filter no longer narrows the list.
-    expect(selectGoals(goals, p("project=orbit")).length).toBe(2);
     expect(selectGoals(goals, p("q=OPS-BOT")).map((g) => g.name)).toEqual(["faster-ci"]);
     expect(selectGoals(goals, p("q=cut ci")).map((g) => g.name)).toEqual(["faster-ci"]);
   });

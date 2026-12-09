@@ -165,7 +165,7 @@ for (const [theme, width] of [
     await expect(list.locator("#bot-ops-bot")).toContainText("@ops_helper_bot");
     await expect(list.locator("#bot-watch-bot")).not.toContainText("@");
 
-    // New bot: name, project, runtime (the ready one by default).
+    // New bot: name, an optional label, runtime (the ready one by default).
     await list.getByRole("button", { name: "New bot" }).click();
     const dialog = page.getByRole("region", { name: "New bot" });
     await expect(dialog.getByRole("alert")).toHaveCount(0);
@@ -173,6 +173,8 @@ for (const [theme, width] of [
     await expect(dialog).toContainText("Lowercase letters");
     await expect(dialog.getByRole("button", { name: "Create bot" })).toBeDisabled();
     await dialog.getByLabel("Name").fill("scratch");
+    await dialog.getByLabel("Label").fill("");
+    await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
     await dialog.getByLabel("Label").fill("lab");
     await expect(dialog.getByLabel("Runtime")).toContainText("Claude 1");
     await dialog.getByLabel("Identity (optional)").fill("A scratch bot.");
@@ -180,7 +182,7 @@ for (const [theme, width] of [
     await dialog.getByRole("button", { name: "Create bot" }).click();
     await expect(page).toHaveURL(/\/bots\/scratch\?.*tab=settings/);
     expect(calls.find((c) => c.path === "/api/bots")?.body).toEqual({
-      bot: { name: "scratch", project: "lab", agent: "claude-1", identity: "A scratch bot." },
+      bot: { name: "scratch", labels: ["lab"], agent: "claude-1", identity: "A scratch bot." },
     });
 
     // Settings tab, not connected: BotFather's steps and a password field.
@@ -271,10 +273,10 @@ for (const [theme, width] of [
       `DELETE {}`,
     ]);
 
-    // Runtime is the only basic the portal edits (task 3046): no project,
+    // Runtime is the only basic the portal edits (task 3046): no labels,
     // identity or conduct fields; a runtime change is a PATCH with a reason.
     await expect(pane.getByRole("region", { name: "Basics" })).toHaveCount(0);
-    for (const gone of ["Project", "Identity", "Conduct"]) {
+    for (const gone of ["Labels", "Identity", "Conduct"]) {
       await expect(pane.getByLabel(gone, { exact: true })).toHaveCount(0);
     }
     const runtimeCard = pane.getByRole("region", { name: "Runtime" });
