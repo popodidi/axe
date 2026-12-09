@@ -1105,7 +1105,8 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
     );
     assert_eq!(status, 201, "{v}");
     rig.srv().ok(&["bot", "pause", "web"]);
-    let (status, v) = portal(
+    // A bot edit from the portal changes only the runtime (task 3046).
+    let (status, _) = portal(
         &rig,
         &cookie,
         "PATCH",
@@ -1113,13 +1114,26 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
         me,
         json!({"project": "q", "why": "edited in the portal"}),
     );
-    assert_eq!((status, &v["project"]), (200, &json!("q")), "{v}");
+    assert_eq!(status, 401);
+    let (status, v) = portal(
+        &rig,
+        &cookie,
+        "PATCH",
+        "/api/bots/web",
+        me,
+        json!({"agent": "codex", "why": "edited in the portal"}),
+    );
+    assert_eq!(
+        (status, &v["agent"], &v["project"]),
+        (200, &json!("codex"), &json!("p")),
+        "{v}"
+    );
     let events = rig.get("/api/bots/web/events?limit=50");
     let actors: Vec<&str> = events
         .as_array()
         .unwrap()
         .iter()
-        .filter(|e| e["kind"] == "created" || e["kind"] == "project")
+        .filter(|e| e["kind"] == "created" || e["kind"] == "agent")
         .map(|e| e["actor"].as_str().unwrap())
         .collect();
     assert!(
