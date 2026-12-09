@@ -686,6 +686,8 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
             Ok((stream, _)) => {
                 if state.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
                     state.connections.fetch_sub(1, Ordering::SeqCst);
+                    state.metrics.connection_rejected();
+                    reject_busy(stream);
                     continue;
                 }
                 let st = Arc::clone(&state);
@@ -701,6 +703,27 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         }
     }
     Ok(())
+}
+
+/// Answers a connection over [`MAX_CONNECTIONS`] with a minimal 503 on the
+/// accept thread: never blocks (the socket is non-blocking and the reply fits
+/// an empty send buffer) and spawns nothing. The request bytes already
+/// received are read first so that closing does not reset the connection
+/// before the client reads the reply.
+fn reject_busy(mut stream: TcpStream) {
+    const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 34\r\nConnection: close\r\n\r\nserver busy: too many connections\n";
+    if stream.set_nonblocking(true).is_err() {
+        return;
+    }
+    let mut buf = [0u8; 4096];
+    for _ in 0..16 {
+        match stream.read(&mut buf) {
+            Ok(n) if n > 0 => {}
+            _ => break,
+        }
+    }
+    let _ = stream.write_all(BUSY);
+    let _ = stream.shutdown(std::net::Shutdown::Write);
 }
 
 struct Request {
@@ -932,6 +955,7 @@ fn private_read(path: &[String]) -> bool {
             && path[1] == "bots"
             && path[3] == "services"
             && path[5] == "logs")
+        || (path.len() == 4 && path[0] == "api" && path[1] == "services" && path[3] == "logs")
         || (path.len() >= 2
             && path[0] == "api"
             && matches!(
@@ -948,6 +972,7 @@ fn store_read(req: &Request) -> bool {
     match (req.method.as_str(), p.as_slice()) {
         ("GET", ["api", "blobs" | "docs" | "store", ..]) => true,
         ("GET", ["api", "bots", _, "services", _, "logs"]) => true,
+        ("GET", ["api", "services", _, "logs"]) => true,
         ("POST", ["api", "blobs", sha, "link"]) => blob::check_sha(sha).is_ok(),
         _ => false,
     }
@@ -4579,13 +4604,21 @@ fn service_view(st: &State, mut s: crate::service::Service) -> crate::service::S
     s
 }
 
-/// Services (`service.rs`): bot-owned declarations, and the node's sync
-/// and notices. `None`: not a service route.
+/// Services (`service.rs`): declarations by their server-unique name
+/// (`/api/services/<name>`; `/api/bots/<bot>/services/<name>`, the routes
+/// from before service owners, for a bot's own), and the node's sync and
+/// notices. `None`: not a service route.
 fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
     use crate::service;
     #[derive(Deserialize)]
     struct Put {
         service: service::NewService,
+        /// `bot:<name>`, a person or `none` (`service set --owner/--bot`).
+        #[serde(default)]
+        owner: Option<String>,
+        /// A new service's owner when `owner` is not set (`bot:$AXE_BOT`).
+        #[serde(default)]
+        default_owner: Option<String>,
         /// Labels to add and to remove (`service set --label/--unlabel`).
         #[serde(default)]
         label: Vec<String>,
@@ -4603,78 +4636,92 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
     }
     let view = |s| service_view(st, s);
     let views = |all: Vec<service::Service>| all.into_iter().map(view).collect::<Vec<_>>();
+    // The service a route names: by name, or a bot's own by bot and name.
+    let named = |bot: Option<&str>, name: &str| match bot {
+        Some(b) => service::get_owned(&st.conn(), b, name),
+        None => service::get(&st.conn(), name),
+    };
+    let put = |bot: Option<&str>, name: &str| -> Result<Response> {
+        let b: Put = req.json()?;
+        let tunnels = service_tunnels(st);
+        // A bot's route declares the bot's own: never another's.
+        let d = service::Declare {
+            owner: if bot.is_some() { None } else { b.owner },
+            default_owner: bot.map(|b| format!("bot:{b}")).or(b.default_owner),
+            label: b.label,
+            unlabel: b.unlabel,
+        };
+        let s = service::declare(
+            &mut st.conn(),
+            &b.who.actor(),
+            name,
+            &b.service,
+            &d,
+            tunnels.as_ref(),
+        )?;
+        ok(200, &view(s))
+    };
+    let switch = |bot: Option<&str>, name: &str, action: &str| -> Result<Response> {
+        let b: Who = req.json()?;
+        named(bot, name)?;
+        let on = action == "start";
+        let tunnels = service_tunnels(st);
+        let s = service::set_enabled(&mut st.conn(), &b.actor(), name, on, tunnels.as_ref())?;
+        ok(200, &view(s))
+    };
+    let remove = |bot: Option<&str>, name: &str| -> Result<Response> {
+        let b: Who = req.json()?;
+        named(bot, name)?;
+        ok(200, &service::remove(&mut st.conn(), &b.actor(), name)?)
+    };
+    let logs = |bot: Option<&str>, name: &str| -> Result<Response> {
+        let lines = match req.query("lines") {
+            Some(l) => l
+                .parse::<u64>()
+                .ok()
+                .filter(|n| (1..=SERVICE_LOG_LINES_MAX).contains(n))
+                .ok_or_else(|| {
+                    HttpError(400, format!("lines must be 1..{SERVICE_LOG_LINES_MAX}"))
+                })?,
+            None => 100,
+        };
+        let s = view(named(bot, name)?);
+        let query = json!({"kind":"service_log","home":s.home,"service":s.name,"lines":lines});
+        let mut response = relay(st, s.status.dispatcher.clone(), query);
+        response["service"] = serde_json::to_value(&s)?;
+        ok(200, &response)
+    };
     let r = match (req.method.as_str(), path) {
         ("GET", ["api", "services"]) => {
-            // `owner=bot:<name>`: one bot's services (`service list --owner`).
-            let owner = match req.query("owner") {
-                Some(o) => Some(o.strip_prefix("bot:").ok_or_else(|| {
-                    HttpError(400, format!("owner {o:?}: a service's owner is bot:<name>"))
-                })?),
-                None => None,
+            let f = service::Filter {
+                owner: req.query("owner").map(String::from),
+                labels: db::label_filter(req.query("label"))?,
+                kind: req.query("kind").map(String::from),
             };
-            let labels = db::label_filter(req.query("label"))?;
-            ok(
-                200,
-                &views(service::list_labeled(&st.conn(), owner, &labels)?),
-            )
+            ok(200, &views(service::list_filtered(&st.conn(), &f)?))
         }
+        ("GET", ["api", "services", name]) => ok(200, &view(named(None, name)?)),
+        ("PUT", ["api", "services", name]) => put(None, name),
+        ("POST", ["api", "services", name, action @ ("start" | "stop")]) => {
+            switch(None, name, action)
+        }
+        ("DELETE", ["api", "services", name]) => remove(None, name),
+        ("GET", ["api", "services", name, "logs"]) => logs(None, name),
         ("GET", ["api", "bots", bot, "services"]) => {
-            let labels = db::label_filter(req.query("label"))?;
-            ok(
-                200,
-                &views(service::list_labeled(&st.conn(), Some(bot), &labels)?),
-            )
-        }
-        ("GET", ["api", "bots", bot, "services", name]) => {
-            ok(200, &view(service::get(&st.conn(), bot, name)?))
-        }
-        ("PUT", ["api", "bots", bot, "services", name]) => {
-            let b: Put = req.json()?;
-            let tunnels = service_tunnels(st);
-            let s = service::put_labeled(
-                &mut st.conn(),
-                &b.who.actor(),
-                bot,
-                name,
-                &b.service,
-                tunnels.as_ref(),
-                &b.label,
-                &b.unlabel,
-            )?;
-            ok(200, &view(s))
-        }
-        ("POST", ["api", "bots", bot, "services", name, action @ ("start" | "stop")]) => {
-            let b: Who = req.json()?;
-            let on = *action == "start";
-            let tunnels = service_tunnels(st);
-            let s =
-                service::set_enabled(&mut st.conn(), &b.actor(), bot, name, on, tunnels.as_ref())?;
-            ok(200, &view(s))
-        }
-        ("DELETE", ["api", "bots", bot, "services", name]) => {
-            let b: Who = req.json()?;
-            ok(
-                200,
-                &service::remove(&mut st.conn(), &b.actor(), bot, name)?,
-            )
-        }
-        ("GET", ["api", "bots", bot, "services", name, "logs"]) => {
-            let lines = match req.query("lines") {
-                Some(l) => l
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|n| (1..=SERVICE_LOG_LINES_MAX).contains(n))
-                    .ok_or_else(|| {
-                        HttpError(400, format!("lines must be 1..{SERVICE_LOG_LINES_MAX}"))
-                    })?,
-                None => 100,
+            let f = service::Filter {
+                owner: Some(format!("bot:{bot}")),
+                labels: db::label_filter(req.query("label"))?,
+                kind: req.query("kind").map(String::from),
             };
-            let s = view(service::get(&st.conn(), bot, name)?);
-            let query = json!({"kind":"service_log","home":s.home,"service":s.name,"lines":lines});
-            let mut response = relay(st, s.status.dispatcher.clone(), query);
-            response["service"] = serde_json::to_value(&s)?;
-            ok(200, &response)
+            ok(200, &views(service::list_filtered(&st.conn(), &f)?))
         }
+        ("GET", ["api", "bots", bot, "services", name]) => ok(200, &view(named(Some(bot), name)?)),
+        ("PUT", ["api", "bots", bot, "services", name]) => put(Some(bot), name),
+        ("POST", ["api", "bots", bot, "services", name, action @ ("start" | "stop")]) => {
+            switch(Some(bot), name, action)
+        }
+        ("DELETE", ["api", "bots", bot, "services", name]) => remove(Some(bot), name),
+        ("GET", ["api", "bots", bot, "services", name, "logs"]) => logs(Some(bot), name),
         ("POST", ["api", "dispatcher", "services"]) => {
             let b: Report = req.json()?;
             let tunnels = service_tunnels(st);

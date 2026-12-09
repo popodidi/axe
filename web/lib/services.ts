@@ -84,10 +84,27 @@ export function staleFor(s: Service, now: number): number | null {
   return at !== null && now - at > STALE_SECONDS ? now - at : null;
 }
 
-export const serviceKey = (s: Pick<Service, "bot" | "name">) => `${s.bot}/${s.name}`;
+// Service names are unique on the server: the name is the key.
+export const serviceKey = (s: Pick<Service, "name">) => s.name;
+
+// Whether `id` (a `service` link) names `s`: by name, or as `<bot>/<name>`,
+// the links from before names were unique.
+export const isService = (s: Pick<Service, "bot" | "name">, id: string | null) =>
+  id === s.name || (!!s.bot && id === `${s.bot}/${s.name}`);
+
+// As `Service::owner`: `bot:<name>` for a bot's, else its owner, else "none".
+export const serviceOwner = (s: Pick<Service, "bot" | "owner">): string =>
+  s.bot ? `bot:${s.bot}` : s.owner || "none";
+
+// Where it runs by default (`dispatch/services.rs` default_dir), with its cwd.
+export function serviceFolder(s: Pick<Service, "bot" | "home" | "name" | "cwd">): string {
+  if (s.cwd?.startsWith("/")) return s.cwd;
+  const base = s.bot ? `the run folder of bot ${s.bot}` : `<run_root>/service-${s.name}/`;
+  return s.cwd ? `${s.cwd} in ${base}` : base;
+}
 
 // Services per node (the dispatcher that last reported them), nodes by
-// name, then the ones no node reported yet. Inside a node: by bot, name.
+// name, then the ones no node reported yet. Inside a node: by name.
 export function byNode(services: Service[]): { node: string | null; services: Service[] }[] {
   const groups = new Map<string | null, Service[]>();
   for (const s of services) {

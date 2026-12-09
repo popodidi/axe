@@ -144,8 +144,8 @@ fn cli_declares_lists_starts_stops_and_removes_services() {
         "--cwd",
         "sub",
     ]);
-    assert!(out.starts_with("b/s (long-running): pending"), "{out}");
-    assert!(out.trim_end().ends_with("\tsleep 30"), "{out}");
+    assert!(out.starts_with("s (long-running): pending"), "{out}");
+    assert!(out.trim_end().ends_with("\tsleep 30\towner bot:b"), "{out}");
     // $AXE_BOT is the default bot.
     let mut c = s.cli(&["service", "list", "--json"]);
     c.env("AXE_BOT", "b");
@@ -173,7 +173,7 @@ fn cli_declares_lists_starts_stops_and_removes_services() {
     );
     assert!(s
         .ok(&["service", "list", "--all"])
-        .contains("b/s (long-running): "));
+        .contains("s (long-running): "));
     // Invalid declarations are refused.
     for args in [
         &["service", "set", "bad/name", "--bot", "b", "--command", "x"][..],
@@ -299,7 +299,7 @@ fn cli_subscriptions_route_a_dispatcher_reported_failure_to_a_batch_wake() {
     // The default: the owning bot, failures only.
     let out = s.ok(&["bot", "subscriptions", "b"]);
     assert!(
-        out.contains("service b/s\twake=failed,crash_loop\tbatch=60s"),
+        out.contains("service s\twake=failed,crash_loop\tbatch=60s"),
         "{out}"
     );
     s.ok(&[
@@ -337,12 +337,12 @@ fn cli_subscriptions_route_a_dispatcher_reported_failure_to_a_batch_wake() {
                 && w["body"]
                     .as_str()
                     .unwrap_or("")
-                    .contains("service failed: b/s: exit 7")
+                    .contains("service failed: s: exit 7")
         })
     };
     wait_for("failure batch", 30, || batch().is_some());
     let body = batch().unwrap()["body"].as_str().unwrap().to_string();
-    assert!(body.contains("service started: b/s"), "{body}");
+    assert!(body.contains("service started: s"), "{body}");
     signal(&d, libc::SIGTERM);
     assert!(d.0.wait().unwrap().success());
     s.ok(&[
@@ -376,7 +376,7 @@ fn migrates_v21_to_the_services_table_and_keeps_it_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 32);
+    assert_eq!(v, 33);
     let new: axe::service::NewService =
         serde_json::from_value(json!({"command":"sleep 1"})).unwrap();
     axe::service::put(&mut c, &db::Actor::new("t"), "b", "s", &new, None).unwrap();
@@ -408,11 +408,8 @@ fn migrates_v22_to_the_schedule_column_and_keeps_it_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 32);
-    assert_eq!(
-        axe::service::get(&c, "b", "long").unwrap().spec.schedule,
-        None
-    );
+    assert_eq!(v, 33);
+    assert_eq!(axe::service::get(&c, "long").unwrap().spec.schedule, None);
     // A scheduled service is stored `restart never`, whatever it was sent with.
     let new: axe::service::NewService = serde_json::from_value(
         json!({"command":"true","schedule":{"cron":"*/5 * * * *","timezone":"Asia/Taipei"}}),
@@ -423,7 +420,7 @@ fn migrates_v22_to_the_schedule_column_and_keeps_it_after_downgrade() {
     c.pragma_update(None, "user_version", 22).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    let s = axe::service::get(&c, "b", "cron").unwrap();
+    let s = axe::service::get(&c, "cron").unwrap();
     let sch = s.spec.schedule.unwrap();
     assert_eq!(
         (
@@ -514,7 +511,7 @@ fn a_scheduled_service_catches_up_once_reports_its_run_and_a_node_restart_replay
         "{show}"
     );
     let list = r.srv.ok(&["service", "list", "--bot", "b"]);
-    assert!(list.contains("b/s (scheduled 0 0 1 1 * UTC): "), "{list}");
+    assert!(list.contains("s (scheduled 0 0 1 1 * UTC): "), "{list}");
     // The failed run reaches the owning bot (subscribed to failures).
     let failed = || {
         let w: Vec<Value> = serde_json::from_value(r.srv.get("/api/bots/b/wakes")).unwrap();
@@ -522,7 +519,7 @@ fn a_scheduled_service_catches_up_once_reports_its_run_and_a_node_restart_replay
             w["body"]
                 .as_str()
                 .unwrap_or("")
-                .contains("service failed: b/s: exit 3")
+                .contains("service failed: s: exit 3")
         })
     };
     wait_for("failure event", 20, failed);
@@ -839,7 +836,7 @@ fn node_reports_renew_and_reopen_a_service_tunnel_under_one_id() {
         },
         ..on.clone()
     };
-    service::set_enabled(&mut c, &db::Actor::new("t"), "b", "web", false, Some(&off)).unwrap();
+    service::set_enabled(&mut c, &db::Actor::new("t"), "web", false, Some(&off)).unwrap();
     assert_eq!(tunnel::get(&c, &id).unwrap().state, "closed");
     c.execute("UPDATE services SET enabled=1", []).unwrap();
     report(&mut c, Some(&off));
@@ -873,11 +870,8 @@ fn migrates_v29_to_the_service_tunnel_columns_and_keeps_them_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 32);
-    assert_eq!(
-        axe::service::get(&c, "b", "long").unwrap().spec.tunnel,
-        None
-    );
+    assert_eq!(v, 33);
+    assert_eq!(axe::service::get(&c, "long").unwrap().spec.tunnel, None);
     let on = axe::service::Tunnels {
         ttl: 100,
         caps: axe::tunnel::Caps::default(),
@@ -889,9 +883,320 @@ fn migrates_v29_to_the_service_tunnel_columns_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 29).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    let back = axe::service::get(&c, "b", "web").unwrap();
+    let back = axe::service::get(&c, "web").unwrap();
     assert_eq!(
         (back.spec.tunnel, back.tunnel_id),
         (Some(8080), s.tunnel_id)
     );
+}
+
+/// v33 gives services an owner and names unique on the server: a real v32
+/// database (`fixtures/schema-v32.sql`, as a fresh v32 server creates it)
+/// where two bots each have a `feed` (and `ops-feed` is taken too) upgrades
+/// in place. The oldest `feed` keeps its name, the other is renamed (to
+/// `<bot>-<name>`, else `<name>-<id>`) with a `rename` event on its bot;
+/// every row keeps its id, so subscriptions still name it; owners are
+/// backfilled; reopening changes nothing; and one lowered to v32 keeps
+/// working with that binary's writes, which the next upgrade backfills.
+#[test]
+fn migrates_v32_bot_services_to_owners_and_globally_unique_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v32.db");
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch(include_str!("fixtures/schema-v32.sql"))
+        .unwrap();
+    c.pragma_update(None, "user_version", 32).unwrap();
+    c.execute_batch(
+        "INSERT INTO bots (id, name, project, agent, state, created_at, updated_at)
+           VALUES (1, 'cos', 'p', 'claude', 'active', 'x', 'x'),
+                  (2, 'ops', 'p', 'claude', 'active', 'x', 'x'),
+                  (3, 'web', 'p', 'claude', 'active', 'x', 'x');
+         INSERT INTO services (id, bot_id, name, command, restart, enabled, created_at, updated_at, labels)
+           VALUES (1, 1, 'feed', 'cos feed', 'always', 1, 'x', 'x', '[\"a\"]'),
+                  (2, 2, 'ops-feed', 'taken', 'always', 1, 'x', 'x', '[]'),
+                  (3, 2, 'feed', 'ops feed', 'always', 0, 'x', 'x', '[]'),
+                  (4, 3, 'feed', 'web feed', 'never', 1, 'x', 'x', '[]');
+         INSERT INTO bot_subscriptions (bot_id, project, wake_events, ride_events, batch_seconds, created_at, updated_at)
+           VALUES (2, 'service:3', 'failed,crash_loop', '', 60, 'x', 'x');",
+    )
+    .unwrap();
+    drop(c);
+
+    let mut c = db::open(&path).unwrap();
+    let v: i64 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 33);
+    let all = axe::service::list(&c, None).unwrap();
+    let got: Vec<(String, String, String)> = all
+        .iter()
+        .map(|s| (s.name.clone(), s.owner().unwrap(), s.spec.command.clone()))
+        .collect();
+    let want = [
+        ("feed", "bot:cos", "cos feed"),
+        ("feed-3", "bot:ops", "ops feed"),
+        ("ops-feed", "bot:ops", "taken"),
+        ("web-feed", "bot:web", "web feed"),
+    ];
+    assert_eq!(
+        got,
+        want.map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
+    );
+    let ids: Vec<(i64, String)> = c
+        .prepare("SELECT id, name FROM services ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        ids.iter().map(|r| (r.0, r.1.as_str())).collect::<Vec<_>>(),
+        [(1, "feed"), (2, "ops-feed"), (3, "feed-3"), (4, "web-feed")]
+    );
+    assert_eq!(all[0].labels, ["a"]);
+    assert!(!all[1].enabled, "every other field as it was");
+    let events: Vec<String> = c
+        .prepare(
+            "SELECT body FROM bot_events WHERE kind='service' AND actor='migration' ORDER BY id",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(events[0].contains("\"from\":\"feed\"") && events[0].contains("feed-3"));
+    assert!(events[1].contains("web-feed"));
+    // The subscription still names the renamed service.
+    let subs = axe::subscription::list(&c, "ops").unwrap();
+    assert_eq!(subs[0].service.as_deref(), Some("feed-3"));
+
+    // Names are unique: another bot cannot take one; a service no bot owns
+    // is a row with no bot.
+    let new: axe::service::NewService =
+        serde_json::from_value(json!({"command":"sleep 1"})).unwrap();
+    let a = db::Actor::new("human");
+    let d = |owner: &str| axe::service::Declare {
+        owner: Some(owner.into()),
+        ..Default::default()
+    };
+    let s = axe::service::declare(&mut c, &a, "solo", &new, &d("human"), None).unwrap();
+    assert_eq!((s.bot.as_str(), s.owner().as_deref()), ("", Some("human")));
+    assert!(c
+        .execute(
+            "INSERT INTO services (bot_id, name, command, restart, enabled, created_at, updated_at)
+             VALUES (1, 'solo', 'x', 'always', 1, 'x', 'x')",
+            [],
+        )
+        .is_err());
+
+    // Idempotent: reopening changes nothing.
+    drop(c);
+    let c = db::open(&path).unwrap();
+    assert_eq!(axe::service::list(&c, None).unwrap().len(), 5);
+
+    // Lowered to v32: that binary's upsert (ON CONFLICT(bot_id, name)) and
+    // bot-joined reads still work; its rows get their owner on upgrade.
+    c.pragma_update(None, "user_version", 32).unwrap();
+    c.execute(
+        "INSERT INTO services (bot_id, name, command, restart, enabled, created_at, updated_at)
+         VALUES (1, 'late', 'x', 'always', 1, 'x', 'x')
+         ON CONFLICT(bot_id, name) DO UPDATE SET command=excluded.command",
+        [],
+    )
+    .unwrap();
+    let joined: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM services s JOIN bots b ON b.id=s.bot_id",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(joined, 5, "the older binary sees the bots' services");
+    drop(c);
+    let c = db::open(&path).unwrap();
+    let owner: Option<String> = c
+        .query_row("SELECT owner FROM services WHERE name='late'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(owner.as_deref(), Some("bot:cos"));
+    assert_eq!(
+        axe::service::get(&c, "solo").unwrap().owner().as_deref(),
+        Some("human")
+    );
+}
+
+/// A service no bot owns: `axe service set` without a bot gives it to
+/// `human`; it runs in `<run_root>/service-<name>/` with no bot env, and is
+/// shown, listed, stopped, started, logged and removed by name alone. A
+/// scheduled one with no owner runs its catch-up there too. Names are unique
+/// on the server: a bot's declaration does not change another owner's
+/// service, `--owner` moves it; `--owner`, `--label` and `--kind` filter the
+/// list.
+#[test]
+fn cli_runs_services_no_bot_owns_by_name_with_unique_names_and_filters() {
+    let r = Rig::new("");
+    let s = &r.srv;
+    let human = |args: &[&str]| -> String {
+        let out = s.cli(args).env_remove("AXE_BOT").output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let as_bot = |args: &[&str]| s.cli(args).env("AXE_BOT", "b").output().unwrap();
+    let out = human(&[
+        "service",
+        "set",
+        "solo",
+        "--command",
+        "echo \"[$AXE_BOT] $AXE_ACTOR $PWD\"; sleep 30",
+        "--restart",
+        "always",
+        "--label",
+        "web",
+    ]);
+    assert!(out.contains("\towner human"), "{out}");
+    let show = human(&["service", "show", "solo"]);
+    assert!(show.contains("owner\thuman\n"), "{show}");
+    assert!(show.contains("cwd\t<run_root>/service-solo/\n"), "{show}");
+    let v = s.get("/api/services/solo");
+    assert_eq!((&v["owner"], &v["bot"]), (&json!("human"), &json!("")));
+    // A scheduled service with no owner at all.
+    human(&[
+        "service",
+        "set",
+        "nightly",
+        "--owner",
+        "none",
+        "--command",
+        "echo \"ran-n $PWD\"",
+        "--cron",
+        "0 0 1 1 *",
+    ]);
+    // A bot's own, as before.
+    let out = as_bot(&["service", "set", "mine", "--command", "sleep 30"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\towner bot:b"));
+
+    // Unique names: the bot cannot change the human's service by accident,
+    // nor declare a second `solo`.
+    let out = as_bot(&["service", "set", "solo", "--command", "true"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("service solo is human's"),
+        "{err}"
+    );
+    let put = s.run(&[
+        "service",
+        "set",
+        "mine",
+        "--command",
+        "x",
+        "--owner",
+        "bot:nobody",
+    ]);
+    assert!(!put.status.success());
+    // The bot's own route refuses a service it does not own.
+    assert!(!as_bot(&["service", "stop", "solo", "--bot", "b"])
+        .status
+        .success());
+
+    // Filters.
+    let names = |args: &[&str]| -> Vec<String> {
+        let list: Vec<Value> = serde_json::from_str(&human(args)).unwrap();
+        list.iter()
+            .map(|s| s["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        names(&["service", "list", "--json"]),
+        ["mine", "nightly", "solo"]
+    );
+    assert_eq!(
+        names(&["service", "list", "--json", "--owner", "human"]),
+        ["solo"]
+    );
+    assert_eq!(
+        names(&["service", "list", "--json", "--owner", "none"]),
+        ["nightly"]
+    );
+    assert_eq!(
+        names(&["service", "list", "--json", "--bot", "b"]),
+        ["mine"]
+    );
+    assert_eq!(
+        names(&["service", "list", "--json", "--kind", "cron"]),
+        ["nightly"]
+    );
+    assert_eq!(
+        names(&["service", "list", "--json", "--kind", "daemon", "--label", "web"]),
+        ["solo"]
+    );
+    // From a bot, the bot's own unless --all.
+    let out = as_bot(&["service", "list"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("mine (") && !text.contains("solo ("),
+        "{text}"
+    );
+    let out = as_bot(&["service", "list", "--all"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("solo ("));
+
+    // The node runs them: each in its own folder.
+    let c = rusqlite::Connection::open(&r.srv.db).unwrap();
+    c.busy_timeout(Duration::from_secs(5)).unwrap();
+    c.execute(
+        "UPDATE services SET updated_at='2024-06-01T00:00:00Z' WHERE name='nightly'",
+        [],
+    )
+    .unwrap();
+    drop(c);
+    let mut d = r.dispatcher();
+    let state = |name: &str| {
+        s.get(&format!("/api/services/{name}"))["status"]["state"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    };
+    wait_for("solo running", 20, || state("solo") == "running");
+    wait_for("solo log", 10, || {
+        human(&["service", "log", "solo", "-n", "5"]).contains("[] service:solo ")
+    });
+    let log = human(&["service", "log", "solo", "-n", "5"]);
+    assert!(log.trim_end().ends_with("/service-solo"), "{log}");
+    wait_for("nightly catch-up", 20, || {
+        s.get("/api/services/nightly")["status"]["finished_at"].is_string()
+    });
+    let log = human(&["service", "log", "nightly", "-n", "5"]);
+    assert!(
+        log.contains("ran-n ") && log.contains("/service-nightly"),
+        "{log}"
+    );
+    let logs = r.path("logs").join("services");
+    assert!(logs.join("solo.log").is_file() && logs.join("nightly.log").is_file());
+
+    // Stop and start by name.
+    human(&["service", "stop", "solo"]);
+    wait_for("solo stopped", 20, || state("solo") == "stopped");
+    human(&["service", "start", "solo"]);
+    wait_for("solo running again", 20, || state("solo") == "running");
+
+    // --owner moves it to the bot: the bot now hears of its failures.
+    human(&[
+        "service",
+        "set",
+        "solo",
+        "--command",
+        "sleep 30",
+        "--bot",
+        "b",
+    ]);
+    assert_eq!(s.get("/api/services/solo")["bot"], "b");
+    assert!(s
+        .ok(&["bot", "subscriptions", "b"])
+        .contains("service solo\twake=failed,crash_loop"));
+
+    assert!(human(&["service", "rm", "nightly"]).contains("service nightly removed"));
+    signal(&d, libc::SIGTERM);
+    assert!(d.0.wait().unwrap().success());
 }

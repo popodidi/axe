@@ -12,7 +12,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 32;
+const SCHEMA_VERSION: i64 = 33;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -236,7 +236,7 @@ pub fn default_path() -> Result<PathBuf> {
         .context("cannot determine home directory")
 }
 
-/// Opens the database: creates a fresh v32 schema, or migrates v8-v31 to v32. Older
+/// Opens the database: creates a fresh v33 schema, or migrates v8-v32 to v33. Older
 /// schemas are refused; migrate them to v8 with an earlier axe release first.
 /// v12, v13 and v15 only add bot tables (`bot::SCHEMA`), v14 only adds usage
 /// tables (`usage::SCHEMA`), v16 only adds goal tables and a nullable column
@@ -255,8 +255,10 @@ pub fn default_path() -> Result<PathBuf> {
 /// byte meter (`tunnel::migrate`) and v30 only adds `services.tunnel` and
 /// `services.tunnel_id` (`service::migrate`) and v31 only adds the channel
 /// tables (`channels::SCHEMA`) and v32 only adds bot, goal and service
-/// labels ([`migrate_labels`]), so a database lowered to
-/// `user_version` 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12 or 11
+/// labels ([`migrate_labels`]) and v33 rebuilds `services` with an owner and
+/// globally unique names, keeping `UNIQUE(bot_id, name)`
+/// (`service::migrate_owner`), so a database lowered to
+/// `user_version` 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12 or 11
 /// still opens with that binary and upgrades again in place.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -300,11 +302,12 @@ pub fn open(path: &Path) -> Result<Connection> {
         crate::tunnel::migrate(&tx)?;
         tx.execute_batch(crate::channels::SCHEMA)?;
         migrate_labels(&tx)?;
+        crate::service::migrate_owner(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         return Ok(conn);
     }
-    if (11..=31).contains(&version) {
+    if (11..=32).contains(&version) {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(crate::rule::SCHEMA)?;
         tx.execute_batch(crate::bot::SCHEMA)?;
@@ -324,6 +327,7 @@ pub fn open(path: &Path) -> Result<Connection> {
         crate::tunnel::migrate(&tx)?;
         tx.execute_batch(crate::channels::SCHEMA)?;
         migrate_labels(&tx)?;
+        crate::service::migrate_owner(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         return Ok(conn);
@@ -358,6 +362,7 @@ pub fn open(path: &Path) -> Result<Connection> {
         crate::tunnel::migrate(&tx)?;
         tx.execute_batch(crate::channels::SCHEMA)?;
         migrate_labels(&tx)?;
+        crate::service::migrate_owner(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         return Ok(conn);
@@ -395,6 +400,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     crate::tunnel::migrate(&tx)?;
     tx.execute_batch(crate::channels::SCHEMA)?;
     migrate_labels(&tx)?;
+    crate::service::migrate_owner(&tx)?;
     let violations: i64 =
         tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)

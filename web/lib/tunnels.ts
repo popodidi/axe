@@ -5,8 +5,8 @@ import type { Tunnel, TunnelAccess, TunnelRequest } from "./api";
 import { span } from "./services";
 import { formatBytes } from "./store";
 
-// A tunnel with its address, its service (`<bot>/<service>`, for a
-// service's tunnel) and its use over the last day (server.rs `TunnelView`).
+// A tunnel with its address, its service (its name, for a service's
+// tunnel) and its use over the last day (server.rs `TunnelView`).
 export type TunnelView = Tunnel & { url: string; service?: string; access?: TunnelAccess };
 
 // One tunnel with its recent access log, oldest first (server.rs
@@ -41,6 +41,11 @@ export function openTunnels(rows: TunnelView[], owner?: string, q = ""): TunnelV
 }
 
 export const label = (t: TunnelView) => t.name || t.id;
+
+// A service tunnel's service name: names are unique on the server (a server
+// from before sends `<bot>/<service>`).
+export const serviceName = (t: Pick<TunnelView, "service">): string =>
+  t.service?.split("/").pop() || "";
 
 // `bot ops`, `task #12`: who a tunnel belongs to.
 export function ownerText(owner: string): string {

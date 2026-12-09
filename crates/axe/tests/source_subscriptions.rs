@@ -116,7 +116,7 @@ fn a_new_service_subscribes_its_owner_to_failures_only() {
     let (_d, c) = rig();
     let subs = sub::list(&c, "b").unwrap();
     assert_eq!(subs.len(), 1, "{subs:?}");
-    assert_eq!(subs[0].service.as_deref(), Some("b/s"));
+    assert_eq!(subs[0].service.as_deref(), Some("s"));
     assert_eq!(subs[0].wake, ["failed", "crash_loop"]);
     assert_eq!(subs[0].batch_seconds, 60);
     assert!(sub::list(&c, "o").unwrap().is_empty());
@@ -150,7 +150,7 @@ fn a_reported_failure_wakes_the_subscribed_bot_in_one_batch() {
     let run = claim(&mut c, "b", epoch() + PAST_BATCH).expect("batch run");
     let text = bodies(&run);
     assert!(text.starts_with("Subscribed events, 1"), "{text}");
-    assert!(text.contains("service failed: b/s: exit 7"), "{text}");
+    assert!(text.contains("service failed: s: exit 7"), "{text}");
     done(&c, run.run);
     // The same report again is no new event.
     report(
@@ -175,7 +175,7 @@ fn other_bots_subscribe_to_chosen_events_and_unsubscribing_stops_them() {
         ..Change::default()
     };
     let s = sub::subscribe(&mut c, &who(), "o", &ch, "watch b", epoch()).unwrap();
-    assert_eq!(s.service.as_deref(), Some("b/s"));
+    assert_eq!(s.service.as_deref(), Some("s"));
     assert!(sub::subscribe(
         &mut c,
         &who(),
@@ -192,7 +192,7 @@ fn other_bots_subscribe_to_chosen_events_and_unsubscribing_stops_them() {
     report(&mut c, running("2026-11-25T00:00:00Z", 0));
     let run = claim(&mut c, "o", epoch() + PAST_BATCH).expect("started wakes o");
     assert!(
-        bodies(&run).contains("service started: b/s"),
+        bodies(&run).contains("service started: s"),
         "{}",
         bodies(&run)
     );
@@ -213,7 +213,7 @@ fn other_bots_subscribe_to_chosen_events_and_unsubscribing_stops_them() {
     );
     assert_eq!(ready(&c, PAST_BATCH), ["o"]);
     let run = claim(&mut c, "o", epoch() + PAST_BATCH).unwrap();
-    assert!(bodies(&run).contains("service failed: b/s: signal 9"));
+    assert!(bodies(&run).contains("service failed: s: signal 9"));
     done(&c, run.run);
 
     // `o` unsubscribes too: the next failure wakes nobody.
@@ -240,9 +240,9 @@ fn an_all_services_subscription_hears_every_service_and_removal_drops_rows() {
         },
     );
     let run = claim(&mut c, "o", epoch() + PAST_BATCH).expect("stopped wakes o");
-    assert!(bodies(&run).contains("service stopped: b/s"));
+    assert!(bodies(&run).contains("service stopped: s"));
     done(&c, run.run);
-    service::remove(&mut c, &who(), "b", "s").unwrap();
+    service::remove(&mut c, &who(), "s").unwrap();
     assert!(sub::list(&c, "b").unwrap().is_empty(), "the default goes");
     assert_eq!(sub::list(&c, "o").unwrap().len(), 1, "the * row stays");
 }

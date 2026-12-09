@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { byNode, lastRun, scheduleText, serviceKind, serviceState, serviceTime, span, staleFor, type Service } from "./services";
+import {
+  byNode,
+  isService,
+  lastRun,
+  scheduleText,
+  serviceFolder,
+  serviceKind,
+  serviceOwner,
+  serviceState,
+  serviceTime,
+  span,
+  staleFor,
+  type Service,
+} from "./services";
 
 const NOW = 1_800_000_000;
 const ts = (epoch: number) => new Date(epoch * 1000).toISOString();
@@ -64,11 +77,25 @@ describe("services", () => {
       svc({ name: "x" }),
       svc({ bot: "a", name: "y" }, { dispatcher: "vm" }),
       svc({ name: "w" }, { dispatcher: "laptop" }),
+      svc({ bot: "", home: "", owner: "human", name: "a" }, { dispatcher: "vm" }),
     ]);
-    expect(groups.map((g) => [g.node, g.services.map((s) => `${s.bot}/${s.name}`)])).toEqual([
-      ["laptop", ["b/w"]],
-      ["vm", ["a/y", "b/z"]],
-      [null, ["b/x"]],
+    expect(groups.map((g) => [g.node, g.services.map((s) => s.name)])).toEqual([
+      ["laptop", ["w"]],
+      ["vm", ["a", "y", "z"]],
+      [null, ["x"]],
     ]);
+  });
+  it("reads a service's owner, folder and link like Service::owner", () => {
+    const own = svc({ bot: "", home: "", owner: "human", name: "backup" });
+    expect([serviceOwner(svc()), serviceOwner(own), serviceOwner({ ...own, owner: undefined })]).toEqual([
+      "bot:b",
+      "human",
+      "none",
+    ]);
+    expect(serviceFolder(own)).toBe("<run_root>/service-backup/");
+    expect(serviceFolder({ ...own, cwd: "data" })).toBe("data in <run_root>/service-backup/");
+    expect(serviceFolder(svc({ cwd: "/srv" }))).toBe("/srv");
+    expect(serviceFolder(svc())).toBe("the run folder of bot b");
+    expect([isService(svc(), "feed"), isService(svc(), "b/feed"), isService(own, "/backup")]).toEqual([true, true, false]);
   });
 });

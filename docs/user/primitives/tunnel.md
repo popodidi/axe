@@ -51,9 +51,10 @@ which dev servers accept); `--host-header preserve` passes the tunnel's host
 instead.
 
 A [service](service.md) declares its own tunnel with `axe service set NAME
---command CMD --tunnel PORT`: named `<bot>-<service>`, open while the
-service is on, with the same id (and address) across restarts, given to the
-service as `AXE_TUNNEL_URL`. It counts toward the bot's open tunnels.
+--command CMD --tunnel PORT`: named `<bot>-<service>` (or after the service
+when no bot owns it), open while the service is on, with the same id (and
+address) across restarts, given to the service as `AXE_TUNNEL_URL`. A bot's
+counts toward the bot's open tunnels.
 
 ## In the web portal
 
@@ -67,7 +68,7 @@ path, status, bytes, time, client). The bot page's Profile tab has the same
 list for that bot's own tunnels. With none open they say so; on a server
 with tunnels off the view is not in the navigation, a `/tunnels` link opens
 the Tasks view, and the bot page has no Tunnels section.
-`GET /api/tunnels` gives each tunnel its `service` (`<bot>/<service>`) and
+`GET /api/tunnels` gives each tunnel its `service` (the service's name) and
 `access` (`requests` in the last 24 hours, `last_at`, `last_status`).
 
 ## Example

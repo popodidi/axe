@@ -32,7 +32,7 @@ function tunnels(): Record<string, unknown>[] {
       owner: "bot:ops-bot",
       target: "http://127.0.0.1:5173",
       url: "http://t-k3x9q2m7pa.axe.lan/",
-      service: "ops-bot/web",
+      service: "web",
       access: { requests: 42, last_at: iso(-120), last_status: 200 },
     }),
     t({

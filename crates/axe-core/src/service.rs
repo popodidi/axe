@@ -1,15 +1,20 @@
-//! Services: long-running processes a bot declares and the node runs on
-//! its machine (`dispatch/services.rs`), the way routines are crontab and
-//! services are systemd.
+//! Services: long-running processes declared on the server and run by the
+//! node on its machine (`dispatch/services.rs`), the way routines are
+//! crontab and services are systemd.
 //!
-//! The server holds each declaration (name, command, cwd, env, restart
+//! A service has a name unique on the server and an owner, as tasks and
+//! routines: a bot (`bot:<name>`, the bot's run folder is its default cwd),
+//! a person (`human`), or none; a service no bot owns runs in its own folder
+//! (`<run_root>/service-<name>/`).
+//!
+//! The server holds each declaration (name, owner, command, cwd, env, restart
 //! policy, enabled) and the state the node last reported for it. The
 //! dispatcher syncs both ways ([`report`]) and raises the events a bot must
 //! hear about ([`notify`]): a crash loop and an upcoming stop wake the owning
 //! bot; a crash loop that persists alerts the owner as well. The change
 //! between two reports is also a set of service events ([`events`]) for the
-//! bots subscribed to them (`subscription.rs`); a new service subscribes its
-//! owning bot to its failures.
+//! bots subscribed to them (`subscription.rs`); a new bot-owned service
+//! subscribes its owning bot to its failures.
 //!
 //! A service with a [`Schedule`] is a scheduled service (the crontab of the
 //! node, next to the long-running ones that are its systemd): the node runs
@@ -66,6 +71,96 @@ pub fn migrate(tx: &rusqlite::Transaction) -> Result<()> {
     Ok(())
 }
 
+/// v33: services have an `owner` (as tasks and routines) and a name unique on
+/// the server. Rebuilds `services` with `bot_id` nullable (NULL: no bot owns
+/// it), `owner` (`bot:<name>` for a bot's, else `human`, another person or
+/// NULL) and `UNIQUE(name)`, keeping every row and id (service subscriptions
+/// name services by id). Names two bots shared are made unique first: the
+/// oldest keeps its name, each other becomes `<bot>-<name>` (with `-<id>`
+/// when that is taken or too long), recorded as a `service` `rename` event of
+/// its bot. `UNIQUE(bot_id, name)` stays, so a database lowered to
+/// `user_version` 32 still opens with that binary (which sees only the
+/// bot-owned services); on the next upgrade only the rows it wrote without an
+/// owner are backfilled. Idempotent.
+pub fn migrate_owner(tx: &rusqlite::Transaction) -> Result<()> {
+    let has: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('services') WHERE name='owner')",
+        [],
+        |r| r.get(0),
+    )?;
+    if has {
+        tx.execute_batch(
+            "UPDATE services SET owner = 'bot:' || (SELECT name FROM bots WHERE bots.id=services.bot_id)
+             WHERE owner IS NULL AND bot_id IS NOT NULL",
+        )?;
+        return Ok(());
+    }
+    // Oldest first: the first service with a name keeps it.
+    let rows: Vec<(i64, i64, String, String)> = tx
+        .prepare(
+            "SELECT s.id, s.bot_id, COALESCE(b.name, ''), s.name FROM services s
+             LEFT JOIN bots b ON b.id=s.bot_id ORDER BY s.id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut taken: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut renames = Vec::new();
+    for (id, _, _, name) in &rows {
+        if !seen.insert(name.clone()) {
+            renames.push(*id);
+        }
+    }
+    for (id, _, _, name) in &rows {
+        if !renames.contains(id) {
+            taken.insert(name.clone());
+        }
+    }
+    let actor = Actor::new("migration");
+    for (id, bot_id, bot_name, name) in rows.iter().filter(|r| renames.contains(&r.0)) {
+        let ok = |n: &str| db::validate_name("service", n).is_ok() && !taken.contains(n);
+        let mut new = format!("{bot_name}-{name}");
+        if !ok(&new) {
+            new = format!("{name}-{id}");
+        }
+        let mut n = 2;
+        while !ok(&new) {
+            new = format!("s{id}-{n}");
+            n += 1;
+        }
+        taken.insert(new.clone());
+        tx.execute("UPDATE services SET name=?2 WHERE id=?1", params![id, new])?;
+        bot::event(
+            tx,
+            *bot_id,
+            &actor,
+            "service",
+            &json!({"service":new,"action":"rename","from":name,
+                "why":"service names are unique on a server: another bot's service had this name"})
+            .to_string(),
+        )?;
+    }
+    tx.execute_batch(
+        "CREATE TABLE services_new (
+ id INTEGER PRIMARY KEY, bot_id INTEGER REFERENCES bots(id), owner TEXT, name TEXT NOT NULL UNIQUE,
+ command TEXT NOT NULL, cwd TEXT, env TEXT NOT NULL DEFAULT '{}',
+ restart TEXT NOT NULL CHECK (restart IN ('always','on-failure','never')),
+ enabled INTEGER NOT NULL, status TEXT NOT NULL DEFAULT '{}',
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL, schedule TEXT, tunnel INTEGER, tunnel_id TEXT,
+ labels TEXT NOT NULL DEFAULT '[]',
+ UNIQUE (bot_id, name)
+);
+INSERT INTO services_new (id, bot_id, owner, name, command, cwd, env, restart, enabled, status,
+  created_at, updated_at, schedule, tunnel, tunnel_id, labels)
+ SELECT s.id, s.bot_id, 'bot:' || b.name, s.name, s.command, s.cwd, s.env, s.restart, s.enabled,
+  s.status, s.created_at, s.updated_at, s.schedule, s.tunnel, s.tunnel_id, s.labels
+ FROM services s LEFT JOIN bots b ON b.id=s.bot_id;
+DROP TABLE services;
+ALTER TABLE services_new RENAME TO services;",
+    )?;
+    Ok(())
+}
+
 /// Restart policies: after any exit, after a failure (non-zero exit or a
 /// signal), or never.
 pub const RESTARTS: [&str; 3] = ["always", "on-failure", "never"];
@@ -75,6 +170,8 @@ pub const VALUE_MAX: usize = 4096;
 pub const ENV_MAX: usize = 64;
 /// Most services one bot declares.
 pub const PER_BOT_MAX: usize = 16;
+/// Most services no bot owns, together.
+pub const UNOWNED_BY_BOT_MAX: usize = 64;
 /// A scheduled run's timeout when the schedule sets none, and the longest.
 pub const TIMEOUT_DEFAULT: u64 = 3600;
 pub const TIMEOUT_MAX: u64 = 86_400;
@@ -134,8 +231,8 @@ impl Schedule {
 pub struct NewService {
     /// A shell command (`sh -c`).
     pub command: String,
-    /// Where it runs: absolute, or relative to the bot's run folder (the
-    /// default).
+    /// Where it runs: absolute, or relative to its default folder (the
+    /// owning bot's run folder, else `<run_root>/service-<name>/`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub cwd: Option<String>,
@@ -283,9 +380,21 @@ pub struct Status {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Service {
+    /// The owning bot; empty when no bot owns it.
+    #[serde(default)]
     pub bot: String,
-    /// The bot's folder key (`Bot::home`): where its run folder and logs are.
+    /// The owning bot's folder key (`Bot::home`): where its run folder is;
+    /// empty when no bot owns it.
+    #[serde(default)]
     pub home: String,
+    /// The owner of a service no bot owns (`human` or another person); not
+    /// set when a bot owns it (see `bot`) or nobody does. [`Self::owner`]
+    /// reads both. Not sent for a bot's service, so a node from before
+    /// service owners still reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub owner: Option<String>,
+    /// Unique on the server.
     pub name: String,
     #[serde(flatten)]
     pub spec: NewService,
@@ -314,9 +423,19 @@ pub struct Service {
 }
 
 impl Service {
-    /// The key the node tracks it by: `<bot>/<name>`.
+    /// The key the node tracks it by: its name.
     pub fn key(&self) -> String {
-        format!("{}/{}", self.bot, self.name)
+        self.name.clone()
+    }
+
+    /// Its owner: `bot:<name>` for a bot's, else the stored one (`human`, a
+    /// person), else none.
+    pub fn owner(&self) -> Option<String> {
+        if self.bot.is_empty() {
+            self.owner.clone()
+        } else {
+            Some(format!("bot:{}", self.bot))
+        }
     }
 
     /// `long-running`, or `scheduled` with a schedule. The web Services
@@ -431,7 +550,7 @@ pub const STALE_SECONDS: i64 = 60;
 const SELECT: &str = "SELECT b.name, (SELECT json_extract(e.body,'$.from') FROM bot_events e
  WHERE e.bot_id=b.id AND e.kind='rename' ORDER BY e.id LIMIT 1), s.name, s.command, s.cwd, s.env, s.restart,
  s.enabled, s.status, s.created_at, s.updated_at, s.schedule, s.tunnel,
- s.tunnel_id, s.labels FROM services s JOIN bots b ON b.id=s.bot_id";
+ s.tunnel_id, s.labels, s.owner, s.id, s.bot_id FROM services s LEFT JOIN bots b ON b.id=s.bot_id";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
     let json_col = |i: usize, raw: String| -> rusqlite::Result<Value> {
@@ -439,7 +558,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
             rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
         })
     };
-    let bot: String = r.get(0)?;
+    let bot: String = r.get::<_, Option<String>>(0)?.unwrap_or_default();
     let home: Option<String> = r.get(1)?;
     let env = json_col(5, r.get(5)?)?;
     let status = json_col(8, r.get(8)?)?;
@@ -447,8 +566,10 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
         Some(raw) => serde_json::from_value(json_col(11, raw)?).ok(),
         None => None,
     };
+    let owner: Option<String> = r.get(15)?;
     Ok(Service {
         home: home.unwrap_or_else(|| bot.clone()),
+        owner: if bot.is_empty() { owner } else { None },
         bot,
         name: r.get(2)?,
         spec: NewService {
@@ -469,7 +590,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
     })
 }
 
-/// Every service, or one bot's, by bot then name.
+/// Every service, or one bot's, by name.
 pub fn list(conn: &Connection, bot: Option<&str>) -> Result<Vec<Service>> {
     let rows = match bot {
         Some(name) => {
@@ -479,56 +600,136 @@ pub fn list(conn: &Connection, bot: Option<&str>) -> Result<Vec<Service>> {
                 .collect::<rusqlite::Result<_>>()?
         }
         None => conn
-            .prepare(&format!("{SELECT} ORDER BY b.name, s.name"))?
+            .prepare(&format!("{SELECT} ORDER BY s.name"))?
             .query_map([], row)?
             .collect::<rusqlite::Result<_>>()?,
     };
     Ok(rows)
 }
 
-/// [`list`], keeping only services carrying every label in `labels` (AND).
-pub fn list_labeled(
-    conn: &Connection,
-    bot: Option<&str>,
-    labels: &[String],
-) -> Result<Vec<Service>> {
+/// `service list --kind`: long-running (`daemon`) or scheduled (`cron`).
+pub const KINDS: [&str; 2] = ["daemon", "cron"];
+
+/// What `service list` keeps: every filter set must hold.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Filter {
+    /// `bot:<name>`, a person (`human`), or `none` (no owner).
+    pub owner: Option<String>,
+    /// Every one of these labels (AND).
+    pub labels: Vec<String>,
+    /// One of [`KINDS`].
+    pub kind: Option<String>,
+}
+
+/// [`list`], keeping only the services `f` matches.
+pub fn list_filtered(conn: &Connection, f: &Filter) -> Result<Vec<Service>> {
+    if let Some(k) = &f.kind {
+        if !KINDS.contains(&k.as_str()) {
+            bail!("kind {k:?} must be one of {}", KINDS.join(", "));
+        }
+    }
+    // `Some(owner)`: a service no bot owns, with this owner (`None`: none).
+    let mut person: Option<Option<String>> = None;
+    let mut bot = None;
+    if let Some(o) = f.owner.as_deref() {
+        match o.strip_prefix("bot:") {
+            Some(b) => bot = Some(b),
+            None if o == "none" => person = Some(None),
+            None => {
+                db::validate_owner(o)?;
+                person = Some(Some(o.to_string()));
+            }
+        }
+    }
     let mut all = list(conn, bot)?;
-    all.retain(|s| db::has_labels(&s.labels, labels));
+    all.retain(|s| {
+        let owner_ok = match &person {
+            Some(p) => s.bot.is_empty() && &s.owner == p,
+            None => true,
+        };
+        let kind_ok = match f.kind.as_deref() {
+            Some(k) => (k == "cron") == s.spec.schedule.is_some(),
+            None => true,
+        };
+        owner_ok && kind_ok && db::has_labels(&s.labels, &f.labels)
+    });
     Ok(all)
 }
 
-/// Each service tunnel's id with its service, `<bot>/<name>`.
+/// Each service tunnel's id with its service's name.
 pub fn tunnel_services(conn: &Connection) -> Result<BTreeMap<String, String>> {
-    let mut stmt = conn.prepare(
-        "SELECT s.tunnel_id, b.name || '/' || s.name FROM services s JOIN bots b ON b.id=s.bot_id
-         WHERE s.tunnel_id IS NOT NULL",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT tunnel_id, name FROM services WHERE tunnel_id IS NOT NULL")?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn find(conn: &Connection, bot_id: i64, name: &str) -> Result<Option<Service>> {
+fn find(conn: &Connection, name: &str) -> Result<Option<Service>> {
+    Ok(conn
+        .query_row(&format!("{SELECT} WHERE s.name=?1"), [name], row)
+        .optional()?)
+}
+
+/// Service `name`'s id and its bot's id (none when no bot owns it).
+fn ids(conn: &Connection, name: &str) -> Result<Option<(i64, Option<i64>)>> {
     Ok(conn
         .query_row(
-            &format!("{SELECT} WHERE s.bot_id=?1 AND s.name=?2"),
-            params![bot_id, name],
-            row,
+            "SELECT id, bot_id FROM services WHERE name=?1",
+            [name],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?)
 }
 
-/// Bot `bot`'s service `name`.
-pub fn get(conn: &Connection, bot: &str, name: &str) -> Result<Service> {
-    let b = bot::get(conn, bot)?;
-    match find(conn, b.id, name)? {
+/// Service `name` (names are unique on the server).
+pub fn get(conn: &Connection, name: &str) -> Result<Service> {
+    match find(conn, name)? {
         Some(s) => Ok(s),
-        None => bail!("bot {bot} has no service {name}"),
+        None => bail!("no service {name}"),
     }
 }
 
-/// Declares bot `bot`'s service `name`, or replaces its definition. A new
-/// service is enabled; a replaced one keeps its enabled switch, and the
-/// dispatcher restarts it with the new definition.
+/// Service `name` when bot `bot` owns it (the bot-scoped API routes).
+pub fn get_owned(conn: &Connection, bot: &str, name: &str) -> Result<Service> {
+    let b = bot::get(conn, bot)?;
+    match find(conn, name)? {
+        Some(s) if s.bot == b.name => Ok(s),
+        _ => bail!("bot {bot} has no service {name}"),
+    }
+}
+
+/// An owner as stored: the bot for `bot:<name>`, with `bot:<its name>`;
+/// else the person (`human`, a name); `none` is no owner.
+fn resolve_owner(conn: &Connection, owner: &str) -> Result<(Option<bot::Bot>, Option<String>)> {
+    if owner == "none" {
+        return Ok((None, None));
+    }
+    if let Some(name) = owner.strip_prefix("bot:") {
+        let b = bot::get(conn, name)?;
+        let o = format!("bot:{}", b.name);
+        return Ok((Some(b), Some(o)));
+    }
+    db::validate_owner(owner)?;
+    Ok((None, Some(owner.to_string())))
+}
+
+/// Who a declaration ([`declare`]) gives the service to, and its labels.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Declare {
+    /// `bot:<name>`, a person (`human`) or `none`: the owner, of a service
+    /// already declared too. Not set: a declared service keeps its owner.
+    pub owner: Option<String>,
+    /// A new service's owner when `owner` is not set (`bot:$AXE_BOT` from a
+    /// bot's CLI); else `human`. Set, a declared service with another owner
+    /// is refused (a bot does not change another's service by accident).
+    pub default_owner: Option<String>,
+    /// Labels to add (after the ones it has) and to remove.
+    pub label: Vec<String>,
+    pub unlabel: Vec<String>,
+}
+
+/// Declares bot `bot`'s service `name`, or replaces its definition
+/// ([`declare`] with owner `bot:<bot>`).
 pub fn put(
     conn: &mut Connection,
     actor: &Actor,
@@ -537,22 +738,27 @@ pub fn put(
     new: &NewService,
     tunnels: Option<&Tunnels>,
 ) -> Result<Service> {
-    put_labeled(conn, actor, bot, name, new, tunnels, &[], &[])
+    let d = Declare {
+        owner: Some(format!("bot:{bot}")),
+        ..Declare::default()
+    };
+    declare(conn, actor, name, new, &d, tunnels)
 }
 
-/// [`put`], also adding the labels `add` (after the ones it has) and
-/// removing `remove` ([`Service::labels`]; a `labels` bot event when they
-/// change). Labels alone do not restart it.
-#[allow(clippy::too_many_arguments)]
-pub fn put_labeled(
+/// Declares service `name`, or replaces its definition. A new service is
+/// enabled; a replaced one keeps its enabled switch, and the dispatcher
+/// restarts it with the new definition. Its owner is `d.owner`, else the one
+/// it has, else `d.default_owner`, else `human`. A new bot-owned service (or
+/// one given to a bot) subscribes the bot to its failures. Labels follow
+/// `d.label`/`d.unlabel` ([`Service::labels`]; a `labels` bot event when
+/// they change); labels alone do not restart it.
+pub fn declare(
     conn: &mut Connection,
     actor: &Actor,
-    bot: &str,
     name: &str,
     new: &NewService,
+    d: &Declare,
     tunnels: Option<&Tunnels>,
-    add: &[String],
-    remove: &[String],
 ) -> Result<Service> {
     db::validate_name("service", name)?;
     let mut new = new.clone();
@@ -564,7 +770,54 @@ pub fn put_labeled(
         bail!("{TUNNELS_OFF}");
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let b = bot::get(&tx, bot)?;
+    let old = find(&tx, name)?;
+    let owner = match (&d.owner, &old) {
+        (Some(o), _) => o.clone(),
+        (None, Some(s)) => {
+            // A bot's declaration does not change another owner's service
+            // by accident: names are unique on the server.
+            if let Some(def) = &d.default_owner {
+                if resolve_owner(&tx, def)?.1 != s.owner() {
+                    bail!(
+                        "service {name} is {}'s: names are unique on the server; pick another name, or pass --owner to take it over",
+                        s.owner().unwrap_or_else(|| "nobody".into())
+                    );
+                }
+            }
+            s.owner().unwrap_or_else(|| "none".into())
+        }
+        (None, None) => d.default_owner.clone().unwrap_or_else(|| "human".into()),
+    };
+    let (b, owner) = resolve_owner(&tx, &owner)?;
+    let old_owner = old.as_ref().map(Service::owner);
+    let moved = old_owner.as_ref().is_some_and(|o| *o != owner);
+    if old.is_none() || moved {
+        match &b {
+            Some(b) => {
+                let count: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM services WHERE bot_id=?1",
+                    [b.id],
+                    |r| r.get(0),
+                )?;
+                if count as usize >= PER_BOT_MAX {
+                    bail!(
+                        "bot {} already has {PER_BOT_MAX} services; remove one first",
+                        b.name
+                    );
+                }
+            }
+            None => {
+                let count: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM services WHERE bot_id IS NULL",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if count as usize >= UNOWNED_BY_BOT_MAX {
+                    bail!("there are already {UNOWNED_BY_BOT_MAX} services no bot owns; remove one first");
+                }
+            }
+        }
+    }
     let now = db::now();
     let env = serde_json::to_string(&new.env)?;
     let schedule = new
@@ -572,62 +825,57 @@ pub fn put_labeled(
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
-    let old = find(&tx, b.id, name)?;
-    if old.is_none() {
-        let count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM services WHERE bot_id=?1",
-            [b.id],
-            |r| r.get(0),
-        )?;
-        if count as usize >= PER_BOT_MAX {
-            bail!("bot {bot} already has {PER_BOT_MAX} services; remove one first");
+    let bot_id = b.as_ref().map(|b| b.id);
+    tx.execute(
+        "INSERT INTO services (bot_id, owner, name, command, cwd, env, restart, enabled, created_at, updated_at, schedule, tunnel)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,1,?8,?8,?9,?10)
+         ON CONFLICT(name) DO UPDATE SET bot_id=excluded.bot_id, owner=excluded.owner,
+           command=excluded.command, cwd=excluded.cwd, env=excluded.env, restart=excluded.restart,
+           updated_at=excluded.updated_at, schedule=excluded.schedule, tunnel=excluded.tunnel",
+        params![bot_id, owner, name, new.command, new.cwd, env, new.restart, now, schedule, new.tunnel],
+    )?;
+    let (id, _) = ids(&tx, name)?.expect("service just written");
+    if let Some(b) = &b {
+        if old.is_none() || moved {
+            crate::subscription::default_service(&tx, actor, b.id, id)?;
         }
     }
-    tx.execute(
-        "INSERT INTO services (bot_id, name, command, cwd, env, restart, enabled, created_at, updated_at, schedule, tunnel)
-         VALUES (?1,?2,?3,?4,?5,?6,1,?7,?7,?8,?9)
-         ON CONFLICT(bot_id, name) DO UPDATE SET command=excluded.command, cwd=excluded.cwd,
-           env=excluded.env, restart=excluded.restart, updated_at=excluded.updated_at,
-           schedule=excluded.schedule, tunnel=excluded.tunnel",
-        params![b.id, name, new.command, new.cwd, env, new.restart, now, schedule, new.tunnel],
-    )?;
-    if old.is_none() {
-        let id: i64 = tx.query_row(
-            "SELECT id FROM services WHERE bot_id=?1 AND name=?2",
-            params![b.id, name],
-            |r| r.get(0),
-        )?;
-        crate::subscription::default_service(&tx, actor, b.id, id)?;
-    }
     let action = if old.is_some() { "update" } else { "add" };
-    bot::event(
-        &tx,
-        b.id,
-        actor,
-        "service",
-        &json!({"service":name,"action":action,"command":new.command,"cwd":new.cwd,
-            "env":new.env.keys().collect::<Vec<_>>(),"restart":new.restart,
-            "schedule":new.schedule,"tunnel":new.tunnel})
-        .to_string(),
-    )?;
+    let body =
+        json!({"service":name,"action":action,"owner":owner,"command":new.command,"cwd":new.cwd,
+        "env":new.env.keys().collect::<Vec<_>>(),"restart":new.restart,
+        "schedule":new.schedule,"tunnel":new.tunnel})
+        .to_string();
+    if let Some(b) = &b {
+        bot::event(&tx, b.id, actor, "service", &body)?;
+    }
+    // The bot it was taken from hears of it too.
+    if let Some(prev) = old.as_ref().filter(|o| moved && !o.bot.is_empty()) {
+        let pb = bot::get(&tx, &prev.bot)?;
+        let body = json!({"service":name,"action":"owner","owner":owner}).to_string();
+        bot::event(&tx, pb.id, actor, "service", &body)?;
+    }
     let old_labels = old.as_ref().map(|o| o.labels.clone()).unwrap_or_default();
-    let labels = bot::relabel(&old_labels, add, remove)?;
+    let labels = bot::relabel(&old_labels, &d.label, &d.unlabel)?;
     if labels != old_labels {
         tx.execute(
-            "UPDATE services SET labels=?3 WHERE bot_id=?1 AND name=?2",
-            params![b.id, name, serde_json::to_string(&labels)?],
+            "UPDATE services SET labels=?2 WHERE name=?1",
+            params![name, serde_json::to_string(&labels)?],
         )?;
-        bot::event(
-            &tx,
-            b.id,
-            actor,
-            "labels",
-            &json!({"service":name,"change":bot::list_change(&old_labels, &labels)}).to_string(),
-        )?;
+        if let Some(b) = &b {
+            bot::event(
+                &tx,
+                b.id,
+                actor,
+                "labels",
+                &json!({"service":name,"change":bot::list_change(&old_labels, &labels)})
+                    .to_string(),
+            )?;
+        }
     }
-    let s = find(&tx, b.id, name)?.expect("service just written");
-    sync_tunnel(&tx, actor, b.id, &s, tunnels, None)?;
-    let s = find(&tx, b.id, name)?.expect("service just written");
+    let s = find(&tx, name)?.expect("service just written");
+    sync_tunnel(&tx, actor, &s, tunnels, None)?;
+    let s = find(&tx, name)?.expect("service just written");
     tx.commit()?;
     Ok(s)
 }
@@ -655,26 +903,30 @@ pub struct Tunnels {
 /// caller's transaction: on, with a port and tunnels on, its tunnel is held
 /// open (opened under its kept id, or a new one that is then kept);
 /// otherwise it is closed, and its id forgotten once no port is declared.
-/// `node` is the node reporting the service, if this is a report.
+/// `node` is the node reporting the service, if this is a report. A bot's
+/// service's tunnel is the bot's, named `<bot>-<service>`; any other's is
+/// `service:<name>`'s, named after the service.
 fn sync_tunnel(
     tx: &rusqlite::Transaction,
     actor: &Actor,
-    bot_id: i64,
     s: &Service,
     tunnels: Option<&Tunnels>,
     node: Option<&str>,
 ) -> Result<()> {
     let set_id = |id: Option<&str>| -> Result<()> {
         tx.execute(
-            "UPDATE services SET tunnel_id=?3 WHERE bot_id=?1 AND name=?2",
-            params![bot_id, s.name, id],
+            "UPDATE services SET tunnel_id=?2 WHERE name=?1",
+            params![s.name, id],
         )?;
         Ok(())
     };
     match (s.spec.tunnel, tunnels) {
         (Some(port), Some(t)) if s.enabled => {
-            let owner = format!("bot:{}", s.bot);
-            let name = format!("{}-{}", s.bot, s.name);
+            let (owner, name) = if s.bot.is_empty() {
+                (format!("service:{}", s.name), s.name.clone())
+            } else {
+                (format!("bot:{}", s.bot), format!("{}-{}", s.bot, s.name))
+            };
             let held = crate::tunnel::Held {
                 owner: &owner,
                 name: &name,
@@ -713,66 +965,60 @@ fn sync_tunnel(
     Ok(())
 }
 
-/// Turns a service on (`start`) or off (`stop`); the node follows.
+/// Turns service `name` on (`start`) or off (`stop`); the node follows. A
+/// service of an archived bot does not start.
 pub fn set_enabled(
     conn: &mut Connection,
     actor: &Actor,
-    bot: &str,
     name: &str,
     enabled: bool,
     tunnels: Option<&Tunnels>,
 ) -> Result<Service> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let b = bot::get(&tx, bot)?;
-    if enabled && b.archived {
-        bail!("bot {bot} is archived; unarchive it first");
+    let s = get(&tx, name)?;
+    if enabled && !s.bot.is_empty() && bot::get(&tx, &s.bot)?.archived {
+        bail!("bot {} is archived; unarchive it first", s.bot);
     }
-    let s = set_enabled_in(&tx, actor, &b, name, enabled, tunnels)?;
+    let s = set_enabled_in(&tx, actor, name, enabled, tunnels)?;
     tx.commit()?;
     Ok(s)
 }
 
-/// [`set_enabled`] inside the caller's transaction, for bot `b`.
+/// [`set_enabled`] inside the caller's transaction.
 pub(crate) fn set_enabled_in(
     tx: &rusqlite::Transaction,
     actor: &Actor,
-    b: &bot::Bot,
     name: &str,
     enabled: bool,
     tunnels: Option<&Tunnels>,
 ) -> Result<Service> {
-    if find(tx, b.id, name)?.is_none() {
-        bail!("bot {} has no service {name}", b.name);
-    }
+    let Some((_, bot_id)) = ids(tx, name)? else {
+        bail!("no service {name}");
+    };
     tx.execute(
-        "UPDATE services SET enabled=?3, updated_at=?4 WHERE bot_id=?1 AND name=?2",
-        params![b.id, name, enabled, db::now()],
+        "UPDATE services SET enabled=?2, updated_at=?3 WHERE name=?1",
+        params![name, enabled, db::now()],
     )?;
-    let action = if enabled { "start" } else { "stop" };
-    bot::event(
-        tx,
-        b.id,
-        actor,
-        "service",
-        &json!({"service":name,"action":action}).to_string(),
-    )?;
-    let s = find(tx, b.id, name)?.expect("service exists");
-    sync_tunnel(tx, actor, b.id, &s, tunnels, None)?;
-    Ok(find(tx, b.id, name)?.expect("service exists"))
+    if let Some(bot_id) = bot_id {
+        let action = if enabled { "start" } else { "stop" };
+        bot::event(
+            tx,
+            bot_id,
+            actor,
+            "service",
+            &json!({"service":name,"action":action}).to_string(),
+        )?;
+    }
+    let s = find(tx, name)?.expect("service exists");
+    sync_tunnel(tx, actor, &s, tunnels, None)?;
+    Ok(find(tx, name)?.expect("service exists"))
 }
 
-/// Removes a service; the node stops it. Returns what it held.
-pub fn remove(conn: &mut Connection, actor: &Actor, bot: &str, name: &str) -> Result<Service> {
+/// Removes service `name`; the node stops it. Returns what it held.
+pub fn remove(conn: &mut Connection, actor: &Actor, name: &str) -> Result<Service> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let b = bot::get(&tx, bot)?;
-    let Some(s) = find(&tx, b.id, name)? else {
-        bail!("bot {bot} has no service {name}");
-    };
-    let id: i64 = tx.query_row(
-        "SELECT id FROM services WHERE bot_id=?1 AND name=?2",
-        params![b.id, name],
-        |r| r.get(0),
-    )?;
+    let s = get(&tx, name)?;
+    let (id, bot_id) = ids(&tx, name)?.expect("service exists");
     crate::subscription::drop_source(
         &tx,
         actor,
@@ -782,25 +1028,24 @@ pub fn remove(conn: &mut Connection, actor: &Actor, bot: &str, name: &str) -> Re
     if let Some(t) = &s.tunnel_id {
         crate::tunnel::close_in_tx(&tx, actor, t, "service removed")?;
     }
-    tx.execute(
-        "DELETE FROM services WHERE bot_id=?1 AND name=?2",
-        params![b.id, name],
-    )?;
-    bot::event(
-        &tx,
-        b.id,
-        actor,
-        "service",
-        &json!({"service":name,"action":"remove"}).to_string(),
-    )?;
+    tx.execute("DELETE FROM services WHERE id=?1", [id])?;
+    if let Some(bot_id) = bot_id {
+        bot::event(
+            &tx,
+            bot_id,
+            actor,
+            "service",
+            &json!({"service":name,"action":"remove"}).to_string(),
+        )?;
+    }
     tx.commit()?;
     Ok(s)
 }
 
 /// The node `dispatcher` (generation `generation`, the registered one)
-/// reports the services it runs, keyed `<bot>/<name>`; returns every
-/// declaration, which it then runs. Reports for services no longer declared
-/// are ignored.
+/// reports the services it runs, keyed by name (`<bot>/<name>` from a node
+/// before service owners); returns every declaration, which it then runs.
+/// Reports for services no longer declared are ignored.
 pub fn report(
     conn: &mut Connection,
     dispatcher: &str,
@@ -819,17 +1064,14 @@ pub fn report(
     }
     let at = db::now();
     for (key, status) in statuses {
-        let Some((bot, name)) = key.split_once('/') else {
-            continue;
-        };
+        let name = key.rsplit('/').next().unwrap_or(key);
         let mut status = status.clone();
         status.dispatcher = Some(dispatcher.to_string());
         status.reported_at = Some(at.clone());
-        let old: Option<(i64, i64, String)> = tx
+        let old: Option<(i64, Option<i64>, String)> = tx
             .query_row(
-                "SELECT s.id, s.bot_id, s.status FROM services s JOIN bots b ON b.id=s.bot_id
-                 WHERE b.name=?1 AND s.name=?2",
-                params![bot, name],
+                "SELECT id, bot_id, status FROM services WHERE name=?1",
+                [name],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
@@ -843,9 +1085,9 @@ pub fn report(
         let old: Status = serde_json::from_str(&old).unwrap_or_default();
         for (event, detail) in events(&old, &status) {
             let line = if detail.is_empty() {
-                key.clone()
+                name.to_string()
             } else {
-                format!("{key}: {detail}")
+                format!("{name}: {detail}")
             };
             crate::subscription::service_event(&tx, id, bot_id, event, &line)?;
         }
@@ -858,11 +1100,9 @@ pub fn report(
         if s.spec.tunnel.is_none() && s.tunnel_id.is_none() {
             continue;
         }
-        let bot_id: i64 =
-            tx.query_row("SELECT id FROM bots WHERE name=?1", [&s.bot], |r| r.get(0))?;
         let node = s.status.dispatcher.as_deref().filter(|d| *d == dispatcher);
         tx.execute_batch("SAVEPOINT service_tunnel")?;
-        match sync_tunnel(&tx, &actor, bot_id, &s, tunnels, node) {
+        match sync_tunnel(&tx, &actor, &s, tunnels, node) {
             Ok(()) => tx.execute_batch("RELEASE service_tunnel")?,
             Err(e) => {
                 tx.execute_batch("ROLLBACK TO service_tunnel; RELEASE service_tunnel")?;
@@ -929,6 +1169,8 @@ pub fn events(old: &Status, new: &Status) -> Vec<(&'static str, String)> {
 /// An event the node raises for a service.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
+    /// The owning bot; empty for a service no bot owns (nobody to wake: an
+    /// `escalate` only alerts the owner).
     pub bot: String,
     /// `crash_loop` and `stopping` wake the bot; `escalate` also alerts the
     /// owner (the server sends it, [`Notified::owner_text`]).
@@ -968,6 +1210,18 @@ pub fn notify(conn: &mut Connection, n: &Notice) -> Result<Notified> {
     }
     if n.key.is_empty() || n.key.len() > 200 {
         bail!("notice key must be 1..200 bytes");
+    }
+    if n.bot.is_empty() {
+        return Ok(Notified {
+            wake: None,
+            owner_text: (n.kind == "escalate").then(|| {
+                format!(
+                    "Service {} keeps crashing. {}",
+                    n.services.join(", "),
+                    n.text
+                )
+            }),
+        });
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = bot::get(&tx, &n.bot)?;
@@ -1018,6 +1272,7 @@ mod tests {
         Service {
             bot: "b".into(),
             home: "b".into(),
+            owner: None,
             name: "feed".into(),
             spec: NewService {
                 command: "run".into(),

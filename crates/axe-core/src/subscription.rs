@@ -74,7 +74,7 @@ pub struct Subscription {
     pub project: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<i64>,
-    /// A service subscription: `<bot>/<name>`, or `*` for every service.
+    /// A service subscription: the service's name, or `*` for every service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
     /// A routine subscription: its id, or `*` for every routine.
@@ -93,7 +93,7 @@ pub struct Subscription {
 /// `None` keeps the stored value, or takes the default on a new subscription.
 /// A `project` of `None` means the bot's own project. A `task` makes it a
 /// watch on that task instead (no `project`, `owned` or `ride`). A `service`
-/// (`<bot>/<name>`, a bare name for the bot's own, or `*`) or a `routine`
+/// (a service name, `<bot>/<name>` for a bot's own, or `*`) or a `routine`
 /// (an id or `*`) subscribes to its events instead (wake events and a batch).
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 pub struct Change {
@@ -211,14 +211,9 @@ fn named(conn: &Connection, mut s: Subscription) -> Result<Subscription> {
         s.service = Some(if id == "*" {
             "*".into()
         } else {
-            conn.query_row(
-                "SELECT b.name || '/' || s.name FROM services s JOIN bots b ON b.id=s.bot_id
-                 WHERE s.id=?1",
-                [id],
-                |r| r.get(0),
-            )
-            .optional()?
-            .unwrap_or_else(|| format!("(removed #{id})"))
+            conn.query_row("SELECT name FROM services WHERE id=?1", [id], |r| r.get(0))
+                .optional()?
+                .unwrap_or_else(|| format!("(removed #{id})"))
         });
     } else if let Some(id) = s.project.strip_prefix(ROUTINE_PREFIX) {
         s.routine = Some(id.to_string());
@@ -226,25 +221,28 @@ fn named(conn: &Connection, mut s: Subscription) -> Result<Subscription> {
     Ok(s)
 }
 
-/// The key of a service subscription: `*`, `<bot>/<name>`, or a bare name
-/// for the subscribing bot's own service.
-fn service_key(conn: &Connection, me: &bot::Bot, service: &str) -> Result<String> {
+/// The key of a service subscription: `*` or a service name (names are
+/// unique on the server; `<bot>/<name>`, the form from before, names the
+/// same service when that bot owns it).
+fn service_key(conn: &Connection, service: &str) -> Result<String> {
     if service == "*" {
         return Ok(format!("{SERVICE_PREFIX}*"));
     }
-    let (owner, name) = service.split_once('/').unwrap_or((&me.name, service));
-    let b = bot::get(conn, owner)?;
-    let id: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM services WHERE bot_id=?1 AND name=?2",
-            params![b.id, name],
-            |r| r.get(0),
-        )
-        .optional()?;
-    match id {
-        Some(id) => Ok(format!("{SERVICE_PREFIX}{id}")),
-        None => bail!("bot {owner} has no service {name}"),
-    }
+    let id: i64 = match service.split_once('/') {
+        Some((bot, name)) => {
+            crate::service::get_owned(conn, bot, name)?;
+            conn.query_row("SELECT id FROM services WHERE name=?1", [name], |r| {
+                r.get(0)
+            })?
+        }
+        None => conn
+            .query_row("SELECT id FROM services WHERE name=?1", [service], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .ok_or_else(|| anyhow::anyhow!("no service {service}"))?,
+    };
+    Ok(format!("{SERVICE_PREFIX}{id}"))
 }
 
 /// The key of a routine subscription: `*` or a routine id.
@@ -378,7 +376,7 @@ fn source(
         bail!("a service or routine subscription takes only wake events and a batch");
     }
     let (key, known, default): (String, &[&str], &[&str]) = match (&c.service, &c.routine) {
-        (Some(s), _) => (service_key(tx, b, s)?, &SERVICE_EVENTS, &SERVICE_DEFAULT),
+        (Some(s), _) => (service_key(tx, s)?, &SERVICE_EVENTS, &SERVICE_DEFAULT),
         (_, Some(r)) => (routine_key(tx, r)?, &ROUTINE_EVENTS, &ROUTINE_DEFAULT),
         _ => unreachable!("checked by the caller"),
     };
@@ -627,7 +625,7 @@ pub fn unsubscribe(
 pub enum Target<'a> {
     /// A project (the bot's own if `None`) or `*`.
     Project(Option<&'a str>),
-    /// `<bot>/<name>`, a bare name for the bot's own, or `*`.
+    /// A service name (or `<bot>/<name>` for a bot's own), or `*`.
     Service(&'a str),
     /// A routine id or `*`.
     Routine(&'a str),
@@ -648,7 +646,7 @@ pub fn unsubscribe_from(
     let project = match target {
         Target::Project(p) => p.unwrap_or(&b.project),
         Target::Service(s) => {
-            key = service_key(&tx, &b, s)?;
+            key = service_key(&tx, s)?;
             &key
         }
         Target::Routine(r) => {
@@ -858,7 +856,7 @@ fn routine_event(conn: &Connection, actor: &str, task_id: i64, event: &str) -> R
         &line,
         task_id,
         actor,
-        |c| {
+        |c, _| {
             c.execute(
                 "INSERT INTO routine_events(routine_id,at,actor,session,kind,body)
              VALUES (?1,?2,'axe',NULL,'event',?3)",
@@ -878,7 +876,7 @@ fn routine_event(conn: &Connection, actor: &str, task_id: i64, event: &str) -> R
 pub(crate) fn service_event(
     conn: &Connection,
     service_id: i64,
-    bot_id: i64,
+    bot_id: Option<i64>,
     event: &str,
     line: &str,
 ) -> Result<()> {
@@ -891,10 +889,11 @@ pub(crate) fn service_event(
         line,
         0,
         "dispatcher",
-        |c| {
+        // A service no bot owns: the event is the first hearing bot's.
+        |c, first| {
             bot::event(
                 c,
-                bot_id,
+                bot_id.unwrap_or(first),
                 &Actor::new("dispatcher"),
                 "service-event",
                 &json!({"event":event,"line":line}).to_string(),
@@ -906,8 +905,8 @@ pub(crate) fn service_event(
 
 /// Fans a service or routine event out to the bots subscribed to `key` or to
 /// `<prefix>*` (the specific row wins), once per bot, on a wake batch. The
-/// event is recorded (`record`, returning its feed `event_id`) only when some
-/// bot hears of it. A bot is never told about its own actions.
+/// event is recorded (`record`, given the first bot to hear of it and
+/// returning its feed `event_id`) only when some bot hears of it. A bot is never told about its own actions.
 #[allow(clippy::too_many_arguments)]
 fn fan_out_source(
     conn: &Connection,
@@ -917,7 +916,7 @@ fn fan_out_source(
     line: &str,
     task_id: i64,
     actor: &str,
-    record: impl FnOnce(&Connection) -> Result<i64>,
+    record: impl FnOnce(&Connection, i64) -> Result<i64>,
 ) -> Result<()> {
     let all = format!("{prefix}*");
     let rows: Vec<(i64, String, String, i64)> = conn
@@ -944,7 +943,7 @@ fn fan_out_source(
     if targets.is_empty() {
         return Ok(());
     }
-    let event_id = record(conn)?;
+    let event_id = record(conn, targets[0].0)?;
     let now = crate::remote::epoch();
     for (bot_id, batch) in targets {
         let wake = open_batch(conn, bot_id, event_id, batch, now)?;

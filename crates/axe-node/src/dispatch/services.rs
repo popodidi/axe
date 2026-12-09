@@ -1,9 +1,12 @@
-//! Bot services in the node (`service.rs` holds the declarations).
+//! Services in the node (`service.rs` holds the declarations).
 //!
 //! The node runs every declared, enabled service as a child process
-//! (`sh -c <command>`, its own process group) with its output appended to
-//! `<log_dir>/services/<bot>/<name>.log`, rotated past `[services] log_bytes`
-//! with one previous file kept. A process that exits is restarted by its
+//! (`sh -c <command>`, its own process group) in its folder (the owning
+//! bot's run folder `<run_root>/bot-<home>/`, or `<run_root>/service-<name>/`
+//! for a service no bot owns; a relative cwd is under it, an absolute one
+//! wins) with its output appended to `<log_dir>/services/<name>.log` (a log
+//! still at the older `services/<bot>/<name>.log` moves there at the next
+//! start), rotated past `[services] log_bytes` with one previous file kept. A process that exits is restarted by its
 //! policy after a delay that doubles with each quick crash in a row (a run
 //! shorter than `stable_seconds`), up to `restart_max_seconds`.
 //! `crash_loop_restarts` quick crashes in a row are a crash loop: the owning
@@ -55,20 +58,51 @@ const ENV_REMOVE: [&str; 6] = [
     "AXE_SECRETS_DIR",
 ];
 
-/// The log file of service `name` of the bot with folder key `home`.
-pub fn log_path(log_root: &Path, home: &str, name: &str) -> PathBuf {
+/// The log file of service `name` (names are unique on the server).
+pub fn log_path(log_root: &Path, name: &str) -> PathBuf {
+    log_root.join("services").join(format!("{name}.log"))
+}
+
+/// Where a bot's service logged before service names were unique on the
+/// server: `services/<home>/<name>.log`.
+fn legacy_log_path(log_root: &Path, home: &str, name: &str) -> PathBuf {
     log_root
         .join("services")
         .join(home)
         .join(format!("{name}.log"))
 }
 
+/// Moves a bot's service log (and its rotated file) from its older place
+/// ([`legacy_log_path`]) to [`log_path`], unless that already exists.
+fn move_legacy_log(log_root: &Path, svc: &Service) {
+    if svc.home.is_empty() || crate::db::validate_name("bot", &svc.home).is_err() {
+        return;
+    }
+    let (old, new) = (
+        legacy_log_path(log_root, &svc.home, &svc.name),
+        log_path(log_root, &svc.name),
+    );
+    if !old.exists() || new.exists() {
+        return;
+    }
+    if let Some(dir) = new.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::rename(&old, &new);
+    let _ = std::fs::rename(old.with_extension("log.1"), new.with_extension("log.1"));
+}
+
 /// The last `lines` lines of a service log (and of its rotated file when the
-/// current one is shorter), for `axe service log`.
+/// current one is shorter), for `axe service log`. `home`, the owning bot's
+/// folder key (empty for none), finds a log not yet moved from its older
+/// place.
 pub fn tail(log_root: &Path, home: &str, name: &str, lines: usize) -> Result<String> {
-    crate::db::validate_name("bot", home)?;
     crate::db::validate_name("service", name)?;
-    let path = log_path(log_root, home, name);
+    let mut path = log_path(log_root, name);
+    if !path.exists() && !home.is_empty() {
+        crate::db::validate_name("bot", home)?;
+        path = legacy_log_path(log_root, home, name);
+    }
     let read = |p: &Path| -> Result<String> {
         let mut f = File::open(p)?;
         let len = f.metadata()?.len();
@@ -343,10 +377,14 @@ impl Supervisor {
         (long, cron)
     }
 
-    /// Each bot's services with a live process.
+    /// Each bot's services with a live process (not those no bot owns).
     pub fn alive_by_bot(&self) -> BTreeMap<String, Vec<String>> {
         let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for p in self.procs.values().filter(|p| p.alive()) {
+        for p in self
+            .procs
+            .values()
+            .filter(|p| p.alive() && !p.svc.bot.is_empty())
+        {
             out.entry(p.svc.bot.clone())
                 .or_default()
                 .push(p.svc.name.clone());
@@ -354,7 +392,7 @@ impl Supervisor {
         out
     }
 
-    /// What each service is doing, keyed `<bot>/<name>`.
+    /// What each service is doing, keyed by name.
     pub fn statuses(&self) -> BTreeMap<String, Status> {
         self.procs
             .iter()
@@ -377,8 +415,10 @@ impl Supervisor {
                 self.procs.insert(key, Proc::new(d.clone(), now, epoch));
                 continue;
             };
-            let changed =
-                p.svc.spec != d.spec || p.svc.home != d.home || p.svc.tunnel_url != d.tunnel_url;
+            let changed = p.svc.spec != d.spec
+                || p.svc.home != d.home
+                || p.svc.bot != d.bot
+                || p.svc.tunnel_url != d.tunnel_url;
             if d.enabled && !p.want {
                 // Started again: a fresh start, no backoff.
                 p.want = true;
@@ -555,10 +595,7 @@ impl Supervisor {
                 }
             }
             if p.alive() {
-                rotate(
-                    &log_path(&self.log_root, &p.svc.home, &p.svc.name),
-                    cfg.log_bytes,
-                );
+                rotate(&log_path(&self.log_root, &p.svc.name), cfg.log_bytes);
             }
         }
         notices
@@ -672,7 +709,7 @@ impl Supervisor {
             p.plan(epoch);
         }
         if p.alive() {
-            rotate(&log_path(log_root, &p.svc.home, &p.svc.name), log_bytes);
+            rotate(&log_path(log_root, &p.svc.name), log_bytes);
         }
     }
 
@@ -765,7 +802,7 @@ fn note_exit(log_root: &Path, svc: &Service, how: &str) {
 
 /// Appends `--- axe: <now> <what> ---` to the service's log, if it has one.
 fn log_line(log_root: &Path, svc: &Service, what: &str) {
-    let path = log_path(log_root, &svc.home, &svc.name);
+    let path = log_path(log_root, &svc.name);
     if let Ok(mut f) = OpenOptions::new().append(true).open(path) {
         let _ = writeln!(f, "--- axe: {} {what} ---", wall());
     }
@@ -789,30 +826,43 @@ fn rotate(path: &Path, max: u64) {
     }
 }
 
-/// Starts `svc`: `sh -c <command>` in its cwd (default: the bot's run
-/// folder), in its own process group, with the bot's variables and sealed
-/// env values and its own env, output appended to its log. The process gets
-/// SIGTERM if the node dies without stopping it.
+/// The folder a service runs in by default: its bot's run folder, or
+/// `<run_root>/service-<name>/` when no bot owns it.
+pub fn default_dir(run_root: &Path, svc: &Service) -> PathBuf {
+    if svc.bot.is_empty() {
+        run_root.join(format!("service-{}", svc.name))
+    } else {
+        run_root.join(format!("bot-{}", svc.home))
+    }
+}
+
+/// Starts `svc`: `sh -c <command>` in its cwd (default: [`default_dir`],
+/// created if missing), in its own process group, with its bot's variables
+/// and sealed env values (a service no bot owns: `AXE_ACTOR`
+/// `service:<name>`, no bot and no secrets) and its own env, output appended
+/// to its log. The process gets SIGTERM if the node dies without stopping
+/// it.
 fn spawn(
     svc: &Service,
     log_root: &Path,
     run_root: &Path,
     server_url: Option<&str>,
 ) -> Result<(Child, PathBuf)> {
-    let bot_dir = run_root.join(format!("bot-{}", svc.home));
+    crate::db::validate_name("service", &svc.name)?;
+    let home = default_dir(run_root, svc);
     let cwd = match &svc.spec.cwd {
         Some(c) if Path::new(c).is_absolute() => PathBuf::from(c),
-        Some(c) => bot_dir.join(c),
+        Some(c) => home.join(c),
         None => {
-            std::fs::create_dir_all(&bot_dir)
-                .with_context(|| format!("create {}", bot_dir.display()))?;
-            bot_dir.clone()
+            std::fs::create_dir_all(&home).with_context(|| format!("create {}", home.display()))?;
+            home.clone()
         }
     };
     if !cwd.is_dir() {
         bail!("cwd {} is not a directory", cwd.display());
     }
-    let log = log_path(log_root, &svc.home, &svc.name);
+    move_legacy_log(log_root, svc);
+    let log = log_path(log_root, &svc.name);
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     }
@@ -833,18 +883,28 @@ fn spawn(
     for k in ENV_REMOVE {
         cmd.env_remove(k);
     }
-    cmd.env("AXE_BOT", &svc.bot)
-        .env("AXE_ACTOR", format!("bot:{}", svc.bot))
-        .env("AXE_SERVICE", &svc.name);
+    cmd.env("AXE_SERVICE", &svc.name);
+    if svc.bot.is_empty() {
+        cmd.env_remove("AXE_BOT")
+            .env("AXE_ACTOR", format!("service:{}", svc.name));
+    } else {
+        cmd.env("AXE_BOT", &svc.bot)
+            .env("AXE_ACTOR", format!("bot:{}", svc.bot));
+    }
     if let Some(url) = server_url {
         cmd.env("AXE_SERVER", url);
     }
-    if let Some(secrets) = crate::sealed::secrets_dir(
-        run_root,
-        &crate::sealed::Target::Bot {
-            bot: svc.home.clone(),
-        },
-    ) {
+    let secrets = (!svc.bot.is_empty())
+        .then(|| {
+            crate::sealed::secrets_dir(
+                run_root,
+                &crate::sealed::Target::Bot {
+                    bot: svc.home.clone(),
+                },
+            )
+        })
+        .flatten();
+    if let Some(secrets) = secrets {
         for (k, v) in crate::sealed::launch_env(&secrets) {
             cmd.env(k, v);
         }
@@ -890,6 +950,7 @@ mod tests {
         Service {
             bot: "b".into(),
             home: "b".into(),
+            owner: None,
             name: name.into(),
             spec: NewService {
                 command: command.into(),
@@ -942,15 +1003,15 @@ mod tests {
             let mut notices = Vec::new();
             loop {
                 notices.extend(self.sup.tick(self.at(secs)));
-                if f(&self.state("b/s")) {
+                if f(&self.state("s")) {
                     return notices;
                 }
-                assert!(Instant::now() < deadline, "{:?}", self.state("b/s"));
+                assert!(Instant::now() < deadline, "{:?}", self.state("s"));
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
         fn log(&self) -> String {
-            std::fs::read_to_string(log_path(&self.dir.path().join("logs"), "b", "s"))
+            std::fs::read_to_string(log_path(&self.dir.path().join("logs"), "s"))
                 .unwrap_or_default()
         }
     }
@@ -965,7 +1026,7 @@ mod tests {
         );
         r.sup.apply(&[s], r.at(0.0));
         r.until(0.0, |s| s.state == "running");
-        let st = r.state("b/s");
+        let st = r.state("s");
         assert!(st.pid.is_some() && st.started_at.is_some() && st.restarts == 0);
         let runs = r.dir.path().join("runs").join("bot-b");
         let want = format!("hi b s http://axe.test {}", runs.display());
@@ -975,6 +1036,93 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(r.sup.alive_by_bot()["b"], ["s"]);
+        r.sup.kill_all();
+    }
+
+    #[test]
+    fn a_service_no_bot_owns_runs_in_its_own_folder_without_bot_env() {
+        let mut r = Rig::new(cfg());
+        let mut s = svc(
+            "s",
+            "echo \"[$AXE_BOT] $AXE_ACTOR $PWD\"; sleep 30",
+            "always",
+        );
+        (s.bot, s.home, s.owner) = (String::new(), String::new(), Some("human".into()));
+        r.sup.apply(&[s.clone()], r.at(0.0));
+        r.until(0.0, |s| s.state == "running");
+        let dir = r.dir.path().join("runs").join("service-s");
+        let want = format!("[] service:s {}", dir.display());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !r.log().contains(&want) {
+            assert!(Instant::now() < deadline, "{}", r.log());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(r.sup.alive_by_bot().is_empty(), "no bot to warn");
+        assert_eq!(default_dir(Path::new("/r"), &s), Path::new("/r/service-s"));
+        s.spec.cwd = Some("sub".into());
+        s.bot = "b".into();
+        s.home = "b".into();
+        assert_eq!(default_dir(Path::new("/r"), &s), Path::new("/r/bot-b"));
+        r.sup.kill_all();
+    }
+
+    #[test]
+    fn a_relative_cwd_is_under_the_service_folder_and_an_absolute_one_wins() {
+        let mut r = Rig::new(cfg());
+        let dir = r.dir.path().join("runs").join("service-s").join("sub");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = svc("s", "echo \"at $PWD\"; sleep 30", "always");
+        (s.bot, s.home) = (String::new(), String::new());
+        s.spec.cwd = Some("sub".into());
+        r.sup.apply(&[s.clone()], r.at(0.0));
+        r.until(0.0, |s| s.state == "running");
+        let want = format!("at {}", dir.display());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !r.log().contains(&want) {
+            assert!(Instant::now() < deadline, "{}", r.log());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        r.sup.kill_all();
+        let abs = tempfile::tempdir().unwrap();
+        let mut r = Rig::new(cfg());
+        s.spec.cwd = Some(abs.path().to_str().unwrap().into());
+        r.sup.apply(&[s], r.at(0.0));
+        r.until(0.0, |s| s.state == "running");
+        let want = format!("at {}", abs.path().display());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !r.log().contains(&want) {
+            assert!(Instant::now() < deadline, "{}", r.log());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!r.dir.path().join("runs").join("service-s").exists());
+        r.sup.kill_all();
+    }
+
+    #[test]
+    fn a_bot_service_log_moves_from_its_older_place_at_the_next_start() {
+        let mut r = Rig::new(cfg());
+        let logs = r.dir.path().join("logs");
+        let old = logs.join("services").join("b").join("s.log");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "before\n").unwrap();
+        std::fs::write(old.with_extension("log.1"), "older\n").unwrap();
+        // Not moved yet: the tail reads the older place.
+        assert_eq!(tail(&logs, "b", "s", 5).unwrap(), "older\nbefore");
+        r.sup
+            .apply(&[svc("s", "echo after; sleep 30", "always")], r.at(0.0));
+        r.until(0.0, |s| s.state == "running");
+        assert!(!old.exists());
+        assert_eq!(
+            std::fs::read_to_string(log_path(&logs, "s").with_extension("log.1")).unwrap(),
+            "older\n"
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !r.log().contains("after") {
+            assert!(Instant::now() < deadline, "{}", r.log());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(r.log().starts_with("before\n"));
+        assert!(tail(&logs, "", "s", 50).unwrap().contains("after"));
         r.sup.kill_all();
     }
 
@@ -1009,13 +1157,13 @@ mod tests {
         // First crash: back off restart_delay (1 s).
         let n = r.until(0.0, |s| s.state == "backoff");
         assert!(n.is_empty());
-        assert_eq!(r.state("b/s").last_exit.as_deref(), Some("exit 3"));
+        assert_eq!(r.state("s").last_exit.as_deref(), Some("exit 3"));
         r.sup.tick(r.at(0.9));
-        assert_eq!(r.state("b/s").state, "backoff", "not before the delay");
+        assert_eq!(r.state("s").state, "backoff", "not before the delay");
         // Second quick crash: the delay doubles to 2 s.
         r.until(1.0, |s| s.restarts == 1 && s.state == "backoff");
         r.sup.tick(r.at(2.9));
-        assert_eq!(r.state("b/s").restarts, 1, "2 s delay");
+        assert_eq!(r.state("s").restarts, 1, "2 s delay");
         // Third quick crash: a crash loop, and the delay doubles to 4 s.
         let n = r.until(3.0, |s| s.restarts == 2 && s.state == "backoff");
         assert_eq!(n.len(), 1, "{n:?}");
@@ -1024,18 +1172,18 @@ mod tests {
             ("crash_loop", "b", vec!["s".to_string()])
         );
         assert!(n[0].text.contains("crash looping") && n[0].text.contains("exit 3"));
-        assert!(n[0].key.starts_with("b/s:crash:"));
-        assert!(r.state("b/s").crash_loop_since.is_some());
+        assert!(n[0].key.starts_with("s:crash:"));
+        assert!(r.state("s").crash_loop_since.is_some());
         r.sup.tick(r.at(6.9));
-        assert_eq!(r.state("b/s").restarts, 2, "4 s delay");
+        assert_eq!(r.state("s").restarts, 2, "4 s delay");
         // Fourth: capped at restart_max (4 s); no second crash-loop notice.
         let n = r.until(7.0, |s| s.restarts == 3 && s.state == "backoff");
         assert!(n.is_empty(), "{n:?}");
         r.sup.tick(r.at(10.9));
-        assert_eq!(r.state("b/s").restarts, 3, "capped at 4 s");
+        assert_eq!(r.state("s").restarts, 3, "capped at 4 s");
         let n = r.until(11.0, |s| s.restarts == 4 && s.state == "backoff");
         assert!(n.is_empty());
-        assert_eq!(r.state("b/s").failures, 5, "every crash counts");
+        assert_eq!(r.state("s").failures, 5, "every crash counts");
         // Still looping escalate_after (300 s) after the wake: the owner hears.
         let n = r.sup.tick(r.at(303.5));
         assert_eq!(n.len(), 1, "{n:?}");
@@ -1062,19 +1210,19 @@ mod tests {
         r.until(3.0, |s| s.state == "running");
         r.sup.tick(r.at(62.9));
         assert!(
-            r.state("b/s").crash_loop_since.is_some(),
+            r.state("s").crash_loop_since.is_some(),
             "59.9 s is not stable"
         );
         r.sup.tick(r.at(63.0));
-        assert!(r.state("b/s").crash_loop_since.is_none());
+        assert!(r.state("s").crash_loop_since.is_none());
         // No escalation for a loop that ended.
         assert!(r.sup.tick(r.at(400.0)).is_empty());
         // A crash after the stable run restarts after the base delay.
         std::fs::remove_file(&flag).unwrap();
-        r.sup.procs.get_mut("b/s").unwrap().signal(libc::SIGKILL);
+        r.sup.procs.get_mut("s").unwrap().signal(libc::SIGKILL);
         r.until(400.0, |s| s.state == "backoff");
         r.sup.tick(r.at(400.9));
-        assert_eq!(r.state("b/s").state, "backoff");
+        assert_eq!(r.state("s").state, "backoff");
         r.until(401.0, |s| s.restarts == 3);
     }
 
@@ -1083,8 +1231,8 @@ mod tests {
         let mut r = Rig::new(cfg());
         r.sup.apply(&[svc("s", "exit 0", "on-failure")], r.at(0.0));
         r.until(0.0, |s| s.state == "exited");
-        assert_eq!(r.state("b/s").last_exit.as_deref(), Some("exit 0"));
-        assert_eq!(r.state("b/s").failures, 0, "a clean exit is no failure");
+        assert_eq!(r.state("s").last_exit.as_deref(), Some("exit 0"));
+        assert_eq!(r.state("s").failures, 0, "a clean exit is no failure");
         let mut r = Rig::new(cfg());
         r.sup.apply(&[svc("s", "exit 2", "never")], r.at(0.0));
         r.until(0.0, |s| s.state == "exited");
@@ -1103,7 +1251,7 @@ mod tests {
         r.until(0.0, |s| s.state == "running");
         std::thread::sleep(Duration::from_millis(100));
         r.sup.terminate_all(r.at(1.0));
-        assert_eq!(r.state("b/s").state, "stopping");
+        assert_eq!(r.state("s").state, "stopping");
         let deadline = Instant::now() + Duration::from_secs(5);
         while !r.log().contains("got-term") {
             assert!(Instant::now() < deadline, "{}", r.log());
@@ -1114,12 +1262,12 @@ mod tests {
             r.sup.tick(r.at(t));
             std::thread::sleep(Duration::from_millis(50));
             r.sup.tick(r.at(t));
-            assert_eq!(r.state("b/s").state, "stopping", "at {t}");
+            assert_eq!(r.state("s").state, "stopping", "at {t}");
             assert_eq!(r.sup.alive(), 1);
         }
         // Past it: SIGKILL, and no restart.
         r.until(11.0, |s| s.state == "stopped");
-        assert_eq!(r.state("b/s").last_exit.as_deref(), Some("signal 9"));
+        assert_eq!(r.state("s").last_exit.as_deref(), Some("signal 9"));
         r.sup.tick(r.at(100.0));
         assert_eq!(r.sup.alive(), 0);
     }
@@ -1134,8 +1282,8 @@ mod tests {
         let start = Instant::now();
         r.sup.stop_all();
         assert!(start.elapsed() < Duration::from_secs(5));
-        assert_eq!(r.state("b/s").state, "stopped");
-        assert_eq!(r.state("b/s").last_exit.as_deref(), Some("exit 0"));
+        assert_eq!(r.state("s").state, "stopped");
+        assert_eq!(r.state("s").last_exit.as_deref(), Some("exit 0"));
         assert!(r.log().contains("bye"));
     }
 
@@ -1145,11 +1293,11 @@ mod tests {
         let mut s = svc("s", "echo one; sleep 30", "always");
         r.sup.apply(&[s.clone()], r.at(0.0));
         r.until(0.0, |s| s.state == "running");
-        let pid = r.state("b/s").pid;
+        let pid = r.state("s").pid;
         // Same definition: untouched.
         r.sup.apply(&[s.clone()], r.at(1.0));
         r.sup.tick(r.at(1.0));
-        assert_eq!(r.state("b/s").pid, pid);
+        assert_eq!(r.state("s").pid, pid);
         // Disabled: stopped and not restarted.
         s.enabled = false;
         r.sup.apply(&[s.clone()], r.at(2.0));
@@ -1191,7 +1339,7 @@ mod tests {
         r.sup.apply(&[s], r.at(0.0));
         let n = r.sup.tick(r.at(0.0));
         assert!(n.is_empty());
-        let st = r.state("b/s");
+        let st = r.state("s");
         assert_eq!(st.state, "backoff");
         assert!(st.error.unwrap().contains("not a directory"));
         let n = r.sup.tick(r.at(1.0));
@@ -1233,20 +1381,20 @@ mod tests {
         r.sup
             .apply(&[cron("echo run-$AXE_SERVICE; exit 4", 60)], r.at(0.0));
         r.sup.tick(r.at(0.0));
-        let st = r.state("b/s");
+        let st = r.state("s");
         assert_eq!(st.state, "scheduled");
         assert_eq!(st.next_run_at, Some(crate::bot::ts(E0 + 30)));
         r.sup.tick(r.at(29.0));
-        assert_eq!(r.state("b/s").state, "scheduled", "not before its time");
-        assert!(r.state("b/s").started_at.is_none());
+        assert_eq!(r.state("s").state, "scheduled", "not before its time");
+        assert!(r.state("s").started_at.is_none());
         // Its time: a run, which exits 4.
         r.sup.tick(r.at(30.0));
-        let st = r.state("b/s");
+        let st = r.state("s");
         assert_eq!(st.state, "running");
         assert_eq!(st.started_at, Some(crate::bot::ts(E0 + 30)));
         assert_eq!(st.next_run_at, Some(crate::bot::ts(E0 + 90)));
         r.until(31.0, |s| s.state == "scheduled");
-        let st = r.state("b/s");
+        let st = r.state("s");
         assert_eq!(st.last_exit.as_deref(), Some("exit 4"));
         assert_eq!(st.finished_at, Some(crate::bot::ts(E0 + 31)));
         assert_eq!(
@@ -1257,11 +1405,11 @@ mod tests {
         assert!(r.log().contains("run-s") && r.log().contains("exit 4 ---"));
         // Not retried before the next run time; then it runs again.
         r.sup.tick(r.at(89.0));
-        assert_eq!(r.state("b/s").started_at, Some(crate::bot::ts(E0 + 30)));
+        assert_eq!(r.state("s").started_at, Some(crate::bot::ts(E0 + 30)));
         r.sup.tick(r.at(90.0));
-        assert_eq!(r.state("b/s").started_at, Some(crate::bot::ts(E0 + 90)));
+        assert_eq!(r.state("s").started_at, Some(crate::bot::ts(E0 + 90)));
         r.until(90.0, |s| s.state == "scheduled");
-        assert_eq!(r.state("b/s").failures, 2);
+        assert_eq!(r.state("s").failures, 2);
         assert_eq!(r.log().matches("run-s").count(), 2);
     }
 
@@ -1270,11 +1418,11 @@ mod tests {
         let mut r = timed(cfg());
         r.sup.apply(&[cron("echo begin; sleep 30", 2)], r.at(0.0));
         r.sup.tick(r.at(30.0));
-        assert_eq!(r.state("b/s").state, "running");
+        assert_eq!(r.state("s").state, "running");
         r.sup.tick(r.at(31.9));
-        assert_eq!(r.state("b/s").state, "running", "within its timeout");
+        assert_eq!(r.state("s").state, "running", "within its timeout");
         r.until(32.0, |s| s.state == "scheduled");
-        let st = r.state("b/s");
+        let st = r.state("s");
         assert_eq!(
             st.last_exit.as_deref(),
             Some("timeout after 2s (signal 15)")
@@ -1292,11 +1440,11 @@ mod tests {
         for t in [33.0, 41.9] {
             std::thread::sleep(Duration::from_millis(50));
             r.sup.tick(r.at(t));
-            assert_eq!(r.state("b/s").state, "running", "at {t}");
+            assert_eq!(r.state("s").state, "running", "at {t}");
         }
         r.until(42.0, |s| s.state == "scheduled");
         assert_eq!(
-            r.state("b/s").last_exit.as_deref(),
+            r.state("s").last_exit.as_deref(),
             Some("timeout after 2s (signal 9)")
         );
         assert!(r.log().contains("got-term"));
@@ -1310,9 +1458,9 @@ mod tests {
         let s = cron(&cmd, 600);
         r.sup.apply(std::slice::from_ref(&s), r.at(0.0));
         r.sup.tick(r.at(30.0));
-        let pid = r.state("b/s").pid;
+        let pid = r.state("s").pid;
         r.sup.tick(r.at(90.0));
-        let st = r.state("b/s");
+        let st = r.state("s");
         assert_eq!((st.state.as_str(), st.pid), ("running", pid));
         assert_eq!(st.next_run_at, Some(crate::bot::ts(E0 + 150)));
         assert!(r.log().contains("skipped the run of"), "{}", r.log());
@@ -1321,10 +1469,10 @@ mod tests {
         s2.spec.command = "echo second".into();
         r.sup.apply(&[s2], r.at(91.0));
         r.sup.tick(r.at(91.0));
-        assert_eq!(r.state("b/s").pid, pid);
+        assert_eq!(r.state("s").pid, pid);
         std::fs::write(&flag, "").unwrap();
         r.until(92.0, |s| s.state == "scheduled");
-        assert_eq!(r.state("b/s").last_exit.as_deref(), Some("exit 0"));
+        assert_eq!(r.state("s").last_exit.as_deref(), Some("exit 0"));
         r.sup.tick(r.at(150.0));
         r.until(150.0, |s| s.state == "scheduled");
         assert!(r.log().contains("second"), "{}", r.log());
@@ -1339,15 +1487,15 @@ mod tests {
         s.status.started_at = Some(crate::bot::ts(E0 - 600));
         s.status.last_exit = Some("exit 0".into());
         r.sup.apply(&[s.clone()], r.at(0.0));
-        assert_eq!(r.state("b/s").started_at, s.status.started_at, "kept");
+        assert_eq!(r.state("s").started_at, s.status.started_at, "kept");
         r.sup.tick(r.at(0.0));
-        assert_eq!(r.state("b/s").started_at, Some(crate::bot::ts(E0)));
+        assert_eq!(r.state("s").started_at, Some(crate::bot::ts(E0)));
         r.until(0.0, |s| s.state == "scheduled");
         for t in [1.0, 10.0, 29.0] {
             r.sup.tick(r.at(t));
         }
         assert_eq!(r.log().matches("start: echo run").count(), 1, "{}", r.log());
-        assert_eq!(r.state("b/s").next_run_at, Some(crate::bot::ts(E0 + 30)));
+        assert_eq!(r.state("s").next_run_at, Some(crate::bot::ts(E0 + 30)));
         r.sup.tick(r.at(30.0));
         assert_eq!(r.log().matches("start: echo run").count(), 2);
         r.sup.kill_all();
@@ -1356,22 +1504,22 @@ mod tests {
         s.status.started_at = Some(crate::bot::ts(E0 - 20));
         r.sup.apply(&[s.clone()], r.at(0.0));
         r.sup.tick(r.at(0.0));
-        assert_eq!(r.state("b/s").state, "scheduled");
+        assert_eq!(r.state("s").state, "scheduled");
         // Catch-up off: no run before the next run time.
         let mut r = timed(cfg());
         s.status.started_at = Some(crate::bot::ts(E0 - 600));
         s.spec.schedule.as_mut().unwrap().catch_up = false;
         r.sup.apply(&[s.clone()], r.at(0.0));
         r.sup.tick(r.at(0.0));
-        assert_eq!(r.state("b/s").state, "scheduled");
-        assert_eq!(r.state("b/s").started_at, Some(crate::bot::ts(E0 - 600)));
+        assert_eq!(r.state("s").state, "scheduled");
+        assert_eq!(r.state("s").started_at, Some(crate::bot::ts(E0 - 600)));
         // Never run and declared after the last run time: no catch-up.
         let mut r = timed(cfg());
         let mut s = cron("echo run", 60);
         s.updated_at = crate::bot::ts(E0 - 5);
         r.sup.apply(&[s], r.at(0.0));
         r.sup.tick(r.at(0.0));
-        assert_eq!(r.state("b/s").state, "scheduled");
+        assert_eq!(r.state("s").state, "scheduled");
     }
 
     #[test]
@@ -1380,11 +1528,11 @@ mod tests {
         r.sup.apply(&[cron("echo run", 60)], r.at(0.0));
         r.sup.hold_runs(true);
         r.sup.tick(r.at(30.0));
-        assert_eq!(r.state("b/s").state, "scheduled");
-        assert!(r.state("b/s").started_at.is_none());
+        assert_eq!(r.state("s").state, "scheduled");
+        assert!(r.state("s").started_at.is_none());
         r.sup.hold_runs(false);
         r.sup.tick(r.at(31.0));
-        assert_eq!(r.state("b/s").started_at, Some(crate::bot::ts(E0 + 31)));
+        assert_eq!(r.state("s").started_at, Some(crate::bot::ts(E0 + 31)));
         r.sup.kill_all();
     }
 
@@ -1394,11 +1542,11 @@ mod tests {
         let mut s = cron("sleep 30", 600);
         r.sup.apply(&[s.clone()], r.at(0.0));
         r.sup.tick(r.at(30.0));
-        assert_eq!(r.state("b/s").state, "running");
+        assert_eq!(r.state("s").state, "running");
         s.enabled = false;
         r.sup.apply(&[s.clone()], r.at(31.0));
         r.until(31.0, |s| s.state == "stopped");
-        let st = r.state("b/s");
+        let st = r.state("s");
         assert_eq!((st.failures, st.next_run_at.clone()), (0, None));
         r.sup.tick(r.at(200.0));
         assert_eq!(r.sup.alive(), 0);
@@ -1406,7 +1554,7 @@ mod tests {
         s.enabled = true;
         r.sup.apply(&[s], r.at(201.0));
         r.sup.tick(r.at(201.0));
-        let st = r.state("b/s");
+        let st = r.state("s");
         assert_eq!(st.state, "scheduled");
         assert_eq!(st.next_run_at, Some(crate::bot::ts(E0 + 210)));
     }
@@ -1420,7 +1568,7 @@ mod tests {
         r.sup.apply(&[svc("s", cmd, "always")], r.at(0.0));
         r.until(0.0, |s| s.state == "running");
         let logs = r.dir.path().join("logs");
-        let path = log_path(&logs, "b", "s");
+        let path = log_path(&logs, "s");
         let deadline = Instant::now() + Duration::from_secs(5);
         while !std::fs::read_to_string(&path).unwrap().contains("line-999")
             && !path.with_extension("log.1").exists()
