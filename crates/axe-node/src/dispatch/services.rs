@@ -905,6 +905,7 @@ mod tests {
             updated_at: String::new(),
             tunnel_id: None,
             tunnel_url: None,
+            labels: Vec::new(),
         }
     }
 

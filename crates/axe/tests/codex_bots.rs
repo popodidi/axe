@@ -306,6 +306,7 @@ fn a_runtime_switch_is_refused_during_a_live_run() {
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
+            labels: Vec::new(),
         },
         now,
     )

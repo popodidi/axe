@@ -28,6 +28,7 @@ fn new_bot(name: &str, project: &str) -> NewBot {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     }
 }
 

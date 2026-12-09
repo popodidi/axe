@@ -42,7 +42,7 @@ pub const STATES: [&str; 5] = ["proposed", "active", "paused", "done", "dropped"
 /// Trajectory event kinds, written with `axe goal record`.
 pub const TRAJECTORY_KINDS: [&str; 5] = ["hypothesis", "test", "verdict", "observation", "note"];
 /// Audit event kinds, written by the server on each change.
-pub const AUDIT_KINDS: [&str; 10] = [
+pub const AUDIT_KINDS: [&str; 11] = [
     "proposed",
     "activated",
     "intent",
@@ -53,6 +53,7 @@ pub const AUDIT_KINDS: [&str; 10] = [
     "state",
     "project",
     "rename",
+    "labels",
 ];
 pub const INTENT_CAP: usize = 16 * 1024;
 pub const RECORD_CAP: usize = 16 * 1024;
@@ -91,6 +92,11 @@ pub struct Goal {
     pub budget_attention_week: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
+    /// What the goal is about (`goals.labels`, in order); a new goal starts
+    /// with its project. Empty from servers that predate goal labels.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub labels: Vec<String>,
     /// Attached bot names.
     #[serde(default)]
     pub bots: Vec<String>,
@@ -123,6 +129,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Goal> {
         budget_attention_week: r.get("budget_attention_week")?,
         created_at: r.get("created_at")?,
         updated_at: r.get("updated_at")?,
+        labels: serde_json::from_str(&r.get::<_, String>("labels")?).unwrap_or_default(),
         bots: bots
             .map(|b| b.split(',').map(str::to_owned).collect())
             .unwrap_or_default(),
@@ -143,7 +150,18 @@ pub fn get(conn: &Connection, name: &str) -> Result<Goal> {
 
 /// Goals, optionally only those a bot is attached to and in one state.
 pub fn list(conn: &Connection, bot_name: Option<&str>, state: Option<&str>) -> Result<Vec<Goal>> {
+    list_labeled(conn, bot_name, state, &[])
+}
+
+/// [`list`], keeping only goals carrying every label in `labels` (AND).
+pub fn list_labeled(
+    conn: &Connection,
+    bot_name: Option<&str>,
+    state: Option<&str>,
+    labels: &[String],
+) -> Result<Vec<Goal>> {
     let mut goals = rows(conn, bot_name, state)?;
+    goals.retain(|g| crate::db::has_labels(&g.labels, labels));
     let now = crate::remote::epoch();
     let spend = Spend::load(conn, now)?;
     for g in &mut goals {
@@ -445,6 +463,9 @@ pub struct NewGoal {
     /// Bots to attach; the proposing bot is always attached.
     #[serde(default)]
     pub bots: Vec<String>,
+    /// Labels after the project, which is always the first ([`Goal::labels`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 /// Creates a `proposed` goal and attaches the proposing bot and `bots`.
@@ -461,6 +482,7 @@ pub fn propose(
         bail!("project must not be empty");
     }
     check_cap("intent", &g.intent, INTENT_CAP)?;
+    let labels = bot::project_first(&g.project, &g.labels)?;
     let deadline = g.deadline.as_deref().map(parse_deadline).transpose()?;
     let cost = g.budget_cost_week.map(check_cost).transpose()?;
     let attention = g.budget_attention_week.map(check_attention).transpose()?;
@@ -488,9 +510,18 @@ pub fn propose(
     let at = ts(now);
     tx.execute(
         "INSERT INTO goals (name, project, state, intent, deadline, budget_cost_week,
-           budget_attention_week, created_at, updated_at)
-         VALUES (?1,?2,'proposed',?3,?4,?5,?6,?7,?7)",
-        params![g.name, g.project, g.intent, deadline, cost, attention, at],
+           budget_attention_week, created_at, updated_at, labels)
+         VALUES (?1,?2,'proposed',?3,?4,?5,?6,?7,?7,?8)",
+        params![
+            g.name,
+            g.project,
+            g.intent,
+            deadline,
+            cost,
+            attention,
+            at,
+            serde_json::to_string(&labels)?
+        ],
     )?;
     let id = tx.last_insert_rowid();
     event(
@@ -501,7 +532,7 @@ pub fn propose(
         None,
         owner,
         &json!({"project":g.project,"deadline":deadline,"budget_cost_week":cost,
-            "budget_attention_week":attention,"bots":bots})
+            "budget_attention_week":attention,"bots":bots,"labels":labels})
         .to_string(),
         &at,
     )?;
@@ -532,6 +563,11 @@ pub struct Edit {
     pub budget_attention_week: Option<String>,
     #[serde(default)]
     pub project: Option<String>,
+    /// Labels to add (after the ones it has) and to remove ([`Goal::labels`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add_labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove_labels: Vec<String>,
 }
 
 fn optional<T>(v: &str, parse: impl Fn(&str) -> Result<T>) -> Result<Option<T>> {
@@ -561,8 +597,12 @@ pub fn edit(
         && e.budget_cost_week.is_none()
         && e.budget_attention_week.is_none()
         && e.project.is_none()
+        && e.add_labels.is_empty()
+        && e.remove_labels.is_empty()
     {
-        bail!("nothing to edit: give --intent-file, --deadline, a budget or --project");
+        bail!(
+            "nothing to edit: give --intent-file, --deadline, a budget, --project, --label or --unlabel"
+        );
     }
     let project = e.project.as_deref().map(str::trim);
     if let Some(p) = project {
@@ -619,6 +659,7 @@ pub fn edit(
         event(&tx, g.id, actor, "deadline", None, owner, &body, &at)?;
         changed = true;
     }
+    let mut labels = g.labels.clone();
     if let Some(new) = project.filter(|p| *p != g.project) {
         tx.execute(
             "UPDATE goals SET project=?1 WHERE id=?2",
@@ -626,7 +667,24 @@ pub fn edit(
         )?;
         let body = format!("why: {why}\n{} -> {new}", g.project);
         event(&tx, g.id, actor, "project", None, owner, &body, &at)?;
+        // The project's label moves with it, as a bot's.
+        if let Some(i) = labels.iter().position(|l| *l == g.project) {
+            let mut moved = labels.clone();
+            if moved.iter().any(|l| l == new) {
+                moved.remove(i);
+            } else {
+                moved[i] = new.to_string();
+            }
+            labels = set_labels(&tx, &g, actor, owner, why, &at, &labels, moved)?;
+        }
         changed = true;
+    }
+    if !e.add_labels.is_empty() || !e.remove_labels.is_empty() {
+        let new = bot::relabel(&labels, &e.add_labels, &e.remove_labels)?;
+        if new != labels {
+            set_labels(&tx, &g, actor, owner, why, &at, &labels, new)?;
+            changed = true;
+        }
     }
     let mut budget = Vec::new();
     if let Some(new) = cost.filter(|c| *c != g.budget_cost_week) {
@@ -661,6 +719,27 @@ pub fn edit(
     }
     tx.commit()?;
     get(conn, name)
+}
+
+/// Writes goal `g`'s labels and their `labels` event; returns them.
+#[allow(clippy::too_many_arguments)]
+fn set_labels(
+    tx: &Transaction,
+    g: &Goal,
+    actor: &Actor,
+    owner: Option<&str>,
+    why: &str,
+    at: &str,
+    old: &[String],
+    new: Vec<String>,
+) -> Result<Vec<String>> {
+    tx.execute(
+        "UPDATE goals SET labels=?1 WHERE id=?2",
+        params![serde_json::to_string(&new)?, g.id],
+    )?;
+    let body = format!("why: {why}\n{}", bot::list_change(old, &new));
+    event(tx, g.id, actor, "labels", None, owner, &body, at)?;
+    Ok(new)
 }
 
 /// Renames a goal (an owner decision). The id, intent, budget, bots,

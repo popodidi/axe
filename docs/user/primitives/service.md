@@ -30,6 +30,7 @@ text.
 | `axe service set NAME --bot B --command CMD --cron "*/5 * * * *"` | A scheduled service (`--timezone`, `--timeout`, `--no-catch-up`) |
 | `axe service set NAME --bot B --command CMD --tunnel PORT` | A long-running service with a [tunnel](tunnel.md) to `127.0.0.1:PORT`, its address in `AXE_TUNNEL_URL` |
 | `axe service list` | Each service's state, restarts, uptime or last run |
+| `axe service set NAME --bot B --command CMD --label web` / `axe service list --all --label web --label ops` | Label a service (`--unlabel` removes; a redeclare keeps them); list only those with every label, or one owner's (`--owner bot:B`) |
 | `axe service log NAME` | The tail of its log, read from the node running it |
 | `axe service stop NAME` / `start NAME` / `rm NAME` | Turn it off or on, or delete it |
 

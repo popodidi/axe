@@ -503,12 +503,13 @@ impl Dispatcher {
             self.runtimes.resolve(&s.agent).map(|r| &r.name) == Some(&rt.name)
                 && agent.resume_cmd.is_some()
         });
-        // Docs attached to the bot (owner `bot:<name>`), its project and global:
+        // Docs attached to the bot (its repos, owner `bot:<name>`, its labels
+        // and global, `context::bot_scopes`):
         // bundles with a prompt part (the bot protocol, a channel) are inlined,
         // everything else is listed.
         let attached = crate::context::resolve_or_empty(
             &self.store.client,
-            &crate::context::bot_scopes(&b.name, &b.project),
+            &crate::context::bot_scopes(b),
             &[],
         );
         // A bot runs in its run folder, like a task, with a worktree of each

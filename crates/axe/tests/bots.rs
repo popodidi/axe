@@ -167,6 +167,7 @@ fn new_bot(name: &str) -> NewBot {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     }
 }
 
@@ -652,8 +653,7 @@ fn the_protocol_and_the_shipped_bundle_build_the_golden_system_prompt() {
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
         "created_at":"x","updated_at":"x"}))
     .unwrap();
-    let res =
-        axe::context::resolve(&store, &axe::context::bot_scopes("golden", "proj"), &[]).unwrap();
+    let res = axe::context::resolve(&store, &axe::context::bot_scopes(&b), &[]).unwrap();
     let system = bot::system_prompt(
         &b,
         &bot::Facts::all_on(),

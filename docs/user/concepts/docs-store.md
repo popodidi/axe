@@ -65,8 +65,11 @@ Each attached skill is written whole into `skills/<name>/` (`SKILL.md` and
 its scripts, references and tests; found through `.claude/skills` and
 `.agents/skills`); each doc is a line in `docs/index.md` whose body loads on
 use with `axe doc show <path>` (`context.rs`, `write_skills`). A bot's system
-prompt lists what is attached to `owner:bot:<name>`, its project and
-`global`; a bot with repos also gets those skills in its run folder. Nothing
+prompt lists what is attached to its repos, `owner:bot:<name>`, each of its
+labels (in order: an earlier label wins a conflict with a later one; a bot
+starts with its project as its label) and `global`; a bot with repos also gets
+those skills in its run folder. `axe context explain --bot <name>` shows what
+it gets and why. Nothing
 attached means nothing changes.
 
 **The axe skill.** [`skills/axe`](../../../skills/axe/SKILL.md) loads into the store

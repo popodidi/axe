@@ -844,6 +844,7 @@ fn add_bot(env: &Env, name: &str) {
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
+            labels: Vec::new(),
         },
         axe::remote::epoch(),
     )

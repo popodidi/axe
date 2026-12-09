@@ -227,6 +227,7 @@ fn a_claim_without_telegram_from_an_older_server_assumes_telegram() {
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
+            labels: Vec::new(),
         },
         remote::epoch(),
     )

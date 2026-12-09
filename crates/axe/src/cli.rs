@@ -438,11 +438,15 @@ pub(crate) enum TaskCmd {
         state: Option<String>,
         #[arg(long)]
         project: Option<String>,
-        /// Tasks with this label (the project counts as a label)
-        #[arg(long)]
-        label: Option<String>,
+        /// Tasks with this label (the project counts as a label); repeat
+        /// or comma-separate for tasks with every one
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
         #[arg(long)]
         owner: Option<String>,
+        /// Tasks working in this repo
+        #[arg(long)]
+        repo: Option<String>,
         #[arg(long)]
         all: bool,
         #[arg(long)]
@@ -651,11 +655,17 @@ pub(crate) enum TaskCmd {
 
 #[derive(Subcommand)]
 enum ContextCmd {
-    /// What a task's run includes from the doc store, from which scope, and
-    /// why (repo > owner > label > global; policy and a repo's own skills
+    /// What a task's (or with --bot, a bot's) run includes from the doc
+    /// store, from which scope, and why (repo > owner > label > global; an
+    /// earlier label wins over a later one; policy and a repo's own skills
     /// are not overridable)
     Explain {
-        id: i64,
+        #[arg(required_unless_present = "bot", conflicts_with = "bot")]
+        id: Option<i64>,
+        /// A bot's runs: its repos, owner:bot:<name>, its labels in order,
+        /// global
+        #[arg(long)]
+        bot: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -2208,13 +2218,27 @@ enum ServiceCmd {
         #[arg(long, value_name = "PORT", conflicts_with = "cron",
             value_parser = clap::value_parser!(u16).range(1..))]
         tunnel: Option<u16>,
+        /// Add labels (repeat or comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+        /// Remove labels (repeat or comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        unlabel: Vec<String>,
         #[arg(long, env = "AXE_BOT")]
         bot: String,
     },
     /// A bot's services with their state (every bot's with --all or no bot)
     List {
-        #[arg(long, env = "AXE_BOT")]
+        #[arg(long, env = "AXE_BOT", conflicts_with = "owner")]
         bot: Option<String>,
+        /// Only this owner's services: bot:<name> (as --bot, over $AXE_BOT)
+        #[arg(long)]
+        owner: Option<String>,
+        /// Only those with this label; repeat or comma-separate for those
+        /// with every one
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+
         #[arg(long)]
         all: bool,
         #[arg(long)]
@@ -2265,6 +2289,9 @@ fn format_service(s: &crate::service::Service) -> String {
     if let Some(url) = &s.tunnel_url {
         line.push_str(&format!("\ttunnel {url}"));
     }
+    if !s.labels.is_empty() {
+        line.push_str(&format!("\tlabels {}", s.labels.join(",")));
+    }
     line
 }
 
@@ -2286,6 +2313,8 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             timeout,
             no_catch_up,
             tunnel,
+            label,
+            unlabel,
             bot,
         } => {
             let schedule = cron.map(|cron| crate::service::Schedule {
@@ -2313,13 +2342,41 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 schedule,
                 tunnel,
             };
-            let s: Service = c.send("PUT", &path(&bot, &name)?, json!({"service": new}))?;
+            let s: Service = c.send(
+                "PUT",
+                &path(&bot, &name)?,
+                json!({"service": new, "label": label, "unlabel": unlabel}),
+            )?;
+            // A server from before service labels ignores the fields.
+            if label.iter().any(|l| !s.labels.contains(l))
+                || unlabel
+                    .iter()
+                    .any(|l| !label.contains(l) && s.labels.contains(l))
+            {
+                anyhow::bail!(
+                    "the server did not apply the label change; it predates service labels"
+                );
+            }
             println!("{}", format_service(&s));
         }
-        ServiceCmd::List { bot, all, json } => {
-            let services: Vec<Service> = match bot.filter(|_| !all) {
-                Some(b) => c.get(&format!("/api/bots/{b}/services"), &[])?,
-                None => c.get("/api/services", &[])?,
+        ServiceCmd::List {
+            bot,
+            owner,
+            label,
+            all,
+            json,
+        } => {
+            let labels = label.join(",");
+            let mut q: Vec<(&str, &str)> = Vec::new();
+            if !labels.is_empty() {
+                q.push(("label", &labels));
+            }
+            if let Some(o) = &owner {
+                q.push(("owner", o));
+            }
+            let services: Vec<Service> = match bot.filter(|_| !all && owner.is_none()) {
+                Some(b) => c.get(&format!("/api/bots/{b}/services"), &q)?,
+                None => c.get("/api/services", &q)?,
             };
             if json {
                 println!("{}", serde_json::to_string_pretty(&services)?);
@@ -2572,7 +2629,18 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
 #[derive(Subcommand)]
 enum RoutineCmd {
     /// Every routine with its schedule and state
-    List,
+    List {
+        /// Only routines whose tasks have this owner (bot:<name> or a person)
+        #[arg(long)]
+        owner: Option<String>,
+        /// Only routines whose tasks have this label (the project counts as
+        /// one); repeat or comma-separate for every one
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+        /// Only routines whose tasks work in this repo
+        #[arg(long)]
+        repo: Option<String>,
+    },
     /// One routine: its template, schedule and state
     Show { id: i64 },
     /// Create a routine from a complete JSON template. Fields: name,
@@ -2642,13 +2710,25 @@ enum NotesCmd {
 #[derive(Subcommand)]
 enum BotCmd {
     /// Create a bot from JSON: name, project, agent (default claude), identity,
-    /// conduct, notes, nudge_after (default 10m)
+    /// conduct, notes, nudge_after (default 10m), labels (after the project,
+    /// which is always the first)
     Add {
         #[arg(long)]
         file: PathBuf,
+        /// Labels after the project, which is always the first (repeat or
+        /// comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
     },
     /// Every bot with its state (archived bots only with --all)
     List {
+        /// Only those with this label; repeat or comma-separate for those
+        /// with every one
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+        /// Only bots working in this repo
+        #[arg(long)]
+        repo: Option<String>,
         #[arg(long)]
         json: bool,
         /// Include archived bots
@@ -2665,7 +2745,7 @@ enum BotCmd {
         #[arg(long, conflicts_with = "json")]
         notes: bool,
     },
-    /// Change identity, conduct, notes, nudge, repos, project, retro,
+    /// Change identity, conduct, notes, nudge, repos, labels, project, retro,
     /// rotation or runtime; each change is recorded with --why
     Set {
         #[arg(env = "AXE_BOT")]
@@ -2683,9 +2763,18 @@ enum BotCmd {
         /// primary once that is healthy. `none` clears it.
         #[arg(long)]
         backup: Option<String>,
-        /// Move the bot to another project (existing subscriptions keep theirs)
+        /// Move the bot to another project (existing subscriptions keep
+        /// theirs; its label moves with it)
         #[arg(long)]
         project: Option<String>,
+        /// Add labels (repeat or comma-separate): its runs get the docs
+        /// attached to each, an earlier label first
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+        /// Remove labels (repeat or comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        unlabel: Vec<String>,
+
         #[arg(long)]
         identity_file: Option<PathBuf>,
         #[arg(long)]
@@ -3418,20 +3507,28 @@ enum AskCmd {
 #[derive(Subcommand)]
 enum GoalCmd {
     /// Propose a goal from JSON: name, project, intent, deadline,
-    /// budget_cost_week, budget_attention_week, bots. The proposing bot
-    /// ($AXE_BOT) is attached
+    /// budget_cost_week, budget_attention_week, bots, labels. The proposing
+    /// bot ($AXE_BOT) is attached
     Add {
         #[arg(long)]
         file: PathBuf,
         /// Owner decision this rests on, needed to attach another bot
         #[arg(long)]
         owner_ref: Option<String>,
+        /// Labels after the project, which is always the first (repeat or
+        /// comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
     },
     /// List goals
     List {
         /// Only goals this bot is attached to
         #[arg(long)]
         bot: Option<String>,
+        /// Only those with this label; repeat or comma-separate for those
+        /// with every one
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
         #[arg(long, value_parser = PossibleValuesParser::new(crate::goal::STATES))]
         state: Option<String>,
         #[arg(long)]
@@ -3453,12 +3550,19 @@ enum GoalCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Change intent, deadline, budget or project (an owner decision); "none" clears a value
+    /// Change intent, deadline, budget, project or labels (an owner
+    /// decision); "none" clears a value
     Set {
         name: String,
-        /// Move the goal to another project
+        /// Move the goal to another project (its label moves with it)
         #[arg(long)]
         project: Option<String>,
+        /// Add labels (repeat or comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+        /// Remove labels (repeat or comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        unlabel: Vec<String>,
         #[arg(long)]
         intent_file: Option<PathBuf>,
         /// YYYY-MM-DD, RFC3339 or +<n>[smhd]
@@ -3562,6 +3666,10 @@ enum GoalCmd {
 
 fn format_goal_line(g: &crate::goal::Goal) -> String {
     let mut s = format!("{}  {}  {}", g.name, g.state, g.project);
+    // Labels other than just the project.
+    if !g.labels.is_empty() && g.labels != [g.project.clone()] {
+        s.push_str(&format!("  labels={}", g.labels.join(",")));
+    }
     s.push_str(&format!(
         "  bots={}",
         if g.bots.is_empty() {
@@ -3808,9 +3916,14 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
         Ok(())
     };
     match command {
-        GoalCmd::Add { file, owner_ref } => {
-            let goal: crate::goal::NewGoal = serde_json::from_str(&read_file(file)?)
+        GoalCmd::Add {
+            file,
+            owner_ref,
+            label,
+        } => {
+            let mut goal: crate::goal::NewGoal = serde_json::from_str(&read_file(file)?)
                 .with_context(|| format!("parse {}", file.display()))?;
+            goal.labels.extend(label.iter().cloned());
             let g: Goal = c.send(
                 "POST",
                 "/api/goals",
@@ -3818,10 +3931,19 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
             )?;
             println!("{}", format_goal_line(&g));
         }
-        GoalCmd::List { bot, state, json } => {
+        GoalCmd::List {
+            bot,
+            label,
+            state,
+            json,
+        } => {
             let mut q: Vec<(&str, &str)> = Vec::new();
             if let Some(b) = bot {
                 q.push(("bot", b));
+            }
+            let labels = label.join(",");
+            if !labels.is_empty() {
+                q.push(("label", &labels));
             }
             if let Some(s) = state {
                 q.push(("state", s));
@@ -3914,6 +4036,8 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
         GoalCmd::Set {
             name,
             project,
+            label,
+            unlabel,
             intent_file,
             deadline,
             budget_cost_week,
@@ -3928,13 +4052,21 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
                 json!({"intent": intent, "deadline": deadline,
                     "budget_cost_week": budget_cost_week,
                     "budget_attention_week": budget_attention_week,
-                    "project": project,
+                    "project": project, "add_labels": label, "remove_labels": unlabel,
                     "why": why, "owner_ref": owner_ref}),
             )?;
             if let Some(p) = project {
                 if g.project != p.trim() {
                     anyhow::bail!("the server did not move the goal; it predates goal projects");
                 }
+            }
+            // A server from before goal labels ignores the fields.
+            if label.iter().any(|l| !g.labels.contains(l))
+                || unlabel
+                    .iter()
+                    .any(|l| !label.contains(l) && g.labels.contains(l))
+            {
+                anyhow::bail!("the server did not apply the label change; it predates goal labels");
             }
             println!("{}", format_goal_line(&g));
         }
@@ -4904,9 +5036,14 @@ fn format_bot(b: &crate::bot::Bot) -> String {
         b.state.clone()
     };
     format!(
-        "name: {}\nproject: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nsession: {}\nlive_run: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}",
+        "name: {}\nproject: {}\nlabels: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nsession: {}\nlive_run: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}",
         b.name,
         b.project,
+        if b.labels.is_empty() {
+            "-".into()
+        } else {
+            b.labels.join(",")
+        },
         match b.repos.as_deref() {
             Some(r) if !r.is_empty() => r.join(","),
             _ => "-".into(),
@@ -5070,14 +5207,28 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
     use crate::bot::{Bot, Event, Inbox, Wake};
     use crate::subscription::Subscription;
     match command {
-        BotCmd::Add { file } => {
-            let b: crate::bot::NewBot = serde_json::from_str(&read_file(file)?)
+        BotCmd::Add { file, label } => {
+            let mut b: crate::bot::NewBot = serde_json::from_str(&read_file(file)?)
                 .with_context(|| format!("parse {}", file.display()))?;
+            b.labels.extend(label.iter().cloned());
             let bot: Bot = c.send("POST", "/api/bots", json!({ "bot": b }))?;
             println!("{}", bot.name);
         }
-        BotCmd::List { json, all } => {
-            let mut bots: Vec<Value> = c.get("/api/bots", &[])?;
+        BotCmd::List {
+            label,
+            repo,
+            json,
+            all,
+        } => {
+            let labels = label.join(",");
+            let mut q: Vec<(&str, &str)> = Vec::new();
+            if !labels.is_empty() {
+                q.push(("label", &labels));
+            }
+            if let Some(r) = repo {
+                q.push(("repo", r));
+            }
+            let mut bots: Vec<Value> = c.get("/api/bots", &q)?;
             let archived = bots.iter().filter(|b| b["archived"] == true).count();
             if !*all {
                 bots.retain(|b| b["archived"] != true);
@@ -5179,6 +5330,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             agent,
             backup,
             project,
+            label,
+            unlabel,
             identity_file,
             conduct_file,
             nudge_after,
@@ -5220,6 +5373,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                     || conduct_file.is_some()
                     || nudge_after.is_some()
                     || repos.is_some()
+                    || !label.is_empty()
+                    || !unlabel.is_empty()
                     || retro_edit.is_some()
                     || rotation_edit.is_some();
                 if !other {
@@ -5231,6 +5386,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 &format!("/api/bots/{name}"),
                 json!({"identity":read(identity_file)?,"conduct":read(conduct_file)?,
                     "nudge_after":nudge_after,"repos":repos,"project":project,
+                    "add_labels":label,"remove_labels":unlabel,
                     "retro":retro_edit,"owner_ref":owner_ref,"rotation":rotation_edit,
                     "agent":agent,"backup":backup,"why":why}),
             )?;
@@ -5278,6 +5434,14 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 if b.project != p.trim() {
                     anyhow::bail!("the server did not move the bot; it predates bot projects");
                 }
+            }
+            // A server from before bot labels ignores the fields.
+            if label.iter().any(|l| !b.labels.contains(l))
+                || unlabel
+                    .iter()
+                    .any(|l| !label.contains(l) && b.labels.contains(l))
+            {
+                anyhow::bail!("the server did not apply the label change; it predates bot labels");
             }
             // A server from before bot repos ignores the field.
             if let Some(r) = repos {
@@ -6190,9 +6354,20 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Blob { command } => run_blob(&client(), command)?,
         Cmd::Doc { command } => run_doc(&client(), command)?,
         Cmd::Context {
-            command: ContextCmd::Explain { id, json },
+            command: ContextCmd::Explain { id, bot, json },
         } => {
             let c = client();
+            if let Some(name) = bot {
+                let b: crate::bot::Bot = c.get(&format!("/api/bots/{name}"), &[])?;
+                let res = crate::context::resolve(&c, &crate::context::bot_scopes(&b), &[])?;
+                if *json {
+                    print_json(&res)?;
+                } else {
+                    print!("{}", crate::context::explain(&res));
+                }
+                return Ok(());
+            }
+            let id = id.expect("clap requires an id without --bot");
             let t: db::Task = c.get(&format!("/api/tasks/{id}"), &[])?;
             // The repos' own skills are read from the run workspace when it is
             // on this machine; without a config only the store is consulted.
@@ -6255,7 +6430,19 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Routine { command } => {
             let c = client();
             let value: Value = match command {
-                RoutineCmd::List => c.get("/api/routines", &[])?,
+                RoutineCmd::List { owner, label, repo } => {
+                    let labels = label.join(",");
+                    let mut q: Vec<(&str, &str)> = Vec::new();
+                    if !labels.is_empty() {
+                        q.push(("label", &labels));
+                    }
+                    for (k, v) in [("owner", owner), ("repo", repo)] {
+                        if let Some(v) = v {
+                            q.push((k, v));
+                        }
+                    }
+                    c.get("/api/routines", &q)?
+                }
                 RoutineCmd::Show { id } => c.get(&format!("/api/routines/{id}"), &[])?,
                 RoutineCmd::Add { file, uses } | RoutineCmd::Set { file, uses, .. } => {
                     let mut template: crate::routine::Template =
@@ -6739,15 +6926,19 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             project,
             label,
             owner,
+            repo,
             all,
             json,
         } => {
+            let labels = label.join(",");
+            let label = (!labels.is_empty()).then_some(labels);
             let mut q: Vec<(&str, &str)> = Vec::new();
             for (k, v) in [
                 ("state", state),
                 ("project", project),
-                ("label", label),
+                ("label", &label),
                 ("owner", owner),
+                ("repo", repo),
             ] {
                 if let Some(v) = v {
                     q.push((k, v));
