@@ -65,7 +65,11 @@ export function bytesPerSecond(n: number): string {
   return `${shown} ${BYTE_UNITS[i]}/s`;
 }
 
-export type Axis = { top: number; label: string; tick: (n: number) => string };
+/**
+ * A rate chart's axis over values per second: its top, its unit label, its
+ * ticks (plain numbers in the unit) and the readout format.
+ */
+export type Axis = { top: number; label: string; tick: (n: number) => string; format: (n: number) => string };
 
 /**
  * A byte chart's axis for a largest value of `max` bytes per second: one
@@ -81,11 +85,31 @@ export function byteAxis(max: number): Axis {
     top: niceMax(max / div) * div,
     label: `${BYTE_UNITS[i]}/s`,
     tick: (n) => String(Number((n / div).toPrecision(3))),
+    format: bytesPerSecond,
   };
 }
 
-/** The requests chart's axis for a largest value of `max` per second. */
-export const requestAxis = (max: number): Axis => ({ top: niceMax(max), label: "Req/s", tick: perSecond });
+/** Request rate units, by how many seconds each covers. */
+const PER = [
+  { unit: "s", secs: 1 },
+  { unit: "min", secs: 60 },
+  { unit: "h", secs: 3600 },
+];
+
+/**
+ * The requests chart's axis for a largest value of `max` per second: per
+ * second, or per minute or hour when the busiest step stays under 0.1 a
+ * second or minute, so the ticks stay short (`0.5`, not `0.005`).
+ */
+export function requestAxis(max: number): Axis {
+  const p = PER.find((u) => max * u.secs >= 0.1) ?? PER[PER.length - 1];
+  return {
+    top: niceMax(max * p.secs) / p.secs,
+    label: `Req/${p.unit}`,
+    tick: (n) => perSecond(n * p.secs),
+    format: (n) => `${perSecond(n * p.secs)}/${p.unit}`,
+  };
+}
 
 /** The largest stacked total of `series` at any point. */
 export const stackMax = (series: { values: number[] }[]): number =>

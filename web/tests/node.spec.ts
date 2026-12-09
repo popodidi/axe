@@ -78,11 +78,14 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(tunnels.getByRole("heading", { name: "Tunnels", level: 2 })).toBeVisible();
     await expect(tunnels).toContainText("3 open now.");
     await expect(tunnels).toContainText("each tunnel keeps its latest 1000 requests");
-    for (const name of ["Open tunnels", "Requests per second", "Ingress", "Egress"])
+    for (const name of ["Open tunnels", "Requests", "Ingress", "Egress"])
       await expect(tunnels.getByRole("figure", { name })).toBeVisible();
     await expect(tunnels.getByRole("table")).toHaveCount(0);
-    const reqs = tunnels.getByRole("figure", { name: "Requests per second" });
+    const reqs = tunnels.getByRole("figure", { name: "Requests", exact: true });
     await expect(reqs).toContainText("averaged per 1 min; stacked by tunnel");
+    await expect(reqs).toContainText("Req/s");
+    // Counts per step are bars, so one busy step among idle ones shows.
+    expect(await reqs.locator("svg[role=group] rect").count()).toBeGreaterThan(100);
     for (const k of ["vite", "p8w2n4c6za", "Other"])
       await expect(reqs.getByRole("list", { name: "Legend" })).toContainText(k);
     const egress = tunnels.getByRole("figure", { name: "Egress" });

@@ -34,6 +34,12 @@
   stroke-linejoin: round;
 }
 
+/* Stacked bars: no separating stroke, so a 2 px bar keeps its color. */
+.bar {
+  fill: currentcolor;
+  fill-opacity: 0.85;
+}
+
 .reference {
   stroke: var(--text-tertiary);
   stroke-width: 1;

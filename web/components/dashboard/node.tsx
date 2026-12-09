@@ -28,11 +28,9 @@ import {
 import { getJson } from "../../lib/store";
 import {
   byteAxis,
-  bytesPerSecond,
   openNow,
   openTop,
   partialNote,
-  perSecond,
   rateSeries,
   requestAxis,
   stackMax,
@@ -182,11 +180,11 @@ function useTunnelStats(base: string, range: NodeRange) {
   return state;
 }
 
-/** Each tunnel chart's metric, title, readout format and axis for its largest value. */
-const TUNNEL_RATES: { metric: Metric; title: string; what: string; format: (n: number) => string; axis: (max: number) => Axis }[] = [
-  { metric: "requests", title: "Requests per second", what: "requests", format: (n) => `${perSecond(n)}/s`, axis: requestAxis },
-  { metric: "bytes_in", title: "Ingress", what: "bytes from browsers to apps", format: bytesPerSecond, axis: byteAxis },
-  { metric: "bytes_out", title: "Egress", what: "bytes from apps to browsers", format: bytesPerSecond, axis: byteAxis },
+/** Each tunnel chart's metric, title, what it counts and its axis for the largest value. */
+const TUNNEL_RATES: { metric: Metric; title: string; what: string; axis: (max: number) => Axis }[] = [
+  { metric: "requests", title: "Requests", what: "requests", axis: requestAxis },
+  { metric: "bytes_in", title: "Ingress", what: "bytes from browsers to apps", axis: byteAxis },
+  { metric: "bytes_out", title: "Egress", what: "bytes from apps to browsers", axis: byteAxis },
 ];
 
 /**
@@ -245,10 +243,10 @@ function Tunnels({ base, range }: { base: string; range: NodeRange }) {
                   step={s.step_seconds}
                   from={s.from}
                   to={s.to}
-                  stacked={series.length > 1}
+                  bars
                   series={series}
                   yMax={axis.top}
-                  format={r.format}
+                  format={axis.format}
                   tick={axis.tick}
                   yLabel={axis.label}
                 />

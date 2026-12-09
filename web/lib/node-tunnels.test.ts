@@ -102,6 +102,14 @@ describe("node tunnels", () => {
     expect([b.label, b.top, b.tick(250)]).toEqual(["B/s", 500, "250"]);
     expect(byteAxis(0)).toMatchObject({ label: "B/s", top: 1 });
     expect(requestAxis(0.7)).toMatchObject({ label: "Req/s", top: 1 });
+    // Sparse use reads per minute or per hour, with short ticks.
+    const perMin = requestAxis(11 / 1800);
+    expect([perMin.label, perMin.top * 60, perMin.tick(perMin.top / 2)]).toEqual(["Req/min", 0.5, "0.25"]);
+    expect(perMin.format(1 / 60)).toBe("1/min");
+    const perHour = requestAxis(1 / 7200);
+    expect([perHour.label, perHour.tick(perHour.top)]).toEqual(["Req/h", "0.5"]);
+    expect(requestAxis(0).label).toBe("Req/h");
+    expect(byteAxis(1536).format(1536)).toBe("1.5 KiB/s");
     expect(stackMax(rateSeries(stats(), "requests"))).toBeCloseTo(0.2);
     expect(stackMax([])).toBe(0);
     expect([openTop(0), openTop(1), openTop(3), openTop(4)]).toEqual([2, 2, 4, 6]);

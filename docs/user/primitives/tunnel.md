@@ -72,9 +72,10 @@ the Tasks view, and the bot page has no Tunnels section.
 `access` (`requests` in the last 24 hours, `last_at`, `last_status`).
 
 Stats › Node has a Tunnels section of charts over the page's range (no list):
-open tunnels (the most open at once per step), requests per second, and
-ingress (browsers to apps) and egress (apps to browsers) in bytes per second,
-stacked by the three busiest tunnels of the range plus Other. A request
+open tunnels (the most open at once per step), then requests (per second,
+or per minute or hour when use is sparse), ingress (browsers to apps) and
+egress (apps to browsers) in bytes per second, as bars per step stacked by
+the three busiest tunnels of the range plus Other. A request
 counts at its start; a WebSocket counts once, at its start, with its whole
 bytes, after it closes. Requests and bytes come from the access log, which
 keeps each tunnel's latest 1000 requests: when a busy tunnel dropped older
