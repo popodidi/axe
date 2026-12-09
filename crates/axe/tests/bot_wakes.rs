@@ -299,3 +299,23 @@ bot_args = ["--system", "{{system_prompt_file}}", "--settings", "{{settings_file
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains(&format!("wake {id} not found")), "{err}");
 }
+
+#[test]
+fn wakes_list_and_claim_in_due_order_across_millisecond_due_times() {
+    let (_d, mut c) = setup();
+    // Due 08:00:01Z, then a message wake due half a second later
+    // (08:00:01.500Z), which sorts first as text.
+    let first = wake(&mut c, T0 + 1, "whole second");
+    c.execute(
+        "INSERT INTO bot_wakes (bot_id, kind, key, body, due_at, created_at, actor)
+         SELECT id, 'message', 'msg:1', '', '2027-01-15T08:00:01.500Z', '2027-01-15T08:00:00Z', 'owner'
+         FROM bots WHERE name='b'",
+        [],
+    )
+    .unwrap();
+    let msg = c.last_insert_rowid();
+    let ids = |w: &[bot::Wake]| w.iter().map(|w| w.id).collect::<Vec<_>>();
+    assert_eq!(ids(&queued(&c)), [first, msg]);
+    let claimed = claim(&mut c, "b", T0 + 2).unwrap();
+    assert_eq!(ids(&claimed.wakes), [first, msg]);
+}
