@@ -68,7 +68,7 @@ path, status, bytes, time, client). The bot page's Profile tab has the same
 list for that bot's own tunnels. With none open they say so; on a server
 with tunnels off the view is not in the navigation, a `/tunnels` link opens
 the Tasks view, and the bot page has no Tunnels section.
-`GET /api/tunnels` gives each tunnel its `service` (`<bot>/<service>`) and
+`GET /api/tunnels` gives each tunnel its `service` (the service's name) and
 `access` (`requests` in the last 24 hours, `last_at`, `last_status`).
 
 ## Example

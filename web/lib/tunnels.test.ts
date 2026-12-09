@@ -9,6 +9,7 @@ import {
   openTunnels,
   ownerText,
   requestText,
+  serviceName,
   targetText,
   type TunnelView,
 } from "./tunnels";
@@ -50,7 +51,7 @@ describe("tunnels", () => {
 
   it("filters by name, id, owner, target and service", () => {
     const rows = [
-      tunnel({ id: "b", name: "web", service: "ops/site" }),
+      tunnel({ id: "b", name: "web", service: "site" }),
       tunnel({ id: "a", name: "api", owner: "task:12", target: "http://devbox:8080" }),
     ];
     const ids = (q: string) => openTunnels(rows, undefined, q).map((t) => t.id);
@@ -89,7 +90,12 @@ describe("tunnels", () => {
     expect(targetText(tunnel())).toBe("127.0.0.1:5173");
     expect(expiryText(tunnel(), NOW)).toBe("in 3h");
     expect(expiryText(tunnel({ expires_at: at(-1) }), NOW)).toBe("expired");
-    expect(expiryText(tunnel({ service: "ops/web" }), NOW)).toBe("with service");
+    expect(expiryText(tunnel({ service: "web" }), NOW)).toBe("with service");
+    expect([serviceName(tunnel({ service: "web" })), serviceName(tunnel({ service: "ops/web" })), serviceName(tunnel())]).toEqual([
+      "web",
+      "web",
+      "",
+    ]);
     expect(accessText(tunnel(), NOW)).toBe("No requests today");
     expect(accessText(tunnel({ access: { requests: 0 } }), NOW)).toBe("No requests today");
     expect(accessText(tunnel({ access: { requests: 1, last_at: at(-300), last_status: 200 } }), NOW)).toBe(

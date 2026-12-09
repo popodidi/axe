@@ -19,6 +19,7 @@ import {
   openTunnels,
   ownerText,
   requestText,
+  serviceName,
   targetText,
   type TunnelDetail,
   type TunnelView,
@@ -102,7 +103,7 @@ export function Tunnels({ base, owner, now }: { base: string; owner: string; now
                     {label(t)}
                   </a>
                   {t.service && (
-                    <div className={styles.sub}>service {t.service.split("/").slice(1).join("/")}</div>
+                    <div className={styles.sub}>service {serviceName(t)}</div>
                   )}
                   <div className={`${styles.sub} ${styles.mono} ${styles.optional}`}>{hostText(t)}</div>
                 </Td>
@@ -185,7 +186,7 @@ export function TunnelList({
                         {label(t)}
                       </button>
                       {t.service && (
-                        <div className={styles.sub}>service {t.service.split("/").slice(1).join("/")}</div>
+                        <div className={styles.sub}>service {serviceName(t)}</div>
                       )}
                       <div className={`${styles.sub} ${styles.mono} ${styles.optional}`}>{hostText(t)}</div>
                     </Td>
@@ -304,7 +305,7 @@ function tunnelFacts(t: TunnelView, now: number): (Fact | false)[] {
       mono: true,
     },
     { label: "Owner", value: ownerText(t.owner) },
-    !!t.service && { label: "Service", value: t.service.split("/").slice(1).join("/") },
+    !!t.service && { label: "Service", value: serviceName(t) },
     { label: "Target", value: targetText(t), mono: true },
     { label: "Node", value: t.node || "—", mono: true },
     { label: "Host header", value: t.host_header === "preserve" ? "browser's host" : "target's host" },
