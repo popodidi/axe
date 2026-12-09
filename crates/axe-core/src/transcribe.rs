@@ -132,7 +132,7 @@ pub fn ack_text(flags: &Value) -> Option<String> {
 }
 
 /// The ack's text when the bot's run started without a transcript
-/// (transcription off on the node, or storing it failed).
+/// (storing it failed).
 pub const NOT_TRANSCRIBED: &str = "Not transcribed.";
 
 /// A speech-to-text engine: 16 kHz mono samples in, text and language out.

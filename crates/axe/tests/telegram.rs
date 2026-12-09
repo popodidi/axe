@@ -2156,12 +2156,12 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
     );
 }
 
-/// Only voice messages get the "Transcribing…" ack; with transcription off
-/// on the node, the run starts without a transcript and the ack says so.
+/// Only voice messages get the "Transcribing…" ack; transcription is always
+/// on, so the node tries it before the run and the ack says when it failed
+/// (the stub has no such file).
 #[test]
-fn voice_ack_is_voice_only_and_says_when_not_transcribed() {
-    let extra = "\n[agents.fake]\ncmd = [\"true\"]\nsession = \"preset\"\nbot_args = []\n\
-                 [defaults]\ntranscribe_voice = false\n";
+fn voice_ack_is_voice_only_and_says_when_transcription_failed() {
+    let extra = "\n[agents.fake]\ncmd = [\"true\"]\nsession = \"preset\"\nbot_args = []\n";
     let rig = Rig::with(extra);
     rig.srv()
         .ok(&["bot", "set", "cos", "--agent", "fake", "--why", "test"]);
@@ -2189,7 +2189,7 @@ fn voice_ack_is_voice_only_and_says_when_not_transcribed() {
     let o = rig.srv().dispatcher(&["--once"], &[]).wait();
     assert!(o.status.success(), "{o:?}");
     assert!(
-        !String::from_utf8_lossy(&o.stderr).contains("transcribing voice"),
+        String::from_utf8_lossy(&o.stderr).contains("transcribing voice"),
         "{o:?}"
     );
     let ack_tg: i64 = rig
@@ -2212,7 +2212,8 @@ fn voice_ack_is_voice_only_and_says_when_not_transcribed() {
     wait_for("the ack edit", 10, || !ack_edits().is_empty());
     let edits = ack_edits();
     assert_eq!(edits.len(), 1, "{edits:?}");
-    assert_eq!(edits[0]["text"], "Not transcribed.");
+    let text = edits[0]["text"].as_str().unwrap_or_default();
+    assert!(text.starts_with("Transcription failed:"), "{edits:?}");
 }
 
 #[test]
