@@ -300,7 +300,7 @@ fn check_name(name: &str) -> std::result::Result<(), String> {
 }
 
 /// A doc's (or folder's) share link: its full page on the web portal at
-/// `web` (`[blobs] public_url`), `<web>/d/<path>`. The one link format for a
+/// `web` (`hosts::Links::doc`), `<web>/d/<path>`. The one link format for a
 /// doc: board `doc:` refs and `axe doc set`/`show` print it.
 pub fn page_url(web: &str, path: &str) -> String {
     format!("{}{}", web.trim_end_matches('/'), page_path(path))

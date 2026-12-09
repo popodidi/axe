@@ -447,23 +447,29 @@ struct Rig {
     cfg: PathBuf,
 }
 
-/// The server's public URL in the rig's config (`[blobs] public_url`).
+/// The portal of a rig with the control plane on ([`Rig::with_domain`]).
 const WEB: &str = "http://axe.example";
+/// The `[server]` table of a rig with the control plane on.
+const DOMAIN: &str = "[server]\ndomain = \"axe.example\"\n";
 
 fn write_config(dir: &Path, api: &str, token_file: &Path) -> PathBuf {
-    write_config_with(dir, api, token_file, "")
+    write_config_with(dir, api, token_file, "", "")
 }
 
-/// `extra` goes into the `[telegram]` table.
-fn write_config_with(dir: &Path, api: &str, token_file: &Path, extra: &str) -> PathBuf {
+/// `server` goes before the `[telegram]` table, `extra` into it.
+fn write_config_with(
+    dir: &Path,
+    api: &str,
+    token_file: &Path,
+    server: &str,
+    extra: &str,
+) -> PathBuf {
     let cfg = format!(
         r#"
 workspace_root = "{ws}"
 log_dir = "{logs}"
 
-[blobs]
-public_url = "{WEB}/"
-
+{server}
 [telegram]
 owner_user_id = {OWNER}
 api_base = "{api}"
@@ -505,11 +511,21 @@ impl Rig {
 
     /// A rig whose `[telegram]` table also has `extra`.
     fn with(extra: &str) -> Rig {
+        Rig::with_parts("", extra)
+    }
+
+    /// A rig with the control plane on: `[server] domain` makes [`WEB`] the
+    /// portal, so Telegram sends portal links and answers `/web`.
+    fn with_domain() -> Rig {
+        Rig::with_parts(DOMAIN, "")
+    }
+
+    fn with_parts(server: &str, extra: &str) -> Rig {
         let dir = tempfile::tempdir().unwrap();
         let stub = Stub::start();
         let token = dir.path().join("tg-token");
         std::fs::write(&token, format!("{TG_TOKEN}\n")).unwrap();
-        let cfg = write_config_with(dir.path(), &stub.url, &token, extra);
+        let cfg = write_config_with(dir.path(), &stub.url, &token, server, extra);
         let mut rig = Rig {
             dir,
             stub,
@@ -3671,10 +3687,10 @@ fn a_new_bots_first_send_gets_a_board_pin() {
     assert_eq!(views.as_array().unwrap().len(), 1);
 }
 
-/// With `[telegram] web_login` on, a goal line links to its web page.
+/// With the control plane on (`[server] domain`), a goal line links to its web page.
 #[test]
 fn active_goals_are_lines_on_the_board() {
-    let rig = Rig::with("web_login = true\n");
+    let rig = Rig::with_domain();
     make_board(&rig);
     let f = rig.dir.path().join("grow.json");
     std::fs::write(&f, json!({"name":"grow","project":"p","bots":["cos"],"intent":"Reach ten users.","budget_cost_week":10}).to_string()).unwrap();
@@ -4661,11 +4677,11 @@ fn post(rig: &Rig, path: &str, body: Value) -> Value {
 }
 
 /// A node sample carried on the admission report is stored, and `/node`
-/// replies with it in HTML without waking the bot (and, with `[telegram]
-/// web_login` on, a link to the web node page).
+/// replies with it in HTML without waking the bot (and, with `[server]
+/// domain` set, a link to the web node page).
 #[test]
 fn node_command_shows_the_reported_sample() {
-    let rig = Rig::with("web_login = true\n");
+    let rig = Rig::with_domain();
     let g = post(
         &rig,
         "/api/dispatcher/register",
@@ -5255,7 +5271,7 @@ fn sealed_forms_go_out_as_a_mini_app_button_and_come_back_as_ciphertext() {
         text.starts_with("<b>API key for a test</b>\nFor "),
         "the purpose leads: {text}"
     );
-    // No portal link to the task without `[telegram] web_login`.
+    // No portal link to the task without `[server] domain`.
     assert!(text.contains("For task 5 · closes in "), "{text}");
     assert!(!text.contains(WEB), "{text}");
     assert!(text.contains("• <b>key</b> · secret · required"), "{text}");
@@ -6464,7 +6480,7 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
 fn sealed_messages_reach_the_owner_as_ciphertext_only() {
     const PASS: &str = "dummy-passphrase-4b7e";
     const SECRET: &str = "dummy-secret-e19a";
-    let rig = Rig::new();
+    let rig = Rig::with_domain();
     rig.srv().ok(&["bot", "pause", "cos"]);
 
     // No reply key yet: refused before any code is minted or sent.
@@ -6677,12 +6693,12 @@ fn a_renamed_bot_keeps_its_telegram_bot_across_a_restart() {
 }
 
 /// `/cost`, `/goals`, `/services` and `/routines` reply in HTML (with links
-/// to the web pages under `[telegram] web_login`), in the gateway like
+/// to the web pages with `[server] domain`), in the gateway like
 /// `/status` (no agent session needed), and neither wake the bot nor change
 /// anything.
 #[test]
 fn read_only_views_reply_without_waking_the_bot() {
-    let rig = Rig::with("web_login = true\n");
+    let rig = Rig::with_domain();
     let before: i64 = rig
         .db()
         .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
@@ -6733,11 +6749,11 @@ fn read_only_views_reply_without_waking_the_bot() {
     assert_eq!(before, after, "read-only commands write no task events");
 }
 
-/// Without `[telegram] web_login` (the default) no owner command, view or
-/// board pin carries a web portal link, though `[blobs] public_url` is set
-/// (owner msg #6155): one gate for them all.
+/// Without `[server] domain` (control plane off) no owner command, view or
+/// board pin carries a web portal link (owner msg #6155): one gate for them
+/// all.
 #[test]
-fn no_portal_links_without_web_login() {
+fn no_portal_links_without_a_domain() {
     let rig = Rig::new();
     make_board(&rig);
     let f = rig.dir.path().join("grow.json");
@@ -6916,7 +6932,7 @@ fn command_menu_lists_the_routed_commands_for_the_owner_only() {
             &json!({"type": "chat_member", "chat_id": GROUP, "user_id": OWNER}),
         ]
     );
-    // `/web` is in the menu only with `[telegram] web_login`
+    // `/web` is in the menu only with `[server] domain`
     // (`the_web_command_is_off_by_default_and_signs_the_owner_in`).
     let expected: Vec<Value> = axe::telegram::OWNER_COMMANDS
         .iter()
@@ -6994,8 +7010,8 @@ fn command_menu_lists_the_routed_commands_for_the_owner_only() {
 }
 
 /// `/web` (task 2133): off by default, it is not in the `/` menu and says
-/// the web portal is not enabled, with no link minted. With `[telegram]
-/// web_login = true` it is in the menu and the owner gets a one-time login
+/// the web portal is not enabled, with no link minted. With `[server]
+/// domain` set it is in the menu and the owner gets a one-time login
 /// link as plain text, with no link preview (Telegram fetching it would use
 /// the code); the link signs in once, and the stored reply leaves it out.
 /// A group gets no link (its other members would see it) and no menu entry.
@@ -7034,7 +7050,7 @@ fn the_web_command_is_off_by_default_and_signs_the_owner_in() {
     drop(rig);
 
     // On: the owner gets a link that signs in once.
-    let rig = Rig::with("web_login = true\n");
+    let rig = Rig::with_domain();
     let names = menu(&rig);
     assert_eq!(names.last().map(String::as_str), Some("web"), "{names:?}");
     assert_eq!(names.len(), axe::telegram::OWNER_COMMANDS.len());

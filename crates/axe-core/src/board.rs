@@ -280,7 +280,8 @@ pub struct ViewEdit {
 
 /// Builds the links of a board.
 pub struct Links<'a> {
-    /// The server's public URL (`[blobs] public_url`).
+    /// The portal's base URL (`hosts::Links::portal`), `None` with no
+    /// `[server] domain`.
     pub web: Option<&'a str>,
     /// A fresh signed link to a blob, when the server has a blob store.
     pub blob: &'a dyn Fn(&str) -> Option<String>,

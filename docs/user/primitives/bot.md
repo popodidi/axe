@@ -120,11 +120,11 @@ and its open [tunnels](tunnel.md)), wakes, runs, events and stats, read-only,
 and a Settings tab for its basics and its Telegram channel; the portal also
 creates bots ([Bots and Telegram from the portal](../guides/bots-from-the-portal.md)).
 Links to the web portal in Telegram (command replies, goal and task links
-on the board pin, a form's task) appear only with the channel option
-`web_links` on (`axe bot channel telegram set BOT --web-links on`, see
-[Telegram](../guides/telegram.md)); off, the default, none do. Blob links
-and sealed form buttons are not portal links. One gate:
-`Gateway::start_channel` in `crates/axe-telegram/src/telegram.rs`.
+on the board pin, a form's task, `/web`) appear only when the control plane
+is on: `[server] domain` set ([configuration](../reference/config.md));
+without it none do. Blob links and sealed form buttons are not portal
+links. One gate: the gateway's portal URL (`Gateway::new` in
+`crates/axe-telegram/src/telegram.rs`).
 While a bot works on an accepted owner message the chat shows Telegram's
 `typing` status, and the owner's private chat also shows a status line
 while the run that message woke is live, until the bot's next message

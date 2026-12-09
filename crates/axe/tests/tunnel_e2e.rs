@@ -1243,7 +1243,6 @@ fn telegram_only_and_disabled_servers_serve_no_tunnels() {
     // And a server with a domain that turns tunnels off.
     for (server, tunnels, portal, host) in [
         ("", "", "127.0.0.1", "t-abc.example"),
-        ("", "enabled = true", "127.0.0.1", "t-abc.example"),
         (
             "domain = \"axe.lan\"",
             "enabled = false",

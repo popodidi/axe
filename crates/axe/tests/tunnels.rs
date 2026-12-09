@@ -106,8 +106,9 @@ fn query(location: &str) -> HashMap<String, String> {
 #[test]
 fn tunnels_are_off_without_a_domain_or_when_disabled() {
     for (cfg, portal) in [
+        // `enabled = true` without a domain no longer loads
+        // (`tunnels_enabled_without_a_domain_fails_to_load`).
         ("", "127.0.0.1"),
-        ("[tunnels]\nenabled = true\n", "127.0.0.1"),
         (
             "[server]\ndomain = \"axe.lan\"\n[tunnels]\nenabled = false\n",
             "axe.lan",

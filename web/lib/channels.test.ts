@@ -9,7 +9,7 @@ const ch = (state: string): Channel => ({
   username: "cos_bot",
   state,
   ops: false,
-  options: { web_links: false, thinking_activity: false },
+  options: { thinking_activity: false },
   chats: [],
   owner_paired: false,
   has_token: true,

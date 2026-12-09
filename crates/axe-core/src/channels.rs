@@ -91,13 +91,11 @@ pub const TOKEN_MISSING: &str = "token missing: replace token";
 /// The `/start` reply when someone else pairs.
 pub const OTHER_OWNER: &str = "This axe already has an owner.";
 
-/// Per-channel options (`channels.options`).
+/// Per-channel options (`channels.options`). Unknown keys are ignored, so
+/// rows written by older servers (with the removed `web_links`: portal links
+/// now follow `[server] domain`) still load.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Options {
-    /// Telegram shows portal links (`/web`, view, goal and task links) when
-    /// the server knows its public URL; the old `[telegram] web_login`.
-    #[serde(default)]
-    pub web_links: bool,
     /// The thinking status line adds the woken run's current activity.
     #[serde(default)]
     pub thinking_activity: bool,
@@ -818,7 +816,7 @@ impl ImportPlan {
         }
         for b in &self.bots {
             out.push_str(&format!(
-                "bot {}{}: {}; chats {:?}; ops {}; web_links {}; thinking_activity {}; token readable {}\n",
+                "bot {}{}: {}; chats {:?}; ops {}; thinking_activity {}; token readable {}\n",
                 b.config,
                 match &b.bot {
                     Some(n) if n != &b.config => format!(" (axe bot {n})"),
@@ -828,8 +826,11 @@ impl ImportPlan {
                 b.action,
                 b.chats,
                 if b.ops { "yes" } else { "no" },
-                if b.options.web_links { "on" } else { "off" },
-                if b.options.thinking_activity { "on" } else { "off" },
+                if b.options.thinking_activity {
+                    "on"
+                } else {
+                    "off"
+                },
                 if b.token_readable { "yes" } else { "no" },
             ));
         }
@@ -873,7 +874,6 @@ pub fn import_plan(conn: &Connection, cfg: &config::Telegram) -> Result<ImportPl
         .clone()
         .or_else(|| cfg.bots.first().map(|b| b.name.clone()));
     let options = Options {
-        web_links: cfg.web_login,
         thinking_activity: cfg.thinking_activity,
     };
     let mut bots = Vec::new();

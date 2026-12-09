@@ -217,7 +217,8 @@ pub struct Config {
 pub struct Tunnels {
     /// Unset: on when `[server] domain` is set. `false` turns tunnels off;
     /// without `[server] domain` they are always off (a Telegram-only
-    /// install has no wildcard host to serve them on).
+    /// install has no wildcard host to serve them on), and `true` without
+    /// it is a config error.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// A new tunnel's life when `axe tunnel add` names no `--ttl`.
@@ -485,20 +486,6 @@ pub struct Blobs {
     /// Largest accepted blob in MiB (default 1024).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_mib: Option<u64>,
-    /// Base URL of the server as a phone reaches it: signed links use it
-    /// (default: the URL the CLI used), and goal pins link to the goal's web
-    /// page under it (no link when unset).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub public_url: Option<String>,
-    /// Base URL of a separate site that serves signed links (`/b/...`), e.g.
-    /// `http://axe-blob.example`: a host that is not a subdomain of the
-    /// server's, so it is a different site for cookies. When set, links use
-    /// it, the server answers only `/b/...` on that host (never a session or
-    /// the API), blob HTML may run inline scripts there in a no-network
-    /// sandbox, and `/b/...` on any other host redirects to it. With
-    /// `[server] domain`, both URLs derive from it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link_url: Option<String>,
     /// File holding the link signing key (default: `link.key` in `dir`,
     /// created on first start). Share it between servers that serve one store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -506,6 +493,13 @@ pub struct Blobs {
     /// Store blob contents in an S3-compatible bucket instead of `dir`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub s3: Option<BlobsS3>,
+    /// Deprecated and ignored: links derive from `[server] domain`
+    /// ([`Config::deprecation_warnings`]).
+    #[serde(default, skip_serializing)]
+    pub public_url: Option<String>,
+    /// Deprecated and ignored, as `public_url`.
+    #[serde(default, skip_serializing)]
+    pub link_url: Option<String>,
 }
 
 /// `[blobs.s3]`: an S3-compatible bucket (AWS S3, MinIO, ...). Requests are
@@ -823,9 +817,14 @@ fn default_otel_prefix() -> String {
 }
 
 /// `[metrics]`: Prometheus `/metrics` settings.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MetricsConfig {
+    /// Serve `/metrics` (default `true`). Off: `/metrics` is 404 and, with
+    /// `[server] domain`, answers only on the portal's hosts like any other
+    /// path. The portal's Stats views read the API and do not need it.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
     /// Projects reported under their own `project` label; every other
     /// project is reported as `other`, so labels stay bounded.
     #[serde(default)]
@@ -962,11 +961,8 @@ pub struct Telegram {
     /// a warning ([`Telegram::warnings`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_url: Option<String>,
-    /// The owner command `/web`: a one-time web portal login link (the one
-    /// `axe web login-link` makes, on `[blobs] public_url`). Off (the
-    /// default): not in the `/` menu, and `/web` says the portal is not
-    /// enabled, for a Telegram-only install. It also gates every other
-    /// portal link Telegram shows (view, goal and task links): off, none.
+    /// Ignored (it was imported as the removed channel option `web_links`):
+    /// Telegram's portal links and `/web` follow `[server] domain`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub web_login: bool,
     /// Ignored: the owner's private chats always show the thinking status
@@ -1239,11 +1235,13 @@ pub struct ServerConfig {
     /// bot of each ready pending task gets one wake naming the cause.
     #[serde(default = "default_pause_wake_seconds")]
     pub pause_wake_seconds: u64,
-    /// The domain `D` the portal answers on (`axe.example`). When set,
-    /// signed blob links live on `b{host_sep}D`, `[blobs] public_url` and
-    /// `link_url` derive from it, and any other `Host` gets 404 (but for
-    /// `/healthz`, `/metrics` and loopback hosts). Unset: every host is the
-    /// portal, as before.
+    /// The domain `D` the portal answers on (`axe.example`, or with a port,
+    /// `localhost:8790`, what `axe mono` sets when unset). It turns the
+    /// control plane on: every external link (portal, doc pages, login
+    /// links, signed blob links on `b{host_sep}D`, tunnels on
+    /// `t-<id>{host_sep}D`) derives from it, and any other `Host` gets 404
+    /// (but for `/healthz`, `/metrics` and loopback hosts). Unset: no such
+    /// links anywhere, no tunnels, and every host is the portal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
     /// `"."` (default: `b.axe.example`) or `"-"` (`b-axe.example`, one
@@ -1260,6 +1258,15 @@ pub struct ServerConfig {
     /// it listens on a non-loopback address with it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_auth: bool,
+}
+
+impl Default for MetricsConfig {
+    fn default() -> Self {
+        MetricsConfig {
+            enabled: true,
+            projects: Vec::new(),
+        }
+    }
 }
 
 impl Default for ServerConfig {
@@ -1456,17 +1463,27 @@ impl Config {
             }
         }
         cfg.validate()?;
-        cfg.derive_urls();
         Ok(cfg)
     }
 
-    /// With `[server] domain`, fills `[blobs] public_url` and `link_url`
-    /// from it (validation has refused values that differ).
-    fn derive_urls(&mut self) {
-        if let Ok(Some(h)) = self.server.hosts() {
-            self.blobs.public_url = Some(h.portal_url());
-            self.blobs.link_url = Some(h.blob_url());
+    // Deprecated keys: warned about for one release, then removed (with
+    // their fields) and refused as unknown keys.
+    /// Keys that still load but do nothing, one line each, for the server
+    /// to print at startup.
+    pub fn deprecation_warnings(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (key, set) in [
+            ("public_url", &self.blobs.public_url),
+            ("link_url", &self.blobs.link_url),
+        ] {
+            if set.is_some() {
+                out.push(format!(
+                    "[blobs] {key} is ignored and will be refused in the next release: \
+                     links derive from [server] domain; remove it"
+                ));
+            }
         }
+        out
     }
 
     /// A bot's agent must be an `[agents.*]` entry whose template has bot
@@ -1501,22 +1518,12 @@ impl Config {
         if let Some(s3) = &self.blobs.s3 {
             s3.validate()?;
         }
-        if let Some(h) = self.server.hosts()? {
-            // One source of truth: the derived URLs, or the same values
-            // written out (`axe config` prints them).
-            for (key, set, want) in [
-                ("public_url", &self.blobs.public_url, h.portal_url()),
-                ("link_url", &self.blobs.link_url, h.blob_url()),
-            ] {
-                if let Some(v) = set {
-                    if v.trim_end_matches('/') != want {
-                        bail!(
-                            "blobs.{key} {v:?} conflicts with server.domain (it would be {want:?}); \
-                             remove blobs.{key}"
-                        );
-                    }
-                }
-            }
+        self.server.hosts()?;
+        if self.tunnels.enabled == Some(true) && self.server.domain.is_none() {
+            bail!(
+                "tunnels.enabled = true needs server.domain (tunnels live on t-<id>{{host_sep}}<domain>); \
+                 set server.domain or remove tunnels.enabled"
+            );
         }
         for (name, r) in &self.repos {
             r.validate().with_context(|| format!("repos.{name}"))?;

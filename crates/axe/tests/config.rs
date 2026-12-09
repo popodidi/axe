@@ -451,34 +451,51 @@ fn blobs_s3_takes_keys_or_a_bearer_token_url() {
     }
 }
 
-/// `[server] domain`, `host_sep` and `scheme` derive `[blobs] public_url`
-/// and `link_url`; configs without them keep their own URLs.
+/// `[server] domain` (with an optional port), `host_sep` and `scheme` are
+/// the one source of every link; the old `[blobs] public_url` and
+/// `link_url` still load for one release, ignored, with a warning.
 #[test]
-fn server_domain_derives_blob_urls() {
-    let urls = |s: &str| {
+fn server_domain_is_the_one_link_source() {
+    let portal = |s: &str| {
         let c = Config::parse(s).unwrap();
-        (c.blobs.public_url, c.blobs.link_url)
+        c.server
+            .hosts()
+            .unwrap()
+            .map(|h| (h.portal_url(), h.blob_url()))
     };
-    let some = |a: &str, b: &str| (Some(a.to_string()), Some(b.to_string()));
+    let some = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
     assert_eq!(
-        urls("[server]\ndomain = \"axe.lan\"\n"),
+        portal("[server]\ndomain = \"axe.lan\"\n"),
         some("http://axe.lan", "http://b.axe.lan")
     );
     assert_eq!(
-        urls("[server]\ndomain = \"u1.axe.example\"\nhost_sep = \"-\"\nscheme = \"https\"\n"),
+        portal("[server]\ndomain = \"u1.axe.example\"\nhost_sep = \"-\"\nscheme = \"https\"\n"),
         some("https://u1.axe.example", "https://b-u1.axe.example")
     );
-    // Legacy: no domain, the URLs as written.
     assert_eq!(
-        urls("[blobs]\npublic_url = \"http://axe.test/\"\nlink_url = \"http://blobs.test\"\n"),
-        some("http://axe.test/", "http://blobs.test")
+        portal("[server]\ndomain = \"localhost:8790\"\n"),
+        some("http://localhost:8790", "http://b.localhost:8790")
     );
-    assert_eq!(urls(""), (None, None));
-    // The same values written out (as `axe config` prints them) parse again.
-    let printed =
-        toml::to_string_pretty(&Config::parse("[server]\ndomain = \"axe.lan\"\n").unwrap())
-            .unwrap();
-    assert_eq!(urls(&printed), some("http://axe.lan", "http://b.axe.lan"));
+    assert_eq!(portal(""), None);
+    // `axe config` prints a config that parses again, without the old keys.
+    let printed = toml::to_string_pretty(
+        &Config::parse("[server]\ndomain = \"axe.lan\"\n[blobs]\npublic_url = \"http://x\"\n")
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!printed.contains("public_url"), "{printed}");
+    assert_eq!(portal(&printed), some("http://axe.lan", "http://b.axe.lan"));
+
+    // Deprecated: they load, do nothing, and say so.
+    let c = Config::parse(
+        "[server]\ndomain = \"axe.lan\"\n[blobs]\npublic_url = \"http://other.lan\"\nlink_url = \"http://axe-blob.lan\"\n",
+    )
+    .unwrap();
+    let w = c.deprecation_warnings();
+    assert_eq!(w.len(), 2, "{w:?}");
+    assert!(w[0].starts_with("[blobs] public_url is ignored"), "{w:?}");
+    assert!(w[1].starts_with("[blobs] link_url is ignored"), "{w:?}");
+    assert!(Config::parse("").unwrap().deprecation_warnings().is_empty());
 
     for bad in [
         "[server]\nhost_sep = \"-\"\n",
@@ -486,11 +503,48 @@ fn server_domain_derives_blob_urls() {
         "[server]\ndomain = \"axe.lan\"\nhost_sep = \"/\"\n",
         "[server]\ndomain = \"axe.lan\"\nscheme = \"ftp\"\n",
         "[server]\ndomain = \"http://axe.lan\"\n",
-        "[server]\ndomain = \"axe.lan:8790\"\n",
-        "[server]\ndomain = \"axe.lan\"\n[blobs]\npublic_url = \"http://other.lan\"\n",
-        "[server]\ndomain = \"axe.lan\"\n[blobs]\nlink_url = \"http://axe-blob.lan\"\n",
-        "[server]\ndomain = \"axe.lan\"\nscheme = \"https\"\n[blobs]\npublic_url = \"http://axe.lan\"\n",
+        "[server]\ndomain = \"axe.lan:0\"\n",
+        "[server]\ndomain = \"axe.lan:8790/x\"\n",
     ] {
         assert!(Config::parse(bad).is_err(), "{bad}");
     }
+}
+
+/// `[tunnels] enabled = true` needs `[server] domain`: a config error, not
+/// a warning; unset or `false` without a domain loads (tunnels off).
+#[test]
+fn tunnels_enabled_without_a_domain_fails_to_load() {
+    let err = Config::parse("[tunnels]\nenabled = true\n").unwrap_err();
+    assert!(
+        format!("{err:#}").contains("needs server.domain"),
+        "{err:#}"
+    );
+    for ok in [
+        "",
+        "[tunnels]\nenabled = false\n",
+        "[server]\ndomain = \"axe.lan\"\n[tunnels]\nenabled = true\n",
+    ] {
+        assert!(Config::parse(ok).is_ok(), "{ok}");
+    }
+    let c = Config::parse("[server]\ndomain = \"axe.lan\"\n").unwrap();
+    assert!(c.tunnels_enabled());
+    assert!(!Config::parse("").unwrap().tunnels_enabled());
+}
+
+/// `[metrics] enabled` defaults to on.
+#[test]
+fn metrics_enabled_defaults_on() {
+    assert!(Config::parse("").unwrap().metrics.enabled);
+    assert!(
+        Config::parse("[metrics]\nprojects = [\"a\"]\n")
+            .unwrap()
+            .metrics
+            .enabled
+    );
+    assert!(
+        !Config::parse("[metrics]\nenabled = false\n")
+            .unwrap()
+            .metrics
+            .enabled
+    );
 }

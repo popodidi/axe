@@ -687,7 +687,7 @@ enum DocCmd {
     Show {
         path: String,
         /// Print only its share link: the full page `<web>/d/<path>`
-        /// (needs the server's `[blobs] public_url`)
+        /// (needs the server's `[server] domain`)
         #[arg(long, conflicts_with_all = ["version", "output", "json"])]
         link: bool,
         /// A past version (default: current)
@@ -835,7 +835,7 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
             let v: Value = c.get_private("/api/docs/file", &q)?;
             if *link {
                 let url = v["url"].as_str().context(
-                    "no share link: the server has no [blobs] public_url (its web address)",
+                    "no share link: the server has no [server] domain (control plane off)",
                 )?;
                 println!("{url}");
                 return Ok(());
@@ -1020,20 +1020,21 @@ enum BlobCmd {
     },
 }
 
-/// Signs a link for `sha`; the URL uses the server's `public_url`, else the
-/// client's server address.
+/// Signs a link for `sha`. Its `url` is on the server's blob site, and null
+/// when the server has no `[server] domain` (control plane off): no link
+/// is guessed from this client's server address.
 fn blob_link(c: &Client, sha: &str, ttl: &str, name: Option<&str>) -> Result<Value> {
     let ttl = crate::bot::parse_duration(ttl)?;
-    let mut v: Value = c.send(
+    c.send(
         "POST",
         &format!("/api/blobs/{sha}/link"),
         json!({"ttl": ttl, "name": name}),
-    )?;
-    if v["url"].is_null() {
-        v["url"] = format!("{}{}", c.base(), v["path"].as_str().unwrap_or("")).into();
-    }
-    Ok(v)
+    )
 }
+
+/// Why a signed link has no URL.
+const NO_LINK_URL: &str =
+    "no link: the server has no [server] domain (control plane off); send the file instead";
 
 fn run_blob(c: &Client, command: &BlobCmd) -> Result<()> {
     match command {
@@ -1056,8 +1057,10 @@ fn run_blob(c: &Client, command: &BlobCmd) -> Result<()> {
                 return print_json(&v);
             }
             println!("{}", v["sha256"].as_str().unwrap_or(""));
-            if let Some(url) = v["link"]["url"].as_str() {
-                println!("{url}");
+            match v["link"]["url"].as_str() {
+                Some(url) => println!("{url}"),
+                None if link.is_some() => eprintln!("{NO_LINK_URL}"),
+                None => {}
             }
         }
         BlobCmd::Show { sha256, output } => {
@@ -1109,7 +1112,7 @@ fn run_blob(c: &Client, command: &BlobCmd) -> Result<()> {
             if *json {
                 return print_json(&v);
             }
-            println!("{}", v["url"].as_str().unwrap_or(""));
+            println!("{}", v["url"].as_str().context(NO_LINK_URL)?);
         }
     }
     Ok(())
@@ -1539,6 +1542,15 @@ fn run_web(c: &Client, command: WebCmd) -> Result<()> {
                 (false, _) => None,
             };
             if bot.is_some() {
+                // No portal address to send: refuse before minting a code.
+                let v: Value = c.get("/api/config", &[])?;
+                if v["config"]["server"]["domain"].is_null() {
+                    anyhow::bail!(
+                        "--tg: the server has no [server] domain (control plane off), so there is no portal link to send"
+                    );
+                }
+            }
+            if bot.is_some() {
                 // Fail before minting a code when there is no reply key.
                 let cfg = Config::load(&config::default_path()?).unwrap_or_default();
                 crate::sealed::ReplyKey::load(&cfg.forms.reply_key_path())?;
@@ -1548,11 +1560,21 @@ fn run_web(c: &Client, command: WebCmd) -> Result<()> {
                 "/api/login-links",
                 json!({"ttl": ttl, "next": next}),
             )?;
-            let url = v["url"].as_str().context("no link")?;
             match bot {
                 None if json => print_json(&v),
                 None => {
-                    println!("{url}");
+                    // Control plane off: only the path, for whoever
+                    // reaches the server some other way (never a guessed
+                    // host).
+                    match v["url"].as_str() {
+                        Some(url) => println!("{url}"),
+                        None => {
+                            println!("{}", v["path"].as_str().context("no link")?);
+                            eprintln!(
+                                "the server has no [server] domain: open this path on its address"
+                            );
+                        }
+                    }
                     eprintln!(
                         "works once, until {}",
                         v["expires_at"].as_str().unwrap_or("?")
@@ -1560,6 +1582,7 @@ fn run_web(c: &Client, command: WebCmd) -> Result<()> {
                     Ok(())
                 }
                 Some(bot) => {
+                    let url = v["url"].as_str().context("no portal link")?;
                     let p = crate::sealed::Payload::Link(url.to_string());
                     let sent = send_sealed(c, &bot, "Sign in to the axe web portal", &p, ttl)?;
                     print_sealed(&sent, json)
@@ -2994,9 +3017,6 @@ enum TelegramChannelCmd {
         /// Make this the ops bot (sends runtime cards and alerts)
         #[arg(long)]
         ops: bool,
-        /// Portal links in Telegram (/web, view and task links)
-        #[arg(long, value_parser = PossibleValuesParser::new(["on", "off"]))]
-        web_links: Option<String>,
         /// The thinking status line also shows the run's current activity
         #[arg(long, value_parser = PossibleValuesParser::new(["on", "off"]))]
         thinking_activity: Option<String>,
@@ -3019,8 +3039,6 @@ enum TelegramChannelCmd {
         /// Make this the ops bot
         #[arg(long)]
         ops: bool,
-        #[arg(long, value_parser = PossibleValuesParser::new(["on", "off"]))]
-        web_links: Option<String>,
         #[arg(long, value_parser = PossibleValuesParser::new(["on", "off"]))]
         thinking_activity: Option<String>,
         /// Stop the poller; the channel and its chats are kept
@@ -4467,8 +4485,7 @@ fn channel_line(ch: &Value) -> String {
     }
     let o = &ch["options"];
     out.push_str(&format!(
-        "; web_links {}; thinking_activity {}",
-        if o["web_links"] == true { "on" } else { "off" },
+        "; thinking_activity {}",
         if o["thinking_activity"] == true {
             "on"
         } else {
@@ -4490,13 +4507,12 @@ fn run_telegram_channel(c: &Client, command: &TelegramChannelCmd) -> Result<()> 
             owner,
             chats,
             ops,
-            web_links,
             thinking_activity,
             take_over,
         } => {
             let token = read_channel_token(token_file.as_deref())?;
             let mut body = json!({"token": token, "ops": ops, "take_over": take_over,
-                "options": {"web_links": on_off(web_links), "thinking_activity": on_off(thinking_activity)}});
+                "options": {"thinking_activity": on_off(thinking_activity)}});
             if let Some(o) = owner {
                 body["owner_user_id"] = json!(o);
                 body["chats"] = json!(chats);
@@ -4553,7 +4569,6 @@ fn run_telegram_channel(c: &Client, command: &TelegramChannelCmd) -> Result<()> 
         TelegramChannelCmd::Set {
             bot,
             ops,
-            web_links,
             thinking_activity,
             disable,
             enable,
@@ -4562,8 +4577,8 @@ fn run_telegram_channel(c: &Client, command: &TelegramChannelCmd) -> Result<()> 
             if *ops {
                 body["ops"] = json!(true);
             }
-            if web_links.is_some() || thinking_activity.is_some() {
-                body["options"] = json!({"web_links": on_off(web_links), "thinking_activity": on_off(thinking_activity)});
+            if thinking_activity.is_some() {
+                body["options"] = json!({"thinking_activity": on_off(thinking_activity)});
             }
             if *disable {
                 body["enabled"] = json!(false);
@@ -6012,6 +6027,7 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
         token_path,
         no_auth: open,
         ready: Some(ready_tx),
+        localhost_domain: loopback,
     };
     let server_stop = Arc::new(AtomicBool::new(false));
     let server = {
@@ -6033,7 +6049,15 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
         }
     };
     let url = mono_url(addr);
-    println!("axe mono: portal at {url}");
+    // On loopback with no `[server] domain` the server takes
+    // `localhost:<port>` (`localhost_domain`): the portal is opened there,
+    // so its sign-in cookie, blob (`b.localhost`) and tunnel
+    // (`t-<id>.localhost`) links all share one host.
+    let portal = match (&cfg.server.domain, loopback) {
+        (None, true) => format!("http://localhost:{}", addr.port()),
+        _ => url.clone(),
+    };
+    println!("axe mono: portal at {portal}");
     let client = Client::at(url.clone(), "dispatcher".into());
     if !open {
         // One sign-in for this browser; `axe web login-link` makes more.
@@ -6327,6 +6351,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     token_path: config::token_path()?,
                     no_auth: *no_auth,
                     ready: None,
+                    localhost_domain: false,
                 },
                 cfg,
                 stop,

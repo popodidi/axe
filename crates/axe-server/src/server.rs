@@ -25,7 +25,7 @@ use crate::db::{self, Actor, Changes, Claim, Filter, NewTask, RunFilter};
 use crate::doc;
 use crate::form;
 use crate::goal;
-use crate::hosts::{HostKind, Hosts};
+use crate::hosts::{HostKind, Hosts, Links};
 use crate::node_metrics;
 use crate::remote;
 use crate::routine;
@@ -62,6 +62,9 @@ pub struct Options {
     /// Gets the bound address once the server accepts connections
     /// (`axe mono` points its node at it).
     pub ready: Option<std::sync::mpsc::Sender<SocketAddr>>,
+    /// With no `[server] domain`, use `localhost:<bound port>` (`axe mono`
+    /// on loopback: `*.localhost` resolves to this machine, RFC 6761).
+    pub localhost_domain: bool,
 }
 
 /// Change counter bumped on every committed database change; SSE streams wait on it.
@@ -117,8 +120,8 @@ struct State {
     blobs: blob::Store,
     /// `[server] domain`'s host model; `None`: every host is the portal.
     hosts: Option<Hosts>,
-    /// The doc store; `None` when it could not open (no `git`).
-    docs: Option<doc::Store>,
+    /// The doc store (startup fails when it cannot open, like the blob store).
+    docs: doc::Store,
     /// Blob references for the store views, cached by doc commit and event.
     refs: crate::blob_refs::Cache,
     /// Sealed forms; open ones kept in `forms.json` next to the db (`form.rs`).
@@ -224,17 +227,12 @@ impl crate::core::Axe for State {
         runtime_retry(self, runtime)
     }
     fn login_link(&self) -> Result<(String, i64)> {
-        let base = self
-            .blobs
-            .public_url
-            .as_deref()
-            .context("no [blobs] public_url: the server does not know its web address")?;
-        Ok(login_link(
-            self,
-            base.trim_end_matches('/'),
-            crate::login::DEFAULT_TTL,
-            None,
-        ))
+        if !self.links().on() {
+            bail!("no [server] domain: this install has no web portal links");
+        }
+        let (path, exp) = login_path(self, crate::login::DEFAULT_TTL, None);
+        let url = self.links().page(&path).context("no portal")?;
+        Ok((url, exp))
     }
     fn blob_link(&self, sha: &str) -> Option<String> {
         // A stable expiry (one to two weeks out, on a week boundary), so a
@@ -242,21 +240,18 @@ impl crate::core::Axe for State {
         const WEEK: i64 = 7 * 86_400;
         let exp = (remote::epoch() / WEEK + 2) * WEEK;
         let path = self.blobs.link_path(sha, None, exp);
-        self.blobs.link_base().map(|base| format!("{base}{path}"))
+        self.links().blob(&path)
     }
 }
 
-/// Mints a one-time login code valid for `ttl` seconds and returns its link
-/// on `base` (landing on `next`, a checked path) with its expiry.
-fn login_link(st: &State, base: &str, ttl: i64, next: Option<&str>) -> (String, i64) {
+/// Mints a one-time login code valid for `ttl` seconds and returns its
+/// portal path (landing on `next`, a checked path) with its expiry.
+fn login_path(st: &State, ttl: i64, next: Option<&str>) -> (String, i64) {
     let now = remote::epoch();
     let code = st.logins.mint(ttl, now);
     let url = match next {
-        Some(n) if n != "/" => format!(
-            "{base}/login?code={code}&next={}",
-            crate::channel::pct_encode(n)
-        ),
-        _ => format!("{base}/login?code={code}"),
+        Some(n) if n != "/" => format!("/login?code={code}&next={}", crate::channel::pct_encode(n)),
+        _ => format!("/login?code={code}"),
     };
     (url, now + ttl)
 }
@@ -560,6 +555,12 @@ impl State {
         self.token.as_deref().filter(|_| !self.no_auth)
     }
 
+    /// Every external link this server hands out ([`Links`]): none
+    /// without `[server] domain`.
+    fn links(&self) -> Links<'_> {
+        Links::new(self.hosts.as_ref())
+    }
+
     fn admission(&self) -> serde_json::Value {
         let report = self.admission.lock().unwrap_or_else(|e| e.into_inner());
         admission::reported(report.as_ref())
@@ -568,7 +569,7 @@ impl State {
 
 /// Binds the API, then runs the node on the calling thread until `stop`
 /// (or, with `once`, until the single pass and its sessions finish).
-pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
+pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
     let token = config::read_token(&opts.token_path)?;
     let addrs: Vec<SocketAddr> = opts
         .listen
@@ -598,11 +599,17 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
     }
     let blobs = blob::Store::open(&cfg.blobs, &opts.db_path).context("open the blob store")?;
     let docs = doc::Store::open(&cfg.docs, &opts.db_path)
-        .map_err(|e| eprintln!("axe server: doc store disabled: {e:#}"))
-        .ok();
+        .context("open the doc store (is git installed?)")?;
+    for w in cfg.deprecation_warnings() {
+        eprintln!("axe server: {w}");
+    }
     let listener =
         TcpListener::bind(&addrs[..]).with_context(|| format!("bind {}", opts.listen))?;
     let local = listener.local_addr()?;
+    if opts.localhost_domain && cfg.server.domain.is_none() {
+        cfg.server.domain = Some(format!("localhost:{}", local.port()));
+    }
+    let hosts = cfg.server.hosts()?;
     println!("axe server listening on http://{local}");
     std::io::stdout().flush()?;
     if no_auth && !loopback {
@@ -642,10 +649,10 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         telegram: Some(Arc::new(Gateway::new(
             &channel_api::api_base(&cfg),
             channel_api::poll_timeout(&cfg),
-            cfg.blobs.public_url.clone(),
+            Links::new(hosts.as_ref()).portal(),
         ))),
         blobs,
-        hosts: cfg.server.hosts()?,
+        hosts,
         docs,
         refs: crate::blob_refs::Cache::default(),
         forms: form::Forms::open(forms_path, remote::epoch()),
@@ -656,11 +663,6 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         tunnel_streams: Streams::default(),
         tunnel_slots: Slots::default(),
     });
-    if cfg.tunnels.enabled == Some(true) && !state.tunnels_on {
-        eprintln!(
-            "axe server: [tunnels] enabled = true needs [server] domain (a wildcard host); tunnels are off"
-        );
-    }
     {
         let st = Arc::clone(&state);
         std::thread::spawn(move || form_loop(&st));
@@ -672,7 +674,7 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         let st = Arc::clone(&state);
         std::thread::spawn(move || housekeeping_loop(&st));
     }
-    if state.docs.is_some() {
+    {
         let st = Arc::clone(&state);
         std::thread::spawn(move || doc_maintain_loop(&st));
     }
@@ -1190,11 +1192,12 @@ fn read_only_operation(req: &Request) -> bool {
 /// message content ([`private_read`]), the store reads ([`store_read`]) and,
 /// from this server's own pages, the owner's control-plane writes
 /// ([`portal_write`]).
-/// `/healthz` and `/metrics` (counters for the scraper) need neither. With
-/// no token configured (loopback only), everything may.
+/// `/healthz` and `/metrics` (counters for the scraper, with `[metrics]
+/// enabled`) need neither. With no token configured (loopback only),
+/// everything may.
 fn allowed(st: &State, req: &Request) -> bool {
     let read = req.method == "GET";
-    if read && matches!(req.path.as_slice(), [p] if p == "healthz" || p == "metrics") {
+    if read && probe_path(st, &req.path) {
         return true;
     }
     if authorized(st, req) {
@@ -1213,6 +1216,16 @@ fn writer(st: &State, req: &Request, who: Who) -> Actor {
         who.actor()
     } else {
         Actor::new("owner")
+    }
+}
+
+/// `/healthz`, and `/metrics` while `[metrics] enabled`: what probes and
+/// scrapers fetch with no credentials and on any `Host`.
+fn probe_path(st: &State, path: &[String]) -> bool {
+    match path {
+        [p] if p == "healthz" => true,
+        [p] if p == "metrics" => st.cfg.metrics.enabled,
+        _ => false,
     }
 }
 
@@ -1359,11 +1372,12 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     let is_link =
         matches!(req.method.as_str(), "GET" | "HEAD") && req.path.first().is_some_and(|p| p == "b");
     // With `[server] domain`, the `Host` picks the site: the portal, the
-    // blob site, or 404. Probes and scrapers (`/healthz`, `/metrics`) reach
-    // the pod by IP, so those two answer on any host.
+    // blob site, or 404. Probes and scrapers (`/healthz`, `/metrics` while
+    // enabled) reach the pod by IP, so those answer on any host. Without
+    // it every host is the portal.
     let host = req.headers.get("host").map(String::as_str);
     let blob_site = match &st.hosts {
-        None => st.blobs.is_link_host(host),
+        None => false,
         Some(h) => match h.classify(host) {
             HostKind::Portal => false,
             HostKind::Blob => true,
@@ -1378,8 +1392,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
                 return tunnel_site(st, h, &mut w, &mut reader, &req, &id, peer, &observe);
             }
             HostKind::Tunnel(_) | HostKind::Unknown
-                if matches!(req.method.as_str(), "GET" | "HEAD")
-                    && matches!(req.path.as_slice(), [p] if p == "healthz" || p == "metrics") =>
+                if matches!(req.method.as_str(), "GET" | "HEAD") && probe_path(st, &req.path) =>
             {
                 false
             }
@@ -1389,7 +1402,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
             }
         },
     };
-    // The blob site (`[blobs] link_url`, or `b{sep}D`) serves signed links
+    // The blob site (`b{sep}D`) serves signed links
     // and nothing else: no API, no sign-in, and it never reads or sets a
     // cookie.
     if blob_site {
@@ -1400,6 +1413,15 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         return Ok(write_response(
             &mut w,
             &error(404, "this host serves only signed blob links"),
+            None,
+        )?);
+    }
+    // `[metrics] enabled = false`: no such route, with or without auth.
+    if req.path == ["metrics"] && !st.cfg.metrics.enabled {
+        observe(404);
+        return Ok(write_response(
+            &mut w,
+            &error(404, "metrics are off ([metrics] enabled = false)"),
             None,
         )?);
     }
@@ -1427,7 +1449,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     }
     if is_link {
         // Links made before the blob site existed keep working there.
-        if let Some((site, _)) = &st.blobs.link_site {
+        if let Some(site) = st.hosts.as_ref().map(Hosts::blob_url) {
             observe(302);
             write_head(
                 &mut w,
@@ -1888,7 +1910,7 @@ fn blob_api(
                 ok(if created { 201 } else { 200 }, &v).map(Some)
             }
             ("GET", ["api", "blobs"]) if req.flag("refs") => {
-                let refs = st.refs.index(st.docs.as_ref(), || st.conn())?;
+                let refs = st.refs.index(Some(&st.docs), || st.conn())?;
                 let mut out = Vec::new();
                 for meta in st.blobs.list()? {
                     let mut v = serde_json::to_value(&meta)?;
@@ -1907,7 +1929,7 @@ fn blob_api(
                 let (sha, name) = match crate::blob_refs::signed_links(url).into_iter().next() {
                     Some(hit) => hit,
                     None => {
-                        let maps = st.refs.link_maps(st.docs.as_ref())?;
+                        let maps = st.refs.link_maps(Some(&st.docs))?;
                         let m = maps
                             .get(&crate::blob_refs::url_key(url))
                             .ok_or_else(|| HttpError(404, "no stored blob for this url".into()))?;
@@ -1968,7 +1990,7 @@ fn blob_api(
                 }
                 let exp = remote::epoch() + b.ttl;
                 let path = st.blobs.link_path(sha, name.as_deref(), exp);
-                let url = st.blobs.link_base().map(|base| format!("{base}{path}"));
+                let url = st.links().blob(&path);
                 let expires_at = time::OffsetDateTime::from_unix_timestamp(exp)?
                     .format(&time::format_description::well_known::Rfc3339)?;
                 ok(
@@ -2013,9 +2035,7 @@ fn file_name_param(n: &str) -> String {
 /// single file to export.
 fn doc_download(st: &State, w: &mut TcpStream, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let result = (|| -> Result<doc::Got> {
-        let docs = st.docs.as_ref().ok_or_else(|| {
-            HttpError(503, "the doc store is disabled (is git installed?)".into())
-        })?;
+        let docs = &st.docs;
         let path = req
             .query("path")
             .ok_or_else(|| HttpError(400, "path is required".into()))?;
@@ -2064,7 +2084,7 @@ fn doc_download(st: &State, w: &mut TcpStream, req: &Request, observe: &dyn Fn(u
 /// `GET /b/<sha>[/<name>]?exp=..&sig=..`: a signed link, readable without the
 /// token until it expires. The blob renders inline in a sandbox, so HTML
 /// cannot act on this server's origin. On a separate blob site
-/// (`[blobs] link_url`) the sandbox also lets scripts run, with an opaque
+/// (`b{sep}D`) the sandbox also lets scripts run, with an opaque
 /// origin, https subresources but no requests of their own (see
 /// [`LINK_SITE_CSP`]); any page may read the bytes (CORS),
 /// as anyone holding the link can.
@@ -2110,7 +2130,7 @@ fn blob_link_get(
                 &format!(
                     "Content-Disposition: inline{file}\r\nX-Content-Type-Options: nosniff\r\n\
                      Content-Security-Policy: {}\r\n",
-                    if st.blobs.link_site.is_some() {
+                    if st.hosts.is_some() {
                         // The dashboard reads previews through a redirect,
                         // so with an opaque `Origin: null`.
                         format!("{LINK_SITE_CSP}\r\nAccess-Control-Allow-Origin: *")
@@ -2241,42 +2261,33 @@ const STORE_TOP_TYPES: usize = 4;
 /// `GET /api/store/stats`: blob totals, recent and by content type, blobs no
 /// task links, and the doc count (`docs` is null when the doc store is off).
 fn store_stats(st: &State) -> Result<Response> {
-    let refs = st.refs.index(st.docs.as_ref(), || st.conn())?;
+    let refs = st.refs.index(Some(&st.docs), || st.conn())?;
     let since = time::OffsetDateTime::now_utc() - time::Duration::days(STORE_RECENT_DAYS);
     let stats = blob::stats(&st.blobs.list()?, since, STORE_TOP_TYPES, |sha| {
         refs.contains_key(sha)
     })?;
     let mut v = serde_json::to_value(&stats)?;
     v["recent_days"] = STORE_RECENT_DAYS.into();
-    v["docs"] = match &st.docs {
-        Some(docs) => {
-            let mut t = blob::Tally::default();
-            for d in docs.list(None)? {
-                t.add(d.size);
-            }
-            serde_json::to_value(t)?
-        }
-        None => serde_json::Value::Null,
-    };
+    let mut t = blob::Tally::default();
+    for d in st.docs.list(None)? {
+        t.add(d.size);
+    }
+    v["docs"] = serde_json::to_value(t)?;
     ok(200, &v)
 }
 
 /// A doc reply with its share link (`url`, the full page,
-/// [`doc::page_url`]) when the server knows its web address (`[blobs]
-/// public_url`).
+/// [`Links::doc`]) when the control plane is on (`[server] domain`).
 fn doc_url(st: &State, mut v: serde_json::Value, path: &str) -> serde_json::Value {
-    if let Some(w) = st.blobs.public_url.as_deref() {
-        v["url"] = doc::page_url(w, path).into();
+    if let Some(url) = st.links().doc(path) {
+        v["url"] = url.into();
     }
     v
 }
 
 /// `/api/docs` routes (the token was checked: doc reads are private too).
 fn doc_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
-    let docs = st
-        .docs
-        .as_ref()
-        .ok_or_else(|| HttpError(503, "the doc store is disabled (is git installed?)".into()))?;
+    let docs = &st.docs;
     let need = |k: &str| {
         req.query(k)
             .ok_or_else(|| anyhow::Error::from(HttpError(400, format!("{k} is required"))))
@@ -2845,19 +2856,14 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             if !(crate::login::MIN_TTL..=crate::login::MAX_TTL).contains(&ttl) {
                 return Err(HttpError(400, "a login link lives 1m to 1h".into()).into());
             }
-            let base = match &st.blobs.public_url {
-                Some(u) => u.trim_end_matches('/').to_string(),
-                None => format!(
-                    "http://{}",
-                    req.headers
-                        .get("host")
-                        .map_or("127.0.0.1:8790", String::as_str)
-                ),
-            };
-            let (url, expires) = login_link(st, &base, ttl, next);
+            // Without `[server] domain` there is no portal address to
+            // name: only the path (`url` null), for whoever reaches the
+            // server some other way.
+            let (path, expires) = login_path(st, ttl, next);
             ok(
                 201,
-                &json!({"url": url, "expires_at": crate::sealed::format_time(expires)}),
+                &json!({"url": st.links().page(&path), "path": path,
+                    "expires_at": crate::sealed::format_time(expires)}),
             )
         }
         ("GET", ["api", "tasks"]) => {
@@ -3305,7 +3311,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 view,
                 req.query("bot").unwrap_or(""),
                 req.query("arg").unwrap_or(""),
-                st.cfg.blobs.public_url.as_deref(),
+                st.links().portal().as_deref(),
             )?;
             ok(200, &json!({"view": view, "text": text}))
         }
@@ -3517,7 +3523,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                     owner_ref: b.owner_ref.as_deref(),
                     dry_run: b.dry_run,
                 },
-                st.docs.as_ref(),
+                Some(&st.docs),
             )?;
             // The server config is not the database's: name what still
             // carries the old name for the owner to edit.
@@ -3538,9 +3544,6 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                     "a server config [[rule]] matches project {name}: change it to {} (and on each node's config)",
                     renamed.to
                 ));
-            }
-            if st.docs.is_none() {
-                warnings.push("the doc store is not open: docs were not moved".to_string());
             }
             ok(200, &json!({"renamed": renamed, "warnings": warnings}))
         }
@@ -4860,17 +4863,15 @@ fn goal_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Respons
 fn bot_renamed(st: &State, actor: &Actor, b: bot::Bot, moved: bot::Renamed) -> serde_json::Value {
     let mut warnings = Vec::new();
     let mut docs = Vec::new();
-    if let Some(store) = &st.docs {
-        let (from, to) = (
-            doc::Scope::Owner(format!("bot:{}", moved.from)),
-            doc::Scope::Owner(format!("bot:{}", moved.to)),
-        );
-        match store.move_scope(&from, &to, &actor.name) {
-            Ok(paths) => docs = paths,
-            Err(e) => warnings.push(format!(
-                "docs attached to {from} were not moved ({e:#}); attach them to {to} by hand"
-            )),
-        }
+    let (from, to) = (
+        doc::Scope::Owner(format!("bot:{}", moved.from)),
+        doc::Scope::Owner(format!("bot:{}", moved.to)),
+    );
+    match st.docs.move_scope(&from, &to, &actor.name) {
+        Ok(paths) => docs = paths,
+        Err(e) => warnings.push(format!(
+            "docs attached to {from} were not moved ({e:#}); attach them to {to} by hand"
+        )),
     }
     let telegram = st
         .telegram
@@ -4886,10 +4887,7 @@ fn archive_notes(st: &State, b: &bot::Bot, actor: &str, text: &str) -> Result<se
     if text.trim().is_empty() {
         return Err(HttpError(400, "nothing to archive: the text is empty".into()).into());
     }
-    let docs = st
-        .docs
-        .as_ref()
-        .ok_or_else(|| HttpError(503, "the doc store is disabled (is git installed?)".into()))?;
+    let docs = &st.docs;
     let path = bot::notes_archive_path(b);
     let entry = bot::notes_archive_entry(&bot::ts(crate::remote::epoch()), actor, text);
     let mut tries = 0;
@@ -5321,7 +5319,7 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
         }
         ("GET", ["api", "bots", name, "board"]) => {
             let since = req.query("since").map(task_id).transpose()?;
-            let b = st.board(name, since, st.blobs.public_url.as_deref())?;
+            let b = st.board(name, since, st.links().portal().as_deref())?;
             ok(200, &b)
         }
         ("GET", ["api", "bots", name, "board", "items"]) => ok(200, &st.board_items(name)?),
@@ -5745,7 +5743,7 @@ fn housekeeping_loop(st: &State) {
 /// start. Its own thread, not `housekeeping_loop`: a repack takes seconds and
 /// must not delay the once-a-second ticks.
 fn doc_maintain_loop(st: &State) {
-    let Some(docs) = &st.docs else { return };
+    let docs = &st.docs;
     while !st.stop.load(Ordering::SeqCst) {
         let started = Instant::now();
         match docs.maintain(false) {

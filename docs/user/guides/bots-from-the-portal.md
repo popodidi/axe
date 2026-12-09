@@ -37,8 +37,7 @@ and opens on its **Settings** tab.
     card turns **Active** by itself. The first account to pair becomes the
     owner of this axe ([Telegram](telegram.md)). **New link** makes another.
   - *Active*: the `@handle`, the owner, the chats, and the options
-    **Ops bot**, **Portal links** (`web_links`) and **Activity line**
-    (`thinking_activity`); **Re-pair**, **Disable**, **Replace token** and
+    **Ops bot** and **Activity line** (`thinking_activity`); **Re-pair**, **Disable**, **Replace token** and
     **Disconnect…** (confirmed; message history stays).
   - *Disabled*: **Enable**, **Replace token**, **Disconnect…**.
   - *Error*: the reason and its one fix: **Replace token** for an

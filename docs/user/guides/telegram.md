@@ -54,7 +54,6 @@ pass `--take-over`, which deletes it so axe can poll).
 | `axe bot channel telegram pair cos` | A new pairing link (new phone, lost chat); same owner check |
 | `axe bot channel telegram set cos --disable` / `--enable` | Stop or start its poller; `--enable` also retries a channel in `error` |
 | `axe bot channel telegram set cos --ops` | Make it the ops bot: it sends runtime cards and alerts for bots with no channel (default: the oldest connected channel) |
-| `axe bot channel telegram set cos --web-links on` | Portal links in Telegram (`/web`, view, goal and task links), when the server knows its public URL (`[blobs] public_url`) |
 | `axe bot channel telegram set cos --thinking-activity on` | The thinking status line adds what the run is doing now (see [bots](../primitives/bot.md)) |
 | `axe bot channel telegram rotate cos --token-file F` | Replace the token of the same Telegram bot; `--new-bot` switches to another Telegram bot, and you pair again |
 | `axe bot channel telegram rm cos` | Disconnect: stop the poller, delete the channel and its token; the message history stays |
@@ -106,8 +105,8 @@ Earlier releases configured Telegram in the server config (`[telegram]`
 with `owner_user_id` and `[[telegram.bot]]` entries). At startup the server
 imports that section once, in one transaction: the owner, then for each
 `[[telegram.bot]]` an `active` channel with its chats, the ops bot
-(`ops_bot`, else the first bot) and the options (`web_login` becomes
-`web_links`, `thinking_activity` stays), its token file's token sealed in
+(`ops_bot`, else the first bot) and the option `thinking_activity`
+(`web_login` is ignored: portal links follow `[server] domain`), its token file's token sealed in
 the database. A bot whose token file is missing is imported as `error`
 ("token missing: replace token"). An entry whose axe bot does not exist
 yet is imported when the bot is created. Each entry is imported only once:
