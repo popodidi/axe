@@ -149,7 +149,9 @@ export const botRows = (stats: AttentionStats) =>
         b.interactions - a.interactions || b.asks - a.asks || a.key.localeCompare(b.key),
     );
 
-export const count = (n: number) => n.toLocaleString("en-US");
+// Shared: `toLocaleString` builds a formatter per call, per heatmap cell (task 3087).
+const countFormat = new Intl.NumberFormat("en-US");
+export const count = (n: number) => countFormat.format(n);
 export const percent = (part: number, whole: number) =>
   whole > 0 ? `${Math.round((part / whole) * 100)}%` : "–";
 

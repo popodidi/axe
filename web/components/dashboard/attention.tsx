@@ -131,6 +131,10 @@ function Budgets({ goals }: { goals: AttentionStats["goals"] }) {
   );
 }
 
+// Stable props, so the memoized heatmaps skip the dashboard's every-second render.
+const INTERACTIONS: [string, string] = ["interaction", "interactions"];
+const RUNS: [string, string] = ["run", "runs"];
+
 /** When activity happens: the last two weeks by local hour, whatever the period. */
 function ByHour({ heatmap }: { heatmap: AttentionHeatmap }) {
   const subtitle = `Last ${HEATMAP_DAYS} days, hours in ${timeZone()}`;
@@ -144,7 +148,7 @@ function ByHour({ heatmap }: { heatmap: AttentionHeatmap }) {
             subtitle={subtitle}
             days={heatmap.days}
             grid={heatmap.owner}
-            unit={["interaction", "interactions"]}
+            unit={INTERACTIONS}
             slot={0}
           />
         </Panel>
@@ -154,7 +158,7 @@ function ByHour({ heatmap }: { heatmap: AttentionHeatmap }) {
             subtitle={`${subtitle}; task and bot runs`}
             days={heatmap.days}
             grid={heatmap.runs}
-            unit={["run", "runs"]}
+            unit={RUNS}
             slot={1}
           />
         </Panel>

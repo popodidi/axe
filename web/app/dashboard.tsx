@@ -208,7 +208,9 @@ export default function Dashboard() {
   }, [base, live]);
   const searchRef = useRef<HTMLInputElement>(null);
   const prefix = useRef(0);
-  const reload = useRef<() => void>(() => {});
+  /** Reloads the open view; `full` also refetches a list the view only
+   * snapshots (Delivery's task list). */
+  const reload = useRef<(full?: boolean) => void>(() => {});
   // Back/Forward restores geometry without animating the detail pane.
   useEffect(() => {
     userNavigation = false;
@@ -248,10 +250,16 @@ export default function Dashboard() {
   const statsSection = view === "stats" ? statsTab(p) : null;
   const tasksNeeded =
     !!selected || !(tasklessViews.includes(view) || tasklessTabs.includes(statsSection || ""));
+  // Delivery reads the list once per snapshot (its Refresh button), so a
+  // server change there does not refetch it: about one a second on hlab, each
+  // megabytes the report ignored (task 3087).
+  const tasksLive = !!selected || statsSection !== "delivery";
   useEffect(() => {
     let disposed = false;
     let busy = false;
     let again = false;
+    // The first load fetches the list wherever it is needed.
+    let listDue = true;
     const controller = new AbortController();
     async function get<T>(path: string): Promise<T> {
       const r = await fetch(base + path, { signal: controller.signal });
@@ -265,7 +273,8 @@ export default function Dashboard() {
       }
       busy = true;
       try {
-        if (tasksNeeded) {
+        if (tasksNeeded && (tasksLive || listDue)) {
+          listDue = false;
           const tasks = await get<Task[]>("/api/tasks?all=1");
           if (!disposed) {
             setData({
@@ -302,7 +311,8 @@ export default function Dashboard() {
       }
     }
     void load();
-    reload.current = () => {
+    reload.current = (full = false) => {
+      if (full) listDue = true;
       setRevision((n) => n + 1);
       void load();
     };
@@ -310,7 +320,7 @@ export default function Dashboard() {
       disposed = true;
       controller.abort();
     };
-  }, [base, selected, tasksNeeded]);
+  }, [base, selected, tasksNeeded, tasksLive]);
   // Server changes: one stream shared by this browser's visible tabs, none in
   // a hidden tab (`shared-stream.ts`, task 2301). Polls while it is down.
   useEffect(() => {
@@ -830,7 +840,7 @@ export default function Dashboard() {
                 icon
                 aria-label="Refresh now"
                 title="Refresh now"
-                onClick={() => reload.current()}
+                onClick={() => reload.current(true)}
               >
                 <svg aria-hidden viewBox="0 0 16 16" className={styles.footIcon}>
                   <path d="M13 8a5 5 0 1 1-1.46-3.54" />
@@ -1095,6 +1105,7 @@ export default function Dashboard() {
             ) : view === "stats" ? (
               <Stats
                 tasks={data.tasks}
+                onRefresh={() => reload.current(true)}
                 base={base}
                 params={p}
                 onRange={(patch) => update(patch)}

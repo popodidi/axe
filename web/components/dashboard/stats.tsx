@@ -126,12 +126,15 @@ const subtitles: Record<string, string> = {
 // One-page report: the header filters control everything below it.
 export function Stats({
   tasks,
+  onRefresh,
   base,
   params: raw,
   onRange,
   onOpenCluster,
 }: {
   tasks: Task[];
+  /** Refetches `tasks`, which the dashboard does not on server changes here. */
+  onRefresh: () => void;
   base: string;
   params: URLSearchParams;
   onRange: (patch: Record<string, string | null>) => void;
@@ -143,6 +146,13 @@ export function Stats({
   params.delete("q");
   const [split, setSplit] = useState("none");
   const [snapshot, setSnapshot] = useState(() => ({ tasks, at: Date.now() }));
+  // Refresh asks for a new list (the one shown when pressed is kept here)
+  // and snapshots it, as of the press, once it arrives.
+  const [refresh, setRefresh] = useState<{ from: Task[]; at: number } | null>(null);
+  if (refresh && tasks !== refresh.from) {
+    setRefresh(null);
+    setSnapshot({ tasks, at: refresh.at });
+  }
   const [result, setResult] = useState<{
     key: string;
     history: History;
@@ -248,7 +258,8 @@ export function Stats({
           <Button
             onClick={() => {
               setError(null);
-              setSnapshot({ tasks, at: Date.now() });
+              setRefresh({ from: tasks, at: Date.now() });
+              onRefresh();
             }}
           >
             Refresh history
