@@ -50,7 +50,10 @@
   overflow-wrap: anywhere;
 }
 
-.path {
+/* Mono cells (paths, targets, node ids) wrap instead of widening the table
+   past its pane: the table's mono cells are nowrap. */
+td.wrap {
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 

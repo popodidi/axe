@@ -49,6 +49,7 @@ function tunnels(): Record<string, unknown>[] {
       owner: "task:12",
       created_by: "agent",
       target: "http://devbox.lan:8080",
+      node: "9bdededb-e942-4ba2-9821-1e0082f2832b",
       url: "http://t-zz11yy22xx.axe.lan/",
       access: { requests: 3, last_at: iso(-3000) },
     }),
@@ -101,6 +102,7 @@ async function mockTunnelsView(page: Page) {
         ...rest,
         events: [],
         requests: [
+          req({ at: iso(-3400), path: "/assets/20261209-tvc-poc-phase1-walkthrough-turnkey-readback.html" }),
           req({ at: iso(-3300), path: "/index.html" }),
           req({ at: iso(-3200), path: "/missing", status: 404, bytes_out: 120 }),
           req({ at: iso(-3000), path: "/", status: 101, websocket: true, duration_ms: 180_000 }),
@@ -191,12 +193,19 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
       "http://t-zz11yy22xx.axe.lan/",
     );
     const log = pane.getByRole("region", { name: "Recent access" });
-    await expect(log.locator("tbody tr")).toHaveCount(3);
+    await expect(log.locator("tbody tr")).toHaveCount(4);
     // Newest first.
     await expect(log.locator("tbody tr").first()).toContainText("WS /");
     await expect(log.locator("tbody tr").nth(1)).toContainText("GET /missing");
     await expect(log.locator("tbody tr").nth(1)).toContainText("404");
-    await expect(log.locator("tbody tr").last()).toContainText("GET /index.html");
+    await expect(log.locator("tbody tr").nth(2)).toContainText("GET /index.html");
+    // Long paths wrap: the Status column stays inside the pane (no
+    // sideways scroll), at phone width too.
+    const paneBox = (await pane.boundingBox())!;
+    for (const cell of await log.locator('td[data-label="Status"]').all()) {
+      const box = (await cell.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(paneBox.x + paneBox.width + 1);
+    }
     // Read-only: the pane's only button closes it; no CLI hints.
     await expect(pane.getByRole("button")).toHaveCount(1);
     await expect(pane).not.toContainText("axe tunnel");

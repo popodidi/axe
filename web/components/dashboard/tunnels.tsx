@@ -107,7 +107,7 @@ export function Tunnels({ base, owner, now }: { base: string; owner: string; now
                   )}
                   <div className={`${styles.sub} ${styles.mono} ${styles.optional}`}>{hostText(t)}</div>
                 </Td>
-                <Td mono className={styles.optional}>
+                <Td mono className={`${styles.wrap} ${styles.optional}`}>
                   {targetText(t)}
                   {t.node && <div className={styles.sub}>node {t.node}</div>}
                 </Td>
@@ -191,7 +191,7 @@ export function TunnelList({
                       <div className={`${styles.sub} ${styles.mono} ${styles.optional}`}>{hostText(t)}</div>
                     </Td>
                     <Td data-label="Owner">{ownerText(t.owner)}</Td>
-                    <Td data-label="Target" mono className={styles.optional}>
+                    <Td data-label="Target" mono className={`${styles.wrap} ${styles.optional}`}>
                       {targetText(t)}
                       {t.node && <div className={styles.sub}>node {t.node}</div>}
                     </Td>
@@ -352,7 +352,7 @@ function AccessLog({ detail, now }: { detail: TunnelDetail | null; now: number }
                   <Td data-label="When" title={time(r.at)}>
                     {Number.isFinite(at) ? ago(now - Math.floor(at / 1000)) : r.at}
                   </Td>
-                  <Td data-label="Request" mono className={styles.path}>
+                  <Td data-label="Request" mono className={styles.wrap}>
                     {requestText(r)}
                     <div className={styles.sub}>
                       {r.who} · {r.client_ip}
