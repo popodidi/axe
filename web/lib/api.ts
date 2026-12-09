@@ -569,6 +569,12 @@ requests: number,
  */
 last_at?: string, last_status?: number, };
 
+export type TunnelRequest = { at: string, method: string, path: string, status: number, bytes_in: number, bytes_out: number, duration_ms: number, 
+/**
+ * How the browser got in: `owner` (the portal hand-off).
+ */
+who: string, client_ip: string, websocket: boolean, };
+
 export type ServerVersion = { 
 /**
  * What `axe --version` prints: the crate version, plus the short commit

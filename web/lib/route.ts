@@ -13,7 +13,7 @@ import { costFilters } from "./cost";
 // view's own and the `shared` ones, so another view's state or an unknown
 // parameter is dropped (`routeUrl`), and switching views starts the target
 // view clean (`navigate`).
-export const views = ["tasks", "routines", "services", "bots", "goals", "store", "stats", "settings"];
+export const views = ["tasks", "routines", "services", "tunnels", "bots", "goals", "store", "stats", "settings"];
 /** Stats' inner tabs (`section`, the `/stats/<tab>` path segment); the first,
  * the task delivery report, is the default and has no segment. */
 export const statsTabs = ["delivery", "cost", "attention", "node"];
@@ -44,6 +44,7 @@ export const pathParams: Record<string, string> = {
   tasks: "task",
   routines: "routine",
   services: "service",
+  tunnels: "tunnel",
   bots: "bot",
   goals: "goal",
   stats: "section",
@@ -60,6 +61,7 @@ export const viewParams: Record<string, string[]> = {
   tasks: [...stacked, "q", "project", "state", "sort", "page", "focus"],
   routines: [...stacked, "routine", "q", "project", "status"],
   services: [...stacked, "service", "q", "sstate"],
+  tunnels: [...scroll, "tunnel", "q"],
   // `tab` is also the bot pane's tab; `days` its activity range.
   bots: [...stacked, "bot", "botrun", "days", "q", "project"],
   goals: [...stacked, "goal", "q", "project", "goalstate"],

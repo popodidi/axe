@@ -10,6 +10,7 @@ describe("route", () => {
     expect(routeParams(at("/bots/tn-cos")).get("bot")).toBe("tn-cos");
     expect(routeParams(at("/services/trader%2Ffeed")).get("service")).toBe("trader/feed");
     expect(routeParams(at("/stats/cost?days=30")).get("section")).toBe("cost");
+    expect(routeParams(at("/tunnels/k3x9q2m7pa")).get("tunnel")).toBe("k3x9q2m7pa");
     // A task stacked over an item stays a query parameter.
     const p = routeParams(at("/goals/grow?task=3"));
     expect([p.get("view"), p.get("goal"), p.get("task")]).toEqual(["goals", "grow", "3"]);
@@ -20,6 +21,7 @@ describe("route", () => {
     expect(url("view=bots&bot=a b&tab=board")).toBe("/bots/a%20b?tab=board");
     expect(url("view=services&service=trader/feed")).toBe("/services/trader%2Ffeed");
     expect(url("view=routines&routine=9&task=3")).toBe("/routines/9?task=3");
+    expect(url("view=tunnels&tunnel=k3x9q2m7pa&q=web&state=all")).toBe("/tunnels/k3x9q2m7pa?q=web");
     expect(url("view=store&doc=a/b.md")).toBe("/store?doc=a%2Fb.md");
     expect(url("view=stats&section=cost")).toBe("/stats/cost");
     expect(url("view=stats&section=delivery")).toBe("/stats");

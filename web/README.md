@@ -1,7 +1,7 @@
 # axe web dashboard
 
 Next.js / TypeScript dashboard for an axe server: Tasks, Routines,
-Services, Bots, Goals, Store, Stats (Delivery, Cost, Attention and Node
+Services, Tunnels (only with tunnels on), Bots, Goals, Store, Stats (Delivery, Cost, Attention and Node
 tabs) and Settings (get-started checklist, Runtimes, Owner) views; on a phone
 the views are one menu
 over the server's GET API. All data stays in the server and the browser keeps

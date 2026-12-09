@@ -3293,10 +3293,12 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             200,
             &remote::reconcile(&st.conn(), &req.json::<serde_json::Value>()?)?,
         ),
-        ("POST", ["api", "dispatcher", "register"]) => ok(
-            200,
-            &remote::register(&st.conn(), &req.json::<serde_json::Value>()?)?,
-        ),
+        ("POST", ["api", "dispatcher", "register"]) => {
+            let mut v = remote::register(&st.conn(), &req.json::<serde_json::Value>()?)?;
+            // What the node gates its prompts on (`bot::ServerInfo`).
+            v["server"] = json!({"portal_url": st.links().portal(), "tunnels": st.tunnels_on});
+            ok(200, &v)
+        }
         ("POST", ["api", "dispatcher", "operation"]) => ok(
             200,
             &remote::operation(&st.conn(), &req.json::<serde_json::Value>()?)?,

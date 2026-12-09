@@ -61,6 +61,7 @@ import {
   useSetup,
 } from "../lib/setup";
 import { ServiceList, ServicePane, useServices } from "../components/dashboard/services";
+import { TunnelList, TunnelPane, useTunnels } from "../components/dashboard/tunnels";
 import { serviceStates } from "../lib/services";
 import { Cost } from "../components/dashboard/cost";
 import { Attention } from "../components/dashboard/attention";
@@ -107,12 +108,12 @@ const host = (base: string) => {
     return base;
   }
 };
-const labels = ["Tasks", "Routines", "Services", "Bots", "Goals", "Store", "Stats", "Settings"];
+const labels = ["Tasks", "Routines", "Services", "Tunnels", "Bots", "Goals", "Store", "Stats", "Settings"];
 // Stats' inner tabs (lib/route.ts `statsTabs`): the delivery report, then
 // the former Cost, Attention and Node views (task 3033).
 const statsLabels = ["Delivery", "Cost", "Attention", "Node"];
 // Views (and Stats tabs) that never read the full task list.
-const tasklessViews = ["store", "settings"];
+const tasklessViews = ["store", "settings", "tunnels"];
 const tasklessTabs = ["cost", "attention", "node"];
 // The current view's name: its label, or a Stats tab's past the first.
 function viewLabel(p: URLSearchParams) {
@@ -129,12 +130,13 @@ function setTabTitle(label: string, item: string | null) {
 // "g c", "g a" and "g d" (the former Cost, Attention and Node views) open
 // their Stats tab, and "g u" (the former Runtimes view) Settings' Runtimes
 // section.
-const keys = ["t", "r", "n", "b", "o", "e", "s", "p"];
+const keys = ["t", "r", "n", "l", "b", "o", "e", "s", "p"];
 // The list views whose selected item opens in the item pane, by the URL
 // parameter that names it; the list row id is `<param>-<key>`.
 const itemParams: Record<string, string> = {
   routines: "routine",
   services: "service",
+  tunnels: "tunnel",
   bots: "bot",
   goals: "goal",
 };
@@ -470,11 +472,24 @@ export default function Dashboard() {
   // item opens in the item pane beside it; a task may stack on its right.
   const itemParam = itemParams[view] || null;
   const itemKey = itemParam ? p.get(itemParam) : null;
-  // The open task's title, else the open service, bot or goal by name (a
-  // routine's key is only its id).
+  // Tunnels: the view polls them; every other view loads them once to know
+  // whether the server has them on (the nav hides the view when it is off,
+  // and a Tunnels link falls back to the default view).
+  const tunnels = useTunnels(base, view === "tunnels");
+  const tunnelsOff = useRef(false);
+  useEffect(() => {
+    tunnelsOff.current = tunnels.off;
+    if (view === "tunnels" && tunnels.off) update({ view: "tasks" }, true);
+  }, [view, tunnels.off, update]);
+  // The open task's title, else the open service, tunnel, bot or goal by
+  // name (a routine's key is only its id).
   const tabItem =
     (selected && detail?.task.id === Number(selected) ? detail.task.title : null) ||
-    (view === "routines" ? null : itemKey);
+    (view === "routines"
+      ? null
+      : view === "tunnels"
+        ? (tunnels.rows?.find((t) => t.id === itemKey)?.name ?? itemKey)
+        : itemKey);
   const label = viewLabel(p);
   useEffect(() => setTabTitle(label, tabItem), [label, tabItem]);
   const routines = useRoutines(base, view === "routines");
@@ -573,11 +588,12 @@ export default function Dashboard() {
           p: "settings",
           r: "routines",
           n: "services",
+          l: "tunnels",
           b: "bots",
           o: "goals",
           e: "store",
         };
-        if (v[e.key]) {
+        if (v[e.key] && !(v[e.key] === "tunnels" && tunnelsOff.current)) {
           update({ view: v[e.key], task: null, focus: null, page: null, routine: null, service: null, bot: null, goal: null, cluster: null, clabel: null });
           prefix.current = 0;
           return;
@@ -773,7 +789,7 @@ export default function Dashboard() {
           </svg>
         </Button>
         <nav id="app-views" className={styles.navList} data-open={menu} aria-label="Views">
-          {views.map((v, i) => (
+          {views.map((v, i) => v === "tunnels" && (tunnels.off || (!tunnels.rows && view !== v)) ? null : (
             <Button
               key={v}
               variant="nav"
@@ -894,12 +910,12 @@ export default function Dashboard() {
                 id="list-search"
                 ref={searchRef}
                 className={styles.search}
-                aria-label={`Search ${["routines", "services", "bots", "goals"].includes(view) ? view : "tasks"}`}
-                placeholder={`Search ${["routines", "services", "bots", "goals"].includes(view) ? view : "tasks"}…  /`}
+                aria-label={`Search ${["routines", "services", "tunnels", "bots", "goals"].includes(view) ? view : "tasks"}`}
+                placeholder={`Search ${["routines", "services", "tunnels", "bots", "goals"].includes(view) ? view : "tasks"}…  /`}
                 value={p.get("q") || ""}
                 onChange={(e) => changeFilter("q", e.target.value)}
               />
-              {(view === "tasks" ? ["project", "state"] : view === "services" ? [] : ["project"]).map(
+              {(view === "tasks" ? ["project", "state"] : view === "services" || view === "tunnels" ? [] : ["project"]).map(
                 (k) => (
                   <Filter
                     key={k}
@@ -1039,6 +1055,14 @@ export default function Dashboard() {
                 now={now}
                 onOpen={openItem}
                 onOpenRoutines={() => update({ view: "routines", service: null })}
+                onClearFilters={clearFilters}
+              />
+            ) : view === "tunnels" ? (
+              <TunnelList
+                state={tunnels}
+                params={p}
+                now={now}
+                onOpen={openItem}
                 onClearFilters={clearFilters}
               />
             ) : view === "store" ? (
@@ -1227,6 +1251,15 @@ export default function Dashboard() {
               base={base}
               id={itemKey}
               state={services}
+              now={now}
+              onClose={closeItem}
+            />
+          ) : itemKey && view === "tunnels" ? (
+            <TunnelPane
+              key={base + itemKey}
+              base={base}
+              id={itemKey}
+              state={tunnels}
               now={now}
               onClose={closeItem}
             />

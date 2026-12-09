@@ -441,7 +441,7 @@ fn rebuild(c: &Client, cfg: &Config, loaded: Loaded, dir: &Path) -> Result<()> {
         Loaded::Task(t) => {
             let store = Cached::new(c);
             let repos = t.repos.clone().unwrap_or_default();
-            run_workspace::build_task(cfg, &t, &repos, Some(&store), dir, Mode::Local, None)?
+            run_workspace::build_task(cfg, &t, &repos, Some(&store), dir, Mode::Local, None, None)?
         }
         Loaded::Bot(b) => {
             let scopes = context::bot_scopes(&b);
@@ -466,8 +466,12 @@ fn rebuild(c: &Client, cfg: &Config, loaded: Loaded, dir: &Path) -> Result<()> {
                 }
             }
             std::fs::create_dir_all(dir.join(".axe"))?;
-            let system = crate::bot::system_prompt(&b, &context::bot_prompt_parts(&attached))
-                + &context::prompt_section(&attached);
+            // For reference only: the whole protocol, as for a bot with
+            // every feature on.
+            let facts = crate::bot::Facts::all_on();
+            let system =
+                crate::bot::system_prompt(&b, &facts, &context::bot_prompt_parts(&attached))
+                    + &context::prompt_section(&attached);
             std::fs::write(dir.join(".axe/system.md"), system)?;
             built
         }

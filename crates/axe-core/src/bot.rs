@@ -1924,6 +1924,19 @@ pub struct Claimed {
     /// The bot's open cards, listed when a wake carries an owner message.
     #[serde(default)]
     pub open_cards: Vec<OpenCard>,
+    /// The bot has an active Telegram channel. Servers that predate it send
+    /// none: assume it has (the full prompt, as before).
+    #[serde(default = "yes")]
+    pub telegram: bool,
+}
+
+/// Whether bot `bot_id` has an active Telegram channel.
+fn has_telegram(conn: &Connection, bot_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM channels WHERE bot_id=?1 AND kind=?2 AND state=?3)",
+        params![bot_id, crate::channels::TELEGRAM, crate::channels::ACTIVE],
+        |r| r.get(0),
+    )?)
 }
 
 /// An open card (a bot message whose buttons are still live), listed with
@@ -2065,6 +2078,7 @@ pub fn claim_ms(
         None => None,
     };
     let open_cards = open_cards_for(tx, bot_id, &wakes)?;
+    let telegram = has_telegram(tx, bot_id)?;
     // Re-read for the claim's state; the run's agent stays the picked one.
     let mut b = get(tx, name)?;
     if let Some(a) = agent {
@@ -2079,6 +2093,7 @@ pub fn claim_ms(
         during_previous,
         context_tokens,
         open_cards,
+        telegram,
     }))
 }
 
@@ -2811,19 +2826,23 @@ pub fn render_prompt(c: &Claimed, resumed: bool) -> String {
     }
     s.push_str(&open_cards_text(&c.open_cards));
     let rotation = c.bot.rotation.clone().unwrap_or_default();
+    // The Telegram history is worth reading only when the bot has Telegram.
+    let tg = if c.telegram {
+        ", `axe bot tg log --limit 20` and "
+    } else {
+        " and "
+    };
     if !resumed && rotation.inline_notes {
         let notes = c.bot.notes.trim();
         s.push_str(&format!(
             "\nFresh session. Your notes (`axe bot show --notes`) as of this run:\n<notes>\n{}\n</notes>\n\
-             Read `axe bot log --limit 50`, `axe bot tg log --limit 20` and \
-             `axe goal list --bot $AXE_BOT` first.",
+             Read `axe bot log --limit 50`{tg}`axe goal list --bot $AXE_BOT` first.",
             if notes.is_empty() { "(empty)" } else { notes }
         ));
     } else if !resumed {
-        s.push_str(
-            "\nFresh session: read `axe bot show --notes`, `axe bot log --limit 50`, \
-             `axe bot tg log --limit 20` and `axe goal list --bot $AXE_BOT` first.",
-        );
+        s.push_str(&format!(
+            "\nFresh session: read `axe bot show --notes`, `axe bot log --limit 50`{tg}`axe goal list --bot $AXE_BOT` first."
+        ));
     } else if let Some(t) = c.context_tokens.filter(|t| *t >= rotation.warn_at()) {
         s.push_str(&format!(
             "\nThis session holds about {}k tokens. If this run ends at {}k or more, axe \
@@ -2839,15 +2858,150 @@ pub fn render_prompt(c: &Claimed, resumed: bool) -> String {
 /// The bot protocol every bot carries, first in its system prompt: runs and
 /// wakes, memory, subscriptions, goals, authority and the Telegram commands.
 /// Opinionated preferences are bundles (`bundles/` in the axe repository).
+/// Its gated blocks are kept per bot by [`protocol`].
 pub const PROTOCOL: &str = include_str!("bot_protocol.md");
 
-/// The system prompt file: the bot protocol ([`PROTOCOL`]), the prompt parts
-/// of the bundles attached to the bot (in order, `context::bot_prompt_parts`),
-/// then its identity and conduct. A bot with no bundles still gets the whole
-/// protocol.
-pub fn system_prompt(b: &Bot, parts: &[String]) -> String {
+/// What the server told the node about itself on `register` (its `server`
+/// object): the portal's URL when the control plane is on (`[server]
+/// domain` set) and whether tunnels are on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerInfo {
+    #[serde(default)]
+    pub portal_url: Option<String>,
+    #[serde(default)]
+    pub tunnels: bool,
+    /// Control plane on: `portal_url` is set, or the server predates the
+    /// `server` object. Not on the wire.
+    #[serde(skip)]
+    pub control_plane: bool,
+}
+
+impl Default for ServerInfo {
+    /// A server that sends no `server` object (older than the field): the
+    /// control plane and tunnels on, as every prompt assumed before.
+    fn default() -> Self {
+        ServerInfo {
+            portal_url: None,
+            tunnels: true,
+            control_plane: true,
+        }
+    }
+}
+
+impl ServerInfo {
+    /// The server's facts from its `register` reply ([`Default`] when it
+    /// carries no `server` object).
+    pub fn from_register(reply: &Value) -> Self {
+        match serde_json::from_value::<ServerInfo>(reply["server"].clone()) {
+            Ok(mut s) if reply["server"].is_object() => {
+                s.control_plane = s.portal_url.is_some();
+                s
+            }
+            _ => ServerInfo::default(),
+        }
+    }
+
+    /// The one-line environment summary of a run's prompt: whether portal
+    /// links exist. `telegram`: the bot can send files on Telegram instead.
+    pub fn portal_line(&self, telegram: bool) -> String {
+        match (&self.portal_url, self.control_plane) {
+            (Some(url), true) => format!("Portal links: on ({url})"),
+            (None, true) => "Portal links: on".into(),
+            _ if telegram => {
+                "Portal links: off (no domain); send files with `axe bot tg send-file PATH`".into()
+            }
+            _ => "Portal links: off (no domain)".into(),
+        }
+    }
+}
+
+/// The four facts a bot's prompt is gated on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Facts {
+    pub server: ServerInfo,
+    /// The bot has an active Telegram channel ([`Claimed::telegram`]).
+    pub telegram: bool,
+    /// The bot's retro is on and it has Telegram (the retro card goes there).
+    pub retro: bool,
+}
+
+impl Facts {
+    /// The facts of bot `b` on `server`, `telegram` from its claim.
+    pub fn new(server: &ServerInfo, b: &Bot, telegram: bool) -> Facts {
+        Facts {
+            server: server.clone(),
+            telegram,
+            // Bots from servers that predate per-bot retro: on, its default.
+            retro: telegram && b.retro.as_ref().is_none_or(|r| r.on),
+        }
+    }
+
+    /// Every fact on (an older server and a bot with Telegram and retro).
+    pub fn all_on() -> Facts {
+        Facts {
+            server: ServerInfo::default(),
+            telegram: true,
+            retro: true,
+        }
+    }
+
+    /// A fact named in a protocol block (`!` negates it).
+    fn holds(&self, name: &str) -> bool {
+        if let Some(rest) = name.strip_prefix('!') {
+            return !self.holds(rest);
+        }
+        match name {
+            "control_plane" => self.server.control_plane,
+            "telegram" => self.telegram,
+            "retro" => self.retro,
+            "tunnels" => self.server.tunnels,
+            other => panic!("bot_protocol.md names an unknown fact {other:?}"),
+        }
+    }
+}
+
+/// [`PROTOCOL`] for a bot with `facts`: the lines of each `<!-- if A B -->`
+/// ... `<!-- end -->` block are kept only when all of its facts hold
+/// (`!A`: when A does not) and so do those of the blocks around it. Other
+/// `<!-- ... -->` comments are dropped.
+pub fn protocol(facts: &Facts) -> String {
+    let mut out = String::new();
+    // Whether each open block holds.
+    let mut open: Vec<bool> = Vec::new();
+    let mut comment = false;
+    for line in PROTOCOL.lines() {
+        let t = line.trim();
+        if comment {
+            comment = !t.ends_with("-->");
+            continue;
+        }
+        if let Some(cond) = t
+            .strip_prefix("<!-- if ")
+            .and_then(|r| r.strip_suffix(" -->"))
+        {
+            open.push(cond.split_whitespace().all(|f| facts.holds(f)));
+        } else if t == "<!-- end -->" {
+            open.pop().expect("bot_protocol.md: an end with no if");
+        } else if t.starts_with("<!--") {
+            comment = !t.ends_with("-->");
+        } else if open.iter().all(|k| *k) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    assert!(open.is_empty(), "bot_protocol.md: an if with no end");
+    out
+}
+
+/// The system prompt file: the bot protocol for its `facts` ([`protocol`]),
+/// the environment line, the prompt parts of the bundles attached to the bot
+/// (in order, `context::bot_prompt_parts`), then its identity and conduct.
+/// A bot with no bundles still gets the whole protocol.
+pub fn system_prompt(b: &Bot, facts: &Facts, parts: &[String]) -> String {
     let mut s = String::new();
-    s.push_str(PROTOCOL.trim_end());
+    s.push_str(protocol(facts).trim_end());
+    s.push_str("\n\n## Environment\n- ");
+    s.push_str(&facts.server.portal_line(facts.telegram));
     s.push_str("\n\n");
     for p in parts {
         s.push_str(p.trim_end());

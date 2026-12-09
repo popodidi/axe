@@ -1,11 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mockBots } from "./bots-fixture";
+import { mockDesk } from "./fixtures";
 import { mockNode } from "./node-fixture";
 import { openView } from "./nav";
 
-// The read-only Tunnels section on the bot page (Profile tab) and the node
-// page: open tunnels with link, target, when they close and the last day's
-// use; hidden when the server has tunnels off (fixtures.ts answers 404).
+// The read-only Tunnels view (every open tunnel; one opens in the item pane
+// with its access log) and the bot page's section (Profile tab): open
+// tunnels with link, target, when they close and the last day's use; hidden
+// when the server has tunnels off (fixtures.ts answers 404).
 const base = "/?server=http://axe.test";
 const iso = (offset: number) => new Date(Date.now() + offset * 1000).toISOString().replace(/\.\d+Z$/, "Z");
 
@@ -67,6 +69,48 @@ async function mockTunnels(page: Page, rows: unknown[]) {
   );
 }
 
+// The desk with tunnels on: the list, and each tunnel's record with its
+// access log (oldest first, as the server sends it). Returns the requests
+// made to the server.
+async function mockTunnelsView(page: Page) {
+  const reads: string[] = [];
+  await mockDesk(page);
+  page.on("request", (r) => {
+    if (r.url().startsWith("http://axe.test/api/")) reads.push(`${r.method()} ${r.url()}`);
+  });
+  const rows = tunnels();
+  await mockTunnels(page, rows);
+  await page.route("http://axe.test/api/tunnels/*", (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").pop();
+    const t = rows.find((r) => r.id === id);
+    if (!t) return route.fulfill({ status: 404, json: { error: `no tunnel ${id}` } });
+    const { access: _access, ...rest } = t;
+    const req = (p: Record<string, unknown>) => ({
+      method: "GET",
+      status: 200,
+      bytes_in: 0,
+      bytes_out: 2048,
+      duration_ms: 12,
+      who: "owner",
+      client_ip: "10.0.0.7",
+      websocket: false,
+      ...p,
+    });
+    return route.fulfill({
+      json: {
+        ...rest,
+        events: [],
+        requests: [
+          req({ at: iso(-3300), path: "/index.html" }),
+          req({ at: iso(-3200), path: "/missing", status: 404, bytes_out: 120 }),
+          req({ at: iso(-3000), path: "/", status: 101, websocket: true, duration_ms: 180_000 }),
+        ],
+      },
+    });
+  });
+  return reads;
+}
+
 async function noOverflow(page: Page) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
@@ -111,25 +155,58 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     expect(reads.every((r) => r.startsWith("GET "))).toBe(true);
   });
 
-  test(`node Tunnels ${theme} ${width}`, async ({ page }, info) => {
+  test(`Tunnels view ${theme} ${width}`, async ({ page }, info) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 1000 });
     await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
-    await mockNode(page);
-    await mockTunnels(page, tunnels());
+    const reads = await mockTunnelsView(page);
     await page.goto(base);
-    await openView(page, "Node");
-    // Every open tunnel, with its owner.
-    const all = page.getByRole("region", { name: "Tunnels" });
-    await expect(all).toContainText("3 open");
-    await expect(all.locator("tbody tr")).toHaveCount(3);
-    await expect(all.locator("#tunnel-zz11yy22xx")).toContainText("task #12");
-    await expect(all.locator("#tunnel-zz11yy22xx")).toContainText("3 requests · last 50m ago");
-    await expect(all.locator("#tunnel-k3x9q2m7pa")).toContainText("bot ops-bot");
-    await expect(all.getByRole("button")).toHaveCount(0);
+    await openView(page, "Tunnels");
+    await expect(page).toHaveURL(/\/tunnels\?/);
+    // Every open tunnel, with its owner; the closed one is not listed.
+    const list = page.getByRole("region", { name: "Tunnels" });
+    await expect(list).toContainText("3 open");
+    await expect(list.locator("tbody tr")).toHaveCount(3);
+    await expect(list).not.toContainText("old");
+    const preview = list.locator("#tunnel-zz11yy22xx");
+    await expect(preview).toContainText("task #12");
+    await expect(preview).toContainText("3 requests · last 50m ago");
+    await expect(list.locator("#tunnel-k3x9q2m7pa")).toContainText("bot ops-bot");
+    await expect(list.locator("#tunnel-k3x9q2m7pa")).toContainText("with service");
+    if (width > 640) {
+      await expect(preview).toContainText("devbox.lan:8080");
+      await expect(list.locator("#tunnel-k3x9q2m7pa")).toContainText("5.0 MiB out · 4.0 KiB in");
+    }
     await noOverflow(page);
-    await all.scrollIntoViewIfNeeded();
-    await all.screenshot({ path: info.outputPath(`node-tunnels-${theme}-${width}.png`) });
+    await page.screenshot({ path: info.outputPath(`tunnels-view-${theme}-${width}.png`) });
+    // Selecting one opens it in the item pane with its recent access log.
+    await preview.getByRole("button", { name: "preview" }).click();
+    await expect(page).toHaveURL(/\/tunnels\/zz11yy22xx\?/);
+    const pane = page.getByRole("region", { name: "Tunnel detail" });
+    await expect(pane.getByRole("heading", { name: "preview" })).toBeVisible();
+    await expect(pane).toContainText("task #12");
+    await expect(pane).toContainText("devbox.lan:8080");
+    await expect(pane.getByRole("link", { name: "t-zz11yy22xx.axe.lan" })).toHaveAttribute(
+      "href",
+      "http://t-zz11yy22xx.axe.lan/",
+    );
+    const log = pane.getByRole("region", { name: "Recent access" });
+    await expect(log.locator("tbody tr")).toHaveCount(3);
+    // Newest first.
+    await expect(log.locator("tbody tr").first()).toContainText("WS /");
+    await expect(log.locator("tbody tr").nth(1)).toContainText("GET /missing");
+    await expect(log.locator("tbody tr").nth(1)).toContainText("404");
+    await expect(log.locator("tbody tr").last()).toContainText("GET /index.html");
+    // Read-only: the pane's only button closes it; no CLI hints.
+    await expect(pane.getByRole("button")).toHaveCount(1);
+    await expect(pane).not.toContainText("axe tunnel");
+    await noOverflow(page);
+    await page.screenshot({ path: info.outputPath(`tunnels-pane-${theme}-${width}.png`) });
+    expect(reads.every((r) => r.startsWith("GET "))).toBe(true);
+    // Closing returns to the list.
+    await page.keyboard.press("Escape");
+    await expect(page).toHaveURL(/\/tunnels\?/);
+    await expect(pane).toHaveCount(0);
   });
 }
 
@@ -152,10 +229,50 @@ test("Tunnels are hidden with tunnels off and say so when none are open", async 
   await expect(empty).toContainText("0 open");
 });
 
-test("the node page has no Tunnels section with tunnels off", async ({ page }) => {
+test("the node page has no Tunnels table: the Tunnels view lists them", async ({ page }) => {
   await mockNode(page);
+  await mockTunnels(page, tunnels());
   await page.goto(base);
   await openView(page, "Node");
   await expect(page.getByRole("region", { name: "Runtimes" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Tunnels" })).toHaveCount(0);
 });
+
+for (const width of [1440, 390])
+  test(`the Tunnels view sits next to Services and is hidden with tunnels off ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const nav = page.getByRole("navigation", { name: "Views" });
+    const menu = page.getByRole("button", { name: /^Views: / });
+    // The nav's view names, through the phone menu on phones.
+    const names = async () => {
+      if (await menu.isVisible()) {
+        await expect(async () => {
+          if ((await menu.getAttribute("aria-expanded")) !== "true") await menu.click();
+          await expect(menu).toHaveAttribute("aria-expanded", "true", { timeout: 1000 });
+        }).toPass();
+      }
+      const all = await nav.getByRole("button").allInnerTexts();
+      if (await menu.isVisible()) await menu.click();
+      return all.map((t) => t.split("\n")[0].trim());
+    };
+    // Off (the fixture's 404): not in the nav, and a Tunnels link (or an
+    // item in it) falls back to the default view.
+    await mockDesk(page);
+    await page.goto(base);
+    await expect(page.locator("#task-list, [aria-label='Task workspace']").first()).toBeVisible();
+    await expect.poll(names).toContain("Services");
+    expect(await names()).not.toContain("Tunnels");
+    await page.goto("/tunnels/zz11yy22xx?server=http://axe.test");
+    await expect(page).toHaveURL(/\/tasks(\?|$)/);
+    await expect(page.locator('#app-views [aria-current="page"]')).toHaveText(/^Tasks/);
+    await expect(page.getByRole("region", { name: "Tunnel detail" })).toHaveCount(0);
+    // On: right after Services, and its URL opens it.
+    await mockTunnelsView(page);
+    await page.goto(base);
+    await expect.poll(names).toContain("Tunnels");
+    const order = await names();
+    expect(order.indexOf("Tunnels")).toBe(order.indexOf("Services") + 1);
+    await page.goto("/tunnels/k3x9q2m7pa?server=http://axe.test");
+    await expect(page.getByRole("region", { name: "Tunnel detail" })).toContainText("ops-bot-web");
+    await expect(page.locator('#app-views [aria-current="page"]')).toHaveText(/^Tunnels/);
+  });
