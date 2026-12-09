@@ -206,6 +206,8 @@ const INSTALL_BUTTON: &str = "rtinst:";
 const RETIRED_BUTTONS: &[&str] = &[
     "rtpri:", "rtbak:", "rtbak-", "rtrm-", "rtmodel:", "rtmpage:",
 ];
+/// The toast of a press on a runtime card that is already closed.
+const CARD_CLOSED_TOAST: &str = "This card is closed: /runtimes lists your runtimes.";
 const RETIRED_TOAST: &str =
     "This button is retired: /runtimes lists your runtimes; tell me to change routing.";
 /// Callback data prefix of the `/cost` reply's buttons: `cost:<group>`
@@ -322,9 +324,9 @@ fn flat(rows: &[Vec<(String, String)>]) -> (Vec<(String, String)>, Vec<usize>) {
 }
 
 /// The runtimes list (A1): one button per runtime (`!` when it needs the
-/// owner, three a row), Add runtime and Routing; with no runtime, one
-/// login button per tool the node has installed. A node that does not
-/// manage its runtimes gets no buttons.
+/// owner, three a row), Add runtime, Routing and Done; with no runtime, one
+/// login button per tool the node has installed, and Done. A node that does
+/// not manage its runtimes gets no buttons.
 fn runtimes_screen(r: &Routing, c: &Clock) -> Screen {
     let text = crate::runtime_views::runtimes_text(r, c);
     if !r.managed {
@@ -342,7 +344,9 @@ fn runtimes_screen(r: &Routing, c: &Clock) -> Screen {
             })
             .chain(install_buttons(r))
             .collect();
-        return (text, fit(buttons.chunks(3).map(<[_]>::to_vec).collect()));
+        let mut rows: Vec<_> = buttons.chunks(3).map(<[_]>::to_vec).collect();
+        rows.push(vec![button("Done", DONE_BUTTON)]);
+        return (text, fit(rows));
     }
     let mut rows: Vec<Vec<(String, String)>> = r
         .accounts
@@ -360,12 +364,15 @@ fn runtimes_screen(r: &Routing, c: &Clock) -> Screen {
         })
         .collect();
     rows.push(vec![button("Add runtime", NEW_BUTTON)]);
-    rows.push(vec![button("Routing →", ROUTING_BUTTON)]);
+    rows.push(vec![
+        button("Routing →", ROUTING_BUTTON),
+        button("Done", DONE_BUTTON),
+    ]);
     (text, fit(rows))
 }
 
 /// One runtime (A2): Install when its CLI is missing, Log in when it needs
-/// one, Remove…, Back.
+/// one, Remove…, Back and Done.
 fn runtime_screen(r: &Routing, a: &Account, c: &Clock) -> Screen {
     let mut rows = vec![];
     if r.managed && a.state == crate::runtime::NOT_INSTALLED {
@@ -416,7 +423,10 @@ fn runtime_screen(r: &Routing, a: &Account, c: &Clock) -> Screen {
             format!("{REMOVE_BUTTON}{}", a.name),
         )]);
     }
-    rows.push(vec![button("Back", RUNTIMES_BUTTON)]);
+    rows.push(vec![
+        button("Back", RUNTIMES_BUTTON),
+        button("Done", DONE_BUTTON),
+    ]);
     (crate::runtime_views::runtime_text(a, c), fit(rows))
 }
 
@@ -567,11 +577,14 @@ fn remove_screen(r: &Routing, a: &Account) -> Screen {
     (text, fit(rows))
 }
 
-/// The routing view (R1): read only, one button back.
+/// The routing view (R1): read only, one button back, and Done.
 fn routing_screen(r: &Routing, me: &str, c: &Clock) -> Screen {
     (
         crate::runtime_views::routing_text(r, Some(me), c),
-        vec![vec![button("← Runtimes", RUNTIMES_BUTTON)]],
+        vec![vec![
+            button("← Runtimes", RUNTIMES_BUTTON),
+            button("Done", DONE_BUTTON),
+        ]],
     )
 }
 
@@ -2186,7 +2199,9 @@ impl Gateway {
 
     /// A press on a `/runtimes` screen's or runtime card's button: on a
     /// screen it edits that message to the next screen, on a card it replies
-    /// with the screen; no bot wakes. False when the message is not ours.
+    /// with the screen (a Retry that worked closes the card in place
+    /// instead); Done removes the keyboard; a closed card only gets a toast;
+    /// no bot wakes. False when the message is not ours.
     #[allow(clippy::too_many_arguments)]
     fn runtimes_press(
         &self,
@@ -2210,7 +2225,6 @@ impl Gateway {
             f["runtimes_list"] == true || f["runtime_menu"] == true || f["runtime_remove"] == true;
         let card = f["runtime_alert"] == true || f["runtime_ready"] == true;
         let ours = match &press {
-            RuntimePress::Done => card,
             RuntimePress::List
             | RuntimePress::Routing
             | RuntimePress::Menu(_)
@@ -2219,12 +2233,24 @@ impl Gateway {
             | RuntimePress::Check(_)
             | RuntimePress::Retry(_)
             | RuntimePress::Install(_)
+            | RuntimePress::Done
             | RuntimePress::Retired => screen || card,
             _ => screen,
         };
         if !ours {
             return Ok(false);
         }
+        // A second press on a card a first one (or a pass) closed.
+        if card && !f["closed"].is_null() {
+            if let Some(qid) = query {
+                let p = json!({"callback_query_id": qid, "text": CARD_CLOSED_TOAST});
+                if let Err(e) = b.api.call("answerCallbackQuery", &p) {
+                    eprintln!("telegram: bot {}: {e}", b.name());
+                }
+            }
+            return Ok(true);
+        }
+        let mut retried = false;
         // A check answers with a toast; its outcome comes back as a card
         // (a passing one closes the out-of-credit card in place).
         let toast = match press {
@@ -2240,11 +2266,14 @@ impl Gateway {
                     .collect(),
             }),
             RuntimePress::Retry(name) => Some(match store.runtime_retry(name) {
-                Ok((_, woken)) => format!(
-                    "{} is ok again; woke {} held task(s)",
-                    routing::display(name),
-                    woken.len()
-                ),
+                Ok((_, woken)) => {
+                    retried = true;
+                    format!(
+                        "{} is ok again; woke {} held task(s)",
+                        routing::display(name),
+                        woken.len()
+                    )
+                }
                 Err(e) => format!("The retry did not run: {e:#}")
                     .chars()
                     .take(190)
@@ -2278,8 +2307,15 @@ impl Gateway {
         let next: Screen = match press {
             RuntimePress::Retired | RuntimePress::Check(_) => return Ok(true),
             RuntimePress::Done => {
-                store.claim_close(stored.id, &stored.text, "done")?;
+                if card {
+                    store.claim_close(stored.id, &stored.text, "done")?;
+                }
                 self.clear_buttons(b, chat, tg_msg);
+                return Ok(true);
+            }
+            // The card says it works again; no screen follows.
+            RuntimePress::Retry(name) if card && retried => {
+                close_runtime_card(b, store, &stored, name, Closed::Ok)?;
                 return Ok(true);
             }
             RuntimePress::List => runtimes_screen(&r, &clock),
@@ -4990,12 +5026,18 @@ mod tests {
                 [
                     vec!["Claude 1", "Codex 1"],
                     vec!["Add runtime"],
-                    vec!["Routing →"]
+                    vec!["Routing →", "Done"]
                 ]
             );
             assert_eq!(
                 data(&s.1),
-                ["rtacct:claude-1", "rtacct:codex-1", "rtnew", "rtroute"]
+                [
+                    "rtacct:claude-1",
+                    "rtacct:codex-1",
+                    "rtnew",
+                    "rtroute",
+                    "rtdone"
+                ]
             );
             // Needs login, nearly out, out: the `!` line and the marked button.
             let s = runtimes_screen(&live("needs_login", 0.2), &c);
@@ -5030,7 +5072,8 @@ mod tests {
                 labels(&s.1),
                 [
                     vec!["Log in Claude", "Log in Codex", "Antigravity"],
-                    vec!["Set up OpenCode", "Set up Pi"]
+                    vec!["Set up OpenCode", "Set up Pi"],
+                    vec!["Done"]
                 ]
             );
             assert_eq!(
@@ -5040,7 +5083,8 @@ mod tests {
                     "rtadd:codex",
                     "rtadd:antigravity",
                     "rtadd:opencode",
-                    "rtadd:pi"
+                    "rtadd:pi",
+                    "rtdone"
                 ]
             );
             // A pilot with one runtime.
@@ -5074,8 +5118,8 @@ mod tests {
                 check(&s),
                 "Claude 1 · Claude\nWorking. 20% of week used, resets Sun 05:00.\nRunning now: 2"
             );
-            assert_eq!(labels(&s.1), [vec!["Remove…"], vec!["Back"]]);
-            assert_eq!(data(&s.1), ["rtrm:claude-1", "runtimes"]);
+            assert_eq!(labels(&s.1), [vec!["Remove…"], vec!["Back", "Done"]]);
+            assert_eq!(data(&s.1), ["rtrm:claude-1", "runtimes", "rtdone"]);
             let r = live("needs_login", 0.2);
             let s = runtime_screen(&r, &r.accounts[0], &c);
             assert_eq!(
@@ -5084,7 +5128,7 @@ mod tests {
             );
             assert_eq!(
                 labels(&s.1),
-                [vec!["Log in"], vec!["Remove…"], vec!["Back"]]
+                [vec!["Log in"], vec!["Remove…"], vec!["Back", "Done"]]
             );
             assert_eq!(data(&s.1)[0], "rtlogin:claude-1");
             let s = remove_screen(&r, &r.accounts[0]);
@@ -5143,7 +5187,7 @@ mod tests {
             );
             assert_eq!(
                 labels(&rows),
-                [vec!["Install"], vec!["Remove…"], vec!["Back"]]
+                [vec!["Install"], vec!["Remove…"], vec!["Back", "Done"]]
             );
             assert_eq!(data(&rows)[0], "rtinst:antigravity-1");
             assert_eq!(
@@ -5296,7 +5340,13 @@ mod tests {
                  \"give tn-cos Codex 1 as backup\"."
             );
             // The only button goes back; nothing on it changes routing.
-            assert_eq!(s.1, vec![vec![button("← Runtimes", "runtimes")]]);
+            assert_eq!(
+                s.1,
+                vec![vec![
+                    button("← Runtimes", "runtimes"),
+                    button("Done", "rtdone")
+                ]]
+            );
             // Backups, a bot's model, a project route and other rules.
             let bots = [
                 bot("tn-cos", "claude", Some("codex-1"), "active"),
@@ -5725,7 +5775,7 @@ mod tests {
             );
             assert_eq!(
                 labels(&s.1),
-                [vec!["Add provider"], vec!["Remove…"], vec!["Back"]]
+                [vec!["Add provider"], vec!["Remove…"], vec!["Back", "Done"]]
             );
             assert_eq!(data(&s.1)[0], "rtprov:opencode-1");
             let s = provider_screen("opencode-1", "opencode", &["deepseek".into()], false);
@@ -5752,7 +5802,7 @@ mod tests {
                 .collect::<Vec<_>>());
             let r2 = routing(vec![all], &[], &[]);
             let s = runtime_screen(&r2, r2.account("opencode-1").unwrap(), &c);
-            assert_eq!(labels(&s.1), [vec!["Remove…"], vec!["Back"]]);
+            assert_eq!(labels(&s.1), [vec!["Remove…"], vec!["Back", "Done"]]);
 
             // The cards: ready with the provider, or its key didn't work.
             let a = |class: &str, state: &str, message: &str| {
@@ -5863,14 +5913,17 @@ mod tests {
                  Out of credit. $12.00 spent this week. Top up, then tap Check.\n\
                  Running now: 0"
             );
-            assert_eq!(labels(&s.1), [vec!["Check"], vec!["Remove…"], vec!["Back"]]);
+            assert_eq!(
+                labels(&s.1),
+                [vec!["Check"], vec!["Remove…"], vec!["Back", "Done"]]
+            );
             assert_eq!(data(&s.1)[0], "rtcheck:claude-3");
             let s = runtime_screen(&r, r.account("claude-2").unwrap(), &c);
             assert_eq!(
                 check(&s),
                 "Claude 2 · Claude\nWorking. $1.84 spent this week.\nRunning now: 1"
             );
-            assert_eq!(labels(&s.1), [vec!["Remove…"], vec!["Back"]]);
+            assert_eq!(labels(&s.1), [vec!["Remove…"], vec!["Back", "Done"]]);
             // The subscription's detail is unchanged.
             assert_eq!(
                 check(&runtime_screen(&r, r.account("claude-1").unwrap(), &c))

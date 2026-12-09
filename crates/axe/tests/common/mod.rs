@@ -330,6 +330,10 @@ impl LogRelay {
                         Some((path, _)) => axe::run_log::run_files(&path, None),
                         None => serde_json::json!({"unavailable":"unknown run"}),
                     }
+                } else if q["kind"] == "runtime_retry" {
+                    // The node's answer to a retry (`Registry::retry`).
+                    let name = q["runtime"].as_str().unwrap_or_default();
+                    serde_json::json!({"runtime":name,"note":format!("runtime {name} is ok again")})
                 } else {
                     serde_json::json!({"ok":true})
                 };

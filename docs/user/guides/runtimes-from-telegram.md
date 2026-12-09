@@ -18,10 +18,10 @@ sign-in or setup token) shows its share of the week (`20% of week`); an API
 key or a provider key is billed per use and shows the last 7 days' spend
 from axe's own cost records (`$1.84 this week`, `usage::runtime_spend`);
 Codex shows none. One button per runtime (marked
-`!` when it needs you), *Add runtime* and *Routing →*; with no runtime yet,
+`!` when it needs you), *Add runtime*, *Routing →* and *Done*; with no runtime yet,
 "No runtime yet. Set up Claude, Codex, Antigravity, OpenCode or Pi to start your bots." and
 one button per tool, three a row (*Log in Claude*, *Log in Codex*, *Antigravity*, *Set up OpenCode*,
-*Set up Pi*: a label that would pass 16 characters is the tool's name alone), both from the harness rows
+*Set up Pi*: a label that would pass 16 characters is the tool's name alone) and *Done*, both from the harness rows
 (`runtime_views::tools`, `telegram::runtimes_screen`). A tool whose CLI the
 node has not installed gets *Install <tool>* there and under *Add runtime*
 instead of a login. It adds the runtime and has the node install the pinned
@@ -29,13 +29,14 @@ CLI ("Installing Antigravity 1.5.22 on the node…"). A card follows when the
 install finishes: *Log in* on success, or the reason and *Install* to try
 again (see [Runtimes](../concepts/runtimes.md), Installed). A sign-in that
 could not start is never offered. Every button edits
-the same message in place (`Gateway::runtimes_press`); runtime screens
-never change what a bot or task runs on.
+the same message in place (`Gateway::runtimes_press`); *Done* on the list,
+a runtime or routing takes the keyboard away. Runtime screens never change
+what a bot or task runs on.
 
 - **A runtime** shows its state, its week or spend and live runs (and, on
   a runtime that holds several provider keys, one line per provider), with
-  *Log in* when it needs one, *Check* when it is out of credit, *Retry now* when it is limited or degraded (clears the limit and wakes held tasks), *Remove…*
-  and *Back* (`telegram::runtime_screen`). A runtime whose CLI is not
+  *Log in* when it needs one, *Check* when it is out of credit, *Retry now* when it is limited or degraded (clears the limit and wakes held tasks), *Remove…*,
+  *Back* and *Done* (`telegram::runtime_screen`). A runtime whose CLI is not
   installed on the node shows "Not installed." and why, with *Install* (the
   node installs axe's pinned version; then its card offers *Log in*) and no
   *Log in* or *Add provider*. While the install runs, it shows "installing".
@@ -81,8 +82,8 @@ each bot runs on (primary → backup, the model and effort of its `bot=` rule,
 and live: on its backup or waiting), what tasks run on per project (the
 default rule and each `label=` rule, as their ordered `use` lists; other
 rules are counted), and what would wait if a working runtime ran out
-(`routing::Routing`, `runtime_views::routing_text`). Its only button is *←
-Runtimes*. To change routing, tell the bot in free text ("give tn-cos Codex
+(`routing::Routing`, `runtime_views::routing_text`). Its buttons are *←
+Runtimes* and *Done*. To change routing, tell the bot in free text ("give tn-cos Codex
 1 as backup"): it runs `axe bot set` or `axe rule add` / `axe rule rm` and
 replies with the result (the bot protocol's "Routing (free text)",
 `crates/axe-core/src/bot_protocol.md`). Older `/runtimes` messages' Primary
@@ -101,7 +102,10 @@ while that window's card is open. When the runtime works again its card is
 edited to "Claude 1 works again." and loses its buttons; a nearly-out card
 is edited the same way when its window resets, and a removed runtime's
 card says it was removed (`telegram::runtime_cards`,
-`telegram::close_runtime_card`). Nearly out is the week's only: a runtime
+`telegram::close_runtime_card`). *Retry now* on a limited or degraded card
+closes it that way at once when the node takes the retry, with no new
+screen; a refused retry answers why and the card stays. A press on a card
+that is already closed only answers that it is closed. Nearly out is the week's only: a runtime
 billed per use gets none.
 
 **Out of credit.** A provider that refuses for lack of prepaid credit (HTTP

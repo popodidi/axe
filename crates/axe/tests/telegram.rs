@@ -4787,7 +4787,7 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
                 ("Codex 1", "rtacct:codex-1")
             ],
             &[("Add runtime", "rtnew")],
-            &[("Routing →", "rtroute")]
+            &[("Routing →", "rtroute"), ("Done", "rtdone")]
         ])
     );
     // `axe runtimes list` keeps the technical line, with the uses.
@@ -4854,7 +4854,10 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
     assert_eq!(detail["text"], "Codex 1 · Codex\nWorking.\nRunning now: 1");
     assert_eq!(
         keyboard_of(&detail),
-        kb(&[&[("Remove…", "rtrm:codex-1")], &[("Back", "runtimes")]])
+        kb(&[
+            &[("Remove…", "rtrm:codex-1")],
+            &[("Back", "runtimes"), ("Done", "rtdone")]
+        ])
     );
     rig.stub.push(press(103, list_tg, "rtrm:codex-1"));
     rig.stub.wait_confirmed(103);
@@ -4891,7 +4894,10 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
         text.contains("\nTasks\nAll projects   waiting · Claude only\n"),
         "{text}"
     );
-    assert_eq!(keyboard_of(&routing), kb(&[&[("← Runtimes", "runtimes")]]));
+    assert_eq!(
+        keyboard_of(&routing),
+        kb(&[&[("← Runtimes", "runtimes"), ("Done", "rtdone")]])
+    );
     assert_eq!(rig.sent_to(OWNER).len(), 3, "screens edit, never add");
     assert!(rig.message_wakes().is_empty(), "the press wakes no bot");
 }
@@ -5148,6 +5154,100 @@ fn an_out_of_credit_card_has_check_and_closes_on_a_passing_check() {
     let (stored, flags) = stored_card(&rig, card_tg);
     assert_eq!(stored, "Claude 2 works again.");
     assert_eq!(flags["closed"], "runtime claude-2 is ok");
+}
+
+/// Retry now on a limited card: a retry the node takes closes the card in
+/// place ("works again", no keyboard) and sends no screen; a second press
+/// on the closed card only gets a toast. Done on a screen takes its
+/// keyboard away in place.
+#[test]
+fn retry_on_a_limited_card_closes_it_and_screens_have_done() {
+    let rig = Rig::new();
+    // A node that answers the retry.
+    let node = common::LogRelay::start(rig.srv());
+    let list = json!([{"name":"codex-1","harness":"codex","plan":null,"state":"limited",
+        "healthy":false,"until":null,"last_failure":null,"quota":null,"in_use":0}]);
+    post(
+        &rig,
+        "/api/dispatcher/admission",
+        json!({"id":node.id,"generation":node.generation,
+               "admission":{"runtimes":{"managed": true, "list": list}}}),
+    );
+    let v = post(
+        &rig,
+        "/api/dispatcher/runtime-alert",
+        json!({"runtime":"codex-1","harness":"codex","state":"limited",
+               "class":"rate_limited","message":"","until":null}),
+    );
+    assert_eq!(v["sent"], true, "{v}");
+    let card = rig.sent_to(OWNER).pop().unwrap();
+    assert!(
+        keyboard_of(&card)
+            .concat()
+            .contains(&("Retry now".to_string(), "rtretry:codex-1".to_string())),
+        "{card}"
+    );
+    let card_tg = rig.messages().last().unwrap().3;
+    let sent = rig.sent_to(OWNER).len();
+
+    rig.stub.push(press(101, card_tg, "rtretry:codex-1"));
+    rig.stub.wait_confirmed(101);
+    let closed = edit_of(&rig, card_tg, 1);
+    assert_eq!(closed["text"], "Codex 1 works again.");
+    assert_eq!(closed["reply_markup"], json!({"inline_keyboard": []}));
+    let toasts = rig.stub.calls("answerCallbackQuery");
+    assert_eq!(
+        toasts[0].params["text"],
+        "Codex 1 is ok again; woke 0 held task(s)"
+    );
+    let (stored, flags) = stored_card(&rig, card_tg);
+    assert_eq!(stored, "Codex 1 works again.");
+    assert_eq!(flags["closed"], "runtime codex-1 is ok");
+    // A second press (the keyboard still showed): a toast, nothing new.
+    rig.stub.push(press(102, card_tg, "rtretry:codex-1"));
+    rig.stub.wait_confirmed(102);
+    wait_for("the second toast", 20, || {
+        rig.stub.calls("answerCallbackQuery").len() == 2
+    });
+    assert_eq!(
+        rig.stub.calls("answerCallbackQuery")[1].params["text"],
+        "This card is closed: /runtimes lists your runtimes."
+    );
+    assert_eq!(rig.sent_to(OWNER).len(), sent, "no screen follows");
+    assert_eq!(rig.stub.calls("editMessageText").len(), 1);
+    assert!(rig.message_wakes().is_empty(), "the presses wake no bot");
+
+    // Done on a screen: its keyboard goes, in place, and nothing is sent.
+    rig.stub.push(text_msg(103, 200, OWNER, OWNER, "/runtimes"));
+    rig.stub.wait_confirmed(103);
+    wait_for("the /runtimes reply", 20, || {
+        rig.sent_to(OWNER).len() > sent
+    });
+    wait_for("the list recorded", 20, || {
+        rig.messages().last().unwrap().2.starts_with("Runtimes")
+    });
+    let list_tg = rig.messages().last().unwrap().3;
+    rig.stub.push(press(104, list_tg, "rtacct:codex-1"));
+    rig.stub.wait_confirmed(104);
+    let detail = edit_of(&rig, list_tg, 1);
+    assert_eq!(
+        keyboard_of(&detail).last().unwrap(),
+        &kb(&[&[("Back", "runtimes"), ("Done", "rtdone")]])[0]
+    );
+    rig.stub.push(press(105, list_tg, "rtdone"));
+    rig.stub.wait_confirmed(105);
+    let cleared = || -> Vec<Value> {
+        rig.stub
+            .calls("editMessageReplyMarkup")
+            .into_iter()
+            .filter(|c| c.params["message_id"] == list_tg)
+            .map(|c| c.params)
+            .collect()
+    };
+    wait_for("the keyboard cleared", 20, || !cleared().is_empty());
+    assert_eq!(cleared()[0]["reply_markup"], json!({"inline_keyboard": []}));
+    assert_eq!(rig.sent_to(OWNER).len(), sent + 1, "Done sends nothing");
+    assert!(rig.message_wakes().is_empty(), "the presses wake no bot");
 }
 
 #[test]
@@ -6140,7 +6240,7 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
         kb(&[
             &[("Claude 1 !", "rtacct:claude-1")],
             &[("Add runtime", "rtnew")],
-            &[("Routing →", "rtroute")]
+            &[("Routing →", "rtroute"), ("Done", "rtdone")]
         ])
     );
     wait_for("the list recorded", 20, || rig.messages().len() == 1);
@@ -6164,7 +6264,7 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
         kb(&[
             &[("Log in", "rtlogin:claude-1")],
             &[("Remove…", "rtrm:claude-1")],
-            &[("Back", "runtimes")]
+            &[("Back", "runtimes"), ("Done", "rtdone")]
         ])
     );
     // Log in offers the harness's methods, on the same message.
@@ -6343,7 +6443,7 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
         kb(&[
             &[("Claude 1", "rtacct:claude-1")],
             &[("Add runtime", "rtnew")],
-            &[("Routing →", "rtroute")]
+            &[("Routing →", "rtroute"), ("Done", "rtdone")]
         ])
     );
     let text = list["text"].as_str().unwrap();
@@ -7233,7 +7333,8 @@ fn runtimes_log_in_first_and_routing_is_view_only() {
             &[
                 ("Set up OpenCode", "rtadd:opencode"),
                 ("Set up Pi", "rtadd:pi")
-            ]
+            ],
+            &[("Done", "rtdone")]
         ])
     );
     let list_tg = recorded("the list recorded", "Runtimes\nNo runtime yet");
@@ -7319,7 +7420,7 @@ fn runtimes_log_in_first_and_routing_is_view_only() {
         kb(&[
             &[("Claude 1", "rtacct:claude-1")],
             &[("Add runtime", "rtnew")],
-            &[("Routing →", "rtroute")]
+            &[("Routing →", "rtroute"), ("Done", "rtdone")]
         ])
     );
     let list_tg = recorded("the list recorded", "Runtimes\nClaude 1");
@@ -7387,7 +7488,10 @@ fn runtimes_log_in_first_and_routing_is_view_only() {
         assert!(text.contains(line), "{line:?} in:\n{text}");
     }
     assert!(text.starts_with("Routing\nBots\naux "), "{text}");
-    assert_eq!(keyboard_of(&view), kb(&[&[("← Runtimes", "runtimes")]]));
+    assert_eq!(
+        keyboard_of(&view),
+        kb(&[&[("← Runtimes", "runtimes"), ("Done", "rtdone")]])
+    );
 
     // The change the bot makes from free text (`axe bot set`) shows on the
     // next look.
@@ -7553,7 +7657,13 @@ fn retired_routing_buttons_change_nothing() {
         .collect();
     assert_eq!(
         data,
-        ["rtacct:claude-1", "rtacct:codex-1", "rtnew", "rtroute"]
+        [
+            "rtacct:claude-1",
+            "rtacct:codex-1",
+            "rtnew",
+            "rtroute",
+            "rtdone"
+        ]
     );
     wait_for("the list recorded", 20, || {
         tg.messages().iter().any(|m| m.2.starts_with("Runtimes"))
