@@ -27,7 +27,10 @@ axe mono
 `axe mono` runs the server and the node in one process with the built-in
 defaults: database in `~/.local/share/axe/axe.db`, task folders under
 `~/workspace/.runs/`. Once its node is online it prints what is set up and
-what each next step unlocks; `axe setup` prints it again any time.
+what each next step unlocks; `axe setup` prints it again any time. On a
+loopback address it answers on `localhost:8790` (its `[server] domain`
+unless you set one), so doc pages, blob links (`b.localhost:8790`) and
+tunnels (`t-<id>.localhost:8790`) work in this machine's browser.
 
 On `127.0.0.1` there is no sign-in and no token: the portal and the API
 are open to anyone on this machine. For another address, a sign-in, or the

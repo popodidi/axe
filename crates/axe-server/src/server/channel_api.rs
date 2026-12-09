@@ -236,17 +236,15 @@ struct Connect {
     options: Option<OptionsPatch>,
 }
 
+/// Unknown keys (the removed `web_links`, which older clients still send)
+/// are ignored.
 #[derive(Deserialize, Default)]
 struct OptionsPatch {
-    web_links: Option<bool>,
     thinking_activity: Option<bool>,
 }
 
 impl OptionsPatch {
     fn apply(&self, mut o: Options) -> Options {
-        if let Some(v) = self.web_links {
-            o.web_links = v;
-        }
         if let Some(v) = self.thinking_activity {
             o.thinking_activity = v;
         }

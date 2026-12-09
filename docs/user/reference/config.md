@@ -10,7 +10,7 @@ defaults when missing), read once at startup by both `axe server` and
 the node uses the rest, so keep agent
 names aligned when they run on different machines. Unknown keys fail validation.
 Telegram is not configured here: each bot's channel (token, chats, ops bot,
-`web_links`, `thinking_activity`) is stored by the server and managed with
+`thinking_activity`) is stored by the server and managed with
 `axe bot channel telegram` ([Telegram](../guides/telegram.md)). A
 `[telegram]` section from an earlier release is imported into the database
 once at server start and then ignored, with a warning to remove it.
@@ -18,26 +18,49 @@ once at server start and then ignored, with a warning to remove it.
 `axe config` validates and prints the resolved file, including the built-in
 agents.
 
-`[server] domain` gives the server one host model (`crates/axe-core/src/hosts.rs`):
-the portal, API and sign-in answer on the domain `D`, signed blob links on
-`b{host_sep}D`, and any other `Host` gets 404, except `/healthz` and
-`/metrics` (probes and scrapers that reach the server by address) and
+`[server] domain` turns the control plane on and gives the server one host
+model (`crates/axe-core/src/hosts.rs`): the portal, API and sign-in answer on
+the domain `D`, signed blob links on `b{host_sep}D`, and any other `Host`
+gets 404, except `/healthz` and `/metrics` (probes and scrapers that reach
+the server by address; `/metrics` only while `[metrics] enabled`) and
 loopback hosts (`127.0.0.1`, `::1`, `localhost`: a node or CLI on the same
 machine). `host_sep` is `"."` (default, `b.axe.example`) or `"-"`
 (`b-axe.example`, one label, so one wildcard certificate covers every host
 under the parent). `scheme` is `"http"` (default) or `"https"`, how browsers
 reach `D` even when TLS ends in front of the server; with `"https"` the
 session cookie is `__Host-axe_read` (`Secure`, host-only) and session writes
-need an `https://D` origin. `[blobs] public_url` and `link_url` derive from
-these (`{scheme}://D`, `{scheme}://b{host_sep}D`) and must not be set to
-anything else. Without `domain`, every host is the portal and the two URLs
-are read as written.
+need an `https://D` origin. `D` may carry a port (`localhost:8790`): links
+keep it, while hosts are matched on the bare name. Every external link
+derives from these and nothing else (`Links` in `hosts.rs`): the portal
+`{scheme}://D`, doc pages `{scheme}://D/d/<path>`, login links, signed blob
+links `{scheme}://b{host_sep}D/b/...`, tunnels and Telegram's portal links
+and `/web`. Without `domain` (control plane off, such as a Telegram-only
+install) every host is the portal and there are no such links: `axe blob
+link` and `axe doc show --link` say so, `axe web login-link` prints only the
+path and refuses `--tg`, and Telegram sends no portal links. `axe mono` on a
+loopback address with no `domain` uses `localhost:<port>`, so
+`http://localhost:8790`, `b.localhost:8790` and `t-<id>.localhost:8790`
+work on that machine (`*.localhost` is loopback). `[blobs] public_url` and
+`link_url` were removed: they still load, ignored, with a warning, for one
+release.
 
 ```toml
 [server]
-domain = "axe.example"
+domain = "axe.example"   # or "localhost:8790"
 # host_sep = "-"
 # scheme = "https"
+```
+
+`[metrics] enabled` (default `true`) serves Prometheus counters on
+`/metrics` with no credentials; `false` makes `/metrics` a 404 that no longer
+answers on unknown hosts. The portal's Stats views read the API and do not
+need it. `projects` lists the projects reported under their own `project`
+label (the rest are `other`).
+
+```toml
+[metrics]
+enabled = true
+projects = ["axe"]
 ```
 
 `[server] no_auth = true` is `axe server --no-auth`: no bearer-token or
@@ -51,7 +74,8 @@ no-auth by default on a loopback address and requires auth elsewhere;
 `[tunnels]` (server): [tunnels](../primitives/tunnel.md) live on
 `t-<id>{host_sep}D`, so they need `[server] domain`; with it they are on
 unless `enabled = false`, and without it they are always off (a
-Telegram-only install exposes no wildcard host). `default_ttl_seconds`
+Telegram-only install exposes no wildcard host), and `enabled = true`
+without it fails config load. `default_ttl_seconds`
 (86400) is a new tunnel's life when `axe tunnel add` names no `--ttl`.
 The server's limits: `max_per_owner` (5) and `max_open` (50) open tunnels per
 owner (a bot or a task) and in all; `max_connections_per_tunnel` (16) and

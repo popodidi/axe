@@ -199,12 +199,6 @@ export function TelegramCard({
                 onChange={(v) => patch({ ops: v }, v ? "Now the ops bot." : "No longer the ops bot.")}
               />
               <Toggle
-                label="Portal links"
-                hint="Messages link to this portal"
-                checked={c.options.web_links}
-                onChange={(v) => patch({ options: { web_links: v } }, `Portal links ${v ? "on" : "off"}.`)}
-              />
-              <Toggle
                 label="Activity line"
                 hint="The thinking line shows the run's current step"
                 checked={c.options.thinking_activity}

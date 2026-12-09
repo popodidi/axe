@@ -33,7 +33,7 @@ async function mockSettings(page: Page, opts: { runtimesReady?: boolean } = {}) 
     external_id: "999",
     username: "scratch_axe_bot",
     ops: false,
-    options: { web_links: false, thinking_activity: false },
+    options: { thinking_activity: false },
     owner_paired: !!owner,
     has_token: true,
     last_ok_at: null,
@@ -117,7 +117,7 @@ async function mockSettings(page: Page, opts: { runtimesReady?: boolean } = {}) 
         if (body.enabled === false) c.state = "disabled";
         if (body.enabled === true) c.state = c.chats.length ? "active" : "pairing";
         if (typeof body.ops === "boolean") c.ops = body.ops;
-        if (body.options) c.options = { web_links: false, thinking_activity: false, ...(c.options as object), ...body.options };
+        if (body.options) c.options = { thinking_activity: false, ...(c.options as object), ...body.options };
         if (body.token) {
           c.state = c.chats.length ? "active" : "pairing";
           c.last_error = null;
@@ -216,11 +216,11 @@ for (const [theme, width] of [
     await expect(card.getByRole("img")).toHaveCount(0);
     await card.screenshot({ path: info.outputPath(`telegram-active-${theme}-${width}.png`) });
 
-    // Toggles: ops bot, portal links, activity line.
+    // Toggles: ops bot, activity line. No portal-links toggle: Telegram's
+    // portal links follow [server] domain (task 3053).
     await card.getByLabel(/Ops bot/).check();
     await expect(card.getByRole("status")).toContainText("Now the ops bot.");
-    await card.getByLabel(/Portal links/).check();
-    await expect(card.getByLabel(/Portal links/)).toBeChecked();
+    await expect(card.getByLabel(/Portal links/)).toHaveCount(0);
     await card.getByLabel(/Activity line/).check();
     await expect(card.getByLabel(/Activity line/)).toBeChecked();
 
@@ -262,7 +262,6 @@ for (const [theme, width] of [
       `PUT {"token":"123456:wrong","take_over":false}`,
       `PUT {"token":"${TOKEN}","take_over":false}`,
       `PATCH {"ops":true}`,
-      `PATCH {"options":{"web_links":true}}`,
       `PATCH {"options":{"thinking_activity":true}}`,
       `POST {}`,
       `PATCH {"enabled":false}`,
