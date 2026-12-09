@@ -17,12 +17,15 @@ fn who(n: &str) -> Actor {
 fn add(c: &mut Connection, deps: &[i64], workload: Option<&str>) -> i64 {
     let t = NewTask {
         agent: None,
-        project: "p",
         title: "t",
         detail: "",
         state: "pending",
     };
-    db::add_classified_task(c, &who("bot:axe-os"), &t, deps, workload).unwrap()
+    let f = db::Fields {
+        labels: vec!["axe-os".into()],
+        ..Default::default()
+    };
+    db::add_task_full(c, &who("bot:axe-os"), &t, deps, workload, None, &f).unwrap()
 }
 fn state(c: &mut Connection, actor: &str, id: i64, s: &str) {
     let ch = Changes {
@@ -49,7 +52,7 @@ fn stats(c: &Connection, workload: Option<&str>) -> Value {
     flow::stats(
         c,
         &Query {
-            project: "p",
+            label: "axe-os",
             since: now - 3600,
             until: now + 60,
             workload,
@@ -270,8 +273,8 @@ fn run_effort_has_no_read_cap() {
     ship(&mut c, id);
     for _ in 0..1200 {
         c.execute(
-            "INSERT INTO runs (task_id, project, agent, mode, claim, started_at, ended_at, log_path)
-             VALUES (?1, 'p', 'claude', 'fresh', 'c', '2026-11-01T00:00:00Z', '2026-11-01T00:00:10Z', 'l')",
+            "INSERT INTO runs (task_id, agent, mode, claim, started_at, ended_at, log_path)
+             VALUES (?1, 'claude', 'fresh', 'c', '2026-11-01T00:00:00Z', '2026-11-01T00:00:10Z', 'l')",
             [id],
         )
         .unwrap();

@@ -52,16 +52,22 @@ total = {total}
     (Env { dir, db }, cfg)
 }
 
-fn add(conn: &mut rusqlite::Connection, project: &str, state: &str) -> i64 {
-    db::add_task(
+fn add(conn: &mut rusqlite::Connection, label: &str, state: &str) -> i64 {
+    db::add_task_full(
         conn,
         &Actor::new("human"),
         &NewTask {
             agent: None,
-            project,
             title: "t",
             detail: "",
             state,
+        },
+        &[],
+        None,
+        None,
+        &db::Fields {
+            labels: vec![label.into()],
+            ..Default::default()
         },
     )
     .unwrap()
@@ -94,7 +100,6 @@ fn dispatcher_admits_oldest_ready_tasks_up_to_pool_total() {
         &Actor::new("human"),
         &NewTask {
             agent: None,
-            project: "a",
             title: "waits",
             detail: "",
             state: "pending",

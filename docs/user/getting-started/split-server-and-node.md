@@ -51,7 +51,7 @@ the whole loop before any model is involved. Each task runs in its own
 folder, `~/workspace/.runs/task-<id>`, created by the node.
 
 ```sh
-axe task add --project demo --title "first task" --agent stub   # prints the task id
+axe task add --label demo --title "first task" --agent stub   # prints the task id
 axe task list --all  # within a few seconds: 1  demo  done  1  first task
 axe task log 1       # created, claimed, the stub's note, done
 ```
@@ -75,7 +75,7 @@ portal](../guides/bots-from-the-portal.md)). From the CLI:
 cat > bot.json <<'JSON'
 {
   "name": "ops",
-  "project": "demo",
+  "labels": ["demo"],
   "identity": "You are ops, the owner's chief of staff for the demo project.",
   "conduct": "Turn requests into tasks with an Outcome and a Verify. Follow them to done. Escalate only decisions."
 }

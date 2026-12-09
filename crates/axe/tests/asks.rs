@@ -22,32 +22,34 @@ fn owner() -> Actor {
 fn setup() -> (tempfile::TempDir, Connection) {
     let dir = tempfile::tempdir().unwrap();
     let mut c = db::open(&dir.path().join("t.db")).unwrap();
-    for (name, project) in [("a", "p"), ("b", "q")] {
+    for (name, label) in [("a", "p"), ("b", "q")] {
         let b = NewBot {
             name: name.into(),
-            project: project.into(),
             agent: Some("fake".into()),
             identity: String::new(),
             conduct: String::new(),
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
-            labels: Vec::new(),
+            labels: vec![label.into()],
         };
         bot::create(&mut c, &Actor::new("human"), &b, now()).unwrap();
     }
     (dir, c)
 }
 
-fn task(c: &mut Connection, project: &str, title: &str, owner: Option<&str>) -> i64 {
+fn task(c: &mut Connection, label: &str, title: &str, owner: Option<&str>) -> i64 {
     let t = NewTask {
         agent: None,
-        project,
         title,
         detail: "",
         state: "pending",
     };
-    let id = db::add_task(c, &Actor::new("human"), &t).unwrap();
+    let f = db::Fields {
+        labels: vec![label.into()],
+        ..Default::default()
+    };
+    let id = db::add_task_full(c, &Actor::new("human"), &t, &[], None, None, &f).unwrap();
     if let Some(o) = owner {
         let ch = Changes {
             owner: Some(o.into()),

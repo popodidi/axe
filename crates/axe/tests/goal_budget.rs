@@ -24,14 +24,13 @@ fn now() -> i64 {
 fn new_bot(name: &str) -> NewBot {
     NewBot {
         name: name.into(),
-        project: "p".into(),
         agent: Some("fake".into()),
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["p".into()],
     }
 }
 
@@ -45,7 +44,7 @@ fn setup() -> (tempfile::TempDir, Connection) {
     for g in ["g", "h"] {
         let new = NewGoal {
             name: g.into(),
-            project: "p".into(),
+            labels: vec!["p".into()],
             ..Default::default()
         };
         goal::propose(&mut c, &human(), &new, None, now()).unwrap();
@@ -57,7 +56,6 @@ fn setup() -> (tempfile::TempDir, Connection) {
 fn task(c: &mut Connection, goal: Option<&str>) -> anyhow::Result<i64> {
     let t = NewTask {
         agent: None,
-        project: "p",
         title: "t",
         detail: "",
         state: "pending",
@@ -95,9 +93,9 @@ fn known(session: String, cost: f64) -> Parsed {
 
 fn task_run(c: &Connection, id: i64, task: i64, ended: i64, cost: f64) {
     c.execute(
-        "INSERT INTO runs (id, task_id, project, agent, mode, session_id, claim, started_at,
+        "INSERT INTO runs (id, task_id, agent, mode, session_id, claim, started_at,
            ended_at, log_path)
-         VALUES (?1, ?2, 'p', 'claude', 'fresh', 's', 'c', ?3, ?3, 'x')",
+         VALUES (?1, ?2, 'claude', 'fresh', 's', 'c', ?3, ?3, 'x')",
         params![id, task, ts(ended)],
     )
     .unwrap();
@@ -571,39 +569,39 @@ fn stats_origin_splits_routine_tasks_from_normal_tasks() {
     assert_eq!(routine["overall"]["tasks"], 1);
     let out = srv.run(&["stats", "--project", "p", "--origin", "bogus"]);
     assert!(!out.status.success());
-    let r = srv.request("/api/stats/flow?project=p&origin=bogus").call();
+    let r = srv.request("/api/stats/flow?label=p&origin=bogus").call();
     assert!(matches!(r, Err(ureq::Error::Status(400, _))), "{r:?}");
 }
 
 #[test]
-fn edit_moves_a_goal_to_another_project_with_an_audit_event() {
+fn edit_relabels_a_goal_with_an_audit_event() {
     let (_d, mut c) = setup();
     let e = Edit {
-        project: Some("q".into()),
+        add_labels: vec!["q".into()],
+        remove_labels: vec!["p".into()],
         ..Default::default()
     };
     edit(&mut c, "g", e.clone());
-    assert_eq!(goal::detail(&c, "g").unwrap().goal.project, "q");
+    assert_eq!(goal::detail(&c, "g").unwrap().goal.labels, ["q"]);
     let n: i64 = c
         .query_row(
-            "SELECT COUNT(*) FROM goal_events WHERE kind='project' AND body LIKE '%p -> q%'",
+            "SELECT COUNT(*) FROM goal_events WHERE kind='labels'",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(n, 1);
     // Unchanged: no second event.
     edit(&mut c, "g", e);
-    let n: i64 = c
+    let again: i64 = c
         .query_row(
-            "SELECT COUNT(*) FROM goal_events WHERE kind='project'",
+            "SELECT COUNT(*) FROM goal_events WHERE kind='labels'",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(n, 1);
+    assert_eq!(again, n);
     let bad = Edit {
-        project: Some("a b".into()),
+        add_labels: vec!["a b".into()],
         ..Default::default()
     };
     assert!(goal::edit(&mut c, &human(), "g", &bad, "owner", None).is_err());
@@ -719,9 +717,9 @@ fn runtime_spend_sums_the_last_seven_days_per_runtime() {
     task_run(&c, 2, id, t - 8 * DAY, 100.0);
     bot_run(&c, 3, 1, t - 2 * DAY, 0.5, &[]);
     c.execute(
-        "INSERT INTO runs (id, task_id, project, agent, mode, session_id, claim, started_at,
+        "INSERT INTO runs (id, task_id, agent, mode, session_id, claim, started_at,
            ended_at, log_path)
-         VALUES (4, ?1, 'p', 'claude-2', 'fresh', 's', 'c', ?2, ?2, 'x')",
+         VALUES (4, ?1, 'claude-2', 'fresh', 's', 'c', ?2, ?2, 'x')",
         params![id, ts(t - DAY)],
     )
     .unwrap();

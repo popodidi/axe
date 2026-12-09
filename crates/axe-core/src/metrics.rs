@@ -230,8 +230,8 @@ impl Metrics {
             .map_or("other", String::as_str)
     }
 
-    /// The listed labels among a task's project and labels.
-    fn listed<'a>(&'a self, project: &str, labels: Option<&str>) -> Vec<&'a str> {
+    /// The listed labels among a task's labels.
+    fn listed<'a>(&'a self, labels: Option<&str>) -> Vec<&'a str> {
         if self.labels.is_empty() {
             return Vec::new();
         }
@@ -240,7 +240,7 @@ impl Metrics {
             .unwrap_or_default();
         self.labels
             .iter()
-            .filter(|l| *l == project || theirs.contains(l))
+            .filter(|l| theirs.contains(l))
             .map(String::as_str)
             .collect()
     }
@@ -279,49 +279,47 @@ impl Metrics {
         let labels: Vec<&str> = self.labels.iter().map(String::as_str).collect();
         let mut by_label = Series::new(&labels);
         let mut tasks = conn.prepare(
-            "SELECT owner, project, labels, state, count(*),
+            "SELECT owner, labels, state, count(*),
                COALESCE(MAX(MAX(0, (julianday('now') - julianday(updated_at))*86400)),0)
-             FROM tasks GROUP BY owner, project, labels, state",
+             FROM tasks GROUP BY owner, labels, state",
         )?;
         for row in tasks.query_map([], |r| {
             Ok((
                 r.get::<_, Option<String>>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, i64>(4)?,
-                r.get::<_, f64>(5)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, f64>(4)?,
             ))
         })? {
-            let (o, p, l, s, n, age) = row?;
+            let (o, l, s, n, age) = row?;
             for owner in [self.owner(o.as_deref()), "all"] {
                 by_owner.task(owner, &s, n, age);
             }
-            for label in self.listed(&p, l.as_deref()) {
+            for label in self.listed(l.as_deref()) {
                 by_label.task(label, &s, n, age);
             }
         }
         let mut runs = conn.prepare(
-            "SELECT t.owner, r.project, t.labels, r.ended_at IS NULL, count(*),
+            "SELECT t.owner, t.labels, r.ended_at IS NULL, count(*),
                COALESCE(SUM(MAX(0, (julianday(r.ended_at)-julianday(r.started_at))*86400)),0)
              FROM runs r LEFT JOIN tasks t ON t.id = r.task_id
-             GROUP BY t.owner, r.project, t.labels, r.ended_at IS NULL",
+             GROUP BY t.owner, t.labels, r.ended_at IS NULL",
         )?;
         for row in runs.query_map([], |r| {
             Ok((
                 r.get::<_, Option<String>>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?,
-                r.get::<_, bool>(3)?,
-                r.get::<_, i64>(4)?,
-                r.get::<_, f64>(5)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, bool>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, f64>(4)?,
             ))
         })? {
-            let (o, p, l, running, n, seconds) = row?;
+            let (o, l, running, n, seconds) = row?;
             for owner in [self.owner(o.as_deref()), "all"] {
                 by_owner.run(owner, running, n, seconds);
             }
-            for label in self.listed(&p, l.as_deref()) {
+            for label in self.listed(l.as_deref()) {
                 by_label.run(label, running, n, seconds);
             }
         }

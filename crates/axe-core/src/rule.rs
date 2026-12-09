@@ -35,7 +35,7 @@ pub struct Match {
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
-    /// One of the task's labels; the project counts as a label, as in filters.
+    /// One of the task's (or bot's) labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// A bot's runs. Only rules with `bot` set apply to bots.
@@ -396,7 +396,7 @@ pub struct Subject {
     pub workload: Option<String>,
     pub repos: Vec<String>,
     pub goal: Option<String>,
-    /// The task's labels plus its project.
+    /// The task's (or bot's) labels.
     pub labels: Vec<String>,
     pub bot: Option<String>,
     pub owner: Option<String>,
@@ -609,7 +609,7 @@ pub fn import(conn: &Connection, actor: &Actor, rules: &[NewRule], source: &str)
 }
 
 /// The subject of task `id`: its latest workload and goal, repos, labels
-/// (with the project) and owner.
+/// and owner.
 pub fn task_subject(conn: &Connection, id: i64) -> Result<Subject> {
     let t = db::get_task(conn, id)?;
     let workload = conn
@@ -620,15 +620,11 @@ pub fn task_subject(conn: &Connection, id: i64) -> Result<Subject> {
         )
         .optional()?
         .flatten();
-    let mut labels = t.labels;
-    if !labels.contains(&t.project) {
-        labels.push(t.project);
-    }
     Ok(Subject {
         workload,
         repos: t.repos.unwrap_or_default(),
         goal: db::current_goal(conn, id)?,
-        labels,
+        labels: t.labels,
         bot: None,
         owner: t.owner,
     })

@@ -3,8 +3,8 @@ title: "Bot"
 description: "A persistent agent identity with one session, woken by messages, schedules and task events."
 ---
 
-A bot is an agent that stays. It has a name, a project, an identity and a
-code of conduct, and one agent session that is resumed on every wake. Wakes
+A bot is an agent that stays. It has a name, labels (what it works on), an
+identity and a code of conduct, and one agent session that is resumed on every wake. Wakes
 come from the bot itself, named cron schedules, task-event subscriptions and,
 optionally, Telegram messages. A bot keeps notes and its own board: the
 lines it writes for you, with what needs your decision first. Heavy work it hands off to [tasks](task.md).
@@ -20,13 +20,13 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 
 | Command | What it does |
 |---|---|
-| `axe bot add --file bot.json` | Create a bot: `name`, `project`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; the project is always its first label) |
+| `axe bot add --file bot.json` | Create a bot: `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label) |
 | `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later) |
 | `axe bot inbox NAME` / `axe bot wake rm ID` / `axe bot wake set ID --in 4h` | List its queued wakes, cancel one, change one's time or `--note` |
 | `axe bot inbox --take --hook pre-tool --format codex` | Run by a live run's hooks, never by hand: `--hook pre-tool`, `post-tool` or `stop`, `--format claude` (default), `codex`, `agy` (Antigravity) or `text` (the message alone, for the OpenCode plugin and the Pi extension); delivers new owner messages mid-run (see below) |
 | `axe bot schedule add SCHEDULE --bot NAME --cron … --objective … --why …` | A recurring wake |
 | `axe bot wake NAME --now --note TEXT --use codex:gpt-5:high` / `axe bot schedule set SCHEDULE --bot NAME --use … --why …` | Run that wake (or each firing) on a harness, model and effort; it lifts the bot's primary for that run, and the bot's rule entries follow as fallbacks (`--no-use` on `set` clears it) |
-| `axe bot subscribe NAME --why …` / `axe bot watch ID --bot NAME --why …` | Wake on task, service or routine events, or on one task: `--label L` follows the tasks, routines and services carrying label `L` (a task's project counts as one of its labels; `--project` is a deprecated alias), `--all` everything, `--service NAME` / `--routine ID` one (`--all-services`, `--all-routines`) |
+| `axe bot subscribe NAME --why …` / `axe bot watch ID --bot NAME --why …` | Wake on task, service or routine events, or on one task: `--label L` follows the tasks, routines and services carrying label `L` (default: the bot's first label), `--all` everything, `--service NAME` / `--routine ID` one (`--all-services`, `--all-routines`) |
 | `axe bot show NAME` / `axe bot log NAME` / `axe bot show NAME --notes` | State, history, notebook |
 | `axe bot board show` | What the owner should see (`--bot NAME`) |
 | `axe bot set NAME --notes-file F --why …` | Replace its notebook (12 KiB cap; over it is refused; `--notes-file -` reads stdin) |
@@ -61,9 +61,9 @@ on are refused with a pointer to `unarchive`.
 
 An archived bot is hidden from `axe bot list` (which says how many are
 hidden; `--all` shows them as `archived`), the portal's Bots view (its
-*Archived (N)* toggle shows them), the project filter, and Attention's Who
+*Archived (N)* toggle shows them), the label filter, and Attention's Who
 and bot filter (the totals keep its interactions). An escalation card goes to
-another bot of the project first.
+another bot following the task first.
 
 `axe bot unarchive NAME` turns back on only what archiving turned off and
 is still off: the bot is active again only if it was active before, and only
@@ -167,7 +167,7 @@ a task's `AGENTS.md` carries the same line.
 cat > bot.json <<'JSON'
 {
   "name": "ops",
-  "project": "web",
+  "labels": ["web"],
   "identity": "You are ops, the owner's chief of staff for the web project.",
   "conduct": "Turn requests into tasks with an Outcome and a Verify. Follow them to done. Escalate only decisions."
 }

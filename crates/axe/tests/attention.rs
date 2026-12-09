@@ -30,14 +30,13 @@ fn setup() -> (tempfile::TempDir, Connection) {
     for name in ["a", "b"] {
         let b = NewBot {
             name: name.into(),
-            project: "p".into(),
             agent: Some("fake".into()),
             identity: String::new(),
             conduct: String::new(),
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
-            labels: Vec::new(),
+            labels: vec!["p".into()],
         };
         bot::create(&mut c, &human(), &b, now()).unwrap();
     }
@@ -64,7 +63,6 @@ fn inbound(c: &mut Connection, name: &str, mid: i64, kind: &str, from: i64, at: 
 fn escalated(c: &mut Connection, owner: Option<&str>) -> i64 {
     let t = NewTask {
         agent: None,
-        project: "p",
         title: "t",
         detail: "",
         state: "pending",
@@ -209,8 +207,8 @@ fn lists_active_goals_with_an_attention_budget() {
     for (name, budget) in [("g", Some(3)), ("h", None)] {
         let g = NewGoal {
             name: name.into(),
-            project: "p".into(),
             budget_attention_week: budget,
+            labels: vec!["p".into()],
             ..Default::default()
         };
         goal::propose(&mut c, &human(), &g, None, now()).unwrap();
@@ -238,7 +236,6 @@ fn run(c: &mut Connection, bot: Option<&str>, owner: Option<&str>, at: i64) {
     }
     let t = NewTask {
         agent: None,
-        project: "p",
         title: "t",
         detail: "",
         state: "pending",
@@ -252,8 +249,8 @@ fn run(c: &mut Connection, bot: Option<&str>, owner: Option<&str>, at: i64) {
         db::set_task(c, &human(), id, &ch).unwrap();
     }
     c.execute(
-        "INSERT INTO runs (task_id, project, agent, mode, claim, started_at, log_path)
-         VALUES (?1, 'p', 'fake', 'new', 'c', ?2, '')",
+        "INSERT INTO runs (task_id, agent, mode, claim, started_at, log_path)
+         VALUES (?1, 'fake', 'new', 'c', ?2, '')",
         rusqlite::params![id, ts(at)],
     )
     .unwrap();

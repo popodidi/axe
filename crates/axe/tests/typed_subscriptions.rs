@@ -80,7 +80,7 @@ fn migrates_v33_subscription_keys_and_feed_rows_to_typed_targets() {
     drop(c);
 
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     let want: Vec<(i64, &str, &str, &str)> = vec![
         (1, "all", "*", "[\"escalated\"]"),
         (1, "task", "42", "[\"done\"]"),
@@ -106,10 +106,10 @@ fn migrates_v33_subscription_keys_and_feed_rows_to_typed_targets() {
     assert_eq!(label.ride, ["new", "done"]);
     assert_eq!((label.batch_seconds, label.created_at.as_str()), (300, "c"));
     let watch = subs.iter().find(|s| s.target_kind == "task").unwrap();
-    assert_eq!((watch.task, watch.project.as_str()), (Some(42), "#42"));
+    assert_eq!((watch.task, watch.target_id.as_str()), (Some(42), "42"));
     assert!(subs
         .iter()
-        .any(|s| s.service.as_deref() == Some("feed") && s.project == "service:feed"));
+        .any(|s| s.service.as_deref() == Some("feed") && s.target_id == "feed"));
     assert_eq!(subs[0].target_kind, "all", "{subs:?}");
 
     let feed: Vec<(String, String, String, i64)> = c
@@ -140,21 +140,20 @@ fn migrates_v33_subscription_keys_and_feed_rows_to_typed_targets() {
     c.pragma_update(None, "user_version", 33).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(typed(&c), before);
 }
 
-fn new_bot(c: &mut Connection, name: &str, project: &str) {
+fn new_bot(c: &mut Connection, name: &str, label: &str) {
     let b = NewBot {
         name: name.into(),
-        project: project.into(),
         agent: None,
         identity: "i".into(),
         conduct: "c".into(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec![label.into()],
     };
     bot::create(c, &who(), &b, epoch()).unwrap();
     let first = claim(c, name, epoch()).expect("creation run");
@@ -190,23 +189,22 @@ fn label_change(label: &str, wake: &[&str]) -> Change {
     }
 }
 
-fn task(c: &mut Connection, project: &str, labels: &[&str]) -> i64 {
+/// A task labelled `first`, then `labels`.
+fn task(c: &mut Connection, first: &str, labels: &[&str]) -> i64 {
     let t = NewTask {
         agent: None,
-        project,
         title: "Labelled task",
         detail: "",
         state: "pending",
     };
-    let id = db::add_task(c, &who(), &t).unwrap();
-    if !labels.is_empty() {
-        let ch = Changes {
-            add_labels: labels.iter().map(|l| l.to_string()).collect(),
-            ..Default::default()
-        };
-        db::set_task(c, &who(), id, &ch).unwrap();
-    }
-    id
+    let f = db::Fields {
+        labels: std::iter::once(first)
+            .chain(labels.iter().copied())
+            .map(String::from)
+            .collect(),
+        ..Default::default()
+    };
+    db::add_task_full(c, &who(), &t, &[], None, None, &f).unwrap()
 }
 
 fn escalate(c: &mut Connection, id: i64) {
@@ -221,7 +219,6 @@ fn template(labels: &[&str]) -> Template {
     Template {
         agent: None,
         name: "Nightly".into(),
-        project: "other".into(),
         cron: "* * * * *".into(),
         timezone: "UTC".into(),
         title: "Nightly report".into(),
@@ -229,7 +226,10 @@ fn template(labels: &[&str]) -> Template {
         workload: None,
         owner: None,
         repos: None,
-        labels: labels.iter().map(|l| l.to_string()).collect(),
+        labels: std::iter::once("other")
+            .chain(labels.iter().copied())
+            .map(String::from)
+            .collect(),
         pre_check: None,
         model: None,
         effort: None,
@@ -362,10 +362,7 @@ fn a_label_subscription_hears_tasks_routines_and_services_carrying_it() {
 
     // The deprecated `project` names the same label subscription, and
     // unsubscribing by label removes it.
-    let again = Change {
-        project: Some("x".into()),
-        ..Change::default()
-    };
+    let again: Change = serde_json::from_value(serde_json::json!({"project": "x"})).unwrap();
     let s = sub::subscribe(&mut c, &who(), "b", &again, "same", epoch()).unwrap();
     assert_eq!(s.wake, ["escalated", "fired", "failed"], "kept");
     assert_eq!(sub::list(&c, "b").unwrap().len(), 1);

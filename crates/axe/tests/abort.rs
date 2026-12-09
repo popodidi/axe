@@ -180,7 +180,7 @@ fn missing_nonrunning_and_stale_targets_are_rejected() {
     let op = |name: &str, body: Value| -> Value {
         post(&s,"/api/dispatcher/operation",json!({"dispatcher":"fixture","generation":reg["generation"],"operation_id":uuid::Uuid::new_v4().to_string(),"op":name,"body":body})).into_json().unwrap()
     };
-    op("claim", json!({"project":"p","claim":"dispatch:test"}));
+    op("claim", json!({"claim":"dispatch:test"}));
     let run = op(
         "prepare",
         json!({"task":1,"claim":"dispatch:test","agent":"fixture","mode":"resume","log":"/unused"}),
@@ -217,7 +217,6 @@ fn stale_generation_abort_is_not_delivered() {
         &actor,
         &db::NewTask {
             agent: None,
-            project: "p",
             title: "t",
             detail: "",
             state: "pending",
@@ -231,7 +230,7 @@ fn stale_generation_abort_is_not_delivered() {
             &json!({"dispatcher":"d","generation":reg["generation"],"operation_id":uuid::Uuid::new_v4().to_string(),"op":name,"body":body}),
         )
     };
-    op("claim", json!({"project":"p","claim":"dispatch:test"})).unwrap();
+    op("claim", json!({"claim":"dispatch:test"})).unwrap();
     let run = op(
         "prepare",
         json!({"task":1,"claim":"dispatch:test","agent":"a","mode":"fresh","log":"/unused"}),

@@ -7,7 +7,6 @@ fn add(c: &mut rusqlite::Connection, state: &str, deps: &[i64]) -> i64 {
         &Actor::new("ops"),
         &NewTask {
             agent: None,
-            project: "p",
             title: "t",
             detail: "",
             state,
@@ -56,7 +55,7 @@ fn escalation_survives_dependencies_restart_and_budget_reset() {
     )
     .unwrap();
     assert!(matches!(
-        db::claim(&mut c, &Actor::new("dispatcher"), None, "x", None).unwrap(),
+        db::claim(&mut c, &Actor::new("dispatcher"), "x", None).unwrap(),
         Claim::None
     ));
     state(&mut c, p, "blocked");
@@ -79,12 +78,12 @@ fn escalation_survives_dependencies_restart_and_budget_reset() {
         ("pending", "blocked")
     );
     assert!(matches!(
-        db::claim(&mut c, &Actor::new("dispatcher"), None, "x", None).unwrap(),
+        db::claim(&mut c, &Actor::new("dispatcher"), "x", None).unwrap(),
         Claim::None
     ));
     state(&mut c, p, "done");
     assert!(matches!(
-        db::claim(&mut c, &Actor::new("dispatcher"), None, "x", None).unwrap(),
+        db::claim(&mut c, &Actor::new("dispatcher"), "x", None).unwrap(),
         Claim::Claimed(_)
     ));
 }

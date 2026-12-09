@@ -18,14 +18,13 @@ fn human() -> Actor {
 fn new_bot(name: &str) -> NewBot {
     NewBot {
         name: name.into(),
-        project: "p".into(),
         agent: Some("fake".into()),
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["p".into()],
     }
 }
 
@@ -41,8 +40,8 @@ fn setup() -> (tempfile::TempDir, Connection) {
 fn new_goal(name: &str) -> NewGoal {
     NewGoal {
         name: name.into(),
-        project: "p".into(),
         intent: "ship it\n".into(),
+        labels: vec!["p".into()],
         ..Default::default()
     }
 }
@@ -234,7 +233,6 @@ fn two_bots_share_one_trajectory() {
         &human(),
         &NewTask {
             agent: None,
-            project: "p",
             title: "probe",
             detail: "",
             state: "pending",
@@ -329,7 +327,6 @@ fn tasks_link_through_goal_events_and_latest_wins() {
     }
     let t = |title| NewTask {
         agent: None,
-        project: "p",
         title,
         detail: "",
         state: "pending",
@@ -465,7 +462,7 @@ fn v15_database_migrates_to_v16_additively() {
     let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 34);
+    assert_eq!(version, 35);
     assert_eq!(db::get_task(&c, 1).unwrap().title, "t");
     let s = &schedule::list(&c, "a").unwrap()[0];
     assert_eq!((s.name.as_str(), s.goal.as_deref()), ("s", None));
@@ -519,7 +516,7 @@ fn cli_drives_goals_through_the_api() {
     );
     let out = as_bot(&["goal", "add", "--file", gf, "--owner-ref", "msg #1"]);
     assert!(out.status.success(), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stdout).starts_with("g  proposed  p  bots=a,b"));
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("g  proposed  labels=p  bots=a,b"));
 
     let out = as_bot(&["goal", "activate", "g", "--why", "go"]);
     assert!(!out.status.success(), "{out:?}");
@@ -833,7 +830,6 @@ fn an_open_task_a_pending_wake_or_a_schedule_is_a_next_action() {
     // An open linked task.
     let t = NewTask {
         agent: None,
-        project: "p",
         title: "H1",
         detail: "",
         state: "pending",

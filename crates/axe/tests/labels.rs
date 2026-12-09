@@ -26,7 +26,8 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
     let f = file.to_str().unwrap();
     let write = |s: &str| std::fs::write(&file, s).unwrap();
 
-    // Bots: the project is the first label, `--label` adds after it.
+    // Bots: a file's legacy `project` is its first label, `--label` adds
+    // after the file's.
     write(r#"{"name":"alpha","project":"p","labels":["x"]}"#);
     srv.ok(&["bot", "add", "--file", f, "--label", "y"]);
     write(r#"{"name":"beta","project":"p"}"#);
@@ -102,9 +103,9 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
     assert_eq!(goals(&["--label", "y"]), ["g1", "g2"]);
     assert!(srv
         .ok(&["goal", "list"])
-        .contains("g2  proposed  p  labels=p,y"));
+        .contains("g2  proposed  labels=p,y"));
 
-    // Tasks: repeated --label is AND; the project counts as a label.
+    // Tasks: repeated --label is AND; `--project` is an alias of `--label`.
     let add = |title: &str, extra: &[&str]| {
         let mut a = vec!["task", "add", "--project", "p", "--title", title];
         a.extend_from_slice(extra);
@@ -147,7 +148,8 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
         Vec::<String>::new()
     );
 
-    // Routines: the template's owner, labels (the project counts) and repos.
+    // Routines: the template's owner, labels (a legacy `project` is the
+    // first) and repos.
     let routine = |name: &str, extra: &str| {
         write(&format!(
             r#"{{"name":"{name}","project":"p","cron":"0 0 1 1 *","title":"t","detail":"d"{extra}}}"#
@@ -258,10 +260,10 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
     );
 }
 
-/// `axe project rename` moves the project's label in bot, goal and service
-/// label lists too.
+/// `axe label rename` moves the label in bot, goal and service label lists
+/// too.
 #[test]
-fn project_rename_moves_the_label_in_bot_goal_and_service_labels() {
+fn label_rename_moves_the_label_in_bot_goal_and_service_labels() {
     let dir = tempfile::tempdir().unwrap();
     let srv = common::Server::start(dir.path());
     let file = dir.path().join("in.json");
@@ -281,7 +283,7 @@ fn project_rename_moves_the_label_in_bot_goal_and_service_labels() {
         "--label",
         "p",
     ]);
-    srv.ok(&["project", "rename", "p", "n", "--why", "rename"]);
+    srv.ok(&["label", "rename", "p", "n", "--why", "rename"]);
     assert_eq!(
         srv.get("/api/bots/alpha")["labels"],
         serde_json::json!(["n", "x"])

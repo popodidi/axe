@@ -4,6 +4,14 @@ User-facing changes per release, newest first. Each `## vX.Y.Z` section is
 written in the release's version-bump pull request and opens that release's
 GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
+## Unreleased
+
+- Projects are retired: tasks, bots, goals, routines and services carry an `owner`, `labels` and `repos`. On upgrade the server merges every task's, bot's, goal's and routine's project into its labels (as the first label) and drops the `project` columns and the services' old bot column, in one transaction (schema v35). It is one way: back up the database first (`axe backup`).
+- `axe label rename OLD NEW` replaces `axe project rename`: it renames a label in every task, bot, goal, service, routine, subscription, rule and its `OLD/` docs at once (`POST /api/labels/OLD/rename`).
+- `axe task add` needs no `--project`: give `--label` (`--project` still works as an alias of `--label`, as on `axe task list`, `axe stats`, `axe ask` and `axe bot subscribe`). Bot and goal files and routine templates with a `project` key get it as their first label. `axe bot set --project` and `axe goal set --project` are gone: use `--label` and `--unlabel`.
+- Task, run, bot, goal and subscription JSON no longer has `project`; `axe task list` and `axe bot list` show labels instead. `axe stats` and `/api/stats/flow` report on a `--label`. Agent runs get `<prefix>.labels` in place of `<prefix>.project` in their OpenTelemetry attributes.
+- Upgrade the server and its nodes together: a node from before this release cannot claim tasks from it.
+
 ## v0.9.0
 
 - New `axe mono`: the server and a node in one process with built-in defaults and no config file; no sign-in on a loopback address.

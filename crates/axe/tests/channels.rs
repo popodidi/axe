@@ -1084,12 +1084,12 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
         (
             "POST",
             "/api/bots",
-            json!({"bot": {"name": "web", "project": "p"}}),
+            json!({"bot": {"name": "web", "labels": ["p"]}}),
         ),
         (
             "PATCH",
             "/api/bots/web",
-            json!({"project": "q", "why": "x"}),
+            json!({"add_labels": ["q"], "why": "x"}),
         ),
         ("PUT", tg, json!({"token": COS})),
         ("PATCH", tg, json!({"enabled": false})),
@@ -1115,7 +1115,7 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
         "POST",
         "/api/bots",
         me,
-        json!({"bot": {"name": "web", "project": "p", "identity": "A web bot."}, "actor": "bot:x"}),
+        json!({"bot": {"name": "web", "labels": ["p"], "identity": "A web bot."}, "actor": "bot:x"}),
     );
     assert_eq!(status, 201, "{v}");
     rig.srv().ok(&["bot", "pause", "web"]);
@@ -1126,7 +1126,7 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
         "PATCH",
         "/api/bots/web",
         me,
-        json!({"project": "q", "why": "edited in the portal"}),
+        json!({"add_labels": ["q"], "why": "edited in the portal"}),
     );
     assert_eq!(status, 401);
     let (status, v) = portal(
@@ -1138,8 +1138,8 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
         json!({"agent": "codex", "why": "edited in the portal"}),
     );
     assert_eq!(
-        (status, &v["agent"], &v["project"]),
-        (200, &json!("codex"), &json!("p")),
+        (status, &v["agent"], &v["labels"]),
+        (200, &json!("codex"), &json!(["p"])),
         "{v}"
     );
     let events = rig.get("/api/bots/web/events?limit=50");

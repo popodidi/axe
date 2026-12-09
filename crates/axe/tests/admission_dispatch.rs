@@ -70,7 +70,6 @@ fn add(conn: &mut rusqlite::Connection, state: &str, deps: &[i64]) -> i64 {
         &Actor::new("human"),
         &NewTask {
             agent: None,
-            project: "a",
             title: "t",
             detail: "",
             state,
@@ -840,14 +839,13 @@ fn add_bot(env: &Env, name: &str) {
         &Actor::new("human"),
         &axe::bot::NewBot {
             name: name.into(),
-            project: "a".into(),
             agent: Some("botrun".into()),
             identity: "I".into(),
             conduct: "C".into(),
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
-            labels: Vec::new(),
+            labels: vec!["a".into()],
         },
         axe::remote::epoch(),
     )

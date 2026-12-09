@@ -11,7 +11,7 @@ tasks: the owner (the human operating axe) did intake, unblocking and
 follow-ups by hand. A **bot** fills that gap. It is a primitive separate from
 tasks:
 
-- a persistent identity tied to a project (its default working directory);
+- a persistent identity with labels (what it works on) and its own run folder;
 - one continuous coding session, resumed on every wake;
 - one wake queue that merges self-wakes, named schedules, task events and
   Telegram messages;
@@ -38,7 +38,7 @@ routines. Nothing in code or in the dashboard is specific to one kind of bot.
 
 | Concept | Meaning |
 |---|---|
-| bot | Name, project, agent, identity, conduct, notes, active or paused, and its stored session |
+| bot | Name, labels, repos, agent, identity, conduct, notes, active or paused, and its stored session |
 | wake | A queued reason to run (self or owner wake, message, button, schedule, subscription batch), with a due time |
 | bot run | One spawned agent process. A bot has at most one live run, so wakes are serialized |
 | bot event | Append-only audit: identity, conduct and notes diffs, lifecycle, renames, run start and end, security drops |
@@ -214,8 +214,8 @@ Typed targets (2026-12-09, schema v34, design
 `harvis/docs/decisions/axe-project-model.md`) replaced the overloaded
 `project` key: a row's `(target_kind, target_id)` is `label <l>`, `all *`,
 `task <id>`, `service <name|*>` or `routine <id|*>`. A label row follows the
-tasks, routines and services carrying the label (a task's project counts as
-one until the project noun is retired); a label or all row hears service and
+tasks, routines and services carrying the label (since v35 projects are
+labels; `axe label rename` renames one); a label or all row hears service and
 routine events its wake list names. An escalated task's card goes to its
 owner bot, else to every bot following it by label, all or watch, else to
 the owner directly; a bot's home project no longer routes it.

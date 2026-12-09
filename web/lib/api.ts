@@ -2,7 +2,7 @@
 // Do not edit; regenerate with
 // AXE_BLESS=1 cargo test -p axe-os --features ts --test ts_bindings
 
-export type Task = { id: number, project: string, title: string, detail: string, 
+export type Task = { id: number, title: string, detail: string, 
 /**
  * Stored state.
  */
@@ -31,7 +31,8 @@ owner: string | null,
  */
 repos: Array<string> | null, 
 /**
- * Free-form labels. Filters also match the project as a label.
+ * Free-form labels: what the task is about (docs attached to
+ * `label:<l>`, rules, subscriptions and filters match them).
  */
 labels: Array<string>, };
 
@@ -45,13 +46,13 @@ blocked_by: Array<DepRef>,
  */
 blocks: Array<DepRef>, };
 
-export type DepRef = { id: number, project: string, title: string, state: string, status: string, };
+export type DepRef = { id: number, title: string, state: string, status: string, };
 
 export type Event = { id: number, task_id: number, at: string, actor: string, session: string | null, kind: string, from_value: string | null, to_value: string | null, body: string | null, };
 
-export type Run = { id: number, task_id: number, project: string, agent: string, mode: string, session_id: string | null, claim: string, started_at: string, ended_at: string | null, exit_code: number | null, log_path: string, current_activity: string | null, last_activity_at: string | null, live: boolean, };
+export type Run = { id: number, task_id: number, agent: string, mode: string, session_id: string | null, claim: string, started_at: string, ended_at: string | null, exit_code: number | null, log_path: string, current_activity: string | null, last_activity_at: string | null, live: boolean, };
 
-export type Bot = { id: number, name: string, project: string, agent: string, identity: string, conduct: string, notes: string, 
+export type Bot = { id: number, name: string, agent: string, identity: string, conduct: string, notes: string, 
 /**
  * Retired and unused. Still served because older CLIs and dispatchers
  * require the field when they parse a bot.
@@ -66,9 +67,7 @@ repos: Array<string> | null,
 /**
  * What the bot works on (`bots.labels`, in order): its runs get the
  * docs attached to `label:<l>` for each, an earlier label first
- * (`context::bot_scopes`). A new bot starts with its project. With
- * none (every label removed, or a server that predates bot labels),
- * its project stands in.
+ * (`context::bot_scopes`).
  */
 labels?: Array<string>, 
 /**
@@ -332,10 +331,10 @@ goal: string | null,
  */
 use?: Array<string>, };
 
-export type Goal = { id: number, name: string, project: string, state: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
+export type Goal = { id: number, name: string, state: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
 /**
- * What the goal is about (`goals.labels`, in order); a new goal starts
- * with its project. Empty from servers that predate goal labels.
+ * What the goal is about (`goals.labels`, in order). Empty from servers
+ * that predate goal labels.
  */
 labels?: Array<string>, 
 /**
@@ -391,10 +390,10 @@ export type GoalDetail = { tasks: Array<GoalTask>, trajectory: Array<GoalEvent>,
 /**
  * The next goal-tagged wake ([`next_wake`]).
  */
-next_wake: string | null, id: number, name: string, project: string, state: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
+next_wake: string | null, id: number, name: string, state: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
 /**
- * What the goal is about (`goals.labels`, in order); a new goal starts
- * with its project. Empty from servers that predate goal labels.
+ * What the goal is about (`goals.labels`, in order). Empty from servers
+ * that predate goal labels.
  */
 labels?: Array<string>, 
 /**

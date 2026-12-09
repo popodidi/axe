@@ -1280,7 +1280,7 @@ impl Store {
         Ok(moved)
     }
 
-    /// Moves a project's docs to its new name in one commit: every doc under
+    /// Moves a label's docs to its new name in one commit: every doc under
     /// `old/` to `new/` (history stays with the old paths), every attachment
     /// of a path at or under `old` (in any scope) to the new path, and the
     /// attachments of `label:<old>` to `label:<new>`. Refused when `new/` or
@@ -1379,7 +1379,7 @@ impl Store {
         if !apply || plan.is_empty() {
             return Ok(plan);
         }
-        let msg = format!("rename project {old} to {new}");
+        let msg = format!("rename label {old} to {new}");
         plan.version = self.commit(Some(&head), author, &msg, |idx| {
             for (mode, blob, path) in &files {
                 idx.git(

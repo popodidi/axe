@@ -70,8 +70,8 @@ need it. Task and run gauges (`axe_tasks`, `axe_pending_oldest_age_seconds`,
 lists the task owners reported by name, every other owner is `other`, a
 task with no owner `unowned`, and `all` sums them. `labels` (optional; its
 old name `projects` still loads) adds the same gauges as `axe_label_*`
-with a `label` label, one series per listed label a task carries (its project
-counts as a label), so they overlap and do not sum. The server holds at most 256 connections at
+with a `label` label, one series per listed label a task carries, so they
+overlap and do not sum. The server holds at most 256 connections at
 once, each portal event stream and tunnelled request or WebSocket among them;
 more get `503` with `Retry-After: 1`, counted in
 `axe_connections_rejected_total` beside the `axe_connections` gauge.

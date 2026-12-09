@@ -2,7 +2,7 @@
 //! has been `done` long enough.
 //!
 //! Candidates are task worktrees older dispatchers (and agents) left under
-//! `<workspace_root>/.worktrees/<project>/` (`task-<id>--<purpose>`, and
+//! `<workspace_root>/.worktrees/<folder>/` (`task-<id>--<purpose>`, and
 //! `<repo>/task-<id>--<purpose>` for dependency worktrees), task run folders `<run_root>/task-<id>` (`run_workspace.rs`;
 //! each `repos/<name>` is a worktree, `bot-<name>` folders are never touched)
 //! and the configured `[housekeeping] task_paths` (`.../task-{id}-target` and
@@ -70,7 +70,7 @@ const HOURLY: Duration = Duration::from_secs(3600);
 /// `[housekeeping]`, validated and resolved.
 #[derive(Debug, Clone)]
 pub struct Rules {
-    /// `<workspace_root>/.worktrees`: one root per project directory.
+    /// `<workspace_root>/.worktrees`: one root per legacy folder (a pre-v35 project name).
     worktrees: PathBuf,
     /// `[worktrees] run_root`: task run folders.
     runs: PathBuf,
@@ -316,7 +316,6 @@ impl Rules {
 #[derive(Deserialize, Clone)]
 struct TaskRow {
     id: u64,
-    project: String,
     state: String,
     /// Derived: `blocked` also for a pending task that waits on a
     /// prerequisite or a wake time.
@@ -413,7 +412,9 @@ fn sorted_entries(dir: &Path) -> std::io::Result<Vec<fs::DirEntry>> {
     Ok(entries)
 }
 
-/// Project roots: real directories directly under `.worktrees`.
+/// Legacy roots: real directories directly under `.worktrees`, each named
+/// after a project of a server before v35. A worktree under one is matched
+/// to its task by id alone.
 fn roots(worktrees: &Path) -> Result<Vec<(PathBuf, String)>> {
     let entries = match sorted_entries(worktrees) {
         Ok(entries) => entries,
@@ -423,8 +424,8 @@ fn roots(worktrees: &Path) -> Result<Vec<(PathBuf, String)>> {
     let mut out = Vec::new();
     for entry in entries {
         if entry.file_type()?.is_dir() {
-            if let Some(project) = entry.file_name().to_str() {
-                out.push((entry.path(), project.to_string()));
+            if let Some(folder) = entry.file_name().to_str() {
+                out.push((entry.path(), folder.to_string()));
             }
         }
     }
@@ -1199,10 +1200,7 @@ impl Keeper {
                 stats.bytes, tmp.floor_bytes
             ));
         }
-        Ok(format!(
-            "{reason}, project {:?}, {} bytes",
-            task.project, stats.bytes
-        ))
+        Ok(format!("{reason}, {} bytes", stats.bytes))
     }
 
     /// Rule B: a directory no task claims, unused for `stale`.
@@ -1302,15 +1300,11 @@ impl Keeper {
     fn evaluate_build(
         &self,
         bo: &BuildOutput,
-        project: &str,
         id: u64,
         dir: &Path,
         fresh: bool,
     ) -> Result<String, String> {
         let task = self.task_row(id, fresh)?;
-        if task.project != project {
-            return Err(format!("task belongs to project {:?}", task.project));
-        }
         let events = self.events(id, fresh)?;
         if run_is_live(&events) {
             return Err("task has a live run".into());
@@ -1329,7 +1323,6 @@ impl Keeper {
     fn sweep_build_output(
         &self,
         bo: &BuildOutput,
-        project: &str,
         c: &Candidate,
         skip: &[&str],
         quiet: bool,
@@ -1341,8 +1334,7 @@ impl Keeper {
             return true;
         }
         let idle = self.task_row(c.task, false).is_ok_and(|t| {
-            t.project == project
-                && t.state != "in_progress"
+            t.state != "in_progress"
                 && self
                     .events(c.task, false)
                     .is_ok_and(|ev| t.build_idle(&ev, bo.idle, unix_now()).is_ok())
@@ -1356,16 +1348,20 @@ impl Keeper {
                 break;
             }
             let (decision, reason) = self.act(
-                |fresh| self.evaluate_build(bo, project, c.task, &dir, fresh),
+                |fresh| self.evaluate_build(bo, c.task, &dir, fresh),
                 || remove_tree(&dir),
             );
             ok &= decision != "error";
             if quiet && decision == "retain" {
                 continue;
             }
-            let mut l = rule_line("build_output", &dir, Some(c.task), decision, &reason);
-            l["project"] = json!(project);
-            out.push(l);
+            out.push(rule_line(
+                "build_output",
+                &dir,
+                Some(c.task),
+                decision,
+                &reason,
+            ));
         }
         ok
     }
@@ -1446,22 +1442,20 @@ impl Keeper {
     }
 
     /// `Ok(reason)` when the worktree may be deleted, `Err(reason)` to retain it.
-    fn evaluate(&self, project: &str, c: &Candidate, retention: u64) -> Result<String, String> {
+    /// Task ids are global, so the folder it sits under is not checked.
+    fn evaluate(&self, c: &Candidate, retention: u64) -> Result<String, String> {
         let meta = fs::symlink_metadata(&c.path).map_err(|e| format!("stat failed: {e}"))?;
         if !meta.is_dir() {
             return Err("not a real directory".into());
         }
         let task = self.task(c.task)?;
-        if task.project != project {
-            return Err(format!("task belongs to project {:?}", task.project));
-        }
         let (events, age) = self.done_for(&task, retention)?;
         safety_check(&c.path, &events)?;
         Ok(format!("done {age}s ago"))
     }
 
-    /// Like `evaluate` for a task path: no git or project checks, since it
-    /// holds only rebuildable output and task ids are global.
+    /// Like `evaluate` for a task path: no git checks, since it holds only
+    /// rebuildable output.
     fn evaluate_path(&self, c: &Candidate, retention: u64) -> Result<String, String> {
         let meta = fs::symlink_metadata(&c.path).map_err(|e| format!("stat failed: {e}"))?;
         if !meta.is_dir() {
@@ -1476,11 +1470,10 @@ impl Keeper {
             return Err(format!("process {pid} is running inside"));
         }
         owned(&c.path)?;
-        Ok(format!("done {age}s ago, project {:?}", task.project))
+        Ok(format!("done {age}s ago"))
     }
 
-    /// `Ok(reason)` when the task's run folder may be deleted. Task ids are
-    /// global, so no project check.
+    /// `Ok(reason)` when the task's run folder may be deleted.
     fn evaluate_run(&self, c: &Candidate, retention: u64) -> Result<String, String> {
         let meta = fs::symlink_metadata(&c.path).map_err(|e| format!("stat failed: {e}"))?;
         if !meta.is_dir() {
@@ -1489,7 +1482,7 @@ impl Keeper {
         let task = self.task(c.task)?;
         let (events, age) = self.done_for(&task, retention)?;
         run_safety_check(&c.path, &events)?;
-        Ok(format!("done {age}s ago, project {:?}", task.project))
+        Ok(format!("done {age}s ago"))
     }
 
     fn decide_run(&self, c: &Candidate, retention: u64) -> (&'static str, String) {
@@ -1583,23 +1576,23 @@ impl Keeper {
         stop: &AtomicBool,
         out: &mut Vec<Value>,
     ) -> bool {
-        let Ok(task) = self.task_row(c.task, false) else {
+        if self.task_row(c.task, false).is_err() {
             return true;
-        };
+        }
         let skip: Vec<&str> = RUN_GENERATED
             .iter()
             .copied()
             .filter(|n| *n != "repos")
             .collect();
-        self.sweep_build_output(bo, &task.project, c, &skip, quiet, stop, out)
+        self.sweep_build_output(bo, c, &skip, quiet, stop, out)
     }
 
-    fn decide(&self, project: &str, c: &Candidate, retention: u64) -> (&'static str, String) {
-        match self.evaluate(project, c, retention) {
+    fn decide(&self, c: &Candidate, retention: u64) -> (&'static str, String) {
+        match self.evaluate(c, retention) {
             Err(reason) => ("retain", reason),
             Ok(reason) if !self.apply => ("would_delete", reason),
             // Re-check right before deleting.
-            Ok(_) => match self.evaluate(project, c, retention) {
+            Ok(_) => match self.evaluate(c, retention) {
                 Err(reason) => ("retain", format!("re-check: {reason}")),
                 Ok(reason) => match remove(&c.path) {
                     Ok(done) => ("deleted", format!("{reason}; {done}")),
@@ -1892,23 +1885,23 @@ impl Keeper {
                     .push(line(&rules.worktrees, "", None, "error", &format!("{e:#}")));
             }
             Ok(roots) => {
-                for (root, project) in roots {
+                for (root, folder) in roots {
                     match candidates(&root) {
                         Err(e) => {
                             out.ok = false;
                             out.lines
-                                .push(line(&root, &project, None, "error", &format!("{e:#}")));
+                                .push(line(&root, &folder, None, "error", &format!("{e:#}")));
                         }
                         Ok(found) => {
                             for c in found {
                                 if stop.load(Ordering::SeqCst) {
                                     return out;
                                 }
-                                let (decision, reason) = self.decide(&project, &c, retention);
+                                let (decision, reason) = self.decide(&c, retention);
                                 out.ok &= decision != "error";
                                 out.lines.push(line(
                                     &c.path,
-                                    &project,
+                                    &folder,
                                     Some(c.task),
                                     decision,
                                     &reason,
@@ -1916,7 +1909,6 @@ impl Keeper {
                                 if let (Some(bo), "retain") = (&rules.build_output, decision) {
                                     out.ok &= self.sweep_build_output(
                                         bo,
-                                        &project,
                                         &c,
                                         &[],
                                         false,
@@ -2079,8 +2071,9 @@ fn rule_line(kind: &str, path: &Path, task: Option<u64>, decision: &str, reason:
     json!({"kind": kind, "path": path, "task": task, "decision": decision, "reason": reason})
 }
 
-fn line(path: &Path, project: &str, task: Option<u64>, decision: &str, reason: &str) -> Value {
-    json!({"path": path, "project": project, "task": task, "decision": decision, "reason": reason})
+/// A legacy worktree's line; `root` names the `.worktrees` folder it is under.
+fn line(path: &Path, root: &str, task: Option<u64>, decision: &str, reason: &str) -> Value {
+    json!({"path": path, "root": root, "task": task, "decision": decision, "reason": reason})
 }
 
 fn path_line(path: &Path, task: Option<u64>, decision: &str, reason: &str) -> Value {
@@ -2252,7 +2245,6 @@ mod tests {
     fn idle_needs_a_held_status_and_age() {
         let row = |state: &str, status: &str, at: &str| TaskRow {
             id: 1,
-            project: "p".into(),
             state: state.into(),
             status: status.into(),
             updated_at: at.into(),
@@ -2281,7 +2273,6 @@ mod tests {
     fn build_idle_counts_from_the_last_run_of_any_task_not_in_progress() {
         let row = |state: &str, status: &str| TaskRow {
             id: 1,
-            project: "p".into(),
             state: state.into(),
             status: status.into(),
             updated_at: "2026-11-12T11:59:00Z".into(),

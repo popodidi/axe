@@ -94,8 +94,7 @@ impl Agent {
 }
 
 /// A `[[rule]]`'s `match`: a task label and/or owner; neither matches every
-/// task. `project` is the deprecated name of `label` (a task's project
-/// counts as one of its labels).
+/// task. `project` is the deprecated name of `label`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Match {
@@ -713,8 +712,8 @@ fn default_alert_after() -> String {
 }
 
 /// `[otel]`: `OTEL_RESOURCE_ATTRIBUTES` the node passes to each agent
-/// run. Per-run keys are `<prefix>.task_id`, `<prefix>.project`,
-/// `<prefix>.agent`, `<prefix>.mode` and `<prefix>.run` (bots:
+/// run. Per-run keys are `<prefix>.task_id`, `<prefix>.labels` (comma
+/// separated), `<prefix>.agent`, `<prefix>.mode` and `<prefix>.run` (bots:
 /// `<prefix>.bot` and `<prefix>.bot_run` instead of the task keys).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -770,8 +769,8 @@ pub struct MetricsConfig {
     #[serde(default)]
     pub owners: Vec<String>,
     /// Task labels reported in the `axe_label_*` series, which count a task
-    /// under each listed label it carries (its project counts as one), so
-    /// they do not sum. None: no label series. `projects` is its deprecated
+    /// under each listed label it carries, so they do not sum. None: no
+    /// label series. `projects` is its deprecated
     /// name.
     #[serde(default, alias = "projects")]
     pub labels: Vec<String>,
@@ -831,8 +830,8 @@ impl NodeMetrics {
 }
 
 /// `[prompts]`: the node's task prompts. `{id}` is replaced, and so is
-/// `{project}` (deprecated: the task's first label, its project until the
-/// noun is retired) for older templates; omitted keys use the built-in text.
+/// `{project}` (deprecated: the task's first label) for older templates;
+/// omitted keys use the built-in text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prompts {
@@ -868,12 +867,12 @@ fn default_interrupted_prompt() -> String {
 }
 
 impl Prompts {
-    /// `template` with `{id}` and `{project}` (the task's first label)
-    /// replaced.
-    pub fn render(template: &str, id: i64, project: &str) -> String {
+    /// `template` with `{id}` and `{project}` (deprecated: the task's first
+    /// label) replaced.
+    pub fn render(template: &str, id: i64, label: &str) -> String {
         template
             .replace("{id}", &id.to_string())
-            .replace("{project}", project)
+            .replace("{project}", label)
     }
 }
 
@@ -1694,7 +1693,7 @@ impl Config {
         Ok(out)
     }
 
-    /// The run limits of a task with `labels` (its project first) and
+    /// The run limits of a task with `labels` and
     /// `owner`.
     pub fn resolve(&self, labels: &[String], owner: Option<&str>) -> Resolved {
         // Catch-all rules first, then by how many keys they match, each in
@@ -1746,7 +1745,7 @@ poll_seconds = 5
 #
 # A stub agent: no model. It notes where it ran and marks its task done.
 # `axe init` also writes its runtime, `runtimes/stub/runtime.toml`.
-#   axe task add --project demo --title "first task" --agent stub
+#   axe task add --label demo --title "first task" --agent stub
 #   axe node --once
 [agents.stub]
 cmd = ["sh", "-c", "axe task note \"$AXE_TASK\" \"stub agent ran in $PWD\" && axe task set \"$AXE_TASK\" --state done"]

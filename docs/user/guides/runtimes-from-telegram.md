@@ -79,7 +79,7 @@ beside them.
 
 **Routing, view only.** *Routing →* shows, in one read-only message, what
 each bot runs on (primary → backup, the model and effort of its `bot=` rule,
-and live: on its backup or waiting), what tasks run on per project (the
+and live: on its backup or waiting), what tasks run on per label (the
 default rule and each `label=` rule, as their ordered `use` lists; other
 rules are counted), and what would wait if a working runtime ran out
 (`routing::Routing`, `runtime_views::routing_text`). Its buttons are *←

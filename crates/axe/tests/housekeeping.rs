@@ -142,7 +142,7 @@ fn serve(mut routes: HashMap<String, Value>, post_status: u16) -> Fake {
 fn task(routes: &mut HashMap<String, Value>, id: u64, project: &str, state: &str, done_at: &str) {
     routes.insert(
         format!("/api/tasks/{id}"),
-        json!({"id": id, "project": project, "state": state}),
+        json!({"id": id, "state": state}),
     );
     routes.insert(
         format!("/api/tasks/{id}/events"),
@@ -201,7 +201,7 @@ fn worktree_lines(lines: &[Value]) -> HashMap<PathBuf, (String, String)> {
         .iter()
         .filter(|v| v.get("path").is_some() && v.get("kind").is_none())
         .map(|v| {
-            assert_eq!(v["project"], "proj", "{v}");
+            assert_eq!(v["root"], "proj", "{v}");
             let s = |k: &str| v[k].as_str().unwrap().to_string();
             (PathBuf::from(s("path")), (s("decision"), s("reason")))
         })
@@ -911,7 +911,7 @@ fn held_task(
 ) {
     routes.insert(
         format!("/api/tasks/{id}"),
-        json!({"id": id, "project": "proj", "state": state, "status": status, "updated_at": updated}),
+        json!({"id": id, "state": state, "status": status, "updated_at": updated}),
     );
     let mut events = vec![json!({"at": OLD, "kind": "created", "to_value": null})];
     if state == "done" {

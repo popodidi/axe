@@ -90,7 +90,6 @@ session = "none"
             &Actor::new("human"),
             &NewTask {
                 agent: None,
-                project: PROJECT,
                 title: "t",
                 detail: "Outcome: x",
                 state: "pending",

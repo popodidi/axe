@@ -1403,8 +1403,7 @@ pub const MULTI_LABEL: &str = "multi-label";
 pub const UNLABELED: &str = "unlabeled";
 
 /// The labels a run's spend counts under: a task run's are its task's
-/// (its project first; a task with two labels counts in both, tokens not
-/// split), a bot run's its bot's single label, else [`MULTI_LABEL`]; none
+/// (a task with two labels counts in both, tokens not split), a bot run's its bot's single label, else [`MULTI_LABEL`]; none
 /// is [`UNLABELED`].
 fn run_labels(bot: bool, mut labels: Vec<String>) -> Vec<String> {
     labels.retain(|l| !l.is_empty());
@@ -1425,26 +1424,23 @@ fn json_list(s: Option<String>) -> Vec<String> {
 fn load_runs(conn: &Connection, since: i64, until: i64) -> Result<Vec<RunFacts>> {
     let mut out = Vec::new();
     let mut tasks = conn.prepare(
-        "SELECT r.id, COALESCE(t.project, r.project), r.agent, r.mode, r.ended_at, r.task_id,
-           t.owner, t.labels
+        "SELECT r.id, r.agent, r.mode, r.ended_at, r.task_id, t.owner, t.labels
          FROM runs r LEFT JOIN tasks t ON t.id=r.task_id WHERE r.ended_at IS NOT NULL",
     )?;
     let mut rows = tasks.query([])?;
     while let Some(r) = rows.next()? {
-        let ended = epoch(&r.get::<_, String>(4)?)?;
+        let ended = epoch(&r.get::<_, String>(3)?)?;
         if ended >= since && ended < until {
-            let mut labels = vec![r.get::<_, String>(1)?];
-            labels.extend(json_list(r.get(7)?));
             out.push(RunFacts {
                 kind: "task",
                 id: r.get(0)?,
-                labels: run_labels(false, labels),
-                agent: r.get(2)?,
-                mode: r.get(3)?,
+                labels: run_labels(false, json_list(r.get(6)?)),
+                agent: r.get(1)?,
+                mode: r.get(2)?,
                 ended,
-                task: Some(r.get(5)?),
+                task: Some(r.get(4)?),
                 bot: None,
-                owner: owner_bot(None, r.get::<_, Option<String>>(6)?.as_deref()),
+                owner: owner_bot(None, r.get::<_, Option<String>>(5)?.as_deref()),
             });
         }
     }

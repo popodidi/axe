@@ -672,9 +672,11 @@ fn agents_md(
         }
     );
     let _ = writeln!(s, "- Owner: {}", task.owner.as_deref().unwrap_or("-"));
-    let mut labels = vec![task.project.clone()];
-    labels.extend(task.labels.iter().filter(|l| **l != task.project).cloned());
-    let _ = writeln!(s, "- Labels: {}", labels.join(", "));
+    let labels = match task.labels.is_empty() {
+        true => "-".to_string(),
+        false => task.labels.join(", "),
+    };
+    let _ = writeln!(s, "- Labels: {labels}");
     if repos.is_empty() {
         s.push_str("- Repos: none\n");
     } else {

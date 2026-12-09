@@ -2434,14 +2434,13 @@ fn bursts_media_groups_and_quick_edits_share_one_due_time() {
         &db::Actor::new("human"),
         &bot::NewBot {
             name: "x".into(),
-            project: "p".into(),
             agent: None,
             identity: String::new(),
             conduct: String::new(),
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
-            labels: Vec::new(),
+            labels: vec!["p".into()],
         },
         0,
     )

@@ -4,8 +4,7 @@
 //! inherit its delivery rules. Ride-along events only wait for the next run.
 //!
 //! A subscription row names its target by `(target_kind, target_id)`:
-//! `label <l>` (tasks, routines and services carrying label `l`; a task's
-//! project counts as one of its labels until the project noun is retired),
+//! `label <l>` (tasks, routines and services carrying label `l`),
 //! `all *` (everything), `task <id>` (a watch on one task), `service
 //! <name|*>` or `routine <id|*>`. A bot can follow single tasks: `owned`
 //! events on the tasks it owns (per label subscription) and watches, both on
@@ -84,9 +83,6 @@ pub struct Subscription {
     pub target_kind: String,
     #[serde(default)]
     pub target_id: String,
-    /// The pre-v34 key (`<label>`, `*`, `#<task>`, `service:<name>`,
-    /// `routine:<id>`), for clients that still read it.
-    pub project: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,17 +105,16 @@ pub struct Subscription {
 
 /// `None` keeps the stored value, or takes the default on a new subscription.
 /// A `label` (or `*`, or `all`) subscribes to tasks, routines and services
-/// carrying it; with none of `label`, `project`, `all`, `task`, `service` or
-/// `routine`, to the bot's own project. `project` is the deprecated name of
+/// carrying it; with none of `label`, `all`, `task`, `service` or
+/// `routine`, to the bot's first label. `project` is the deprecated name of
 /// `label`. A `task` makes it a watch on that task instead (no `owned` or
 /// `ride`). A `service` (a service name, `<bot>/<name>` for a bot's own, or
 /// `*`) or a `routine` (an id or `*`) subscribes to its events instead (wake
 /// events and a batch).
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 pub struct Change {
-    #[serde(default)]
+    #[serde(default, alias = "project")]
     pub label: Option<String>,
-    pub project: Option<String>,
     #[serde(default)]
     pub all: bool,
     #[serde(default)]
@@ -135,26 +130,22 @@ pub struct Change {
     pub batch_seconds: Option<i64>,
 }
 
-/// The target of a label subscription: `label`, else `project` (its
-/// deprecated name), else `fallback` (the bot's own project); `*` or `all`
-/// is every label.
-fn label_target(
-    label: Option<&str>,
-    project: Option<&str>,
-    all: bool,
-    fallback: &str,
-) -> Result<(&'static str, String)> {
-    if label.is_some() && project.is_some() {
-        bail!("give a label or a project, not both");
-    }
-    let l = label.or(project);
+/// The target of a label subscription: `label`, else the bot's first label
+/// (`b`); `*` or `all` is every label.
+fn label_target(label: Option<&str>, all: bool, b: &bot::Bot) -> Result<(&'static str, String)> {
+    let l = label;
     if all || l == Some(ALL) {
         if l.is_some_and(|l| l != ALL) {
             bail!("give a label or all, not both");
         }
         return Ok(("all", ALL.to_string()));
     }
-    let l = l.unwrap_or(fallback);
+    let Some(l) = l.or(b.labels.first().map(String::as_str)) else {
+        bail!(
+            "bot {} has no labels: give --label, --all, --task, --service or --routine",
+            b.name
+        );
+    };
     crate::db::validate_name("label", l)?;
     Ok(("label", l.to_string()))
 }
@@ -223,12 +214,6 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Subscription> {
         .partition(|e| e.starts_with(OWNED_TAG));
     let one = |k: &str| (kind == k).then(|| id.clone());
     Ok(Subscription {
-        project: match kind.as_str() {
-            "task" => format!("{WATCH_PREFIX}{id}"),
-            "service" => format!("{SERVICE_PREFIX}{id}"),
-            "routine" => format!("{ROUTINE_PREFIX}{id}"),
-            _ => id.clone(),
-        },
         label: one("label"),
         task: one("task").and_then(|t| t.parse().ok()),
         service: one("service"),
@@ -332,7 +317,7 @@ pub fn subscribe(
         tx.commit()?;
         return Ok(new);
     }
-    let (kind, target) = label_target(c.label.as_deref(), c.project.as_deref(), c.all, &b.project)?;
+    let (kind, target) = label_target(c.label.as_deref(), c.all, &b)?;
     let old = stored(&tx, b.id, kind, &target)?;
     let wake = match (&c.wake, &old) {
         (Some(v), _) => clean_from("wake", v, &any_events())?,
@@ -408,8 +393,7 @@ fn source(
     why: &str,
     now: i64,
 ) -> Result<Subscription> {
-    if c.project.is_some()
-        || c.label.is_some()
+    if c.label.is_some()
         || c.all
         || c.owned.is_some()
         || c.ride.as_ref().is_some_and(|r| !r.is_empty())
@@ -585,8 +569,7 @@ fn watch(
     why: &str,
     now: i64,
 ) -> Result<Subscription> {
-    if c.project.is_some()
-        || c.label.is_some()
+    if c.label.is_some()
         || c.all
         || c.owned.is_some()
         || c.ride.as_ref().is_some_and(|r| !r.is_empty())
@@ -672,7 +655,7 @@ fn drop_watch(conn: &Connection, bot_id: i64, actor: &Actor, task: i64, why: &st
     )
 }
 
-/// Removes one label subscription (`None`: the bot's own project; `*`: the
+/// Removes one label subscription (`None`: the bot's first label; `*`: the
 /// all subscription). An open batch is still delivered: its events happened
 /// while subscribed.
 pub fn unsubscribe(
@@ -687,7 +670,7 @@ pub fn unsubscribe(
 
 /// What [`unsubscribe_from`] removes.
 pub enum Target<'a> {
-    /// A label (the bot's own project if `None`), or `*` for all.
+    /// A label (the bot's first label if `None`), or `*` for all.
     Label(Option<&'a str>),
     /// The all subscription.
     All,
@@ -709,7 +692,7 @@ pub fn unsubscribe_from(
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = bot::get(&tx, name)?;
     let (kind, id) = match target {
-        Target::Label(l) => label_target(*l, None, false, &b.project)?,
+        Target::Label(l) => label_target(*l, false, &b)?,
         Target::All => ("all", ALL.to_string()),
         Target::Service(s) => ("service", service_key(&tx, s)?),
         Target::Routine(r) => ("routine", r.trim_start_matches('#').to_string()),
@@ -763,14 +746,9 @@ fn one_line_title(title: &str) -> String {
     }
 }
 
-/// A label list: `first` (a project, until the noun is retired), then the
-/// JSON array `labels`, without repeats.
-pub(crate) fn label_list(first: Option<&str>, labels: Option<&str>) -> Vec<String> {
-    let mut out: Vec<String> = first
-        .filter(|p| !p.is_empty())
-        .map(String::from)
-        .into_iter()
-        .collect();
+/// A label list: the JSON array `labels`, without repeats.
+pub(crate) fn label_list(labels: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
     for l in labels
         .map(|l| parse_list(l.to_string()))
         .unwrap_or_default()
@@ -833,13 +811,12 @@ pub(crate) fn fan_out(conn: &Connection, e: &crate::db::NewEvent) -> Result<()> 
     let Some(event) = event_name(kind, from, to, body) else {
         return Ok(());
     };
-    let (project, title, owner, labels): (String, String, Option<String>, Option<String>) = conn
-        .query_row(
-            "SELECT project, title, owner, labels FROM tasks WHERE id=?1",
-            [task_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )?;
-    let labels = json!(label_list(Some(&project), labels.as_deref())).to_string();
+    let (title, owner, labels): (String, Option<String>, Option<String>) = conn.query_row(
+        "SELECT title, owner, labels FROM tasks WHERE id=?1",
+        [task_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let labels = json!(label_list(labels.as_deref())).to_string();
     let rows: Vec<Candidate> = conn
         .prepare_cached(
             "SELECT s.bot_id, b.name, instr('task label all', s.target_kind), s.wake_events,
@@ -940,17 +917,16 @@ pub(crate) fn fan_out(conn: &Connection, e: &crate::db::NewEvent) -> Result<()> 
 /// A routine event, when task `task_id` was created by a routine: `fired` on
 /// its creation, `failed` when it is escalated.
 fn routine_event(conn: &Connection, actor: &str, task_id: i64, event: &str) -> Result<()> {
-    type Found = (i64, Option<String>, Option<String>, Option<String>);
+    type Found = (i64, Option<String>, Option<String>);
     let routine: Option<Found> = conn
         .query_row(
-            "SELECT o.routine_id, json_extract(r.config,'$.name'),
-               json_extract(r.config,'$.project'), json_extract(r.config,'$.labels')
+            "SELECT o.routine_id, json_extract(r.config,'$.name'), json_extract(r.config,'$.labels')
              FROM routine_occurrences o JOIN routines r ON r.id=o.routine_id WHERE o.task_id=?1",
             [task_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let Some((id, name, project, labels)) = routine else {
+    let Some((id, name, labels)) = routine else {
         return Ok(());
     };
     let line = match event {
@@ -967,7 +943,7 @@ fn routine_event(conn: &Connection, actor: &str, task_id: i64, event: &str) -> R
         conn,
         "routine",
         &id.to_string(),
-        &label_list(project.as_deref(), labels.as_deref()),
+        &label_list(labels.as_deref()),
         event,
         &line,
         task_id,
@@ -1005,7 +981,7 @@ pub(crate) fn service_event(
         conn,
         "service",
         &name,
-        &label_list(None, Some(&labels)),
+        &label_list(Some(&labels)),
         event,
         line,
         0,
@@ -1143,8 +1119,7 @@ fn open_batch(conn: &Connection, bot_id: i64, event_id: i64, batch: i64, now: i6
     )
 }
 
-/// The first label of a feed row's labels snapshot (a task's project, until
-/// the noun is retired), or `-`: the ride-along digest's group.
+/// The first label of a feed row's labels snapshot, or `-`: the ride-along digest's group.
 fn first_label(labels: &str) -> String {
     parse_list(labels.to_string())
         .into_iter()

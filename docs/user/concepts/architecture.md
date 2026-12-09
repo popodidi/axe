@@ -30,7 +30,7 @@ prompt and its system prompt or run instructions; the run page's details
 events and usage (`run_meta.rs`).
 
 **Selection rules.** One resolver, `runtime_config.rs`, merges a run's
-layers: the built-in default harness, the project (the node config's
+layers: the built-in default harness, the rule (the node config's
 limits and the most specific stored rule, `axe rule add/list/rm/log`,
 `rule.rs`), the bot (its primary and backup), the use layer and the task
 (its `--agent` pin); the node only applies runtime health to the result
@@ -46,8 +46,7 @@ runtime and takes the list's model and effort. Runs record it as their
 rule: `task use (codex:gpt-5) > rule:1 (default)`.
 `axe rule explain --task N | --bot NAME` shows what a task or bot resolves to,
 with the use layer's source.
-A rule matches workload, repo, goal, label (the project counts), bot and
-owner; a bot sees only rules that name it. A `use` entry's model may be
+A rule matches workload, repo, goal, label, bot and owner; a bot sees only rules that name it. A `use` entry's model may be
 `provider/model`, which runs only on a runtime with that provider's login
 (see [Runtimes](runtimes.md)). The node imports the config's
 deprecated `[defaults]`/`[[rule]]` agent lists once
@@ -107,7 +106,7 @@ non-repeatable step (merge, deploy, migration) so the drain waits for it;
 `--clear` ends it. `axe task abort ID` force-stops a run remotely and exits zero
 only once termination is confirmed. An admission hold
 (`axe admission hold --for 10m`) gives a quiet queue without aborting
-anything. It stops every project's queue, so it is short: 30 min by default
+anything. It stops all task admission, so it is short: 30 min by default
 and at most, or up to 24 h with `--long` and a `--reason`. When it lapses the
 holder (its task or bot) is told (`admission.rs` `check_window`,
 `lapse_note`). For a non-urgent restart, wait for an idle queue without a
@@ -116,5 +115,5 @@ hold and drain only then.
 **Agent environment.** Sessions get `AXE_ACTOR=agent`, `AXE_SESSION`,
 `AXE_TASK`, `AXE_SERVER`, `AXE_WORKTREE`, `TMPDIR` (`TMP`, `TEMP`: the
 run's own temp folder, [Run workspaces](run-workspaces.md)) and OpenTelemetry
-resource attributes tagging the task, project, agent and run (`[otel]`). The token
+resource attributes tagging the task, its labels, agent and run (`[otel]`). The token
 reaches them through the inherited token file, not the environment.

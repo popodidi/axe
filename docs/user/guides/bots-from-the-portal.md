@@ -14,8 +14,8 @@ with `axe web login-link`.
 ## Create a bot
 
 On **Bots**, press **New bot** (`components/dashboard/new-bot.tsx`): a
-name (lowercase letters, digits and `-`), a project and a runtime, and
-optionally an identity. The runtime list is the node's runtimes, the first
+name (lowercase letters, digits and `-`) and a runtime, and optionally a
+label and an identity. The runtime list is the node's runtimes, the first
 ready one chosen; with none ready, the runtime step is inside the dialog:
 add a runtime of any tool, install its CLI and log in, as in **Settings** → **Runtimes**
 ([Runtimes from the portal](runtimes-from-the-portal.md)), and the dialog
@@ -45,7 +45,7 @@ and opens on its **Settings** tab.
     **Retry** (for another poller on the same token, once it is stopped).
 - **Runtime**: the bot's runtime, saved with `PATCH /api/bots/{name}`
   (changing it starts a fresh session; refused while a run is live). The
-  portal edits no other basic: project, identity and conduct show on the
+  portal edits no other basic: labels, identity and conduct show on the
   bot page and change through the CLI or API.
 
 The bots list shows each bot's Telegram `@handle`, with its state when it is

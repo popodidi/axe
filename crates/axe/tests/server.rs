@@ -10,10 +10,10 @@ use common::{server_cmd, Server, BIN, TOKEN};
 use serde_json::Value;
 
 /// Task fields that do not depend on wall-clock time.
-fn task_key(t: &db::Task) -> (i64, String, String, String, String, Option<String>, i64) {
+fn task_key(t: &db::Task) -> (i64, Vec<String>, String, String, String, Option<String>, i64) {
     (
         t.id,
-        t.project.clone(),
+        t.labels.clone(),
         t.title.clone(),
         t.detail.clone(),
         t.state.clone(),
@@ -77,7 +77,7 @@ fn cli_commands_match_pre_server_behavior() {
         srv.ok(&[
             "task",
             "add",
-            "--project",
+            "--label",
             "orchid",
             "--title",
             "Fix X",
@@ -86,15 +86,21 @@ fn cli_commands_match_pre_server_behavior() {
         ]),
         "1\n"
     );
-    db::add_task(
+    db::add_task_full(
         &mut reference,
         &human,
         &NewTask {
             agent: None,
-            project: "orchid",
             title: "Fix X",
             detail: "## Outcome\nold line\n## Verify\nrun tests\n",
             state: "pending",
+        },
+        &[],
+        None,
+        None,
+        &db::Fields {
+            labels: vec!["orchid".into()],
+            ..Default::default()
         },
     )
     .unwrap();
@@ -102,7 +108,7 @@ fn cli_commands_match_pre_server_behavior() {
         srv.ok(&[
             "task",
             "add",
-            "--project",
+            "--label",
             "fern",
             "--title",
             "Other",
@@ -111,15 +117,21 @@ fn cli_commands_match_pre_server_behavior() {
         ]),
         "2\n"
     );
-    db::add_task(
+    db::add_task_full(
         &mut reference,
         &human,
         &NewTask {
             agent: None,
-            project: "fern",
             title: "Other",
             detail: "d",
             state: "pending",
+        },
+        &[],
+        None,
+        None,
+        &db::Fields {
+            labels: vec!["fern".into()],
+            ..Default::default()
         },
     )
     .unwrap();
@@ -193,18 +205,18 @@ fn cli_commands_match_pre_server_behavior() {
     .unwrap();
 
     assert_eq!(
-        srv.ok(&["task", "claim", "--project", "orchid", "--by", "me"]),
+        srv.ok(&["task", "claim", "--by", "me"]),
         "1\n"
     );
     assert!(matches!(
-        db::claim(&mut reference, &human, Some("orchid"), "me", None).unwrap(),
+        db::claim(&mut reference, &human, "me", None).unwrap(),
         Claim::Claimed(_)
     ));
-    let none = srv.run(&["task", "claim", "--project", "orchid", "--by", "me2"]);
+    let none = srv.run(&["task", "claim", "--by", "me2"]);
     assert_eq!(none.status.code(), Some(1), "{none:?}");
     assert!(none.stdout.is_empty());
     assert!(matches!(
-        db::claim(&mut reference, &human, Some("orchid"), "me2", None).unwrap(),
+        db::claim(&mut reference, &human, "me2", None).unwrap(),
         Claim::None
     ));
     srv.ok(&["task", "set", "2", "--state", "done"]);
@@ -253,13 +265,13 @@ fn cli_commands_match_pre_server_behavior() {
     assert_eq!(ids(&[]), [1]);
     assert_eq!(ids(&["--all"]), [1, 2]);
     assert_eq!(ids(&["--state", "done"]), [2]);
-    assert_eq!(ids(&["--project", "fern", "--all"]), [2]);
-    assert!(ids(&["--project", "fern"]).is_empty());
+    assert_eq!(ids(&["--label", "fern", "--all"]), [2]);
+    assert!(ids(&["--label", "fern"]).is_empty());
     let table = srv.ok(&["task", "list", "--all"]);
     let lines: Vec<&str> = table.lines().collect();
-    assert_eq!(lines[0], "ID  PROJECT  STATE        RUNS  TITLE");
-    assert_eq!(lines[1], "1   orchid   in_progress  1     Fix Y");
-    assert_eq!(lines[2], "2   fern     done         0     Other");
+    assert_eq!(lines[0], "ID  LABELS  STATE        RUNS  TITLE");
+    assert_eq!(lines[1], "1   orchid  in_progress  1     Fix Y");
+    assert_eq!(lines[2], "2   fern    done         0     Other");
 
     // show / log text output uses the same formatting as before.
     let t: db::Task = json_of(&srv.ok(&["task", "show", "1", "--json"]));
@@ -276,7 +288,7 @@ fn cli_commands_match_pre_server_behavior() {
         .map(|e| format_event(e, Some(300)) + "\n")
         .collect();
     assert_eq!(srv.ok(&["task", "log", "1"]), text);
-    let held = &events[1];
+    let held = &events[2];
     assert_eq!(
         (held.actor.as_str(), held.session.as_deref()),
         ("agent", Some("s1"))
@@ -310,7 +322,7 @@ fn post(url: &str, auth: Option<&str>, body: &str) -> u16 {
 fn writes_and_reads_require_the_token() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--project", "p", "--title", "t"]);
+    srv.ok(&["task", "add", "--label", "p", "--title", "t"]);
     let before_tasks = srv.get("/api/tasks?all=1");
     let before_events = srv.get("/api/tasks/1/events");
 
@@ -501,7 +513,7 @@ fn refuses_non_loopback_listen_without_token() {
 fn concurrent_cli_claims_have_one_winner() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--project", "p", "--title", "t"]);
+    srv.ok(&["task", "add", "--label", "p", "--title", "t"]);
     let children: Vec<_> = (0..12)
         .map(|i| {
             srv.cli(&["task", "claim", "--by", &format!("c{i}")])
@@ -531,7 +543,7 @@ fn concurrent_cli_claims_have_one_winner() {
         .iter()
         .map(|e| e["kind"].clone())
         .collect();
-    assert_eq!(kinds, ["created", "claimed"]);
+    assert_eq!(kinds, ["created", "labels", "claimed"]);
 }
 
 #[test]
@@ -544,19 +556,19 @@ fn read_api_overview_sessions_cors_and_stream() {
     )
     .unwrap();
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
-    srv.ok(&["task", "add", "--project", "p", "--title", "a"]);
-    srv.ok(&["task", "add", "--project", "p", "--title", "b"]);
+    srv.ok(&["task", "add", "--label", "p", "--title", "a"]);
+    srv.ok(&["task", "add", "--label", "p", "--title", "b"]);
     srv.ok(&[
         "task",
         "add",
-        "--project",
+        "--label",
         "q",
         "--title",
         "c",
         "--state",
         "blocked",
     ]);
-    srv.ok(&["task", "add", "--project", "q", "--title", "d"]);
+    srv.ok(&["task", "add", "--label", "q", "--title", "d"]);
     srv.ok(&[
         "--actor",
         "agent",
@@ -571,7 +583,7 @@ fn read_api_overview_sessions_cors_and_stream() {
     srv.ok(&[
         "task",
         "add",
-        "--project",
+        "--label",
         "q",
         "--title",
         "e",
@@ -599,12 +611,12 @@ fn read_api_overview_sessions_cors_and_stream() {
     assert_eq!(
         ov["counts"],
         serde_json::json!([
-            {"project": "p", "state": "pending", "count": 2},
-            {"project": "q", "state": "blocked", "count": 2},
-            {"project": "q", "state": "done", "count": 1},
+            {"state": "blocked", "count": 2},
+            {"state": "done", "count": 1},
+            {"state": "pending", "count": 2},
         ])
     );
-    // Task filters select by state and project.
+    // Task filters select by state.
     let blocked: Vec<db::Task> =
         json_of(&srv.ok(&["task", "list", "--state", "blocked", "--json"]));
     assert_eq!(blocked.iter().map(|t| t.id).collect::<Vec<_>>(), [3, 4]);
@@ -699,7 +711,7 @@ fn read_api_overview_sessions_cors_and_stream() {
         op("bot_ready", serde_json::json!({}));
         op("task", serde_json::json!({"task":1}));
     }
-    op("claim", serde_json::json!({"project":"p","claim":"c"}));
+    op("claim", serde_json::json!({"claim":"c"}));
     // A fresh stream starts at the current counter: no read moved it.
     let now = ureq::get(&format!("{}/api/stream", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
@@ -749,7 +761,7 @@ fn approve_endpoint_resumes_held_tasks_and_refuses_dispatched_sessions() {
         srv.ok(&[
             "task",
             "add",
-            "--project",
+            "--label",
             "p",
             "--title",
             title,
@@ -779,8 +791,8 @@ fn approve_endpoint_resumes_held_tasks_and_refuses_dispatched_sessions() {
     assert_eq!(v["task"]["state"], "pending");
     let ev: Vec<db::Event> = json_of(&srv.ok(&["task", "log", "1", "--json"]));
     let kinds: Vec<&str> = ev.iter().map(|e| e.kind.as_str()).collect();
-    assert_eq!(kinds, ["created", "approval", "state"]);
-    assert_eq!(ev[1].body.as_deref(), Some("sha=abc scope=prod by=ops\ngo"));
+    assert_eq!(kinds, ["created", "labels", "approval", "state"]);
+    assert_eq!(ev[2].body.as_deref(), Some("sha=abc scope=prod by=ops\ngo"));
 
     // An escalated task is approved through the CLI.
     srv.ok(&["task", "approve", "2", "--sha", "abc", "--scope", "prod"]);
@@ -828,7 +840,6 @@ fn approve_endpoint_resumes_held_tasks_and_refuses_dispatched_sessions() {
         &conn,
         &db::NewRun {
             task_id: 3,
-            project: "p",
             agent: "claude",
             mode: "fresh",
             session_id: Some("sess-live"),
@@ -862,7 +873,7 @@ fn approve_endpoint_resumes_held_tasks_and_refuses_dispatched_sessions() {
 fn session_lookup_returns_task_agent_and_latest_run() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--project", "p", "--title", "t"]);
+    srv.ok(&["task", "add", "--label", "p", "--title", "t"]);
     let conn = db::open(&srv.db).unwrap();
     // A stored session with no run yet.
     db::save_session(
@@ -878,13 +889,12 @@ fn session_lookup_returns_task_agent_and_latest_run() {
     let s = srv.get("/api/sessions/s-stored");
     assert_eq!(
         s,
-        serde_json::json!({"session_id": "s-stored", "task_id": 1, "project": "p", "agent": "codex", "run": null})
+        serde_json::json!({"session_id": "s-stored", "task_id": 1, "agent": "codex", "run": null})
     );
     let run = db::insert_run(
         &conn,
         &db::NewRun {
             task_id: 1,
-            project: "p",
             agent: "claude",
             mode: "resume",
             session_id: Some("s-run"),
@@ -906,7 +916,7 @@ fn session_lookup_returns_task_agent_and_latest_run() {
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
     assert_eq!(
         keys(&s),
-        ["agent", "project", "run", "session_id", "task_id"]
+        ["agent", "run", "session_id", "task_id"]
     );
     assert_eq!(
         keys(&s["run"]),
@@ -936,14 +946,14 @@ fn reset_runs_api_and_cli_preserve_continuity_and_reopen_budget() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     let id: i64 = srv
-        .ok(&["task", "add", "--project", "orchid", "--title", "reset"])
+        .ok(&["task", "add", "--label", "orchid", "--title", "reset"])
         .trim()
         .parse()
         .unwrap();
     let mut conn = db::open(&srv.db).unwrap();
     let actor = Actor::new("dispatcher");
     assert!(matches!(
-        db::claim(&mut conn, &actor, None, "dispatch:test", Some(1)).unwrap(),
+        db::claim(&mut conn, &actor, "dispatch:test", Some(1)).unwrap(),
         Claim::Claimed(_)
     ));
     let before = db::events(&conn, id).unwrap().len();
@@ -985,7 +995,7 @@ fn reset_runs_api_and_cli_preserve_continuity_and_reopen_budget() {
     )
     .unwrap();
     assert!(matches!(
-        db::claim(&mut conn, &actor, None, "dispatch:test", Some(1)).unwrap(),
+        db::claim(&mut conn, &actor, "dispatch:test", Some(1)).unwrap(),
         Claim::Blocked(_)
     ));
     let session = db::Session {
@@ -1047,7 +1057,7 @@ fn reset_runs_api_and_cli_preserve_continuity_and_reopen_budget() {
     assert_eq!(retained.resume_count, 3);
     assert_eq!(retained.agent, "codex");
     assert!(matches!(
-        db::claim(&mut conn, &actor, None, "manual", Some(1)).unwrap(),
+        db::claim(&mut conn, &actor, "manual", Some(1)).unwrap(),
         Claim::Claimed(_)
     ));
     patch(true, serde_json::json!({"reset_runs": true, "note": "API reset", "actor": "api-ops", "session": "api-session"})).unwrap();
@@ -1067,7 +1077,7 @@ fn reset_runs_api_and_cli_preserve_continuity_and_reopen_budget() {
 fn run_log_api_is_record_bound_and_preserves_attempts() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--project", "orchid", "--title", "logs"]);
+    srv.ok(&["task", "add", "--label", "orchid", "--title", "logs"]);
     let relay = common::LogRelay::start(&srv);
     let conn = db::open(&srv.db).unwrap();
     let path = dir.path().join("first.log");
@@ -1077,7 +1087,6 @@ fn run_log_api_is_record_bound_and_preserves_attempts() {
             &conn,
             &db::NewRun {
                 task_id: 1,
-                project: "orchid",
                 agent: "codex",
                 mode: "fresh",
                 session_id: None,
@@ -1150,7 +1159,7 @@ fn run_meta_api_reports_events_usage_and_prompts() {
     srv.ok(&[
         "task",
         "add",
-        "--project",
+        "--label",
         "orchid",
         "--title",
         "meta",
@@ -1167,7 +1176,6 @@ fn run_meta_api_reports_events_usage_and_prompts() {
         &conn,
         &db::NewRun {
             task_id: 1,
-            project: "orchid",
             agent: "claude-1",
             mode: "fresh",
             session_id: Some("s1"),
@@ -1240,7 +1248,7 @@ fn run_meta_api_reports_events_usage_and_prompts() {
     relay.add(&conn, run, &path, true);
     let m = srv.get(&format!("/api/runs/{run}/meta"));
     assert_eq!(m["run"]["id"], run);
-    assert_eq!(m["task"]["labels"], serde_json::json!(["ui"]));
+    assert_eq!(m["task"]["labels"], serde_json::json!(["orchid", "ui"]));
     assert!(m["task"].get("detail").is_none());
     assert_eq!(m["start"]["use"], "claude-code:m1:high");
     assert_eq!(m["end"]["exit_code"], 3);
@@ -1271,9 +1279,9 @@ fn wal_safe_backup_supports_rollback() {
     writer
         .execute_batch(
             "PRAGMA wal_checkpoint(TRUNCATE);
-             INSERT INTO tasks (id, project, title, state, created_at, updated_at)
-               VALUES (44, 'orchid', 'held', 'pending', 'then', 'then'),
-                      (38, 'orchid', 'escalated', 'escalated', 'then', 'then');
+             INSERT INTO tasks (id, title, state, created_at, updated_at, labels)
+               VALUES (44, 'held', 'pending', 'then', 'then', '[\"orchid\"]'),
+                      (38, 'escalated', 'escalated', 'then', 'then', '[\"orchid\"]');
              INSERT INTO events (task_id, at, actor, kind, from_value, to_value, body) VALUES
                (44, 'then', 'ops', 'created', NULL, 'held', 'state=pending'),
                (38, 'then', 'agent', 'state', 'in_progress', 'escalated', NULL),
@@ -1353,11 +1361,11 @@ fn wal_safe_backup_supports_rollback() {
 fn stats_history_matches_per_task_reads_in_one_request() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--project", "p", "--title", "a"]);
+    srv.ok(&["task", "add", "--label", "p", "--title", "a"]);
     srv.ok(&[
         "task",
         "add",
-        "--project",
+        "--label",
         "p",
         "--title",
         "b",
@@ -1440,8 +1448,8 @@ fn stats_history_matches_per_task_reads_in_one_request() {
         for i in 0..1100 {
             let ended = (i != 0).then_some("2026-11-01T00:05:00Z");
             c.execute(
-                "INSERT INTO runs (task_id, project, agent, mode, claim, started_at, ended_at, log_path)
-                 VALUES (1, 'p', 'codex', 'fresh', 'c', '2026-11-01T00:00:00Z', ?1, 'l')",
+                "INSERT INTO runs (task_id, agent, mode, claim, started_at, ended_at, log_path)
+                 VALUES (1, 'codex', 'fresh', 'c', '2026-11-01T00:00:00Z', ?1, 'l')",
                 [ended],
             )
             .unwrap();

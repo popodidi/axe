@@ -2,7 +2,7 @@
 //! one index.
 //!
 //! A run's scopes, most specific first, are each of its repos (in the task's
-//! order), its owner, each label (the project first) and `global`. Every doc
+//! order), its owner, each label (in order) and `global`. Every doc
 //! or folder attached to one of them (`doc.rs`) is a candidate:
 //!
 //! - a folder with a `SKILL.md` is a skill, named by its last path segment;
@@ -119,30 +119,21 @@ fn fetched(v: Value) -> Result<Fetched> {
 
 /// The scopes of a task, most specific first.
 pub fn task_scopes(task: &crate::db::Task) -> Vec<Scope> {
-    let mut labels = vec![task.project.clone()];
-    labels.extend(task.labels.iter().filter(|l| **l != task.project).cloned());
     scopes(
         task.repos.as_deref().unwrap_or_default(),
         task.owner.as_deref(),
-        &labels,
+        &task.labels,
     )
 }
 
 /// The scopes of a bot's runs, most specific first: its repos
 /// (`bot.repos[]`), the bot as owner (`bot:<name>`), its labels
 /// (`bot.labels[]`, an earlier label first, so it wins a tie) and global.
-/// A bot with no labels (every one removed, or from a server that
-/// predates bot labels) gets its project's, as before labels.
 pub fn bot_scopes(b: &crate::bot::Bot) -> Vec<Scope> {
-    let labels = if b.labels.is_empty() {
-        std::slice::from_ref(&b.project)
-    } else {
-        b.labels.as_slice()
-    };
     scopes(
         b.repos.as_deref().unwrap_or_default(),
         Some(&format!("bot:{}", b.name)),
-        labels,
+        &b.labels,
     )
 }
 
@@ -705,16 +696,16 @@ mod tests {
                 "global"
             ]
         );
-        let b: Vec<String> = bot_scopes(&bot("ops", "p", None, &[]))
+        let b: Vec<String> = bot_scopes(&bot("ops", None, &["p"]))
             .iter()
             .map(Scope::to_string)
             .collect();
         assert_eq!(b, ["owner:bot:ops", "label:p", "global"]);
     }
 
-    fn bot(name: &str, project: &str, repos: Option<&[&str]>, labels: &[&str]) -> crate::bot::Bot {
+    fn bot(name: &str, repos: Option<&[&str]>, labels: &[&str]) -> crate::bot::Bot {
         serde_json::from_value(serde_json::json!({
-            "id":1,"name":name,"project":project,"agent":"claude","identity":"","conduct":"",
+            "id":1,"name":name,"agent":"claude","identity":"","conduct":"",
             "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
             "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
             "created_at":"x","updated_at":"x","repos":repos,"labels":labels}))
@@ -727,7 +718,7 @@ mod tests {
             bot_scopes(b).iter().map(Scope::to_string).collect()
         };
         assert_eq!(
-            names(&bot("ops", "p", Some(&["axe", "web"]), &["b", "a", "p"])),
+            names(&bot("ops", Some(&["axe", "web"]), &["b", "a", "p"])),
             [
                 "repo:axe",
                 "repo:web",
@@ -738,16 +729,14 @@ mod tests {
                 "global"
             ]
         );
-        // Labels replace the project: a bot labelled away from it no longer
-        // gets its docs.
         assert_eq!(
-            names(&bot("ops", "p", None, &["q"])),
+            names(&bot("ops", None, &["q"])),
             ["owner:bot:ops", "label:q", "global"]
         );
-        // A bot from a server before bot labels has none: its project stands in.
+        // A bot with no labels gets its owner and global scopes only.
         assert_eq!(
-            names(&bot("ops", "p", Some(&[]), &[])),
-            ["owner:bot:ops", "label:p", "global"]
+            names(&bot("ops", Some(&[]), &[])),
+            ["owner:bot:ops", "global"]
         );
     }
 
@@ -777,7 +766,7 @@ mod tests {
         };
         let pair = |p: &str, sc: &str| (p.to_string(), sc.to_string());
         assert_eq!(
-            won(&bot("ops", "p", Some(&["axe"]), &["first", "second"])),
+            won(&bot("ops", Some(&["axe"]), &["first", "second"])),
             [
                 pair("first/review", "label:first"),
                 pair("repo/style", "repo:axe")
@@ -785,7 +774,7 @@ mod tests {
         );
         // Reordered labels: the other one wins.
         assert_eq!(
-            won(&bot("ops", "p", None, &["second", "first"])),
+            won(&bot("ops", None, &["second", "first"])),
             [
                 pair("own/style", "owner:bot:ops"),
                 pair("second/review", "label:second")
@@ -793,7 +782,7 @@ mod tests {
         );
         let r = resolve(
             &s,
-            &bot_scopes(&bot("ops", "p", None, &["second", "first"])),
+            &bot_scopes(&bot("ops", None, &["second", "first"])),
             &[],
         )
         .unwrap();

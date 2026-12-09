@@ -96,7 +96,7 @@ pub fn task_run(conn: &Connection, id: i64) -> Result<Value> {
     });
     Ok(json!({
         "run": run,
-        "task": pick(serde_json::to_value(&task)?, &["id","title","project","state","status","owner","labels","repos"]),
+        "task": pick(serde_json::to_value(&task)?, &["id","title","state","status","owner","labels","repos"]),
         "start": start.map_or(Value::Null, |n| body(events[n].body.as_deref())),
         "end": end.map_or(Value::Null, |n| body(events[n].body.as_deref())),
         "outcome": outcome,
@@ -133,7 +133,7 @@ pub fn bot_run(conn: &Connection, id: i64) -> Result<Value> {
         .collect::<rusqlite::Result<Map<String, Value>>>()?;
     Ok(json!({
         "run": run,
-        "bot": pick(serde_json::to_value(&b)?, &["name","project","state","agent","repos"]),
+        "bot": pick(serde_json::to_value(&b)?, &["name","state","agent","labels","repos"]),
         "start": event("run_start")?,
         "end": event("run_end")?,
         "wakes": wakes,

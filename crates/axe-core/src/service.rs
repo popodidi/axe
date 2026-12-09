@@ -38,12 +38,12 @@ use crate::db::{self, Actor};
 /// dispatcher last reported ([`Status`]).
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS services (
- id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id), name TEXT NOT NULL,
+ id INTEGER PRIMARY KEY, owner TEXT, name TEXT NOT NULL UNIQUE,
  command TEXT NOT NULL, cwd TEXT, env TEXT NOT NULL DEFAULT '{}',
  restart TEXT NOT NULL CHECK (restart IN ('always','on-failure','never')),
  enabled INTEGER NOT NULL, status TEXT NOT NULL DEFAULT '{}',
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- UNIQUE (bot_id, name)
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL, schedule TEXT, tunnel INTEGER, tunnel_id TEXT,
+ labels TEXT NOT NULL DEFAULT '[]'
 );";
 
 /// v23: `services.schedule`, the [`Schedule`] as JSON, NULL for a
@@ -89,10 +89,18 @@ pub fn migrate_owner(tx: &rusqlite::Transaction) -> Result<()> {
         |r| r.get(0),
     )?;
     if has {
-        tx.execute_batch(
-            "UPDATE services SET owner = 'bot:' || (SELECT name FROM bots WHERE bots.id=services.bot_id)
-             WHERE owner IS NULL AND bot_id IS NOT NULL",
+        // v35 drops `bot_id` (a fresh database never has it).
+        let bot_id: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('services') WHERE name='bot_id')",
+            [],
+            |r| r.get(0),
         )?;
+        if bot_id {
+            tx.execute_batch(
+                "UPDATE services SET owner = 'bot:' || (SELECT name FROM bots WHERE bots.id=services.bot_id)
+                 WHERE owner IS NULL AND bot_id IS NOT NULL",
+            )?;
+        }
         return Ok(());
     }
     // Oldest first: the first service with a name keeps it.
@@ -550,7 +558,7 @@ pub const STALE_SECONDS: i64 = 60;
 const SELECT: &str = "SELECT b.name, (SELECT json_extract(e.body,'$.from') FROM bot_events e
  WHERE e.bot_id=b.id AND e.kind='rename' ORDER BY e.id LIMIT 1), s.name, s.command, s.cwd, s.env, s.restart,
  s.enabled, s.status, s.created_at, s.updated_at, s.schedule, s.tunnel,
- s.tunnel_id, s.labels, s.owner, s.id, s.bot_id FROM services s LEFT JOIN bots b ON b.id=s.bot_id";
+ s.tunnel_id, s.labels, s.owner, s.id FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
     let json_col = |i: usize, raw: String| -> rusqlite::Result<Value> {
@@ -595,7 +603,7 @@ pub fn list(conn: &Connection, bot: Option<&str>) -> Result<Vec<Service>> {
     let rows = match bot {
         Some(name) => {
             let b = bot::get(conn, name)?;
-            conn.prepare(&format!("{SELECT} WHERE s.bot_id=?1 ORDER BY s.name"))?
+            conn.prepare(&format!("{SELECT} WHERE b.id=?1 ORDER BY s.name"))?
                 .query_map([b.id], row)?
                 .collect::<rusqlite::Result<_>>()?
         }
@@ -674,7 +682,8 @@ fn find(conn: &Connection, name: &str) -> Result<Option<Service>> {
 fn ids(conn: &Connection, name: &str) -> Result<Option<(i64, Option<i64>)>> {
     Ok(conn
         .query_row(
-            "SELECT id, bot_id FROM services WHERE name=?1",
+            "SELECT s.id, b.id FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name
+             WHERE s.name=?1",
             [name],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -795,8 +804,8 @@ pub fn declare(
         match &b {
             Some(b) => {
                 let count: i64 = tx.query_row(
-                    "SELECT COUNT(*) FROM services WHERE bot_id=?1",
-                    [b.id],
+                    "SELECT COUNT(*) FROM services WHERE owner=?1",
+                    [format!("bot:{}", b.name)],
                     |r| r.get(0),
                 )?;
                 if count as usize >= PER_BOT_MAX {
@@ -808,7 +817,8 @@ pub fn declare(
             }
             None => {
                 let count: i64 = tx.query_row(
-                    "SELECT COUNT(*) FROM services WHERE bot_id IS NULL",
+                    "SELECT COUNT(*) FROM services s WHERE NOT EXISTS
+                       (SELECT 1 FROM bots b WHERE s.owner = 'bot:' || b.name)",
                     [],
                     |r| r.get(0),
                 )?;
@@ -825,14 +835,13 @@ pub fn declare(
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
-    let bot_id = b.as_ref().map(|b| b.id);
     tx.execute(
-        "INSERT INTO services (bot_id, owner, name, command, cwd, env, restart, enabled, created_at, updated_at, schedule, tunnel)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,1,?8,?8,?9,?10)
-         ON CONFLICT(name) DO UPDATE SET bot_id=excluded.bot_id, owner=excluded.owner,
+        "INSERT INTO services (owner, name, command, cwd, env, restart, enabled, created_at, updated_at, schedule, tunnel)
+         VALUES (?1,?2,?3,?4,?5,?6,1,?7,?7,?8,?9)
+         ON CONFLICT(name) DO UPDATE SET owner=excluded.owner,
            command=excluded.command, cwd=excluded.cwd, env=excluded.env, restart=excluded.restart,
            updated_at=excluded.updated_at, schedule=excluded.schedule, tunnel=excluded.tunnel",
-        params![bot_id, owner, name, new.command, new.cwd, env, new.restart, now, schedule, new.tunnel],
+        params![owner, name, new.command, new.cwd, env, new.restart, now, schedule, new.tunnel],
     )?;
     if let Some(b) = &b {
         if old.is_none() || moved {
@@ -1064,7 +1073,8 @@ pub fn report(
         status.reported_at = Some(at.clone());
         let old: Option<(i64, Option<i64>, String)> = tx
             .query_row(
-                "SELECT id, bot_id, status FROM services WHERE name=?1",
+                "SELECT s.id, b.id, s.status FROM services s
+                 LEFT JOIN bots b ON s.owner = 'bot:' || b.name WHERE s.name=?1",
                 [name],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )

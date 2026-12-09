@@ -158,8 +158,7 @@ pub struct Ask {
     #[serde(default)]
     pub category: String,
     pub bot: Option<String>,
-    pub project: String,
-    /// The task's labels (its project first) or the carding bot's.
+    /// The task's labels or the carding bot's.
     #[serde(default)]
     pub labels: Vec<String>,
     pub task: Option<i64>,
@@ -227,8 +226,7 @@ impl AskId {
 pub struct Filter<'a> {
     pub since: i64,
     pub until: i64,
-    /// Only asks about this label: a task carrying it (its project counts),
-    /// a card from a bot carrying it.
+    /// Only asks about this label: a task carrying it, a card from a bot carrying it.
     pub label: Option<&'a str>,
     pub bot: Option<&'a str>,
     /// Only asks of this category.
@@ -305,9 +303,9 @@ pub fn opens_episode(kind: &str, from: Option<&str>, to: Option<&str>, body: Opt
     }
 }
 
-/// `first` (a task's project), then the labels of a JSON list, each once.
-fn label_list(first: Option<String>, labels: Option<String>) -> Vec<String> {
-    let mut out: Vec<String> = first.into_iter().filter(|l| !l.is_empty()).collect();
+/// The labels of a JSON list, each once.
+fn label_list(labels: Option<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
     for l in labels
         .and_then(|l| serde_json::from_str::<Vec<String>>(&l).ok())
         .unwrap_or_default()
@@ -334,13 +332,11 @@ fn escalations(conn: &Connection, label: Option<&str>) -> Result<Vec<Ask>> {
         card_bot.insert(t, b);
     }
     let mut stmt = conn.prepare(
-        "SELECT e.task_id, e.at, e.kind, e.from_value, e.to_value, e.body, t.project, t.title, t.owner,
-           t.labels
+        "SELECT e.task_id, e.at, e.kind, e.from_value, e.to_value, e.body, t.labels, t.title, t.owner
          FROM events e JOIN tasks t ON t.id=e.task_id
          WHERE (e.kind IN ('created','state','escalation_class')
                 OR (e.kind='note' AND e.body LIKE 'blocked:%'))
-           AND (?1 IS NULL OR t.project=?1
-                OR EXISTS (SELECT 1 FROM json_each(t.labels) WHERE value=?1))
+           AND (?1 IS NULL OR EXISTS (SELECT 1 FROM json_each(t.labels) WHERE value=?1))
          ORDER BY e.task_id, e.id",
     )?;
     let mut rows = stmt.query([label])?;
@@ -417,8 +413,7 @@ fn escalations(conn: &Connection, label: Option<&str>) -> Result<Vec<Ask>> {
             kind: "escalation".into(),
             category: String::new(),
             bot,
-            project: r.get(6)?,
-            labels: label_list(r.get(6)?, r.get(9)?),
+            labels: label_list(r.get(6)?),
             task: Some(id),
             at: r.get(1)?,
             summary: r.get(7)?,
@@ -526,7 +521,7 @@ fn cards(conn: &Connection, label: Option<&str>, only: Option<i64>) -> Result<Ve
     let ratings = card_ratings_of(conn, EVENT)?;
     let recs = card_ratings_of(conn, REC_EVENT)?;
     let mut stmt = conn.prepare(&format!(
-        "SELECT m.id, m.text, m.flags, m.at, b.name, b.project, b.labels FROM bot_messages m
+        "SELECT m.id, m.text, m.flags, m.at, b.name, b.labels FROM bot_messages m
          JOIN bots b ON b.id=m.bot_id
          WHERE {CARD_ASK}
            AND (?1 IS NULL OR EXISTS (SELECT 1 FROM json_each(b.labels) WHERE value=?1))
@@ -556,8 +551,7 @@ fn cards(conn: &Connection, label: Option<&str>, only: Option<i64>) -> Result<Ve
             kind: "card".into(),
             category: card_kind(&labels).into(),
             bot: Some(r.get(4)?),
-            project: r.get(5)?,
-            labels: label_list(None, r.get(6)?),
+            labels: label_list(r.get(5)?),
             task: None,
             at: r.get(3)?,
             summary: first_line(&text, flags["html"] == true),
@@ -2049,7 +2043,6 @@ mod tests {
             kind: "card".into(),
             category: String::new(),
             bot: None,
-            project: "p".into(),
             labels: vec!["p".into()],
             task: None,
             at: ts(0),

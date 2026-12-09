@@ -14,14 +14,13 @@ const HOUR: i64 = 3600;
 fn new_bot(c: &mut Connection, name: &str) {
     let b = NewBot {
         name: name.into(),
-        project: "a".into(),
         agent: Some("fake".into()),
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["a".into()],
     };
     bot::create(c, &Actor::new("human"), &b, T0 - 10).unwrap();
     // Consume the "bot created" wake so only the test's wakes are queued.

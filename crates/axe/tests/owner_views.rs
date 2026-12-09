@@ -18,21 +18,20 @@ fn now() -> i64 {
     axe::remote::epoch()
 }
 
-fn new_bot(name: &str, project: &str) -> NewBot {
+fn new_bot(name: &str, label: &str) -> NewBot {
     NewBot {
         name: name.into(),
-        project: project.into(),
         agent: Some("fake".into()),
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec![label.into()],
     }
 }
 
-/// Bots `a` (project `p`) and `b` (project `q`).
+/// Bots `a` (label `p`) and `b` (label `q`).
 fn setup() -> (tempfile::TempDir, Connection) {
     let dir = tempfile::tempdir().unwrap();
     let mut c = db::open(&dir.path().join("t.db")).unwrap();
@@ -41,15 +40,18 @@ fn setup() -> (tempfile::TempDir, Connection) {
     (dir, c)
 }
 
-fn add(c: &mut Connection, project: &str, title: &str, detail: &str) -> i64 {
+fn add(c: &mut Connection, label: &str, title: &str, detail: &str) -> i64 {
     let t = NewTask {
         agent: None,
-        project,
         title,
         detail,
         state: "pending",
     };
-    db::add_task(c, &human(), &t).unwrap()
+    let f = db::Fields {
+        labels: vec![label.into()],
+        ..Default::default()
+    };
+    db::add_task_full(c, &human(), &t, &[], None, None, &f).unwrap()
 }
 
 fn set(c: &mut Connection, id: i64, ch: Changes) {
@@ -208,10 +210,10 @@ fn goals_lists_the_bots_open_goals_with_budget_bars() {
     );
     let g = |name: &str, cost: Option<f64>| axe::goal::NewGoal {
         name: name.into(),
-        project: "p".into(),
         intent: "Grow <signups>. More text.".into(),
         budget_cost_week: cost,
         budget_attention_week: Some(5),
+        labels: vec!["p".into()],
         ..Default::default()
     };
     let me = Actor::new("bot:a");
@@ -341,7 +343,7 @@ fn services_lists_state_policy_and_last_exit() {
 
 fn routine(c: &mut Connection, name: &str, owner: &str, now: i64) -> i64 {
     let t: axe::routine::Template = serde_json::from_value(serde_json::json!({
-        "name": name, "project": "p", "cron": "0 9 * * *", "timezone": "Asia/Taipei",
+        "name": name, "labels": ["p"], "cron": "0 9 * * *", "timezone": "Asia/Taipei",
         "title": "t", "detail": "d", "owner": owner,
     }))
     .unwrap();
@@ -626,12 +628,13 @@ fn node_view_idle_with_one_version() {
     );
 }
 
-fn task_run(c: &Connection, id: i64, task: i64, project: &str, ended: i64, cost: Option<f64>) {
+/// A run of `task`; `_label` is the task's (it carries it).
+fn task_run(c: &Connection, id: i64, task: i64, _label: &str, ended: i64, cost: Option<f64>) {
     c.execute(
-        "INSERT INTO runs (id, task_id, project, agent, mode, session_id, claim, started_at,
+        "INSERT INTO runs (id, task_id, agent, mode, session_id, claim, started_at,
            ended_at, log_path)
-         VALUES (?1, ?2, ?3, 'codex', 'fresh', 's', 'c', ?4, ?4, 'x')",
-        params![id, task, project, ts(ended)],
+         VALUES (?1, ?2, 'codex', 'fresh', 's', 'c', ?3, ?3, 'x')",
+        params![id, task, ts(ended)],
     )
     .unwrap();
     if let Some(cost) = cost {
