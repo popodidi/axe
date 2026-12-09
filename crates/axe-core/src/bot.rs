@@ -1396,7 +1396,7 @@ pub fn next_wake_uses(
     let row: Option<(i64, String, String)> = conn
         .query_row(
             "SELECT id, actor, uses FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL
-               AND due_at<=?2 AND uses IS NOT NULL ORDER BY due_at, id LIMIT 1",
+               AND due_at<=?2 AND uses IS NOT NULL ORDER BY julianday(due_at), id LIMIT 1",
             params![bot_id, ts(now)],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -1729,7 +1729,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
            t.text, w.uses
          FROM bot_wakes w LEFT JOIN bot_messages m ON m.id=w.message_ref
            LEFT JOIN bot_messages t ON t.id=m.reply_to AND t.bot_id=m.bot_id
-         WHERE {clause} ORDER BY w.due_at, w.id"
+         WHERE {clause} ORDER BY julianday(w.due_at), w.id"
     ))?;
     let rows = stmt.query_map(p, |r| {
         let msg: Option<i64> = r.get(9)?;
@@ -2453,7 +2453,7 @@ pub fn inbox(
     let ids: Vec<i64> = tx
         .prepare(&format!(
             "SELECT id FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL{due}{held}
-             ORDER BY due_at, id"
+             ORDER BY julianday(due_at), id"
         ))?
         .query_map(params![b.id, ts(now)], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
