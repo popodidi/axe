@@ -221,15 +221,29 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
     let out = rig.dispatcher(true, "exit0").wait();
     assert!(out.status.success(), "{out:?}");
 
-    // No bundle attached: the protocol, then identity and conduct.
+    // No bundle attached: the protocol, the environment line, then identity
+    // and conduct. The test server has no domain (control plane and tunnels
+    // off, sent on register) and the bot no Telegram channel (on its claim).
     let system = rig.file("system-1");
+    let off = bot::Facts {
+        server: bot::ServerInfo {
+            portal_url: None,
+            tunnels: false,
+            control_plane: false,
+        },
+        telegram: false,
+        retro: false,
+    };
     assert_eq!(
         system,
         format!(
-            "{}\n\n# Identity (bot b, project a)\n\nIDENTITY-TEXT\n\n# Code of conduct\n\nCONDUCT-TEXT\n",
-            bot::PROTOCOL.trim_end()
+            "{}\n\n## Environment\n- Portal links: off (no domain)\n\n# Identity (bot b, project a)\n\nIDENTITY-TEXT\n\n# Code of conduct\n\nCONDUCT-TEXT\n",
+            bot::protocol(&off).trim_end()
         )
     );
+    for absent in ["axe bot tg", "/d/", "axe tunnel", "## Retro feedback"] {
+        assert!(!system.contains(absent), "{absent}: {system}");
+    }
     assert!(
         !system.contains("NOTES-TEXT"),
         "notes stay out of the system prompt"
@@ -244,12 +258,13 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
     assert_eq!(lines[0], "Run 1 (fresh). Wakes:");
     assert!(lines[1].starts_with("- [wake by human "), "{prompt}");
     assert!(lines[1].ends_with("] bot created"), "{prompt}");
-    // Notes are inline by default: the first prompt carries them.
+    // Notes are inline by default: the first prompt carries them. The bot
+    // has no Telegram channel, so no Telegram history to read.
     assert_eq!(
         lines[2..].join("\n"),
         "Fresh session. Your notes (`axe bot show --notes`) as of this run:\n\
          <notes>\nNOTES-TEXT\n</notes>\n\
-         Read `axe bot log --limit 50`, `axe bot tg log --limit 20` and \
+         Read `axe bot log --limit 50` and \
          `axe goal list --bot $AXE_BOT` first."
     );
     for text in ["IDENTITY-TEXT", "CONDUCT-TEXT", "ARCHIVED-TEXT"] {
@@ -639,8 +654,11 @@ fn the_protocol_and_the_shipped_bundle_build_the_golden_system_prompt() {
         "created_at":"x","updated_at":"x"}))
     .unwrap();
     let res = axe::context::resolve(&store, &axe::context::bot_scopes(&b), &[]).unwrap();
-    let system = bot::system_prompt(&b, &axe::context::bot_prompt_parts(&res))
-        + &axe::context::prompt_section(&res);
+    let system = bot::system_prompt(
+        &b,
+        &bot::Facts::all_on(),
+        &axe::context::bot_prompt_parts(&res),
+    ) + &axe::context::prompt_section(&res);
     let golden = include_str!("fixtures/bot_system_golden.md");
     assert_eq!(system, golden);
     assert!(
@@ -661,7 +679,7 @@ fn a_bot_with_no_bundles_gets_the_whole_protocol() {
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
         "created_at":"x","updated_at":"x"}))
     .unwrap();
-    let system = bot::system_prompt(&b, &[]);
+    let system = bot::system_prompt(&b, &bot::Facts::all_on(), &[]);
     assert!(system.starts_with("# axe bot protocol\n"), "{system}");
     for section in [
         "## Runs and wakes\n",
@@ -712,10 +730,11 @@ fn attaching_and_detaching_a_bundle_changes_the_next_runs_system_prompt() {
     let out = rig.dispatcher(true, "exit0").wait();
     assert!(out.status.success(), "{out:?}");
     let system = rig.file("system-2");
-    // With no bundles the run still carries the whole protocol.
+    // With no bundles the run still carries the whole protocol (for this
+    // bot: no Telegram, so no Telegram section).
     assert!(system.starts_with("# axe bot protocol\n"), "{system}");
     assert!(
-        system.contains("## Talking to the owner (Telegram)\n")
+        system.contains("## Authority\n")
             && !system.contains("## Owner attention")
             && system.contains("\n\n# Identity (bot b, project a)\n"),
         "{system}"
@@ -1198,7 +1217,7 @@ fn elapsed_time_alone_never_starts_a_run() {
         prompt.contains("ping") && !prompt.contains("heartbeat"),
         "{prompt}"
     );
-    let text = bot::system_prompt(&run.bot, &[]).to_lowercase();
+    let text = bot::system_prompt(&run.bot, &bot::Facts::all_on(), &[]).to_lowercase();
     assert!(!text.contains("heartbeat"), "{text}");
 }
 
@@ -1535,8 +1554,17 @@ fn large_sessions_are_retired_after_a_clean_run_unless_a_message_is_unanswered()
         (0, 0, "active")
     );
     wake(&mut conn, "w5");
-    let c = claim(&mut op, &conn);
+    let mut c = claim(&mut op, &conn);
     assert_eq!((c.mode.as_str(), c.context_tokens), ("fresh", None));
+    // No Telegram channel: no Telegram history to read.
+    assert!(!c.telegram);
+    let prompt = bot::render_prompt(&c, false);
+    assert!(
+        !prompt.contains("axe bot tg")
+            && prompt.contains("`axe bot log --limit 50` and `axe goal list"),
+        "{prompt}"
+    );
+    c.telegram = true;
     assert!(bot::render_prompt(&c, false).contains("`axe bot tg log --limit 20`"));
 }
 
@@ -3385,10 +3413,16 @@ fn local_bot_workspace_matches_its_run_folder_and_writes_its_system_prompt() {
             "axe/bot-b--work"
         );
     }
-    // The bot's system prompt, exactly as its run got it.
-    assert_eq!(
-        std::fs::read_to_string(dir.join(".axe/system.md")).unwrap(),
-        rig.file("system-1")
+    // The bot's system prompt as its run got it, but whole: a local
+    // workspace is for reference and renders every feature on.
+    let local_system = std::fs::read_to_string(dir.join(".axe/system.md")).unwrap();
+    let ran_system = rig.file("system-1");
+    let tail = |s: &str| s.split_once("\n# Identity").unwrap().1.to_string();
+    assert_eq!(tail(&local_system), tail(&ran_system));
+    assert!(
+        local_system.contains("## Talking to the owner (Telegram)\n")
+            && local_system.contains("- Portal links: on\n"),
+        "{local_system}"
     );
     let mut local = files(&dir);
     for p in [

@@ -43,6 +43,9 @@ pub struct Store {
     pub runtimes: crate::runtime::Snapshot,
     pub client: Client,
     pub journal: Arc<Mutex<Journal>>,
+    /// What the server said about itself on the last `register` (the
+    /// older-server default until then).
+    pub server: Arc<Mutex<crate::bot::ServerInfo>>,
     path: PathBuf,
     _lock: std::fs::File,
     pub stop: Arc<AtomicBool>,
@@ -141,6 +144,7 @@ impl Store {
             runtimes: Arc::default(),
             client,
             journal: Arc::new(Mutex::new(journal)),
+            server: Arc::default(),
             path,
             _lock: lock,
             stop,
@@ -216,6 +220,7 @@ impl Store {
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
         let aborts = Arc::clone(&self.aborts);
         let journal = Arc::clone(&self.journal);
+        let server = Arc::clone(&self.server);
         let stop = Arc::clone(&self.stop);
         let path = self.path.clone();
         let log_root = cfg.log_dir();
@@ -271,6 +276,7 @@ impl Store {
                         json!({"id":id,"generation":generation}),
                     )?;
                     let generation = field(&registered, "generation")?.to_owned();
+                    *server.lock().unwrap() = crate::bot::ServerInfo::from_register(&registered);
                     {
                         let mut j = journal.lock().unwrap();
                         j.generation = generation.clone();

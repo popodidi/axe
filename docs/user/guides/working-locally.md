@@ -19,7 +19,8 @@ missing task branch starts from `origin` when a run pushed it; worktrees are
 never reset. Attached docs and bundles are written in full under
 `docs/store/<path>`, and `.axe/manifest.json` records the store version of
 every store-backed file. A bot's folder also holds its system prompt in
-`.axe/system.md`, for reference: you work there as yourself, not as the bot.
+`.axe/system.md`, for reference (with every feature on, the whole protocol):
+you work there as yourself, not as the bot.
 `axe workspace sync [D]` writes each edited store-backed file back to the
 store, based on the version it was built from, then rebuilds the folder. When
 the store moved on, the edit is kept, the store's copy is written next to it

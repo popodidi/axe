@@ -152,7 +152,14 @@ only. See `TgBot::accepted` and `typing_loop` in
 `crates/axe-telegram/src/telegram.rs`.
 
 The bot protocol (runs, wakes, memory, authority, Telegram) is built in;
-bundles in the [store](store.md) only add opinions.
+bundles in the [store](store.md) only add opinions. It mentions only what the
+bot has: the Telegram sections when the bot has an active Telegram channel,
+retro feedback when its retro is also on, portal, doc, blob and sign-in links
+when the server has `[server] domain`, and tunnels when they are on. The node
+learns the server's side when it registers, and the bot's Telegram channel on
+each run's claim. The system prompt ends the protocol with an environment
+line, `Portal links: on (<portal URL>)` or `Portal links: off (no domain)`;
+a task's `AGENTS.md` carries the same line.
 
 ## Example
 

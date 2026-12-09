@@ -527,7 +527,9 @@ impl Dispatcher {
         let dir = self.cfg.log_dir().join("bots").join(b.home());
         std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
         let system_file = dir.join("system.md");
-        let system = bot::system_prompt(b, &crate::context::bot_prompt_parts(&attached))
+        let server = self.store.server.lock().unwrap().clone();
+        let facts = bot::Facts::new(&server, b, c.telegram);
+        let system = bot::system_prompt(b, &facts, &crate::context::bot_prompt_parts(&attached))
             + &crate::context::prompt_section(&attached);
         std::fs::write(&system_file, &system)
             .with_context(|| format!("write {}", system_file.display()))?;

@@ -59,15 +59,17 @@ const DOCS_MAX: usize = 200;
 /// `None` or when the store cannot be read). Also returns the repos whose
 /// canonical clone was cloned first ([`worktree::ensure_clone`]). `skills`,
 /// when set, is the only skills the folder gets (a routine's profile).
+/// `server`, when known, adds the portal line to `AGENTS.md`.
 pub fn build(
     cfg: &Config,
     task: &Task,
     store: Option<&dyn context::Source>,
     skills: Option<&[String]>,
+    server: Option<&crate::bot::ServerInfo>,
 ) -> Result<(PathBuf, Vec<String>)> {
     let repos = task.repos.as_deref().unwrap_or_default();
     let dir = cfg.run_root().join(format!("task-{}", task.id));
-    let out = build_task(cfg, task, repos, store, &dir, Mode::Run, skills)?;
+    let out = build_task(cfg, task, repos, store, &dir, Mode::Run, skills, server)?;
     Ok((dir, out.cloned))
 }
 
@@ -102,7 +104,8 @@ pub struct Built {
 /// in [`Mode::Local`] (store errors fail the build instead of leaving the
 /// context out). `only`, when set, keeps just the skills it names, of the
 /// repos' own and the attached ones; the rest are left out of `skills/` and
-/// `AGENTS.md`.
+/// `AGENTS.md`. `server`, when known, adds its portal line to `AGENTS.md`.
+#[allow(clippy::too_many_arguments)]
 pub fn build_task(
     cfg: &Config,
     task: &Task,
@@ -111,6 +114,7 @@ pub fn build_task(
     dir: &Path,
     mode: Mode,
     only: Option<&[String]>,
+    server: Option<&crate::bot::ServerInfo>,
 ) -> Result<Built> {
     let branch = format!("{}task-{}--work", branch_prefix(cfg), task.id);
     let (built, cloned) = checkout(cfg, dir, repos, &branch, mode, store)?;
@@ -146,7 +150,7 @@ pub fn build_task(
     finish(
         dir,
         &docs,
-        &agents_md(task, &branch, &built, &skills, &attached, mode),
+        &agents_md(task, &branch, &built, &skills, &attached, mode, server),
     )?;
     if let (Some(src), Mode::Local) = (store, mode) {
         stored.extend(step("write the attached docs", || {
@@ -656,6 +660,7 @@ fn agents_md(
     skills: &[Skill],
     attached: &context::Resolution,
     mode: Mode,
+    server: Option<&crate::bot::ServerInfo>,
 ) -> String {
     let mut s = format!(
         "# Task {}: {}\n\n{}\n\n",
@@ -682,6 +687,9 @@ fn agents_md(
                 .collect::<Vec<_>>()
                 .join(", ")
         );
+    }
+    if let Some(server) = server {
+        let _ = writeln!(s, "- {}", server.portal_line(false));
     }
     s.push_str("\n## Spec\n\n");
     s.push_str(task.detail.trim_end());
