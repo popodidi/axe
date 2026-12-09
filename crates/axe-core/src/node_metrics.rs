@@ -26,7 +26,8 @@
 //! every [`CLI_VERSION_EVERY`]). The server adds its own ([`Series::server_version`]).
 //!
 //! Running runs ([`Runs`]) follow the node's own pools: task runs (agent
-//! sessions and routine pre-checks) per project, bot runs per bot, and the
+//! sessions and routine pre-checks) per task owner (`unowned` for none),
+//! bot runs per bot, and the
 //! bot services with a live process per owning bot, long-running services
 //! apart from scheduled (cron) service runs. A run waiting for resource
 //! admission has no process and is not counted.
@@ -73,11 +74,12 @@ CREATE TABLE IF NOT EXISTS node_rollups (
 const MAX_NAMES: usize = 64;
 const MAX_NAME_LEN: usize = 64;
 
-/// Running runs by kind, each by name (project or bot). See the module docs.
+/// Running runs by kind, each by name (task owner or bot). See the module docs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "NodeRuns"))]
 pub struct Runs {
-    /// Task runs (agent sessions and routine pre-checks) per project.
+    /// Task runs (agent sessions and routine pre-checks) per task owner
+    /// (`unowned` for none; nodes before owner admission: per project).
     #[serde(default)]
     pub task: BTreeMap<String, u32>,
     /// Bot runs per bot.
@@ -310,14 +312,13 @@ pub fn parse_cli_version(out: &str) -> Option<String> {
 }
 
 /// `axe --version` of the CLI on this host: the first `axe` on `$PATH`, else
-/// `~/.local/bin/axe` (where the installer puts it). Its update check and
-/// skill refresh are off for this call.
+/// `~/.local/bin/axe` (where the installer puts it). Its update check is
+/// off for this call.
 pub fn cli_version() -> Option<String> {
     let run = |bin: &std::ffi::OsStr| {
         std::process::Command::new(bin)
             .arg("--version")
             .env("AXE_UPDATE_CHECK", "0")
-            .env("AXE_SKILL_REFRESH", "0")
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .output()

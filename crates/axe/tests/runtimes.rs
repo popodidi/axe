@@ -691,6 +691,9 @@ fn the_heartbeat_carries_state_and_quota_but_no_login_or_secret() {
         // The login methods the portal offers (`{method, label}` from the
         // harness table, task 2993): names, never a credential.
         "logins",
+        // The providers whose key it takes (`{id, label, custom, console}`
+        // from the provider table, task 3015): names and sites, never a key.
+        "login_providers",
     ];
     for r in list {
         let mut got: Vec<&str> = r.as_object().unwrap().keys().map(|k| k.as_str()).collect();
@@ -825,9 +828,7 @@ fn an_added_runtime_survives_a_restart_and_shares_the_work() {
 }
 
 /// Task 2366: Codex runs on its harness row's built-in agent, so a node
-/// config with no `[agents.codex]` still adds and loads Codex runtimes. A
-/// node without `[runtimes]` runs only the agents its file sets, plus
-/// `claude`, as before.
+/// config with no `[agents.codex]` still adds and loads Codex runtimes.
 #[test]
 fn codex_runtimes_need_no_agent_entry() {
     let dir = tempfile::tempdir().unwrap();
@@ -858,8 +859,4 @@ fn codex_runtimes_need_no_agent_entry() {
     std::fs::write(reg_dir.join("codex-9/runtime.toml"), CODEX).unwrap();
     let reg = axe::runtime::Registry::load(&cfg).unwrap();
     assert_eq!(reg.get("codex-9").unwrap().agent, "codex");
-
-    let implicit = axe::runtime::Registry::load(&axe::config::Config::default()).unwrap();
-    assert!(implicit.get("claude").is_some());
-    assert!(implicit.get("codex").is_none(), "no implicit codex runtime");
 }

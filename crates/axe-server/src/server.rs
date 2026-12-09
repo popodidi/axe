@@ -25,29 +25,19 @@ use crate::db::{self, Actor, Changes, Claim, Filter, NewTask, RunFilter};
 use crate::doc;
 use crate::form;
 use crate::goal;
-use crate::hosts::{HostKind, Hosts};
+use crate::hosts::{HostKind, Hosts, Links};
 use crate::node_metrics;
 use crate::remote;
 use crate::routine;
 use crate::schedule;
 use crate::subscription;
-#[cfg(feature = "telegram")]
 use crate::telegram;
-#[cfg(feature = "telegram")]
 use crate::telegram::Gateway;
 use crate::tunnel;
 use crate::url::pct_decode;
 use crate::version::version;
 
 mod channel_api;
-
-/// Stands in for the Telegram gateway in a build without the `telegram`
-/// feature: it has no values, so `State::telegram` is always `None`.
-#[cfg(not(feature = "telegram"))]
-enum Gateway {}
-
-#[cfg(not(feature = "telegram"))]
-const NO_TELEGRAM: &str = "this server was built without the telegram feature";
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
 
@@ -72,6 +62,9 @@ pub struct Options {
     /// Gets the bound address once the server accepts connections
     /// (`axe mono` points its node at it).
     pub ready: Option<std::sync::mpsc::Sender<SocketAddr>>,
+    /// With no `[server] domain`, use `localhost:<bound port>` (`axe mono`
+    /// on loopback: `*.localhost` resolves to this machine, RFC 6761).
+    pub localhost_domain: bool,
 }
 
 /// Change counter bumped on every committed database change; SSE streams wait on it.
@@ -122,14 +115,13 @@ struct State {
     admission: Mutex<Option<(serde_json::Value, Instant)>>,
     /// The current pause episode of task admission, if any.
     pause: Mutex<Option<PauseEpisode>>,
-    /// Telegram gateway; `None` without the telegram feature.
-    #[cfg_attr(not(feature = "telegram"), allow(dead_code))]
+    /// The Telegram gateway; its channels come from the database.
     telegram: Option<Arc<Gateway>>,
     blobs: blob::Store,
     /// `[server] domain`'s host model; `None`: every host is the portal.
     hosts: Option<Hosts>,
-    /// The doc store; `None` when it could not open (no `git`).
-    docs: Option<doc::Store>,
+    /// The doc store (startup fails when it cannot open, like the blob store).
+    docs: doc::Store,
     /// Blob references for the store views, cached by doc commit and event.
     refs: crate::blob_refs::Cache,
     /// Sealed forms; open ones kept in `forms.json` next to the db (`form.rs`).
@@ -218,7 +210,10 @@ impl crate::core::Axe for State {
         bot_runtime_ok(self, name)
     }
     fn runtime_remove(&self, runtime: &str) -> Result<String> {
-        runtime_remove(self, runtime)
+        runtime_remove(self, runtime, false)
+    }
+    fn runtime_cancel_add(&self, runtime: &str) -> Result<String> {
+        runtime_remove(self, runtime, true)
     }
     fn runtime_install(&self, target: &str) -> Result<serde_json::Value> {
         runtime_install(self, target)
@@ -232,17 +227,12 @@ impl crate::core::Axe for State {
         runtime_retry(self, runtime)
     }
     fn login_link(&self) -> Result<(String, i64)> {
-        let base = self
-            .blobs
-            .public_url
-            .as_deref()
-            .context("no [blobs] public_url: the server does not know its web address")?;
-        Ok(login_link(
-            self,
-            base.trim_end_matches('/'),
-            crate::login::DEFAULT_TTL,
-            None,
-        ))
+        if !self.links().on() {
+            bail!("no [server] domain: this install has no web portal links");
+        }
+        let (path, exp) = login_path(self, crate::login::DEFAULT_TTL, None);
+        let url = self.links().page(&path).context("no portal")?;
+        Ok((url, exp))
     }
     fn blob_link(&self, sha: &str) -> Option<String> {
         // A stable expiry (one to two weeks out, on a week boundary), so a
@@ -250,21 +240,18 @@ impl crate::core::Axe for State {
         const WEEK: i64 = 7 * 86_400;
         let exp = (remote::epoch() / WEEK + 2) * WEEK;
         let path = self.blobs.link_path(sha, None, exp);
-        self.blobs.link_base().map(|base| format!("{base}{path}"))
+        self.links().blob(&path)
     }
 }
 
-/// Mints a one-time login code valid for `ttl` seconds and returns its link
-/// on `base` (landing on `next`, a checked path) with its expiry.
-fn login_link(st: &State, base: &str, ttl: i64, next: Option<&str>) -> (String, i64) {
+/// Mints a one-time login code valid for `ttl` seconds and returns its
+/// portal path (landing on `next`, a checked path) with its expiry.
+fn login_path(st: &State, ttl: i64, next: Option<&str>) -> (String, i64) {
     let now = remote::epoch();
     let code = st.logins.mint(ttl, now);
     let url = match next {
-        Some(n) if n != "/" => format!(
-            "{base}/login?code={code}&next={}",
-            crate::channel::pct_encode(n)
-        ),
-        _ => format!("{base}/login?code={code}"),
+        Some(n) if n != "/" => format!("/login?code={code}&next={}", crate::channel::pct_encode(n)),
+        _ => format!("/login?code={code}"),
     };
     (url, now + ttl)
 }
@@ -320,8 +307,11 @@ fn runtime_add(
 
 /// Removes node runtime `runtime` (`runtime::Registry::remove`, which
 /// refuses one with live runs); returns what happened to its login files.
-fn runtime_remove(st: &State, runtime: &str) -> Result<String> {
-    let v = runtime_job(st, json!({"kind": "runtime_remove", "runtime": runtime}))?;
+/// `pending`: only while it waits for its first login
+/// (`runtime::Registry::cancel_add`).
+fn runtime_remove(st: &State, runtime: &str, pending: bool) -> Result<String> {
+    let job = json!({"kind": "runtime_remove", "runtime": runtime, "pending": pending});
+    let v = runtime_job(st, job)?;
     eprintln!("axe server: runtime {runtime} removed");
     Ok(v["note"].as_str().unwrap_or("").to_string())
 }
@@ -388,7 +378,7 @@ fn runtimes_view(st: &State) -> serde_json::Value {
     // Each bot's primary and backup, and the harnesses tasks may run on,
     // as the resolver gives them (`runtime_config`).
     use crate::runtime_config::{BotLayer, Layers, Limits, RuntimeConfig};
-    let limits = Limits::of(&st.cfg, "");
+    let limits = Limits::of(&st.cfg, &[], None);
     let bots: Vec<(String, String, Option<String>)> = bots
         .into_iter()
         .map(|b| {
@@ -461,16 +451,26 @@ fn setup_view(st: &State) -> Result<crate::setup::Setup> {
     Ok(crate::setup::readiness(&inputs, st.setup.list()))
 }
 
-/// Adds `logins` to each runtime of a view: the methods
-/// `POST /api/runtimes/<name>/login` takes for it (`{method, label}`, the
-/// harness's table), none for a harness that logs in per provider.
+/// Adds what a view's logins can be: `harnesses`, every harness
+/// `POST /api/runtimes` adds (`{harness, display}`, the harness table, as
+/// `axe runtimes add` takes them), and to each runtime `logins`, the
+/// methods `POST /api/runtimes/<name>/login` takes for it (`{method,
+/// label}`), none for a harness that logs in per provider, and
+/// `login_providers`, the providers whose API key it takes with
+/// `"method": "api_key", "provider": <id>` (`{id, label, custom,
+/// console}`, `Other…` last as on Telegram).
 fn with_logins(view: &mut serde_json::Value) {
+    view["harnesses"] = json!(crate::harness::HARNESSES
+        .iter()
+        .map(|h| json!({"harness": h.name, "display": h.display}))
+        .collect::<Vec<_>>());
     let Some(list) = view["runtimes"].as_array_mut() else {
         return;
     };
     for r in list.iter_mut() {
         let harness = r["harness"].as_str().unwrap_or_default().to_string();
-        let per_provider = crate::harness::get(&harness).is_some_and(|h| h.accumulates());
+        let h = crate::harness::get(&harness);
+        let per_provider = h.is_some_and(|h| h.accumulates());
         let logins: Vec<serde_json::Value> = match per_provider {
             true => vec![],
             false => crate::runtime::login_methods(&harness)
@@ -478,7 +478,18 @@ fn with_logins(view: &mut serde_json::Value) {
                 .map(|(m, _, label)| json!({"method": m, "label": label}))
                 .collect(),
         };
+        let mut providers: Vec<&crate::provider::Provider> = crate::provider::of_harness(&harness)
+            .filter(|p| h.is_some_and(|h| h.takes_provider(p)))
+            .collect();
+        providers.sort_by_key(|p| p.custom);
+        let providers: Vec<serde_json::Value> = providers
+            .into_iter()
+            .map(
+                |p| json!({"id": p.id, "label": p.label, "custom": p.custom, "console": p.console}),
+            )
+            .collect();
         r["logins"] = json!(logins);
+        r["login_providers"] = json!(providers);
     }
 }
 
@@ -544,6 +555,12 @@ impl State {
         self.token.as_deref().filter(|_| !self.no_auth)
     }
 
+    /// Every external link this server hands out ([`Links`]): none
+    /// without `[server] domain`.
+    fn links(&self) -> Links<'_> {
+        Links::new(self.hosts.as_ref())
+    }
+
     fn admission(&self) -> serde_json::Value {
         let report = self.admission.lock().unwrap_or_else(|e| e.into_inner());
         admission::reported(report.as_ref())
@@ -552,7 +569,7 @@ impl State {
 
 /// Binds the API, then runs the node on the calling thread until `stop`
 /// (or, with `once`, until the single pass and its sessions finish).
-pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
+pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
     let token = config::read_token(&opts.token_path)?;
     let addrs: Vec<SocketAddr> = opts
         .listen
@@ -582,11 +599,17 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
     }
     let blobs = blob::Store::open(&cfg.blobs, &opts.db_path).context("open the blob store")?;
     let docs = doc::Store::open(&cfg.docs, &opts.db_path)
-        .map_err(|e| eprintln!("axe server: doc store disabled: {e:#}"))
-        .ok();
+        .context("open the doc store (is git installed?)")?;
+    for w in cfg.deprecation_warnings() {
+        eprintln!("axe server: {w}");
+    }
     let listener =
         TcpListener::bind(&addrs[..]).with_context(|| format!("bind {}", opts.listen))?;
     let local = listener.local_addr()?;
+    if opts.localhost_domain && cfg.server.domain.is_none() {
+        cfg.server.domain = Some(format!("localhost:{}", local.port()));
+    }
+    let hosts = cfg.server.hosts()?;
     println!("axe server listening on http://{local}");
     std::io::stdout().flush()?;
     if no_auth && !loopback {
@@ -609,7 +632,7 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         .join("forms.json");
     let setup_path = crate::setup::Dismissals::path_for(&opts.db_path);
     let state = Arc::new(State {
-        metrics: crate::metrics::Metrics::new(&cfg.metrics.projects),
+        metrics: crate::metrics::Metrics::new(&cfg.metrics.owners, &cfg.metrics.labels),
         cfg: cfg.clone(),
         config_path: opts.config_path,
         db_path: opts.db_path,
@@ -623,16 +646,13 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         relay: Mutex::new(None),
         admission: Mutex::new(None),
         pause: Mutex::new(None),
-        #[cfg(feature = "telegram")]
         telegram: Some(Arc::new(Gateway::new(
             &channel_api::api_base(),
             channel_api::poll_timeout(),
-            cfg.blobs.public_url.clone(),
+            Links::new(hosts.as_ref()).portal(),
         ))),
-        #[cfg(not(feature = "telegram"))]
-        telegram: None,
         blobs,
-        hosts: cfg.server.hosts()?,
+        hosts,
         docs,
         refs: crate::blob_refs::Cache::default(),
         forms: form::Forms::open(forms_path, remote::epoch()),
@@ -643,11 +663,6 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         tunnel_streams: Streams::default(),
         tunnel_slots: Slots::default(),
     });
-    if cfg.tunnels.enabled == Some(true) && !state.tunnels_on {
-        eprintln!(
-            "axe server: [tunnels] enabled = true needs [server] domain (a wildcard host); tunnels are off"
-        );
-    }
     {
         let st = Arc::clone(&state);
         std::thread::spawn(move || form_loop(&st));
@@ -659,7 +674,7 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         let st = Arc::clone(&state);
         std::thread::spawn(move || housekeeping_loop(&st));
     }
-    if state.docs.is_some() {
+    {
         let st = Arc::clone(&state);
         std::thread::spawn(move || doc_maintain_loop(&st));
     }
@@ -671,6 +686,8 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
             Ok((stream, _)) => {
                 if state.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
                     state.connections.fetch_sub(1, Ordering::SeqCst);
+                    state.metrics.connection_rejected();
+                    reject_busy(stream);
                     continue;
                 }
                 let st = Arc::clone(&state);
@@ -686,6 +703,27 @@ pub fn run(opts: Options, cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Answers a connection over [`MAX_CONNECTIONS`] with a minimal 503 on the
+/// accept thread: never blocks (the socket is non-blocking and the reply fits
+/// an empty send buffer) and spawns nothing. The request bytes already
+/// received are read first so that closing does not reset the connection
+/// before the client reads the reply.
+fn reject_busy(mut stream: TcpStream) {
+    const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 34\r\nConnection: close\r\n\r\nserver busy: too many connections\n";
+    if stream.set_nonblocking(true).is_err() {
+        return;
+    }
+    let mut buf = [0u8; 4096];
+    for _ in 0..16 {
+        match stream.read(&mut buf) {
+            Ok(n) if n > 0 => {}
+            _ => break,
+        }
+    }
+    let _ = stream.write_all(BUSY);
+    let _ = stream.shutdown(std::net::Shutdown::Write);
 }
 
 struct Request {
@@ -917,6 +955,7 @@ fn private_read(path: &[String]) -> bool {
             && path[1] == "bots"
             && path[3] == "services"
             && path[5] == "logs")
+        || (path.len() == 4 && path[0] == "api" && path[1] == "services" && path[3] == "logs")
         || (path.len() >= 2
             && path[0] == "api"
             && matches!(
@@ -933,6 +972,7 @@ fn store_read(req: &Request) -> bool {
     match (req.method.as_str(), p.as_slice()) {
         ("GET", ["api", "blobs" | "docs" | "store", ..]) => true,
         ("GET", ["api", "bots", _, "services", _, "logs"]) => true,
+        ("GET", ["api", "services", _, "logs"]) => true,
         ("POST", ["api", "blobs", sha, "link"]) => blob::check_sha(sha).is_ok(),
         _ => false,
     }
@@ -945,10 +985,14 @@ fn store_read(req: &Request) -> bool {
 /// in, check, retry, remove, and the sealed reply to a login form; task
 /// 2993), bot creation and edits, each bot's channels (connect, change,
 /// re-pair, disconnect), the owner identity reset (task 2995) and the
-/// setup dismissals (the start panel, task 2996). Nothing else a session
-/// sends writes.
+/// setup dismissals (the start panel, task 2996). A bot edit may change
+/// only its runtime (task 3046, owner msg #8490): project, identity and
+/// conduct change with the token. Nothing else a session sends writes.
 fn portal_write(req: &Request) -> bool {
     let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
+    if let ("PATCH", ["api", "bots", _]) = (req.method.as_str(), p.as_slice()) {
+        return runtime_only_edit(&req.body);
+    }
     matches!(
         (req.method.as_str(), p.as_slice()),
         (
@@ -964,12 +1008,11 @@ fn portal_write(req: &Request) -> bool {
                 ]
                 | ["api", "forms", _, "submit"]
                 | ["api", "bots"]
+                | ["api", "bots", _, "archive" | "unarchive"]
                 | ["api", "bots", _, "channels", _, "pair"]
                 | ["api", "setup", "dismissals"]
-        ) | (
-            "PATCH",
-            ["api", "bots", _] | ["api", "bots", _, "channels", _]
-        ) | ("PUT", ["api", "bots", _, "channels", _])
+        ) | ("PATCH", ["api", "bots", _, "channels", _])
+            | ("PUT", ["api", "bots", _, "channels", _])
             | (
                 "DELETE",
                 ["api", "runtimes", _]
@@ -978,6 +1021,14 @@ fn portal_write(req: &Request) -> bool {
                     | ["api", "setup", "dismissals", _]
             )
     )
+}
+
+/// A bot edit body that names the runtime (`agent`) and nothing else but
+/// its `why`.
+fn runtime_only_edit(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(body).is_ok_and(|m| {
+        m.contains_key("agent") && m.keys().all(|k| matches!(k.as_str(), "agent" | "why"))
+    })
 }
 
 /// The request comes from a page of this server: its `Origin` names the
@@ -1004,7 +1055,6 @@ fn origin_matches(origin: &str, host: &str, scheme: Option<&str>) -> bool {
 }
 
 /// Longest sealed message link a Telegram button carries.
-#[cfg(feature = "telegram")]
 const SEALED_LINK_MAX: usize = 4096;
 
 /// The dashboard's read-session cookie name and attributes. Over `https`
@@ -1167,11 +1217,12 @@ fn read_only_operation(req: &Request) -> bool {
 /// message content ([`private_read`]), the store reads ([`store_read`]) and,
 /// from this server's own pages, the owner's control-plane writes
 /// ([`portal_write`]).
-/// `/healthz` and `/metrics` (counters for the scraper) need neither. With
-/// no token configured (loopback only), everything may.
+/// `/healthz` and `/metrics` (counters for the scraper, with `[metrics]
+/// enabled`) need neither. With no token configured (loopback only),
+/// everything may.
 fn allowed(st: &State, req: &Request) -> bool {
     let read = req.method == "GET";
-    if read && matches!(req.path.as_slice(), [p] if p == "healthz" || p == "metrics") {
+    if read && probe_path(st, &req.path) {
         return true;
     }
     if authorized(st, req) {
@@ -1190,6 +1241,16 @@ fn writer(st: &State, req: &Request, who: Who) -> Actor {
         who.actor()
     } else {
         Actor::new("owner")
+    }
+}
+
+/// `/healthz`, and `/metrics` while `[metrics] enabled`: what probes and
+/// scrapers fetch with no credentials and on any `Host`.
+fn probe_path(st: &State, path: &[String]) -> bool {
+    match path {
+        [p] if p == "healthz" => true,
+        [p] if p == "metrics" => st.cfg.metrics.enabled,
+        _ => false,
     }
 }
 
@@ -1336,11 +1397,12 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     let is_link =
         matches!(req.method.as_str(), "GET" | "HEAD") && req.path.first().is_some_and(|p| p == "b");
     // With `[server] domain`, the `Host` picks the site: the portal, the
-    // blob site, or 404. Probes and scrapers (`/healthz`, `/metrics`) reach
-    // the pod by IP, so those two answer on any host.
+    // blob site, or 404. Probes and scrapers (`/healthz`, `/metrics` while
+    // enabled) reach the pod by IP, so those answer on any host. Without
+    // it every host is the portal.
     let host = req.headers.get("host").map(String::as_str);
     let blob_site = match &st.hosts {
-        None => st.blobs.is_link_host(host),
+        None => false,
         Some(h) => match h.classify(host) {
             HostKind::Portal => false,
             HostKind::Blob => true,
@@ -1355,8 +1417,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
                 return tunnel_site(st, h, &mut w, &mut reader, &req, &id, peer, &observe);
             }
             HostKind::Tunnel(_) | HostKind::Unknown
-                if matches!(req.method.as_str(), "GET" | "HEAD")
-                    && matches!(req.path.as_slice(), [p] if p == "healthz" || p == "metrics") =>
+                if matches!(req.method.as_str(), "GET" | "HEAD") && probe_path(st, &req.path) =>
             {
                 false
             }
@@ -1366,7 +1427,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
             }
         },
     };
-    // The blob site (`[blobs] link_url`, or `b{sep}D`) serves signed links
+    // The blob site (`b{sep}D`) serves signed links
     // and nothing else: no API, no sign-in, and it never reads or sets a
     // cookie.
     if blob_site {
@@ -1377,6 +1438,15 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         return Ok(write_response(
             &mut w,
             &error(404, "this host serves only signed blob links"),
+            None,
+        )?);
+    }
+    // `[metrics] enabled = false`: no such route, with or without auth.
+    if req.path == ["metrics"] && !st.cfg.metrics.enabled {
+        observe(404);
+        return Ok(write_response(
+            &mut w,
+            &error(404, "metrics are off ([metrics] enabled = false)"),
             None,
         )?);
     }
@@ -1404,7 +1474,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     }
     if is_link {
         // Links made before the blob site existed keep working there.
-        if let Some((site, _)) = &st.blobs.link_site {
+        if let Some(site) = st.hosts.as_ref().map(Hosts::blob_url) {
             observe(302);
             write_head(
                 &mut w,
@@ -1568,12 +1638,25 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         w.write_all(body.as_bytes())?;
         return Ok(w.flush()?);
     }
-    #[cfg(feature = "embed-ui")]
     if read && crate::web::is_ui_path(&req.path) {
         if let Some((mime, body)) = crate::web::asset(&req.path) {
             observe(200);
             write_head(&mut w, 200, mime, Some(body.len()), None, "")?;
             w.write_all(&body)?;
+            return Ok(w.flush()?);
+        }
+        if req.path.is_empty() && !crate::web::built() {
+            let body = crate::web::NOT_BUILT;
+            observe(404);
+            write_head(
+                &mut w,
+                404,
+                "text/plain; charset=utf-8",
+                Some(body.len()),
+                None,
+                "",
+            )?;
+            w.write_all(body.as_bytes())?;
             return Ok(w.flush()?);
         }
     }
@@ -1852,7 +1935,7 @@ fn blob_api(
                 ok(if created { 201 } else { 200 }, &v).map(Some)
             }
             ("GET", ["api", "blobs"]) if req.flag("refs") => {
-                let refs = st.refs.index(st.docs.as_ref(), || st.conn())?;
+                let refs = st.refs.index(Some(&st.docs), || st.conn())?;
                 let mut out = Vec::new();
                 for meta in st.blobs.list()? {
                     let mut v = serde_json::to_value(&meta)?;
@@ -1871,7 +1954,7 @@ fn blob_api(
                 let (sha, name) = match crate::blob_refs::signed_links(url).into_iter().next() {
                     Some(hit) => hit,
                     None => {
-                        let maps = st.refs.link_maps(st.docs.as_ref())?;
+                        let maps = st.refs.link_maps(Some(&st.docs))?;
                         let m = maps
                             .get(&crate::blob_refs::url_key(url))
                             .ok_or_else(|| HttpError(404, "no stored blob for this url".into()))?;
@@ -1932,7 +2015,7 @@ fn blob_api(
                 }
                 let exp = remote::epoch() + b.ttl;
                 let path = st.blobs.link_path(sha, name.as_deref(), exp);
-                let url = st.blobs.link_base().map(|base| format!("{base}{path}"));
+                let url = st.links().blob(&path);
                 let expires_at = time::OffsetDateTime::from_unix_timestamp(exp)?
                     .format(&time::format_description::well_known::Rfc3339)?;
                 ok(
@@ -1977,9 +2060,7 @@ fn file_name_param(n: &str) -> String {
 /// single file to export.
 fn doc_download(st: &State, w: &mut TcpStream, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let result = (|| -> Result<doc::Got> {
-        let docs = st.docs.as_ref().ok_or_else(|| {
-            HttpError(503, "the doc store is disabled (is git installed?)".into())
-        })?;
+        let docs = &st.docs;
         let path = req
             .query("path")
             .ok_or_else(|| HttpError(400, "path is required".into()))?;
@@ -2028,7 +2109,7 @@ fn doc_download(st: &State, w: &mut TcpStream, req: &Request, observe: &dyn Fn(u
 /// `GET /b/<sha>[/<name>]?exp=..&sig=..`: a signed link, readable without the
 /// token until it expires. The blob renders inline in a sandbox, so HTML
 /// cannot act on this server's origin. On a separate blob site
-/// (`[blobs] link_url`) the sandbox also lets scripts run, with an opaque
+/// (`b{sep}D`) the sandbox also lets scripts run, with an opaque
 /// origin, https subresources but no requests of their own (see
 /// [`LINK_SITE_CSP`]); any page may read the bytes (CORS),
 /// as anyone holding the link can.
@@ -2074,7 +2155,7 @@ fn blob_link_get(
                 &format!(
                     "Content-Disposition: inline{file}\r\nX-Content-Type-Options: nosniff\r\n\
                      Content-Security-Policy: {}\r\n",
-                    if st.blobs.link_site.is_some() {
+                    if st.hosts.is_some() {
                         // The dashboard reads previews through a redirect,
                         // so with an opaque `Origin: null`.
                         format!("{LINK_SITE_CSP}\r\nAccess-Control-Allow-Origin: *")
@@ -2126,14 +2207,6 @@ fn blob_error(e: &anyhow::Error) -> Response {
     r
 }
 
-#[cfg(not(feature = "telegram"))]
-fn tg_file(_: &State, w: &mut TcpStream, _: &Request, observe: &dyn Fn(u16)) -> Result<()> {
-    let r = error_response(&HttpError(409, NO_TELEGRAM.into()).into());
-    observe(r.status);
-    Ok(write_response(w, &r, None)?)
-}
-
-#[cfg(feature = "telegram")]
 fn tg_file(st: &State, w: &mut TcpStream, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let result = (|| -> Result<(String, String, Vec<u8>)> {
         let gw = st
@@ -2213,42 +2286,33 @@ const STORE_TOP_TYPES: usize = 4;
 /// `GET /api/store/stats`: blob totals, recent and by content type, blobs no
 /// task links, and the doc count (`docs` is null when the doc store is off).
 fn store_stats(st: &State) -> Result<Response> {
-    let refs = st.refs.index(st.docs.as_ref(), || st.conn())?;
+    let refs = st.refs.index(Some(&st.docs), || st.conn())?;
     let since = time::OffsetDateTime::now_utc() - time::Duration::days(STORE_RECENT_DAYS);
     let stats = blob::stats(&st.blobs.list()?, since, STORE_TOP_TYPES, |sha| {
         refs.contains_key(sha)
     })?;
     let mut v = serde_json::to_value(&stats)?;
     v["recent_days"] = STORE_RECENT_DAYS.into();
-    v["docs"] = match &st.docs {
-        Some(docs) => {
-            let mut t = blob::Tally::default();
-            for d in docs.list(None)? {
-                t.add(d.size);
-            }
-            serde_json::to_value(t)?
-        }
-        None => serde_json::Value::Null,
-    };
+    let mut t = blob::Tally::default();
+    for d in st.docs.list(None)? {
+        t.add(d.size);
+    }
+    v["docs"] = serde_json::to_value(t)?;
     ok(200, &v)
 }
 
 /// A doc reply with its share link (`url`, the full page,
-/// [`doc::page_url`]) when the server knows its web address (`[blobs]
-/// public_url`).
+/// [`Links::doc`]) when the control plane is on (`[server] domain`).
 fn doc_url(st: &State, mut v: serde_json::Value, path: &str) -> serde_json::Value {
-    if let Some(w) = st.blobs.public_url.as_deref() {
-        v["url"] = doc::page_url(w, path).into();
+    if let Some(url) = st.links().doc(path) {
+        v["url"] = url.into();
     }
     v
 }
 
 /// `/api/docs` routes (the token was checked: doc reads are private too).
 fn doc_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
-    let docs = st
-        .docs
-        .as_ref()
-        .ok_or_else(|| HttpError(503, "the doc store is disabled (is git installed?)".into()))?;
+    let docs = &st.docs;
     let need = |k: &str| {
         req.query(k)
             .ok_or_else(|| anyhow::Error::from(HttpError(400, format!("{k} is required"))))
@@ -2703,7 +2767,12 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         return form_route(st, req, &path);
     }
     match (req.method.as_str(), path.as_slice()) {
-        ("GET", ["api", "routines"]) => ok(200, &routine::list(&st.conn())?),
+        ("GET", ["api", "routines"]) => {
+            let labels = db::label_filter(req.query("label"))?;
+            let mut list = routine::list(&st.conn())?;
+            list.retain(|r| r.matches(req.query("owner"), &labels, req.query("repo")));
+            ok(200, &list)
+        }
         ("GET", ["api", "routines", id]) => ok(200, &routine::get(&st.conn(), task_id(id)?)?),
         ("GET", ["api", "routines", id, kind @ ("history" | "events")]) => {
             let before = req
@@ -2817,19 +2886,14 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             if !(crate::login::MIN_TTL..=crate::login::MAX_TTL).contains(&ttl) {
                 return Err(HttpError(400, "a login link lives 1m to 1h".into()).into());
             }
-            let base = match &st.blobs.public_url {
-                Some(u) => u.trim_end_matches('/').to_string(),
-                None => format!(
-                    "http://{}",
-                    req.headers
-                        .get("host")
-                        .map_or("127.0.0.1:8790", String::as_str)
-                ),
-            };
-            let (url, expires) = login_link(st, &base, ttl, next);
+            // Without `[server] domain` there is no portal address to
+            // name: only the path (`url` null), for whoever reaches the
+            // server some other way.
+            let (path, expires) = login_path(st, ttl, next);
             ok(
                 201,
-                &json!({"url": url, "expires_at": crate::sealed::format_time(expires)}),
+                &json!({"url": st.links().page(&path), "path": path,
+                    "expires_at": crate::sealed::format_time(expires)}),
             )
         }
         ("GET", ["api", "tasks"]) => {
@@ -2837,14 +2901,16 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             if let Some(s) = state {
                 db::validate_state(s)?;
             }
+            let labels = db::label_filter(req.query("label"))?;
             let tasks = db::list_tasks(
                 &st.conn(),
                 &Filter {
                     state,
                     project: req.query("project"),
                     include_done: req.flag("all"),
-                    label: req.query("label"),
+                    labels: &labels,
                     owner: req.query("owner"),
+                    repo: req.query("repo"),
                 },
             )?;
             ok(200, &tasks)
@@ -2892,7 +2958,9 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 return Err(HttpError(400, format!("invalid breakdown: {b}")).into());
             }
             let query = crate::usage::CostQuery {
-                project: req.query("project"),
+                // `project` is the deprecated name of `label`.
+                label: req.query("label").or_else(|| req.query("project")),
+                owner: req.query("owner"),
                 source: req.query("source"),
                 bot: req.query("bot"),
                 routine: req.query("routine"),
@@ -2978,7 +3046,8 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             let f = crate::ask::Filter {
                 since: bound("since", "7d")?,
                 until: asks_until(req, now)?,
-                project: req.query("project"),
+                // `project` is the deprecated name of `label`.
+                label: req.query("label").or_else(|| req.query("project")),
                 bot: req.query("bot"),
                 kind: req.query("kind"),
                 unrated: req
@@ -2999,7 +3068,12 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             }
             ok(
                 200,
-                &crate::ask::stats(&st.conn(), req.query("project"), since, until)?,
+                &crate::ask::stats(
+                    &st.conn(),
+                    req.query("label").or_else(|| req.query("project")),
+                    since,
+                    until,
+                )?,
             )
         }
         ("GET", ["api", "asks", "retro"]) => {
@@ -3252,10 +3326,12 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             200,
             &remote::reconcile(&st.conn(), &req.json::<serde_json::Value>()?)?,
         ),
-        ("POST", ["api", "dispatcher", "register"]) => ok(
-            200,
-            &remote::register(&st.conn(), &req.json::<serde_json::Value>()?)?,
-        ),
+        ("POST", ["api", "dispatcher", "register"]) => {
+            let mut v = remote::register(&st.conn(), &req.json::<serde_json::Value>()?)?;
+            // What the node gates its prompts on (`bot::ServerInfo`).
+            v["server"] = json!({"portal_url": st.links().portal(), "tunnels": st.tunnels_on});
+            ok(200, &v)
+        }
         ("POST", ["api", "dispatcher", "operation"]) => ok(
             200,
             &remote::operation(&st.conn(), &req.json::<serde_json::Value>()?)?,
@@ -3277,7 +3353,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 view,
                 req.query("bot").unwrap_or(""),
                 req.query("arg").unwrap_or(""),
-                st.cfg.blobs.public_url.as_deref(),
+                st.links().portal().as_deref(),
             )?;
             ok(200, &json!({"view": view, "text": text}))
         }
@@ -3352,18 +3428,19 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         ("GET", ["api", "runtime-config"]) => {
             use crate::runtime_config::{Layers, Limits, RuntimeConfig};
             let conn = st.conn();
-            let (layers, project) = match (req.query("task"), req.query("bot")) {
+            let (layers, limits) = match (req.query("task"), req.query("bot")) {
                 (Some(t), None) => {
                     let id = task_id(t)?;
+                    let task = db::get_task(&conn, id)?;
                     (
                         Layers::of_task(&conn, id)?,
-                        db::get_task(&conn, id)?.project,
+                        Limits::of(&st.cfg, &task.all_labels(), task.owner.as_deref()),
                     )
                 }
-                (None, Some(b)) => (Layers::of_bot(&conn, b)?, String::new()),
+                (None, Some(b)) => (Layers::of_bot(&conn, b)?, Limits::of(&st.cfg, &[], None)),
                 _ => bail!("give exactly one of task or bot"),
             };
-            let config = RuntimeConfig::resolve(&layers, Limits::of(&st.cfg, &project));
+            let config = RuntimeConfig::resolve(&layers, limits);
             ok(200, &json!({"layers": layers, "config": config}))
         }
         ("POST", ["api", "runtimes"]) => {
@@ -3431,8 +3508,10 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 )?,
             )
         }
+        // `?pending=1`: the portal's Cancel of an add; refused once the
+        // runtime's first login passed, so a finished login is kept.
         ("DELETE", ["api", "runtimes", name]) => {
-            let note = runtime_remove(st, name)?;
+            let note = runtime_remove(st, name, req.query("pending").is_some())?;
             ok(200, &json!({"runtime": name, "note": note}))
         }
         // A runtime turned needs_login or limited: one card to the owner.
@@ -3483,14 +3562,14 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                     owner_ref: b.owner_ref.as_deref(),
                     dry_run: b.dry_run,
                 },
-                st.docs.as_ref(),
+                Some(&st.docs),
             )?;
             // The server config is not the database's: name what still
             // carries the old name for the owner to edit.
             let mut warnings = Vec::new();
-            if st.cfg.metrics.projects.iter().any(|p| p == name) {
+            if st.cfg.metrics.labels.iter().any(|p| p == name) {
                 warnings.push(format!(
-                    "server config [metrics] projects names {name}: change it to {} and restart the server",
+                    "server config [metrics] labels names {name}: change it to {} and restart the server",
                     renamed.to
                 ));
             }
@@ -3498,15 +3577,12 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 .cfg
                 .rules
                 .iter()
-                .any(|r| r.matcher.project.as_deref() == Some(name))
+                .any(|r| r.matcher.label.as_deref() == Some(name))
             {
                 warnings.push(format!(
-                    "a server config [[rule]] matches project {name}: change it to {} (and on each node's config)",
+                    "a server config [[rule]] matches label {name}: change it to {} (and on each node's config)",
                     renamed.to
                 ));
-            }
-            if st.docs.is_none() {
-                warnings.push("the doc store is not open: docs were not moved".to_string());
             }
             ok(200, &json!({"renamed": renamed, "warnings": warnings}))
         }
@@ -4533,13 +4609,26 @@ fn service_view(st: &State, mut s: crate::service::Service) -> crate::service::S
     s
 }
 
-/// Services (`service.rs`): bot-owned declarations, and the node's sync
-/// and notices. `None`: not a service route.
+/// Services (`service.rs`): declarations by their server-unique name
+/// (`/api/services/<name>`; `/api/bots/<bot>/services/<name>`, the routes
+/// from before service owners, for a bot's own), and the node's sync and
+/// notices. `None`: not a service route.
 fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
     use crate::service;
     #[derive(Deserialize)]
     struct Put {
         service: service::NewService,
+        /// `bot:<name>`, a person or `none` (`service set --owner/--bot`).
+        #[serde(default)]
+        owner: Option<String>,
+        /// A new service's owner when `owner` is not set (`bot:$AXE_BOT`).
+        #[serde(default)]
+        default_owner: Option<String>,
+        /// Labels to add and to remove (`service set --label/--unlabel`).
+        #[serde(default)]
+        label: Vec<String>,
+        #[serde(default)]
+        unlabel: Vec<String>,
         #[serde(flatten)]
         who: Who,
     }
@@ -4552,59 +4641,92 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
     }
     let view = |s| service_view(st, s);
     let views = |all: Vec<service::Service>| all.into_iter().map(view).collect::<Vec<_>>();
+    // The service a route names: by name, or a bot's own by bot and name.
+    let named = |bot: Option<&str>, name: &str| match bot {
+        Some(b) => service::get_owned(&st.conn(), b, name),
+        None => service::get(&st.conn(), name),
+    };
+    let put = |bot: Option<&str>, name: &str| -> Result<Response> {
+        let b: Put = req.json()?;
+        let tunnels = service_tunnels(st);
+        // A bot's route declares the bot's own: never another's.
+        let d = service::Declare {
+            owner: if bot.is_some() { None } else { b.owner },
+            default_owner: bot.map(|b| format!("bot:{b}")).or(b.default_owner),
+            label: b.label,
+            unlabel: b.unlabel,
+        };
+        let s = service::declare(
+            &mut st.conn(),
+            &b.who.actor(),
+            name,
+            &b.service,
+            &d,
+            tunnels.as_ref(),
+        )?;
+        ok(200, &view(s))
+    };
+    let switch = |bot: Option<&str>, name: &str, action: &str| -> Result<Response> {
+        let b: Who = req.json()?;
+        named(bot, name)?;
+        let on = action == "start";
+        let tunnels = service_tunnels(st);
+        let s = service::set_enabled(&mut st.conn(), &b.actor(), name, on, tunnels.as_ref())?;
+        ok(200, &view(s))
+    };
+    let remove = |bot: Option<&str>, name: &str| -> Result<Response> {
+        let b: Who = req.json()?;
+        named(bot, name)?;
+        ok(200, &service::remove(&mut st.conn(), &b.actor(), name)?)
+    };
+    let logs = |bot: Option<&str>, name: &str| -> Result<Response> {
+        let lines = match req.query("lines") {
+            Some(l) => l
+                .parse::<u64>()
+                .ok()
+                .filter(|n| (1..=SERVICE_LOG_LINES_MAX).contains(n))
+                .ok_or_else(|| {
+                    HttpError(400, format!("lines must be 1..{SERVICE_LOG_LINES_MAX}"))
+                })?,
+            None => 100,
+        };
+        let s = view(named(bot, name)?);
+        let query = json!({"kind":"service_log","home":s.home,"service":s.name,"lines":lines});
+        let mut response = relay(st, s.status.dispatcher.clone(), query);
+        response["service"] = serde_json::to_value(&s)?;
+        ok(200, &response)
+    };
     let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "services"]) => ok(200, &views(service::list(&st.conn(), None)?)),
-        ("GET", ["api", "bots", bot, "services"]) => {
-            ok(200, &views(service::list(&st.conn(), Some(bot))?))
-        }
-        ("GET", ["api", "bots", bot, "services", name]) => {
-            ok(200, &view(service::get(&st.conn(), bot, name)?))
-        }
-        ("PUT", ["api", "bots", bot, "services", name]) => {
-            let b: Put = req.json()?;
-            let tunnels = service_tunnels(st);
-            let s = service::put(
-                &mut st.conn(),
-                &b.who.actor(),
-                bot,
-                name,
-                &b.service,
-                tunnels.as_ref(),
-            )?;
-            ok(200, &view(s))
-        }
-        ("POST", ["api", "bots", bot, "services", name, action @ ("start" | "stop")]) => {
-            let b: Who = req.json()?;
-            let on = *action == "start";
-            let tunnels = service_tunnels(st);
-            let s =
-                service::set_enabled(&mut st.conn(), &b.actor(), bot, name, on, tunnels.as_ref())?;
-            ok(200, &view(s))
-        }
-        ("DELETE", ["api", "bots", bot, "services", name]) => {
-            let b: Who = req.json()?;
-            ok(
-                200,
-                &service::remove(&mut st.conn(), &b.actor(), bot, name)?,
-            )
-        }
-        ("GET", ["api", "bots", bot, "services", name, "logs"]) => {
-            let lines = match req.query("lines") {
-                Some(l) => l
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|n| (1..=SERVICE_LOG_LINES_MAX).contains(n))
-                    .ok_or_else(|| {
-                        HttpError(400, format!("lines must be 1..{SERVICE_LOG_LINES_MAX}"))
-                    })?,
-                None => 100,
+        ("GET", ["api", "services"]) => {
+            let f = service::Filter {
+                owner: req.query("owner").map(String::from),
+                labels: db::label_filter(req.query("label"))?,
+                kind: req.query("kind").map(String::from),
             };
-            let s = view(service::get(&st.conn(), bot, name)?);
-            let query = json!({"kind":"service_log","home":s.home,"service":s.name,"lines":lines});
-            let mut response = relay(st, s.status.dispatcher.clone(), query);
-            response["service"] = serde_json::to_value(&s)?;
-            ok(200, &response)
+            ok(200, &views(service::list_filtered(&st.conn(), &f)?))
         }
+        ("GET", ["api", "services", name]) => ok(200, &view(named(None, name)?)),
+        ("PUT", ["api", "services", name]) => put(None, name),
+        ("POST", ["api", "services", name, action @ ("start" | "stop")]) => {
+            switch(None, name, action)
+        }
+        ("DELETE", ["api", "services", name]) => remove(None, name),
+        ("GET", ["api", "services", name, "logs"]) => logs(None, name),
+        ("GET", ["api", "bots", bot, "services"]) => {
+            let f = service::Filter {
+                owner: Some(format!("bot:{bot}")),
+                labels: db::label_filter(req.query("label"))?,
+                kind: req.query("kind").map(String::from),
+            };
+            ok(200, &views(service::list_filtered(&st.conn(), &f)?))
+        }
+        ("GET", ["api", "bots", bot, "services", name]) => ok(200, &view(named(Some(bot), name)?)),
+        ("PUT", ["api", "bots", bot, "services", name]) => put(Some(bot), name),
+        ("POST", ["api", "bots", bot, "services", name, action @ ("start" | "stop")]) => {
+            switch(Some(bot), name, action)
+        }
+        ("DELETE", ["api", "bots", bot, "services", name]) => remove(Some(bot), name),
+        ("GET", ["api", "bots", bot, "services", name, "logs"]) => logs(Some(bot), name),
         ("POST", ["api", "dispatcher", "services"]) => {
             let b: Report = req.json()?;
             let tunnels = service_tunnels(st);
@@ -4632,7 +4754,6 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
 
 /// Sends `text` to the owner from bot `bot` (else the ops bot), when the
 /// Telegram gateway is configured. Best effort: the result says what happened.
-#[cfg(feature = "telegram")]
 fn owner_alert(st: &State, bot: &str, text: &str) -> serde_json::Value {
     match &st.telegram {
         Some(gw) => gw
@@ -4640,11 +4761,6 @@ fn owner_alert(st: &State, bot: &str, text: &str) -> serde_json::Value {
             .unwrap_or_else(|e| json!({"sent": false, "reason": format!("{e:#}")})),
         None => json!({"sent": false, "reason": "telegram is not configured on this server"}),
     }
-}
-
-#[cfg(not(feature = "telegram"))]
-fn owner_alert(_: &State, _: &str, _: &str) -> serde_json::Value {
-    json!({"sent": false, "reason": NO_TELEGRAM})
 }
 
 /// Public wake view: message text, attachments and owner wake notes (from
@@ -4720,10 +4836,13 @@ fn goal_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Respons
         who: Who,
     }
     let r = match (req.method.as_str(), path) {
-        ("GET", ["api", "goals"]) => ok(
-            200,
-            &goal::list(&st.conn(), req.query("bot"), req.query("state"))?,
-        ),
+        ("GET", ["api", "goals"]) => {
+            let labels = db::label_filter(req.query("label"))?;
+            ok(
+                200,
+                &goal::list_labeled(&st.conn(), req.query("bot"), req.query("state"), &labels)?,
+            )
+        }
         ("GET", ["api", "goals", name]) => ok(200, &goal::detail(&st.conn(), name)?),
         ("GET", ["api", "goals", name, "events"]) => ok(
             200,
@@ -4832,25 +4951,20 @@ fn goal_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Respons
 fn bot_renamed(st: &State, actor: &Actor, b: bot::Bot, moved: bot::Renamed) -> serde_json::Value {
     let mut warnings = Vec::new();
     let mut docs = Vec::new();
-    if let Some(store) = &st.docs {
-        let (from, to) = (
-            doc::Scope::Owner(format!("bot:{}", moved.from)),
-            doc::Scope::Owner(format!("bot:{}", moved.to)),
-        );
-        match store.move_scope(&from, &to, &actor.name) {
-            Ok(paths) => docs = paths,
-            Err(e) => warnings.push(format!(
-                "docs attached to {from} were not moved ({e:#}); attach them to {to} by hand"
-            )),
-        }
+    let (from, to) = (
+        doc::Scope::Owner(format!("bot:{}", moved.from)),
+        doc::Scope::Owner(format!("bot:{}", moved.to)),
+    );
+    match st.docs.move_scope(&from, &to, &actor.name) {
+        Ok(paths) => docs = paths,
+        Err(e) => warnings.push(format!(
+            "docs attached to {from} were not moved ({e:#}); attach them to {to} by hand"
+        )),
     }
-    #[cfg(feature = "telegram")]
     let telegram = st
         .telegram
         .as_ref()
         .and_then(|gw| gw.renamed(&moved.from, &moved.to));
-    #[cfg(not(feature = "telegram"))]
-    let telegram: Option<String> = None;
     json!({"bot": b, "moved": moved, "docs": docs, "telegram": telegram, "warnings": warnings})
 }
 
@@ -4861,10 +4975,7 @@ fn archive_notes(st: &State, b: &bot::Bot, actor: &str, text: &str) -> Result<se
     if text.trim().is_empty() {
         return Err(HttpError(400, "nothing to archive: the text is empty".into()).into());
     }
-    let docs = st
-        .docs
-        .as_ref()
-        .ok_or_else(|| HttpError(503, "the doc store is disabled (is git installed?)".into()))?;
+    let docs = &st.docs;
     let path = bot::notes_archive_path(b);
     let entry = bot::notes_archive_entry(&bot::ts(crate::remote::epoch()), actor, text);
     let mut tries = 0;
@@ -4957,7 +5068,11 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
     }
     #[derive(Deserialize)]
     struct UnsubscribeBody {
+        label: Option<String>,
+        /// Deprecated name of `label`.
         project: Option<String>,
+        #[serde(default)]
+        all: bool,
         task: Option<i64>,
         service: Option<String>,
         routine: Option<String>,
@@ -5085,7 +5200,8 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             let target = match (&b.service, &b.routine) {
                 (Some(s), _) => subscription::Target::Service(s),
                 (_, Some(r)) => subscription::Target::Routine(r),
-                _ => subscription::Target::Project(b.project.as_deref()),
+                _ if b.all => subscription::Target::All,
+                _ => subscription::Target::Label(b.label.as_deref().or(b.project.as_deref())),
             };
             match b.task {
                 Some(task) => {
@@ -5102,10 +5218,12 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             ok(200, &json!({"removed": true}))
         }
         ("GET", ["api", "bots"]) => {
-            let (list, channels) = {
+            let labels = db::label_filter(req.query("label"))?;
+            let (mut list, channels) = {
                 let conn = st.conn();
                 (bot::list(&conn)?, crate::channels::list(&conn)?)
             };
+            list.retain(|b| bot::matches(b, &labels, req.query("repo")));
             // Each bot's Telegram channel for the list's badge (task 2995).
             let bots: Vec<_> = list
                 .iter()
@@ -5260,6 +5378,19 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             )?;
             ok(200, &bot_renamed(st, &actor, renamed, moved))
         }
+        ("POST", ["api", "bots", name, action @ ("archive" | "unarchive")]) => {
+            let who: Who = req.json()?;
+            let tunnels = service_tunnels(st);
+            let f = if *action == "archive" {
+                crate::bot_archive::archive
+            } else {
+                crate::bot_archive::unarchive
+            };
+            let change = f(&mut st.conn(), &who.actor(), name, tunnels.as_ref())?;
+            channel_api::bot_archived(st, &change.bot);
+            crate::core::Axe::changed(st);
+            ok(200, &change)
+        }
         ("POST", ["api", "bots", name, action @ ("pause" | "resume" | "stop" | "reset")]) => {
             let who: Who = req.json()?;
             ok(
@@ -5282,7 +5413,7 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
         }
         ("GET", ["api", "bots", name, "board"]) => {
             let since = req.query("since").map(task_id).transpose()?;
-            let b = st.board(name, since, st.blobs.public_url.as_deref())?;
+            let b = st.board(name, since, st.links().portal().as_deref())?;
             ok(200, &b)
         }
         ("GET", ["api", "bots", name, "board", "items"]) => ok(200, &st.board_items(name)?),
@@ -5384,11 +5515,6 @@ fn asks_until(req: &Request, now: i64) -> Result<i64> {
     }
 }
 
-#[cfg(not(feature = "telegram"))]
-fn runtime_alert(_: &State, _: &serde_json::Value) -> Result<serde_json::Value> {
-    Ok(json!({"sent": false, "reason": NO_TELEGRAM}))
-}
-
 /// A retro card's `limit` (query or body): a positive count, at most
 /// `ask::RETRO_ITEMS`; none is the default.
 fn retro_limit(s: Option<&str>) -> Result<Option<usize>> {
@@ -5424,7 +5550,6 @@ fn retro_preview(st: &State, bot: Option<&str>, limit: Option<usize>) -> Result<
 }
 
 /// Sends a runtime card through the gateway, when one is configured.
-#[cfg(feature = "telegram")]
 fn runtime_alert(st: &State, b: &serde_json::Value) -> Result<serde_json::Value> {
     match &st.telegram {
         Some(gw) => gw.runtime_alert(st, b),
@@ -5433,13 +5558,6 @@ fn runtime_alert(st: &State, b: &serde_json::Value) -> Result<serde_json::Value>
 }
 
 /// `POST /api/bots/<name>/tg/<action>`: outbound Telegram calls.
-#[cfg(not(feature = "telegram"))]
-fn tg_route(_: &State, _: &Request, _: &str, _: &str) -> Result<Response> {
-    Err(HttpError(409, NO_TELEGRAM.into()).into())
-}
-
-/// `POST /api/bots/<name>/tg/<action>`: outbound Telegram calls.
-#[cfg(feature = "telegram")]
 fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Response> {
     #[derive(Deserialize)]
     struct Send {
@@ -5719,7 +5837,7 @@ fn housekeeping_loop(st: &State) {
 /// start. Its own thread, not `housekeeping_loop`: a repack takes seconds and
 /// must not delay the once-a-second ticks.
 fn doc_maintain_loop(st: &State) {
-    let Some(docs) = &st.docs else { return };
+    let docs = &st.docs;
     while !st.stop.load(Ordering::SeqCst) {
         let started = Instant::now();
         match docs.maintain(false) {
@@ -5765,15 +5883,11 @@ fn form_loop(st: &State) {
 
 /// Tells the owner a form's outcome where its prompt went; `open` (the open
 /// forms' buttons there) replaces the prompt's keyboard (none: removes it).
-#[cfg(feature = "telegram")]
 fn form_notify(st: &State, f: &form::Form, open: Option<&[(String, String)]>) {
     if let (Some(gw), Some(p)) = (&st.telegram, &f.prompt) {
         gw.form_outcome(st, &p.bot, p.chat, f, open);
     }
 }
-
-#[cfg(not(feature = "telegram"))]
-fn form_notify(_: &State, _: &form::Form, _: Option<&[(String, String)]>) {}
 
 /// `/api/forms` routes (the token was checked: forms are private reads).
 fn form_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
@@ -6193,7 +6307,6 @@ fn login_form(
 }
 
 /// Checks that bot `name` can send a form's Telegram prompt.
-#[cfg(feature = "telegram")]
 fn form_sender(st: &State, name: &str) -> Result<()> {
     let gw = st
         .telegram
@@ -6202,13 +6315,7 @@ fn form_sender(st: &State, name: &str) -> Result<()> {
     gw.form_sender(name).map(|_| ())
 }
 
-#[cfg(not(feature = "telegram"))]
-fn form_sender(_: &State, _: &str) -> Result<()> {
-    bail!(NO_TELEGRAM)
-}
-
 /// Sends the form's Telegram prompt from bot `name`; returns what happened.
-#[cfg(feature = "telegram")]
 fn form_prompt(st: &State, f: &form::Form, name: &str) -> serde_json::Value {
     let Some(gw) = &st.telegram else {
         return json!({"sent": false, "reason": "telegram is not configured on this server"});
@@ -6224,11 +6331,6 @@ fn form_prompt(st: &State, f: &form::Form, name: &str) -> serde_json::Value {
             json!({"sent": false, "reason": format!("{e:#}")})
         }
     }
-}
-
-#[cfg(not(feature = "telegram"))]
-fn form_prompt(_: &State, _: &form::Form, _: &str) -> serde_json::Value {
-    json!({"sent": false, "reason": NO_TELEGRAM})
 }
 
 fn connect_dispatcher(
@@ -6350,12 +6452,14 @@ mod tests {
             ("POST", "/api/forms/abc/submit"),
             // Bots and their channels, the owner reset (task 2995).
             ("POST", "/api/bots"),
-            ("PATCH", "/api/bots/cos"),
             ("PUT", "/api/bots/cos/channels/telegram"),
             ("PATCH", "/api/bots/cos/channels/telegram"),
             ("POST", "/api/bots/cos/channels/telegram/pair"),
             ("DELETE", "/api/bots/cos/channels/telegram"),
             ("DELETE", "/api/owner/identities/telegram"),
+            // Archive and unarchive a bot (task 3032, owner msg #8432).
+            ("POST", "/api/bots/cos/archive"),
+            ("POST", "/api/bots/cos/unarchive"),
             // Setup dismissals (task 2996).
             ("POST", "/api/setup/dismissals"),
             ("DELETE", "/api/setup/dismissals/start_panel"),
@@ -6384,6 +6488,26 @@ mod tests {
             ("DELETE", "/api/setup/dismissals"),
         ] {
             assert!(!portal_write(&req(m, p)), "{m} {p}");
+        }
+        // A bot edit changes only the runtime (task 3046).
+        let edit = |body: &str| {
+            let mut r = req("PATCH", "/api/bots/cos");
+            r.body = body.as_bytes().to_vec();
+            portal_write(&r)
+        };
+        assert!(edit(r#"{"agent":"codex-1","why":"edited in the portal"}"#));
+        assert!(edit(r#"{"agent":"codex-1"}"#));
+        for body in [
+            r#"{"project":"lab-2","why":"edited in the portal"}"#,
+            r#"{"agent":"codex-1","identity":"x","why":"w"}"#,
+            r#"{"agent":"codex-1","conduct":"x","why":"w"}"#,
+            r#"{"agent":"codex-1","project":"x","why":"w"}"#,
+            r#"{"agent":"codex-1","actor":"bot:cos","why":"w"}"#,
+            r#"{"why":"w"}"#,
+            "",
+            "not json",
+        ] {
+            assert!(!edit(body), "{body}");
         }
     }
 

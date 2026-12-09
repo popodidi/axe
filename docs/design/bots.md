@@ -134,7 +134,11 @@ history moves to a per-bot store doc, `bots/<home>/notes-archive.md`
 
 - **Bursts.** A message wake is due after a short quiet window per chat, with
   a cap, so consecutive messages, a media group or a quick edit land in one
-  run.
+  run: 0.5 s (`bot::QUIET_MS`, a millisecond `due_at` compared through
+  `julianday()`) capped at 15 s after the burst's first message (task 3059,
+  owner msg #8527). An idle node asks for ready bots every 250 ms
+  (`BOT_TICK` in `crates/axe-node/src/dispatch.rs`), which bounds the delay
+  past the window.
 - **Mid-run messages.** For Claude Code and Codex, the run's hook settings
   call `axe bot inbox --take --hook pre-tool|post-tool|stop` (task 2710, store
   doc `harvis/research/20261204-tg-user-status-and-steering.md`, owner msg
@@ -197,13 +201,23 @@ the transaction that writes the task event, so nothing lags or replays.
 Following single tasks (2026-11-13) extends the same path: events on tasks a
 bot owns (`--owned-wake`) or watches (`axe bot watch`) wake it on a 1m batch,
 so it need not subscribe to a whole project's `done` or poll with self-wakes.
-A watch is a `bot_subscriptions` row keyed `#<task>` (`subscription.rs`).
-Service and routine events (2026-11-25, owner msgs #4022/#4028) take the same
-path on rows keyed `service:<id>` / `routine:<id>` (or `*`), wake events only:
+A watch is a `bot_subscriptions` row with target `task <id>`
+(`subscription.rs`). Service and routine events (2026-11-25, owner msgs
+#4022/#4028) take the same path on rows with target `service <name>` /
+`routine <id>` (or `*`), wake events only:
 a service's from the change between two node reports
 (`service::events`), a routine's from the tasks it creates (`fired`) and their
 escalation (`failed`). A new service, and a new routine owned by a bot,
 subscribe the owning bot to failures only; removal or archival drops the rows.
+Typed targets (2026-12-09, schema v34, design
+`harvis/docs/decisions/axe-project-model.md`) replaced the overloaded
+`project` key: a row's `(target_kind, target_id)` is `label <l>`, `all *`,
+`task <id>`, `service <name|*>` or `routine <id|*>`. A label row follows the
+tasks, routines and services carrying the label (a task's project counts as
+one until the project noun is retired); a label or all row hears service and
+routine events its wake list names. An escalated task's card goes to its
+owner bot, else to every bot following it by label, all or watch, else to
+the owner directly; a bot's home project no longer routes it.
 
 ## Telegram and security
 

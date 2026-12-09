@@ -14,7 +14,7 @@ export type Channel = {
   /** `pairing`, `active`, `disabled` or `error`. */
   state: string;
   ops: boolean;
-  options: { web_links: boolean; thinking_activity: boolean };
+  options: { thinking_activity: boolean };
   chats: number[];
   owner_paired: boolean;
   has_token: boolean;

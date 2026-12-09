@@ -398,16 +398,16 @@ fn docs_survive_a_restart() {
     assert!(dir.path().join("docs.git/HEAD").is_file());
 }
 
-/// A doc's share link is its full page, `<public_url>/d/<path>`:
+/// A doc's share link is its full page, `<portal>/d/<path>`:
 /// `axe doc set` prints it under the version line, `axe doc show --link`
-/// prints only it, and doc replies carry it as `url`. Without a
-/// `public_url` there is no link (task 2360).
+/// prints only it, and doc replies carry it as `url`. Without `[server]
+/// domain` there is no link (task 2360, 3053).
 #[test]
 fn share_link_is_the_full_doc_page() {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
-    std::fs::write(&config, "[blobs]\npublic_url = \"http://axe.test/\"\n").unwrap();
+    std::fs::write(&config, "[server]\ndomain = \"axe.test\"\n").unwrap();
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
     let page = "http://axe.test/d/notes/my_plan.md";
 
@@ -436,7 +436,7 @@ fn share_link_is_the_full_doc_page() {
     assert_eq!(put(&srv, "notes/my_plan.md", "hi\n", &[])["url"], page);
     drop(srv);
 
-    // No public_url: no link, and --link says why.
+    // No domain: no link, and --link says why.
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     let w = put(&srv, "a.md", "x\n", &[]);
@@ -444,7 +444,7 @@ fn share_link_is_the_full_doc_page() {
     let out = srv.run(&["doc", "show", "a.md", "--link"]);
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("public_url"), "{err}");
+    assert!(err.contains("[server] domain"), "{err}");
 }
 
 /// The portal's Export (task 2853): `?download=1` on the doc read sends the

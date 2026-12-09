@@ -1,4 +1,5 @@
 // Read shapes of the axe goals API (crates/axe-core/src/goal.rs, `goal_route` in crates/axe-server/src/server.rs).
+import { labelsOf, matchesScope, type Scope } from "./scope";
 export type BudgetWindow = { since: string; until: string; days: number };
 export type Budget = {
   cost_week: number | null;
@@ -15,6 +16,8 @@ export type Goal = {
   id: number;
   name: string;
   project: string;
+  /** What the goal is about (`goals.labels`); absent from older servers. */
+  labels?: string[];
   state: string;
   intent: string;
   deadline: string | null;
@@ -94,17 +97,26 @@ export function linkedTasks(tasks: GoalTask[]) {
     .sort((a, b) => b.id - a.id);
   return [...openTasks(tasks), ...closed];
 }
-/** Goals matching the list's state (`goalstate`, open by default), project filter and search (`q`). */
+/** A goal's labels (its project standing in on servers before goal labels). */
+export const goalLabels = (g: Pick<Goal, "labels" | "project">) =>
+  g.labels?.length ? labelsOf(g.labels) : labelsOf([], g.project);
+/** A goal for the Owner and Label filters: its owners are its bots
+ * (`bot:<name>`, `goal_bots`). */
+export const goalScope = (g: Pick<Goal, "labels" | "project" | "bots">): Scope => ({
+  owners: g.bots.map((b) => `bot:${b}`),
+  labels: goalLabels(g),
+});
+/** Goals matching the list's state (`goalstate`, open by default), owner
+ * and label filters and search (`q`). */
 export function selectGoals(goals: Goal[], params: URLSearchParams) {
   const q = (params.get("q") || "").toLowerCase();
-  const project = params.get("project");
   const state = params.get("goalstate") || "";
   const states = state === "all" ? null : state ? [state] : openGoalStates;
   return goals.filter(
     (g) =>
       (!states || states.includes(g.state)) &&
-      (!project || g.project === project) &&
-      `${g.name} ${g.project} ${g.bots.join(" ")} ${g.intent}`
+      matchesScope(goalScope(g), params) &&
+      `${g.name} ${goalLabels(g).join(" ")} ${g.bots.join(" ")} ${g.intent}`
         .toLowerCase()
         .includes(q),
   );

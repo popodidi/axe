@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
-import { goals, mockGoals } from "./goals-fixture";
+import { goals, mockGoals, trajectory } from "./goals-fixture";
+import { TRAJECTORY_LIMIT, type GoalEvent } from "../lib/goals";
 import { choose } from "./fixtures";
+import { openView } from "./nav";
 const base = "/?server=http://axe.test";
 for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
   test(`goals list ${theme} ${width}`, async ({ page }, info) => {
@@ -8,7 +10,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
     const reads = await mockGoals(page);
     await page.goto(base);
-    await page.getByRole("button", { name: "Goals", exact: true }).click();
+    await openView(page, "Goals");
     await expect(page).toHaveURL(/\/goals(\/|\?|$)/);
     const list = page.getByRole("region", { name: "Goals", exact: true });
     await expect(list.getByRole("alert")).toHaveCount(0);
@@ -50,12 +52,12 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`goals-list-${theme}-${width}.png`), fullPage: true });
-    // Search and project filter apply to goals.
+    // Search and the label filter apply to goals.
     await page.getByLabel("Search goals").fill("digest");
     await expect(ci).toHaveCount(0);
     await expect(digest).toBeVisible();
     await page.getByLabel("Search goals").fill("");
-    await choose(page.getByLabel("project", { exact: true }), "orbit");
+    await choose(page.getByLabel("label", { exact: true }), "orbit");
     await expect(ci).toHaveCount(0);
     await expect(list.locator("#goal-old-backtests")).toBeVisible();
     // A single state; the filter survives a reload from the URL.
@@ -123,16 +125,20 @@ test("goal detail: intent, trajectory, linked tasks and next wake", async ({ pag
   await page.reload();
   await expect(open.locator("tbody tr")).toHaveCount(2);
   await expect(filter.getByRole("button", { name: "Open" })).toHaveAttribute("aria-pressed", "true");
-  // The full trajectory, oldest first, read from the events route.
+  // The full trajectory, newest first, read from the events route.
   const traj = detail.getByRole("region", { name: "Trajectory" });
   await expect(traj.locator("li")).toHaveCount(4);
   await expect(traj.locator("li").evaluateAll((li) => li.map((e) => e.dataset.kind))).resolves.toEqual([
-    "hypothesis",
-    "test",
-    "observation",
     "verdict",
+    "observation",
+    "test",
+    "hypothesis",
   ]);
-  await expect(traj.locator("li").first()).toContainText("Caching the dependency build");
+  const times = await traj.locator("li time").evaluateAll((t) => t.map((e) => e.getAttribute("datetime")!));
+  expect(times).toEqual([...times].sort().reverse());
+  expect(new Set(times).size).toBe(4);
+  await expect(traj.locator("li").first()).toContainText("Confirmed: keep the cache.");
+  await expect(traj.locator("li").last()).toContainText("Caching the dependency build");
   expect(reads).toContain("GET /api/goals/faster-ci/events?trajectory=1&limit=1000");
   await page.screenshot({ path: info.outputPath("goal-detail.png"), fullPage: true });
   // A linked task id opens that task in the right-hand pane, in place: the
@@ -169,6 +175,27 @@ test("goal detail: intent, trajectory, linked tasks and next wake", async ({ pag
   await expect(page).toHaveURL(/\/goals\?/);
   await expect(page.locator("#goal-faster-ci button")).toBeFocused();
   expect(reads.every((r) => r.startsWith("GET "))).toBe(true);
+});
+test("goal trajectory over the fetch limit keeps the newest events", async ({ page }) => {
+  // TRAJECTORY_LIMIT + 3 events, one minute apart: the page shows the latest
+  // TRAJECTORY_LIMIT, newest first; the 3 oldest are left out.
+  const start = Date.parse("2026-12-01T00:00:00Z");
+  const many: GoalEvent[] = Array.from({ length: TRAJECTORY_LIMIT + 3 }, (_, i) => ({
+    ...trajectory[2],
+    id: 100 + i,
+    at: new Date(start + i * 60_000).toISOString(),
+    body: `Observation ${i}`,
+  }));
+  const reads = await mockGoals(page, goals, many);
+  await page.goto(base + "&goal=faster-ci");
+  const traj = page.getByRole("region", { name: "Goal detail" }).getByRole("region", { name: "Trajectory" });
+  await expect(traj.locator("li")).toHaveCount(TRAJECTORY_LIMIT);
+  const last = 100 + TRAJECTORY_LIMIT + 2;
+  await expect(traj.locator("li").first()).toHaveAttribute("id", `goal-event-${last}`);
+  await expect(traj.locator("li").nth(1)).toHaveAttribute("id", `goal-event-${last - 1}`);
+  await expect(traj.locator("li").last()).toHaveAttribute("id", "goal-event-103");
+  await expect(traj.locator("#goal-event-102")).toHaveCount(0);
+  expect(reads).toContain(`GET /api/goals/faster-ci/events?trajectory=1&limit=${TRAJECTORY_LIMIT}`);
 });
 test("goal without trajectory or wake, and a bare goal link", async ({ page }) => {
   await mockGoals(page);

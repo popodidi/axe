@@ -28,6 +28,10 @@ pub mod services;
 pub use bots::{splice_bot_args, voice_wakes, write_bot_agent, BOT_AGENT_TOOLS};
 
 const TICK: Duration = Duration::from_secs(2);
+/// How often an idle node asks for ready bots: a message wake is due 0.5 s
+/// after the owner's last message (`bot::QUIET_MS`), and this bounds the
+/// delay past that. One cheap read per tick.
+const BOT_TICK: Duration = Duration::from_millis(250);
 /// Longest gap between admission reports while no new sample was taken.
 const REPORT_EVERY: Duration = Duration::from_secs(10);
 /// How often a drain past its deadline re-checks protected runs.
@@ -95,8 +99,8 @@ struct Run {
     resume_count: u64,
     resumed: bool,
     task_id: i64,
-    /// The task's project, for the node's run counts.
-    project: String,
+    /// The task's owner (`unowned` for none), for the node's run counts.
+    owner: String,
     claim: String,
     session_mode: SessionMode,
     session_id: Option<String>,
@@ -256,9 +260,8 @@ pub struct Dispatcher {
     service_sync_failed: bool,
     /// A drain woke the owning bots: services keep running until then.
     services_warned_until: Option<Instant>,
-    /// Node observability samples (`node_metrics.rs`); `None` when
-    /// `[node_metrics] sample_seconds` is 0.
-    node_sampler: Option<node_metrics::Sampler>,
+    /// Node observability samples (`node_metrics.rs`).
+    node_sampler: node_metrics::Sampler,
     /// When the next sample is due.
     next_sample: Instant,
 }
@@ -464,14 +467,10 @@ impl Dispatcher {
             None => admission::handle(None),
         };
         // `axe node` checked the registry at startup; a registry that broke
-        // since then leaves runs on the default logins, loudly.
+        // since then runs nothing, loudly.
         let runtimes = Registry::load(&cfg).unwrap_or_else(|e| {
-            eprintln!(
-                "axe node: runtimes unavailable ({e:#}); each agent runs on the default login"
-            );
-            let mut plain = cfg.clone();
-            plain.runtimes = None;
-            Registry::load(&plain).expect("implicit runtimes always load")
+            eprintln!("axe node: runtimes unavailable ({e:#}); nothing runs until it loads");
+            Registry::new(Vec::new())
         });
         // The node installs its runtimes' CLIs into `cli_dir` (first on its
         // PATH since `axe node` started; task 2735).
@@ -519,8 +518,7 @@ impl Dispatcher {
             service_sync: None,
             service_sync_failed: false,
             services_warned_until: None,
-            node_sampler: (cfg.node_metrics.sample_seconds > 0)
-                .then(|| node_metrics::Sampler::new(cfg.run_root())),
+            node_sampler: node_metrics::Sampler::new(cfg.run_root()),
             next_sample: Instant::now(),
             cfg,
         }
@@ -529,15 +527,12 @@ impl Dispatcher {
     /// Imports the config's `[defaults]`/`[[rule]]` agent lists as stored
     /// rules the first time (`rule::import`), once at start; stored rules
     /// pick every agent. A config that sets agent lists stored rules cannot
-    /// express ([`Config::rules_to_import`]; with `[runtimes]`, the
-    /// registry's runtimes back the agents) refuses to start, naming the fix.
+    /// express ([`Config::rules_to_import_with`], against the registry's
+    /// runtimes) refuses to start, naming the fix.
     pub fn init_rules(&mut self) -> Result<()> {
-        let rules = match self.runtimes.managed {
-            true => self
-                .cfg
-                .rules_to_import_with(&|a| self.runtimes.sole_harness(a)),
-            false => self.cfg.rules_to_import(),
-        };
+        let rules = self
+            .cfg
+            .rules_to_import_with(&|a| self.runtimes.sole_harness(a));
         let rules = match rules {
             Ok(r) => r,
             Err(reason) if self.cfg.sets_legacy_selection() => anyhow::bail!(
@@ -621,15 +616,21 @@ impl Dispatcher {
     }
 
     /// The resolved config's stored layers for a task or bot
-    /// (`runtime_layers`), resolved with this node's limits for `project`.
-    fn runtime_config(&self, subject: Value, project: &str) -> Result<RuntimeConfig> {
+    /// (`runtime_layers`), resolved with this node's `limits`.
+    fn runtime_config(
+        &self,
+        subject: Value,
+        limits: runtime_config::Limits,
+    ) -> Result<RuntimeConfig> {
         let layers = self
             .store
             .request::<runtime_config::Layers>("runtime_layers", subject)?;
-        Ok(RuntimeConfig::resolve(
-            &layers,
-            runtime_config::Limits::of(&self.cfg, project),
-        ))
+        Ok(RuntimeConfig::resolve(&layers, limits))
+    }
+
+    /// This node's run limits for a task with `labels` and `owner`.
+    fn limits(&self, labels: &[String], owner: Option<&str>) -> runtime_config::Limits {
+        runtime_config::Limits::of(&self.cfg, labels, owner)
     }
 
     /// Applies runtime health to a resolved config, the node's only part in
@@ -797,7 +798,7 @@ impl Dispatcher {
             .runtimes
             .runtimes
             .iter()
-            .filter(|r| !listed.contains(&r.harness.as_str()))
+            .filter(|r| !r.harness.is_empty() && !listed.contains(&r.harness.as_str()))
             .filter(|r| r.healthy(now) && self.can_run(&r.name, bot, false))
             .filter_map(|r| match &providers {
                 None => Some((r, None)),
@@ -891,12 +892,24 @@ impl Dispatcher {
                         .retry(name)
                         .map(|note| json!({"runtime": name, "note": note}))
                 }
+                // `"pending": true`: the portal's Cancel of an add, refused
+                // once the runtime's first login passed.
                 Some("runtime_remove") => {
                     let name = q["runtime"].as_str().unwrap_or("");
                     let live = self.in_use(name);
+                    match q["pending"] == true {
+                        true => self.runtimes.cancel_add(name, live),
+                        false => self.runtimes.remove(name, live),
+                    }
+                    .map(|note| json!({"runtime": name, "note": note}))
+                }
+                // A login started (a form signed, a web login run): an
+                // added runtime waits for it. Nobody waits for the answer.
+                Some("runtime_login_started") => {
+                    let name = q["runtime"].as_str().unwrap_or("");
                     self.runtimes
-                        .remove(name, live)
-                        .map(|note| json!({"runtime": name, "note": note}))
+                        .login_started(name, q["until"].as_i64().unwrap_or(0));
+                    Ok(json!({"runtime": name}))
                 }
                 // `axe admission hold|release` through the server: the hold
                 // stays a file on this host, read before every claim.
@@ -919,11 +932,7 @@ impl Dispatcher {
     fn runtime_tick(&mut self) {
         self.runtime_jobs();
         // The one registry: the sealed form desk logs in from this copy.
-        *self.store.runtimes.lock().unwrap() =
-            Some((self.runtimes.managed, self.runtimes.runtimes.clone()));
-        if !self.runtimes.managed {
-            return;
-        }
+        *self.store.runtimes.lock().unwrap() = Some(self.runtimes.runtimes.clone());
         let removed = self.runtimes.tick(now_unix());
         self.alerts.extend(removed);
         let logins = std::mem::take(&mut *self.store.logins.lock().unwrap());
@@ -1028,14 +1037,12 @@ impl Dispatcher {
         {
             self.alerts.push(alert);
         }
-        if self.runtimes.managed {
-            let r = self.runtimes.get(name);
-            eprintln!(
-                "axe node: runtime {name}: {} -> {}",
-                f.class,
-                r.map_or("?", |r| r.health.state.as_str())
-            );
-        }
+        let r = self.runtimes.get(name);
+        eprintln!(
+            "axe node: runtime {name}: {} -> {}",
+            f.class,
+            r.map_or("?", |r| r.health.state.as_str())
+        );
     }
 
     /// Replaces the resource gate (tests use controlled samples and clocks).
@@ -1144,13 +1151,13 @@ impl Dispatcher {
     /// Running runs by kind, for node samples (`node_metrics::Runs`).
     pub fn running(&self) -> node_metrics::Runs {
         let mut r = node_metrics::Runs::default();
-        let projects = self
+        let owners = self
             .runs
             .iter()
-            .map(|x| &x.project)
-            .chain(self.pre_checks.iter().map(|p| &p.project));
-        for p in projects {
-            *r.task.entry(p.clone()).or_default() += 1;
+            .map(|x| &x.owner)
+            .chain(self.pre_checks.iter().map(|p| &p.owner));
+        for o in owners {
+            *r.task.entry(o.clone()).or_default() += 1;
         }
         for b in &self.bots {
             *r.bot.entry(b.name.clone()).or_default() += 1;
@@ -1161,13 +1168,13 @@ impl Dispatcher {
 
     /// A node sample when one is due (every `[node_metrics] sample_seconds`).
     fn node_sample(&mut self) -> Option<node_metrics::Sample> {
-        if self.node_sampler.is_none() || Instant::now() < self.next_sample {
+        if Instant::now() < self.next_sample {
             return None;
         }
         let runs = self.running();
         let every = Duration::from_secs(self.cfg.node_metrics.sample_seconds);
         self.next_sample = Instant::now() + every;
-        self.node_sampler.as_mut().map(|s| s.sample(runs))
+        Some(self.node_sampler.sample(runs))
     }
 
     /// Fresh-session fallbacks waiting for resource admission.
@@ -1271,16 +1278,14 @@ impl Dispatcher {
             .pool_bots()
             .map_or("one per active bot".to_string(), |n| n.to_string());
         eprintln!("axe node: pool total={} bots={bots}", self.cfg.pool_total());
-        if self.runtimes.managed {
-            let now = now_unix();
-            let list: Vec<String> = self
-                .runtimes
-                .runtimes
-                .iter()
-                .map(|r| format!("{} ({}, {})", r.name, r.harness, r.state(now)))
-                .collect();
-            eprintln!("axe node: runtimes {}", list.join(", "));
-        }
+        let now = now_unix();
+        let list: Vec<String> = self
+            .runtimes
+            .runtimes
+            .iter()
+            .map(|r| format!("{} ({}, {})", r.name, r.harness, r.state(now)))
+            .collect();
+        eprintln!("axe node: runtimes {}", list.join(", "));
         match &self.gate {
             Some(g) => eprintln!("axe node: resource admission {}", g.summary()),
             None => eprintln!("axe node: resource admission off (no [resources])"),
@@ -1288,6 +1293,7 @@ impl Dispatcher {
         let poll = Duration::from_secs(self.cfg.poll_seconds);
         let mut next_poll = Instant::now();
         let mut next_bot_poll = Instant::now();
+        let mut next_slow = Instant::now();
         let mut scheduled = false;
         loop {
             if stop.load(Ordering::SeqCst) {
@@ -1296,12 +1302,20 @@ impl Dispatcher {
             }
             self.reap()?;
             self.reap_bots()?;
-            self.update_activity()?;
+            // Run logs and runtime logins keep the general tick's pace, not
+            // the bot tick's (a single pass runs them every step, as before).
+            let slow = once || Instant::now() >= next_slow;
+            if slow {
+                next_slow = Instant::now() + TICK;
+                self.update_activity()?;
+            }
             if !once {
                 self.services_tick();
             }
             let reopened = self.gate.as_mut().is_some_and(|g| g.tick());
-            self.runtime_tick();
+            if slow {
+                self.runtime_tick();
+            }
             self.report_admission();
             if self.store.draining.load(Ordering::SeqCst) {
                 if self.drain_step()? {
@@ -1346,12 +1360,12 @@ impl Dispatcher {
             if reopened || Instant::now() >= next_poll {
                 self.schedule()?;
                 next_poll = Instant::now() + poll;
-                next_bot_poll = Instant::now() + TICK;
+                next_bot_poll = Instant::now() + BOT_TICK;
             }
-            // Bot wakes (messages) are latency sensitive: check them every tick.
+            // Bot wakes (messages) are latency sensitive: check them every bot tick.
             if Instant::now() >= next_bot_poll {
                 self.schedule_bots()?;
-                next_bot_poll = Instant::now() + TICK;
+                next_bot_poll = Instant::now() + BOT_TICK;
             }
             let until_poll = next_poll.saturating_duration_since(Instant::now());
             let mut wait = TICK
@@ -1449,10 +1463,10 @@ impl Dispatcher {
             }
         }
         while self.live_tasks() + self.deferred.len() < self.cfg.pool_total() {
-            // Projects come ordered by their oldest ready task.
-            let Some(project) = self
+            // One ready task per owner, fairest first (`db::ready_heads`).
+            let Some(next) = self
                 .store
-                .request::<Vec<String>>("pending", json!({}))?
+                .request::<Vec<db::Ready>>("ready", json!({}))?
                 .into_iter()
                 .next()
             else {
@@ -1464,29 +1478,31 @@ impl Dispatcher {
                 return Ok(());
             }
             // No healthy runtime: claim nothing (no run budget spent).
-            if self.runtimes.managed {
-                let now = now_unix();
-                let held = (!self.runtimes.any_healthy(now)).then(|| {
-                    let all: Vec<&str> = self
-                        .runtimes
-                        .runtimes
-                        .iter()
-                        .map(|r| r.harness.as_str())
-                        .collect();
-                    self.unhealthy_states(&all, now)
-                });
-                if held != self.runtime_hold_logged {
-                    match &held {
-                        Some(why) => {
-                            eprintln!("axe node: claims held: no healthy runtime ({why})")
-                        }
-                        None => eprintln!("axe node: a runtime is healthy again; claiming"),
+            let now = now_unix();
+            let held = (!self.runtimes.any_healthy(now)).then(|| {
+                let all: Vec<&str> = self
+                    .runtimes
+                    .runtimes
+                    .iter()
+                    .map(|r| r.harness.as_str())
+                    .collect();
+                self.unhealthy_states(&all, now)
+            });
+            if held != self.runtime_hold_logged {
+                match &held {
+                    Some(_) if self.runtimes.runtimes.is_empty() => eprintln!(
+                        "axe node: claims held: no runtime; add one with `axe runtimes add <harness>` \
+                         or the portal's Runtimes view"
+                    ),
+                    Some(why) => {
+                        eprintln!("axe node: claims held: no healthy runtime ({why})")
                     }
-                    self.runtime_hold_logged = held.clone();
+                    None => eprintln!("axe node: a runtime is healthy again; claiming"),
                 }
-                if held.is_some() {
-                    return Ok(());
-                }
+                self.runtime_hold_logged = held.clone();
+            }
+            if held.is_some() {
+                return Ok(());
             }
             // Fresh resource sample before every claim, so each slot gets its own
             // decision and a paused gate claims nothing (no run budget spent).
@@ -1495,26 +1511,26 @@ impl Dispatcher {
                     return Ok(());
                 }
             }
-            if !self.admit_one(&project)? {
-                return Ok(());
-            }
+            self.admit_one(&next)?;
         }
         Ok(())
     }
 
-    /// Claims and spawns the oldest ready task in `project`; false when none was
-    /// left to claim.
-    fn admit_one(&mut self, project: &str) -> Result<bool> {
-        let limits = runtime_config::Limits::of(&self.cfg, project);
+    /// Claims and spawns `next` with the limits its labels and owner
+    /// resolve to. A task someone else claimed meanwhile is skipped: the
+    /// caller lists the ready tasks again.
+    fn admit_one(&mut self, next: &db::Ready) -> Result<()> {
+        let limits = self.limits(&next.labels, next.owner.as_deref());
         let claim_id = format!("dispatch:{}", uuid::Uuid::new_v4());
         let task = match self.store.request::<Claim>(
             "claim",
-            json!({"project":project,"claim":claim_id,"max_runs":limits.max_runs}),
+            json!({"task":next.id,"claim":claim_id,"max_runs":limits.max_runs}),
         )? {
             Claim::Claimed(t) => *t,
-            Claim::Blocked(_) => return Ok(true),
-            Claim::None => return Ok(false),
+            Claim::Blocked(_) | Claim::None => return Ok(()),
         };
+        // The claimed task's own labels and owner, should they have changed.
+        let limits = self.limits(&task.all_labels(), task.owner.as_deref());
         let mut resume = self
             .store
             .request::<Option<db::Session>>("session", json!({"task":task.id}))?;
@@ -1553,7 +1569,7 @@ impl Dispatcher {
             };
             rt.filter(|_| fallback.is_none()).map(|r| r.name.clone())
         });
-        let config = self.runtime_config(json!({"task":task.id}), project)?;
+        let config = self.runtime_config(json!({"task":task.id}), limits)?;
         let picked = if let Some(name) = resume_on {
             // The stored session resumes on its own runtime, with the model
             // and effort the rule gives that runtime's harness.
@@ -1574,11 +1590,11 @@ impl Dispatcher {
             Ok(p) => Pick { profile, ..p },
             Err(NoPick::Unhealthy { until, note }) => {
                 self.release(task.id, &claim_id, until, note)?;
-                return Ok(true);
+                return Ok(());
             }
             Err(e) => {
                 self.block_claimed(task.id, &claim_id, e.note())?;
-                return Ok(true);
+                return Ok(());
             }
         };
         if let Some(reason) = fallback {
@@ -1591,13 +1607,13 @@ impl Dispatcher {
                 if let Err(e) = self.start_pre_check(&task, &pick, &claim_id, &cmd) {
                     self.block_claimed(task.id, &claim_id, format!("pre-check: {e:#}"))?;
                 }
-                return Ok(true);
+                return Ok(());
             }
         }
         if let Err(e) = self.spawn(&task, &pick, &claim_id, resume.as_ref(), interrupted) {
             self.block_claimed(task.id, &claim_id, format!("{e:#}"))?;
         }
-        Ok(true)
+        Ok(())
     }
 
     /// The folder a run of `task` works in, `$AXE_WORKTREE` and its cwd: its
@@ -1613,7 +1629,14 @@ impl Dispatcher {
             }
         }
         let skills = pick.profile.as_ref().and_then(|p| p.skills.as_deref());
-        crate::run_workspace::build(&self.cfg, task, Some(&self.store.client), skills)
+        let server = self.store.server.lock().unwrap().clone();
+        crate::run_workspace::build(
+            &self.cfg,
+            task,
+            Some(&self.store.client),
+            skills,
+            Some(&server),
+        )
     }
 
     /// The profile of the routine that created `task`; none for other
@@ -1707,14 +1730,16 @@ impl Dispatcher {
             (session_mode == SessionMode::Preset).then(|| uuid::Uuid::new_v4().to_string())
         });
         let prompts = &self.cfg.prompts;
+        // `{project}` in an older template: the task's first label.
+        let first_label = task.all_labels().into_iter().next().unwrap_or_default();
         let mut prompt = match resume {
-            Some(_) => Prompts::render(&prompts.resume, task.id, &task.project),
-            None => Prompts::render(&prompts.fresh, task.id, &task.project),
+            Some(_) => Prompts::render(&prompts.resume, task.id, &first_label),
+            None => Prompts::render(&prompts.fresh, task.id, &first_label),
         };
         if interrupted {
             prompt = format!(
                 "{prompt} {}",
-                Prompts::render(&prompts.interrupted, task.id, &task.project)
+                Prompts::render(&prompts.interrupted, task.id, &first_label)
             );
         }
         // Follows the log name: a refunded run number must not overwrite a prompt.
@@ -1817,10 +1842,8 @@ impl Dispatcher {
         if let Some(p) = &pick.profile {
             body["routine"] = json!(p);
         }
-        if self.runtimes.managed {
-            body["runtime"] = json!(rt.name);
-            body["harness"] = json!(rt.harness);
-        }
+        body["runtime"] = json!(rt.name);
+        body["harness"] = json!(rt.harness);
         // The task carries the runtime it ran on as a `runtime:<name>` label.
         let label = format!("runtime:{agent_name}");
         let label = db::validate_name("label", &label).is_ok().then_some(label);
@@ -1846,7 +1869,7 @@ impl Dispatcher {
             resume_count,
             resumed: resume.is_some(),
             task_id: task.id,
-            project: task.project.clone(),
+            owner: task.owner_key(),
             claim: claim.to_string(),
             session_mode,
             session_id,
@@ -1961,7 +1984,10 @@ impl Dispatcher {
             let pick = match &task.agent {
                 Some(a) if pinned(a).as_ref() != Some(&run.pick.agent) => {
                     let picked = self
-                        .runtime_config(json!({"task":task.id}), &task.project)
+                        .runtime_config(
+                            json!({"task":task.id}),
+                            self.limits(&task.all_labels(), task.owner.as_deref()),
+                        )
                         .map(|c| self.pick(&c, false));
                     match picked? {
                         Ok(p) => Pick {
@@ -2118,9 +2144,6 @@ impl Dispatcher {
     /// them and sends their notices. The server being unreachable changes
     /// nothing that runs: the last declarations stay in force.
     fn services_tick(&mut self) {
-        if !self.cfg.services.enabled {
-            return;
-        }
         let now = Instant::now();
         if self
             .service_sync
@@ -2237,9 +2260,6 @@ impl Dispatcher {
             );
         }
         self.services.stop_all();
-        if !self.cfg.services.enabled {
-            return;
-        }
         let (id, generation) = {
             let j = self.store.journal.lock().unwrap();
             (j.id.clone(), j.generation.clone())

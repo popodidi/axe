@@ -640,6 +640,7 @@ pub fn expire_due(conn: &mut Connection, now: i64) -> Result<usize> {
 /// One access log line: a tunnelled request, or a WebSocket for its whole
 /// life. The path has no query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "TunnelRequest"))]
 pub struct Request {
     pub at: String,
     pub method: String,

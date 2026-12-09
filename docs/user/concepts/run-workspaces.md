@@ -42,13 +42,15 @@ sync <repo>` before reading or changing a repo's code. That fetches and
 fast-forwards `$AXE_WORKTREE/repos/<repo>` to the base branch's origin commit
 when it is clean and has no local commits, and records the time in the
 worktree's Git directory; otherwise it changes nothing and fails with why.
-`axe workspace <bot>` still refreshes each worktree that way. Housekeeping removes a task's run
+`axe workspace <bot>` still refreshes each worktree that way. Housekeeping,
+always on in every long-running `axe node`, removes a task's run
 folder after the task is done for the retention: each repo worktree is
 removed with `git worktree remove` and pruned, and only when the folder holds
 nothing but what axe generates (`housekeeping.rs`; `axe housekeeping
 --dry-run` prints each decision). Bot run folders stay. Run logs and the
 runtimes' session transcripts go past `[housekeeping.logs]` `max_age`
-(default 30 days) or `max_size`, even with housekeeping off (`retention.rs`).
+(default 30 days) or `max_size` (`retention.rs`). `[housekeeping]` and its
+subtables tune it; there is no switch to turn it off.
 
 **Run temp folder.** Every task, pre-check and bot run gets its own temp
 folder, `.tmp` (0700) in its run folder, as `TMPDIR`, `TMP` and `TEMP`, so

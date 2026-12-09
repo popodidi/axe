@@ -24,6 +24,11 @@ fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
+/// Epoch milliseconds: a message wake's quiet window is sub-second.
+fn now_ms() -> i64 {
+    (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
+}
+
 /// The read-only owner views (`/status`, `/cost`, ...), served by
 /// Telegram and `GET /api/views/<view>`.
 pub const VIEWS: [&str; 6] = ["status", "node", "cost", "goals", "services", "routines"];
@@ -84,6 +89,11 @@ pub trait Axe: Send + Sync + 'static {
     /// Removes node runtime `runtime` (`runtime::Registry::remove`);
     /// returns what happened to its login files.
     fn runtime_remove(&self, _runtime: &str) -> Result<String> {
+        anyhow::bail!("runtime changes need an axe server")
+    }
+    /// Removes node runtime `runtime` only while it waits for its first
+    /// login (an abandoned add, `runtime::Registry::cancel_add`).
+    fn runtime_cancel_add(&self, _runtime: &str) -> Result<String> {
         anyhow::bail!("runtime changes need an axe server")
     }
     /// Has the node install the pinned CLI of `target` (a runtime or a
@@ -266,7 +276,7 @@ pub trait Axe: Send + Sync + 'static {
         ask::bot_retro(&self.db(), now(), bot, limit)
     }
     /// A one-time web portal login link (`login.rs`, the link `axe web
-    /// login-link` makes) on `[blobs] public_url`, with its expiry.
+    /// login-link` makes) on the portal (`[server] domain`), with its expiry.
     fn login_link(&self) -> Result<(String, i64)> {
         anyhow::bail!("login links need an axe server")
     }
@@ -336,7 +346,7 @@ pub trait Axe: Send + Sync + 'static {
     /// Stores message `m` of bot `bot`; returns its local id.
     fn record_message(&self, bot: &str, m: &NewMessage) -> Result<i64> {
         let actor = Actor::new("telegram");
-        let (id, _) = bot::record_message(&mut self.db(), &actor, bot, m, now())?;
+        let (id, _) = bot::record_message_ms(&mut self.db(), &actor, bot, m, now_ms())?;
         self.changed();
         Ok(id)
     }
@@ -368,7 +378,7 @@ pub trait Axe: Send + Sync + 'static {
                 reply_to,
                 ..m
             };
-            let (msg, _) = bot::record_message(&mut conn, actor, bot, &m, now())?;
+            let (msg, _) = bot::record_message_ms(&mut conn, actor, bot, &m, now_ms())?;
             (dup, msg)
         };
         self.changed();
@@ -408,7 +418,7 @@ pub trait Axe: Send + Sync + 'static {
                     reply_to: target,
                     ..press
                 };
-                bot::record_message(&mut conn, actor, bot, &press, now())?;
+                bot::record_message_ms(&mut conn, actor, bot, &press, now_ms())?;
                 if let Some(m) = stored.as_ref() {
                     let answer =
                         serde_json::json!({"label": label(&m.flags), "data": data, "update": uid});
@@ -435,7 +445,13 @@ pub trait Axe: Send + Sync + 'static {
                 Some(t) => channel::local_id(&conn, id, m.chat_id, t)?,
                 None => None,
             };
-            bot::record_message(&mut conn, actor, bot, &NewMessage { reply_to, ..m }, now())?;
+            bot::record_message_ms(
+                &mut conn,
+                actor,
+                bot,
+                &NewMessage { reply_to, ..m },
+                now_ms(),
+            )?;
         }
         self.changed();
         Ok(())

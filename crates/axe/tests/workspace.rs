@@ -222,6 +222,8 @@ fn task_workspace_has_both_worktrees_on_the_task_branch() {
     ] {
         assert!(agents.contains(want), "{want:?} in {agents}");
     }
+    // A local workspace does not know the server's facts: no portal line.
+    assert!(!agents.contains("Portal links"), "{agents}");
     assert_eq!(
         std::fs::read_link(dir.join("skills/build")).unwrap(),
         Path::new("../repos/one/.agents/skills/build")

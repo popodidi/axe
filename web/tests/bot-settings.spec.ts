@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { bots as fixtureBots, mockBots } from "./bots-fixture";
 import { choose } from "./fixtures";
+import { openView } from "./nav";
 
 // Bot creation and the Telegram channel in the portal (task 2995, design
 // §3.4.1, §3.4.8): the New Bot dialog, the bot pane's Settings tab with the
@@ -32,7 +33,7 @@ async function mockSettings(page: Page, opts: { runtimesReady?: boolean } = {}) 
     external_id: "999",
     username: "scratch_axe_bot",
     ops: false,
-    options: { web_links: false, thinking_activity: false },
+    options: { thinking_activity: false },
     owner_paired: !!owner,
     has_token: true,
     last_ok_at: null,
@@ -50,6 +51,10 @@ async function mockSettings(page: Page, opts: { runtimesReady?: boolean } = {}) 
     runtimes: [
       { name: "claude-1", harness: "claude-code", state: ready ? "ok" : "needs_login", healthy: ready, logins: [] },
       { name: "codex-1", harness: "codex", state: "needs_login", healthy: false, logins: [] },
+    ],
+    harnesses: [
+      { harness: "claude-code", display: "Claude" },
+      { harness: "codex", display: "Codex" },
     ],
   };
   await page.route(/^http:\/\/axe\.test\/api\/(bots|owner|runtimes)(\/.*)?(\?.*)?$/, async (route) => {
@@ -112,7 +117,7 @@ async function mockSettings(page: Page, opts: { runtimesReady?: boolean } = {}) 
         if (body.enabled === false) c.state = "disabled";
         if (body.enabled === true) c.state = c.chats.length ? "active" : "pairing";
         if (typeof body.ops === "boolean") c.ops = body.ops;
-        if (body.options) c.options = { web_links: false, thinking_activity: false, ...(c.options as object), ...body.options };
+        if (body.options) c.options = { thinking_activity: false, ...(c.options as object), ...body.options };
         if (body.token) {
           c.state = c.chats.length ? "active" : "pairing";
           c.last_error = null;
@@ -168,7 +173,7 @@ for (const [theme, width] of [
     await expect(dialog).toContainText("Lowercase letters");
     await expect(dialog.getByRole("button", { name: "Create bot" })).toBeDisabled();
     await dialog.getByLabel("Name").fill("scratch");
-    await dialog.getByLabel("Project").fill("lab");
+    await dialog.getByLabel("Label").fill("lab");
     await expect(dialog.getByLabel("Runtime")).toContainText("Claude 1");
     await dialog.getByLabel("Identity (optional)").fill("A scratch bot.");
     await page.screenshot({ path: info.outputPath(`new-bot-${theme}-${width}.png`), fullPage: true });
@@ -211,11 +216,11 @@ for (const [theme, width] of [
     await expect(card.getByRole("img")).toHaveCount(0);
     await card.screenshot({ path: info.outputPath(`telegram-active-${theme}-${width}.png`) });
 
-    // Toggles: ops bot, portal links, activity line.
+    // Toggles: ops bot, activity line. No portal-links toggle: Telegram's
+    // portal links follow [server] domain (task 3053).
     await card.getByLabel(/Ops bot/).check();
     await expect(card.getByRole("status")).toContainText("Now the ops bot.");
-    await card.getByLabel(/Portal links/).check();
-    await expect(card.getByLabel(/Portal links/)).toBeChecked();
+    await expect(card.getByLabel(/Portal links/)).toHaveCount(0);
     await card.getByLabel(/Activity line/).check();
     await expect(card.getByLabel(/Activity line/)).toBeChecked();
 
@@ -257,7 +262,6 @@ for (const [theme, width] of [
       `PUT {"token":"123456:wrong","take_over":false}`,
       `PUT {"token":"${TOKEN}","take_over":false}`,
       `PATCH {"ops":true}`,
-      `PATCH {"options":{"web_links":true}}`,
       `PATCH {"options":{"thinking_activity":true}}`,
       `POST {}`,
       `PATCH {"enabled":false}`,
@@ -267,17 +271,25 @@ for (const [theme, width] of [
       `DELETE {}`,
     ]);
 
-    // Basics: a project edit is a PATCH with a reason.
-    await pane.getByLabel("Project").fill("lab-2");
-    await pane.getByRole("button", { name: "Save" }).click();
-    await expect(pane.getByRole("region", { name: "Basics" }).getByRole("status")).toContainText("Saved project");
+    // Runtime is the only basic the portal edits (task 3046): no project,
+    // identity or conduct fields; a runtime change is a PATCH with a reason.
+    await expect(pane.getByRole("region", { name: "Basics" })).toHaveCount(0);
+    for (const gone of ["Project", "Identity", "Conduct"]) {
+      await expect(pane.getByLabel(gone, { exact: true })).toHaveCount(0);
+    }
+    const runtimeCard = pane.getByRole("region", { name: "Runtime" });
+    await expect(runtimeCard).toContainText("Changing the runtime starts a fresh session");
+    await expect(runtimeCard.getByRole("button", { name: "Save" })).toBeDisabled();
+    await choose(runtimeCard.getByLabel("Runtime", { exact: true }), "codex-1");
+    await runtimeCard.getByRole("button", { name: "Save" }).click();
+    await expect(runtimeCard.getByRole("status")).toContainText("Saved runtime codex-1");
     expect(calls.find((c) => c.method === "PATCH" && c.path === "/api/bots/scratch")?.body).toEqual({
-      project: "lab-2",
+      agent: "codex-1",
       why: "edited in the portal",
     });
 
     // Settings → Owner: the paired identity and Reset owner.
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await openView(page, "Settings");
     await expect(page).toHaveURL(/\/settings(\?|$)/);
     const ownerPanel = page.getByRole("region", { name: "Owner" });
     await expect(ownerPanel).toContainText("Owner Name");
@@ -301,11 +313,11 @@ test("new bot with no runtime ready has the runtime step inline", async ({ page 
   await choose(dialog.getByLabel("Runtime", { exact: true }), "codex-1");
   await expect(dialog.getByLabel("Runtime", { exact: true })).toContainText("Codex 1 (not ready)");
   // The runtime step is inline (progressive setup, task 2996): the same
-  // add and log-in actions as the Runtimes view.
+  // add and log-in actions as Settings → Runtimes.
   const step = dialog.getByRole("region", { name: "Connect a runtime" });
   await expect(step.getByRole("button", { name: /^Add Claude/ })).toBeVisible();
   await expect(step.locator("[data-runtime=codex-1]")).toContainText("needs login");
   await step.getByRole("button", { name: "Open Runtimes" }).click();
-  await expect(page).toHaveURL(/\/runtimes(\?|$)/);
-  await expect(page.getByRole("heading", { name: "Runtimes", level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
+  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
 });

@@ -70,7 +70,11 @@ const COST_ROWS: usize = 5;
 /// title). A bot's own view (`/cost <bot>`) has no `owner` split.
 pub const COST_SPLITS: [(&str, &str, &str); 4] = [
     ("owner", "Bot", "By bot (its runs and the tasks it owns)"),
-    ("project", "Project", "By project"),
+    (
+        "label",
+        "Label",
+        "By label (a task counts under each of its labels: rows overlap)",
+    ),
     ("model", "Model", "By model"),
     ("agent", "Runtime", "By runtime"),
 ];
@@ -120,7 +124,7 @@ pub fn cost_buttons(arg: &str) -> Vec<(&'static str, &'static str)> {
 /// the costliest day, like the goal pin. `/cost <bot>` (`arg`) is that
 /// bot's own runs only. With `by=SPLIT` in `arg` (a Telegram button,
 /// [`cost_buttons`]) the bars give way to that one breakdown: bot (its own
-/// runs plus the tasks it owns, [`usage::owner_bot`]), project, model or
+/// runs plus the tasks it owns, [`usage::owner_bot`]), label, model or
 /// runtime. A run with unknown usage is counted, never shown as $0. No
 /// web link (owner msg #5756).
 ///
@@ -158,7 +162,8 @@ pub fn cost(conn: &Connection, arg: &str, now: i64) -> Result<String> {
     }
     if let Some(key) = split {
         let title = COST_SPLITS.iter().find(|g| g.0 == key).map_or(key, |g| g.2);
-        s.push_str(&breakdown(&stats["breakdowns"][key], title));
+        let additive = stats["additive"][key].as_bool() != Some(false);
+        s.push_str(&breakdown(&stats["breakdowns"][key], title, additive));
         return Ok(s);
     }
     let by_day: HashMap<&str, &Value> = stats["breakdowns"]["day"]
@@ -200,10 +205,11 @@ pub fn cost(conn: &Connection, arg: &str, now: i64) -> Result<String> {
 
 /// One `/cost` breakdown: a bold title, then a monospace line per key,
 /// costliest first (keys with only unknown usage last), its amount and runs,
-/// the top [`COST_ROWS`] and an `others` line summing the rest. A key whose
+/// the top [`COST_ROWS`] and an `others` line summing the rest (a
+/// non-`additive` one, whose rows overlap, only counts them). A key whose
 /// runs all have unknown usage shows `?` for its amount; one with some
 /// shows how many.
-fn breakdown(rows: &Value, title: &str) -> String {
+fn breakdown(rows: &Value, title: &str, additive: bool) -> String {
     let mut rows: Vec<&Value> = rows
         .as_array()
         .map(|a| a.iter().collect())
@@ -229,6 +235,10 @@ fn breakdown(rows: &Value, title: &str) -> String {
             )
         })
         .collect();
+    let mut more = 0;
+    if !additive && lines.len() > COST_ROWS + 1 {
+        more = lines.split_off(COST_ROWS).len();
+    }
     if lines.len() > COST_ROWS + 1 {
         let rest = lines.split_off(COST_ROWS);
         let n = rest.len();
@@ -253,6 +263,9 @@ fn breakdown(rows: &Value, title: &str) -> String {
             line.push_str(&format!(", {unknown} unknown"));
         }
         s.push_str(&format!("\n<code>{}</code>", escape(&line)));
+    }
+    if more > 0 {
+        s.push_str(&format!("\n<code>+{more} more</code>"));
     }
     s
 }
@@ -768,7 +781,7 @@ fn node_gauges(s: &crate::node_metrics::Sample) -> String {
 /// `/node`, HTML for a phone, about the machine only (the bot's own runs,
 /// services and schedules are `/status`): a bold headline with how many runs
 /// the node has and the sample's age, CPU, memory and disk as bars
-/// ([`node_gauges`]), the running runs by kind (task runs by project; bot,
+/// ([`node_gauges`]), the running runs by kind (task runs by owner; bot,
 /// service and scheduled runs as counts), then the versions
 /// ([`node_versions`]). From the node's newest sample (`node_metrics.rs`).
 pub fn node(conn: &Connection, web: Option<&str>, now: i64) -> Result<String> {
@@ -799,11 +812,11 @@ pub fn node(conn: &Connection, web: Option<&str>, now: i64) -> Result<String> {
     out.push_str(&node_gauges(&s));
 
     // Runs by kind, kinds with none left out. Only task runs name their
-    // projects: which bot runs, and its services, are that bot's `/status`.
+    // owners: which bot runs, and its services, are that bot's `/status`.
     if task > 0 {
-        let mut projects: Vec<(&String, &u32)> = s.runs.task.iter().collect();
-        projects.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-        let names: Vec<String> = projects
+        let mut owners: Vec<(&String, &u32)> = s.runs.task.iter().collect();
+        owners.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        let names: Vec<String> = owners
             .into_iter()
             .map(|(p, c)| match c {
                 1 => escape(p),

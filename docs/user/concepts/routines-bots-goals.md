@@ -26,20 +26,26 @@ code gains no branches for them.
   a run is live, as soon as the message arrives so the run's hooks can take
   it mid-run like text (hooks skip it until then), with no API or key, and
   keeps the audio as the message's attachment
-  (`transcribe.rs`; off with `[defaults] transcribe_voice = false`). The
+  (`transcribe.rs`; always on). The
   server replies "Transcribing…" to the voice message at once and edits that
   reply into the transcript, or a failure line, when the node stores it
   (`telegram.rs` `voice_acks`).
   Design: [docs/design/bots.md](../../../docs/design/bots.md).
 - **Services** (`axe service`, `service.rs`, `dispatch/services.rs`) are
-  long-running processes a bot declares: name, shell command, cwd (default
-  the bot's run folder), env and restart policy (`always`, `on-failure`,
-  `never`). `axe service set <name> --command <cmd> [--cwd D] [--env K=V]
-  [--restart P] [--tunnel PORT]`, `list`, `start`, `stop`, `log [-n N]` and
-  `rm`, with `--bot` defaulting to `$AXE_BOT`. The server stores the
-  declarations; a long-running `axe node` runs every enabled one as its own
-  child process group (`sh -c`, with `AXE_BOT`, `AXE_SERVICE`, `AXE_SERVER`,
-  `AXE_TUNNEL_URL` for a service with a tunnel, and the bot's sealed values), its output in `<log_dir>/services/<bot>/<name>.log`
+  long-running processes the node runs: a name unique on the server, an
+  owner (`bot:<name>`, a person such as `human`, or none; `bot:$AXE_BOT`
+  from a bot, else `human`), shell command, cwd (default the owning bot's run
+  folder, else `<run_root>/service-<name>/`; a relative `--cwd` is inside
+  it), env and restart policy (`always`, `on-failure`, `never`).
+  `axe service set <name> --command <cmd> [--owner O | --bot B] [--cwd D]
+  [--env K=V] [--restart P] [--tunnel PORT]`, `list [--owner O] [--kind
+  daemon|cron] [--label L]`, `show`, `start`, `stop`, `log [-n N]` and `rm`,
+  each by name. The server stores the
+  declarations; a long-running `axe node` always runs every enabled one as its own
+  child process group (`sh -c`, with `AXE_SERVICE`, `AXE_SERVER`,
+  `AXE_TUNNEL_URL` for a service with a tunnel, and for a bot's service
+  `AXE_BOT` and the bot's sealed values; any other has `AXE_ACTOR`
+  `service:<name>`), its output in `<log_dir>/services/<name>.log`
   (rotated past `[services] log_bytes`, one old file kept). An exit is
   restarted by the policy with a delay that doubles per quick crash; a crash
   loop wakes the bot, and one still going `escalate_after_seconds` later
@@ -114,21 +120,37 @@ as `gemini-3.8-flash-low`) or else the rule's, and it reports no cost, so
 its tokens stay at $0 until axe's table prices `agy` models
 (`usage::parse_antigravity`).
 
-Cost covers the whole install by default: the dashboard's Cost view and a
+Cost covers the whole install by default: the dashboard's Stats › Cost tab and a
 bot's Telegram `/cost` (last 7 days) total every bot run and task run. Their
 split by bot counts each run once, under one bot: a bot's own runs plus the
 runs of tasks it owns (`--owner bot:<name>`), everything else under `no bot`
 (`usage::owner_bot`). Telegram `/cost` is short: one headline line (total,
-runs, how many have unknown usage) and a bar per day. Its Bot, Project, Model
+runs, how many have unknown usage) and a bar per day. Its Bot, Label, Model
 and Runtime buttons edit the reply in place to that one breakdown (the top 5
-and the rest as one "others" line), and ‹ Total goes back; the server answers
+and the rest as one "others" line; Label, whose rows overlap, only counts
+the rest), and ‹ Total goes back; the server answers
 the presses, with no bot wake. It has no web link or button. Runs with
 unknown usage are counted, never shown as $0.
 `/cost <bot>` is that bot's own runs only, with the same buttons but Bot.
-`GET /api/views/cost?arg=...` renders the same text; `by=owner|project|model|agent`
+`GET /api/views/cost?arg=...` renders the same text; `by=owner|label|model|agent`
 in `arg` picks a breakdown.
 
-The Cost view's "Per run and per task" charts plot, per day (per week past
+The `label` breakdown is the one that does not add up: a task run counts
+under each of its task's labels (its project counts as one; tokens are not
+split), a bot run under its bot's label when it has one, under
+`multi-label` when it has several (its session mixes them, as a bot run
+whose wakes mix goals counts under no goal) and `unlabeled` when it has
+none. `GET /api/stats/cost` says so in `additive` (`label: false`), and the
+Cost tab marks the label table and chart as overlapping; use the owner split
+for totals that sum to 100%. Every other breakdown, and the series' fixed
+`owner`, `source` and `model` splits, partitions the spend. The Cost tab and
+the API filter by `owner` (a bot, as in the owner split) and `label` (runs
+counted under it; `project` is its old name); inside a filter, every
+additive breakdown sums to the filtered total. `axe ask list` and
+`axe ask stats` take `--label` (`--project` is its old name): asks about
+tasks carrying it and cards from bots carrying it.
+
+The Cost tab's "Per run and per task" charts plot, per day (per week past
 31 days), the cost per run and the cost per finished task, each as an "All"
 line and one line per model or per runtime. Cost per run is the known cost of
 the runs that ended that day divided by those runs; a run counts once, at its
@@ -141,7 +163,7 @@ not in the count, and periods with unknown runs are shaded. The series buckets
 of `GET /api/stats/cost` carry the figures as `per_run` and `per_task`
 (`usage::cost_stats`).
 
-The Attention view (`/attention`, sibling of Cost) shows how much of the
+The Stats › Attention tab (`/stats/attention`, beside Cost) shows how much of the
 owner's attention axe took across the whole install, never per task. One unit
 is one thing the owner did: a Telegram message, photo or file, voice note,
 button press or reaction sent to any bot (from the paired Telegram owner,

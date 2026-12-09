@@ -25,6 +25,7 @@ fn new_bot(name: &str) -> NewBot {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     }
 }
 
@@ -298,6 +299,14 @@ fn two_bots_share_one_trajectory() {
             ("bot:b".to_string(), "V1".to_string(), None),
         ]
     );
+    // A limit keeps the latest trajectory events (the portal shows them
+    // newest first), returned oldest first.
+    let latest: Vec<String> = goal::events(&c, "shared", 2, true)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.body)
+        .collect();
+    assert_eq!(latest, ["T1", "V1"]);
     assert_eq!(
         kinds(&c, "shared"),
         [
@@ -456,7 +465,7 @@ fn v15_database_migrates_to_v16_additively() {
     let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 31);
+    assert_eq!(version, 34);
     assert_eq!(db::get_task(&c, 1).unwrap().title, "t");
     let s = &schedule::list(&c, "a").unwrap()[0];
     assert_eq!((s.name.as_str(), s.goal.as_deref()), ("s", None));

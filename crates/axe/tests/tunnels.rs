@@ -106,8 +106,9 @@ fn query(location: &str) -> HashMap<String, String> {
 #[test]
 fn tunnels_are_off_without_a_domain_or_when_disabled() {
     for (cfg, portal) in [
+        // `enabled = true` without a domain no longer loads
+        // (`tunnels_enabled_without_a_domain_fails_to_load`).
         ("", "127.0.0.1"),
-        ("[tunnels]\nenabled = true\n", "127.0.0.1"),
         (
             "[server]\ndomain = \"axe.lan\"\n[tunnels]\nenabled = false\n",
             "axe.lan",
@@ -571,7 +572,7 @@ fn a_service_tunnel_keeps_its_id_across_restarts() {
             &json!("open")
         )
     );
-    assert_eq!(t["service"], "ops/web");
+    assert_eq!(t["service"], "web");
 
     // A changed definition keeps the id; a new port retargets it.
     srv.ok(&[
@@ -616,7 +617,7 @@ fn a_service_tunnel_keeps_its_id_across_restarts() {
         .find(|t| t["id"] == id.as_str())
         .unwrap()
         .clone();
-    assert_eq!(row["service"], "ops/web");
+    assert_eq!(row["service"], "web");
     assert_eq!(row["url"], url.as_str());
     assert_eq!(row["access"]["requests"], 0);
 

@@ -1,5 +1,5 @@
 //! The one place a run's runtime, model and effort are resolved: the
-//! layers built-in default -> project (the node config's limits and the
+//! layers built-in default -> rule (the node config's limits and the
 //! stored rule that matches the subject) -> bot (its primary and backup) ->
 //! use (the `use` list stored on the task, its routine, the bot's next wake
 //! or that wake's schedule, [`UseLayer`]) -> task (its agent pin) merge into
@@ -8,7 +8,7 @@
 //! runtime's uses with it (`server::runtimes_view`); `axe rule explain`
 //! shows it.
 //!
-//! The project layer keeps today's selectors (owner decision (a), task
+//! The rule layer keeps today's selectors (owner decision (a), task
 //! 1990): a rule matches on workload, repo, goal, label (the project is a
 //! label), owner or bot, and the most specific rule wins its whole `use`
 //! list ([`crate::rule::select`]); a bot sees only rules that name a bot.
@@ -117,24 +117,22 @@ fn task_uses(conn: &Connection, id: i64) -> Result<Option<UseLayer>> {
     )
 }
 
-/// The node config's run limits for a project: `[defaults]`, then each
-/// matching `[[rule]]` in file order, catch-all rules first.
+/// The node config's run limits for a task: `[defaults]`, then each
+/// `[[rule]]` matching its labels or owner in file order, catch-all rules
+/// first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Limits {
     pub max_runs: i64,
     pub max_resumes: Option<u64>,
-    /// `[defaults] transcribe_voice`; `None`: the built-in default (on).
-    #[serde(default)]
-    pub transcribe_voice: Option<bool>,
 }
 
 impl Limits {
-    pub fn of(cfg: &Config, project: &str) -> Limits {
-        let r = cfg.resolve(project);
+    /// `labels`: the task's, its project first (it counts as a label).
+    pub fn of(cfg: &Config, labels: &[String], owner: Option<&str>) -> Limits {
+        let r = cfg.resolve(labels, owner);
         Limits {
             max_runs: r.max_runs,
             max_resumes: r.max_resumes,
-            transcribe_voice: r.transcribe_voice,
         }
     }
 }
@@ -162,15 +160,6 @@ pub struct RuntimeConfig {
     pub why: String,
     pub max_runs: i64,
     pub max_resumes: Option<u64>,
-    /// Whether a bot's voice messages are transcribed before its run
-    /// (`transcribe.rs`): on by default, off with `[defaults]
-    /// transcribe_voice = false` in the node config.
-    #[serde(default = "on")]
-    pub transcribe_voice: bool,
-}
-
-fn on() -> bool {
-    true
 }
 
 /// The arguments a bot run on a runtime of `harness` driven by agent
@@ -197,10 +186,10 @@ fn default_uses() -> Vec<Use> {
 }
 
 impl RuntimeConfig {
-    /// Merges the layers, most specific last: default -> project (`limits`,
+    /// Merges the layers, most specific last: default -> rule (`limits`,
     /// `l.rule`) -> bot -> use -> task.
     pub fn resolve(l: &Layers, limits: Limits) -> RuntimeConfig {
-        // Default and project.
+        // Default and rule.
         let rule = l.rule.as_ref();
         let rule_key = rule.map_or("no rule".to_string(), Rule::key);
         let mut c = RuntimeConfig {
@@ -212,7 +201,6 @@ impl RuntimeConfig {
             rule_key,
             max_runs: limits.max_runs,
             max_resumes: limits.max_resumes,
-            transcribe_voice: limits.transcribe_voice.unwrap_or(true),
         };
         // Bot.
         if let Some(b) = &l.bot {
@@ -299,7 +287,6 @@ mod tests {
     const LIMITS: Limits = Limits {
         max_runs: 6,
         max_resumes: None,
-        transcribe_voice: None,
     };
 
     fn u(h: &str, m: Option<&str>, e: Option<&str>) -> Use {
@@ -310,7 +297,7 @@ mod tests {
         }
     }
 
-    /// default -> project -> bot -> task, one row each.
+    /// default -> rule -> bot -> task, one row each.
     #[test]
     fn layers_resolve_most_specific_last() {
         struct Row {
@@ -338,7 +325,7 @@ mod tests {
                 with_codex: None,
             },
             Row {
-                name: "a project rule replaces the default whole",
+                name: "a label rule replaces the default whole",
                 layers: Layers {
                     rule: Some(rule(2, "codex:gpt-5:low claude-code:opus")),
                     ..Default::default()
@@ -491,47 +478,34 @@ mod tests {
     }
 
     #[test]
-    fn limits_merge_defaults_then_project_rules() {
+    fn limits_merge_defaults_then_label_and_owner_rules() {
         let cfg = Config::parse(
             "[defaults]\nmax_runs = 9\n[[rule]]\nmatch = { project = \"a\" }\nmax_runs = 3\nmax_resumes = 2\n\
-             [[rule]]\nmax_resumes = 5\n",
+             [[rule]]\nmax_resumes = 5\n\
+             [[rule]]\nmatch = { label = \"x\", owner = \"bot:o\" }\nmax_runs = 1\n\
+             [[rule]]\nmatch = { owner = \"bot:o\" }\nmax_runs = 4\n",
         )
         .unwrap();
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // `match.project` is the deprecated name of `match.label`.
         assert_eq!(
-            Limits::of(&cfg, "a"),
+            Limits::of(&cfg, &l(&["b", "a"]), None),
             Limits {
                 max_runs: 3,
                 max_resumes: Some(2),
-                transcribe_voice: None,
             }
         );
         assert_eq!(
-            Limits::of(&cfg, "b"),
+            Limits::of(&cfg, &l(&["b"]), None),
             Limits {
                 max_runs: 9,
                 max_resumes: Some(5),
-                transcribe_voice: None,
             }
         );
-    }
-
-    /// Voice transcription: on by default, one switch in `[defaults]` turns it off.
-    #[test]
-    fn transcribe_voice_is_on_unless_defaults_turn_it_off() {
-        let bot_layers = Layers {
-            bot: Some(BotLayer {
-                name: "b".into(),
-                primary: "claude-1".into(),
-                backup: None,
-            }),
-            ..Default::default()
-        };
-        let on = Config::parse("").unwrap();
-        assert!(RuntimeConfig::resolve(&bot_layers, Limits::of(&on, "")).transcribe_voice);
-        let off = Config::parse("[defaults]\ntranscribe_voice = false\n").unwrap();
-        assert!(!RuntimeConfig::resolve(&bot_layers, Limits::of(&off, "")).transcribe_voice);
-        assert!(
-            !RuntimeConfig::resolve(&Layers::default(), Limits::of(&off, "p")).transcribe_voice
-        );
+        assert_eq!(Limits::of(&cfg, &l(&["b"]), Some("bot:o")).max_runs, 4);
+        // The rule matching two keys applies after the one matching one,
+        // whatever their file order.
+        assert_eq!(Limits::of(&cfg, &l(&["x"]), Some("bot:o")).max_runs, 1);
+        assert_eq!(Limits::of(&cfg, &l(&["x"]), None).max_runs, 9);
     }
 }

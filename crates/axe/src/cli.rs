@@ -90,11 +90,12 @@ enum Cmd {
         #[command(subcommand)]
         command: BotCmd,
     },
-    /// Services: long-running processes a bot declares, run by the node
+    /// Services: long-running or scheduled processes the node runs
     ///
     /// The node starts every declared, enabled service, restarts it by
-    /// its policy with backoff, wakes the bot on a crash loop and before a
-    /// restart stops it. --bot defaults to $AXE_BOT
+    /// its policy with backoff, wakes the owning bot on a crash loop and
+    /// before a restart stops it. Names are unique on the server; the owner
+    /// is bot:$AXE_BOT from a bot, else human
     Service {
         #[command(subcommand)]
         command: ServiceCmd,
@@ -185,14 +186,10 @@ enum Cmd {
         /// audit note and exit without claiming work
         #[arg(long)]
         reconcile_note: Option<String>,
-        /// Housekeeping tick, overriding `[dispatcher] housekeep`; a bare
-        /// `--housekeep` means dry-run
-        #[arg(long, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "dry-run")]
-        housekeep: Option<config::Housekeep>,
     },
     /// One dry-run housekeeping sweep: prints each decision, deletes nothing
     ///
-    /// Removal runs only inside `axe node` (`[dispatcher] housekeep`)
+    /// Removal runs only inside `axe node`, on every tick
     Housekeeping {
         #[arg(long, required = true)]
         dry_run: bool,
@@ -309,8 +306,7 @@ enum Cmd {
     /// The agent skill built into this binary: install it, show its state
     ///
     /// Other commands refresh a copy `axe skill install` wrote when this
-    /// binary is newer; `[cli] skill_refresh = false` or
-    /// `AXE_SKILL_REFRESH=0` turns that off
+    /// binary is newer
     Skill {
         #[command(subcommand)]
         command: SkillCmd,
@@ -320,7 +316,7 @@ enum Cmd {
     /// Verifies the release's sha256 and swaps the binary in one rename. A
     /// platform without a release binary gets the `cargo install` command.
     /// Commands hint at a newer release once a day on a terminal;
-    /// `[cli] update_check = false` or `AXE_UPDATE_CHECK=0` turns that off
+    /// `AXE_UPDATE_CHECK=0` turns that off
     Upgrade {
         /// A release tag, such as v0.6.0 (default: the latest release)
         #[arg(long, value_name = "TAG")]
@@ -436,11 +432,15 @@ pub(crate) enum TaskCmd {
         state: Option<String>,
         #[arg(long)]
         project: Option<String>,
-        /// Tasks with this label (the project counts as a label)
-        #[arg(long)]
-        label: Option<String>,
+        /// Tasks with this label (the project counts as a label); repeat
+        /// or comma-separate for tasks with every one
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
         #[arg(long)]
         owner: Option<String>,
+        /// Tasks working in this repo
+        #[arg(long)]
+        repo: Option<String>,
         #[arg(long)]
         all: bool,
         #[arg(long)]
@@ -649,11 +649,17 @@ pub(crate) enum TaskCmd {
 
 #[derive(Subcommand)]
 enum ContextCmd {
-    /// What a task's run includes from the doc store, from which scope, and
-    /// why (repo > owner > label > global; policy and a repo's own skills
+    /// What a task's (or with --bot, a bot's) run includes from the doc
+    /// store, from which scope, and why (repo > owner > label > global; an
+    /// earlier label wins over a later one; policy and a repo's own skills
     /// are not overridable)
     Explain {
-        id: i64,
+        #[arg(required_unless_present = "bot", conflicts_with = "bot")]
+        id: Option<i64>,
+        /// A bot's runs: its repos, owner:bot:<name>, its labels in order,
+        /// global
+        #[arg(long)]
+        bot: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -685,7 +691,7 @@ enum DocCmd {
     Show {
         path: String,
         /// Print only its share link: the full page `<web>/d/<path>`
-        /// (needs the server's `[blobs] public_url`)
+        /// (needs the server's `[server] domain`)
         #[arg(long, conflicts_with_all = ["version", "output", "json"])]
         link: bool,
         /// A past version (default: current)
@@ -833,7 +839,7 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
             let v: Value = c.get_private("/api/docs/file", &q)?;
             if *link {
                 let url = v["url"].as_str().context(
-                    "no share link: the server has no [blobs] public_url (its web address)",
+                    "no share link: the server has no [server] domain (control plane off)",
                 )?;
                 println!("{url}");
                 return Ok(());
@@ -1018,20 +1024,21 @@ enum BlobCmd {
     },
 }
 
-/// Signs a link for `sha`; the URL uses the server's `public_url`, else the
-/// client's server address.
+/// Signs a link for `sha`. Its `url` is on the server's blob site, and null
+/// when the server has no `[server] domain` (control plane off): no link
+/// is guessed from this client's server address.
 fn blob_link(c: &Client, sha: &str, ttl: &str, name: Option<&str>) -> Result<Value> {
     let ttl = crate::bot::parse_duration(ttl)?;
-    let mut v: Value = c.send(
+    c.send(
         "POST",
         &format!("/api/blobs/{sha}/link"),
         json!({"ttl": ttl, "name": name}),
-    )?;
-    if v["url"].is_null() {
-        v["url"] = format!("{}{}", c.base(), v["path"].as_str().unwrap_or("")).into();
-    }
-    Ok(v)
+    )
 }
+
+/// Why a signed link has no URL.
+const NO_LINK_URL: &str =
+    "no link: the server has no [server] domain (control plane off); send the file instead";
 
 fn run_blob(c: &Client, command: &BlobCmd) -> Result<()> {
     match command {
@@ -1054,8 +1061,10 @@ fn run_blob(c: &Client, command: &BlobCmd) -> Result<()> {
                 return print_json(&v);
             }
             println!("{}", v["sha256"].as_str().unwrap_or(""));
-            if let Some(url) = v["link"]["url"].as_str() {
-                println!("{url}");
+            match v["link"]["url"].as_str() {
+                Some(url) => println!("{url}"),
+                None if link.is_some() => eprintln!("{NO_LINK_URL}"),
+                None => {}
             }
         }
         BlobCmd::Show { sha256, output } => {
@@ -1107,7 +1116,7 @@ fn run_blob(c: &Client, command: &BlobCmd) -> Result<()> {
             if *json {
                 return print_json(&v);
             }
-            println!("{}", v["url"].as_str().unwrap_or(""));
+            println!("{}", v["url"].as_str().context(NO_LINK_URL)?);
         }
     }
     Ok(())
@@ -1537,6 +1546,15 @@ fn run_web(c: &Client, command: WebCmd) -> Result<()> {
                 (false, _) => None,
             };
             if bot.is_some() {
+                // No portal address to send: refuse before minting a code.
+                let v: Value = c.get("/api/config", &[])?;
+                if v["config"]["server"]["domain"].is_null() {
+                    anyhow::bail!(
+                        "--tg: the server has no [server] domain (control plane off), so there is no portal link to send"
+                    );
+                }
+            }
+            if bot.is_some() {
                 // Fail before minting a code when there is no reply key.
                 let cfg = Config::load(&config::default_path()?).unwrap_or_default();
                 crate::sealed::ReplyKey::load(&cfg.forms.reply_key_path())?;
@@ -1546,11 +1564,21 @@ fn run_web(c: &Client, command: WebCmd) -> Result<()> {
                 "/api/login-links",
                 json!({"ttl": ttl, "next": next}),
             )?;
-            let url = v["url"].as_str().context("no link")?;
             match bot {
                 None if json => print_json(&v),
                 None => {
-                    println!("{url}");
+                    // Control plane off: only the path, for whoever
+                    // reaches the server some other way (never a guessed
+                    // host).
+                    match v["url"].as_str() {
+                        Some(url) => println!("{url}"),
+                        None => {
+                            println!("{}", v["path"].as_str().context("no link")?);
+                            eprintln!(
+                                "the server has no [server] domain: open this path on its address"
+                            );
+                        }
+                    }
                     eprintln!(
                         "works once, until {}",
                         v["expires_at"].as_str().unwrap_or("?")
@@ -1558,6 +1586,7 @@ fn run_web(c: &Client, command: WebCmd) -> Result<()> {
                     Ok(())
                 }
                 Some(bot) => {
+                    let url = v["url"].as_str().context("no portal link")?;
                     let p = crate::sealed::Payload::Link(url.to_string());
                     let sent = send_sealed(c, &bot, "Sign in to the axe web portal", &p, ttl)?;
                     print_sealed(&sent, json)
@@ -2138,8 +2167,14 @@ fn run_repo(c: &Client, command: RepoCmd) -> Result<()> {
 #[derive(Subcommand, Clone)]
 enum ServiceCmd {
     /// Declare a service, or replace its definition (a running one restarts
-    /// with it). A new service starts at once. Env values are stored on the
-    /// server in plain text: keep secrets in sealed forms ($AXE_SECRETS_DIR).
+    /// with it). A new service starts at once. Names are unique on the
+    /// server. Env values are stored on the server in plain text: keep
+    /// secrets in sealed forms ($AXE_SECRETS_DIR).
+    ///
+    /// Its owner is bot:$AXE_BOT from a bot, else human; --owner or --bot
+    /// sets it (a declared service keeps its owner otherwise). A bot's
+    /// service runs in the bot's run folder and wakes the bot on failures; a
+    /// service no bot owns runs in <run_root>/service-<name>/.
     ///
     /// With --cron it is a scheduled service instead: the node runs it at
     /// each cron time (one run at a time; a run time while the last run is
@@ -2153,8 +2188,9 @@ enum ServiceCmd {
         /// The shell command (`sh -c`); it should run in the foreground
         #[arg(long)]
         command: String,
-        /// Working directory: absolute, or relative to the bot's run folder
-        /// (the default)
+        /// Working directory: absolute, or relative to the service's folder
+        /// (the default: its bot's run folder, else
+        /// <run_root>/service-<name>/)
         #[arg(long)]
         cwd: Option<String>,
         /// An environment variable, KEY=VALUE (repeat)
@@ -2177,42 +2213,74 @@ enum ServiceCmd {
         #[arg(long, requires = "cron")]
         no_catch_up: bool,
         /// Open a tunnel to this port on the node's loopback while the
-        /// service is on, named <bot>-<service>, with the same address
-        /// across restarts; the service gets it in AXE_TUNNEL_URL.
-        /// Long-running only; needs tunnels on the server
+        /// service is on, named <bot>-<service> (a bot's) or <service>,
+        /// with the same address across restarts; the service gets it in
+        /// AXE_TUNNEL_URL. Long-running only; needs tunnels on the server
         #[arg(long, value_name = "PORT", conflicts_with = "cron",
             value_parser = clap::value_parser!(u16).range(1..))]
         tunnel: Option<u16>,
-        #[arg(long, env = "AXE_BOT")]
-        bot: String,
-    },
-    /// A bot's services with their state (every bot's with --all or no bot)
-    List {
-        #[arg(long, env = "AXE_BOT")]
+        /// Add labels (repeat or comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+        /// Remove labels (repeat or comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        unlabel: Vec<String>,
+        /// Its owner: bot:<name>, a person (human) or none
+        #[arg(long, conflicts_with = "bot")]
+        owner: Option<String>,
+        /// Owned by this bot (as --owner bot:<name>)
+        #[arg(long)]
         bot: Option<String>,
+    },
+    /// Services with their state: a bot's own from a bot ($AXE_BOT), else
+    /// every one; --all lists every one, the filters narrow it
+    List {
+        /// Only this owner's services: bot:<name>, a person (human) or none
+        #[arg(long, conflicts_with = "bot")]
+        owner: Option<String>,
+        /// Only this bot's services (as --owner bot:<name>)
+        #[arg(long)]
+        bot: Option<String>,
+        /// Only those with this label; repeat or comma-separate for those
+        /// with every one
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+        /// Only long-running (daemon) or scheduled (cron) services
+        #[arg(long, value_parser = PossibleValuesParser::new(crate::service::KINDS))]
+        kind: Option<String>,
+        /// Every service, not only $AXE_BOT's
         #[arg(long)]
         all: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// One service: its state, owner, command, folder and labels
+    Show {
+        name: String,
         #[arg(long)]
         json: bool,
     },
     /// Turn a service on: the node starts it
     Start {
         name: String,
-        #[arg(long, env = "AXE_BOT")]
-        bot: String,
+        /// Refuse unless this bot owns it
+        #[arg(long, hide = true)]
+        bot: Option<String>,
     },
     /// Turn a service off: the node stops it (SIGTERM, then SIGKILL
     /// after the grace period); it stays declared
     Stop {
         name: String,
-        #[arg(long, env = "AXE_BOT")]
-        bot: String,
+        /// Refuse unless this bot owns it
+        #[arg(long, hide = true)]
+        bot: Option<String>,
     },
     /// The tail of a service's log, read from the node running it
     Log {
         name: String,
-        #[arg(long, env = "AXE_BOT")]
-        bot: String,
+        /// Refuse unless this bot owns it
+        #[arg(long, hide = true)]
+        bot: Option<String>,
         /// Lines to show (1-2000)
         #[arg(short = 'n', long, default_value_t = 100)]
         lines: u64,
@@ -2220,8 +2288,9 @@ enum ServiceCmd {
     /// Remove a service; the node stops it
     Rm {
         name: String,
-        #[arg(long, env = "AXE_BOT")]
-        bot: String,
+        /// Refuse unless this bot owns it
+        #[arg(long, hide = true)]
+        bot: Option<String>,
     },
 }
 
@@ -2232,22 +2301,35 @@ fn parse_service_timeout(s: &str) -> std::result::Result<u64, String> {
     u64::try_from(secs).map_err(|_| "must be positive".to_string())
 }
 
-/// `bot/` then [`crate::service::Service::summary`], then the command and
-/// its tunnel's address, if it has one.
+/// `$AXE_BOT`, when set.
+fn env_bot() -> Option<String> {
+    std::env::var("AXE_BOT").ok().filter(|b| !b.is_empty())
+}
+
+/// [`crate::service::Service::summary`], then the command, its owner (`-`
+/// for none), its tunnel's address and its labels, if it has them.
 fn format_service(s: &crate::service::Service) -> String {
     let now = crate::remote::epoch();
-    let mut line = format!("{}/{}\t{}", s.bot, s.summary(now), s.spec.command);
+    let owner = s.owner().unwrap_or_else(|| "-".into());
+    let mut line = format!("{}\t{}\towner {owner}", s.summary(now), s.spec.command);
     if let Some(url) = &s.tunnel_url {
         line.push_str(&format!("\ttunnel {url}"));
+    }
+    if !s.labels.is_empty() {
+        line.push_str(&format!("\tlabels {}", s.labels.join(",")));
     }
     line
 }
 
 fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
     use crate::service::{NewService, Service};
-    let path = |bot: &str, name: &str| -> Result<String> {
+    // By name; with --bot, through the bot's route, which refuses another's.
+    let path = |bot: &Option<String>, name: &str| -> Result<String> {
         db::validate_name("service", name)?;
-        Ok(format!("/api/bots/{bot}/services/{name}"))
+        Ok(match bot {
+            Some(b) => format!("/api/bots/{b}/services/{name}"),
+            None => format!("/api/services/{name}"),
+        })
     };
     match command {
         ServiceCmd::Set {
@@ -2261,6 +2343,9 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             timeout,
             no_catch_up,
             tunnel,
+            label,
+            unlabel,
+            owner,
             bot,
         } => {
             let schedule = cron.map(|cron| crate::service::Schedule {
@@ -2288,14 +2373,46 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 schedule,
                 tunnel,
             };
-            let s: Service = c.send("PUT", &path(&bot, &name)?, json!({"service": new}))?;
+            let owner = owner.or(bot.map(|b| format!("bot:{b}")));
+            let default_owner = env_bot().map(|b| format!("bot:{b}"));
+            let s: Service = c.send(
+                "PUT",
+                &path(&None, &name)?,
+                json!({"service": new, "owner": owner, "default_owner": default_owner,
+                    "label": label, "unlabel": unlabel}),
+            )?;
+            if label.iter().any(|l| !s.labels.contains(l))
+                || unlabel
+                    .iter()
+                    .any(|l| !label.contains(l) && s.labels.contains(l))
+            {
+                anyhow::bail!("the server did not apply the label change");
+            }
             println!("{}", format_service(&s));
         }
-        ServiceCmd::List { bot, all, json } => {
-            let services: Vec<Service> = match bot.filter(|_| !all) {
-                Some(b) => c.get(&format!("/api/bots/{b}/services"), &[])?,
-                None => c.get("/api/services", &[])?,
-            };
+        ServiceCmd::List {
+            owner,
+            bot,
+            label,
+            kind,
+            all,
+            json,
+        } => {
+            let owner = owner
+                .or(bot.map(|b| format!("bot:{b}")))
+                .or_else(|| env_bot().filter(|_| !all).map(|b| format!("bot:{b}")));
+            let labels = label.join(",");
+            let mut q: Vec<(&str, &str)> = Vec::new();
+            if !labels.is_empty() {
+                q.push(("label", &labels));
+            }
+            if let Some(o) = &owner {
+                q.push(("owner", o));
+            }
+            if let Some(k) = &kind {
+                q.push(("kind", k));
+            }
+            let services: Vec<Service> = c.get("/api/services", &q)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&services)?);
             } else if services.is_empty() {
@@ -2304,6 +2421,32 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 for s in &services {
                     println!("{}", format_service(s));
                 }
+            }
+        }
+        ServiceCmd::Show { name, json } => {
+            let s: Service = c.get(&path(&None, &name)?, &[])?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&s)?);
+                return Ok(());
+            }
+            println!("{}", s.summary(crate::remote::epoch()));
+            println!("owner\t{}", s.owner().unwrap_or_else(|| "none".into()));
+            println!("command\t{}", s.spec.command);
+            let folder = if s.bot.is_empty() {
+                format!("<run_root>/service-{}/", s.name)
+            } else {
+                format!("<run_root>/bot-{}/", s.home)
+            };
+            match &s.spec.cwd {
+                Some(d) if d.starts_with('/') => println!("cwd\t{d}"),
+                Some(d) => println!("cwd\t{folder}{d}"),
+                None => println!("cwd\t{folder}"),
+            }
+            if let Some(url) = &s.tunnel_url {
+                println!("tunnel\t{url}");
+            }
+            if !s.labels.is_empty() {
+                println!("labels\t{}", s.labels.join(","));
             }
         }
         ServiceCmd::Start { name, bot } => {
@@ -2329,7 +2472,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
         }
         ServiceCmd::Rm { name, bot } => {
             let s: Service = c.send("DELETE", &path(&bot, &name)?, json!({}))?;
-            println!("service {}/{} removed", s.bot, s.name);
+            println!("service {} removed", s.name);
         }
     }
     Ok(())
@@ -2547,7 +2690,18 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
 #[derive(Subcommand)]
 enum RoutineCmd {
     /// Every routine with its schedule and state
-    List,
+    List {
+        /// Only routines whose tasks have this owner (bot:<name> or a person)
+        #[arg(long)]
+        owner: Option<String>,
+        /// Only routines whose tasks have this label (the project counts as
+        /// one); repeat or comma-separate for every one
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+        /// Only routines whose tasks work in this repo
+        #[arg(long)]
+        repo: Option<String>,
+    },
     /// One routine: its template, schedule and state
     Show { id: i64 },
     /// Create a routine from a complete JSON template. Fields: name,
@@ -2617,15 +2771,30 @@ enum NotesCmd {
 #[derive(Subcommand)]
 enum BotCmd {
     /// Create a bot from JSON: name, project, agent (default claude), identity,
-    /// conduct, notes, nudge_after (default 10m)
+    /// conduct, notes, nudge_after (default 10m), labels (after the project,
+    /// which is always the first)
     Add {
         #[arg(long)]
         file: PathBuf,
+        /// Labels after the project, which is always the first (repeat or
+        /// comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
     },
-    /// Every bot with its state
+    /// Every bot with its state (archived bots only with --all)
     List {
+        /// Only those with this label; repeat or comma-separate for those
+        /// with every one
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+        /// Only bots working in this repo
+        #[arg(long)]
+        repo: Option<String>,
         #[arg(long)]
         json: bool,
+        /// Include archived bots
+        #[arg(long)]
+        all: bool,
     },
     /// Show a bot's state, identity and conduct (--notes: its notebook only)
     Show {
@@ -2637,7 +2806,7 @@ enum BotCmd {
         #[arg(long, conflicts_with = "json")]
         notes: bool,
     },
-    /// Change identity, conduct, notes, nudge, repos, project, retro,
+    /// Change identity, conduct, notes, nudge, repos, labels, project, retro,
     /// rotation or runtime; each change is recorded with --why
     Set {
         #[arg(env = "AXE_BOT")]
@@ -2655,9 +2824,18 @@ enum BotCmd {
         /// primary once that is healthy. `none` clears it.
         #[arg(long)]
         backup: Option<String>,
-        /// Move the bot to another project (existing subscriptions keep theirs)
+        /// Move the bot to another project (existing subscriptions keep
+        /// theirs; its label moves with it)
         #[arg(long)]
         project: Option<String>,
+        /// Add labels (repeat or comma-separate): its runs get the docs
+        /// attached to each, an earlier label first
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+        /// Remove labels (repeat or comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        unlabel: Vec<String>,
+
         #[arg(long)]
         identity_file: Option<PathBuf>,
         #[arg(long)]
@@ -2796,19 +2974,33 @@ enum BotCmd {
         #[arg(env = "AXE_BOT")]
         name: String,
     },
-    /// Create or change a task-event subscription (defaults on creation:
-    /// wake on escalated, new and done ride along, batch 5m), or a service or
-    /// routine one (`--service`, `--routine`; default: wake on failures, batch 1m)
+    /// Retire a bot, keeping all its data: kill its live run, cancel its
+    /// queued wakes, pause it and its schedules, stop its services and its
+    /// Telegram channel, and hide it from lists (`bot list --all` shows it)
+    Archive { name: String },
+    /// Undo `bot archive`: turn back on what archiving turned off
+    Unarchive { name: String },
+    /// Create or change a label subscription (defaults on creation: wake on
+    /// escalated, new and done ride along, batch 5m), or a service or routine
+    /// one (`--service`, `--routine`; default: wake on failures, batch 1m)
     Subscribe {
         #[arg(env = "AXE_BOT")]
         name: String,
-        /// Project to watch (default: the bot's own project)
-        #[arg(long, conflicts_with_all = ["all_projects", "service", "all_services", "routine", "all_routines"])]
+        /// Label to follow: tasks, routines and services carrying it (a
+        /// task's project counts as a label; default: the bot's own project)
+        #[arg(long, conflicts_with_all = ["project", "all", "all_projects", "service", "all_services", "routine", "all_routines"])]
+        label: Option<String>,
+        /// Deprecated: same as --label
+        #[arg(long, conflicts_with_all = ["all", "all_projects", "service", "all_services", "routine", "all_routines"])]
         project: Option<String>,
-        /// Watch every project
+        /// Follow everything: every task, and every routine and service for
+        /// the routine and service events in --wake
+        #[arg(long, conflicts_with_all = ["all_projects", "service", "all_services", "routine", "all_routines"])]
+        all: bool,
+        /// Deprecated: same as --all
         #[arg(long, conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
         all_projects: bool,
-        /// A service's events instead: BOT/NAME, or NAME for this bot's own.
+        /// A service's events instead: its NAME (BOT/NAME also names a bot's own).
         /// Events: started, stopped, failed, crash_loop, run_finished
         /// (default failed,crash_loop)
         #[arg(long, conflicts_with_all = ["all_services", "routine", "all_routines"])]
@@ -2824,16 +3016,16 @@ enum BotCmd {
         #[arg(long)]
         all_routines: bool,
         /// Events that wake the bot, comma separated: new, pending, blocked,
-        /// escalated, done (or the service and routine events above). "" for
-        /// none
+        /// escalated, done (or the service and routine events above, which a
+        /// label or --all subscription also takes). "" for none
         #[arg(long)]
         wake: Option<String>,
         /// Events that only ride along on the next run; same names. "" for
         /// none. Task events only
         #[arg(long)]
         ride: Option<String>,
-        /// Events on tasks this bot owns (`--owner bot:NAME`) in the project
-        /// that wake it within 1m; same names. "" for none
+        /// Events on tasks this bot owns (`--owner bot:NAME`) with the label
+        /// that wake it within 1m; task event names. "" for none
         #[arg(long)]
         owned_wake: Option<String>,
         /// Batch period for wake events (1m to 24h), e.g. 5m
@@ -2842,17 +3034,23 @@ enum BotCmd {
         #[arg(long)]
         why: String,
     },
-    /// Remove a task-event, service or routine subscription
+    /// Remove a label, service or routine subscription
     Unsubscribe {
         #[arg(env = "AXE_BOT")]
         name: String,
-        /// Project to stop watching (default: the bot's own project)
-        #[arg(long, conflicts_with_all = ["all_projects", "service", "all_services", "routine", "all_routines"])]
+        /// Label to stop following (default: the bot's own project)
+        #[arg(long, conflicts_with_all = ["project", "all", "all_projects", "service", "all_services", "routine", "all_routines"])]
+        label: Option<String>,
+        /// Deprecated: same as --label
+        #[arg(long, conflicts_with_all = ["all", "all_projects", "service", "all_services", "routine", "all_routines"])]
         project: Option<String>,
-        /// Remove the all-projects subscription
+        /// Remove the subscription to everything (--all)
+        #[arg(long, conflicts_with_all = ["all_projects", "service", "all_services", "routine", "all_routines"])]
+        all: bool,
+        /// Deprecated: same as --all
         #[arg(long, conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
         all_projects: bool,
-        /// Remove a service subscription: BOT/NAME, or NAME for this bot's own
+        /// Remove a service subscription: NAME (or BOT/NAME)
         #[arg(long, conflicts_with_all = ["all_services", "routine", "all_routines"])]
         service: Option<String>,
         /// Remove the all-services subscription
@@ -2971,9 +3169,6 @@ enum TelegramChannelCmd {
         /// Make this the ops bot (sends runtime cards and alerts)
         #[arg(long)]
         ops: bool,
-        /// Portal links in Telegram (/web, view and task links)
-        #[arg(long, value_parser = PossibleValuesParser::new(["on", "off"]))]
-        web_links: Option<String>,
         /// The thinking status line also shows the run's current activity
         #[arg(long, value_parser = PossibleValuesParser::new(["on", "off"]))]
         thinking_activity: Option<String>,
@@ -2996,8 +3191,6 @@ enum TelegramChannelCmd {
         /// Make this the ops bot
         #[arg(long)]
         ops: bool,
-        #[arg(long, value_parser = PossibleValuesParser::new(["on", "off"]))]
-        web_links: Option<String>,
         #[arg(long, value_parser = PossibleValuesParser::new(["on", "off"]))]
         thinking_activity: Option<String>,
         /// Stop the poller; the channel and its chats are kept
@@ -3140,7 +3333,8 @@ enum RuntimesCmd {
     },
     /// Add a runtime of a harness on the node (its own login, next free
     /// name). It takes no run before its first login passes; log it in with
-    /// `axe runtimes login`
+    /// `axe runtimes login`. With no login passed, it is removed when its
+    /// login form expires (20 minutes after the add if none was started)
     Add {
         #[arg(help = harness_help())]
         harness: String,
@@ -3291,8 +3485,10 @@ enum AskCmd {
         /// RFC3339 or an age; default now
         #[arg(long)]
         until: Option<String>,
-        #[arg(long)]
-        project: Option<String>,
+        /// Only asks about this label: a task carrying it (its project
+        /// counts), a card from a bot carrying it (`--project`: its old name)
+        #[arg(long, alias = "project")]
+        label: Option<String>,
         #[arg(long)]
         bot: Option<String>,
         /// Only asks of this kind (approval, decision, choice, confirm,
@@ -3349,8 +3545,9 @@ enum AskCmd {
         /// RFC3339 or an age; default now
         #[arg(long)]
         until: Option<String>,
-        #[arg(long)]
-        project: Option<String>,
+        /// Only asks about this label (`--project`: its old name)
+        #[arg(long, alias = "project")]
+        label: Option<String>,
         /// Only the overall series and this breakdown
         #[arg(long, value_parser = PossibleValuesParser::new(["kind", "bot"]))]
         by: Option<String>,
@@ -3376,20 +3573,28 @@ enum AskCmd {
 #[derive(Subcommand)]
 enum GoalCmd {
     /// Propose a goal from JSON: name, project, intent, deadline,
-    /// budget_cost_week, budget_attention_week, bots. The proposing bot
-    /// ($AXE_BOT) is attached
+    /// budget_cost_week, budget_attention_week, bots, labels. The proposing
+    /// bot ($AXE_BOT) is attached
     Add {
         #[arg(long)]
         file: PathBuf,
         /// Owner decision this rests on, needed to attach another bot
         #[arg(long)]
         owner_ref: Option<String>,
+        /// Labels after the project, which is always the first (repeat or
+        /// comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
     },
     /// List goals
     List {
         /// Only goals this bot is attached to
         #[arg(long)]
         bot: Option<String>,
+        /// Only those with this label; repeat or comma-separate for those
+        /// with every one
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
         #[arg(long, value_parser = PossibleValuesParser::new(crate::goal::STATES))]
         state: Option<String>,
         #[arg(long)]
@@ -3411,12 +3616,19 @@ enum GoalCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Change intent, deadline, budget or project (an owner decision); "none" clears a value
+    /// Change intent, deadline, budget, project or labels (an owner
+    /// decision); "none" clears a value
     Set {
         name: String,
-        /// Move the goal to another project
+        /// Move the goal to another project (its label moves with it)
         #[arg(long)]
         project: Option<String>,
+        /// Add labels (repeat or comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+        /// Remove labels (repeat or comma-separate)
+        #[arg(long, value_delimiter = ',')]
+        unlabel: Vec<String>,
         #[arg(long)]
         intent_file: Option<PathBuf>,
         /// YYYY-MM-DD, RFC3339 or +<n>[smhd]
@@ -3520,6 +3732,10 @@ enum GoalCmd {
 
 fn format_goal_line(g: &crate::goal::Goal) -> String {
     let mut s = format!("{}  {}  {}", g.name, g.state, g.project);
+    // Labels other than just the project.
+    if !g.labels.is_empty() && g.labels != [g.project.clone()] {
+        s.push_str(&format!("  labels={}", g.labels.join(",")));
+    }
     s.push_str(&format!(
         "  bots={}",
         if g.bots.is_empty() {
@@ -3600,7 +3816,7 @@ fn run_ask(c: &Client, command: &AskCmd) -> Result<()> {
         AskCmd::List {
             since,
             until,
-            project,
+            label,
             bot,
             kind,
             unrated,
@@ -3611,8 +3827,8 @@ fn run_ask(c: &Client, command: &AskCmd) -> Result<()> {
             if let Some(u) = until {
                 q.push(("until", u));
             }
-            if let Some(p) = project {
-                q.push(("project", p));
+            if let Some(l) = label {
+                q.push(("label", l));
             }
             if let Some(b) = bot {
                 q.push(("bot", b));
@@ -3695,15 +3911,15 @@ fn run_ask(c: &Client, command: &AskCmd) -> Result<()> {
         AskCmd::Stats {
             since,
             until,
-            project,
+            label,
             by,
         } => {
             let mut q = vec![("since", since.as_str())];
             if let Some(u) = until {
                 q.push(("until", u));
             }
-            if let Some(p) = project {
-                q.push(("project", p));
+            if let Some(l) = label {
+                q.push(("label", l));
             }
             let mut v: Value = c.get_private("/api/asks/stats", &q)?;
             if let (Some(by), Some(o)) = (by, v.as_object_mut()) {
@@ -3766,9 +3982,14 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
         Ok(())
     };
     match command {
-        GoalCmd::Add { file, owner_ref } => {
-            let goal: crate::goal::NewGoal = serde_json::from_str(&read_file(file)?)
+        GoalCmd::Add {
+            file,
+            owner_ref,
+            label,
+        } => {
+            let mut goal: crate::goal::NewGoal = serde_json::from_str(&read_file(file)?)
                 .with_context(|| format!("parse {}", file.display()))?;
+            goal.labels.extend(label.iter().cloned());
             let g: Goal = c.send(
                 "POST",
                 "/api/goals",
@@ -3776,10 +3997,19 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
             )?;
             println!("{}", format_goal_line(&g));
         }
-        GoalCmd::List { bot, state, json } => {
+        GoalCmd::List {
+            bot,
+            label,
+            state,
+            json,
+        } => {
             let mut q: Vec<(&str, &str)> = Vec::new();
             if let Some(b) = bot {
                 q.push(("bot", b));
+            }
+            let labels = label.join(",");
+            if !labels.is_empty() {
+                q.push(("label", &labels));
             }
             if let Some(s) = state {
                 q.push(("state", s));
@@ -3872,6 +4102,8 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
         GoalCmd::Set {
             name,
             project,
+            label,
+            unlabel,
             intent_file,
             deadline,
             budget_cost_week,
@@ -3886,13 +4118,21 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
                 json!({"intent": intent, "deadline": deadline,
                     "budget_cost_week": budget_cost_week,
                     "budget_attention_week": budget_attention_week,
-                    "project": project,
+                    "project": project, "add_labels": label, "remove_labels": unlabel,
                     "why": why, "owner_ref": owner_ref}),
             )?;
             if let Some(p) = project {
                 if g.project != p.trim() {
                     anyhow::bail!("the server did not move the goal; it predates goal projects");
                 }
+            }
+            // A server from before goal labels ignores the fields.
+            if label.iter().any(|l| !g.labels.contains(l))
+                || unlabel
+                    .iter()
+                    .any(|l| !label.contains(l) && g.labels.contains(l))
+            {
+                anyhow::bail!("the server did not apply the label change; it predates goal labels");
             }
             println!("{}", format_goal_line(&g));
         }
@@ -4443,8 +4683,7 @@ fn channel_line(ch: &Value) -> String {
     }
     let o = &ch["options"];
     out.push_str(&format!(
-        "; web_links {}; thinking_activity {}",
-        if o["web_links"] == true { "on" } else { "off" },
+        "; thinking_activity {}",
         if o["thinking_activity"] == true {
             "on"
         } else {
@@ -4466,13 +4705,12 @@ fn run_telegram_channel(c: &Client, command: &TelegramChannelCmd) -> Result<()> 
             owner,
             chats,
             ops,
-            web_links,
             thinking_activity,
             take_over,
         } => {
             let token = read_channel_token(token_file.as_deref())?;
             let mut body = json!({"token": token, "ops": ops, "take_over": take_over,
-                "options": {"web_links": on_off(web_links), "thinking_activity": on_off(thinking_activity)}});
+                "options": {"thinking_activity": on_off(thinking_activity)}});
             if let Some(o) = owner {
                 body["owner_user_id"] = json!(o);
                 body["chats"] = json!(chats);
@@ -4529,7 +4767,6 @@ fn run_telegram_channel(c: &Client, command: &TelegramChannelCmd) -> Result<()> 
         TelegramChannelCmd::Set {
             bot,
             ops,
-            web_links,
             thinking_activity,
             disable,
             enable,
@@ -4538,8 +4775,8 @@ fn run_telegram_channel(c: &Client, command: &TelegramChannelCmd) -> Result<()> 
             if *ops {
                 body["ops"] = json!(true);
             }
-            if web_links.is_some() || thinking_activity.is_some() {
-                body["options"] = json!({"web_links": on_off(web_links), "thinking_activity": on_off(thinking_activity)});
+            if thinking_activity.is_some() {
+                body["options"] = json!({"thinking_activity": on_off(thinking_activity)});
             }
             if *disable {
                 body["enabled"] = json!(false);
@@ -4865,9 +5102,14 @@ fn format_bot(b: &crate::bot::Bot) -> String {
         b.state.clone()
     };
     format!(
-        "name: {}\nproject: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nsession: {}\nlive_run: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}",
+        "name: {}\nproject: {}\nlabels: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nsession: {}\nlive_run: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}",
         b.name,
         b.project,
+        if b.labels.is_empty() {
+            "-".into()
+        } else {
+            b.labels.join(",")
+        },
         match b.repos.as_deref() {
             Some(r) if !r.is_empty() => r.join(","),
             _ => "-".into(),
@@ -4956,14 +5198,6 @@ fn all_or(one: &Option<String>, all: bool) -> Option<String> {
     }
 }
 
-fn subscription_project(project: &Option<String>, all: bool) -> Option<String> {
-    if all {
-        Some(crate::subscription::ALL_PROJECTS.to_string())
-    } else {
-        project.clone()
-    }
-}
-
 /// `axe task inbox --hook post-tool`: hook JSON on stdout, or nothing. Never
 /// fails, so a server problem cannot break the agent's tool calls. Runs in a
 /// node task run (`$AXE_WORKTREE` holds the cursor); elsewhere it is silent.
@@ -5031,14 +5265,32 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
     use crate::bot::{Bot, Event, Inbox, Wake};
     use crate::subscription::Subscription;
     match command {
-        BotCmd::Add { file } => {
-            let b: crate::bot::NewBot = serde_json::from_str(&read_file(file)?)
+        BotCmd::Add { file, label } => {
+            let mut b: crate::bot::NewBot = serde_json::from_str(&read_file(file)?)
                 .with_context(|| format!("parse {}", file.display()))?;
+            b.labels.extend(label.iter().cloned());
             let bot: Bot = c.send("POST", "/api/bots", json!({ "bot": b }))?;
             println!("{}", bot.name);
         }
-        BotCmd::List { json } => {
-            let bots: Vec<Value> = c.get("/api/bots", &[])?;
+        BotCmd::List {
+            label,
+            repo,
+            json,
+            all,
+        } => {
+            let labels = label.join(",");
+            let mut q: Vec<(&str, &str)> = Vec::new();
+            if !labels.is_empty() {
+                q.push(("label", &labels));
+            }
+            if let Some(r) = repo {
+                q.push(("repo", r));
+            }
+            let mut bots: Vec<Value> = c.get("/api/bots", &q)?;
+            let archived = bots.iter().filter(|b| b["archived"] == true).count();
+            if !*all {
+                bots.retain(|b| b["archived"] != true);
+            }
             if *json {
                 return print_json(&bots);
             }
@@ -5047,7 +5299,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 "NAME", "PROJECT", "AGENT", "STATE", "LIVE", "QUEUED"
             );
             for b in bots {
-                let state = if b["attention"] == true {
+                let state = if b["archived"] == true {
+                    "archived"
+                } else if b["attention"] == true {
                     "paused!"
                 } else {
                     b["state"].as_str().unwrap_or("?")
@@ -5062,6 +5316,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                     b["queued"],
                     b["next_wake"].as_str().unwrap_or("-"),
                 );
+            }
+            if archived > 0 && !*all {
+                eprintln!("{archived} archived (--all shows them)");
             }
         }
         BotCmd::Show { name, json, notes } => {
@@ -5131,6 +5388,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             agent,
             backup,
             project,
+            label,
+            unlabel,
             identity_file,
             conduct_file,
             nudge_after,
@@ -5172,6 +5431,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                     || conduct_file.is_some()
                     || nudge_after.is_some()
                     || repos.is_some()
+                    || !label.is_empty()
+                    || !unlabel.is_empty()
                     || retro_edit.is_some()
                     || rotation_edit.is_some();
                 if !other {
@@ -5183,6 +5444,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 &format!("/api/bots/{name}"),
                 json!({"identity":read(identity_file)?,"conduct":read(conduct_file)?,
                     "nudge_after":nudge_after,"repos":repos,"project":project,
+                    "add_labels":label,"remove_labels":unlabel,
                     "retro":retro_edit,"owner_ref":owner_ref,"rotation":rotation_edit,
                     "agent":agent,"backup":backup,"why":why}),
             )?;
@@ -5230,6 +5492,14 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 if b.project != p.trim() {
                     anyhow::bail!("the server did not move the bot; it predates bot projects");
                 }
+            }
+            // A server from before bot labels ignores the fields.
+            if label.iter().any(|l| !b.labels.contains(l))
+                || unlabel
+                    .iter()
+                    .any(|l| !label.contains(l) && b.labels.contains(l))
+            {
+                anyhow::bail!("the server did not apply the label change; it predates bot labels");
             }
             // A server from before bot repos ignores the field.
             if let Some(r) = repos {
@@ -5356,7 +5626,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
         }
         BotCmd::Subscribe {
             name,
+            label,
             project,
+            all,
             all_projects,
             service,
             all_services,
@@ -5386,7 +5658,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 body["service"] = json!(service);
                 body["routine"] = json!(routine);
             } else {
-                body["project"] = json!(subscription_project(project, *all_projects));
+                body["label"] = json!(label.as_ref().or(project.as_ref()));
+                body["all"] = json!(*all || *all_projects);
                 body["ride"] = json!(event_list(ride));
                 body["owned"] = json!(event_list(owned_wake));
             }
@@ -5396,7 +5669,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
         }
         BotCmd::Unsubscribe {
             name,
+            label,
             project,
+            all,
             all_projects,
             service,
             all_services,
@@ -5407,7 +5682,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             let _: Value = c.send(
                 "POST",
                 &format!("/api/bots/{name}/subscriptions/remove"),
-                json!({"project": subscription_project(project, *all_projects),
+                json!({"label": label.as_ref().or(project.as_ref()),
+                    "all": *all || *all_projects,
                     "service": all_or(service, *all_services),
                     "routine": all_or(routine, *all_routines), "why": why}),
             )?;
@@ -5538,8 +5814,57 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             let b: Bot = c.send("POST", &format!("/api/bots/{name}/{action}"), json!({}))?;
             println!("bot {}: {action} ({})", b.name, b.state);
         }
+        BotCmd::Archive { name } | BotCmd::Unarchive { name } => {
+            let action = if matches!(command, BotCmd::Archive { .. }) {
+                "archive"
+            } else {
+                "unarchive"
+            };
+            let r: crate::bot_archive::Change =
+                c.send("POST", &format!("/api/bots/{name}/{action}"), json!({}))?;
+            print_archive(action, &r);
+        }
     }
     Ok(())
+}
+
+/// `axe bot archive` / `unarchive` output: what was turned off or back on.
+fn print_archive(action: &str, r: &crate::bot_archive::Change) {
+    let list = |l: &[String]| {
+        if l.is_empty() {
+            "-".to_string()
+        } else {
+            l.join(", ")
+        }
+    };
+    let archive = action == "archive";
+    println!("bot {}: {action}d", r.bot);
+    if archive {
+        println!("  state       {} -> paused", r.state);
+        if let Some(run) = r.live_run {
+            println!("  live run    {run} killed");
+        }
+        println!("  wakes       {} cancelled", r.wakes);
+        println!("  schedules   paused: {}", list(&r.schedules));
+        println!("  services    stopped: {}", list(&r.services));
+        println!(
+            "  telegram    {}",
+            r.telegram
+                .as_deref()
+                .map_or("-".into(), |s| format!("{s} -> disabled"))
+        );
+    } else {
+        println!("  state       {}", r.state);
+        println!("  wakes       {} queued while archived, dropped", r.wakes);
+        println!("  schedules   resumed: {}", list(&r.schedules));
+        println!("  services    started: {}", list(&r.services));
+        println!(
+            "  telegram    {}",
+            r.telegram
+                .as_deref()
+                .map_or("-".into(), |s| format!("back {s}"))
+        );
+    }
 }
 
 /// `axe project rename` output: rows per table, then the doc store part.
@@ -5844,13 +6169,13 @@ fn run_node(
     cfg: &Config,
     once: bool,
     reconcile_note: Option<&str>,
-    housekeep: Option<config::Housekeep>,
     client: Option<Client>,
     stop: Arc<AtomicBool>,
 ) -> Result<()> {
     // Runs, logins and probes find the node's own harness CLIs
     // first (task 2735); set before any thread starts.
     crate::harness_cli::put_first_on_path(&cfg.cli_dir().join("bin"));
+    config::deprecated::warn(cfg, "axe node");
     // The node owns the runtime registry: a broken `[runtimes] dir`
     // stops it here, not the server or the CLI.
     crate::runtime::Registry::load(cfg).context("runtimes")?;
@@ -5862,23 +6187,19 @@ fn run_node(
     }
     signal_hook::flag::register(signal_hook::consts::SIGUSR1, Arc::clone(&store.draining))?;
     store.start_control(cfg)?;
-    let mode = housekeep.unwrap_or(cfg.dispatcher.housekeep);
     let keeper_client =
         crate::client::Client::at(store.client.base().to_string(), "housekeeper".into());
     let mut dispatcher = crate::dispatch::Dispatcher::new(cfg.clone(), store);
     let keeper = crate::housekeeping::start(
         cfg,
-        mode,
         keeper_client,
         dispatcher.admission(),
         Arc::clone(&stop),
     )?;
     let result = dispatcher.run(once, Arc::clone(&stop));
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
-    if let Some(keeper) = keeper {
-        // Finishes the candidate in progress, so no removal is cut short.
-        let _ = keeper.join();
-    }
+    // Finishes the candidate in progress, so no removal is cut short.
+    let _ = keeper.join();
     result
 }
 
@@ -5930,6 +6251,7 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
         token_path,
         no_auth: open,
         ready: Some(ready_tx),
+        localhost_domain: loopback,
     };
     let server_stop = Arc::new(AtomicBool::new(false));
     let server = {
@@ -5951,7 +6273,15 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
         }
     };
     let url = mono_url(addr);
-    println!("axe mono: portal at {url}");
+    // On loopback with no `[server] domain` the server takes
+    // `localhost:<port>` (`localhost_domain`): the portal is opened there,
+    // so its sign-in cookie, blob (`b.localhost`) and tunnel
+    // (`t-<id>.localhost`) links all share one host.
+    let portal = match (&cfg.server.domain, loopback) {
+        (None, true) => format!("http://localhost:{}", addr.port()),
+        _ => url.clone(),
+    };
+    println!("axe mono: portal at {portal}");
     let client = Client::at(url.clone(), "dispatcher".into());
     if !open {
         // One sign-in for this browser; `axe web login-link` makes more.
@@ -5974,7 +6304,7 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
             print_mono_checklist(client, std::time::Duration::from_secs(15))
         });
     }
-    let node = run_node(&cfg, false, None, None, Some(client), Arc::clone(&stop));
+    let node = run_node(&cfg, false, None, Some(client), Arc::clone(&stop));
     server_stop.store(true, Ordering::SeqCst);
     let served = server
         .join()
@@ -6084,9 +6414,20 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Blob { command } => run_blob(&client(), command)?,
         Cmd::Doc { command } => run_doc(&client(), command)?,
         Cmd::Context {
-            command: ContextCmd::Explain { id, json },
+            command: ContextCmd::Explain { id, bot, json },
         } => {
             let c = client();
+            if let Some(name) = bot {
+                let b: crate::bot::Bot = c.get(&format!("/api/bots/{name}"), &[])?;
+                let res = crate::context::resolve(&c, &crate::context::bot_scopes(&b), &[])?;
+                if *json {
+                    print_json(&res)?;
+                } else {
+                    print!("{}", crate::context::explain(&res));
+                }
+                return Ok(());
+            }
+            let id = id.expect("clap requires an id without --bot");
             let t: db::Task = c.get(&format!("/api/tasks/{id}"), &[])?;
             // The repos' own skills are read from the run workspace when it is
             // on this machine; without a config only the store is consulted.
@@ -6149,7 +6490,19 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Routine { command } => {
             let c = client();
             let value: Value = match command {
-                RoutineCmd::List => c.get("/api/routines", &[])?,
+                RoutineCmd::List { owner, label, repo } => {
+                    let labels = label.join(",");
+                    let mut q: Vec<(&str, &str)> = Vec::new();
+                    if !labels.is_empty() {
+                        q.push(("label", &labels));
+                    }
+                    for (k, v) in [("owner", owner), ("repo", repo)] {
+                        if let Some(v) = v {
+                            q.push((k, v));
+                        }
+                    }
+                    c.get("/api/routines", &q)?
+                }
                 RoutineCmd::Show { id } => c.get(&format!("/api/routines/{id}"), &[])?,
                 RoutineCmd::Add { file, uses } | RoutineCmd::Set { file, uses, .. } => {
                     let mut template: crate::routine::Template =
@@ -6193,6 +6546,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Server { listen, no_auth } => {
             let config_path = config::default_path()?;
             let cfg = Config::load(&config_path)?;
+            config::deprecated::warn(&cfg, "axe server");
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -6204,6 +6558,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     token_path: config::token_path()?,
                     no_auth: *no_auth,
                     ready: None,
+                    localhost_domain: false,
                 },
                 cfg,
                 stop,
@@ -6224,20 +6579,12 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Node {
             once,
             reconcile_note,
-            housekeep,
         } => {
             let cfg = Config::load(&config::default_path()?)?;
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
-            run_node(
-                &cfg,
-                *once,
-                reconcile_note.as_deref(),
-                *housekeep,
-                None,
-                stop,
-            )?;
+            run_node(&cfg, *once, reconcile_note.as_deref(), None, stop)?;
         }
         Cmd::Config => {
             let cfg_path = config::default_path()?;
@@ -6270,6 +6617,19 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 .and_then(|mut f| std::io::Write::write_all(&mut f, config::STARTER.as_bytes()))
                 .with_context(|| format!("write {}", path.display()))?;
             println!("wrote {}", path.display());
+            let rt = Config::parse(config::STARTER)?
+                .runtimes
+                .path()
+                .join("stub/runtime.toml");
+            if !rt.exists() {
+                if let Some(dir) = rt.parent() {
+                    std::fs::create_dir_all(dir)
+                        .with_context(|| format!("create {}", dir.display()))?;
+                }
+                std::fs::write(&rt, config::STARTER_RUNTIME)
+                    .with_context(|| format!("write {}", rt.display()))?;
+                println!("wrote {}", rt.display());
+            }
             println!("first task, with the stub agent (no model):");
             println!("  axe server &");
             println!("  axe task add --project demo --title \"first task\" --agent stub");
@@ -6591,15 +6951,19 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             project,
             label,
             owner,
+            repo,
             all,
             json,
         } => {
+            let labels = label.join(",");
+            let label = (!labels.is_empty()).then_some(labels);
             let mut q: Vec<(&str, &str)> = Vec::new();
             for (k, v) in [
                 ("state", state),
                 ("project", project),
-                ("label", label),
+                ("label", &label),
                 ("owner", owner),
+                ("repo", repo),
             ] {
                 if let Some(v) = v {
                     q.push((k, v));
@@ -7023,21 +7387,11 @@ mod tests {
         for name in ["node", "dispatch"] {
             let cli = Cli::from_arg_matches(
                 &command()
-                    .try_get_matches_from(["axe", name, "--once", "--housekeep=off"])
+                    .try_get_matches_from(["axe", name, "--once"])
                     .unwrap(),
             )
             .unwrap();
-            assert!(
-                matches!(
-                    cli.cmd,
-                    Cmd::Node {
-                        once: true,
-                        housekeep: Some(crate::config::Housekeep::Off),
-                        ..
-                    }
-                ),
-                "{name}"
-            );
+            assert!(matches!(cli.cmd, Cmd::Node { once: true, .. }), "{name}");
         }
     }
 

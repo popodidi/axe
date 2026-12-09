@@ -37,6 +37,7 @@ fn setup() -> (tempfile::TempDir, Connection) {
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
+            labels: Vec::new(),
         };
         bot::create(&mut c, &human(), &b, now()).unwrap();
     }
@@ -395,4 +396,31 @@ fn api_serves_the_aggregate_and_checks_its_parameters() {
             "{bad}: {r:?}"
         );
     }
+}
+
+/// An archived bot (task 3032) leaves Who, the per-bucket split and the
+/// bot filter; the totals keep its interactions, and naming it still works.
+#[test]
+fn archived_bots_leave_who_and_the_filter() {
+    let (_d, mut c) = setup();
+    let t = now();
+    inbound(&mut c, "a", 1, "text", OWNER, t - DAY);
+    inbound(&mut c, "b", 2, "text", OWNER, t - DAY);
+    axe::bot_archive::archive(&mut c, &human(), "b", None).unwrap();
+    let s = attention::stats(&c, &query(t - 7 * DAY, t + 60)).unwrap();
+    assert_eq!(s.total.interactions, 2);
+    assert_eq!(s.bots.keys().collect::<Vec<_>>(), ["a"]);
+    assert_eq!(s.bot_options, ["a"]);
+    for b in &s.series.as_ref().unwrap().buckets {
+        assert!(!b.bots.contains_key("b"), "{:?}", b.bots);
+    }
+    let q = Query {
+        bot: Some("b"),
+        ..query(t - 7 * DAY, t + 60)
+    };
+    let s = attention::stats(&c, &q).unwrap();
+    assert_eq!(s.bots.keys().collect::<Vec<_>>(), ["b"]);
+    axe::bot_archive::unarchive(&mut c, &human(), "b", None).unwrap();
+    let s = attention::stats(&c, &query(t - 7 * DAY, t + 60)).unwrap();
+    assert_eq!(s.bot_options, ["a", "b"]);
 }

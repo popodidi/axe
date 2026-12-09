@@ -7,10 +7,17 @@ Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-node/sr
 
 **Runtimes.** A runtime is a harness plus its logins on the node
 (`runtime.rs`): one login per provider, and a login is never shared between
-runtimes. Claude and Codex hold exactly one login. With `[runtimes] dir`, each `<dir>/<name>/runtime.toml`
-names its `harness`, optionally the `agent` template that drives it
-(default: the harness's built-in agent, `claude` or `codex`; see
-[Configuration](../reference/config.md)), a
+runtimes. Claude and Codex hold exactly one login. A node runs only the
+runtimes in its registry, `[runtimes] dir` (default `runtimes` next to the
+config file, `~/.config/axe/runtimes`): with none, its queued tasks and bot
+wakes wait (the node logs "claims held: no runtime", and `axe setup` shows
+the runtime step to do); a CLI or login on the node host is never picked up
+by itself. Each `<dir>/<name>/runtime.toml`
+names its `harness`, the `agent` template that drives it, or both
+(default agent: the harness's built-in agent, `claude` or `codex`; default
+harness: the agent's; see [Configuration](../reference/config.md)). An agent
+with no harness (a plain command, such as the starter `stub`) is a runtime
+with no login and no probe. Each also takes a
 `login_dir` (the CLI's own default, `~/.claude` or `~/.codex`, is adopted in
 place: the node only sets the harness row's `login_env` variables,
 `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, for any other directory and never
@@ -45,9 +52,8 @@ or needs_login, or its weekly quota reaching 80%, sends the owner one card
 (the ops bot: the channel set with `axe bot channel telegram set BOT --ops`,
 default the oldest connected one; see
 [runtimes from Telegram](../guides/runtimes-from-telegram.md)). The web
-portal's Runtimes view manages them without Telegram
-([runtimes from the portal](../guides/runtimes-from-the-portal.md)). Without `[runtimes]`, every agent the config sets, plus `claude`, is a runtime on the default
-login and always healthy.
+portal's Settings → Runtimes manages them without Telegram
+([runtimes from the portal](../guides/runtimes-from-the-portal.md)).
 
 **Retrying a limited runtime.** A limit or degraded state ends by itself at its
 end time. When the owner knows it is over sooner (a quota the provider
@@ -151,7 +157,7 @@ is kept per provider in `state.json` (`providers`) and reported with the
 runtime (ids and states only).
 
 **OpenCode.** The `opencode` row runs OpenCode 2 (npm `@opencode/cli`,
-verified on 2.4.3: `Harness::package`) as `opencode run --standalone
+verified on 2.4.3: `Harness::cli`) as `opencode run --standalone
 --format json --auto --title axe -s ses_<session> <prompt>`: a private
 server per run, and `-s` creates the session on the first run and resumes it
 after. It takes the provider table (`deepseek`, `openrouter`, `openai`,
@@ -179,7 +185,7 @@ provider (`failure::opencode`). OpenCode keeps sessions in its own database,
 so retention prunes no transcripts for it.
 
 **Pi.** The `pi` row runs Pi (npm `@earendil-works/pi-coding-agent`,
-verified on 1.7.0: `Harness::package`) as `pi --mode json -p --no-approve
+verified on 1.7.0: `Harness::cli`) as `pi --mode json -p --no-approve
 --offline --session-id <session> <prompt>`: `--session-id` creates the
 session on the first run and resumes it after, `--no-approve` ignores
 Pi files in the run folder, and `--offline` skips Pi's startup update check

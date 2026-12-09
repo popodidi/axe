@@ -1,4 +1,23 @@
 {
+  "additive": {
+    "agent": true,
+    "bot": true,
+    "cache": true,
+    "context": true,
+    "day": true,
+    "goal": true,
+    "kind": true,
+    "label": false,
+    "mode": true,
+    "model": true,
+    "outcome": true,
+    "owner": true,
+    "routine": true,
+    "source": true,
+    "wake": true,
+    "week": true,
+    "workload": true
+  },
   "breakdowns": {
     "agent": [
       {
@@ -194,6 +213,44 @@
         "unknown_runs": 2
       }
     ],
+    "label": [
+      {
+        "cache_read": 380,
+        "cache_write": 114,
+        "cost": 11.5,
+        "input": 38,
+        "key": "alpha",
+        "known_runs": 3,
+        "output": 76,
+        "runs": 4,
+        "thinking": 18,
+        "unknown_runs": 1
+      },
+      {
+        "cache_read": 70,
+        "cache_write": 21,
+        "cost": 4.0,
+        "input": 7,
+        "key": "beta",
+        "known_runs": 1,
+        "output": 14,
+        "runs": 2,
+        "thinking": 3,
+        "unknown_runs": 1
+      },
+      {
+        "cache_read": 90,
+        "cache_write": 27,
+        "cost": 16.0,
+        "input": 9,
+        "key": "ops",
+        "known_runs": 1,
+        "output": 18,
+        "runs": 2,
+        "thinking": 4,
+        "unknown_runs": 1
+      }
+    ],
     "mode": [
       {
         "cache_read": 450,
@@ -320,44 +377,6 @@
         "runs": 6,
         "thinking": 21,
         "unknown_runs": 2
-      }
-    ],
-    "project": [
-      {
-        "cache_read": 380,
-        "cache_write": 114,
-        "cost": 11.5,
-        "input": 38,
-        "key": "alpha",
-        "known_runs": 3,
-        "output": 76,
-        "runs": 4,
-        "thinking": 18,
-        "unknown_runs": 1
-      },
-      {
-        "cache_read": 70,
-        "cache_write": 21,
-        "cost": 4.0,
-        "input": 7,
-        "key": "beta",
-        "known_runs": 1,
-        "output": 14,
-        "runs": 2,
-        "thinking": 3,
-        "unknown_runs": 1
-      },
-      {
-        "cache_read": 90,
-        "cache_write": 27,
-        "cost": 16.0,
-        "input": 9,
-        "key": "ops",
-        "known_runs": 1,
-        "output": 18,
-        "runs": 2,
-        "thinking": 4,
-        "unknown_runs": 1
       }
     ],
     "routine": [
@@ -603,8 +622,8 @@
           "model": {
             "m1": 1.0
           },
-          "project": {
-            "alpha": 1.0
+          "owner": {
+            "no bot": 1.0
           },
           "source": {
             "one-off task": 1.0
@@ -649,8 +668,8 @@
             "m1": 2.0,
             "m2": 0.5
           },
-          "project": {
-            "alpha": 2.5
+          "owner": {
+            "no bot": 2.5
           },
           "source": {
             "one-off task": 2.5
@@ -699,9 +718,8 @@
             "m1": 8.0,
             "m2": 4.0
           },
-          "project": {
-            "alpha": 8.0,
-            "beta": 4.0
+          "owner": {
+            "no bot": 12.0
           },
           "source": {
             "one-off task": 4.0,
@@ -746,8 +764,8 @@
           "model": {
             "m1": 16.0
           },
-          "project": {
-            "ops": 16.0
+          "owner": {
+            "axe": 16.0
           },
           "source": {
             "bot": 16.0

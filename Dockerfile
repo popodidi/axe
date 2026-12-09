@@ -1,4 +1,4 @@
-# axe server image: `axe server` with the dashboard embedded (embed-ui).
+# axe server image: `axe server` with the dashboard (web/out) embedded.
 # Built and published by .github/workflows/release.yml on a `v*` tag; the
 # release binary tarball is copied out of this image, so both are one build.
 
@@ -20,7 +20,7 @@ COPY skills/axe ./skills/axe
 COPY --from=web /src/web/out ./web/out
 # The commit `axe --version` reports (build.rs); the context has no `.git`.
 ARG GIT_COMMIT
-RUN AXE_GIT_COMMIT="$GIT_COMMIT" cargo build --release --locked -p axe-os --features embed-ui
+RUN AXE_GIT_COMMIT="$GIT_COMMIT" cargo build --release --locked -p axe-os
 
 FROM debian:bookworm-slim
 # python3 serves maintenance pods that reuse this image (database copies);

@@ -1,19 +1,33 @@
-//! The dashboard, embedded with the `embed-ui` feature and served by
-//! `axe server` at `/`. Build it first: `npm ci && npm run build` in `web/`
-//! writes the static export to `web/out`, which this module embeds.
+//! The dashboard, embedded in the binary and served by `axe server` at `/`.
+//! Build it first: `npm ci && npm run build` in `web/` writes the static
+//! export to `web/out`, which this module embeds. A build without `web/out`
+//! embeds nothing and `/` answers [`NOT_BUILT`].
 
 use std::borrow::Cow;
 
 #[derive(rust_embed::Embed)]
 #[folder = "../../web/out"]
+#[allow_missing = true]
 struct Assets;
 
-/// The dashboard's view paths (`/tasks`, `/bots/<name>`, `web/lib/route.ts`):
-/// each is the dashboard page, which reads the view from the path.
-const VIEWS: [&str; 12] = [
+/// The answer at `/` when this build embeds no dashboard.
+pub const NOT_BUILT: &str =
+    "axe portal not built: run `npm ci && npm run build` in web/, then rebuild axe\n";
+
+/// Whether this build embeds the dashboard (`web/out` existed at build time).
+pub fn built() -> bool {
+    Assets::get("index.html").is_some()
+}
+
+/// The dashboard's view paths (`/tasks`, `/bots/<name>`, `/stats/cost`,
+/// `web/lib/route.ts`), and former views old links still open (`runtimes`,
+/// `cost`, `attention`, `node`): each is the dashboard page, which reads the
+/// view from the path.
+const VIEWS: [&str; 13] = [
     "tasks",
     "routines",
     "services",
+    "tunnels",
     "bots",
     "goals",
     "store",

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use axe::client::Client;
-use axe::config::{Config, Housekeep};
+use axe::config::Config;
 use axe::housekeeping::{Keeper, Rules};
 use serde_json::{json, Value};
 use time::{format_description::well_known::Rfc3339, Duration, OffsetDateTime};
@@ -819,53 +819,22 @@ fn dispatcher_thread_applies_and_stops() {
     let stop = Arc::new(AtomicBool::new(false));
     let client = Client::at(url.clone(), "housekeeper".into());
 
-    let no_logs = config(&workspace, "[housekeeping.logs]\nmax_age = \"off\"\n");
-    let off = axe::housekeeping::start(
-        &no_logs,
-        Housekeep::Off,
-        client.clone(),
-        axe::admission::handle(None),
-        Arc::clone(&stop),
-    )
-    .unwrap();
-    assert!(off.is_none());
-
-    // Off still applies [housekeeping.logs] (on by default), and only that.
+    // The node always applies: logs and worktrees on the first tick.
     let old_log = cfg.log_dir().join("9-1.log");
     aged(&old_log, 10, 40 * DAY);
-    let logs_only = axe::housekeeping::start(
-        &cfg,
-        Housekeep::Off,
-        client.clone(),
-        axe::admission::handle(None),
-        Arc::clone(&stop),
-    )
-    .unwrap()
-    .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while old_log.exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    assert!(!old_log.exists(), "the first tick prunes logs");
-    assert!(wt.exists(), "off leaves worktrees alone");
-    stop.store(true, Ordering::SeqCst);
-    logs_only.join().unwrap();
-    stop.store(false, Ordering::SeqCst);
-
     let handle = axe::housekeeping::start(
         &cfg,
-        Housekeep::Apply,
         client,
         axe::admission::handle(None),
         Arc::clone(&stop),
     )
-    .unwrap()
     .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while wt.exists() && std::time::Instant::now() < deadline {
+    while (wt.exists() || old_log.exists()) && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     assert!(!wt.exists(), "the first tick runs at start");
+    assert!(!old_log.exists(), "the first tick prunes logs");
     stop.store(true, Ordering::SeqCst);
     let started = std::time::Instant::now();
     handle.join().unwrap();
@@ -926,7 +895,8 @@ fn cli_dry_run_prints_decisions() {
     assert!(!cli(&["housekeeping", "--dry-run"], &bad).status.success());
     let bad = format!("{good}[housekeeping.logs]\nmax_size = \"lots\"\n");
     assert!(!cli(&["housekeeping", "--dry-run"], &bad).status.success());
-    let out = cli(&["dispatch", "--housekeep=sometimes"], &good);
+    // `--housekeep` is gone: the node always applies.
+    let out = cli(&["dispatch", "--housekeep=apply"], &good);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
 

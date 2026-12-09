@@ -1371,7 +1371,8 @@ pub fn add_local_days(t: i64, days: i64, tz: Tz) -> i64 {
 struct RunFacts {
     kind: &'static str,
     id: i64,
-    project: String,
+    /// The labels the run's spend counts under ([`run_labels`]).
+    labels: Vec<String>,
     agent: String,
     mode: String,
     ended: i64,
@@ -1395,20 +1396,49 @@ pub fn owner_bot(bot: Option<&str>, task_owner: Option<&str>) -> String {
     }
 }
 
+/// The `label` key of a bot run whose bot has more than one label: its
+/// session mixes them, so its spend belongs to none (as [`MIXED_GOALS`]).
+pub const MULTI_LABEL: &str = "multi-label";
+/// The `label` key of a run with no label.
+pub const UNLABELED: &str = "unlabeled";
+
+/// The labels a run's spend counts under: a task run's are its task's
+/// (its project first; a task with two labels counts in both, tokens not
+/// split), a bot run's its bot's single label, else [`MULTI_LABEL`]; none
+/// is [`UNLABELED`].
+fn run_labels(bot: bool, mut labels: Vec<String>) -> Vec<String> {
+    labels.retain(|l| !l.is_empty());
+    let mut seen = HashSet::new();
+    labels.retain(|l| seen.insert(l.clone()));
+    match labels.len() {
+        0 => vec![UNLABELED.to_owned()],
+        n if bot && n > 1 => vec![MULTI_LABEL.to_owned()],
+        _ => labels,
+    }
+}
+
+fn json_list(s: Option<String>) -> Vec<String> {
+    s.and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
 fn load_runs(conn: &Connection, since: i64, until: i64) -> Result<Vec<RunFacts>> {
     let mut out = Vec::new();
     let mut tasks = conn.prepare(
-        "SELECT r.id, r.project, r.agent, r.mode, r.ended_at, r.task_id, t.owner
+        "SELECT r.id, COALESCE(t.project, r.project), r.agent, r.mode, r.ended_at, r.task_id,
+           t.owner, t.labels
          FROM runs r LEFT JOIN tasks t ON t.id=r.task_id WHERE r.ended_at IS NOT NULL",
     )?;
     let mut rows = tasks.query([])?;
     while let Some(r) = rows.next()? {
         let ended = epoch(&r.get::<_, String>(4)?)?;
         if ended >= since && ended < until {
+            let mut labels = vec![r.get::<_, String>(1)?];
+            labels.extend(json_list(r.get(7)?));
             out.push(RunFacts {
                 kind: "task",
                 id: r.get(0)?,
-                project: r.get(1)?,
+                labels: run_labels(false, labels),
                 agent: r.get(2)?,
                 mode: r.get(3)?,
                 ended,
@@ -1419,7 +1449,7 @@ fn load_runs(conn: &Connection, since: i64, until: i64) -> Result<Vec<RunFacts>>
         }
     }
     let mut bots = conn.prepare(
-        "SELECT r.id, b.project, r.agent, r.mode, r.ended_at, b.name
+        "SELECT r.id, b.labels, r.agent, r.mode, r.ended_at, b.name
          FROM bot_runs r JOIN bots b ON b.id=r.bot_id WHERE r.ended_at IS NOT NULL",
     )?;
     let mut rows = bots.query([])?;
@@ -1430,7 +1460,7 @@ fn load_runs(conn: &Connection, since: i64, until: i64) -> Result<Vec<RunFacts>>
             out.push(RunFacts {
                 kind: "bot",
                 id: r.get(0)?,
-                project: r.get(1)?,
+                labels: run_labels(true, json_list(r.get(1)?)),
                 agent: r.get(2)?,
                 mode: r.get(3)?,
                 ended,
@@ -1744,13 +1774,20 @@ pub fn goal_costs(conn: &Connection, since: i64, until: i64) -> Result<HashMap<S
 
 /// Every dimension the Cost view breaks down by; each is a valid `breakdown`.
 /// `owner` is [`owner_bot`]: each run counted once, under one bot or [`NO_BOT`].
+/// Every one partitions the runs (its rows sum to the total) but `label`
+/// ([`NON_ADDITIVE`]).
 pub const BREAKDOWNS: [&str; 17] = [
-    "owner", "project", "source", "bot", "routine", "workload", "wake", "agent", "model", "mode",
+    "owner", "label", "source", "bot", "routine", "workload", "wake", "agent", "model", "mode",
     "cache", "context", "outcome", "day", "week", "kind", "goal",
 ];
 
+/// Breakdowns whose rows do not sum to the total: a task with two labels
+/// counts in both ([`run_labels`]). The report's `additive` says so per
+/// breakdown, so no view adds them up.
+pub const NON_ADDITIVE: [&str; 1] = ["label"];
+
 /// Splits every series bucket always carries; `breakdown` adds one more.
-const SERIES_SPLITS: [&str; 3] = ["project", "source", "model"];
+const SERIES_SPLITS: [&str; 3] = ["owner", "source", "model"];
 const NOT_A_BOT: &str = "not a bot";
 const NOT_A_ROUTINE: &str = "not a routine";
 const NO_GOAL: &str = "no goal";
@@ -1760,7 +1797,10 @@ const MIXED_GOALS: &str = "mixed goals";
 /// Narrows and shapes a Cost report. The default is the unfiltered report.
 #[derive(Default, Clone, Copy)]
 pub struct CostQuery<'a> {
-    pub project: Option<&'a str>,
+    /// Keeps only runs counted under this label ([`run_labels`]).
+    pub label: Option<&'a str>,
+    /// Keeps only runs attributed to this [`owner_bot`] key.
+    pub owner: Option<&'a str>,
     pub source: Option<&'a str>,
     pub bot: Option<&'a str>,
     pub routine: Option<&'a str>,
@@ -1784,7 +1824,7 @@ impl<'a> CostQuery<'a> {
     /// The filters that compare against one dimension of a run.
     fn dimensions(&self) -> [(&'static str, Option<&'a str>); 7] {
         [
-            ("project", self.project),
+            ("owner", self.owner),
             ("source", self.source),
             ("bot", self.bot),
             ("routine", self.routine),
@@ -1891,9 +1931,8 @@ pub fn cost_stats(
             RunGoal::One(g) => g,
             RunGoal::Mixed(_) => MIXED_GOALS.to_owned(),
         };
-        let dims: [(&'static str, String); 16] = [
+        let dims: [(&'static str, String); 15] = [
             ("owner", run.owner.clone()),
-            ("project", run.project.clone()),
             ("source", source.to_owned()),
             (
                 "bot",
@@ -1928,6 +1967,12 @@ pub fn cost_stats(
                     options.entry(name).or_default().insert(value.to_owned());
                 }
             }
+            options.entry("label").or_default().extend(
+                run.labels
+                    .iter()
+                    .filter(|l| ![MULTI_LABEL, UNLABELED].contains(&l.as_str()))
+                    .cloned(),
+            );
             let names = options.entry("model").or_default();
             names.extend(all_spend.iter().map(|(m, _)| m.clone()));
             if all_spend.is_empty() {
@@ -1938,6 +1983,9 @@ pub fn cost_stats(
             .dimensions()
             .iter()
             .any(|(name, want)| want.is_some() && dim(name) != *want)
+            || query
+                .label
+                .is_some_and(|l| !run.labels.iter().any(|x| x == l))
         {
             continue;
         }
@@ -1988,9 +2036,10 @@ pub fn cost_stats(
             finished.insert(run.task.unwrap_or_default());
             finished_cost += sum.cost;
         }
-        for (group, value) in &dims {
+        let labels = run.labels.iter().map(|l| ("label", l));
+        for (group, value) in dims.iter().map(|(g, v)| (*g, v)).chain(labels) {
             let b = groups
-                .entry(*group)
+                .entry(group)
                 .or_default()
                 .entry(value.clone())
                 .or_default();
@@ -2031,20 +2080,25 @@ pub fn cost_stats(
                 }
             }
             // Fixed splits come first, so a repeated choice cannot count twice.
-            let chosen = query
-                .breakdown
-                .filter(|b| !SERIES_SPLITS.contains(b))
-                .and_then(|b| dims.iter().find(|(group, _)| *group == b))
-                .map(|(group, value)| (*group, value.as_str()));
+            let chosen: Vec<(&str, &str)> = match query.breakdown {
+                Some(b) if SERIES_SPLITS.contains(&b) => Vec::new(),
+                Some("label") => run.labels.iter().map(|l| ("label", l.as_str())).collect(),
+                Some(b) => dims
+                    .iter()
+                    .filter(|(group, _)| *group == b)
+                    .map(|(group, value)| (*group, value.as_str()))
+                    .collect(),
+                None => Vec::new(),
+            };
             for (model, d) in &spend {
                 bucket.totals.spend(d);
                 for (dim, key) in [
-                    ("project", run.project.as_str()),
+                    ("owner", run.owner.as_str()),
                     ("source", source),
                     ("model", model.as_str()),
                 ]
                 .into_iter()
-                .chain(chosen)
+                .chain(chosen.iter().copied())
                 {
                     *bucket
                         .splits
@@ -2110,12 +2164,17 @@ pub fn cost_stats(
             }
         }
     }
+    let additive: BTreeMap<&str, bool> = BREAKDOWNS
+        .iter()
+        .map(|b| (*b, !NON_ADDITIVE.contains(b)))
+        .collect();
     let mut out = json!({
         "since": since,
         "until": until,
         "total": total,
         "token_types": token_types,
         "breakdowns": breakdowns,
+        "additive": additive,
         "coverage": {
             "runs": total.runs,
             "known": total.known_runs,

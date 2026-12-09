@@ -64,6 +64,14 @@ heartbeat_seconds: number, nudge_after_seconds: number, state: string, session_a
  */
 repos: Array<string> | null, 
 /**
+ * What the bot works on (`bots.labels`, in order): its runs get the
+ * docs attached to `label:<l>` for each, an earlier label first
+ * (`context::bot_scopes`). A new bot starts with its project. With
+ * none (every label removed, or a server that predates bot labels),
+ * its project stands in.
+ */
+labels?: Array<string>, 
+/**
  * The bot's retro card settings (`bots.retro`): the stored ones, else
  * the defaults. `None` from servers that predate per-bot retros.
  */
@@ -106,7 +114,17 @@ attention: boolean,
  * name, so a rename keeps them and the agent session that lives in them.
  * `None` from servers that predate renames: the name.
  */
-home: string | null, };
+home: string | null, 
+/**
+ * Derived: archived ([`crate::bot_archive`]): hidden from lists, no
+ * runs, schedules, services or Telegram until unarchived. Kept as the
+ * latest `archive`/`unarchive` event, so it needs no column.
+ */
+archived: boolean, 
+/**
+ * Derived: when it was archived, while it is.
+ */
+archived_at: string | null, };
 
 export type RetroConfig = { 
 /**
@@ -316,6 +334,11 @@ use?: Array<string>, };
 
 export type Goal = { id: number, name: string, project: string, state: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
 /**
+ * What the goal is about (`goals.labels`, in order); a new goal starts
+ * with its project. Empty from servers that predate goal labels.
+ */
+labels?: Array<string>, 
+/**
  * Attached bot names.
  */
 bots: Array<string>, 
@@ -370,6 +393,11 @@ export type GoalDetail = { tasks: Array<GoalTask>, trajectory: Array<GoalEvent>,
  */
 next_wake: string | null, id: number, name: string, project: string, state: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
 /**
+ * What the goal is about (`goals.labels`, in order); a new goal starts
+ * with its project. Empty from servers that predate goal labels.
+ */
+labels?: Array<string>, 
+/**
  * Attached bot names.
  */
 bots: Array<string>, 
@@ -384,11 +412,27 @@ budget?: Budget,
  */
 idle_since?: string, };
 
-export type Service = { bot: string, 
+export type Service = { 
 /**
- * The bot's folder key (`Bot::home`): where its run folder and logs are.
+ * The owning bot; empty when no bot owns it.
  */
-home: string, name: string, enabled: boolean, 
+bot: string, 
+/**
+ * The owning bot's folder key (`Bot::home`): where its run folder is;
+ * empty when no bot owns it.
+ */
+home: string, 
+/**
+ * The owner of a service no bot owns (`human` or another person); not
+ * set when a bot owns it (see `bot`) or nobody does. [`Self::owner`]
+ * reads both. Not sent for a bot's service, so a node from before
+ * service owners still reads it.
+ */
+owner?: string, 
+/**
+ * Unique on the server.
+ */
+name: string, enabled: boolean, 
 /**
  * Empty (`state` "") until a node reported it.
  */
@@ -404,12 +448,18 @@ tunnel_id?: string,
  */
 tunnel_url?: string, 
 /**
+ * What the service is about (`services.labels`, in order); `service
+ * set --label/--unlabel` changes them. Not sent when empty, so a node
+ * from before service labels still reads an unlabelled service.
+ */
+labels?: Array<string>, 
+/**
  * A shell command (`sh -c`).
  */
 command: string, 
 /**
- * Where it runs: absolute, or relative to the bot's run folder (the
- * default).
+ * Where it runs: absolute, or relative to its default folder (the
+ * owning bot's run folder, else `<run_root>/service-<name>/`).
  */
 cwd?: string, env?: { [key in string]: string }, 
 /**
@@ -535,6 +585,12 @@ requests: number,
  */
 last_at?: string, last_status?: number, };
 
+export type TunnelRequest = { at: string, method: string, path: string, status: number, bytes_in: number, bytes_out: number, duration_ms: number, 
+/**
+ * How the browser got in: `owner` (the portal hand-off).
+ */
+who: string, client_ip: string, websocket: boolean, };
+
 export type ServerVersion = { 
 /**
  * What `axe --version` prints: the crate version, plus the short commit
@@ -600,7 +656,8 @@ cli_version: string | null, };
 
 export type NodeRuns = { 
 /**
- * Task runs (agent sessions and routine pre-checks) per project.
+ * Task runs (agent sessions and routine pre-checks) per task owner
+ * (`unowned` for none; nodes before owner admission: per project).
  */
 task: { [key in string]: number }, 
 /**

@@ -247,3 +247,8 @@
 .channel[data-state="error"] {
   color: var(--status-danger);
 }
+
+/* Archived bots, shown on the list's "Archived (N)" toggle: dimmed. */
+.botTable tr[data-archived] {
+  color: var(--text-secondary);
+}

@@ -85,19 +85,19 @@ for (const name of ["dark", "light"])
       await mockDesk(page);
       // Desktop widths keep the detail pane open beside the list.
       const detail = width > 760 ? "&task=3" : "";
-      await page.goto(`${base}&view=tasks&project=atlas&state=all${detail}`);
+      await page.goto(`${base}&view=tasks&label=atlas&state=all${detail}`);
       await expect(page.locator(listRows)).toHaveCount(4);
       if (detail)
         await expect(
           page.getByRole("heading", { name: "Outcome" }),
         ).toBeVisible();
-      await expectReadableFilters(page, 3);
-      await page.goto(`${base}&project=atlas&view=stats`);
-      // The report has its own filters (project, period, task type, group
-      // by), no search.
+      await expectReadableFilters(page, 4);
+      await page.goto(`${base}&label=atlas&view=stats`);
+      // The report has its own filters (owner, label, period, task type,
+      // group by), no search.
       await expect(page.getByLabel("Search tasks")).toHaveCount(0);
       await expect(page.getByLabel("Date range")).toBeVisible();
-      await expectReadableFilters(page, 4);
+      await expectReadableFilters(page, 5);
     });
 test("filters work from the keyboard at phone width and reset to All", async ({
   page,
@@ -108,15 +108,18 @@ test("filters work from the keyboard at phone width and reset to All", async ({
   await expect(page.locator(listRows)).toHaveCount(8);
   await page.getByLabel("Search tasks").focus();
   await page.keyboard.press("Tab");
-  const project = page.getByLabel("project", { exact: true });
-  await expect(project).toBeFocused();
-  await expect(project).toHaveCSS("outline-style", "solid");
+  // Owner comes first, then Label.
+  await expect(page.getByLabel("owner", { exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  const label = page.getByLabel("label", { exact: true });
+  await expect(label).toBeFocused();
+  await expect(label).toHaveCSS("outline-style", "solid");
   // The visible caption labels the select.
   await expect(
-    page.locator("[data-caption]", { hasText: "project" }),
+    page.locator("[data-caption]", { hasText: "label" }),
   ).toBeVisible();
   for (const [label, value, rows] of [
-    ["project", "atlas", 4],
+    ["label", "atlas", 4],
     ["state", "blocked", 0],
     ["state", "escalated", 1],
   ] as const) {
@@ -127,13 +130,13 @@ test("filters work from the keyboard at phone width and reset to All", async ({
   }
   await choose(page.getByLabel("Sort", { exact: true }), "oldest");
   await expect(page).toHaveURL(/sort=oldest/);
-  await expectReadableFilters(page, 3);
-  for (const label of ["project", "state"]) {
+  await expectReadableFilters(page, 4);
+  for (const label of ["label", "state"]) {
     await choose(page.getByLabel(label, { exact: true }), "");
-    if (label === "project") await expect(page).not.toHaveURL(/project=/);
+    if (label === "label") await expect(page).not.toHaveURL(/label=/);
     else await expect(page).toHaveURL(/state=all/);
   }
-  await expect(page.getByLabel("project", { exact: true })).toHaveAttribute("data-value", "");
+  await expect(page.getByLabel("label", { exact: true })).toHaveAttribute("data-value", "");
   await expect(page.locator(listRows)).toHaveCount(8);
 });
 test("panes, panels, and inset surfaces keep compact gutters", async ({
@@ -202,7 +205,7 @@ for (const name of ["dark", "light"])
       await page.setViewportSize({ width, height });
       await theme(page, name);
       await mockDesk(page);
-      await page.goto(`${base}&view=tasks&project=atlas&state=all&task=3`);
+      await page.goto(`${base}&view=tasks&label=atlas&state=all&task=3`);
       await expect(page.getByRole("heading", { name: "Outcome" })).toBeVisible();
       const pad = () =>
         page
@@ -227,7 +230,7 @@ for (const name of ["dark", "light"])
             ))!,
           );
           expect(await pad()).toBe("12px 16px 16px");
-          await expectReadableFilters(page, 3);
+          await expectReadableFilters(page, 4);
         }
       }
     });

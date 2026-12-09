@@ -37,8 +37,10 @@ import {
   type MessageMeta,
   type Wake,
   asRun,
+  botLabels,
   botHold,
   botStatus,
+  visibleBots,
   poolSummary,
   botTabs,
   profileHistory,
@@ -84,9 +86,10 @@ function lastMessages(messages: MessageMeta[]) {
     messages.filter((m) => m.direction === d).at(-1)?.at ?? null;
   return { in: last("in"), out: last("out") };
 }
-function Status({ bot }: { bot: Pick<BotSummary, "state" | "attention"> }) {
+function Status({ bot }: { bot: Pick<BotSummary, "state" | "attention" | "archived"> }) {
+  const tone = bot.archived ? "neutral" : bot.attention ? "bad" : bot.state === "paused" ? "warn" : "ok";
   return (
-    <StateBadge tone={bot.attention ? "bad" : bot.state === "paused" ? "warn" : "ok"}>
+    <StateBadge tone={tone}>
       {botStatus(bot)}
     </StateBadge>
   );
@@ -156,15 +159,18 @@ export function BotList({
   onOpenRuntimes: () => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const selected = params.get("bot");
   const q = (params.get("q") || "").toLowerCase();
-  const filtered = bots?.filter(
+  const archived = (bots ?? []).filter((b) => b.archived).length;
+  const filtered = (bots && visibleBots(bots, showArchived))?.filter(
     (b) =>
-      (!params.get("project") || b.project === params.get("project")) &&
-      `${b.name} ${b.project} ${b.agent}`.toLowerCase().includes(q),
+      (!params.get("label") || botLabels(b).includes(params.get("label")!)) &&
+      `${b.name} ${botLabels(b).join(" ")} ${b.agent}`.toLowerCase().includes(q),
   );
-  const projects = Array.from(new Set((bots ?? []).map((b) => b.project))).sort();
-  if (params.get("project")) projects.unshift(params.get("project")!);
+  // A new bot's first label: the filtered label, then the others in use.
+  const labels = Array.from(new Set(visibleBots(bots ?? [], false).flatMap(botLabels))).sort();
+  if (params.get("label")) labels.unshift(params.get("label")!);
   return (
     <div className={styles.stack}>
       {error && (
@@ -173,7 +179,7 @@ export function BotList({
       {adding && (
         <NewBot
           base={base}
-          projects={Array.from(new Set(projects))}
+          projects={Array.from(new Set(labels))}
           onClose={() => setAdding(false)}
           onCreated={(name) => {
             setAdding(false);
@@ -190,6 +196,15 @@ export function BotList({
             label="Bots"
             meta={poolSummary(admission) || undefined}
           >
+            {archived > 0 && (
+              <Button
+                variant="ghost"
+                aria-pressed={showArchived}
+                onClick={() => setShowArchived((v) => !v)}
+              >
+                {showArchived ? "Hide archived" : `Archived (${archived})`}
+              </Button>
+            )}
             {!adding && <Button onClick={() => setAdding(true)}>New bot</Button>}
           </PanelHead>
           {botHold(admission) && (
@@ -222,6 +237,7 @@ export function BotList({
                     key={b.name}
                     id={"bot-" + b.name}
                     data-interactive=""
+                    data-archived={b.archived ? "" : undefined}
                     aria-selected={b.name === selected}
                     onClick={(e) => onOpen(b.name, e.detail === 0)}
                   >
@@ -236,9 +252,9 @@ export function BotList({
                       </button>
                       <div
                         className={cx(styles.sub, styles.line)}
-                        title={`${b.project} · ${b.agent}`}
+                        title={`${botLabels(b).join(", ") || "-"} · ${b.agent}`}
                       >
-                        {b.project} · {b.agent}
+                        {botLabels(b).join(", ") || "-"} · {b.agent}
                       </div>
                       {b.telegram && (
                         <div className={styles.line}>
@@ -304,7 +320,7 @@ export function BotList({
           </Table>
           {!filtered?.length && (
             <ListEmpty
-              total={bots.length}
+              total={visibleBots(bots, showArchived).length}
               noun="bots"
               empty="No bots yet"
               onClear={onClearFilters}
@@ -391,7 +407,7 @@ export function BotPane({
         <>
           <Facts
             items={[
-              { label: "Project", value: d.bot.project },
+              { label: "Labels", value: botLabels(d.bot).join(", ") || "-" },
               { label: "Agent", value: d.bot.agent },
               { label: "Live run", value: d.bot.live_run ? `#${d.bot.live_run}` : "Idle" },
               { label: "Next wake", value: `${when(d.bot.next_wake)} · ${d.bot.queued} queued` },

@@ -20,20 +20,57 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 
 | Command | What it does |
 |---|---|
-| `axe bot add --file bot.json` | Create a bot: `name`, `project`, `agent`, `identity`, `conduct` |
+| `axe bot add --file bot.json` | Create a bot: `name`, `project`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; the project is always its first label) |
 | `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later) |
 | `axe bot inbox NAME` / `axe bot wake rm ID` / `axe bot wake set ID --in 4h` | List its queued wakes, cancel one, change one's time or `--note` |
 | `axe bot inbox --take --hook pre-tool --format codex` | Run by a live run's hooks, never by hand: `--hook pre-tool`, `post-tool` or `stop`, `--format claude` (default), `codex`, `agy` (Antigravity) or `text` (the message alone, for the OpenCode plugin and the Pi extension); delivers new owner messages mid-run (see below) |
 | `axe bot schedule add SCHEDULE --bot NAME --cron … --objective … --why …` | A recurring wake |
 | `axe bot wake NAME --now --note TEXT --use codex:gpt-5:high` / `axe bot schedule set SCHEDULE --bot NAME --use … --why …` | Run that wake (or each firing) on a harness, model and effort; it lifts the bot's primary for that run, and the bot's rule entries follow as fallbacks (`--no-use` on `set` clears it) |
-| `axe bot subscribe NAME --why …` / `axe bot watch ID --bot NAME --why …` | Wake on task, service or routine events, or on one task |
+| `axe bot subscribe NAME --why …` / `axe bot watch ID --bot NAME --why …` | Wake on task, service or routine events, or on one task: `--label L` follows the tasks, routines and services carrying label `L` (a task's project counts as one of its labels; `--project` is a deprecated alias), `--all` everything, `--service NAME` / `--routine ID` one (`--all-services`, `--all-routines`) |
 | `axe bot show NAME` / `axe bot log NAME` / `axe bot show NAME --notes` | State, history, notebook |
 | `axe bot board show` | What the owner should see (`--bot NAME`) |
 | `axe bot set NAME --notes-file F --why …` | Replace its notebook (12 KiB cap; over it is refused; `--notes-file -` reads stdin) |
 | `axe bot notes archive --bot NAME --file F` | Append done history to its notes archive, the store doc `bots/NAME/notes-archive.md` |
-| `axe bot set NAME …` | Change identity, conduct, repos, runtime or session rotation (with `--why`) |
+| `axe bot set NAME …` | Change identity, conduct, repos, labels (`--label`, `--unlabel`), runtime or session rotation (with `--why`) |
 | `axe bot pause` / `resume` / `stop` | Control its runs (Telegram `/cancel` aborts the live run and keeps queued messages; an automatic pause alert has a *Resume* button; a bot pauses after 3 failed runs in a row, and when all 3 failed with the same CLI error the alert quotes that error in plain words instead of pointing at `axe bot log`) |
 | `axe bot reset NAME` | Operator only: clear its agent session so the next run starts fresh |
+| `axe bot archive NAME` / `axe bot unarchive NAME` | Retire a bot you no longer use, keeping all its data (runs, messages, notes, board, declarations); also *Archive* in the portal's bot Settings. See [Archiving a bot](#archiving-a-bot) |
+| `axe bot list --all` | Include archived bots (hidden by default) |
+| `axe bot list --label web --label ops --repo axe` | Only bots with every label (repeat `--label`) and, with `--repo`, working in that repo |
+| `axe context explain --bot NAME` | What its runs get from the doc store and why: its repos, `owner:bot:NAME`, its labels in order, `global` |
+
+## Board lines and task events
+
+Nobody tags a task for a bot's board. When a task event (a subscribed or
+followed wake, or a `new` or `done` ride-along) reaches a bot, the wake marks
+it with the bot's open board lines whose ref the task cites, for example
+`#2992 axe-os new: Build P1b -> board item 436 (doc:harvis/docs/x.md)`;
+ride-alongs list these as `board:` lines. A task cites its own id, the tasks
+it is blocked by, its goal, and the task numbers, goal and doc paths or page
+links in its title and spec. The bot updates the marked lines in the same run.
+Rules: `crates/axe-core/src/task_refs.rs`.
+
+## Archiving a bot
+
+`axe bot archive NAME` retires a bot without deleting anything. In one step
+it kills the live run, cancels its queued wakes, pauses the bot (no wake
+starts a run), pauses its enabled schedules, stops its enabled services and
+disables its Telegram channel (the token, chats and routing stay stored).
+While archived, `resume`, `wake`, `service start` and turning its channel back
+on are refused with a pointer to `unarchive`.
+
+An archived bot is hidden from `axe bot list` (which says how many are
+hidden; `--all` shows them as `archived`), the portal's Bots view (its
+*Archived (N)* toggle shows them), the project filter, and Attention's Who
+and bot filter (the totals keep its interactions). An escalation card goes to
+another bot of the project first.
+
+`axe bot unarchive NAME` turns back on only what archiving turned off and
+is still off: the bot is active again only if it was active before, and only
+the schedules, services and channel that archive stopped come back. Wakes
+queued while it was archived (task events of its subscriptions) are dropped,
+so it does not wake on a backlog. Both steps are `archive` / `unarchive`
+events in `axe bot log`. There is no hard delete.
 
 ## Notes and fresh sessions
 
@@ -54,8 +91,10 @@ Owner messages that arrive while a run is live reach it through hooks the
 node installs for Claude Code, Codex, OpenCode, Pi and Antigravity runs
 (OpenCode through a plugin the node writes for each run, loaded from inline
 config; Pi through an extension loaded with `-e`; Antigravity through
-`.agents/hooks.json` in the bot's run folder). A message is waiting about 1
-second after the last one of a burst for a new run; a hook takes it at once.
+`.agents/hooks.json` in the bot's run folder). A message starts a new run
+about 0.5 seconds after the last one of a burst in its chat (at most 15
+seconds after the burst's first), so forwarded messages, a media group or a
+quick edit land in one run; a hook takes it at once.
 If one is waiting when the model calls a tool, that call is denied with the
 message as the reason (every call of a parallel batch is denied, and the
 message is delivered once). One that arrives while a tool runs or the model
@@ -83,11 +122,11 @@ and its open [tunnels](tunnel.md)), wakes, runs, events and stats, read-only,
 and a Settings tab for its basics and its Telegram channel; the portal also
 creates bots ([Bots and Telegram from the portal](../guides/bots-from-the-portal.md)).
 Links to the web portal in Telegram (command replies, goal and task links
-on the board pin, a form's task) appear only with the channel option
-`web_links` on (`axe bot channel telegram set BOT --web-links on`, see
-[Telegram](../guides/telegram.md)); off, the default, none do. Blob links
-and sealed form buttons are not portal links. One gate:
-`Gateway::start_channel` in `crates/axe-telegram/src/telegram.rs`.
+on the board pin, a form's task, `/web`) appear only when the control plane
+is on: `[server] domain` set ([configuration](../reference/config.md));
+without it none do. Blob links and sealed form buttons are not portal
+links. One gate: the gateway's portal URL (`Gateway::new` in
+`crates/axe-telegram/src/telegram.rs`).
 While a bot works on an accepted owner message the chat shows Telegram's
 `typing` status, and the owner's private chat also shows a status line
 while the run that message woke is live, until the bot's next message
@@ -113,7 +152,14 @@ only. See `TgBot::accepted` and `typing_loop` in
 `crates/axe-telegram/src/telegram.rs`.
 
 The bot protocol (runs, wakes, memory, authority, Telegram) is built in;
-bundles in the [store](store.md) only add opinions.
+bundles in the [store](store.md) only add opinions. It mentions only what the
+bot has: the Telegram sections when the bot has an active Telegram channel,
+retro feedback when its retro is also on, portal, doc, blob and sign-in links
+when the server has `[server] domain`, and tunnels when they are on. The node
+learns the server's side when it registers, and the bot's Telegram channel on
+each run's claim. The system prompt ends the protocol with an environment
+line, `Portal links: on (<portal URL>)` or `Portal links: off (no domain)`;
+a task's `AGENTS.md` carries the same line.
 
 ## Example
 

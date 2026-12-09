@@ -8,12 +8,12 @@ description: "The server, CLI, node and dashboard, and how the node selects, run
 | Server | Sole owner of the database; HTTP API, change stream, routine and schedule ticks, Telegram gateway | `server.rs`, `db.rs` |
 | CLI | HTTP client; rides out a server restart by retrying with one request id per write, so a write is applied once | `cli.rs`, `client.rs` |
 | Node | Holds a lease on the server, claims ready work, supervises agent processes, relays their logs | `dispatch.rs`, `remote.rs`, `agent_proc.rs` |
-| Dashboard | Next.js UI over the GET API, read-only but for the control plane: runtimes ([runtimes from the portal](../guides/runtimes-from-the-portal.md)), bots and their Telegram channels ([bots from the portal](../guides/bots-from-the-portal.md)), and the setup checklist with its start panel ([what to set up next](../guides/progressive-setup.md)); a browser's visible tabs share one change stream, hidden tabs hold none and catch up when shown | `web/`, `web/lib/shared-stream.ts` |
+| Dashboard | Next.js UI over the GET API, read-only but for the control plane: runtimes ([runtimes from the portal](../guides/runtimes-from-the-portal.md)), bots and their Telegram channels ([bots from the portal](../guides/bots-from-the-portal.md)), and the setup checklist in Settings ([what to set up next](../guides/progressive-setup.md)); a browser's visible tabs share one change stream, hidden tabs hold none and catch up when shown | `web/`, `web/lib/shared-stream.ts` |
 
 Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-node/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
 
-**Node.** `axe node` (formerly the dispatcher; `axe dispatch` still works,
-and the config section may be `[dispatcher]` or `[node]`) is the server's
+**Node.** `axe node` (formerly the dispatcher; `axe dispatch` still works)
+is the server's
 worker on one machine. Wire names keep `dispatcher` (the event actor,
 `/api/dispatcher/*`, `dispatch:` claims, `dispatcher.key`) so an older
 server or node keeps working with a newer one. One node at a time holds a
@@ -51,8 +51,7 @@ owner; a bot sees only rules that name it. A `use` entry's model may be
 `provider/model`, which runs only on a runtime with that provider's login
 (see [Runtimes](runtimes.md)). The node imports the config's
 deprecated `[defaults]`/`[[rule]]` agent lists once
-(`Config::rules_to_import`; with `[runtimes]`, against the registry's
-runtimes). A node whose agent lists stored rules cannot express (two agent
+(`Config::rules_to_import_with`, against the registry's runtimes). A node whose agent lists stored rules cannot express (two agent
 templates on one harness, `strategy = "round_robin"`) refuses to start and
 names the fix: drop `agents`/`strategy` and pick with `axe rule add`.
 
@@ -77,7 +76,12 @@ or `--for`) is refunded too, so a task that waits daily never reaches
 optional resource gate is open, and no admission hold is set
 (`admission.rs`). Bots have their own pool and are held only at the resource
 gate's hard floor, so a full task queue never delays a bot's reply. Waiting
-tasks stay `pending` and spend nothing. `axe admission show`, `axe task show` and
+tasks stay `pending` and spend nothing. Each claim takes one owner's oldest
+ready task: the owner with the fewest tasks in progress goes first, ties to
+the oldest ready task, so one owner's backlog never holds back another's;
+tasks with no owner share one first-in-first-out queue (`db::ready_heads`).
+Its run limits come from the node's `[[rule]]` matching the task's labels
+and owner. `axe admission show`, `axe task show` and
 `axe task list` show why; a pause or hold lasting past `[server]
 pause_wake_seconds` (10 min) wakes the owning bot of each ready task once per
 episode, naming the cause (`server.rs` `watch_pause`). A draining node reports
@@ -88,11 +92,12 @@ pause and wakes no bot.
 **Node observability.** The node samples CPU (cores in use of its capacity:
 a cgroup CPU limit, as in a pod, else the host's cores), memory (used of a
 cgroup memory limit when set, else of the host total), load, the run
-volume's free disk and its running runs by kind (task runs per project, bot
+volume's free disk and its running runs by kind (task runs per task owner, bot
 runs per bot, services and scheduled service runs per bot) and sends them
 with its admission report; the server keeps raw samples and 5-minute rollups,
-pruned hourly (`[node_metrics]`, `node_metrics.rs`). The web Node view
-shows CPU in cores and memory and disk used in GiB and charts them in the viewer's local time (`GET /api/node/metrics`), then the runtimes and, with tunnels on, the open [tunnels](../primitives/tunnel.md); the Telegram owner command `/node`
+pruned hourly (`[node_metrics]`, `node_metrics.rs`). Sampling is always on;
+`sample_seconds` (default 15) sets its interval and `0` is refused. The web Stats › Node tab
+shows CPU in cores and memory and disk used in GiB and charts them in the viewer's local time (`GET /api/node/metrics`), then the runtimes (open [tunnels](../primitives/tunnel.md) have their own Tunnels view); the Telegram owner command `/node`
 shows the latest sample.
 
 **Rollouts.** SIGUSR1 starts a bounded drain: nothing new is admitted, and

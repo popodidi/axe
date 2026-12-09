@@ -1,10 +1,13 @@
 import type { ChannelBadge } from "./channels";
 import type { Run } from "./model";
+import { labelsOf } from "./scope";
 // Read shapes of the axe bot API (crates/axe-core/src/bot.rs). Message text is never
 // read: wakes come back redacted and `activity` is metadata only.
 export type BotSummary = {
   name: string;
   project: string;
+  /** What the bot works on (`bots.labels`); absent from older servers. */
+  labels?: string[];
   agent: string;
   state: string;
   /** Paused by repeated failures: needs the owner. */
@@ -16,6 +19,9 @@ export type BotSummary = {
   last_run_end: string | null;
   /** The bot's Telegram channel for the list badge; absent from older servers. */
   telegram?: ChannelBadge;
+  /** Archived (task 3032): hidden from lists unless asked; absent from older servers. */
+  archived?: boolean;
+  archived_at?: string | null;
 };
 export type Bot = BotSummary & {
   id: number;
@@ -117,9 +123,45 @@ export const BOT_READ_LIMIT = 1000;
 // The board is first: what the owner should see about the bot
 // (crates/axe-core/src/board.rs), the same model a Telegram pin renders.
 export const botTabs = ["board", "profile", "wakes", "runs", "events", "stats", "settings"];
-export function botStatus(b: Pick<BotSummary, "state" | "attention">) {
+export function botStatus(b: Pick<BotSummary, "state" | "attention" | "archived">) {
+  if (b.archived) return "Archived";
   return b.attention ? "Needs attention" : b.state === "paused" ? "Paused" : "Active";
 }
+/** The bots a list shows: archived ones only when asked (task 3032). */
+export function visibleBots<T extends Pick<BotSummary, "archived">>(bots: T[], archived: boolean) {
+  return bots.filter((b) => archived || !b.archived);
+}
+/** What `POST /api/bots/<name>/archive` or `/unarchive` turned off or back on (`bot_archive::Change`). */
+export type ArchiveChange = {
+  bot: string;
+  state: string;
+  live_run?: number;
+  wakes: number;
+  schedules: string[];
+  services: string[];
+  telegram?: string;
+};
+/** One line on what an archive or unarchive did, for the settings card. */
+export function archiveSummary(action: "archive" | "unarchive", c: ArchiveChange) {
+  const parts: string[] = [];
+  const list = (l: string[]) => l.join(", ");
+  if (action === "archive") {
+    if (c.live_run) parts.push(`live run #${c.live_run} stopped`);
+    if (c.wakes) parts.push(`${c.wakes} queued wake${c.wakes === 1 ? "" : "s"} cancelled`);
+    if (c.schedules.length) parts.push(`schedules paused: ${list(c.schedules)}`);
+    if (c.services.length) parts.push(`services stopped: ${list(c.services)}`);
+    if (c.telegram) parts.push("Telegram disabled");
+    return `Archived${parts.length ? ": " + parts.join("; ") : ""}.`;
+  }
+  parts.push(c.state === "active" ? "active again" : "still paused");
+  if (c.schedules.length) parts.push(`schedules resumed: ${list(c.schedules)}`);
+  if (c.services.length) parts.push(`services started: ${list(c.services)}`);
+  if (c.telegram) parts.push("Telegram back on");
+  return `Unarchived: ${parts.join("; ")}.`;
+}
+/** A bot's labels, its project standing in on servers before bot labels. */
+export const botLabels = (b: Pick<BotSummary, "labels" | "project">) =>
+  b.labels?.length ? labelsOf(b.labels) : labelsOf([], b.project);
 /** A bot run in the task-run shape, so `RunList` renders it unchanged. */
 export function asRun(
   r: BotRun,

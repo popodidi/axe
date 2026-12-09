@@ -1,5 +1,5 @@
 import { addDays, daysBetween, parseLocalDate, startOfDay } from "./local-time";
-import { type Event, type Run, type Task, matchesTask } from "./model";
+import { type Event, type Run, type Task, matchesTask, taskScope } from "./model";
 /** The run fields Stats reads; `/api/stats/history` returns only these. */
 export type StatsRun = Pick<
   Run,
@@ -187,10 +187,16 @@ export function histogram(values: (number | null)[], metric: Metric) {
     ).length,
   }));
 }
-export function breakdown(rows: TaskMetric[], key: (r: TaskMetric) => string) {
-  const labels = [...new Set(rows.map(key))].sort();
+/** Groups `rows` by `key`; a key returning several values puts the row in
+ * each of their groups (labels), so those groups overlap. */
+export function breakdown(
+  rows: TaskMetric[],
+  key: (r: TaskMetric) => string | string[],
+) {
+  const keys = (r: TaskMetric) => [key(r)].flat();
+  const labels = [...new Set(rows.flatMap(keys))].sort();
   return labels.map((label) => {
-    const members = rows.filter((r) => key(r) === label);
+    const members = rows.filter((r) => keys(r).includes(label));
     return {
       label,
       tasks: members.length,
@@ -422,7 +428,8 @@ export function calculateStats(
         ? 0
         : types.unknown + openTypes.unknown + unknownCompletionTypes.unknown,
     taskTypes: breakdown(rows, (r) => typeLabels[r.type]),
-    projects: breakdown(rows, (r) => r.task.project),
+    // A task counts under each of its labels (its project first).
+    labels: breakdown(rows, (r) => taskScope(r.task).labels),
     agents: breakdown(rows, (r) => r.agents),
     total: breakdown(rows, () => scopeLabels[scope]),
   };

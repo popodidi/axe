@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { canonical, navigate, routeParams, routeUrl, views } from "../lib/route";
+import { canonical, navigate, routeParams, routeUrl, statsTab, statsTabs, views } from "../lib/route";
 import { tabTitle } from "../lib/doc-title";
 import Markdown from "./markdown";
 import styles from "./dashboard.module.css";
@@ -45,25 +45,36 @@ import {
   RoutineBacklink,
   RoutineList,
   RoutinePane,
+  routineScope,
   routineStatuses,
   useRoutines,
 } from "../components/dashboard/routines";
 import { Node } from "../components/dashboard/node";
-import { Runtimes } from "../components/dashboard/runtimes";
 import { Settings } from "../components/dashboard/settings";
-import { SetupPrompt, StartPanel } from "../components/dashboard/start-panel";
-import { runtimeMissing, runtimeWaitAction, runtimeWaitText, startPanelDismissed, useSetup } from "../lib/setup";
+import { SettingsHint, SetupPrompt } from "../components/dashboard/start-panel";
+import {
+  HINT_SEEN,
+  runtimeMissing,
+  runtimeWaitAction,
+  runtimeWaitText,
+  settingsHintSeen,
+  settingsHintShown,
+  useSetup,
+} from "../lib/setup";
 import { ServiceList, ServicePane, useServices } from "../components/dashboard/services";
-import { serviceStates } from "../lib/services";
+import { TunnelList, TunnelPane, useTunnels } from "../components/dashboard/tunnels";
+import { serviceScope, serviceStates } from "../lib/services";
+import { scopeChoices, scopeOf, type Scope } from "../lib/scope";
 import { Cost } from "../components/dashboard/cost";
 import { Attention } from "../components/dashboard/attention";
 import { Stats } from "../components/dashboard/stats";
 import { ClusterList } from "../components/dashboard/cluster-list";
 import { clusterIds } from "../lib/scatter-cluster";
 import { BotList, BotPane, useBots } from "../components/dashboard/bots";
+import { botLabels, visibleBots } from "../lib/bots";
 import { GoalList, GoalPane, useGoals } from "../components/dashboard/goals";
 import { Facts, PaneHeader } from "../components/dashboard/side-pane";
-import { goalStateFilters } from "../lib/goals";
+import { goalScope, goalStateFilters } from "../lib/goals";
 import { Dependencies } from "../components/dashboard/dependencies";
 import {
   DetailResizer,
@@ -80,6 +91,7 @@ import {
   type Run,
   states,
   selectTasks,
+  taskScope,
   taskSort,
   taskSortColumns,
   selectArtifacts,
@@ -99,23 +111,35 @@ const host = (base: string) => {
     return base;
   }
 };
-const labels = ["Tasks", "Routines", "Services", "Bots", "Goals", "Store", "Stats", "Cost", "Attention", "Node", "Runtimes", "Settings"];
-// Views that never read the full task list.
-/** sessionStorage key: the start panel was closed in this tab. */
-const START_CLOSED = "axe.startPanel.closed";
-const tasklessViews = ["store", "cost", "attention", "node", "runtimes", "settings"];
-
-// The browser tab names the open item, else the current view, e.g.
-// "Axe OS · Cost" (lib/doc-title.ts); app/layout.tsx has the "Axe OS" fallback.
-function setTabTitle(view: string, item: string | null) {
-  document.title = tabTitle(item || labels[views.indexOf(view)]);
+const labels = ["Tasks", "Routines", "Services", "Tunnels", "Bots", "Goals", "Store", "Stats", "Settings"];
+// Stats' inner tabs (lib/route.ts `statsTabs`): the delivery report, then
+// the former Cost, Attention and Node views (task 3033).
+const statsLabels = ["Delivery", "Cost", "Attention", "Node"];
+// Views (and Stats tabs) that never read the full task list.
+const tasklessViews = ["store", "settings", "tunnels"];
+const tasklessTabs = ["cost", "attention", "node"];
+// The current view's name: its label, or a Stats tab's past the first.
+function viewLabel(p: URLSearchParams) {
+  const view = p.get("view")!;
+  const tab = statsTabs.indexOf(statsTab(p));
+  return view === "stats" && tab > 0 ? statsLabels[tab] : labels[views.indexOf(view)];
 }
-const keys = ["t", "r", "n", "b", "o", "e", "s", "c", "a", "d", "u", "p"];
+// The browser tab names the open item, else the current view or Stats tab,
+// e.g. "Axe OS · Cost" (lib/doc-title.ts); app/layout.tsx has the "Axe OS"
+// fallback.
+function setTabTitle(label: string, item: string | null) {
+  document.title = tabTitle(item || label);
+}
+// "g c", "g a" and "g d" (the former Cost, Attention and Node views) open
+// their Stats tab, and "g u" (the former Runtimes view) Settings' Runtimes
+// section.
+const keys = ["t", "r", "n", "l", "b", "o", "e", "s", "p"];
 // The list views whose selected item opens in the item pane, by the URL
 // parameter that names it; the list row id is `<param>-<key>`.
 const itemParams: Record<string, string> = {
   routines: "routine",
   services: "service",
+  tunnels: "tunnel",
   bots: "bot",
   goals: "goal",
 };
@@ -187,7 +211,9 @@ export default function Dashboard() {
   }, [base, live]);
   const searchRef = useRef<HTMLInputElement>(null);
   const prefix = useRef(0);
-  const reload = useRef<() => void>(() => {});
+  /** Reloads the open view; `full` also refetches a list the view only
+   * snapshots (Delivery's task list). */
+  const reload = useRef<(full?: boolean) => void>(() => {});
   // Back/Forward restores geometry without animating the detail pane.
   useEffect(() => {
     userNavigation = false;
@@ -202,7 +228,7 @@ export default function Dashboard() {
       if (["task", "tab", "blob", "doc", "cluster"].some((k) => k in patch))
         q.delete("detailY");
       if (
-        ["view", "project", "state", "goalstate", "status", "sstate", "q", "sort", "page"].some(
+        ["view", "owner", "label", "state", "goalstate", "status", "sstate", "q", "sort", "page"].some(
           (k) => k in patch,
         )
       )
@@ -221,13 +247,22 @@ export default function Dashboard() {
     if (url) window.history.replaceState(null, "", url);
   }, [query]);
   // The full task list (`/api/tasks?all=1`, megabytes on a busy server) is
-  // fetched only where it is shown: not on the Store, Cost, Attention and
-  // Node views unless a task is open over them (task 2975).
-  const tasksNeeded = !!selected || !tasklessViews.includes(view);
+  // fetched only where it is shown: not on the Store and Settings views or
+  // the Cost, Attention and Node tabs unless a task is open over them (task
+  // 2975).
+  const statsSection = view === "stats" ? statsTab(p) : null;
+  const tasksNeeded =
+    !!selected || !(tasklessViews.includes(view) || tasklessTabs.includes(statsSection || ""));
+  // Delivery reads the list once per snapshot (its Refresh button), so a
+  // server change there does not refetch it: about one a second on hlab, each
+  // megabytes the report ignored (task 3087).
+  const tasksLive = !!selected || statsSection !== "delivery";
   useEffect(() => {
     let disposed = false;
     let busy = false;
     let again = false;
+    // The first load fetches the list wherever it is needed.
+    let listDue = true;
     const controller = new AbortController();
     async function get<T>(path: string): Promise<T> {
       const r = await fetch(base + path, { signal: controller.signal });
@@ -241,7 +276,8 @@ export default function Dashboard() {
       }
       busy = true;
       try {
-        if (tasksNeeded) {
+        if (tasksNeeded && (tasksLive || listDue)) {
+          listDue = false;
           const tasks = await get<Task[]>("/api/tasks?all=1");
           if (!disposed) {
             setData({
@@ -278,7 +314,8 @@ export default function Dashboard() {
       }
     }
     void load();
-    reload.current = () => {
+    reload.current = (full = false) => {
+      if (full) listDue = true;
       setRevision((n) => n + 1);
       void load();
     };
@@ -286,7 +323,7 @@ export default function Dashboard() {
       disposed = true;
       controller.abort();
     };
-  }, [base, selected, tasksNeeded]);
+  }, [base, selected, tasksNeeded, tasksLive]);
   // Server changes: one stream shared by this browser's visible tabs, none in
   // a hidden tab (`shared-stream.ts`, task 2301). Polls while it is down.
   useEffect(() => {
@@ -327,7 +364,7 @@ export default function Dashboard() {
   // item (`blob:<sha256>`, `doc:<path>`), or on Stats the tasks of a scatter
   // dot or cluster (`cluster:<ids>`); a task opened over an item wins.
   const storeItem = view === "store" ? storeItemKey(p) : null;
-  const cluster = view === "stats" ? p.get("cluster") : null;
+  const cluster = statsSection === "delivery" ? p.get("cluster") : null;
   const paneItem = selected
     ? `task:${selected}`
     : storeItem || (cluster ? `cluster:${cluster}` : null);
@@ -448,24 +485,58 @@ export default function Dashboard() {
   // item opens in the item pane beside it; a task may stack on its right.
   const itemParam = itemParams[view] || null;
   const itemKey = itemParam ? p.get(itemParam) : null;
-  // The open task's title, else the open service, bot or goal by name (a
-  // routine's key is only its id).
+  // Tunnels: the view polls them; every other view loads them once to know
+  // whether the server has them on (the nav hides the view when it is off,
+  // and a Tunnels link falls back to the default view).
+  const tunnels = useTunnels(base, view === "tunnels");
+  const tunnelsOff = useRef(false);
+  useEffect(() => {
+    tunnelsOff.current = tunnels.off;
+    if (view === "tunnels" && tunnels.off) update({ view: "tasks" }, true);
+  }, [view, tunnels.off, update]);
+  // The open task's title, else the open service, tunnel, bot or goal by
+  // name (a routine's key is only its id).
   const tabItem =
     (selected && detail?.task.id === Number(selected) ? detail.task.title : null) ||
-    (view === "routines" ? null : itemKey);
-  useEffect(() => setTabTitle(view, tabItem), [view, tabItem]);
+    (view === "routines"
+      ? null
+      : view === "tunnels"
+        ? (tunnels.rows?.find((t) => t.id === itemKey)?.name ?? itemKey)
+        : itemKey);
+  const label = viewLabel(p);
+  useEffect(() => setTabTitle(label, tabItem), [label, tabItem]);
   const routines = useRoutines(base, view === "routines");
   const services = useServices(base, view === "services");
   const bots = useBots(base, view === "bots", revision);
-  // Progressive setup (task 2996): the start panel shows by itself until
-  // dismissed (`null`: follow that), and "Get started" opens it again.
+  // Progressive setup (task 2996): the checklist is in Settings (task 3031);
+  // on first onboarding the views hint at it until Settings is opened or the
+  // hint hidden (lib/setup.ts `settingsHintShown`).
   const setup = useSetup(base, revision);
-  // Closed in this tab: it stays closed across reloads until dismissed.
-  const [startOpen, setStartOpen] = useState<boolean | null>(() =>
-    typeof sessionStorage !== "undefined" && sessionStorage.getItem(START_CLOSED) ? false : null,
-  );
-  const showStart =
-    !!setup.value && (startOpen ?? !startPanelDismissed(setup.value));
+  const [hintSeen, setHintSeen] = useState(() => {
+    try {
+      return typeof localStorage !== "undefined" && !!localStorage.getItem(HINT_SEEN);
+    } catch {
+      return false;
+    }
+  });
+  const showHint = view !== "settings" && !!setup.value && settingsHintShown(setup.value, hintSeen);
+  // Stored on the server and in this browser; when the server write fails,
+  // this browser's mark still holds.
+  const markHintSeen = () =>
+    settingsHintSeen(base)
+      .then(setup.refresh, () => {})
+      .finally(() => setHintSeen(true));
+  const seeHint = () => {
+    setHintSeen(true);
+    void markHintSeen();
+  };
+  // Opening Settings ends the hint.
+  const visitedSettings = view === "settings" && !!setup.value && !setup.value.dismissed.includes("start_panel");
+  useEffect(() => {
+    if (visitedSettings) void markHintSeen();
+    // Once per visit: the write's own result changes `visitedSettings`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visitedSettings]);
   const waiting = runtimeMissing(setup.value);
   const openRuntimes = () =>
     update({ view: waiting?.state === "blocked" ? "node" : "runtimes", task: null, routine: null, bot: null });
@@ -530,11 +601,12 @@ export default function Dashboard() {
           p: "settings",
           r: "routines",
           n: "services",
+          l: "tunnels",
           b: "bots",
           o: "goals",
           e: "store",
         };
-        if (v[e.key]) {
+        if (v[e.key] && !(v[e.key] === "tunnels" && tunnelsOff.current)) {
           update({ view: v[e.key], task: null, focus: null, page: null, routine: null, service: null, bot: null, goal: null, cluster: null, clabel: null });
           prefix.current = 0;
           return;
@@ -635,13 +707,46 @@ export default function Dashboard() {
     detailHeading.current?.focus();
   }, [activeDetail]);
   const artifacts = selectArtifacts(activeDetail?.events || []);
+  // The current list's owners and labels, for the Owner and Label filters.
+  const listScopes = (): Scope[] =>
+    view === "bots"
+      ? visibleBots(bots.bots || [], false).map((b) => scopeOf(null, botLabels(b)))
+      : view === "goals"
+        ? (goals.goals || []).map(goalScope)
+        : view === "routines"
+          ? (routines.rows || []).map(routineScope)
+          : view === "services"
+            ? (services.rows || []).map(serviceScope)
+            : (data?.tasks || []).map(taskScope);
   const changeFilter = (k: string, v: string) =>
     update({ [k]: v, page: null, focus: null });
   const openTask = (id: number) => update({ task: String(id) });
   // An item list's "Clear filters": its search and filters, not the view.
   const clearFilters = () =>
-    update({ q: null, project: null, status: null, sstate: null, goalstate: null });
+    update({ q: null, owner: null, label: null, status: null, sstate: null, goalstate: null });
   const [collapsed, toggleNav] = useNavCollapsed();
+  // Phones show the views as one menu under a button naming the current
+  // view (task 3033); it closes on a pick, Escape or a press outside it.
+  const [menu, setMenu] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopImmediatePropagation();
+      setMenu(false);
+      menuButton.current?.focus();
+    };
+    const press = (e: PointerEvent) => {
+      if (!document.getElementById("app-nav")?.contains(e.target as Node)) setMenu(false);
+    };
+    window.addEventListener("keydown", key, true);
+    document.addEventListener("pointerdown", press);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      document.removeEventListener("pointerdown", press);
+    };
+  }, [menu]);
   const titles = new Map((data?.tasks || []).map((t) => [t.id, t.title]));
   return (
     <div className={styles.app}>
@@ -662,25 +767,6 @@ export default function Dashboard() {
           kind="bot"
           onClose={() => update({ botrun: null })}
           onOpen={update}
-        />
-      )}
-      {showStart && setup.value && (
-        <StartPanel
-          base={base}
-          setup={setup.value}
-          onOpen={(v) => {
-            setStartOpen(false);
-            update({ view: v, task: null, routine: null, service: null, bot: null, goal: null });
-          }}
-          onClose={() => {
-            setStartOpen(false);
-            try {
-              sessionStorage.setItem(START_CLOSED, "1");
-            } catch {
-              /* Storage off: closed until the next load. */
-            }
-          }}
-          onChanged={setup.refresh}
         />
       )}
       <aside id="app-nav" className={styles.nav} inert={overlay}>
@@ -710,16 +796,33 @@ export default function Dashboard() {
             </svg>
           </Button>
         </div>
-        <nav className={styles.navList} aria-label="Views">
-          {views.map((v, i) => (
+        {/* Phones only; wide screens list the views in the rail. */}
+        <Button
+          ref={menuButton}
+          variant="ghost"
+          size="sm"
+          className={styles.menuButton}
+          aria-controls="app-views"
+          aria-expanded={menu}
+          aria-label={`Views: ${labels[views.indexOf(view)]}`}
+          onClick={() => setMenu(!menu)}
+        >
+          {labels[views.indexOf(view)]}
+          <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.collapseIcon}>
+            <path d={menu ? "M4 10l4-4 4 4" : "M4 6l4 4 4-4"} />
+          </svg>
+        </Button>
+        <nav id="app-views" className={styles.navList} data-open={menu} aria-label="Views">
+          {views.map((v, i) => v === "tunnels" && (tunnels.off || (!tunnels.rows && view !== v)) ? null : (
             <Button
               key={v}
               variant="nav"
               title={`${labels[i]} (g ${keys[i]})`}
               aria-current={view === v ? "page" : undefined}
-              onClick={() =>
-                update({ view: v, task: null, page: null, focus: null, routine: null, service: null, bot: null, goal: null, cluster: null, clabel: null })
-              }
+              onClick={() => {
+                setMenu(false);
+                update({ view: v, task: null, page: null, focus: null, routine: null, service: null, bot: null, goal: null, cluster: null, clabel: null });
+              }}
             >
               <span className={styles.navLabel}>{labels[i]}</span>
               {/* Collapsed rail initial; the accessible name stays the label. */}
@@ -733,18 +836,6 @@ export default function Dashboard() {
             </Button>
           ))}
         </nav>
-        <Button
-          variant="nav"
-          title="Get started: what to set up for what you want"
-          aria-expanded={showStart}
-          aria-label="Get started"
-          onClick={() => setStartOpen(!showStart)}
-        >
-          <span className={styles.navLabel}>Get started</span>
-          <span aria-hidden className={styles.navGlyph}>
-            ?
-          </span>
-        </Button>
         <footer className={styles.navFoot}>
           {/* One status row (connection, then refresh and the theme icon
               toggle), and one muted line for the server. */}
@@ -763,7 +854,7 @@ export default function Dashboard() {
                 icon
                 aria-label="Refresh now"
                 title="Refresh now"
-                onClick={() => reload.current()}
+                onClick={() => reload.current(true)}
               >
                 <svg aria-hidden viewBox="0 0 16 16" className={styles.footIcon}>
                   <path d="M13 8a5 5 0 1 1-1.46-3.54" />
@@ -830,19 +921,32 @@ export default function Dashboard() {
             className={styles.listPane}
             aria-label="Task workspace"
           >
-            {view !== "stats" && view !== "cost" && view !== "attention" && view !== "store" && view !== "node" && view !== "runtimes" && view !== "settings" && (
+            {showHint && (
+              <SettingsHint
+                onOpen={() => update({ view: "settings", section: "start", task: null })}
+                onDismiss={seeHint}
+              />
+            )}
+            {view !== "stats" && view !== "store" && view !== "settings" && (
             <div className={styles.filters}>
               <Search
                 compact
                 id="list-search"
                 ref={searchRef}
                 className={styles.search}
-                aria-label={`Search ${["routines", "services", "bots", "goals"].includes(view) ? view : "tasks"}`}
-                placeholder={`Search ${["routines", "services", "bots", "goals"].includes(view) ? view : "tasks"}…  /`}
+                aria-label={`Search ${["routines", "services", "tunnels", "bots", "goals"].includes(view) ? view : "tasks"}`}
+                placeholder={`Search ${["routines", "services", "tunnels", "bots", "goals"].includes(view) ? view : "tasks"}…  /`}
                 value={p.get("q") || ""}
                 onChange={(e) => changeFilter("q", e.target.value)}
               />
-              {(view === "tasks" ? ["project", "state"] : view === "services" ? [] : ["project"]).map(
+              {(view === "tasks"
+                ? ["owner", "label", "state"]
+                : view === "tunnels"
+                  ? []
+                  : view === "bots"
+                    ? ["label"]
+                    : ["owner", "label"]
+              ).map(
                 (k) => (
                   <Filter
                     key={k}
@@ -860,15 +964,7 @@ export default function Dashboard() {
                       ...choices(
                         k === "state"
                           ? ["active", "all", ...states]
-                          : Array.from(
-                              new Set(
-                                view === "bots"
-                                  ? (bots.bots || []).map((b) => b.project)
-                                  : view === "goals"
-                                    ? (goals.goals || []).map((g) => g.project)
-                                    : (data?.tasks || []).map((t) => t.project),
-                              ),
-                            ).sort(),
+                          : scopeChoices(listScopes(), k as "owner" | "label", p.get(k)),
                       ),
                     ]}
                   />
@@ -927,6 +1023,18 @@ export default function Dashboard() {
                 </Alert>
               </div>
             )}
+            {statsSection && (
+              <Tabs
+                className={styles.statsTabs}
+                aria-label="Stats"
+                tabs={statsLabels}
+                value={statsLabels[statsTabs.indexOf(statsSection)]}
+                onChange={(t) => {
+                  const next = statsTabs[statsLabels.indexOf(t)];
+                  update({ section: next === "delivery" ? null : next, task: null });
+                }}
+              />
+            )}
             {view === "goals" ? (
               <GoalList
                 state={goals}
@@ -972,6 +1080,14 @@ export default function Dashboard() {
                 onOpenRoutines={() => update({ view: "routines", service: null })}
                 onClearFilters={clearFilters}
               />
+            ) : view === "tunnels" ? (
+              <TunnelList
+                state={tunnels}
+                params={p}
+                now={now}
+                onOpen={openItem}
+                onClearFilters={clearFilters}
+              />
             ) : view === "store" ? (
               <Store
                 base={base}
@@ -983,21 +1099,26 @@ export default function Dashboard() {
                 }
                 onOpenTask={(id) => update({ task: String(id), tab: "artifacts" })}
               />
-            ) : view === "cost" ? (
+            ) : statsSection === "cost" ? (
               <Cost base={base} params={p} onRange={(patch) => update(patch)} />
-            ) : view === "attention" ? (
+            ) : statsSection === "attention" ? (
               <Attention base={base} params={p} onRange={(patch) => update(patch)} />
-            ) : view === "node" ? (
+            ) : statsSection === "node" ? (
               <Node base={base} params={p} onRange={(patch) => update(patch)} />
-            ) : view === "runtimes" ? (
-              <Runtimes base={base} />
             ) : view === "settings" ? (
-              <Settings base={base} revision={revision} />
+              <Settings
+                base={base}
+                revision={revision}
+                setup={setup}
+                section={p.get("section")}
+                onOpen={(v) => update({ view: v, task: null, routine: null, service: null, bot: null, goal: null })}
+              />
             ) : !data ? (
               <Skeleton label="Loading tasks…" lines={6} />
             ) : view === "stats" ? (
               <Stats
                 tasks={data.tasks}
+                onRefresh={() => reload.current(true)}
                 base={base}
                 params={p}
                 onRange={(patch) => update(patch)}
@@ -1026,7 +1147,7 @@ export default function Dashboard() {
                         const direction = sorting?.key === key ? sorting.direction : null;
                         return (
                           <Th key={key} scope="col"
-                            className={key === "project" || key === "created_at" ? styles.optional : undefined}
+                            className={key === "owner" || key === "created_at" ? styles.optional : undefined}
                             aria-sort={direction === "asc" ? "ascending" : direction === "desc" ? "descending" : "none"}>
                             <Button variant="ghost"
                               aria-label={`Sort by ${label}`}
@@ -1070,7 +1191,10 @@ export default function Dashboard() {
                           </button>
                         </Td>
                         <Td className={styles.optional}>
-                          <Tag>{t.project}</Tag>
+                          {t.owner || "-"}{" "}
+                          {taskScope(t).labels.map((l) => (
+                            <Tag key={l}>{l}</Tag>
+                          ))}
                         </Td>
                         <Td>
                           <StatusPill task={t} />
@@ -1092,7 +1216,8 @@ export default function Dashboard() {
                           onClick={() =>
                             update({
                               q: null,
-                              project: null,
+                              owner: null,
+                              label: null,
                               state: "all",
                               page: null,
                               focus: null,
@@ -1154,6 +1279,15 @@ export default function Dashboard() {
               base={base}
               id={itemKey}
               state={services}
+              now={now}
+              onClose={closeItem}
+            />
+          ) : itemKey && view === "tunnels" ? (
+            <TunnelPane
+              key={base + itemKey}
+              base={base}
+              id={itemKey}
+              state={tunnels}
               now={now}
               onClose={closeItem}
             />
@@ -1286,7 +1420,8 @@ export default function Dashboard() {
                   )}
                   <Facts
                     items={[
-                      { label: "Project", value: activeDetail.task.project },
+                      { label: "Owner", value: activeDetail.task.owner || "-" },
+                      { label: "Labels", value: taskScope(activeDetail.task).labels.join(", ") || "-" },
                       { label: "Runs", value: activeDetail.runs.length },
                       { label: "Created", value: when(activeDetail.task.created_at) },
                       { label: "Updated", value: when(activeDetail.task.updated_at) },

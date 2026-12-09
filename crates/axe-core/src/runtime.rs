@@ -4,7 +4,8 @@
 //! for Claude one provider-table key, `provider.rs`), and a harness whose
 //! row takes the provider table holds one key per provider.
 //!
-//! With `[runtimes] dir` set, each `<dir>/<name>/runtime.toml` is one runtime:
+//! Each `<dir>/<name>/runtime.toml` in `[runtimes] dir` (default `runtimes`
+//! next to the config file, `~/.config/axe/runtimes`) is one runtime:
 //! its harness, the `[agents.*]` command template that drives it and the login
 //! directory the CLI keeps its credentials in. The node never reads,
 //! copies or writes the login itself: it only points the CLI at its directory
@@ -17,9 +18,9 @@
 //! sees it only through [`Registry::heartbeat`], which carries no credential,
 //! path or token.
 //!
-//! Without `[runtimes]`, every `[agents.*]` entry is a runtime of its own on
-//! the node's default login, always healthy: selection and retries work
-//! as before.
+//! A node runs nothing but these: with no runtime, its queued tasks and
+//! bot wakes wait. A runtime whose agent template has no harness (a plain
+//! command, such as the starter `stub`) has no login and no probe.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -60,14 +61,19 @@ fn status_name(s: &crate::harness_cli::Status) -> &'static str {
 pub const LOGIN_OK: &str = "login_ok";
 pub const LOGIN_FAILED: &str = "login_failed";
 /// Alert class and state of a runtime `/runtimes` Add made that was removed
-/// again: its first login failed its check, or none came within
-/// [`ADD_LOGIN_WAIT`].
+/// again: its first login failed its check, or none came in time
+/// ([`Health::login_by`]).
 pub const ADD_REMOVED: &str = "add_removed";
 pub const REMOVED: &str = "removed";
-/// How long a runtime `/runtimes` Add made waits for its first login
-/// before it is removed: the longest sealed form, plus a margin for its
-/// login check.
-pub const ADD_LOGIN_WAIT: i64 = crate::sealed::MAX_TTL + 600;
+/// Time to deliver and check a login that came at its form's last moment.
+pub const LOGIN_MARGIN: i64 = 300;
+/// How long a runtime Add made waits for a login to start: a login form's
+/// default life, plus [`LOGIN_MARGIN`].
+pub const ADD_START_WAIT: i64 = crate::sealed::DEFAULT_TTL + LOGIN_MARGIN;
+/// The longest a runtime Add made can wait for its first login: the
+/// longest sealed form or web login, plus [`LOGIN_MARGIN`]. A runtime saved
+/// before [`Health::login_by`] existed waits this long from its Add.
+pub const ADD_LOGIN_WAIT: i64 = crate::sealed::MAX_TTL + LOGIN_MARGIN;
 
 /// Longest a web login (`codex login --device-auth`, `claude auth login`)
 /// may wait for the owner before it is stopped: the longest sealed form.
@@ -121,15 +127,28 @@ const MAX_MESSAGE: usize = 200;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Section {
-    /// The registry: one `<name>/runtime.toml` per runtime.
-    pub dir: String,
+    /// The registry: one `<name>/runtime.toml` per runtime; default
+    /// `runtimes` next to the config file ([`Section::path`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+}
+
+impl Section {
+    /// `dir`, else `runtimes` next to the config file.
+    pub fn path(&self) -> PathBuf {
+        match &self.dir {
+            Some(d) => expand_tilde(d),
+            None => crate::config::beside_config("runtimes"),
+        }
+    }
 }
 
 /// `<dir>/<name>/runtime.toml`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
-    harness: String,
+    /// Default: the harness of `agent` (none for a plain command).
+    harness: Option<String>,
     /// The `[agents.*]` command template; default: the only agent of `harness`.
     agent: Option<String>,
     /// Where the CLI keeps this runtime's login; default: the CLI's own
@@ -174,9 +193,15 @@ pub struct Health {
     pub login_at: Option<i64>,
     /// Unix seconds when `/runtimes` Add made this runtime; cleared by its
     /// first passing login. A runtime still waiting for that login is
-    /// removed when the login fails its check or after [`ADD_LOGIN_WAIT`].
+    /// removed when the login fails its check or at `login_by`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_at: Option<i64>,
+    /// Unix seconds by which a runtime Add made must have its first login:
+    /// [`ADD_START_WAIT`] after the Add, moved to the end of each login
+    /// started on it (its form's expiry, a web login's longest wait) plus
+    /// [`LOGIN_MARGIN`]. An abandoned add leaves nothing behind for long.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_by: Option<i64>,
     /// Each provider key login's state by provider id (`ok`, `needs_login`,
     /// `degraded`), as its last key check found it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -209,6 +234,7 @@ impl Default for Health {
             alerted: None,
             login_at: None,
             added_at: None,
+            login_by: None,
             providers: BTreeMap::new(),
         }
     }
@@ -220,10 +246,10 @@ impl Default for Health {
 /// scratch run against a local provider mock.
 pub const KEY_CHECK_BASE_ENV: &str = "AXE_KEY_CHECK_BASE";
 
-/// The node's registry as its main loop last saw it (`managed`, runtimes),
-/// for the sealed form desk: one registry per node, owned by the loop.
-/// `None` until the loop has published it.
-pub type Snapshot = std::sync::Arc<std::sync::Mutex<Option<(bool, Vec<Runtime>)>>>;
+/// The node's runtimes as its main loop last saw them, for the sealed form
+/// desk: one registry per node, owned by the loop. `None` until the loop
+/// has published it.
+pub type Snapshot = std::sync::Arc<std::sync::Mutex<Option<Vec<Runtime>>>>;
 
 #[derive(Debug, Clone)]
 pub struct Runtime {
@@ -236,10 +262,10 @@ pub struct Runtime {
     pub plan: Option<String>,
     pub disabled: bool,
     probe: Vec<String>,
-    /// `state.json`; `None` for implicit runtimes (nothing is persisted).
+    /// `state.json`; `None` only for runtimes built in memory (tests).
     state_path: Option<PathBuf>,
     /// `<name>/login/`: credentials a sealed form login wrote (0600 files
-    /// named by the variable the CLI reads); `None` for implicit runtimes.
+    /// named by the variable the CLI reads).
     login_secrets: Option<PathBuf>,
     pub health: Health,
 }
@@ -1174,10 +1200,8 @@ impl Runtime {
 
 pub struct Registry {
     pub runtimes: Vec<Runtime>,
-    /// Loaded from `[runtimes] dir`: health is tracked and acted on.
-    pub managed: bool,
     /// `[runtimes] dir`, where [`Registry::create`] and [`Registry::remove`]
-    /// keep their changes; `None` for implicit runtimes.
+    /// keep their changes; `None` only for a registry built in memory.
     dir: Option<PathBuf>,
     /// Running probes: the check, when it started, and its Unix start.
     probes: BTreeMap<String, (Probe, Instant, i64)>,
@@ -1251,35 +1275,16 @@ impl Registry {
     }
 
     fn load_runtimes(cfg: &Config) -> Result<Registry> {
-        let Some(section) = &cfg.runtimes else {
-            // A harness's built-in agent is no runtime here unless it is the
-            // default one: a node without `[runtimes]` runs the agents its
-            // file sets, plus `claude`.
-            let runtimes = cfg
-                .agents
-                .iter()
-                .filter(|(name, a)| !a.builtin || *name == crate::harness::DEFAULT_AGENT)
-                .map(|(name, a)| Runtime {
-                    name: name.clone(),
-                    harness: a.harness().unwrap_or("").to_string(),
-                    agent: name.clone(),
-                    login_dir: None,
-                    plan: None,
-                    disabled: false,
-                    probe: vec![],
-                    state_path: None,
-                    login_secrets: None,
-                    health: Health::default(),
-                })
-                .collect();
-            return Ok(Registry::new(runtimes, false));
-        };
-        let dir = expand_tilde(&section.dir);
+        let dir = cfg.runtimes.path();
         let mut runtimes = Vec::new();
-        let entries =
-            std::fs::read_dir(&dir).with_context(|| format!("runtimes.dir {}", dir.display()))?;
+        // No registry yet: no runtime, so nothing runs until one is added.
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e.collect::<std::io::Result<Vec<_>>>(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+            Err(e) => Err(e),
+        }
+        .with_context(|| format!("runtimes.dir {}", dir.display()))?;
         for entry in entries {
-            let entry = entry?;
             let file = entry.path().join("runtime.toml");
             if !file.is_file() {
                 continue;
@@ -1295,7 +1300,7 @@ impl Registry {
         }
         runtimes.sort_by(|a, b| a.name.cmp(&b.name));
         check_logins(&runtimes)?;
-        let mut reg = Registry::new(runtimes, true);
+        let mut reg = Registry::new(runtimes);
         reg.dir = Some(dir);
         // Key checks against a local provider stand-in (tests, a scratch
         // node): the key would go there instead of to the provider.
@@ -1354,7 +1359,9 @@ impl Registry {
             .iter_mut()
             .find(|r| r.harness == harness && r.pending())
         {
-            rt.health.added_at = Some(unix_now());
+            let now = unix_now();
+            rt.health.added_at = Some(now);
+            rt.health.login_by = rt.health.login_by.max(Some(now + ADD_START_WAIT));
             rt.save()?;
             return Ok(rt.name.clone());
         }
@@ -1410,10 +1417,12 @@ impl Registry {
                 toml_str(&agent),
                 toml_str(&login_dir.display().to_string())
             );
+            let now = unix_now();
             let health = Health {
                 state: NEEDS_LOGIN.into(),
                 alerted: Some(NEEDS_LOGIN.into()),
-                added_at: Some(unix_now()),
+                added_at: Some(now),
+                login_by: Some(now + ADD_START_WAIT),
                 ..Health::default()
             };
             std::fs::write(home.join("state.json"), serde_json::to_vec_pretty(&health)?)?;
@@ -1483,10 +1492,9 @@ impl Registry {
         Ok(login)
     }
 
-    pub fn new(runtimes: Vec<Runtime>, managed: bool) -> Registry {
+    pub fn new(runtimes: Vec<Runtime>) -> Registry {
         Registry {
             runtimes,
-            managed,
             dir: None,
             probes: BTreeMap::new(),
             probed: BTreeMap::new(),
@@ -1757,12 +1765,17 @@ impl Registry {
     /// does: a runtime name, else a runtime of that template), when every
     /// runtime of that harness runs the same agent template (its logins are
     /// interchangeable), for the one-time rule import
-    /// ([`Config::rules_to_import_with`]).
+    /// ([`Config::rules_to_import_with`]). An agent template no runtime
+    /// runs yet stands for its own harness: rules pick harnesses, and a
+    /// runtime added later serves them.
     pub fn sole_harness(&self, name: &str) -> std::result::Result<String, String> {
-        let rt = self
-            .resolve(name)
-            .or_else(|| self.of_agent(name).next())
-            .ok_or(format!("no runtime for agent {name:?}"))?;
+        let Some(rt) = self.resolve(name).or_else(|| self.of_agent(name).next()) else {
+            return match self.programs.get(name) {
+                Some((Some(h), _)) => Ok(h.clone()),
+                Some((None, _)) => Err(format!("agent {name:?} has no harness")),
+                None => Err(format!("no runtime for agent {name:?}")),
+            };
+        };
         if rt.harness.is_empty() {
             return Err(format!("runtime {:?} has no harness", rt.name));
         }
@@ -1787,9 +1800,12 @@ impl Registry {
         self.runtimes.iter().filter(move |r| r.agent == agent)
     }
 
-    /// Runtimes of `harness`.
+    /// Runtimes of `harness`; none for `""`: plain commands (no harness)
+    /// never stand in for each other.
     pub fn of<'a>(&'a self, harness: &'a str) -> impl Iterator<Item = &'a Runtime> + 'a {
-        self.runtimes.iter().filter(move |r| r.harness == harness)
+        self.runtimes
+            .iter()
+            .filter(move |r| !harness.is_empty() && r.harness == harness)
     }
 
     /// Whether any runtime can take a run now.
@@ -1807,7 +1823,7 @@ impl Registry {
         next_healthy_of(of, now)
     }
 
-    /// Records a run's failure class on its runtime (managed registries only).
+    /// Records a run's failure class on its runtime.
     /// Quota limits it until the reset (an hour when unknown), an invalid login
     /// needs a new one, an unavailable provider degrades it for `backoff`
     /// seconds. Returns the card to send when the runtime newly turned
@@ -1842,9 +1858,6 @@ impl Registry {
         now: i64,
         started_at: i64,
     ) -> Option<Alert> {
-        if !self.managed {
-            return None;
-        }
         let rt = self.get_mut(name)?;
         if f.class == AUTH_INVALID && rt.health.login_at.is_some_and(|l| started_at < l) {
             eprintln!(
@@ -1920,9 +1933,6 @@ impl Registry {
     /// the login probe. Returns what happened; a runtime that needs a login
     /// is refused, since a retry cannot fix it.
     pub fn retry(&mut self, name: &str) -> Result<String> {
-        if !self.managed {
-            bail!("this node has no runtime registry ([runtimes] dir)");
-        }
         let rt = self
             .get_mut(name)
             .with_context(|| format!("no runtime {name} on this node"))?;
@@ -1967,7 +1977,6 @@ impl Registry {
     /// nearly-out card when the report puts a working runtime's week at or
     /// above [`crate::routing::NEARLY_OUT`] for the first time in its window.
     pub fn set_quota(&mut self, name: &str, quota: Value) -> Option<Alert> {
-        let managed = self.managed;
         let alerted = self.nearly_out.get(name).copied();
         let rt = self.get_mut(name)?;
         if rt.health.quota.as_ref() != Some(&quota) {
@@ -1978,7 +1987,7 @@ impl Registry {
         }
         // Nearly out is a subscription window's: a runtime billed per use
         // gets no such card (#6261).
-        if !managed || rt.health.state != OK || rt.meter() != crate::harness::Meter::Window {
+        if rt.health.state != OK || rt.meter() != crate::harness::Meter::Window {
             return None;
         }
         let window = nearly_out_window(&quota, alerted)?;
@@ -1997,20 +2006,24 @@ impl Registry {
     }
 
     /// Lapsed limits return to ok, and the card episode ends with them. A
-    /// runtime `/runtimes` Add made that got no login within
-    /// [`ADD_LOGIN_WAIT`] is removed; returns its card.
+    /// runtime `/runtimes` Add made that got no login by its
+    /// [`Health::login_by`] is removed; returns its card.
     pub fn tick(&mut self, now: i64) -> Vec<Alert> {
         let abandoned: Vec<(String, String)> = self
             .runtimes
             .iter()
             .filter(|r| r.health.never_logged_in() && !self.checks.contains(&r.name))
-            .filter(|r| r.health.added_at.is_some_and(|a| now - a >= ADD_LOGIN_WAIT))
+            .filter(|r| {
+                let by =
+                    (r.health.login_by).or_else(|| r.health.added_at.map(|a| a + ADD_LOGIN_WAIT));
+                r.health.added_at.is_some() && by.is_some_and(|b| now >= b)
+            })
             .map(|r| (r.name.clone(), r.harness.clone()))
             .collect();
         let mut alerts = self.tick_clis();
         for (name, harness) in abandoned {
-            let wait = format!("no login within {} minutes of Add", ADD_LOGIN_WAIT / 60);
-            alerts.extend(self.remove_added(&name, &harness, ADD_REMOVED, wait));
+            let why = "no login was finished in time".to_string();
+            alerts.extend(self.remove_added(&name, &harness, ADD_REMOVED, why));
         }
         for rt in &mut self.runtimes {
             if matches!(rt.health.state.as_str(), LIMITED | DEGRADED)
@@ -2030,6 +2043,35 @@ impl Registry {
 
     /// Removes runtime `name`, which `/runtimes` Add made and which never
     /// logged in (so it never took a run), and returns the owner's card.
+    /// A login of runtime `name` started that can finish until `until` (its
+    /// form's expiry, a web login's longest wait): a runtime Add made waits
+    /// for it, plus [`LOGIN_MARGIN`]. Other runtimes are unchanged.
+    pub fn login_started(&mut self, name: &str, until: i64) {
+        let Some(rt) = self.get_mut(name).filter(|r| r.pending()) else {
+            return;
+        };
+        let by = Some(until + LOGIN_MARGIN);
+        if rt.health.login_by < by {
+            rt.health.login_by = by;
+            if let Err(e) = rt.save() {
+                eprintln!("axe node: runtime {name}: {e:#}");
+            }
+        }
+    }
+
+    /// The owner abandoned the add of runtime `name` (the portal's Cancel):
+    /// removed if it is still waiting for its first login, else refused and
+    /// kept, so a login that passed meanwhile is not lost.
+    pub fn cancel_add(&mut self, name: &str, live: usize) -> Result<String> {
+        match self.get(name) {
+            None => bail!("unknown runtime {name:?}"),
+            Some(r) if !r.pending() => {
+                bail!("runtime {name} is not waiting for its first login; it was kept")
+            }
+            Some(_) => self.remove(name, live),
+        }
+    }
+
     fn remove_added(
         &mut self,
         name: &str,
@@ -2071,9 +2113,6 @@ impl Registry {
     /// check is dropped, so nothing was added. The runtime's other keys
     /// are checked too, for their states.
     pub fn check_login(&mut self, name: &str, provider: Option<&str>) {
-        if !self.managed {
-            return;
-        }
         let Some(rt) = self.get(name) else {
             eprintln!("axe node: runtime {name}: logged in, but not in this node's registry");
             return;
@@ -2237,9 +2276,6 @@ impl Registry {
             }
             alerts.extend(card);
         }
-        if !self.managed {
-            return alerts;
-        }
         let due: Vec<String> = self
             .runtimes
             .iter()
@@ -2313,6 +2349,7 @@ impl Registry {
         if ok && rt.health.login_at.is_none_or(|l| l < started_at) {
             rt.health.login_at = Some(started_at);
             rt.health.added_at = None;
+            rt.health.login_by = None;
             if rt.health.state != NEEDS_LOGIN {
                 if let Err(e) = rt.save() {
                     eprintln!("axe node: runtime {name}: {e:#}");
@@ -2416,7 +2453,7 @@ impl Registry {
                 v
             })
             .collect();
-        json!({"managed": self.managed, "list": list, "not_installed": self.not_installed(),
+        json!({"managed": true, "list": list, "not_installed": self.not_installed(),
                "clis": self.clis_report()})
     }
 }
@@ -2425,7 +2462,8 @@ impl Registry {
 fn check_logins(runtimes: &[Runtime]) -> Result<()> {
     for (i, a) in runtimes.iter().enumerate() {
         for b in &runtimes[i + 1..] {
-            if a.harness == b.harness && a.login_dir == b.login_dir {
+            // A plain command (no harness) has no login to share.
+            if !a.harness.is_empty() && a.harness == b.harness && a.login_dir == b.login_dir {
                 bail!(
                     "runtimes {} and {} share one {} login; give each its own login_dir",
                     a.name,
@@ -2501,47 +2539,52 @@ impl Runtime {
         crate::db::validate_name("runtime", name)?;
         let text = std::fs::read_to_string(path)?;
         let f: File = toml::from_str(&text)?;
-        let Some(default_dir) = default_login(&f.harness) else {
-            bail!(
-                "unknown harness {:?} (expected one of {})",
-                f.harness,
-                crate::harness::names()
-            );
-        };
-        let agent = match f.agent {
-            Some(a) => {
+        let (harness, agent) = match (f.harness, f.agent) {
+            (h, Some(a)) => {
                 let Some(t) = cfg.agents.get(&a) else {
                     bail!("agent {a:?} is not in [agents]");
                 };
-                if t.harness() != Some(f.harness.as_str()) {
-                    bail!("agent {a:?} does not drive harness {}", f.harness);
+                let own = t.harness().unwrap_or("");
+                match h {
+                    Some(h) if h != own => bail!("agent {a:?} does not drive harness {h}"),
+                    _ => (own.to_string(), a),
                 }
-                a
             }
-            None => {
+            (Some(h), None) => {
                 let of: Vec<&String> = cfg
                     .agents
                     .iter()
-                    .filter(|(_, a)| a.harness() == Some(f.harness.as_str()))
+                    .filter(|(_, a)| a.harness() == Some(h.as_str()))
                     .map(|(n, _)| n)
                     .collect();
-                match of[..] {
+                let agent = match of[..] {
                     [one] => one.clone(),
-                    [] => bail!("no [agents.*] entry drives harness {}", f.harness),
+                    [] => bail!("no [agents.*] entry drives harness {h}"),
                     _ => bail!(
-                        "several agents drive harness {} ({}); set agent",
-                        f.harness,
+                        "several agents drive harness {h} ({}); set agent",
                         of.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
                     ),
-                }
+                };
+                (h, agent)
             }
+            (None, None) => bail!("set harness or agent"),
+        };
+        // A plain command (no harness) has no login to point at.
+        let default_dir = match harness.as_str() {
+            "" => None,
+            h => Some(default_login(h).with_context(|| {
+                format!(
+                    "unknown harness {h:?} (expected one of {})",
+                    crate::harness::names()
+                )
+            })?),
         };
         // The CLI's default directory is adopted in place: nothing is set.
         let login_dir = f
             .login_dir
             .map(|d| expand_tilde(&d))
-            .filter(|d| *d != expand_tilde(default_dir));
-        let probe = f.probe.unwrap_or_else(|| default_probe(&f.harness));
+            .filter(|d| Some(d.clone()) != default_dir.map(expand_tilde));
+        let probe = f.probe.unwrap_or_else(|| default_probe(&harness));
         let state_path = path.with_file_name("state.json");
         let health = match std::fs::read(&state_path) {
             Ok(b) => serde_json::from_slice(&b)
@@ -2559,7 +2602,7 @@ impl Runtime {
         };
         Ok(Runtime {
             name: name.into(),
-            harness: f.harness,
+            harness,
             agent,
             login_dir,
             plan: f.plan,
@@ -2849,16 +2892,6 @@ exit 2
             "the token is too short (60 characters; expected at least 90)"
         );
         assert!(rt.env().0.contains(&("ANTHROPIC_API_KEY", KEY.into())));
-        // Without a registry there is nowhere to keep a login.
-        let plain =
-            Config::parse("[agents.claude]\ncmd = [\"claude\"]\nharness = \"claude-code\"\n")
-                .unwrap();
-        let implicit = Registry::load(&plain).unwrap();
-        assert!(implicit
-            .get("claude")
-            .unwrap()
-            .login(&plain, "token", None, "x")
-            .is_err());
     }
 
     #[test]
@@ -4093,14 +4126,50 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         assert_eq!(reg.create(&cfg, "claude-code").unwrap(), "claude-3");
         let reg = Registry::load(&cfg).unwrap();
         assert_eq!(names(&reg), ["claude-3", "codex-2"]);
+    }
 
-        // Implicit runtimes cannot change.
-        let plain =
-            Config::parse("[agents.claude]\ncmd = [\"claude\"]\nharness = \"claude-code\"\n")
-                .unwrap();
-        let mut implicit = Registry::load(&plain).unwrap();
-        assert!(implicit.create(&plain, "claude-code").is_err());
-        assert!(implicit.remove("claude", 0).is_err());
+    /// A node runs only its registry: none on disk is no runtime, never one
+    /// per agent on the default login. A plain command (no harness) is a
+    /// runtime only when the registry names it, with no login or probe.
+    #[test]
+    fn the_registry_is_the_only_source_of_runtimes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("runtimes");
+        let cfg = Config::parse(&format!(
+            "[runtimes]\ndir = {:?}\n[agents.claude]\ncmd = [\"claude\"]\n\
+             [agents.stub]\ncmd = [\"true\"]\nsession = \"none\"\n",
+            dir.to_str().unwrap()
+        ))
+        .unwrap();
+        let mut reg = Registry::load(&cfg).unwrap();
+        assert!(reg.runtimes.is_empty());
+        assert!(!reg.any_healthy(0));
+        // The first add makes the directory.
+        assert_eq!(reg.create(&cfg, "claude-code").unwrap(), "claude-1");
+        std::fs::create_dir_all(dir.join("stub")).unwrap();
+        std::fs::write(dir.join("stub/runtime.toml"), "agent = \"stub\"\n").unwrap();
+        let reg = Registry::load(&cfg).unwrap();
+        let names: Vec<&str> = reg.runtimes.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["claude-1", "stub"]);
+        let stub = reg.get("stub").unwrap();
+        assert_eq!((stub.harness.as_str(), stub.agent.as_str()), ("", "stub"));
+        assert!(stub.healthy(0) && stub.probe.is_empty());
+        // A harness the agent does not drive, or neither key, is refused.
+        std::fs::write(
+            dir.join("stub/runtime.toml"),
+            "agent = \"stub\"\nharness = \"codex\"\n",
+        )
+        .unwrap();
+        assert!(Registry::load(&cfg).is_err());
+        std::fs::write(dir.join("stub/runtime.toml"), "plan = \"x\"\n").unwrap();
+        assert!(Registry::load(&cfg).is_err());
+        // Omitted, the directory is `runtimes` next to the config file.
+        assert_eq!(
+            Config::parse("").unwrap().runtimes.path(),
+            crate::config::default_path()
+                .unwrap()
+                .with_file_name("runtimes")
+        );
     }
 
     /// Adds codex-2 as /runtimes Add does, with `probe` as its login check.
@@ -4114,7 +4183,7 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
     }
 
     fn cfg_dir(cfg: &Config) -> PathBuf {
-        expand_tilde(&cfg.runtimes.as_ref().unwrap().dir)
+        cfg.runtimes.path()
     }
 
     #[test]
@@ -4177,11 +4246,12 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         let (cfg, mut reg) = registry(tmp.path());
         let mut reg = add_codex(&cfg, &mut reg, "[\"false\"]");
         let added = reg.get("codex-2").unwrap().health.added_at.unwrap();
-        assert!(reg.tick(added + ADD_LOGIN_WAIT - 1).is_empty());
+        // No login started: it waits a login form's life, not the longest.
+        assert!(reg.tick(added + ADD_START_WAIT - 1).is_empty());
         assert!(reg.get("codex-2").is_some());
-        // It survives a node restart with its Add time.
+        // It survives a node restart with its deadline.
         let mut reg = Registry::load(&cfg).unwrap();
-        let alerts = reg.tick(added + ADD_LOGIN_WAIT);
+        let alerts = reg.tick(added + ADD_START_WAIT);
         assert_eq!(alerts.len(), 1, "{alerts:?}");
         assert_eq!(
             (alerts[0].class.as_str(), alerts[0].state.as_str()),
@@ -4201,6 +4271,57 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         assert_eq!((h.state.as_str(), h.added_at), (OK, None));
         assert!(reg.tick(unix_now() + 10 * ADD_LOGIN_WAIT).is_empty());
         assert!(reg.get("codex-2").is_some());
+    }
+
+    #[test]
+    fn an_added_runtime_waits_for_the_login_started_on_it_then_goes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (cfg, mut reg) = registry(tmp.path());
+        let mut reg = add_codex(&cfg, &mut reg, "[\"false\"]");
+        let added = reg.get("codex-2").unwrap().health.added_at.unwrap();
+        // A web login that can run for an hour: kept until it ends.
+        let until = added + crate::sealed::MAX_TTL;
+        reg.login_started("codex-2", until);
+        // A later form expiring sooner does not cut that wait short.
+        reg.login_started("codex-2", added + 60);
+        let mut reg = Registry::load(&cfg).unwrap();
+        assert!(reg.tick(added + ADD_START_WAIT).is_empty());
+        assert!(reg.tick(until + LOGIN_MARGIN - 1).is_empty());
+        // Its form expired with no login: removed, with a card.
+        let alerts = reg.tick(until + LOGIN_MARGIN);
+        assert_eq!(
+            (alerts.len(), alerts[0].class.as_str()),
+            (1, ADD_REMOVED),
+            "{alerts:?}"
+        );
+        assert!(reg.get("codex-2").is_none());
+        assert!(!cfg_dir(&cfg).join("codex-2").exists());
+
+        // A runtime that is not waiting for its first login has no deadline.
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, mut reg) = registry(tmp.path());
+        reg.login_started("codex-1", 0);
+        assert_eq!(reg.get("codex-1").unwrap().health.login_by, None);
+    }
+
+    #[test]
+    fn cancelling_an_add_removes_only_a_runtime_still_waiting_for_its_login() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (cfg, mut reg) = registry(tmp.path());
+        let mut reg = add_codex(&cfg, &mut reg, "[\"true\"]");
+        reg.cancel_add("codex-2", 0).unwrap();
+        assert!(reg.get("codex-2").is_none());
+        assert!(!cfg_dir(&cfg).join("codex-2").exists());
+        // Its login passed first: Cancel keeps it.
+        let mut reg = add_codex(&cfg, &mut reg, "[\"true\"]");
+        reg.check_now("codex-2");
+        let alerts = collect(&mut reg, |_, a| !a.is_empty());
+        assert_eq!(alerts[0].class, LOGIN_OK);
+        let err = reg.cancel_add("codex-2", 0).unwrap_err().to_string();
+        assert!(err.contains("not waiting for its first login"), "{err}");
+        assert!(reg.get("codex-2").is_some());
+        assert!(reg.cancel_add("codex-1", 0).is_err());
+        assert!(reg.cancel_add("nope", 0).is_err());
     }
 
     #[test]

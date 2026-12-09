@@ -1,9 +1,11 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ADDABLE,
+  addChoices,
+  display,
   managedRows,
   methodLabel,
+  providerLabel,
   sealedFor,
   type RuntimeLogin,
   type RuntimeReport,
@@ -13,7 +15,7 @@ import {
 import { getJson } from "../../lib/store";
 import { portalWrite } from "../../lib/portal-write";
 import { age } from "../../lib/node";
-import { Alert, Button, EmptyState, Panel, PanelHead, Skeleton, Table, Td, Th } from "../ui";
+import { Alert, Button, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th } from "../ui";
 import stats from "./stats.module.css";
 import styles from "./runtimes.module.css";
 
@@ -43,18 +45,24 @@ function useRuntimes(base: string) {
   return { state, reload: useCallback(() => setTick((n) => n + 1), []) };
 }
 
-/** A login in the portal: choose a method, then open the link or form it gives. */
-type Login = { runtime: RuntimeReport; started?: WebLogin; busy?: boolean };
+/**
+ * A login in the portal: choose a method or a provider, then open the link
+ * or form it gives. `others`: Claude's providers shown after its own methods.
+ */
+type Login = { runtime: RuntimeReport; started?: WebLogin; busy?: boolean; via?: RuntimeLogin; others?: boolean };
 
 function LoginPanel({
   base,
   login,
+  pending,
   onStart,
   onClose,
   onDone,
 }: {
   base: string;
   login: Login;
+  /** Still waiting for its first login: closing cancels the add. */
+  pending: boolean;
   onStart: (m: RuntimeLogin) => void;
   onClose: () => void;
   onDone: (note: string) => void;
@@ -62,9 +70,16 @@ function LoginPanel({
   const [reply, setReply] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [others, setOthers] = useState(!!login.others);
   const r = login.runtime;
   const s = login.started;
   const form = s?.form;
+  const methods = r.logins ?? [];
+  const providers = r.login_providers ?? [];
+  // Per provider (OpenCode, Pi): the providers are its logins. Otherwise
+  // (Claude) they are one more choice that replaces its own login.
+  const perProvider = methods.length === 0;
+  const provider = providers.find((p) => p.id === login.via?.provider);
   const send = async () => {
     if (!form) return;
     const sealed = sealedFor(reply, form.form);
@@ -93,19 +108,70 @@ function LoginPanel({
     <Panel aria-label={`Log in ${r.name}`} className={styles.login}>
       <PanelHead label={`Log in ${r.name}`}>
         <Button variant="ghost" onClick={onClose}>
-          Close
+          {pending ? "Cancel" : "Close"}
         </Button>
       </PanelHead>
+      {pending && (
+        <p className={styles.muted}>
+          {display(r.name)} is added once this login passes. Cancel removes it.
+        </p>
+      )}
       {!s ? (
-        <div className={styles.methods} role="group" aria-label="Login method">
-          {(r.logins ?? []).map((m) => (
-            <Button key={m.method} disabled={login.busy} onClick={() => onStart(m)}>
-              {methodLabel(m)}
-            </Button>
-          ))}
+        <div className={styles.steps}>
+          {methods.length > 0 && (
+            <div className={styles.methods} role="group" aria-label="Login method">
+              {methods.map((m) => (
+                <Button key={m.method} disabled={login.busy} onClick={() => onStart(m)}>
+                  {methodLabel(m)}
+                </Button>
+              ))}
+              {providers.length > 0 && !others && (
+                <Button variant="ghost" onClick={() => setOthers(true)}>
+                  Other provider…
+                </Button>
+              )}
+            </div>
+          )}
+          {providers.length > 0 && (perProvider || others) && (
+            <>
+              <p className={styles.muted}>
+                {perProvider
+                  ? "Pick a provider and paste its API key. You pay the provider per use; add more providers later."
+                  : "Run on another provider's models: its API key replaces this runtime's login. You pay the provider per use."}
+              </p>
+              <div className={styles.methods} role="group" aria-label="Provider">
+                {providers.map((p) => (
+                  <Button
+                    key={p.id}
+                    disabled={login.busy}
+                    onClick={() => onStart({ method: "api_key", label: "API key", provider: p.id })}
+                  >
+                    {providerLabel(p)}
+                  </Button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       ) : (
         <div className={styles.steps}>
+          {provider && (
+            <p>
+              {provider.custom
+                ? "Give the server's base URL and its API key in the form."
+                : `Paste your ${provider.label} API key in the form.`}
+              {provider.console && (
+                <>
+                  {" "}
+                  Get one at{" "}
+                  <a href={`https://${provider.console}`} target="_blank" rel="noopener noreferrer">
+                    {provider.console}
+                  </a>
+                  .
+                </>
+              )}
+            </p>
+          )}
           {s.device?.url && (
             <p>
               Sign in:{" "}
@@ -168,18 +234,28 @@ function LoginPanel({
 
 /**
  * The node's runtimes and their management (design §3.3, task 2993): add a
- * Claude or Codex runtime, install its CLI, log in or re-login (a sealed
- * form encrypted to the node's key, or a device sign-in link), check,
+ * runtime of any harness the server lists (task 3015), install its CLI, log
+ * in or re-login (a method, or a provider's API key; a sealed form
+ * encrypted to the node's key, or a device sign-in link), check,
  * retry and remove, without Telegram. Each action is a portal write.
  * `inline`: the same actions without the view's header, as a step inside
  * another surface (the New Bot dialog, progressive setup, task 2996).
  */
-export function Runtimes({ base, inline = false }: { base: string; inline?: boolean }) {
+export function Runtimes({
+  base,
+  inline = false,
+}: {
+  base: string;
+  /** Only the add control and the table (the New bot form); otherwise the
+   * Runtimes section of Settings (task 3031). */
+  inline?: boolean;
+}) {
   const { state, reload } = useRuntimes(base);
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [login, setLogin] = useState<Login | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [added, setAdded] = useState<string | null>(null);
   const v = state?.data;
   const rows = v ? managedRows(v) : [];
   const act = async (key: string, run: () => Promise<string>) => {
@@ -194,30 +270,75 @@ export function Runtimes({ base, inline = false }: { base: string; inline?: bool
       reload();
     }
   };
+  const choices = v ? addChoices(v) : [];
+  const [harness, setHarness] = useState("");
+  const pick = choices.find((c) => c.value === harness) ?? choices[0];
   const add = (harness: string) =>
     act(`add:${harness}`, async () => {
       const r = await write<{ runtime: string }>(base, "POST", "/api/runtimes", { harness });
+      setAdded(r.runtime);
       return `Added ${r.runtime}. Log it in to start using it.`;
     });
   const startLogin = async (r: RuntimeReport, m: RuntimeLogin) => {
-    setLogin({ runtime: r, busy: true });
+    const others = !!m.provider && (r.logins ?? []).length > 0;
+    setLogin({ runtime: r, busy: true, others });
     setNote(null);
     try {
       const started = await write<WebLogin>(base, "POST", `/api/runtimes/${r.name}/login`, {
         method: m.method,
+        ...(m.provider ? { provider: m.provider } : {}),
         via: "web",
       });
-      setLogin({ runtime: r, started });
+      setLogin({ runtime: r, started, via: m });
     } catch (e) {
-      setLogin({ runtime: r });
+      setLogin({ runtime: r, others });
       setNote({ text: String(e), error: true });
     }
   };
   const openLogin = (r: RuntimeReport) => {
     const methods = r.logins ?? [];
-    if (methods.length === 1) void startLogin(r, methods[0]);
+    if (methods.length === 1 && !(r.login_providers ?? []).length) void startLogin(r, methods[0]);
     else setLogin({ runtime: r });
   };
+  // A runtime just added opens its login (the choice of method or
+  // provider) once the node reports it: derived state, set while rendering.
+  const fresh = added ? rows.find((x) => x.report.name === added) : undefined;
+  if (fresh) {
+    setAdded(null);
+    if (fresh.actions.login && !login) setLogin({ runtime: fresh.report });
+  }
+  // An add the owner abandons leaves no runtime (task 3017): the login
+  // panel of a runtime still waiting for its first login cancels the add
+  // when closed. The server keeps a runtime whose login passed meanwhile.
+  const loginPending =
+    !!login && !!(rows.find((x) => x.report.name === login.runtime.name)?.report ?? login.runtime).pending;
+  const cancelAdd = (name: string) =>
+    act(`cancel:${name}`, async () => {
+      await write(base, "DELETE", `/api/runtimes/${name}?pending=1`);
+      return `Cancelled: ${display(name)} was not added.`;
+    });
+  // The same when the panel goes away with its surface (the New Bot dialog
+  // closed, another view opened) before a login was sent. A device login
+  // with no form may still finish on its own: the node removes that one if
+  // it does not.
+  const abandoned = useRef<string | null>(null);
+  useEffect(() => {
+    const deviceOnly = !!login?.started?.device && !login?.started?.form;
+    abandoned.current = loginPending && !deviceOnly ? login!.runtime.name : null;
+  });
+  useEffect(
+    () => () => {
+      const name = abandoned.current;
+      if (name)
+        void fetch(`${base}/api/runtimes/${name}?pending=1`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+          keepalive: true,
+        }).catch(() => {});
+    },
+    [base],
+  );
   const meta = !v
     ? undefined
     : v.stale
@@ -225,14 +346,13 @@ export function Runtimes({ base, inline = false }: { base: string; inline?: bool
         ? "no node report yet"
         : `reported ${age(v.report_age_seconds)} ago`
       : "live";
-  const addButtons = v?.managed && (
-    <div className={styles.toolbar}>
-      {ADDABLE.map((a) => (
-        <Button key={a.harness} disabled={!!busy} onClick={() => add(a.harness)}>
-          {a.label}
-          {v.not_installed?.includes(a.harness) ? " (installs the CLI)" : ""}
-        </Button>
-      ))}
+  // One add control: the harnesses the server adds, then Add.
+  const addButtons = v?.managed && pick && (
+    <div className={styles.toolbar} role="group" aria-label="Add runtime">
+      <Select ariaLabel="Tool to add" value={pick.value} options={choices} onChange={setHarness} />
+      <Button disabled={!!busy} onClick={() => add(pick.value)}>
+        Add {pick.display}
+      </Button>
     </div>
   );
   return (
@@ -241,9 +361,9 @@ export function Runtimes({ base, inline = false }: { base: string; inline?: bool
       <Panel aria-label="Runtimes scope" className={stats.header}>
         <div className={stats.titleRow}>
           <div>
-            <h1 id="list-heading" tabIndex={-1} className={stats.title}>
+            <h2 id="settings-runtimes" tabIndex={-1}>
               Runtimes
-            </h1>
+            </h2>
             <p className={stats.lede}>
               The logins the node runs tasks and bots on. Secrets go through a sealed form encrypted to the node&apos;s
               key
@@ -266,8 +386,12 @@ export function Runtimes({ base, inline = false }: { base: string; inline?: bool
           key={`${login.runtime.name}:${login.started?.form?.form ?? login.started?.device?.url ?? ""}`}
           base={base}
           login={login}
+          pending={loginPending}
           onStart={(m) => startLogin(login.runtime, m)}
-          onClose={() => setLogin(null)}
+          onClose={() => {
+            setLogin(null);
+            if (loginPending) void cancelAdd(login.runtime.name);
+          }}
           onDone={(text) => {
             setLogin(null);
             setNote({ text });
@@ -286,7 +410,7 @@ export function Runtimes({ base, inline = false }: { base: string; inline?: bool
             This node has no runtime registry ([runtimes] dir), so its runtimes are its [agents.*] entries.
           </EmptyState>
         ) : rows.length === 0 ? (
-          <EmptyState>No runtime yet. Add Claude or Codex to run tasks and bots.</EmptyState>
+          <EmptyState>No runtime yet. Add one to run tasks and bots.</EmptyState>
         ) : (
           <Table>
             <thead>

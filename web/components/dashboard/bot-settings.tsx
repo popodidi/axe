@@ -12,7 +12,7 @@ import {
   type Channel,
   type Identity,
 } from "../../lib/channels";
-import type { Bot } from "../../lib/bots";
+import { archiveSummary, type ArchiveChange, type Bot } from "../../lib/bots";
 import type { RuntimesView } from "../../lib/runtimes";
 import { Alert, Button, Input, Panel, PanelHead, QrCode, Select } from "../ui";
 import { StateBadge } from "./side-pane";
@@ -23,8 +23,8 @@ const enc = encodeURIComponent;
 const PAIRING_POLL_MS = 3000;
 
 /**
- * The bot pane's Settings tab (design §3.4.1, §3.4.8; task 2995): the bot's
- * basics (project, runtime, identity, conduct) and its Telegram card.
+ * The bot pane's Settings tab (design §3.4.1, §3.4.8; task 2995): its
+ * Telegram card, runtime (the one basic the portal edits, task 3046) and archive.
  */
 export function BotSettings({
   base,
@@ -42,7 +42,8 @@ export function BotSettings({
   return (
     <>
       <TelegramCard base={base} bot={bot.name} revision={revision} now={now} />
-      <Basics key={bot.name} base={base} bot={bot} onOpenRuntimes={onOpenRuntimes} />
+      <RuntimeCard key={bot.name} base={base} bot={bot} onOpenRuntimes={onOpenRuntimes} />
+      <ArchiveCard key={`archive ${bot.name}`} base={base} bot={bot} />
     </>
   );
 }
@@ -196,12 +197,6 @@ export function TelegramCard({
                 hint="Sends the owner's alerts and cards"
                 checked={c.ops}
                 onChange={(v) => patch({ ops: v }, v ? "Now the ops bot." : "No longer the ops bot.")}
-              />
-              <Toggle
-                label="Portal links"
-                hint="Messages link to this portal"
-                checked={c.options.web_links}
-                onChange={(v) => patch({ options: { web_links: v } }, `Portal links ${v ? "on" : "off"}.`)}
               />
               <Toggle
                 label="Activity line"
@@ -560,12 +555,13 @@ function ReplaceToken({
   );
 }
 
-/** The bot's basics over `PATCH /api/bots/<name>`: project, runtime, identity, conduct. */
-function Basics({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenRuntimes: () => void }) {
-  const [project, setProject] = useState(bot.project);
+/**
+ * The bot's runtime over `PATCH /api/bots/<name>` (task 3046, owner msg #8490):
+ * the only basic the portal edits; project, identity and conduct are shown
+ * elsewhere on the bot page and change through the CLI or API.
+ */
+function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenRuntimes: () => void }) {
   const [agent, setAgent] = useState(bot.agent);
-  const [identity, setIdentity] = useState(bot.identity);
-  const [conduct, setConduct] = useState(bot.conduct);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
   const [runtimes, setRuntimes] = useState<string[]>([]);
@@ -576,16 +572,11 @@ function Basics({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenR
       .catch(() => {});
     return () => c.abort();
   }, [base]);
-  const edit: Record<string, string> = {};
-  if (project.trim() !== bot.project) edit.project = project.trim();
-  if (agent !== bot.agent) edit.agent = agent;
-  if (identity !== bot.identity) edit.identity = identity;
-  if (conduct !== bot.conduct) edit.conduct = conduct;
-  const dirty = Object.keys(edit).length > 0;
+  const dirty = agent !== bot.agent;
   const agents = Array.from(new Set([bot.agent, ...runtimes]));
   return (
-    <Panel aria-label="Basics" className={styles.card}>
-      <PanelHead label="Basics" />
+    <Panel aria-label="Runtime" className={styles.card}>
+      <PanelHead label="Runtime" />
       <form
         className={styles.form}
         onSubmit={async (e) => {
@@ -594,8 +585,8 @@ function Basics({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenR
           setBusy(true);
           setNote(null);
           try {
-            await portalWrite(base, "PATCH", `/api/bots/${enc(bot.name)}`, { ...edit, why: "edited in the portal" });
-            setNote({ text: `Saved ${Object.keys(edit).join(", ")}.` });
+            await portalWrite(base, "PATCH", `/api/bots/${enc(bot.name)}`, { agent, why: "edited in the portal" });
+            setNote({ text: `Saved runtime ${agent}.` });
           } catch (err) {
             setNote({ text: errorText(err), error: true });
           } finally {
@@ -603,20 +594,14 @@ function Basics({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenR
           }
         }}
       >
-        <div className={styles.row}>
-          <label className={styles.field}>
-            <span>Project</span>
-            <Input value={project} onChange={(e) => setProject(e.target.value)} />
-          </label>
-          <div className={styles.field}>
-            <span>Runtime</span>
-            <Select
-              ariaLabel="Runtime"
-              value={agent}
-              options={agents.map((a) => ({ value: a, label: a }))}
-              onChange={setAgent}
-            />
-          </div>
+        <div className={styles.field}>
+          <span>Runtime</span>
+          <Select
+            ariaLabel="Runtime"
+            value={agent}
+            options={agents.map((a) => ({ value: a, label: a }))}
+            onChange={setAgent}
+          />
         </div>
         <p className={styles.note}>
           Changing the runtime starts a fresh session; notes and history stay. Manage logins in{" "}
@@ -625,34 +610,81 @@ function Basics({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenR
           </Button>
           .
         </p>
-        <label className={styles.field}>
-          <span>Identity</span>
-          <textarea className={styles.text} rows={4} value={identity} onChange={(e) => setIdentity(e.target.value)} />
-        </label>
-        <label className={styles.field}>
-          <span>Conduct</span>
-          <textarea className={styles.text} rows={4} value={conduct} onChange={(e) => setConduct(e.target.value)} />
-        </label>
         <div className={styles.actions}>
           <Button type="submit" variant="primary" disabled={busy || !dirty}>
             Save
           </Button>
           {dirty && (
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setProject(bot.project);
-                setAgent(bot.agent);
-                setIdentity(bot.identity);
-                setConduct(bot.conduct);
-              }}
-            >
+            <Button variant="ghost" onClick={() => setAgent(bot.agent)}>
               Revert
             </Button>
           )}
         </div>
         <Status note={note} />
       </form>
+    </Panel>
+  );
+}
+
+/**
+ * Archive or unarchive the bot (task 3032, owner msg #8432): a reversible
+ * retire that keeps all its data. Archiving asks first; unarchiving does not.
+ */
+function ArchiveCard({ base, bot }: { base: string; bot: Bot }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  // The write's outcome shows at once, until the next read of the bot
+  // moves off the value it had before the write.
+  const [done, setDone] = useState<{ from: boolean; to: boolean } | null>(null);
+  const archived = done && done.from === !!bot.archived ? done.to : !!bot.archived;
+  const run = async (action: "archive" | "unarchive") => {
+    setConfirm(false);
+    setBusy(true);
+    setNote(null);
+    try {
+      const c = await portalWrite<ArchiveChange>(base, "POST", `/api/bots/${enc(bot.name)}/${action}`);
+      setNote({ text: archiveSummary(action, c) });
+      setDone({ from: !!bot.archived, to: action === "archive" });
+    } catch (e) {
+      setNote({ text: errorText(e), error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel aria-label="Archive" className={styles.card}>
+      <PanelHead label="Archive" />
+      {archived ? (
+        <div className={styles.actions}>
+          <span className={styles.note}>
+            Archived{bot.archived && bot.archived_at ? ` since ${bot.archived_at.slice(0, 10)}` : ""}: no runs, schedules, services or
+            Telegram, and hidden from lists. Unarchiving turns back on only what archiving turned off.
+          </span>
+          <Button disabled={busy} onClick={() => void run("unarchive")}>
+            Unarchive
+          </Button>
+        </div>
+      ) : confirm ? (
+        <div className={styles.actions} role="group" aria-label={`Archive ${bot.name}?`}>
+          <span className={styles.note}>
+            Stops its live run, cancels queued wakes, pauses it and its schedules, stops its services and its Telegram
+            channel, and hides it from lists. Nothing is deleted; Unarchive turns it back on.
+          </span>
+          <Button onClick={() => setConfirm(false)}>Keep</Button>
+          <Button variant="primary" disabled={busy} onClick={() => void run("archive")}>
+            Archive {bot.name}
+          </Button>
+        </div>
+      ) : (
+        <div className={styles.actions}>
+          <span className={styles.note}>Retire a bot you no longer use. Its data stays and it can be unarchived.</span>
+          <Button variant="ghost" disabled={busy} onClick={() => setConfirm(true)}>
+            Archive…
+          </Button>
+        </div>
+      )}
+      <Status note={note} />
     </Panel>
   );
 }

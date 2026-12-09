@@ -39,9 +39,10 @@ axe setup     # node, runtime, bot, Telegram: done or to do, and what each unloc
 
 Tell the user to open http://127.0.0.1:8790: its start panel lists the
 steps per goal. Docs (`axe doc set`) and the task board work at once. Tasks
-run once a runtime is ready: with the defaults, the built-in `claude` agent
-on the user's own Claude Code login (`axe setup` shows "claude ready").
-With none, queue a first task anyway (project `demo`, no repo) and tell the
+run once a runtime is ready (`axe setup` shows "claude-1 ready"): the user
+adds one from the portal's **Runtimes** view or with `axe runtimes add
+claude-code` and logs it in; a CLI already logged in on the machine is not
+picked up by itself. With none, queue a first task anyway (project `demo`, no repo) and tell the
 user it waits for one. Otherwise follow it to done and show its
 `axe task log`. Leave bots and Telegram to the user (portal **Bots** →
 **New bot**, its **Settings** tab pairs Telegram). Tell the user `axe mono`
@@ -97,7 +98,7 @@ usage error lists what the command takes.
 | Situation | Command |
 |---|---|
 | Queue a spec | `axe task add --project <p> --title "<imperative>" --detail-file <spec>` (`--blocked-by <ids>` for prerequisites, `--agent <name>` to pick an agent) |
-| Owner, repos, labels | `axe task add`/`axe task set` with `--owner <bot:name\|person>` (`none` clears), `--repo <r>` (repeat; omitted or `--no-repos`: none), `--label <l>` (`--unlabel` on set); `axe task list --label <l> --owner <o>` |
+| Owner, repos, labels | `axe task add`/`axe task set` with `--owner <bot:name\|person>` (`none` clears), `--repo <r>` (repeat; omitted or `--no-repos`: none), `--label <l>` (`--unlabel` on set; also on `bot add/set`, `goal add/set`, `service set`); `axe task list --label <l> --owner <o> --repo <r>` (repeat `--label` = all of them; the same filters on `bot`, `goal`, `routine` and `service list`) |
 | Read a task | `axe task show <id>`, `axe task log <id>` (`--full` for whole event bodies) |
 | Done | `axe task done <id> --note "<what holds now>"` |
 | Needs a human | `axe task escalate <id> --blocked ... --resolver ... --resume ... --class decision\|capability\|coordination\|runtime` |
@@ -110,13 +111,13 @@ usage error lists what the command takes.
 | Human attention queue | `axe task list --state escalated` |
 | Owner ratings of asks (escalations, cards) | `axe ask list`, `axe ask stats`, `axe ask rate`, `axe ask rec`, `axe ask accept`, `axe ask retro`: [references/asks.md](references/asks.md) |
 | Where a repo is cloned from | `axe repo list`; `axe repo set <name> <url> [--default-branch B]` (no credentials in the URL; each host clones with its own Git credentials); `axe repo show <name>`; `axe repo rm <name>`. A machine's `[repos.<name>] url` wins over the registry. `axe repo sync <name>` fetches and fast-forwards the run folder's `repos/<name>` (refused, unchanged, with local changes or commits); bot runs are not fetched at start |
-| A bot's long-running program (never a detached process) | `axe service set <name> --command "<cmd>" [--cwd D] [--env K=V] [--restart always\|on-failure\|never] [--bot B]` (`--bot` defaults to `$AXE_BOT`); `axe service list [--all] [--json]`, `start`, `stop`, `log <name> [-n N]`, `rm`. The node runs it in the bot's run folder, restarts it with backoff, wakes the bot on a crash loop (then alerts the owner) and before a restart ("Services stop in N s"), and starts it again when it is back. Env is stored in plain text: secrets go in sealed forms |
+| A long-running program (never a detached process) | `axe service set <name> --command "<cmd>" [--cwd D] [--env K=V] [--restart always\|on-failure\|never] [--owner bot:<name>\|human\|none] [--bot B]` (names are unique on the server; owner `bot:$AXE_BOT` from a bot, else `human`; `--bot B` is `--owner bot:B`); `axe service list [--owner O] [--kind daemon\|cron] [--label L] [--all] [--json]`, `show`, `start`, `stop`, `log <name> [-n N]`, `rm`, each by name. The node runs a bot's in the bot's run folder (any other in `<run_root>/service-<name>/`), restarts it with backoff, wakes the bot on a crash loop (then alerts the owner) and before a restart ("Services stop in N s"), and starts it again when it is back. Env is stored in plain text: secrets go in sealed forms |
 | A command a bot runs on a schedule on the node (crontab, not a task) | `axe service set <name> --command "<cmd>" --cron "<5 fields>" [--timezone TZ] [--timeout 10m] [--no-catch-up]`: one run per cron time (skipped while the last still runs), killed past its timeout; a timeout or non-zero exit is a `failed` event; missed runs are not replayed beyond one catch-up at node start. `list`/`show` give last run, exit and next run |
 | Which harness, model and effort runs work | `axe rule list`; `axe rule add --match <key>=<value> --use <harness>[:<model>[:<effort>]]` (keys workload, repo, goal, label, bot, owner; `--default` matches all; repeat `--use` for fallbacks; `--priority` breaks ties); `axe rule rm <id>`; `axe rule log`. For one item, the same `--use` on `axe task add/set`, `axe routine add/set`, `axe bot wake` (and `wake set`), `axe bot schedule add/set` (`--no-use` clears): its entries go first, the matching rule's follow as fallbacks; `axe rule explain --task <id>\|--bot <name>` shows the source |
 | A secret, code or file from the owner (a sealed form is preferred over chat or prompt; if the owner pastes one in chat, follow the bot protocol's "Owner secrets") | `axe form ask --bot <sender> --purpose "<what for>" --field <name>:<secret\|text\|code\|choice=A\|B\|file>[:required][:env=VAR][:prefix=TEXT][:len=MIN..MAX][:chars=digits\|nospace] --wait` (declare a format for tokens and ids so the page catches bad pastes): the owner gets a Telegram button from `--bot` (required; a bot that can write to the owner's private chat, e.g. your own `$AXE_BOT` or the task owner's bot); values land as 0600 files in `$AXE_SECRETS_DIR/<name>` (`env=VAR` also on later runs). Read them only in commands (`"$(cat "$AXE_SECRETS_DIR/token")"`), never print them. `--git <host>` stores a git credential the node's clones use. `axe form show\|wait <form>`. To test forms (post-deploy or CI checks), never prompt the owner: `axe form ask --no-telegram ...` (no `--bot`), then open the printed link in a browser or `axe form submit` a sealed reply |
 | A secret, link or small file to the owner (never in chat as plaintext) | `axe form send --bot <sender> --purpose "<shown in chat, never secret>" --secret-file <f\|-> \| --link <url> \| --file <f> [--ttl 15m]` on the node host: encrypted there to the owner's reply key, sent as an "Open sealed message" button; the owner decrypts it in the form page with a passphrase. Needs the reply key once: `axe form reply-key --bot <sender> --wait` (the owner types a passphrase in a sealed form) |
 | The owner needs the web portal (every page and read needs a sign-in) | `axe web login-link` prints a one-time link (10m, `--ttl` up to 1h) that sets a 30-day session in the browser that opens it; `--tg --bot <sender>` sends it sealed instead (as `axe form send`); `--next board` (with `--bot`) lands on that bot's Board tab. Never send the token |
-| Which logins (runtimes) the node has and their health | `axe runtimes list` (`--json`): each runtime's harness, state (ok, limited until T, needs_login, degraded, disabled, not_installed with the reason when its CLI is missing or outside axe's pinned line, installing while the node installs it; "not logged in" when it never logged in, `never_logged_in` in `--json`), last failure and quota; a never-checked runtime takes no run before its login probe passes; Telegram `/runtimes`: the list with *Log in* / *Re-login* (a sealed form for a token or API key, or a Codex device code) and *Remove* (confirmed; refused with live runs) per runtime, and *Add Claude* / *Add Codex* (next free name, its own login dir, kept in `[runtimes] dir`; removed again when its first login fails or none comes within about 70 minutes); *Install* for a missing CLI. The node installs each runtime's CLI at axe's pinned version itself (`axe runtimes install <runtime>`), and `axe runtimes upgrade [RUNTIME]` moves it to the latest release in its pinned line (never automatic) |
+| Which logins (runtimes) the node has and their health | `axe runtimes list` (`--json`): each runtime's harness, state (ok, limited until T, needs_login, degraded, disabled, not_installed with the reason when its CLI is missing or outside axe's pinned line, installing while the node installs it; "not logged in" when it never logged in, `never_logged_in` in `--json`), last failure and quota; a never-checked runtime takes no run before its login probe passes; Telegram `/runtimes` and the portal's Runtimes view: the list with *Log in* / *Re-login* (a sealed form for a token or a provider's API key, or a device sign-in) and *Remove* (confirmed; refused with live runs) per runtime, and *Add* for every harness (Claude, Codex, Antigravity, OpenCode, Pi; next free name, its own login dir, kept in `[runtimes] dir`; removed again when its first login fails, when its login panel is cancelled, or when no login passed before its form expired: 20 minutes after the add with no login started); *Install* for a missing CLI. The node installs each runtime's CLI at axe's pinned version itself (`axe runtimes install <runtime>`), and `axe runtimes upgrade [RUNTIME]` moves it to the latest release in its pinned line (never automatic) |
 | Cheaper routine runs | Routine template fields `pre_check` (a command; exit 0 marks the task done with no agent), `model`, `effort` and `skills` (the only skills in the run folder): [references/routines.md](references/routines.md) |
 | Write or revise a doc | `axe doc set <path> [file] -m "<why>"` (`--base <version>` refuses the write if the doc moved since). By default, revise a doc by setting the same path again: each write is a new version and the old ones stay readable, so do not create a copy with a suffix (`plan-v2.md`, `design-final.md`, `rfc-old.md`), even to keep the old text for comparison (give its version id instead). History stays with the path: `axe doc log <path>`, `axe doc diff <path> [from] [to]`, `axe doc show <path> --version <v>`, and the web portal's doc page lists versions and diffs. The owner or a bot's conduct may override this default |
 | Attached knowledge | `axe doc attach <path> <global\|label:l\|owner:o\|repo:r>`; a run folder holds each attached skill whole under `skills/<name>/` and lists docs by name and description (load a body with `axe doc show <path>`); `axe context explain <id>` shows what a task's run includes and why; `axe doc rm <path> [--detach]` removes a doc or folder (history kept) |
@@ -131,8 +132,10 @@ Node task sessions cannot approve their own task.
 Bots are a separate primitive with their own commands under `axe bot`
 (and `axe bot tg` for the Telegram gateway); see `axe bot --help` and
 `axe bot tg --help`. A bot follows a task with `axe bot watch <task>`, or all
-tasks it owns with `axe bot subscribe --owned-wake done,escalated`. Service and
-routine events use the same commands: `axe bot subscribe --service [BOT/]NAME
+tasks it owns with `axe bot subscribe --owned-wake done,escalated`; `axe bot
+subscribe --label L` follows the tasks, routines and services carrying label
+`L` (`--all` everything; `--project` is a deprecated alias of `--label`). Service and
+routine events use the same commands: `axe bot subscribe --service NAME
 --wake started,stopped,failed,crash_loop,run_finished` or `--routine ID --wake
 fired,failed` (`--all-services`, `--all-routines`; `unsubscribe` takes the
 same flags); a new service or bot-owned routine starts subscribed to its
@@ -140,6 +143,10 @@ failures. To rename a bot
 and keep everything it has: `axe bot rename OLD NEW --why "..." --owner-ref
 "msg #N"` (an owner decision; refused while it runs). The old name stays
 reserved, and the Telegram bot keeps talking for it without a config change.
+To retire a bot and keep all its data: `axe bot archive NAME` (kills its
+live run, cancels queued wakes, pauses it, its schedules, services and
+Telegram channel, and hides it from `axe bot list`; `--all` shows it);
+`axe bot unarchive NAME` turns back on only what archiving turned off.
 To rename a project (its tasks, runs, bots, subscriptions, goals, routines,
 label and `OLD/` docs at once): `axe project rename OLD NEW --why "..."
 --owner-ref "msg #N" --dry-run` first, then without `--dry-run` (an owner

@@ -1,9 +1,8 @@
 //! API-managed channels on the server (store doc
 //! `harvis/docs/decisions/axe-channels-and-cloud-login.md`, sections
 //! 3.4.4-3.4.6): starting each stored channel in the gateway supervisor,
-//! and the channel and owner identity routes. Storage is `channels.rs`; the pollers are `telegram.rs`.
-// Without the gateway, only the reads and deletes are live.
-#![cfg_attr(not(feature = "telegram"), allow(dead_code, unused_imports))]
+//! and the channel and owner identity routes. Storage is `channels.rs`; the
+//! pollers are `telegram.rs`.
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -14,7 +13,6 @@ use super::{ok, writer, HttpError, Request, Response, State};
 use crate::channels::{self, Channel, Key, Options, ACTIVE, DISABLED, ERROR, PAIRING, TELEGRAM};
 use crate::db::Actor;
 
-#[cfg(feature = "telegram")]
 use crate::telegram::{self, ChannelSpec, Gateway};
 
 /// The Bot API base URL: `AXE_TELEGRAM_API_BASE` (test stubs), else
@@ -60,14 +58,8 @@ fn view(st: &State, c: &Channel) -> Value {
     v
 }
 
-#[cfg(feature = "telegram")]
 fn running(st: &State, id: i64) -> bool {
     st.telegram.as_ref().is_some_and(|g| g.is_running(id))
-}
-
-#[cfg(not(feature = "telegram"))]
-fn running(_: &State, _: i64) -> bool {
-    false
 }
 
 // ---------------------------------------------------------------------------
@@ -75,7 +67,6 @@ fn running(_: &State, _: i64) -> bool {
 
 /// At server start: sets the owner, starts every
 /// `active` and `pairing` channel, then the gateway's threads.
-#[cfg(feature = "telegram")]
 pub(super) fn startup(st: &Arc<State>) {
     let Some(gw) = st.telegram.clone() else {
         return;
@@ -98,12 +89,8 @@ pub(super) fn startup(st: &Arc<State>) {
     gw.start(Arc::clone(st) as Arc<dyn crate::core::Axe>);
 }
 
-#[cfg(not(feature = "telegram"))]
-pub(super) fn startup(_: &Arc<State>) {}
-
 /// Starts channel `c` in the gateway; a token that cannot be unsealed
 /// turns it `error` (replace token) instead.
-#[cfg(feature = "telegram")]
 fn start(st: &State, gw: &Arc<Gateway>, c: &Channel) {
     let token = (|| -> Result<String> {
         let sealed = channels::secret(&st.conn(), c.id)?
@@ -145,6 +132,23 @@ fn start(st: &State, gw: &Arc<Gateway>, c: &Channel) {
     }
 }
 
+/// After bot `name` is archived or unarchived: its Telegram poller follows
+/// its channel's state (a disabled channel stops, a re-enabled one starts).
+pub(super) fn bot_archived(st: &State, name: &str) {
+    let Some(gw) = &st.telegram else {
+        return;
+    };
+    // Not in the `if let`: its guard would still hold the connection.
+    let c = channels::for_bot(&st.conn(), name, TELEGRAM);
+    if let Ok(Some(c)) = c {
+        if c.state == ACTIVE || c.state == PAIRING {
+            start(st, gw, &c);
+        } else {
+            gw.stop_channel(c.id);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Routes.
 
@@ -164,17 +168,15 @@ struct Connect {
     options: Option<OptionsPatch>,
 }
 
+/// Unknown keys (the removed `web_links`, which older clients still send)
+/// are ignored.
 #[derive(Deserialize, Default)]
 struct OptionsPatch {
-    web_links: Option<bool>,
     thinking_activity: Option<bool>,
 }
 
 impl OptionsPatch {
     fn apply(&self, mut o: Options) -> Options {
-        if let Some(v) = self.web_links {
-            o.web_links = v;
-        }
         if let Some(v) = self.thinking_activity {
             o.thinking_activity = v;
         }
@@ -263,7 +265,6 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 }
                 removed
             };
-            #[cfg(feature = "telegram")]
             if let Some(gw) = &st.telegram {
                 gw.set_owner(None);
             }
@@ -287,7 +288,6 @@ fn channel_of(st: &State, bot: &str, kind: &str) -> Result<Channel> {
 }
 
 /// What `getMe` and `getWebhookInfo` say about a token.
-#[cfg(feature = "telegram")]
 struct Checked {
     id: String,
     username: Option<String>,
@@ -296,7 +296,6 @@ struct Checked {
 /// Checks a token against Telegram: `getMe` must answer (400 invalid
 /// token), and no webhook may be set (409) unless `take_over`, which
 /// deletes it. The token never appears in an error.
-#[cfg(feature = "telegram")]
 fn check(token: &str, take_over: bool) -> Result<Checked> {
     channels::check_token(token).map_err(|e| bad(format!("{e:#}")))?;
     let api = telegram::Api::new(&api_base(), token, 0);
@@ -337,13 +336,7 @@ fn pair_url(username: Option<&str>, code: &str) -> String {
     )
 }
 
-#[cfg(not(feature = "telegram"))]
-fn connect(_: &State, _: &str, _: Connect, _: Actor) -> Result<Response> {
-    Err(conflict(super::NO_TELEGRAM))
-}
-
 /// `PUT /api/bots/{n}/channels/telegram`.
-#[cfg(feature = "telegram")]
 fn connect(st: &State, name: &str, b: Connect, actor: Actor) -> Result<Response> {
     let gw = st
         .telegram
@@ -446,14 +439,8 @@ fn connect(st: &State, name: &str, b: Connect, actor: Actor) -> Result<Response>
     ok(201, &out)
 }
 
-#[cfg(not(feature = "telegram"))]
-fn patch(_: &State, _: &str, _: Patch, _: Actor) -> Result<Response> {
-    Err(conflict(super::NO_TELEGRAM))
-}
-
 /// `PATCH /api/bots/{n}/channels/telegram`: enable or disable, the ops
 /// flag, options, or a new token; restarts only that channel's poller.
-#[cfg(feature = "telegram")]
 fn patch(st: &State, name: &str, b: Patch, actor: Actor) -> Result<Response> {
     let gw = st
         .telegram
@@ -516,6 +503,11 @@ fn patch(st: &State, name: &str, b: Patch, actor: Actor) -> Result<Response> {
             changes.insert("options".into(), serde_json::to_value(&next)?);
         }
         if let Some(on) = b.enabled {
+            if on && crate::bot::get(&conn, name)?.archived {
+                return Err(conflict(format!(
+                    "bot {name} is archived; unarchive it to turn its channel back on"
+                )));
+            }
             let cur: String = channels::get(&conn, c.id)?.state;
             if on && cur == DISABLED {
                 let next = if c.chats.is_empty() { PAIRING } else { ACTIVE };
@@ -600,7 +592,6 @@ fn repair(st: &State, name: &str, actor: Actor) -> Result<Response> {
 /// the channel, its secret and pairings; message history stays.
 fn remove(st: &State, name: &str, actor: Actor) -> Result<Response> {
     let c = channel_of(st, name, TELEGRAM)?;
-    #[cfg(feature = "telegram")]
     if let Some(gw) = &st.telegram {
         gw.stop_channel(c.id);
     }

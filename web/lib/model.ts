@@ -1,3 +1,4 @@
+import { labelsOf, matchesScope, scopeOf } from "./scope";
 export type Task = {
   id: number;
   project: string;
@@ -13,7 +14,15 @@ export type Task = {
   /** Derived: prerequisites that are not done yet. */
   waiting_on?: number[];
   deps?: { blocked_by: DepRef[]; blocks: DepRef[] };
+  /** Who follows the task up: `bot:<name>` or a person; none: null. */
+  owner?: string | null;
+  /** Free-form labels; the project also counts as one ([`taskScope`]). */
+  labels?: string[];
 };
+/** A task's owner and labels for the Owner and Label filters: its project
+ * counts as its first label until the noun is retired. */
+export const taskScope = (t: Pick<Task, "owner" | "labels" | "project">) =>
+  scopeOf(t.owner, labelsOf(t.labels, t.project));
 /** The other end of a dependency edge, with its own status. */
 export type DepRef = {
   id: number;
@@ -90,7 +99,7 @@ export function waitReason(t: Task) {
 /** Shared desk/history filters; state is only a task-table filter. */
 export function matchesTask(t: Task, p: URLSearchParams) {
   return (
-    (!p.get("project") || t.project === p.get("project")) &&
+    matchesScope(taskScope(t), p) &&
     `${t.id} ${t.title} ${t.detail}`
       .toLowerCase()
       .includes((p.get("q") || "").toLowerCase())
@@ -99,7 +108,7 @@ export function matchesTask(t: Task, p: URLSearchParams) {
 export const taskSortColumns = [
   { key: "id", label: "ID" },
   { key: "title", label: "Task" },
-  { key: "project", label: "Project" },
+  { key: "owner", label: "Owner" },
   { key: "state", label: "State" },
   { key: "created_at", label: "Created" },
 ] as const;
@@ -125,7 +134,7 @@ function compareTasks(a: Task, b: Task, value: string | null) {
       return Number.isFinite(time) ? time : null;
     }
     return (sort.key === "state" ? taskStatus(task).replace("_", " ") :
-      task[sort.key as "title" | "project"]).trim() || null;
+      sort.key === "owner" ? task.owner || "" : task[sort.key as "title"]).trim() || null;
   };
   const left = read(a), right = read(b);
   // Empty values always trail populated values; ties always use ascending ID.
@@ -140,7 +149,7 @@ export function selectTasks(tasks: Task[], p: URLSearchParams) {
   return tasks
     .filter(
       (t) =>
-        (!p.get("project") || t.project === p.get("project")) &&
+        matchesScope(taskScope(t), p) &&
         (p.get("state")
           ? p.get("state") === "all" ||
             (p.get("state") === "active"

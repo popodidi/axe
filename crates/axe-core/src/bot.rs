@@ -55,14 +55,18 @@ CREATE TABLE IF NOT EXISTS bot_events (
  at TEXT NOT NULL, actor TEXT NOT NULL, session TEXT, kind TEXT NOT NULL, body TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS bot_subscriptions (
- id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id), project TEXT NOT NULL,
+ id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
+ target_kind TEXT NOT NULL CHECK (target_kind IN ('label','task','service','routine','all')),
+ target_id TEXT NOT NULL,
  wake_events TEXT NOT NULL, ride_events TEXT NOT NULL, batch_seconds INTEGER NOT NULL,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- UNIQUE (bot_id, project)
+ UNIQUE (bot_id, target_kind, target_id)
 );
 CREATE TABLE IF NOT EXISTS bot_feed (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id), event_id INTEGER NOT NULL,
- project TEXT NOT NULL, task_id INTEGER NOT NULL, event TEXT NOT NULL, title TEXT NOT NULL,
+ source_kind TEXT NOT NULL CHECK (source_kind IN ('task','service','routine')),
+ source_id TEXT NOT NULL, labels TEXT NOT NULL DEFAULT '[]',
+ task_id INTEGER NOT NULL, event TEXT NOT NULL, title TEXT NOT NULL,
  mode TEXT NOT NULL CHECK (mode IN ('wake','ride')), wake_id INTEGER REFERENCES bot_wakes(id),
  run_id INTEGER REFERENCES bot_runs(id), at TEXT NOT NULL,
  UNIQUE (bot_id, event_id)
@@ -90,8 +94,9 @@ pub const CONDUCT_CAP: usize = 16 * 1024;
 /// prompt by default, [`Rotation::inline_notes`]): open threads and
 /// judgment. Done history goes to the archive ([`notes_archive_path`]).
 pub const NOTES_CAP: usize = 12 * 1024;
-/// A message wake is due after this long without a newer message in its chat...
-pub const QUIET_SECONDS: i64 = 1;
+/// A message wake is due after this long (milliseconds) without a newer
+/// message in its chat...
+pub const QUIET_MS: i64 = 500;
 /// ...but no later than this long after the first message of the burst.
 pub const BURST_CAP_SECONDS: i64 = 15;
 /// Consecutive failures that clear the session, and that pause the bot.
@@ -235,6 +240,18 @@ pub fn ts(epoch: i64) -> String {
         .expect("UTC formatting cannot fail")
 }
 
+/// [`ts`] for epoch milliseconds, with a `.mmm` fraction when it is not
+/// zero (message wakes' quiet window). Compare such times in SQL through
+/// `julianday()`: as text, `...:05.500Z` sorts before `...:05Z`.
+pub fn ts_ms(epoch_ms: i64) -> String {
+    let (secs, ms) = (epoch_ms.div_euclid(1000), epoch_ms.rem_euclid(1000));
+    let whole = ts(secs);
+    if ms == 0 {
+        return whole;
+    }
+    format!("{}.{ms:03}Z", whole.trim_end_matches('Z'))
+}
+
 /// Epoch seconds of an RFC3339 time.
 pub fn epoch_of(s: &str) -> Option<i64> {
     time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
@@ -295,6 +312,14 @@ pub struct Bot {
     /// folder with no repos.
     #[serde(default)]
     pub repos: Option<Vec<String>>,
+    /// What the bot works on (`bots.labels`, in order): its runs get the
+    /// docs attached to `label:<l>` for each, an earlier label first
+    /// (`context::bot_scopes`). A new bot starts with its project. With
+    /// none (every label removed, or a server that predates bot labels),
+    /// its project stands in.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub labels: Vec<String>,
     /// The bot's retro card settings (`bots.retro`): the stored ones, else
     /// the defaults. `None` from servers that predate per-bot retros.
     #[serde(default)]
@@ -333,6 +358,14 @@ pub struct Bot {
     /// `None` from servers that predate renames: the name.
     #[serde(default)]
     pub home: Option<String>,
+    /// Derived: archived ([`crate::bot_archive`]): hidden from lists, no
+    /// runs, schedules, services or Telegram until unarchived. Kept as the
+    /// latest `archive`/`unarchive` event, so it needs no column.
+    #[serde(default)]
+    pub archived: bool,
+    /// Derived: when it was archived, while it is.
+    #[serde(default)]
+    pub archived_at: Option<String>,
 }
 
 const BOT_COLS: &str = "b.*,
@@ -343,7 +376,9 @@ const BOT_COLS: &str = "b.*,
  (SELECT json_extract(e.body,'$.from') FROM bot_events e WHERE e.bot_id=b.id AND e.kind='rename'
   ORDER BY e.id LIMIT 1) AS first_name,
  (SELECT json_extract(e.body,'$.to') FROM bot_events e WHERE e.bot_id=b.id AND e.kind='rotation'
-  ORDER BY e.id DESC LIMIT 1) AS rotation";
+  ORDER BY e.id DESC LIMIT 1) AS rotation,
+ (SELECT CASE WHEN e.kind='archive' THEN e.at END FROM bot_events e
+  WHERE e.bot_id=b.id AND e.kind IN ('archive','unarchive') ORDER BY e.id DESC LIMIT 1) AS archived_at";
 
 impl Bot {
     fn from_row(r: &Row) -> rusqlite::Result<Self> {
@@ -370,6 +405,7 @@ impl Bot {
             repos: r
                 .get::<_, Option<String>>("repos")?
                 .and_then(|s| serde_json::from_str(&s).ok()),
+            labels: serde_json::from_str(&r.get::<_, String>("labels")?).unwrap_or_default(),
             retro: Some(
                 r.get::<_, Option<String>>("retro")?
                     .and_then(|s| serde_json::from_str(&s).ok())
@@ -389,6 +425,8 @@ impl Bot {
                 r.get::<_, Option<String>>("first_name")?
                     .map_or_else(|| r.get("name"), Ok)?,
             ),
+            archived: r.get::<_, Option<String>>("archived_at")?.is_some(),
+            archived_at: r.get("archived_at")?,
         })
     }
 
@@ -455,8 +493,64 @@ pub fn summary(b: &Bot) -> Value {
         "name": b.name, "project": b.project, "agent": b.agent, "state": b.state,
         "attention": b.attention, "failures": b.failures, "live_run": b.live_run,
         "next_wake": b.next_wake, "queued": b.queued, "last_run_end": b.last_run_end,
-        "heartbeat_seconds": b.heartbeat_seconds,
+        "heartbeat_seconds": b.heartbeat_seconds, "archived": b.archived,
+        "archived_at": b.archived_at, "labels": b.labels, "repos": b.repos,
     })
+}
+
+/// True when bot `b` carries every label in `labels` (AND) and, given a
+/// `repo`, works in it: the `axe bot list --label/--repo` filter.
+pub fn matches(b: &Bot, labels: &[String], repo: Option<&str>) -> bool {
+    crate::db::has_labels(&b.labels, labels)
+        && repo.is_none_or(|r| {
+            b.repos
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|x| x == r)
+        })
+}
+
+/// A new bot's or goal's labels: its project first (when it is a valid
+/// label name), then `labels`, validated and de-duplicated.
+pub(crate) fn project_first(project: &str, labels: &[String]) -> Result<Vec<String>> {
+    let project = project.trim();
+    let mut all: Vec<String> = Vec::new();
+    if crate::db::validate_name("label", project).is_ok() {
+        all.push(project.to_string());
+    }
+    all.extend(labels.iter().cloned());
+    crate::db::names("label", &all)
+}
+
+/// `old -> new` for a label or repo list change event (`-` for none).
+pub(crate) fn list_change(old: &[String], new: &[String]) -> String {
+    let show = |l: &[String]| {
+        if l.is_empty() {
+            "-".to_string()
+        } else {
+            l.join(",")
+        }
+    };
+    format!("{} -> {}", show(old), show(new))
+}
+
+/// `labels` with `add` appended (validated, skipping ones it holds) and
+/// `remove` taken out: `--label`/`--unlabel` on `bot set`, `goal set` and
+/// `service set`, as on `task set`.
+pub(crate) fn relabel(labels: &[String], add: &[String], remove: &[String]) -> Result<Vec<String>> {
+    crate::db::names("label", remove)?;
+    let mut out: Vec<String> = labels
+        .iter()
+        .filter(|l| !remove.contains(l))
+        .cloned()
+        .collect();
+    for l in crate::db::names("label", add)? {
+        if !out.contains(&l) {
+            out.push(l);
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) fn event(
@@ -528,6 +622,9 @@ pub struct NewBot {
     /// Duration after which the PostToolUse hook nudges a long run; default 10m.
     #[serde(default)]
     pub nudge_after: Option<String>,
+    /// Labels after the project, which is always the first ([`Bot::labels`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
 }
 
 /// The heartbeat was removed. Older CLIs always send the key, as null when
@@ -554,6 +651,7 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
         .clone()
         .unwrap_or_else(|| crate::harness::DEFAULT_AGENT.into());
     let nudge = b.nudge_after.as_deref().map_or(Ok(600), parse_duration)?;
+    let labels = project_first(&b.project, &b.labels)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM bots WHERE name=?1)",
@@ -572,9 +670,19 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
     let at = ts(now);
     tx.execute(
         "INSERT INTO bots (name, project, agent, identity, conduct, notes,
-           nudge_after_seconds, state, created_at, updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,'active',?8,?8)",
-        params![b.name, b.project, agent, b.identity, b.conduct, b.notes, nudge, at],
+           nudge_after_seconds, state, created_at, updated_at, labels)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,'active',?8,?8,?9)",
+        params![
+            b.name,
+            b.project,
+            agent,
+            b.identity,
+            b.conduct,
+            b.notes,
+            nudge,
+            at,
+            serde_json::to_string(&labels)?
+        ],
     )?;
     let id = tx.last_insert_rowid();
     event(
@@ -582,7 +690,8 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
         id,
         actor,
         "created",
-        &json!({"project":b.project,"agent":agent,"nudge_after_seconds":nudge}).to_string(),
+        &json!({"project":b.project,"agent":agent,"nudge_after_seconds":nudge,"labels":labels})
+            .to_string(),
     )?;
     // A new bot's board is bot-kept from the start.
     event(&tx, id, actor, crate::board::CONVERTED, "{\"new\":true}")?;
@@ -695,6 +804,10 @@ pub fn rename(
         &format!("bot:{}", b.name),
         &format!("bot:{new}"),
     )?;
+    tx.execute(
+        "UPDATE services SET owner=?2 WHERE bot_id=?1",
+        params![b.id, format!("bot:{new}")],
+    )?;
     let rules = crate::rule::rename_bot(&tx, actor, &b.name, new)?;
     let routines = crate::routine::rename_bot(&tx, actor, &b.name, new)?;
     let moved = Renamed {
@@ -732,6 +845,11 @@ pub struct Edit {
     /// project they name.
     #[serde(default)]
     pub project: Option<String>,
+    /// Labels to add (after the ones it has) and to remove ([`Bot::labels`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add_labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove_labels: Vec<String>,
     /// Changes the retro card settings; unset fields keep their value. The
     /// retro is the owner's attention budget: an actor other than `human`
     /// needs `owner_ref`.
@@ -946,6 +1064,7 @@ pub fn edit(
         )?;
         changed = true;
     }
+    let mut labels = b.labels.clone();
     if let Some(new) = e.project.as_deref().map(str::trim) {
         if new.is_empty() || new.chars().any(char::is_whitespace) {
             bail!("invalid project {new:?}");
@@ -959,6 +1078,29 @@ pub fn edit(
                 "project",
                 &format!("why: {why}\n{} -> {new}", b.project),
             )?;
+            // The project's label moves with it, so the bot's runs keep
+            // following its project's docs.
+            if labels.contains(&b.project) {
+                let mut moved: Vec<String> = Vec::new();
+                for l in &labels {
+                    let l = if *l == b.project { new } else { l.as_str() };
+                    if !moved.iter().any(|m| m == l) {
+                        moved.push(l.to_string());
+                    }
+                }
+                tx.execute(
+                    "UPDATE bots SET labels=?1 WHERE id=?2",
+                    params![serde_json::to_string(&moved)?, b.id],
+                )?;
+                event(
+                    &tx,
+                    b.id,
+                    actor,
+                    "labels",
+                    &format!("why: {why}\n{}", list_change(&labels, &moved)),
+                )?;
+                labels = moved;
+            }
             changed = true;
         }
     }
@@ -984,19 +1126,29 @@ pub fn edit(
         if new != old {
             let json = (!new.is_empty()).then(|| serde_json::to_string(&new).expect("names"));
             tx.execute("UPDATE bots SET repos=?1 WHERE id=?2", params![json, b.id])?;
-            let show = |l: &[String]| {
-                if l.is_empty() {
-                    "-".to_string()
-                } else {
-                    l.join(",")
-                }
-            };
             event(
                 &tx,
                 b.id,
                 actor,
                 "repos",
-                &format!("why: {why}\n{} -> {}", show(&old), show(&new)),
+                &format!("why: {why}\n{}", list_change(&old, &new)),
+            )?;
+            changed = true;
+        }
+    }
+    if !e.add_labels.is_empty() || !e.remove_labels.is_empty() {
+        let new = relabel(&labels, &e.add_labels, &e.remove_labels)?;
+        if new != labels {
+            tx.execute(
+                "UPDATE bots SET labels=?1 WHERE id=?2",
+                params![serde_json::to_string(&new)?, b.id],
+            )?;
+            event(
+                &tx,
+                b.id,
+                actor,
+                "labels",
+                &format!("why: {why}\n{}", list_change(&labels, &new)),
             )?;
             changed = true;
         }
@@ -1004,7 +1156,12 @@ pub fn edit(
     // A bot axe paused only because it had no runtime resumes once it is
     // given one; a pause by the owner or by other failures stays.
     let runtime_given = e.agent.is_some() || (backup.is_some() && backup != b.backup);
-    if changed && runtime_given && b.state == "paused" && paused_for_missing_runtime(&tx, b.id)? {
+    if changed
+        && runtime_given
+        && b.state == "paused"
+        && !b.archived
+        && paused_for_missing_runtime(&tx, b.id)?
+    {
         tx.execute(
             "UPDATE bots SET state='active', failures=0 WHERE id=?1",
             [b.id],
@@ -1122,6 +1279,9 @@ pub fn request_wake(
     w: &WakeRequest,
     now: i64,
 ) -> Result<(i64, String)> {
+    if get(conn, name)?.archived {
+        bail!("bot {name} is archived; unarchive it first");
+    }
     let due = match (w.in_seconds, &w.at, w.now) {
         (Some(s), None, false) if s > 0 => now + s,
         (None, Some(at), false) => {
@@ -1361,7 +1521,7 @@ pub fn next_wake_uses(
     let row: Option<(i64, String, String)> = conn
         .query_row(
             "SELECT id, actor, uses FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL
-               AND due_at<=?2 AND uses IS NOT NULL ORDER BY due_at, id LIMIT 1",
+               AND due_at<=?2 AND uses IS NOT NULL ORDER BY julianday(due_at), id LIMIT 1",
             params![bot_id, ts(now)],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -1454,12 +1614,7 @@ pub struct NewMessage {
     pub flags: Value,
 }
 
-/// Stores a message and, for inbound messages, a debounced wake: due
-/// [`QUIET_SECONDS`] after the newest message of its chat's undelivered burst,
-/// capped at [`BURST_CAP_SECONDS`] after the burst's first message; the whole
-/// burst shares one due time; `actor` (the verified sender) is the wake's.
-/// Returns (message id, wake id). A duplicate (same chat, message id and
-/// kind) returns the stored ids.
+/// [`record_message_ms`] at whole second `now`.
 pub fn record_message(
     conn: &mut Connection,
     actor: &Actor,
@@ -1467,6 +1622,23 @@ pub fn record_message(
     m: &NewMessage,
     now: i64,
 ) -> Result<(i64, Option<i64>)> {
+    record_message_ms(conn, actor, name, m, now * 1000)
+}
+
+/// Stores a message and, for inbound messages, a debounced wake: due
+/// [`QUIET_MS`] after the newest message of its chat's undelivered burst,
+/// capped at [`BURST_CAP_SECONDS`] after the burst's first message; the whole
+/// burst shares one due time ([`ts_ms`]); `actor` (the verified sender) is
+/// the wake's. Returns (message id, wake id). A duplicate (same chat, message
+/// id and kind) returns the stored ids.
+pub fn record_message_ms(
+    conn: &mut Connection,
+    actor: &Actor,
+    name: &str,
+    m: &NewMessage,
+    now_ms: i64,
+) -> Result<(i64, Option<i64>)> {
+    let now = now_ms.div_euclid(1000);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = get(&tx, name)?;
     let dup: Option<i64> = tx
@@ -1524,21 +1696,23 @@ pub fn record_message(
         } else {
             "message"
         };
-        // The chat's undelivered burst still waiting for quiet (due this
-        // second at the latest: times are whole seconds).
+        // The chat's undelivered burst still waiting for quiet (due now at
+        // the latest). Its first message's time is whole seconds.
         let first: Option<String> = tx.query_row(
             "SELECT MIN(w.created_at) FROM bot_wakes w JOIN bot_messages m ON m.id=w.message_ref
-             WHERE w.bot_id=?1 AND w.run_id IS NULL AND m.chat_id=?2 AND w.due_at>=?3",
-            params![b.id, m.chat_id, ts(now)],
+             WHERE w.bot_id=?1 AND w.run_id IS NULL AND m.chat_id=?2
+               AND julianday(w.due_at)>=julianday(?3)",
+            params![b.id, m.chat_id, ts_ms(now_ms)],
             |r| r.get(0),
         )?;
         let first = first.as_deref().and_then(epoch_of).unwrap_or(now);
-        let due = ts((now + QUIET_SECONDS).min(first + BURST_CAP_SECONDS));
+        let due = ts_ms((now_ms + QUIET_MS).min((first + BURST_CAP_SECONDS) * 1000));
         tx.execute(
             "UPDATE bot_wakes SET due_at=?1 WHERE id IN (
                SELECT w.id FROM bot_wakes w JOIN bot_messages m ON m.id=w.message_ref
-               WHERE w.bot_id=?2 AND w.run_id IS NULL AND m.chat_id=?3 AND w.due_at>=?4)",
-            params![due, b.id, m.chat_id, ts(now)],
+               WHERE w.bot_id=?2 AND w.run_id IS NULL AND m.chat_id=?3
+                 AND julianday(w.due_at)>=julianday(?4))",
+            params![due, b.id, m.chat_id, ts_ms(now_ms)],
         )?;
         wake = Some(insert_wake(
             &tx,
@@ -1568,6 +1742,9 @@ pub fn change(conn: &mut Connection, actor: &Actor, name: &str, action: &str) ->
                 "UPDATE bots SET state='paused', updated_at=?1 WHERE id=?2",
                 params![now, b.id],
             )?;
+        }
+        "resume" if b.archived => {
+            bail!("bot {name} is archived; unarchive it instead (axe bot unarchive {name})");
         }
         "resume" => {
             tx.execute(
@@ -1605,22 +1782,30 @@ pub fn change(conn: &mut Connection, actor: &Actor, name: &str, action: &str) ->
     get(conn, name)
 }
 
-/// SQL: bot `b` is active, has no live run, and has a due wake.
+/// SQL: bot `b` is active, has no live run, and has a due wake at `?1`
+/// ([`ts_ms`]; due times compare through `julianday()`, as message wakes'
+/// carry milliseconds).
 /// A wake a model-API outage returned and postponed (redelivered, due later) holds
 /// the whole bot until its retry time; no other wake is redelivered into the future.
 const READY: &str = "b.state='active'
  AND NOT EXISTS (SELECT 1 FROM bot_runs r WHERE r.bot_id=b.id AND r.ended_at IS NULL)
- AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL AND w.due_at<=?1)
+ AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL
+   AND julianday(w.due_at)<=julianday(?1))
  AND NOT EXISTS (SELECT 1 FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL
-   AND w.redelivered=1 AND w.due_at>?1)";
+   AND w.redelivered=1 AND julianday(w.due_at)>julianday(?1))";
 
-/// Names of bots ready to run, oldest bot first.
+/// Names of bots ready to run at whole second `now`, oldest bot first.
 pub fn ready(conn: &Connection, now: i64) -> Result<Vec<String>> {
+    ready_ms(conn, now * 1000)
+}
+
+/// Names of bots ready to run at `now_ms`, oldest bot first.
+pub fn ready_ms(conn: &Connection, now_ms: i64) -> Result<Vec<String>> {
     Ok(conn
         .prepare(&format!(
             "SELECT b.name FROM bots b WHERE {READY} ORDER BY b.id"
         ))?
-        .query_map(params![ts(now)], |r| r.get(0))?
+        .query_map(params![ts_ms(now_ms)], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -1669,7 +1854,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
            t.text, w.uses
          FROM bot_wakes w LEFT JOIN bot_messages m ON m.id=w.message_ref
            LEFT JOIN bot_messages t ON t.id=m.reply_to AND t.bot_id=m.bot_id
-         WHERE {clause} ORDER BY w.due_at, w.id"
+         WHERE {clause} ORDER BY julianday(w.due_at), w.id"
     ))?;
     let rows = stmt.query_map(p, |r| {
         let msg: Option<i64> = r.get(9)?;
@@ -1746,6 +1931,19 @@ pub struct Claimed {
     /// The bot's open cards, listed when a wake carries an owner message.
     #[serde(default)]
     pub open_cards: Vec<OpenCard>,
+    /// The bot has an active Telegram channel. Servers that predate it send
+    /// none: assume it has (the full prompt, as before).
+    #[serde(default = "yes")]
+    pub telegram: bool,
+}
+
+/// Whether bot `bot_id` has an active Telegram channel.
+fn has_telegram(conn: &Connection, bot_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM channels WHERE bot_id=?1 AND kind=?2 AND state=?3)",
+        params![bot_id, crate::channels::TELEGRAM, crate::channels::ACTIVE],
+        |r| r.get(0),
+    )?)
 }
 
 /// An open card (a bot message whose buttons are still live), listed with
@@ -1794,7 +1992,8 @@ fn open_cards_text(cards: &[OpenCard]) -> String {
 /// Claims a ready bot: inserts its run, delivers its due wakes, and returns the
 /// payload, or `None` when the bot is not ready. `agent`, when given, is the
 /// agent a selection rule picked for this run instead of the bot's own; the
-/// payload's `bot.agent` is the run's agent.
+/// payload's `bot.agent` is the run's agent. `now` is whole seconds
+/// ([`claim_ms`]).
 pub fn claim(
     tx: &Transaction,
     name: &str,
@@ -1804,10 +2003,25 @@ pub fn claim(
     generation: &str,
     now: i64,
 ) -> Result<Option<Claimed>> {
+    claim_ms(tx, name, agent, claim, dispatcher, generation, now * 1000)
+}
+
+/// [`claim`] at `now_ms`, so a message wake due mid-second is ready
+/// when [`ready_ms`] says so.
+pub fn claim_ms(
+    tx: &Transaction,
+    name: &str,
+    agent: Option<&str>,
+    claim: &str,
+    dispatcher: &str,
+    generation: &str,
+    now_ms: i64,
+) -> Result<Option<Claimed>> {
+    let now = now_ms.div_euclid(1000);
     let ready: Option<i64> = tx
         .query_row(
             &format!("SELECT b.id FROM bots b WHERE b.name=?2 AND {READY}"),
-            params![ts(now), name],
+            params![ts_ms(now_ms), name],
             |r| r.get(0),
         )
         .optional()?;
@@ -1851,10 +2065,11 @@ pub fn claim(
     )?;
     let run = tx.last_insert_rowid();
     crate::subscription::attach_ride(tx, bot_id, run, now)?;
+    crate::subscription::refresh_batches(tx, bot_id, now)?;
     tx.execute(
         "UPDATE bot_wakes SET run_id=?1, delivered_via='prompt'
-         WHERE bot_id=?2 AND run_id IS NULL AND due_at<=?3",
-        params![run, bot_id, ts(now)],
+         WHERE bot_id=?2 AND run_id IS NULL AND julianday(due_at)<=julianday(?3)",
+        params![run, bot_id, ts_ms(now_ms)],
     )?;
     let wakes = wakes_where(tx, "w.run_id=?1", [run])?;
     let during_previous = match &previous {
@@ -1870,6 +2085,7 @@ pub fn claim(
         None => None,
     };
     let open_cards = open_cards_for(tx, bot_id, &wakes)?;
+    let telegram = has_telegram(tx, bot_id)?;
     // Re-read for the claim's state; the run's agent stays the picked one.
     let mut b = get(tx, name)?;
     if let Some(a) = agent {
@@ -1884,6 +2100,7 @@ pub fn claim(
         during_previous,
         context_tokens,
         open_cards,
+        telegram,
     }))
 }
 
@@ -2376,7 +2593,7 @@ pub fn inbox(
     let ids: Vec<i64> = tx
         .prepare(&format!(
             "SELECT id FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL{due}{held}
-             ORDER BY due_at, id"
+             ORDER BY julianday(due_at), id"
         ))?
         .query_map(params![b.id, ts(now)], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
@@ -2616,19 +2833,23 @@ pub fn render_prompt(c: &Claimed, resumed: bool) -> String {
     }
     s.push_str(&open_cards_text(&c.open_cards));
     let rotation = c.bot.rotation.clone().unwrap_or_default();
+    // The Telegram history is worth reading only when the bot has Telegram.
+    let tg = if c.telegram {
+        ", `axe bot tg log --limit 20` and "
+    } else {
+        " and "
+    };
     if !resumed && rotation.inline_notes {
         let notes = c.bot.notes.trim();
         s.push_str(&format!(
             "\nFresh session. Your notes (`axe bot show --notes`) as of this run:\n<notes>\n{}\n</notes>\n\
-             Read `axe bot log --limit 50`, `axe bot tg log --limit 20` and \
-             `axe goal list --bot $AXE_BOT` first.",
+             Read `axe bot log --limit 50`{tg}`axe goal list --bot $AXE_BOT` first.",
             if notes.is_empty() { "(empty)" } else { notes }
         ));
     } else if !resumed {
-        s.push_str(
-            "\nFresh session: read `axe bot show --notes`, `axe bot log --limit 50`, \
-             `axe bot tg log --limit 20` and `axe goal list --bot $AXE_BOT` first.",
-        );
+        s.push_str(&format!(
+            "\nFresh session: read `axe bot show --notes`, `axe bot log --limit 50`{tg}`axe goal list --bot $AXE_BOT` first."
+        ));
     } else if let Some(t) = c.context_tokens.filter(|t| *t >= rotation.warn_at()) {
         s.push_str(&format!(
             "\nThis session holds about {}k tokens. If this run ends at {}k or more, axe \
@@ -2644,24 +2865,163 @@ pub fn render_prompt(c: &Claimed, resumed: bool) -> String {
 /// The bot protocol every bot carries, first in its system prompt: runs and
 /// wakes, memory, subscriptions, goals, authority and the Telegram commands.
 /// Opinionated preferences are bundles (`bundles/` in the axe repository).
+/// Its gated blocks are kept per bot by [`protocol`].
 pub const PROTOCOL: &str = include_str!("bot_protocol.md");
 
-/// The system prompt file: the bot protocol ([`PROTOCOL`]), the prompt parts
-/// of the bundles attached to the bot (in order, `context::bot_prompt_parts`),
-/// then its identity and conduct. A bot with no bundles still gets the whole
-/// protocol.
-pub fn system_prompt(b: &Bot, parts: &[String]) -> String {
+/// What the server told the node about itself on `register` (its `server`
+/// object): the portal's URL when the control plane is on (`[server]
+/// domain` set) and whether tunnels are on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerInfo {
+    #[serde(default)]
+    pub portal_url: Option<String>,
+    #[serde(default)]
+    pub tunnels: bool,
+    /// Control plane on: `portal_url` is set, or the server predates the
+    /// `server` object. Not on the wire.
+    #[serde(skip)]
+    pub control_plane: bool,
+}
+
+impl Default for ServerInfo {
+    /// A server that sends no `server` object (older than the field): the
+    /// control plane and tunnels on, as every prompt assumed before.
+    fn default() -> Self {
+        ServerInfo {
+            portal_url: None,
+            tunnels: true,
+            control_plane: true,
+        }
+    }
+}
+
+impl ServerInfo {
+    /// The server's facts from its `register` reply ([`Default`] when it
+    /// carries no `server` object).
+    pub fn from_register(reply: &Value) -> Self {
+        match serde_json::from_value::<ServerInfo>(reply["server"].clone()) {
+            Ok(mut s) if reply["server"].is_object() => {
+                s.control_plane = s.portal_url.is_some();
+                s
+            }
+            _ => ServerInfo::default(),
+        }
+    }
+
+    /// The one-line environment summary of a run's prompt: whether portal
+    /// links exist. `telegram`: the bot can send files on Telegram instead.
+    pub fn portal_line(&self, telegram: bool) -> String {
+        match (&self.portal_url, self.control_plane) {
+            (Some(url), true) => format!("Portal links: on ({url})"),
+            (None, true) => "Portal links: on".into(),
+            _ if telegram => {
+                "Portal links: off (no domain); send files with `axe bot tg send-file PATH`".into()
+            }
+            _ => "Portal links: off (no domain)".into(),
+        }
+    }
+}
+
+/// The four facts a bot's prompt is gated on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Facts {
+    pub server: ServerInfo,
+    /// The bot has an active Telegram channel ([`Claimed::telegram`]).
+    pub telegram: bool,
+    /// The bot's retro is on and it has Telegram (the retro card goes there).
+    pub retro: bool,
+}
+
+impl Facts {
+    /// The facts of bot `b` on `server`, `telegram` from its claim.
+    pub fn new(server: &ServerInfo, b: &Bot, telegram: bool) -> Facts {
+        Facts {
+            server: server.clone(),
+            telegram,
+            // Bots from servers that predate per-bot retro: on, its default.
+            retro: telegram && b.retro.as_ref().is_none_or(|r| r.on),
+        }
+    }
+
+    /// Every fact on (an older server and a bot with Telegram and retro).
+    pub fn all_on() -> Facts {
+        Facts {
+            server: ServerInfo::default(),
+            telegram: true,
+            retro: true,
+        }
+    }
+
+    /// A fact named in a protocol block (`!` negates it).
+    fn holds(&self, name: &str) -> bool {
+        if let Some(rest) = name.strip_prefix('!') {
+            return !self.holds(rest);
+        }
+        match name {
+            "control_plane" => self.server.control_plane,
+            "telegram" => self.telegram,
+            "retro" => self.retro,
+            "tunnels" => self.server.tunnels,
+            other => panic!("bot_protocol.md names an unknown fact {other:?}"),
+        }
+    }
+}
+
+/// [`PROTOCOL`] for a bot with `facts`: the lines of each `<!-- if A B -->`
+/// ... `<!-- end -->` block are kept only when all of its facts hold
+/// (`!A`: when A does not) and so do those of the blocks around it. Other
+/// `<!-- ... -->` comments are dropped.
+pub fn protocol(facts: &Facts) -> String {
+    let mut out = String::new();
+    // Whether each open block holds.
+    let mut open: Vec<bool> = Vec::new();
+    let mut comment = false;
+    for line in PROTOCOL.lines() {
+        let t = line.trim();
+        if comment {
+            comment = !t.ends_with("-->");
+            continue;
+        }
+        if let Some(cond) = t
+            .strip_prefix("<!-- if ")
+            .and_then(|r| r.strip_suffix(" -->"))
+        {
+            open.push(cond.split_whitespace().all(|f| facts.holds(f)));
+        } else if t == "<!-- end -->" {
+            open.pop().expect("bot_protocol.md: an end with no if");
+        } else if t.starts_with("<!--") {
+            comment = !t.ends_with("-->");
+        } else if open.iter().all(|k| *k) {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    assert!(open.is_empty(), "bot_protocol.md: an if with no end");
+    out
+}
+
+/// The system prompt file: the bot protocol for its `facts` ([`protocol`]),
+/// the environment line, the prompt parts of the bundles attached to the bot
+/// (in order, `context::bot_prompt_parts`), then its identity and conduct.
+/// A bot with no bundles still gets the whole protocol.
+pub fn system_prompt(b: &Bot, facts: &Facts, parts: &[String]) -> String {
     let mut s = String::new();
-    s.push_str(PROTOCOL.trim_end());
+    s.push_str(protocol(facts).trim_end());
+    s.push_str("\n\n## Environment\n- ");
+    s.push_str(&facts.server.portal_line(facts.telegram));
     s.push_str("\n\n");
     for p in parts {
         s.push_str(p.trim_end());
         s.push_str("\n\n");
     }
+    let labels = if b.labels.is_empty() {
+        String::new()
+    } else {
+        format!("labels: {}\n\n", b.labels.join(", "))
+    };
     s.push_str(&format!(
-        "# Identity (bot {name}, project {project})\n\n{identity}\n\n# Code of conduct\n\n{conduct}\n",
+        "# Identity (bot {name})\n\n{labels}{identity}\n\n# Code of conduct\n\n{conduct}\n",
         name = b.name,
-        project = b.project,
         identity = b.identity.trim_end(),
         conduct = b.conduct.trim_end(),
     ));
@@ -3058,4 +3418,120 @@ pub fn activity(conn: &Connection, name: &str, limit: i64) -> Result<Activity> {
         messages,
         task_actions,
     })
+}
+
+/// v34: typed subscription targets (`subscription.rs`) and feed sources. Rebuilds
+/// `bot_subscriptions` and `bot_feed`, replacing their overloaded `project`
+/// string with `(target_kind, target_id)` and `(source_kind, source_id,
+/// labels)`. Legacy subscription keys map as `*` -> `all *`, `#<id>` ->
+/// `task <id>`, `service:*` -> `service *`, `service:<id>` -> `service <name>`
+/// (dropped when the service is gone), `routine:<id|*>` -> `routine <id|*>`
+/// and any other project -> `label <project>`. A feed row keyed `service:<id>`
+/// or `routine:<id>` becomes that source; any other is a task event whose
+/// labels snapshot is its project. Runs after `service::migrate_owner`, so
+/// services have their final names. Idempotent: tables already typed are left
+/// alone.
+pub(crate) fn migrate_targets(tx: &rusqlite::Transaction) -> Result<()> {
+    use crate::subscription::{ALL, ROUTINE_PREFIX, SERVICE_PREFIX, WATCH_PREFIX};
+    let typed: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bot_subscriptions')
+           WHERE name='target_kind')",
+        [],
+        |r| r.get(0),
+    )?;
+    if typed {
+        return Ok(());
+    }
+    let service_name = |id: &str| -> Result<Option<String>> {
+        Ok(tx
+            .query_row("SELECT name FROM services WHERE id=?1", [id], |r| r.get(0))
+            .optional()?)
+    };
+    tx.execute_batch(
+        "CREATE TABLE bot_subscriptions_new (
+ id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
+ target_kind TEXT NOT NULL CHECK (target_kind IN ('label','task','service','routine','all')),
+ target_id TEXT NOT NULL,
+ wake_events TEXT NOT NULL, ride_events TEXT NOT NULL, batch_seconds INTEGER NOT NULL,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ UNIQUE (bot_id, target_kind, target_id)
+);
+CREATE TABLE bot_feed_new (
+ id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id), event_id INTEGER NOT NULL,
+ source_kind TEXT NOT NULL CHECK (source_kind IN ('task','service','routine')),
+ source_id TEXT NOT NULL, labels TEXT NOT NULL DEFAULT '[]',
+ task_id INTEGER NOT NULL, event TEXT NOT NULL, title TEXT NOT NULL,
+ mode TEXT NOT NULL CHECK (mode IN ('wake','ride')), wake_id INTEGER REFERENCES bot_wakes(id),
+ run_id INTEGER REFERENCES bot_runs(id), at TEXT NOT NULL,
+ UNIQUE (bot_id, event_id)
+);",
+    )?;
+    type SubRow = (i64, i64, String, String, String, i64, String, String);
+    let subs: Vec<SubRow> = tx
+        .prepare(
+            "SELECT id, bot_id, project, wake_events, ride_events, batch_seconds, created_at,
+               updated_at FROM bot_subscriptions ORDER BY id",
+        )?
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, bot_id, key, wake, ride, batch, created, updated) in subs {
+        let target = if key == ALL {
+            Some(("all", ALL.to_string()))
+        } else if let Some(t) = key.strip_prefix(WATCH_PREFIX) {
+            Some(("task", t.to_string()))
+        } else if let Some(s) = key.strip_prefix(SERVICE_PREFIX) {
+            match s {
+                ALL => Some(("service", ALL.to_string())),
+                id => service_name(id)?.map(|n| ("service", n)),
+            }
+        } else if let Some(r) = key.strip_prefix(ROUTINE_PREFIX) {
+            Some(("routine", r.to_string()))
+        } else {
+            Some(("label", key))
+        };
+        let Some((kind, target)) = target else {
+            continue;
+        };
+        tx.execute(
+            "INSERT OR IGNORE INTO bot_subscriptions_new (id, bot_id, target_kind, target_id,
+               wake_events, ride_events, batch_seconds, created_at, updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![id, bot_id, kind, target, wake, ride, batch, created, updated],
+        )?;
+    }
+    tx.execute_batch(
+        "INSERT INTO bot_feed_new (id, bot_id, event_id, source_kind, source_id, labels, task_id,
+   event, title, mode, wake_id, run_id, at)
+ SELECT f.id, f.bot_id, f.event_id,
+   CASE WHEN f.project LIKE 'service:%' THEN 'service'
+        WHEN f.project LIKE 'routine:%' THEN 'routine' ELSE 'task' END,
+   CASE WHEN f.project LIKE 'service:%' THEN COALESCE(
+          (SELECT s.name FROM services s WHERE s.id=CAST(substr(f.project, 9) AS INTEGER)),
+          substr(f.project, 9))
+        WHEN f.project LIKE 'routine:%' THEN substr(f.project, 9)
+        ELSE CAST(f.task_id AS TEXT) END,
+   CASE WHEN f.project LIKE 'service:%' OR f.project LIKE 'routine:%' THEN '[]'
+        ELSE json_array(f.project) END,
+   f.task_id, f.event, f.title, f.mode, f.wake_id, f.run_id, f.at
+ FROM bot_feed f;
+DROP TABLE bot_subscriptions;
+ALTER TABLE bot_subscriptions_new RENAME TO bot_subscriptions;
+DROP TABLE bot_feed;
+ALTER TABLE bot_feed_new RENAME TO bot_feed;
+CREATE INDEX IF NOT EXISTS bot_feed_wake ON bot_feed(wake_id);
+CREATE INDEX IF NOT EXISTS bot_feed_ride ON bot_feed(bot_id, mode, run_id);
+CREATE INDEX IF NOT EXISTS bot_feed_run ON bot_feed(run_id);",
+    )?;
+    Ok(())
 }

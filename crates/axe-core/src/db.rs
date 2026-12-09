@@ -12,7 +12,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 31;
+const SCHEMA_VERSION: i64 = 34;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -191,6 +191,34 @@ fn migrate_task_fields(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
+/// v32: `labels` (a JSON array, `'[]'` when none) on `bots`, `goals` and
+/// `services`, the "what" a bot, goal or service is about (labels replace
+/// the single `project`). Each bot and goal with no labels gets its project
+/// as its one label, so a bot's runs keep the docs attached to
+/// `label:<project>` (`context::bot_scopes`). Additive and idempotent: a
+/// database lowered to `user_version` 31 still opens with that binary, and on
+/// the next upgrade only rows still without labels are backfilled.
+fn migrate_labels(tx: &Transaction) -> Result<()> {
+    for table in ["bots", "goals", "services"] {
+        let has: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name='labels')",
+            [table],
+            |r| r.get(0),
+        )?;
+        if !has {
+            tx.execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'"
+            ))?;
+        }
+    }
+    for table in ["bots", "goals"] {
+        tx.execute_batch(&format!(
+            "UPDATE {table} SET labels = json_array(project) WHERE labels = '[]' AND project != ''"
+        ))?;
+    }
+    Ok(())
+}
+
 /// The v9 `CREATE TABLE` statement for `name`, renamed to `<name>_new`.
 fn new_table(name: &str) -> String {
     let head = format!("CREATE TABLE IF NOT EXISTS {name} (");
@@ -208,7 +236,7 @@ pub fn default_path() -> Result<PathBuf> {
         .context("cannot determine home directory")
 }
 
-/// Opens the database: creates a fresh v31 schema, or migrates v8-v30 to v31. Older
+/// Opens the database: creates a fresh v34 schema, or migrates v8-v33 to v34. Older
 /// schemas are refused; migrate them to v8 with an earlier axe release first.
 /// v12, v13 and v15 only add bot tables (`bot::SCHEMA`), v14 only adds usage
 /// tables (`usage::SCHEMA`), v16 only adds goal tables and a nullable column
@@ -226,9 +254,16 @@ pub fn default_path() -> Result<PathBuf> {
 /// tables (`tunnel::SCHEMA`) and v29 only adds the tunnel access log and
 /// byte meter (`tunnel::migrate`) and v30 only adds `services.tunnel` and
 /// `services.tunnel_id` (`service::migrate`) and v31 only adds the channel
-/// tables (`channels::SCHEMA`), so a database lowered to
-/// `user_version` 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12 or 11
-/// still opens with that binary and upgrades again in place.
+/// tables (`channels::SCHEMA`) and v32 only adds bot, goal and service
+/// labels ([`migrate_labels`]) and v33 rebuilds `services` with an owner and
+/// globally unique names, keeping `UNIQUE(bot_id, name)`
+/// (`service::migrate_owner`), so a database lowered to
+/// `user_version` 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12 or 11
+/// still opens with that binary and upgrades again in place. v34 rebuilds
+/// `bot_subscriptions` and `bot_feed` with typed targets in place of their
+/// `project` column (`bot::migrate_targets`): a binary before v34 cannot use
+/// them, so going back below v34 means restoring a backup taken before the
+/// upgrade (`axe backup`); a database lowered to 33 upgrades again in place.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
@@ -270,11 +305,14 @@ pub fn open(path: &Path) -> Result<Connection> {
         tx.execute_batch(crate::tunnel::SCHEMA)?;
         crate::tunnel::migrate(&tx)?;
         tx.execute_batch(crate::channels::SCHEMA)?;
+        migrate_labels(&tx)?;
+        crate::service::migrate_owner(&tx)?;
+        crate::bot::migrate_targets(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         return Ok(conn);
     }
-    if (11..=30).contains(&version) {
+    if (11..=33).contains(&version) {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(crate::rule::SCHEMA)?;
         tx.execute_batch(crate::bot::SCHEMA)?;
@@ -293,6 +331,9 @@ pub fn open(path: &Path) -> Result<Connection> {
         tx.execute_batch(crate::tunnel::SCHEMA)?;
         crate::tunnel::migrate(&tx)?;
         tx.execute_batch(crate::channels::SCHEMA)?;
+        migrate_labels(&tx)?;
+        crate::service::migrate_owner(&tx)?;
+        crate::bot::migrate_targets(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         return Ok(conn);
@@ -326,6 +367,9 @@ pub fn open(path: &Path) -> Result<Connection> {
         tx.execute_batch(crate::tunnel::SCHEMA)?;
         crate::tunnel::migrate(&tx)?;
         tx.execute_batch(crate::channels::SCHEMA)?;
+        migrate_labels(&tx)?;
+        crate::service::migrate_owner(&tx)?;
+        crate::bot::migrate_targets(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         return Ok(conn);
@@ -362,6 +406,9 @@ pub fn open(path: &Path) -> Result<Connection> {
     tx.execute_batch(crate::tunnel::SCHEMA)?;
     crate::tunnel::migrate(&tx)?;
     tx.execute_batch(crate::channels::SCHEMA)?;
+    migrate_labels(&tx)?;
+    crate::service::migrate_owner(&tx)?;
+    crate::bot::migrate_targets(&tx)?;
     let violations: i64 =
         tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
             r.get(0)
@@ -513,6 +560,25 @@ pub struct Task {
     pub labels: Vec<String>,
 }
 
+impl Task {
+    /// The task's labels, its project first: it counts as a label until the
+    /// noun is retired (as in filters and rule matching).
+    pub fn all_labels(&self) -> Vec<String> {
+        let mut out = vec![self.project.clone()];
+        out.extend(self.labels.iter().filter(|l| **l != self.project).cloned());
+        out.retain(|l| !l.is_empty());
+        out
+    }
+
+    /// The task's owner key for node run counts: its owner, or `unowned`.
+    pub fn owner_key(&self) -> String {
+        self.owner.clone().unwrap_or_else(|| UNOWNED.into())
+    }
+}
+
+/// The owner key of a task with no owner (node run counts, admission).
+pub const UNOWNED: &str = "unowned";
+
 /// Dependency edges of one task, both directions, with each other task's status.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -610,6 +676,25 @@ pub fn validate_owner(owner: &str) -> Result<()> {
         bail!("invalid owner {owner:?}: a non-empty name without spaces (\"none\" clears it)");
     }
     Ok(())
+}
+
+/// The labels a list filter asks for: `label=a,b` (an API query; a CLI's
+/// repeated `--label`), each validated. A list filter keeps only items
+/// carrying every one ([`has_labels`]).
+pub fn label_filter(q: Option<&str>) -> Result<Vec<String>> {
+    let given: Vec<String> = q
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    names("label", &given)
+}
+
+/// True when `have` holds every label in `want` (AND; none wanted: true).
+pub fn has_labels(have: &[String], want: &[String]) -> bool {
+    want.iter().all(|w| have.contains(w))
 }
 
 /// Validated, de-duplicated names in their given order.
@@ -1233,9 +1318,11 @@ pub struct Filter<'a> {
     pub state: Option<&'a str>,
     pub project: Option<&'a str>,
     pub include_done: bool,
-    /// A label; the project counts as one.
-    pub label: Option<&'a str>,
+    /// Labels the task must all carry (AND); the project counts as one.
+    pub labels: &'a [String],
     pub owner: Option<&'a str>,
+    /// A repo the task works in.
+    pub repo: Option<&'a str>,
 }
 
 /// Lists tasks; the `state` filter matches the derived `status`, so `blocked`
@@ -1248,13 +1335,23 @@ pub fn list_tasks(conn: &Connection, f: &Filter) -> Result<Vec<Task>> {
              WHERE (?1 IS NULL OR status = ?1)
                AND (?2 IS NULL OR project = ?2)
                AND (?1 IS NOT NULL OR ?3 OR state != 'done')
-               AND (?4 IS NULL OR project = ?4
-                    OR EXISTS (SELECT 1 FROM json_each(labels) WHERE value = ?4))
+               AND NOT EXISTS (SELECT 1 FROM json_each(?4) want
+                    WHERE want.value != project
+                      AND NOT EXISTS (SELECT 1 FROM json_each(labels) WHERE value = want.value))
                AND (?5 IS NULL OR owner = ?5)
+               AND (?6 IS NULL OR EXISTS (SELECT 1 FROM json_each(COALESCE(repos, '[]'))
+                    WHERE value = ?6))
              ORDER BY id",
             task_cols()
         ),
-        params![f.state, f.project, f.include_done, f.label, f.owner],
+        params![
+            f.state,
+            f.project,
+            f.include_done,
+            serde_json::to_string(f.labels)?,
+            f.owner,
+            f.repo
+        ],
     )
 }
 
@@ -1834,19 +1931,36 @@ pub fn claim(
     max_runs: Option<i64>,
 ) -> Result<Claim> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let result = claim_in(&tx, actor, project, by, max_runs)?;
+    let result = claim_in(&tx, actor, Pick::from(project), by, max_runs)?;
     tx.commit()?;
     Ok(result)
+}
+
+/// Which ready task [`claim_in`] takes.
+#[derive(Debug, Clone, Copy)]
+pub enum Pick<'a> {
+    /// The oldest ready task.
+    Oldest,
+    /// The oldest ready task in a project (nodes before owner admission).
+    Project(&'a str),
+    /// This task, if it is still ready (a [`ready_heads`] entry).
+    Task(i64),
+}
+
+impl<'a> From<Option<&'a str>> for Pick<'a> {
+    fn from(project: Option<&'a str>) -> Self {
+        project.map_or(Pick::Oldest, Pick::Project)
+    }
 }
 
 pub fn claim_in(
     tx: &Transaction,
     actor: &Actor,
-    project: Option<&str>,
+    pick: Pick,
     by: &str,
     max_runs: Option<i64>,
 ) -> Result<Claim> {
-    let Some((id, runs)) = oldest_ready(tx, project)? else {
+    let Some((id, runs)) = oldest_ready(tx, pick)? else {
         return Ok(Claim::None);
     };
     if let Some(max) = max_runs.filter(|m| runs >= *m) {
@@ -1879,22 +1993,75 @@ pub fn claim_in(
     Ok(Claim::Claimed(Box::new(task)))
 }
 
-/// The oldest ready task (id, runs), as `claim_in` would pick it.
-fn oldest_ready(tx: &Transaction, project: Option<&str>) -> Result<Option<(i64, i64)>> {
+/// The oldest ready task (id, runs) `pick` allows, as `claim_in` would take it.
+fn oldest_ready(tx: &Transaction, pick: Pick) -> Result<Option<(i64, i64)>> {
+    let (project, task) = match pick {
+        Pick::Oldest => (None, None),
+        Pick::Project(p) => (Some(p), None),
+        Pick::Task(t) => (None, Some(t)),
+    };
     Ok(tx
         .query_row(
             &format!(
                 "SELECT id, runs FROM tasks WHERE state = 'pending'
-                   AND (?1 IS NULL OR project = ?1) AND {NO_UNMET} AND {AWAKE} ORDER BY id LIMIT 1"
+                   AND (?1 IS NULL OR project = ?1) AND (?2 IS NULL OR id = ?2)
+                   AND {NO_UNMET} AND {AWAKE} ORDER BY id LIMIT 1"
             ),
-            params![project],
+            params![project, task],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?)
 }
 
+/// The next ready task of one owner, as [`ready_heads`] lists it: what the
+/// node needs to resolve its run limits before claiming it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ready {
+    pub id: i64,
+    pub owner: Option<String>,
+    /// The task's labels, its project first (it counts as a label until the
+    /// noun is retired).
+    pub labels: Vec<String>,
+}
+
+/// One ready task (pending, prerequisites done, awake) per owner, the
+/// oldest, in admission order: owners with the fewest tasks in progress
+/// first, ties by the oldest ready task, so one owner's backlog cannot hold
+/// back another's work. Unowned tasks share one queue, first in first out.
+pub fn ready_heads(conn: &Connection) -> Result<Vec<Ready>> {
+    let mut stmt = conn.prepare(&format!(
+        "WITH heads AS (
+           SELECT COALESCE(owner, '') AS who, MIN(id) AS id FROM tasks
+           WHERE state = 'pending' AND {NO_UNMET} AND {AWAKE} GROUP BY who)
+         SELECT t.id, t.owner, t.project, t.labels FROM heads h JOIN tasks t ON t.id = h.id
+         ORDER BY (SELECT COUNT(*) FROM tasks r
+                   WHERE r.state = 'in_progress' AND COALESCE(r.owner, '') = h.who), h.id"
+    ))?;
+    let rows = stmt.query_map([], |r| {
+        let project: String = r.get(2)?;
+        let labels: Option<String> = r.get(3)?;
+        let mut all = vec![project];
+        for l in labels
+            .and_then(|l| serde_json::from_str::<Vec<String>>(&l).ok())
+            .unwrap_or_default()
+        {
+            if !all.contains(&l) {
+                all.push(l);
+            }
+        }
+        all.retain(|l| !l.is_empty());
+        Ok(Ready {
+            id: r.get(0)?,
+            owner: r.get(1)?,
+            labels: all,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Projects with ready tasks (pending, prerequisites done, awake), ordered by
-/// their oldest ready task.
+/// their oldest ready task. Only nodes before owner admission
+/// ([`ready_heads`]) ask for it.
 pub fn pending_projects(conn: &Connection) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT project FROM tasks WHERE state = 'pending' AND {NO_UNMET} AND {AWAKE}

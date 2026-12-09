@@ -167,6 +167,7 @@ fn new_bot(name: &str) -> NewBot {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     }
 }
 
@@ -187,6 +188,13 @@ const T0: i64 = 1_800_000_000;
 fn claim(conn: &mut rusqlite::Connection, name: &str, now: i64) -> Option<bot::Claimed> {
     let tx = conn.transaction().unwrap();
     let c = bot::claim(&tx, name, None, &format!("bot:{now}"), "d", "g", now).unwrap();
+    tx.commit().unwrap();
+    c
+}
+
+fn claim_ms(conn: &mut rusqlite::Connection, name: &str, now_ms: i64) -> Option<bot::Claimed> {
+    let tx = conn.transaction().unwrap();
+    let c = bot::claim_ms(&tx, name, None, &format!("bot:{now_ms}"), "d", "g", now_ms).unwrap();
     tx.commit().unwrap();
     c
 }
@@ -213,15 +221,29 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
     let out = rig.dispatcher(true, "exit0").wait();
     assert!(out.status.success(), "{out:?}");
 
-    // No bundle attached: the protocol, then identity and conduct.
+    // No bundle attached: the protocol, the environment line, then identity
+    // and conduct. The test server has no domain (control plane and tunnels
+    // off, sent on register) and the bot no Telegram channel (on its claim).
     let system = rig.file("system-1");
+    let off = bot::Facts {
+        server: bot::ServerInfo {
+            portal_url: None,
+            tunnels: false,
+            control_plane: false,
+        },
+        telegram: false,
+        retro: false,
+    };
     assert_eq!(
         system,
         format!(
-            "{}\n\n# Identity (bot b, project a)\n\nIDENTITY-TEXT\n\n# Code of conduct\n\nCONDUCT-TEXT\n",
-            bot::PROTOCOL.trim_end()
+            "{}\n\n## Environment\n- Portal links: off (no domain)\n\n# Identity (bot b)\n\nlabels: a\n\nIDENTITY-TEXT\n\n# Code of conduct\n\nCONDUCT-TEXT\n",
+            bot::protocol(&off).trim_end()
         )
     );
+    for absent in ["axe bot tg", "/d/", "axe tunnel", "## Retro feedback"] {
+        assert!(!system.contains(absent), "{absent}: {system}");
+    }
     assert!(
         !system.contains("NOTES-TEXT"),
         "notes stay out of the system prompt"
@@ -236,12 +258,13 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
     assert_eq!(lines[0], "Run 1 (fresh). Wakes:");
     assert!(lines[1].starts_with("- [wake by human "), "{prompt}");
     assert!(lines[1].ends_with("] bot created"), "{prompt}");
-    // Notes are inline by default: the first prompt carries them.
+    // Notes are inline by default: the first prompt carries them. The bot
+    // has no Telegram channel, so no Telegram history to read.
     assert_eq!(
         lines[2..].join("\n"),
         "Fresh session. Your notes (`axe bot show --notes`) as of this run:\n\
          <notes>\nNOTES-TEXT\n</notes>\n\
-         Read `axe bot log --limit 50`, `axe bot tg log --limit 20` and \
+         Read `axe bot log --limit 50` and \
          `axe goal list --bot $AXE_BOT` first."
     );
     for text in ["IDENTITY-TEXT", "CONDUCT-TEXT", "ARCHIVED-TEXT"] {
@@ -324,36 +347,78 @@ fn burst_debounce_delivers_one_run_and_caps_at_fifteen_seconds() {
     let c = claim(&mut conn, "b", T0).unwrap();
     finish(&conn, c.run, 0, T0 + 1);
     assert!(bot::ready(&conn, T0 + 2).unwrap().is_empty());
+    let ms = |t: i64| T0 * 1000 + t;
 
-    // Three messages a second apart: one due time, 1 s after the last.
-    for (i, t) in [(1, 100), (2, 101), (3, 102)] {
-        record_msg(&mut conn, "b", &message(i, "text", "hi"), T0 + t).unwrap();
+    // A single message is due 0.5 s after it arrived, to the millisecond.
+    let (_, wake) = record_msg_ms(&mut conn, "b", &message(1, "text", "hi"), ms(50_250)).unwrap();
+    let due: String = conn
+        .query_row(
+            "SELECT due_at FROM bot_wakes WHERE id=?1",
+            [wake.unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(due, bot::ts_ms(ms(50_750)));
+    assert!(due.ends_with(":50.750Z"), "{due}");
+    assert!(bot::ready_ms(&conn, ms(50_749)).unwrap().is_empty());
+    assert_eq!(bot::ready_ms(&conn, ms(50_750)).unwrap(), ["b"]);
+    let c = claim_ms(&mut conn, "b", ms(50_750)).unwrap();
+    assert_eq!(c.wakes.len(), 1);
+    finish(&conn, c.run, 0, T0 + 51);
+
+    // Three messages within 0.3 s: one due time, 0.5 s after the last, one run.
+    for (i, t) in [(2, 100_000), (3, 100_150), (4, 100_300)] {
+        record_msg_ms(&mut conn, "b", &message(i, "text", "hi"), ms(t)).unwrap();
     }
-    assert!(bot::ready(&conn, T0 + 102).unwrap().is_empty());
-    assert_eq!(bot::ready(&conn, T0 + 103).unwrap(), ["b"]);
-    let c = claim(&mut conn, "b", T0 + 103).unwrap();
+    assert!(bot::ready_ms(&conn, ms(100_799)).unwrap().is_empty());
+    assert_eq!(bot::ready_ms(&conn, ms(100_800)).unwrap(), ["b"]);
+    assert!(
+        claim_ms(&mut conn, "b", ms(100_799)).is_none(),
+        "not due yet"
+    );
+    let c = claim_ms(&mut conn, "b", ms(100_800)).unwrap();
     assert_eq!(c.wakes.len(), 3);
-    assert!(claim(&mut conn, "b", T0 + 103).is_none(), "one live run");
+    assert!(c.wakes.iter().all(|w| w.due_at == bot::ts_ms(ms(100_800))));
+    assert!(
+        claim_ms(&mut conn, "b", ms(100_800)).is_none(),
+        "one live run"
+    );
     finish(&conn, c.run, 0, T0 + 104);
 
-    // A message every second never goes quiet: the burst is due 15 s after its first.
-    for i in 0..20 {
-        record_msg(
+    // Messages a second apart are separate wakes now: the first is due
+    // before the second arrives.
+    record_msg(&mut conn, "b", &message(5, "text", "a"), T0 + 110).unwrap();
+    record_msg(&mut conn, "b", &message(6, "text", "b"), T0 + 111).unwrap();
+    let c = claim_ms(&mut conn, "b", ms(111_000)).unwrap();
+    assert_eq!(c.wakes.len(), 1, "the second is still quiet");
+    finish(&conn, c.run, 0, T0 + 112);
+    assert_eq!(claim(&mut conn, "b", T0 + 112).unwrap().wakes.len(), 1);
+    let runs: i64 = conn
+        .query_row("SELECT MAX(id) FROM bot_runs", [], |r| r.get(0))
+        .unwrap();
+    finish(&conn, runs, 0, T0 + 113);
+
+    // A message every 0.4 s never goes quiet: the burst is due 15 s after its first.
+    for i in 0..40 {
+        record_msg_ms(
             &mut conn,
             "b",
             &message(10 + i, "text", "more"),
-            T0 + 200 + i,
+            ms(200_000 + i * 400),
         )
         .unwrap();
     }
-    assert!(bot::ready(&conn, T0 + 214).unwrap().is_empty());
+    assert!(bot::ready_ms(&conn, ms(214_999)).unwrap().is_empty());
     let c = claim(&mut conn, "b", T0 + 215).unwrap();
-    assert_eq!(c.wakes.len(), 16, "messages at +200..=+215");
+    assert_eq!(c.wakes.len(), 38, "messages at +200.0..=+214.8");
     assert!(c.wakes.iter().all(|w| w.due_at == bot::ts(T0 + 215)));
     finish(&conn, c.run, 0, T0 + 216);
-    // The rest started a new burst at +216: due +220.
-    assert!(bot::ready(&conn, T0 + 219).unwrap().is_empty());
-    assert_eq!(claim(&mut conn, "b", T0 + 220).unwrap().wakes.len(), 4);
+    // The rest (+215.2, +215.6) started a new burst: due +216.1.
+    assert!(bot::ready_ms(&conn, ms(216_099)).unwrap().is_empty());
+    assert_eq!(
+        claim_ms(&mut conn, "b", ms(216_100)).unwrap().wakes.len(),
+        2
+    );
 }
 
 /// A voice message arriving mid-run is not taken by a hook before it has a
@@ -582,16 +647,18 @@ fn the_protocol_and_the_shipped_bundle_build_the_golden_system_prompt() {
         store.attach(&path, &scope, true, "t").unwrap();
     }
     let b: bot::Bot = serde_json::from_value(json!({
-        "id":1,"name":"golden","project":"proj","agent":"claude",
+        "id":1,"name":"golden","project":"proj","labels":["proj","ops"],"agent":"claude",
         "identity":"You are the golden bot.\n","conduct":"## Owner preferences\n- Be brief.\n",
         "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
         "created_at":"x","updated_at":"x"}))
     .unwrap();
-    let res =
-        axe::context::resolve(&store, &axe::context::bot_scopes("golden", "proj"), &[]).unwrap();
-    let system = bot::system_prompt(&b, &axe::context::bot_prompt_parts(&res))
-        + &axe::context::prompt_section(&res);
+    let res = axe::context::resolve(&store, &axe::context::bot_scopes(&b), &[]).unwrap();
+    let system = bot::system_prompt(
+        &b,
+        &bot::Facts::all_on(),
+        &axe::context::bot_prompt_parts(&res),
+    ) + &axe::context::prompt_section(&res);
     let golden = include_str!("fixtures/bot_system_golden.md");
     assert_eq!(system, golden);
     assert!(
@@ -612,7 +679,7 @@ fn a_bot_with_no_bundles_gets_the_whole_protocol() {
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
         "created_at":"x","updated_at":"x"}))
     .unwrap();
-    let system = bot::system_prompt(&b, &[]);
+    let system = bot::system_prompt(&b, &bot::Facts::all_on(), &[]);
     assert!(system.starts_with("# axe bot protocol\n"), "{system}");
     for section in [
         "## Runs and wakes\n",
@@ -624,9 +691,7 @@ fn a_bot_with_no_bundles_gets_the_whole_protocol() {
     ] {
         assert!(system.contains(section), "{section}");
     }
-    assert!(
-        system.ends_with("# Identity (bot bare, project proj)\n\nI.\n\n# Code of conduct\n\nC.\n")
-    );
+    assert!(system.ends_with("# Identity (bot bare)\n\nI.\n\n# Code of conduct\n\nC.\n"));
 }
 
 #[test]
@@ -648,7 +713,7 @@ fn attaching_and_detaching_a_bundle_changes_the_next_runs_system_prompt() {
     assert!(
         system.contains("## Authority\n")
             && system.contains("\n\n## Owner attention\n")
-            && system.contains("\n\n# Identity (bot b, project a)\n\nIDENTITY-TEXT\n"),
+            && system.contains("\n\n# Identity (bot b)\n\nlabels: a\n\nIDENTITY-TEXT\n"),
         "{system}"
     );
     assert!(
@@ -663,12 +728,13 @@ fn attaching_and_detaching_a_bundle_changes_the_next_runs_system_prompt() {
     let out = rig.dispatcher(true, "exit0").wait();
     assert!(out.status.success(), "{out:?}");
     let system = rig.file("system-2");
-    // With no bundles the run still carries the whole protocol.
+    // With no bundles the run still carries the whole protocol (for this
+    // bot: no Telegram, so no Telegram section).
     assert!(system.starts_with("# axe bot protocol\n"), "{system}");
     assert!(
-        system.contains("## Talking to the owner (Telegram)\n")
+        system.contains("## Authority\n")
             && !system.contains("## Owner attention")
-            && system.contains("\n\n# Identity (bot b, project a)\n"),
+            && system.contains("\n\n# Identity (bot b)\n\nlabels: a\n"),
         "{system}"
     );
 }
@@ -929,17 +995,10 @@ fn a_bot_without_a_runtime_waits_and_runs_once_one_is_added() {
         .query_row("SELECT COUNT(*) FROM run_usage", [], |r| r.get(0))
         .unwrap();
     assert_eq!(usage, 0);
-    // The runtime is added (here: an agent of that name in the node's config).
-    let cfg = rig.srv.config.clone();
-    let text = std::fs::read_to_string(&cfg).unwrap();
-    let fake = text
-        .split("[agents.fake]")
-        .nth(1)
-        .unwrap()
-        .split("\n\n")
-        .next()
-        .unwrap();
-    std::fs::write(&cfg, format!("{text}\n[agents.claude-1]{fake}\n")).unwrap();
+    // The runtime is added to the node's registry (here: on the fake agent).
+    let rt = rig.srv.config.with_file_name("runtimes/claude-1");
+    std::fs::create_dir_all(&rt).unwrap();
+    std::fs::write(rt.join("runtime.toml"), "agent = \"fake\"\n").unwrap();
     rig.dispatcher(true, "exit0").wait();
     let runs = rig.runs();
     assert_eq!(runs.len(), 1, "{runs:?}");
@@ -1149,7 +1208,7 @@ fn elapsed_time_alone_never_starts_a_run() {
         prompt.contains("ping") && !prompt.contains("heartbeat"),
         "{prompt}"
     );
-    let text = bot::system_prompt(&run.bot, &[]).to_lowercase();
+    let text = bot::system_prompt(&run.bot, &bot::Facts::all_on(), &[]).to_lowercase();
     assert!(!text.contains("heartbeat"), "{text}");
 }
 
@@ -1486,8 +1545,17 @@ fn large_sessions_are_retired_after_a_clean_run_unless_a_message_is_unanswered()
         (0, 0, "active")
     );
     wake(&mut conn, "w5");
-    let c = claim(&mut op, &conn);
+    let mut c = claim(&mut op, &conn);
     assert_eq!((c.mode.as_str(), c.context_tokens), ("fresh", None));
+    // No Telegram channel: no Telegram history to read.
+    assert!(!c.telegram);
+    let prompt = bot::render_prompt(&c, false);
+    assert!(
+        !prompt.contains("axe bot tg")
+            && prompt.contains("`axe bot log --limit 50` and `axe goal list"),
+        "{prompt}"
+    );
+    c.telegram = true;
     assert!(bot::render_prompt(&c, false).contains("`axe bot tg log --limit 20`"));
 }
 
@@ -3336,10 +3404,16 @@ fn local_bot_workspace_matches_its_run_folder_and_writes_its_system_prompt() {
             "axe/bot-b--work"
         );
     }
-    // The bot's system prompt, exactly as its run got it.
-    assert_eq!(
-        std::fs::read_to_string(dir.join(".axe/system.md")).unwrap(),
-        rig.file("system-1")
+    // The bot's system prompt as its run got it, but whole: a local
+    // workspace is for reference and renders every feature on.
+    let local_system = std::fs::read_to_string(dir.join(".axe/system.md")).unwrap();
+    let ran_system = rig.file("system-1");
+    let tail = |s: &str| s.split_once("\n# Identity").unwrap().1.to_string();
+    assert_eq!(tail(&local_system), tail(&ran_system));
+    assert!(
+        local_system.contains("## Talking to the owner (Telegram)\n")
+            && local_system.contains("- Portal links: on\n"),
+        "{local_system}"
     );
     let mut local = files(&dir);
     for p in [
@@ -3591,4 +3665,179 @@ fn record_msg(
     now: i64,
 ) -> anyhow::Result<(i64, Option<i64>)> {
     bot::record_message(conn, &Actor::new("owner"), name, m, now)
+}
+
+fn record_msg_ms(
+    conn: &mut rusqlite::Connection,
+    name: &str,
+    m: &NewMessage,
+    now_ms: i64,
+) -> anyhow::Result<(i64, Option<i64>)> {
+    bot::record_message_ms(conn, &Actor::new("owner"), name, m, now_ms)
+}
+
+/// `axe bot archive` (task 3032): kills the live run, cancels queued wakes,
+/// pauses the bot and its enabled schedules, stops its enabled services,
+/// refuses resume and new wakes, and hides it from `bot list`.
+/// `unarchive` turns back on only what archive turned off and drops the
+/// wakes queued while archived; an owner-paused bot stays paused.
+#[test]
+fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
+    let rig = Rig::new(1);
+    std::fs::write(rig.out.join("hold"), "").unwrap();
+    rig.create(json!({}));
+    let sched = |args: &[&str]| {
+        let mut a = vec!["bot", "schedule", "--bot", "b"];
+        a.extend_from_slice(args);
+        rig.srv.ok(&a)
+    };
+    for name in ["on", "off"] {
+        sched(&[
+            "add",
+            name,
+            "--cron",
+            "0 9 * * *",
+            "--objective",
+            "x",
+            "--why",
+            "t",
+        ]);
+    }
+    sched(&["pause", "off", "--why", "t"]);
+    for name in ["up", "down"] {
+        rig.srv.ok(&[
+            "service",
+            "set",
+            name,
+            "--bot",
+            "b",
+            "--command",
+            "sleep 60",
+        ]);
+    }
+    rig.srv.ok(&["service", "stop", "down", "--bot", "b"]);
+    let enabled = |table: &str| -> Vec<(String, bool)> {
+        rig.db()
+            .prepare(&format!("SELECT name, enabled FROM {table} ORDER BY name"))
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let on_off = |on: bool, off: bool| vec![("off".to_string(), off), ("on".to_string(), on)];
+    let up_down = |up: bool, down: bool| vec![("down".to_string(), down), ("up".to_string(), up)];
+
+    let _d = rig.dispatcher(false, "wait");
+    wait_for("live run", 20, || {
+        rig.runs().first().is_some_and(|r| r["live"] == true)
+    });
+    rig.srv
+        .ok(&["bot", "wake", "b", "--now", "--note", "queued during run"]);
+    let out = rig.srv.ok(&["bot", "archive", "b"]);
+    for line in [
+        "bot b: archived",
+        "state       active -> paused",
+        "live run    1 killed",
+        "wakes       1 cancelled",
+        "schedules   paused: on",
+        "services    stopped: up",
+    ] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
+    wait_for("run 1 killed", 20, || rig.runs()[0]["live"] == false);
+    let b = rig.bot();
+    assert_eq!(
+        (&b["state"], &b["archived"]),
+        (&json!("paused"), &json!(true))
+    );
+    assert!(b["archived_at"].is_string(), "{b}");
+    assert_eq!(enabled("bot_schedules"), on_off(false, false));
+    assert_eq!(enabled("services"), up_down(false, false));
+    // A killed run's prompt wake does not come back as a run; nothing runs.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(rig.runs().len(), 1, "an archived bot does not run");
+
+    // Refused while archived: archive again, resume, a wake, a service start.
+    for args in [
+        &["bot", "archive", "b"][..],
+        &["bot", "resume", "b"],
+        &["bot", "wake", "b", "--now", "--note", "x"],
+        &["service", "start", "up", "--bot", "b"],
+    ] {
+        let out = rig.srv.run(args);
+        assert!(!out.status.success(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("archived"),
+            "{out:?}"
+        );
+    }
+
+    // Hidden from `bot list` unless --all; the JSON carries `archived`.
+    let out = rig.srv.cli(&["bot", "list"]).output().unwrap();
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(!stdout.contains("\nb "), "{stdout}");
+    assert!(stderr.contains("1 archived (--all shows them)"), "{stderr}");
+    assert!(rig.srv.ok(&["bot", "list", "--all"]).contains("archived"));
+    let all: Vec<Value> =
+        serde_json::from_str(&rig.srv.ok(&["bot", "list", "--all", "--json"])).unwrap();
+    assert_eq!(all[0]["archived"], true);
+    let shown: Vec<Value> = serde_json::from_str(&rig.srv.ok(&["bot", "list", "--json"])).unwrap();
+    assert!(shown.is_empty());
+
+    // A wake queued while archived (here straight in the db, as a
+    // subscription would) is dropped on unarchive, not run.
+    bot::add_wake(
+        &mut rig.db(),
+        &Actor::new("dispatcher"),
+        "b",
+        remote::epoch(),
+        "backlog",
+        None,
+        remote::epoch(),
+    )
+    .unwrap();
+    let out = rig.srv.ok(&["bot", "unarchive", "b"]);
+    for line in [
+        "bot b: unarchived",
+        "state       active",
+        "wakes       ",
+        "schedules   resumed: on",
+        "services    started: up",
+    ] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
+    let b = rig.bot();
+    assert_eq!(
+        (&b["state"], &b["archived"]),
+        (&json!("active"), &json!(false))
+    );
+    assert_eq!(enabled("bot_schedules"), on_off(true, false));
+    assert_eq!(enabled("services"), up_down(true, false));
+    assert!(
+        rig.wakes().iter().all(|w| w["run_id"].is_number()),
+        "{:?}",
+        rig.wakes()
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(rig.runs().len(), 1, "no backlog run after unarchive");
+    assert!(!rig.srv.run(&["bot", "unarchive", "b"]).status.success());
+
+    // An owner-paused bot is archived and unarchived still paused.
+    rig.srv.ok(&["bot", "pause", "b"]);
+    assert!(rig
+        .srv
+        .ok(&["bot", "archive", "b"])
+        .contains("state       paused -> paused"));
+    rig.srv.ok(&["bot", "unarchive", "b"]);
+    assert_eq!(rig.bot()["state"], "paused");
+    let kinds: Vec<Value> = serde_json::from_value(rig.srv.get("/api/bots/b/events")).unwrap();
+    let kinds: Vec<&str> = kinds.iter().filter_map(|e| e["kind"].as_str()).collect();
+    assert!(
+        kinds.contains(&"archive") && kinds.contains(&"unarchive"),
+        "{kinds:?}"
+    );
 }

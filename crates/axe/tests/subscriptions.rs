@@ -27,6 +27,7 @@ fn rig() -> (tempfile::TempDir, std::path::PathBuf, Connection) {
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
+        labels: Vec::new(),
     };
     bot::create(&mut c, &who(), &b, epoch()).unwrap();
     let first = claim(&mut c, epoch()).expect("creation run");
@@ -132,7 +133,7 @@ fn three_escalations_in_a_window_are_one_run_listing_all() {
     let body = bodies(&run);
     for id in ids {
         assert!(
-            body.contains(&format!("#{id} a escalated: a task title")),
+            body.contains(&format!("#{id} [a] escalated: a task title")),
             "{body}"
         );
     }
@@ -145,7 +146,7 @@ fn several_projects_share_one_batch_and_an_event_is_delivered_once() {
     let (_d, _p, mut c) = rig();
     subscribe_default(&mut c);
     let all = Change {
-        project: Some(sub::ALL_PROJECTS.into()),
+        all: true,
         ..Default::default()
     };
     sub::subscribe(&mut c, &who(), "b", &all, "all", epoch()).unwrap();
@@ -155,12 +156,12 @@ fn several_projects_share_one_batch_and_an_event_is_delivered_once() {
     assert_eq!(batches(&run), 1, "{:?}", run.wakes);
     let body = bodies(&run);
     assert_eq!(
-        body.matches(&format!("#{in_a} a escalated")).count(),
+        body.matches(&format!("#{in_a} [a] escalated")).count(),
         1,
         "{body}"
     );
     assert_eq!(
-        body.matches(&format!("#{in_z} z escalated")).count(),
+        body.matches(&format!("#{in_z} [z] escalated")).count(),
         1,
         "{body}"
     );
@@ -180,7 +181,7 @@ fn a_task_created_escalated_counts_as_an_escalation() {
     let id = db::add_task(&mut c, &who(), &t).unwrap();
     let run = claim(&mut c, epoch() + PAST_BATCH).expect("wakes");
     let body = bodies(&run);
-    assert!(body.contains(&format!("#{id} a escalated")), "{body}");
+    assert!(body.contains(&format!("#{id} [a] escalated")), "{body}");
 }
 
 #[test]
@@ -329,12 +330,12 @@ fn restart_mid_batch_loses_and_duplicates_nothing() {
     assert_eq!(batches(&run), 1);
     let body = bodies(&run);
     assert_eq!(
-        body.matches(&format!("#{before} a escalated")).count(),
+        body.matches(&format!("#{before} [a] escalated")).count(),
         1,
         "{body}"
     );
     assert_eq!(
-        body.matches(&format!("#{after} a escalated")).count(),
+        body.matches(&format!("#{after} [a] escalated")).count(),
         1,
         "{body}"
     );
@@ -359,7 +360,7 @@ fn run_lost_to_a_restart_redelivers_once_and_ride_alongs_do_not_force_a_run() {
     let again = claim(&mut c, epoch() + PAST_BATCH).expect("redelivered");
     let body = bodies(&again);
     assert_eq!(
-        body.matches(&format!("#{esc} a escalated")).count(),
+        body.matches(&format!("#{esc} [a] escalated")).count(),
         1,
         "{body}"
     );
@@ -457,10 +458,10 @@ fn owned_done_wakes_on_the_follow_batch_and_unrelated_done_only_rides() {
     let run = claim(&mut c, epoch() + FOLLOW + 2).expect("owned done wakes");
     let body = bodies(&run);
     assert!(
-        body.contains(&format!("#{mine} a done: a task title")),
+        body.contains(&format!("#{mine} [a] done: a task title")),
         "{body}"
     );
-    assert!(!body.contains(&format!("#{other} a done:")), "{body}");
+    assert!(!body.contains(&format!("#{other} [a] done:")), "{body}");
 }
 
 #[test]
@@ -512,7 +513,7 @@ fn a_watched_task_wakes_on_the_follow_batch_and_the_watch_drops_at_done() {
     let run = claim(&mut c, epoch() + FOLLOW + 2).expect("watched done wakes");
     let body = bodies(&run);
     assert!(
-        body.contains(&format!("#{watched} z done: a task title")),
+        body.contains(&format!("#{watched} [z] done: a task title")),
         "{body}"
     );
     assert!(!body.contains(&format!("#{unrelated} ")), "{body}");
@@ -540,7 +541,7 @@ fn a_watch_overrides_project_rules_only_for_its_events() {
     set(&mut c, watched, "blocked", &who());
     let run = claim(&mut c, epoch() + FOLLOW + 2).expect("blocked wakes");
     assert_eq!(batches(&run), 1, "{:?}", run.wakes);
-    assert!(bodies(&run).contains(&format!("#{watched} a blocked")));
+    assert!(bodies(&run).contains(&format!("#{watched} [a] blocked")));
 }
 
 #[test]
@@ -554,8 +555,8 @@ fn follow_joins_an_open_project_batch_and_pulls_it_forward() {
     let run = claim(&mut c, epoch() + FOLLOW + 2).expect("one run");
     assert_eq!(batches(&run), 1, "{:?}", run.wakes);
     let body = bodies(&run);
-    assert!(body.contains(&format!("#{esc} a escalated")), "{body}");
-    assert!(body.contains(&format!("#{watched} z done")), "{body}");
+    assert!(body.contains(&format!("#{esc} [a] escalated")), "{body}");
+    assert!(body.contains(&format!("#{watched} [z] done")), "{body}");
 }
 
 #[test]
@@ -609,4 +610,118 @@ fn watch_validation_and_unwatch() {
     };
     let err = sub::subscribe(&mut c, &who(), "b", &ch, "x", epoch()).unwrap_err();
     assert!(err.to_string().contains("already done"), "{err}");
+}
+
+fn board_line(c: &mut Connection, text: &str, r: &str) -> i64 {
+    let n = axe::board::NewItem {
+        text: text.into(),
+        reference: Some(r.into()),
+        section: None,
+        until: None,
+    };
+    axe::board::add(c, &Actor::new("bot:b"), "b", &n, epoch())
+        .unwrap()
+        .id
+}
+
+fn add_spec(
+    c: &mut Connection,
+    title: &str,
+    detail: &str,
+    blocked_by: &[i64],
+    goal: Option<&str>,
+) -> i64 {
+    let t = NewTask {
+        agent: None,
+        project: "a",
+        title,
+        detail,
+        state: "pending",
+    };
+    db::add_linked_task(c, &who(), &t, blocked_by, None, goal).unwrap()
+}
+
+/// The P1b case: tasks cite a design doc only in spec text, and the board
+/// line linking that doc is marked on each of their events.
+#[test]
+fn task_events_citing_a_board_lines_doc_are_marked() {
+    let (_d, _p, mut c) = rig();
+    subscribe_default(&mut c);
+    let doc = "harvis/docs/decisions/axe-channels-and-cloud-login.md";
+    let line = board_line(&mut c, "Review the design", &format!("doc:{doc}"));
+    let other = board_line(&mut c, "Unrelated", "doc:x/y.md");
+    let id = add_spec(
+        &mut c,
+        "Build P1b: channels in SQLite",
+        &format!("## Outcome\nPer the design `{doc}`, build P1b."),
+        &[],
+        None,
+    );
+    let plain = add(&mut c, "a", &who());
+    set(&mut c, id, "escalated", &who());
+    let run = claim(&mut c, epoch() + PAST_BATCH).expect("batch run");
+    let body = bodies(&run);
+    let mark = format!("-> board item {line} (doc:{doc})");
+    assert!(
+        body.contains(&format!(
+            "#{id} [a] escalated: Build P1b: channels in SQLite {mark}"
+        )),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!("board: #{id} a new {mark}")),
+        "ride-along carries it: {body}"
+    );
+    assert!(!body.contains(&format!("board item {other}")), "{body}");
+    assert!(!body.contains(&format!("#{plain} [a] new ->")), "{body}");
+    assert!(!body.contains(&format!("board: #{plain}")), "{body}");
+}
+
+#[test]
+fn task_lines_goals_and_prerequisites_mark_their_lines() {
+    let (_d, _p, mut c) = rig();
+    subscribe_default(&mut c);
+    let g = axe::goal::propose(
+        &mut c,
+        &Actor::new("bot:b"),
+        &axe::goal::NewGoal {
+            name: "cut-cost".into(),
+            project: "a".into(),
+            intent: "Cut cost.".into(),
+            ..Default::default()
+        },
+        None,
+        epoch(),
+    )
+    .unwrap();
+    let pre = add(&mut c, "a", &who());
+    let cited = add(&mut c, "a", &who());
+    let by_goal = board_line(&mut c, "Cost goal", "goal:cut-cost");
+    let by_pre = board_line(&mut c, "Prereq", &format!("task:{pre}"));
+    let by_cite = board_line(&mut c, "Cited", &format!("task:{cited}"));
+    let id = add_spec(
+        &mut c,
+        "Follow-up",
+        &format!("After task {cited}."),
+        &[pre],
+        Some("cut-cost"),
+    );
+    set(&mut c, id, "escalated", &who());
+    let body = bodies(&claim(&mut c, epoch() + PAST_BATCH).expect("batch run"));
+    let want = format!(
+        "#{id} [a] escalated: Follow-up -> board item {by_goal} (goal:{}), \
+         board item {by_pre} (task:{pre}), board item {by_cite} (task:{cited})",
+        g.id
+    );
+    // Lines are listed by item id, here the order they were added.
+    assert!(body.contains(&want), "{body}");
+}
+
+#[test]
+fn protocol_tells_the_bot_to_update_marked_lines() {
+    let p = axe::bot::PROTOCOL;
+    assert!(
+        p.contains("When a wake marks a task event `-> board item N`"),
+        "{p}"
+    );
 }

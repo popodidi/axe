@@ -1,28 +1,41 @@
 ---
 title: "Runtimes from the portal"
-description: "Add, install, log in, check, retry and remove runtimes in the web portal's Runtimes view, with no Telegram: web logins through a sealed form or a device link."
+description: "Add a runtime of any tool, install, log in (a method or a provider's key), check, retry and remove runtimes in the Runtimes section of the web portal's Settings, with no Telegram: web logins through a sealed form or a device link."
 ---
 
 Paths in `crates/axe-server/src/` or `web/` unless noted.
 
-**The Runtimes view** (`/runtimes`, `g u`; `components/dashboard/runtimes.tsx`)
+**The Runtimes section of Settings** (`/settings?section=runtimes`, `g u`;
+older `/runtimes` links land there; `components/dashboard/runtimes.tsx`)
 lists every runtime the node reports: its tool, state (working, not logged
 in, waiting for its first login, needs login, out until a time, out of
 credit, failing, CLI not installed, installing CLI), last error and live
 runs, and offers the actions Telegram's `/runtimes` offers
-([runtimes from Telegram](runtimes-from-telegram.md)), on a node with
-`[runtimes] dir`:
+([runtimes from Telegram](runtimes-from-telegram.md)):
 
-- *Add Claude* / *Add Codex* (`POST /api/runtimes`): the next free name with
-  its own login directory, waiting for its first login; the node installs a
-  missing CLI first. As from Telegram, a runtime whose first login fails or
-  never comes within about 70 minutes is removed again.
+- *Add*: pick the tool (Claude, Codex, Antigravity, OpenCode or Pi: every
+  harness `axe runtimes add` takes, from the response's `harnesses`), then
+  *Add <tool>* (`POST /api/runtimes`): the next free name with its own login
+  directory, waiting for its first login, whose login opens once the node
+  reports it; the node installs a missing CLI first (the choice says
+  "installs the CLI"). The runtime is added once its first login passes:
+  while it waits, its login panel says so and closes with *Cancel*, which
+  removes it (`DELETE /api/runtimes/<name>?pending=1`, refused and kept
+  once the login passed). Leaving the view with the panel open cancels it
+  too, unless a device sign-in with no form is under way. As from
+  Telegram, a runtime whose first login fails, or whose login was not
+  finished in time, is removed by the node ([abandoned adds](runtimes-from-telegram.md)).
 - *Install CLI* (`POST /api/runtimes/<name>/install`) when its CLI is not
   installed.
-- *Log in* while it needs one, *Re-login* otherwise: pick a method (Claude:
-  *Sign in on web*, *Paste token*, *Paste API key*; Codex: *Device code*,
-  *Paste API key*). A runtime that logs in per provider is logged in from
-  the CLI or Telegram.
+- *Log in* while it needs one, *Re-login* otherwise: pick a method (each
+  runtime's `logins`; Claude: *Sign in on web*, *Paste token*, *Paste API
+  key*, and *Other provider…*; Codex: *Device code*, *Paste API key*;
+  Antigravity: *Google sign-in*). A runtime that logs in per provider
+  (OpenCode, Pi) lists its providers instead (`login_providers`: DeepSeek,
+  OpenRouter, OpenAI, Anthropic, Google Gemini, *Other…* with a base URL),
+  and a working one offers *Add provider* for one more key. A provider
+  login is `"method": "api_key", "provider": <id>`, as `axe runtimes login
+  --provider`.
 - *Check* when it is out of credit, *Retry* when it is limited or degraded
   (see [Runtimes](../concepts/runtimes.md), Retrying).
 - *Remove…*, confirmed; the node refuses a runtime with live runs.
@@ -41,7 +54,8 @@ response carries what the owner opens:
   working once the node's login check passes.
 - A device login: `device`, the sign-in `url` and, for Codex, the one-time
   `code` the CLI printed (`output` has the whole text). Claude's web sign-in
-  also returns a `form` for the code the sign-in page shows.
+  and Antigravity's Google sign-in also return a `form` for the code the
+  sign-in page shows.
 
 Without `"via"`, the login is sent through Telegram from `bot` as before
 (`axe runtimes login <runtime> --method <m> --bot <b>`).

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { choose, mockDesk } from "./fixtures";
+import { openView } from "./nav";
 
 const tally = (
   interactions: number,
@@ -69,7 +70,7 @@ async function mockAttention(page: Page, body: object = stats) {
 test("shows owner attention from one request, with no actions or commands", async ({ page }) => {
   const requests = await mockAttention(page);
   await page.goto("/?server=http://axe.test&view=attention");
-  await expect(page).toHaveURL(/\/attention\?/);
+  await expect(page).toHaveURL(/\/stats\/attention\?/);
   await expect(page.getByRole("heading", { name: "Attention", exact: true })).toBeVisible();
   const figures = page.getByRole("region", { name: "Key figures" });
   await expect(figures).toContainText("40");
@@ -107,7 +108,7 @@ test("the nav and g a open Attention; bot filter and period are one request each
 }) => {
   const requests = await mockAttention(page);
   await page.goto("/?server=http://axe.test&view=tasks");
-  await page.getByRole("button", { name: "Attention", exact: true }).click();
+  await openView(page, "Attention");
   await expect(page.getByRole("heading", { name: "Attention", exact: true })).toBeVisible();
   await expect.poll(() => requests.length).toBe(1);
   await expect(page.getByText("Asks raised")).toBeVisible();
@@ -118,7 +119,7 @@ test("the nav and g a open Attention; bot filter and period are one request each
   await choose(page.getByLabel("Date range"), "90");
   await expect.poll(() => requests.length).toBe(3);
   expect(new URL(requests[2]).searchParams.get("step_days")).toBe("7");
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await openView(page, "Tasks");
   await page.locator("body").press("g");
   await page.locator("body").press("a");
   await expect(page.getByRole("heading", { name: "Attention", exact: true })).toBeVisible();

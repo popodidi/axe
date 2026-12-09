@@ -21,6 +21,9 @@ import {
   lastRun,
   scheduleText,
   serviceKey,
+  isService,
+  serviceOwner,
+  serviceFolder,
   serviceKind,
   serviceState,
   serviceTime,
@@ -28,7 +31,9 @@ import {
   staleFor,
   stateTone,
   type Service,
+  serviceScope,
 } from "../../lib/services";
+import { matchesScope } from "../../lib/scope";
 import { StoreUnlock } from "./store-viewer";
 import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Fact } from "./side-pane";
 import styles from "./services.module.css";
@@ -102,7 +107,8 @@ export function ServiceList({
   const filtered = rows?.filter(
     (s) =>
       (!wanted || serviceState(s) === wanted) &&
-      `${s.bot} ${s.name} ${s.command} ${s.status.dispatcher || ""}`
+      matchesScope(serviceScope(s), params) &&
+      `${serviceOwner(s)} ${s.name} ${s.command} ${s.status.dispatcher || ""}`
         .toLowerCase()
         .includes(q),
   );
@@ -171,7 +177,7 @@ export function ServiceList({
                         key={serviceKey(s)}
                         id={"service-" + serviceKey(s)}
                         data-interactive=""
-                        aria-selected={serviceKey(s) === selected}
+                        aria-selected={isService(s, selected)}
                         onClick={(e) => onOpen(serviceKey(s), e.detail === 0)}
                       >
                         <Td data-label="Service">
@@ -179,7 +185,7 @@ export function ServiceList({
                           <button type="button" className={styles.rowButton}>
                             {s.name}
                           </button>
-                          <div className={styles.sub}>bot {s.bot}</div>
+                          <div className={styles.sub}>{s.bot ? `bot ${s.bot}` : `owner ${serviceOwner(s)}`}</div>
                         </Td>
                         <Td data-label="Kind" className={styles.optional}>
                           {serviceKind(s)}
@@ -226,7 +232,7 @@ export function ServicePane({
   now: number;
   onClose: () => void;
 }) {
-  const s = rows?.find((x) => serviceKey(x) === id);
+  const s = rows?.find((x) => isService(x, id));
   const secs = Math.floor(now / 1000);
   return (
     <ItemPane
@@ -255,7 +261,7 @@ function serviceFacts(s: Service, now: number): Fact[] {
   const stale = staleFor(s, now);
   const time = (at?: string) => (at ? new Date(at).toLocaleString() : "—");
   const facts: Fact[] = [
-    { label: "Bot", value: s.bot },
+    { label: "Owner", value: serviceOwner(s) },
     { label: "Node", value: s.status.dispatcher || "—", mono: true },
     { label: "Kind", value: serviceKind(s) },
     ...(s.schedule
@@ -283,7 +289,7 @@ function serviceFacts(s: Service, now: number): Fact[] {
         : "—",
     },
     { label: "Command", value: s.command, wide: true, mono: true },
-    { label: "Working directory", value: s.cwd || "the bot's run folder", wide: true },
+    { label: "Working directory", value: serviceFolder(s), wide: true },
   ];
   if (s.status.crash_loop_since)
     facts.push({ label: "Crash loop since", value: time(s.status.crash_loop_since) });
@@ -297,7 +303,7 @@ function ServiceLogs({ base, s }: { base: string; s: Service }) {
   const session = useStoreSession(base);
   const [logs, setLogs] = useState<Logs | null>(null);
   const [error, setError] = useState("");
-  const url = `${base}/api/bots/${encodeURIComponent(s.bot)}/services/${encodeURIComponent(s.name)}/logs?lines=100`;
+  const url = `${base}/api/services/${encodeURIComponent(s.name)}/logs?lines=100`;
   useEffect(() => {
     if (!session.read) return;
     const c = new AbortController();

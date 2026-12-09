@@ -32,6 +32,7 @@ fn setup() -> (tempfile::TempDir, Connection) {
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
+            labels: Vec::new(),
         };
         bot::create(&mut c, &Actor::new("human"), &b, now()).unwrap();
     }
@@ -199,7 +200,7 @@ fn asks_are_escalation_episodes_and_cards_and_take_ratings() {
         &Filter {
             since: 0,
             until: now() + 1,
-            project: Some("p"),
+            label: Some("p"),
             ..Default::default()
         },
     )

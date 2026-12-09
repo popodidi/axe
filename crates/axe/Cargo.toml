@@ -1,6 +1,6 @@
 [package]
 name = "axe-os"
-version = "0.8.0"
+version = "0.9.0"
 edition.workspace = true
 rust-version.workspace = true
 description = "A self-hosted task queue and dispatcher for coding agents"
@@ -19,11 +19,6 @@ name = "axe"
 path = "src/main.rs"
 
 [features]
-default = ["telegram"]
-# The Telegram gateway for bots (channels managed with `axe bot channel telegram`).
-telegram = ["dep:axe-telegram", "axe-server/telegram"]
-# Serves the built dashboard (`web/out`, build it first) at `/` from `axe server`.
-embed-ui = ["axe-server/embed-ui"]
 # TypeScript bindings of the API types for `web/lib/api` (`tests/ts_bindings.rs`).
 ts = ["dep:ts-rs", "axe-core/ts"]
 
@@ -31,7 +26,7 @@ ts = ["dep:ts-rs", "axe-core/ts"]
 axe-core.workspace = true
 axe-node.workspace = true
 axe-server.workspace = true
-axe-telegram = { workspace = true, optional = true }
+axe-telegram.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 dirs.workspace = true

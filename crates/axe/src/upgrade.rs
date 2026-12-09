@@ -199,12 +199,22 @@ fn write_cache(latest: Option<String>) {
 }
 
 /// Whether the release check runs: stderr is a terminal (`AXE_ASSUME_TTY=1`
-/// stands in for one), not an agent session, and not switched off
-/// (`[cli] update_check = false` or `AXE_UPDATE_CHECK=0`).
+/// stands in for one), not an agent session, and not switched off with
+/// `AXE_UPDATE_CHECK` (`0`, `false`, `off` or `no`; for air-gapped shells).
 pub fn check_enabled() -> bool {
     let tty =
         std::io::stderr().is_terminal() || std::env::var("AXE_ASSUME_TTY").is_ok_and(|v| v == "1");
-    tty && !agent_session() && crate::config::cli_switch("AXE_UPDATE_CHECK", "update_check")
+    tty && !agent_session() && !update_check_off()
+}
+
+/// `AXE_UPDATE_CHECK` set to `0`, `false`, `off` or `no`.
+fn update_check_off() -> bool {
+    std::env::var("AXE_UPDATE_CHECK").is_ok_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        )
+    })
 }
 
 /// The once-a-day release check around a command: [`Check::start`] before it

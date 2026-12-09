@@ -27,7 +27,8 @@ const NOTE_MAX: u64 = 3000;
 
 pub(super) struct PreCheck {
     task_id: i64,
-    pub(super) project: String,
+    /// The task's owner key ([`crate::db::Task::owner_key`]), for run counts.
+    pub(super) owner: String,
     claim: String,
     pick: Pick,
     child: Child,
@@ -108,7 +109,7 @@ impl Dispatcher {
             .context("spawn sh for the pre-check")?;
         self.pre_checks.push(PreCheck {
             task_id: task.id,
-            project: task.project.clone(),
+            owner: task.owner_key(),
             claim: claim.to_string(),
             pick: pick.clone(),
             child,

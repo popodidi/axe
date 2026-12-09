@@ -68,6 +68,11 @@ export type CostStats = {
   series?: CostSeries;
   /** Present when requested with `options`: each filter's values in the period. */
   filter_options?: Record<string, string[]>;
+  /**
+   * Per breakdown, whether its rows sum to the total. `label` does not: a task
+   * counts under each of its labels. Absent on older servers.
+   */
+  additive?: Record<string, boolean>;
 };
 
 const CONTEXT_ORDER = [
@@ -80,13 +85,21 @@ const CONTEXT_ORDER = [
 ];
 
 export type CostGroup = { key: string; title: string; order?: "time" | "context" };
+
+/** Why a non-additive breakdown's rows overlap, shown wherever it is drawn. */
+export const NON_ADDITIVE_NOTE =
+  "Not additive: a task counts under each of its labels and a bot with several labels under multi-label, so rows overlap. Use Owner for totals.";
+
+/** Whether `key`'s rows sum to the total (servers before `additive`: label does not). */
+export const isAdditive = (stats: Pick<CostStats, "additive">, key: string) =>
+  stats.additive?.[key] ?? key !== "label";
 export const costSections: { title: string; groups: CostGroup[] }[] = [
   {
     title: "Who",
     groups: [
       // Each run once: a bot's own runs plus runs of the tasks it owns.
       { key: "owner", title: "Bot, with the tasks it owns" },
-      { key: "project", title: "Project" },
+      { key: "label", title: "Label" },
       { key: "source", title: "Bot, routine or one-off task" },
       { key: "bot", title: "Bot" },
       { key: "routine", title: "Routine" },
@@ -125,9 +138,12 @@ export const costSections: { title: string; groups: CostGroup[] }[] = [
 ];
 
 /** Filters with their API name and URL key. `bot` and `routine` already open
- * details in other views, so the Cost page keeps its own keys for those. */
+ * details in other views, so the Cost page keeps its own keys for those; its
+ * owner is a bot name ([`owner_bot`]), not a task owner, so it has its own key
+ * too. `label` is the label filter every view shares. */
 export const costFilters = [
-  { name: "project", param: "project", label: "Project" },
+  { name: "owner", param: "cost_owner", label: "Owner" },
+  { name: "label", param: "label", label: "Label" },
   { name: "source", param: "source", label: "Source" },
   { name: "bot", param: "cost_bot", label: "Bot" },
   { name: "routine", param: "cost_routine", label: "Routine" },
@@ -136,7 +152,7 @@ export const costFilters = [
   { name: "workload", param: "workload", label: "Workload" },
 ] as const;
 
-export const DEFAULT_BREAKDOWN = "project";
+export const DEFAULT_BREAKDOWN = "owner";
 
 /** Every table's dimension, each selectable as the over-time chart's stack. */
 export const costBreakdowns = costSections.flatMap((s) => s.groups);

@@ -54,7 +54,7 @@ fn missing_file_uses_builtin_defaults() {
         cfg.agents["codex"].session_mode().unwrap(),
         SessionMode::Jsonl("thread_id".into())
     );
-    let r = cfg.resolve("orchid");
+    let r = cfg.resolve(&["orchid".into()], None);
     assert_eq!(r.max_runs, 6);
     assert_eq!(r.max_resumes, None);
     assert_eq!(cfg.pool_total(), 1);
@@ -101,13 +101,16 @@ fn project_rules_override_catch_all_rules_fieldwise() {
     let cfg = Config::parse(CFG).unwrap();
 
     // Catch-all rule only.
-    assert_eq!(cfg.resolve("orchid").max_runs, 6);
+    assert_eq!(cfg.resolve(&["orchid".into()], None).max_runs, 6);
 
     // The last project rule wins max_runs.
-    assert_eq!(cfg.resolve("ivy-ops").max_runs, 4);
+    assert_eq!(cfg.resolve(&["ivy-ops".into()], None).max_runs, 4);
 
     // No rules: defaults.
-    assert_eq!(Config::default().resolve("fern").max_runs, 6);
+    assert_eq!(
+        Config::default().resolve(&["fern".into()], None).max_runs,
+        6
+    );
 }
 
 #[test]
@@ -122,8 +125,8 @@ max_resumes = 2
 "#,
     )
     .unwrap();
-    assert_eq!(cfg.resolve("a").max_resumes, Some(2));
-    assert_eq!(cfg.resolve("b").max_resumes, Some(8));
+    assert_eq!(cfg.resolve(&["a".into()], None).max_resumes, Some(2));
+    assert_eq!(cfg.resolve(&["b".into()], None).max_resumes, Some(8));
     assert!(Config::parse("[defaults]\nmax_resumes = -1").is_err());
 }
 
@@ -255,7 +258,7 @@ fresh = "Do task {id} of {project}."
     for a in cfg.agents.values() {
         assert!(a.resume_cmd.is_some());
     }
-    assert_eq!(cfg.metrics.projects, ["alpha", "beta"]);
+    assert_eq!(cfg.metrics.labels, ["alpha", "beta"]);
     assert_eq!(
         cfg.otel.attributes(&[("task_id", "7")]),
         [
@@ -275,7 +278,7 @@ fresh = "Do task {id} of {project}."
 fn neutral_defaults() {
     let cfg = Config::default();
     assert!(cfg.server.cors_origins.is_empty());
-    assert!(cfg.metrics.projects.is_empty());
+    assert!(cfg.metrics.labels.is_empty());
     assert!(cfg.otel.resource.is_empty());
     assert_eq!(
         cfg.otel.attributes(&[("run", "dispatch:1")]),
@@ -291,13 +294,19 @@ fn neutral_defaults() {
     );
     assert_eq!(
         Prompts::render(&cfg.prompts.fresh, 3, "alpha"),
-        "Work axe task 3 in project alpha: run axe task show 3 and axe task log 3, then carry it to done. Around a merge or deploy: axe task protect 3, then --clear."
+        "Work axe task 3: run axe task show 3 and axe task log 3, then carry it to done. Around a merge or deploy: axe task protect 3, then --clear."
     );
     assert_eq!(axe::client::DEFAULT_SERVER, "http://127.0.0.1:8790");
 }
 
 #[test]
-fn metrics_projects_are_validated() {
+fn metrics_owners_and_labels_are_validated() {
+    assert!(Config::parse("[metrics]\nowners = [\"unowned\"]").is_err());
+    assert!(Config::parse("[metrics]\nowners = [\"bot:ops\", \"a@b.c\"]").is_ok());
+    assert!(Config::parse("[metrics]\nowners = [\"a\\\"b\"]").is_err());
+    assert!(Config::parse("[metrics]\nlabels = [\"a:b\"]").is_err());
+    assert!(Config::parse("[metrics]\nlabels = [\"all\"]").is_err());
+    // `projects` is the deprecated name of `labels`.
     assert!(Config::parse("[metrics]\nprojects = [\"other\"]").is_err());
     assert!(Config::parse("[metrics]\nprojects = [\"all\"]").is_err());
     assert!(Config::parse("[metrics]\nprojects = [\"a\\\"b\"]").is_err());
@@ -343,6 +352,17 @@ fn repo_url_is_optional_and_never_embeds_credentials() {
     Config::parse("[repos.a]\nurl = \"ssh://git@github.com/o/a.git\"").unwrap();
 }
 
+/// The one-time rule import, each agent standing for its own harness.
+fn import(cfg: &Config) -> Result<Vec<axe::rule::NewRule>, String> {
+    cfg.rules_to_import_with(&|a| {
+        cfg.agents
+            .get(a)
+            .and_then(|x| x.harness())
+            .map(String::from)
+            .ok_or(format!("agent {a:?} has no harness"))
+    })
+}
+
 #[test]
 fn agents_infer_their_harness_and_configs_import_as_rules() {
     // A claude agent and a codex agent, claude by default: one default rule.
@@ -361,7 +381,7 @@ session = "jsonl:thread_id"
     .unwrap();
     assert_eq!(cfg.agents["claude"].harness(), Some("claude-code"));
     assert_eq!(cfg.agents["codex"].harness(), Some("codex"));
-    let rules = cfg.rules_to_import().unwrap();
+    let rules = import(&cfg).unwrap();
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].matcher, axe::rule::Match::default());
     assert_eq!(rules[0].uses, ["claude-code".parse().unwrap()]);
@@ -369,11 +389,11 @@ session = "jsonl:thread_id"
 
     // CFG: a project rule becomes a label rule; round-robin cannot import.
     let cfg = Config::parse(CFG).unwrap();
-    let err = cfg.rules_to_import().unwrap_err();
+    let err = import(&cfg).unwrap_err();
     assert!(err.contains("round_robin"), "{err}");
     assert!(cfg.sets_legacy_selection());
     let cfg = Config::parse(&CFG.replace("strategy = \"round_robin\"", "")).unwrap();
-    let rules = cfg.rules_to_import().unwrap();
+    let rules = import(&cfg).unwrap();
     let got: Vec<(Option<&str>, Vec<String>, i64)> = rules
         .iter()
         .map(|r| {
@@ -400,7 +420,7 @@ session = "jsonl:thread_id"
     // A custom command has no harness unless it says so.
     let cfg = Config::parse("[agents.x]\ncmd = [\"sh\"]\n[defaults]\nagents = [\"x\"]").unwrap();
     assert_eq!(cfg.agents["x"].harness(), None);
-    assert!(cfg.rules_to_import().unwrap_err().contains("no harness"));
+    assert!(import(&cfg).unwrap_err().contains("no harness"));
     let cfg = Config::parse("[agents.x]\ncmd = [\"/opt/bin/codex\"]\n").unwrap();
     assert_eq!(cfg.agents["x"].harness(), Some("codex"));
     // `x` drives codex, so the built-in `codex` agent stays out and the
@@ -412,13 +432,21 @@ session = "jsonl:thread_id"
     assert!(Config::parse("[agents.x]\ncmd = [\"sh\"]\nharness = \"claude\"").is_err());
 }
 
+/// `[dispatcher] housekeep` (or `[node]`) is removed: for one release it
+/// loads with a warning (hlab's `housekeep = "apply"`), the server and the
+/// node print it, and nothing else may sit in the section.
 #[test]
-fn node_section_is_the_dispatcher_section() {
-    use axe::config::Housekeep;
-    let old = Config::parse("[dispatcher]\nhousekeep = \"apply\"\n").unwrap();
-    let new = Config::parse("[node]\nhousekeep = \"apply\"\n").unwrap();
-    assert_eq!(old.dispatcher.housekeep, Housekeep::Apply);
-    assert_eq!(new.dispatcher, old.dispatcher);
+fn removed_housekeep_key_warns() {
+    for section in ["dispatcher", "node"] {
+        let cfg = Config::parse(&format!("[{section}]\nhousekeep = \"apply\"\n")).unwrap();
+        assert_eq!(cfg.deprecated.len(), 1, "{section}");
+        assert!(
+            cfg.deprecated[0].contains("housekeep"),
+            "{:?}",
+            cfg.deprecated
+        );
+        assert!(Config::parse(&format!("[{section}]\nhousekeep = \"off\"\nx = 1\n")).is_err());
+    }
 }
 
 /// `[blobs.s3]` authenticates with the key files or `bearer_token_url`,
@@ -451,34 +479,51 @@ fn blobs_s3_takes_keys_or_a_bearer_token_url() {
     }
 }
 
-/// `[server] domain`, `host_sep` and `scheme` derive `[blobs] public_url`
-/// and `link_url`; configs without them keep their own URLs.
+/// `[server] domain` (with an optional port), `host_sep` and `scheme` are
+/// the one source of every link; the old `[blobs] public_url` and
+/// `link_url` still load for one release, ignored, with a warning.
 #[test]
-fn server_domain_derives_blob_urls() {
-    let urls = |s: &str| {
+fn server_domain_is_the_one_link_source() {
+    let portal = |s: &str| {
         let c = Config::parse(s).unwrap();
-        (c.blobs.public_url, c.blobs.link_url)
+        c.server
+            .hosts()
+            .unwrap()
+            .map(|h| (h.portal_url(), h.blob_url()))
     };
-    let some = |a: &str, b: &str| (Some(a.to_string()), Some(b.to_string()));
+    let some = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
     assert_eq!(
-        urls("[server]\ndomain = \"axe.lan\"\n"),
+        portal("[server]\ndomain = \"axe.lan\"\n"),
         some("http://axe.lan", "http://b.axe.lan")
     );
     assert_eq!(
-        urls("[server]\ndomain = \"u1.axe.example\"\nhost_sep = \"-\"\nscheme = \"https\"\n"),
+        portal("[server]\ndomain = \"u1.axe.example\"\nhost_sep = \"-\"\nscheme = \"https\"\n"),
         some("https://u1.axe.example", "https://b-u1.axe.example")
     );
-    // Legacy: no domain, the URLs as written.
     assert_eq!(
-        urls("[blobs]\npublic_url = \"http://axe.test/\"\nlink_url = \"http://blobs.test\"\n"),
-        some("http://axe.test/", "http://blobs.test")
+        portal("[server]\ndomain = \"localhost:8790\"\n"),
+        some("http://localhost:8790", "http://b.localhost:8790")
     );
-    assert_eq!(urls(""), (None, None));
-    // The same values written out (as `axe config` prints them) parse again.
-    let printed =
-        toml::to_string_pretty(&Config::parse("[server]\ndomain = \"axe.lan\"\n").unwrap())
-            .unwrap();
-    assert_eq!(urls(&printed), some("http://axe.lan", "http://b.axe.lan"));
+    assert_eq!(portal(""), None);
+    // `axe config` prints a config that parses again, without the old keys.
+    let printed = toml::to_string_pretty(
+        &Config::parse("[server]\ndomain = \"axe.lan\"\n[blobs]\npublic_url = \"http://x\"\n")
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(!printed.contains("public_url"), "{printed}");
+    assert_eq!(portal(&printed), some("http://axe.lan", "http://b.axe.lan"));
+
+    // Deprecated: they load, do nothing, and say so.
+    let c = Config::parse(
+        "[server]\ndomain = \"axe.lan\"\n[blobs]\npublic_url = \"http://other.lan\"\nlink_url = \"http://axe-blob.lan\"\n",
+    )
+    .unwrap();
+    let w = c.deprecation_warnings();
+    assert_eq!(w.len(), 2, "{w:?}");
+    assert!(w[0].starts_with("[blobs] public_url is ignored"), "{w:?}");
+    assert!(w[1].starts_with("[blobs] link_url is ignored"), "{w:?}");
+    assert!(Config::parse("").unwrap().deprecation_warnings().is_empty());
 
     for bad in [
         "[server]\nhost_sep = \"-\"\n",
@@ -486,11 +531,48 @@ fn server_domain_derives_blob_urls() {
         "[server]\ndomain = \"axe.lan\"\nhost_sep = \"/\"\n",
         "[server]\ndomain = \"axe.lan\"\nscheme = \"ftp\"\n",
         "[server]\ndomain = \"http://axe.lan\"\n",
-        "[server]\ndomain = \"axe.lan:8790\"\n",
-        "[server]\ndomain = \"axe.lan\"\n[blobs]\npublic_url = \"http://other.lan\"\n",
-        "[server]\ndomain = \"axe.lan\"\n[blobs]\nlink_url = \"http://axe-blob.lan\"\n",
-        "[server]\ndomain = \"axe.lan\"\nscheme = \"https\"\n[blobs]\npublic_url = \"http://axe.lan\"\n",
+        "[server]\ndomain = \"axe.lan:0\"\n",
+        "[server]\ndomain = \"axe.lan:8790/x\"\n",
     ] {
         assert!(Config::parse(bad).is_err(), "{bad}");
     }
+}
+
+/// `[tunnels] enabled = true` needs `[server] domain`: a config error, not
+/// a warning; unset or `false` without a domain loads (tunnels off).
+#[test]
+fn tunnels_enabled_without_a_domain_fails_to_load() {
+    let err = Config::parse("[tunnels]\nenabled = true\n").unwrap_err();
+    assert!(
+        format!("{err:#}").contains("needs server.domain"),
+        "{err:#}"
+    );
+    for ok in [
+        "",
+        "[tunnels]\nenabled = false\n",
+        "[server]\ndomain = \"axe.lan\"\n[tunnels]\nenabled = true\n",
+    ] {
+        assert!(Config::parse(ok).is_ok(), "{ok}");
+    }
+    let c = Config::parse("[server]\ndomain = \"axe.lan\"\n").unwrap();
+    assert!(c.tunnels_enabled());
+    assert!(!Config::parse("").unwrap().tunnels_enabled());
+}
+
+/// `[metrics] enabled` defaults to on.
+#[test]
+fn metrics_enabled_defaults_on() {
+    assert!(Config::parse("").unwrap().metrics.enabled);
+    assert!(
+        Config::parse("[metrics]\nprojects = [\"a\"]\n")
+            .unwrap()
+            .metrics
+            .enabled
+    );
+    assert!(
+        !Config::parse("[metrics]\nenabled = false\n")
+            .unwrap()
+            .metrics
+            .enabled
+    );
 }

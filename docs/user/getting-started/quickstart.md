@@ -27,7 +27,10 @@ axe mono
 `axe mono` runs the server and the node in one process with the built-in
 defaults: database in `~/.local/share/axe/axe.db`, task folders under
 `~/workspace/.runs/`. Once its node is online it prints what is set up and
-what each next step unlocks; `axe setup` prints it again any time.
+what each next step unlocks; `axe setup` prints it again any time. On a
+loopback address it answers on `localhost:8790` (its `[server] domain`
+unless you set one), so doc pages, blob links (`b.localhost:8790`) and
+tunnels (`t-<id>.localhost:8790`) work in this machine's browser.
 
 On `127.0.0.1` there is no sign-in and no token: the portal and the API
 are open to anyone on this machine. For another address, a sign-in, or the
@@ -36,10 +39,10 @@ node](split-server-and-node.md).
 
 ## 3. Open the portal
 
-Open http://127.0.0.1:8790. The **Get started** panel asks what you want
+Open http://127.0.0.1:8790. On a fresh install a quiet line above the view
+points to **Settings**, whose **Get started** checklist asks what you want
 axe for and lists only the steps that goal needs, with live checkmarks.
-Nothing is required in order; close the panel and **Get started** in the
-nav opens it again ([What to set up next](../guides/progressive-setup.md)).
+Nothing is required in order ([What to set up next](../guides/progressive-setup.md)).
 
 | Goal | Needs | Section |
 |---|---|---|
@@ -70,10 +73,11 @@ runtime.
 axe task add --project demo --title "Write hello.md with one line about axe"   # prints the task id
 ```
 
-A runtime is a coding-agent CLI and its login. With the built-in defaults
-it is the `claude` you are logged in to: install
-[Claude Code](https://docs.anthropic.com/en/docs/claude-code) and run
-`claude` once to log in. The node sees it within seconds, no restart, and
+A runtime is a coding-agent CLI and its login, kept in the node's registry
+(`~/.config/axe/runtimes`). Until you add one, tasks wait. In the portal:
+**Runtimes** → pick the tool (Claude, Codex, Antigravity, OpenCode or Pi)
+→ **Add** → its login; or from the terminal, `axe runtimes add
+claude-code`. The node installs a missing CLI first. Once the login passes,
 the waiting task starts in its own session, in its own folder
 (`~/workspace/.runs/task-<id>`). Follow it on its task page, or:
 
@@ -83,17 +87,7 @@ axe task list --all
 axe task log 1       # created, claimed, the agent's notes, done
 ```
 
-To add and log in runtimes from the portal instead (Claude or Codex, the
-CLI installed for you, several logins), give the node a runtime registry
-and restart `axe mono`:
-
-```sh
-mkdir -p ~/.config/axe/runtimes
-printf '[runtimes]\ndir = "~/.config/axe/runtimes"\n' >> ~/.config/axe/config.toml
-```
-
-Then **Runtimes** → **Add Claude** or **Add Codex** → **Log in**, or
-`axe runtimes add claude-code` from the terminal
+More logins of one tool, and the other tools, are added the same way
 ([Runtimes from the portal](../guides/runtimes-from-the-portal.md),
 [Runtimes](../concepts/runtimes.md)).
 
@@ -130,14 +124,14 @@ axe bot channel telegram connect ops   # asks for the token, prints the pairing 
 
 ## 7. Run a service
 
-The node keeps a command running, or runs it on a schedule; each service
-belongs to a bot (it runs in the bot's folder), which needs no runtime for
-this. Its state and log are in the portal's **Services**:
+The node keeps a command running, or runs it on a schedule, with no runtime
+needed. A service owned by a bot runs in the bot's folder and wakes the bot
+on failures; one you own (the default outside a bot) runs in its own folder. Its state and log are in the portal's **Services**:
 
 ```sh
 axe service set uptime --bot ops --command 'curl -fsS https://example.com >/dev/null && echo ok' --cron "*/5 * * * *"
 axe service list
-axe service log uptime --bot ops
+axe service log uptime
 ```
 
 See [Service](../primitives/service.md).

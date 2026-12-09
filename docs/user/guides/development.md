@@ -12,4 +12,5 @@ npm install --prefix /tmp/vite --no-save vite@8.4.1 &&   # tunnels through a rea
 
 CI (`.github/workflows/ci.yml`) runs these on pull requests, plus the `web`
 job when `scripts/ci_scope.py` says the dashboard is affected; the release
-gate runs the full matrix. Dashboard checks: [web/README.md](../../../web/README.md).
+gate first builds the dashboard (`web/out`), so the same checks run on the
+embedded dashboard. Dashboard checks: [web/README.md](../../../web/README.md).

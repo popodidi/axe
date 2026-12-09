@@ -1,4 +1,3 @@
-#![cfg(feature = "telegram")]
 //! Telegram gateway against a stub Bot API server: the sender filter, buttons,
 //! group hygiene, the outbound allowlist and queue, offsets and dedupe,
 //! file limits, burst debounce, owner commands, acknowledgement, read
@@ -450,18 +449,19 @@ struct Rig {
     api: String,
 }
 
-/// The server's public URL in the rig's config (`[blobs] public_url`).
+/// The portal of a rig with the control plane on ([`Rig::with_domain`]).
 const WEB: &str = "http://axe.example";
+/// The `[server]` table of a rig with the control plane on.
+const DOMAIN: &str = "[server]\ndomain = \"axe.example\"\n";
 
-/// The rig's config, with `extra` (TOML) appended.
-fn write_config(dir: &Path, extra: &str) -> PathBuf {
+/// The rig's config: `server` (a `[server]` table) and then `extra` (TOML).
+fn write_config(dir: &Path, server: &str, extra: &str) -> PathBuf {
     let cfg = format!(
         r#"
 workspace_root = "{ws}"
 log_dir = "{logs}"
 
-[blobs]
-public_url = "{WEB}/"
+{server}
 {extra}
 "#,
         ws = dir.join("ws").display(),
@@ -494,13 +494,22 @@ impl Rig {
         Rig::with_channel(extra, &[])
     }
 
+    /// A rig with the control plane on: `[server] domain` makes [`WEB`] the
+    /// portal, so Telegram sends portal links and answers `/web`.
+    fn with_domain() -> Rig {
+        Rig::with_parts(DOMAIN, "", &[])
+    }
+
     /// A rig whose config also has `extra` (TOML) and whose `cos` channel
-    /// is connected with `flags` too (`--web-links on`,
-    /// `--thinking-activity on`).
+    /// is connected with `flags` too (`--thinking-activity on`).
     fn with_channel(extra: &str, flags: &[&str]) -> Rig {
+        Rig::with_parts("", extra, flags)
+    }
+
+    fn with_parts(server: &str, extra: &str, flags: &[&str]) -> Rig {
         let dir = tempfile::tempdir().unwrap();
         let stub = Stub::start();
-        let cfg = write_config(dir.path(), extra);
+        let cfg = write_config(dir.path(), server, extra);
         let api = stub.url.clone();
         let mut rig = Rig {
             dir,
@@ -2177,12 +2186,12 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
     );
 }
 
-/// Only voice messages get the "Transcribing…" ack; with transcription off
-/// on the node, the run starts without a transcript and the ack says so.
+/// Only voice messages get the "Transcribing…" ack; transcription is always
+/// on, so the node tries it before the run and the ack says when it failed
+/// (the stub has no such file).
 #[test]
-fn voice_ack_is_voice_only_and_says_when_not_transcribed() {
-    let extra = "\n[agents.fake]\ncmd = [\"true\"]\nsession = \"preset\"\nbot_args = []\n\
-                 [defaults]\ntranscribe_voice = false\n";
+fn voice_ack_is_voice_only_and_says_when_transcription_failed() {
+    let extra = "\n[agents.fake]\ncmd = [\"true\"]\nsession = \"preset\"\nbot_args = []\n";
     let rig = Rig::with(extra);
     rig.srv()
         .ok(&["bot", "set", "cos", "--agent", "fake", "--why", "test"]);
@@ -2210,7 +2219,7 @@ fn voice_ack_is_voice_only_and_says_when_not_transcribed() {
     let o = rig.srv().dispatcher(&["--once"], &[]).wait();
     assert!(o.status.success(), "{o:?}");
     assert!(
-        !String::from_utf8_lossy(&o.stderr).contains("transcribing voice"),
+        String::from_utf8_lossy(&o.stderr).contains("transcribing voice"),
         "{o:?}"
     );
     let ack_tg: i64 = rig
@@ -2233,7 +2242,8 @@ fn voice_ack_is_voice_only_and_says_when_not_transcribed() {
     wait_for("the ack edit", 10, || !ack_edits().is_empty());
     let edits = ack_edits();
     assert_eq!(edits.len(), 1, "{edits:?}");
-    assert_eq!(edits[0]["text"], "Not transcribed.");
+    let text = edits[0]["text"].as_str().unwrap_or_default();
+    assert!(text.starts_with("Transcription failed:"), "{edits:?}");
 }
 
 #[test]
@@ -2430,7 +2440,7 @@ fn bursts_media_groups_and_quick_edits_share_one_due_time() {
     assert_eq!(rig.stub.calls("sendChatAction").len(), 6);
     assert!(rig.stub.calls("setMessageReaction").is_empty());
 
-    // The rule itself (1 s quiet, 15 s cap), with a controlled clock.
+    // The rule itself (0.5 s quiet, 15 s cap), with a controlled clock.
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     bot::create(
@@ -2445,6 +2455,7 @@ fn bursts_media_groups_and_quick_edits_share_one_due_time() {
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
+            labels: Vec::new(),
         },
         0,
     )
@@ -2459,13 +2470,14 @@ fn bursts_media_groups_and_quick_edits_share_one_due_time() {
         media_group_id: Some("g".into()),
         ..Default::default()
     };
-    for (i, t) in (0..15).enumerate() {
-        bot::record_message(
+    // One every 0.3 s through +15.0 s.
+    for i in 0..=50 {
+        bot::record_message_ms(
             &mut conn,
             &axe::db::Actor::new("owner"),
             "x",
-            &msg(i as i64, if i == 3 { "edit" } else { "photo" }),
-            t0 + t,
+            &msg(i, if i == 3 { "edit" } else { "photo" }),
+            t0 * 1000 + i * 300,
         )
         .unwrap();
     }
@@ -3637,10 +3649,10 @@ fn a_new_bots_first_send_gets_a_board_pin() {
     assert_eq!(views.as_array().unwrap().len(), 1);
 }
 
-/// With the channel's web links on, a goal line links to its web page.
+/// With the control plane on (`[server] domain`), a goal line links to its web page.
 #[test]
 fn active_goals_are_lines_on_the_board() {
-    let rig = Rig::with_channel("", &["--web-links", "on"]);
+    let rig = Rig::with_domain();
     make_board(&rig);
     let f = rig.dir.path().join("grow.json");
     std::fs::write(&f, json!({"name":"grow","project":"p","bots":["cos"],"intent":"Reach ten users.","budget_cost_week":10}).to_string()).unwrap();
@@ -4624,11 +4636,11 @@ fn post(rig: &Rig, path: &str, body: Value) -> Value {
 }
 
 /// A node sample carried on the admission report is stored, and `/node`
-/// replies with it in HTML without waking the bot (and, with the channel's
-/// web links on, a link to the web node page).
+/// replies with it in HTML without waking the bot (and, with `[server]
+/// domain` set, a link to the web node page).
 #[test]
 fn node_command_shows_the_reported_sample() {
-    let rig = Rig::with_channel("", &["--web-links", "on"]);
+    let rig = Rig::with_domain();
     let g = post(
         &rig,
         "/api/dispatcher/register",
@@ -4733,7 +4745,7 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
                 ("Codex 1", "rtacct:codex-1")
             ],
             &[("Add runtime", "rtnew")],
-            &[("Routing →", "rtroute")]
+            &[("Routing →", "rtroute"), ("Done", "rtdone")]
         ])
     );
     // `axe runtimes list` keeps the technical line, with the uses.
@@ -4800,7 +4812,10 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
     assert_eq!(detail["text"], "Codex 1 · Codex\nWorking.\nRunning now: 1");
     assert_eq!(
         keyboard_of(&detail),
-        kb(&[&[("Remove…", "rtrm:codex-1")], &[("Back", "runtimes")]])
+        kb(&[
+            &[("Remove…", "rtrm:codex-1")],
+            &[("Back", "runtimes"), ("Done", "rtdone")]
+        ])
     );
     rig.stub.push(press(103, list_tg, "rtrm:codex-1"));
     rig.stub.wait_confirmed(103);
@@ -4837,7 +4852,10 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
         text.contains("\nTasks\nAll projects   waiting · Claude only\n"),
         "{text}"
     );
-    assert_eq!(keyboard_of(&routing), kb(&[&[("← Runtimes", "runtimes")]]));
+    assert_eq!(
+        keyboard_of(&routing),
+        kb(&[&[("← Runtimes", "runtimes"), ("Done", "rtdone")]])
+    );
     assert_eq!(rig.sent_to(OWNER).len(), 3, "screens edit, never add");
     assert!(rig.message_wakes().is_empty(), "the press wakes no bot");
 }
@@ -5096,6 +5114,100 @@ fn an_out_of_credit_card_has_check_and_closes_on_a_passing_check() {
     assert_eq!(flags["closed"], "runtime claude-2 is ok");
 }
 
+/// Retry now on a limited card: a retry the node takes closes the card in
+/// place ("works again", no keyboard) and sends no screen; a second press
+/// on the closed card only gets a toast. Done on a screen takes its
+/// keyboard away in place.
+#[test]
+fn retry_on_a_limited_card_closes_it_and_screens_have_done() {
+    let rig = Rig::new();
+    // A node that answers the retry.
+    let node = common::LogRelay::start(rig.srv());
+    let list = json!([{"name":"codex-1","harness":"codex","plan":null,"state":"limited",
+        "healthy":false,"until":null,"last_failure":null,"quota":null,"in_use":0}]);
+    post(
+        &rig,
+        "/api/dispatcher/admission",
+        json!({"id":node.id,"generation":node.generation,
+               "admission":{"runtimes":{"managed": true, "list": list}}}),
+    );
+    let v = post(
+        &rig,
+        "/api/dispatcher/runtime-alert",
+        json!({"runtime":"codex-1","harness":"codex","state":"limited",
+               "class":"rate_limited","message":"","until":null}),
+    );
+    assert_eq!(v["sent"], true, "{v}");
+    let card = rig.sent_to(OWNER).pop().unwrap();
+    assert!(
+        keyboard_of(&card)
+            .concat()
+            .contains(&("Retry now".to_string(), "rtretry:codex-1".to_string())),
+        "{card}"
+    );
+    let card_tg = rig.messages().last().unwrap().3;
+    let sent = rig.sent_to(OWNER).len();
+
+    rig.stub.push(press(101, card_tg, "rtretry:codex-1"));
+    rig.stub.wait_confirmed(101);
+    let closed = edit_of(&rig, card_tg, 1);
+    assert_eq!(closed["text"], "Codex 1 works again.");
+    assert_eq!(closed["reply_markup"], json!({"inline_keyboard": []}));
+    let toasts = rig.stub.calls("answerCallbackQuery");
+    assert_eq!(
+        toasts[0].params["text"],
+        "Codex 1 is ok again; woke 0 held task(s)"
+    );
+    let (stored, flags) = stored_card(&rig, card_tg);
+    assert_eq!(stored, "Codex 1 works again.");
+    assert_eq!(flags["closed"], "runtime codex-1 is ok");
+    // A second press (the keyboard still showed): a toast, nothing new.
+    rig.stub.push(press(102, card_tg, "rtretry:codex-1"));
+    rig.stub.wait_confirmed(102);
+    wait_for("the second toast", 20, || {
+        rig.stub.calls("answerCallbackQuery").len() == 2
+    });
+    assert_eq!(
+        rig.stub.calls("answerCallbackQuery")[1].params["text"],
+        "This card is closed: /runtimes lists your runtimes."
+    );
+    assert_eq!(rig.sent_to(OWNER).len(), sent, "no screen follows");
+    assert_eq!(rig.stub.calls("editMessageText").len(), 1);
+    assert!(rig.message_wakes().is_empty(), "the presses wake no bot");
+
+    // Done on a screen: its keyboard goes, in place, and nothing is sent.
+    rig.stub.push(text_msg(103, 200, OWNER, OWNER, "/runtimes"));
+    rig.stub.wait_confirmed(103);
+    wait_for("the /runtimes reply", 20, || {
+        rig.sent_to(OWNER).len() > sent
+    });
+    wait_for("the list recorded", 20, || {
+        rig.messages().last().unwrap().2.starts_with("Runtimes")
+    });
+    let list_tg = rig.messages().last().unwrap().3;
+    rig.stub.push(press(104, list_tg, "rtacct:codex-1"));
+    rig.stub.wait_confirmed(104);
+    let detail = edit_of(&rig, list_tg, 1);
+    assert_eq!(
+        keyboard_of(&detail).last().unwrap(),
+        &kb(&[&[("Back", "runtimes"), ("Done", "rtdone")]])[0]
+    );
+    rig.stub.push(press(105, list_tg, "rtdone"));
+    rig.stub.wait_confirmed(105);
+    let cleared = || -> Vec<Value> {
+        rig.stub
+            .calls("editMessageReplyMarkup")
+            .into_iter()
+            .filter(|c| c.params["message_id"] == list_tg)
+            .map(|c| c.params)
+            .collect()
+    };
+    wait_for("the keyboard cleared", 20, || !cleared().is_empty());
+    assert_eq!(cleared()[0]["reply_markup"], json!({"inline_keyboard": []}));
+    assert_eq!(rig.sent_to(OWNER).len(), sent + 1, "Done sends nothing");
+    assert!(rig.message_wakes().is_empty(), "the presses wake no bot");
+}
+
 #[test]
 fn runtime_cards_close_when_the_runtime_is_removed() {
     let rig = Rig::new();
@@ -5218,7 +5330,7 @@ fn sealed_forms_go_out_as_a_mini_app_button_and_come_back_as_ciphertext() {
         text.starts_with("<b>API key for a test</b>\nFor "),
         "the purpose leads: {text}"
     );
-    // No portal link to the task without the channel's web links.
+    // No portal link to the task without `[server] domain`.
     assert!(text.contains("For task 5 · closes in "), "{text}");
     assert!(!text.contains(WEB), "{text}");
     assert!(text.contains("• <b>key</b> · secret · required"), "{text}");
@@ -6076,7 +6188,7 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
         kb(&[
             &[("Claude 1 !", "rtacct:claude-1")],
             &[("Add runtime", "rtnew")],
-            &[("Routing →", "rtroute")]
+            &[("Routing →", "rtroute"), ("Done", "rtdone")]
         ])
     );
     wait_for("the list recorded", 20, || rig.messages().len() == 1);
@@ -6100,7 +6212,7 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
         kb(&[
             &[("Log in", "rtlogin:claude-1")],
             &[("Remove…", "rtrm:claude-1")],
-            &[("Back", "runtimes")]
+            &[("Back", "runtimes"), ("Done", "rtdone")]
         ])
     );
     // Log in offers the harness's methods, on the same message.
@@ -6279,7 +6391,7 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
         kb(&[
             &[("Claude 1", "rtacct:claude-1")],
             &[("Add runtime", "rtnew")],
-            &[("Routing →", "rtroute")]
+            &[("Routing →", "rtroute"), ("Done", "rtdone")]
         ])
     );
     let text = list["text"].as_str().unwrap();
@@ -6417,7 +6529,7 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
 fn sealed_messages_reach_the_owner_as_ciphertext_only() {
     const PASS: &str = "dummy-passphrase-4b7e";
     const SECRET: &str = "dummy-secret-e19a";
-    let rig = Rig::new();
+    let rig = Rig::with_domain();
     rig.srv().ok(&["bot", "pause", "cos"]);
 
     // No reply key yet: refused before any code is minted or sent.
@@ -6626,12 +6738,12 @@ fn a_renamed_bot_keeps_its_telegram_bot_across_a_restart() {
 }
 
 /// `/cost`, `/goals`, `/services` and `/routines` reply in HTML (with links
-/// to the web pages with the channel's web links on), in the gateway like
+/// to the web pages with `[server] domain`), in the gateway like
 /// `/status` (no agent session needed), and neither wake the bot nor change
 /// anything.
 #[test]
 fn read_only_views_reply_without_waking_the_bot() {
-    let rig = Rig::with_channel("", &["--web-links", "on"]);
+    let rig = Rig::with_domain();
     let before: i64 = rig
         .db()
         .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
@@ -6682,11 +6794,11 @@ fn read_only_views_reply_without_waking_the_bot() {
     assert_eq!(before, after, "read-only commands write no task events");
 }
 
-/// Without the channel's web links (the default) no owner command, view or
-/// board pin carries a web portal link, though `[blobs] public_url` is set
-/// (owner msg #6155): one gate for them all.
+/// Without `[server] domain` (control plane off) no owner command, view or
+/// board pin carries a web portal link (owner msg #6155): one gate for them
+/// all.
 #[test]
-fn no_portal_links_without_web_login() {
+fn no_portal_links_without_a_domain() {
     let rig = Rig::new();
     make_board(&rig);
     let f = rig.dir.path().join("grow.json");
@@ -6748,9 +6860,9 @@ fn no_portal_links_without_web_login() {
 #[test]
 fn cost_buttons_edit_the_reply_in_place_with_no_web_button() {
     let cb = |label: &str, data: &str| json!({"text": label, "callback_data": data});
-    let (bot, project, model, runtime, total) = (
+    let (bot, label, model, runtime, total) = (
         cb("Bot", "cost:owner"),
-        cb("Project", "cost:project"),
+        cb("Label", "cost:label"),
         cb("Model", "cost:model"),
         cb("Runtime", "cost:agent"),
         cb("‹ Total", "cost:"),
@@ -6780,16 +6892,16 @@ fn cost_buttons_edit_the_reply_in_place_with_no_web_button() {
     );
     assert_eq!(
         sent["reply_markup"]["inline_keyboard"],
-        json!([[bot, project, model, runtime]])
+        json!([[bot, label, model, runtime]])
     );
     let tg = last_out(&rig);
     let edits = |rig: &Rig| rig.stub.calls("editMessageText").len();
     let presses = [
-        ("cost:project", json!([[total, bot, model, runtime]])),
-        ("cost:owner", json!([[total, project, model, runtime]])),
-        ("cost:model", json!([[total, bot, project, runtime]])),
-        ("cost:agent", json!([[total, bot, project, model]])),
-        ("cost:", json!([[bot, project, model, runtime]])),
+        ("cost:label", json!([[total, bot, model, runtime]])),
+        ("cost:owner", json!([[total, label, model, runtime]])),
+        ("cost:model", json!([[total, bot, label, runtime]])),
+        ("cost:agent", json!([[total, bot, label, model]])),
+        ("cost:", json!([[bot, label, model, runtime]])),
     ];
     for (i, (data, kb)) in presses.iter().enumerate() {
         rig.stub.push(press(501 + i as i64, tg, data));
@@ -6837,14 +6949,14 @@ fn cost_buttons_edit_the_reply_in_place_with_no_web_button() {
     let sent = rig.sent_to(OWNER).remove(0);
     assert_eq!(
         sent["reply_markup"]["inline_keyboard"],
-        json!([[project, model, runtime]])
+        json!([[label, model, runtime]])
     );
     let tg = last_out(&rig);
     rig.stub.push(press(501, tg, "cost:model"));
     wait_for("model breakdown", 20, || edits(&rig) == 1);
     assert_eq!(
         last_edit(&rig, tg).unwrap()["reply_markup"]["inline_keyboard"],
-        json!([[total, project, runtime]])
+        json!([[total, label, runtime]])
     );
 }
 
@@ -6864,7 +6976,7 @@ fn command_menu_lists_the_routed_commands_for_the_owner_only() {
             &json!({"type": "chat_member", "chat_id": GROUP, "user_id": OWNER}),
         ]
     );
-    // `/web` is in the menu only with the channel's web links on
+    // `/web` is in the menu only with `[server] domain`
     // (`the_web_command_is_off_by_default_and_signs_the_owner_in`).
     let expected: Vec<Value> = axe::telegram::OWNER_COMMANDS
         .iter()
@@ -6942,8 +7054,8 @@ fn command_menu_lists_the_routed_commands_for_the_owner_only() {
 }
 
 /// `/web` (task 2133): off by default, it is not in the `/` menu and says
-/// the web portal is not enabled, with no link minted. With the channel's
-/// web links on it is in the menu and the owner gets a one-time login
+/// the web portal is not enabled, with no link minted. With `[server]
+/// domain` set it is in the menu and the owner gets a one-time login
 /// link as plain text, with no link preview (Telegram fetching it would use
 /// the code); the link signs in once, and the stored reply leaves it out.
 /// A group gets no link (its other members would see it) and no menu entry.
@@ -6982,7 +7094,7 @@ fn the_web_command_is_off_by_default_and_signs_the_owner_in() {
     drop(rig);
 
     // On: the owner gets a link that signs in once.
-    let rig = Rig::with_channel("", &["--web-links", "on"]);
+    let rig = Rig::with_domain();
     let names = menu(&rig);
     assert_eq!(names.last().map(String::as_str), Some("web"), "{names:?}");
     assert_eq!(names.len(), axe::telegram::OWNER_COMMANDS.len());
@@ -7113,7 +7225,7 @@ fn runtimes_log_in_first_and_routing_is_view_only() {
     wait_for("the empty report", 30, || {
         rig.srv()
             .ok(&["runtimes", "list"])
-            .contains("none reported")
+            .contains("runtimes: none;")
     });
     let press_on = |update: i64, tg: i64, data: &str| {
         rig.stub.push_to(AUX_TOKEN, press(update, tg, data));
@@ -7163,7 +7275,8 @@ fn runtimes_log_in_first_and_routing_is_view_only() {
             &[
                 ("Set up OpenCode", "rtadd:opencode"),
                 ("Set up Pi", "rtadd:pi")
-            ]
+            ],
+            &[("Done", "rtdone")]
         ])
     );
     let list_tg = recorded("the list recorded", "Runtimes\nNo runtime yet");
@@ -7249,7 +7362,7 @@ fn runtimes_log_in_first_and_routing_is_view_only() {
         kb(&[
             &[("Claude 1", "rtacct:claude-1")],
             &[("Add runtime", "rtnew")],
-            &[("Routing →", "rtroute")]
+            &[("Routing →", "rtroute"), ("Done", "rtdone")]
         ])
     );
     let list_tg = recorded("the list recorded", "Runtimes\nClaude 1");
@@ -7317,7 +7430,10 @@ fn runtimes_log_in_first_and_routing_is_view_only() {
         assert!(text.contains(line), "{line:?} in:\n{text}");
     }
     assert!(text.starts_with("Routing\nBots\naux "), "{text}");
-    assert_eq!(keyboard_of(&view), kb(&[&[("← Runtimes", "runtimes")]]));
+    assert_eq!(
+        keyboard_of(&view),
+        kb(&[&[("← Runtimes", "runtimes"), ("Done", "rtdone")]])
+    );
 
     // The change the bot makes from free text (`axe bot set`) shows on the
     // next look.
@@ -7483,7 +7599,13 @@ fn retired_routing_buttons_change_nothing() {
         .collect();
     assert_eq!(
         data,
-        ["rtacct:claude-1", "rtacct:codex-1", "rtnew", "rtroute"]
+        [
+            "rtacct:claude-1",
+            "rtacct:codex-1",
+            "rtnew",
+            "rtroute",
+            "rtdone"
+        ]
     );
     wait_for("the list recorded", 20, || {
         tg.messages().iter().any(|m| m.2.starts_with("Runtimes"))
@@ -7547,7 +7669,7 @@ fn registry_rig(dir: &Path) -> (Rig, Worker) {
     wait_for("the empty report", 30, || {
         rig.srv()
             .ok(&["runtimes", "list"])
-            .contains("none reported")
+            .contains("runtimes: none;")
     });
     (rig, node)
 }
@@ -7802,7 +7924,7 @@ fn a_cli_device_login_sends_the_owner_the_link_and_one_form() {
     wait_for("the empty report", 30, || {
         rig.srv()
             .ok(&["runtimes", "list"])
-            .contains("none reported")
+            .contains("runtimes: none;")
     });
     rig.srv().ok(&["runtimes", "add", "claude-code"]);
     wait_for("claude-1 reported", 30, || {

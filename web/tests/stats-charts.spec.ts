@@ -128,7 +128,7 @@ test("a large completed cohort loads with one history read and no per-task reads
   // Changing project mid-load cancels the all-project read.
   await page.goto(base);
   await expect.poll(() => reads).toBeGreaterThanOrEqual(1);
-  await choose(page.getByLabel("project", { exact: true }), "orbit");
+  await choose(page.getByLabel("label", { exact: true }), "orbit");
   await expect(scope).toContainText(`${orbit.length} completed cohort tasks`);
   await expect(scope).toContainText("0 tasks with unknown completion");
   await expectDaily(orbit, "All tasks");
@@ -137,7 +137,7 @@ test("a large completed cohort loads with one history read and no per-task reads
   // one read; the reopened task 202 is not counted.
   await expect.poll(() => active).toBe(0);
   reads = 0;
-  await choose(page.getByLabel("project", { exact: true }), "");
+  await choose(page.getByLabel("label", { exact: true }), "");
   await expect(scope).toContainText("75 completed cohort tasks");
   expect(reads).toBe(1);
   expect(perTask).toEqual([]);
@@ -159,7 +159,7 @@ test("a large completed cohort loads with one history read and no per-task reads
       .locator("tbody tr")
       .first(),
   ).toContainText("All tasks75");
-  const byProject = page.getByRole("region", { name: "By project" });
+  const byProject = page.getByRole("region", { name: "By label (a task counts under each of its labels)" });
   for (const p of projects)
     await expect(
       byProject.locator("tbody tr", { hasText: p }).first(),
@@ -167,7 +167,7 @@ test("a large completed cohort loads with one history read and no per-task reads
 
   // Group-by is a pure view change: no history reload.
   const before = reads;
-  await choose(page.getByLabel("Split by", { exact: true }), "project");
+  await choose(page.getByLabel("Split by", { exact: true }), "label");
   await expect(daily.locator("li", { hasText: "10-23:" })).toContainText(
     "atlas:",
   );
@@ -178,4 +178,33 @@ test("a large completed cohort loads with one history read and no per-task reads
   await expect(kpis).toContainText("Completed tasks75");
   expect(reads).toBe(before);
   expect(methods.every((m) => m === "GET")).toBe(true);
+});
+// Task 3087: hlab streams about a change a second, and each one refetched the
+// full task list (13 MB there) on Delivery, which only reads a snapshot.
+test("delivery reads the task list once, and again only on Refresh", async ({ page }) => {
+  await statsFixture(page);
+  let changes = 0;
+  // Each connection delivers a burst of changes; the browser reconnects 100 ms later.
+  await page.route("http://axe.test/api/stream", (route) =>
+    route.fulfill({
+      status: 200,
+      headers: { "Content-Type": "text/event-stream", "Access-Control-Allow-Origin": "*" },
+      body:
+        "retry: 100\n\n" +
+        Array.from({ length: 3 }, () => `event: change\ndata: {"seq":${++changes}}\n\n`).join(""),
+    }),
+  );
+  const lists: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().startsWith("http://axe.test/api/tasks?all=1")) lists.push(r.url());
+  });
+  await page.goto(base);
+  await expect(page.getByRole("region", { name: "All completed tasks", exact: true })).toBeVisible();
+  await expect.poll(() => changes).toBeGreaterThan(10);
+  expect(lists).toHaveLength(1);
+  await page.getByRole("button", { name: "Refresh history" }).click();
+  await expect.poll(() => lists.length).toBe(2);
+  // The task list itself stays live.
+  await page.goto("/?server=http://axe.test&view=tasks");
+  await expect.poll(() => lists.length).toBeGreaterThan(4);
 });

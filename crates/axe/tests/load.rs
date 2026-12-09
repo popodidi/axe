@@ -1,0 +1,620 @@
+//! Load test, ignored: a scratch `axe server` with `[server] domain` and a
+//! real `axe node`, driven to its global connection cap (256) by portal API
+//! and SSE clients and by tunnel HTTP and WebSocket connections through the
+//! node to a local app. Prints a table: latency p50/p99, connections held
+//! before the first 503, server threads and RSS, and what a client sees at
+//! the cap. Never point it at a live server.
+//!
+//! ```sh
+//! cargo test --release --locked --test load -- --ignored --nocapture
+//! ```
+mod common;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axe::tunnel_wire::{self, Activity};
+use common::{Server, Worker, TOKEN};
+use tungstenite::client::IntoClientRequest;
+use tungstenite::Message;
+
+const PORTAL: &str = "axe.lan";
+/// Tunnels opened: `[tunnels] max_connections` (64) over
+/// `max_connections_per_tunnel` (16).
+const TUNNELS: usize = 4;
+const PER_TUNNEL: usize = 16;
+
+fn config(dir: &Path) -> std::path::PathBuf {
+    let ws = dir.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let path = dir.join("config.toml");
+    std::fs::write(
+        &path,
+        format!(
+            "workspace_root = \"{}\"\nlog_dir = \"{}\"\npoll_seconds = 1\n[server]\ndomain = \"{PORTAL}\"\n[forms]\nkey_file = \"{}\"\n",
+            ws.display(),
+            dir.join("logs").display(),
+            dir.join("node.key").display()
+        ),
+    )
+    .unwrap();
+    path
+}
+
+/// `Threads` and `VmRSS` (MiB) of a process.
+fn proc_stats(pid: u32) -> (u64, f64) {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let field = |name: &str| -> u64 {
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix(name))
+            .unwrap()
+            .trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse()
+            .unwrap()
+    };
+    (field("Threads:"), field("VmRSS:") as f64 / 1024.)
+}
+
+fn percentile(sorted: &[Duration], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return f64::NAN;
+    }
+    let i = ((sorted.len() as f64 * p).ceil() as usize).clamp(1, sorted.len()) - 1;
+    sorted[i].as_secs_f64() * 1000.
+}
+
+/// `n` calls of `f` on `conc` threads: the sorted latencies of the calls
+/// that returned `expect`, and every status seen.
+fn bench(
+    n: usize,
+    conc: usize,
+    expect: u16,
+    f: impl Fn() -> u16 + Sync,
+) -> (Vec<Duration>, Vec<u16>) {
+    let next = AtomicU64::new(0);
+    let out = std::sync::Mutex::new((Vec::new(), Vec::new()));
+    std::thread::scope(|s| {
+        for _ in 0..conc {
+            s.spawn(|| {
+                while next.fetch_add(1, Ordering::SeqCst) < n as u64 {
+                    let t = Instant::now();
+                    let status = f();
+                    let dt = t.elapsed();
+                    let mut o = out.lock().unwrap();
+                    if status == expect {
+                        o.0.push(dt);
+                    }
+                    o.1.push(status);
+                }
+            });
+        }
+    });
+    let (mut ok, statuses) = out.into_inner().unwrap();
+    ok.sort();
+    (ok, statuses)
+}
+
+/// One request on a fresh connection the server closes after the reply:
+/// its status and body. A reset or empty reply is status 0.
+fn http(
+    addr: &str,
+    method: &str,
+    host: &str,
+    target: &str,
+    extra: &str,
+    body: &str,
+) -> (u16, String) {
+    let Ok(mut s) = TcpStream::connect(addr) else {
+        return (0, String::new());
+    };
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    let head = format!(
+        "{method} {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n{extra}\r\n{body}",
+        body.len()
+    );
+    if s.write_all(head.as_bytes()).is_err() {
+        return (0, String::new());
+    }
+    let mut reply = Vec::new();
+    let _ = s.read_to_end(&mut reply);
+    let reply = String::from_utf8_lossy(&reply).into_owned();
+    let status = reply
+        .split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    let body = reply
+        .split_once("\r\n\r\n")
+        .map_or("", |(_, b)| b)
+        .to_string();
+    (status, body)
+}
+
+fn bearer() -> String {
+    format!("Authorization: Bearer {TOKEN}\r\n")
+}
+
+/// The app behind every tunnel: `ok` over HTTP, an echo over WebSocket.
+fn app() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut w = s.try_clone().unwrap();
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let act = Activity::new(Duration::from_secs(600));
+                let Ok(Some(head)) = tunnel_wire::read_head(&mut r, &act) else {
+                    return;
+                };
+                if let Some(key) = head.get("sec-websocket-key") {
+                    let _ = write!(
+                        w,
+                        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+                        tungstenite::handshake::derive_accept_key(key.as_bytes())
+                    );
+                    let mut ws = tungstenite::WebSocket::from_raw_socket(
+                        s,
+                        tungstenite::protocol::Role::Server,
+                        None,
+                    );
+                    while let Ok(m) = ws.read() {
+                        if m.is_text() && ws.send(m).is_err() {
+                            return;
+                        }
+                    }
+                } else {
+                    let _ = w.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    );
+                }
+            });
+        }
+    });
+    port
+}
+
+/// A browser's cookie jar, enough for the portal sign-in and the tunnel
+/// hand-off (host-only and `Domain` cookies).
+#[derive(Default, Clone)]
+struct Jar(Vec<(String, String, String, bool)>);
+
+impl Jar {
+    fn header(&self, host: &str) -> String {
+        let c: Vec<String> = self
+            .0
+            .iter()
+            .filter(|(h, _, _, d)| h == host || (*d && host.ends_with(&format!(".{h}"))))
+            .map(|(_, n, v, _)| format!("{n}={v}"))
+            .collect();
+        if c.is_empty() {
+            String::new()
+        } else {
+            format!("Cookie: {}\r\n", c.join("; "))
+        }
+    }
+
+    fn store(&mut self, host: &str, set_cookie: &str) {
+        let mut parts = set_cookie.split(';');
+        let (name, value) = parts.next().unwrap().trim().split_once('=').unwrap();
+        let (mut h, mut d) = (host.to_string(), false);
+        for attr in parts.map(str::trim) {
+            if let Some(v) = attr
+                .strip_prefix("Domain=")
+                .or(attr.strip_prefix("domain="))
+            {
+                h = v.trim_start_matches('.').to_string();
+                d = true;
+            }
+        }
+        self.0
+            .retain(|(hh, n, _, dd)| !(n == name && *hh == h && *dd == d));
+        self.0.push((h, name.into(), value.into(), d));
+    }
+
+    /// A top-level navigation following redirects: the last status.
+    fn navigate(&mut self, addr: &str, url: &str) -> u16 {
+        let mut url = url.to_string();
+        for _ in 0..10 {
+            let rest = url.strip_prefix("http://").unwrap();
+            let (host, target) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            let target = if target.is_empty() { "/" } else { target };
+            let mut s = TcpStream::connect(addr).unwrap();
+            write!(
+                s,
+                "GET {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nSec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\nAccept: text/html\r\n{}\r\n",
+                self.header(host)
+            )
+            .unwrap();
+            let mut r = BufReader::new(s);
+            let act = Activity::new(Duration::from_secs(30));
+            let head = tunnel_wire::read_head(&mut r, &act).unwrap().unwrap();
+            let status = head.status().unwrap();
+            for (k, v) in &head.headers {
+                if k.eq_ignore_ascii_case("set-cookie") {
+                    self.store(host, v);
+                }
+            }
+            if !matches!(status, 301 | 302 | 303 | 307) {
+                return status;
+            }
+            let loc = head.get("location").unwrap().to_string();
+            url = if loc.starts_with('/') {
+                format!("http://{host}{loc}")
+            } else {
+                loc
+            };
+        }
+        panic!("redirect loop at {url}");
+    }
+}
+
+fn websocket(addr: &str, host: &str, jar: &Jar) -> Result<tungstenite::WebSocket<TcpStream>, u16> {
+    let mut req = format!("ws://{host}/").into_client_request().unwrap();
+    let h = req.headers_mut();
+    h.insert("Origin", format!("http://{host}").parse().unwrap());
+    let cookie = jar.header(host);
+    if let Some(v) = cookie.strip_prefix("Cookie: ") {
+        h.insert("Cookie", v.trim_end().parse().unwrap());
+    }
+    let s = TcpStream::connect(addr).map_err(|_| 0u16)?;
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    match tungstenite::client(req, s) {
+        Ok((ws, _)) => Ok(ws),
+        Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => {
+            Err(r.status().as_u16())
+        }
+        Err(_) => Err(0),
+    }
+}
+
+/// An open `/api/stream` client; counts the `change` events it reads.
+fn sse(addr: &str, seen: &Arc<AtomicU64>) -> Result<TcpStream, (u16, String)> {
+    let mut s = TcpStream::connect(addr).map_err(|_| (0, String::new()))?;
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    write!(
+        s,
+        "GET /api/stream HTTP/1.1\r\nHost: {PORTAL}\r\nAccept: text/event-stream\r\n{}\r\n",
+        bearer()
+    )
+    .map_err(|_| (0, String::new()))?;
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    let mut line = String::new();
+    if r.read_line(&mut line).is_err() || line.is_empty() {
+        return Err((0, String::new()));
+    }
+    let status: u16 = line
+        .split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    if status != 200 {
+        let mut rest = String::new();
+        let _ = r.read_to_string(&mut rest);
+        let body = rest
+            .split_once("\r\n\r\n")
+            .map_or("", |(_, b)| b)
+            .trim()
+            .to_string();
+        return Err((status, body));
+    }
+    let seen = Arc::clone(seen);
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match r.read_line(&mut line) {
+                Ok(0) => return,
+                Ok(_) if line.starts_with("event: change") => {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(_) => return,
+            }
+        }
+    });
+    Ok(s)
+}
+
+fn scrape(addr: &str, name: &str) -> String {
+    let (_, body) = http(addr, "GET", PORTAL, "/metrics", "", "");
+    body.lines()
+        .find_map(|l| l.strip_prefix(&format!("{name} ")))
+        .unwrap_or("?")
+        .to_string()
+}
+
+struct Report(Vec<[String; 3]>);
+
+impl Report {
+    fn row(&mut self, what: &str, value: impl std::fmt::Display, note: impl std::fmt::Display) {
+        let r = [what.to_string(), value.to_string(), note.to_string()];
+        eprintln!("| {} | {} | {} |", r[0], r[1], r[2]);
+        self.0.push(r);
+    }
+
+    fn latency(&mut self, what: &str, (ok, statuses): &(Vec<Duration>, Vec<u16>)) {
+        let mut other: std::collections::BTreeMap<u16, usize> = Default::default();
+        for s in statuses {
+            *other.entry(*s).or_default() += 1;
+        }
+        self.row(
+            what,
+            format!(
+                "p50 {:.1} ms, p99 {:.1} ms",
+                percentile(ok, 0.5),
+                percentile(ok, 0.99)
+            ),
+            format!("n={} statuses {other:?}", statuses.len()),
+        );
+    }
+}
+
+#[test]
+#[ignore = "load test: cargo test --release --test load -- --ignored --nocapture"]
+fn load_portal_and_tunnels_to_the_connection_cap() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config(dir.path());
+    let srv = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
+    let pid = srv.child.id();
+    let addr = srv.url.trim_start_matches("http://").to_string();
+    let node: Worker = srv.dispatcher(&[], &[]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while srv.get("/api/dispatcher")["connected"] != true {
+        assert!(Instant::now() < deadline, "the node never connected");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut rep = Report(Vec::new());
+    eprintln!("| Measure | Value | Note |\n|---|---|---|");
+    let (t, rss) = proc_stats(pid);
+    rep.row(
+        "server idle",
+        format!("{t} threads, {rss:.1} MiB RSS"),
+        format!("axe_connections {}", scrape(&addr, "axe_connections")),
+    );
+
+    // Tunnels to one app, and a browser signed in to each.
+    let port = app();
+    let mut jar = Jar::default();
+    let link = srv.ok(&["web", "login-link"]);
+    let link = link
+        .split_whitespace()
+        .find(|w| w.starts_with("http"))
+        .unwrap();
+    jar.navigate(&addr, link);
+    let hosts: Vec<String> = (0..TUNNELS)
+        .map(|_| {
+            let out = srv.ok(&["task", "add", "--project", "p", "--title", "owns a tunnel"]);
+            let n = out
+                .split_whitespace()
+                .find_map(|w| w.trim_start_matches('#').parse::<i64>().ok())
+                .unwrap()
+                .to_string();
+            srv.ok(&["task", "set", &n, "--state", "blocked"]);
+            let out = srv
+                .cli(&["tunnel", "add", &port.to_string()])
+                .env("AXE_TASK", &n)
+                .env_remove("AXE_BOT")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let url = String::from_utf8(out.stdout).unwrap().trim().to_string();
+            assert_eq!(jar.navigate(&addr, &url), 200, "{url}");
+            url.trim_start_matches("http://")
+                .trim_end_matches('/')
+                .to_string()
+        })
+        .collect();
+
+    // Unloaded latency, 8 clients at a time, a new connection per request.
+    let api = || http(&addr, "GET", PORTAL, "/api/tasks", &bearer(), "").0;
+    rep.latency("portal GET /api/tasks, idle", &bench(400, 8, 200, api));
+    let cookie = jar.header(&hosts[0]);
+    let tunnel_get = || http(&addr, "GET", &hosts[0], "/", &cookie, "").0;
+    rep.latency("tunnel HTTP GET, idle", &bench(400, 8, 200, tunnel_get));
+    // A WebSocket that is opened (101) can still be closed before its first
+    // frame: counted as status 0, not as a latency.
+    let ws_open = || match websocket(&addr, &hosts[0], &jar) {
+        Ok(mut ws) => {
+            let ok = echo(&mut ws);
+            let _ = ws.close(None);
+            if ok {
+                101
+            } else {
+                0
+            }
+        }
+        Err(s) => s,
+    };
+    rep.latency(
+        "tunnel WebSocket open + echo, idle",
+        &bench(200, 4, 101, ws_open),
+    );
+
+    // Every tunnel WebSocket the tunnel caps allow, held open (one that
+    // fails its first echo is retried).
+    let mut sockets = Vec::new();
+    let mut lost = 0;
+    let t = Instant::now();
+    for (i, h) in hosts.iter().enumerate() {
+        while sockets.len() < PER_TUNNEL * (i + 1) {
+            match websocket(&addr, h, &jar) {
+                Ok(mut ws) => {
+                    if echo(&mut ws) {
+                        sockets.push(ws);
+                    } else {
+                        lost += 1;
+                    }
+                }
+                Err(s) => panic!("websocket under the tunnel cap: {s}"),
+            }
+        }
+    }
+    let opened = t.elapsed();
+    std::thread::sleep(Duration::from_millis(200));
+    let busy = websocket(&addr, &hosts[0], &jar).err();
+    let gauge = scrape(&addr, "axe_connections");
+    let (t, rss) = proc_stats(pid);
+    rep.row(
+        &format!("{} tunnel WebSockets held", sockets.len()),
+        format!("{t} threads, {rss:.1} MiB RSS"),
+        format!(
+            "opened in {:.0} ms ({lost} closed before the first frame, retried); axe_connections {gauge}; next WebSocket: {busy:?}",
+            opened.as_secs_f64() * 1000.
+        ),
+    );
+    let mut echoes = Vec::new();
+    for ws in sockets.iter_mut() {
+        let t = Instant::now();
+        assert!(echo(ws), "a held WebSocket closed");
+        echoes.push(t.elapsed());
+    }
+    echoes.sort();
+    rep.latency(
+        "echo on each held WebSocket",
+        &(echoes.clone(), vec![101; echoes.len()]),
+    );
+
+    // Portal SSE clients until the server answers 503.
+    let seen = Arc::new(AtomicU64::new(0));
+    let mut streams = Vec::new();
+    let refused = loop {
+        match sse(&addr, &seen) {
+            Ok(s) => streams.push(s),
+            Err(e) => break e,
+        }
+        assert!(streams.len() < 400, "no cap reached");
+    };
+    let (t, rss) = proc_stats(pid);
+    rep.row(
+        "at the cap",
+        format!("{t} threads, {rss:.1} MiB RSS"),
+        format!(
+            "{} SSE + {} WebSockets held; next SSE got {} {:?}",
+            streams.len(),
+            sockets.len(),
+            refused.0,
+            refused.1
+        ),
+    );
+    // What a client sees at the cap.
+    let (s, body) = http(&addr, "GET", PORTAL, "/", "", "");
+    rep.row("portal page at the cap", s, format!("{:?}", body.trim()));
+    let (s, _) = http(&addr, "GET", &hosts[1], "/", &jar.header(&hosts[1]), "");
+    rep.row("tunnel HTTP at the cap", s, "");
+    rep.latency(
+        "200 connections at the cap (16 at a time)",
+        &bench(200, 16, 503, || {
+            http(&addr, "GET", PORTAL, "/api/tasks", &bearer(), "").0
+        }),
+    );
+
+    // Free 16 slots; the portal under ~240 held connections.
+    // An SSE stream only notices its client left when a keepalive write
+    // fails, so closed streams hold their slots for a while.
+    for s in streams.drain(streams.len() - 16..) {
+        let _ = s.shutdown(std::net::Shutdown::Both);
+    }
+    let t = Instant::now();
+    while http(&addr, "GET", PORTAL, "/healthz", "", "").0 != 200 {
+        assert!(t.elapsed() < Duration::from_secs(60), "slots never freed");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    rep.row(
+        "16 SSE clients closed: first 200 after",
+        format!("{:.1} s", t.elapsed().as_secs_f64()),
+        "an SSE stream frees its slot on its next keepalive (15 s) write",
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    rep.row(
+        "node connected after the cap",
+        srv_get_connected(&addr),
+        "/api/dispatcher, 16 slots freed",
+    );
+    rep.latency(
+        &format!(
+            "portal GET /api/tasks, {} SSE + {} WS held",
+            streams.len(),
+            sockets.len()
+        ),
+        &bench(400, 8, 200, api),
+    );
+    // A change fans out to every SSE client.
+    let mut fanout = Vec::new();
+    for i in 0..20 {
+        let before = seen.load(Ordering::SeqCst);
+        let t = Instant::now();
+        let (s, _) = http(
+            &addr,
+            "POST",
+            PORTAL,
+            "/api/tasks",
+            &format!("{}Content-Type: application/json\r\n", bearer()),
+            &format!("{{\"project\":\"p\",\"title\":\"load {i}\",\"detail\":\"\",\"state\":\"blocked\"}}"),
+        );
+        assert!((200..300).contains(&s), "task add: {s}");
+        let want = before + streams.len() as u64;
+        while seen.load(Ordering::SeqCst) < want && t.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        fanout.push(t.elapsed());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    fanout.sort();
+    rep.latency(
+        &format!(
+            "task add until all {} SSE clients got the change",
+            streams.len()
+        ),
+        &(fanout.clone(), vec![200; fanout.len()]),
+    );
+    let tunnel_get = || http(&addr, "GET", &hosts[1], "/", &jar.header(&hosts[1]), "").0;
+    rep.latency(
+        "tunnel HTTP GET, tunnel caps full",
+        &bench(50, 4, 200, tunnel_get),
+    );
+
+    // Release everything.
+    for s in streams {
+        let _ = s.shutdown(std::net::Shutdown::Both);
+    }
+    drop(sockets);
+    std::thread::sleep(Duration::from_secs(2));
+    let (t, rss) = proc_stats(pid);
+    rep.row(
+        "after release",
+        format!("{t} threads, {rss:.1} MiB RSS"),
+        format!(
+            "axe_connections {}, axe_connections_rejected_total {}, node connected {}",
+            scrape(&addr, "axe_connections"),
+            scrape(&addr, "axe_connections_rejected_total"),
+            srv_get_connected(&addr)
+        ),
+    );
+    drop(node);
+    assert!(!rep.0.is_empty());
+}
+
+/// Sends a text frame and reads it back.
+fn echo(ws: &mut tungstenite::WebSocket<TcpStream>) -> bool {
+    ws.send(Message::text("ping")).is_ok()
+        && matches!(ws.read(), Ok(m) if m.to_text().ok() == Some("ping"))
+}
+
+fn srv_get_connected(addr: &str) -> String {
+    let (s, body) = http(addr, "GET", PORTAL, "/api/dispatcher", &bearer(), "");
+    if s != 200 {
+        return format!("status {s}");
+    }
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+    v["connected"].to_string()
+}

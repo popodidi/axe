@@ -23,14 +23,18 @@ cargo install --locked --git https://github.com/popodidi/axe axe-os   # binary `
 The crate is `axe-os`; the binary and the library are `axe`. It sits on the
 workspace's lower layers: `axe-core` (primitives, storage, actions),
 `axe-telegram` (the gateway), `axe-node` (the node) and `axe-server` (the
-HTTP server); `axe-os` itself is the CLI. Cargo features (`crates/axe/Cargo.toml`):
-`telegram` (default on) adds the Telegram gateway
-for bots; `embed-ui` serves the dashboard from `web/` at `/` (build `web/`
-first, see [web/README.md](../../../web/README.md)), each view at its own path
-(`/tasks`, `/tasks/12`, `/bots/<name>`, `/goals/<name>`, `/cost`; an older
-`/?view=...`, `/?task=12` or `/?bot=<name>` link moves to its path, and a
-view's URL keeps only its own query parameters); `ts` generates the dashboard's
-TypeScript API types.
+HTTP server); `axe-os` itself is the CLI. `axe server` serves the dashboard
+built from `web/` at `/` when `web/out` exists at build time (build `web/`
+first, see [web/README.md](../../../web/README.md); without it `/` says the
+portal is not built), each view at its own path
+(`/tasks`, `/tasks/12`, `/bots/<name>`, `/goals/<name>`, `/stats/cost`; an
+older `/?view=...`, `/?task=12` or `/?bot=<name>` link moves to its path, and
+a view's URL keeps only its own query parameters). Stats has four tabs,
+Delivery, Cost, Attention and Node, each at its own path (`/stats`,
+`/stats/cost`, `/stats/attention`, `/stats/node`); the former `/cost`,
+`/attention` and `/node` views' links open their tab. On a phone the views
+are one menu under a button naming the current view. The Cargo feature `ts`
+(`crates/axe/Cargo.toml`) generates the dashboard's TypeScript API types.
 
 Releases (`.github/workflows/release.yml`) publish a server image, Linux
 x86_64 and macOS arm64 binary tarballs and the `skills/axe` tarball from a
@@ -66,10 +70,9 @@ only reports. A platform without a release binary gets the `cargo install
 release about once a day (cached under the user cache dir, `~/.cache/axe` on
 Linux) and print a hint when it is newer; never in an agent session
 (`$AXE_TASK` or `$AXE_BOT` set), and a network error only skips the hint.
-`skill.rs` and `upgrade.rs` hold the rules. To switch either off:
+`skill.rs` and `upgrade.rs` hold the rules. The skill refresh is always on.
+For an air-gapped shell, switch the release check off with the environment:
 
-```toml
-[cli]
-skill_refresh = false   # or AXE_SKILL_REFRESH=0
-update_check = false    # or AXE_UPDATE_CHECK=0
+```bash
+export AXE_UPDATE_CHECK=0
 ```

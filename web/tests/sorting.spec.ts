@@ -15,7 +15,7 @@ test("keyboard sorting survives filters, automatic refresh and reload", async ({
   await expect(header).toHaveAttribute("aria-sort", "ascending");
   await page.keyboard.press("Space");
   await expect.poll(ids).toEqual([8, 7, 6, 5, 4, 3, 2, 1]);
-  await choose(page.getByLabel("project", { exact: true }), "atlas");
+  await choose(page.getByLabel("label", { exact: true }), "atlas");
   await expect.poll(ids).toEqual([8, 4, 3, 1]);
   list.push({ ...tasks[0], id: 99, title: "Refreshed task" });
   await expect.poll(ids, { timeout: 20000 }).toEqual([99, 8, 4, 3, 1]);

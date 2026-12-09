@@ -8,7 +8,7 @@ Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-node/sr
 **Runtimes: `/runtimes`.** A runtime is one tool (harness) set up on the
 node with its own logins: one for Claude and Codex, one per provider for a
 tool that takes the provider table. Telegram calls it by its display name (`claude-1` is *Claude 1*,
-`routing::display`). On a node with `[runtimes] dir`, `/runtimes` lists every
+`routing::display`). `/runtimes` lists every
 logged-in runtime on one line: its state (working, needs login, nearly out,
 out until a time, out of credit, failing, not installed), its one meter and its live runs,
 with an `!` line on top for the first runtime that needs you
@@ -18,10 +18,10 @@ sign-in or setup token) shows its share of the week (`20% of week`); an API
 key or a provider key is billed per use and shows the last 7 days' spend
 from axe's own cost records (`$1.84 this week`, `usage::runtime_spend`);
 Codex shows none. One button per runtime (marked
-`!` when it needs you), *Add runtime* and *Routing →*; with no runtime yet,
+`!` when it needs you), *Add runtime*, *Routing →* and *Done*; with no runtime yet,
 "No runtime yet. Set up Claude, Codex, Antigravity, OpenCode or Pi to start your bots." and
 one button per tool, three a row (*Log in Claude*, *Log in Codex*, *Antigravity*, *Set up OpenCode*,
-*Set up Pi*: a label that would pass 16 characters is the tool's name alone), both from the harness rows
+*Set up Pi*: a label that would pass 16 characters is the tool's name alone) and *Done*, both from the harness rows
 (`runtime_views::tools`, `telegram::runtimes_screen`). A tool whose CLI the
 node has not installed gets *Install <tool>* there and under *Add runtime*
 instead of a login. It adds the runtime and has the node install the pinned
@@ -29,13 +29,14 @@ CLI ("Installing Antigravity 1.5.22 on the node…"). A card follows when the
 install finishes: *Log in* on success, or the reason and *Install* to try
 again (see [Runtimes](../concepts/runtimes.md), Installed). A sign-in that
 could not start is never offered. Every button edits
-the same message in place (`Gateway::runtimes_press`); runtime screens
-never change what a bot or task runs on.
+the same message in place (`Gateway::runtimes_press`); *Done* on the list,
+a runtime or routing takes the keyboard away. Runtime screens never change
+what a bot or task runs on.
 
 - **A runtime** shows its state, its week or spend and live runs (and, on
   a runtime that holds several provider keys, one line per provider), with
-  *Log in* when it needs one, *Check* when it is out of credit, *Retry now* when it is limited or degraded (clears the limit and wakes held tasks), *Remove…*
-  and *Back* (`telegram::runtime_screen`). A runtime whose CLI is not
+  *Log in* when it needs one, *Check* when it is out of credit, *Retry now* when it is limited or degraded (clears the limit and wakes held tasks), *Remove…*,
+  *Back* and *Done* (`telegram::runtime_screen`). A runtime whose CLI is not
   installed on the node shows "Not installed." and why, with *Install* (the
   node installs axe's pinned version; then its card offers *Log in*) and no
   *Log in* or *Add provider*. While the install runs, it shows "installing".
@@ -54,9 +55,17 @@ never change what a bot or task runs on.
   the new one as its primary; if an older axe had paused it because its runs
   failed for want of a runtime, it resumes and its queued messages run once
   the login passes (`bot::edit`). An Add that does not end in a login leaves nothing
-  behind: *Cancel* drops it at once, and it is removed when its first login
-  fails its check, or when none passed within `runtime::ADD_LOGIN_WAIT`
-  (`added_at` in its `state.json`), with a card saying so.
+  behind: *Cancel* drops it at once (only while it is still waiting,
+  `Registry::cancel_add`), and it is removed when its first login fails its
+  check, or when none passed by its deadline (`login_by` in its
+  `state.json`), with a card saying so. The deadline is
+  `runtime::ADD_START_WAIT` (20 minutes) after the Add, moved to the end of
+  each login started on it: its sealed form's expiry, or a web sign-in's
+  longest wait, plus `runtime::LOGIN_MARGIN` (5 minutes) to check a login
+  that came at the last moment (`Registry::login_started`). The same holds
+  for `axe runtimes add` with `axe runtimes login`: the CLI has no dialog
+  to cancel, so an abandoned add is removed at that deadline, or at once
+  with `axe runtimes rm`.
 - **Remove…** asks to confirm, saying how many runs are going and how many
   bots use the runtime as their primary (`runtime_views::remove_text`). The
   node refuses while the runtime has live runs and deletes `<dir>/<name>`
@@ -73,8 +82,8 @@ each bot runs on (primary → backup, the model and effort of its `bot=` rule,
 and live: on its backup or waiting), what tasks run on per project (the
 default rule and each `label=` rule, as their ordered `use` lists; other
 rules are counted), and what would wait if a working runtime ran out
-(`routing::Routing`, `runtime_views::routing_text`). Its only button is *←
-Runtimes*. To change routing, tell the bot in free text ("give tn-cos Codex
+(`routing::Routing`, `runtime_views::routing_text`). Its buttons are *←
+Runtimes* and *Done*. To change routing, tell the bot in free text ("give tn-cos Codex
 1 as backup"): it runs `axe bot set` or `axe rule add` / `axe rule rm` and
 replies with the result (the bot protocol's "Routing (free text)",
 `crates/axe-core/src/bot_protocol.md`). Older `/runtimes` messages' Primary
@@ -93,7 +102,10 @@ while that window's card is open. When the runtime works again its card is
 edited to "Claude 1 works again." and loses its buttons; a nearly-out card
 is edited the same way when its window resets, and a removed runtime's
 card says it was removed (`telegram::runtime_cards`,
-`telegram::close_runtime_card`). Nearly out is the week's only: a runtime
+`telegram::close_runtime_card`). *Retry now* on a limited or degraded card
+closes it that way at once when the node takes the retry, with no new
+screen; a refused retry answers why and the card stays. A press on a card
+that is already closed only answers that it is closed. Nearly out is the week's only: a runtime
 billed per use gets none.
 
 **Out of credit.** A provider that refuses for lack of prepaid credit (HTTP

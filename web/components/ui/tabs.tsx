@@ -10,11 +10,13 @@ export function Tabs({
   value,
   onChange,
   className,
+  "aria-label": label,
 }: {
   tabs: string[];
   value: string;
   onChange: (tab: string) => void;
   className?: string;
+  "aria-label"?: string;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const indicator = useRef<HTMLSpanElement>(null);
@@ -37,7 +39,7 @@ export function Tabs({
     };
   }, [value]);
   return (
-    <div ref={list} role="tablist" className={cx(styles.tabs, className)}>
+    <div ref={list} role="tablist" aria-label={label} className={cx(styles.tabs, className)}>
       {tabs.map((t) => (
         <Tab key={t} selected={value === t} onClick={() => onChange(t)}>
           {t}

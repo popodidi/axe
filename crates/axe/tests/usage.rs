@@ -287,7 +287,7 @@ fn ingest_rejects_live_and_unknown_runs_without_partial_writes() {
 }
 
 const GROUPS: [&str; 15] = [
-    "project", "source", "bot", "routine", "workload", "wake", "agent", "mode", "cache", "context",
+    "owner", "source", "bot", "routine", "workload", "wake", "agent", "mode", "cache", "context",
     "outcome", "day", "week", "kind", "model",
 ];
 
@@ -428,7 +428,7 @@ fn the_series_sums_to_the_totals_and_leaves_unknown_runs_out() {
     assert_eq!(cost, 5.0);
     assert_eq!(s["total"]["cost"].as_f64(), Some(5.0));
     for b in buckets {
-        for dim in ["project", "source", "model"] {
+        for dim in ["owner", "source", "model"] {
             let split: f64 = b["splits"][dim]
                 .as_object()
                 .map_or(0.0, |m| m.values().map(|v| v.as_f64().unwrap()).sum());
@@ -812,6 +812,11 @@ fn cost_fixture(c: &Connection) {
     task(c, 2, "escalated");
     task(c, 3, "done");
     c.execute(
+        "UPDATE tasks SET project = CASE id WHEN 2 THEN 'beta' ELSE 'alpha' END",
+        [],
+    )
+    .unwrap();
+    c.execute(
         "INSERT INTO events (task_id, at, actor, kind, to_value)
          VALUES (1, '2026-11-01T00:00:00Z', 'a', 'workload', 'feature'),
                 (2, '2026-11-01T00:00:00Z', 'a', 'workload', 'bugfix')",
@@ -832,8 +837,8 @@ fn cost_fixture(c: &Connection) {
     .unwrap();
     c.execute(
         "INSERT INTO bots (id, name, project, agent, identity, conduct, notes,
-           heartbeat_seconds, nudge_after_seconds, state, created_at, updated_at)
-         VALUES (1, 'axe', 'ops', 'claude', '', '', '', 14400, 600, 'active', 'd', 'd')",
+           heartbeat_seconds, nudge_after_seconds, state, created_at, updated_at, labels)
+         VALUES (1, 'axe', 'ops', 'claude', '', '', '', 14400, 600, 'active', 'd', 'd', '[\"ops\"]')",
         [],
     )
     .unwrap();
@@ -889,8 +894,13 @@ fn assert_consistent(s: &Value) {
     };
     for group in usage::BREAKDOWNS {
         let rows = &s["breakdowns"][group];
+        let additive = !usage::NON_ADDITIVE.contains(&group);
+        assert_eq!(s["additive"][group], additive, "{group}");
         if total["runs"] == 0 {
             assert!(rows.is_null(), "{group}");
+            continue;
+        }
+        if !additive {
             continue;
         }
         assert!((add(rows, "cost") - cost_of(s)).abs() < 1e-9, "{group}");
@@ -923,7 +933,7 @@ fn each_filter_narrows_every_figure_alike() {
     let cases: Vec<(CostQuery, i64, i64, f64)> = vec![
         (
             CostQuery {
-                project: Some("alpha"),
+                label: Some("alpha"),
                 ..q()
             },
             4,
@@ -932,7 +942,7 @@ fn each_filter_narrows_every_figure_alike() {
         ),
         (
             CostQuery {
-                project: Some("beta"),
+                label: Some("beta"),
                 ..q()
             },
             2,
@@ -1013,7 +1023,7 @@ fn each_filter_narrows_every_figure_alike() {
         ),
         (
             CostQuery {
-                project: Some("nope"),
+                label: Some("nope"),
                 ..q()
             },
             0,
@@ -1037,7 +1047,7 @@ fn filters_combine() {
     let s = filtered(
         &c,
         CostQuery {
-            project: Some("alpha"),
+            label: Some("alpha"),
             agent: Some("claude"),
             source: Some("one-off task"),
             ..Default::default()
@@ -1049,7 +1059,7 @@ fn filters_combine() {
     let none = filtered(
         &c,
         CostQuery {
-            project: Some("beta"),
+            label: Some("beta"),
             agent: Some("codex"),
             ..Default::default()
         },
@@ -1099,7 +1109,7 @@ fn unknown_runs_stay_unknown_under_a_filter() {
     let s = filtered(
         &c,
         CostQuery {
-            project: Some("beta"),
+            label: Some("beta"),
             ..Default::default()
         },
     );
@@ -1128,12 +1138,12 @@ fn filters_do_not_move_where_usage_data_begins() {
 fn every_breakdown_sums_to_the_filtered_total() {
     let (_d, c) = open();
     cost_fixture(&c);
-    for project in [None, Some("alpha")] {
+    for label in [None, Some("alpha")] {
         for breakdown in usage::BREAKDOWNS {
             let s = filtered(
                 &c,
                 CostQuery {
-                    project,
+                    label,
                     breakdown: Some(breakdown),
                     ..Default::default()
                 },
@@ -1159,13 +1169,13 @@ fn filter_options_list_the_period_whatever_is_selected() {
     let s = filtered(
         &c,
         CostQuery {
-            project: Some("beta"),
+            label: Some("beta"),
             options: true,
             ..Default::default()
         },
     );
     let o = &s["filter_options"];
-    assert_eq!(o["project"], json!(["alpha", "beta", "ops"]));
+    assert_eq!(o["label"], json!(["alpha", "beta", "ops"]));
     assert_eq!(o["source"], json!(["bot", "one-off task", "routine"]));
     assert_eq!(o["bot"], json!(["axe"]), "no 'not a bot' placeholder");
     assert_eq!(o["routine"], json!(["nightly"]));
@@ -1187,7 +1197,7 @@ fn the_cost_endpoint_applies_filters_and_rejects_bad_breakdowns() {
         .call()
         .map_err(|e| matches!(e, ureq::Error::Status(400, _)))
     };
-    let s: Value = get("&source=one-off%20task&project=alpha&breakdown=agent&options=1")
+    let s: Value = get("&source=one-off%20task&label=alpha&breakdown=agent&options=1")
         .unwrap()
         .into_json()
         .unwrap();
@@ -1197,7 +1207,14 @@ fn the_cost_endpoint_applies_filters_and_rejects_bad_breakdowns() {
         s["series"]["buckets"][1]["splits"]["agent"]["codex"].as_f64(),
         Some(2.5)
     );
-    assert_eq!(s["filter_options"]["project"][2], "ops");
+    assert_eq!(s["filter_options"]["label"][2], "ops");
+    // `project` is the deprecated name of the `label` filter.
+    let old: Value = get("&source=one-off%20task&project=alpha")
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert_eq!(old["total"]["runs"], 2);
+    assert_eq!(get("&breakdown=project").err(), Some(true));
     assert_eq!(get("&breakdown=nope").err(), Some(true));
     let local: Value = get("&tz=Asia%2FTaipei").unwrap().into_json().unwrap();
     assert_eq!(local["series"]["buckets"].as_array().unwrap().len(), 5);
@@ -1800,4 +1817,141 @@ fn pi_runs_are_per_run_and_name_their_provider_model() {
         )
         .unwrap();
     assert_eq!(total, own1.input + own2.input);
+}
+
+/// The design's `cos-bot` week: a bot with two labels, tasks with one or
+/// two. By owner every run counts once; by label a task counts under each
+/// of its labels (tokens not split), and the bot's own runs under
+/// `multi-label` (one label: that label; none: `unlabeled`).
+#[test]
+fn a_label_breakdown_counts_tasks_per_label_and_mixed_bots_once() {
+    let (_d, c) = open();
+    for (id, project, labels) in [
+        (1, "truenorth", "[]"),
+        (2, "trading", "[]"),
+        (3, "truenorth", "[\"truenorth\",\"infra\"]"),
+    ] {
+        c.execute(
+            "INSERT INTO tasks (id, project, title, state, created_at, updated_at, owner, labels)
+             VALUES (?1, ?2, 't', 'done', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z',
+               'bot:cos', ?3)",
+            params![id, project, labels],
+        )
+        .unwrap();
+    }
+    for (id, name, labels) in [
+        (1, "cos", "[\"truenorth\",\"trading\"]"),
+        (2, "solo", "[\"axe-os\"]"),
+        (3, "bare", "[]"),
+    ] {
+        c.execute(
+            "INSERT INTO bots (id, name, project, agent, identity, conduct, notes,
+               heartbeat_seconds, nudge_after_seconds, state, created_at, updated_at, labels)
+             VALUES (?1, ?2, 'p', 'claude', '', '', '', 14400, 600, 'active', 'd', 'd', ?3)",
+            params![id, name, labels],
+        )
+        .unwrap();
+    }
+    for (id, task, cost) in [(1, 1, 8.0), (2, 2, 5.0), (3, 3, 2.0)] {
+        cost_run(&c, id, task, "x", "claude", 0);
+        record(
+            &c,
+            id,
+            &known(&format!("s{id}"), &[("m1", totals(1, cost))]),
+        );
+    }
+    for (id, bot, cost) in [(1, 1, 3.0), (2, 1, 1.0), (3, 2, 0.5), (4, 3, 0.25)] {
+        c.execute(
+            "INSERT INTO bot_runs (id, bot_id, agent, mode, session_id, claim, dispatcher,
+               generation, started_at, ended_at, log_path)
+             VALUES (?1, ?2, 'claude', 'resume', 'b', 'c', 'd', 'g', '2026-11-01T00:00:00Z',
+               '2026-11-01T12:00:00Z', 'x')",
+            params![id, bot],
+        )
+        .unwrap();
+        let session = format!("b{id}");
+        usage::record(
+            &c,
+            "bot",
+            id,
+            &known(&session, &[("m1", totals(1, cost))]),
+            "t",
+        )
+        .unwrap();
+    }
+    let rows = |s: &Value, group: &str| -> Vec<(String, f64)> {
+        s["breakdowns"][group]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["key"].as_str().unwrap().to_owned(),
+                    r["cost"].as_f64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let s = filtered(
+        &c,
+        CostQuery {
+            breakdown: Some("label"),
+            options: true,
+            ..Default::default()
+        },
+    );
+    assert_consistent(&s);
+    assert_eq!(cost_of(&s), 19.75);
+    assert_eq!(
+        rows(&s, "owner"),
+        [
+            ("bare".to_owned(), 0.25),
+            ("cos".to_owned(), 19.0),
+            ("solo".to_owned(), 0.5)
+        ]
+    );
+    assert_eq!(
+        rows(&s, "label"),
+        [
+            ("axe-os".to_owned(), 0.5),
+            ("infra".to_owned(), 2.0),
+            (usage::MULTI_LABEL.to_owned(), 4.0),
+            ("trading".to_owned(), 5.0),
+            ("truenorth".to_owned(), 10.0),
+            (usage::UNLABELED.to_owned(), 0.25),
+        ]
+    );
+    assert_eq!(s["additive"]["label"], false);
+    assert_eq!(s["additive"]["owner"], true);
+    // Series splits are by owner, not label, so they sum; the chosen label
+    // split overlaps like the table.
+    let day = &s["series"]["buckets"][0]["splits"];
+    assert_eq!(day["owner"]["cos"], 19.0);
+    assert_eq!(day["label"]["truenorth"], 10.0);
+    assert!(day.get("project").is_none());
+    assert_eq!(
+        s["filter_options"]["label"],
+        json!(["axe-os", "infra", "trading", "truenorth"]),
+        "no placeholder labels"
+    );
+    // A label filter keeps the runs counted under it; inside it, every
+    // additive breakdown sums to the filtered total.
+    let tn = filtered(
+        &c,
+        CostQuery {
+            label: Some("truenorth"),
+            ..Default::default()
+        },
+    );
+    assert_consistent(&tn);
+    assert_eq!(cost_of(&tn), 10.0);
+    assert_eq!(rows(&tn, "owner"), [("cos".to_owned(), 10.0)]);
+    let owner = filtered(
+        &c,
+        CostQuery {
+            owner: Some("solo"),
+            ..Default::default()
+        },
+    );
+    assert_eq!(cost_of(&owner), 0.5);
 }

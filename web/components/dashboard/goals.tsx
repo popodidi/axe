@@ -19,6 +19,7 @@ import {
   attentionMeter,
   costMeter,
   deadline,
+  goalLabels,
   isIdle,
   linkedTasks,
   openTasks,
@@ -118,7 +119,7 @@ export function GoalList({
                     <button type="button" className={styles.rowButton}>
                       {g.name}
                     </button>
-                    <div className={styles.sub}>{g.project}</div>
+                    <div className={styles.sub}>{goalLabels(g).join(", ") || "-"}</div>
                   </Td>
                   <Td>
                     <GoalState goal={g} />
@@ -177,7 +178,8 @@ export function GoalPane({
         get<GoalDetail>(path, signal),
         get<GoalEvent[]>(`${path}/events?trajectory=1&limit=${TRAJECTORY_LIMIT}`, signal),
       ]);
-      return { goal, trajectory };
+      // The route returns the latest events oldest first; show newest first.
+      return { goal, trajectory: trajectory.reverse() };
     },
     `${base} ${name}`,
     revision,
@@ -206,7 +208,7 @@ export function GoalPane({
         <>
           <Facts
             items={[
-              { label: "Project", value: g.project },
+              { label: "Labels", value: goalLabels(g).join(", ") || "-" },
               { label: "Bots", value: g.bots.length ? g.bots.join(", ") : "None" },
               {
                 label: `Budget (last ${g.budget?.window.days ?? 7} days)`,

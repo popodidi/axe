@@ -1,4 +1,3 @@
-#![cfg(feature = "telegram")]
 //! API-managed Telegram channels against a stub Bot API (store doc
 //! harvis/docs/decisions/axe-channels-and-cloud-login.md, section 3.4):
 //! connect, owner pairing, disable/enable, token rotation and removal with
@@ -961,6 +960,20 @@ fn telegram_config_is_a_startup_error_and_channels_start_from_the_database() {
             .contains(&"from the database".to_string())
     });
     rig.stop();
+
+    // A row an older server wrote with the removed option `web_links`
+    // still loads.
+    rusqlite::Connection::open(rig.dir.path().join("t.db"))
+        .unwrap()
+        .execute(
+            "UPDATE channels SET options = '{\"web_links\":true,\"thinking_activity\":true}'",
+            [],
+        )
+        .unwrap();
+    rig.start();
+    let cos = rig.wait_state("cos", "active");
+    assert_eq!(cos["options"], json!({"thinking_activity": true}));
+    rig.stop();
 }
 
 /// The portal (task 2995): a read session's cookie, never the token, and an
@@ -1042,7 +1055,8 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
     );
     assert_eq!(status, 201, "{v}");
     rig.srv().ok(&["bot", "pause", "web"]);
-    let (status, v) = portal(
+    // A bot edit from the portal changes only the runtime (task 3046).
+    let (status, _) = portal(
         &rig,
         &cookie,
         "PATCH",
@@ -1050,13 +1064,26 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
         me,
         json!({"project": "q", "why": "edited in the portal"}),
     );
-    assert_eq!((status, &v["project"]), (200, &json!("q")), "{v}");
+    assert_eq!(status, 401);
+    let (status, v) = portal(
+        &rig,
+        &cookie,
+        "PATCH",
+        "/api/bots/web",
+        me,
+        json!({"agent": "codex", "why": "edited in the portal"}),
+    );
+    assert_eq!(
+        (status, &v["agent"], &v["project"]),
+        (200, &json!("codex"), &json!("p")),
+        "{v}"
+    );
     let events = rig.get("/api/bots/web/events?limit=50");
     let actors: Vec<&str> = events
         .as_array()
         .unwrap()
         .iter()
-        .filter(|e| e["kind"] == "created" || e["kind"] == "project")
+        .filter(|e| e["kind"] == "created" || e["kind"] == "agent")
         .map(|e| e["actor"].as_str().unwrap())
         .collect();
     assert!(
@@ -1083,6 +1110,7 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
 
     // Toggles, disable/enable, re-pair, replace token.
     for (body, want) in [
+        // An older client's `web_links` (removed) is ignored.
         (
             json!({"ops": true, "options": {"web_links": true, "thinking_activity": true}}),
             "active",
@@ -1096,8 +1124,8 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
     }
     let c = rig.channel("web").unwrap();
     assert_eq!(
-        (&c["ops"], &c["options"]["web_links"]),
-        (&json!(true), &json!(true)),
+        (&c["ops"], &c["options"]),
+        (&json!(true), &json!({"thinking_activity": true})),
         "{c}"
     );
     let (status, v) = portal(&rig, &cookie, "POST", &format!("{tg}/pair"), me, json!({}));
@@ -1144,4 +1172,61 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
             "{k}: {kinds:?}"
         );
     }
+}
+
+/// Archiving a bot (task 3032) disables its live channel and stops its
+/// poller with the token and chats kept; the channel cannot be turned back
+/// on while archived; unarchive restores it and the update sent meanwhile
+/// arrives. A channel the owner had disabled stays disabled.
+#[test]
+fn archive_stops_telegram_and_unarchive_restores_it() {
+    let rig = Rig::new();
+    rig.add_bot("cos");
+    rig.add_bot("aux");
+    for (bot, token) in [("cos", COS), ("aux", AUX)] {
+        rig.ch_ok(&[
+            "connect",
+            bot,
+            "--owner",
+            &OWNER.to_string(),
+            "--token-file",
+            rig.token_file(token).to_str().unwrap(),
+        ]);
+        rig.wait_state(bot, "active");
+    }
+    rig.ch_ok(&["set", "aux", "--disable"]);
+    rig.wait_state("aux", "disabled");
+
+    let out = rig.srv().ok(&["bot", "archive", "cos"]);
+    assert!(out.contains("telegram    active -> disabled"), "{out}");
+    let c = rig.wait_state("cos", "disabled");
+    assert_eq!(c["chats"], json!([OWNER]), "chats stay");
+    assert_eq!(c["has_token"], true, "the token stays");
+    std::thread::sleep(Duration::from_millis(800));
+    let polls = rig.stub.polls(COS);
+    rig.stub
+        .push(COS, text_msg(9, OWNER, OWNER, "while archived"));
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(
+        rig.stub.polls(COS),
+        polls,
+        "an archived bot's channel does not poll"
+    );
+    assert!(!rig.inbound("cos").contains(&"while archived".to_string()));
+    let (ok, out) = rig.ch(&["set", "cos", "--enable"]);
+    assert!(!ok && out.contains("archived"), "{out}");
+
+    let out = rig.srv().ok(&["bot", "archive", "aux"]);
+    assert!(out.contains("telegram    -"), "{out}");
+
+    let out = rig.srv().ok(&["bot", "unarchive", "cos"]);
+    assert!(out.contains("telegram    back active"), "{out}");
+    rig.wait_state("cos", "active");
+    wait_for("update after unarchive", 10, || {
+        rig.inbound("cos").contains(&"while archived".to_string())
+    });
+    rig.srv().ok(&["bot", "unarchive", "aux"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(rig.channel("aux").unwrap()["state"], "disabled");
+    no_token(&format!("{:?}", rig.events()), "channel_events");
 }

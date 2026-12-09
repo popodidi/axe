@@ -10,9 +10,9 @@ use serde_json::Value;
 use crate::failure::OUT_OF_CREDIT;
 use crate::routing::{display, tool_name, Account, Effect, Live, Routing, TaskEffect};
 use crate::runtime::{
-    ADD_LOGIN_WAIT, ADD_REMOVED, CREDIT_FAILED, CREDIT_OK, DEGRADED, DISABLED, INSTALLED,
-    INSTALLING, INSTALL_FAILED, LIMITED, LOGIN_FAILED, LOGIN_OK, NEARLY_OUT, NEEDS_LOGIN,
-    NOT_INSTALLED, OK, PROBE_EVERY, REMOVED,
+    ADD_REMOVED, CREDIT_FAILED, CREDIT_OK, DEGRADED, DISABLED, INSTALLED, INSTALLING,
+    INSTALL_FAILED, LIMITED, LOGIN_FAILED, LOGIN_OK, NEARLY_OUT, NEEDS_LOGIN, NOT_INSTALLED, OK,
+    PROBE_EVERY, REMOVED,
 };
 
 fn when(t: &Value) -> String {
@@ -34,13 +34,14 @@ fn state_label(state: &str) -> &str {
 /// plan, live runs and quota when known.
 pub fn render(v: &Value) -> String {
     let list = v["runtimes"].as_array().cloned().unwrap_or_default();
-    if list.is_empty() {
-        return match v["report_age_seconds"].as_u64() {
-            None => "runtimes: unknown (no node has reported since the server started)".into(),
-            Some(_) => "runtimes: none reported".into(),
-        };
-    }
     let mut out = Vec::new();
+    if list.is_empty() {
+        out.push(match v["report_age_seconds"].as_u64() {
+            None => "runtimes: unknown (no node has reported since the server started)".into(),
+            // Its tasks and bot wakes wait for one.
+            Some(_) => "runtimes: none; add one with `axe runtimes add <harness>` or the portal's Runtimes view".to_string(),
+        });
+    }
     for r in &list {
         let state = r["state"].as_str().unwrap_or("?");
         let label = match (r["never_logged_in"] == true, r["out_of_credit"] == true) {
@@ -863,9 +864,8 @@ pub fn alert_text(a: &Value, r: &Routing, me: Option<&str>, c: &Clock) -> String
             format!("{n}: the login didn't work.{said}\nNothing was added.")
         }
         (Some(ADD_REMOVED), _) => format!(
-            "{n} was not added: no login came within {} minutes.\nNothing was added; add it \
-             again from Runtimes.",
-            ADD_LOGIN_WAIT / 60
+            "{n} was not added: no login was finished in time.\nNothing was added; add it \
+             again from Runtimes."
         ),
         (Some(LOGIN_FAILED), Some(NEEDS_LOGIN)) => format!(
             "{n}: the login didn't work.{said}\nIt still needs a login (rechecked every {} \

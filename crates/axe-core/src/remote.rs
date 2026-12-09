@@ -12,6 +12,13 @@ pub fn epoch() -> i64 {
         .unwrap_or_default()
         .as_secs() as i64
 }
+/// Epoch milliseconds (message wakes' quiet window, `bot::ts_ms`).
+pub fn epoch_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
 pub fn field<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
     v[k].as_str().with_context(|| format!("missing {k}"))
 }
@@ -306,17 +313,17 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
         Ok(run)
     };
     let result = match op {
-        "bot_ready" => json!(crate::bot::ready(&tx, epoch())?),
+        "bot_ready" => json!(crate::bot::ready_ms(&tx, epoch_ms())?),
         "bot_control" => json!(crate::bot::control(&tx, id, generation)?),
         "bot_queued_voices" => json!(crate::bot::queued_voices(&tx, id, generation)?),
-        "bot_claim" => json!(crate::bot::claim(
+        "bot_claim" => json!(crate::bot::claim_ms(
             &tx,
             field(b, "bot")?,
             b["agent"].as_str(),
             claim()?,
             id,
             generation,
-            epoch()
+            epoch_ms()
         )?),
         "bot_started" => {
             let run = check_bot_run()?;
@@ -371,18 +378,18 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
             }
             finished
         }
+        // Nodes before owner admission list projects, then claim by one.
         "pending" => json!(db::pending_projects(&tx)?),
+        "ready" => json!(db::ready_heads(&tx)?),
         "events" => json!(db::events(&tx, task()?)?),
         "task" => json!(db::get_task(&tx, task()?)?),
         "session" => json!(db::session(&tx, task()?)?),
         "claim" => {
-            let result = db::claim_in(
-                &tx,
-                &actor,
-                b["project"].as_str(),
-                claim()?,
-                b["max_runs"].as_i64(),
-            )?;
+            let pick = match b["task"].as_i64() {
+                Some(t) => db::Pick::Task(t),
+                None => db::Pick::from(b["project"].as_str()),
+            };
+            let result = db::claim_in(&tx, &actor, pick, claim()?, b["max_runs"].as_i64())?;
             if matches!(result, db::Claim::Claimed(_)) {
                 tx.execute(
                     "INSERT INTO dispatch_claims VALUES(?1,?2,?3)",

@@ -81,7 +81,7 @@ test("trend charts follow range, scope and split, with readable groups", async (
   await choose(page.getByLabel("Task type", { exact: true }), "all");
 
   // Split by project: one mean line per group, only the highlighted band.
-  await choose(page.getByLabel("Split by", { exact: true }), "project");
+  await choose(page.getByLabel("Split by", { exact: true }), "label");
   const legend = runsChart.getByRole("list", { name: "Legend: highlight a group" });
   await expect(legend.getByRole("button")).toHaveText(["atlas", "orbit", "tundra-desk"]);
   await expect(legend.getByRole("button", { name: "atlas" })).toHaveAttribute("aria-pressed", "true");
@@ -149,7 +149,7 @@ for (const width of [1440, 390])
       await page.goto(base + "&days=30");
       const section = page.getByRole("region", { name: "Trends" });
       await expect(section.getByRole("figure")).toHaveCount(4);
-      await choose(page.getByLabel("Split by", { exact: true }), "project");
+      await choose(page.getByLabel("Split by", { exact: true }), "label");
       await section.scrollIntoViewIfNeeded();
       for (const f of await section.getByRole("figure").all()) {
         const box = (await f.boundingBox())!;

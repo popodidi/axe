@@ -128,10 +128,22 @@ pub fn task_scopes(task: &crate::db::Task) -> Vec<Scope> {
     )
 }
 
-/// The scopes of a bot's runs: the bot as owner (`bot:<name>`), its project
-/// as a label, and global.
-pub fn bot_scopes(name: &str, project: &str) -> Vec<Scope> {
-    scopes(&[], Some(&format!("bot:{name}")), &[project.to_string()])
+/// The scopes of a bot's runs, most specific first: its repos
+/// (`bot.repos[]`), the bot as owner (`bot:<name>`), its labels
+/// (`bot.labels[]`, an earlier label first, so it wins a tie) and global.
+/// A bot with no labels (every one removed, or from a server that
+/// predates bot labels) gets its project's, as before labels.
+pub fn bot_scopes(b: &crate::bot::Bot) -> Vec<Scope> {
+    let labels = if b.labels.is_empty() {
+        std::slice::from_ref(&b.project)
+    } else {
+        b.labels.as_slice()
+    };
+    scopes(
+        b.repos.as_deref().unwrap_or_default(),
+        Some(&format!("bot:{}", b.name)),
+        labels,
+    )
 }
 
 fn scopes(repos: &[String], owner: Option<&str>, labels: &[String]) -> Vec<Scope> {
@@ -693,11 +705,102 @@ mod tests {
                 "global"
             ]
         );
-        let b: Vec<String> = bot_scopes("ops", "p")
+        let b: Vec<String> = bot_scopes(&bot("ops", "p", None, &[]))
             .iter()
             .map(Scope::to_string)
             .collect();
         assert_eq!(b, ["owner:bot:ops", "label:p", "global"]);
+    }
+
+    fn bot(name: &str, project: &str, repos: Option<&[&str]>, labels: &[&str]) -> crate::bot::Bot {
+        serde_json::from_value(serde_json::json!({
+            "id":1,"name":name,"project":project,"agent":"claude","identity":"","conduct":"",
+            "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
+            "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
+            "created_at":"x","updated_at":"x","repos":repos,"labels":labels}))
+        .unwrap()
+    }
+
+    #[test]
+    fn bot_scopes_are_repos_owner_labels_in_order_then_global() {
+        let names = |b: &crate::bot::Bot| -> Vec<String> {
+            bot_scopes(b).iter().map(Scope::to_string).collect()
+        };
+        assert_eq!(
+            names(&bot("ops", "p", Some(&["axe", "web"]), &["b", "a", "p"])),
+            [
+                "repo:axe",
+                "repo:web",
+                "owner:bot:ops",
+                "label:b",
+                "label:a",
+                "label:p",
+                "global"
+            ]
+        );
+        // Labels replace the project: a bot labelled away from it no longer
+        // gets its docs.
+        assert_eq!(
+            names(&bot("ops", "p", None, &["q"])),
+            ["owner:bot:ops", "label:q", "global"]
+        );
+        // A bot from a server before bot labels has none: its project stands in.
+        assert_eq!(
+            names(&bot("ops", "p", Some(&[]), &[])),
+            ["owner:bot:ops", "label:p", "global"]
+        );
+    }
+
+    #[test]
+    fn a_bots_earlier_label_wins_a_tie_and_its_repo_beats_its_owner() {
+        let (_d, s) = store();
+        for (path, desc) in [
+            ("first/review", "first label review"),
+            ("second/review", "second label review"),
+            ("own/style", "owner style"),
+            ("repo/style", "repo style"),
+        ] {
+            skill(&s, path, desc, "BODY");
+        }
+        attach(&s, "first/review", "label:first");
+        attach(&s, "second/review", "label:second");
+        attach(&s, "own/style", "owner:bot:ops");
+        attach(&s, "repo/style", "repo:axe");
+        let won = |b: &crate::bot::Bot| -> Vec<(String, String)> {
+            let r = resolve(&s, &bot_scopes(b), &[]).unwrap();
+            let mut w: Vec<_> = r
+                .attached(Kind::Skill)
+                .map(|i| (i.path.clone(), i.scope.clone()))
+                .collect();
+            w.sort();
+            w
+        };
+        let pair = |p: &str, sc: &str| (p.to_string(), sc.to_string());
+        assert_eq!(
+            won(&bot("ops", "p", Some(&["axe"]), &["first", "second"])),
+            [
+                pair("first/review", "label:first"),
+                pair("repo/style", "repo:axe")
+            ]
+        );
+        // Reordered labels: the other one wins.
+        assert_eq!(
+            won(&bot("ops", "p", None, &["second", "first"])),
+            [
+                pair("own/style", "owner:bot:ops"),
+                pair("second/review", "label:second")
+            ]
+        );
+        let r = resolve(
+            &s,
+            &bot_scopes(&bot("ops", "p", None, &["second", "first"])),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            find(&r, "first/review", "label:first").reason,
+            "shadowed by second/review from label:second: the more specific scope wins"
+        );
     }
 
     #[test]

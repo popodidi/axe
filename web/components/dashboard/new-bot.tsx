@@ -13,7 +13,7 @@ type Choice = { name: string; ready: boolean };
 
 /**
  * The New Bot dialog (design §3.4.1, task 2995) over `POST /api/bots`: name,
- * project, runtime and an optional identity. With no runtime ready, the
+ * first label (the API's `project`), runtime and an optional identity. With no runtime ready, the
  * runtime step is inline (add, install, log in; design §3.6, task 2996), and
  * the dialog picks the runtime up once it is ready.
  */
@@ -77,7 +77,7 @@ export function NewBot({
           <Alert>
             {choices.length
               ? "No runtime is ready yet: log one in here, or create the bot now and it waits until one is."
-              : "No runtime yet: a bot needs one to run. Add Claude or Codex here."}{" "}
+              : "No runtime yet: a bot needs one to run. Add one here."}{" "}
             <Button variant="link" onClick={onOpenRuntimes}>
               Open Runtimes
             </Button>
@@ -116,7 +116,8 @@ export function NewBot({
             />
           </label>
           <label className={styles.field}>
-            <span>Project</span>
+            {/* The bot's first label (the API's `project` until it is retired). */}
+            <span>Label</span>
             <Input list="new-bot-projects" value={project} onChange={(e) => setProject(e.target.value)} />
             <datalist id="new-bot-projects">
               {projects.map((p) => (

@@ -159,6 +159,9 @@ pub struct Ask {
     pub category: String,
     pub bot: Option<String>,
     pub project: String,
+    /// The task's labels (its project first) or the carding bot's.
+    #[serde(default)]
+    pub labels: Vec<String>,
     pub task: Option<i64>,
     pub at: String,
     pub summary: String,
@@ -224,7 +227,9 @@ impl AskId {
 pub struct Filter<'a> {
     pub since: i64,
     pub until: i64,
-    pub project: Option<&'a str>,
+    /// Only asks about this label: a task carrying it (its project counts),
+    /// a card from a bot carrying it.
+    pub label: Option<&'a str>,
     pub bot: Option<&'a str>,
     /// Only asks of this category.
     pub kind: Option<&'a str>,
@@ -300,7 +305,21 @@ pub fn opens_episode(kind: &str, from: Option<&str>, to: Option<&str>, body: Opt
     }
 }
 
-fn escalations(conn: &Connection, project: Option<&str>) -> Result<Vec<Ask>> {
+/// `first` (a task's project), then the labels of a JSON list, each once.
+fn label_list(first: Option<String>, labels: Option<String>) -> Vec<String> {
+    let mut out: Vec<String> = first.into_iter().filter(|l| !l.is_empty()).collect();
+    for l in labels
+        .and_then(|l| serde_json::from_str::<Vec<String>>(&l).ok())
+        .unwrap_or_default()
+    {
+        if !l.is_empty() && !out.contains(&l) {
+            out.push(l);
+        }
+    }
+    out
+}
+
+fn escalations(conn: &Connection, label: Option<&str>) -> Result<Vec<Ask>> {
     let ratings = task_ratings(conn)?;
     let recs = task_ratings_of(conn, REC_EVENT)?;
     // The bot that posted a card standing for the task, when it has no bot owner.
@@ -315,14 +334,16 @@ fn escalations(conn: &Connection, project: Option<&str>) -> Result<Vec<Ask>> {
         card_bot.insert(t, b);
     }
     let mut stmt = conn.prepare(
-        "SELECT e.task_id, e.at, e.kind, e.from_value, e.to_value, e.body, t.project, t.title, t.owner
+        "SELECT e.task_id, e.at, e.kind, e.from_value, e.to_value, e.body, t.project, t.title, t.owner,
+           t.labels
          FROM events e JOIN tasks t ON t.id=e.task_id
          WHERE (e.kind IN ('created','state','escalation_class')
                 OR (e.kind='note' AND e.body LIKE 'blocked:%'))
-           AND (?1 IS NULL OR t.project=?1)
+           AND (?1 IS NULL OR t.project=?1
+                OR EXISTS (SELECT 1 FROM json_each(t.labels) WHERE value=?1))
          ORDER BY e.task_id, e.id",
     )?;
-    let mut rows = stmt.query([project])?;
+    let mut rows = stmt.query([label])?;
     let mut out: Vec<Ask> = Vec::new();
     // Per episode of the current task: its index in `out`, class and asked text.
     let mut eps: Vec<(usize, Option<String>, String)> = Vec::new();
@@ -397,6 +418,7 @@ fn escalations(conn: &Connection, project: Option<&str>) -> Result<Vec<Ask>> {
             category: String::new(),
             bot,
             project: r.get(6)?,
+            labels: label_list(r.get(6)?, r.get(9)?),
             task: Some(id),
             at: r.get(1)?,
             summary: r.get(7)?,
@@ -500,16 +522,18 @@ fn settled(text: &str, flags: &Value) -> bool {
     })
 }
 
-fn cards(conn: &Connection, project: Option<&str>, only: Option<i64>) -> Result<Vec<Ask>> {
+fn cards(conn: &Connection, label: Option<&str>, only: Option<i64>) -> Result<Vec<Ask>> {
     let ratings = card_ratings_of(conn, EVENT)?;
     let recs = card_ratings_of(conn, REC_EVENT)?;
     let mut stmt = conn.prepare(&format!(
-        "SELECT m.id, m.text, m.flags, m.at, b.name, b.project FROM bot_messages m
+        "SELECT m.id, m.text, m.flags, m.at, b.name, b.project, b.labels FROM bot_messages m
          JOIN bots b ON b.id=m.bot_id
-         WHERE {CARD_ASK} AND (?1 IS NULL OR b.project=?1) AND (?2 IS NULL OR m.id=?2)
+         WHERE {CARD_ASK}
+           AND (?1 IS NULL OR EXISTS (SELECT 1 FROM json_each(b.labels) WHERE value=?1))
+           AND (?2 IS NULL OR m.id=?2)
          ORDER BY m.id"
     ))?;
-    let mut rows = stmt.query(params![project, only])?;
+    let mut rows = stmt.query(params![label, only])?;
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
         let id: i64 = r.get(0)?;
@@ -533,6 +557,7 @@ fn cards(conn: &Connection, project: Option<&str>, only: Option<i64>) -> Result<
             category: card_kind(&labels).into(),
             bot: Some(r.get(4)?),
             project: r.get(5)?,
+            labels: label_list(None, r.get(6)?),
             task: None,
             at: r.get(3)?,
             summary: first_line(&text, flags["html"] == true),
@@ -556,8 +581,8 @@ fn cards(conn: &Connection, project: Option<&str>, only: Option<i64>) -> Result<
 
 /// Asks made in `[since, until)`, oldest first.
 pub fn list(conn: &Connection, f: &Filter) -> Result<Vec<Ask>> {
-    let mut out = escalations(conn, f.project)?;
-    out.extend(cards(conn, f.project, None)?);
+    let mut out = escalations(conn, f.label)?;
+    out.extend(cards(conn, f.label, None)?);
     out.retain(|a| {
         let t = epoch_of(&a.at).unwrap_or(0);
         t >= f.since
@@ -910,7 +935,7 @@ pub struct Stats {
 
 /// Asks, ratings and the wasted-ask share over `[since, until)`, overall and
 /// per bot, in 7-day blocks.
-pub fn stats(conn: &Connection, project: Option<&str>, since: i64, until: i64) -> Result<Stats> {
+pub fn stats(conn: &Connection, label: Option<&str>, since: i64, until: i64) -> Result<Stats> {
     if since >= until {
         bail!("since must be before until");
     }
@@ -919,7 +944,7 @@ pub fn stats(conn: &Connection, project: Option<&str>, since: i64, until: i64) -
         &Filter {
             since,
             until,
-            project,
+            label,
             ..Default::default()
         },
     )?;
@@ -2025,6 +2050,7 @@ mod tests {
             category: String::new(),
             bot: None,
             project: "p".into(),
+            labels: vec!["p".into()],
             task: None,
             at: ts(0),
             summary: String::new(),

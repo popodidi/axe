@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mockDesk, serverVersion } from "./fixtures";
+import { openView } from "./nav";
 const base = "/?server=http://axe.test";
 const detail = '[aria-label="Task detail"]';
 const list = '[aria-label="Task workspace"]';
@@ -81,7 +82,7 @@ test("navigation collapses, stays usable, and persists across reload", async ({
   });
   await page.reload();
   await expect(expand).toHaveAttribute("aria-expanded", "false");
-  await page.getByRole("button", { name: "Stats", exact: true }).click();
+  await openView(page, "Stats");
   await expect(
     page.getByRole("button", { name: "Stats", exact: true }),
   ).toHaveAttribute("aria-current", "page");
@@ -229,16 +230,12 @@ test("collapsed navigation is ignored on phones and returns on wide screens", as
   await mockDesk(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await openDetail(page);
-  // Phone top bar: view links visible by label, no collapse control.
-  await expect(
-    page.getByRole("button", { name: "Tasks", exact: true }),
-  ).toBeVisible();
+  // Phone top bar: the views menu names the current view, no collapse
+  // control.
+  await expect(page.getByRole("button", { name: "Views: Tasks" })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Expand navigation" }),
   ).toBeHidden();
-  await expect(
-    page.locator("#app-nav").getByText("Tasks", { exact: true }),
-  ).toBeVisible();
   await noPageOverflow(page);
   await page.setViewportSize({ width: 1024, height: 768 });
   await expect(

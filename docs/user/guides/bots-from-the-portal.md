@@ -17,7 +17,7 @@ On **Bots**, press **New bot** (`components/dashboard/new-bot.tsx`): a
 name (lowercase letters, digits and `-`), a project and a runtime, and
 optionally an identity. The runtime list is the node's runtimes, the first
 ready one chosen; with none ready, the runtime step is inside the dialog:
-add Claude or Codex, install its CLI and log in, as on **Runtimes**
+add a runtime of any tool, install its CLI and log in, as in **Settings** → **Runtimes**
 ([Runtimes from the portal](runtimes-from-the-portal.md)), and the dialog
 picks the runtime once it is ready. A bot on a runtime that is not logged
 in yet waits for it. The new bot wakes once
@@ -37,16 +37,16 @@ and opens on its **Settings** tab.
     card turns **Active** by itself. The first account to pair becomes the
     owner of this axe ([Telegram](telegram.md)). **New link** makes another.
   - *Active*: the `@handle`, the owner, the chats, and the options
-    **Ops bot**, **Portal links** (`web_links`) and **Activity line**
-    (`thinking_activity`); **Re-pair**, **Disable**, **Replace token** and
+    **Ops bot** and **Activity line** (`thinking_activity`); **Re-pair**, **Disable**, **Replace token** and
     **Disconnect…** (confirmed; message history stays).
   - *Disabled*: **Enable**, **Replace token**, **Disconnect…**.
   - *Error*: the reason and its one fix: **Replace token** for an
     unreadable, missing or revoked token, **Take over the webhook**, or
     **Retry** (for another poller on the same token, once it is stopped).
-- **Basics**: project, runtime, identity and conduct, saved with
-  `PATCH /api/bots/{name}` (changing the runtime starts a fresh session;
-  refused while a run is live).
+- **Runtime**: the bot's runtime, saved with `PATCH /api/bots/{name}`
+  (changing it starts a fresh session; refused while a run is live). The
+  portal edits no other basic: project, identity and conduct show on the
+  bot page and change through the CLI or API.
 
 The bots list shows each bot's Telegram `@handle`, with its state when it is
 not active (`GET /api/bots` `telegram`).
@@ -64,5 +64,6 @@ Each action is a portal write: the read session's cookie, from the
 server's own pages only (`portal_write` and `same_origin` in
 `crates/axe-server/src/server.rs`), recorded as the owner. A write from
 another site, or with no `Origin`, gets 401. The routes are
-`POST /api/bots`, `PATCH /api/bots/{name}`, the channel routes in
+`POST /api/bots`, `PATCH /api/bots/{name}` with only `agent` (and `why`;
+any other field gets 401), the channel routes in
 [Telegram](telegram.md#api) and the owner reset.

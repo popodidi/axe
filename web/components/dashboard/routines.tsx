@@ -17,10 +17,14 @@ import {
 import type { Task } from "../../lib/model";
 import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Tone } from "./side-pane";
 import styles from "./routines.module.css";
+import { labelsOf, matchesScope, scopeOf } from "../../lib/scope";
 type Routine = {
   id: number;
   name: string;
   project: string;
+  /** The created tasks' owner and labels (the template's). */
+  owner?: string | null;
+  labels?: string[];
   cron: string;
   timezone: string;
   title: string;
@@ -38,6 +42,13 @@ type Occurrence = {
   title: string;
   state: string;
 };
+/** A routine's owner and labels (its project counts as the first) for the
+ * Owner and Label filters, as `axe routine list` matches them. */
+export const routineScope = (r: Pick<Routine, "owner" | "labels" | "project">) =>
+  scopeOf(r.owner, labelsOf(r.labels, r.project));
+/** Labels and owner as one line, `-` for none. */
+const scopeLine = (r: Routine) =>
+  [r.owner, labelsOf(r.labels, r.project).join(", ")].filter(Boolean).join(" · ") || "-";
 export type RoutinesState = { rows: Routine[] | null; error: string };
 const status = (r: Routine) =>
   r.archived ? "Archived" : r.enabled ? "Enabled" : "Paused";
@@ -111,7 +122,7 @@ export function RoutineList({
   const q = (params.get("q") || "").toLowerCase();
   const filtered = rows?.filter(
     (r) =>
-      (!params.get("project") || r.project === params.get("project")) &&
+      matchesScope(routineScope(r), params) &&
       (!params.get("status") ||
         status(r).toLowerCase() === params.get("status")) &&
       `${r.name} ${r.title} ${r.detail}`.toLowerCase().includes(q),
@@ -164,7 +175,7 @@ export function RoutineList({
                     <button type="button" className={styles.rowButton}>
                       {r.name}
                     </button>
-                    <div className={styles.sub}>{r.project}</div>
+                    <div className={styles.sub}>{scopeLine(r)}</div>
                   </Td>
                   <Td data-label="Schedule" mono className={styles.optional}>
                     <span>{r.cron}</span>
@@ -278,7 +289,8 @@ export function RoutinePane({
               { label: "Schedule", value: r.cron, mono: true },
               { label: "Timezone", value: r.timezone },
               { label: "Next trigger", value: next(r) },
-              { label: "Project", value: r.project },
+              { label: "Owner", value: r.owner || "-" },
+              { label: "Labels", value: labelsOf(r.labels, r.project).join(", ") || "-" },
               { label: "Task title", value: r.title, wide: true },
             ]}
           />

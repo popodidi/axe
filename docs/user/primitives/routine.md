@@ -27,6 +27,7 @@ task, a scheduled [service](service.md).
 | `axe routine set ID --file r.json` | Replace its template |
 | `axe routine add --file r.json --use claude-code:sonnet:low` | The harness, model and effort of the tasks it creates (the template's `use`; a task's own `--use` wins) |
 | `axe routine list` / `axe routine show ID` | See routines and their next run |
+| `axe routine list --owner bot:ops --label web --repo axe` | Only routines whose tasks have that owner, every label (repeat `--label`; the project counts) and that repo |
 | `axe routine trigger ID --key K` | Fire it now; the same key returns the same task |
 | `axe routine pause ID` / `resume ID` / `rm ID` | Stop or retire it |
 | `axe routine tasks ID` | The tasks it created |

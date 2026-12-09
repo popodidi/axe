@@ -220,11 +220,7 @@ impl Dispatcher {
             else {
                 continue;
             };
-            let voices = if config.transcribe_voice {
-                voice_wakes(&c)
-            } else {
-                Vec::new()
-            };
+            let voices = voice_wakes(&c);
             if !voices.is_empty() {
                 self.prepare_bot(c, Some(pick), config, voices);
                 continue;
@@ -250,7 +246,7 @@ impl Dispatcher {
     /// messages are transcribed and gives the run's bot arguments.
     fn bot_pick(&self, name: &str) -> Result<(RuntimeConfig, std::result::Result<Pick, NoPick>)> {
         // Bots run no task, so the config's task limits do not apply.
-        let config = self.runtime_config(json!({"bot":name}), "")?;
+        let config = self.runtime_config(json!({"bot":name}), self.limits(&[], None))?;
         let pick = self.pick(&config, true);
         Ok((config, pick))
     }
@@ -353,20 +349,10 @@ impl Dispatcher {
             return Ok(());
         }
         // An older server has no such operation: nothing to do.
-        let queued: Vec<bot::QueuedVoice> = self
+        let voices: Vec<bot::QueuedVoice> = self
             .store
             .request("bot_queued_voices", json!({}))
             .unwrap_or_default();
-        let mut voices = Vec::new();
-        for v in queued {
-            let on = self
-                .runtime_config(json!({"bot":v.bot}), "")
-                .map(|c| c.transcribe_voice)
-                .unwrap_or(false);
-            if on {
-                voices.push(v);
-            }
-        }
         if voices.is_empty() {
             return Ok(());
         }
@@ -503,12 +489,13 @@ impl Dispatcher {
             self.runtimes.resolve(&s.agent).map(|r| &r.name) == Some(&rt.name)
                 && agent.resume_cmd.is_some()
         });
-        // Docs attached to the bot (owner `bot:<name>`), its project and global:
+        // Docs attached to the bot (its repos, owner `bot:<name>`, its labels
+        // and global, `context::bot_scopes`):
         // bundles with a prompt part (the bot protocol, a channel) are inlined,
         // everything else is listed.
         let attached = crate::context::resolve_or_empty(
             &self.store.client,
-            &crate::context::bot_scopes(&b.name, &b.project),
+            &crate::context::bot_scopes(b),
             &[],
         );
         // A bot runs in its run folder, like a task, with a worktree of each
@@ -526,7 +513,9 @@ impl Dispatcher {
         let dir = self.cfg.log_dir().join("bots").join(b.home());
         std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
         let system_file = dir.join("system.md");
-        let system = bot::system_prompt(b, &crate::context::bot_prompt_parts(&attached))
+        let server = self.store.server.lock().unwrap().clone();
+        let facts = bot::Facts::new(&server, b, c.telegram);
+        let system = bot::system_prompt(b, &facts, &crate::context::bot_prompt_parts(&attached))
             + &crate::context::prompt_section(&attached);
         std::fs::write(&system_file, &system)
             .with_context(|| format!("write {}", system_file.display()))?;

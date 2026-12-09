@@ -92,13 +92,11 @@ pub const TOKEN_MISSING: &str = "token missing: replace token";
 /// The `/start` reply when someone else pairs.
 pub const OTHER_OWNER: &str = "This axe already has an owner.";
 
-/// Per-channel options (`channels.options`).
+/// Per-channel options (`channels.options`). Unknown keys are ignored, so
+/// rows written by older servers (with the removed `web_links`: portal links
+/// now follow `[server] domain`) still load.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Options {
-    /// Telegram shows portal links (`/web`, view, goal and task links) when
-    /// the server knows its public URL.
-    #[serde(default)]
-    pub web_links: bool,
     /// The thinking status line adds the woken run's current activity.
     #[serde(default)]
     pub thinking_activity: bool,

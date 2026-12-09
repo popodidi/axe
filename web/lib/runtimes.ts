@@ -27,9 +27,17 @@ export type RuntimeReport = {
   last_failure?: { class?: string; message?: string; at?: number } | null;
   /** The login methods `POST /api/runtimes/<name>/login` takes for it. */
   logins?: RuntimeLogin[];
+  /** The providers whose API key it takes (`"method": "api_key", "provider": id`). */
+  login_providers?: LoginProvider[];
 };
 
-export type RuntimeLogin = { method: string; label: string };
+export type RuntimeLogin = { method: string; label: string; provider?: string };
+
+/** A provider row (`provider.rs`): `custom` is `Other…`, which takes a base URL too. */
+export type LoginProvider = { id: string; label: string; custom?: boolean; console?: string };
+
+/** A harness `POST /api/runtimes` adds (`harness.rs` rows, as `axe runtimes add` takes them). */
+export type Harness = { harness: string; display: string };
 
 export type RuntimesView = {
   managed?: boolean | null;
@@ -38,6 +46,8 @@ export type RuntimesView = {
   runtimes?: RuntimeReport[];
   /** Harnesses whose CLI the node lacks (Add installs it first). */
   not_installed?: string[];
+  /** Every harness the view adds, from the server's harness table. */
+  harnesses?: Harness[];
   /** The node's form key: sealed forms are encrypted to it. */
   key?: { fingerprint?: string } | null;
 };
@@ -52,8 +62,9 @@ export type RuntimeRow = {
   attention: boolean;
 };
 
-/** The harnesses' display names (`harness.rs` rows); others as reported. */
-const TOOLS: Record<string, string> = { "claude-code": "Claude", codex: "Codex" };
+/** A harness's display name from the view's harness rows; else as reported. */
+const tool = (v: RuntimesView, harness: string) =>
+  v.harnesses?.find((h) => h.harness === harness)?.display ?? harness;
 /** A harness's meter when the node does not report one (`Harness::meter`). */
 const DEFAULT_METER: Record<string, string> = { "claude-code": "window", codex: "none" };
 
@@ -109,7 +120,7 @@ export function runtimeRows(v: RuntimesView, at = (t: number) => localDateTime(t
       const state = stateText(r, at);
       return {
         name: display(r.name),
-        tool: TOOLS[r.harness] ?? r.harness,
+        tool: tool(v, r.harness),
         state,
         meter: meterText(r),
         running: r.in_use ?? 0,
@@ -118,17 +129,26 @@ export function runtimeRows(v: RuntimesView, at = (t: number) => localDateTime(t
     });
 }
 
-/** The harnesses the Runtimes view adds (`/runtimes` Add Claude, Add Codex). */
-export const ADDABLE = [
-  { harness: "claude-code", label: "Add Claude" },
-  { harness: "codex", label: "Add Codex" },
-];
+/** The add control's choices: every harness the server adds, a missing CLI noted. */
+export function addChoices(v: RuntimesView): { value: string; label: string; display: string }[] {
+  return (v.harnesses ?? []).map((h) => ({
+    value: h.harness,
+    display: h.display,
+    label: v.not_installed?.includes(h.harness) ? `${h.display} (installs the CLI)` : h.display,
+  }));
+}
+
+/** A provider as its button says it: `Other…` for the custom row (`pick_label`). */
+export const providerLabel = (p: LoginProvider) => (p.custom ? `${p.label}…` : p.label);
 
 /** What the owner can do to a runtime, as /runtimes offers it. */
 export type RuntimeActions = {
   install: boolean;
-  /** `Log in` while it needs one, `Re-login` otherwise; null when it has no login here. */
-  login: "Log in" | "Re-login" | null;
+  /**
+   * `Log in` while it needs one, `Re-login` otherwise (`Add provider` for a
+   * working runtime that logs in per provider); null when it has no login.
+   */
+  login: "Log in" | "Re-login" | "Add provider" | null;
   check: boolean;
   retry: boolean;
   remove: boolean;
@@ -140,10 +160,12 @@ export function runtimeActions(r: RuntimeReport, managed: boolean): RuntimeActio
   if (!managed) return none;
   const credit = !!r.out_of_credit || (r.providers ?? []).some((p) => p.state === "out_of_credit");
   const cliMissing = r.state === "not_installed" || r.state === "installing";
-  const canLogin = (r.logins ?? []).length > 0 && !cliMissing;
+  const methods = (r.logins ?? []).length;
+  const canLogin = (methods > 0 || (r.login_providers ?? []).length > 0) && !cliMissing;
+  const again = methods > 0 ? "Re-login" : "Add provider";
   return {
     install: r.state === "not_installed",
-    login: canLogin ? (r.state === "needs_login" ? "Log in" : "Re-login") : null,
+    login: canLogin ? (r.state === "needs_login" ? "Log in" : again) : null,
     check: credit,
     retry: !credit && (r.state === "limited" || r.state === "degraded"),
     remove: true,
@@ -176,7 +198,7 @@ export function managedRows(v: RuntimesView, at = (t: number) => localDateTime(t
   return (v.runtimes ?? []).map((r) => ({
     report: r,
     name: display(r.name),
-    tool: TOOLS[r.harness] ?? r.harness,
+    tool: tool(v, r.harness),
     state: r.pending ? "waiting for its first login" : stateText(r, at),
     attention: r.pending || stateText(r, at) !== "working",
     error: lastError(r, at),

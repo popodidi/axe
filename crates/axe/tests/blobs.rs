@@ -84,9 +84,14 @@ fn exercise(srv: &Server, dir: &Path) {
     want.sort();
     assert_eq!(shas, want);
 
-    // A signed link opens without the token.
+    // A signed link opens without the token. With no `[server] domain` it
+    // has no URL (control plane off), only its path: the CLI guesses none.
     let link = json(&srv.ok(&["blob", "link", &psha, "--name", "shot.png", "--json"]));
-    let url = link["url"].as_str().unwrap();
+    assert!(link["url"].is_null(), "{link}");
+    let out = srv.run(&["blob", "link", &psha]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("[server] domain"));
+    let url = &format!("{}{}", srv.url, link["path"].as_str().unwrap());
     assert!(url.starts_with(&format!("{}/b/{psha}/shot.png?exp=", srv.url)));
     let (status, r) = fetch(url);
     assert_eq!(status, 200);
@@ -111,7 +116,7 @@ fn exercise(srv: &Server, dir: &Path) {
     // could expire before the first fetch. Use a few seconds, then sleep until
     // the link's own `exp` has passed rather than for a fixed time.
     let short = json(&srv.ok(&["blob", "link", &psha, "--ttl", "5s", "--json"]));
-    let short = short["url"].as_str().unwrap();
+    let short = &format!("{}{}", srv.url, short["path"].as_str().unwrap());
     assert_eq!(fetch(short).0, 200);
     let exp: u64 = short
         .split_once("exp=")
@@ -174,12 +179,12 @@ fn local_store_round_trip_dedup_and_links() {
 }
 
 #[test]
-fn links_survive_a_restart_and_use_public_url() {
+fn links_survive_a_restart_and_use_the_blob_site() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
     std::fs::write(
         &config,
-        "[blobs]\npublic_url = \"https://files.example/\"\n",
+        "[server]\ndomain = \"files.example\"\nscheme = \"https\"\n",
     )
     .unwrap();
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
@@ -189,14 +194,14 @@ fn links_survive_a_restart_and_use_public_url() {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], sha256(b"hi"));
     let path = lines[1]
-        .strip_prefix("https://files.example/b/")
+        .strip_prefix("https://b.files.example/b/")
         .unwrap_or_else(|| panic!("{out}"));
     assert!(path.starts_with(&format!("{}/a.txt?exp=", sha256(b"hi"))));
     drop(srv);
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
-    let (status, r) = fetch(&format!("{}/b/{path}", srv.url));
+    let (status, _, body) = raw_get(&srv, "b.files.example", &format!("/b/{path}"), "");
     assert_eq!(status, 200);
-    assert_eq!(body(r), b"hi");
+    assert_eq!(body, "hi");
 }
 
 /// A fresh bucket on the S3 endpoint, created with axe's own signer.
@@ -423,19 +428,15 @@ fn raw(srv: &Server, head: &str) -> (u16, std::collections::HashMap<String, Stri
     (status, headers, body.to_string())
 }
 
-/// `[blobs] link_url`: links are issued for and served on a separate blob
-/// site, where HTML may run inline scripts in a no-network sandbox; the
+/// `[server] domain`: links are issued for and served on the blob site
+/// `b.D`, where HTML may run inline scripts in a no-network sandbox; the
 /// server's own host redirects old links there, and the blob site answers
 /// nothing but links, so it never accepts or sets the session cookie.
 #[test]
 fn blob_site_serves_links_with_scripts_redirects_and_takes_no_cookie() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
-    std::fs::write(
-        &config,
-        "[blobs]\npublic_url = \"http://axe.test/\"\nlink_url = \"http://blobs.test/\"\n",
-    )
-    .unwrap();
+    std::fs::write(&config, "[server]\ndomain = \"axe.test\"\n").unwrap();
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
     let page = "<p id=o>no</p><script>o.textContent='js ran'</script>";
     let f = dir.path().join("page.html");
@@ -449,14 +450,14 @@ fn blob_site_serves_links_with_scripts_redirects_and_takes_no_cookie() {
     let link = json(&srv.ok(&["blob", "link", &sha, "--name", "page.html", "--json"]));
     let url = link["url"].as_str().unwrap();
     let target = url
-        .strip_prefix("http://blobs.test")
+        .strip_prefix("http://b.axe.test")
         .unwrap_or_else(|| panic!("{url}"));
     assert_eq!(target, link["path"].as_str().unwrap());
     assert!(target.starts_with(&format!("/b/{sha}/page.html?exp=")));
 
     // Served on the blob site: scripts and https subresources, no requests
     // of its own, no sniffing, no cookie.
-    for host in ["blobs.test", "BLOBS.test:80"] {
+    for host in ["b.axe.test", "B.AXE.test:80"] {
         let (status, h, body) = raw_get(&srv, host, target, "");
         assert_eq!(status, 200, "{host}");
         assert_eq!(body, page);
@@ -473,13 +474,13 @@ fn blob_site_serves_links_with_scripts_redirects_and_takes_no_cookie() {
         assert!(!h.contains_key("set-cookie"));
     }
     let bad = target.replace("sig=", "sig=0");
-    assert_eq!(raw_get(&srv, "blobs.test", &bad, "").0, 403);
+    assert_eq!(raw_get(&srv, "b.axe.test", &bad, "").0, 403);
 
     // The server's host (by name or address) redirects to the blob site.
     for host in ["axe.test", srv.url.strip_prefix("http://").unwrap()] {
         let (status, h, _) = raw_get(&srv, host, target, "");
         assert_eq!(status, 302, "{host}");
-        assert_eq!(h["location"], format!("http://blobs.test{target}"));
+        assert_eq!(h["location"], format!("http://b.axe.test{target}"));
     }
     // The API stays on the server's host.
     assert_eq!(fetch(&format!("{}/api/blobs", srv.url)).0, 401);
@@ -518,14 +519,14 @@ fn blob_site_serves_links_with_scripts_redirects_and_takes_no_cookie() {
         ("/", with_cookie.as_str()),
         ("/healthz", ""),
     ] {
-        let (status, h, _) = raw_get(&srv, "blobs.test", path, extra);
+        let (status, h, _) = raw_get(&srv, "b.axe.test", path, extra);
         assert_eq!(status, 404, "{path}");
         assert!(!h.contains_key("set-cookie"), "{path}");
     }
     let (status, h, _) = raw(
         &srv,
         &format!(
-            "POST /api/session HTTP/1.1\r\nHost: blobs.test\r\n{bearer}Content-Length: 0\r\n\r\n"
+            "POST /api/session HTTP/1.1\r\nHost: b.axe.test\r\n{bearer}Content-Length: 0\r\n\r\n"
         ),
     );
     assert_eq!(status, 404);
@@ -539,11 +540,7 @@ fn blob_site_serves_links_with_scripts_redirects_and_takes_no_cookie() {
 fn links_serve_byte_ranges_and_head() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
-    std::fs::write(
-        &config,
-        "[blobs]\npublic_url = \"http://axe.test/\"\nlink_url = \"http://blobs.test/\"\n",
-    )
-    .unwrap();
+    std::fs::write(&config, "[server]\ndomain = \"axe.test\"\n").unwrap();
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
     let video = "0123456789abcdefghij";
     let f = dir.path().join("clip.webm");
@@ -557,7 +554,7 @@ fn links_serve_byte_ranges_and_head() {
     let get = |range: &str| {
         raw_get(
             &srv,
-            "blobs.test",
+            "b.axe.test",
             &target,
             &if range.is_empty() {
                 String::new()
@@ -605,7 +602,7 @@ fn links_serve_byte_ranges_and_head() {
     let head = |range: &str| {
         raw(
             &srv,
-            &format!("HEAD {target} HTTP/1.1\r\nHost: blobs.test\r\n{range}\r\n"),
+            &format!("HEAD {target} HTTP/1.1\r\nHost: b.axe.test\r\n{range}\r\n"),
         )
     };
     let (status, hh, body) = head("");
@@ -631,7 +628,7 @@ fn links_serve_byte_ranges_and_head() {
     let bad = target.replace("sig=", "sig=0");
     let (status, _, body) = raw(
         &srv,
-        &format!("HEAD {bad} HTTP/1.1\r\nHost: blobs.test\r\n\r\n"),
+        &format!("HEAD {bad} HTTP/1.1\r\nHost: b.axe.test\r\n\r\n"),
     );
     assert_eq!((status, body.as_str()), (403, ""));
     // The server's host still redirects HEAD to the blob site.
@@ -640,7 +637,7 @@ fn links_serve_byte_ranges_and_head() {
         &format!("HEAD {target} HTTP/1.1\r\nHost: axe.test\r\n\r\n"),
     );
     assert_eq!(status, 302);
-    assert_eq!(h["location"], format!("http://blobs.test{target}"));
+    assert_eq!(h["location"], format!("http://b.axe.test{target}"));
 
     // The token API serves ranges as well.
     let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
@@ -660,7 +657,9 @@ fn links_serve_byte_ranges_and_head() {
 #[test]
 fn refs_and_resolve_use_links_and_link_maps() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = Server::start(dir.path());
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, "[server]\ndomain = \"axe.test\"\n").unwrap();
+    let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
     let put = |name: &str, body: &str| {
         let f = dir.path().join(name);
         std::fs::write(&f, body).unwrap();
@@ -855,6 +854,90 @@ fn server_domain_routes_by_host() {
         }
         // No Host at all (HTTP/1.0): unknown.
         assert_eq!(raw(&srv, "GET /api/tasks HTTP/1.0\r\n\r\n").0, 404);
+    }
+}
+
+/// `[server] domain` with a port (`axe mono`'s `localhost:<port>`): links
+/// carry the port, while hosts are matched on the bare name, so
+/// `b.localhost:<port>` is the blob site and `localhost:<port>` the portal.
+#[test]
+fn server_domain_with_a_port_keeps_it_in_links_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, "[server]\ndomain = \"localhost:8790\"\n").unwrap();
+    let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
+    let f = dir.path().join("a.txt");
+    std::fs::write(&f, "hello").unwrap();
+    let sha = srv
+        .ok(&["blob", "add", f.to_str().unwrap()])
+        .trim()
+        .to_string();
+    let link = json(&srv.ok(&["blob", "link", &sha, "--json"]));
+    let url = link["url"].as_str().unwrap();
+    let target = url
+        .strip_prefix("http://b.localhost:8790")
+        .unwrap_or_else(|| panic!("{url}"));
+    for host in ["b.localhost:8790", "b.localhost"] {
+        let (status, _, body) = raw_get(&srv, host, target, "");
+        assert_eq!((status, body.as_str()), (200, "hello"), "{host}");
+        assert_eq!(raw_get(&srv, host, "/api/tasks", "").0, 404, "{host}");
+    }
+    let (status, h, _) = raw_get(&srv, "localhost:8790", target, "");
+    assert_eq!(status, 302);
+    assert_eq!(h["location"], format!("http://b.localhost:8790{target}"));
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    assert_eq!(
+        raw_get(&srv, "localhost:8790", "/api/tasks", &bearer).0,
+        200
+    );
+    assert_eq!(
+        raw_get(&srv, "x.localhost:8790", "/api/tasks", &bearer).0,
+        404
+    );
+    // Login links and doc pages name the portal with its port.
+    let login = srv.ok(&["web", "login-link"]);
+    assert!(
+        login.starts_with("http://localhost:8790/login?code="),
+        "{login}"
+    );
+}
+
+/// `[metrics] enabled = false`: `/metrics` is 404 on every host and, with
+/// `[server] domain`, no longer answers on unknown hosts like `/healthz`.
+#[test]
+fn metrics_off_is_404_and_not_host_exempt() {
+    for (cfg, portal) in [
+        ("[metrics]\nenabled = false\n", None),
+        (
+            "[server]\ndomain = \"axe.lan\"\n[metrics]\nenabled = false\n",
+            Some("axe.lan"),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, cfg).unwrap();
+        let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
+        let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+        let local = srv.url.strip_prefix("http://").unwrap().to_string();
+        for (host, extra) in [(local.as_str(), ""), (local.as_str(), bearer.as_str())]
+            .into_iter()
+            .chain(portal.map(|p| (p, bearer.as_str())))
+        {
+            let (status, _, body) = raw_get(&srv, host, "/metrics", extra);
+            assert_eq!(status, 404, "{cfg} {host}: {body}");
+            assert!(!body.contains("axe_"), "{body}");
+        }
+        if portal.is_some() {
+            let (status, _, body) = raw_get(&srv, "10.0.0.7:8790", "/metrics", "");
+            assert_eq!(status, 404);
+            assert!(body.contains("unknown host"), "{body}");
+            assert_eq!(raw_get(&srv, "10.0.0.7:8790", "/healthz", "").0, 200);
+        }
+        // The default stays on.
+        let dir = tempfile::tempdir().unwrap();
+        let srv = Server::start(dir.path());
+        let local = srv.url.strip_prefix("http://").unwrap().to_string();
+        assert_eq!(raw_get(&srv, &local, "/metrics", "").0, 200);
     }
 }
 

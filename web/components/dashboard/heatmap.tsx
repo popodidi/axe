@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { memo, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { count, heatOpacity, heatRange, hourSpan } from "../../lib/attention";
 import { parseLocalDate } from "../../lib/local-time";
 import { cx } from "../ui";
@@ -12,14 +12,19 @@ import styles from "./heatmap.module.css";
 // assistive technology.
 
 const HOURS = 24;
-const dayName = (day: string) =>
-  new Date(parseLocalDate(day)).toLocaleDateString("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-  });
+// One formatter for every cell: `toLocaleDateString` with options builds a
+// new one per call, which on two 14 x 24 grids held the main thread for
+// seconds per minute on hlab (task 3087).
+const dayFormat = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+});
+const dayName = (day: string) => dayFormat.format(new Date(parseLocalDate(day)));
 
-export function Heatmap({
+/** Memoized: the dashboard re-renders every second (its clock) and on each
+ * server change, and a grid's hundreds of cells need not follow (task 3087). */
+export const Heatmap = memo(function Heatmap({
   title,
   subtitle,
   days,
@@ -179,4 +184,4 @@ export function Heatmap({
       </ul>
     </figure>
   );
-}
+});

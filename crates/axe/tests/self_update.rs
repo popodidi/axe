@@ -264,33 +264,25 @@ fn auto_refresh_leaves_edited_and_unstamped_copies_alone_with_a_hint() {
     );
 }
 
+/// The skill refresh has no switch: neither the removed
+/// `AXE_SKILL_REFRESH` nor the removed `[cli]` section stops it, and a
+/// config that still has `[cli]` loads for one release.
 #[test]
-fn auto_refresh_switches_off_by_env_and_config() {
-    for (env, config) in [
-        (Some("0"), None),
-        (Some("false"), None),
-        (None, Some("[cli]\nskill_refresh = false\n")),
-    ] {
-        let h = Home::new();
-        assert!(h.axe(&["skill", "install"], &[]).status.success());
-        make_stale(&h);
-        let before = files(&h.skill());
-        if let Some(c) = config {
-            std::fs::write(h.path().join("config.toml"), c).unwrap();
-        }
-        let env: Vec<_> = env.map(|v| ("AXE_SKILL_REFRESH", v)).into_iter().collect();
-        let o = h.axe(ANY, &env);
-        assert!(o.status.success(), "{o:?}");
-        assert_eq!(stderr(&o), "", "{env:?} {config:?}");
-        assert_eq!(files(&h.skill()), before, "{env:?} {config:?}");
-    }
-    // The [cli] section is valid config.
+fn auto_refresh_is_always_on() {
     let h = Home::new();
+    assert!(h.axe(&["skill", "install"], &[]).status.success());
     std::fs::write(
         h.path().join("config.toml"),
         "[cli]\nskill_refresh = false\nupdate_check = false\n",
     )
     .unwrap();
+    make_stale(&h);
+    let o = h.axe(ANY, &[("AXE_SKILL_REFRESH", "0")]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(stderr(&o).contains("axe: updated the skill at"), "{o:?}");
+    let mut got = files(&h.skill());
+    got.remove(".axe-skill.json");
+    assert_eq!(got, files(&repo_skill()));
     let o = h.axe(&["config"], &[]);
     assert!(o.status.success(), "{o:?}");
 }
@@ -411,7 +403,7 @@ fn release_check_is_silent_off_a_terminal_in_agent_sessions_and_when_off() {
         (&[TTY, ("AXE_TASK", "12")], None),
         (&[TTY, ("AXE_BOT", "helper")], None),
         (&[TTY, ("AXE_UPDATE_CHECK", "0")], None),
-        (&[TTY], Some("[cli]\nupdate_check = false\n")),
+        (&[TTY, ("AXE_UPDATE_CHECK", "off")], None),
     ];
     for (env, config) in cases {
         let m = Mock::start();
