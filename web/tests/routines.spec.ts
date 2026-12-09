@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { choose, mockDesk } from "./fixtures";
+import { openView } from "./nav";
 const routine = { id: 9, name: "Acceptance routine", project: "atlas", cron: "0 9 * * 1-5", timezone: "Europe/London", title: "Record acceptance", detail: "## Outcome\nRecord acceptance only.", enabled: true, archived: false, next_at: 1793696400, latest_task: 3 };
 async function inViewport(locator: Locator, page: Page, minWidth: number) {
   await expect(locator).toBeVisible();
@@ -23,7 +24,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 761, 760, 390,
       await page.route("http://axe.test/api/tasks/3/routine", route => route.fulfill({ json: { routine_id: 9, identity: "scheduled:1793696400" } }));
       // Switching views starts clean (lib/route.ts), so the filters are the routine list's own.
       await page.goto("/?server=http://axe.test&project=atlas&q=Acceptance");
-      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      await openView(page, "Routines");
       await expect(page).toHaveURL(/\/routines(\/|\?|$)/);
       await expect(page).not.toHaveURL(/project=|q=/);
       await page.goto("/routines?server=http://axe.test&project=atlas&q=Acceptance");

@@ -2,9 +2,10 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 const root = resolve(process.env.STATIC_DIR || "out");
-// The dashboard's view paths (lib/route.ts), and `runtimes`, now a section
-// of Settings that old links still open.
-const views = ["tasks", "routines", "services", "bots", "goals", "store", "stats", "cost", "node", "settings", "runtimes"];
+// The dashboard's view paths (lib/route.ts), and former views old links
+// still open: `runtimes` (now a Settings section), `cost`, `attention` and
+// `node` (now Stats tabs).
+const views = ["tasks", "routines", "services", "bots", "goals", "store", "stats", "settings", "runtimes", "cost", "attention", "node"];
 const mime = {
   ".html": "text/html",
   ".js": "application/javascript",

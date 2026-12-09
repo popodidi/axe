@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { choose, mockDesk } from "./fixtures";
 import { opensInPlace } from "./select-layout";
+import { openView } from "./nav";
 
 const row = (key: string, cost: number, runs = 2, unknown_runs = 0) => ({
   key,
@@ -125,8 +126,8 @@ test("shows every breakdown from one request and labels the estimate", async ({
     "no result event",
   );
   expect(requests).toHaveLength(1);
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
-  await page.getByRole("button", { name: "Cost", exact: true }).click();
+  await openView(page, "Tasks");
+  await openView(page, "Cost");
   await expect(figures).toContainText("$10.00");
   expect(requests).toHaveLength(2);
 });
@@ -296,7 +297,7 @@ test("each filter and breakdown is one request kept in the URL", async ({ page }
   await page.reload();
   await expect(page.getByLabel("Filter by bot")).toHaveAttribute("data-value", "axe");
   await expect(page.getByLabel("Stack cost chart by")).toHaveAttribute("data-value", "wake");
-  await page.getByRole("button", { name: "Routines", exact: true }).click();
+  await openView(page, "Routines");
   await expect(page.getByRole("button", { name: "Routines", exact: true })).toHaveAttribute(
     "aria-current",
     "page",

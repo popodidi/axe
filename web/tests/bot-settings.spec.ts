@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { bots as fixtureBots, mockBots } from "./bots-fixture";
 import { choose } from "./fixtures";
+import { openView } from "./nav";
 
 // Bot creation and the Telegram channel in the portal (task 2995, design
 // §3.4.1, §3.4.8): the New Bot dialog, the bot pane's Settings tab with the
@@ -281,7 +282,7 @@ for (const [theme, width] of [
     });
 
     // Settings → Owner: the paired identity and Reset owner.
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await openView(page, "Settings");
     await expect(page).toHaveURL(/\/settings(\?|$)/);
     const ownerPanel = page.getByRole("region", { name: "Owner" });
     await expect(ownerPanel).toContainText("Owner Name");

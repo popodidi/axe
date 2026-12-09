@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { choose, mockDesk } from "./fixtures";
+import { openView } from "./nav";
 
 // The Runtimes section of Settings (task 2993; its own view until task
 // 3031): the node's runtimes with state and last
@@ -143,7 +144,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await mockDesk(page);
     const calls = await mockRuntimes(page);
     await page.goto("/?server=http://axe.test");
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await openView(page, "Settings");
     await expect(page).toHaveURL(/\/settings(\/|\?|$)/);
     await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeVisible();
     await expect(page.getByText("SHA256:ab12cd34")).toBeVisible();
@@ -243,7 +244,7 @@ for (const width of [1440, 390]) {
     await mockDesk(page);
     const calls = await mockRuntimes(page);
     await page.goto("/?server=http://axe.test");
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await openView(page, "Settings");
     const table = page.getByRole("region", { name: "Runtimes", exact: true });
     const row = (name: string) => table.getByRole("row").filter({ hasText: name });
     const adder = page.getByRole("group", { name: "Add runtime" });
@@ -318,12 +319,12 @@ test("runtimes add abandoned by leaving the view", async ({ page }) => {
   await mockDesk(page);
   const calls = await mockRuntimes(page);
   await page.goto("/?server=http://axe.test");
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openView(page, "Settings");
   const adder = page.getByRole("group", { name: "Add runtime" });
   await choose(adder.getByLabel("Tool to add"), "codex");
   await adder.getByRole("button", { name: "Add Codex" }).click();
   await expect(page.getByRole("region", { name: "Log in codex-2" })).toBeVisible();
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await openView(page, "Tasks");
   await expect(page.getByRole("region", { name: "Log in codex-2" })).toHaveCount(0);
   await expect
     .poll(() => calls.map((c) => `${c.method} ${c.path}`))

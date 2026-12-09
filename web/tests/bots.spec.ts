@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { botRuns, mockBots } from "./bots-fixture";
 import { choose } from "./fixtures";
+import { openView } from "./nav";
 const base = "/?server=http://axe.test";
 for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
   test(`bots list ${theme} ${width}`, async ({ page }, info) => {
@@ -8,7 +9,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
     const reads = await mockBots(page);
     await page.goto(base);
-    await page.getByRole("button", { name: "Bots", exact: true }).click();
+    await openView(page, "Bots");
     await expect(page).toHaveURL(/\/bots(\/|\?|$)/);
     const list = page.getByRole("region", { name: "Bots", exact: true });
     // Bot slots are counted apart from task slots, which are full.
@@ -157,7 +158,7 @@ test("a bare bot link opens the Bots view and g b navigates there", async ({ pag
   const detail = page.getByRole("region", { name: "Bot detail" });
   await expect(detail).toContainText("Needs attention");
   await expect(detail).toContainText("Fresh on next run");
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await openView(page, "Tasks");
   await expect(page).toHaveURL(/\/tasks\?/);
   await page.keyboard.press("g");
   await page.keyboard.press("b");

@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { statsFixture } from "./stats-fixture";
 import { choose } from "./fixtures";
+import { openView } from "./nav";
 const base = "/?server=http://axe.test&view=stats";
 test("completion ranges, custom dates and filters survive Back and reload", async ({
   page,
@@ -35,9 +36,9 @@ test("completion ranges, custom dates and filters survive Back and reload", asyn
   await choose(page.getByLabel("project", { exact: true }), "atlas");
   await expect(scope).toContainText("1 completed cohort tasks");
   // Another view starts without the range (lib/route.ts); Back restores it.
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await openView(page, "Tasks");
   await expect(page).not.toHaveURL(/start=|project=/);
-  await page.getByRole("button", { name: "Stats", exact: true }).click();
+  await openView(page, "Stats");
   await expect(page).not.toHaveURL(/start=|project=/);
   await page.goBack();
   await expect(page).toHaveURL(/\/tasks\?/);
@@ -78,7 +79,7 @@ for (const width of [1440, 390])
       await expect(page.getByLabel("state", { exact: true })).toHaveAttribute("data-value", 
         "active",
       );
-      await page.getByRole("button", { name: "Stats", exact: true }).click();
+      await openView(page, "Stats");
       // One-page report: completions, four trends, two scatter plots, four
       // histograms.
       await expect(page.getByRole("figure")).toHaveCount(11);

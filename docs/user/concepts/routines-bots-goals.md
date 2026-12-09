@@ -114,7 +114,7 @@ as `gemini-3.8-flash-low`) or else the rule's, and it reports no cost, so
 its tokens stay at $0 until axe's table prices `agy` models
 (`usage::parse_antigravity`).
 
-Cost covers the whole install by default: the dashboard's Cost view and a
+Cost covers the whole install by default: the dashboard's Stats › Cost tab and a
 bot's Telegram `/cost` (last 7 days) total every bot run and task run. Their
 split by bot counts each run once, under one bot: a bot's own runs plus the
 runs of tasks it owns (`--owner bot:<name>`), everything else under `no bot`
@@ -128,7 +128,7 @@ unknown usage are counted, never shown as $0.
 `GET /api/views/cost?arg=...` renders the same text; `by=owner|project|model|agent`
 in `arg` picks a breakdown.
 
-The Cost view's "Per run and per task" charts plot, per day (per week past
+The Cost tab's "Per run and per task" charts plot, per day (per week past
 31 days), the cost per run and the cost per finished task, each as an "All"
 line and one line per model or per runtime. Cost per run is the known cost of
 the runs that ended that day divided by those runs; a run counts once, at its
@@ -141,7 +141,7 @@ not in the count, and periods with unknown runs are shaded. The series buckets
 of `GET /api/stats/cost` carry the figures as `per_run` and `per_task`
 (`usage::cost_stats`).
 
-The Attention view (`/attention`, sibling of Cost) shows how much of the
+The Stats › Attention tab (`/stats/attention`, beside Cost) shows how much of the
 owner's attention axe took across the whole install, never per task. One unit
 is one thing the owner did: a Telegram message, photo or file, voice note,
 button press or reaction sent to any bot (from the paired Telegram owner,

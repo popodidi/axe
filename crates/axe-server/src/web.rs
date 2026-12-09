@@ -8,8 +8,10 @@ use std::borrow::Cow;
 #[folder = "../../web/out"]
 struct Assets;
 
-/// The dashboard's view paths (`/tasks`, `/bots/<name>`, `web/lib/route.ts`):
-/// each is the dashboard page, which reads the view from the path.
+/// The dashboard's view paths (`/tasks`, `/bots/<name>`, `/stats/cost`,
+/// `web/lib/route.ts`), and former views old links still open (`runtimes`,
+/// `cost`, `attention`, `node`): each is the dashboard page, which reads the
+/// view from the path.
 const VIEWS: [&str; 12] = [
     "tasks",
     "routines",

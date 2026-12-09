@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mockBots } from "./bots-fixture";
 import { mockNode } from "./node-fixture";
+import { openView } from "./nav";
 
 // The read-only Tunnels section on the bot page (Profile tab) and the node
 // page: open tunnels with link, target, when they close and the last day's
@@ -117,7 +118,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await mockNode(page);
     await mockTunnels(page, tunnels());
     await page.goto(base);
-    await page.getByRole("button", { name: "Node", exact: true }).click();
+    await openView(page, "Node");
     // Every open tunnel, with its owner.
     const all = page.getByRole("region", { name: "Tunnels" });
     await expect(all).toContainText("3 open");
@@ -154,7 +155,7 @@ test("Tunnels are hidden with tunnels off and say so when none are open", async 
 test("the node page has no Tunnels section with tunnels off", async ({ page }) => {
   await mockNode(page);
   await page.goto(base);
-  await page.getByRole("button", { name: "Node", exact: true }).click();
+  await openView(page, "Node");
   await expect(page.getByRole("region", { name: "Runtimes" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Tunnels" })).toHaveCount(0);
 });

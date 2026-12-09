@@ -57,10 +57,10 @@ service as `AXE_TUNNEL_URL`. It counts toward the bot's open tunnels.
 
 ## In the web portal
 
-The bot page's Profile tab and the Node page have a read-only Tunnels
+The bot page's Profile tab and the Stats › Node tab have a read-only Tunnels
 section: each open tunnel with its link, target and node, when it closes
 ("with service" for a service's tunnel), its requests over the last day with
-the latest one, and its bytes; the Node page adds the owner. With none open
+the latest one, and its bytes; the Node tab adds the owner. With none open
 it says so; on a server with tunnels off the section is not shown.
 `GET /api/tunnels` gives each tunnel its `service` (`<bot>/<service>`) and
 `access` (`requests` in the last 24 hours, `last_at`, `last_status`).

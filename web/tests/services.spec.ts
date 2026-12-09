@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { choose, mockDesk } from "./fixtures";
+import { openView } from "./nav";
 
 // Synthetic services on two nodes and one not reported yet.
 const now = Date.now();
@@ -55,7 +56,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
     await mockServices(page, true);
     await page.goto("/?server=http://axe.test");
-    await page.getByRole("button", { name: "Services", exact: true }).click();
+    await openView(page, "Services");
     await expect(page).toHaveURL(/\/services(\/|\?|$)/);
     const vm = page.getByRole("region", { name: "Node hlab-vm" });
     await expect(vm.getByRole("button", { name: "feed", exact: true })).toBeVisible();

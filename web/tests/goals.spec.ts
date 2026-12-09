@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { goals, mockGoals } from "./goals-fixture";
 import { choose } from "./fixtures";
+import { openView } from "./nav";
 const base = "/?server=http://axe.test";
 for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
   test(`goals list ${theme} ${width}`, async ({ page }, info) => {
@@ -8,7 +9,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
     const reads = await mockGoals(page);
     await page.goto(base);
-    await page.getByRole("button", { name: "Goals", exact: true }).click();
+    await openView(page, "Goals");
     await expect(page).toHaveURL(/\/goals(\/|\?|$)/);
     const list = page.getByRole("region", { name: "Goals", exact: true });
     await expect(list.getByRole("alert")).toHaveCount(0);

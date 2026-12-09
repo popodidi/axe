@@ -91,7 +91,7 @@ cgroup memory limit when set, else of the host total), load, the run
 volume's free disk and its running runs by kind (task runs per project, bot
 runs per bot, services and scheduled service runs per bot) and sends them
 with its admission report; the server keeps raw samples and 5-minute rollups,
-pruned hourly (`[node_metrics]`, `node_metrics.rs`). The web Node view
+pruned hourly (`[node_metrics]`, `node_metrics.rs`). The web Stats › Node tab
 shows CPU in cores and memory and disk used in GiB and charts them in the viewer's local time (`GET /api/node/metrics`), then the runtimes and, with tunnels on, the open [tunnels](../primitives/tunnel.md); the Telegram owner command `/node`
 shows the latest sample.
 

@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { mockDesk } from "./fixtures";
+import { openView } from "./nav";
 
 // Progressive setup (design §3.6, task 2996): the get-started checklist in
 // Settings (goals with live checkmarks; task 3031), the dashboard's quiet hint
@@ -54,7 +55,7 @@ test("the checklist is in Settings, and the hint shows on a fresh install until 
   await expect(page.getByRole("button", { name: "Get started" })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("hint.png") });
   // It follows the owner across views until Settings is opened.
-  await page.getByRole("button", { name: "Bots", exact: true }).click();
+  await openView(page, "Bots");
   await expect(hint(page)).toBeVisible();
   await hint(page).getByRole("button", { name: "Settings" }).click();
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=start$/);
@@ -75,14 +76,14 @@ test("the checklist is in Settings, and the hint shows on a fresh install until 
   await expect
     .poll(() => st.calls)
     .toContainEqual({ method: "POST", path: "/api/setup/dismissals", body: { id: "start_panel" } });
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await openView(page, "Tasks");
   await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
   await expect(hint(page)).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
   await expect(hint(page)).toHaveCount(0);
   // A step's link goes to where it is set up: the runtime, in Settings.
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openView(page, "Settings");
   await panel.locator("[data-goal=tasks]").getByRole("button", { name: "Set up" }).click();
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
   await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
@@ -108,7 +109,7 @@ test("a finished checklist never shows the hint", async ({ page }) => {
   await page.goto("/tasks?server=http://axe.test");
   await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
   await expect(page.getByRole("note", { name: "Getting started" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await openView(page, "Settings");
   await expect(page.getByRole("region", { name: "Get started" }).locator("[data-goal=tasks]")).toHaveAttribute("data-ready", "true");
 });
 
@@ -123,7 +124,7 @@ test("old Runtimes links and g u land on Settings' Runtimes section", async ({ p
   await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
   // Runtimes is no longer in the nav.
   await expect(page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Runtimes" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await openView(page, "Tasks");
   await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
   await page.keyboard.press("g");
   await page.keyboard.press("u");

@@ -107,6 +107,20 @@
   display: flex;
 }
 
+/* The phone views menu button (current view + chevron); hidden on wide
+   screens, where the rail lists the views. */
+.menuButton {
+  display: none;
+}
+
+/* Stats' inner tabs (task 3033) open the list pane; they scroll sideways
+   rather than wrap if a phone is too narrow for them. */
+.statsTabs {
+  margin-bottom: var(--space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
 /* Footer: a status row (dot + connection, refresh and theme icons) over one
    muted server line, inset like the nav rows. */
 .navFoot {
@@ -497,16 +511,44 @@
     display: none;
   }
 
-  .navList {
-    display: flex;
-    flex-wrap: wrap;
-    order: 3;
-    width: 100%;
+  .menuButton {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-half);
+    font-weight: var(--weight-semibold);
   }
 
+  /* One compact menu instead of a row of tabs: closed, only the button
+     shows; open, the views list as full-width rows under the bar. */
+  .navList {
+    display: none;
+    order: 3;
+    width: 100%;
+    padding-top: var(--space-half);
+    border-top: var(--border-subtle);
+  }
+
+  .navList[data-open="true"] {
+    display: grid;
+  }
+
+  /* The status takes the rest of the bar and shortens its connection text
+     (the full text is its tooltip), so the bar stays one row at 320px. */
   .navFoot {
-    margin: 0 0 0 auto;
+    flex: 1 1 0;
+    min-width: 0;
+    margin: 0;
     padding: 0;
+  }
+
+  .status {
+    justify-content: flex-end;
+    min-width: 0;
+  }
+
+  .connection .navLabel {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .hasDetail .listPane {

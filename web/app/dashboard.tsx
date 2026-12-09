@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { canonical, navigate, routeParams, routeUrl, views } from "../lib/route";
+import { canonical, navigate, routeParams, routeUrl, statsTab, statsTabs, views } from "../lib/route";
 import { tabTitle } from "../lib/doc-title";
 import Markdown from "./markdown";
 import styles from "./dashboard.module.css";
@@ -107,17 +107,29 @@ const host = (base: string) => {
     return base;
   }
 };
-const labels = ["Tasks", "Routines", "Services", "Bots", "Goals", "Store", "Stats", "Cost", "Attention", "Node", "Settings"];
-// Views that never read the full task list.
-const tasklessViews = ["store", "cost", "attention", "node", "settings"];
-
-// The browser tab names the open item, else the current view, e.g.
-// "Axe OS · Cost" (lib/doc-title.ts); app/layout.tsx has the "Axe OS" fallback.
-function setTabTitle(view: string, item: string | null) {
-  document.title = tabTitle(item || labels[views.indexOf(view)]);
+const labels = ["Tasks", "Routines", "Services", "Bots", "Goals", "Store", "Stats", "Settings"];
+// Stats' inner tabs (lib/route.ts `statsTabs`): the delivery report, then
+// the former Cost, Attention and Node views (task 3033).
+const statsLabels = ["Delivery", "Cost", "Attention", "Node"];
+// Views (and Stats tabs) that never read the full task list.
+const tasklessViews = ["store", "settings"];
+const tasklessTabs = ["cost", "attention", "node"];
+// The current view's name: its label, or a Stats tab's past the first.
+function viewLabel(p: URLSearchParams) {
+  const view = p.get("view")!;
+  const tab = statsTabs.indexOf(statsTab(p));
+  return view === "stats" && tab > 0 ? statsLabels[tab] : labels[views.indexOf(view)];
 }
-// "g u" (the former Runtimes view) still opens Settings' Runtimes section.
-const keys = ["t", "r", "n", "b", "o", "e", "s", "c", "a", "d", "p"];
+// The browser tab names the open item, else the current view or Stats tab,
+// e.g. "Axe OS · Cost" (lib/doc-title.ts); app/layout.tsx has the "Axe OS"
+// fallback.
+function setTabTitle(label: string, item: string | null) {
+  document.title = tabTitle(item || label);
+}
+// "g c", "g a" and "g d" (the former Cost, Attention and Node views) open
+// their Stats tab, and "g u" (the former Runtimes view) Settings' Runtimes
+// section.
+const keys = ["t", "r", "n", "b", "o", "e", "s", "p"];
 // The list views whose selected item opens in the item pane, by the URL
 // parameter that names it; the list row id is `<param>-<key>`.
 const itemParams: Record<string, string> = {
@@ -228,9 +240,12 @@ export default function Dashboard() {
     if (url) window.history.replaceState(null, "", url);
   }, [query]);
   // The full task list (`/api/tasks?all=1`, megabytes on a busy server) is
-  // fetched only where it is shown: not on the Store, Cost, Attention and
-  // Node views unless a task is open over them (task 2975).
-  const tasksNeeded = !!selected || !tasklessViews.includes(view);
+  // fetched only where it is shown: not on the Store and Settings views or
+  // the Cost, Attention and Node tabs unless a task is open over them (task
+  // 2975).
+  const statsSection = view === "stats" ? statsTab(p) : null;
+  const tasksNeeded =
+    !!selected || !(tasklessViews.includes(view) || tasklessTabs.includes(statsSection || ""));
   useEffect(() => {
     let disposed = false;
     let busy = false;
@@ -334,7 +349,7 @@ export default function Dashboard() {
   // item (`blob:<sha256>`, `doc:<path>`), or on Stats the tasks of a scatter
   // dot or cluster (`cluster:<ids>`); a task opened over an item wins.
   const storeItem = view === "store" ? storeItemKey(p) : null;
-  const cluster = view === "stats" ? p.get("cluster") : null;
+  const cluster = statsSection === "delivery" ? p.get("cluster") : null;
   const paneItem = selected
     ? `task:${selected}`
     : storeItem || (cluster ? `cluster:${cluster}` : null);
@@ -460,7 +475,8 @@ export default function Dashboard() {
   const tabItem =
     (selected && detail?.task.id === Number(selected) ? detail.task.title : null) ||
     (view === "routines" ? null : itemKey);
-  useEffect(() => setTabTitle(view, tabItem), [view, tabItem]);
+  const label = viewLabel(p);
+  useEffect(() => setTabTitle(label, tabItem), [label, tabItem]);
   const routines = useRoutines(base, view === "routines");
   const services = useServices(base, view === "services");
   const bots = useBots(base, view === "bots", revision);
@@ -669,6 +685,28 @@ export default function Dashboard() {
   const clearFilters = () =>
     update({ q: null, project: null, status: null, sstate: null, goalstate: null });
   const [collapsed, toggleNav] = useNavCollapsed();
+  // Phones show the views as one menu under a button naming the current
+  // view (task 3033); it closes on a pick, Escape or a press outside it.
+  const [menu, setMenu] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopImmediatePropagation();
+      setMenu(false);
+      menuButton.current?.focus();
+    };
+    const press = (e: PointerEvent) => {
+      if (!document.getElementById("app-nav")?.contains(e.target as Node)) setMenu(false);
+    };
+    window.addEventListener("keydown", key, true);
+    document.addEventListener("pointerdown", press);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      document.removeEventListener("pointerdown", press);
+    };
+  }, [menu]);
   const titles = new Map((data?.tasks || []).map((t) => [t.id, t.title]));
   return (
     <div className={styles.app}>
@@ -718,16 +756,33 @@ export default function Dashboard() {
             </svg>
           </Button>
         </div>
-        <nav className={styles.navList} aria-label="Views">
+        {/* Phones only; wide screens list the views in the rail. */}
+        <Button
+          ref={menuButton}
+          variant="ghost"
+          size="sm"
+          className={styles.menuButton}
+          aria-controls="app-views"
+          aria-expanded={menu}
+          aria-label={`Views: ${labels[views.indexOf(view)]}`}
+          onClick={() => setMenu(!menu)}
+        >
+          {labels[views.indexOf(view)]}
+          <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.collapseIcon}>
+            <path d={menu ? "M4 10l4-4 4 4" : "M4 6l4 4 4-4"} />
+          </svg>
+        </Button>
+        <nav id="app-views" className={styles.navList} data-open={menu} aria-label="Views">
           {views.map((v, i) => (
             <Button
               key={v}
               variant="nav"
               title={`${labels[i]} (g ${keys[i]})`}
               aria-current={view === v ? "page" : undefined}
-              onClick={() =>
-                update({ view: v, task: null, page: null, focus: null, routine: null, service: null, bot: null, goal: null, cluster: null, clabel: null })
-              }
+              onClick={() => {
+                setMenu(false);
+                update({ view: v, task: null, page: null, focus: null, routine: null, service: null, bot: null, goal: null, cluster: null, clabel: null });
+              }}
             >
               <span className={styles.navLabel}>{labels[i]}</span>
               {/* Collapsed rail initial; the accessible name stays the label. */}
@@ -832,7 +887,7 @@ export default function Dashboard() {
                 onDismiss={seeHint}
               />
             )}
-            {view !== "stats" && view !== "cost" && view !== "attention" && view !== "store" && view !== "node" && view !== "settings" && (
+            {view !== "stats" && view !== "store" && view !== "settings" && (
             <div className={styles.filters}>
               <Search
                 compact
@@ -929,6 +984,18 @@ export default function Dashboard() {
                 </Alert>
               </div>
             )}
+            {statsSection && (
+              <Tabs
+                className={styles.statsTabs}
+                aria-label="Stats"
+                tabs={statsLabels}
+                value={statsLabels[statsTabs.indexOf(statsSection)]}
+                onChange={(t) => {
+                  const next = statsTabs[statsLabels.indexOf(t)];
+                  update({ section: next === "delivery" ? null : next, task: null });
+                }}
+              />
+            )}
             {view === "goals" ? (
               <GoalList
                 state={goals}
@@ -985,11 +1052,11 @@ export default function Dashboard() {
                 }
                 onOpenTask={(id) => update({ task: String(id), tab: "artifacts" })}
               />
-            ) : view === "cost" ? (
+            ) : statsSection === "cost" ? (
               <Cost base={base} params={p} onRange={(patch) => update(patch)} />
-            ) : view === "attention" ? (
+            ) : statsSection === "attention" ? (
               <Attention base={base} params={p} onRange={(patch) => update(patch)} />
-            ) : view === "node" ? (
+            ) : statsSection === "node" ? (
               <Node base={base} params={p} onRange={(patch) => update(patch)} />
             ) : view === "settings" ? (
               <Settings
