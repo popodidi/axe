@@ -30,7 +30,6 @@ import { runtimeRows, type RuntimesView } from "../../lib/runtimes";
 import { timeZone } from "../../lib/local-time";
 import { Alert, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th, cx } from "../ui";
 import { TimeChart } from "./node-chart";
-import { Tunnels } from "./tunnels";
 import stats from "./stats.module.css";
 import styles from "./node.module.css";
 
@@ -418,7 +417,6 @@ export function Node({
         </div>
       )}
       <Runtimes base={base} />
-      <Tunnels base={base} />
     </div>
   );
 }

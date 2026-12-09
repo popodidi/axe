@@ -45,6 +45,7 @@ fn bindings() -> String {
         service::Schedule::decl(&cfg),
         tunnel::Tunnel::decl(&cfg),
         tunnel::Access::decl(&cfg),
+        tunnel::Request::decl(&cfg),
         version::Version::decl(&cfg),
         node_metrics::Series::decl(&cfg),
         node_metrics::Point::decl(&cfg),
