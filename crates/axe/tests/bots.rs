@@ -191,6 +191,13 @@ fn claim(conn: &mut rusqlite::Connection, name: &str, now: i64) -> Option<bot::C
     c
 }
 
+fn claim_ms(conn: &mut rusqlite::Connection, name: &str, now_ms: i64) -> Option<bot::Claimed> {
+    let tx = conn.transaction().unwrap();
+    let c = bot::claim_ms(&tx, name, None, &format!("bot:{now_ms}"), "d", "g", now_ms).unwrap();
+    tx.commit().unwrap();
+    c
+}
+
 fn finish(conn: &rusqlite::Connection, run: i64, code: i64, now: i64) {
     bot::finish(conn, run, Some(code), "exit", Some("sess"), None, now).unwrap();
 }
@@ -324,36 +331,78 @@ fn burst_debounce_delivers_one_run_and_caps_at_fifteen_seconds() {
     let c = claim(&mut conn, "b", T0).unwrap();
     finish(&conn, c.run, 0, T0 + 1);
     assert!(bot::ready(&conn, T0 + 2).unwrap().is_empty());
+    let ms = |t: i64| T0 * 1000 + t;
 
-    // Three messages a second apart: one due time, 1 s after the last.
-    for (i, t) in [(1, 100), (2, 101), (3, 102)] {
-        record_msg(&mut conn, "b", &message(i, "text", "hi"), T0 + t).unwrap();
+    // A single message is due 0.5 s after it arrived, to the millisecond.
+    let (_, wake) = record_msg_ms(&mut conn, "b", &message(1, "text", "hi"), ms(50_250)).unwrap();
+    let due: String = conn
+        .query_row(
+            "SELECT due_at FROM bot_wakes WHERE id=?1",
+            [wake.unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(due, bot::ts_ms(ms(50_750)));
+    assert!(due.ends_with(":50.750Z"), "{due}");
+    assert!(bot::ready_ms(&conn, ms(50_749)).unwrap().is_empty());
+    assert_eq!(bot::ready_ms(&conn, ms(50_750)).unwrap(), ["b"]);
+    let c = claim_ms(&mut conn, "b", ms(50_750)).unwrap();
+    assert_eq!(c.wakes.len(), 1);
+    finish(&conn, c.run, 0, T0 + 51);
+
+    // Three messages within 0.3 s: one due time, 0.5 s after the last, one run.
+    for (i, t) in [(2, 100_000), (3, 100_150), (4, 100_300)] {
+        record_msg_ms(&mut conn, "b", &message(i, "text", "hi"), ms(t)).unwrap();
     }
-    assert!(bot::ready(&conn, T0 + 102).unwrap().is_empty());
-    assert_eq!(bot::ready(&conn, T0 + 103).unwrap(), ["b"]);
-    let c = claim(&mut conn, "b", T0 + 103).unwrap();
+    assert!(bot::ready_ms(&conn, ms(100_799)).unwrap().is_empty());
+    assert_eq!(bot::ready_ms(&conn, ms(100_800)).unwrap(), ["b"]);
+    assert!(
+        claim_ms(&mut conn, "b", ms(100_799)).is_none(),
+        "not due yet"
+    );
+    let c = claim_ms(&mut conn, "b", ms(100_800)).unwrap();
     assert_eq!(c.wakes.len(), 3);
-    assert!(claim(&mut conn, "b", T0 + 103).is_none(), "one live run");
+    assert!(c.wakes.iter().all(|w| w.due_at == bot::ts_ms(ms(100_800))));
+    assert!(
+        claim_ms(&mut conn, "b", ms(100_800)).is_none(),
+        "one live run"
+    );
     finish(&conn, c.run, 0, T0 + 104);
 
-    // A message every second never goes quiet: the burst is due 15 s after its first.
-    for i in 0..20 {
-        record_msg(
+    // Messages a second apart are separate wakes now: the first is due
+    // before the second arrives.
+    record_msg(&mut conn, "b", &message(5, "text", "a"), T0 + 110).unwrap();
+    record_msg(&mut conn, "b", &message(6, "text", "b"), T0 + 111).unwrap();
+    let c = claim_ms(&mut conn, "b", ms(111_000)).unwrap();
+    assert_eq!(c.wakes.len(), 1, "the second is still quiet");
+    finish(&conn, c.run, 0, T0 + 112);
+    assert_eq!(claim(&mut conn, "b", T0 + 112).unwrap().wakes.len(), 1);
+    let runs: i64 = conn
+        .query_row("SELECT MAX(id) FROM bot_runs", [], |r| r.get(0))
+        .unwrap();
+    finish(&conn, runs, 0, T0 + 113);
+
+    // A message every 0.4 s never goes quiet: the burst is due 15 s after its first.
+    for i in 0..40 {
+        record_msg_ms(
             &mut conn,
             "b",
             &message(10 + i, "text", "more"),
-            T0 + 200 + i,
+            ms(200_000 + i * 400),
         )
         .unwrap();
     }
-    assert!(bot::ready(&conn, T0 + 214).unwrap().is_empty());
+    assert!(bot::ready_ms(&conn, ms(214_999)).unwrap().is_empty());
     let c = claim(&mut conn, "b", T0 + 215).unwrap();
-    assert_eq!(c.wakes.len(), 16, "messages at +200..=+215");
+    assert_eq!(c.wakes.len(), 38, "messages at +200.0..=+214.8");
     assert!(c.wakes.iter().all(|w| w.due_at == bot::ts(T0 + 215)));
     finish(&conn, c.run, 0, T0 + 216);
-    // The rest started a new burst at +216: due +220.
-    assert!(bot::ready(&conn, T0 + 219).unwrap().is_empty());
-    assert_eq!(claim(&mut conn, "b", T0 + 220).unwrap().wakes.len(), 4);
+    // The rest (+215.2, +215.6) started a new burst: due +216.1.
+    assert!(bot::ready_ms(&conn, ms(216_099)).unwrap().is_empty());
+    assert_eq!(
+        claim_ms(&mut conn, "b", ms(216_100)).unwrap().wakes.len(),
+        2
+    );
 }
 
 /// A voice message arriving mid-run is not taken by a hook before it has a
@@ -3591,6 +3640,15 @@ fn record_msg(
     now: i64,
 ) -> anyhow::Result<(i64, Option<i64>)> {
     bot::record_message(conn, &Actor::new("owner"), name, m, now)
+}
+
+fn record_msg_ms(
+    conn: &mut rusqlite::Connection,
+    name: &str,
+    m: &NewMessage,
+    now_ms: i64,
+) -> anyhow::Result<(i64, Option<i64>)> {
+    bot::record_message_ms(conn, &Actor::new("owner"), name, m, now_ms)
 }
 
 /// `axe bot archive` (task 3032): kills the live run, cancels queued wakes,

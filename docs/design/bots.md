@@ -135,7 +135,11 @@ history moves to a per-bot store doc, `bots/<home>/notes-archive.md`
 
 - **Bursts.** A message wake is due after a short quiet window per chat, with
   a cap, so consecutive messages, a media group or a quick edit land in one
-  run.
+  run: 0.5 s (`bot::QUIET_MS`, a millisecond `due_at` compared through
+  `julianday()`) capped at 15 s after the burst's first message (task 3059,
+  owner msg #8527). An idle node asks for ready bots every 250 ms
+  (`BOT_TICK` in `crates/axe-node/src/dispatch.rs`), which bounds the delay
+  past the window.
 - **Mid-run messages.** For Claude Code and Codex, the run's hook settings
   call `axe bot inbox --take --hook pre-tool|post-tool|stop` (task 2710, store
   doc `harvis/research/20261204-tg-user-status-and-steering.md`, owner msg

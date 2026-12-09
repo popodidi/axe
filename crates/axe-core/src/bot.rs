@@ -90,8 +90,9 @@ pub const CONDUCT_CAP: usize = 16 * 1024;
 /// prompt by default, [`Rotation::inline_notes`]): open threads and
 /// judgment. Done history goes to the archive ([`notes_archive_path`]).
 pub const NOTES_CAP: usize = 12 * 1024;
-/// A message wake is due after this long without a newer message in its chat...
-pub const QUIET_SECONDS: i64 = 1;
+/// A message wake is due after this long (milliseconds) without a newer
+/// message in its chat...
+pub const QUIET_MS: i64 = 500;
 /// ...but no later than this long after the first message of the burst.
 pub const BURST_CAP_SECONDS: i64 = 15;
 /// Consecutive failures that clear the session, and that pause the bot.
@@ -233,6 +234,18 @@ pub fn ts(epoch: i64) -> String {
             "[year]-[month]-[day]T[hour]:[minute]:[second]Z"
         ))
         .expect("UTC formatting cannot fail")
+}
+
+/// [`ts`] for epoch milliseconds, with a `.mmm` fraction when it is not
+/// zero (message wakes' quiet window). Compare such times in SQL through
+/// `julianday()`: as text, `...:05.500Z` sorts before `...:05Z`.
+pub fn ts_ms(epoch_ms: i64) -> String {
+    let (secs, ms) = (epoch_ms.div_euclid(1000), epoch_ms.rem_euclid(1000));
+    let whole = ts(secs);
+    if ms == 0 {
+        return whole;
+    }
+    format!("{}.{ms:03}Z", whole.trim_end_matches('Z'))
 }
 
 /// Epoch seconds of an RFC3339 time.
@@ -1476,12 +1489,7 @@ pub struct NewMessage {
     pub flags: Value,
 }
 
-/// Stores a message and, for inbound messages, a debounced wake: due
-/// [`QUIET_SECONDS`] after the newest message of its chat's undelivered burst,
-/// capped at [`BURST_CAP_SECONDS`] after the burst's first message; the whole
-/// burst shares one due time; `actor` (the verified sender) is the wake's.
-/// Returns (message id, wake id). A duplicate (same chat, message id and
-/// kind) returns the stored ids.
+/// [`record_message_ms`] at whole second `now`.
 pub fn record_message(
     conn: &mut Connection,
     actor: &Actor,
@@ -1489,6 +1497,23 @@ pub fn record_message(
     m: &NewMessage,
     now: i64,
 ) -> Result<(i64, Option<i64>)> {
+    record_message_ms(conn, actor, name, m, now * 1000)
+}
+
+/// Stores a message and, for inbound messages, a debounced wake: due
+/// [`QUIET_MS`] after the newest message of its chat's undelivered burst,
+/// capped at [`BURST_CAP_SECONDS`] after the burst's first message; the whole
+/// burst shares one due time ([`ts_ms`]); `actor` (the verified sender) is
+/// the wake's. Returns (message id, wake id). A duplicate (same chat, message
+/// id and kind) returns the stored ids.
+pub fn record_message_ms(
+    conn: &mut Connection,
+    actor: &Actor,
+    name: &str,
+    m: &NewMessage,
+    now_ms: i64,
+) -> Result<(i64, Option<i64>)> {
+    let now = now_ms.div_euclid(1000);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = get(&tx, name)?;
     let dup: Option<i64> = tx
@@ -1546,21 +1571,23 @@ pub fn record_message(
         } else {
             "message"
         };
-        // The chat's undelivered burst still waiting for quiet (due this
-        // second at the latest: times are whole seconds).
+        // The chat's undelivered burst still waiting for quiet (due now at
+        // the latest). Its first message's time is whole seconds.
         let first: Option<String> = tx.query_row(
             "SELECT MIN(w.created_at) FROM bot_wakes w JOIN bot_messages m ON m.id=w.message_ref
-             WHERE w.bot_id=?1 AND w.run_id IS NULL AND m.chat_id=?2 AND w.due_at>=?3",
-            params![b.id, m.chat_id, ts(now)],
+             WHERE w.bot_id=?1 AND w.run_id IS NULL AND m.chat_id=?2
+               AND julianday(w.due_at)>=julianday(?3)",
+            params![b.id, m.chat_id, ts_ms(now_ms)],
             |r| r.get(0),
         )?;
         let first = first.as_deref().and_then(epoch_of).unwrap_or(now);
-        let due = ts((now + QUIET_SECONDS).min(first + BURST_CAP_SECONDS));
+        let due = ts_ms((now_ms + QUIET_MS).min((first + BURST_CAP_SECONDS) * 1000));
         tx.execute(
             "UPDATE bot_wakes SET due_at=?1 WHERE id IN (
                SELECT w.id FROM bot_wakes w JOIN bot_messages m ON m.id=w.message_ref
-               WHERE w.bot_id=?2 AND w.run_id IS NULL AND m.chat_id=?3 AND w.due_at>=?4)",
-            params![due, b.id, m.chat_id, ts(now)],
+               WHERE w.bot_id=?2 AND w.run_id IS NULL AND m.chat_id=?3
+                 AND julianday(w.due_at)>=julianday(?4))",
+            params![due, b.id, m.chat_id, ts_ms(now_ms)],
         )?;
         wake = Some(insert_wake(
             &tx,
@@ -1630,22 +1657,30 @@ pub fn change(conn: &mut Connection, actor: &Actor, name: &str, action: &str) ->
     get(conn, name)
 }
 
-/// SQL: bot `b` is active, has no live run, and has a due wake.
+/// SQL: bot `b` is active, has no live run, and has a due wake at `?1`
+/// ([`ts_ms`]; due times compare through `julianday()`, as message wakes'
+/// carry milliseconds).
 /// A wake a model-API outage returned and postponed (redelivered, due later) holds
 /// the whole bot until its retry time; no other wake is redelivered into the future.
 const READY: &str = "b.state='active'
  AND NOT EXISTS (SELECT 1 FROM bot_runs r WHERE r.bot_id=b.id AND r.ended_at IS NULL)
- AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL AND w.due_at<=?1)
+ AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL
+   AND julianday(w.due_at)<=julianday(?1))
  AND NOT EXISTS (SELECT 1 FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL
-   AND w.redelivered=1 AND w.due_at>?1)";
+   AND w.redelivered=1 AND julianday(w.due_at)>julianday(?1))";
 
-/// Names of bots ready to run, oldest bot first.
+/// Names of bots ready to run at whole second `now`, oldest bot first.
 pub fn ready(conn: &Connection, now: i64) -> Result<Vec<String>> {
+    ready_ms(conn, now * 1000)
+}
+
+/// Names of bots ready to run at `now_ms`, oldest bot first.
+pub fn ready_ms(conn: &Connection, now_ms: i64) -> Result<Vec<String>> {
     Ok(conn
         .prepare(&format!(
             "SELECT b.name FROM bots b WHERE {READY} ORDER BY b.id"
         ))?
-        .query_map(params![ts(now)], |r| r.get(0))?
+        .query_map(params![ts_ms(now_ms)], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -1819,7 +1854,8 @@ fn open_cards_text(cards: &[OpenCard]) -> String {
 /// Claims a ready bot: inserts its run, delivers its due wakes, and returns the
 /// payload, or `None` when the bot is not ready. `agent`, when given, is the
 /// agent a selection rule picked for this run instead of the bot's own; the
-/// payload's `bot.agent` is the run's agent.
+/// payload's `bot.agent` is the run's agent. `now` is whole seconds
+/// ([`claim_ms`]).
 pub fn claim(
     tx: &Transaction,
     name: &str,
@@ -1829,10 +1865,25 @@ pub fn claim(
     generation: &str,
     now: i64,
 ) -> Result<Option<Claimed>> {
+    claim_ms(tx, name, agent, claim, dispatcher, generation, now * 1000)
+}
+
+/// [`claim`] at `now_ms`, so a message wake due mid-second is ready
+/// when [`ready_ms`] says so.
+pub fn claim_ms(
+    tx: &Transaction,
+    name: &str,
+    agent: Option<&str>,
+    claim: &str,
+    dispatcher: &str,
+    generation: &str,
+    now_ms: i64,
+) -> Result<Option<Claimed>> {
+    let now = now_ms.div_euclid(1000);
     let ready: Option<i64> = tx
         .query_row(
             &format!("SELECT b.id FROM bots b WHERE b.name=?2 AND {READY}"),
-            params![ts(now), name],
+            params![ts_ms(now_ms), name],
             |r| r.get(0),
         )
         .optional()?;
@@ -1878,8 +1929,8 @@ pub fn claim(
     crate::subscription::attach_ride(tx, bot_id, run, now)?;
     tx.execute(
         "UPDATE bot_wakes SET run_id=?1, delivered_via='prompt'
-         WHERE bot_id=?2 AND run_id IS NULL AND due_at<=?3",
-        params![run, bot_id, ts(now)],
+         WHERE bot_id=?2 AND run_id IS NULL AND julianday(due_at)<=julianday(?3)",
+        params![run, bot_id, ts_ms(now_ms)],
     )?;
     let wakes = wakes_where(tx, "w.run_id=?1", [run])?;
     let during_previous = match &previous {

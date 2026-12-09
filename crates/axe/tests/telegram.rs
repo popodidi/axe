@@ -2410,7 +2410,7 @@ fn bursts_media_groups_and_quick_edits_share_one_due_time() {
     assert_eq!(rig.stub.calls("sendChatAction").len(), 6);
     assert!(rig.stub.calls("setMessageReaction").is_empty());
 
-    // The rule itself (1 s quiet, 15 s cap), with a controlled clock.
+    // The rule itself (0.5 s quiet, 15 s cap), with a controlled clock.
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     bot::create(
@@ -2439,13 +2439,14 @@ fn bursts_media_groups_and_quick_edits_share_one_due_time() {
         media_group_id: Some("g".into()),
         ..Default::default()
     };
-    for (i, t) in (0..15).enumerate() {
-        bot::record_message(
+    // One every 0.3 s through +15.0 s.
+    for i in 0..=50 {
+        bot::record_message_ms(
             &mut conn,
             &axe::db::Actor::new("owner"),
             "x",
-            &msg(i as i64, if i == 3 { "edit" } else { "photo" }),
-            t0 + t,
+            &msg(i, if i == 3 { "edit" } else { "photo" }),
+            t0 * 1000 + i * 300,
         )
         .unwrap();
     }
