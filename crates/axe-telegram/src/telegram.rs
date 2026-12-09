@@ -118,8 +118,8 @@ const UPDATE_ATTEMPTS: u32 = 3;
 /// The owner commands [`command`] routes, with the description each bot's
 /// `/` menu shows ([`Gateway::publish_commands`]). `BotCommand`: the command
 /// is 1-32 lowercase letters, digits and underscores; the description 1-256
-/// characters. `/web` is listed only with the channel option `web_links`
-/// ([`WEB_COMMAND`]). Typed by habit but not in the menu:
+/// characters. `/web` is listed only when the control plane is on
+/// (`[server] domain` set; [`WEB_COMMAND`]). Typed by habit but not in the menu:
 /// [`HIDDEN_COMMANDS`].
 pub const OWNER_COMMANDS: [(&str, &str); 10] = [
     (
@@ -152,7 +152,8 @@ pub const OWNER_COMMANDS: [(&str, &str); 10] = [
 /// `{"command": NAME}`: the name only, no argument.
 pub const COMMAND_EVENT: &str = "command";
 /// The owner command that replies with a web login link; it is in the menu
-/// and answers with a link only when the channel option `web_links` is on.
+/// and answers with a link only when the control plane is on (`[server]
+/// domain` set).
 pub const WEB_COMMAND: &str = "web";
 /// Owner commands that are handled but not in the menu: `/stop` acts as
 /// `/cancel`; `/pause` and `/resume` were removed and only say so (an
@@ -163,7 +164,7 @@ const REMOVED_COMMAND: &str = "removed; ask your bot or the admin (/cancel abort
 /// Callback data of the *Resume* button on a bot's automatic-pause alert
 /// ([`Gateway::attention_alerts`]).
 const RESUME_BUTTON: &str = "bot:resume";
-/// The `/web` reply when the channel option `web_links` is off.
+/// The `/web` reply when the control plane is off (no `[server] domain`).
 const WEB_OFF: &str = "The web portal is not enabled on this install.";
 /// The `/web` reply in a group, whose other members would see the link.
 const WEB_GROUP: &str = "A sign-in link goes only to my private chat: send /web there.";
@@ -980,13 +981,10 @@ pub struct TgBot {
     /// `getMe` user id, to recognise the bot's own service messages.
     id: Mutex<Option<i64>>,
     /// The web portal's base URL for every portal link this bot sends (view
-    /// links, goal and task links on pins, form targets): the server's public
-    /// URL only with the channel option `web_links` on, else `None` and no
-    /// portal links at all ([`Gateway::start_channel`]). Blob links do not
-    /// use it.
+    /// links, goal and task links on pins, form targets, `/web`): set when
+    /// the control plane is on (`[server] domain`), else `None` and no
+    /// portal links at all. Blob links do not use it.
     web: Option<String>,
-    /// The channel option `web_links`: `/web` replies with a login link.
-    web_login: bool,
     /// The channel option `thinking_activity`: the line adds the run's activity.
     thinking_activity: bool,
     /// When the owner's last accepted message or press in each chat (and
@@ -1016,7 +1014,8 @@ pub struct Gateway {
     owner: AtomicI64,
     api_base: String,
     poll_timeout: u64,
-    /// The server's public URL (`[blobs] public_url`).
+    /// The portal's base URL (`hosts::Links::portal`): `None` when the
+    /// control plane is off.
     web: Option<String>,
     /// Running channels by channel id.
     bots: std::sync::RwLock<std::collections::BTreeMap<i64, Arc<TgBot>>>,
@@ -1183,8 +1182,8 @@ fn poll_recovered(b: &TgBot, store: &dyn Axe, since: i64, polls: u32, min_secs: 
 impl Gateway {
     /// A gateway with no channels. `api_base` is the Bot API base URL (a
     /// stub in tests), `poll_timeout` the long-poll seconds and `web` the
-    /// server's public URL (`[blobs] public_url`); a channel links to the
-    /// portal only with its option `web_links` on.
+    /// portal's base URL, `None` with the control plane off (no `[server]
+    /// domain`): then no channel sends a portal link or answers `/web`.
     pub fn new(api_base: &str, poll_timeout: u64, web: Option<String>) -> Gateway {
         Gateway {
             owner: AtomicI64::new(0),
@@ -1239,7 +1238,6 @@ impl Gateway {
     /// threads. A running channel of the same id is stopped first.
     pub fn start_channel(self: &Arc<Self>, spec: ChannelSpec) {
         self.stop_channel(spec.id);
-        let web = self.web.clone().filter(|_| spec.options.web_links);
         let b = Arc::new(TgBot {
             channel: spec.id,
             bound: std::sync::RwLock::new(spec.bot.clone()),
@@ -1252,8 +1250,7 @@ impl Gateway {
             alerts: Mutex::new(Alerts::default()),
             username: Mutex::new(None),
             id: Mutex::new(None),
-            web,
-            web_login: spec.options.web_links,
+            web: self.web.clone(),
             thinking_activity: spec.options.thinking_activity,
             woke: Mutex::new(HashMap::new()),
         });
@@ -1651,7 +1648,7 @@ impl Gateway {
     }
 
     /// Sets the `/` menu to [`OWNER_COMMANDS`] (`/web` only in the private
-    /// chat and only with the channel option `web_links`) where the owner can use them:
+    /// chat and only with the control plane on) where the owner can use them:
     /// the owner's private chat (a `chat` scope; its id is the owner's user
     /// id) and, for each allowlisted group, the owner there (`chat_member`).
     /// Nobody else gets a menu. Runs at every start, so a changed command set
@@ -1661,7 +1658,7 @@ impl Gateway {
         let commands = |private: bool| -> Vec<Value> {
             OWNER_COMMANDS
                 .iter()
-                .filter(|(c, _)| (b.web_login && private) || *c != WEB_COMMAND)
+                .filter(|(c, _)| (b.web.is_some() && private) || *c != WEB_COMMAND)
                 .map(|(c, d)| json!({"command": c, "description": d}))
                 .collect()
         };
@@ -3182,12 +3179,12 @@ impl Gateway {
     }
 
     /// `/web`: a one-time login link to the web portal as plain text, or
-    /// [`WEB_OFF`] when the channel option `web_links` is off, or [`WEB_GROUP`] in a
+    /// [`WEB_OFF`] when the control plane is off, or [`WEB_GROUP`] in a
     /// group (only the owner's private chat gets a link). The link preview is
     /// off, since Telegram fetching the link would use up the code, and the
     /// recorded reply leaves the link out, so it never reaches the history.
     fn web_reply(&self, b: &TgBot, store: &dyn Axe, chat: i64, tg_id: i64, thread: Option<i64>) {
-        let (text, record) = if !b.web_login {
+        let (text, record) = if b.web.is_none() {
             (WEB_OFF.to_string(), WEB_OFF.to_string())
         } else if chat != self.owner() {
             (WEB_GROUP.to_string(), WEB_GROUP.to_string())

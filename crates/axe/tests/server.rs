@@ -1469,7 +1469,8 @@ fn no_redirects() -> ureq::Agent {
 
 /// `axe web login-link` mints a one-time code: opening it sets the read
 /// session (30 days) once; a reused, unknown or expired code is refused, and
-/// the link carries no token.
+/// the link carries no token. With no `[server] domain` (control plane off)
+/// it is only the path, never a guessed host, and `--tg` is refused.
 #[test]
 fn a_login_link_signs_in_once() {
     let dir = tempfile::tempdir().unwrap();
@@ -1477,10 +1478,17 @@ fn a_login_link_signs_in_once() {
     let out = srv.run(&["web", "login-link"]);
     assert!(out.status.success(), "{out:?}");
     let link = String::from_utf8(out.stdout).unwrap().trim().to_string();
-    assert!(link.contains("/login?code="), "{link}");
+    assert!(link.starts_with("/login?code="), "{link}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("[server] domain"));
     assert!(!link.contains(TOKEN));
-    let path = link.split_once("127.0.0.1").unwrap().1;
-    let path = &path[path.find('/').unwrap()..];
+    let path = link.as_str();
+    let out = srv.run(&["web", "login-link", "--tg", "--bot", "cos"]);
+    assert!(!out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("--tg") && err.contains("[server] domain"),
+        "{err}"
+    );
 
     let r = no_redirects()
         .get(&format!("{}{path}", srv.url))
@@ -1574,7 +1582,9 @@ fn a_login_link_signs_in_once() {
 #[test]
 fn signing_in_returns_to_the_page_that_asked() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = Server::start(dir.path());
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, "[server]\ndomain = \"axe.test\"\n").unwrap();
+    let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
     let board = "/bots/cos?tab=board";
     match no_redirects().get(&format!("{}{board}", srv.url)).call() {
         Err(ureq::Error::Status(401, r)) => {
@@ -1606,8 +1616,9 @@ fn signing_in_returns_to_the_page_that_asked() {
         link.ends_with("&next=%2Fbots%2Fcos%3Ftab%3Dboard"),
         "{link}"
     );
-    let path = link.split_once("127.0.0.1").unwrap().1;
-    let path = &path[path.find('/').unwrap()..];
+    let path = link
+        .strip_prefix("http://axe.test")
+        .unwrap_or_else(|| panic!("{link}"));
     let r = no_redirects()
         .get(&format!("{}{path}", srv.url))
         .call()

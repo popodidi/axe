@@ -276,7 +276,7 @@ pub trait Axe: Send + Sync + 'static {
         ask::bot_retro(&self.db(), now(), bot, limit)
     }
     /// A one-time web portal login link (`login.rs`, the link `axe web
-    /// login-link` makes) on `[blobs] public_url`, with its expiry.
+    /// login-link` makes) on the portal (`[server] domain`), with its expiry.
     fn login_link(&self) -> Result<(String, i64)> {
         anyhow::bail!("login links need an axe server")
     }

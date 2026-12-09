@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { goals, mockGoals } from "./goals-fixture";
+import { goals, mockGoals, trajectory } from "./goals-fixture";
+import { TRAJECTORY_LIMIT, type GoalEvent } from "../lib/goals";
 import { choose } from "./fixtures";
 import { openView } from "./nav";
 const base = "/?server=http://axe.test";
@@ -124,16 +125,20 @@ test("goal detail: intent, trajectory, linked tasks and next wake", async ({ pag
   await page.reload();
   await expect(open.locator("tbody tr")).toHaveCount(2);
   await expect(filter.getByRole("button", { name: "Open" })).toHaveAttribute("aria-pressed", "true");
-  // The full trajectory, oldest first, read from the events route.
+  // The full trajectory, newest first, read from the events route.
   const traj = detail.getByRole("region", { name: "Trajectory" });
   await expect(traj.locator("li")).toHaveCount(4);
   await expect(traj.locator("li").evaluateAll((li) => li.map((e) => e.dataset.kind))).resolves.toEqual([
-    "hypothesis",
-    "test",
-    "observation",
     "verdict",
+    "observation",
+    "test",
+    "hypothesis",
   ]);
-  await expect(traj.locator("li").first()).toContainText("Caching the dependency build");
+  const times = await traj.locator("li time").evaluateAll((t) => t.map((e) => e.getAttribute("datetime")!));
+  expect(times).toEqual([...times].sort().reverse());
+  expect(new Set(times).size).toBe(4);
+  await expect(traj.locator("li").first()).toContainText("Confirmed: keep the cache.");
+  await expect(traj.locator("li").last()).toContainText("Caching the dependency build");
   expect(reads).toContain("GET /api/goals/faster-ci/events?trajectory=1&limit=1000");
   await page.screenshot({ path: info.outputPath("goal-detail.png"), fullPage: true });
   // A linked task id opens that task in the right-hand pane, in place: the
@@ -170,6 +175,27 @@ test("goal detail: intent, trajectory, linked tasks and next wake", async ({ pag
   await expect(page).toHaveURL(/\/goals\?/);
   await expect(page.locator("#goal-faster-ci button")).toBeFocused();
   expect(reads.every((r) => r.startsWith("GET "))).toBe(true);
+});
+test("goal trajectory over the fetch limit keeps the newest events", async ({ page }) => {
+  // TRAJECTORY_LIMIT + 3 events, one minute apart: the page shows the latest
+  // TRAJECTORY_LIMIT, newest first; the 3 oldest are left out.
+  const start = Date.parse("2026-12-01T00:00:00Z");
+  const many: GoalEvent[] = Array.from({ length: TRAJECTORY_LIMIT + 3 }, (_, i) => ({
+    ...trajectory[2],
+    id: 100 + i,
+    at: new Date(start + i * 60_000).toISOString(),
+    body: `Observation ${i}`,
+  }));
+  const reads = await mockGoals(page, goals, many);
+  await page.goto(base + "&goal=faster-ci");
+  const traj = page.getByRole("region", { name: "Goal detail" }).getByRole("region", { name: "Trajectory" });
+  await expect(traj.locator("li")).toHaveCount(TRAJECTORY_LIMIT);
+  const last = 100 + TRAJECTORY_LIMIT + 2;
+  await expect(traj.locator("li").first()).toHaveAttribute("id", `goal-event-${last}`);
+  await expect(traj.locator("li").nth(1)).toHaveAttribute("id", `goal-event-${last - 1}`);
+  await expect(traj.locator("li").last()).toHaveAttribute("id", "goal-event-103");
+  await expect(traj.locator("#goal-event-102")).toHaveCount(0);
+  expect(reads).toContain(`GET /api/goals/faster-ci/events?trajectory=1&limit=${TRAJECTORY_LIMIT}`);
 });
 test("goal without trajectory or wake, and a bare goal link", async ({ page }) => {
   await mockGoals(page);

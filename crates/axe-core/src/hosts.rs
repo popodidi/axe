@@ -4,6 +4,15 @@
 //! unknown. `host_sep` `"."` gives `b.axe.example`;
 //! `"-"` gives `b-<name>.example.com`, one label under the parent, so one
 //! wildcard certificate covers every host.
+//!
+//! `D` may carry a port (`localhost:8790`, what `axe mono` sets). The model
+//! keeps the two apart: the bare `host` (no port) is what a request's
+//! `Host` header is classified against and what cookies are scoped to; the
+//! `authority` (`host` plus `:port`) is only ever written into URLs.
+//!
+//! [`Links`] is the one place every external link (portal, doc page, login,
+//! signed blob) is made from: links exist exactly when `domain` is set
+//! (control plane on), never from a request's `Host` or a client's address.
 
 use anyhow::{bail, Result};
 
@@ -26,7 +35,10 @@ pub enum HostKind {
 /// The host model of a server with `[server] domain` set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hosts {
-    domain: String,
+    /// The bare host name of `D`, lowercase, no port: `Host` classification.
+    host: String,
+    /// `D`'s port, when it names one: URLs only.
+    port: Option<u16>,
     sep: char,
     https: bool,
 }
@@ -52,19 +64,33 @@ impl Hosts {
                 && l.bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         };
-        if domain.len() > 253 || !domain.split('.').all(label_ok) {
-            bail!(
+        let bad = || {
+            anyhow::anyhow!(
                 "server.domain {domain:?}: want a lowercase host name such as \"axe.example\" \
-                 (no scheme, port or path)"
-            );
+                 or \"localhost:8790\" (an optional port; no scheme or path)"
+            )
+        };
+        let (host, port) = match domain.split_once(':') {
+            Some((host, port)) => {
+                let digits = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
+                match port.parse::<u16>() {
+                    Ok(p) if digits && p != 0 => (host, Some(p)),
+                    _ => return Err(bad()),
+                }
+            }
+            None => (domain, None),
+        };
+        if host.len() > 253 || !host.split('.').all(label_ok) {
+            return Err(bad());
         }
         let hosts = Hosts {
-            domain: domain.to_string(),
+            host: host.to_string(),
+            port,
             sep,
             https,
         };
         if sep == '-' && !label_ok(hosts.blob_host().split('.').next().unwrap_or("")) {
-            bail!("server.domain {domain:?}: b-{domain} is not a valid host name");
+            bail!("server.domain {domain:?}: b-{host} is not a valid host name");
         }
         Ok(hosts)
     }
@@ -83,42 +109,64 @@ impl Hosts {
         }
     }
 
-    /// The blob host, `b{sep}D`.
+    /// The bare host of `D` (no port).
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// `D` as URLs carry it: its host plus `:port` when it names one.
+    pub fn authority(&self) -> String {
+        self.with_port(&self.host)
+    }
+
+    fn with_port(&self, host: &str) -> String {
+        match self.port {
+            Some(p) => format!("{host}:{p}"),
+            None => host.to_string(),
+        }
+    }
+
+    /// The blob host, `b{sep}D` (bare, no port).
     pub fn blob_host(&self) -> String {
-        format!("b{}{}", self.sep, self.domain)
+        format!("b{}{}", self.sep, self.host)
     }
 
-    /// The portal's base URL, `{scheme}://D` (`[blobs] public_url`).
+    /// The portal's base URL, `{scheme}://D` (with `D`'s port).
     pub fn portal_url(&self) -> String {
-        format!("{}://{}", self.scheme(), self.domain)
+        format!("{}://{}", self.scheme(), self.authority())
     }
 
-    /// The blob site's base URL, `{scheme}://b{sep}D` (`[blobs] link_url`).
+    /// The blob site's base URL, `{scheme}://b{sep}D` (with `D`'s port).
     pub fn blob_url(&self) -> String {
-        format!("{}://{}", self.scheme(), self.blob_host())
+        format!("{}://{}", self.scheme(), self.with_port(&self.blob_host()))
     }
 
-    /// A tunnel's host, `t-<id>{sep}D`.
+    /// A tunnel's host, `t-<id>{sep}D` (bare, no port).
     pub fn tunnel_host(&self, id: &str) -> String {
-        format!("t-{id}{}{}", self.sep, self.domain)
+        format!("t-{id}{}{}", self.sep, self.host)
     }
 
-    /// A tunnel's base URL, `{scheme}://t-<id>{sep}D`.
+    /// A tunnel's base URL, `{scheme}://t-<id>{sep}D` (with `D`'s port).
     pub fn tunnel_url(&self, id: &str) -> String {
-        format!("{}://{}", self.scheme(), self.tunnel_host(id))
+        format!(
+            "{}://{}",
+            self.scheme(),
+            self.with_port(&self.tunnel_host(id))
+        )
     }
 
-    /// Classifies a request's `Host` header (any case, any port).
+    /// Classifies a request's `Host` header (any case, any port: only the
+    /// bare host is compared).
     pub fn classify(&self, host: Option<&str>) -> HostKind {
         let Some(name) = host.map(host_name) else {
             return HostKind::Unknown;
         };
-        if name == self.domain || is_loopback(&name) {
+        if name == self.host || is_loopback(&name) {
             HostKind::Portal
         } else if name == self.blob_host() {
             HostKind::Blob
         } else if let Some(id) = name
-            .strip_suffix(self.domain.as_str())
+            .strip_suffix(self.host.as_str())
             .and_then(|n| n.strip_suffix(self.sep))
             .and_then(|n| n.strip_prefix("t-"))
             .filter(|id| crate::tunnel::valid_id(id))
@@ -127,6 +175,47 @@ impl Hosts {
         } else {
             HostKind::Unknown
         }
+    }
+}
+
+/// Every external link the server and its clients hand out: the portal,
+/// a doc's page, a login link, a signed blob link. All of them exist only
+/// when `[server] domain` is set (control plane on) and are built from
+/// [`Hosts`] alone; with no domain there are none, and nothing falls back to
+/// a request's `Host` or a client's server address.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Links<'a> {
+    hosts: Option<&'a Hosts>,
+}
+
+impl<'a> Links<'a> {
+    pub fn new(hosts: Option<&'a Hosts>) -> Links<'a> {
+        Links { hosts }
+    }
+
+    /// Control plane on: `[server] domain` is set.
+    pub fn on(&self) -> bool {
+        self.hosts.is_some()
+    }
+
+    /// The portal's base URL, `{scheme}://D`, no trailing slash.
+    pub fn portal(&self) -> Option<String> {
+        self.hosts.map(Hosts::portal_url)
+    }
+
+    /// A page of the portal: `path` (with its query) under [`Links::portal`].
+    pub fn page(&self, path: &str) -> Option<String> {
+        self.portal().map(|base| format!("{base}{path}"))
+    }
+
+    /// A doc's share link, its full page `<portal>/d/<path>`.
+    pub fn doc(&self, path: &str) -> Option<String> {
+        self.portal().map(|base| crate::doc::page_url(&base, path))
+    }
+
+    /// A signed blob link: `path` (`/b/...`) on the blob site `b{sep}D`.
+    pub fn blob(&self, path: &str) -> Option<String> {
+        self.hosts.map(|h| format!("{}{path}", h.blob_url()))
     }
 }
 
@@ -215,11 +304,75 @@ mod tests {
     }
 
     #[test]
+    fn domain_port_stays_in_urls_and_out_of_host_matching() {
+        // `axe mono`'s default: RFC 6761 `*.localhost` resolves to loopback.
+        let h = Hosts::new("localhost:8790", None, None).unwrap();
+        assert_eq!(h.host(), "localhost");
+        assert_eq!(h.authority(), "localhost:8790");
+        assert_eq!(h.blob_host(), "b.localhost");
+        assert_eq!(h.tunnel_host("k3x9q2"), "t-k3x9q2.localhost");
+        assert_eq!(h.portal_url(), "http://localhost:8790");
+        assert_eq!(h.blob_url(), "http://b.localhost:8790");
+        assert_eq!(h.tunnel_url("k3x9q2"), "http://t-k3x9q2.localhost:8790");
+        for (host, kind) in [
+            ("localhost:8790", HostKind::Portal),
+            ("localhost", HostKind::Portal),
+            ("LOCALHOST:9999", HostKind::Portal),
+            ("127.0.0.1:8790", HostKind::Portal),
+            ("b.localhost:8790", HostKind::Blob),
+            ("b.localhost", HostKind::Blob),
+            ("t-k3x9q2.localhost:8790", HostKind::Tunnel("k3x9q2".into())),
+            ("t-k3x9q2.localhost", HostKind::Tunnel("k3x9q2".into())),
+            ("x.localhost:8790", HostKind::Unknown),
+            ("localhost:8790.evil", HostKind::Unknown),
+        ] {
+            assert_eq!(h.classify(Some(host)), kind, "{host}");
+        }
+        let h = Hosts::new("axe.hlab:8443", Some("-"), Some("https")).unwrap();
+        assert_eq!(h.portal_url(), "https://axe.hlab:8443");
+        assert_eq!(h.blob_url(), "https://b-axe.hlab:8443");
+        assert_eq!(h.tunnel_url("x"), "https://t-x-axe.hlab:8443");
+        assert_eq!(h.classify(Some("b-axe.hlab:8443")), HostKind::Blob);
+        assert_eq!(h.classify(Some("b-axe.hlab")), HostKind::Blob);
+    }
+
+    #[test]
+    fn links_exist_only_with_a_domain() {
+        let off = Links::new(None);
+        assert!(!off.on());
+        assert_eq!(off.portal(), None);
+        assert_eq!(off.page("/login?code=x"), None);
+        assert_eq!(off.doc("a/b.md"), None);
+        assert_eq!(off.blob("/b/x"), None);
+        let h = Hosts::new("localhost:8790", None, None).unwrap();
+        let on = Links::new(Some(&h));
+        assert!(on.on());
+        assert_eq!(on.portal().as_deref(), Some("http://localhost:8790"));
+        assert_eq!(
+            on.page("/login?code=x").as_deref(),
+            Some("http://localhost:8790/login?code=x")
+        );
+        assert_eq!(
+            on.doc("a/b c.md").as_deref(),
+            Some("http://localhost:8790/d/a/b%20c.md")
+        );
+        assert_eq!(
+            on.blob("/b/x?e=1").as_deref(),
+            Some("http://b.localhost:8790/b/x?e=1")
+        );
+    }
+
+    #[test]
     fn rejects_bad_settings() {
         for (domain, sep, scheme) in [
             ("", None, None),
             ("http://axe.hlab", None, None),
-            ("axe.hlab:8790", None, None),
+            ("axe.hlab:", None, None),
+            ("axe.hlab:0", None, None),
+            ("axe.hlab:65536", None, None),
+            ("axe.hlab:+80", None, None),
+            ("axe.hlab:80:80", None, None),
+            ("Localhost:8790", None, None),
             ("axe.hlab/x", None, None),
             ("Axe.hlab", None, None),
             ("axe..hlab", None, None),

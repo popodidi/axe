@@ -142,6 +142,33 @@ fn mono_on_loopback_needs_no_sign_in_and_stops_on_ctrl_c() {
         .into_json()
         .unwrap();
     assert_eq!(config["auth"], false);
+    // Loopback with no `[server] domain`: `localhost:<port>` is the domain,
+    // so the portal, blob links and tunnels have working local URLs.
+    let port = m.url.rsplit_once(':').unwrap().1.to_string();
+    assert_eq!(m.url, format!("http://localhost:{port}"));
+    assert_eq!(
+        config["config"]["server"]["domain"],
+        format!("localhost:{port}")
+    );
+    let f = d.path().join("a.txt");
+    std::fs::write(&f, "hi").unwrap();
+    let up: serde_json::Value = ureq::post(&format!("{}/api/blobs", m.url))
+        .set("Content-Type", "text/plain")
+        .send_bytes(b"hi")
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let sha = up["sha256"].as_str().unwrap();
+    let link: serde_json::Value = ureq::post(&format!("{}/api/blobs/{sha}/link", m.url))
+        .send_json(serde_json::json!({"ttl": 60}))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let url = link["url"].as_str().unwrap();
+    assert!(
+        url.starts_with(&format!("http://b.localhost:{port}/b/{sha}?")),
+        "{url}"
+    );
     m.wait_node(None);
     let (status, err) = m.interrupt();
     assert!(status.success(), "{status:?}: {err}");
@@ -170,6 +197,9 @@ fn mono_auth_writes_a_token_and_requires_it() {
 fn mono_off_loopback_requires_auth_unless_no_auth_which_warns() {
     let d = tempfile::tempdir().unwrap();
     let m = mono(d.path(), &["--listen", "0.0.0.0:0"]);
+    // Off loopback no `localhost` domain is assumed: others reach it by
+    // address.
+    assert!(m.url.starts_with("http://127.0.0.1:"), "{}", m.url);
     assert_eq!(add_task(&m.url, None), Err(401));
     let token = std::fs::read_to_string(d.path().join(".config/axe/token")).unwrap();
     m.wait_node(Some(token.trim()));

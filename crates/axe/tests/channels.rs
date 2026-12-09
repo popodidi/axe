@@ -896,7 +896,7 @@ fn telegram_config(dir: &Path, stub: &str) -> String {
     std::fs::write(&cos, format!("{COS}\n")).unwrap();
     std::fs::write(&aux, AUX).unwrap();
     format!(
-        "{}\n[blobs]\npublic_url = \"http://axe.example/\"\n\n[telegram]\nowner_user_id = {OWNER}\napi_base = \"{stub}\"\npoll_timeout = 1\nops_bot = \"aux\"\nweb_login = true\nthinking_activity = true\n\
+        "{}\n[telegram]\nowner_user_id = {OWNER}\napi_base = \"{stub}\"\npoll_timeout = 1\nops_bot = \"aux\"\nweb_login = true\nthinking_activity = true\n\
          [[telegram.bot]]\nname = \"cos\"\ntoken_file = \"{}\"\nchats = [{OWNER}, {GROUP}]\n\
          [[telegram.bot]]\nname = \"aux\"\ntoken_file = \"{}\"\nchats = [{OWNER}]\n\
          [[telegram.bot]]\nname = \"gone\"\ntoken_file = \"{}\"\nchats = [{OWNER}]\n",
@@ -931,7 +931,12 @@ fn telegram_config_is_imported_once_at_startup() {
         text.contains(&format!("owner: telegram user {OWNER}")),
         "{text}"
     );
-    assert!(text.contains("bot cos: import; chats [111, -500]; ops no; web_links on; thinking_activity on; token readable yes"), "{text}");
+    assert!(
+        text.contains(
+            "bot cos: import; chats [111, -500]; ops no; thinking_activity on; token readable yes"
+        ),
+        "{text}"
+    );
     assert!(
         text.contains("bot aux: import; chats [111]; ops yes"),
         "{text}"
@@ -952,10 +957,7 @@ fn telegram_config_is_imported_once_at_startup() {
     let cos = rig.wait_state("cos", "active");
     assert_eq!(cos["chats"], json!([OWNER, GROUP]));
     assert_eq!(cos["ops"], false);
-    assert_eq!(
-        cos["options"],
-        json!({"web_links": true, "thinking_activity": true})
-    );
+    assert_eq!(cos["options"], json!({"thinking_activity": true}));
     let aux = rig.wait_state("aux", "active");
     assert_eq!(aux["ops"], true);
     assert_eq!(aux["chats"], json!([OWNER]));
@@ -1001,6 +1003,19 @@ fn telegram_config_is_imported_once_at_startup() {
         "{log}"
     );
     assert!(log.contains("remove it from config.toml"), "{log}");
+
+    // A row an older server wrote with the removed option `web_links`
+    // still loads; the key is dropped at the next write.
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute(
+            "UPDATE channels SET options = '{\"web_links\":true,\"thinking_activity\":true}'",
+            [],
+        )
+        .unwrap();
+    rig.start();
+    let cos = rig.wait_state("cos", "active");
+    assert_eq!(cos["options"], json!({"thinking_activity": true}));
 }
 
 #[test]
@@ -1159,6 +1174,7 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
 
     // Toggles, disable/enable, re-pair, replace token.
     for (body, want) in [
+        // An older client's `web_links` (removed) is ignored.
         (
             json!({"ops": true, "options": {"web_links": true, "thinking_activity": true}}),
             "active",
@@ -1172,8 +1188,8 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
     }
     let c = rig.channel("web").unwrap();
     assert_eq!(
-        (&c["ops"], &c["options"]["web_links"]),
-        (&json!(true), &json!(true)),
+        (&c["ops"], &c["options"]),
+        (&json!(true), &json!({"thinking_activity": true})),
         "{c}"
     );
     let (status, v) = portal(&rig, &cookie, "POST", &format!("{tg}/pair"), me, json!({}));

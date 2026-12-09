@@ -87,7 +87,7 @@ pub struct GoalLine {
     pub idle_since: Option<String>,
     pub deadline: Option<String>,
     /// The goal's page in the web dashboard, when the server's public URL
-    /// is set (`[blobs] public_url`).
+    /// is known (`[server] domain`).
     pub url: Option<String>,
 }
 
