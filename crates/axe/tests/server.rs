@@ -10,7 +10,17 @@ use common::{server_cmd, Server, BIN, TOKEN};
 use serde_json::Value;
 
 /// Task fields that do not depend on wall-clock time.
-fn task_key(t: &db::Task) -> (i64, Vec<String>, String, String, String, Option<String>, i64) {
+fn task_key(
+    t: &db::Task,
+) -> (
+    i64,
+    Vec<String>,
+    String,
+    String,
+    String,
+    Option<String>,
+    i64,
+) {
     (
         t.id,
         t.labels.clone(),
@@ -105,16 +115,7 @@ fn cli_commands_match_pre_server_behavior() {
     )
     .unwrap();
     assert_eq!(
-        srv.ok(&[
-            "task",
-            "add",
-            "--label",
-            "fern",
-            "--title",
-            "Other",
-            "--detail",
-            "d"
-        ]),
+        srv.ok(&["task", "add", "--label", "fern", "--title", "Other", "--detail", "d"]),
         "2\n"
     );
     db::add_task_full(
@@ -204,21 +205,12 @@ fn cli_commands_match_pre_server_behavior() {
     )
     .unwrap();
 
-    assert_eq!(
-        srv.ok(&["task", "claim", "--by", "me"]),
-        "1\n"
-    );
+    assert_eq!(srv.ok(&["task", "claim", "--by", "me"]), "1\n");
     assert!(matches!(
         db::claim(&mut reference, &human, "me", None).unwrap(),
         Claim::Claimed(_)
     ));
-    let none = srv.run(&["task", "claim", "--by", "me2"]);
-    assert_eq!(none.status.code(), Some(1), "{none:?}");
-    assert!(none.stdout.is_empty());
-    assert!(matches!(
-        db::claim(&mut reference, &human, "me2", None).unwrap(),
-        Claim::None
-    ));
+    // Task 2 is done first, so nothing is left to claim.
     srv.ok(&["task", "set", "2", "--state", "done"]);
     db::set_task(
         &mut reference,
@@ -230,6 +222,13 @@ fn cli_commands_match_pre_server_behavior() {
         },
     )
     .unwrap();
+    let none = srv.run(&["task", "claim", "--by", "me2"]);
+    assert_eq!(none.status.code(), Some(1), "{none:?}");
+    assert!(none.stdout.is_empty());
+    assert!(matches!(
+        db::claim(&mut reference, &human, "me2", None).unwrap(),
+        Claim::None
+    ));
 
     // Tasks and events match the reference, field for field (timestamps aside).
     let all: Vec<db::Task> = json_of(&srv.ok(&["task", "list", "--all", "--json"]));
@@ -559,14 +558,7 @@ fn read_api_overview_sessions_cors_and_stream() {
     srv.ok(&["task", "add", "--label", "p", "--title", "a"]);
     srv.ok(&["task", "add", "--label", "p", "--title", "b"]);
     srv.ok(&[
-        "task",
-        "add",
-        "--label",
-        "q",
-        "--title",
-        "c",
-        "--state",
-        "blocked",
+        "task", "add", "--label", "q", "--title", "c", "--state", "blocked",
     ]);
     srv.ok(&["task", "add", "--label", "q", "--title", "d"]);
     srv.ok(&[
@@ -581,14 +573,7 @@ fn read_api_overview_sessions_cors_and_stream() {
         "blocked: PR head moved\nresolver: ops\nresume: re-verify",
     ]);
     srv.ok(&[
-        "task",
-        "add",
-        "--label",
-        "q",
-        "--title",
-        "e",
-        "--state",
-        "done",
+        "task", "add", "--label", "q", "--title", "e", "--state", "done",
     ]);
 
     // The ops queue is every blocked task.
@@ -707,7 +692,7 @@ fn read_api_overview_sessions_cors_and_stream() {
         )
     };
     for _ in 0..3 {
-        op("pending", serde_json::json!({}));
+        op("ready", serde_json::json!({}));
         op("bot_ready", serde_json::json!({}));
         op("task", serde_json::json!({"task":1}));
     }
@@ -759,14 +744,7 @@ fn approve_endpoint_resumes_held_tasks_and_refuses_dispatched_sessions() {
         ("queued", "pending"),
     ] {
         srv.ok(&[
-            "task",
-            "add",
-            "--label",
-            "p",
-            "--title",
-            title,
-            "--state",
-            state,
+            "task", "add", "--label", "p", "--title", title, "--state", state,
         ]);
     }
 
@@ -914,10 +892,7 @@ fn session_lookup_returns_task_agent_and_latest_run() {
         serde_json::json!({"resumable": ["s-run", "s-stored"], "known": ["s-run", "s-stored"]})
     );
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-    assert_eq!(
-        keys(&s),
-        ["agent", "run", "session_id", "task_id"]
-    );
+    assert_eq!(keys(&s), ["agent", "run", "session_id", "task_id"]);
     assert_eq!(
         keys(&s["run"]),
         [
@@ -931,7 +906,6 @@ fn session_lookup_returns_task_agent_and_latest_run() {
             "live",
             "log_path",
             "mode",
-            "project",
             "session_id",
             "started_at",
             "task_id"
@@ -1157,14 +1131,7 @@ fn run_meta_api_reports_events_usage_and_prompts() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     srv.ok(&[
-        "task",
-        "add",
-        "--label",
-        "orchid",
-        "--title",
-        "meta",
-        "--label",
-        "ui",
+        "task", "add", "--label", "orchid", "--title", "meta", "--label", "ui",
     ]);
     let relay = common::LogRelay::start(&srv);
     let conn = db::open(&srv.db).unwrap();
@@ -1363,14 +1330,7 @@ fn stats_history_matches_per_task_reads_in_one_request() {
     let srv = Server::start(dir.path());
     srv.ok(&["task", "add", "--label", "p", "--title", "a"]);
     srv.ok(&[
-        "task",
-        "add",
-        "--label",
-        "p",
-        "--title",
-        "b",
-        "--state",
-        "done",
+        "task", "add", "--label", "p", "--title", "b", "--state", "done",
     ]);
     srv.ok(&["task", "set", "1", "--state", "escalated"]);
     srv.ok(&["task", "set", "1", "--state", "done"]);

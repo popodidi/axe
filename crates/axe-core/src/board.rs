@@ -455,11 +455,7 @@ pub fn card_needs(conn: &Connection, name: &str) -> Result<Vec<CardNeed>> {
         {
             continue;
         }
-        out.push(CardNeed {
-            task,
-            title,
-            since,
-        });
+        out.push(CardNeed { task, title, since });
     }
     Ok(out)
 }
@@ -1303,7 +1299,7 @@ pub const CONVERTED: &str = "board_convert";
 /// The one-time switch to the bot-kept board, for every bot without a
 /// [`CONVERTED`] event: what the server derived at render time becomes stored
 /// rows, so nothing shown is lost. Each Decide line it derived (an escalated
-/// task in the bot's subscribed projects with no open card for it, then each
+/// task the bot followed with no open card for it, then each
 /// open card; parked ones left out) becomes a Decide item, or moves the open
 /// item merged into it there. Open items with no text take their linked
 /// task's, goal's or card's title, and open items on a done task or a done or

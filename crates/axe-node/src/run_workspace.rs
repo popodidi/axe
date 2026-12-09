@@ -16,7 +16,7 @@
 //! A task's worktrees are created once and never reset; `AGENTS.md`, `skills/`
 //! and `docs/` are generated again at the start of every session. A task with
 //! no repos (an empty or absent list) gets the folder without `repos/`;
-//! nothing needs a project checkout.
+//! nothing needs a checkout of its own.
 //!
 //! A bot gets the same layout at `<run_root>/bot-<name>` ([`build_bot`]), on
 //! branch `<branch_prefix>bot-<name>--work`, with the skills attached to the

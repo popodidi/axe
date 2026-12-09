@@ -43,20 +43,8 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     let a = srv.ok(&[
-        "task",
-        "add",
-        "--title",
-        "a",
-        "--owner",
-        "bot:ops",
-        "--repo",
-        "one,two",
-        "--repo",
-        "one",
-        "--label",
-        "x",
-        "--label",
-        "y,x",
+        "task", "add", "--title", "a", "--owner", "bot:ops", "--repo", "one,two", "--repo", "one",
+        "--label", "x", "--label", "y,x",
     ]);
     let t = show(&srv, &a);
     assert_eq!(t["owner"], "bot:ops");

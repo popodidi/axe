@@ -2000,6 +2000,8 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
     let id = rig.srv.ok(&[
         "task",
         "add",
+        "--label",
+        "a",
         "--title",
         "do it",
         "--detail",
@@ -2018,6 +2020,7 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
         kinds,
         [
             "created",
+            "labels",
             "claimed",
             "labels",
             "run_start",
@@ -2026,7 +2029,7 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
             "run_end"
         ]
     );
-    assert_eq!(ev[4]["actor"], "agent");
+    assert_eq!(ev[5]["actor"], "agent");
     let task_runs: Vec<Value> = serde_json::from_value(rig.srv.get("/api/runs")).unwrap();
     assert_eq!(task_runs.len(), 1);
     assert_eq!(rig.runs().len(), 1);
@@ -3080,13 +3083,24 @@ fn edit_relabels_a_bot_and_keeps_its_subscriptions() {
     let out = rig.srv.run(&["bot", "subscribe", "b", "--why", "w"]);
     assert!(out.status.success(), "{out:?}");
     let out = rig.srv.run(&[
-        "bot", "set", "b", "--label", "q", "--unlabel", "a", "--why", "move",
+        "bot",
+        "set",
+        "b",
+        "--label",
+        "q",
+        "--unlabel",
+        "a",
+        "--why",
+        "move",
     ]);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(rig.bot()["labels"], json!(["q"]));
     let out = rig.srv.run(&["bot", "show", "b"]);
     let shown = String::from_utf8_lossy(&out.stdout);
-    assert!(shown.contains("labels: q") && !shown.contains("project"), "{shown}");
+    assert!(
+        shown.contains("labels: q") && !shown.contains("project"),
+        "{shown}"
+    );
     let out = rig.srv.run(&["bot", "log", "b"]);
     let log = String::from_utf8_lossy(&out.stdout);
     assert!(log.contains("labels"), "{log}");

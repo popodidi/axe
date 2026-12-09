@@ -317,7 +317,9 @@ fn merge_template(text: &str) -> Option<String> {
 /// them before committing.
 fn rebuild(tx: &Transaction, schema: &str, table: &str) -> Result<()> {
     let indexes: Vec<String> = tx
-        .prepare("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=?1 AND sql IS NOT NULL")?
+        .prepare(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=?1 AND sql IS NOT NULL",
+        )?
         .query_map([table], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     tx.execute_batch(&format!("DROP TABLE IF EXISTS {table}_new"))?;
@@ -511,7 +513,11 @@ pub fn open(path: &Path) -> Result<Connection> {
     conn.pragma_update(None, "foreign_keys", "OFF")?;
     let tx = conn.unchecked_transaction()?;
     let violations = |tx: &Transaction| -> Result<i64> {
-        Ok(tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0))?)
+        Ok(
+            tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })?,
+        )
     };
     // Only violations the migration adds fail it: a row an older binary
     // left dangling is not the upgrade's to judge.

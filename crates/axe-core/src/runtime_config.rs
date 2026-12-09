@@ -9,8 +9,7 @@
 //! shows it.
 //!
 //! The rule layer keeps today's selectors (owner decision (a), task
-//! 1990): a rule matches on workload, repo, goal, label (the project is a
-//! label), owner or bot, and the most specific rule wins its whole `use`
+//! 1990): a rule matches on workload, repo, goal, label, owner or bot, and the most specific rule wins its whole `use`
 //! list ([`crate::rule::select`]); a bot sees only rules that name a bot.
 
 use anyhow::Result;
@@ -127,7 +126,7 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// `labels`: the task's, its project first (it counts as a label).
+    /// `labels`: the task's.
     pub fn of(cfg: &Config, labels: &[String], owner: Option<&str>) -> Limits {
         let r = cfg.resolve(labels, owner);
         Limits {

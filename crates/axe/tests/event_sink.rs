@@ -94,11 +94,7 @@ fn node_operations_wake_a_subscriber() {
             "operation_id":op_id,"op":op,"body":body});
         remote::operation(&c, &v).unwrap()
     };
-    op(
-        "claim",
-        "claim",
-        json!({"claim":"dispatch:c","max_runs":3}),
-    );
+    op("claim", "claim", json!({"claim":"dispatch:c","max_runs":3}));
     op(
         "block",
         "block",

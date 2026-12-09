@@ -6496,8 +6496,9 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 }
                 RoutineCmd::Show { id } => c.get(&format!("/api/routines/{id}"), &[])?,
                 RoutineCmd::Add { file, uses } | RoutineCmd::Set { file, uses, .. } => {
-                    let mut template =
-                        crate::routine::parse_template(serde_json::from_slice(&std::fs::read(file)?)?)?;
+                    let mut template = crate::routine::parse_template(serde_json::from_slice(
+                        &std::fs::read(file)?,
+                    )?)?;
                     if let Some(u) = use_arg(uses, false)? {
                         template.uses = Some(u);
                     }
@@ -7275,15 +7276,7 @@ mod tests {
     /// One sample invocation per task verb, as written after `axe task`.
     const TASK_CASES: &[&[&str]] = &[
         &[
-            "add",
-            "--title",
-            "t",
-            "--repo",
-            "a,b",
-            "--label",
-            "x",
-            "--owner",
-            "bot:o",
+            "add", "--title", "t", "--repo", "a,b", "--label", "x", "--owner", "bot:o",
         ],
         &[
             "add",
@@ -7300,15 +7293,7 @@ mod tests {
             "--no-repos",
         ],
         &[
-            "list",
-            "--state",
-            "pending",
-            "--label",
-            "l",
-            "--owner",
-            "o",
-            "--all",
-            "--json",
+            "list", "--state", "pending", "--label", "l", "--owner", "o", "--all", "--json",
         ],
         &["show", "7", "--json"],
         &["inbox", "7", "--hook", "post-tool"],

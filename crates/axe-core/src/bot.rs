@@ -671,8 +671,7 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
         id,
         actor,
         "created",
-        &json!({"agent":agent,"nudge_after_seconds":nudge,"labels":labels})
-            .to_string(),
+        &json!({"agent":agent,"nudge_after_seconds":nudge,"labels":labels}).to_string(),
     )?;
     // A new bot's board is bot-kept from the start.
     event(&tx, id, actor, crate::board::CONVERTED, "{\"new\":true}")?;
@@ -3345,14 +3344,21 @@ pub fn activity(conn: &Connection, name: &str, limit: i64) -> Result<Activity> {
                       JOIN json_each(?1) bl ON bl.value=tl.value))
                AND e.actor IN (?2, 'human') ORDER BY e.id DESC LIMIT ?3",
         )?
-        .query_map(params![serde_json::to_string(&b.labels)?, format!("bot:{}", b.name), limit], |r| {
-            Ok(TaskAction {
-                task_id: r.get(0)?,
-                at: r.get(1)?,
-                actor: r.get(2)?,
-                kind: r.get(3)?,
-            })
-        })?
+        .query_map(
+            params![
+                serde_json::to_string(&b.labels)?,
+                format!("bot:{}", b.name),
+                limit
+            ],
+            |r| {
+                Ok(TaskAction {
+                    task_id: r.get(0)?,
+                    at: r.get(1)?,
+                    actor: r.get(2)?,
+                    kind: r.get(3)?,
+                })
+            },
+        )?
         .collect::<rusqlite::Result<_>>()?;
     task_actions.reverse();
     Ok(Activity {

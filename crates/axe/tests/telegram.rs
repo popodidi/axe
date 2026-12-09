@@ -3792,7 +3792,7 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
     let (key, note) = card_wakes(&rig).remove(0);
     assert!(key.starts_with("wake:card-task-1-"), "{key}");
     assert!(
-        note.contains("Task #1 (p) is escalated and has no card")
+        note.contains("Task #1 (Pick a colour) is escalated and has no card")
             && note.contains("axe bot tg send --task 1 --buttons"),
         "{note}"
     );
@@ -4891,7 +4891,7 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
         "{text}"
     );
     assert!(
-        text.contains("\nTasks\nAll projects   waiting · Claude only\n"),
+        text.contains("\nTasks\nAll tasks   waiting · Claude only\n"),
         "{text}"
     );
     assert_eq!(
@@ -7480,7 +7480,7 @@ fn runtimes_log_in_first_and_routing_is_view_only() {
         "aux   Claude 1 · no backup  (this chat)",
         "cos   Claude 1 · no backup (paused)",
         "grp   Claude 1 · no backup",
-        "All projects   Claude · then waits",
+        "All tasks   Claude · then waits",
         "! If Claude 1 runs out, everything waits.",
         "  Codex 1 is idle.",
         "\"give aux Codex 1 as backup\".",

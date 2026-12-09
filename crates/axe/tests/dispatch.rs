@@ -194,13 +194,7 @@ fn server_restart_preserves_unresolved_claims() {
     let path = dir.path().join("t.db");
     let mut conn = db::open(&path).unwrap();
     let id = add(&mut conn, "a");
-    db::claim(
-        &mut conn,
-        &Actor::new("dispatcher"),
-        "dispatch:old",
-        None,
-    )
-    .unwrap();
+    db::claim(&mut conn, &Actor::new("dispatcher"), "dispatch:old", None).unwrap();
     let _srv = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
     assert_eq!(db::get_task(&conn, id).unwrap().state, "in_progress");
 }
@@ -854,9 +848,11 @@ resource = {{ "service.namespace" = "orchid", "deployment.environment" = "prod-v
 
         // The child env carries per-run OTel resource attributes.
         let otel = poll("otel note", || otel_note(&srv, id, nth));
+        // The first run adds its runtime label; commas are encoded.
+        let labels = if nth == 0 { "a" } else { "a%2Cruntime:rec" };
         assert_eq!(
             otel,
-            format!("inherited=1,deployment.environment=prod-vm,service.namespace=orchid,orchid.task_id={id},orchid.labels=a,orchid.agent=rec,orchid.mode={mode},orchid.run={claim}")
+            format!("inherited=1,deployment.environment=prod-vm,service.namespace=orchid,orchid.task_id={id},orchid.labels={labels},orchid.agent=rec,orchid.mode={mode},orchid.run={claim}")
         );
 
         std::fs::write(&release, "").unwrap();

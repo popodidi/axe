@@ -3753,12 +3753,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         }
         ("POST", ["api", "claim"]) => {
             let b: ClaimBody = req.json()?;
-            let claimed = db::claim(
-                &mut st.conn(),
-                &b.who.actor(),
-                &b.by,
-                None,
-            )?;
+            let claimed = db::claim(&mut st.conn(), &b.who.actor(), &b.by, None)?;
             let task = match claimed {
                 Claim::Claimed(t) => Some(t),
                 _ => None,

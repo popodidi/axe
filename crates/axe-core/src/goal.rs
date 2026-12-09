@@ -591,9 +591,7 @@ pub fn edit(
         && e.add_labels.is_empty()
         && e.remove_labels.is_empty()
     {
-        bail!(
-            "nothing to edit: give --intent-file, --deadline, a budget, --label or --unlabel"
-        );
+        bail!("nothing to edit: give --intent-file, --deadline, a budget, --label or --unlabel");
     }
     let owner = owner_ref(actor, owner, "editing a goal")?;
     if let Some(i) = &e.intent {

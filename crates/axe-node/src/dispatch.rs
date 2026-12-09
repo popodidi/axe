@@ -2483,7 +2483,7 @@ session = "jsonl:thread_id"
             ..Config::default()
         };
         let task: Task = serde_json::from_value(serde_json::json!({
-            "id": 7, "project": "new", "title": "t", "detail": "", "state": "pending",
+            "id": 7, "title": "t", "detail": "", "state": "pending",
             "claimed_by": null, "runs": 1, "created_at": "", "updated_at": "",
             "not_before": null, "status": "pending"
         }))

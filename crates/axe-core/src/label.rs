@@ -280,10 +280,7 @@ pub fn rename(
                     Some(req.why),
                 )?,
                 "bots" => {
-                    tx.execute(
-                        "UPDATE bots SET updated_at=?2 WHERE id=?1",
-                        params![id, at],
-                    )?;
+                    tx.execute("UPDATE bots SET updated_at=?2 WHERE id=?1", params![id, at])?;
                     let body = format!("why: {why}\n{}", crate::bot::list_change(&old, &new));
                     crate::bot::event(&tx, id, actor, "labels", &body)?;
                 }

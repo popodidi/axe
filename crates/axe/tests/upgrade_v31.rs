@@ -142,16 +142,28 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
             (1, s(&["truenorth"]), json!("bot:cos"), json!(["axe"])),
             (2, s(&["truenorth", "infra"]), Value::Null, Value::Null),
             (3, s(&["axe-os", "web"]), json!("bot:ops"), json!([])),
-            (4, s(&["trading", "truenorth"]), json!("bot:cos"), Value::Null),
+            (
+                4,
+                s(&["trading", "truenorth"]),
+                json!("bot:cos"),
+                Value::Null
+            ),
         ]
     );
     let show = srv.ok(&["task", "show", "1"]);
-    assert!(show.contains("labels: truenorth") && !show.contains("project"), "{show}");
+    assert!(
+        show.contains("labels: truenorth") && !show.contains("project"),
+        "{show}"
+    );
     assert!(show.ends_with("## Outcome\nsigned\n") || show.contains("## Outcome\nsigned"));
     let log = srv.ok(&["task", "log", "2"]);
     assert!(log.contains("blocked: vendor"), "{log}");
     let by_label = srv.ok(&["task", "list", "--all", "--label", "truenorth"]);
-    assert_eq!(by_label.lines().count(), 4, "header and tasks 1, 2, 4: {by_label}");
+    assert_eq!(
+        by_label.lines().count(),
+        4,
+        "header and tasks 1, 2, 4: {by_label}"
+    );
     // Runs keep their task and agent.
     let runs = srv.get("/api/runs?task=3");
     assert_eq!(runs[0]["agent"], "codex");
@@ -159,7 +171,14 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
 
     // New tasks: labels only; `--project` is an alias of `--label`.
     let id = srv.ok(&["task", "add", "--title", "fresh", "--label", "truenorth"]);
-    let legacy = srv.ok(&["task", "add", "--project", "trading", "--title", "old habit"]);
+    let legacy = srv.ok(&[
+        "task",
+        "add",
+        "--project",
+        "trading",
+        "--title",
+        "old habit",
+    ]);
     let t = srv.get(&format!("/api/tasks/{}", legacy.trim()));
     assert_eq!(labels(&t), ["trading"]);
     srv.ok(&["task", "set", id.trim(), "--label", "infra"]);
@@ -211,7 +230,15 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
     assert!(ops_subs.contains("\"service\":\"ops-feed\""), "{ops_subs}");
     // A bot subscribes to its first label by default; `--project` still
     // names a label.
-    srv.ok(&["bot", "subscribe", "ops", "--project", "web", "--why", "follow web"]);
+    srv.ok(&[
+        "bot",
+        "subscribe",
+        "ops",
+        "--project",
+        "web",
+        "--why",
+        "follow web",
+    ]);
 
     // Goals.
     let goals = json_of(&srv.ok(&["goal", "list", "--json"]));
@@ -285,7 +312,12 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
         .as_array()
         .unwrap_or_else(|| panic!("{cost}"))
         .iter()
-        .map(|r| (r["key"].as_str().unwrap().to_string(), r["cost"].as_f64().unwrap()))
+        .map(|r| {
+            (
+                r["key"].as_str().unwrap().to_string(),
+                r["cost"].as_f64().unwrap(),
+            )
+        })
         .collect();
     for want in [
         ("truenorth", 11.0),
@@ -298,16 +330,24 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
             "{want:?} in {by:?}"
         );
     }
-    let total: f64 = cost["total"]["cost"].as_f64().unwrap_or_else(|| panic!("{cost}"));
+    let total: f64 = cost["total"]["cost"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("{cost}"));
     assert_eq!(total, 16.0);
-    let filtered = srv.get(
-        "/api/stats/cost?since=2026-10-01T00:00:00Z&until=2026-12-01T00:00:00Z&label=trading",
-    );
+    let filtered = srv
+        .get("/api/stats/cost?since=2026-10-01T00:00:00Z&until=2026-12-01T00:00:00Z&label=trading");
     assert_eq!(filtered["total"]["cost"], 2.0);
 
     // The label rename replaces the project rename.
     let plan = json_of(&srv.ok(&[
-        "label", "rename", "trading", "markets", "--why", "clearer", "--dry-run", "--json",
+        "label",
+        "rename",
+        "trading",
+        "markets",
+        "--why",
+        "clearer",
+        "--dry-run",
+        "--json",
     ]));
     assert_eq!(plan["renamed"]["tables"]["routines"], 1, "{plan}");
     srv.ok(&["label", "rename", "trading", "markets", "--why", "clearer"]);

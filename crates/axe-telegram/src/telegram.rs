@@ -5331,7 +5331,7 @@ mod tests {
                  svc-test     Claude 1 · no backup (paused)\n\
                  \n\
                  Tasks\n\
-                 All tasks      Claude · then waits\n\
+                 All tasks   Claude · then waits\n\
                  \n\
                  ! If Claude 1 runs out, everything waits.\n\
                  \x20 Codex 1 is idle.\n\
@@ -5381,8 +5381,8 @@ mod tests {
                  tt-ceo       Claude 1 · no backup\n\
                  \n\
                  Tasks\n\
-                 All tasks      Claude → Codex\n\
-                 tiktape        Claude · opus high · then waits\n\
+                 All tasks   Claude → Codex\n\
+                 tiktape     Claude · opus high · then waits\n\
                  + 2 more rules (by repo or workload): axe rule list\n\
                  \n\
                  To change any of this, just tell me, e.g.\n\
@@ -5394,8 +5394,8 @@ mod tests {
                 "! Claude 1 is out until Sun 05:00.",
                 "tn-cos       on Codex 1 (backup) · Claude 1 out  (this chat)",
                 "tt-ceo       waiting · Claude 1 out, no backup",
-                "All tasks      on Codex (2nd) · Claude out",
-                "tiktape        waiting · Claude only",
+                "All tasks   on Codex (2nd) · Claude out",
+                "tiktape     waiting · Claude only",
                 "! If Codex 1 runs out: tn-cos, rake-quant and all tasks wait.",
             ] {
                 assert!(text.contains(line), "{line:?} in:\n{text}");

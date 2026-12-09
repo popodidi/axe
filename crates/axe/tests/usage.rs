@@ -784,12 +784,7 @@ fn cost_run(c: &Connection, id: i64, task: i64, _label: &str, agent: &str, day: 
         "INSERT INTO runs (id, task_id, agent, mode, session_id, claim, started_at,
            ended_at, log_path)
          VALUES (?1, ?2, ?3, 'fresh', 's', 'c', '2026-11-01T00:00:00Z', ?4, 'x')",
-        params![
-            id,
-            task,
-            agent,
-            format!("2026-11-{:02}T12:00:00Z", day + 1)
-        ],
+        params![id, task, agent, format!("2026-11-{:02}T12:00:00Z", day + 1)],
     )
     .unwrap();
 }

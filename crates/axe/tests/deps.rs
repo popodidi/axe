@@ -294,7 +294,11 @@ fn waiting_tasks_use_no_run_budget_and_do_not_starve_ready_work() {
     let w1 = add_as(&mut conn, "p", "pending", &[a]);
     let w2 = add_as(&mut conn, "q", "pending", &[a]);
     let ready = add_as(&mut conn, "q", "pending", &[]);
-    let heads: Vec<i64> = db::ready_heads(&conn).unwrap().iter().map(|r| r.id).collect();
+    let heads: Vec<i64> = db::ready_heads(&conn)
+        .unwrap()
+        .iter()
+        .map(|r| r.id)
+        .collect();
     assert_eq!(heads, [ready]);
     // max_runs 0 would block any claimed task; waiting ones are never touched.
     let r = db::claim(&mut conn, &Actor::new("d"), "c", Some(0)).unwrap();
@@ -647,9 +651,7 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
         "{show}"
     );
     assert!(
-        show.contains(&format!(
-            "blocked_by:\n  #{a} pending A\n  #{b} pending B"
-        )),
+        show.contains(&format!("blocked_by:\n  #{a} pending A\n  #{b} pending B")),
         "{show}"
     );
     assert!(
@@ -658,9 +660,7 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     );
     let deps = srv.ok(&["task", "deps", &a.to_string()]);
     assert!(
-        deps.contains(&format!(
-            "blocks:\n  #{c} blocked C\n  #{d} blocked D"
-        )),
+        deps.contains(&format!("blocks:\n  #{c} blocked C\n  #{d} blocked D")),
         "{deps}"
     );
     let list = srv.ok(&["task", "list"]);

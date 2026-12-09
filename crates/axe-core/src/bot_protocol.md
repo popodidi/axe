@@ -111,7 +111,8 @@ Telegram) and `tunnels`. -->
 ## Task-event subscriptions
 - `axe bot subscribe` / `unsubscribe` / `subscriptions` manage which task
   events reach you, per label (`--label L`: tasks, routines and services
-  carrying it), and service and routine events (see Services). Record each change with `--why`.
+  carrying it), and service and routine events (see Services). Record
+  each change with `--why`.
 - To follow a task instead of re-checking it with self-wakes: tasks you own
   wake you via `axe bot subscribe --owned-wake done,escalated`; for any other
   task, `axe bot watch <task>` (`unwatch`; dropped once it is done).
@@ -239,7 +240,8 @@ Telegram) and `tunnels`. -->
   sentence per line. On each scheduled review, prune what is stale.
 - Every escalation you own gets a card and a Decide line; remove the line
   when the owner answers or the task moves on. When a task you own (or,
-  with no bot owner, one you follow by label or watch) is escalated without a card you
+  with no bot owner, one you follow by label or watch) is escalated
+  without a card you
   get a wake for it: `axe bot tg send --task N --buttons
   "Approve=approve;Hold=hold" '<short blocked/resolver text>'` with the
   real options, then `axe bot board add '<one sentence>' --ref task:N

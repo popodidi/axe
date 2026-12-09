@@ -109,7 +109,10 @@ fn default_subscription_has_the_agreed_settings_and_is_audited() {
     let (_d, _p, mut c) = rig();
     subscribe_default(&mut c);
     let s = &sub::list(&c, "b").unwrap()[0];
-    assert_eq!((s.target_kind.as_str(), s.target_id.as_str()), ("label", "a"));
+    assert_eq!(
+        (s.target_kind.as_str(), s.target_id.as_str()),
+        ("label", "a")
+    );
     assert_eq!(s.wake, ["escalated"]);
     assert_eq!(s.ride, ["new", "done"]);
     assert_eq!(s.batch_seconds, 300);

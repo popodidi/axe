@@ -577,7 +577,7 @@ pub use crate::task_policy::{retry_wait, QUOTA_RETRY_SECONDS};
 pub fn read_only(op: &str) -> bool {
     matches!(
         op,
-        "pending"
+        "ready"
             | "events"
             | "task"
             | "session"

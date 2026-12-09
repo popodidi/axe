@@ -196,9 +196,7 @@ impl Routine {
     pub fn matches(&self, owner: Option<&str>, labels: &[String], repo: Option<&str>) -> bool {
         let t = &self.template;
         owner.is_none_or(|o| t.owner.as_deref() == Some(o))
-            && labels
-                .iter()
-                .all(|l| t.labels.contains(l))
+            && labels.iter().all(|l| t.labels.contains(l))
             && repo.is_none_or(|r| {
                 t.repos
                     .as_deref()
