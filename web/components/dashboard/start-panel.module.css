@@ -1,44 +1,6 @@
-/* The start panel (progressive setup, task 2996): a card over the corner of
-   the workspace on first visit, reopened from the nav. Goals, each with the
-   steps it needs and live checkmarks. */
-.panel {
-  position: fixed;
-  inset-block-end: var(--space-3);
-  inset-inline-end: var(--space-3);
-  z-index: var(--z-toast);
-  width: min(calc(var(--space-8) * 4), calc(100vw - var(--space-4)));
-  max-height: calc(100vh - var(--space-5));
-  overflow: auto;
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  background: var(--surface-overlay);
-  color: var(--text-primary);
-  border: var(--border-subtle);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-overlay);
-}
-
-.head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.title {
-  margin: 0;
-  font-size: var(--text-h3);
-  line-height: var(--lh-h3);
-}
-
-.lede {
-  margin: var(--space-half) 0 0;
-  font-size: var(--text-control);
-  line-height: var(--lh-control);
-  color: var(--text-secondary);
-}
-
+/* The get-started checklist (progressive setup, task 2996), a section of
+   Settings (task 3031): goals, each with the steps it needs and live
+   checkmarks. */
 .goals {
   margin: 0;
   padding: 0;
@@ -79,11 +41,25 @@
   color: var(--text-primary);
 }
 
-.foot {
+/* The first-onboarding hint (task 3031): one quiet line above the view. */
+.hint {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  color: var(--text-secondary);
+}
+
+.close {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
 }
 
 /* A point-of-use prompt: what is missing here, with the one action. */

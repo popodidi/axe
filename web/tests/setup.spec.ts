@@ -1,9 +1,9 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { mockDesk } from "./fixtures";
 
-// Progressive setup (design §3.6, task 2996): the start panel on the first
-// visit (goals with live checkmarks, dismissible, reopened from the nav) and
-// the prompts at the point of use (a pending task waiting for a runtime, a
+// Progressive setup (design §3.6, task 2996): the get-started checklist in
+// Settings (goals with live checkmarks; task 3031), the dashboard's quiet hint
+// to it on first onboarding only, and the prompts at the point of use (a pending task waiting for a runtime, a
 // routine with no runtime). Synthetic fixtures only.
 type Step = { id: string; state: string; needs?: string[]; unlocks?: string[]; detail?: string };
 
@@ -11,9 +11,10 @@ async function mockSetup(page: Page) {
   const st = {
     runtime: { id: "runtime", state: "todo", unlocks: ["run tasks", "routines", "bots"], detail: "connect Claude or Codex" } as Step,
     dismissed: [] as string[],
+    done: false,
     calls: [] as { method: string; path: string; body: unknown }[],
   };
-  const steps = (): Step[] => [
+  const steps = (): Step[] => st.done ? ["node", "runtime", "bot", "channel"].map((id) => ({ id, state: "done" })) : [
     { id: "node", state: "done", detail: "node online" },
     st.runtime,
     st.runtime.state === "done"
@@ -41,12 +42,25 @@ async function mockSetup(page: Page) {
   return st;
 }
 
-test("the start panel shows on the first visit, by goal, and dismissal persists", async ({ page }, info) => {
+const hint = (page: Page) => page.getByRole("note", { name: "Getting started" });
+
+test("the checklist is in Settings, and the hint shows on a fresh install until Settings is opened", async ({ page }, info) => {
   const st = await mockSetup(page);
   await page.goto("/tasks?server=http://axe.test");
-  const panel = page.getByRole("dialog", { name: "What do you want axe for?" });
-  await expect(panel).toBeVisible();
-  // Each goal lists only the steps it needs.
+  await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
+  // One quiet line, no panel over the work.
+  await expect(hint(page)).toHaveText(/New here\? The get-started checklist is in\s*Settings/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Get started" })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("hint.png") });
+  // It follows the owner across views until Settings is opened.
+  await page.getByRole("button", { name: "Bots", exact: true }).click();
+  await expect(hint(page)).toBeVisible();
+  await hint(page).getByRole("button", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=start$/);
+  await expect(page.getByRole("heading", { name: "Get started", level: 2 })).toBeFocused();
+  // The checklist: each goal lists only the steps it needs.
+  const panel = page.getByRole("region", { name: "Get started" });
   await expect(panel.locator("[data-goal=docs]")).toContainText("Nothing to set up.");
   await expect(panel.locator("[data-goal=docs]")).toHaveAttribute("data-ready", "true");
   await expect(panel.locator("[data-goal=tasks]")).toHaveAttribute("data-ready", "false");
@@ -54,23 +68,104 @@ test("the start panel shows on the first visit, by goal, and dismissal persists"
   await expect(panel.locator("[data-goal=agent] [data-step=bot]")).toContainText("after connect a runtime");
   await expect(panel.locator("[data-goal=agent] [data-step=channel]")).toHaveAttribute("data-state", "blocked");
   await expect(panel.locator("[data-goal=service] [data-step=node]")).toContainText("Node online: done");
-  await page.screenshot({ path: info.outputPath("start-panel.png") });
-  // Dismissed: stored on the server, so a reload does not show it again.
-  await panel.getByRole("button", { name: "Don't show again" }).click();
-  await expect(panel).toBeHidden();
-  expect(st.calls).toContainEqual({ method: "POST", path: "/api/setup/dismissals", body: { id: "start_panel" } });
+  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Owner", level: 2 })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("settings.png"), fullPage: true });
+  // Opening Settings ended the hint for this axe, stored on the server.
+  await expect
+    .poll(() => st.calls)
+    .toContainEqual({ method: "POST", path: "/api/setup/dismissals", body: { id: "start_panel" } });
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
+  await expect(hint(page)).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
-  await expect(page.getByRole("dialog", { name: "What do you want axe for?" })).toBeHidden();
-  // The nav reopens it.
-  await page.getByRole("button", { name: "Get started" }).click();
-  await expect(panel).toBeVisible();
-  await expect(panel.getByRole("button", { name: "Don't show again" })).toBeHidden();
+  await expect(hint(page)).toHaveCount(0);
+  // A step's link goes to where it is set up: the runtime, in Settings.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await panel.locator("[data-goal=tasks]").getByRole("button", { name: "Set up" }).click();
+  await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
+  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
   // A goal's link goes to where it starts.
   await panel.locator("[data-goal=docs]").getByRole("button", { name: "Open the store" }).click();
   await expect(page).toHaveURL(/\/store(\?|$)/);
-  await expect(panel).toBeHidden();
 });
+
+test("hiding the hint ends it", async ({ page }) => {
+  const st = await mockSetup(page);
+  await page.goto("/tasks?server=http://axe.test");
+  await hint(page).getByRole("button", { name: "Hide this hint" }).click();
+  await expect(hint(page)).toHaveCount(0);
+  expect(st.calls).toContainEqual({ method: "POST", path: "/api/setup/dismissals", body: { id: "start_panel" } });
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
+  await expect(hint(page)).toHaveCount(0);
+});
+
+test("a finished checklist never shows the hint", async ({ page }) => {
+  const st = await mockSetup(page);
+  st.done = true;
+  await page.goto("/tasks?server=http://axe.test");
+  await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
+  await expect(page.getByRole("note", { name: "Getting started" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Get started" }).locator("[data-goal=tasks]")).toHaveAttribute("data-ready", "true");
+});
+
+test("old Runtimes links and g u land on Settings' Runtimes section", async ({ page }) => {
+  const st = await mockSetup(page);
+  st.dismissed = ["start_panel"];
+  await page.goto("/runtimes?server=http://axe.test");
+  await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
+  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
+  await page.goto("/?view=runtimes&server=http://axe.test");
+  await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
+  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
+  // Runtimes is no longer in the nav.
+  await expect(page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Runtimes" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
+  await page.keyboard.press("g");
+  await page.keyboard.press("u");
+  await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
+  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
+});
+
+for (const width of [1440, 390]) {
+  test(`settings and the hint at ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockSetup(page);
+    await page.route(/^http:\/\/axe\.test\/api\/owner\/identities$/, (route) =>
+      route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { identities: [] } }),
+    );
+    // One runtime waiting for its first login, for the Runtimes section.
+    await page.route(/^http:\/\/axe\.test\/api\/runtimes$/, (route) =>
+      route.fulfill({
+        headers: { "Access-Control-Allow-Origin": "*" },
+        json: {
+          managed: true,
+          stale: false,
+          report_age_seconds: 3,
+          harnesses: [{ harness: "claude-code", display: "Claude" }],
+          runtimes: [
+            { name: "claude-1", harness: "claude-code", state: "needs_login", pending: true, never_logged_in: true, in_use: 0, logins: [{ method: "device", label: "web sign-in" }] },
+          ],
+        },
+      }),
+    );
+    await page.goto("/tasks?server=http://axe.test");
+    await expect(hint(page)).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`hint-${width}.png`) });
+    await page.goto("/settings?server=http://axe.test");
+    await expect(page.getByRole("region", { name: "Get started" }).locator("[data-goal=tasks]")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Runtimes", exact: true }).getByRole("row").filter({ hasText: "Claude 1" })).toBeVisible();
+    // Nothing overflows the page sideways.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    // The panes scroll on their own: a tall viewport shows every section.
+    await page.setViewportSize({ width, height: width > 600 ? 1300 : 2100 });
+    await page.screenshot({ path: info.outputPath(`settings-${width}.png`) });
+  });
+}
 
 test("a pending task waits for a runtime until one is connected", async ({ page }, info) => {
   const st = await mockSetup(page);
@@ -97,9 +192,9 @@ test("a pending task waits for a runtime until one is connected", async ({ page 
   await page.goto("/tasks/6?server=http://axe.test");
   await expect(page.getByRole("region", { name: "Task detail" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Task detail" }).getByTestId("setup-prompt")).toHaveCount(0);
-  // Its action opens the Runtimes view.
+  // Its action opens Settings' Runtimes section.
   await page.getByRole("region", { name: "Tasks" }).getByRole("button", { name: "Connect a runtime" }).click();
-  await expect(page).toHaveURL(/\/runtimes(\?|$)/);
+  await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
 });
 
 test("routines say their tasks wait while no runtime is connected", async ({ page }) => {
@@ -110,20 +205,4 @@ test("routines say their tasks wait while no runtime is connected", async ({ pag
   st.runtime = { id: "runtime", state: "done" };
   await page.getByRole("button", { name: "Refresh now" }).click();
   await expect(page.getByTestId("setup-prompt")).toHaveCount(0);
-});
-
-test("closing the start panel keeps it closed in this tab until a new one", async ({ page, context }) => {
-  const st = await mockSetup(page);
-  await page.goto("/tasks?server=http://axe.test");
-  const panel = page.getByRole("dialog", { name: "What do you want axe for?" });
-  await panel.getByRole("button", { name: "Close" }).click();
-  await page.reload();
-  await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
-  await expect(panel).toBeHidden();
-  expect(st.calls).toEqual([]);
-  // Not dismissed: a new tab shows it again.
-  const other = await context.newPage();
-  await mockSetup(other);
-  await other.goto("/tasks?server=http://axe.test");
-  await expect(other.getByRole("dialog", { name: "What do you want axe for?" })).toBeVisible();
 });

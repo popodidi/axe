@@ -1,11 +1,12 @@
 ---
 title: "Runtimes from the portal"
-description: "Add a runtime of any tool, install, log in (a method or a provider's key), check, retry and remove runtimes in the web portal's Runtimes view, with no Telegram: web logins through a sealed form or a device link."
+description: "Add a runtime of any tool, install, log in (a method or a provider's key), check, retry and remove runtimes in the Runtimes section of the web portal's Settings, with no Telegram: web logins through a sealed form or a device link."
 ---
 
 Paths in `crates/axe-server/src/` or `web/` unless noted.
 
-**The Runtimes view** (`/runtimes`, `g u`; `components/dashboard/runtimes.tsx`)
+**The Runtimes section of Settings** (`/settings?section=runtimes`, `g u`;
+older `/runtimes` links land there; `components/dashboard/runtimes.tsx`)
 lists every runtime the node reports: its tool, state (working, not logged
 in, waiting for its first login, needs login, out until a time, out of
 credit, failing, CLI not installed, installing CLI), last error and live

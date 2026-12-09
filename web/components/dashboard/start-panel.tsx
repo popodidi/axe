@@ -1,11 +1,7 @@
 "use client";
-import { useState } from "react";
-import { errorText } from "../../lib/portal-write";
 import {
-  dismissStartPanel,
   goalReady,
   goals,
-  startPanelDismissed,
   step,
   stepLabel,
   stepView,
@@ -48,91 +44,63 @@ function StepLine({ s, optional, onOpen }: { s: SetupStep; optional: boolean; on
 }
 
 /**
- * The start panel (design §3.6 item 3, task 2996): choose by goal, not by
- * component. Each goal lists only the steps it needs, with live checkmarks
- * from `/api/setup`. Shown on the first visit until dismissed; the nav's
- * "Get started" opens it again. No wizard: every goal is a link, nothing
- * must be done in order.
+ * The get-started checklist (design §3.6 item 3, task 2996): choose by goal,
+ * not by component. Each goal lists only the steps it needs, with live
+ * checkmarks from `/api/setup`. A section of Settings (task 3031, owner
+ * #8431); the dashboard only hints at it on first onboarding
+ * (`SettingsHint`). No wizard: every goal is a link, nothing must be done in
+ * order.
  */
-export function StartPanel({
-  base,
-  setup,
-  onOpen,
-  onClose,
-  onChanged,
-}: {
-  base: string;
-  setup: Setup;
-  onOpen: (view: string) => void;
-  onClose: () => void;
-  onChanged: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const dismissed = startPanelDismissed(setup);
-  const dismiss = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await dismissStartPanel(base, true);
-      onChanged();
-      onClose();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+export function Checklist({ setup, onOpen }: { setup: Setup; onOpen: (view: string) => void }) {
   return (
-    <section role="dialog" aria-modal="false" aria-labelledby="start-panel-title" className={styles.panel}>
-      <div className={styles.head}>
-        <div>
-          <h2 id="start-panel-title" className={styles.title}>
-            What do you want axe for?
-          </h2>
-          <p className={styles.lede}>Pick a goal: each needs only its own steps. The rest works as it is.</p>
-        </div>
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
-      </div>
-      <ul className={styles.goals}>
-        {goals.map((g) => {
-          const ready = goalReady(setup, g);
-          return (
-            <li key={g.id} className={styles.goal} data-goal={g.id} data-ready={ready}>
-              <span className={styles.goalTitle}>{g.title}</span>
-              {g.steps.length === 0 ? (
-                <span className={styles.steps}>Nothing to set up.</span>
-              ) : (
-                <ul className={styles.steps}>
-                  {g.steps.map((id) => {
-                    const s = step(setup, id);
-                    return s ? (
-                      <StepLine key={id} s={s} optional={!!g.optional?.includes(id)} onOpen={onOpen} />
-                    ) : null;
-                  })}
-                </ul>
-              )}
-              <span>
-                <Button variant="link" onClick={() => onOpen(g.view)}>
-                  {g.action}
-                </Button>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      <div className={styles.foot}>
-        {!dismissed && (
-          <Button disabled={busy} onClick={dismiss}>
-            Don&apos;t show again
-          </Button>
-        )}
-        <span className={styles.lede}>Get started in the nav opens this again.</span>
-      </div>
-      {error && <Alert>{error}</Alert>}
-    </section>
+    <ul className={styles.goals}>
+      {goals.map((g) => {
+        const ready = goalReady(setup, g);
+        return (
+          <li key={g.id} className={styles.goal} data-goal={g.id} data-ready={ready}>
+            <span className={styles.goalTitle}>{g.title}</span>
+            {g.steps.length === 0 ? (
+              <span className={styles.steps}>Nothing to set up.</span>
+            ) : (
+              <ul className={styles.steps}>
+                {g.steps.map((id) => {
+                  const s = step(setup, id);
+                  return s ? (
+                    <StepLine key={id} s={s} optional={!!g.optional?.includes(id)} onOpen={onOpen} />
+                  ) : null;
+                })}
+              </ul>
+            )}
+            <span>
+              <Button variant="link" onClick={() => onOpen(g.view)}>
+                {g.action}
+              </Button>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/**
+ * First onboarding only (task 3031): one quiet line pointing to Settings,
+ * where the checklist is. Gone once Settings was opened or the hint closed
+ * (`settingsHintShown`).
+ */
+export function SettingsHint({ onOpen, onDismiss }: { onOpen: () => void; onDismiss: () => void }) {
+  return (
+    <p className={styles.hint} role="note" aria-label="Getting started">
+      <span>New here? The get-started checklist is in</span>
+      <Button variant="link" onClick={onOpen}>
+        Settings
+      </Button>
+      <Button variant="ghost" size="sm" icon aria-label="Hide this hint" title="Hide this hint" onClick={onDismiss}>
+        <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.close}>
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      </Button>
+    </p>
   );
 }
 

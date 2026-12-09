@@ -8,7 +8,7 @@ description: "The server, CLI, node and dashboard, and how the node selects, run
 | Server | Sole owner of the database; HTTP API, change stream, routine and schedule ticks, Telegram gateway | `server.rs`, `db.rs` |
 | CLI | HTTP client; rides out a server restart by retrying with one request id per write, so a write is applied once | `cli.rs`, `client.rs` |
 | Node | Holds a lease on the server, claims ready work, supervises agent processes, relays their logs | `dispatch.rs`, `remote.rs`, `agent_proc.rs` |
-| Dashboard | Next.js UI over the GET API, read-only but for the control plane: runtimes ([runtimes from the portal](../guides/runtimes-from-the-portal.md)), bots and their Telegram channels ([bots from the portal](../guides/bots-from-the-portal.md)), and the setup checklist with its start panel ([what to set up next](../guides/progressive-setup.md)); a browser's visible tabs share one change stream, hidden tabs hold none and catch up when shown | `web/`, `web/lib/shared-stream.ts` |
+| Dashboard | Next.js UI over the GET API, read-only but for the control plane: runtimes ([runtimes from the portal](../guides/runtimes-from-the-portal.md)), bots and their Telegram channels ([bots from the portal](../guides/bots-from-the-portal.md)), and the setup checklist in Settings ([what to set up next](../guides/progressive-setup.md)); a browser's visible tabs share one change stream, hidden tabs hold none and catch up when shown | `web/`, `web/lib/shared-stream.ts` |
 
 Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-node/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
 

@@ -57,6 +57,7 @@ export const goals: Goal[] = [
 /** Where each step is acted on. */
 export const stepView: Record<StepId, string> = {
   node: "node",
+  // Settings' Runtimes section (lib/route.ts `movedViews`).
   runtime: "runtimes",
   bot: "bots",
   channel: "bots",
@@ -77,8 +78,20 @@ export function runtimeMissing(s: Setup | null | undefined): SetupStep | null {
   return r && r.state !== "done" ? r : null;
 }
 
-/** The start panel shows by itself until the owner dismisses it. */
-export const startPanelDismissed = (s: Setup) => s.dismissed.includes("start_panel");
+/** Whether a step of the checklist is still open. */
+export const checklistIncomplete = (s: Setup) => s.steps.some((x) => x.state !== "done");
+
+/** localStorage key: this browser opened Settings or hid the hint (a
+ * fallback for when the server write fails). */
+export const HINT_SEEN = "axe.settingsHint.seen";
+
+/** The dashboard's first-onboarding hint to Settings (task 3031): while the
+ * checklist is open, until the owner opens Settings or hides the hint. Both
+ * record the server's `start_panel` dismissal (the former start panel's, so
+ * an owner who dismissed that never sees the hint), and this browser's
+ * `HINT_SEEN`. */
+export const settingsHintShown = (s: Setup, seenHere: boolean) =>
+  !seenHere && checklistIncomplete(s) && !s.dismissed.includes("start_panel");
 
 /** How often the checklist is read again: runtime logins finish on the node,
  * which the change stream does not carry. */
@@ -103,11 +116,14 @@ export function useSetup(base: string, revision: number) {
   );
 }
 
-/** Dismisses the start panel (`dismiss`), or shows it by itself again. */
-export function dismissStartPanel(base: string, dismiss: boolean) {
-  return dismiss
-    ? portalWrite<Setup>(base, "POST", "/api/setup/dismissals", { id: "start_panel" })
-    : portalWrite<Setup>(base, "DELETE", "/api/setup/dismissals/start_panel");
+/** Records that the owner saw Settings (or hid the hint): the hint stops. */
+export function settingsHintSeen(base: string) {
+  try {
+    localStorage.setItem(HINT_SEEN, "1");
+  } catch {
+    /* Storage off: the server's dismissal alone. */
+  }
+  return portalWrite<Setup>(base, "POST", "/api/setup/dismissals", { id: "start_panel" });
 }
 
 /** The prompt where work waits for a runtime: what is wrong, in a few words. */

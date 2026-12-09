@@ -1,9 +1,10 @@
 # axe web dashboard
 
 Next.js / TypeScript dashboard for an axe server: Tasks, Routines,
-Services, Bots, Goals, Store, Stats, Cost, Node, Runtimes and Settings views
+Services, Bots, Goals, Store, Stats, Cost, Node and Settings (get-started
+checklist, Runtimes, Owner) views
 over the server's GET API. All data stays in the server and the browser keeps
-no token; its only writes are the Runtimes view's actions, New bot, a bot's
+no token; its only writes are the Runtimes section's actions, New bot, a bot's
 Settings tab (basics and Telegram channel) and Settings → Owner, sent as the
 server's portal writes (`portal_write` in `crates/axe-server/src/server.rs`). The
 Store view and store previews read private blobs and docs through a
@@ -57,7 +58,8 @@ regenerate it from the repository root with
 | Views | `components/dashboard/` (`routines`, `services`, `bots`, `goals`, `stats`, `cost`) |
 | List/detail grammar: side pane header, state badge, field grid, sections, list empty state | `components/dashboard/side-pane.tsx` |
 | Services page model (state, uptime, per node) | `lib/services.ts` |
-| Runtimes view: state, last error and the /runtimes actions (Add, Install, Log in through a sealed form or device link, Check, Retry, Remove) | `components/dashboard/runtimes.tsx`, `lib/runtimes.ts` |
+| Settings → Runtimes: state, last error and the /runtimes actions (Add, Install, Log in through a sealed form or device link, Check, Retry, Remove) | `components/dashboard/runtimes.tsx`, `lib/runtimes.ts` |
+| Get started checklist (Settings), the first-onboarding hint to Settings and the setup prompts where something is missing | `components/dashboard/start-panel.tsx`, `settings.tsx`, `lib/setup.ts` |
 | New bot, a bot's Settings tab (basics, Telegram card with pairing link and QR), list badge, Settings → Owner | `components/dashboard/new-bot.tsx`, `bot-settings.tsx`, `settings.tsx`, `lib/channels.ts`, `lib/portal-write.ts`, `components/ui/qr-code.tsx` |
 | Run page: trace with event times, conversation replay and the details rail | `components/dashboard/run-log.tsx`, `lib/run-log.ts`, `lib/transcript/` (one parser per harness; `index.ts` picks by the run's harness), `lib/run-meta.ts` |
 | Node view: ranges, run kinds, time-series chart | `lib/node.ts`, `components/dashboard/node.tsx`, `node-chart.tsx` |

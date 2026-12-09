@@ -1,7 +1,8 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { choose, mockDesk } from "./fixtures";
 
-// The Runtimes view (task 2993): the node's runtimes with state and last
+// The Runtimes section of Settings (task 2993; its own view until task
+// 3031): the node's runtimes with state and last
 // error, and their management as portal writes: Add, Log in through the web
 // (`"via": "web"`: a sealed form link whose reply is pasted back, or a
 // device link and code), Retry and Remove. Synthetic fixtures only.
@@ -142,9 +143,9 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await mockDesk(page);
     const calls = await mockRuntimes(page);
     await page.goto("/?server=http://axe.test");
-    await page.getByRole("button", { name: "Runtimes", exact: true }).click();
-    await expect(page).toHaveURL(/\/runtimes(\/|\?|$)/);
-    await expect(page.getByRole("heading", { name: "Runtimes", level: 1 })).toBeVisible();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page).toHaveURL(/\/settings(\/|\?|$)/);
+    await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeVisible();
     await expect(page.getByText("SHA256:ab12cd34")).toBeVisible();
     const table = page.getByRole("region", { name: "Runtimes", exact: true });
     const row = (name: string) => table.getByRole("row").filter({ hasText: name });
@@ -242,7 +243,7 @@ for (const width of [1440, 390]) {
     await mockDesk(page);
     const calls = await mockRuntimes(page);
     await page.goto("/?server=http://axe.test");
-    await page.getByRole("button", { name: "Runtimes", exact: true }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     const table = page.getByRole("region", { name: "Runtimes", exact: true });
     const row = (name: string) => table.getByRole("row").filter({ hasText: name });
     const adder = page.getByRole("group", { name: "Add runtime" });
@@ -317,7 +318,7 @@ test("runtimes add abandoned by leaving the view", async ({ page }) => {
   await mockDesk(page);
   const calls = await mockRuntimes(page);
   await page.goto("/?server=http://axe.test");
-  await page.getByRole("button", { name: "Runtimes", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const adder = page.getByRole("group", { name: "Add runtime" });
   await choose(adder.getByLabel("Tool to add"), "codex");
   await adder.getByRole("button", { name: "Add Codex" }).click();

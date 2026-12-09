@@ -12,7 +12,21 @@ import { costFilters } from "./cost";
 // view's own and the `shared` ones, so another view's state or an unknown
 // parameter is dropped (`routeUrl`), and switching views starts the target
 // view clean (`navigate`).
-export const views = ["tasks", "routines", "services", "bots", "goals", "store", "stats", "cost", "attention", "node", "runtimes", "settings"];
+export const views = ["tasks", "routines", "services", "bots", "goals", "store", "stats", "cost", "attention", "node", "settings"];
+// Former views that are now a section of another (task 3031: Runtimes moved
+// into Settings): their path, `?view=` and `navigate({ view })` land there.
+const movedViews: Record<string, { view: string; section: string }> = {
+  runtimes: { view: "settings", section: "runtimes" },
+};
+/** `p` with a moved view (`view=runtimes`) as the view and section it moved to. */
+function unmove(p: URLSearchParams): URLSearchParams {
+  const moved = movedViews[p.get("view") || ""];
+  if (moved) {
+    p.set("view", moved.view);
+    p.set("section", moved.section);
+  }
+  return p;
+}
 // The parameter a view's path segment names: its list item, or a task.
 export const pathParams: Record<string, string> = {
   tasks: "task",
@@ -41,8 +55,8 @@ export const viewParams: Record<string, string[]> = {
   cost: [...scroll, "days", "start", "end", "breakdown", ...costFilters.map((f) => f.param)],
   attention: [...scroll, "days", "start", "end", "abot"],
   node: [...scroll, "range"],
-  runtimes: [...scroll],
-  settings: [...scroll],
+  // `section` scrolls to one of its sections (`runtimes`, `start`).
+  settings: [...scroll, "section"],
 };
 type Loc = { pathname: string; search: string };
 const here = (): Loc =>
@@ -68,6 +82,11 @@ const viewOf = (p: URLSearchParams) =>
 export function routeParams(loc: Loc = here()): URLSearchParams {
   const p = new URLSearchParams(loc.search);
   const [first, item] = loc.pathname.split("/").filter(Boolean).map(decode);
+  if (first && movedViews[first]) {
+    p.set("view", first);
+    return unmove(p);
+  }
+  unmove(p);
   if (first && views.includes(first)) {
     p.set("view", first);
     const param = pathParams[first];
@@ -98,6 +117,8 @@ export function navigate(
   p: URLSearchParams,
   patch: Record<string, string | null>,
 ): URLSearchParams {
+  const moved = patch.view ? movedViews[patch.view] : undefined;
+  if (moved) patch = { ...patch, ...moved };
   const q =
     patch.view && patch.view !== viewOf(p)
       ? new URLSearchParams([...p].filter(([k]) => shared.includes(k)))
@@ -114,7 +135,7 @@ export function navigate(
 export function canonical(loc: Loc = here()): string | null {
   const p = routeParams(loc);
   const first = loc.pathname.split("/").filter(Boolean)[0];
-  if (!views.includes(first || "") && p.get("view") === "tasks" && !p.has("state"))
+  if (!views.includes(first || "") && !movedViews[first || ""] && p.get("view") === "tasks" && !p.has("state"))
     p.set("state", "active");
   const url = routeUrl(p);
   return url === loc.pathname + loc.search ? null : url;

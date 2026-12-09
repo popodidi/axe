@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { goalReady, goals, runtimeMissing, runtimeWaitAction, runtimeWaitText, startPanelDismissed, type Setup } from "./setup";
+import { goalReady, goals, runtimeMissing, runtimeWaitAction, runtimeWaitText, settingsHintShown, type Setup } from "./setup";
 
 const fresh: Setup = {
   steps: [
@@ -41,8 +41,13 @@ describe("progressive setup", () => {
     expect(runtimeMissing(null)).toBeNull();
   });
 
-  it("reads the start panel dismissal", () => {
-    expect(startPanelDismissed(fresh)).toBe(false);
-    expect(startPanelDismissed({ ...fresh, dismissed: ["start_panel"] })).toBe(true);
+  it("hints at Settings only on first onboarding", () => {
+    expect(settingsHintShown(fresh, false)).toBe(true);
+    // Settings opened (or the hint hidden): on the server, or in this browser.
+    expect(settingsHintShown({ ...fresh, dismissed: ["start_panel"] }, false)).toBe(false);
+    expect(settingsHintShown(fresh, true)).toBe(false);
+    // Nothing left to set up.
+    const done = { ...fresh, steps: fresh.steps.map((s) => ({ ...s, state: "done" as const })) };
+    expect(settingsHintShown(done, false)).toBe(false);
   });
 });

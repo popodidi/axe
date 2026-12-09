@@ -33,6 +33,14 @@ describe("route", () => {
     expect(canonical(at("/"))).toBe("/tasks?state=active");
     expect(canonical(at("/bots?bot=cos"))).toBe("/bots/cos");
   });
+  it("lands the former Runtimes view on its Settings section (task 3031)", () => {
+    expect(canonical(at("/runtimes"))).toBe("/settings?section=runtimes");
+    expect(canonical(at("/runtimes?server=http://x"))).toBe("/settings?server=http%3A%2F%2Fx&section=runtimes");
+    expect(canonical(at("/?view=runtimes"))).toBe("/settings?section=runtimes");
+    expect(canonical(at("/settings?section=runtimes"))).toBeNull();
+    const q = navigate(routeParams(at("/bots/cos?tab=settings")), { view: "runtimes", bot: null });
+    expect(routeUrl(q)).toBe("/settings?section=runtimes");
+  });
   it("leaves a canonical URL alone", () => {
     for (const u of ["/tasks", "/tasks/12?tab=runs", "/bots/tn-cos", "/cost?days=30"])
       expect(canonical(at(u))).toBeNull();

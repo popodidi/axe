@@ -241,7 +241,15 @@ function LoginPanel({
  * `inline`: the same actions without the view's header, as a step inside
  * another surface (the New Bot dialog, progressive setup, task 2996).
  */
-export function Runtimes({ base, inline = false }: { base: string; inline?: boolean }) {
+export function Runtimes({
+  base,
+  inline = false,
+}: {
+  base: string;
+  /** Only the add control and the table (the New bot form); otherwise the
+   * Runtimes section of Settings (task 3031). */
+  inline?: boolean;
+}) {
   const { state, reload } = useRuntimes(base);
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -353,9 +361,9 @@ export function Runtimes({ base, inline = false }: { base: string; inline?: bool
       <Panel aria-label="Runtimes scope" className={stats.header}>
         <div className={stats.titleRow}>
           <div>
-            <h1 id="list-heading" tabIndex={-1} className={stats.title}>
+            <h2 id="settings-runtimes" tabIndex={-1}>
               Runtimes
-            </h1>
+            </h2>
             <p className={stats.lede}>
               The logins the node runs tasks and bots on. Secrets go through a sealed form encrypted to the node&apos;s
               key

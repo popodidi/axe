@@ -305,11 +305,11 @@ test("new bot with no runtime ready has the runtime step inline", async ({ page 
   await choose(dialog.getByLabel("Runtime", { exact: true }), "codex-1");
   await expect(dialog.getByLabel("Runtime", { exact: true })).toContainText("Codex 1 (not ready)");
   // The runtime step is inline (progressive setup, task 2996): the same
-  // add and log-in actions as the Runtimes view.
+  // add and log-in actions as Settings → Runtimes.
   const step = dialog.getByRole("region", { name: "Connect a runtime" });
   await expect(step.getByRole("button", { name: /^Add Claude/ })).toBeVisible();
   await expect(step.locator("[data-runtime=codex-1]")).toContainText("needs login");
   await step.getByRole("button", { name: "Open Runtimes" }).click();
-  await expect(page).toHaveURL(/\/runtimes(\?|$)/);
-  await expect(page.getByRole("heading", { name: "Runtimes", level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
+  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
 });

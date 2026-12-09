@@ -36,10 +36,10 @@ node](split-server-and-node.md).
 
 ## 3. Open the portal
 
-Open http://127.0.0.1:8790. The **Get started** panel asks what you want
+Open http://127.0.0.1:8790. On a fresh install a quiet line above the view
+points to **Settings**, whose **Get started** checklist asks what you want
 axe for and lists only the steps that goal needs, with live checkmarks.
-Nothing is required in order; close the panel and **Get started** in the
-nav opens it again ([What to set up next](../guides/progressive-setup.md)).
+Nothing is required in order ([What to set up next](../guides/progressive-setup.md)).
 
 | Goal | Needs | Section |
 |---|---|---|
