@@ -18,7 +18,12 @@
 //!   its `memory.current` less `inactive_file` (the working set);
 //! - load: the 1, 5 and 15 minute averages of `/proc/loadavg`;
 //! - disk: free (`f_bavail`) and total of the filesystem holding the run
-//!   workspaces (`Config::run_root`, or its nearest existing parent).
+//!   workspaces (`Config::run_root`, or its nearest existing parent);
+//! - network: bytes per second received and sent since the previous sample
+//!   on the interfaces of the default route (`/proc/net/route`, counters
+//!   from `/proc/net/dev`): the host's traffic to and from its network, all
+//!   processes, not only axe; the first sample has none. In a container
+//!   these are the container's own interfaces.
 //!
 //! Each sample also names the node binary's version (`axe --version` of the
 //! running node) and the version of the `axe` CLI on the node host, which
@@ -35,7 +40,8 @@
 //! Server side: [`record`] stores each sample in `node_samples` (the server's
 //! receive time, so node clock skew cannot reorder history) and recomputes its
 //! `rollup_seconds` bucket in `node_rollups` (avg/max) from the raw rows, so a
-//! rollup is current as soon as its samples arrive. [`prune`] drops raw rows
+//! rollup is current as soon as its samples arrive (network in
+//! `node_net_rollups`, so an older binary's `node_rollups` insert still fits). [`prune`] drops raw rows
 //! past `raw_retention_hours` and rollups past `rollup_retention_days`; the
 //! server's housekeeping loop runs it every `prune_seconds`. [`query`] serves
 //! the web Node view: short ranges read raw samples, long ones rollups
@@ -50,7 +56,8 @@ use serde::{Deserialize, Serialize};
 use crate::admission::{self, CpuTimes, Memory};
 use crate::config::NodeMetrics as Cfg;
 
-/// Schema v24: additive tables only.
+/// Schema v24: additive tables only; v38 adds the network columns
+/// (`net_rx`, `net_tx`, [`migrate`]) and `node_net_rollups`.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS node_samples (
  at INTEGER PRIMARY KEY, node TEXT NOT NULL,
@@ -58,7 +65,11 @@ CREATE TABLE IF NOT EXISTS node_samples (
  load1 REAL, load5 REAL, load15 REAL, disk_free INTEGER, disk_total INTEGER,
  runs_task INTEGER NOT NULL, runs_bot INTEGER NOT NULL,
  runs_service INTEGER NOT NULL, runs_scheduled INTEGER NOT NULL,
- sample TEXT NOT NULL
+ sample TEXT NOT NULL, net_rx REAL, net_tx REAL
+);
+CREATE TABLE IF NOT EXISTS node_net_rollups (
+ bucket INTEGER PRIMARY KEY,
+ rx_avg REAL, rx_max REAL, tx_avg REAL, tx_max REAL
 );
 CREATE TABLE IF NOT EXISTS node_rollups (
  bucket INTEGER PRIMARY KEY, n INTEGER NOT NULL,
@@ -69,6 +80,23 @@ CREATE TABLE IF NOT EXISTS node_rollups (
  scheduled_avg REAL NOT NULL, scheduled_max REAL NOT NULL
 );
 ";
+
+/// v38: the network columns on a `node_samples` from v24-v37 (the table
+/// itself and `node_net_rollups` come from [`SCHEMA`]).
+pub fn migrate(conn: &Connection) -> Result<()> {
+    let has: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('node_samples') WHERE name='net_rx')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        conn.execute_batch(
+            "ALTER TABLE node_samples ADD COLUMN net_rx REAL;
+             ALTER TABLE node_samples ADD COLUMN net_tx REAL;",
+        )?;
+    }
+    Ok(())
+}
 
 /// Most names one run kind may list in a sample; the rest fold into `other`.
 const MAX_NAMES: usize = 64;
@@ -167,6 +195,13 @@ pub struct Sample {
     /// `axe --version` of the CLI on the node host; null when not found.
     #[serde(default)]
     pub cli_version: Option<String>,
+    /// Bytes per second received on the default route's interfaces since
+    /// the previous sample; null on the first and from an older node.
+    #[serde(default)]
+    pub net_rx_bytes_per_second: Option<f64>,
+    /// Bytes per second sent, as `net_rx_bytes_per_second`.
+    #[serde(default)]
+    pub net_tx_bytes_per_second: Option<f64>,
 }
 
 /// Raw host readings for one sample; `None` where the read failed.
@@ -181,7 +216,9 @@ pub struct Readings {
     pub host_cores: Option<u32>,
     /// Limits on the node's own cgroup path.
     pub cgroup: Cgroup,
-    /// When the readings were taken, for the cgroup CPU window.
+    /// Received and sent byte counters of the default route's interfaces.
+    pub net: Option<(u64, u64)>,
+    /// When the readings were taken, for the cgroup CPU and network windows.
     pub at: Option<std::time::Instant>,
 }
 
@@ -210,6 +247,8 @@ pub struct Sampler {
     prev_cpu: Option<CpuTimes>,
     /// The cgroup CPU usage and when it was read.
     prev_cg: Option<(u64, std::time::Instant)>,
+    /// The network counters and when they were read.
+    prev_net: Option<((u64, u64), std::time::Instant)>,
     cli: Option<(std::time::Instant, Option<String>)>,
 }
 
@@ -219,6 +258,7 @@ impl Sampler {
             disk_path,
             prev_cpu: None,
             prev_cg: None,
+            prev_net: None,
             cli: None,
         }
     }
@@ -270,6 +310,16 @@ impl Sampler {
             }
         };
         self.prev_cg = cg.cpu_usage_usec.zip(r.at);
+        // A counter that went down (an interface reset or replaced) has no rate.
+        let (net_rx, net_tx) = match (self.prev_net, r.net, r.at) {
+            (Some(((rx0, tx0), t0)), Some((rx1, tx1)), Some(t1)) if t1 > t0 => {
+                let secs = t1.duration_since(t0).as_secs_f64();
+                let rate = |a: u64, b: u64| (b >= a).then(|| (b - a) as f64 / secs);
+                (rate(rx0, rx1), rate(tx0, tx1))
+            }
+            _ => (None, None),
+        };
+        self.prev_net = r.net.zip(r.at);
         let cpu_percent = match cg.cpu_limit_cores {
             Some(limit) => cpu_used_cores.map(|u| 100.0 * u / limit),
             None => busy,
@@ -299,6 +349,8 @@ impl Sampler {
             runs,
             node_version: Some(env!("AXE_VERSION").to_string()),
             cli_version: None,
+            net_rx_bytes_per_second: net_rx,
+            net_tx_bytes_per_second: net_tx,
         }
     }
 }
@@ -342,8 +394,54 @@ pub fn read_host(disk_path: &Path) -> Readings {
         disk: disk_stats(disk_path).ok(),
         host_cores: host_cores(),
         cgroup: read_cgroup(),
+        net: read("/proc/net/route").zip(read("/proc/net/dev")).and_then(|(route, dev)| {
+            net_counters(&default_interfaces(&route), &dev)
+        }),
         at: Some(std::time::Instant::now()),
     }
+}
+
+/// The interfaces with a default route (destination `00000000`) in a
+/// `/proc/net/route`, each once.
+pub fn default_interfaces(route: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in route.lines().skip(1) {
+        let mut it = line.split_whitespace();
+        let (Some(iface), Some(dest)) = (it.next(), it.next()) else {
+            continue;
+        };
+        if dest == "00000000" && !out.iter().any(|i| i == iface) {
+            out.push(iface.to_string());
+        }
+    }
+    out
+}
+
+/// Received and sent bytes of `ifaces` summed from a `/proc/net/dev`;
+/// `None` when none of them is listed.
+pub fn net_counters(ifaces: &[String], dev: &str) -> Option<(u64, u64)> {
+    let mut found = false;
+    let (mut rx, mut tx) = (0u64, 0u64);
+    for line in dev.lines().skip(2) {
+        let Some((name, rest)) = line.split_once(':') else {
+            continue;
+        };
+        if !ifaces.iter().any(|i| i == name.trim()) {
+            continue;
+        }
+        // rx: bytes packets errs drop fifo frame compressed multicast; tx: bytes ...
+        let f: Vec<u64> = rest
+            .split_whitespace()
+            .filter_map(|v| v.parse().ok())
+            .collect();
+        if f.len() < 16 {
+            continue;
+        }
+        found = true;
+        rx = rx.saturating_add(f[0]);
+        tx = tx.saturating_add(f[8]);
+    }
+    found.then_some((rx, tx))
 }
 
 /// Online CPUs (`sysconf(_SC_NPROCESSORS_ONLN)`).
@@ -479,6 +577,8 @@ pub fn record(conn: &Connection, node: &str, at: i64, s: Sample, cfg: &Cfg) -> R
         load1: finite(s.load1),
         load5: finite(s.load5),
         load15: finite(s.load15),
+        net_rx_bytes_per_second: finite(s.net_rx_bytes_per_second),
+        net_tx_bytes_per_second: finite(s.net_tx_bytes_per_second),
         runs: s.runs.bounded(),
         ..s
     };
@@ -498,8 +598,9 @@ pub fn record(conn: &Connection, node: &str, at: i64, s: Sample, cfg: &Cfg) -> R
     let tx = conn.unchecked_transaction()?;
     tx.execute(
         "INSERT OR REPLACE INTO node_samples (at, node, cpu, mem_used, mem_total, load1, load5,
-         load15, disk_free, disk_total, runs_task, runs_bot, runs_service, runs_scheduled, sample)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+         load15, disk_free, disk_total, runs_task, runs_bot, runs_service, runs_scheduled, sample,
+         net_rx, net_tx)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
         params![
             at,
             node,
@@ -516,6 +617,8 @@ pub fn record(conn: &Connection, node: &str, at: i64, s: Sample, cfg: &Cfg) -> R
             service,
             scheduled,
             serde_json::to_string(&s)?,
+            s.net_rx_bytes_per_second,
+            s.net_tx_bytes_per_second,
         ],
     )?;
     let width = cfg.rollup_seconds.max(1) as i64;
@@ -536,6 +639,12 @@ pub fn rollup(conn: &Connection, start: i64, width: i64) -> Result<()> {
          FROM node_samples WHERE at >= ?1 AND at < ?1 + ?2 HAVING count(*) > 0",
         params![start, width],
     )?;
+    conn.execute(
+        "INSERT OR REPLACE INTO node_net_rollups
+         SELECT ?1, avg(net_rx), max(net_rx), avg(net_tx), max(net_tx)
+         FROM node_samples WHERE at >= ?1 AND at < ?1 + ?2 HAVING count(*) > 0",
+        params![start, width],
+    )?;
     Ok(())
 }
 
@@ -546,10 +655,9 @@ pub fn prune(conn: &Connection, now: i64, cfg: &Cfg) -> Result<(usize, usize)> {
         "DELETE FROM node_samples WHERE at < ?1",
         [now - cfg.raw_retention_hours as i64 * 3600],
     )?;
-    let rolled = conn.execute(
-        "DELETE FROM node_rollups WHERE bucket < ?1",
-        [now - cfg.rollup_retention_days as i64 * 86400],
-    )?;
+    let cut = now - cfg.rollup_retention_days as i64 * 86400;
+    let rolled = conn.execute("DELETE FROM node_rollups WHERE bucket < ?1", [cut])?;
+    conn.execute("DELETE FROM node_net_rollups WHERE bucket < ?1", [cut])?;
     Ok((raw, rolled))
 }
 
@@ -609,6 +717,12 @@ pub struct Point {
     pub service_max: f64,
     pub scheduled_avg: f64,
     pub scheduled_max: f64,
+    /// Network bytes per second received (average and peak sample) and
+    /// sent; null where no sample had them.
+    pub net_rx_avg: Option<f64>,
+    pub net_rx_max: Option<f64>,
+    pub net_tx_avg: Option<f64>,
+    pub net_tx_max: Option<f64>,
 }
 
 /// `GET /api/node/metrics`.
@@ -679,7 +793,8 @@ pub fn query(conn: &Connection, range: &str, now: i64, cfg: &Cfg) -> Result<Seri
             "SELECT (at / ?3) * ?3 AS b, count(*), avg(cpu), max(cpu), avg(mem_used), max(mem_used),
               max(mem_total), avg(load1), max(load1), min(disk_free),
               avg(runs_task), max(runs_task), avg(runs_bot), max(runs_bot),
-              avg(runs_service), max(runs_service), avg(runs_scheduled), max(runs_scheduled)
+              avg(runs_service), max(runs_service), avg(runs_scheduled), max(runs_scheduled),
+              avg(net_rx), max(net_rx), avg(net_tx), max(net_tx)
              FROM node_samples WHERE at >= ?1 AND at < ?2 GROUP BY b ORDER BY b"
         }
         // Averages weighted by each bucket's sample count.
@@ -692,8 +807,11 @@ pub fn query(conn: &Connection, range: &str, now: i64, cfg: &Cfg) -> Result<Seri
               min(disk_free_min),
               sum(task_avg * n) / sum(n), max(task_max), sum(bot_avg * n) / sum(n), max(bot_max),
               sum(service_avg * n) / sum(n), max(service_max),
-              sum(scheduled_avg * n) / sum(n), max(scheduled_max)
-             FROM node_rollups WHERE bucket >= ?1 AND bucket < ?2 GROUP BY b ORDER BY b"
+              sum(scheduled_avg * n) / sum(n), max(scheduled_max),
+              sum(rx_avg * n) / sum(CASE WHEN rx_avg IS NOT NULL THEN n END), max(rx_max),
+              sum(tx_avg * n) / sum(CASE WHEN tx_avg IS NOT NULL THEN n END), max(tx_max)
+             FROM node_rollups LEFT JOIN node_net_rollups USING (bucket)
+             WHERE bucket >= ?1 AND bucket < ?2 GROUP BY b ORDER BY b"
         }
     };
     let mut stmt = conn.prepare(sql)?;
@@ -718,6 +836,10 @@ pub fn query(conn: &Connection, range: &str, now: i64, cfg: &Cfg) -> Result<Seri
                 service_max: r.get(15)?,
                 scheduled_avg: r.get(16)?,
                 scheduled_max: r.get(17)?,
+                net_rx_avg: r.get(18)?,
+                net_rx_max: r.get(19)?,
+                net_tx_avg: r.get(20)?,
+                net_tx_max: r.get(21)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -897,6 +1019,47 @@ mod tests {
     }
 
     #[test]
+    fn network_rates_come_from_the_default_route_counters() {
+        let route = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+            ens4\t00000000\t0100800A\t0003\t0\t0\t100\t00000000\t0\t0\t0\n\
+            ens4\t0100800A\t00000000\t0005\t0\t0\t100\tFFFFFFFF\t0\t0\t0\n\
+            docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n";
+        assert_eq!(default_interfaces(route), ["ens4"]);
+        let dev = "Inter-|   Receive                                                |  Transmit\n \
+            face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n    \
+            lo: 9000 10 0 0 0 0 0 0 9000 10 0 0 0 0 0 0\n  \
+            ens4: 123456 100 0 0 0 0 0 0 7890 50 0 0 0 0 0 0\n\
+            docker0: 1 1 0 0 0 0 0 0 2 2 0 0 0 0 0 0\n";
+        assert_eq!(net_counters(&["ens4".into()], dev), Some((123456, 7890)));
+        assert_eq!(net_counters(&["eth0".into()], dev), None);
+        assert_eq!(net_counters(&[], dev), None);
+
+        let mut s = Sampler::new("/".into());
+        let t0 = std::time::Instant::now();
+        let r = |rx: u64, tx: u64, secs: u64| Readings {
+            net: Some((rx, tx)),
+            at: Some(t0 + std::time::Duration::from_secs(secs)),
+            ..Readings::default()
+        };
+        let first = s.build(r(1000, 500, 0), Runs::default());
+        assert_eq!(
+            (first.net_rx_bytes_per_second, first.net_tx_bytes_per_second),
+            (None, None)
+        );
+        let second = s.build(r(31_000, 2_000, 15), Runs::default());
+        assert_eq!(
+            (second.net_rx_bytes_per_second, second.net_tx_bytes_per_second),
+            (Some(2000.0), Some(100.0))
+        );
+        // A counter that went down has no rate; the next one counts from it.
+        let reset = s.build(r(10, 2_150, 30), Runs::default());
+        assert_eq!(
+            (reset.net_rx_bytes_per_second, reset.net_tx_bytes_per_second),
+            (None, Some(10.0))
+        );
+    }
+
+    #[test]
     fn cgroup_files_parse() {
         assert_eq!(
             parse_self_cgroup("0::/kubepods/burstable/pod1/abc\n").as_deref(),
@@ -978,6 +1141,53 @@ mod tests {
         assert_eq!(next, 1);
         let last = latest(&c).unwrap().unwrap();
         assert_eq!((last.at, last.cpu_percent), (t0 + 300, Some(50.0)));
+    }
+
+    #[test]
+    fn network_rates_roll_up_and_query() {
+        let c = db();
+        let cfg = cfg();
+        let t0 = 1_800_000_000;
+        let net = |rx: Option<f64>, tx: Option<f64>| Sample {
+            net_rx_bytes_per_second: rx,
+            net_tx_bytes_per_second: tx,
+            ..sample(10.0, 1)
+        };
+        record(&c, "n1", t0, net(Some(100.0), Some(10.0)), &cfg).unwrap();
+        record(&c, "n1", t0 + 15, net(Some(300.0), Some(f64::NAN)), &cfg).unwrap();
+        // An older node: no network.
+        record(&c, "n1", t0 + 30, net(None, None), &cfg).unwrap();
+        let row: (f64, f64, f64, f64) = c
+            .query_row(
+                "SELECT rx_avg, rx_max, tx_avg, tx_max FROM node_net_rollups WHERE bucket=?1",
+                [t0],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (200.0, 300.0, 10.0, 10.0));
+        let now = t0 + 60;
+        let h = query(&c, "1h", now, &cfg).unwrap();
+        let p = |t: i64| h.points.iter().find(|p| p.t == t).unwrap();
+        assert_eq!((p(t0).net_rx_avg, p(t0).net_tx_max), (Some(100.0), Some(10.0)));
+        assert_eq!((p(t0 + 15).net_rx_avg, p(t0 + 15).net_tx_avg), (Some(300.0), None));
+        assert_eq!(p(t0 + 30).net_rx_avg, None);
+        let day = query(&c, "24h", now, &cfg).unwrap();
+        let b = day.points.iter().find(|p| p.t == t0).unwrap();
+        // Weighted by the samples that had a value.
+        assert_eq!((b.net_rx_avg, b.net_rx_max), (Some(200.0), Some(300.0)));
+        assert_eq!((b.net_tx_avg, b.net_tx_max), (Some(10.0), Some(10.0)));
+        // A bucket rolled up by an older binary has no network row.
+        c.execute("DELETE FROM node_net_rollups", []).unwrap();
+        let day = query(&c, "24h", now, &cfg).unwrap();
+        let b = day.points.iter().find(|p| p.t == t0).unwrap();
+        assert_eq!((b.n, b.net_rx_avg), (3, None));
+        // Pruned with the rollups.
+        record(&c, "n1", t0, net(Some(1.0), Some(1.0)), &cfg).unwrap();
+        prune(&c, t0 + cfg.rollup_retention_days as i64 * 86400 + 600, &cfg).unwrap();
+        let left: i64 = c
+            .query_row("SELECT count(*) FROM node_net_rollups", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[test]

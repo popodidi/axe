@@ -614,6 +614,11 @@ export type TunnelStatsPoint = { t: number,
  */
 open: number, 
 /**
+ * Tunnel-seconds open in the step up to `now`: over the step's elapsed
+ * seconds, the average open (the Node view's running chart).
+ */
+open_seconds: number, 
+/**
  * Requests (a WebSocket counts once, at its start) begun in the step.
  */
 requests: number, 
@@ -690,7 +695,12 @@ export type NodePoint = { t: number,
 /**
  * Raw samples behind the point.
  */
-n: number, cpu_avg: number | null, cpu_max: number | null, mem_used_avg: number | null, mem_used_max: number | null, mem_total: number | null, load1_avg: number | null, load1_max: number | null, disk_free_min: number | null, task_avg: number, task_max: number, bot_avg: number, bot_max: number, service_avg: number, service_max: number, scheduled_avg: number, scheduled_max: number, };
+n: number, cpu_avg: number | null, cpu_max: number | null, mem_used_avg: number | null, mem_used_max: number | null, mem_total: number | null, load1_avg: number | null, load1_max: number | null, disk_free_min: number | null, task_avg: number, task_max: number, bot_avg: number, bot_max: number, service_avg: number, service_max: number, scheduled_avg: number, scheduled_max: number, 
+/**
+ * Network bytes per second received (average and peak sample) and
+ * sent; null where no sample had them.
+ */
+net_rx_avg: number | null, net_rx_max: number | null, net_tx_avg: number | null, net_tx_max: number | null, };
 
 export type NodeSample = { at: number, 
 /**
@@ -718,7 +728,16 @@ node_version: string | null,
 /**
  * `axe --version` of the CLI on the node host; null when not found.
  */
-cli_version: string | null, };
+cli_version: string | null, 
+/**
+ * Bytes per second received on the default route's interfaces since
+ * the previous sample; null on the first and from an older node.
+ */
+net_rx_bytes_per_second: number | null, 
+/**
+ * Bytes per second sent, as `net_rx_bytes_per_second`.
+ */
+net_tx_bytes_per_second: number | null, };
 
 export type NodeRuns = { 
 /**

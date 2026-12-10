@@ -13,6 +13,7 @@ import {
   diskUsedPercent,
   gib,
   load,
+  netSeries,
   nodePath,
   nodeRange,
   nodeRangeOptions,
@@ -28,19 +29,16 @@ import {
 import { getJson } from "../../lib/store";
 import {
   byteAxis,
-  openNow,
-  openTop,
+  bytesPerSecond,
+  openAverage,
   partialNote,
-  rateSeries,
-  requestAxis,
   stackMax,
   stepText,
-  tunnelStatsPath,
-  type Axis,
-  type Metric,
+  trafficSeries,
   type TunnelStats,
 } from "../../lib/node-tunnels";
-import { isOff } from "../../lib/tunnels";
+import { label as tunnelLabel, openTunnels } from "../../lib/tunnels";
+import { useTunnels, useTunnelStats } from "./tunnels";
 import { runtimeRows, type RuntimesView } from "../../lib/runtimes";
 import { QuotaCell } from "./runtimes";
 import { timeZone } from "../../lib/local-time";
@@ -158,109 +156,31 @@ function Runtimes({ base }: { base: string }) {
   );
 }
 
-/** `GET /api/node/tunnels` for `range`; `off` when the server has tunnels turned off (404). */
-function useTunnelStats(base: string, range: NodeRange) {
-  const [state, setState] = useState<{ range: NodeRange; data?: TunnelStats; off?: boolean; error?: string } | null>(
-    null,
-  );
-  useEffect(() => {
-    const c = new AbortController();
-    const load = () =>
-      getJson<TunnelStats>(base + tunnelStatsPath(range), { signal: c.signal })
-        .then((data) => setState({ range, data }))
-        .catch((e) => {
-          if (c.signal.aborted) return;
-          if (isOff(e)) setState({ range, off: true });
-          else setState((s) => ({ range, data: s?.data, error: String(e) }));
-        });
-    void load();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [base, range]);
-  return state;
-}
-
-/** Each tunnel chart's metric, title, what it counts and its axis for the largest value. */
-const TUNNEL_RATES: { metric: Metric; title: string; what: string; axis: (max: number) => Axis }[] = [
-  { metric: "requests", title: "Requests", what: "requests", axis: requestAxis },
-  { metric: "bytes_in", title: "Ingress", what: "bytes from browsers to apps", axis: byteAxis },
-  { metric: "bytes_out", title: "Egress", what: "bytes from apps to browsers", axis: byteAxis },
-];
+/** Open tunnels in the running chart and table: after the run kinds, in slot 4. */
+const TUNNELS = { label: "Tunnels", slot: 4 };
 
 /**
- * Tunnel use over the page's range: open tunnels, requests per second and
- * bytes each way, stacked by the busiest tunnels. Nothing when the server
- * has tunnels off; the tunnel list itself is the Tunnels view.
+ * The running chart's series: each run kind's average, then open tunnels'
+ * average (`openAverage`, matched by step time) when the server has tunnels
+ * on. Kinds never overlap: a tunnel is a connection, counted apart from the
+ * service or run that opened it, so the stack is a partition.
  */
-function Tunnels({ base, range }: { base: string; range: NodeRange }) {
-  const state = useTunnelStats(base, range);
-  if (state?.off) return null;
-  const s = state?.data;
-  const loading = state?.range !== range;
-  const note = s ? partialNote(s) : null;
-  return (
-    <section aria-label="Tunnels" className={styles.section}>
-      <div>
-        <h2 className={stats.sectionTitle}>Tunnels</h2>
-        <p className={stats.sectionLede}>
-          {s
-            ? `${openNow(s)} open now. Requests count when they start; a WebSocket counts once, with its bytes, when it closes.`
-            : "Tunnel use over this range."}
-        </p>
-        {note && <p className={stats.sectionLede}>{note}</p>}
-      </div>
-      {state?.error && !s ? (
-        <Alert>Could not load tunnel stats: {state.error}</Alert>
-      ) : !s ? (
-        <Skeleton label="Loading tunnel stats…" lines={3} />
-      ) : (
-        <div className={cx(styles.charts, styles.pairs, loading && styles.loading)} aria-busy={loading}>
-          {state?.error && <Alert>Could not refresh: {state.error}</Alert>}
-          <Panel>
-            <TimeChart
-              title="Open tunnels"
-              subtitle={`Most open at once per ${stepText(s.step_seconds)}`}
-              points={s.points}
-              step={s.step_seconds}
-              from={s.from}
-              to={s.to}
-              series={[{ label: "Open tunnels", slot: 0, values: s.points.map((p) => p.open) }]}
-              yMax={openTop(Math.max(0, ...s.points.map((p) => p.open)))}
-              format={count}
-              tick={(n) => String(Math.round(n))}
-              yLabel="Tunnels"
-            />
-          </Panel>
-          {TUNNEL_RATES.map((r) => {
-            const series = rateSeries(s, r.metric);
-            const axis = r.axis(stackMax(series));
-            return (
-              <Panel key={r.metric}>
-                <TimeChart
-                  title={r.title}
-                  subtitle={`${r.what[0].toUpperCase()}${r.what.slice(1)}, averaged per ${stepText(s.step_seconds)}${series.length > 1 ? "; stacked by tunnel" : ""}`}
-                  points={s.points}
-                  step={s.step_seconds}
-                  from={s.from}
-                  to={s.to}
-                  bars
-                  series={series}
-                  yMax={axis.top}
-                  format={axis.format}
-                  tick={axis.tick}
-                  yLabel={axis.label}
-                />
-              </Panel>
-            );
-          })}
-        </div>
-      )}
-    </section>
-  );
+function runningSeries(s: NodeSeries, ts: TunnelStats | undefined) {
+  const series: { label: string; slot: number; values: (number | null)[] }[] = RUN_KINDS.map((k) => ({
+    label: k.label,
+    slot: k.slot,
+    values: s.points.map((p) => p[`${k.key}_avg`]),
+  }));
+  if (ts) {
+    const open = openAverage(ts);
+    series.push({ ...TUNNELS, values: s.points.map((p) => open.get(p.t) ?? null) });
+  }
+  return series;
 }
+
+/** The largest value or peak of unstacked series, for the axis. */
+const seriesMax = (series: { values: (number | null)[]; peaks?: (number | null)[] }[]): number =>
+  Math.max(0, ...series.flatMap((x) => [...x.values, ...(x.peaks ?? [])]).filter((v): v is number => v !== null));
 
 /** The server, the node binary and the CLI on the node host (`node_metrics.rs`). */
 function versions(s: NodeSeries): [string, string | null][] {
@@ -352,6 +272,24 @@ export function Node({
   const cpuCap = cur?.cpu_cores ?? null;
   const diskTotal = cur?.disk_total_bytes ?? null;
   const diskFree = cur?.disk_free_bytes ?? null;
+  // Tunnels: open ones join the running chart and table, their bytes sit by
+  // the network chart; all left out when the server has tunnels off.
+  const tunnelStats = useTunnelStats(base, range);
+  const tunnelList = useTunnels(base);
+  const tunnelsOn = !tunnelStats?.off && !tunnelList.off;
+  const ts = tunnelsOn && tunnelStats?.range === range ? tunnelStats.data : undefined;
+  const openNow = tunnelsOn && tunnelList.rows ? openTunnels(tunnelList.rows) : null;
+  const running = s
+    ? runningSeries(s, ts)
+    : [];
+  const banded = !!s && !(s.source === "raw" && s.step_seconds <= s.sample_seconds);
+  const net = s ? netSeries(s, banded) : null;
+  const netAxis = net ? byteAxis(seriesMax(net)) : null;
+  const traffic = ts ? trafficSeries(ts) : null;
+  const trafficAxis = traffic ? byteAxis(stackMax(traffic)) : null;
+  const trafficNote = ts ? partialNote(ts) : null;
+  const rx = cur?.net_rx_bytes_per_second ?? null;
+  const tx = cur?.net_tx_bytes_per_second ?? null;
   return (
     <div className={stats.desk}>
       <Panel aria-label="Node scope" className={stats.header}>
@@ -361,7 +299,7 @@ export function Node({
               Node
             </h1>
             <p className={stats.lede}>
-              Host load and running runs of the axe node. Times are local ({timeZone()}).
+              Host load and what runs on the axe node. Times are local ({timeZone()}).
             </p>
             {s && (
               <p className={styles.versions} aria-label="Versions">
@@ -423,10 +361,22 @@ export function Node({
                   : `total unknown · ${cur.disk_path || "run volume"}`
               }
             />
+            {rx !== null || tx !== null ? (
+              <Kpi
+                label="Network"
+                value={`${bytesPerSecond(rx ?? 0)} in`}
+                detail={`${bytesPerSecond(tx ?? 0)} out · default route`}
+              />
+            ) : null}
             <Kpi
-              label="Running runs"
-              value={String(RUN_KINDS.reduce((n, k) => n + runTotal(cur.runs[k.key]), 0))}
-              detail={RUN_KINDS.map((k) => `${runTotal(cur.runs[k.key])} ${k.label.toLowerCase()}`).join(" · ")}
+              label="Running now"
+              value={String(
+                RUN_KINDS.reduce((n, k) => n + runTotal(cur.runs[k.key]), 0) + (openNow?.length ?? 0),
+              )}
+              detail={[
+                ...RUN_KINDS.map((k) => `${runTotal(cur.runs[k.key])} ${k.label.toLowerCase()}`),
+                ...(openNow ? [`${openNow.length} ${TUNNELS.label.toLowerCase()}`] : []),
+              ].join(" · ")}
             />
             <Kpi label="Last sample" value={`${age(s.now - cur.at)} ago`} detail={`every ${s.sample_seconds} s`} />
           </section>
@@ -491,28 +441,59 @@ export function Node({
                 />
               </Panel>
             ) : null}
+            {net && netAxis ? (
+              <Panel>
+                <TimeChart
+                  title="Network"
+                  subtitle={`${source(s)}; whole host, default route`}
+                  points={s.points}
+                  step={s.step_seconds}
+                  from={s.from}
+                  to={s.to}
+                  series={net}
+                  yMax={netAxis.top}
+                  format={netAxis.format}
+                  tick={netAxis.tick}
+                  yLabel={netAxis.label}
+                />
+              </Panel>
+            ) : null}
+            {ts && traffic && trafficAxis ? (
+              <Panel>
+                <TimeChart
+                  title="Tunnel traffic"
+                  subtitle={`Bytes through tunnels, averaged per ${stepText(ts.step_seconds)}; ingress and egress stacked${trafficNote ? `. ${trafficNote}` : ""}`}
+                  points={ts.points}
+                  step={ts.step_seconds}
+                  from={ts.from}
+                  to={ts.to}
+                  bars
+                  series={traffic}
+                  yMax={trafficAxis.top}
+                  format={trafficAxis.format}
+                  tick={trafficAxis.tick}
+                  yLabel={trafficAxis.label}
+                />
+              </Panel>
+            ) : null}
             <Panel className={styles.wide}>
               <TimeChart
-                title="Running runs by kind"
+                title="Running by kind"
                 subtitle={`${source(s).replace(/; band to the peak$/, "")}; stacked averages`}
                 points={s.points}
                 step={s.step_seconds}
                 from={s.from}
                 to={s.to}
                 stacked
-                series={RUN_KINDS.map((k) => ({
-                  label: k.label,
-                  slot: k.slot,
-                  values: s.points.map((p) => p[`${k.key}_avg`]),
-                }))}
+                series={running}
                 format={count}
                 tick={(n) => String(Math.round(n * 10) / 10)}
-                yLabel="Runs"
+                yLabel="Running"
               />
             </Panel>
           </div>
-          <Panel aria-label="Running now">
-            <PanelHead label="Running now" meta={`sampled ${age(s.now - cur.at)} ago`} />
+          <Panel aria-label="Running now by kind">
+            <PanelHead label="Running now by kind" meta={`sampled ${age(s.now - cur.at)} ago`} />
             <Table>
               <thead>
                 <tr>
@@ -533,12 +514,18 @@ export function Node({
                     </Td>
                   </tr>
                 ))}
+                {openNow && (
+                  <tr>
+                    <Td primary>{TUNNELS.label}</Td>
+                    <Td numeric>{openNow.length}</Td>
+                    <Td>{openNow.map(tunnelLabel).join(", ") || "–"}</Td>
+                  </tr>
+                )}
               </tbody>
             </Table>
           </Panel>
         </div>
       )}
-      <Tunnels base={base} range={range} />
       <Runtimes base={base} />
     </div>
   );

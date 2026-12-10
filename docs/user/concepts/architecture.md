@@ -96,12 +96,14 @@ pause and wakes no bot.
 **Node observability.** The node samples CPU (cores in use of its capacity:
 a cgroup CPU limit, as in a pod, else the host's cores), memory (used of a
 cgroup memory limit when set, else of the host total), load, the run
-volume's free disk and its running runs by kind (task runs per task owner, bot
+volume's free disk, network bytes per second received and sent on the
+host's default-route interfaces (`/proc/net/route`, `/proc/net/dev`: the
+whole host's traffic, not only axe's), and its running runs by kind (task runs per task owner, bot
 runs per bot, services and scheduled service runs per bot) and sends them
 with its admission report; the server keeps raw samples and 5-minute rollups,
 pruned hourly (`[node_metrics]`, `node_metrics.rs`). Sampling is always on;
 `sample_seconds` (default 15) sets its interval and `0` is refused. The web Stats › Node tab
-shows CPU in cores and memory and disk used in GiB and charts them in the viewer's local time (`GET /api/node/metrics`), then [tunnel](../primitives/tunnel.md) use over the same range when the server has tunnels on (`GET /api/node/tunnels`; the tunnel list is the Tunnels view), then the runtimes; the Telegram owner command `/node`
+shows CPU in cores, memory and disk used in GiB and network in bytes per second and charts them in the viewer's local time (`GET /api/node/metrics`); when the server has [tunnels](../primitives/tunnel.md) on, a Tunnel traffic chart sits next to Network and open tunnels join the Running by kind chart and the Running now by kind table (`GET /api/node/tunnels`, `GET /api/tunnels`; tunnel requests are charted in the Tunnels view), then the runtimes; the Telegram owner command `/node`
 shows the latest sample.
 
 **Rollouts.** SIGUSR1 starts a bounded drain: nothing new is admitted, and

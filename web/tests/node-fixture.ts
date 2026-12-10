@@ -45,6 +45,11 @@ export function nodeSeries(range: string, now: number) {
       service_max: 2,
       scheduled_avg: k > 0.3 && k < 0.33 ? 1 : 0,
       scheduled_max: k > 0.3 && k < 0.33 ? 1 : 0,
+      // Network: steady downloads with a burst when runs peak.
+      net_rx_avg: (200 + 1800 * wave) * 1024,
+      net_rx_max: (400 + 3000 * wave) * 1024,
+      net_tx_avg: (40 + 300 * wave) * 1024,
+      net_tx_max: (80 + 600 * wave) * 1024,
     });
   }
   return {
@@ -72,6 +77,8 @@ export function nodeSeries(range: string, now: number) {
       disk_path: "/srv/axe/.runs",
       node_version: "0.5.4 (5437bf3602b8)",
       cli_version: "0.5.3 (7467135d8cb8)",
+      net_rx_bytes_per_second: 1.5 * 1024 * 1024,
+      net_tx_bytes_per_second: 220 * 1024,
       runs: {
         task: { harvis: 2, tiktape: 1 },
         bot: { cos: 1 },
@@ -144,9 +151,11 @@ export function tunnelStats(range: string, now: number) {
     named[1].requests.push(b);
     named[1].bytes_in.push(b * 300);
     named[1].bytes_out.push(b * 4000);
+    const open = k > 0.8 ? 3 : 2;
     points.push({
       t,
-      open: k > 0.8 ? 3 : 2,
+      open,
+      open_seconds: open * Math.max(0, Math.min(step, now - t)),
       requests: a + b + other,
       bytes_in: a * 600 + b * 300 + other * 200,
       bytes_out: a * 24000 + b * 4000 + other * 1000,
@@ -165,10 +174,32 @@ export function tunnelStats(range: string, now: number) {
   };
 }
 
+/** `GET /api/tunnels`: three open tunnels and a closed one. */
+export function tunnelList(now: number) {
+  const iso = (t: number) => new Date(t * 1000).toISOString().replace(/\.\d+Z$/, "Z");
+  const t = (id: string, name: string | null, state = "open") => ({
+    id,
+    name,
+    owner: "bot:ops-bot",
+    target: "http://127.0.0.1:5173",
+    url: `http://t-${id}.axe.lan/`,
+    node: "vm-1",
+    host_header: "target",
+    created_by: "bot:ops-bot",
+    created_at: iso(now - 3600),
+    closed_at: state === "open" ? null : iso(now - 60),
+    state,
+    bytes_in: 0,
+    bytes_out: 0,
+    expires_at: iso(now + 3600),
+  });
+  return [t("k3x9q2m7pa", "vite"), t("p8w2n4c6za", null), t("m1n2b3v4cx", "storybook"), t("cl05edcl05", "old", "closed")];
+}
+
 /**
- * The desk plus `GET /api/node/metrics`, `GET /api/node/tunnels` (404 with
- * `tunnelsOff`, as a server with tunnels off answers) and `GET /api/runtimes`;
- * returns the ranges requested.
+ * The desk plus `GET /api/node/metrics`, `GET /api/node/tunnels` and
+ * `GET /api/tunnels` (404 with `tunnelsOff`, as a server with tunnels off
+ * answers) and `GET /api/runtimes`; returns the ranges requested.
  */
 export async function mockNode(page: Page, empty = false, tunnelsOff = false) {
   await mockDesk(page);
@@ -187,5 +218,9 @@ export async function mockNode(page: Page, empty = false, tunnelsOff = false) {
     const range = new URL(route.request().url()).searchParams.get("range") || "1h";
     return route.fulfill({ json: tunnelStats(range, Math.floor(Date.now() / 1000)) });
   });
+  if (!tunnelsOff)
+    await page.route("http://axe.test/api/tunnels", (route: Route) =>
+      route.fulfill({ json: tunnelList(Math.floor(Date.now() / 1000)) }),
+    );
   return ranges;
 }

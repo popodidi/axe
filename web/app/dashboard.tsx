@@ -1100,10 +1100,12 @@ export default function Dashboard() {
               />
             ) : view === "tunnels" ? (
               <TunnelList
+                base={base}
                 state={tunnels}
                 params={p}
                 now={now}
                 onOpen={openItem}
+                onRange={(range) => update({ range })}
                 onClearFilters={clearFilters}
               />
             ) : view === "store" ? (

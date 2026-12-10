@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   byteAxis,
   bytesPerSecond,
-  openTop,
   requestAxis,
   stackMax,
-  openNow,
+  openAverage,
   partialNote,
   perSecond,
   rateSeries,
   stepText,
+  trafficSeries,
   tunnelStatsPath,
   type TunnelStats,
 } from "./node-tunnels";
@@ -21,9 +21,9 @@ const stats = (over: Partial<TunnelStats> = {}): TunnelStats => ({
   to: 180,
   now: 170,
   points: [
-    { t: 0, open: 1, requests: 6, bytes_in: 600, bytes_out: 6000 },
-    { t: 60, open: 2, requests: 0, bytes_in: 0, bytes_out: 0 },
-    { t: 120, open: 3, requests: 12, bytes_in: 120, bytes_out: 61440 },
+    { t: 0, open: 1, open_seconds: 30, requests: 6, bytes_in: 600, bytes_out: 6000 },
+    { t: 60, open: 2, open_seconds: 120, requests: 0, bytes_in: 0, bytes_out: 0 },
+    { t: 120, open: 3, open_seconds: 100, requests: 12, bytes_in: 120, bytes_out: 61440 },
   ],
   tunnels: [
     { id: "aaa", name: "web", requests: [6, 0, 6], bytes_in: [600, 0, 60], bytes_out: [6000, 0, 30720] },
@@ -84,13 +84,28 @@ describe("node tunnels", () => {
     expect(stepText(7200)).toBe("2 h");
   });
 
-  it("says when requests and bytes are partial, and how many are open now", () => {
+  it("averages open tunnels over each step's elapsed seconds", () => {
+    // The last step (120-180) is 50 s in at now=170.
+    expect([...openAverage(stats()).entries()]).toEqual([
+      [0, 0.5],
+      [60, 2],
+      [120, 2],
+    ]);
+  });
+
+  it("stacks ingress and egress per second", () => {
+    const s = trafficSeries(stats());
+    expect(s.map((x) => [x.label, x.slot])).toEqual([["Ingress", 0], ["Egress", 2]]);
+    expect(s[0].values).toEqual([10, 0, 2]);
+    expect(s[1].values).toEqual([100, 0, 1024]);
+    expect(stackMax(s)).toBe(1026);
+  });
+
+  it("says when requests and bytes are partial", () => {
     expect(partialNote(stats())).toBeNull();
     expect(partialNote(stats({ complete_since: 90 }))).toBe(
       "Requests and bytes before 1970-01-01 00:01 are partial: each tunnel keeps its latest 1000 requests.",
     );
-    expect(openNow(stats())).toBe(3);
-    expect(openNow(stats({ points: [] }))).toBe(0);
   });
 
   it("sizes axes in one unit with nice tops", () => {
@@ -112,6 +127,5 @@ describe("node tunnels", () => {
     expect(byteAxis(1536).format(1536)).toBe("1.5 KiB/s");
     expect(stackMax(rateSeries(stats(), "requests"))).toBeCloseTo(0.2);
     expect(stackMax([])).toBe(0);
-    expect([openTop(0), openTop(1), openTop(3), openTop(4)]).toEqual([2, 2, 4, 6]);
   });
 });

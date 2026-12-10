@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mockBots } from "./bots-fixture";
 import { choose, mockDesk } from "./fixtures";
-import { mockNode } from "./node-fixture";
+import { mockNode, tunnelStats } from "./node-fixture";
 import { openView } from "./nav";
 
 // The read-only Tunnels view (every open tunnel; one opens in the item pane
@@ -81,6 +81,10 @@ async function mockTunnelsView(page: Page) {
   });
   const rows = tunnels();
   await mockTunnels(page, rows);
+  await page.route("http://axe.test/api/node/tunnels**", (route) => {
+    const range = new URL(route.request().url()).searchParams.get("range") || "24h";
+    return route.fulfill({ json: tunnelStats(range, Math.floor(Date.now() / 1000)) });
+  });
   await page.route("http://axe.test/api/tunnels/*", (route) => {
     const id = new URL(route.request().url()).pathname.split("/").pop();
     const t = rows.find((r) => r.id === id);
@@ -166,6 +170,21 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await openView(page, "Tunnels");
     await expect(page).toHaveURL(/\/tunnels\?/);
     // Every open tunnel, with its owner; the closed one is not listed.
+    // Requests over a range above the list, stacked by the busiest tunnels
+    // (moved from Stats > Node, owner #8970); 24h by default.
+    const use = page.getByRole("region", { name: "Tunnel use" });
+    const reqs = use.getByRole("figure", { name: "Requests", exact: true });
+    await expect(reqs).toContainText("All tunnels, averaged per 5 min; stacked by tunnel");
+    await expect(reqs).toContainText("each tunnel keeps its latest 1000 requests");
+    await expect(reqs).toContainText("Req/s");
+    for (const k of ["vite", "p8w2n4c6za", "Other"])
+      await expect(reqs.getByRole("list", { name: "Legend" })).toContainText(k);
+    expect(await reqs.locator("svg[role=group] rect").count()).toBeGreaterThan(100);
+    await expect.poll(() => reads.filter((r) => r.includes("/api/node/tunnels?range=24h")).length).toBeGreaterThan(0);
+    await choose(use.getByRole("combobox", { name: "Time range" }), "7d");
+    await expect(page).toHaveURL(/range=7d/);
+    await expect(reqs).toContainText("averaged per 30 min");
+    await use.screenshot({ path: info.outputPath(`tunnels-requests-${theme}-${width}.png`) });
     const list = page.getByRole("region", { name: "Tunnels" });
     await expect(list).toContainText("3 open");
     await expect(list.locator("tbody tr")).toHaveCount(3);
@@ -244,17 +263,16 @@ test("Tunnels are hidden with tunnels off and say so when none are open", async 
   await expect(empty).toContainText("0 open");
 });
 
-test("the node page has no Tunnels table: the Tunnels view lists them", async ({ page }) => {
+test("the node page has no Tunnels section: the Tunnels view lists them", async ({ page }) => {
   await mockNode(page);
   await mockTunnels(page, tunnels());
   await page.goto(base);
   await openView(page, "Node");
   await expect(page.getByRole("region", { name: "Runtimes" })).toBeVisible();
-  // Its Tunnels section is charts of use (node.spec.ts), never the list.
-  const section = page.getByRole("region", { name: "Tunnels" });
-  await expect(section.getByRole("figure", { name: "Open tunnels" })).toBeVisible();
-  await expect(section.getByRole("table")).toHaveCount(0);
-  await expect(section.getByRole("link")).toHaveCount(0);
+  // Open tunnels are a row of Running now (node.spec.ts), never the list.
+  await expect(page.getByRole("figure", { name: "Tunnel traffic" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Tunnels" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "ops-bot-web" })).toHaveCount(0);
 });
 
 for (const width of [1440, 390])

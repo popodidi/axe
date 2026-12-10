@@ -763,6 +763,9 @@ pub struct StatsPoint {
     pub t: i64,
     /// The most tunnels open at once in the step.
     pub open: i64,
+    /// Tunnel-seconds open in the step up to `now`: over the step's elapsed
+    /// seconds, the average open (the Node view's running chart).
+    pub open_seconds: i64,
     /// Requests (a WebSocket counts once, at its start) begun in the step.
     pub requests: i64,
     /// Bytes from browsers to apps of those requests.
@@ -845,13 +848,19 @@ pub fn stats(conn: &Connection, grid: &crate::node_metrics::Grid, now: i64) -> R
             open += changes[c].1;
             c += 1;
         }
-        let mut peak = open;
+        let (mut peak, mut last, mut area) = (open, p.t, 0i64);
+        let end = (p.t + step).min(now.max(p.t));
         while c < changes.len() && changes[c].0 < p.t + step {
+            let at = changes[c].0.min(end);
+            area += open * (at - last).max(0);
+            last = last.max(at);
             open += changes[c].1;
             peak = peak.max(open);
             c += 1;
         }
+        area += open * (end - last).max(0);
         p.open = peak;
+        p.open_seconds = area;
     }
 
     // Requests and bytes, in total and per tunnel.
@@ -1383,6 +1392,8 @@ mod tests {
         assert_eq!(ts, [6_000, 6_060, 6_120, 6_180, 6_240]);
         let col = |f: fn(&StatsPoint) -> i64| s.points.iter().map(f).collect::<Vec<_>>();
         assert_eq!(col(|p| p.open), [1, 2, 2, 1, 1]);
+        // Tunnel-seconds: web 6_030-6_150, api from 6_100; the last step ends at now.
+        assert_eq!(col(|p| p.open_seconds), [30, 80, 90, 60, 50]);
         assert_eq!(col(|p| p.requests), [2, 1, 1, 0, 1]);
         assert_eq!(col(|p| p.bytes_in), [20, 1, 20, 0, 1]);
         assert_eq!(col(|p| p.bytes_out), [200, 5000, 200, 0, 1]);

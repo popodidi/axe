@@ -1,12 +1,23 @@
 "use client";
 // Tunnels: a bot's or a task's local web app on its own host, opened to the
 // owner's browser (crates/axe-core/src/tunnel.rs). Read-only: the Tunnels
-// view lists every open tunnel and opens one with its access log in the item
-// pane; the bot page shows the bot's own. Hidden when the server has tunnels
-// off (a Telegram-only install).
+// view charts requests over a range and lists every open tunnel, opening one
+// with its access log in the item pane; the bot page shows the bot's own.
+// Hidden when the server has tunnels off (a Telegram-only install).
 import { useEffect, useState } from "react";
-import { Alert, EmptyState, Panel, PanelHead, Skeleton, Table, Td, Th } from "../ui";
+import { Alert, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th, cx } from "../ui";
 import { formatBytes, getJson } from "../../lib/store";
+import { NODE_RANGES, nodeRangeOptions, type NodeRange } from "../../lib/node";
+import {
+  partialNote,
+  rateSeries,
+  requestAxis,
+  stackMax,
+  stepText,
+  tunnelStatsPath,
+  type TunnelStats,
+} from "../../lib/node-tunnels";
+import { TimeChart } from "./node-chart";
 import { span } from "../../lib/services";
 import {
   accessText,
@@ -29,6 +40,8 @@ import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Fact } from "
 import styles from "./tunnels.module.css";
 
 const REFRESH_MS = 10_000;
+/** The stats refetch, as the Node view's: the grid's finest step is 15 s. */
+const STATS_REFRESH_MS = 15_000;
 
 // Polls the server's open tunnels with one request in flight; keeps the
 // last rows on errors. A 404 means tunnels are off on this server. With
@@ -125,19 +138,111 @@ export function Tunnels({ base, owner, now }: { base: string; owner: string; now
   );
 }
 
+/** `GET /api/node/tunnels` for `range`; `off` when the server has tunnels turned off (404). */
+export function useTunnelStats(base: string, range: NodeRange) {
+  const [state, setState] = useState<{ range: NodeRange; data?: TunnelStats; off?: boolean; error?: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    const c = new AbortController();
+    const load = () =>
+      getJson<TunnelStats>(base + tunnelStatsPath(range), { signal: c.signal })
+        .then((data) => setState({ range, data }))
+        .catch((e) => {
+          if (c.signal.aborted) return;
+          if (isOff(e)) setState({ range, off: true });
+          else setState((s) => ({ range, data: s?.data, error: String(e) }));
+        });
+    void load();
+    const timer = setInterval(load, STATS_REFRESH_MS);
+    return () => {
+      c.abort();
+      clearInterval(timer);
+    };
+  }, [base, range]);
+  return state;
+}
+
+/** The requests chart's range (`?range=`): the Node view's ranges, the last 24 hours by default. */
+export const tunnelRange = (p: URLSearchParams): NodeRange =>
+  (NODE_RANGES as readonly string[]).includes(p.get("range") || "") ? (p.get("range") as NodeRange) : "24h";
+
+/**
+ * Requests per second through every tunnel over `range`, stacked by the
+ * busiest tunnels (the Node view's grid, `GET /api/node/tunnels`). All
+ * tunnels, whatever the list's filters.
+ */
+function Requests({
+  base,
+  range,
+  onRange,
+}: {
+  base: string;
+  range: NodeRange;
+  onRange: (range: NodeRange) => void;
+}) {
+  const state = useTunnelStats(base, range);
+  if (state?.off) return null;
+  const s = state?.data;
+  const loading = state?.range !== range;
+  const series = s ? rateSeries(s, "requests") : [];
+  const axis = requestAxis(stackMax(series));
+  const note = s ? partialNote(s) : null;
+  return (
+    <Panel aria-label="Tunnel use">
+      <PanelHead label="Use">
+        <Select
+          label="Range"
+          ariaLabel="Time range"
+          value={range}
+          onChange={(v) => onRange(v as NodeRange)}
+          options={nodeRangeOptions}
+        />
+      </PanelHead>
+      {state?.error && !s ? (
+        <Alert>Could not load tunnel requests: {state.error}</Alert>
+      ) : !s ? (
+        <Skeleton label="Loading tunnel requests…" lines={3} />
+      ) : (
+        <div className={cx(styles.chart, loading && styles.loading)} aria-busy={loading}>
+          {state?.error && <Alert>Could not refresh: {state.error}</Alert>}
+          <TimeChart
+            title="Requests"
+            subtitle={`All tunnels, averaged per ${stepText(s.step_seconds)}${series.length > 1 ? "; stacked by tunnel" : ""}. A WebSocket counts once, when it starts.${note ? ` ${note}` : ""}`}
+            points={s.points}
+            step={s.step_seconds}
+            from={s.from}
+            to={s.to}
+            bars
+            series={series}
+            yMax={axis.top}
+            format={axis.format}
+            tick={axis.tick}
+            yLabel={axis.label}
+          />
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 // The Tunnels view's list: every open tunnel with its owner; selecting a row
 // opens it in the item pane (`?tunnel=` / `/tunnels/<id>`).
 export function TunnelList({
+  base,
   state,
   params,
   now,
   onOpen,
+  onRange,
   onClearFilters,
 }: {
+  base: string;
   state: TunnelsState;
   params: URLSearchParams;
   now: number;
   onOpen: (id: string, keyboard: boolean) => void;
+  onRange: (range: NodeRange) => void;
   onClearFilters?: () => void;
 }) {
   const selected = params.get("tunnel");
@@ -147,6 +252,7 @@ export function TunnelList({
   const secs = Math.floor(now / 1000);
   return (
     <div className={styles.stack}>
+      <Requests base={base} range={tunnelRange(params)} onRange={onRange} />
       {state.error && (
         <Alert>
           Unable to load tunnels: {state.error}. {rows ? "Showing the last list; retrying" : "Retrying"}{" "}

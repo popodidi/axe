@@ -59,7 +59,7 @@ counts toward the bot's open tunnels.
 ## In the web portal
 
 The portal's Tunnels view (next to Services, `/tunnels`, keyboard `g l`)
-lists every open tunnel, read-only, searchable and filtered by owner: its owner, link, target and node, when it
+charts requests over a range, then lists every open tunnel, read-only, searchable and filtered by owner: its owner, link, target and node, when it
 closes ("with service" for a service's tunnel), its requests over the last
 day with the latest one, and its bytes. Selecting one opens it beside the
 list (`/tunnels/<id>`) with its address, owner, target, host header, who
@@ -71,17 +71,21 @@ the Tasks view, and the bot page has no Tunnels section.
 `GET /api/tunnels` gives each tunnel its `service` (the service's name) and
 `access` (`requests` in the last 24 hours, `last_at`, `last_status`).
 
-Stats › Node has a Tunnels section of charts over the page's range (no list):
-open tunnels (the most open at once per step), then requests (per second,
-or per minute or hour when use is sparse), ingress (browsers to apps) and
-egress (apps to browsers) in bytes per second, as bars per step stacked by
-the three busiest tunnels of the range plus Other. A request
-counts at its start; a WebSocket counts once, at its start, with its whole
-bytes, after it closes. Requests and bytes come from the access log, which
-keeps each tunnel's latest 1000 requests: when a busy tunnel dropped older
-ones inside the range, the section says from when the counts are complete.
-The section is hidden on a server with tunnels off (`GET /api/node/tunnels`
-answers 404, like every tunnel route).
+The view's Requests chart covers every tunnel over its range (`?range=`,
+the last 24 hours by default; the Stats › Node ranges): requests per
+second, or per minute or hour when use is sparse, as bars per step stacked
+by the three busiest tunnels of the range plus Other. Stats › Node shows
+the rest of tunnel use beside the host's: open tunnels as the Tunnels layer
+of its Running by kind chart (the average open per step) and a Tunnels row
+of Running now by kind (the open ones by name), and a Tunnel traffic chart
+next to Network: ingress (browsers to apps) and egress (apps to browsers)
+in bytes per second, stacked per step. A request counts at its start; a
+WebSocket counts once, at its start, with its whole bytes, after it closes.
+Requests and bytes come from the access log, which keeps each tunnel's
+latest 1000 requests: when a busy tunnel dropped older ones inside the
+range, the charts say from when the counts are complete. All of it is
+hidden on a server with tunnels off (`GET /api/node/tunnels` answers 404,
+like every tunnel route).
 
 ## Example
 

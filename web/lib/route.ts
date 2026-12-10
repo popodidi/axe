@@ -62,7 +62,8 @@ export const viewParams: Record<string, string[]> = {
   tasks: [...stacked, "q", "owner", "label", "state", "sort", "page", "focus"],
   routines: [...stacked, "routine", "q", "owner", "label", "status"],
   services: [...stacked, "service", "q", "owner", "label", "sstate"],
-  tunnels: [...scroll, "tunnel", "q", "owner"],
+  // `range` is its requests chart's.
+  tunnels: [...scroll, "tunnel", "q", "owner", "range"],
   // `tab` is also the bot pane's tab; `days` its activity range.
   bots: [...stacked, "bot", "botrun", "days", "q", "label"],
   goals: [...stacked, "goal", "q", "owner", "label", "goalstate"],

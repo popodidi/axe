@@ -11,6 +11,7 @@ import {
   diskUsedPercent,
   gib,
   niceMax,
+  netSeries,
   nodePath,
   nodeRange,
   pct,
@@ -44,6 +45,10 @@ const point = (t: number, runs: Partial<Record<"task" | "bot" | "service" | "sch
   service_max: runs.service ?? 0,
   scheduled_avg: runs.scheduled ?? 0,
   scheduled_max: runs.scheduled ?? 0,
+  net_rx_avg: null,
+  net_rx_max: null,
+  net_tx_avg: null,
+  net_tx_max: null,
 });
 
 describe("node view model", () => {
@@ -78,6 +83,25 @@ describe("node view model", () => {
     expect(stale(s)).toBe(false);
     expect(stale({ ...s, current: { ...s.current!, at: 900 } })).toBe(true);
     expect(stale({ ...s, current: null })).toBe(true);
+  });
+
+  it("charts network received and sent, or nothing from a node without it", () => {
+    const pts = [
+      { ...point(0), net_rx_avg: 100, net_rx_max: 300, net_tx_avg: 10, net_tx_max: 20 },
+      point(15),
+    ];
+    const s = { points: pts, current: { net_rx_bytes_per_second: null } } as unknown as NodeSeries;
+    const net = netSeries(s, true)!;
+    expect(net.map((x) => [x.label, x.slot])).toEqual([["Received", 0], ["Sent", 2]]);
+    expect(net[0].values).toEqual([100, null]);
+    expect(net[0].peaks).toEqual([300, null]);
+    expect(net[1].values).toEqual([10, null]);
+    expect(netSeries(s, false)![1].peaks).toBeUndefined();
+    // Nothing in the range, but the newest sample has it: an empty chart.
+    const fresh = { points: [point(0)], current: { net_rx_bytes_per_second: 5 } } as unknown as NodeSeries;
+    expect(netSeries(fresh, false)![0].values).toEqual([null]);
+    // An older node: no chart.
+    expect(netSeries({ points: [point(0)], current: {} } as unknown as NodeSeries, false)).toBeNull();
   });
 
   it("reads disk used as a percent of the total", () => {

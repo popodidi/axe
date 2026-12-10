@@ -189,3 +189,31 @@ export function niceMax(n: number): number {
   const p = 10 ** Math.floor(Math.log10(n));
   return ([1, 2, 5, 10].find((m) => m * p >= n) ?? 10) * p;
 }
+
+/**
+ * The network chart's series: bytes per second received and sent on the
+ * node host's default-route interfaces (`node_metrics.rs`), with a band to
+ * each point's peak sample when `banded`. Null when nothing in the range or
+ * the newest sample has a reading (a node older than network sampling).
+ * Received and sent share the slots of tunnel ingress and egress.
+ */
+export function netSeries(s: NodeSeries, banded: boolean) {
+  const known =
+    s.points.some((p) => p.net_rx_avg !== null || p.net_tx_avg !== null) ||
+    (s.current?.net_rx_bytes_per_second ?? null) !== null;
+  if (!known) return null;
+  return [
+    {
+      label: "Received",
+      slot: 0,
+      values: s.points.map((p) => p.net_rx_avg),
+      peaks: banded ? s.points.map((p) => p.net_rx_max) : undefined,
+    },
+    {
+      label: "Sent",
+      slot: 2,
+      values: s.points.map((p) => p.net_tx_avg),
+      peaks: banded ? s.points.map((p) => p.net_tx_max) : undefined,
+    },
+  ];
+}

@@ -27,14 +27,26 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(kpis).toContainText("Disk used");
     await expect(kpis).toContainText("379.6 GiB");
     await expect(kpis).toContainText("of 500.0 GiB · 76% · /srv/axe/.runs");
-    await expect(kpis).toContainText("3 task runs · 1 bot runs · 2 services · 0 scheduled runs");
-    for (const name of ["CPU", "Memory used", "Disk used", "Running runs by kind"])
-      await expect(page.getByRole("figure", { name })).toBeVisible();
-    // Stacked chart: a legend names every kind.
-    const runs = page.getByRole("figure", { name: "Running runs by kind" });
-    for (const k of ["Task runs", "Bot runs", "Services", "Scheduled runs"])
+    // Running now: runs, services and open tunnels (task 3190).
+    await expect(kpis).toContainText("Running now");
+    await expect(kpis).toContainText("3 task runs · 1 bot runs · 2 services · 0 scheduled runs · 3 tunnels");
+    await expect(kpis).toContainText("1.5 MiB/s in");
+    await expect(kpis).toContainText("220 KiB/s out · default route");
+    for (const name of ["CPU", "Memory used", "Disk used", "Network", "Tunnel traffic", "Running by kind"])
+      await expect(page.getByRole("figure", { name, exact: true })).toBeVisible();
+    // No Tunnels section: its charts moved (owner #8970).
+    await expect(page.getByRole("region", { name: "Tunnels" })).toHaveCount(0);
+    for (const name of ["Open tunnels", "Requests", "Ingress", "Egress"])
+      await expect(page.getByRole("figure", { name, exact: true })).toHaveCount(0);
+    // Stacked chart: a legend names every kind, tunnels last.
+    const runs = page.getByRole("figure", { name: "Running by kind" });
+    for (const k of ["Task runs", "Bot runs", "Services", "Scheduled runs", "Tunnels"])
       await expect(runs.getByRole("list", { name: "Legend" })).toContainText(k);
-    await expect(page.getByRole("region", { name: "Running now" })).toContainText("harvis 2, tiktape");
+    const now = page.getByRole("region", { name: "Running now by kind" });
+    await expect(now).toContainText("harvis 2, tiktape");
+    const tunnelRow = now.getByRole("row", { name: /^Tunnels/ });
+    await expect(tunnelRow).toContainText("3");
+    await expect(tunnelRow).toContainText("p8w2n4c6za, storybook, vite");
     // Runtimes, read only: one meter per line (week, spend, none), out of
     // credit with no end time; no action buttons and no CLI hints. The quota
     // is the Goals page's budget bar: its window, share used and reset, full
@@ -68,6 +80,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
     await expect(runs.locator("[aria-live=polite]")).toContainText(/\d\d:\d\d · Task runs \d/);
     await expect(runs.locator("[aria-live=polite]")).toContainText("Services 2");
+    await expect(runs.locator("[aria-live=polite]")).toContainText(/Tunnels [23]/);
     // CPU history in cores against the capacity line.
     const cpu = page.getByRole("figure", { name: "CPU" });
     await expect(cpu).toContainText("capacity 8");
@@ -86,27 +99,25 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     const dbox = (await disk.locator("svg[role=group]").boundingBox())!;
     await page.mouse.move(dbox.x + dbox.width * 0.3, dbox.y + dbox.height / 2);
     await expect(disk.locator("[aria-live=polite]")).toContainText(/Disk used \d+\.\d GiB \(\d+%\)/);
-    // Tunnels: use over the range, stacked by the busiest tunnels; no list.
-    const tunnels = page.getByRole("region", { name: "Tunnels" });
-    await expect(tunnels.getByRole("heading", { name: "Tunnels", level: 2 })).toBeVisible();
-    await expect(tunnels).toContainText("3 open now.");
-    await expect(tunnels).toContainText("each tunnel keeps its latest 1000 requests");
-    for (const name of ["Open tunnels", "Requests", "Ingress", "Egress"])
-      await expect(tunnels.getByRole("figure", { name })).toBeVisible();
-    await expect(tunnels.getByRole("table")).toHaveCount(0);
-    const reqs = tunnels.getByRole("figure", { name: "Requests", exact: true });
-    await expect(reqs).toContainText("averaged per 1 min; stacked by tunnel");
-    await expect(reqs).toContainText("Req/s");
-    // Counts per step are bars, so one busy step among idle ones shows.
-    expect(await reqs.locator("svg[role=group] rect").count()).toBeGreaterThan(100);
-    for (const k of ["vite", "p8w2n4c6za", "Other"])
-      await expect(reqs.getByRole("list", { name: "Legend" })).toContainText(k);
-    const egress = tunnels.getByRole("figure", { name: "Egress" });
-    await egress.locator("svg[role=group]").scrollIntoViewIfNeeded();
-    const ebox = (await egress.locator("svg[role=group]").boundingBox())!;
-    await page.mouse.move(ebox.x + ebox.width * 0.55, ebox.y + ebox.height / 2);
-    await expect(egress.locator("[aria-live=polite]")).toContainText(/vite \d+(\.\d+)? KiB\/s/);
-    await tunnels.screenshot({ path: info.outputPath(`tunnels-${theme}-${width}.png`) });
+    // Network: the host's default-route traffic, received and sent, in one unit.
+    const network = page.getByRole("figure", { name: "Network", exact: true });
+    await expect(network).toContainText("whole host, default route");
+    await expect(network).toContainText("KiB/s");
+    for (const k of ["Received", "Sent"]) await expect(network.getByRole("list", { name: "Legend" })).toContainText(k);
+    await network.locator("svg[role=group]").scrollIntoViewIfNeeded();
+    const nbox = (await network.locator("svg[role=group]").boundingBox())!;
+    await page.mouse.move(nbox.x + nbox.width * 0.3, nbox.y + nbox.height / 2);
+    await expect(network.locator("[aria-live=polite]")).toContainText(/Received \d+(\.\d+)? (KiB|MiB)\/s avg/);
+    // Tunnel traffic beside it: ingress and egress as stacked bars per step.
+    const traffic = page.getByRole("figure", { name: "Tunnel traffic" });
+    await expect(traffic).toContainText("averaged per 1 min; ingress and egress stacked");
+    await expect(traffic).toContainText("each tunnel keeps its latest 1000 requests");
+    for (const k of ["Ingress", "Egress"]) await expect(traffic.getByRole("list", { name: "Legend" })).toContainText(k);
+    expect(await traffic.locator("svg[role=group] rect").count()).toBeGreaterThan(100);
+    await traffic.locator("svg[role=group]").scrollIntoViewIfNeeded();
+    const tbox = (await traffic.locator("svg[role=group]").boundingBox())!;
+    await page.mouse.move(tbox.x + tbox.width * 0.55, tbox.y + tbox.height / 2);
+    await expect(traffic.locator("[aria-live=polite]")).toContainText(/Egress \d+(\.\d+)? KiB\/s/);
     // No horizontal overflow at any width.
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
@@ -132,7 +143,14 @@ test("node view hides tunnels when the server has them off", async ({ page }) =>
   await mockNode(page, false, true);
   await page.goto("/?server=http://axe.test&view=node");
   await expect(page.getByRole("figure", { name: "CPU" })).toBeVisible();
+  await expect(page.getByRole("figure", { name: "Network", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Runtimes" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Tunnels" })).toHaveCount(0);
-  await expect(page.getByText("Could not load tunnel stats")).toHaveCount(0);
+  await expect(page.getByRole("figure", { name: "Tunnel traffic" })).toHaveCount(0);
+  const runs = page.getByRole("figure", { name: "Running by kind" });
+  await expect(runs.getByRole("list", { name: "Legend" })).toContainText("Scheduled runs");
+  await expect(runs.getByRole("list", { name: "Legend" })).not.toContainText("Tunnels");
+  const now = page.getByRole("region", { name: "Running now by kind" });
+  await expect(now.getByRole("row")).toHaveCount(5);
+  await expect(page.getByRole("region", { name: "Current values" })).not.toContainText("tunnels");
+  await expect(page.getByText(/Could not load tunnel/)).toHaveCount(0);
 });

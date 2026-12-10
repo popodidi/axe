@@ -199,7 +199,7 @@ fn migration_preserves_all_existing_rows() {
     assert_eq!(
         c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        37
+        38
     );
     assert_eq!(db::get_task(&c, 7).unwrap().labels, ["orchid"]);
     assert_eq!(

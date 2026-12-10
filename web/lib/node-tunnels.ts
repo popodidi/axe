@@ -1,6 +1,8 @@
-// The Node view's Tunnels section: tunnel use on the Node charts' time grid,
-// from `GET /api/node/tunnels` (crates/axe-core/src/tunnel.rs `stats`).
-// Requests and bytes are per-step counts; the charts draw them per second.
+// Tunnel use on the Node charts' time grid, from `GET /api/node/tunnels`
+// (crates/axe-core/src/tunnel.rs `stats`): open tunnels in the Node view's
+// running chart, ingress and egress next to its network chart, requests in
+// the Tunnels view. Requests and bytes are per-step counts; the charts draw
+// them per second.
 import type { TunnelStats, TunnelStatsPoint, TunnelStatsTunnel } from "./api";
 import { localDateTime } from "./local-time";
 import { niceMax, type NodeRange } from "./node";
@@ -40,6 +42,31 @@ export function rateSeries(s: TunnelStats, metric: Metric): RateSeries[] {
   if (rest.some((v) => v > 0))
     out.push({ label: "Other", slot: SLOTS[SLOTS.length - 1], values: rest.map((v) => per(Math.max(0, v))) });
   return out;
+}
+
+/**
+ * Average tunnels open in each step, by step time: its tunnel-seconds over
+ * the seconds of the step that have passed (the last step is still going).
+ * The Node view stacks it with the run kinds' averages.
+ */
+export function openAverage(s: TunnelStats): Map<number, number> {
+  const step = Math.max(1, s.step_seconds);
+  return new Map(
+    s.points.map((p) => [p.t, p.open_seconds / Math.max(1, Math.min(step, s.now - p.t))]),
+  );
+}
+
+/**
+ * Tunnel bytes per second both ways, stacked: ingress (browsers to apps)
+ * and egress (apps to browsers) together are all the bytes the tunnels
+ * carried.
+ */
+export function trafficSeries(s: TunnelStats): RateSeries[] {
+  const step = Math.max(1, s.step_seconds);
+  return [
+    { label: "Ingress", slot: SLOTS[0], values: s.points.map((p) => p.bytes_in / step) },
+    { label: "Egress", slot: SLOTS[1], values: s.points.map((p) => p.bytes_out / step) },
+  ];
 }
 
 /** Per second, at most two significant digits below 10: `0.031/s`, `4.2/s`, `120/s`. */
@@ -115,22 +142,16 @@ export function requestAxis(max: number): Axis {
 export const stackMax = (series: { values: number[] }[]): number =>
   Math.max(0, ...(series[0]?.values ?? []).map((_, i) => series.reduce((a, x) => a + (x.values[i] ?? 0), 0)));
 
-/** The open-tunnels axis top: even and at least 2, so the midline is a whole count. */
-export const openTop = (max: number): number => Math.max(2, 2 * Math.ceil((max * 1.05) / 2));
-
 /** The step in words: `15 s`, `30 min`, `2 h`. */
 export function stepText(step: number): string {
   return step < 60 ? `${step} s` : step < 3600 ? `${step / 60} min` : `${step / 3600} h`;
 }
 
 /**
- * The note under the section title when requests and bytes are partial:
- * a tunnel keeps only its latest `requests_kept` access lines.
+ * The note on the requests and traffic charts when they are partial: a
+ * tunnel keeps only its latest `requests_kept` access lines.
  */
 export function partialNote(s: TunnelStats): string | null {
   if (s.complete_since === null || s.complete_since === undefined) return null;
   return `Requests and bytes before ${localDateTime(s.complete_since * 1000)} are partial: each tunnel keeps its latest ${s.requests_kept} requests.`;
 }
-
-/** The latest step's open tunnels, for the section's meta line. */
-export const openNow = (s: TunnelStats): number => s.points.at(-1)?.open ?? 0;
