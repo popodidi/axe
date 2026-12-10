@@ -51,7 +51,15 @@ link` and `axe doc show --link` say so, `axe web login-link` prints only the
 path and refuses `--tg`, and Telegram sends no portal links. `axe mono` on a
 loopback address with no `domain` uses `localhost:<port>`, so
 `http://localhost:8790`, `b.localhost:8790` and `t-<id>.localhost:8790`
-work on that machine (`*.localhost` is loopback). `[blobs] public_url` and
+work on that machine (`*.localhost` is loopback). `D` must be a DNS name
+whose subdomains (`*.D`) reach the server too, since blob links and tunnels
+live under it: an IP address has no subdomains, so with
+`domain = "10.100.0.154:8790"` the portal works but `b.10.100.0.154` and
+`t-<id>.10.100.0.154` never resolve. Without a DNS name of your own, use a
+wildcard DNS service that spells the IP, such as
+`domain = "10-100-0-154.sslip.io:8790"`; the server and `axe config` warn
+with this suggestion when `domain` is an IP (`ip_domain_warning` in
+`hosts.rs`). `[blobs] public_url` and
 `link_url` were removed: they still load, ignored, with a warning, for one
 release.
 

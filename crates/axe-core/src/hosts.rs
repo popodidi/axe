@@ -65,9 +65,12 @@ impl Hosts {
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         };
         let bad = || {
+            let hint = ip_domain_suggestion(domain)
+                .map(|s| format!("; for an IP address use a wildcard DNS name such as {s:?}"))
+                .unwrap_or_default();
             anyhow::anyhow!(
                 "server.domain {domain:?}: want a lowercase host name such as \"axe.example\" \
-                 or \"localhost:8790\" (an optional port; no scheme or path)"
+                 or \"localhost:8790\" (an optional port; no scheme or path){hint}"
             )
         };
         let (host, port) = match domain.split_once(':') {
@@ -219,6 +222,55 @@ impl<'a> Links<'a> {
     }
 }
 
+/// When `[server] domain` names an IP address (v4 or v6, any port), the
+/// wildcard DNS name that resolves to it: `10.0.0.7:8790` gives
+/// `10-0-0-7.sslip.io:8790`. An IP has no subdomains, so its blob and
+/// tunnel hosts (`b.10.0.0.7`) cannot resolve; a name under `sslip.io`
+/// resolves, with every subdomain, to the IP it spells.
+pub fn ip_domain_suggestion(domain: &str) -> Option<String> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let d = domain.trim().to_ascii_lowercase();
+    let (ip, port): (IpAddr, Option<&str>) = if let Ok(ip) = d.parse::<IpAddr>() {
+        (ip, None)
+    } else if let Some(rest) = d.strip_prefix('[') {
+        let (h, tail) = rest.split_once(']')?;
+        (
+            IpAddr::V6(h.parse::<Ipv6Addr>().ok()?),
+            tail.strip_prefix(':'),
+        )
+    } else {
+        let (h, p) = d.rsplit_once(':')?;
+        (IpAddr::V4(h.parse::<Ipv4Addr>().ok()?), Some(p))
+    };
+    let mut name = match ip {
+        IpAddr::V4(v4) => v4.to_string().replace('.', "-"),
+        IpAddr::V6(v6) => v6.to_string().replace(':', "-"),
+    };
+    // A DNS label cannot start or end with `-` (`::1` -> `0--1`).
+    if name.starts_with('-') {
+        name.insert(0, '0');
+    }
+    if name.ends_with('-') {
+        name.push('0');
+    }
+    Some(match port.filter(|p| !p.is_empty()) {
+        Some(p) => format!("{name}.sslip.io:{p}"),
+        None => format!("{name}.sslip.io"),
+    })
+}
+
+/// The startup warning for a `[server] domain` that is an IP address
+/// ([`ip_domain_suggestion`]); `None` for a host name.
+pub fn ip_domain_warning(domain: &str) -> Option<String> {
+    let suggest = ip_domain_suggestion(domain)?;
+    Some(format!(
+        "server.domain {domain:?} is an IP address: blob links (b.<domain>) and tunnels \
+         (t-<id>.<domain>) need names under the domain, which an IP cannot have, so they \
+         will not resolve; use a DNS name with a wildcard record (*.<domain>), or a wildcard \
+         DNS service: domain = {suggest:?}"
+    ))
+}
+
 /// The lowercased name of a `Host` header without its port; an IPv6
 /// literal keeps no brackets.
 fn host_name(host: &str) -> String {
@@ -239,6 +291,43 @@ fn is_loopback(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ip_domains_warn_with_a_wildcard_dns_suggestion() {
+        for (domain, want) in [
+            ("10.100.0.154", "10-100-0-154.sslip.io"),
+            ("10.100.0.154:8790", "10-100-0-154.sslip.io:8790"),
+            ("[fd00::7]:8790", "fd00--7.sslip.io:8790"),
+            ("[::1]:8790", "0--1.sslip.io:8790"),
+            ("fd00::7", "fd00--7.sslip.io"),
+        ] {
+            assert_eq!(
+                ip_domain_suggestion(domain).as_deref(),
+                Some(want),
+                "{domain}"
+            );
+            let w = ip_domain_warning(domain).unwrap();
+            assert!(w.contains("is an IP address"), "{w}");
+            assert!(w.ends_with(&format!("domain = \"{want}\"")), "{w}");
+        }
+        for domain in [
+            "axe.hlab",
+            "x.sslip.io:8790",
+            "localhost:8790",
+            "10-100-0-154.sslip.io:8790",
+        ] {
+            assert_eq!(ip_domain_warning(domain), None, "{domain}");
+        }
+        // The suggestion is itself a valid domain; v4 still loads, v6 is
+        // refused with the hint.
+        Hosts::new("10-100-0-154.sslip.io:8790", None, None).unwrap();
+        Hosts::new("0--1.sslip.io:8790", Some("-"), None).unwrap();
+        Hosts::new("10.100.0.154:8790", None, None).unwrap();
+        let e = Hosts::new("[fd00::7]:8790", None, None)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("\"fd00--7.sslip.io:8790\""), "{e}");
+    }
 
     #[test]
     fn dot_separator_classifies_lan_hosts() {

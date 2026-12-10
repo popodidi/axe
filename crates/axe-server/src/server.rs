@@ -610,6 +610,14 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         cfg.server.domain = Some(format!("localhost:{}", local.port()));
     }
     let hosts = cfg.server.hosts()?;
+    if let Some(w) = cfg
+        .server
+        .domain
+        .as_deref()
+        .and_then(axe_core::hosts::ip_domain_warning)
+    {
+        axe_core::warn!("axe server: {w}");
+    }
     println!("axe server listening on http://{local}");
     std::io::stdout().flush()?;
     if no_auth && !loopback {

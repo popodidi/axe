@@ -6651,6 +6651,10 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Config => {
             let cfg_path = config::default_path()?;
             let cfg = Config::load(&cfg_path)?;
+            let domain = cfg.server.domain.as_deref();
+            if let Some(w) = domain.and_then(axe_core::hosts::ip_domain_warning) {
+                eprintln!("warning: {w}");
+            }
             println!("# config: {}", cfg_path.display());
             println!("# db: {}", db::default_path()?.display());
             print!("{}", toml::to_string_pretty(&cfg)?);
