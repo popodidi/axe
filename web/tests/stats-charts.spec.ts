@@ -69,6 +69,7 @@ test("a large completed cohort loads with one history read and no per-task reads
       id,
       title: `Cohort task ${id}`,
       labels: [id <= 75 ? labels[id % 3] : "atlas"],
+      owner: `bot:${id <= 75 ? labels[id % 3] : "atlas"}`,
       created_at: "2026-09-01T00:00:00Z",
     };
   });
@@ -159,17 +160,18 @@ test("a large completed cohort loads with one history read and no per-task reads
       .locator("tbody tr")
       .first(),
   ).toContainText("All tasks75");
-  const byLabel = page.getByRole("region", { name: "By label (a task counts under each of its labels)" });
+  // Owners partition the cohort (owner #8789).
+  const byOwner = page.getByRole("region", { name: "By owner", exact: true });
   for (const p of labels)
     await expect(
-      byLabel.locator("tbody tr", { hasText: p }).first(),
-    ).toContainText(`${p}25`);
+      byOwner.locator("tbody tr", { hasText: `bot:${p}` }).first(),
+    ).toContainText(`bot:${p}25`);
 
   // Group-by is a pure view change: no history reload.
   const before = reads;
-  await choose(page.getByLabel("Split by", { exact: true }), "label");
+  await choose(page.getByLabel("Split by", { exact: true }), "owner");
   await expect(daily.locator("li", { hasText: "10-23:" })).toContainText(
-    "atlas:",
+    "bot:atlas:",
   );
   expect(reads).toBe(before);
 

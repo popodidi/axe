@@ -29,6 +29,11 @@
   color: var(--text-tertiary);
 }
 
+/* The schedule's time zone, on the cron's line. */
+.tz {
+  color: var(--text-tertiary);
+}
+
 .history {
   display: grid;
   gap: var(--space-half);

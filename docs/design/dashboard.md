@@ -33,7 +33,15 @@ New features inherit compactness from the primitives and tokens instead of
 choosing their own spacing. Buttons default to the small size; a larger one
 is for a prominent standalone action, never inside rows, cards, toolbars or
 the detail pane. Row actions (Watch, View log) sit inline in an existing
-row. Filters keep their caption visible and wrap rather than shrink. Panes,
+row. List rows stay one line (owner #8779): an Owner cell shows only the
+owner, ellipsized with the full value as its tooltip, and labels are their
+own Labels column of one-line chips, the first two then "+N"
+(`LabelChips`, `OneLine` in `web/components/ui/badge.tsx`); at phone width
+both columns hide. Owner, Label and the Delivery report's Task type
+filters are multi-selects (`Select multiple`, values comma-joined in the
+URL; an item passes with any chosen value). Every Group by or Stack by
+choice partitions the items, so its groups add up to the total (owner
+#8789): Owner, not Label. Filters keep their caption visible and wrap rather than shrink. Panes,
 sections, log records and toolbars use their role tokens, not raw spacing.
 When adding a dense surface, extend `density.spec.ts`; lint alone only proves
 tokens are used.

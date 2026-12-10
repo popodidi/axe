@@ -4,6 +4,7 @@ import {
   breakdownTitle,
   bucketTokens,
   costBreakdowns,
+  stackBreakdowns,
   costFilters,
   costPath,
   costScope,
@@ -223,6 +224,10 @@ describe("cost filters and breakdown", () => {
     // Servers no longer break down by project: an old link falls back too.
     expect(breakdownOf(new URLSearchParams("breakdown=project"))).toBe("owner");
     expect(breakdownOf(new URLSearchParams("breakdown=wake"))).toBe("wake");
+    // Label does not add up to the total (owner #8789): not a chart stack.
+    expect(breakdownOf(new URLSearchParams("breakdown=label"))).toBe("owner");
+    expect(stackBreakdowns.map((g) => g.key)).not.toContain("label");
+    expect(stackBreakdowns).toHaveLength(costBreakdowns.length - 1);
   });
   it("offers every breakdown table as a chart stack", () => {
     expect(costBreakdowns.map((g) => g.key)).toEqual(

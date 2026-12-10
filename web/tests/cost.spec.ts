@@ -322,14 +322,20 @@ test("each filter and breakdown is one request kept in the URL", async ({ page }
   expect(new URL(page.url()).searchParams.get("routine")).toBeNull();
 });
 
-test("says a label breakdown does not add up, in its table and chart", async ({ page }) => {
+test("says a label breakdown does not add up, and never stacks the chart by it", async ({ page }) => {
   await mockCost(page);
+  // Stack by offers only groupings that add up to the total (owner #8789):
+  // an old label link falls back to Owner.
   await page.goto("/?server=http://axe.test&view=cost&breakdown=label");
   const note = /Not additive: a task counts under each of its labels/;
   await expect(page.getByRole("region", { name: "Label", exact: true })).toContainText(note);
+  await expect(page.getByRole("figure", { name: "Cost by label", exact: true })).toHaveCount(0);
   await expect(
-    page.getByRole("figure", { name: "Cost by label", exact: true }),
-  ).toContainText(note);
+    page.getByRole("figure", { name: "Cost by bot, with the tasks it owns", exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Stack cost chart by").click();
+  await expect(page.locator('[role="option"][data-value="label"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
   // Owner partitions the spend: no note on it.
   await expect(
     page.getByRole("region", { name: "Bot, with the tasks it owns", exact: true }),

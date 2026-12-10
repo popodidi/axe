@@ -22,6 +22,18 @@ describe("scope filters", () => {
     expect(matchesScope({ owners: ["bot:a", "bot:b"], labels: [] }, p("owner=bot:b"))).toBe(true);
   });
 
+  it("matches any chosen owner and any chosen label (multi-select)", () => {
+    const owned = scopeOf("bot:ops", ["axe", "web"]);
+    const bare = scopeOf(null, ["web"]);
+    expect(matchesScope(owned, p("owner=bot:x,bot:ops"))).toBe(true);
+    expect(matchesScope(bare, p(`owner=bot:ops,${NO_OWNER}`))).toBe(true);
+    expect(matchesScope(owned, p("owner=bot:x,bot:y"))).toBe(false);
+    expect(matchesScope(owned, p("label=ops,web"))).toBe(true);
+    expect(matchesScope(owned, p("label=ops,docs"))).toBe(false);
+    expect(matchesScope(bare, p("owner=bot:ops&label=web"))).toBe(false);
+    expect(scopeChoices([owned], "label", "gone,axe")).toEqual(["axe", "gone", "web"]);
+  });
+
   it("lists choices, none for unowned items, and keeps the current value", () => {
     const items = [scopeOf("bot:ops", ["b", "a"]), scopeOf(null, ["a"])];
     expect(scopeChoices(items, "owner")).toEqual(["bot:ops", NO_OWNER]);

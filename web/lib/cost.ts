@@ -154,12 +154,17 @@ export const costFilters = [
 
 export const DEFAULT_BREAKDOWN = "owner";
 
-/** Every table's dimension, each selectable as the over-time chart's stack. */
+/** Every table's dimension. */
 export const costBreakdowns = costSections.flatMap((s) => s.groups);
+
+/** The over-time chart's Stack by choices: the dimensions whose groups add up
+ * to the total (owner #8789; the server's `usage::NON_ADDITIVE`). Label stays
+ * a table with its note. */
+export const stackBreakdowns = costBreakdowns.filter((g) => g.key !== "label");
 
 export const breakdownOf = (params: URLSearchParams) => {
   const chosen = params.get("breakdown");
-  return costBreakdowns.some((g) => g.key === chosen) && chosen
+  return stackBreakdowns.some((g) => g.key === chosen) && chosen
     ? chosen
     : DEFAULT_BREAKDOWN;
 };

@@ -4,7 +4,7 @@ import {
   breakdownOf,
   breakdownTitle,
   bucketTokens,
-  costBreakdowns,
+  stackBreakdowns,
   costFilters,
   costPath,
   costScope,
@@ -195,7 +195,7 @@ function OverTime({
           aria-label="Stack cost chart by"
           value={breakdown}
           onChange={onBreakdown}
-          options={costBreakdowns.map((g) => ({
+          options={stackBreakdowns.map((g) => ({
             value: g.key,
             label: g.title,
           }))}

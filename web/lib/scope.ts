@@ -22,17 +22,26 @@ export const scopeOf = (
   labels: string[],
 ): Scope => ({ owners: owner ? [owner] : [], labels });
 
-/** Whether `s` passes the URL's `owner` and `label` filters. */
+/** A filter's chosen values: the URL keeps a multi-select comma-joined. */
+export const filterValues = (p: URLSearchParams, key: string): string[] =>
+  (p.get(key) || "").split(",").filter(Boolean);
+
+/** Whether `s` passes the URL's `owner` and `label` filters. Each is a
+ * multi-select (owner #8781): an item passes with any chosen owner (`none`:
+ * no owner) and any chosen label. */
 export function matchesScope(s: Scope, p: URLSearchParams): boolean {
-  const owner = p.get("owner");
-  const label = p.get("label");
-  if (owner && (owner === NO_OWNER ? s.owners.length > 0 : !s.owners.includes(owner)))
+  const owners = filterValues(p, "owner");
+  const labels = filterValues(p, "label");
+  if (
+    owners.length &&
+    !owners.some((o) => (o === NO_OWNER ? !s.owners.length : s.owners.includes(o)))
+  )
     return false;
-  return !label || s.labels.includes(label);
+  return !labels.length || labels.some((l) => s.labels.includes(l));
 }
 
 /** The sorted values of `key` across `items`, plus `none` for owners when
- * some item has none, and the URL's current value (a shared link stays
+ * some item has none, and the URL's current values (a shared link stays
  * selectable). */
 export function scopeChoices(
   items: Scope[],
@@ -45,6 +54,6 @@ export function scopeChoices(
     list.forEach((v) => values.add(v));
     if (key === "owner" && !list.length) values.add(NO_OWNER);
   }
-  if (current) values.add(current);
+  for (const v of (current || "").split(",")) if (v) values.add(v);
   return [...values].sort();
 }

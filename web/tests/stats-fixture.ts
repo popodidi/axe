@@ -74,6 +74,7 @@ export async function statsFixture(page: Page) {
       title: "Old creation, recent completion",
       created_at: "2026-10-01T00:00:00Z",
       labels: ["orbit"],
+      owner: "bot:orbit",
     },
   ]);
   await mockFixtureHistory(page);
