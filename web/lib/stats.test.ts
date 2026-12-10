@@ -195,6 +195,20 @@ describe("completed task distributions", () => {
     expect(s.total[0].metrics.runCount).toMatchObject({ n, unknown: 0, max: 1 });
     expect(s.agents.map((g) => g.label)).toEqual(["codex"]);
   });
+  it("splits no-run completions into pre-check routines and tasks marked done", () => {
+    const s = calc(
+      [{ ...task(), runs: 1 }, { ...task(2), runs: 1 }, task(3)],
+      [],
+      { 1: [event(1, "done")], 2: [event(2, "done")], 3: [event(3, "done")] },
+      "",
+      { 1: true, 2: false, 3: true },
+    );
+    expect(s.rows.map((r) => r.agents)).toEqual([
+      "No run: pre-check",
+      "No run: marked done",
+      "No run: marked done",
+    ]);
+  });
   it("attributes mixed-agent tasks once and group bucket counts equal known samples", () => {
     const s = calc(
       [task(), { ...task(2), labels: ["orbit"] }],
@@ -202,7 +216,7 @@ describe("completed task distributions", () => {
       { 1: [event(1, "done")], 2: [event(2, "done")] },
     );
     expect(s.rows[0].agents).toBe("Mixed: claude + codex");
-    expect(s.rows[1].agents).toBe("No recorded agent");
+    expect(s.rows[1].agents).toBe("No run: marked done");
     for (const groups of [s.total, s.labels, s.agents]) {
       expect(groups.reduce((n, g) => n + g.tasks, 0)).toBe(2);
       for (const g of groups)

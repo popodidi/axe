@@ -337,6 +337,17 @@ export function collapseGroups(
     index,
   };
 }
+/**
+ * The runtime bucket of a task done with no run. A claimed Routine occurrence
+ * (`task.runs` > 0) that never started a run was closed by its pre-check
+ * (`pre_check.rs`: exit 0 is done with no agent run); anything else was marked
+ * done (`axe task done`) without being run.
+ */
+export function noRunLabel(task: Task, type: TaskType) {
+  return type === "routine" && task.runs > 0
+    ? "No run: pre-check"
+    : "No run: marked done";
+}
 export function calculateStats(
   tasks: Task[],
   history: History,
@@ -373,7 +384,7 @@ export function calculateStats(
         stamp(r.ended_at) <= history.at,
     );
     const agents = [
-      ...new Set(runs.map((r) => r.agent || "Unknown agent")),
+      ...new Set(runs.map((r) => r.agent || "Unknown runtime")),
     ].sort();
     allRows.push({
       task,
@@ -398,7 +409,7 @@ export function calculateStats(
         ? "Unknown / partial"
         : agents.length > 1
           ? `Mixed: ${agents.join(" + ")}`
-          : agents[0] || "No recorded agent",
+          : agents[0] || noRunLabel(task, type),
     });
   }
   const types = counts();

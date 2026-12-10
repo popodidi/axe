@@ -79,6 +79,10 @@ code gains no branches for them.
 Delivery statistics (`axe stats`, `flow.rs`) and run cost (`usage.rs`) are
 computed from the event log and run usage; the only recorded classifications
 are an escalation's class (`axe task escalate --class`) and a task's workload.
+The Stats › Delivery tab groups completions by runtime; a task done with no
+run lands in "No run: pre-check" (a Routine occurrence its pre-check closed)
+or "No run: marked done" (`axe task done` without a run), see
+`noRunLabel` in `web/lib/stats.ts`.
 
 Run usage comes from the run log. A run's cost is the tool's own figure
 first, else axe's price table (`usage::PRICES`), keyed `provider/model` with
