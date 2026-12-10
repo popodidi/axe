@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mockBots } from "./bots-fixture";
-import { mockDesk } from "./fixtures";
+import { choose, mockDesk } from "./fixtures";
 import { mockNode } from "./node-fixture";
 import { openView } from "./nav";
 
@@ -179,6 +179,12 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
       await expect(preview).toContainText("devbox.lan:8080");
       await expect(list.locator("#tunnel-k3x9q2m7pa")).toContainText("5.0 MiB out · 4.0 KiB in");
     }
+    // The shared owner filter (task 3127): one owner's tunnels, then all again.
+    await choose(page.getByLabel("owner", { exact: true }), "task:12");
+    await expect(page).toHaveURL(/owner=task%3A12/);
+    await expect(list.locator("tbody tr")).toHaveCount(1);
+    await choose(page.getByLabel("owner", { exact: true }), "");
+    await expect(list.locator("tbody tr")).toHaveCount(3);
     await noOverflow(page);
     await page.screenshot({ path: info.outputPath(`tunnels-view-${theme}-${width}.png`) });
     // Selecting one opens it in the item pane with its recent access log.

@@ -40,8 +40,13 @@ tokens are used.
 
 ## List and detail
 
-Tasks, Routines, Services, Tunnels, Bots, Goals and the Store share one grammar: a
-search and filter bar, the list, and the selected row opening its item in a
+Bots come first in the navigation: they are the owner's main touch point.
+Every view opens with the same title section as Settings
+(`web/components/dashboard/page-header.tsx`): its name, one line on what it
+holds, then its controls. Bots, Tasks, Routines, Services, Tunnels, Goals and
+the Store share one grammar: that header with a search and filter bar (Owner
+and Label where the object has them, then the object's own state filter;
+the Store's kind), the Store's stats row under it, the list, and the selected row opening its item in a
 right side pane (never inline below the list) with the same header (kind,
 state badge, Close/Esc, title), a field grid and titled sections. Each view
 has its own path, and the item's path segment (`/tasks/12`, `/routines/9`,

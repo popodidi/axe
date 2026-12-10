@@ -26,7 +26,7 @@ test("Stats has Delivery, Cost, Attention and Node tabs, each with its own URL",
   const nav = page.getByRole("navigation", { name: "Views" });
   // Cost, Attention and Node are no longer views of their own.
   await expect(nav.getByRole("button")).toHaveText(
-    ["Tasks", "Routines", "Services", "Bots", "Goals", "Store", "Stats", "Settings"].map((v) => new RegExp(`^${v}`)),
+    ["Bots", "Tasks", "Routines", "Services", "Goals", "Store", "Stats", "Settings"].map((v) => new RegExp(`^${v}`)),
   );
   await openView(page, "Stats");
   await expect(page).toHaveURL(/\/stats\?/);
