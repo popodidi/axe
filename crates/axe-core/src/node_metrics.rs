@@ -394,9 +394,9 @@ pub fn read_host(disk_path: &Path) -> Readings {
         disk: disk_stats(disk_path).ok(),
         host_cores: host_cores(),
         cgroup: read_cgroup(),
-        net: read("/proc/net/route").zip(read("/proc/net/dev")).and_then(|(route, dev)| {
-            net_counters(&default_interfaces(&route), &dev)
-        }),
+        net: read("/proc/net/route")
+            .zip(read("/proc/net/dev"))
+            .and_then(|(route, dev)| net_counters(&default_interfaces(&route), &dev)),
         at: Some(std::time::Instant::now()),
     }
 }
@@ -1020,7 +1020,8 @@ mod tests {
 
     #[test]
     fn network_rates_come_from_the_default_route_counters() {
-        let route = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+        let route =
+            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
             ens4\t00000000\t0100800A\t0003\t0\t0\t100\t00000000\t0\t0\t0\n\
             ens4\t0100800A\t00000000\t0005\t0\t0\t100\tFFFFFFFF\t0\t0\t0\n\
             docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n";
@@ -1048,7 +1049,10 @@ mod tests {
         );
         let second = s.build(r(31_000, 2_000, 15), Runs::default());
         assert_eq!(
-            (second.net_rx_bytes_per_second, second.net_tx_bytes_per_second),
+            (
+                second.net_rx_bytes_per_second,
+                second.net_tx_bytes_per_second
+            ),
             (Some(2000.0), Some(100.0))
         );
         // A counter that went down has no rate; the next one counts from it.
@@ -1168,8 +1172,14 @@ mod tests {
         let now = t0 + 60;
         let h = query(&c, "1h", now, &cfg).unwrap();
         let p = |t: i64| h.points.iter().find(|p| p.t == t).unwrap();
-        assert_eq!((p(t0).net_rx_avg, p(t0).net_tx_max), (Some(100.0), Some(10.0)));
-        assert_eq!((p(t0 + 15).net_rx_avg, p(t0 + 15).net_tx_avg), (Some(300.0), None));
+        assert_eq!(
+            (p(t0).net_rx_avg, p(t0).net_tx_max),
+            (Some(100.0), Some(10.0))
+        );
+        assert_eq!(
+            (p(t0 + 15).net_rx_avg, p(t0 + 15).net_tx_avg),
+            (Some(300.0), None)
+        );
         assert_eq!(p(t0 + 30).net_rx_avg, None);
         let day = query(&c, "24h", now, &cfg).unwrap();
         let b = day.points.iter().find(|p| p.t == t0).unwrap();
@@ -1183,7 +1193,12 @@ mod tests {
         assert_eq!((b.n, b.net_rx_avg), (3, None));
         // Pruned with the rollups.
         record(&c, "n1", t0, net(Some(1.0), Some(1.0)), &cfg).unwrap();
-        prune(&c, t0 + cfg.rollup_retention_days as i64 * 86400 + 600, &cfg).unwrap();
+        prune(
+            &c,
+            t0 + cfg.rollup_retention_days as i64 * 86400 + 600,
+            &cfg,
+        )
+        .unwrap();
         let left: i64 = c
             .query_row("SELECT count(*) FROM node_net_rollups", [], |r| r.get(0))
             .unwrap();
