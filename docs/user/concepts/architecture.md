@@ -20,7 +20,9 @@ server or node keeps working with a newer one. One node at a time holds a
 server-issued lease; its operations go through a journaled, replayable endpoint so a retry after an
 outage is applied once (`remote.rs`). While the server is unreachable it
 admits nothing and keeps workers running; a node that finds unresolved
-runs refuses to start until `axe node --reconcile-note` escalates them.
+runs refuses to start until `axe node --reconcile-note '<note>'` escalates them;
+its error names that command and says whether the server's protocol is newer
+than the node's (then install a matching node first).
 Its read operations (polled every tick) send no change on the stream.
 Worker logs stay on the node host and the server relays reads over the
 node's WebSocket without storing them (`run_log.rs`, `relay_log` in `server.rs`).

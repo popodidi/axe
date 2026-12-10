@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { type Task, formatDuration, matchesTask, taskScope } from "../../lib/model";
 import { scopeChoices } from "../../lib/scope";
+import { SERIES_HUES, seriesSlots } from "../../lib/series";
 import {
   DAILY_TREND_MAX_DAYS,
   calculateStats,
@@ -235,8 +236,22 @@ export function Stats({
   const pct = (a: number, b: number) =>
     b ? `${Math.round((a / b) * 100)}%` : "—";
   const days = s ? daysBetween(s.start, s.end) : 0;
-  // Trends keep at most six series (top five groups plus Other).
+  // Completions and scatters give each of up to SERIES_HUES groups its own
+  // hue (the rest fold into Other); trends keep the largest five. Trends
+  // reuse the same slots, so a group has one color on the page.
+  const shown = collapseGroups(groups, SERIES_HUES);
+  const slotOf = new Map(
+    seriesSlots(shown.labels).map((slot, i) => [shown.labels[i], slot]),
+  );
+  const shownSlots = shown.labels.map((l) => slotOf.get(l)!);
+  const shownOf = (r: TaskMetric) => shown.index[groupOf(r)];
+  const foldCounts = (counts: number[]) => {
+    const out = shown.labels.map(() => 0);
+    counts.forEach((c, i) => (out[shown.index[i]] += c));
+    return out;
+  };
   const trendGroups = collapseGroups(groups);
+  const trendSlots = trendGroups.labels.map((l) => slotOf.get(l) ?? "Other");
   const trendRange = s ? trendBuckets(s.start, s.end) : null;
   const trend =
     s &&
@@ -475,14 +490,15 @@ export function Stats({
               <BarChart
                 title="Completions per day"
                 subtitle="Completed tasks by local completion date"
-                groups={groups.map((g) => g.label)}
+                groups={shown.labels}
+                slots={shownSlots}
                 labelEvery={days > 31 ? 14 : days > 10 ? 5 : 1}
                 buckets={dailyCompletions(
                   s.rows,
                   s.start,
                   days,
-                  groups.length,
-                  groupOf,
+                  shown.labels.length,
+                  shownOf,
                 ).map((b) => ({
                   label: localDate(b.start).slice(5),
                   counts: b.counts,
@@ -513,6 +529,7 @@ export function Stats({
                         title={trendCopy[m.key].title}
                         subtitle={`Mean ±1 SD per ${trendRange!.weekly ? "week" : "day"}${duration ? " · log scale from 1 min" : ""}`}
                         groups={trendGroups.labels}
+                        slots={trendSlots}
                         series={trend![m.key]}
                         weekly={trendRange!.weekly}
                         yLabel={trendCopy[m.key].y}
@@ -531,7 +548,8 @@ export function Stats({
                 <Scatter
                   title="Runs and escalations"
                   subtitle="One dot per task. Up and right: tasks that needed more attempts and owner help."
-                  groups={groups.map((g) => g.label)}
+                  groups={shown.labels}
+                  slots={shownSlots}
                   xLabel="Runs"
                   yLabel="Escalations"
                   onOpen={onOpenCluster}
@@ -540,7 +558,7 @@ export function Stats({
                     .map((r) => ({
                       id: r.task.id,
                       label: r.task.title,
-                      group: groupOf(r),
+                      group: shownOf(r),
                       x: r.runCount!,
                       y: r.escalations ?? 0,
                     }))}
@@ -551,7 +569,8 @@ export function Stats({
                 <Scatter
                   title="Elapsed and agent runtime"
                   subtitle="One dot per task, log scale. Far right of the line: most of the time was spent waiting, not working."
-                  groups={groups.map((g) => g.label)}
+                  groups={shown.labels}
+                  slots={shownSlots}
                   xLabel="Elapsed"
                   yLabel="Runtime"
                   log
@@ -563,7 +582,7 @@ export function Stats({
                     .map((r) => ({
                       id: r.task.id,
                       label: r.task.title,
-                      group: groupOf(r),
+                      group: shownOf(r),
                       x: r.elapsed!,
                       y: r.runtime!,
                     }))}
@@ -575,10 +594,11 @@ export function Stats({
                   <BarChart
                     title={m.label}
                     subtitle={subtitles[m.key]}
-                    groups={groups.map((g) => g.label)}
+                    groups={shown.labels}
+                    slots={shownSlots}
                     buckets={total.histograms[m.key].map((bucket, i) => ({
                       label: bucket.label,
-                      counts: groups.map((g) => g.histograms[m.key][i].count),
+                      counts: foldCounts(groups.map((g) => g.histograms[m.key][i].count)),
                     }))}
                     note={`${total.metrics[m.key].n} samples · ${total.metrics[m.key].unknown} unknown`}
                   />

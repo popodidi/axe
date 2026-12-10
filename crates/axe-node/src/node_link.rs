@@ -61,6 +61,32 @@ pub fn save(path: &Path, journal: &Journal) -> Result<()> {
     std::fs::File::open(path.parent().context("journal parent")?)?.sync_all()?;
     Ok(())
 }
+/// The recovery command an operator runs after a node stopped mid-run.
+const RECONCILE: &str = "axe node --reconcile-note '<note>'";
+
+/// The startup refusal for a journal with unfinished runs: the exact
+/// recovery command, and whether the server is newer than this node (then a
+/// matching node must be installed first, or it stops again). `server` is
+/// `GET /api/version`, `None` when it could not be read.
+fn unresolved_journal(path: &Path, server: Option<&axe_core::version::Version>) -> String {
+    use axe_core::version::PROTOCOL;
+    let skew = match server {
+        Some(v) if v.protocol > PROTOCOL || v.min_protocol > PROTOCOL => format!(
+            "the server is newer (its protocol {}, min {}; this node {PROTOCOL}): install a node matching the server first, or it stops again",
+            v.protocol, v.min_protocol
+        ),
+        Some(v) => format!(
+            "the server is not newer (its protocol {}; this node {PROTOCOL})",
+            v.protocol
+        ),
+        None => format!("server protocol unknown (this node {PROTOCOL})"),
+    };
+    format!(
+        "unresolved node journal {}; confirm no old workers are alive, then run: {RECONCILE} (escalates the interrupted tasks); {skew}",
+        path.display()
+    )
+}
+
 impl Store {
     pub fn open(
         cfg: &crate::config::Config,
@@ -124,16 +150,17 @@ impl Store {
                 .chain(journal.bot_logs.values())
                 .any(|l| !l.finished)
         {
-            bail!(
-                "unresolved node journal {}; reconcile interrupted runs before restarting",
-                path.display()
-            );
+            let server = client
+                .clone()
+                .fail_fast(Duration::from_secs(5))
+                .get::<axe_core::version::Version>("/api/version", &[]);
+            bail!("{}", unresolved_journal(&path, server.as_ref().ok()));
         }
         let check: Value =
             client.send("POST", "/api/dispatcher/recovery", json!({"id":journal.id}))?;
         if check["unresolved"] == true {
             bail!(
-                "server has unresolved runs or claims; stop old workers and use --reconcile-note"
+                "server has unresolved runs or claims; confirm no old workers are alive, then run: {RECONCILE}"
             );
         }
         save(&path, &journal)?;
@@ -495,5 +522,41 @@ impl Store {
         ready_rx
             .recv_timeout(Duration::from_secs(30))?
             .map_err(anyhow::Error::msg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axe_core::version::{version_at, PROTOCOL};
+
+    #[test]
+    fn unresolved_journal_names_reconcile_and_server_skew() {
+        let path = Path::new("/l/.dispatcher/journal.json");
+        let mut newer = version_at(0);
+        newer.protocol = PROTOCOL + 1;
+        let msg = unresolved_journal(path, Some(&newer));
+        assert!(msg.contains("unresolved node journal /l/.dispatcher/journal.json"));
+        assert!(msg.contains("axe node --reconcile-note '<note>'"), "{msg}");
+        assert!(
+            msg.contains(&format!(
+                "the server is newer (its protocol {}, min 0; this node {PROTOCOL})",
+                PROTOCOL + 1
+            )),
+            "{msg}"
+        );
+        let same = unresolved_journal(path, Some(&version_at(0)));
+        assert!(
+            same.contains("axe node --reconcile-note '<note>'"),
+            "{same}"
+        );
+        assert!(
+            same.contains(&format!(
+                "the server is not newer (its protocol {PROTOCOL}; this node {PROTOCOL})"
+            )),
+            "{same}"
+        );
+        let unknown = unresolved_journal(path, None);
+        assert!(unknown.contains(&format!("server protocol unknown (this node {PROTOCOL})")));
     }
 }
