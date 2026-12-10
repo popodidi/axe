@@ -99,7 +99,7 @@ usage error lists what the command takes.
 | Situation | Command |
 |---|---|
 | Queue a spec | `axe task add --title "<imperative>" --detail-file <spec>` (`--label <l>` for what it is about, `--blocked-by <ids>` for prerequisites, `--agent <name>` to pick an agent) |
-| Owner, repos, labels | `axe task add`/`axe task set` with `--owner <bot:name\|person>` (`none` clears), `--repo <r>` (repeat; omitted or `--no-repos`: none), `--label <l>` (`--unlabel` on set; also on `bot add/set`, `goal add/set`, `service set`); `axe task list --label <l> --owner <o> --repo <r>` (repeat `--label` = all of them; the same filters on `bot`, `goal`, `routine` and `service list`) |
+| Owner, repos, labels | `axe task add`/`axe task set` with `--owner <bot:name\|person>` (required: omitted, the creator: the routine's owner, `bot:$AXE_BOT`, the owner of `$AXE_TASK`, else the person; it cannot be cleared), `--repo <r>` (repeat; omitted or `--no-repos`: none), `--label <l>` (`--unlabel` on set; also on `bot add/set`, `goal add/set`, `service set`); `axe task list --label <l> --owner <o> --repo <r>` (repeat `--label` = all of them; the same filters on `bot`, `goal`, `routine` and `service list`) |
 | Read a task | `axe task show <id>`, `axe task log <id>` (`--full` for whole event bodies) |
 | Done | `axe task done <id> --note "<what holds now>"` |
 | Needs a human | `axe task escalate <id> --blocked ... --resolver ... --resume ... --class decision\|capability\|coordination\|runtime` |

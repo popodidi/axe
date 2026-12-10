@@ -86,6 +86,7 @@ CREATE INDEX IF NOT EXISTS bot_feed_run ON bot_feed(run_id);
 CREATE INDEX IF NOT EXISTS bot_runs_bot ON bot_runs(bot_id, id);
 CREATE INDEX IF NOT EXISTS bot_wakes_pending ON bot_wakes(bot_id, run_id, due_at);
 CREATE INDEX IF NOT EXISTS bot_events_bot ON bot_events(bot_id, id);
+CREATE INDEX IF NOT EXISTS bot_events_kind ON bot_events(bot_id, kind);
 CREATE INDEX IF NOT EXISTS bot_messages_bot ON bot_messages(bot_id, id);
 ";
 
@@ -466,6 +467,24 @@ pub fn bound_name(conn: &Connection, name: &str) -> Result<Option<String>> {
 pub fn id_of(conn: &Connection, name: &str) -> Result<Option<i64>> {
     Ok(conn
         .query_row("SELECT id FROM bots WHERE name=?1", [name], |r| r.get(0))
+        .optional()?)
+}
+
+/// The row id of the bot that stored message `msg` belongs to, if any.
+pub fn id_of_message(conn: &Connection, msg: i64) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row("SELECT bot_id FROM bot_messages WHERE id=?1", [msg], |r| {
+            r.get(0)
+        })
+        .optional()?)
+}
+
+/// The row id of the bot of bot run `run`, if any.
+pub fn id_of_run(conn: &Connection, run: i64) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row("SELECT bot_id FROM bot_runs WHERE id=?1", [run], |r| {
+            r.get(0)
+        })
         .optional()?)
 }
 

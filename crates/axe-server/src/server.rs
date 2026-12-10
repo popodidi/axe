@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -33,6 +33,7 @@ use crate::schedule;
 use crate::subscription;
 use crate::telegram;
 use crate::telegram::Gateway;
+use crate::topic::{Notifier, Topic, Topics};
 use crate::tunnel;
 use crate::url::pct_decode;
 use crate::version::{self, UpgradeRequired, PROTOCOL, PROTOCOL_HEADER};
@@ -65,34 +66,6 @@ pub struct Options {
     /// With no `[server] domain`, use `localhost:<bound port>` (`axe mono`
     /// on loopback: `*.localhost` resolves to this machine, RFC 6761).
     pub localhost_domain: bool,
-}
-
-/// Change counter bumped on every committed database change; SSE streams wait on it.
-#[derive(Default)]
-struct Notifier {
-    seq: Mutex<u64>,
-    cv: Condvar,
-}
-
-impl Notifier {
-    fn current(&self) -> u64 {
-        *self.seq.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn bump(&self) {
-        *self.seq.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-        self.cv.notify_all();
-    }
-
-    /// Waits until the counter moves past `seen` or `timeout` elapses.
-    fn wait_past(&self, seen: u64, timeout: Duration) -> u64 {
-        let guard = self.seq.lock().unwrap_or_else(|e| e.into_inner());
-        let (guard, _) = self
-            .cv
-            .wait_timeout_while(guard, timeout, |s| *s == seen)
-            .unwrap_or_else(|e| e.into_inner());
-        *guard
-    }
 }
 
 struct State {
@@ -171,14 +144,17 @@ impl crate::core::Axe for State {
     fn db(&self) -> MutexGuard<'_, Connection> {
         State::conn(self)
     }
-    fn changed(&self) {
-        self.notifier.bump();
+    fn changed_on(&self, topics: &Topics) {
+        self.notifier.bump(topics);
     }
     fn seq(&self) -> u64 {
         self.notifier.current()
     }
-    fn wait_changed(&self, seen: u64, timeout: Duration) -> u64 {
-        self.notifier.wait_past(seen, timeout)
+    fn wait_changed(&self, seen: u64, topics: &Topics, timeout: Duration) -> u64 {
+        self.notifier.wait(seen, topics, timeout)
+    }
+    fn board_passed(&self, bot: &str) {
+        self.metrics.board_pass(bot);
     }
     fn stopping(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
@@ -309,7 +285,7 @@ fn runtime_add(
                 Ok(_) => primary_of = Some(b.to_string()),
                 Err(e) => eprintln!("axe server: bot {b}: primary {name}: {e:#}"),
             }
-            st.notifier.bump();
+            st.notifier.bump(&Topics::all());
         }
     }
     Ok(json!({"runtime": name, "primary_of": primary_of}))
@@ -1335,6 +1311,31 @@ pub fn no_auth_warning(listen: &str) -> String {
 /// `POST /api/dispatcher/operation`. It changes nothing, so it must not bump
 /// the change counter: the node polls these every tick, and each bump makes
 /// every open dashboard reload (task 2301).
+/// What a successful write request changed, for the change signal
+/// (`topic.rs`): a node operation by its op (`remote::topics`); node
+/// heartbeats, admission and service reports `node` (an admission report
+/// that changes the runtimes also bumps `runtimes` itself); a task, goal or
+/// bot route its task, goal or bot. Everything else touches every topic.
+fn write_topics(st: &State, req: &Request) -> Topics {
+    let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
+    match path.as_slice() {
+        ["api", "dispatcher", "operation"] => match req.json::<serde_json::Value>() {
+            Ok(v) => remote::topics(&st.conn(), &v),
+            Err(_) => Topics::all(),
+        },
+        ["api", "dispatcher", "admission" | "log-catalog" | "adopt-logs" | "services"] => {
+            Topics::of([Topic::Node])
+        }
+        ["api", "tasks", ..] => Topics::of([Topic::Tasks]),
+        ["api", "goals", ..] => Topics::of([Topic::Goals]),
+        ["api", "bots", name, ..] => match bot::id_of(&st.conn(), name) {
+            Ok(Some(id)) => Topics::bot(id),
+            _ => Topics::all(),
+        },
+        _ => Topics::all(),
+    }
+}
+
 fn read_only_operation(req: &Request) -> bool {
     req.path == ["api", "dispatcher", "operation"]
         && req
@@ -1812,7 +1813,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     };
     observe(resp.status);
     if !read && resp.status < 300 && !read_only_operation(&req) {
-        st.notifier.bump();
+        st.notifier.bump(&write_topics(st, &req));
     }
     Ok(write_response(
         &mut w,
@@ -2389,7 +2390,7 @@ fn stream_events(st: &State, w: &mut TcpStream, cors: Option<&str>) -> std::io::
     )?;
     w.flush()?;
     while !st.stop.load(Ordering::SeqCst) {
-        let seq = st.notifier.wait_past(seen, KEEPALIVE);
+        let seq = st.notifier.wait(seen, &Topics::all(), KEEPALIVE);
         if seq != seen {
             seen = seq;
             write!(w, "event: change\ndata: {{\"seq\":{seen}}}\n\n")?;
@@ -2685,7 +2686,7 @@ fn watch_pause(st: &State) -> Result<()> {
         }
     }
     if woke {
-        st.notifier.bump();
+        st.notifier.bump(&Topics::all());
     }
     Ok(())
 }
@@ -2742,7 +2743,7 @@ fn hold_lapsed(st: &State, b: LapsedBody) -> Result<serde_json::Value> {
             Err(e) => eprintln!("axe server: lapsed hold: bot {bot}: {e:#}"),
         }
     }
-    st.notifier.bump();
+    st.notifier.bump(&Topics::all());
     Ok(json!({"ok": true, "told": told}))
 }
 
@@ -3413,8 +3414,19 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 remote::field(&b, "id")?,
                 remote::field(&b, "generation")?,
             )?;
-            *st.admission.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some((b["admission"].clone(), Instant::now()));
+            let runtimes_changed = {
+                let mut a = st.admission.lock().unwrap_or_else(|e| e.into_inner());
+                let changed = a
+                    .as_ref()
+                    .is_none_or(|(old, _)| old["runtimes"] != b["admission"]["runtimes"]);
+                *a = Some((b["admission"].clone(), Instant::now()));
+                changed
+            };
+            // The report itself is `node` (`write_topics`); runtime cards
+            // close on a change of the listed runtimes.
+            if runtimes_changed {
+                st.notifier.bump(&Topics::of([Topic::Runtimes]));
+            }
             if let Err(e) = watch_pause(st) {
                 eprintln!("axe server: pause watch: {e:#}");
             }
@@ -5956,7 +5968,7 @@ fn deliver_form(st: &State, id: &str) -> Option<form::Form> {
         form::Delivery::Refused(e) => eprintln!("axe server: form {id}: refused: {e}"),
         form::Delivery::Unavailable(e) => eprintln!("axe server: form {id}: held: {e}"),
     }
-    st.notifier.bump();
+    st.notifier.bump(&Topics::all());
     Some(f)
 }
 
@@ -6078,18 +6090,18 @@ fn housekeeping_loop(st: &State) {
     while !st.stop.load(Ordering::SeqCst) {
         let started = Instant::now();
         match routine::tick(&mut st.conn(), routine::now()) {
-            Ok(n) if n > 0 => st.notifier.bump(),
+            Ok(n) if n > 0 => st.notifier.bump(&Topics::of([Topic::Tasks])),
             Err(e) => eprintln!("routine scheduler: {e:#}"),
             _ => {}
         }
         match schedule::tick(&mut st.conn(), routine::now()) {
-            Ok(n) if n > 0 => st.notifier.bump(),
+            Ok(n) if n > 0 => st.notifier.bump(&Topics::all()),
             Err(e) => eprintln!("bot schedule tick: {e:#}"),
             _ => {}
         }
         if last_idle.is_none_or(|t| t.elapsed() >= GOAL_IDLE_EVERY) {
             match goal::idle_tick(&mut st.conn(), routine::now()) {
-                Ok(n) if n > 0 => st.notifier.bump(),
+                Ok(n) if n > 0 => st.notifier.bump(&Topics::of([Topic::Goals])),
                 Err(e) => eprintln!("goal idle tick: {e:#}"),
                 _ => {}
             }
@@ -6097,7 +6109,7 @@ fn housekeeping_loop(st: &State) {
         }
         if st.tunnels_on {
             match tunnel::expire_due(&mut st.conn(), remote::epoch()) {
-                Ok(n) if n > 0 => st.notifier.bump(),
+                Ok(n) if n > 0 => st.notifier.bump(&Topics::all()),
                 Err(e) => eprintln!("tunnel expiry: {e:#}"),
                 _ => {}
             }

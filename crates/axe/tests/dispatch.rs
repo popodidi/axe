@@ -108,6 +108,7 @@ fn dispatch_once_runs_agents_and_blocks_silent_exits() {
         kinds,
         [
             "created",
+            "owner",
             "claimed",
             "labels",
             "run_start",
@@ -116,12 +117,12 @@ fn dispatch_once_runs_agents_and_blocks_silent_exits() {
             "run_end"
         ]
     );
-    let state_ev = &ev[4];
+    let state_ev = &ev[5];
     assert_eq!(state_ev.actor, "agent");
     assert!(state_ev.session.is_some());
-    let note = ev[5].body.as_deref().unwrap();
+    let note = ev[6].body.as_deref().unwrap();
     assert!(note.ends_with(&format!("/ws/.runs/task-{good}")), "{note}");
-    let start: serde_json::Value = serde_json::from_str(ev[3].body.as_deref().unwrap()).unwrap();
+    let start: serde_json::Value = serde_json::from_str(ev[4].body.as_deref().unwrap()).unwrap();
     assert_eq!(start["agent"], "good");
     assert_eq!(start["rule"], "rule:1 (default)");
     let prompt_file = start["prompt_file"].as_str().unwrap();
@@ -141,7 +142,7 @@ fn dispatch_once_runs_agents_and_blocks_silent_exits() {
         .collect();
     assert_eq!(cmd.last().copied(), Some(prompt.as_str()));
     assert_eq!(&cmd[..2], ["sh", "-c"]);
-    let end: serde_json::Value = serde_json::from_str(ev[6].body.as_deref().unwrap()).unwrap();
+    let end: serde_json::Value = serde_json::from_str(ev[7].body.as_deref().unwrap()).unwrap();
     assert_eq!(end["exit_code"], 0);
     assert!(Path::new(end["log"].as_str().unwrap()).ends_with(format!("{good}-1.log")));
 
@@ -153,6 +154,7 @@ fn dispatch_once_runs_agents_and_blocks_silent_exits() {
         kinds,
         [
             "created",
+            "owner",
             "claimed",
             "labels",
             "run_start",
@@ -163,7 +165,7 @@ fn dispatch_once_runs_agents_and_blocks_silent_exits() {
         ]
     );
     assert_eq!(
-        ev[7].body.as_deref(),
+        ev[8].body.as_deref(),
         Some(&*format!("blocked: session exited without updating task (exit 3)\nresolver: ops: inspect the run log and fix the cause\nresume: axe task set {bad} --state pending"))
     );
 
@@ -307,15 +309,15 @@ fn log_truncates_long_body_lines_unless_full() {
     assert_eq!(srv.db, db_path);
     let text = axe_log(&srv, id, &[]);
     let lines: Vec<&str> = text.lines().collect();
-    assert!(lines[1].ends_with(": short"), "{text}");
-    assert_eq!(lines[2], format!("{}…", "é".repeat(300)));
+    assert!(lines[2].ends_with(": short"), "{text}");
+    assert_eq!(lines[3], format!("{}…", "é".repeat(300)));
     assert!(!text.contains(&long));
 
     let full = axe_log(&srv, id, &["--full"]);
     assert!(full.lines().any(|l| l == long), "{full}");
 
     let json: serde_json::Value = serde_json::from_str(&axe_log(&srv, id, &["--json"])).unwrap();
-    assert_eq!(json[1]["body"], body);
+    assert_eq!(json[2]["body"], body);
 }
 
 #[test]

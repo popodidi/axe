@@ -38,5 +38,7 @@ describe("scope filters", () => {
     const items = [scopeOf("bot:ops", ["b", "a"]), scopeOf(null, ["a"])];
     expect(scopeChoices(items, "owner")).toEqual(["bot:ops", NO_OWNER]);
     expect(scopeChoices(items, "label", "gone")).toEqual(["a", "b", "gone"]);
+    // Every task has an owner since task 3143: no "none" choice then.
+    expect(scopeChoices([scopeOf("human", [])], "owner")).toEqual(["human"]);
   });
 });
