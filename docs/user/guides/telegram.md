@@ -53,7 +53,7 @@ pass `--take-over`, which deletes it so axe can poll).
 | `axe bot channel telegram status` | Owner, and each channel: state, `@handle`, chats, ops bot, options, last error |
 | `axe bot channel telegram pair cos` | A new pairing link (new phone, lost chat); same owner check |
 | `axe bot channel telegram set cos --disable` / `--enable` | Stop or start its poller; `--enable` also retries a channel in `error` |
-| `axe bot channel telegram set cos --ops` | Make it the ops bot: it sends runtime cards and alerts for bots with no channel (default: the oldest connected channel) |
+| `axe bot channel telegram set cos --ops` | Make it the ops bot: it sends runtime cards, the server's node alerts ([config](../reference/config.md)) and alerts for bots with no channel (default: the oldest connected channel) |
 | `axe bot channel telegram set cos --thinking-activity on` | The thinking status line adds what the run is doing now (see [bots](../primitives/bot.md)) |
 | `axe bot channel telegram rotate cos --token-file F` | Replace the token of the same Telegram bot; `--new-bot` switches to another Telegram bot, and you pair again |
 | `axe bot channel telegram rm cos` | Disconnect: stop the poller, delete the channel and its token; the message history stays |
