@@ -5,9 +5,10 @@ description: "Tasks, their states, dependencies and actors: axe is not a workflo
 
 ## Not a workflow engine
 
-A task has a spec (`detail`) and a **state**, and optionally an
-`owner` (the bot or person who follows it up; its creator stays the first
-event), `repos` and free-form `labels` (`--owner`, `--repo`, `--label` on
+A task has a spec (`detail`), a **state** and an `owner` (the bot or person
+who follows it up; its creator stays the first event, and is the default
+owner: see [Task](../primitives/task.md)), and optionally `repos` and
+free-form `labels` (`--owner`, `--repo`, `--label` on
 `axe task add` and `axe task set`): who, where and what. Once
 dispatched, one agent session carries it from start to `done` and is resumed
 on every later run ([one agent per task](../../../docs/design/one-agent-per-task.md)).

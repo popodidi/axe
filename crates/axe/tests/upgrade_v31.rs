@@ -80,7 +80,7 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
         let v: i64 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 35);
+        assert_eq!(v, 36);
         for t in ["tasks", "runs", "bots", "goals"] {
             let cols = columns(&c, t);
             assert!(!cols.contains(&"project".to_string()), "{t}: {cols:?}");
@@ -95,7 +95,12 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
             })
             .unwrap();
         assert_eq!(fk, 0);
-        let after: Vec<(&str, i64)> = TABLES.iter().map(|t| (*t, count(&c, t))).collect();
+        // v36 gives the one task without an owner its creator, with an
+        // `owner` event.
+        let after: Vec<(&str, i64)> = TABLES
+            .iter()
+            .map(|t| (*t, count(&c, t) - i64::from(*t == "events")))
+            .collect();
         assert_eq!(after, before, "every row kept");
         let leftover: i64 = c
             .query_row(
@@ -119,7 +124,8 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
     }
 
     // Tasks: each project is the first label, once; ids, owners, repos,
-    // details and history as they were.
+    // details and history as they were, and task 2 (no owner) is its
+    // creator's.
     let tasks = json_of(&srv.ok(&["task", "list", "--all", "--json"]));
     let got: Vec<(i64, Vec<String>, Value, Value)> = tasks
         .as_array()
@@ -140,7 +146,7 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
         got,
         [
             (1, s(&["truenorth"]), json!("bot:cos"), json!(["axe"])),
-            (2, s(&["truenorth", "infra"]), Value::Null, Value::Null),
+            (2, s(&["truenorth", "infra"]), json!("human"), Value::Null),
             (3, s(&["axe-os", "web"]), json!("bot:ops"), json!([])),
             (
                 4,

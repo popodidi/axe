@@ -761,8 +761,8 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     // Every prerequisite done: the manual hold remains and still needs ops.
     let t = srv.get(&format!("/api/tasks/{c}"));
     assert_eq!(t["state"].as_str(), Some("blocked"));
-    // Unowned: no follow-up owner was set.
-    assert!(t["owner"].is_null());
+    // No --owner: the creator follows it up.
+    assert_eq!(t["owner"], "human");
     assert_eq!(t["waiting_on"], serde_json::json!([]));
     // Only D is ready: the hold on C is never claimed.
     assert_eq!(id(srv.ok(&["task", "claim", "--by", "w4"])), d);

@@ -1212,7 +1212,8 @@ fn admission_hold_and_release_cli_round_trip() {
 
 /// The node's admission report carries a node sample (`node_metrics.rs`):
 /// the server stores it with the running task run counted under its
-/// owner (`unowned` for none), and serves it at `GET /api/node/metrics`.
+/// owner (a task with no `--owner` is its creator's: `human`), and serves
+/// it at `GET /api/node/metrics`.
 #[test]
 fn node_samples_ride_on_the_admission_report() {
     let (env, cfg) = env(2, WAIT_AGENT);
@@ -1223,12 +1224,12 @@ fn node_samples_ride_on_the_admission_report() {
     let mut d = live(&env, cfg, gate);
     d.poll().unwrap();
     assert_eq!(d.live(), 1, "the task run started");
-    assert_eq!(d.running().task.get("unowned"), Some(&1));
+    assert_eq!(d.running().task.get("human"), Some(&1));
     let m = d.srv.get("/api/node/metrics?range=1h");
     assert_eq!(m["source"], "raw", "{m}");
     assert_eq!(m["sample_seconds"], 15);
     let cur = &m["current"];
-    assert_eq!(cur["runs"]["task"]["unowned"], 1, "{m}");
+    assert_eq!(cur["runs"]["task"]["human"], 1, "{m}");
     assert!(cur["mem_total_bytes"].as_u64().unwrap() > 0, "{cur}");
     assert!(cur["disk_total_bytes"].as_u64().unwrap() > 0, "{cur}");
     // The node names its binary; the server adds its own version.
