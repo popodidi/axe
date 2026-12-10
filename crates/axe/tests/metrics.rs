@@ -34,6 +34,10 @@ fn aggregate_snapshot_is_read_only_bounded_and_survives_reset() {
     assert!(!body.contains("bot:ops"));
     assert!(!body.contains("axe_label_"));
     assert!(!body.contains("project="));
+    // The replay cache and the database file's size and free pages.
+    assert!(body.contains("axe_replay_rows 0\n"), "{body}");
+    assert!(body.contains("axe_db_size_bytes "), "{body}");
+    assert!(body.contains("axe_db_free_bytes "), "{body}");
     let m = Metrics::new(&["bot:ops".into()], &["orchid".into(), "web".into()]);
     m.refresh(&conn).unwrap();
     let body = m.render(0, 0);

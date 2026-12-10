@@ -4,7 +4,7 @@
 //! server side of the protocol is `remote.rs`.
 use crate::client::Client;
 use crate::db;
-use crate::remote::{epoch, field, read_only, socket_config};
+use crate::remote::{epoch, field, journaled, socket_config};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -179,10 +179,12 @@ impl Store {
         })
     }
     pub fn request<T: serde::de::DeserializeOwned>(&self, op: &str, body: Value) -> Result<T> {
-        let durable = !read_only(op);
+        let durable = journaled(op);
         let request = {
             let mut j = self.journal.lock().unwrap();
-            let v = json!({"dispatcher":j.id,"generation":j.generation,"operation_id":uuid::Uuid::new_v4().to_string(),"op":op,"body":body});
+            // `sent_at` stays the same on every resend: the server refuses a
+            // resend too old for its replay cache (`remote::OperationExpired`).
+            let v = json!({"dispatcher":j.id,"generation":j.generation,"operation_id":uuid::Uuid::new_v4().to_string(),"op":op,"body":body,"sent_at":epoch()});
             if durable {
                 j.pending = Some(v.clone());
                 save(&self.path, &j)?;

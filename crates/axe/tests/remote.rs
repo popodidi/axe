@@ -300,3 +300,112 @@ cmd=["sh","-c","sleep 3"]
     let restarted = s.dispatcher(&["--once"], &[]).wait();
     assert!(restarted.status.success(), "{restarted:?}");
 }
+
+/// `dispatch_ops` is a replay cache (store doc harvis/docs/decisions/axe-retention.md):
+/// a stored reply carries its time, the replay compares op and body, activity
+/// overwrites are not kept, a resend past the guard is refused (409), and
+/// `expire_replays` drops rows past the hour and rows with no time.
+#[test]
+fn replay_cache_expires_and_guards_old_resends() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = db::open(&dir.path().join("db")).unwrap();
+    db::add_task(
+        &mut c,
+        &db::Actor::new("human"),
+        &db::NewTask {
+            agent: None,
+            title: "t",
+            detail: "",
+            state: "pending",
+        },
+    )
+    .unwrap();
+    let reg = remote::register(&c, &json!({"id":"one","generation":""})).unwrap();
+    let generation = reg["generation"].clone();
+    let now = remote::epoch();
+    let request = |id: &str, op: &str, body: Value, sent: i64| json!({"dispatcher":"one","generation":generation,"operation_id":id,"op":op,"body":body,"sent_at":sent});
+    let rows = |c: &rusqlite::Connection| -> i64 {
+        c.query_row("SELECT count(*) FROM dispatch_ops", [], |r| r.get(0))
+            .unwrap()
+    };
+    // A write is kept with its time; a resend replays it.
+    let q = request(
+        "claim",
+        "claim",
+        json!({"claim":"dispatch:c","max_runs":3}),
+        now,
+    );
+    let first = remote::operation(&c, &q).unwrap();
+    assert_eq!(first, remote::operation(&c, &q).unwrap());
+    let at: i64 = c
+        .query_row(
+            "SELECT json_extract(request,'$.at') FROM dispatch_ops WHERE id='claim'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!((at - now).abs() < 5, "{at} vs {now}");
+    // Its replay holds past the guard: the row still answers.
+    let mut late = q.clone();
+    late["sent_at"] = json!(now - remote::REPLAY_GUARD_SECS - 60);
+    assert_eq!(first, remote::operation(&c, &late).unwrap());
+    // Same id, other body: refused.
+    let other = request("claim", "claim", json!({"claim":"dispatch:x"}), now);
+    let e = remote::operation(&c, &other).unwrap_err();
+    assert!(e.to_string().contains("reused"), "{e:#}");
+    // A new op sent before the guard, with no row: 409 OperationExpired,
+    // nothing applied.
+    let prep = |id: &str, sent: i64| {
+        request(
+            id,
+            "prepare",
+            json!({"task":1,"claim":"dispatch:c","agent":"a","mode":"fresh","log":"/l","session":null}),
+            sent,
+        )
+    };
+    let e = remote::operation(&c, &prep("old", now - remote::REPLAY_GUARD_SECS - 60)).unwrap_err();
+    assert!(
+        e.downcast_ref::<remote::OperationExpired>().is_some(),
+        "{e:#}"
+    );
+    assert!(db::get_task(&c, 1).unwrap().state == "in_progress");
+    let runs: i64 = c
+        .query_row("SELECT count(*) FROM runs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(runs, 0);
+    // Inside the guard it applies; a node with no `sent_at` is not guarded.
+    let run = remote::operation(&c, &prep("fresh", now - 60)).unwrap();
+    let mut legacy = request("start", "started", json!({"run":run}), 0);
+    legacy.as_object_mut().unwrap().remove("sent_at");
+    remote::operation(&c, &legacy).unwrap();
+    // Activity overwrites are applied but not kept, even when old.
+    let before = rows(&c);
+    let act = request(
+        "act",
+        "activity",
+        json!({"run":run,"activity":"busy"}),
+        now - 2 * remote::REPLAY_SECS,
+    );
+    remote::operation(&c, &act).unwrap();
+    assert_eq!(rows(&c), before);
+    assert!(!remote::journaled("activity") && !remote::journaled("bot_activity"));
+    assert!(remote::journaled("finish") && !remote::journaled("ready"));
+    // Expiry: rows past the hour and rows with no time go; fresh rows stay.
+    c.execute(
+        "INSERT INTO dispatch_ops(id,dispatcher,request,response) VALUES
+         ('legacy','one','{\"op\":\"claim\",\"body\":{}}','null'),
+         ('stale','one',json_object('op','claim','at',?1),'null'),
+         ('cli:old','cli',json_object('at',?1,'fingerprint','f'),'')",
+        [now - remote::REPLAY_SECS - 1],
+    )
+    .unwrap();
+    let kept = rows(&c) - 3;
+    assert_eq!(remote::expire_replays(&c, now, 2).unwrap(), 2);
+    assert_eq!(remote::expire_replays(&c, now, 2).unwrap(), 1);
+    assert_eq!(remote::expire_replays(&c, now, 2).unwrap(), 0);
+    assert_eq!(rows(&c), kept);
+    assert_eq!(first, remote::operation(&c, &q).unwrap());
+    // An hour on, every row is gone.
+    remote::expire_replays(&c, now + remote::REPLAY_SECS + 1, 100).unwrap();
+    assert_eq!(rows(&c), 0);
+}

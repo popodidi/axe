@@ -1388,6 +1388,15 @@ fn claim_replay_returns_the_same_payload() {
     let first = op("op-1", "bot_claim", body.clone()).unwrap();
     let again = op("op-1", "bot_claim", body.clone()).unwrap();
     assert_eq!(first, again);
+    // Only the run id is kept; the replay rebuilds the reply from the run.
+    let stored: String = conn
+        .query_row(
+            "SELECT response FROM dispatch_ops WHERE id='op-1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, r#"{"run":1}"#);
     assert_eq!(first["run"], 1);
     assert_eq!(first["wakes"].as_array().unwrap().len(), 1);
     let runs: i64 = conn
