@@ -196,7 +196,16 @@ describe("cost filters and breakdown", () => {
     expect(sent.has("view")).toBe(false);
     expect(sent.has("days")).toBe(false);
     // The page's URL survives a serialize and parse unchanged.
-    expect(new URLSearchParams(url.toString()).get("cost_bot")).toBe("bot value");
+    expect(new URLSearchParams(url.toString()).get("cost_bot")).toBe("owner value");
+    // One Bot filter: the API's owner (bot plus the tasks it owns).
+    expect(costFilters.map((f) => f.label)).toEqual([
+      "Label", "Bot", "Source", "Routine", "Runtime", "Model", "Workload",
+    ]);
+    // Several values go through comma-joined.
+    const multi = new URLSearchParams("label=a,b&cost_bot=axe,cos");
+    const many = new URL(`http://x${costPath(range, 1, costScope(multi))}`).searchParams;
+    expect(many.get("label")).toBe("a,b");
+    expect(many.get("owner")).toBe("axe,cos");
   });
   it("keeps bot, routine and owner out of the keys other views read", () => {
     const params = costFilters.map((f) => f.param as string);

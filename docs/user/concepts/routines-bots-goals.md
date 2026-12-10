@@ -144,12 +144,17 @@ under each of its task's labels (tokens are not split), a bot run under its bot'
 `multi-label` when it has several (its session mixes them, as a bot run
 whose wakes mix goals counts under no goal) and `unlabeled` when it has
 none. `GET /api/stats/cost` says so in `additive` (`label: false`), and the
-Cost tab marks the label table and chart as overlapping; use the owner split
+Cost tab marks the label table as overlapping; use the owner split
 for totals that sum to 100%. Every other breakdown, and the series' fixed
-`owner`, `source` and `model` splits, partitions the spend. The Cost tab and
-the API filter by `owner` (a bot, as in the owner split) and `label` (runs
-counted under it); inside a filter, every additive breakdown sums to the
-filtered total. `axe ask list` and `axe ask stats` take `--label`: asks about
+`owner`, `source` and `model` splits, partitions the spend; the Cost tab
+never stacks its chart by label, and Label is a filter, not a grouping. The
+API filters by `owner` (a bot, as in the owner split: the Cost tab's Bot
+filter), `label` (runs counted under it), `source`, `bot` (a bot's own runs
+only; on the Cost tab that is Source = bot), `routine`, `agent`, `model`,
+`workload` and `goal`. Each takes several values, comma-separated
+(`label=alpha,beta`), and keeps runs matching any of them; the Cost tab's
+filters are multi-selects. Inside a filter, every additive breakdown sums to
+the filtered total. `axe ask list` and `axe ask stats` take `--label`: asks about
 tasks carrying it and cards from bots carrying it.
 
 The Cost tab's "Per run and per task" charts plot, per day (per week past

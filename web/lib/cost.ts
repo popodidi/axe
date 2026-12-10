@@ -137,15 +137,17 @@ export const costSections: { title: string; groups: CostGroup[] }[] = [
   },
 ];
 
-/** Filters with their API name and URL key. `bot` and `routine` already open
- * details in other views, so the Cost page keeps its own keys for those; its
- * owner is a bot name ([`owner_bot`]), not a task owner, so it has its own key
- * too. `label` is the label filter every view shares. */
+/** Filters with their API name and URL key, each a multi-select (values
+ * comma-joined; the API keeps runs matching any, owner #8801). Bot is the
+ * API's `owner` ([`owner_bot`]: a bot's own runs plus runs of the tasks it
+ * owns, the split that adds up); a bot's own runs alone are Source = bot
+ * (owner #8801 merged the old Owner and Bot filters). `bot` and `routine`
+ * already open details in other views, so the Cost page keeps its own keys
+ * for those. `label` is the label filter every view shares. */
 export const costFilters = [
-  { name: "owner", param: "cost_owner", label: "Owner" },
   { name: "label", param: "label", label: "Label" },
+  { name: "owner", param: "cost_bot", label: "Bot" },
   { name: "source", param: "source", label: "Source" },
-  { name: "bot", param: "cost_bot", label: "Bot" },
   { name: "routine", param: "cost_routine", label: "Routine" },
   { name: "agent", param: "agent", label: "Runtime" },
   { name: "model", param: "model", label: "Model" },

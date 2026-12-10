@@ -42,7 +42,7 @@ const stats = {
   additive: { owner: true, label: false, source: true, model: true },
   filter_options: {
     owner: ["axe", "no bot"],
-    label: ["alpha", "a-very-long-label-name-for-phones"],
+    label: ["alpha", "beta", "a-very-long-label-name-for-phones"],
     source: ["bot", "one-off task", "routine"],
     bot: ["axe"],
     routine: ["nightly"],
@@ -282,13 +282,14 @@ test("each filter and breakdown is one request kept in the URL", async ({ page }
   await page.goto("/?server=http://axe.test&view=cost");
   await expect(page.getByText("4 / 5")).toBeVisible();
   expect(requests).toHaveLength(1);
+  // One Bot filter (owner #8801): the API's owner, a bot plus its tasks.
+  await expect(page.getByLabel("Filter by owner")).toHaveCount(0);
   for (const [label, value, param, api] of [
-    ["owner", "axe", "cost_owner", "owner"],
     ["label", "alpha", "label", "label"],
+    ["bot", "axe", "cost_bot", "owner"],
     ["source", "bot", "source", "source"],
-    ["bot", "axe", "cost_bot", "bot"],
     ["routine", "nightly", "cost_routine", "routine"],
-    ["agent", "claude", "agent", "agent"],
+    ["runtime", "claude", "agent", "agent"],
     ["model", "opus", "model", "model"],
     ["workload", "feature", "workload", "workload"],
   ] as const) {
@@ -311,8 +312,12 @@ test("each filter and breakdown is one request kept in the URL", async ({ page }
     page.getByRole("figure", { name: "Cost by bot wake reason", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("figure", { name: "Cost by bot, with the tasks it owns", exact: true })).toHaveCount(0);
+  // Multi-select: a second label joins the first, comma-joined in the request.
+  await choose(page.getByLabel("Filter by label"), "beta");
+  await expect.poll(() => new URL(requests.at(-1)!).searchParams.get("label")).toBe("alpha,beta");
   await page.reload();
   await expect(page.getByLabel("Filter by bot")).toHaveAttribute("data-value", "axe");
+  await expect(page.getByLabel("Filter by label")).toHaveAttribute("data-value", "alpha,beta");
   await expect(page.getByLabel("Stack cost chart by")).toHaveAttribute("data-value", "wake");
   await openView(page, "Routines");
   await expect(page.getByRole("button", { name: "Routines", exact: true })).toHaveAttribute(

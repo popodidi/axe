@@ -1035,6 +1035,50 @@ fn each_filter_narrows_every_figure_alike() {
 }
 
 #[test]
+fn a_filter_with_several_values_keeps_runs_matching_any() {
+    let (_d, c) = open();
+    cost_fixture(&c);
+    let q = CostQuery::default;
+    // (query, runs, unknown runs, cost): the sum of each value's own figures.
+    let cases: Vec<(CostQuery, i64, i64, f64)> = vec![
+        (
+            CostQuery {
+                source: Some("bot,routine"),
+                ..q()
+            },
+            4,
+            2,
+            24.0,
+        ),
+        (
+            CostQuery {
+                workload: Some("feature,bot"),
+                ..q()
+            },
+            4,
+            1,
+            19.5,
+        ),
+        (
+            CostQuery {
+                label: Some("alpha,nope"),
+                ..q()
+            },
+            4,
+            1,
+            11.5,
+        ),
+    ];
+    for (query, runs, unknown, cost) in cases {
+        let s = filtered(&c, query);
+        assert_eq!(s["total"]["runs"], runs, "{cost}");
+        assert_eq!(s["total"]["unknown_runs"], unknown, "{cost}");
+        assert_eq!(cost_of(&s), cost);
+        assert_consistent(&s);
+    }
+}
+
+#[test]
 fn filters_combine() {
     let (_d, c) = open();
     cost_fixture(&c);

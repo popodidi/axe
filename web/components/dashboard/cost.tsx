@@ -41,6 +41,7 @@ import {
   Alert,
   EmptyState,
   Filter,
+  splitValue,
   Panel,
   PanelHead,
   Select,
@@ -427,14 +428,15 @@ export function Cost({
           )}
           {costFilters.map((f) => {
             const value = params.get(f.param) || "";
-            // A value from a shared URL stays selectable if the period lacks it.
+            // Values from a shared URL stay selectable if the period lacks them.
             const values = new Set(state?.options?.[f.name]);
-            if (value) values.add(value);
+            for (const v of splitValue(value)) values.add(v);
             return (
               <Filter
                 key={f.name}
                 label={f.label}
-                aria-label={`Filter by ${f.name}`}
+                aria-label={`Filter by ${f.label.toLowerCase()}`}
+                multiple
                 value={value}
                 onChange={(v) => onRange({ [f.param]: v || null })}
                 options={[
