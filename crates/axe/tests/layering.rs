@@ -222,8 +222,8 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
     ),
     (
         "run_cmd",
-        "let cfg = Config::load(&config::default_path()?)?;",
-        "node",
+        "let loaded = config::default_path().and_then(|p| Config::load(&p));",
+        "node (its start check after a self-upgrade)",
     ),
     (
         "run_cmd",
