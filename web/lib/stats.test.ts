@@ -11,6 +11,9 @@ import {
   histogram,
   summary,
   metrics,
+  ownerGroup,
+  scopeLabel,
+  scopeNoun,
   type History,
 } from "./stats";
 import { type Task, type Run, type Event } from "./model";
@@ -211,13 +214,13 @@ describe("completed task distributions", () => {
   });
   it("attributes mixed-agent tasks once and group bucket counts equal known samples", () => {
     const s = calc(
-      [task(), { ...task(2), labels: ["orbit"] }],
+      [task(), { ...task(2), labels: ["orbit"], owner: "bot:orbit" }],
       [run(), run(2, "claude")],
       { 1: [event(1, "done")], 2: [event(2, "done")] },
     );
     expect(s.rows[0].agents).toBe("Mixed: claude + codex");
     expect(s.rows[1].agents).toBe("No run: marked done");
-    for (const groups of [s.total, s.labels, s.agents]) {
+    for (const groups of [s.total, s.owners, s.agents]) {
       expect(groups.reduce((n, g) => n + g.tasks, 0)).toBe(2);
       for (const g of groups)
         for (const m of metrics)
@@ -233,7 +236,7 @@ describe("completed task distributions", () => {
       max: 2,
     });
     expect(
-      s.labels.find((g) => g.label === "atlas")!.metrics.runtime.median,
+      s.owners.find((g) => g.label === "No owner")!.metrics.runtime.median,
     ).toBe(7200000);
     expect(calc([task()], [run(1, "legacy")]).rows[0].agents).toBe("legacy");
   });
@@ -283,7 +286,7 @@ describe("completed task distributions", () => {
     expect(calc([], [], {})).toMatchObject({
       rows: [],
       total: [],
-      labels: [],
+      owners: [],
       agents: [],
       unknownCompletion: 0,
       open: 0,
@@ -317,6 +320,7 @@ describe("large completed cohort", () => {
     ts.push({
       ...task(id),
       labels: [labels[id % 3]],
+      owner: `bot:${labels[id % 3]}`,
       created_at: "2026-09-01T00:00:00Z",
     });
     // Spread completions over the 7 UTC days 2026-10-27 .. 2026-11-02. Low-ID
@@ -362,20 +366,20 @@ describe("large completed cohort", () => {
     expect(s.unknownCompletion).toBe(1);
     expect(s.open).toBe(1);
     const groupOf = (r: (typeof s.rows)[number]) =>
-      s.labels.findIndex((g) => g.label === r.task.labels?.[0]);
+      s.owners.findIndex((g) => g.label === r.task.owner);
     const days = dailyCompletions(
       s.rows,
       s.start,
       7,
-      s.labels.length,
+      s.owners.length,
       groupOf,
     );
     expect(days[0].counts.reduce((a, b) => a + b)).toBeGreaterThan(0);
     expect(days.flatMap((d) => d.counts).reduce((a, b) => a + b)).toBe(75);
-    for (const [g, group] of s.labels.entries())
+    for (const [g, group] of s.owners.entries())
       expect(days.reduce((n, d) => n + d.counts[g], 0)).toBe(group.tasks);
-    expect(s.labels.map((g) => g.tasks)).toEqual([25, 25, 25]);
-    for (const groups of [s.total, s.labels, s.agents]) {
+    expect(s.owners.map((g) => g.tasks)).toEqual([25, 25, 25]);
+    for (const groups of [s.total, s.owners, s.agents]) {
       expect(groups.reduce((n, g) => n + g.tasks, 0)).toBe(75);
       for (const g of groups)
         for (const m of metrics) {
@@ -571,7 +575,7 @@ describe("normal and routine task types", () => {
 
   it("splits the complete All cohort by type with no double counting", () => {
     const all = stats("days=7");
-    expect(all.scope).toBe("all");
+    expect(all.scope).toEqual([]);
     expect(ids(all)).toEqual(range(1, 77));
     expect(all.types).toEqual({ normal: 15, routine: 60, unknown: 2 });
     expect(all.types.normal + all.types.routine + all.types.unknown).toBe(
@@ -598,7 +602,7 @@ describe("normal and routine task types", () => {
     expect(normal.unknownCompletion).toBe(2); // 101 and 121
     expect(normal.excludedUnknownType).toBe(4); // 76, 77, 115, 122
     expect(normal.total[0]).toMatchObject({ label: "Normal tasks", tasks: 15 });
-    for (const groups of [normal.total, normal.labels, normal.agents])
+    for (const groups of [normal.total, normal.owners, normal.agents])
       expect(groups.reduce((n, g) => n + g.tasks, 0)).toBe(15);
     expect(normal.total[0].metrics.runCount).toMatchObject({
       n: 15,
@@ -613,6 +617,22 @@ describe("normal and routine task types", () => {
     expect(normal.rows.length + routine.rows.length + 2).toBe(77);
     // Unrecognized type values fall back to the All default.
     expect(stats("days=7&type=bogus").rows).toHaveLength(77);
+  });
+  it("combines chosen types (multi-select) and treats every type as All", () => {
+    const both = stats("days=7&type=normal,routine");
+    expect(both.scope).toEqual(["normal", "routine"]);
+    expect(ids(both)).toEqual(range(1, 75));
+    expect(both.open).toBe(5);
+    expect(both.excludedUnknownType).toBe(4);
+    expect(both.total[0]).toMatchObject({ label: "Normal + Routine tasks", tasks: 75 });
+    const unknown = stats("days=7&type=unknown");
+    expect(ids(unknown)).toEqual([76, 77]);
+    expect(unknown.excludedUnknownType).toBe(0);
+    const every = stats("days=7&type=routine,unknown,normal");
+    expect(every.scope).toEqual([]);
+    expect(every.rows).toHaveLength(77);
+    expect(scopeNoun(["normal", "routine"])).toBe("normal + routine");
+    expect(scopeLabel([])).toBe("All tasks");
   });
   it("composes type with label and UTC date boundaries", () => {
     const atlas = stats("days=7&label=atlas&type=routine");
@@ -760,7 +780,7 @@ describe("metric trends", () => {
   it("per-group series split the total cohort exactly", () => {
     const tasks = Array.from({ length: 12 }, (_, i) => ({
       ...task(i + 1),
-      labels: [["atlas", "orbit", "alder"][i % 3]],
+      owner: ["bot:atlas", "bot:orbit", null][i % 3],
       created_at: "2026-10-20T00:00:00Z",
     }));
     const events = Object.fromEntries(
@@ -774,8 +794,8 @@ describe("metric trends", () => {
     const { buckets } = trendBuckets(s.start, s.end);
     const total = trends(s.rows, buckets, 1, () => 0);
     const groupOf = (r: (typeof s.rows)[number]) =>
-      s.labels.findIndex((g) => g.label === r.task.labels?.[0]);
-    const split = trends(s.rows, buckets, s.labels.length, groupOf);
+      s.owners.findIndex((g) => g.label === ownerGroup(r.task));
+    const split = trends(s.rows, buckets, s.owners.length, groupOf);
     for (const m of metrics)
       buckets.forEach((_, i) => {
         const parts = split[m.key].map((g) => g[i]);

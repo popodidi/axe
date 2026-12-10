@@ -23,6 +23,51 @@ export function Tag({
     </span>
   );
 }
+// A list cell's text on one line with an ellipsis; the full text is the
+// tooltip (owners in list rows).
+export function OneLine({
+  children,
+  className,
+  ...props
+}: ComponentProps<"span"> & { children: string }) {
+  return (
+    <span title={children} {...props} className={cx(styles.oneLine, className)}>
+      {children}
+    </span>
+  );
+}
+// Labels as compact one-line chips: the first `max`, then "+N" for the
+// rest; the full list is the tooltip. "-" when there are none.
+export function LabelChips({
+  labels,
+  max = 2,
+  className,
+}: {
+  labels: string[];
+  max?: number;
+  className?: string;
+}) {
+  if (!labels.length) return <span className={styles.tag}>-</span>;
+  const rest = labels.length - max;
+  return (
+    <span
+      className={cx(styles.chips, className)}
+      title={labels.join(", ")}
+      aria-label={`Labels: ${labels.join(", ")}`}
+    >
+      {labels.slice(0, max).map((l) => (
+        <span key={l} aria-hidden="true" className={cx(styles.badge, styles.chip)}>
+          {l}
+        </span>
+      ))}
+      {rest > 0 && (
+        <span aria-hidden="true" className={cx(styles.badge, styles.more)}>
+          +{rest}
+        </span>
+      )}
+    </span>
+  );
+}
 // Task-state symbols. Decorative: the
 // adjacent label carries the meaning. Running is static, never rotating.
 const icons: Record<string, ReactNode> = {

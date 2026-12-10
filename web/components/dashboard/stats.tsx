@@ -11,9 +11,12 @@ import {
   dateRange,
   loadHistory,
   metrics,
-  scopeLabels,
+  ownerGroup,
+  scopeLabel,
+  scopeNoun,
   trendBuckets,
   trends,
+  taskTypes,
   typeLabels,
   typeScope,
   type History,
@@ -204,8 +207,8 @@ export function Stats({
   const scopes = tasks.map(taskScope);
   const groups: Breakdown[] = !s
     ? []
-    : split === "label"
-      ? s.labels
+    : split === "owner"
+      ? s.owners
       : split === "agent"
         ? s.agents
         : split === "type"
@@ -217,17 +220,17 @@ export function Stats({
       groups.findIndex(
         (g) =>
           g.label ===
-          (split === "label"
-            ? // A chart point takes its task's first label's group.
-              taskScope(r.task).labels[0]
+          (split === "owner"
+            ? ownerGroup(r.task)
             : split === "agent"
               ? r.agents
               : split === "type"
                 ? typeLabels[r.type]
-                : scopeLabels[scope]),
+                : scopeLabel(scope)),
       ),
     );
-  const noun = scope === "all" ? "" : `${scope} `;
+  const all = !scope.length;
+  const noun = all ? "" : `${scopeNoun(scope)} `;
   const total = s?.total[0];
   const pct = (a: number, b: number) =>
     b ? `${Math.round((a / b) * 100)}%` : "—";
@@ -271,6 +274,7 @@ export function Stats({
           <Filter
             label="Owner"
             aria-label="owner"
+            multiple
             value={params.get("owner") || ""}
             onChange={(v) => onRange({ owner: v || null })}
             options={[
@@ -281,6 +285,7 @@ export function Stats({
           <Filter
             label="Label"
             aria-label="label"
+            multiple
             value={params.get("label") || ""}
             onChange={(v) => onRange({ label: v || null })}
             options={[
@@ -334,12 +339,16 @@ export function Stats({
           <Select
             label="Task type"
             ariaLabel="Task type"
-            value={scope}
-            onChange={(v) => onRange({ type: v === "all" ? null : v })}
+            multiple
+            value={scope.join(",")}
+            onChange={(v) => {
+              // Every type chosen is all tasks: the URL drops the filter.
+              const types = typeScope(new URLSearchParams({ type: v }));
+              onRange({ type: types.length ? types.join(",") : null });
+            }}
             options={[
-              { value: "all", label: "All tasks" },
-              { value: "normal", label: "Normal" },
-              { value: "routine", label: "Routine" },
+              { value: "", label: "All tasks" },
+              ...taskTypes.map((t) => ({ value: t, label: typeLabels[t] })),
             ]}
           />
           <Select
@@ -349,7 +358,7 @@ export function Stats({
             onChange={setSplit}
             options={[
               { value: "none", label: "None" },
-              { value: "label", label: "Label" },
+              { value: "owner", label: "Owner" },
               { value: "agent", label: "Runtime" },
               { value: "type", label: "Task type" },
             ]}
@@ -362,13 +371,13 @@ export function Stats({
               <div
                 key={t}
                 className={styles.type}
-                data-active={scope === t || undefined}
+                data-active={scope.includes(t) || undefined}
               >
                 <dt>{typeLabels[t]}</dt>
                 <dd>{s.types[t]}</dd>
               </div>
             ))}
-            <div className={styles.type} data-active={scope === "all" || undefined}>
+            <div className={styles.type} data-active={all || undefined}>
               <dt>All completed</dt>
               <dd>{s.types.normal + s.types.routine + s.types.unknown}</dd>
             </div>
@@ -378,9 +387,9 @@ export function Stats({
           <p className={styles.scope}>
             <strong className={styles.active}>
               Showing{" "}
-              {scope === "all"
+              {all
                 ? "all tasks (normal and routine)"
-                : `${scope} tasks only`}
+                : `${scopeNoun(scope)} tasks only`}
             </strong>{" "}
             · Snapshot {localDateTime(history!.at)} ({timeZone()}) · {s.rows.length} completed{" "}
             {noun}cohort tasks · {s.open} open {noun}tasks (not sampled) ·{" "}
@@ -388,9 +397,11 @@ export function Stats({
             {s.unknownCompletion > 0 &&
               " Excluded from samples; cohort may be incomplete."}
             {s.types.unknown + s.openTypes.unknown + s.unknownCompletionTypes.unknown > 0 &&
-              (scope === "all"
+              (all
                 ? ` Type unknown for ${s.types.unknown + s.openTypes.unknown + s.unknownCompletionTypes.unknown} tasks (routine link unreadable); counted only in All.`
-                : ` ${s.excludedUnknownType} tasks of unknown type excluded (routine link unreadable).`)}
+                : s.excludedUnknownType > 0
+                  ? ` ${s.excludedUnknownType} tasks of unknown type excluded (routine link unreadable).`
+                  : "")}
           </p>
         )}
         <details className={styles.details}>
@@ -428,10 +439,10 @@ export function Stats({
           <>
             <section className={styles.kpis} aria-label="Key figures">
               <Kpi
-                label={scope === "all" ? "Completed tasks" : `Completed ${scope} tasks`}
+                label={all ? "Completed tasks" : `Completed ${scopeNoun(scope)} tasks`}
                 value={String(s.rows.length)}
                 detail={
-                  scope === "all"
+                  all
                     ? `${s.types.normal} normal · ${s.types.routine} routine${s.types.unknown ? ` · ${s.types.unknown} unknown` : ""} · ${s.open} still open`
                     : `${days}-day window · ${s.open} still open`
                 }
@@ -575,14 +586,11 @@ export function Stats({
               ))}
             </div>
             <Comparison
-              title={scope === "all" ? "All completed tasks" : `Completed ${scope} tasks`}
+              title={all ? "All completed tasks" : `Completed ${scopeNoun(scope)} tasks`}
               groups={s.total}
             />
             <Comparison title="By task type" groups={s.taskTypes} />
-            <Comparison
-              title="By label (a task counts under each of its labels)"
-              groups={s.labels}
-            />
+            <Comparison title="By owner" groups={s.owners} />
             <Comparison title="By runtime (no-run tasks by how they closed)" groups={s.agents} />
           </>
         ))}

@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import type { StatsRun } from "../lib/stats";
 // Read-only API fixture for the desk: an ops queue, live and ended runs,
 // per-state counts, and a spec that exercises compact Markdown.
@@ -80,6 +81,7 @@ const blockers: Record<number, [string, string]> = {
   22: ["ops", "human must confirm scope"],
 };
 type FixtureTask = (typeof tasks)[number] & {
+  owner?: string | null;
   status?: string;
   not_before?: string | null;
   waiting_on?: number[];
@@ -299,8 +301,15 @@ export const timedTasks = [
 // listbox; it carries its committed value in data-value.
 export async function choose(trigger: Locator, value: string) {
   await trigger.click();
-  await trigger
-    .page()
+  const page = trigger.page();
+  await page
     .locator(`[role="listbox"] [role="option"][data-value="${value}"]`)
     .click();
+  // A multi-select stays open for more choices; close it as a user would
+  // (focus stays on its trigger).
+  const multi = page.locator('[role="listbox"][aria-multiselectable="true"]');
+  if (await multi.count()) {
+    await page.keyboard.press("Escape");
+    await expect(multi).toHaveCount(0);
+  }
 }

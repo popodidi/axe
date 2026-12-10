@@ -47,7 +47,7 @@ test("type filter scopes the whole report and reuses classification", async ({
   await expect(scope).toContainText("3 open tasks");
   await expect(page.getByLabel("Task type", { exact: true })).toHaveAttribute(
     "data-value",
-    "all",
+    "",
   );
   const before = urls.length;
   // One stats history read classifies every task: no per-task reads.
@@ -72,7 +72,12 @@ test("type filter scopes the whole report and reuses classification", async ({
   // The split stays visible and unchanged in a typed scope.
   expect((await split(page))[1]).toEqual(["Routine", "50"]);
 
+  // Multi-select (owner #8781): Routine joins Normal, then Normal leaves.
   await choose(page.getByLabel("Task type", { exact: true }), "routine");
+  await expect(scope).toContainText("Showing normal + routine tasks only");
+  await expect(scope).toContainText("69 completed normal + routine cohort tasks");
+  await expect(runsChart).toContainText("0: Normal + Routine tasks: 69");
+  await choose(page.getByLabel("Task type", { exact: true }), "normal");
   await expect(scope).toContainText("50 completed routine cohort tasks");
   await expect(scope).toContainText("2 open routine tasks");
   await expect(runsChart).toContainText("0: Routine tasks: 50");
@@ -91,6 +96,8 @@ test("type filter scopes the whole report and reuses classification", async ({
   // Back/Forward restore the type and label scope.
   await page.goBack();
   await expect(scope).toContainText("50 completed routine cohort tasks");
+  await page.goBack();
+  await expect(scope).toContainText("69 completed normal + routine cohort tasks");
   await page.goBack();
   await expect(scope).toContainText("19 completed normal cohort tasks");
   await page.goBack();

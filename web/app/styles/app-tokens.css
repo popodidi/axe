@@ -25,6 +25,9 @@
   --card-padding: var(--space-snug);
   --card-padding-phone: var(--space-snug);
   --pill-padding: var(--space-quarter) var(--space-1);
+  /* List Owner and Labels cells stay one line, at most this wide
+     (owner msg #8779, task 3136) */
+  --list-meta-width: calc(var(--space-1) * 24);
 
   /* Compact layout contract (docs/design/dashboard.md "Compact defaults"; tests/density.spec.ts).
      Pane gutters 12px 16px; sections are 12px cards that group with a

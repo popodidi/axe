@@ -24,6 +24,7 @@ import { BarChart, TrendChart } from "./stats-charts";
 import { formatDuration } from "../../lib/model";
 import { dateRange, quickDays, quickRangeOptions } from "../../lib/stats";
 import { botStats } from "../../lib/bot-stats";
+import { filterValues } from "../../lib/scope";
 import { localDate, startOfDay, timeZone } from "../../lib/local-time";
 import {
   BOT_READ_LIMIT,
@@ -176,14 +177,17 @@ export function BotList({
   const selected = params.get("bot");
   const q = (params.get("q") || "").toLowerCase();
   const archived = (bots ?? []).filter((b) => b.archived).length;
+  const chosen = filterValues(params, "label");
   const filtered = (bots && visibleBots(bots, showArchived))?.filter(
     (b) =>
-      (!params.get("label") || botLabels(b).includes(params.get("label")!)) &&
+      (!chosen.length || chosen.some((l) => botLabels(b).includes(l))) &&
       `${b.name} ${botLabels(b).join(" ")} ${b.agent}`.toLowerCase().includes(q),
   );
-  // A new bot's first label: the filtered label, then the others in use.
-  const labels = Array.from(new Set(visibleBots(bots ?? [], false).flatMap(botLabels))).sort();
-  if (params.get("label")) labels.unshift(params.get("label")!);
+  // A new bot's first labels: the filtered ones, then the others in use.
+  const labels = [
+    ...chosen,
+    ...Array.from(new Set(visibleBots(bots ?? [], false).flatMap(botLabels))).sort(),
+  ];
   return (
     <div className={styles.stack}>
       {error && (

@@ -13,6 +13,7 @@ import {
   Tag,
   Td,
   Th,
+  LabelChips,
 } from "../ui";
 import {
   TRAJECTORY_LIMIT,
@@ -98,6 +99,7 @@ export function GoalList({
             <thead>
               <tr>
                 <Th>Goal</Th>
+                <Th className={styles.optional}>Labels</Th>
                 <Th>State</Th>
                 <Th className={styles.optional}>Bots</Th>
                 <Th>Budget</Th>
@@ -119,7 +121,9 @@ export function GoalList({
                     <button type="button" className={styles.rowButton}>
                       {g.name}
                     </button>
-                    <div className={styles.sub}>{goalLabels(g).join(", ") || "-"}</div>
+                  </Td>
+                  <Td className={styles.optional}>
+                    <LabelChips labels={goalLabels(g)} />
                   </Td>
                   <Td>
                     <GoalState goal={g} />

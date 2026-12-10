@@ -16,6 +16,40 @@
   font-family: var(--font-mono);
 }
 
+/* One line, ellipsis, at most a list column's width (owners). */
+.oneLine {
+  display: block;
+  max-width: var(--list-meta-width);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Label chips: one line, neutral inset fill; a long label ellipsizes and
+   "+N" never shrinks. */
+.chips {
+  display: flex;
+  gap: var(--space-half);
+  max-width: var(--list-meta-width);
+  overflow: hidden;
+}
+
+.chip {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+  background: var(--surface-2);
+  padding: 0 var(--space-half);
+  border-radius: var(--radius-xs);
+}
+
+.more {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
 /* Task states: symbol plus readable text. */
 .status {
   font-size: var(--text-caption);

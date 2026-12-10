@@ -42,6 +42,7 @@ export function Filter({
   options,
   onChange,
   className,
+  multiple,
 }: {
   label: string;
   "aria-label"?: string;
@@ -49,6 +50,7 @@ export function Filter({
   options: Option[];
   onChange: (value: string) => void;
   className?: string;
+  multiple?: boolean;
 }) {
   return (
     <Select
@@ -58,6 +60,7 @@ export function Filter({
       options={options}
       onChange={onChange}
       className={className}
+      multiple={multiple}
     />
   );
 }

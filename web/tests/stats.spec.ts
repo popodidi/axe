@@ -135,13 +135,13 @@ for (const width of [1440, 390])
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("Enter");
       await page.keyboard.press("Escape");
-      await expect(page.getByLabel("Split by", { exact: true })).toHaveAttribute("data-value", 
-        "label",
+      await expect(page.getByLabel("Split by", { exact: true })).toHaveAttribute("data-value",
+        "owner",
       );
-      await expect(chart).toContainText("atlas: 1");
-      await expect(chart).toContainText("orbit: 1");
+      await expect(chart).toContainText("No owner: 1");
+      await expect(chart).toContainText("bot:orbit: 1");
       await page.screenshot({
-        path: test.info().outputPath(`label-${width}-${theme}.png`),
+        path: test.info().outputPath(`owner-${width}-${theme}.png`),
       });
       await choose(page.getByLabel("Split by", { exact: true }), "agent");
       await expect(chart).toContainText("Mixed: claude + codex: 1");

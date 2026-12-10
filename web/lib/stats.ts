@@ -1,5 +1,5 @@
 import { addDays, daysBetween, parseLocalDate, startOfDay } from "./local-time";
-import { type Event, type Run, type Task, matchesTask, taskScope } from "./model";
+import { type Event, type Run, type Task, matchesTask } from "./model";
 /** The run fields Stats reads; `/api/stats/history` returns only these. */
 export type StatsRun = Pick<
   Run,
@@ -17,24 +17,33 @@ export type History = {
   at: number;
 };
 export type TaskType = "normal" | "routine" | "unknown";
-export const taskTypes = ["all", "normal", "routine"] as const;
-export type TypeScope = (typeof taskTypes)[number];
 export const typeLabels: Record<TaskType, string> = {
   normal: "Normal",
   routine: "Routine",
   unknown: "Unknown type",
 };
-export const scopeLabels: Record<TypeScope, string> = {
-  all: "All tasks",
-  normal: "Normal tasks",
-  routine: "Routine tasks",
-};
+export const taskTypes: TaskType[] = ["normal", "routine", "unknown"];
+/** The Task type filter's chosen types (a multi-select, owner #8781), in
+ * `taskTypes` order; empty for all tasks (none or every type chosen). */
+export type TypeScope = TaskType[];
 export function typeScope(p: URLSearchParams): TypeScope {
-  const t = p.get("type");
-  return t === "normal" || t === "routine" ? t : "all";
+  const chosen = (p.get("type") || "").split(",");
+  const types = taskTypes.filter((t) => chosen.includes(t));
+  return types.length === taskTypes.length ? [] : types;
 }
+/** The scope's types in lower case for running text ("normal + routine");
+ * empty for all tasks. */
+export const scopeNoun = (scope: TypeScope) =>
+  scope.map((t) => typeLabels[t].toLowerCase()).join(" + ");
+/** The scope as a group name: "All tasks", "Normal tasks", "Normal + Routine
+ * tasks". */
+export const scopeLabel = (scope: TypeScope) =>
+  scope.length ? `${scope.map((t) => typeLabels[t]).join(" + ")} tasks` : "All tasks";
 export const typeOf = (h: History, id: number): TaskType =>
   id in h.routines ? (h.routines[id] ? "routine" : "normal") : "unknown";
+/** A task's Owner group: its owner, or "No owner". Each task is in exactly
+ * one, so the groups add up to the total (owner #8781). */
+export const ownerGroup = (t: Pick<Task, "owner">) => t.owner || "No owner";
 export const stamp = (s: string | null) => (s ? Date.parse(s) : NaN);
 export type DateRange = { start: number; end: number; error?: string };
 /** The quick ranges every Period selector offers (`days=<n>`). */
@@ -421,10 +430,11 @@ export function calculateStats(
   const total = (c: Record<TaskType, number>) =>
     c.normal + c.routine + c.unknown;
   const pick = (c: Record<TaskType, number>) =>
-    scope === "all" ? total(c) : c[scope];
-  // Normal and Routine scopes exclude tasks whose type could not be read.
+    scope.length ? scope.reduce((n, t) => n + c[t], 0) : total(c);
+  // A typed scope excludes tasks whose type could not be read, unless it
+  // chose Unknown type.
   const rows =
-    scope === "all" ? allRows : allRows.filter((r) => r.type === scope);
+    scope.length ? allRows.filter((r) => scope.includes(r.type)) : allRows;
   return {
     ...range,
     scope,
@@ -435,13 +445,12 @@ export function calculateStats(
     unknownCompletion: pick(unknownCompletionTypes),
     open: pick(openTypes),
     excludedUnknownType:
-      scope === "all"
+      !scope.length || scope.includes("unknown")
         ? 0
         : types.unknown + openTypes.unknown + unknownCompletionTypes.unknown,
     taskTypes: breakdown(rows, (r) => typeLabels[r.type]),
-    // A task counts under each of its labels.
-    labels: breakdown(rows, (r) => taskScope(r.task).labels),
+    owners: breakdown(rows, (r) => ownerGroup(r.task)),
     agents: breakdown(rows, (r) => r.agents),
-    total: breakdown(rows, () => scopeLabels[scope]),
+    total: breakdown(rows, () => scopeLabel(scope)),
   };
 }

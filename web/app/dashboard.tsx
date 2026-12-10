@@ -18,6 +18,8 @@ import {
   EmptyState,
   Filter,
   Kbd,
+  LabelChips,
+  OneLine,
   Panel,
   Search,
   Skeleton,
@@ -966,6 +968,7 @@ export default function Dashboard() {
                     key={k}
                     label={k}
                     aria-label={k}
+                    multiple={k !== "state"}
                     value={p.get(k) || ""}
                     onChange={(v) =>
                       changeFilter(k, k === "state" && !v ? "all" : v)
@@ -1158,9 +1161,14 @@ export default function Dashboard() {
                 <Table>
                   <thead>
                     <tr>
-                      {taskSortColumns.map(({ key, label }) => {
+                      {taskSortColumns.flatMap(({ key, label }) => {
                         const direction = sorting?.key === key ? sorting.direction : null;
-                        return (
+                        // Labels sit beside Owner as their own column (not sortable).
+                        const labels =
+                          key === "owner"
+                            ? [<Th key="labels" scope="col" className={styles.optional}>Labels</Th>]
+                            : [];
+                        return [
                           <Th key={key} scope="col"
                             className={key === "owner" || key === "created_at" ? styles.optional : undefined}
                             aria-sort={direction === "asc" ? "ascending" : direction === "desc" ? "descending" : "none"}>
@@ -1169,8 +1177,9 @@ export default function Dashboard() {
                               onClick={() => changeFilter("sort", `${key}:${direction === "asc" ? "desc" : "asc"}`)}>
                               {label} <span aria-hidden="true">{direction === "asc" ? "↑" : direction === "desc" ? "↓" : "↕"}</span>
                             </Button>
-                          </Th>
-                        );
+                          </Th>,
+                          ...labels,
+                        ];
                       })}
                     </tr>
                   </thead>
@@ -1205,11 +1214,11 @@ export default function Dashboard() {
                             {t.title}
                           </button>
                         </Td>
-                        <Td className={styles.optional}>
-                          {t.owner || "-"}{" "}
-                          {taskScope(t).labels.map((l) => (
-                            <Tag key={l}>{l}</Tag>
-                          ))}
+                        <Td className={styles.optional} data-label="Owner">
+                          <OneLine>{t.owner || "-"}</OneLine>
+                        </Td>
+                        <Td className={styles.optional} data-label="Labels">
+                          <LabelChips labels={taskScope(t).labels} />
                         </Td>
                         <Td>
                           <StatusPill task={t} />

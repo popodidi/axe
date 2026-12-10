@@ -1,10 +1,10 @@
 export { Button } from "./button";
-export { Tag, StatusPill, StatusIcon } from "./badge";
+export { Tag, StatusPill, StatusIcon, LabelChips, OneLine } from "./badge";
 export { Panel, PanelHead } from "./panel";
 export { SectionLabel } from "./section-label";
 export { Table, Th, Td } from "./table";
 export { Input, Search, Select, Filter } from "./field";
-export { choices, type Option } from "./select";
+export { choices, splitValue, type Option } from "./select";
 export { CodeBlock, DiffBlock } from "./code-block";
 export { Prose } from "./prose";
 export { EmptyState, Skeleton, Alert, Kbd, LiveDot } from "./feedback";

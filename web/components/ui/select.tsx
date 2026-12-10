@@ -5,11 +5,18 @@ import styles from "./select.module.css";
 export type Option = { value: string; label: string };
 export const choices = (values: string[]) =>
   values.map((value) => ({ value, label: value }));
+/** A multi-select's value (comma-joined in the URL) as its parts. */
+export const splitValue = (value: string | null | undefined) =>
+  (value || "").split(",").filter(Boolean);
 // Styled listbox select. A combobox button opens an
 // opaque menu. Keys: ArrowDown/ArrowUp open on the next/previous option and
 // move; Home/End; Enter/Space commit; Escape/Tab close; typing jumps by prefix.
 // Focus stays on the trigger (aria-activedescendant). `data-value` exposes the
 // committed value for tests and styling.
+// `multiple` (owner #8781): options toggle and the menu stays open; the value
+// is the chosen values comma-joined, "" for none, and an option whose value is
+// "" ("All ...") clears the choice. The trigger shows the first choice and
+// "+N" for the rest.
 // Opening never moves the page (owner #7885): the menu opens toward the side
 // that fits inside its clipping panes (`placeMenu`), and the active option
 // scrolls the menu only, never a pane.
@@ -20,6 +27,7 @@ export function Select({
   options,
   onChange,
   className,
+  multiple,
 }: {
   label?: string;
   ariaLabel?: string;
@@ -27,6 +35,7 @@ export function Select({
   options: Option[];
   onChange: (value: string) => void;
   className?: string;
+  multiple?: boolean;
 }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -35,9 +44,13 @@ export function Select({
   const [active, setActive] = useState(0);
   const prefix = useRef("");
   const lastKey = useRef(0);
+  const chosen = multiple ? splitValue(value) : [value];
+  const picked = options.map((o) =>
+    multiple && o.value ? chosen.includes(o.value) : o.value === value,
+  );
   const current = Math.max(
     0,
-    options.findIndex((o) => o.value === value),
+    options.findIndex((o) => o.value === (multiple ? chosen[0] || "" : value)),
   );
   useEffect(() => {
     if (!open) return;
@@ -66,10 +79,28 @@ export function Select({
     setOpen(true);
   };
   const commit = (i: number) => {
-    setOpen(false);
-    if (options[i] && options[i].value !== value) onChange(options[i].value);
+    const o = options[i];
+    if (multiple && o?.value) {
+      // Toggle; the menu stays open.
+      onChange(
+        (chosen.includes(o.value)
+          ? chosen.filter((v) => v !== o.value)
+          : [...chosen, o.value]
+        ).join(","),
+      );
+    } else {
+      setOpen(false);
+      if (o && o.value !== value) onChange(o.value);
+    }
   };
   const selected = options[current];
+  const shown =
+    multiple && chosen.length > 1
+      ? `${selected?.label ?? chosen[0]} +${chosen.length - 1}`
+      : (selected?.label ?? value);
+  const shownTitle = multiple
+    ? chosen.map((v) => options.find((o) => o.value === v)?.label ?? v).join(", ") || selected?.label
+    : selected?.label;
   return (
     <div
       ref={root}
@@ -132,8 +163,8 @@ export function Select({
           }
         }}
       >
-        <span className={styles.value} title={selected?.label}>
-          {selected?.label ?? value}
+        <span className={styles.value} title={shownTitle}>
+          {shown}
         </span>
         <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.chevron}>
           <path d="M4 6l4 4 4-4" />
@@ -147,13 +178,14 @@ export function Select({
           className={styles.menu}
           aria-label={ariaLabel}
           aria-labelledby={ariaLabel ? undefined : `${id}-label`}
+          aria-multiselectable={multiple || undefined}
         >
           {options.map((o, i) => (
             <div
               key={o.value}
               id={`${id}-${i}`}
               role="option"
-              aria-selected={o.value === value}
+              aria-selected={picked[i]}
               data-value={o.value}
               data-active={active === i}
               className={styles.option}
@@ -163,7 +195,7 @@ export function Select({
             >
               <span>{o.label}</span>
               <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.check}>
-                {o.value === value && <path d="M3 8.5l3 3 7-7" />}
+                {picked[i] && <path d="M3 8.5l3 3 7-7" />}
               </svg>
             </div>
           ))}

@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
 import { mockDesk, mockStatsHistory, tasks, runs } from "./fixtures";
 // Synthetic trend cohort, snapshot 2026-10-29 12:00 UTC: 150 completions spread
-// over the last 90 days across three labels and two agents, every fourth a
+// over the last 90 days across three owners (each with the same-named label)
+// and two agents, every fourth a
 // Routine. Task 3000 completes today; completions are 0.6 days apart.
 const DAY = 86400000;
 const now = Date.parse("2026-10-29T12:00:00Z");
@@ -24,10 +25,11 @@ export async function statsTrendsFixture(
       id,
       title: `Trend task ${id}`,
       labels: [labels[k(id) % 3]],
+      owner: labels[k(id) % 3],
       state: "done",
       created_at: new Date(createdAt(id)).toISOString(),
     })),
-    { ...tasks[3], id: 3100, title: "Open trend task", labels: ["atlas"] },
+    { ...tasks[3], id: 3100, title: "Open trend task", labels: ["atlas"], owner: "atlas" },
   ]);
   const at = (t: number) => new Date(t).toISOString();
   const list = trendIds.flatMap((id) =>

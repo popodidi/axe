@@ -76,12 +76,16 @@ test("trend charts follow range, scope and split, with readable groups", async (
   const routine = inRange(90, (id) => (id - 3000) % 4 === 0);
   await choose(page.getByLabel("Task type", { exact: true }), "routine");
   await expect(runsChart).toContainText(`${routine} known samples`);
+  // Multi-select: Normal joins Routine, then Routine leaves.
   await choose(page.getByLabel("Task type", { exact: true }), "normal");
+  await expect(page).toHaveURL(/type=normal(%2C|,)routine/);
+  await expect(runsChart).toContainText(`${inRange(90)} known samples`);
+  await choose(page.getByLabel("Task type", { exact: true }), "routine");
   await expect(runsChart).toContainText(`${inRange(90) - routine} known samples`);
-  await choose(page.getByLabel("Task type", { exact: true }), "all");
+  await choose(page.getByLabel("Task type", { exact: true }), "");
 
-  // Split by label: one mean line per group, only the highlighted band.
-  await choose(page.getByLabel("Split by", { exact: true }), "label");
+  // Split by owner: one mean line per group, only the highlighted band.
+  await choose(page.getByLabel("Split by", { exact: true }), "owner");
   const legend = runsChart.getByRole("list", { name: "Legend: highlight a group" });
   await expect(legend.getByRole("button")).toHaveText(["atlas", "orbit", "tundra-desk"]);
   await expect(legend.getByRole("button", { name: "atlas" })).toHaveAttribute("aria-pressed", "true");
@@ -100,7 +104,7 @@ test("trend charts follow range, scope and split, with readable groups", async (
   await expect(legend.getByRole("button", { name: "tundra-desk" })).toHaveAttribute("aria-pressed", "true");
   await expect(runsChart.locator("ul li").filter({ hasText: /^atlas · / })).toHaveCount(13);
   await page.getByLabel("Split by", { exact: true }).focus();
-  await section.screenshot({ path: test.info().outputPath("trends-label.png") });
+  await section.screenshot({ path: test.info().outputPath("trends-owner.png") });
 
   await choose(page.getByLabel("Split by", { exact: true }), "agent");
   await expect(legend.getByRole("button")).toHaveText(["claude", "codex"]);
@@ -149,7 +153,7 @@ for (const width of [1440, 390])
       await page.goto(base + "&days=30");
       const section = page.getByRole("region", { name: "Trends" });
       await expect(section.getByRole("figure")).toHaveCount(4);
-      await choose(page.getByLabel("Split by", { exact: true }), "label");
+      await choose(page.getByLabel("Split by", { exact: true }), "owner");
       await section.scrollIntoViewIfNeeded();
       for (const f of await section.getByRole("figure").all()) {
         const box = (await f.boundingBox())!;

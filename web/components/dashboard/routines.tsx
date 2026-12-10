@@ -13,6 +13,8 @@ import {
   Tag,
   Td,
   Th,
+  LabelChips,
+  OneLine,
 } from "../ui";
 import type { Task } from "../../lib/model";
 import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Tone } from "./side-pane";
@@ -45,9 +47,6 @@ type Occurrence = {
  * `axe routine list` matches them. */
 export const routineScope = (r: Pick<Routine, "owner" | "labels">) =>
   scopeOf(r.owner, labelsOf(r.labels));
-/** Labels and owner as one line, `-` for none. */
-const scopeLine = (r: Routine) =>
-  [r.owner, labelsOf(r.labels).join(", ")].filter(Boolean).join(" · ") || "-";
 export type RoutinesState = { rows: Routine[] | null; error: string };
 const status = (r: Routine) =>
   r.archived ? "Archived" : r.enabled ? "Enabled" : "Paused";
@@ -154,6 +153,8 @@ export function RoutineList({
             <thead>
               <tr>
                 <Th>Routine</Th>
+                <Th className={styles.optional}>Owner</Th>
+                <Th className={styles.optional}>Labels</Th>
                 <Th className={styles.optional}>Schedule</Th>
                 <Th>Status</Th>
                 <Th className={styles.optional}>Next trigger</Th>
@@ -174,11 +175,15 @@ export function RoutineList({
                     <button type="button" className={styles.rowButton}>
                       {r.name}
                     </button>
-                    <div className={styles.sub}>{scopeLine(r)}</div>
+                  </Td>
+                  <Td data-label="Owner" className={styles.optional}>
+                    <OneLine>{r.owner || "-"}</OneLine>
+                  </Td>
+                  <Td data-label="Labels" className={styles.optional}>
+                    <LabelChips labels={labelsOf(r.labels)} />
                   </Td>
                   <Td data-label="Schedule" mono className={styles.optional}>
-                    <span>{r.cron}</span>
-                    <div className={styles.sub}>{r.timezone}</div>
+                    {r.cron} <span className={styles.tz}>{r.timezone}</span>
                   </Td>
                   <Td data-label="Status">
                     <StatusLabel r={r} />

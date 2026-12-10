@@ -1790,7 +1790,16 @@ const NO_GOAL: &str = "no goal";
 /// A bot run whose wakes mix goals: its spend belongs to no goal.
 const MIXED_GOALS: &str = "mixed goals";
 
+/// Whether `value` is one of `want`'s comma-separated values: every
+/// [`CostQuery`] filter takes several, and keeps a run that matches any
+/// (the portal's multi-select filters, owner #8801).
+fn any_of(want: &str, value: &str) -> bool {
+    want.split(',').any(|w| w == value)
+}
+
 /// Narrows and shapes a Cost report. The default is the unfiltered report.
+/// Each filter is one value or several, comma-separated: a run passes a
+/// filter when it matches any of them.
 #[derive(Default, Clone, Copy)]
 pub struct CostQuery<'a> {
     /// Keeps only runs counted under this label ([`run_labels`]).
@@ -1978,19 +1987,20 @@ pub fn cost_stats(
         if query
             .dimensions()
             .iter()
-            .any(|(name, want)| want.is_some() && dim(name) != *want)
+            .any(|(name, want)| want.is_some_and(|w| !dim(name).is_some_and(|v| any_of(w, v))))
             || query
                 .label
-                .is_some_and(|l| !run.labels.iter().any(|x| x == l))
+                .is_some_and(|l| !run.labels.iter().any(|x| any_of(l, x)))
         {
             continue;
         }
         let spend: Vec<&(String, Totals)> = all_spend
             .iter()
-            .filter(|(m, _)| query.model.is_none_or(|want| m == want))
+            .filter(|(m, _)| query.model.is_none_or(|want| any_of(want, m)))
             .collect();
         // Known usage says whether the run used the model; unknown usage cannot.
-        let on_unknown_row = all_spend.is_empty() && query.model == Some("unknown");
+        let on_unknown_row =
+            all_spend.is_empty() && query.model.is_some_and(|w| any_of(w, "unknown"));
         if known && query.model.is_some() && spend.is_empty() && !on_unknown_row {
             continue;
         }

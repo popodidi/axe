@@ -6,6 +6,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ## Unreleased
 
+- Portal lists stay one line per row: Owner shows only the owner, and labels get their own Labels column of compact chips (Tasks, Routines, Goals). Owner, Label and Task type filters take several values, and the Delivery report groups by Owner instead of Label; Cost no longer stacks its chart by Label, since labels overlap; its Owner and Bot filters are one Bot filter (a bot plus the tasks it owns), and every Cost filter takes several values. `GET /api/stats/cost` filters take comma-separated values and keep runs matching any.
 - Projects are retired: tasks, bots, goals, routines and services carry an `owner`, `labels` and `repos`. On upgrade the server merges every task's, bot's, goal's and routine's project into its labels (as the first label) and drops the `project` columns and the services' old bot column, in one transaction (schema v35). It is one way: back up the database first (`axe backup`).
 - `axe label rename OLD NEW` replaces `axe project rename`: it renames a label in every task, bot, goal, service, routine, subscription, rule and its `OLD/` docs at once (`POST /api/labels/OLD/rename`).
 - `axe task add` needs no `--project`: give `--label` (`--project` still works as an alias of `--label`, as on `axe task list`, `axe stats`, `axe ask` and `axe bot subscribe`). Bot and goal files and routine templates with a `project` key get it as their first label. `axe bot set --project` and `axe goal set --project` are gone: use `--label` and `--unlabel`.
