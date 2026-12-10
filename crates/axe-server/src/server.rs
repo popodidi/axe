@@ -1746,10 +1746,11 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         return doc_download(st, &mut w, &req, &observe);
     }
     if read && req.path == ["metrics"] {
-        let body = st.metrics.render(
+        let mut body = st.metrics.render(
             st.connections.load(Ordering::SeqCst),
             st.tunnel_slots.in_flight(),
         );
+        body.push_str(&crate::metrics::Metrics::render_threads());
         observe(200);
         write_head(
             &mut w,

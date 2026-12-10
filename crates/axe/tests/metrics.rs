@@ -324,13 +324,10 @@ fn node_operations_and_cpu_families_are_bounded() {
     );
     assert!(body.contains("axe_http_request_cpu_seconds_total{method=\"GET\",route=\"/api/tasks/:id\",status=\"200\"} "), "{body}");
     if cfg!(target_os = "linux") {
-        assert!(
-            body.contains("axe_thread_cpu_seconds_total{thread=\"main\"} "),
-            "{body}"
-        );
-        assert!(
-            body.contains("axe_thread_cpu_seconds_total{thread=\"tg-board\"} "),
-            "{body}"
-        );
+        let threads = Metrics::render_threads();
+        for name in ["main", "tg-board", "other"] {
+            let line = format!("axe_thread_cpu_seconds_total{{thread=\"{name}\"}} ");
+            assert!(threads.contains(&line), "{threads}");
+        }
     }
 }

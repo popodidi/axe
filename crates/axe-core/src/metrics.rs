@@ -663,6 +663,13 @@ impl Metrics {
             self.db_locks.load(Relaxed)
         )
         .unwrap();
+        out
+    }
+
+    /// `axe_thread_cpu_seconds_total`, read from this process now (empty off
+    /// Linux). Kept out of [`Metrics::render`], which only copies caches.
+    pub fn render_threads() -> String {
+        let mut out = String::new();
         let threads = thread_cpu();
         if !threads.is_empty() {
             header(
