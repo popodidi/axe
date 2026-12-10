@@ -11,6 +11,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - `axe task add` needs no `--project`: give `--label` (`--project` still works as an alias of `--label`, as on `axe task list`, `axe stats`, `axe ask` and `axe bot subscribe`). Bot and goal files and routine templates with a `project` key get it as their first label. `axe bot set --project` and `axe goal set --project` are gone: use `--label` and `--unlabel`.
 - Task, run, bot, goal and subscription JSON no longer has `project`; `axe task list` and `axe bot list` show labels instead. `axe stats` and `/api/stats/flow` report on a `--label`. Agent runs get `<prefix>.labels` in place of `<prefix>.project` in their OpenTelemetry attributes.
 - Upgrade the server and its nodes together: a node from before this release cannot claim tasks from it.
+- A runtime whose latest quota report is `rejected` with a reset still ahead shows `limited` until that reset (`axe runtimes list`, `/runtimes`, the portal) before a run fails on it, and the owner gets its limited card. A bot whose wake that limit holds shows "Wake held until <time> (runtime limited)" in `/status` and "Held until" on the portal, not "Wake due now".
 
 ## v0.9.0
 

@@ -418,6 +418,7 @@ export function Runtimes({
                 <Th>Runtime</Th>
                 <Th>Tool</Th>
                 <Th>State</Th>
+                <Th>Quota</Th>
                 <Th>Last error</Th>
                 <Th numeric>Running</Th>
                 <Th>Actions</Th>
@@ -429,6 +430,7 @@ export function Runtimes({
                   <Td primary>{row.name}</Td>
                   <Td>{row.tool}</Td>
                   <Td>{row.attention ? <strong>{row.state}</strong> : row.state}</Td>
+                  <Td>{row.quota}</Td>
                   <Td className={styles.error}>{row.error ?? "–"}</Td>
                   <Td numeric>{row.running}</Td>
                   <Td>

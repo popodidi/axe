@@ -40,6 +40,7 @@ import {
   botLabels,
   botHold,
   botStatus,
+  heldWake,
   visibleBots,
   poolSummary,
   botTabs,
@@ -68,6 +69,18 @@ const shortWhen = (s: string | null) =>
         minute: "2-digit",
       })
     : "—";
+// A wake its limited runtime holds reads "held until ... (runtime limited)",
+// never a due time that has passed (task 3126).
+const wakeTitle = (b: Pick<BotSummary, "next_wake" | "wake_hold">) => {
+  const h = heldWake(b);
+  if (!h) return when(b.next_wake);
+  return h.until ? `Held until ${when(h.until)} (${h.why})` : `Held (${h.why})`;
+};
+const wakeShort = (b: Pick<BotSummary, "next_wake" | "wake_hold">) => {
+  const h = heldWake(b);
+  if (!h) return shortWhen(b.next_wake);
+  return h.until ? `Held until ${shortWhen(h.until)}` : "Held";
+};
 const compact = (ms: number) =>
   ms < 3600000
     ? `${Math.round(ms / 60000)}m`
@@ -289,8 +302,8 @@ export function BotList({
                       )}
                     </Td>
                     <Td className={styles.optional}>
-                      <div className={styles.line} title={when(b.next_wake)}>
-                        {shortWhen(b.next_wake)}
+                      <div className={styles.line} title={wakeTitle(b)}>
+                        {wakeShort(b)}
                       </div>
                       <div className={cx(styles.sub, styles.line)}>
                         {b.queued} queued
@@ -410,7 +423,7 @@ export function BotPane({
               { label: "Labels", value: botLabels(d.bot).join(", ") || "-" },
               { label: "Agent", value: d.bot.agent },
               { label: "Live run", value: d.bot.live_run ? `#${d.bot.live_run}` : "Idle" },
-              { label: "Next wake", value: `${when(d.bot.next_wake)} · ${d.bot.queued} queued` },
+              { label: "Next wake", value: `${wakeTitle(d.bot)} · ${d.bot.queued} queued` },
               {
                 label: "Session",
                 value: d.bot.session_id

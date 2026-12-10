@@ -642,7 +642,10 @@ const ACTIVITY_CAP: usize = 80;
 /// what it is doing, one line of wakes and the last run (Taipei clock and
 /// how far off), then its services and its schedules (when each fires in
 /// words, the next fire; soonest first, paused last).
-pub fn status(conn: &Connection, name: &str, now: i64) -> Result<String> {
+///
+/// `runtimes` is the node's runtime view (`runtime::view`, `Null` outside a
+/// server): a wake its limited primary holds shows as held, not due.
+pub fn status(conn: &Connection, name: &str, now: i64, runtimes: &Value) -> Result<String> {
     let b = bot::get(conn, name)?;
     let doing = match b.live_run {
         Some(r) => {
@@ -674,10 +677,19 @@ pub fn status(conn: &Connection, name: &str, now: i64) -> Result<String> {
         ));
     }
     let mut line = Vec::new();
-    match b.next_wake.as_deref().and_then(bot::epoch_of) {
-        Some(at) if at > now => line.push(format!("Next wake {}", when(at, now))),
-        Some(_) => line.push("Wake due now".into()),
-        None => line.push("No wakes queued".into()),
+    let list = runtimes["runtimes"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let hold = crate::runtime::wake_hold(list, &b.agent, b.backup.as_deref(), now);
+    match (b.next_wake.as_deref().and_then(bot::epoch_of), hold) {
+        // Due before the hold ends: it waits for the runtime (task 3126).
+        (Some(at), Some(h)) if h.until.is_none_or(|u| at < u) => line.push(match h.until {
+            Some(u) => format!("Wake held until {} ({})", when(u, now), h.why),
+            None => format!("Wake held ({})", h.why),
+        }),
+        (Some(at), _) if at > now => line.push(format!("Next wake {}", when(at, now))),
+        (Some(_), _) => line.push("Wake due now".into()),
+        (None, _) => line.push("No wakes queued".into()),
     }
     if b.queued > 1 {
         line.push(format!("{} queued", b.queued));

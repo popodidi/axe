@@ -36,7 +36,10 @@ runtime on the default login. Quota, credit, login and provider failures
 (`<name>/state.json`); out of credit (HTTP 402) is limited with no end time
 and lasts until a login check passes (*Check* on its card), and on a
 runtime that holds several provider keys it marks only that provider's
-login (`Registry::mark_run`); a needs_login runtime is probed with `claude auth
+login (`Registry::mark_run`). A working runtime whose latest quota report
+says `rejected` with a reset still ahead is limited until that reset before
+any run fails on it (`runtime::quota_hold`, applied by `Registry::tick`; a
+retry clears that report too). A needs_login runtime is probed with `claude auth
 status` / `codex login status` until it passes; a runtime on a provider
 key is probed with that provider's free key check instead (see Providers). A runtime with no
 `state.json` yet (never checked) needs its login probe to pass before it

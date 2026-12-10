@@ -113,6 +113,9 @@ Telegram owner commands (`/status`, `/node`, `/cost`, `/runtimes`,
 `/board`, ...) are answered by the server without waking the bot. Each one is
 recorded in `axe bot log NAME` as a `command` event with the command name
 only, never its argument.
+`/status` shows a wake its limited primary runtime holds (no healthy backup)
+as "Wake held until <time> (runtime limited)", not due now; the portal's bot
+reads carry the same hold as `wake_hold` (`runtime::wake_hold`).
 `/cancel` aborts the live run and keeps the session and queued messages,
 which run next; the bot stays active ("Nothing is running" when idle). `/stop`
 still works as `/cancel` but is not in the menu; `/pause` and `/resume` were

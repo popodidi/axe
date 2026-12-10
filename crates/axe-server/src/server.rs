@@ -366,6 +366,16 @@ fn runtime_retry(st: &State, name: &str) -> Result<(String, Vec<i64>)> {
 /// The node's runtimes ([`crate::runtime::view`]) with each one's uses:
 /// the bots it is primary or backup of, and `tasks` when selection rules
 /// pick its harness for tasks (no rule: claude-code).
+/// Bot `b`'s wake hold (`runtime::wake_hold`) in the runtime view
+/// `runtimes`, for the portal: `null` when nothing holds its wakes.
+fn wake_hold(runtimes: &serde_json::Value, b: &bot::Bot) -> serde_json::Value {
+    let list = runtimes["runtimes"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    crate::runtime::wake_hold(list, &b.agent, b.backup.as_deref(), remote::epoch())
+        .map_or(json!(null), |h| h.to_json())
+}
+
 fn runtimes_view(st: &State) -> serde_json::Value {
     let mut v = crate::runtime::view(&st.admission());
     let (bots, rules) = {
@@ -5245,6 +5255,8 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
         }
         ("GET", ["api", "bots"]) => {
             let labels = db::label_filter(req.query("label"))?;
+            // Before the database lock: the runtime view takes it too.
+            let runtimes = runtimes_view(st);
             let (mut list, channels) = {
                 let conn = st.conn();
                 (bot::list(&conn)?, crate::channels::list(&conn)?)
@@ -5255,6 +5267,7 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
                 .iter()
                 .map(|b| {
                     let mut v = bot::summary(b);
+                    v["wake_hold"] = wake_hold(&runtimes, b);
                     v["telegram"] = channels
                         .iter()
                         .find(|c| c.bot == b.name && c.kind == crate::channels::TELEGRAM)
@@ -5267,7 +5280,13 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
                 .collect();
             ok(200, &bots)
         }
-        ("GET", ["api", "bots", name]) => ok(200, &bot::get(&st.conn(), name)?),
+        ("GET", ["api", "bots", name]) => {
+            let runtimes = runtimes_view(st);
+            let b = bot::get(&st.conn(), name)?;
+            let mut v = serde_json::to_value(&b)?;
+            v["wake_hold"] = wake_hold(&runtimes, &b);
+            ok(200, &v)
+        }
         ("GET", ["api", "bots", name, "wakes"]) => ok(
             200,
             &redact(bot::wakes(
