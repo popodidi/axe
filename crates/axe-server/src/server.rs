@@ -117,6 +117,12 @@ struct State {
     /// What the node said of itself on its last `register`: id, protocol
     /// level, build and when (`GET /api/node`).
     node: Mutex<Option<serde_json::Value>>,
+    /// The node's last reported self-upgrade step (`POST
+    /// /api/dispatcher/upgrade`), until it reports another or registers on
+    /// the target build.
+    upgrade: Mutex<Option<crate::node_watch::Upgrade>>,
+    /// What the owner has been told about the node (`node_watch_loop`).
+    watch: Mutex<crate::node_watch::Watch>,
     /// Tunnelled connections in flight, per tunnel and in all.
     tunnel_slots: Slots,
 }
@@ -565,6 +571,7 @@ impl State {
 /// Binds the API, then runs the node on the calling thread until `stop`
 /// (or, with `once`, until the single pass and its sessions finish).
 pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
+    crate::metrics::limit_malloc_arenas();
     let token = config::read_token(&opts.token_path)?;
     let addrs: Vec<SocketAddr> = opts
         .listen
@@ -659,6 +666,8 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         tunnel_slots: Slots::default(),
         min_protocol: min_protocol()?,
         node: Mutex::new(None),
+        upgrade: Mutex::new(None),
+        watch: Mutex::new(crate::node_watch::Watch::default()),
     });
     {
         let st = Arc::clone(&state);
@@ -674,6 +683,10 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     {
         let st = Arc::clone(&state);
         spawn_named("doc-maintain", move || doc_maintain_loop(&st));
+    }
+    {
+        let st = Arc::clone(&state);
+        std::thread::spawn(move || node_watch_loop(&st));
     }
     if let Some(ready) = &opts.ready {
         let _ = ready.send(local);
@@ -844,7 +857,8 @@ fn min_protocol() -> Result<u32> {
 /// older); `/api/version` (how a client learns what to upgrade to); and the
 /// liveness operations that let an old node finish what it runs: register,
 /// heartbeats and admission reports, run log catalog and adoption, recovery
-/// and reconcile, and the run and bot-run operations of `remote::liveness`.
+/// and reconcile, self-upgrade reports, and the run and bot-run operations
+/// of `remote::liveness`.
 fn protocol_gated(req: &Request) -> bool {
     if req.path.first().is_none_or(|p| p != "api") || req.headers.contains_key("sec-fetch-site") {
         return false;
@@ -853,7 +867,7 @@ fn protocol_gated(req: &Request) -> bool {
     match path.as_slice() {
         ["api", "version"] => false,
         ["api", "dispatcher", "register" | "admission" | "log-catalog" | "adopt-logs" | "recovery" | "reconcile"
-        | "connect"] => false,
+        | "connect" | "upgrade"] => false,
         ["api", "dispatcher", "tunnel", _] => false,
         ["api", "dispatcher", "operation"] => !req
             .json::<serde_json::Value>()
@@ -3461,6 +3475,32 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             remote::adopt_logs(&conn, id, generation, &ids)?;
             ok(200, &json!({"ok":true}))
         }
+        // A self-upgrade step (`node_watch::Upgrade`): `upgrading`, `failed`
+        // (the owner is told once) or `done`. Liveness: a node below
+        // `min_protocol` must be able to say it is upgrading.
+        ("POST", ["api", "dispatcher", "upgrade"]) => {
+            let u: crate::node_watch::Upgrade = req.json()?;
+            if !matches!(u.state.as_str(), "upgrading" | "failed" | "done") {
+                return Err(HttpError(
+                    400,
+                    format!(
+                        "upgrade state {:?}: want upgrading, failed or done",
+                        u.state
+                    ),
+                )
+                .into());
+            }
+            *st.upgrade.lock().unwrap_or_else(|e| e.into_inner()) =
+                (u.state != "done").then_some(u);
+            // The gauge at once; any message goes out on the watch's next
+            // tick, never on the node's request.
+            let now = remote::epoch() as u64;
+            let seen = node_seen(st, now);
+            let after = st.cfg.server.node_silent_seconds;
+            st.metrics
+                .set_node_state(crate::node_watch::state(&seen, now, after));
+            ok(200, &json!({"ok": true}))
+        }
         ("POST", ["api", "dispatcher", "reconcile"]) => ok(
             200,
             &remote::reconcile(&st.conn(), &req.json::<serde_json::Value>()?)?,
@@ -3478,8 +3518,17 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 "id": b["id"],
                 "protocol": protocol,
                 "build": b["build"],
+                "auto_upgrade": b["auto_upgrade"],
                 "registered_at": db::now(),
             }));
+            // On the build it was upgrading to: that upgrade is over.
+            let mut up = st.upgrade.lock().unwrap_or_else(|e| e.into_inner());
+            if up.as_ref().is_some_and(|u| {
+                u.to.is_some() && u.to.as_deref() == b["build"]["artifact"].as_str()
+            }) {
+                *up = None;
+            }
+            drop(up);
             // What the node gates its prompts on, and the build and levels it
             // checks itself against (`bot::ServerInfo`).
             v["server"] = json!({
@@ -5962,6 +6011,65 @@ const GOAL_IDLE_EVERY: Duration = Duration::from_secs(60);
 /// snapshot. They take the shared DB connection, so they run here and not on
 /// the accept loop: a slow commit must never delay `accept()` (and with it
 /// `/healthz`, which needs no DB).
+/// What the server knows of its node now (`node_watch::Seen`): the last
+/// report this process received, else the lease's last heartbeat (a node
+/// silent since before a server restart).
+fn node_seen(st: &State, now: u64) -> crate::node_watch::Seen {
+    let in_memory = st
+        .admission
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|(_, at)| now.saturating_sub(at.elapsed().as_secs()));
+    let last_report = in_memory.or_else(|| {
+        let lease = remote::lease(&st.conn()).ok().flatten();
+        // The lease runs 60 s from the node's last heartbeat (`remote::heartbeat`).
+        lease.map(|(_, expires)| (expires.max(60) - 60) as u64)
+    });
+    let node = st.node.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let node = node.unwrap_or_default();
+    crate::node_watch::Seen {
+        last_report,
+        protocol: node["protocol"].as_u64().map(|p| p as u32),
+        min_protocol: st.min_protocol,
+        self_upgrades: matches!(node["auto_upgrade"].as_str(), Some("breaking" | "match")),
+        upgrade: st.upgrade.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+    }
+}
+
+/// One pass of the node watch: the `axe_node_state` gauge, and each owner
+/// message due sent by the gateway (unless `[server] node_alerts = false`).
+fn node_watch_tick(st: &State) {
+    let now = remote::epoch() as u64;
+    let seen = node_seen(st, now);
+    let after = st.cfg.server.node_silent_seconds;
+    st.metrics
+        .set_node_state(crate::node_watch::state(&seen, now, after));
+    let due = st
+        .watch
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .step(&seen, now, after);
+    for text in due {
+        if !st.cfg.server.node_alerts {
+            eprintln!("axe server: node alert (off by [server] node_alerts): {text}");
+            continue;
+        }
+        let told = owner_alert(st, "", &text);
+        eprintln!("axe server: node alert: {text} ({told})");
+    }
+}
+
+/// Runs [`node_watch_tick`] every few seconds (at most a quarter of
+/// `node_silent_seconds`, so a short test threshold is kept to the second).
+fn node_watch_loop(st: &State) {
+    let every = Duration::from_secs((st.cfg.server.node_silent_seconds / 4).clamp(1, 5));
+    while !st.stop.load(Ordering::SeqCst) {
+        node_watch_tick(st);
+        std::thread::sleep(every);
+    }
+}
+
 fn housekeeping_loop(st: &State) {
     let mut last_metrics = Instant::now();
     let mut last_idle: Option<Instant> = None;
@@ -6657,6 +6765,7 @@ mod tests {
             req("POST", "/api/dispatcher/adopt-logs"),
             req("POST", "/api/dispatcher/recovery"),
             req("POST", "/api/dispatcher/reconcile"),
+            req("POST", "/api/dispatcher/upgrade"),
             req("GET", "/api/dispatcher/connect"),
             req("GET", "/api/dispatcher/tunnel/s1"),
             op("started"),

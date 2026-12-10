@@ -2,7 +2,9 @@
 //! harvis/docs/decisions/axe-channels-and-cloud-login.md, section 3.4):
 //! connect, owner pairing, disable/enable, token rotation and removal with
 //! no restart; wrong, expired and foreign pairings; `getUpdates` 409 and
-//! webhooks; `[telegram]` in the config refused; a lost server key. No
+//! webhooks; `[telegram]` in the config refused; a lost server key; the
+//! server's own node alerts (silent, below `min_protocol`, failed
+//! self-upgrade, back) and `axe_node_state`. No
 //! token may show in an API response, the CLI, the audit events or the server log.
 mod common;
 
@@ -248,31 +250,44 @@ struct Rig {
     cfg: PathBuf,
     /// Everything the CLI printed and the API returned, for the token check.
     seen: Mutex<String>,
+    /// More server environment.
+    env: Vec<(String, String)>,
 }
 
 impl Rig {
     fn new() -> Rig {
+        Rig::with("", &[])
+    }
+
+    /// A rig whose config ends with `extra` and whose server gets `env`.
+    fn with(extra: &str, env: &[(&str, &str)]) -> Rig {
         let dir = tempfile::tempdir().unwrap();
         let cfg = dir.path().join("config.toml");
-        std::fs::write(&cfg, base_config(dir.path())).unwrap();
+        std::fs::write(&cfg, base_config(dir.path()) + extra).unwrap();
         let mut rig = Rig {
             dir,
             stub: Stub::start(),
             srv: None,
             cfg,
             seen: Mutex::new(String::new()),
+            env: env
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
         };
         rig.start();
         rig
     }
 
     fn start(&mut self) {
+        let mut env = vec![("AXE_TELEGRAM_API_BASE", self.stub.url.as_str())];
+        env.extend(self.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         self.srv = Some(Server::start_with(
             self.dir.path(),
             &self.cfg,
             Some(TOKEN),
             &[],
-            &[("AXE_TELEGRAM_API_BASE", &self.stub.url)],
+            &env,
         ));
     }
 
@@ -1229,4 +1244,192 @@ fn archive_stops_telegram_and_unarchive_restores_it() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(rig.channel("aux").unwrap()["state"], "disabled");
     no_token(&format!("{:?}", rig.events()), "channel_events");
+}
+
+/// A node as the server sees it: `register`, then admission reports.
+struct FakeNode<'a> {
+    srv: &'a Server,
+    generation: String,
+}
+
+impl<'a> FakeNode<'a> {
+    fn register(srv: &'a Server, protocol: u32, artifact: &str) -> FakeNode<'a> {
+        let v = FakeNode::post(
+            srv,
+            "/api/dispatcher/register",
+            json!({"id": "node-a", "generation": "", "protocol": protocol,
+                   "build": {"version": "0.0.0", "commit": null, "artifact": artifact}}),
+        );
+        FakeNode {
+            srv,
+            generation: v["generation"].as_str().unwrap().into(),
+        }
+    }
+
+    fn post(srv: &Server, path: &str, body: Value) -> Value {
+        ureq::post(&format!("{}{path}", srv.url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .send_json(body)
+            .unwrap_or_else(|e| panic!("{path}: {e}"))
+            .into_json()
+            .unwrap()
+    }
+
+    fn report(&self) {
+        FakeNode::post(
+            self.srv,
+            "/api/dispatcher/admission",
+            json!({"id": "node-a", "generation": self.generation,
+                   "admission": {"enabled": false}}),
+        );
+    }
+
+    fn upgrade(&self, body: Value) -> Value {
+        FakeNode::post(self.srv, "/api/dispatcher/upgrade", body)
+    }
+}
+
+fn node_state(srv: &Server) -> String {
+    let body = ureq::get(&format!("{}/metrics", srv.url))
+        .call()
+        .unwrap()
+        .into_string()
+        .unwrap();
+    let on: Vec<&str> = body
+        .lines()
+        .filter(|l| l.starts_with("axe_node_state{") && l.ends_with(" 1"))
+        .collect();
+    assert!(on.len() <= 1, "{on:?}");
+    on.first()
+        .map_or("none".into(), |l| l.split('"').nth(1).unwrap().to_string())
+}
+
+/// Owner texts from the ops bot that are node alerts.
+fn node_alerts(rig: &Rig) -> Vec<String> {
+    rig.stub
+        .sent(COS, OWNER)
+        .into_iter()
+        .filter(|t| t.starts_with("axe node"))
+        .collect()
+}
+
+fn connect_ops(rig: &Rig) {
+    rig.add_bot("cos");
+    rig.ch_ok(&[
+        "connect",
+        "cos",
+        "--owner",
+        &OWNER.to_string(),
+        "--token-file",
+        rig.token_file(COS).to_str().unwrap(),
+    ]);
+    rig.wait_state("cos", "active");
+}
+
+/// The server's node watch (store doc axe-node-server-skew.md 1.7): a node
+/// that stops reporting gets one owner message after
+/// `[server] node_silent_seconds`, and one "node back" when it reports
+/// again, sent by the server's gateway with no bot run; `axe_node_state`
+/// follows.
+#[test]
+fn silent_node_alerts_the_owner_once_and_once_back() {
+    let rig = Rig::with("[server]\nnode_silent_seconds = 2\n", &[]);
+    connect_ops(&rig);
+    assert_eq!(node_state(rig.srv()), "none");
+    let node = FakeNode::register(rig.srv(), 1, "sha-a");
+    for _ in 0..6 {
+        node.report();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    assert_eq!(node_state(rig.srv()), "ok");
+    assert!(node_alerts(&rig).is_empty());
+    // It stops: one alert after the threshold, nothing more.
+    wait_for("silence alert", 15, || !node_alerts(&rig).is_empty());
+    assert_eq!(node_state(rig.srv()), "silent");
+    std::thread::sleep(Duration::from_secs(3));
+    let alerts = node_alerts(&rig);
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(
+        alerts[0].starts_with("axe node silent: no report for"),
+        "{alerts:?}"
+    );
+    // Back: one message.
+    node.report();
+    wait_for("back", 10, || node_alerts(&rig).len() == 2);
+    assert!(node_alerts(&rig)[1].starts_with("axe node back: reporting again after"));
+    assert_eq!(node_state(rig.srv()), "ok");
+    for _ in 0..4 {
+        node.report();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    assert_eq!(node_alerts(&rig).len(), 2, "{:?}", node_alerts(&rig));
+}
+
+/// Below `min_protocol` (level 0, a node from before levels) with no
+/// self-upgrade: one alert however often it
+/// registers; a failed self-upgrade (reported on the liveness route
+/// `/api/dispatcher/upgrade`, served below `min_protocol`) is one more;
+/// registering on the target build is "node back".
+#[test]
+fn below_min_and_failed_upgrade_alert_once_each() {
+    // Set up below the gate (the test's reads carry no level), then restart
+    // the server serving level 1 and up; its channel starts from the database.
+    let mut rig = Rig::new();
+    connect_ops(&rig);
+    rig.stop();
+    rig.env = vec![("AXE_MIN_PROTOCOL".into(), "1".into())];
+    rig.start();
+    wait_for("cos polls again", 15, || rig.stub.polls(COS) > 1);
+    let node = FakeNode::register(rig.srv(), 0, "sha-a");
+    node.report();
+    wait_for("below-min alert", 15, || !node_alerts(&rig).is_empty());
+    assert_eq!(node_state(rig.srv()), "upgrade_required");
+    let again = FakeNode::register(rig.srv(), 0, "sha-a");
+    again.report();
+    let up = json!({"state": "upgrading", "from": "sha-a", "to": "sha-b"});
+    assert_eq!(again.upgrade(up)["ok"], true);
+    assert_eq!(node_state(rig.srv()), "upgrading");
+    let failed = json!({"state": "failed", "from": "sha-a", "to": "sha-b",
+                        "error": "sha256 mismatch"});
+    again.upgrade(failed.clone());
+    wait_for("failed alert", 15, || node_alerts(&rig).len() == 2);
+    again.upgrade(failed);
+    std::thread::sleep(Duration::from_secs(2));
+    let alerts = node_alerts(&rig);
+    assert_eq!(alerts.len(), 2, "{alerts:?}");
+    assert!(
+        alerts[0].contains("protocol 0") && alerts[0].contains("needs 1"),
+        "{alerts:?}"
+    );
+    assert!(
+        alerts[1].contains("(sha-a -> sha-b): sha256 mismatch"),
+        "{alerts:?}"
+    );
+    assert_eq!(node_state(rig.srv()), "upgrade_required");
+    // A bad state is refused.
+    let r = ureq::post(&format!("{}/api/dispatcher/upgrade", rig.srv().url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({"state": "maybe"}));
+    assert!(matches!(r, Err(ureq::Error::Status(400, _))));
+    // Upgraded by hand to the target build at the new level: back.
+    let fixed = FakeNode::register(rig.srv(), 1, "sha-b");
+    fixed.report();
+    wait_for("back", 15, || node_alerts(&rig).len() == 3);
+    assert!(node_alerts(&rig)[2].starts_with("axe node back"));
+    assert_eq!(node_state(rig.srv()), "ok");
+}
+
+/// `[server] node_alerts = false`: no message, the gauge stays.
+#[test]
+fn node_alerts_off_sends_nothing() {
+    let rig = Rig::with(
+        "[server]\nnode_alerts = false\nnode_silent_seconds = 1\n",
+        &[],
+    );
+    connect_ops(&rig);
+    let node = FakeNode::register(rig.srv(), 0, "sha-a");
+    node.report();
+    wait_for("silent", 15, || node_state(rig.srv()) == "silent");
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(node_alerts(&rig).is_empty(), "{:?}", node_alerts(&rig));
 }

@@ -75,12 +75,36 @@ overlap and do not sum. The server holds at most 256 connections at
 once, each portal event stream and tunnelled request or WebSocket among them;
 more get `503` with `Retry-After: 1`, counted in
 `axe_connections_rejected_total` beside the `axe_connections` gauge.
+`axe_node_state{state="ok|upgrade_required|upgrading|silent"}` is 1 for the
+node's state and 0 for the others (all 0 until a node has connected):
+`silent` when it has not reported for 60 s (or `[server]
+node_silent_seconds`, if shorter), `upgrading` while it reports a
+self-upgrade, `upgrade_required` when it registered below the server's
+`min_protocol` or its self-upgrade failed.
 
 ```toml
 [metrics]
 enabled = true
 owners = ["bot:ops"]
 labels = ["axe"]
+```
+
+The server tells the owner about its node itself, through its own Telegram
+gateway (the ops bot, else any connected bot; no bot run, so it works while
+the node and every bot are down), one message per event: no node report for
+`[server] node_silent_seconds` (default 600), again at 1 h of silence and
+then every 6 h; the node registered below `min_protocol` and does not
+upgrade itself (`auto_upgrade` off, or a node from before protocol levels);
+a self-upgrade failed. One "node back" message follows once the node is
+`ok` again. Nothing is sent before a node has connected. The server keeps
+what it has told in memory, so a server restart while the node is silent
+sends one more alert. `[server] node_alerts = false` turns the messages off
+(the server logs them instead); the gauge stays.
+
+```toml
+[server]
+node_alerts = true          # false: no owner messages about the node
+node_silent_seconds = 600   # first silence alert after this long
 ```
 
 `[server] no_auth = true` is `axe server --no-auth`: no bearer-token or

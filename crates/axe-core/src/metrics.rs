@@ -48,6 +48,21 @@ pub fn thread_cpu_seconds() -> f64 {
     0.0
 }
 
+/// Caps glibc's malloc arenas at two for this process (a no-op elsewhere).
+/// glibc keeps up to 8 per core, and the server answers every connection on
+/// its own thread: memory freed after a large response stays in that
+/// thread's arena. On hlab that held ~400 MB against a 512 MiB limit once
+/// requests ran in parallel (task 3138); two arenas held a 16-client load to
+/// a 158 MB peak (272 MB by default).
+pub fn limit_malloc_arenas() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: mallopt only changes allocator tuning; called before the
+    // server starts its threads.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
+}
+
 /// Names of the server's long-lived threads, the `thread` label of
 /// `axe_thread_cpu_seconds_total`. Other threads (one per connection) count
 /// as `other` while they live; their CPU is in `axe_http_request_cpu_*`.
@@ -122,6 +137,8 @@ pub struct Metrics {
     connections_rejected: std::sync::atomic::AtomicU64,
     /// Telegram board passes by bot name.
     board_passes: Mutex<BTreeMap<String, u64>>,
+    /// The node's state (`node_watch::state`); `None`: no node known.
+    node_state: Mutex<Option<&'static str>>,
 }
 
 /// The route label of every request to a tunnel's host `t-<id>{sep}D`
@@ -181,7 +198,9 @@ pub fn route(path: &[String]) -> &'static str {
         // Node reads and writes; `axe_dispatcher_operation_*` splits them by op.
         ["api", "dispatcher", "operation"] => "/api/dispatcher/operation",
         ["api", "dispatcher", "connect" | "recovery" | "log-catalog" | "admission" | "adopt-logs" | "reconcile"
-        | "register" | "runtime-alert" | "services" | "service-notice"] => "/api/dispatcher/action",
+        | "register" | "runtime-alert" | "services" | "service-notice" | "upgrade"] => {
+            "/api/dispatcher/action"
+        }
         ["api", "config"] => "/api/config",
         ["api", "overview"] => "/api/overview",
         ["api", "version"] => "/api/version",
@@ -540,6 +559,11 @@ impl Metrics {
 
     /// The scrape: the last snapshot, open `connections`, tunnelled
     /// connections in flight and the HTTP histograms.
+    /// Sets the `axe_node_state` gauge (`node_watch::STATES`, or `None`).
+    pub fn set_node_state(&self, state: Option<&'static str>) {
+        *self.node_state.lock().unwrap_or_else(|e| e.into_inner()) = state;
+    }
+
     pub fn render(&self, connections: usize, tunnel_connections: usize) -> String {
         let (mut out, timestamp) = self
             .snapshot
@@ -560,6 +584,17 @@ impl Metrics {
             "Accepted open connections including streams and this scrape.",
         );
         writeln!(out, "axe_connections {connections}").unwrap();
+        header(
+            &mut out,
+            "node_state",
+            "gauge",
+            "1 for the node's current state, 0 for the others; all 0 when no node has connected.",
+        );
+        let node = *self.node_state.lock().unwrap_or_else(|e| e.into_inner());
+        for s in crate::node_watch::STATES {
+            let v = u8::from(node == Some(s));
+            writeln!(out, "axe_node_state{{state=\"{s}\"}} {v}").unwrap();
+        }
         header(
             &mut out,
             "connections_rejected_total",

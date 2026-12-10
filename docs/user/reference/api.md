@@ -47,13 +47,17 @@ is level 0, every build from before the header. The node also sends
 `protocol` and `build` in `POST /api/dispatcher/register`, whose reply's
 `server` object carries the server's `build`, `protocol` and `min_protocol`;
 `GET /api/node` returns what the node last registered with (`id`,
-`protocol`, `build`, `registered_at`), or `null`.
+`protocol`, `build`, `auto_upgrade`, `registered_at`), or `null`. A node
+reports each self-upgrade step with `POST /api/dispatcher/upgrade`
+`{"state": "upgrading" | "failed" | "done", "from": "<artifact>", "to": "<artifact>", "error": "..."}`;
+the step holds until the next one, or until the node registers with
+`build.artifact` equal to `to`.
 
 Below `min_protocol` a request gets HTTP 426
 `{"code": "upgrade_required", "error": "server needs protocol >= M, this client is N: run axe upgrade", "min_protocol": M, "protocol": P, "client_protocol": N, "build": {...}}`,
 and `axe` prints that error. Exempt, so an old node finishes what it runs:
 `/api/version`, the node's register, admission (heartbeat), log catalog and
-adoption, recovery, reconcile, control socket and tunnel dials, and the run
+adoption, recovery, reconcile, self-upgrade reports, control socket and tunnel dials, and the run
 and bot-run operations `started`, `activity`, `finish`, `drain_abort`,
 `release`, `block`, `bot_started`, `bot_activity`, `bot_transcript` and
 `bot_finish` (`protocol_gated` in `server.rs`, `remote::liveness`). The
