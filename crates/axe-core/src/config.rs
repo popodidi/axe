@@ -1081,6 +1081,16 @@ pub struct ServerConfig {
     /// it listens on a non-loopback address with it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_auth: bool,
+    /// Owner alerts about the node, sent by the server's own Telegram
+    /// gateway (`node_watch.rs`): silent, below `min_protocol`, a failed
+    /// self-upgrade, and back. `false` turns them off; the
+    /// `axe_node_state` gauge stays.
+    #[serde(default = "default_true")]
+    pub node_alerts: bool,
+    /// Seconds with no node report before the first silence alert (then
+    /// again at 1 h and every 6 h of silence).
+    #[serde(default = "default_node_silent_seconds")]
+    pub node_silent_seconds: u64,
 }
 
 impl Default for MetricsConfig {
@@ -1102,6 +1112,8 @@ impl Default for ServerConfig {
             host_sep: None,
             scheme: None,
             no_auth: false,
+            node_alerts: true,
+            node_silent_seconds: default_node_silent_seconds(),
         }
     }
 }
@@ -1132,6 +1144,10 @@ impl ServerConfig {
 }
 
 fn default_pause_wake_seconds() -> u64 {
+    600
+}
+
+fn default_node_silent_seconds() -> u64 {
     600
 }
 
@@ -1349,6 +1365,9 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
+        if self.server.node_silent_seconds == 0 {
+            bail!("server.node_silent_seconds must be at least 1");
+        }
         if self.poll_seconds == 0 {
             bail!("poll_seconds must be >= 1");
         }

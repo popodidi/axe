@@ -34,6 +34,8 @@ pub struct Metrics {
     tunnel_out: std::sync::atomic::AtomicU64,
     /// Connections answered 503 because the server was at its cap.
     connections_rejected: std::sync::atomic::AtomicU64,
+    /// The node's state (`node_watch::state`); `None`: no node known.
+    node_state: Mutex<Option<&'static str>>,
 }
 
 /// The route label of every request to a tunnel's host `t-<id>{sep}D`
@@ -81,7 +83,7 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "dispatcher"] => "/api/dispatcher",
         ["api", "dispatcher", "tunnel", _] => "/api/dispatcher/tunnel",
         ["api", "dispatcher", "connect" | "recovery" | "log-catalog" | "admission" | "adopt-logs" | "reconcile"
-        | "register" | "operation"] => "/api/dispatcher/action",
+        | "register" | "operation" | "upgrade"] => "/api/dispatcher/action",
         ["api", "config"] => "/api/config",
         ["api", "overview"] => "/api/overview",
         ["api", "version"] => "/api/version",
@@ -355,6 +357,11 @@ impl Metrics {
 
     /// The scrape: the last snapshot, open `connections`, tunnelled
     /// connections in flight and the HTTP histograms.
+    /// Sets the `axe_node_state` gauge (`node_watch::STATES`, or `None`).
+    pub fn set_node_state(&self, state: Option<&'static str>) {
+        *self.node_state.lock().unwrap_or_else(|e| e.into_inner()) = state;
+    }
+
     pub fn render(&self, connections: usize, tunnel_connections: usize) -> String {
         let (mut out, timestamp) = self
             .snapshot
@@ -375,6 +382,17 @@ impl Metrics {
             "Accepted open connections including streams and this scrape.",
         );
         writeln!(out, "axe_connections {connections}").unwrap();
+        header(
+            &mut out,
+            "node_state",
+            "gauge",
+            "1 for the node's current state, 0 for the others; all 0 when no node has connected.",
+        );
+        let node = *self.node_state.lock().unwrap_or_else(|e| e.into_inner());
+        for s in crate::node_watch::STATES {
+            let v = u8::from(node == Some(s));
+            writeln!(out, "axe_node_state{{state=\"{s}\"}} {v}").unwrap();
+        }
         header(
             &mut out,
             "connections_rejected_total",
