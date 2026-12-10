@@ -63,7 +63,7 @@ fn ingress_outage_retains_and_replays_the_same_durable_operation() {
     });
     let store = Store::open_with(&cfg, client, Arc::new(AtomicBool::new(false)), None).unwrap();
     let _: Value = store
-        .request("activity", json!({"run":1,"activity":"still working"}))
+        .request("started", json!({"run":1}))
         .unwrap();
     assert!(store.journal.lock().unwrap().pending.is_none());
     server.join().unwrap();
