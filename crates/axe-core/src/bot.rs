@@ -2813,6 +2813,15 @@ pub struct ServerInfo {
     pub portal_url: Option<String>,
     #[serde(default)]
     pub tunnels: bool,
+    /// The server's build (none from a server before protocol 1).
+    #[serde(default)]
+    pub build: Option<crate::version::Build>,
+    /// The newest protocol level the server serves (0 before the level existed).
+    #[serde(default)]
+    pub protocol: u32,
+    /// The oldest node level it serves.
+    #[serde(default)]
+    pub min_protocol: u32,
     /// Control plane on: `portal_url` is set, or the server predates the
     /// `server` object. Not on the wire.
     #[serde(skip)]
@@ -2826,6 +2835,9 @@ impl Default for ServerInfo {
         ServerInfo {
             portal_url: None,
             tunnels: true,
+            build: None,
+            protocol: 0,
+            min_protocol: 0,
             control_plane: true,
         }
     }

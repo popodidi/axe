@@ -229,6 +229,7 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
             portal_url: None,
             tunnels: false,
             control_plane: false,
+            ..Default::default()
         },
         telegram: false,
         retro: false,

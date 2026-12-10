@@ -8,7 +8,7 @@
 use axe_core::{
     activity, admission, blob, board, bot, client, config, db, doc, failure, harness, harness_cli,
     log_format, node_metrics, provider, remote, repo, routine, rule, runtime, runtime_config,
-    sealed, service, trace, transcribe, usage,
+    sealed, service, trace, transcribe, usage, version,
 };
 
 pub mod agent_proc;

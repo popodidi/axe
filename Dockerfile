@@ -20,7 +20,9 @@ COPY skills/axe ./skills/axe
 COPY --from=web /src/web/out ./web/out
 # The commit `axe --version` reports (build.rs); the context has no `.git`.
 ARG GIT_COMMIT
-RUN AXE_GIT_COMMIT="$GIT_COMMIT" cargo build --release --locked -p axe-os
+# The release a node fetches this build as (build.rs); empty: sha-<commit>.
+ARG AXE_ARTIFACT
+RUN AXE_GIT_COMMIT="$GIT_COMMIT" AXE_ARTIFACT="$AXE_ARTIFACT" cargo build --release --locked -p axe-os
 
 FROM debian:bookworm-slim
 # python3 serves maintenance pods that reuse this image (database copies);

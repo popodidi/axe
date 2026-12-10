@@ -273,7 +273,12 @@ impl Store {
                     let registered: Value = client.send(
                         "POST",
                         "/api/dispatcher/register",
-                        json!({"id":id,"generation":generation}),
+                        json!({
+                            "id": id,
+                            "generation": generation,
+                            "protocol": crate::version::PROTOCOL,
+                            "build": crate::version::build(),
+                        }),
                     )?;
                     let generation = field(&registered, "generation")?.to_owned();
                     *server.lock().unwrap() = crate::bot::ServerInfo::from_register(&registered);
@@ -314,6 +319,10 @@ impl Store {
                         base.replacen("http", "ws", 1)
                     );
                     let mut request = url.into_client_request()?;
+                    request.headers_mut().insert(
+                        crate::version::PROTOCOL_HEADER,
+                        crate::version::PROTOCOL.into(),
+                    );
                     if let Some(t) = &token {
                         request
                             .headers_mut()

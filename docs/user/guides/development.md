@@ -1,6 +1,6 @@
 ---
 title: "Development"
-description: "Run the checks CI runs."
+description: "Run the checks CI runs; change the node and CLI protocol by expand, then contract."
 ---
 
 ```sh
@@ -14,3 +14,37 @@ CI (`.github/workflows/ci.yml`) runs these on pull requests, plus the `web`
 job when `scripts/ci_scope.py` says the dashboard is affected; the release
 gate first builds the dashboard (`web/out`), so the same checks run on the
 embedded dashboard. Dashboard checks: [web/README.md](../../../web/README.md).
+
+## Node and CLI protocol
+
+Nodes and CLIs may lag the server down to its `min_protocol`, so the server
+is always upgraded first and must keep serving older levels
+([HTTP API](../reference/api.md#versions-and-protocol-levels)). The levels are
+`PROTOCOL` and `MIN_PROTOCOL` in `crates/axe-core/src/version.rs`. A change
+to what a node or the CLI and the server say to each other ships in two
+releases:
+
+- **Expand.** Bump `PROTOCOL`. The server serves the new shape and every
+  level down to `MIN_PROTOCOL`: new request fields are optional, new response
+  fields decode with `#[serde(default)]`, old operations and fields stay, and
+  `MIN_PROTOCOL` is unchanged.
+- **Contract**, a later release, once the installs that matter run the
+  expand build: raise `MIN_PROTOCOL` and delete the old paths. Clients below
+  it get HTTP 426 `upgrade_required`. A migration that drops what the old
+  shape needs belongs here.
+
+`crates/axe/tests/wire_compat.rs` holds the guard: the responses a node or
+CLI at `MIN_PROTOCOL` decodes (`tests/fixtures/wire_compat.json`) must keep
+every field, with the same JSON type, and each must decode into today's
+client structs. Add a response there when you add a node- or CLI-facing
+call; refresh the golden with
+`AXE_BLESS=1 cargo test --locked --test wire_compat`, which refuses to drop a
+field until `MIN_PROTOCOL` is raised. To rehearse a contract release, start
+the server with `AXE_MIN_PROTOCOL=<level>` (for tests and rehearsals only)
+and check that older nodes and CLIs get 426 for work and still finish their
+runs.
+
+A build's `artifact` is `$AXE_ARTIFACT` when set at build time (a release
+build sets `v<tag>`: `.github/workflows/release.yml` and the `Dockerfile`'s
+`AXE_ARTIFACT` argument), else `sha-<commit>`, else `v<version>` when no commit
+is known (`crates/axe-core/build.rs`).

@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::config;
+use crate::version::{PROTOCOL, PROTOCOL_HEADER};
 
 /// `axe server`'s default listen address.
 pub const DEFAULT_SERVER: &str = "http://127.0.0.1:8790";
@@ -123,6 +124,16 @@ impl Client {
         }
     }
 
+    /// Every request to the server: this build's protocol level (the server
+    /// answers 426 below its `min_protocol`) and the token, when there is one.
+    fn authed(&self, req: ureq::Request) -> Result<ureq::Request> {
+        let req = req.set(PROTOCOL_HEADER, &PROTOCOL.to_string());
+        Ok(match self.token()? {
+            Some(token) => req.set("Authorization", &format!("Bearer {token}")),
+            None => req,
+        })
+    }
+
     /// A GET with the token: a server with a token refuses reads without it.
     pub fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T> {
         self.get_private(path, query)
@@ -150,9 +161,7 @@ impl Client {
             if let Some(t) = timeout {
                 req = req.timeout(t);
             }
-            if let Some(token) = self.token()? {
-                req = req.set("Authorization", &format!("Bearer {token}"));
-            }
+            req = self.authed(req)?;
             if let Some(id) = id {
                 req = req.set(REQUEST_ID_HEADER, id);
             }
@@ -174,9 +183,7 @@ impl Client {
             for (k, v) in query {
                 req = req.query(k, v);
             }
-            if let Some(token) = self.token()? {
-                req = req.set("Authorization", &format!("Bearer {token}"));
-            }
+            req = self.authed(req)?;
             self.finish(req.call())
         });
         self.trace(start, "GET", path, query, r.is_ok());
@@ -205,9 +212,7 @@ impl Client {
     pub fn get_file(&self, path: &str) -> Result<(Option<String>, Vec<u8>)> {
         self.attempts(false, |_| {
             let mut req = self.agent.get(&format!("{}{path}", self.base));
-            if let Some(token) = self.token()? {
-                req = req.set("Authorization", &format!("Bearer {token}"));
-            }
+            req = self.authed(req)?;
             match req.call() {
                 Ok(resp) => {
                     let name = resp
@@ -242,9 +247,7 @@ impl Client {
             for (k, v) in query {
                 req = req.query(k, v);
             }
-            if let Some(token) = self.token()? {
-                req = req.set("Authorization", &format!("Bearer {token}"));
-            }
+            req = self.authed(req)?;
             if let Some(id) = id {
                 req = req.set(REQUEST_ID_HEADER, id);
             }
@@ -264,9 +267,7 @@ impl Client {
                 .timeout(Duration::from_secs(3600))
                 .set("Content-Type", content_type)
                 .set("Content-Length", &len.to_string());
-            if let Some(token) = self.token()? {
-                req = req.set("Authorization", &format!("Bearer {token}"));
-            }
+            req = self.authed(req)?;
             self.finish(req.send(f))
         })
     }
@@ -277,9 +278,7 @@ impl Client {
             .agent
             .get(&format!("{}{path}", self.base))
             .timeout(Duration::from_secs(3600));
-        if let Some(token) = self.token()? {
-            req = req.set("Authorization", &format!("Bearer {token}"));
-        }
+        req = self.authed(req)?;
         match req.call() {
             Ok(resp) => Ok(std::io::copy(&mut resp.into_reader(), out)?),
             Err(e) => self.finish(Err(e)),
@@ -291,9 +290,7 @@ impl Client {
             bail!("backup target {} already exists", to.display());
         }
         let mut req = self.agent.post(&format!("{}/api/backup", self.base));
-        if let Some(token) = self.token()? {
-            req = req.set("Authorization", &format!("Bearer {token}"));
-        }
+        req = self.authed(req)?;
         let response = req.call()?;
         let mut file = std::fs::OpenOptions::new()
             .create_new(true)

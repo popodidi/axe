@@ -68,6 +68,9 @@ jobs:
       - name: Build
         env:
           AXE_GIT_COMMIT: ${{ github.sha }}
+          # The release a node fetches this build as (build.rs): the tag; a
+          # dry run keeps the sha-<commit> default.
+          AXE_ARTIFACT: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
         run: cargo build --release --locked -p axe-os
       - name: Check the binary
         run: |
@@ -163,9 +166,13 @@ jobs:
           set -euo pipefail
           # A dry run loads the image into the local daemon instead of pushing.
           output=--push; [ "$PUBLISH" = true ] || output=--load
+          # The release a node fetches this build as (build.rs): the tag; a
+          # dry run keeps the sha-<commit> default.
+          artifact=; [ "$PUBLISH" = true ] && artifact=$TAG
           docker buildx build . \
             --platform linux/amd64 --provenance=false --sbom=false \
             --build-arg "GIT_COMMIT=$GITHUB_SHA" \
+            --build-arg "AXE_ARTIFACT=$artifact" \
             --build-arg "CARGO_BUILD_JOBS=$(nproc)" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
