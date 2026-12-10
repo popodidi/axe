@@ -117,7 +117,8 @@ holder (its task or bot) is told (`admission.rs` `check_window`,
 `lapse_note`). For a non-urgent restart, wait for an idle queue without a
 hold and drain only then. The node never exits on version skew: below the
 server's `min_protocol` it pauses claims and keeps its runs, and `[node]
-auto_upgrade` lets it drain, fetch the server's build from GitHub, swap and
+auto_upgrade` lets it drain, fetch the server's build (a GitHub release, or
+the `ghcr.io/popodidi/axe` image of a `main` commit), swap and
 re-exec ([Install](../getting-started/install.md#node-self-upgrade)).
 
 **Agent environment.** Sessions get `AXE_ACTOR=agent`, `AXE_SESSION`,

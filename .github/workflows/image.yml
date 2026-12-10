@@ -2,15 +2,19 @@ name: image
 
 # Every push to main publishes that commit's build, linux/amd64 only:
 # - image ghcr.io/popodidi/axe:sha-<full commit>, the Dockerfile image,
-#   smoke-tested before it is pushed
-# - GitHub prerelease sha-<full commit> with axe-sha-<commit>-linux-x86_64.tar.gz
-#   (the image's `axe` binary) and its .sha256; never marked latest, so
-#   `axe upgrade` and install.sh keep to v* releases
-# Deploys by commit and nodes matching their server's commit fetch these
-# instead of building. What already exists for the commit is not rebuilt (a
-# rerun finishes a half-done publish). Only the newest KEEP sha-* prereleases
-# (and their tags) and the newest KEEP image versions tagged only sha-* are
-# kept. Release tags are published by release.yml.
+#   smoke-tested before it is pushed. Deploys by commit pull it, and nodes
+#   matching their server's commit take its `axe` binary (axe upgrade.rs
+#   `image`) instead of building. Only the newest KEEP image versions tagged
+#   only sha-* are kept.
+# - the one rolling GitHub prerelease `edge` (job edge), replaced by one at the
+#   commit (tag edge) with axe-edge-linux-x86_64.tar.gz (the image's `axe`
+#   binary) and its .sha256, when the commit is still main's head; never
+#   marked latest, so `axe upgrade` and install.sh keep to v* releases.
+# - for now also the prerelease sha-<full commit> with
+#   axe-sha-<commit>-linux-x86_64.tar.gz, which nodes before the image fetch
+#   download (axe task 3182 removes it once hlab runs the image fetch).
+# What already exists for the commit is not rebuilt (a rerun finishes a
+# half-done publish). Release tags are published by release.yml.
 on:
   push:
     branches: [main]
@@ -140,3 +144,62 @@ jobs:
                 echo "deleting version $id ($tags)"
                 gh api --method DELETE "$versions/$id" --silent
               done
+
+  edge:
+    # One edge update at a time; a newer push replaces a waiting older one.
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: image-edge
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Move the edge prerelease to this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main is at $head now, not $GITHUB_SHA: edge is left to that commit's run" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          ref="$IMAGE:sha-$GITHUB_SHA"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/axe/Cargo.toml", "rb"))["package"]["version"])')
+          # Anonymous: the package is public.
+          docker pull --quiet "$ref"
+          digest=$(docker image inspect --format '{{json .RepoDigests}}' "$ref" \
+            | python3 -c 'import json,sys; print(next(d.split("@")[1] for d in json.load(sys.stdin) if d.startswith(sys.argv[1] + "@")))' "$IMAGE")
+          dist="$RUNNER_TEMP/dist" stage="$RUNNER_TEMP/stage"
+          mkdir -p "$dist" "$stage"
+          cid=$(docker create "$ref")
+          docker cp "$cid:/usr/local/bin/axe" "$stage/axe"
+          docker rm "$cid" >/dev/null
+          test "$("$stage/axe" --version)" = "axe $version (${GITHUB_SHA:0:12})"
+          cp LICENSE-MIT LICENSE-APACHE README.md "$stage/"
+          bin=axe-edge-linux-x86_64.tar.gz
+          tar --sort=name --owner=0 --group=0 --numeric-owner -czf "$dist/$bin" -C "$stage" axe LICENSE-MIT LICENSE-APACHE README.md
+          (cd "$dist" && sha256sum "$bin" > "$bin.sha256")
+          {
+            echo "The build of \`main\`'s head, commit $GITHUB_SHA (axe $version), moved on every \`main\` push. Not a release: \`axe upgrade\` installs v* releases only."
+            echo
+            echo '```'
+            echo "$IMAGE:sha-$GITHUB_SHA@$digest"
+            cat "$dist/$bin.sha256"
+            echo '```'
+            echo
+            echo "Built by run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
+          } > "$RUNNER_TEMP/notes.md"
+          # Replaced, not edited: a new release with --target creates the tag at
+          # the commit (as the sha-* prereleases did), where moving a tag ref
+          # with GITHUB_TOKEN can be refused for commits that change workflows.
+          gh release delete edge --cleanup-tag --yes 2>/dev/null || true
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/edge" --silent 2>/dev/null || true
+          gh release create edge "$dist/$bin" "$dist/$bin.sha256" --target "$GITHUB_SHA" --title edge \
+            --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
+          echo "edge -> $GITHUB_SHA ($IMAGE:sha-$GITHUB_SHA@$digest)" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -9,7 +9,12 @@
 //! replaces the `https://api.github.com/repos/popodidi/axe` base (tests, mirrors).
 //! A release's binaries are `axe-<tag>-<os>-<arch>.tar.gz` ([`asset_name`]),
 //! each with `<asset>.sha256` and a line in `SHA256SUMS`.
+//!
+//! A per-commit build of `main` (`sha-<commit>`, what a node fetches to match
+//! its server) is no GitHub release: it is the image
+//! `ghcr.io/popodidi/axe:sha-<commit>` ([`stage`], [`image`]).
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -413,28 +418,37 @@ fn replace(exe: &Path, release: &Release, asset: &Asset) -> Result<()> {
 }
 
 /// The node's self-upgrade fetch (`axe-node` `self_upgrade.rs`): the
-/// binary of release `tag` (`v<tag>` or `sha-<commit>`, the server's
-/// `build.artifact`) for this platform, downloaded and verified against its
-/// sha256 like `axe upgrade`'s, unpacked into `.axe-upgrade-<tag>/axe`
-/// beside `exe` (so the swap is one rename) and returned. Nothing is
-/// replaced.
+/// binary of `tag` (the server's `build.artifact`) for this platform,
+/// unpacked into `.axe-upgrade-<tag>/axe` beside `exe` (so the swap is one
+/// rename) and returned. `v<tag>` is a GitHub release, verified against its
+/// sha256 like `axe upgrade`'s; `sha-<commit>` is the image of that `main`
+/// commit ([`image`]). Nothing is replaced.
 pub fn stage(tag: &str, exe: &Path) -> Result<PathBuf> {
-    let release = fetch_release(Some(tag), Duration::from_secs(30))?;
-    let name = asset_name(&release.tag_name, &platform());
-    let asset = release
-        .assets
-        .iter()
-        .find(|a| a.name == name)
-        .with_context(|| format!("release {tag} has no {name}"))?;
     let dir = exe.parent().context("the axe binary has no directory")?;
     let work = dir.join(format!(".axe-upgrade-{tag}"));
     let _ = std::fs::remove_dir_all(&work);
+    let unpacked = match tag.strip_prefix("sha-") {
+        Some(commit) => image::unpack(&work, exe, commit),
+        None => fetch_release(Some(tag), Duration::from_secs(30)).and_then(|release| {
+            let name = asset_name(&release.tag_name, &platform());
+            let asset = release
+                .assets
+                .iter()
+                .find(|a| a.name == name)
+                .with_context(|| format!("release {tag} has no {name}"))?;
+            unpack(&work, exe, &release, asset)
+        }),
+    };
     // Only `.axe-upgrade-<tag>/axe` stays: the node deletes that folder.
-    let staged = unpack(&work, exe, &release, asset).and_then(|p| {
+    let staged = unpacked.and_then(|p| {
         let to = work.join("axe");
         std::fs::rename(&p, &to)?;
-        let _ = std::fs::remove_dir_all(work.join("x"));
-        let _ = std::fs::remove_file(work.join(&asset.name));
+        for e in std::fs::read_dir(&work)?.flatten() {
+            if e.file_name() != "axe" {
+                let _ = std::fs::remove_dir_all(e.path());
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
         Ok(to)
     });
     match staged {
@@ -446,10 +460,9 @@ pub fn stage(tag: &str, exe: &Path) -> Result<PathBuf> {
     }
 }
 
-/// Creates `work`, downloads `asset` into it, checks its sha256 and that its
-/// `axe` runs here; returns that `axe` (`work/x/axe`). `exe` names the
-/// binary it is for, in the error when its folder is not writable.
-fn unpack(work: &Path, exe: &Path, release: &Release, asset: &Asset) -> Result<PathBuf> {
+/// Creates `work` for a staged binary; `exe` names the binary it is for, in
+/// the error when its folder is not writable.
+fn create_work(work: &Path, exe: &Path) -> Result<()> {
     if let Err(e) = std::fs::create_dir(work) {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             bail!(
@@ -460,33 +473,55 @@ fn unpack(work: &Path, exe: &Path, release: &Release, asset: &Asset) -> Result<P
         }
         return Err(e).with_context(|| format!("create {}", work.display()));
     }
-    let want = expected_sha256(release, &asset.name)?;
-    let bytes = download(&asset.browser_download_url)?;
-    let have: String = Sha256::digest(&bytes)
+    Ok(())
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
-        .collect();
+        .collect()
+}
+
+/// Creates `work`, downloads `asset` into it, checks its sha256 and that its
+/// `axe` runs here; returns that `axe` (`work/x/axe`).
+fn unpack(work: &Path, exe: &Path, release: &Release, asset: &Asset) -> Result<PathBuf> {
+    create_work(work, exe)?;
+    let want = expected_sha256(release, &asset.name)?;
+    let bytes = download(&asset.browser_download_url)?;
+    let have = sha256_hex(&bytes);
     if have != want {
         bail!(
             "checksum mismatch for {}: expected {want}, got {have}; the binary was not replaced",
             asset.name
         );
     }
-    let tarball = work.join(&asset.name);
-    std::fs::write(&tarball, &bytes)?;
+    extract(work, &asset.name, &bytes, "axe")?
+        .with_context(|| format!("{} has no axe binary", asset.name))
+}
+
+/// Writes the gzipped tarball `bytes` to `work/name` and extracts its file
+/// `member` into `work/x`; None when it has no such file. The extracted
+/// binary is made executable and must run here (`--version`); returns it.
+fn extract(work: &Path, name: &str, bytes: &[u8], member: &str) -> Result<Option<PathBuf>> {
+    let tarball = work.join(name);
+    std::fs::write(&tarball, bytes)?;
     let out = work.join("x");
+    let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir(&out)?;
     let status = std::process::Command::new("tar")
         .arg("-xzf")
         .arg(&tarball)
         .arg("-C")
         .arg(&out)
-        .arg("axe")
+        .arg(member)
+        .stderr(std::process::Stdio::null())
         .status()
         .context("run tar")?;
-    let new = out.join("axe");
+    let _ = std::fs::remove_file(&tarball);
+    let new = out.join(member);
     if !status.success() || !new.is_file() {
-        bail!("{} has no axe binary", asset.name);
+        return Ok(None);
     }
     #[cfg(unix)]
     {
@@ -500,7 +535,234 @@ fn unpack(work: &Path, exe: &Path, release: &Release, asset: &Asset) -> Result<P
     if !ran.status.success() {
         bail!("the downloaded axe does not run on this machine");
     }
-    Ok(new)
+    Ok(Some(new))
+}
+
+/// Per-commit builds from the container registry: `image.yml` pushes
+/// `ghcr.io/popodidi/axe:sha-<commit>` for every `main` commit (newest 30
+/// kept), a public package pulled anonymously with the OCI distribution API
+/// (<https://github.com/opencontainers/distribution-spec/blob/main/spec.md>):
+/// `GET /v2/<name>/manifests/<tag>` answers 401 with a `WWW-Authenticate:
+/// Bearer realm=..,service=..` challenge, `GET <realm>?service=..&scope=
+/// repository:<name>:pull` gives a `token`
+/// (<https://distribution.github.io/distribution/spec/auth/token/>), and with
+/// it the manifest and `GET /v2/<name>/blobs/<digest>` (a redirect to storage,
+/// followed without the token). Every blob is checked against its digest;
+/// the config must name the commit (`org.opencontainers.image.revision`) and
+/// linux/amd64; the binary is `usr/local/bin/axe` of a layer, searched from
+/// the top. `$AXE_IMAGE_REGISTRY` replaces `https://ghcr.io` (tests).
+pub mod image {
+    use super::*;
+
+    pub const REGISTRY: &str = "https://ghcr.io";
+    pub const NAME: &str = "popodidi/axe";
+    /// Manifest media types accepted (single-platform images).
+    const ACCEPT: &str = "application/vnd.oci.image.manifest.v1+json, \
+                          application/vnd.docker.distribution.manifest.v2+json";
+    const BINARY: &str = "usr/local/bin/axe";
+    const REVISION: &str = "org.opencontainers.image.revision";
+
+    #[derive(Debug, Deserialize)]
+    struct Descriptor {
+        digest: String,
+        #[serde(default)]
+        size: u64,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Manifest {
+        config: Descriptor,
+        #[serde(default)]
+        layers: Vec<Descriptor>,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    struct Config {
+        #[serde(default)]
+        architecture: String,
+        #[serde(default)]
+        os: String,
+        #[serde(default)]
+        config: Inner,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    struct Inner {
+        #[serde(rename = "Labels", default)]
+        labels: Option<BTreeMap<String, String>>,
+    }
+
+    fn base() -> String {
+        std::env::var("AXE_IMAGE_REGISTRY")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| REGISTRY.to_string())
+            .trim_end_matches('/')
+            .to_string()
+    }
+
+    /// The image reference of `commit`'s build.
+    pub fn reference(commit: &str) -> String {
+        let host = REGISTRY.trim_start_matches("https://");
+        format!("{host}/{NAME}:sha-{commit}")
+    }
+
+    /// `key="value"` from a `WWW-Authenticate` challenge.
+    fn param(challenge: &str, key: &str) -> Option<String> {
+        let at = challenge.find(&format!("{key}=\""))? + key.len() + 2;
+        let rest = &challenge[at..];
+        Some(rest[..rest.find('"')?].to_string())
+    }
+
+    struct Client {
+        base: String,
+        token: Option<String>,
+    }
+
+    impl Client {
+        // ureq's own error, matched on its status by the callers.
+        #[allow(clippy::result_large_err)]
+        fn get(&self, url: &str, accept: Option<&str>) -> Result<ureq::Response, ureq::Error> {
+            let mut r = agent(url, Duration::from_secs(300)).get(url);
+            if let Some(a) = accept {
+                r = r.set("Accept", a);
+            }
+            if let Some(t) = &self.token {
+                r = r.set("Authorization", &format!("Bearer {t}"));
+            }
+            r.call()
+        }
+
+        /// The manifest of `tag`, signing in anonymously on a challenge.
+        fn manifest(&mut self, tag: &str) -> Result<Manifest> {
+            let url = format!("{}/v2/{NAME}/manifests/{tag}", self.base);
+            let r = match self.get(&url, Some(ACCEPT)) {
+                Err(ureq::Error::Status(401, r)) if self.token.is_none() => {
+                    let challenge = r.header("www-authenticate").unwrap_or("").to_string();
+                    self.token = Some(token(&challenge)?);
+                    self.get(&url, Some(ACCEPT))
+                }
+                other => other,
+            };
+            match r {
+                Ok(r) => r.into_json().with_context(|| format!("read {url}")),
+                Err(ureq::Error::Status(404, _)) => bail!(
+                    "no build {tag} in {}/{NAME} (only the newest 30 main commits are kept)",
+                    REGISTRY.trim_start_matches("https://")
+                ),
+                Err(e) => Err(e).with_context(|| format!("GET {url}")),
+            }
+        }
+
+        /// Blob `d`, checked against its digest.
+        fn blob(&self, d: &Descriptor) -> Result<Vec<u8>> {
+            let url = format!("{}/v2/{NAME}/blobs/{}", self.base, d.digest);
+            let r = self.get(&url, None).with_context(|| format!("GET {url}"))?;
+            let mut buf = Vec::new();
+            r.into_reader()
+                .take(MAX_DOWNLOAD + 1)
+                .read_to_end(&mut buf)
+                .with_context(|| format!("read {url}"))?;
+            if buf.len() as u64 > MAX_DOWNLOAD {
+                bail!("{} is larger than {MAX_DOWNLOAD} bytes", d.digest);
+            }
+            let have = format!("sha256:{}", sha256_hex(&buf));
+            if have != d.digest {
+                bail!(
+                    "checksum mismatch for blob {}: got {have}; the binary was not replaced",
+                    d.digest
+                );
+            }
+            Ok(buf)
+        }
+    }
+
+    /// An anonymous pull token for the `WWW-Authenticate` `challenge`.
+    fn token(challenge: &str) -> Result<String> {
+        let realm = param(challenge, "realm")
+            .with_context(|| format!("registry challenge without a realm: {challenge:?}"))?;
+        let mut url = format!("{realm}?scope=repository:{NAME}:pull");
+        if let Some(s) = param(challenge, "service") {
+            url.push_str(&format!("&service={s}"));
+        }
+        #[derive(Deserialize)]
+        struct Token {
+            token: Option<String>,
+            access_token: Option<String>,
+        }
+        let t: Token = agent(&url, Duration::from_secs(30))
+            .get(&url)
+            .call()
+            .with_context(|| format!("GET {realm}"))?
+            .into_json()
+            .with_context(|| format!("read {realm}"))?;
+        t.token
+            .or(t.access_token)
+            .with_context(|| format!("{realm} gave no token"))
+    }
+
+    /// Creates `work` and unpacks the `axe` of `commit`'s image into it
+    /// (`work/x/usr/local/bin/axe`), verified (module docs) and runnable
+    /// here.
+    pub(super) fn unpack(work: &Path, exe: &Path, commit: &str) -> Result<PathBuf> {
+        if commit.is_empty() || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
+            bail!("sha-{commit} does not name a commit");
+        }
+        if platform() != "linux-x86_64" {
+            bail!(
+                "per-commit builds are linux-x86_64 only; this is {}",
+                platform()
+            );
+        }
+        create_work(work, exe)?;
+        let tag = format!("sha-{commit}");
+        let mut client = Client {
+            base: base(),
+            token: None,
+        };
+        let manifest = client.manifest(&tag)?;
+        let config: Config = serde_json::from_slice(&client.blob(&manifest.config)?)
+            .context("read the image config")?;
+        let labels = config.config.labels.unwrap_or_default();
+        let revision = labels.get(REVISION).map(String::as_str).unwrap_or("");
+        if revision != commit {
+            bail!(
+                "{} is labelled revision {revision:?}, not {commit}",
+                reference(commit)
+            );
+        }
+        if (config.os.as_str(), config.architecture.as_str()) != ("linux", "amd64") {
+            bail!(
+                "{} is {}/{}, not linux/amd64",
+                reference(commit),
+                config.os,
+                config.architecture
+            );
+        }
+        for layer in manifest.layers.iter().rev() {
+            if layer.size > MAX_DOWNLOAD {
+                continue;
+            }
+            let bytes = client.blob(layer)?;
+            if let Some(p) = extract(work, "layer.tar.gz", &bytes, BINARY)? {
+                return Ok(p);
+            }
+        }
+        bail!("{} has no {BINARY}", reference(commit))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn challenge_params() {
+            let c = r#"Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:popodidi/axe:pull""#;
+            assert_eq!(param(c, "realm").as_deref(), Some("https://ghcr.io/token"));
+            assert_eq!(param(c, "service").as_deref(), Some("ghcr.io"));
+            assert_eq!(param(c, "nope"), None);
+        }
+    }
 }
 
 #[cfg(test)]

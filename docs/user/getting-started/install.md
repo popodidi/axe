@@ -43,6 +43,13 @@ SHA256SUMS`, or without a GitHub login `curl -LO
 https://github.com/popodidi/axe/releases/download/<tag>/<asset>`. Other
 platforms install from source with `--tag <tag>`.
 
+Builds of `main` are not releases. Each `main` commit's build is the image
+`ghcr.io/popodidi/axe:sha-<commit>` (Linux x86_64, newest 30 commits kept),
+and the one prerelease `edge` holds the build of `main`'s head
+(`axe-edge-linux-x86_64.tar.gz` and its `.sha256`), replaced on every `main`
+push and never marked latest: `axe upgrade` and `install.sh` install `v*`
+releases only.
+
 These docs describe `main`, and releases can lag it: a release may lack
 commands or flags named here (`axe <command> --help` is authoritative for the
 binary you run). `axe --version` names the commit after the version (`axe
@@ -99,12 +106,19 @@ The node learns the server's build when it registers (a server restart
 drops its control socket, so within seconds) and from `GET /api/version`
 every 10 minutes (every minute while paused). An upgrade:
 
-1. **Fetch** the release the server's `build.artifact` names, `v<tag>` or
-   `sha-<commit>` (the per-commit prerelease of a `main` build, Linux x86_64
-   only), from GitHub with `axe upgrade`'s download (`$AXE_RELEASE_API`
-   and a proxy apply), check it against its `.sha256`, check it runs, and
-   unpack it beside the binary. The node keeps working meanwhile; a failed
-   fetch (a release pruned or not published yet) is retried after a minute,
+1. **Fetch** the build the server's `build.artifact` names, check it, check
+   it runs, and unpack it beside the binary:
+   - `v<tag>`: the GitHub release, with `axe upgrade`'s download
+     (`$AXE_RELEASE_API` and a proxy apply), checked against its `.sha256`.
+   - `sha-<commit>` (a `main` build, Linux x86_64 only): the `axe` binary of
+     the image `ghcr.io/popodidi/axe:sha-<commit>`, pulled anonymously from
+     the container registry (`$AXE_IMAGE_REGISTRY` replaces
+     `https://ghcr.io`; a proxy applies). Every downloaded blob is checked
+     against its digest, and the image must be labelled with that commit.
+     Only the newest 30 `main` commits are kept.
+
+   The node keeps working meanwhile; a failed fetch (a build pruned or not
+   published yet) is retried after a minute,
    then every 10 minutes, and reported (the server alerts the owner) from the
    second failure on. Nothing is ever downloaded from the server.
 2. **Pause and drain**: the admission reason is `upgrade: <from> -> <to>`.

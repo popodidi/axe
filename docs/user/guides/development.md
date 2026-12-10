@@ -45,7 +45,7 @@ and check that older nodes and CLIs get 426 for work and still finish their
 runs. `AXE_BUILD_ARTIFACT=<v<tag>|sha-<commit>>` (also for tests and rehearsals
 only) makes a process report that build instead of its own, which is how
 `crates/axe/tests/node_upgrade.rs` drives a node's `match` and `breaking`
-upgrades against a stub release API.
+upgrades against a stub release API and container registry.
 
 A build's `artifact` is `$AXE_ARTIFACT` when set at build time (a release
 build sets `v<tag>`: `.github/workflows/release.yml` and the `Dockerfile`'s

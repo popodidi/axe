@@ -5,10 +5,10 @@
 //! tree (a clone, or a `cargo install --git` checkout). A crates.io build has
 //! neither and reports the version alone. `AXE_COMMIT` is that whole commit
 //! (empty when unknown), which the server reports at `/api/version`.
-//! `AXE_ARTIFACT` is the GitHub release a node fetches this build as:
-//! `$AXE_ARTIFACT` when set (a release build sets `v<tag>`), else
-//! `sha-<commit>` (main's per-commit prereleases), else `v<version>` (a
-//! crates.io build is a release).
+//! `AXE_ARTIFACT` is what a node fetches this build as: `$AXE_ARTIFACT` when
+//! set (a release build sets `v<tag>`, its GitHub release), else
+//! `sha-<commit>` (main's per-commit image `ghcr.io/popodidi/axe:sha-<commit>`),
+//! else `v<version>` (a crates.io build is a release).
 //! `version.rs` holds them; every other crate reads them from there.
 use std::path::Path;
 use std::process::Command;

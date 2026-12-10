@@ -1,8 +1,9 @@
 //! The node never exits on version skew, and `[node] auto_upgrade` replaces
 //! it with the server's build (store doc
 //! harvis/docs/decisions/axe-node-server-skew.md, 1.4 and 2.2): pause, drain,
-//! fetch the release `build.artifact` names from a stub GitHub release API
-//! (`AXE_RELEASE_API`), verify its sha256, swap keeping `axe.previous`,
+//! fetch the build `build.artifact` names (a `sha-<commit>` image from a stub
+//! OCI registry, `AXE_IMAGE_REGISTRY`; a `v<tag>` from a stub GitHub release
+//! API, `AXE_RELEASE_API`), verify it, swap keeping `axe.previous`,
 //! re-exec, resume. Each node runs from its own copy of the binary, so the
 //! swap never touches cargo's.
 mod common;
@@ -29,9 +30,10 @@ fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
-/// A stub GitHub release API: releases by tag, assets under /dl/, every
-/// request path logged. Release reads wait for `gate` to exist, so a test
-/// decides when the node's fetch completes.
+/// A stub GitHub release API (releases by tag, assets under /dl/) and OCI
+/// registry (anonymous token at /token, `popodidi/axe` under /v2/), every
+/// request path logged. Release and manifest reads wait for `gate` to exist,
+/// so a test decides when the node's fetch completes.
 struct Releases {
     url: String,
     routes: Arc<Mutex<HashMap<String, Vec<u8>>>>,
@@ -45,37 +47,55 @@ impl Releases {
         let routes: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
         let log: Arc<Mutex<Vec<String>>> = Arc::default();
         let (r, l) = (routes.clone(), log.clone());
+        routes
+            .lock()
+            .unwrap()
+            .insert("/token".into(), br#"{"token":"stub-token"}"#.to_vec());
+        let base = url.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut s) = stream else { continue };
-                let (r, l, gate) = (r.clone(), l.clone(), gate.clone());
+                let (r, l, gate, base) = (r.clone(), l.clone(), gate.clone(), base.clone());
                 std::thread::spawn(move || {
                     let mut reader = BufReader::new(s.try_clone().unwrap());
                     let mut line = String::new();
                     if reader.read_line(&mut line).is_err() {
                         return;
                     }
+                    let mut authorized = false;
                     loop {
                         let mut h = String::new();
                         if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
                             break;
                         }
+                        authorized |= h
+                            .to_ascii_lowercase()
+                            .starts_with("authorization: bearer stub-token");
                     }
                     let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
-                    if path.starts_with("/releases/") {
+                    if path.starts_with("/releases/") || path.contains("/manifests/") {
                         while !gate.exists() {
                             std::thread::sleep(Duration::from_millis(50));
                         }
                     }
                     l.lock().unwrap().push(path.clone());
-                    let (status, body) = match r.lock().unwrap().get(&path).cloned() {
+                    let route = path.split('?').next().unwrap_or("");
+                    let (status, body) = match r.lock().unwrap().get(route).cloned() {
+                        _ if route.starts_with("/v2/") && !authorized => {
+                            ("401 Unauthorized", b"{}".to_vec())
+                        }
                         Some(b) => ("200 OK", b),
                         None => ("404 Not Found", b"{}".to_vec()),
                     };
-                    let _ = write!(
+                    let challenge = format!(
+                        "WWW-Authenticate: Bearer realm=\"{base}/token\",service=\"stub\"\r\n"
+                    );
+                    let _ =
+                        write!(
                         s,
-                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n",
+                        body.len(),
+                        if status.starts_with("401") { challenge.as_str() } else { "" }
                     );
                     let _ = s.write_all(&body);
                 });
@@ -84,9 +104,15 @@ impl Releases {
         Releases { url, routes, log }
     }
 
-    /// Publishes release `tag` with `axe-<tag>-<platform>.tar.gz` holding
-    /// `axe` (bytes `bin`) and its `.sha256` (`sha256` overrides the digest).
+    /// Publishes build `tag`: `sha-<commit>` as the image
+    /// `popodidi/axe:sha-<commit>` ([`Releases::publish_image`]), else the
+    /// release `tag` with `axe-<tag>-<platform>.tar.gz` holding `axe` (bytes
+    /// `bin`) and its `.sha256`. `sha256` overrides the digest the release
+    /// (or the image's binary layer) is checked against.
     fn publish(&self, tag: &str, bin: &[u8], sha256: Option<&str>) {
+        if let Some(commit) = tag.strip_prefix("sha-") {
+            return self.publish_image(commit, bin, sha256);
+        }
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("axe");
         std::fs::write(&file, bin).unwrap();
@@ -123,6 +149,76 @@ impl Releases {
         routes.insert(
             format!("/releases/tags/{tag}"),
             body.to_string().into_bytes(),
+        );
+    }
+
+    /// The image of `commit`: a base layer, the layer with
+    /// `usr/local/bin/axe` (bytes `bin`), a top layer without it, and a
+    /// config labelled with the commit. The manifest names the binary layer
+    /// by `sha256` when given (a mismatch).
+    fn publish_image(&self, commit: &str, bin: &[u8], sha256: Option<&str>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let layer = |files: &[(&str, &[u8])]| -> Vec<u8> {
+            let root = tmp.path().join("root");
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            let mut args = vec![];
+            for (path, bytes) in files {
+                let f = root.join(path);
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                std::fs::write(&f, bytes).unwrap();
+                args.push(path.to_string());
+            }
+            let tar = tmp.path().join("layer.tgz");
+            let ok = std::process::Command::new("tar")
+                .arg("-czf")
+                .arg(&tar)
+                .arg("-C")
+                .arg(&root)
+                .args(&args)
+                .status()
+                .unwrap();
+            assert!(ok.success());
+            std::fs::read(&tar).unwrap()
+        };
+        let digest = |b: &[u8]| -> String {
+            let hex: String = Sha256::digest(b)
+                .iter()
+                .map(|x| format!("{x:02x}"))
+                .collect();
+            format!("sha256:{hex}")
+        };
+        let config = serde_json::json!({
+            "architecture": "amd64", "os": "linux",
+            "config": {"Labels": {"org.opencontainers.image.revision": commit}},
+        })
+        .to_string()
+        .into_bytes();
+        let layers = [
+            layer(&[("etc/os-release", b"base")]),
+            layer(&[("usr/local/bin/axe", bin)]),
+            layer(&[("etc/axe-revision", commit.as_bytes())]),
+        ];
+        let mut routes = self.routes.lock().unwrap();
+        let mut put = |b: &[u8], name: Option<String>| -> Value {
+            let d = name.unwrap_or_else(|| digest(b));
+            routes.insert(format!("/v2/popodidi/axe/blobs/{d}"), b.to_vec());
+            serde_json::json!({"mediaType": "x", "digest": d, "size": b.len()})
+        };
+        let config = put(&config, None);
+        let layers: Vec<Value> = layers
+            .iter()
+            .enumerate()
+            .map(|(i, b)| put(b, sha256.filter(|_| i == 1).map(|h| format!("sha256:{h}"))))
+            .collect();
+        let manifest = serde_json::json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": config, "layers": layers,
+        });
+        routes.insert(
+            format!("/v2/popodidi/axe/manifests/sha-{commit}"),
+            manifest.to_string().into_bytes(),
         );
     }
 
@@ -214,6 +310,7 @@ impl Node {
                 ("AXE_TOKEN_FILE", &token),
                 ("AXE_ACTOR", "agent"),
                 ("AXE_RELEASE_API", releases),
+                ("AXE_IMAGE_REGISTRY", releases),
             ],
         );
         c.stdout(std::fs::File::create(dir.join("node.out")).unwrap())
@@ -371,9 +468,10 @@ fn match_upgrades_to_the_server_build_after_its_runs_finish() {
     );
     assert!(log.contains(&format!("-> {SERVER}")), "{log}");
     assert!(log.contains("upgraded sha-"), "{log}");
-    let asset = axe::upgrade::asset_name(SERVER, &axe::upgrade::platform());
     assert!(
-        releases.requests().contains(&format!("/dl/{asset}")),
+        releases
+            .requests()
+            .contains(&format!("/v2/popodidi/axe/manifests/{SERVER}")),
         "{:?}",
         releases.requests()
     );
@@ -427,7 +525,7 @@ fn a_failed_start_check_keeps_the_old_binary() {
     let fetches = releases
         .requests()
         .iter()
-        .filter(|p| p.starts_with("/releases/"))
+        .filter(|p| p.starts_with("/token"))
         .count();
     assert_eq!(fetches, 1, "{:?}", releases.requests());
     let log = node.log();
@@ -478,7 +576,7 @@ fn breaking_upgrades_on_426_and_never_exits() {
     let fetches = releases
         .requests()
         .iter()
-        .filter(|p| p.starts_with("/releases/"))
+        .filter(|p| p.starts_with("/token"))
         .count();
     assert_eq!(fetches, 1, "{:?}", releases.requests());
     assert!(dir.join("bin/axe.previous").exists());
@@ -576,11 +674,11 @@ fn abort_unprotected_cuts_unprotected_runs_and_waits_for_protected_ones() {
     node.stop();
 }
 
-/// The fetch (`upgrade::stage`) of a `sha-<commit>` prerelease and of a
-/// `v<tag>` release; a `.sha256` mismatch and a missing (pruned) release
-/// fail without leaving anything behind.
+/// The fetch (`upgrade::stage`) of a `sha-<commit>` image and of a `v<tag>`
+/// release; a digest mismatch, a missing (pruned) image or release and an
+/// image labelled with another commit fail without leaving anything behind.
 #[test]
-fn stage_fetches_and_verifies_sha_and_tag_releases() {
+fn stage_fetches_and_verifies_sha_images_and_tag_releases() {
     let t = tempfile::tempdir().unwrap();
     let dir = t.path();
     let gate = dir.join("release-open");
@@ -589,6 +687,7 @@ fn stage_fetches_and_verifies_sha_and_tag_releases() {
     // Only this test sets it in this process; the nodes above get theirs
     // on their command.
     std::env::set_var("AXE_RELEASE_API", &releases.url);
+    std::env::set_var("AXE_IMAGE_REGISTRY", &releases.url);
     let exe = dir.join("axe");
     std::fs::write(&exe, "old").unwrap();
     let script = b"#!/bin/sh\necho axe 9.9.9\n".to_vec();
@@ -600,14 +699,49 @@ fn stage_fetches_and_verifies_sha_and_tag_releases() {
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old");
         std::fs::remove_dir_all(staged.parent().unwrap()).unwrap();
     }
-    let bad = "sha-badbad0000000000000000000000000000000000";
-    releases.publish(bad, &script, Some(&"0".repeat(64)));
-    let e = axe::upgrade::stage(bad, &exe).unwrap_err();
-    assert!(format!("{e:#}").contains("checksum mismatch"), "{e:#}");
-    assert!(!dir.join(format!(".axe-upgrade-{bad}")).exists());
-    let e = axe::upgrade::stage("sha-pruned", &exe).unwrap_err();
-    assert!(format!("{e:#}").contains("no release sha-pruned"), "{e:#}");
+    for bad in ["sha-badbad0000000000000000000000000000000000", "v9.9.8"] {
+        releases.publish(bad, &script, Some(&"0".repeat(64)));
+        let e = axe::upgrade::stage(bad, &exe).unwrap_err();
+        assert!(format!("{e:#}").contains("checksum mismatch"), "{e:#}");
+        assert!(!dir.join(format!(".axe-upgrade-{bad}")).exists());
+    }
+    let pruned = "sha-0000000000000000000000000000000000000000";
+    let e = axe::upgrade::stage(pruned, &exe).unwrap_err();
+    assert!(
+        format!("{e:#}").contains(&format!("no build {pruned}")),
+        "{e:#}"
+    );
+    let e = axe::upgrade::stage("v0.0.1", &exe).unwrap_err();
+    assert!(format!("{e:#}").contains("no release v0.0.1"), "{e:#}");
+    // A tag that points at another commit's image.
+    let other = "sha-0ther0000000000000000000000000000000000";
+    let e = axe::upgrade::stage(other, &exe).unwrap_err();
+    assert!(format!("{e:#}").contains("does not name a commit"), "{e:#}");
+    let moved = "1111111111111111111111111111111111111111";
+    releases.publish(&format!("sha-{moved}"), &script, None);
+    let m = format!("/v2/popodidi/axe/manifests/sha-{moved}");
+    let body = releases.routes.lock().unwrap()[&m].clone();
+    let relabelled = "2222222222222222222222222222222222222222";
+    releases
+        .routes
+        .lock()
+        .unwrap()
+        .insert(format!("/v2/popodidi/axe/manifests/sha-{relabelled}"), body);
+    let e = axe::upgrade::stage(&format!("sha-{relabelled}"), &exe).unwrap_err();
+    assert!(
+        format!("{e:#}").contains(&format!("labelled revision \"{moved}\"")),
+        "{e:#}"
+    );
     assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old");
+    // Anonymous sign-in happened once per fetch: the token, then the manifest.
+    assert!(
+        releases
+            .requests()
+            .iter()
+            .any(|p| p.starts_with("/token?scope=repository:popodidi/axe:pull&service=stub")),
+        "{:?}",
+        releases.requests()
+    );
 }
 
 /// The CLI on a 426: the hint and exit 2.

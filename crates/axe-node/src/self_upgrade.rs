@@ -11,9 +11,9 @@
 //! socket, so that is within seconds) and from `GET /api/version` every
 //! [`POLL`] (every [`PAUSED_POLL`] while paused).
 //!
-//! An upgrade: fetch the release the server names (`build.artifact`:
-//! `v<tag>` or `sha-<commit>`) from GitHub with `axe upgrade`'s release code
-//! and verify its sha256, in the background while the node keeps working
+//! An upgrade: fetch the build the server names (`build.artifact`: the
+//! GitHub release `v<tag>` with `axe upgrade`'s release code, or the image
+//! `ghcr.io/popodidi/axe:sha-<commit>` of a `main` commit) and verify it, in the background while the node keeps working
 //! (a failed fetch never interrupts a run); then pause and drain (the
 //! rollout drain, aborting unprotected task runs at `drain_abort_seconds`
 //! only with `upgrade_abort_unprotected`); swap the binary, keeping the old
@@ -49,7 +49,7 @@ pub const FETCH_RETRY: Duration = Duration::from_secs(600);
 /// The environment variable a re-exec'd node finds its hand-off in.
 pub const HANDOFF_ENV: &str = "AXE_NODE_UPGRADE";
 
-/// Downloads and verifies the release named by an artifact (`v<tag>`,
+/// Downloads and verifies the build named by an artifact (`v<tag>`,
 /// `sha-<commit>`) and returns the path of its unpacked `axe`, beside the
 /// running binary. `axe`'s `upgrade::stage`.
 pub type Fetch = Arc<dyn Fn(&str) -> Result<PathBuf> + Send + Sync>;
@@ -417,7 +417,12 @@ impl Upgrader {
                     Err(mpsc::TryRecvError::Empty) => return,
                     Ok(Ok(path)) => {
                         self.fails.remove(to);
-                        axe_core::info!("axe node: fetched and verified {to}");
+                        let from = if to.starts_with("sha-") {
+                            "image ghcr.io/popodidi/axe"
+                        } else {
+                            "GitHub release"
+                        };
+                        axe_core::info!("axe node: fetched and verified {to} ({from})");
                         self.staged = Some((to.to_string(), path));
                     }
                     Ok(Err(e)) => self.fetch_failed(to, format!("fetch: {e:#}"), now),
