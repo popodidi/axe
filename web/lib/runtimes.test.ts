@@ -203,7 +203,12 @@ describe("runtimes view", () => {
       meter: { text: "$1.20", share: null },
     });
     expect(bar({ name: "codex-1", harness: "codex", meter: "none" })).toBe(null);
+    // Codex and Antigravity report windows too (task 3153); a group names its models.
     expect(bar({ name: "codex-1", harness: "codex" })).toBe(null);
+    expect(bar({ name: "codex-1", harness: "codex", quota: { ...week, window: "five_hour" } })?.window).toBe("5-hour");
+    expect(
+      bar({ name: "antigravity-1", harness: "antigravity", quota: { ...week, group: "Gemini Models" } })?.window,
+    ).toBe("Week · Gemini Models");
   });
 
   it("names quota windows and spans to a reset", () => {

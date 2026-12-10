@@ -27,6 +27,8 @@ export type RuntimeReport = {
     resets_at?: number | null;
     /** `allowed`, `allowed_warning` or `rejected` (held until `resets_at`). */
     status?: string | null;
+    /** The model group whose window it is (Antigravity: `Gemini Models`). */
+    group?: string | null;
   } | null;
   providers?: { id: string; state: string }[];
   /** Why its CLI is not installed (`not_installed`). */
@@ -74,7 +76,7 @@ export type RuntimeRow = {
 const tool = (v: RuntimesView, harness: string) =>
   v.harnesses?.find((h) => h.harness === harness)?.display ?? harness;
 /** A harness's meter when the node does not report one (`Harness::meter`). */
-const DEFAULT_METER: Record<string, string> = { "claude-code": "window", codex: "none" };
+const DEFAULT_METER: Record<string, string> = { "claude-code": "window", codex: "window", antigravity: "window" };
 
 /** `claude-1` as people read it: `Claude 1` (`routing::display`). */
 export function display(name: string): string {
@@ -168,7 +170,7 @@ export function quotaBar(
   const reset = t && t > 100_000_000_000 ? Math.floor(t / 1000) : t;
   const share = held ? 1 : Math.min(1, Math.max(0, u));
   return {
-    window: windowName(q.window),
+    window: q.group ? `${windowName(q.window)} · ${q.group}` : windowName(q.window),
     meter: { text: `${Math.round((held ? Math.max(1, u) : u) * 100)}%`, share, over: held || u >= 1 },
     suffix: held ? "used · limit reached" : "used",
     reset,

@@ -30,16 +30,32 @@ pub enum QuotaSource {
     /// Claude Code's `rate_limit_event` lines in a run's log
     /// ([`crate::runtime::quota_from_log`]).
     RateLimitEvent,
+    /// Codex's `rate_limits` in the session rollout under its login
+    /// directory, found by the run log's `thread_id`
+    /// ([`crate::runtime::quota_from_codex`]): `codex exec --json` itself
+    /// reports none (task 3153).
+    CodexRollout,
+    /// `agy usage --json`, which the node runs in the runtime's environment
+    /// after each run ([`crate::runtime::Registry::start_usage`]) and reads
+    /// with [`crate::runtime::quota_from_agy_usage`] (task 3153).
+    AgyUsage,
     /// The CLI reports no quota window.
     None,
 }
 
 impl QuotaSource {
-    /// The latest quota report in the run log at `log`.
-    pub fn read(&self, log: &std::path::Path) -> Option<serde_json::Value> {
+    /// The latest quota report of a finished run: from its log at `log`, or
+    /// from what the CLI keeps under the runtime's login directory `login`.
+    /// [`QuotaSource::AgyUsage`] is read later, when its command finishes.
+    pub fn read(
+        &self,
+        log: &std::path::Path,
+        login: Option<&std::path::Path>,
+    ) -> Option<serde_json::Value> {
         match self {
             QuotaSource::RateLimitEvent => crate::runtime::quota_from_log(log),
-            QuotaSource::None => None,
+            QuotaSource::CodexRollout => crate::runtime::quota_from_codex(log, login?),
+            QuotaSource::AgyUsage | QuotaSource::None => None,
         }
     }
 }
@@ -463,10 +479,12 @@ pub const HARNESSES: &[Harness] = &[
         login_env: &[("CODEX_HOME", "")],
         default_login: "~/.codex",
         providers: Providers::Fixed("openai", None),
-        // Codex reports no window; its API key login goes through the CLI's
-        // own login, so axe cannot tell it from a device code login.
-        quota: QuotaSource::None,
-        meter: Meter::None,
+        // A ChatGPT login's 5-hour and weekly windows, from the session
+        // rollout (task 3153). Its API key login goes through the CLI's own
+        // login, so axe cannot tell it from a device code login: such a
+        // runtime reports no window and shows none.
+        quota: QuotaSource::CodexRollout,
+        meter: Meter::Window,
         probe: &["codex", "login", "status"],
         // `codex login --with-api-key` reads the key on stdin;
         // `codex login --device-auth` prints a URL and a code.
@@ -546,8 +564,10 @@ pub const HARNESSES: &[Harness] = &[
         // Google by the owner's own Google account (AI Pro / Ultra quota);
         // no API key login (owner msg #6704).
         providers: Providers::Fixed("google", None),
-        quota: QuotaSource::None,
-        meter: Meter::None,
+        // `agy usage --json`: each model group's weekly and 5-hour
+        // remaining fraction and reset (task 3153).
+        quota: QuotaSource::AgyUsage,
+        meter: Meter::Window,
         // `agy usage` ("Show account quota usage", `agy help usage` on
         // 1.5.22) exits 1 at once when signed out ("Please sign in to view
         // account usage").

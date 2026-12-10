@@ -49,7 +49,17 @@ runtime's state, last failure, quota and meter with its admission report,
 never a login directory or credential: the meter (`harness::Meter`) is the
 week's share for a subscription login, the last 7 days' spend
 (`spend_7d`, added by the server from its cost records) for an API key or
-provider key, or none (Codex); `axe runtimes list`, `GET /api/runtimes` and the
+provider key, or none. The quota report comes from the harness
+(`harness::QuotaSource`): Claude Code's `rate_limit_event` in the run log;
+Codex's `rate_limits` in the session rollout under its login directory
+(`sessions/YYYY/MM/DD/rollout-*-<thread_id>.jsonl`, the thread from the run
+log's `thread.started`: `codex exec --json` prints none;
+`runtime::quota_from_codex`); Antigravity's `agy usage --json`, which the
+node runs in the runtime's home after each run (`Registry::start_usage`,
+`runtime::quota_from_agy_usage`). Of the windows a report holds (Codex:
+5-hour and weekly; Antigravity: each model group's 5-hour and weekly) the
+node keeps the most used, so a used-up window holds the runtime as Claude's
+does. `axe runtimes list`, `GET /api/runtimes` and the
 Telegram owner command `/runtimes` show them, and a runtime turning limited
 or needs_login, or its weekly quota reaching 80%, sends the owner one card
 (the ops bot: the channel set with `axe bot channel telegram set BOT --ops`,

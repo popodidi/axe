@@ -1219,6 +1219,9 @@ pub struct Registry {
     dir: Option<PathBuf>,
     /// Running probes: the check, when it started, and its Unix start.
     probes: BTreeMap<String, (Probe, Instant, i64)>,
+    /// Running quota commands ([`Registry::start_usage`]): the command, when
+    /// it started, and where its output goes.
+    usage: BTreeMap<String, (Child, Instant, PathBuf)>,
     probed: BTreeMap<String, Instant>,
     /// Probes that check a login just made: their outcome is a card.
     checks: std::collections::BTreeSet<String>,
@@ -1511,6 +1514,7 @@ impl Registry {
             runtimes,
             dir: None,
             probes: BTreeMap::new(),
+            usage: BTreeMap::new(),
             probed: BTreeMap::new(),
             checks: Default::default(),
             credit_checks: Default::default(),
@@ -2277,6 +2281,88 @@ impl Registry {
         }
     }
 
+    /// After a run of `name` on a harness whose quota is a command
+    /// ([`crate::harness::QuotaSource::AgyUsage`]): starts `agy usage --json`
+    /// in the runtime's environment, its output to `<name>/usage.json`;
+    /// [`Registry::probe`] reads it when it finishes. Non-blocking, one at a
+    /// time per runtime.
+    pub fn start_usage(&mut self, name: &str) {
+        if self.usage.contains_key(name) {
+            return;
+        }
+        let Some(rt) = self.get(name) else {
+            return;
+        };
+        if crate::harness::get(&rt.harness).map(|h| h.quota)
+            != Some(crate::harness::QuotaSource::AgyUsage)
+        {
+            return;
+        }
+        let Some(out) = rt
+            .state_path
+            .as_ref()
+            .map(|p| p.with_file_name("usage.json"))
+        else {
+            return;
+        };
+        let (set, remove) = rt.env();
+        let Ok(f) = std::fs::File::create(&out) else {
+            return;
+        };
+        let mut cmd = Command::new("agy");
+        // Tests look CLIs up on their own PATH ([`Registry::with_path`]).
+        if let Some(path) = &self.path {
+            cmd.env("PATH", path);
+        }
+        cmd.args(["usage", "--json"])
+            .stdin(Stdio::null())
+            .stdout(f)
+            .stderr(Stdio::null());
+        for v in remove {
+            cmd.env_remove(v);
+        }
+        for (k, v) in set {
+            cmd.env(k, v);
+        }
+        match cmd.spawn() {
+            Ok(child) => {
+                self.usage
+                    .insert(name.to_string(), (child, Instant::now(), out));
+            }
+            Err(e) => crate::warn!("axe node: runtime {name}: agy usage: {e}"),
+        }
+    }
+
+    /// Finished quota commands: their reports, kept as a run's would be
+    /// ([`Registry::set_quota`]); returns the nearly-out cards.
+    fn collect_usage(&mut self) -> Vec<Alert> {
+        let mut done = Vec::new();
+        for (name, (child, started, out)) in &mut self.usage {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    done.push((name.clone(), status.success().then(|| out.clone())))
+                }
+                Ok(None) if started.elapsed() < PROBE_TIMEOUT => {}
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    done.push((name.clone(), None));
+                }
+            }
+        }
+        let mut alerts = Vec::new();
+        for (name, out) in done {
+            self.usage.remove(&name);
+            let quota = out
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| quota_from_agy_usage(&t));
+            if let Some(q) = quota {
+                alerts.extend(self.set_quota(&name, q));
+            }
+        }
+        alerts
+    }
+
     /// Probes runtimes that need a login, at most every [`PROBE_EVERY`], with
     /// the harness's status command in the runtime's environment: a zero exit
     /// makes the runtime ok again. A probe never marks a runtime unhealthy.
@@ -2314,6 +2400,7 @@ impl Registry {
             }
         }
         let mut alerts = std::mem::take(&mut self.ready);
+        alerts.extend(self.collect_usage());
         for (name, mut ok, mut status, at, checks) in done {
             self.probes.remove(&name);
             let new_key = self.new_keys.remove(&name);
@@ -2731,6 +2818,151 @@ pub fn quota_from_log(path: &Path) -> Option<Value> {
     }))
 }
 
+/// A quota window's name from its length: `five_hour`, `seven_day` (what
+/// Claude Code reports, and what the week meter and routing read), else
+/// `<n>_day` or `<n>_minute`.
+fn window_of(minutes: i64) -> String {
+    match minutes {
+        300 => "five_hour".into(),
+        10080 => "seven_day".into(),
+        m if m > 0 && m % 1440 == 0 => format!("{}_day", m / 1440),
+        m => format!("{m}_minute"),
+    }
+}
+
+/// A quota report from Codex's `rate_limits` (`primary` and `secondary`
+/// windows, each `used_percent`, `window_minutes` and `resets_at`): the
+/// window most used (the longer on a tie), rejected once it is used up.
+pub fn codex_quota(limits: &Value) -> Option<Value> {
+    let (used, minutes, reset) = ["primary", "secondary"]
+        .iter()
+        .filter_map(|k| {
+            let w = &limits[k];
+            Some((
+                w["used_percent"].as_f64()?,
+                w["window_minutes"].as_i64()?,
+                w["resets_at"].as_i64()?,
+            ))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))?;
+    Some(json!({
+        "status": if used >= 100.0 { "rejected" } else { "allowed" },
+        "window": window_of(minutes),
+        "utilization": used / 100.0,
+        "resets_at": reset,
+    }))
+}
+
+/// The session rollout of Codex thread `thread` under `sessions`
+/// (`YYYY/MM/DD/rollout-<time>-<thread>.jsonl`), newest days first.
+fn codex_rollout(sessions: &Path, thread: &str) -> Option<PathBuf> {
+    let suffix = format!("-{thread}.jsonl");
+    let newest_first = |d: &Path| {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(d)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        v.sort_unstable_by(|a, b| b.cmp(a));
+        v
+    };
+    for year in newest_first(sessions) {
+        for month in newest_first(&year) {
+            for day in newest_first(&month) {
+                let found = newest_first(&day).into_iter().find(|f| {
+                    f.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(&suffix))
+                });
+                if found.is_some() {
+                    return found;
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The latest quota a Codex run reported: `codex exec --json` prints none,
+/// so the run log gives the thread (`thread.started`) and the session
+/// rollout under the login directory `home` its last `rate_limits`
+/// (an `event_msg` of type `token_count`; codex-cli 0.173, task 3153).
+pub fn quota_from_codex(log: &Path, home: &Path) -> Option<Value> {
+    use std::io::{BufRead, BufReader};
+    let thread = BufReader::new(std::fs::File::open(log).ok()?)
+        .split(b'\n')
+        .map_while(Result::ok)
+        .find_map(|line| {
+            let text = String::from_utf8_lossy(&line);
+            if !text.contains("\"thread.started\"") {
+                return None;
+            }
+            let v: Value = serde_json::from_str(text.trim()).ok()?;
+            v["thread_id"].as_str().map(String::from)
+        })
+        .filter(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))?;
+    let rollout = codex_rollout(&home.join("sessions"), &thread)?;
+    let mut last = None;
+    for line in BufReader::new(std::fs::File::open(rollout).ok()?).split(b'\n') {
+        let Ok(line) = line else { break };
+        let text = String::from_utf8_lossy(&line);
+        if !text.contains("\"rate_limits\":{") {
+            continue;
+        }
+        if let Ok(v) = serde_json::from_str::<Value>(text.trim()) {
+            if v["payload"]["rate_limits"].is_object() {
+                last = Some(v["payload"]["rate_limits"].clone());
+            }
+        }
+    }
+    codex_quota(&last?)
+}
+
+/// The quota in `agy usage --json` output (agy 1.5.22): of every model
+/// group's `weekly` and `5h` buckets (`remaining_fraction`, `reset_time`),
+/// the one most used (weekly on a tie), named with its group; a bucket
+/// never used (reset at the epoch) does not count. Rejected once used up.
+pub fn quota_from_agy_usage(text: &str) -> Option<Value> {
+    use time::format_description::well_known::Rfc3339;
+    let v = text.lines().rev().find_map(|l| {
+        serde_json::from_str::<Value>(l.trim())
+            .ok()
+            .filter(Value::is_object)
+    })?;
+    let mut best: Option<(f64, bool, i64, &str)> = None;
+    for g in v["command"]["data"]["groups"].as_array()? {
+        for b in g["buckets"].as_array().into_iter().flatten() {
+            let weekly = b["window"] == "weekly";
+            if !weekly && b["window"] != "5h" {
+                continue;
+            }
+            let (Some(left), Some(reset)) = (
+                b["remaining_fraction"].as_f64(),
+                b["reset_time"]
+                    .as_str()
+                    .and_then(|t| time::OffsetDateTime::parse(t, &Rfc3339).ok())
+                    .map(|t| t.unix_timestamp())
+                    .filter(|t| *t > 0),
+            ) else {
+                continue;
+            };
+            let used = (1.0 - left).clamp(0.0, 1.0);
+            if best.is_none_or(|(u, w, ..)| (used, weekly) > (u, w)) {
+                best = Some((used, weekly, reset, g["name"].as_str().unwrap_or_default()));
+            }
+        }
+    }
+    let (used, weekly, reset, group) = best?;
+    Some(json!({
+        "status": if used >= 1.0 { "rejected" } else { "allowed" },
+        "window": if weekly { "seven_day" } else { "five_hour" },
+        "group": group,
+        "utilization": used,
+        "resets_at": reset,
+    }))
+}
+
 /// `GET /api/runtimes`: the runtimes in the node's last report (an
 /// admission report, `admission::reported`), and whether it is stale.
 pub fn view(admission: &Value) -> Value {
@@ -2958,6 +3190,182 @@ exit 2
         .unwrap();
         let r = Registry::load(&cfg).unwrap();
         (cfg, r)
+    }
+
+    /// `agy usage --json` on agy 1.5.22 (hlab, 2026-12-10), trimmed.
+    const AGY_USAGE: &str = r#"{"conversation_id":"","status":"SUCCESS","response":"…","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.8627786040306091,"reset_time":"2026-12-13T01:15:07Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"2026-12-10T12:39:28Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}"#;
+
+    #[test]
+    fn codex_and_antigravity_report_their_quota_windows() {
+        // Codex: the thread from the run log, its rollout's last rate_limits.
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("codex-home");
+        let thread = "019b0c1d-aaaa-7bbb-8ccc-0123456789ab";
+        let day = home.join("sessions/2026/12/10");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::create_dir_all(home.join("sessions/2026/12/09")).unwrap();
+        let limits = |week: f64, five: f64| {
+            json!({"timestamp":"2026-12-10T01:02:04Z","type":"event_msg","payload":{"type":"token_count","info":null,
+                "rate_limits":{"limit_id":"codex","primary":{"used_percent":five,"window_minutes":300,"resets_at":1_800_000_000},
+                "secondary":{"used_percent":week,"window_minutes":10080,"resets_at":1_800_300_000},
+                "credits":null,"plan_type":"plus","rate_limit_reached_type":null}}})
+            .to_string()
+        };
+        let rollout = [
+            json!({"type":"session_meta","payload":{"id":thread}}).to_string(),
+            limits(10.0, 5.0),
+            r#"{"type":"event_msg","payload":{"type":"token_count","rate_limits":null}}"#
+                .to_string(),
+            limits(30.0, 42.0),
+        ]
+        .join("\n");
+        std::fs::write(
+            day.join(format!("rollout-2026-12-10T01-02-03-{thread}.jsonl")),
+            rollout,
+        )
+        .unwrap();
+        // Another thread's rollout the same day is not this run's.
+        std::fs::write(
+            day.join("rollout-2026-12-10T00-00-00-other.jsonl"),
+            limits(99.0, 99.0),
+        )
+        .unwrap();
+        let log = tmp.path().join("run.log");
+        std::fs::write(
+            &log,
+            format!("{{\"type\":\"thread.started\",\"thread_id\":\"{thread}\"}}\n{{\"type\":\"turn.completed\"}}\n"),
+        )
+        .unwrap();
+        let five = json!({"status":"allowed","window":"five_hour","utilization":0.42,"resets_at":1_800_000_000});
+        assert_eq!(quota_from_codex(&log, &home), Some(five.clone()));
+        let codex = crate::harness::get("codex").unwrap();
+        assert_eq!(codex.quota.read(&log, Some(&home)), Some(five));
+        assert_eq!(codex.quota.read(&log, None), None);
+        // No thread in the log, or no rollout for it: nothing.
+        std::fs::write(&log, "{\"type\":\"turn.completed\"}\n").unwrap();
+        assert_eq!(quota_from_codex(&log, &home), None);
+        std::fs::write(
+            &log,
+            "{\"type\":\"thread.started\",\"thread_id\":\"gone\"}\n",
+        )
+        .unwrap();
+        assert_eq!(quota_from_codex(&log, &home), None);
+        // The window most used, the longer on a tie; used up is rejected.
+        let w = |used: f64, minutes: i64| json!({"used_percent":used,"window_minutes":minutes,"resets_at":7});
+        let q =
+            codex_quota(&json!({"primary": w(100.0, 300), "secondary": w(100.0, 10080)})).unwrap();
+        assert_eq!(
+            (q["window"].as_str(), q["status"].as_str()),
+            (Some("seven_day"), Some("rejected"))
+        );
+        let q = codex_quota(&json!({"primary": w(0.0, 10080), "secondary": null})).unwrap();
+        assert_eq!(
+            (q["window"].as_str(), q["status"].as_str()),
+            (Some("seven_day"), Some("allowed"))
+        );
+        assert_eq!(
+            codex_quota(&json!({"primary": w(1.0, 1440)})).unwrap()["window"],
+            "1_day"
+        );
+        assert_eq!(
+            codex_quota(&json!({"primary": null, "secondary": null})),
+            None
+        );
+
+        // Antigravity: the most used bucket; buckets never used do not count.
+        let q = quota_from_agy_usage(AGY_USAGE).unwrap();
+        assert_eq!(q["window"], "seven_day");
+        assert_eq!(q["group"], "Gemini Models");
+        assert_eq!(q["status"], "allowed");
+        assert_eq!(q["resets_at"], 1_797_124_507);
+        assert!((q["utilization"].as_f64().unwrap() - 0.1372).abs() < 1e-3);
+        let out = AGY_USAGE.replace(
+            "\"remaining_fraction\":1,\"reset_time\":\"2026",
+            "\"remaining_fraction\":0,\"reset_time\":\"2026",
+        );
+        let q = quota_from_agy_usage(&format!("warning: something\n{out}\n")).unwrap();
+        assert_eq!(
+            (q["window"].as_str(), q["status"].as_str()),
+            (Some("five_hour"), Some("rejected"))
+        );
+        assert_eq!(q["utilization"], 1.0);
+        assert_eq!(
+            quota_from_agy_usage("Please sign in to view account usage"),
+            None
+        );
+        assert_eq!(
+            crate::harness::get("antigravity")
+                .unwrap()
+                .quota
+                .read(&log, Some(&home)),
+            None
+        );
+    }
+
+    #[test]
+    fn an_antigravity_run_reads_its_quota_from_agy_usage_after_it_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        // The fake CLI answers in the runtime's HOME, as the real one reads it.
+        let agy = bin.join("agy");
+        std::fs::write(
+            &agy,
+            // Builtins only: its PATH is `bin` alone.
+            format!("#!/bin/sh\n[ \"$1 $2\" = \"usage --json\" ] || exit 2\necho \"$HOME\" > \"$HOME/asked\"\necho '{AGY_USAGE}'\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let dir = tmp.path().join("runtimes");
+        let home = tmp.path().join("agy-home");
+        std::fs::create_dir_all(dir.join("antigravity-1")).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            dir.join("antigravity-1/runtime.toml"),
+            format!(
+                "harness = \"antigravity\"\nlogin_dir = \"{}\"\n",
+                home.display()
+            ),
+        )
+        .unwrap();
+        let cfg = Config::parse(&format!(
+            "[runtimes]\ndir = \"{}\"\n[agents.antigravity]\ncmd = [\"agy\"]\nharness = \"antigravity\"\n",
+            dir.display()
+        ))
+        .unwrap();
+        let mut reg = Registry::load(&cfg).unwrap().with_path(&bin);
+        reg.start_usage("antigravity-1");
+        reg.start_usage("antigravity-1");
+        let started = Instant::now();
+        while reg.get("antigravity-1").unwrap().health.quota.is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "no quota from agy usage"
+            );
+            reg.probe();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let q = reg
+            .get("antigravity-1")
+            .unwrap()
+            .health
+            .quota
+            .clone()
+            .unwrap();
+        assert_eq!(
+            (q["window"].as_str(), q["group"].as_str()),
+            (Some("seven_day"), Some("Gemini Models"))
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join("asked")).unwrap().trim(),
+            home.display().to_string()
+        );
+        assert!(reg.usage.is_empty());
+        // Another harness runs no command.
+        std::fs::create_dir_all(tmp.path().join("x")).unwrap();
+        let (_cfg, mut other) = registry(&tmp.path().join("x"));
+        other.start_usage("codex-1");
+        assert!(other.usage.is_empty());
     }
 
     #[test]
@@ -3293,7 +3701,8 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
             assert!(set.contains(&(k, v.clone())), "{k}={v} in {set:?}");
         }
         assert_eq!(rt.probe, ["agy", "usage", "--json"]);
-        assert_eq!(rt.meter(), crate::harness::Meter::None);
+        // Its quota windows from `agy usage` (task 3153).
+        assert_eq!(rt.meter(), crate::harness::Meter::Window);
         // No key, no provider: sign-in only (owner msg #6704).
         assert!(rt
             .login(&cfg, "api_key", None, "AIzaSyA-xxxxxxxxxxxxxxxxxxx")
@@ -4604,7 +5013,8 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
     /// The meter comes from the login (store doc
     /// harvis/research/20261201-claude-code-providers.md, section 3.5): a
     /// Claude subscription login shows its week, an API key or a provider
-    /// key its spend, Codex nothing; nearly out is the window's only.
+    /// key its spend, a Codex login its window (task 3153); nearly out is the
+    /// window's only.
     #[test]
     fn the_meter_follows_the_login() {
         use crate::harness::Meter;
@@ -4618,7 +5028,7 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         let mut reg = Registry::load(&cfg).unwrap();
         let claude = reg.get("claude-1").unwrap().clone();
         assert_eq!(claude.meter(), Meter::Window, "web sign-in");
-        assert_eq!(reg.get("codex-1").unwrap().meter(), Meter::None);
+        assert_eq!(reg.get("codex-1").unwrap().meter(), Meter::Window);
         claude
             .login(
                 &cfg,
@@ -4644,7 +5054,7 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
             .iter()
             .map(|r| r["meter"].as_str().unwrap())
             .collect();
-        assert_eq!(meters, ["spend", "none"]);
+        assert_eq!(meters, ["spend", "window"]);
         assert_eq!(hb["list"][0]["out_of_credit"], false);
         // A week report on a runtime billed per use: kept, but no card.
         let week = json!({"window":"seven_day","utilization":0.95,"resets_at":1_800_000_000});
@@ -4654,8 +5064,8 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         let keys = crate::harness::get("keys-test").unwrap();
         assert_eq!(keys.meter_of(false), Meter::Spend);
         let codex = crate::harness::get("codex").unwrap();
-        assert_eq!(codex.meter_of(false), Meter::None);
-        assert_eq!(codex.quota, crate::harness::QuotaSource::None);
+        assert_eq!(codex.meter_of(false), Meter::Window);
+        assert_eq!(codex.quota, crate::harness::QuotaSource::CodexRollout);
         assert_eq!(Meter::parse("spend"), Some(Meter::Spend));
         assert_eq!(Meter::parse("?"), None);
     }

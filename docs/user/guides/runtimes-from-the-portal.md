@@ -42,15 +42,18 @@ harness reports one, last error and live runs, and offers the actions Telegram's
 
 **Quota** (`QuotaCell`, `lib/runtimes.ts` `quotaBar`; the Node view's
 Runtimes table shows the same cell) is the Goals page's budget bar
-(`budget-bar.tsx`) for the window the harness last reported: its name
-(`Week`, `5-hour`, `Week (Opus)`), the share used, and when it resets
+(`budget-bar.tsx`) for the window the harness last reported (Claude, Codex
+and Antigravity report one; see [Runtimes](../concepts/runtimes.md)): its
+name (`Week`, `5-hour`, `Week (Opus)`, with the model group where it has one:
+`Week · Gemini Models`), the share used, and when it resets
 (`resets in 2d 4h · 2026-12-13 13:00`). While the window holds the runtime
 (the report says `rejected`, or the runtime is out until its reset) the bar
 is full in the danger color, `100% used · limit reached`. A spend-metered
 runtime shows its spend this week with no bar (it has no limit); a runtime
 whose harness reports none, or whose report is not current (failing, needs
-login), shows `–`. Only the last reported window is known, so a Claude
-runtime shows its week or its five hours, whichever its last run reported.
+login), shows `–`. One window is kept per runtime: a Claude runtime shows
+its week or its five hours, whichever its last run reported; Codex and
+Antigravity, the most used of theirs.
 
 **Web logins** (`POST /api/runtimes/<name>/login` with `"via": "web"`,
 `runtime_login` and `LoginVia` in `server.rs`) send nothing to Telegram; the

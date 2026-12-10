@@ -41,7 +41,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     // while the window holds the runtime (task 3153).
     const rts = page.getByRole("region", { name: "Runtimes" });
     const rows = rts.getByRole("row");
-    await expect(rows).toHaveCount(6);
+    await expect(rows).toHaveCount(8);
     await expect(rts.getByRole("columnheader", { name: "Quota" })).toBeVisible();
     await expect(rows.nth(1)).toHaveText(/Claude 1\s*Claude\s*working\s*Week 20% used\s*resets in 2d 4h · \d{4}-\d\d-\d\d \d\d:\d\d\s*2/);
     const week = rows.nth(1).getByRole("meter", { name: "Claude 1 quota, Week" });
@@ -53,7 +53,10 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     const held = rows.nth(4).getByRole("meter", { name: "Claude 4 quota, 5-hour" });
     await expect(held).toHaveAttribute("aria-valuenow", "100");
     await expect(held.locator("rect")).toHaveAttribute("data-over", "true");
-    await expect(rows.nth(5)).toHaveText(/Codex 1\s*Codex\s*working\s*–\s*0/);
+    await expect(rows.nth(5)).toHaveText(/Codex 1\s*Codex\s*working\s*5-hour 35% used\s*resets in 2d 4h · .*0/);
+    await expect(rows.nth(5).getByRole("meter", { name: "Codex 1 quota, 5-hour" })).toHaveAttribute("aria-valuenow", "35");
+    await expect(rows.nth(6)).toHaveText(/Antigravity 1\s*Antigravity\s*working\s*Week · Gemini Models 14% used\s*resets .*0/);
+    await expect(rows.nth(7)).toHaveText(/Codex 2\s*Codex\s*working\s*–\s*0/);
     await expect(rts.getByRole("button")).toHaveCount(0);
     await expect(rts.getByRole("link")).toHaveCount(0);
     await expect(rts).not.toContainText("axe ");

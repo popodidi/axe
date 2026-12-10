@@ -85,7 +85,8 @@ export function nodeSeries(range: string, now: number) {
 /**
  * `GET /api/runtimes`: a Claude subscription (its week), a Claude runtime
  * on an API key that ran out of credit (its spend), a working key runtime,
- * a subscription its five-hour window holds, and Codex (no meter).
+ * a subscription its five-hour window holds, Codex's five hours,
+ * Antigravity's Gemini week, and a runtime with no meter.
  */
 // Quota windows reset 2 days 4 hours (and a few seconds) after the test starts.
 const reset = Math.floor(Date.now() / 1000) + 2 * 86400 + 4 * 3600 + 30;
@@ -103,11 +104,17 @@ export const runtimesView = {
     { name: "claude-4", harness: "claude-code", state: "limited", healthy: false, until: reset, in_use: 0,
       meter: "window", out_of_credit: false,
       quota: { window: "five_hour", utilization: 1, resets_at: reset, status: "rejected" } },
-    { name: "codex-1", harness: "codex", state: "ok", healthy: true, in_use: 0, meter: "none", out_of_credit: false },
+    { name: "codex-1", harness: "codex", state: "ok", healthy: true, in_use: 0, meter: "window", out_of_credit: false,
+      quota: { window: "five_hour", utilization: 0.35, resets_at: reset, status: "allowed" } },
+    { name: "antigravity-1", harness: "antigravity", state: "ok", healthy: true, in_use: 0, meter: "window",
+      out_of_credit: false,
+      quota: { window: "seven_day", group: "Gemini Models", utilization: 0.14, resets_at: reset, status: "allowed" } },
+    { name: "codex-2", harness: "codex", state: "ok", healthy: true, in_use: 0, meter: "none", out_of_credit: false },
   ],
   harnesses: [
     { harness: "claude-code", display: "Claude" },
     { harness: "codex", display: "Codex" },
+    { harness: "antigravity", display: "Antigravity" },
   ],
 };
 

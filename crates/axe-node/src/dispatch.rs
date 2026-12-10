@@ -1025,11 +1025,12 @@ impl Dispatcher {
         log: &std::path::Path,
         started_at: i64,
     ) {
-        let quota = self
-            .runtimes
-            .get(name)
-            .and_then(|r| crate::harness::get(&r.harness))
-            .and_then(|h| h.quota.read(log));
+        let quota = self.runtimes.get(name).and_then(|r| {
+            let h = crate::harness::get(&r.harness)?;
+            h.quota.read(log, r.login_root().as_deref())
+        });
+        // A quota the CLI reports through a command is read when it ends.
+        self.runtimes.start_usage(name);
         if let Some(q) = quota {
             // Nearly out: one card per runtime per quota window.
             if let Some(alert) = self.runtimes.set_quota(name, q) {

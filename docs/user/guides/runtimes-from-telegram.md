@@ -14,10 +14,11 @@ out until a time, out of credit, failing, not installed), its one meter and its 
 with an `!` line on top for the first runtime that needs you
 (`runtime_views::runtimes_text`). The meter comes from the login
 (`Runtime::meter`, `harness::Meter`): a subscription login (Claude web
-sign-in or setup token) shows its share of the week (`20% of week`); an API
+sign-in or setup token, a Codex ChatGPT login, Antigravity's Google
+sign-in) shows its share of the week (`20% of week`) when its latest quota
+report is the weekly window ([Runtimes](../concepts/runtimes.md)); an API
 key or a provider key is billed per use and shows the last 7 days' spend
-from axe's own cost records (`$1.84 this week`, `usage::runtime_spend`);
-Codex shows none. One button per runtime (marked
+from axe's own cost records (`$1.84 this week`, `usage::runtime_spend`). One button per runtime (marked
 `!` when it needs you), *Add runtime*, *Routing →* and *Done*; with no runtime yet,
 "No runtime yet. Set up Claude, Codex, Antigravity, OpenCode or Pi to start your bots." and
 one button per tool, three a row (*Log in Claude*, *Log in Codex*, *Antigravity*, *Set up OpenCode*,
