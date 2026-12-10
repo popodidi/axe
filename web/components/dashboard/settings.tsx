@@ -7,6 +7,7 @@ import type { Identity } from "../../lib/channels";
 import { localDateTime } from "../../lib/local-time";
 import type { Setup } from "../../lib/setup";
 import { Alert, Button, EmptyState, Panel, Skeleton } from "../ui";
+import { PageHeader } from "./page-header";
 import { Runtimes } from "./runtimes";
 import { Checklist } from "./start-panel";
 import stats from "./stats.module.css";
@@ -66,19 +67,15 @@ export function Settings({
   };
   return (
     <div className={stats.desk}>
-      <Panel aria-label="Settings scope" className={stats.header}>
-        <div className={stats.titleRow}>
-          <div>
-            <h1 id="list-heading" tabIndex={-1} className={stats.title}>
-              Settings
-            </h1>
-            <p className={stats.lede}>
-              Getting started, the runtimes the node runs on, and this axe&apos;s owner. Each bot&apos;s Telegram
-              connection is in the bot&apos;s Settings tab.
-            </p>
-          </div>
-        </div>
-      </Panel>
+      <PageHeader
+        title="Settings"
+        lede={
+          <>
+            Getting started, the runtimes the node runs on, and this axe&apos;s owner. Each bot&apos;s Telegram
+            connection is in the bot&apos;s Settings tab.
+          </>
+        }
+      />
       <Panel aria-label="Get started" className={styles.card}>
         <div>
           <h2 id="settings-start" tabIndex={-1}>

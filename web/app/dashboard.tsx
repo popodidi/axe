@@ -50,6 +50,7 @@ import {
   useRoutines,
 } from "../components/dashboard/routines";
 import { Node } from "../components/dashboard/node";
+import { PageHeader } from "../components/dashboard/page-header";
 import { Settings } from "../components/dashboard/settings";
 import { SettingsHint, SetupPrompt } from "../components/dashboard/start-panel";
 import {
@@ -111,7 +112,17 @@ const host = (base: string) => {
     return base;
   }
 };
-const labels = ["Tasks", "Routines", "Services", "Tunnels", "Bots", "Goals", "Store", "Stats", "Settings"];
+const labels = ["Bots", "Tasks", "Routines", "Services", "Tunnels", "Goals", "Store", "Stats", "Settings"];
+// Each list view's title section (components/dashboard/page-header.tsx):
+// one line on what it lists, above its search and filters.
+const ledes: Record<string, string> = {
+  bots: "Your agents: what each is doing now, its board, schedules and runs.",
+  tasks: "Work handed to agents, each carried by one session from spec to done.",
+  routines: "Tasks queued on a schedule, and the tasks each has run.",
+  services: "Long-running programs and scheduled commands the node runs for their owners.",
+  tunnels: "Services reachable through the portal while their tunnel is open, behind the owner sign-in.",
+  goals: "What bots pursue, through hypotheses, tests and the tasks they link.",
+};
 // Stats' inner tabs (lib/route.ts `statsTabs`): the delivery report, then
 // the former Cost, Attention and Node views (task 3033).
 const statsLabels = ["Delivery", "Cost", "Attention", "Node"];
@@ -133,7 +144,7 @@ function setTabTitle(label: string, item: string | null) {
 // "g c", "g a" and "g d" (the former Cost, Attention and Node views) open
 // their Stats tab, and "g u" (the former Runtimes view) Settings' Runtimes
 // section.
-const keys = ["t", "r", "n", "l", "b", "o", "e", "s", "p"];
+const keys = ["b", "t", "r", "n", "l", "o", "e", "s", "p"];
 // The list views whose selected item opens in the item pane, by the URL
 // parameter that names it; the list row id is `<param>-<key>`.
 const itemParams: Record<string, string> = {
@@ -717,7 +728,9 @@ export default function Dashboard() {
           ? (routines.rows || []).map(routineScope)
           : view === "services"
             ? (services.rows || []).map(serviceScope)
-            : (data?.tasks || []).map(taskScope);
+            : view === "tunnels"
+              ? (tunnels.rows || []).map((t) => scopeOf(t.owner, []))
+              : (data?.tasks || []).map(taskScope);
   const changeFilter = (k: string, v: string) =>
     update({ [k]: v, page: null, focus: null });
   const openTask = (id: number) => update({ task: String(id) });
@@ -928,6 +941,7 @@ export default function Dashboard() {
               />
             )}
             {view !== "stats" && view !== "store" && view !== "settings" && (
+            <PageHeader title={labels[views.indexOf(view)]} lede={ledes[view]} className={styles.pageHeader}>
             <div className={styles.filters}>
               <Search
                 compact
@@ -942,7 +956,7 @@ export default function Dashboard() {
               {(view === "tasks"
                 ? ["owner", "label", "state"]
                 : view === "tunnels"
-                  ? []
+                  ? ["owner"]
                   : view === "bots"
                     ? ["label"]
                     : ["owner", "label"]
@@ -1014,6 +1028,7 @@ export default function Dashboard() {
                 />
               )}
             </div>
+            </PageHeader>
             )}
             {error && (
               <div className={styles.alert}>
