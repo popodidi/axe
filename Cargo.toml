@@ -17,10 +17,10 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/popodidi/axe"
 
 [workspace.dependencies]
-axe-core = { path = "crates/axe-core", version = "0.9.0" }
-axe-node = { path = "crates/axe-node", version = "0.9.0" }
-axe-server = { path = "crates/axe-server", version = "0.9.0" }
-axe-telegram = { path = "crates/axe-telegram", version = "0.9.0" }
+axe-core = { path = "crates/axe-core", version = "0.10.0" }
+axe-node = { path = "crates/axe-node", version = "0.10.0" }
+axe-server = { path = "crates/axe-server", version = "0.10.0" }
+axe-telegram = { path = "crates/axe-telegram", version = "0.10.0" }
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 dirs = "6"
