@@ -994,7 +994,7 @@ pub fn record_best_effort(conn: &Connection, kind: &str, run: i64, usage: &Value
         Ok(())
     })();
     if let Err(e) = result {
-        eprintln!("axe: run usage not recorded for {kind} run {run}: {e:#}");
+        crate::warn!("axe: run usage not recorded for {kind} run {run}: {e:#}");
     }
 }
 

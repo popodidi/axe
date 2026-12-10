@@ -451,7 +451,7 @@ pub fn write_skills(skills_dir: &Path, res: &Resolution, source: &dyn Source) ->
             Ok(Fetched::Folder(files)) => files,
             Ok(Fetched::Doc(_)) => Vec::new(),
             Err(e) => {
-                eprintln!("axe: skill {} written as an index entry: {e:#}", s.path);
+                axe_core::warn!("axe: skill {} written as an index entry: {e:#}", s.path);
                 Vec::new()
             }
         };
@@ -583,7 +583,7 @@ fn dash(s: &str) -> &str {
 /// (an older or doc-less server): a run never fails for its context.
 pub fn resolve_or_empty(source: &dyn Source, scopes: &[Scope], own: &[OwnSkill]) -> Resolution {
     resolve(source, scopes, own).unwrap_or_else(|e| {
-        eprintln!("axe: run context skipped: {e:#}");
+        axe_core::warn!("axe: run context skipped: {e:#}");
         Resolution::default()
     })
 }

@@ -210,7 +210,7 @@ impl Store {
                     if !crate::client::retryable(&e) {
                         return Err(e);
                     }
-                    eprintln!("axe node: server unavailable; retaining operation: {e}");
+                    axe_core::warn!("axe node: server unavailable; retaining operation: {e}");
                     for _ in 0..delay * 10 {
                         if self.stop.load(Ordering::SeqCst) {
                             return Err(e);
@@ -275,7 +275,7 @@ impl Store {
                         .with_logged_in(Arc::clone(&self.logins))
                         .with_runtime_jobs(Arc::clone(&self.runtime_jobs))
                         .with_runtimes(Arc::clone(&self.runtimes));
-                    eprintln!(
+                    axe_core::info!(
                         "axe node: sealed form key {} ({})",
                         d.key().fingerprint(),
                         cfg.forms.key_path().display()
@@ -283,7 +283,7 @@ impl Store {
                     Some(Arc::new(d))
                 }
                 Err(e) => {
-                    eprintln!("axe node: sealed forms disabled: {e:#}");
+                    axe_core::warn!("axe node: sealed forms disabled: {e:#}");
                     None
                 }
             }
@@ -509,7 +509,7 @@ impl Store {
                         let _ = ready_tx.send(Err(e.to_string()));
                         return;
                     }
-                    eprintln!("axe node control disconnected: {e}");
+                    axe_core::warn!("axe node control disconnected: {e}");
                 }
                 for _ in 0..10 {
                     if stop.load(Ordering::SeqCst) {

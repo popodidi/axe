@@ -157,7 +157,7 @@ pub fn build(
     if force {
         force_clear(&dir, manifest.as_ref(), building.is_some(), target)?;
     } else if building.is_some() {
-        eprintln!(
+        axe_core::info!(
             "axe: the last build of {} did not finish; resuming it",
             dir.display()
         );
@@ -239,7 +239,7 @@ pub fn sync(c: &Client, cfg: &Config, dir: &Path) -> Result<()> {
     warn_generated(dir, &m);
     let new = untracked(dir, &m)?;
     for p in &new {
-        eprintln!(
+        axe_core::info!(
             "axe: {p} is not in the store; creating store docs is out of scope here \
              (use `axe doc set`)"
         );
@@ -248,7 +248,7 @@ pub fn sync(c: &Client, cfg: &Config, dir: &Path) -> Result<()> {
     for i in 0..m.files.len() {
         let e = m.files[i].clone();
         let Some(files) = read_local(dir, &e)? else {
-            eprintln!(
+            axe_core::info!(
                 "axe: {} was deleted here; deleting store docs is out of scope, \
                  so it is not synced and the next rebuild restores it",
                 e.local
@@ -258,7 +258,7 @@ pub fn sync(c: &Client, cfg: &Config, dir: &Path) -> Result<()> {
         let hashes = hash(&files);
         let base = match &e.conflict {
             Some(_) if !store_copies(dir, &e)?.is_empty() => {
-                eprintln!(
+                axe_core::info!(
                     "conflict: {} is still open: merge {} into it, delete the {STORE_COPY} \
                      file, then sync again",
                     e.local,
@@ -339,7 +339,7 @@ pub fn sync(c: &Client, cfg: &Config, dir: &Path) -> Result<()> {
         bail!("{open} conflict(s) open; nothing was overwritten and the folder was not rebuilt");
     }
     if !new.is_empty() {
-        eprintln!(
+        axe_core::info!(
             "axe: not rebuilt: a rebuild would remove the files above; move them out of \
              the folder, then run `axe workspace {}`",
             arg(&m.target)
@@ -354,7 +354,7 @@ pub fn sync(c: &Client, cfg: &Config, dir: &Path) -> Result<()> {
             rerun(&m.target, dir)
         ))
     })?;
-    eprintln!("axe: rebuilt {}", dir.display());
+    axe_core::info!("axe: rebuilt {}", dir.display());
     Ok(())
 }
 
@@ -462,7 +462,7 @@ fn rebuild(c: &Client, cfg: &Config, loaded: Loaded, dir: &Path) -> Result<()> {
             )?;
             for r in &built.refreshed {
                 if let crate::worktree::Refresh::Skipped { reason } = &r.refresh {
-                    eprintln!("axe: repos/{} not refreshed: {reason}", r.repo);
+                    axe_core::info!("axe: repos/{} not refreshed: {reason}", r.repo);
                 }
             }
             std::fs::create_dir_all(dir.join(".axe"))?;
@@ -596,7 +596,7 @@ fn force_clear(dir: &Path, m: Option<&Manifest>, building: bool, target: &Target
         }
         .with_context(|| format!("remove {}", p.display()))?;
     }
-    eprintln!("axe: --force: cleared {}; building it again", dir.display());
+    axe_core::info!("axe: --force: cleared {}; building it again", dir.display());
     Ok(())
 }
 
@@ -896,7 +896,7 @@ fn warn_generated(dir: &Path, m: &Manifest) {
             .ok()
             .map(|t| crate::blob::sha256_hex(&t));
         if now.as_ref() != Some(h) {
-            eprintln!(
+            axe_core::info!(
                 "axe: {g} is generated: edits to it are not synced and a rebuild replaces it"
             );
         }

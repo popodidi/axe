@@ -131,7 +131,7 @@ impl Dispatcher {
                 }),
                 None if Instant::now() >= pc.deadline => {
                     if let Err(e) = kill_tree(&mut pc.child) {
-                        eprintln!("axe node: pre-check kill unconfirmed: {e:#}");
+                        axe_core::warn!("axe node: pre-check kill unconfirmed: {e:#}");
                         i += 1;
                         continue;
                     }
@@ -200,7 +200,7 @@ impl Dispatcher {
     pub(super) fn stop_pre_checks(&mut self, why: &str) -> Result<()> {
         for mut pc in std::mem::take(&mut self.pre_checks) {
             if let Err(e) = kill_tree(&mut pc.child) {
-                eprintln!("axe node: pre-check kill unconfirmed: {e:#}");
+                axe_core::warn!("axe node: pre-check kill unconfirmed: {e:#}");
             }
             self.store.request::<bool>(
                 "release",

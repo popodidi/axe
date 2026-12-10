@@ -1745,7 +1745,7 @@ impl Desk {
         used.retain(|_, exp| *exp >= now);
         used.insert(spec.form.clone(), expires);
         if let Err(e) = write_private(&self.used_path, &serde_json::to_vec(&*used)?) {
-            eprintln!("axe node: forms: record used form: {e:#}");
+            crate::warn!("axe node: forms: record used form: {e:#}");
         }
         Ok(json!({"delivered": delivered}))
     }

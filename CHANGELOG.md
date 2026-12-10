@@ -4,6 +4,10 @@ User-facing changes per release, newest first. Each `## vX.Y.Z` section is
 written in the release's version-bump pull request and opens that release's
 GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
+## Unreleased
+
+- New `[log]` config: the server's and the node's process logs go to stderr (default, as before) or to a rotated file (`output = "file"`, `max_size`, `keep`, `max_files`), as text or JSON lines for Loki and Cloud Logging. The node's housekeeping lines move from stdout to this log and report only removals, failures and disk pressure; `axe mono` can log to a file without a `nohup` redirect.
+
 ## v0.10.0
 
 - Breaking: projects are retired for labels. Tasks, bots, goals, routines and services carry an `owner`, `labels` and `repos`; `axe label rename OLD NEW` replaces `axe project rename`, `--project` is an alias of `--label`, `axe bot set --project` and `axe goal set --project` are gone, and task, run, bot, goal and subscription JSON no longer has `project`. Bots, goals and services take labels, `axe bot subscribe --label` follows a label, and services get an owner and server-unique names.

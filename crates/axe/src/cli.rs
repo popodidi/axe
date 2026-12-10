@@ -6194,6 +6194,7 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
     use std::sync::atomic::Ordering;
     let config_path = config::default_path()?;
     let mut cfg = Config::load(&config_path)?;
+    axe_core::log::init(&cfg.log, "mono")?;
     if !config_path.exists() {
         println!(
             "axe mono: no config at {}; using the built-in defaults (`axe init` writes a starter)",
@@ -6271,7 +6272,7 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
                 "axe mono: sign in once at {}",
                 v["url"].as_str().unwrap_or("?")
             ),
-            Err(e) => eprintln!("axe mono: no login link ({e:#}); run `axe web login-link`"),
+            Err(e) => axe_core::warn!("axe mono: no login link ({e:#}); run `axe web login-link`"),
         }
     }
     std::io::Write::flush(&mut std::io::stdout())?;
@@ -6524,6 +6525,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Server { listen, no_auth } => {
             let config_path = config::default_path()?;
             let cfg = Config::load(&config_path)?;
+            axe_core::log::init(&cfg.log, "server")?;
             config::deprecated::warn(&cfg, "axe server");
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
@@ -6559,6 +6561,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             reconcile_note,
         } => {
             let cfg = Config::load(&config::default_path()?)?;
+            axe_core::log::init(&cfg.log, "node")?;
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;

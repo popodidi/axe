@@ -73,10 +73,10 @@ pub(super) fn startup(st: &Arc<State>) {
     };
     match channels::telegram_owner(&st.conn()) {
         Ok(o) => gw.set_owner(o),
-        Err(e) => eprintln!("axe server: owner identity: {e:#}"),
+        Err(e) => axe_core::warn!("axe server: owner identity: {e:#}"),
     }
     let list = channels::list(&st.conn()).unwrap_or_else(|e| {
-        eprintln!("axe server: channels: {e:#}");
+        axe_core::warn!("axe server: channels: {e:#}");
         Vec::new()
     });
     for c in list
@@ -85,7 +85,7 @@ pub(super) fn startup(st: &Arc<State>) {
     {
         start(st, &gw, c);
     }
-    eprintln!("axe server: telegram gateway for bots {:?}", gw.names());
+    axe_core::info!("axe server: telegram gateway for bots {:?}", gw.names());
     gw.start(Arc::clone(st) as Arc<dyn crate::core::Axe>);
 }
 
@@ -109,7 +109,7 @@ fn start(st: &State, gw: &Arc<Gateway>, c: &Channel) {
         }),
         Err(e) => {
             let msg = format!("{e:#}");
-            eprintln!("axe server: bot {}: telegram channel: {msg}", c.bot);
+            axe_core::info!("axe server: bot {}: telegram channel: {msg}", c.bot);
             let conn = st.conn();
             let _ = channels::set_state(&conn, c.id, ERROR, Some(&msg));
             let _ = channels::event(

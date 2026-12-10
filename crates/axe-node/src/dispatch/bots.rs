@@ -176,7 +176,7 @@ impl Dispatcher {
             Err(e) => {
                 // An older server has no bot operations; tasks still run.
                 if !self.bots_unsupported {
-                    eprintln!("axe node: bot scheduling unavailable: {e:#}");
+                    axe_core::warn!("axe node: bot scheduling unavailable: {e:#}");
                     self.bots_unsupported = true;
                 }
                 return Ok(());
@@ -196,7 +196,10 @@ impl Dispatcher {
             let pick = match pick {
                 Ok(p) => {
                     if self.bots_held.remove(&name).is_some() {
-                        eprintln!("axe node: bot {name}: runtime {} healthy; running", p.agent);
+                        axe_core::info!(
+                            "axe node: bot {name}: runtime {} healthy; running",
+                            p.agent
+                        );
                     }
                     p
                 }
@@ -206,7 +209,7 @@ impl Dispatcher {
                 // failures pause it. It runs once the runtime is added.
                 Err(NoPick::Unhealthy { note, .. } | NoPick::Missing(note)) => {
                     if self.bots_held.get(&name) != Some(&note) {
-                        eprintln!("axe node: bot {name} held: {note}");
+                        axe_core::info!("axe node: bot {name} held: {note}");
                         self.bots_held.insert(name.clone(), note);
                     }
                     continue;
@@ -270,7 +273,7 @@ impl Dispatcher {
             .retrying(std::time::Duration::from_secs(15));
         let bot = c.bot.name.clone();
         let cache = self.stt_dir.clone();
-        eprintln!(
+        axe_core::info!(
             "axe node: bot {bot} run {}: transcribing voice message(s) {msgs:?}",
             c.run
         );
@@ -317,7 +320,7 @@ impl Dispatcher {
             };
             self.queued_voices = None;
             for (v, t) in &results {
-                eprintln!(
+                axe_core::warn!(
                     "axe node: bot {} voice #{} (queued for run {}): {}",
                     v.bot,
                     v.message,
@@ -337,9 +340,10 @@ impl Dispatcher {
                     "bot_transcript",
                     json!({"run":v.run,"message":v.message,"transcript":t}),
                 ) {
-                    eprintln!(
+                    axe_core::warn!(
                         "axe node: bot {} voice #{}: store transcript: {e:#}",
-                        v.bot, v.message
+                        v.bot,
+                        v.message
                     );
                 }
             }
@@ -362,7 +366,7 @@ impl Dispatcher {
             .clone()
             .retrying(std::time::Duration::from_secs(15));
         let cache = self.stt_dir.clone();
-        eprintln!(
+        axe_core::info!(
             "axe node: transcribing voice message(s) {:?} queued for live bot runs",
             voices.iter().map(|v| v.message).collect::<Vec<_>>()
         );
@@ -425,7 +429,7 @@ impl Dispatcher {
             } = self.preparing.swap_remove(i);
             for (msg, t) in &results {
                 match (&t.text, &t.error) {
-                    (Some(text), _) => eprintln!(
+                    (Some(text), _) => axe_core::info!(
                         "axe node: bot {} voice #{msg}: {} chars, {:.1}s audio, {} ms, peak {} MB",
                         claimed.bot.name,
                         text.chars().count(),
@@ -433,7 +437,7 @@ impl Dispatcher {
                         t.ms,
                         t.peak_rss_mb.map_or("?".into(), |m| m.to_string()),
                     ),
-                    (None, e) => eprintln!(
+                    (None, e) => axe_core::warn!(
                         "axe node: bot {} voice #{msg}: transcription failed: {}",
                         claimed.bot.name,
                         e.as_deref().unwrap_or("-")
@@ -444,7 +448,7 @@ impl Dispatcher {
                     "bot_transcript",
                     json!({"run":claimed.run,"message":msg,"transcript":t}),
                 ) {
-                    eprintln!(
+                    axe_core::warn!(
                         "axe node: bot {} voice #{msg}: store transcript: {e:#}",
                         claimed.bot.name
                     );
@@ -626,7 +630,7 @@ impl Dispatcher {
         // A model the rule names is declared in the runtime's config first.
         if with.as_ref().is_some_and(|u| u.model.is_some()) {
             if let Err(e) = rt.write_config_for(with.as_ref()) {
-                eprintln!("axe node: runtime {}: config: {e:#}", rt.name);
+                axe_core::warn!("axe node: runtime {}: config: {e:#}", rt.name);
             }
         }
         let (login, unset) = rt.env();
@@ -743,9 +747,10 @@ impl Dispatcher {
             let reason = reason.clone();
             let mut run = self.bots.swap_remove(i);
             if let Err(e) = kill_tree(&mut run.child) {
-                eprintln!(
+                axe_core::warn!(
                     "axe node: bot {} run {} kill: {e:#}; killing its group",
-                    run.name, run.run_id
+                    run.name,
+                    run.run_id
                 );
                 kill_child(&mut run.child);
             }

@@ -82,7 +82,7 @@ impl Client {
             match attempt(id.as_deref()) {
                 Err(e) if retryable(&e) && Instant::now() + delay <= deadline => {
                     if !warned {
-                        eprintln!(
+                        crate::warn!(
                             "axe: server unavailable ({e}); retrying for up to {}s",
                             self.retry.as_secs()
                         );

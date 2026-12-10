@@ -169,7 +169,7 @@ pub fn open(policy: &Arc<Policy>, server: &Server, q: &Value) -> Value {
     let server = server.clone();
     std::thread::spawn(move || {
         if let Err(e) = serve(&policy, &server, &stream, &target) {
-            eprintln!("axe node: tunnel stream {stream}: {e:#}");
+            axe_core::warn!("axe node: tunnel stream {stream}: {e:#}");
         }
     });
     json!({"ok":true})

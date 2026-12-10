@@ -33,7 +33,7 @@ pub fn agent_builder(url: &str) -> ureq::AgentBuilder {
             // The value may hold credentials: name the variable only.
             static WARNED: std::sync::Once = std::sync::Once::new();
             WARNED.call_once(|| {
-                eprintln!("axe: {var} is not a usable proxy URL (want http://host:port); connecting directly")
+                crate::warn!("axe: {var} is not a usable proxy URL (want http://host:port); connecting directly")
             });
             b
         }

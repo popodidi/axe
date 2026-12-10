@@ -634,7 +634,7 @@ impl Runtime {
             std::env::var_os("HOME").map(PathBuf::from),
         ) {
             if let Err(e) = link_home(d, &home, h.home_own) {
-                eprintln!("axe node: runtime {}: link its home: {e:#}", self.name);
+                crate::warn!("axe node: runtime {}: link its home: {e:#}", self.name);
             }
         }
         let Some(dir) = &self.login_secrets else {
@@ -1079,7 +1079,7 @@ impl Runtime {
                     let _ = std::fs::remove_file(secrets.join(v));
                 }
             }
-            eprintln!(
+            crate::warn!(
                 "axe node: runtime {name}: device login {}",
                 match (ok, stopped) {
                     (true, _) => "succeeded",
@@ -1308,7 +1308,7 @@ impl Registry {
                 .with_context(|| format!("runtime {}", file.display()))?;
             // The config follows the version that wrote it: rewritten here.
             if let Err(e) = rt.write_config() {
-                eprintln!("axe node: runtime {name}: config: {e:#}");
+                crate::warn!("axe node: runtime {name}: config: {e:#}");
             }
             runtimes.push(rt);
         }
@@ -1322,7 +1322,7 @@ impl Registry {
             .ok()
             .filter(|b| !b.is_empty())
         {
-            eprintln!("axe node: provider key checks go to {base} ({KEY_CHECK_BASE_ENV})");
+            crate::info!("axe node: provider key checks go to {base} ({KEY_CHECK_BASE_ENV})");
             reg = reg.with_key_check_base(&base);
         }
         Ok(reg)
@@ -1419,7 +1419,7 @@ impl Registry {
             for e in shared_entries(harness) {
                 // Linked even when missing, so a later install shows up too.
                 if let Err(err) = std::os::unix::fs::symlink(default.join(e), login_dir.join(e)) {
-                    eprintln!("axe node: runtime {name}: share {e}: {err}");
+                    crate::warn!("axe node: runtime {name}: share {e}: {err}");
                 }
             }
         }
@@ -1457,7 +1457,7 @@ impl Registry {
         };
         self.runtimes.push(rt);
         self.runtimes.sort_by(|a, b| a.name.cmp(&b.name));
-        eprintln!("axe node: runtime {name} ({harness}) added; it needs a login");
+        crate::info!("axe node: runtime {name} ({harness}) added; it needs a login");
         Ok(name)
     }
 
@@ -1502,7 +1502,7 @@ impl Registry {
         self.checks.remove(name);
         self.ready.retain(|a| a.runtime != name);
         self.runtimes.retain(|r| r.name != name);
-        eprintln!("axe node: runtime {name} removed");
+        crate::info!("axe node: runtime {name} removed");
         Ok(login)
     }
 
@@ -1874,7 +1874,7 @@ impl Registry {
     ) -> Option<Alert> {
         let rt = self.get_mut(name)?;
         if f.class == AUTH_INVALID && rt.health.login_at.is_some_and(|l| started_at < l) {
-            eprintln!(
+            crate::warn!(
                 "axe node: runtime {name}: ignoring {AUTH_INVALID} from a run started before the latest confirmed login"
             );
             return None;
@@ -1891,7 +1891,7 @@ impl Registry {
             let newly = rt.health.providers.get(&p).map(String::as_str) != Some(OUT_OF_CREDIT);
             rt.health.providers.insert(p.clone(), OUT_OF_CREDIT.into());
             if let Err(e) = rt.save() {
-                eprintln!("axe node: runtime {name}: {e:#}");
+                crate::warn!("axe node: runtime {name}: {e:#}");
             }
             return newly.then(|| Alert {
                 runtime: rt.name.clone(),
@@ -1935,7 +1935,7 @@ impl Registry {
             provider: None,
         });
         if let Err(e) = rt.save() {
-            eprintln!("axe node: runtime {name}: {e:#}");
+            crate::warn!("axe node: runtime {name}: {e:#}");
         }
         alert
     }
@@ -1993,7 +1993,7 @@ impl Registry {
         if let Some(rt) = self.get_mut(name) {
             rt.health.alerted = Some(state.into());
             if let Err(e) = rt.save() {
-                eprintln!("axe node: runtime {name}: {e:#}");
+                crate::warn!("axe node: runtime {name}: {e:#}");
             }
         }
     }
@@ -2007,7 +2007,7 @@ impl Registry {
         if rt.health.quota.as_ref() != Some(&quota) {
             rt.health.quota = Some(quota.clone());
             if let Err(e) = rt.save() {
-                eprintln!("axe node: runtime {name}: {e:#}");
+                crate::warn!("axe node: runtime {name}: {e:#}");
             }
         }
         // Nearly out is a subscription window's: a runtime billed per use
@@ -2083,7 +2083,7 @@ impl Registry {
                 });
             }
             if let Err(e) = rt.save() {
-                eprintln!("axe node: runtime {}: {e:#}", rt.name);
+                crate::warn!("axe node: runtime {}: {e:#}", rt.name);
             }
         }
         for rt in &mut self.runtimes {
@@ -2095,7 +2095,7 @@ impl Registry {
                 rt.health.until = None;
                 rt.health.alerted = None;
                 if let Err(e) = rt.save() {
-                    eprintln!("axe node: runtime {}: {e:#}", rt.name);
+                    crate::warn!("axe node: runtime {}: {e:#}", rt.name);
                 }
             }
         }
@@ -2115,7 +2115,7 @@ impl Registry {
         if rt.health.login_by < by {
             rt.health.login_by = by;
             if let Err(e) = rt.save() {
-                eprintln!("axe node: runtime {name}: {e:#}");
+                crate::warn!("axe node: runtime {name}: {e:#}");
             }
         }
     }
@@ -2152,7 +2152,7 @@ impl Registry {
                 provider: None,
             }),
             Err(e) => {
-                eprintln!("axe node: runtime {name}: remove after a failed Add: {e:#}");
+                crate::warn!("axe node: runtime {name}: remove after a failed Add: {e:#}");
                 None
             }
         }
@@ -2175,18 +2175,20 @@ impl Registry {
     /// are checked too, for their states.
     pub fn check_login(&mut self, name: &str, provider: Option<&str>) {
         let Some(rt) = self.get(name) else {
-            eprintln!("axe node: runtime {name}: logged in, but not in this node's registry");
+            crate::info!("axe node: runtime {name}: logged in, but not in this node's registry");
             return;
         };
         if rt.disabled || !rt.checkable() {
-            eprintln!("axe node: runtime {name}: logged in; no login check (disabled or no probe)");
+            crate::info!(
+                "axe node: runtime {name}: logged in; no login check (disabled or no probe)"
+            );
             return;
         }
         let credit = rt.out_of_credit() || rt.health.providers.values().any(|s| s == OUT_OF_CREDIT);
         if let Some((probe, _, _)) = self.probes.remove(name) {
             probe.stop();
         }
-        eprintln!("axe node: runtime {name}: logged in; checking the login now");
+        crate::info!("axe node: runtime {name}: logged in; checking the login now");
         if credit {
             self.credit_checks.insert(name.to_string());
         } else {
@@ -2266,7 +2268,7 @@ impl Registry {
                 );
             }
             Err(e) => {
-                eprintln!("axe node: runtime {name}: probe {argv:?}: {e}");
+                crate::warn!("axe node: runtime {name}: probe {argv:?}: {e}");
                 let status = format!("the login check did not start: {e}");
                 if let Some(a) = self.finished(name, false, &status, started_at) {
                     self.ready.push(a);
@@ -2362,9 +2364,9 @@ impl Registry {
             return;
         };
         if let Err(e) = rt.remove_key(id) {
-            eprintln!("axe node: runtime {name}: drop the {id} key: {e:#}");
+            crate::warn!("axe node: runtime {name}: drop the {id} key: {e:#}");
         }
-        eprintln!("axe node: runtime {name}: the new {id} key failed its check; dropped");
+        crate::warn!("axe node: runtime {name}: the new {id} key failed its check; dropped");
     }
 
     /// Records each provider key's state from its key check; drops the
@@ -2395,7 +2397,7 @@ impl Registry {
         if states != rt.health.providers {
             rt.health.providers = states;
             if let Err(e) = rt.save() {
-                eprintln!("axe node: runtime {name}: {e:#}");
+                crate::warn!("axe node: runtime {name}: {e:#}");
             }
         }
     }
@@ -2413,17 +2415,17 @@ impl Registry {
             rt.health.login_by = None;
             if rt.health.state != NEEDS_LOGIN {
                 if let Err(e) = rt.save() {
-                    eprintln!("axe node: runtime {name}: {e:#}");
+                    crate::warn!("axe node: runtime {name}: {e:#}");
                 }
             }
         }
         if ok && (rt.health.state == NEEDS_LOGIN || rt.out_of_credit()) {
-            eprintln!("axe node: runtime {name}: login probe passed; ok again");
+            crate::info!("axe node: runtime {name}: login probe passed; ok again");
             rt.health.state = OK.into();
             rt.health.until = None;
             rt.health.alerted = None;
             if let Err(e) = rt.save() {
-                eprintln!("axe node: runtime {name}: {e:#}");
+                crate::warn!("axe node: runtime {name}: {e:#}");
             }
         }
         if !check {
@@ -2433,7 +2435,7 @@ impl Registry {
             true => String::new(),
             false => rt.probe_output().unwrap_or_else(|| status.to_string()),
         };
-        eprintln!(
+        crate::warn!(
             "axe node: runtime {name}: login check {}",
             if ok { "passed" } else { "failed" }
         );

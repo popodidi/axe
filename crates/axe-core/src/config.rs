@@ -214,10 +214,83 @@ pub struct Config {
     /// `[tunnels]`: the server's tunnels (`tunnel.rs`).
     #[serde(default)]
     pub tunnels: Tunnels,
+    /// `[log]`: where the server's and the node's process logs go
+    /// (`log.rs`); run logs stay under `log_dir` and `[housekeeping.logs]`.
+    #[serde(default)]
+    pub log: Log,
     /// One line per removed key the file still sets ([`deprecated`]); the
     /// server and the node print them at start.
     #[serde(skip)]
     pub deprecated: Vec<String>,
+}
+
+/// `[log]`: the process log of `axe server`, `axe node` and `axe mono`
+/// (`log.rs`). Stderr by default, for journald or a container runtime to
+/// collect; `file` writes `<dir>/<process>.log` and rotates it by size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Log {
+    pub output: LogOutput,
+    pub format: LogStyle,
+    /// File output only: the folder of `server.log`, `node.log`, `mono.log`.
+    pub dir: String,
+    /// File output only: rotate the file at this size (`50M`).
+    pub max_size: String,
+    /// File output only: rotated files older than this go (`14d`).
+    pub keep: String,
+    /// File output only: at most this many rotated files per process.
+    pub max_files: u32,
+}
+
+impl Default for Log {
+    fn default() -> Self {
+        Log {
+            output: LogOutput::Stderr,
+            format: LogStyle::Text,
+            dir: "~/.local/state/axe/log".into(),
+            max_size: "50M".into(),
+            keep: "14d".into(),
+            max_files: 20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogOutput {
+    Stderr,
+    Stdout,
+    File,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogStyle {
+    /// The message alone on stderr/stdout (the collector stamps it); file
+    /// lines start with the time, level and source.
+    Text,
+    /// One JSON object per line: `time`, `severity`, `target`, `message`.
+    Json,
+}
+
+impl Log {
+    /// Rotation size in bytes and keep period in seconds.
+    pub fn limits(&self) -> Result<(u64, u64)> {
+        let size = crate::retention::parse_size(&self.max_size).context("log.max_size")?;
+        let keep = crate::bot::parse_duration(&self.keep).context("log.keep")? as u64;
+        Ok((size, keep))
+    }
+
+    fn validate(&self) -> Result<()> {
+        self.limits()?;
+        if self.max_files == 0 {
+            bail!("log.max_files must be >= 1");
+        }
+        if self.dir.trim().is_empty() {
+            bail!("log.dir is empty");
+        }
+        Ok(())
+    }
 }
 
 /// `[tunnels]`: whether the server offers tunnels (`t-<id>{host_sep}D`),
@@ -1374,6 +1447,7 @@ impl Config {
         self.services.validate()?;
         self.tunnels.validate()?;
         self.node_metrics.validate()?;
+        self.log.validate()?;
         if let Some(s3) = &self.blobs.s3 {
             s3.validate()?;
         }
@@ -1745,7 +1819,7 @@ pub mod deprecated {
     /// Prints each of `cfg`'s warnings to stderr as `<who>: config: <line>`.
     pub fn warn(cfg: &super::Config, who: &str) {
         for l in &cfg.deprecated {
-            eprintln!("{who}: config: {l}");
+            crate::warn!("{who}: config: {l}");
         }
     }
 

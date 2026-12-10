@@ -266,13 +266,13 @@ impl Dismissals {
             Ok(b) => match serde_json::from_slice::<Saved>(&b) {
                 Ok(s) => s.dismissed,
                 Err(e) => {
-                    eprintln!("axe server: setup: parse {}: {e}", path.display());
+                    crate::warn!("axe server: setup: parse {}: {e}", path.display());
                     vec![]
                 }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
             Err(e) => {
-                eprintln!("axe server: setup: read {}: {e}", path.display());
+                crate::warn!("axe server: setup: read {}: {e}", path.display());
                 vec![]
             }
         };
