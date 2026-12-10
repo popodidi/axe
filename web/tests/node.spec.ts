@@ -36,14 +36,24 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
       await expect(runs.getByRole("list", { name: "Legend" })).toContainText(k);
     await expect(page.getByRole("region", { name: "Running now" })).toContainText("harvis 2, tiktape");
     // Runtimes, read only: one meter per line (week, spend, none), out of
-    // credit with no end time; no action buttons and no CLI hints.
+    // credit with no end time; no action buttons and no CLI hints. The quota
+    // is the Goals page's budget bar: its window, share used and reset, full
+    // while the window holds the runtime (task 3153).
     const rts = page.getByRole("region", { name: "Runtimes" });
     const rows = rts.getByRole("row");
-    await expect(rows).toHaveCount(5);
-    await expect(rows.nth(1)).toHaveText(/Claude 1\s*Claude\s*working\s*20% of week\s*2/);
-    await expect(rows.nth(2)).toHaveText(/Claude 2\s*Claude\s*working\s*\$1\.84 this week\s*1/);
-    await expect(rows.nth(3)).toHaveText(/Claude 3\s*Claude\s*out of credit\s*\$12\.00 this week\s*0/);
-    await expect(rows.nth(4)).toHaveText(/Codex 1\s*Codex\s*working\s*–\s*0/);
+    await expect(rows).toHaveCount(6);
+    await expect(rts.getByRole("columnheader", { name: "Quota" })).toBeVisible();
+    await expect(rows.nth(1)).toHaveText(/Claude 1\s*Claude\s*working\s*Week 20% used\s*resets in 2d 4h · \d{4}-\d\d-\d\d \d\d:\d\d\s*2/);
+    const week = rows.nth(1).getByRole("meter", { name: "Claude 1 quota, Week" });
+    await expect(week).toHaveAttribute("aria-valuenow", "20");
+    await expect(rows.nth(2)).toHaveText(/Claude 2\s*Claude\s*working\s*This week \$1\.84\s*1/);
+    await expect(rows.nth(2).getByRole("meter")).toHaveCount(0);
+    await expect(rows.nth(3)).toHaveText(/Claude 3\s*Claude\s*out of credit\s*This week \$12\.00\s*0/);
+    await expect(rows.nth(4)).toHaveText(/Claude 4\s*Claude\s*out until .*\s*5-hour 100% used · limit reached\s*resets in 2d 4h · \d{4}-\d\d-\d\d \d\d:\d\d\s*0/);
+    const held = rows.nth(4).getByRole("meter", { name: "Claude 4 quota, 5-hour" });
+    await expect(held).toHaveAttribute("aria-valuenow", "100");
+    await expect(held.locator("rect")).toHaveAttribute("data-over", "true");
+    await expect(rows.nth(5)).toHaveText(/Codex 1\s*Codex\s*working\s*–\s*0/);
     await expect(rts.getByRole("button")).toHaveCount(0);
     await expect(rts.getByRole("link")).toHaveCount(0);
     await expect(rts).not.toContainText("axe ");

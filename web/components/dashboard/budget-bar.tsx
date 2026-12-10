@@ -3,13 +3,28 @@ import styles from "./budget-bar.module.css";
 // A spend against its weekly limit: the amount, then a track filled to the
 // share of the limit (danger once over). Shared by the Goals page and the bot
 // board, so a budget looks the same wherever it shows. `name` leads the
-// amount where no column head says what the meter is.
-export function BudgetBar({ meter, label, name }: { meter: Meter; label: string; name?: string }) {
+// amount where no column head says what the meter is, `suffix` says what it
+// counts (`used`), and `note` (a runtime quota's reset, task 3153) follows
+// the track.
+export function BudgetBar({
+  meter,
+  label,
+  name,
+  suffix,
+  note,
+}: {
+  meter: Meter;
+  label: string;
+  name?: string;
+  suffix?: string;
+  note?: string;
+}) {
   return (
     <div className={styles.meter}>
       <span>
         {name && <span className={styles.name}>{name} </span>}
         <span className={styles.mono}>{meter.text}</span>
+        {suffix && <span className={styles.name}> {suffix}</span>}
       </span>
       {meter.share !== null && (
         <span
@@ -27,6 +42,7 @@ export function BudgetBar({ meter, label, name }: { meter: Meter; label: string;
           </svg>
         </span>
       )}
+      {note && <span className={styles.note}>{note}</span>}
     </div>
   );
 }

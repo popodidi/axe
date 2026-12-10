@@ -42,6 +42,7 @@ import {
 } from "../../lib/node-tunnels";
 import { isOff } from "../../lib/tunnels";
 import { runtimeRows, type RuntimesView } from "../../lib/runtimes";
+import { QuotaCell } from "./runtimes";
 import { timeZone } from "../../lib/local-time";
 import { Alert, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th, cx } from "../ui";
 import { TimeChart } from "./node-chart";
@@ -134,7 +135,7 @@ function Runtimes({ base }: { base: string }) {
               <Th>Runtime</Th>
               <Th>Tool</Th>
               <Th>State</Th>
-              <Th>This week</Th>
+              <Th>Quota</Th>
               <Th numeric>Running</Th>
             </tr>
           </thead>
@@ -144,7 +145,9 @@ function Runtimes({ base }: { base: string }) {
                 <Td primary>{r.name}</Td>
                 <Td>{r.tool}</Td>
                 <Td>{r.attention ? <strong>{r.state}</strong> : r.state}</Td>
-                <Td>{r.meter}</Td>
+                <Td className={styles.quota}>
+                  <QuotaCell bar={r.bar} name={r.name} />
+                </Td>
                 <Td numeric>{r.running}</Td>
               </tr>
             ))}

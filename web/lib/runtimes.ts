@@ -1,9 +1,10 @@
 // Runtimes over `GET /api/runtimes` (the node's last report,
 // `runtime::Registry::heartbeat`, plus `spend_7d` and `logins` from the
 // server): the Node view's read-only lines (state and the one meter, as
-// Telegram's /runtimes list shows them, `runtime_views.rs`) and the Runtimes
+// Telegram's /runtimes list shows them, `runtime_views.rs`, drawn as a bar) and the Runtimes
 // view's actions, the same ones /runtimes offers (`runtime_screen` in
 // `telegram.rs`), sent as portal writes (task 2993).
+import type { Meter } from "./goals";
 import { localDateTime } from "./local-time";
 
 /** One runtime as the node reports it (the fields this view reads). */
@@ -20,7 +21,13 @@ export type RuntimeReport = {
   meter?: string;
   out_of_credit?: boolean;
   spend_7d?: number;
-  quota?: { window?: string | null; utilization?: number | null; resets_at?: number | null } | null;
+  quota?: {
+    window?: string | null;
+    utilization?: number | null;
+    resets_at?: number | null;
+    /** `allowed`, `allowed_warning` or `rejected` (held until `resets_at`). */
+    status?: string | null;
+  } | null;
   providers?: { id: string; state: string }[];
   /** Why its CLI is not installed (`not_installed`). */
   install?: string | null;
@@ -56,7 +63,8 @@ export type RuntimeRow = {
   name: string;
   tool: string;
   state: string;
-  meter: string;
+  /** Its quota as a bar (task 3153); null where it shows `–`. */
+  bar: QuotaBar | null;
   running: number;
   /** Down or out of credit: the owner's attention. */
   attention: boolean;
@@ -101,25 +109,72 @@ export function stateText(r: RuntimeReport, at: (unixSeconds: number) => string)
   return "working";
 }
 
-/** The one meter of a working runtime: `20% of week`, `$1.84 this week`, else `–`. */
-export function meterText(r: RuntimeReport): string {
-  const meter = r.meter ?? DEFAULT_METER[r.harness] ?? "none";
-  const healthy = r.healthy ?? r.state === "ok";
-  if (meter === "spend") return `${money(r.spend_7d ?? 0)} this week`;
-  const u = r.quota?.utilization;
-  if (meter === "window" && healthy && r.quota?.window?.startsWith("seven_day") && typeof u === "number")
-    return `${Math.round(u * 100)}% of week`;
-  return "–";
+/** A quota window as people read it: `seven_day` is `Week`, `five_hour` is `5-hour`. */
+export function windowName(w: string): string {
+  if (w === "five_hour") return "5-hour";
+  const m = /^seven_day(?:_(\w+))?$/.exec(w);
+  if (m) return m[1] ? `Week (${m[1][0].toUpperCase()}${m[1].slice(1)})` : "Week";
+  return w.replace(/_/g, " ");
+}
+
+/** Seconds until a reset as a short span: `in 2d 4h`, `in 3h 12m`, `in 5m`. */
+export function resetsIn(secs: number): string {
+  const m = Math.max(0, Math.ceil(secs / 60));
+  if (m < 60) return `in ${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `in ${h}h${m % 60 ? ` ${m % 60}m` : ""}`;
+  return `in ${Math.floor(h / 24)}d${h % 24 ? ` ${h % 24}h` : ""}`;
 }
 
 /**
- * A runtime's usage quota for the Runtimes section: its meter with when the
- * window resets (`47% of week · resets …`), `–` when its harness reports none.
+ * A runtime's quota as a bar (the Goals page's budget bar, task 3153): the
+ * window the harness last reported, the share used of it, and when it
+ * resets; full and in danger while the window holds the runtime (`rejected`,
+ * or limited until the reset). A spend-metered runtime shows its spend with
+ * no track (it has no limit); null when the harness reports nothing.
  */
-export function quotaText(r: RuntimeReport, at: (unixSeconds: number) => string): string {
-  const m = meterText(r);
-  const reset = r.quota?.resets_at;
-  return m.endsWith("of week") && reset ? `${m} · resets ${at(reset)}` : m;
+export type QuotaBar = {
+  window: string;
+  meter: Meter;
+  reset: number | null;
+  /** What the share counts: `used`, `used · limit reached` while held. */
+  suffix: string | null;
+  /** When it resets, as the bar's note says it: `resets in 2d 4h · <time>`. */
+  note: string | null;
+  held: boolean;
+};
+
+export function quotaBar(
+  r: RuntimeReport,
+  at: (unixSeconds: number) => string = (t) => localDateTime(t * 1000),
+  now = Date.now() / 1000,
+): QuotaBar | null {
+  const meter = r.meter ?? DEFAULT_METER[r.harness] ?? "none";
+  if (meter === "spend")
+    return { window: "This week", meter: { text: money(r.spend_7d ?? 0), share: null, over: false },
+      suffix: null,
+      reset: null,
+      note: null,
+      held: false,
+    };
+  const q = r.quota;
+  const u = q?.utilization;
+  if (meter !== "window" || !q?.window || typeof u !== "number") return null;
+  const held = q.status === "rejected" || (r.state === "limited" && !r.out_of_credit);
+  const healthy = r.healthy ?? r.state === "ok";
+  if (!healthy && !held) return null;
+  // Seconds in the stream; accept milliseconds too (`runtime::quota_hold`).
+  const t = q.resets_at ?? (held ? r.until : null) ?? null;
+  const reset = t && t > 100_000_000_000 ? Math.floor(t / 1000) : t;
+  const share = held ? 1 : Math.min(1, Math.max(0, u));
+  return {
+    window: windowName(q.window),
+    meter: { text: `${Math.round((held ? Math.max(1, u) : u) * 100)}%`, share, over: held || u >= 1 },
+    suffix: held ? "used · limit reached" : "used",
+    reset,
+    note: reset ? `resets ${reset > now ? `${resetsIn(reset - now)} · ` : ""}${at(reset)}` : null,
+    held,
+  };
 }
 
 /** The rows of the view: runtimes waiting for their first login are not runtimes yet. */
@@ -132,7 +187,7 @@ export function runtimeRows(v: RuntimesView, at = (t: number) => localDateTime(t
         name: display(r.name),
         tool: tool(v, r.harness),
         state,
-        meter: meterText(r),
+        bar: quotaBar(r, at),
         running: r.in_use ?? 0,
         attention: state !== "working",
       };
@@ -212,7 +267,7 @@ export function managedRows(v: RuntimesView, at = (t: number) => localDateTime(t
     state: r.pending ? "waiting for its first login" : stateText(r, at),
     attention: r.pending || stateText(r, at) !== "working",
     error: lastError(r, at),
-    quota: quotaText(r, at),
+    bar: quotaBar(r, at),
     running: r.in_use ?? 0,
     actions: runtimeActions(r, managed),
   }));

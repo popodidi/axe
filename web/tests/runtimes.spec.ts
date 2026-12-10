@@ -152,9 +152,12 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     const row = (name: string) => table.getByRole("row").filter({ hasText: name });
     await expect(table.getByRole("row")).toHaveCount(4);
     await expect(row("Claude 1")).toContainText("working");
-    // Its usage quota where the harness reports one (task 3127).
+    // Its usage quota where the harness reports one (task 3127), drawn as
+    // the Goals page's budget bar with its window and reset (task 3153).
     await expect(table.getByRole("columnheader", { name: "Quota" })).toBeVisible();
-    await expect(row("Claude 1")).toContainText(/47% of week · resets /);
+    await expect(row("Claude 1")).toContainText(/Week 47% used\s*resets in (23h 59m|1d) · /);
+    await expect(row("Claude 1").getByRole("meter", { name: "Claude 1 quota, Week" })).toHaveAttribute("aria-valuenow", "47");
+    await expect(row("Claude 2").getByRole("meter")).toHaveCount(0);
     await expect(row("Claude 2")).toContainText(/failing until/);
     await expect(row("Claude 2")).toContainText("overloaded");
     await expect(row("Codex 1")).toContainText("waiting for its first login");
