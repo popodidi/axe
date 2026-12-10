@@ -287,7 +287,7 @@ fn cli_commands_match_pre_server_behavior() {
         .map(|e| format_event(e, Some(300)) + "\n")
         .collect();
     assert_eq!(srv.ok(&["task", "log", "1"]), text);
-    let held = &events[2];
+    let held = &events[3];
     assert_eq!(
         (held.actor.as_str(), held.session.as_deref()),
         ("agent", Some("s1"))
@@ -542,7 +542,7 @@ fn concurrent_cli_claims_have_one_winner() {
         .iter()
         .map(|e| e["kind"].clone())
         .collect();
-    assert_eq!(kinds, ["created", "labels", "claimed"]);
+    assert_eq!(kinds, ["created", "owner", "labels", "claimed"]);
 }
 
 #[test]
@@ -769,8 +769,8 @@ fn approve_endpoint_resumes_held_tasks_and_refuses_dispatched_sessions() {
     assert_eq!(v["task"]["state"], "pending");
     let ev: Vec<db::Event> = json_of(&srv.ok(&["task", "log", "1", "--json"]));
     let kinds: Vec<&str> = ev.iter().map(|e| e.kind.as_str()).collect();
-    assert_eq!(kinds, ["created", "labels", "approval", "state"]);
-    assert_eq!(ev[2].body.as_deref(), Some("sha=abc scope=prod by=ops\ngo"));
+    assert_eq!(kinds, ["created", "owner", "labels", "approval", "state"]);
+    assert_eq!(ev[3].body.as_deref(), Some("sha=abc scope=prod by=ops\ngo"));
 
     // An escalated task is approved through the CLI.
     srv.ok(&["task", "approve", "2", "--sha", "abc", "--scope", "prod"]);

@@ -235,7 +235,7 @@ fn cli_verbs_enforce_the_worker_protocol() {
     ]);
     let t = show(&id);
     assert_eq!(t["state"].as_str(), Some("escalated"));
-    assert!(t["owner"].is_null());
+    assert_eq!(t["owner"], "human");
     let log = srv.ok(&["task", "log", &id, "--full"]);
     assert!(log.contains(
         "blocked: needs a decision\nresolver: owner: pick A or B\nresume: decision recorded"

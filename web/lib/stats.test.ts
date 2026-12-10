@@ -239,6 +239,9 @@ describe("completed task distributions", () => {
       s.owners.find((g) => g.label === "No owner")!.metrics.runtime.median,
     ).toBe(7200000);
     expect(calc([task()], [run(1, "legacy")]).rows[0].agents).toBe("legacy");
+    // Once every task has an owner (task 3143) the "No owner" group is gone.
+    const owned = calc([{ ...task(), owner: "human" }], [run(1)]);
+    expect(owned.owners.map((g) => g.label)).toEqual(["human"]);
   });
   it("pins every histogram edge including zero and overflow", () => {
     for (const metric of ["runCount", "escalations"] as const)

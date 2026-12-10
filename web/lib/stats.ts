@@ -43,7 +43,8 @@ export const scopeLabel = (scope: TypeScope) =>
 export const typeOf = (h: History, id: number): TaskType =>
   id in h.routines ? (h.routines[id] ? "routine" : "normal") : "unknown";
 /** A task's Owner group: its owner, or "No owner". Each task is in exactly
- * one, so the groups add up to the total (owner #8781). */
+ * one, so the groups add up to the total (owner #8781). Every task has an
+ * owner since task 3143, so "No owner" only shows for data from before it. */
 export const ownerGroup = (t: Pick<Task, "owner">) => t.owner || "No owner";
 export const stamp = (s: string | null) => (s ? Date.parse(s) : NaN);
 export type DateRange = { start: number; end: number; error?: string };

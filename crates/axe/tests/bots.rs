@@ -2021,6 +2021,7 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
         kinds,
         [
             "created",
+            "owner",
             "labels",
             "claimed",
             "labels",
@@ -2030,7 +2031,7 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
             "run_end"
         ]
     );
-    assert_eq!(ev[5]["actor"], "agent");
+    assert_eq!(ev[6]["actor"], "agent");
     let task_runs: Vec<Value> = serde_json::from_value(rig.srv.get("/api/runs")).unwrap();
     assert_eq!(task_runs.len(), 1);
     assert_eq!(rig.runs().len(), 1);
@@ -2417,13 +2418,15 @@ fn activity_is_metadata_only_and_scoped_to_the_bot() {
     assert_eq!(m[1]["direction"], "out");
     assert_eq!(m[1]["reply_to"], 7);
     let a = v["task_actions"].as_array().unwrap();
-    // Each task's `created` and `labels` events, on the bot's label only.
+    // Each task's events by the bot or a person, on the bot's label or
+    // owned by the bot: the task it created elsewhere is its own (its
+    // default owner), the other bot's and the agent's are not.
     let actors: Vec<_> = a
         .iter()
         .filter(|e| e["kind"] == "created")
         .map(|e| e["actor"].as_str().unwrap())
         .collect();
-    assert_eq!(actors, ["bot:b", "human"], "{a:?}");
+    assert_eq!(actors, ["bot:b", "human", "bot:b"], "{a:?}");
     assert_eq!(a[0]["task_id"], by_bot);
     assert!(a.iter().all(|e| e.get("body").is_none()));
 

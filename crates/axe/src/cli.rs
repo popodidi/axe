@@ -27,6 +27,15 @@ pub struct Cli {
     cmd: Cmd,
 }
 
+/// `task add/set --owner`: a task's owner is required, so `none` (which
+/// clears other owners) and an empty value are refused.
+fn task_owner(s: &str) -> Result<String, String> {
+    if s.is_empty() || s == "none" {
+        return Err("a task's owner is required: give bot:<name> or a person".into());
+    }
+    Ok(s.to_string())
+}
+
 fn state_parser() -> PossibleValuesParser {
     PossibleValuesParser::new(db::STATES)
 }
@@ -409,8 +418,11 @@ pub(crate) enum TaskCmd {
         /// task stays pending but is not claimed until every prerequisite is done
         #[arg(long, value_delimiter = ',')]
         blocked_by: Vec<i64>,
-        /// Who follows the task up: a bot (bot:<name>) or a person
-        #[arg(long)]
+        /// Who follows the task up: a bot (bot:<name>) or a person. Required
+        /// on every task; omitted, it defaults to the creator: the routine's
+        /// owner, bot:$AXE_BOT in a bot, the owner of $AXE_TASK in a task
+        /// session, else the actor (human)
+        #[arg(long, value_parser = task_owner)]
         owner: Option<String>,
         /// Repos to work in (repeat or comma-separate): the run workspace gets
         /// one worktree per repo. Omitted: a run workspace with no repos
@@ -494,8 +506,9 @@ pub(crate) enum TaskCmd {
         /// Link the task to a goal (by name), or "none" to unlink; latest wins
         #[arg(long)]
         goal: Option<String>,
-        /// New owner, or "none" to clear it
-        #[arg(long)]
+        /// New owner: a bot (bot:<name>) or a person. Every task has one, so
+        /// it cannot be cleared
+        #[arg(long, value_parser = task_owner)]
         owner: Option<String>,
         /// Replace the repo list (repeat or comma-separate)
         #[arg(long, value_delimiter = ',', conflicts_with = "no_repos")]

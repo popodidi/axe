@@ -234,6 +234,27 @@ pub fn get(conn: &Connection, id: i64) -> Result<Routine> {
         .optional()?
         .context("routine not found")
 }
+/// The owner of the tasks routine `r` creates: its template's `owner`, else
+/// the default owner of whoever first saved it (`db::default_task_owner`:
+/// the bot, the creating task's owner, the person, or `human`).
+pub fn owner(conn: &Connection, r: &Routine) -> Result<String> {
+    if let Some(o) = &r.template.owner {
+        return Ok(o.clone());
+    }
+    let creator: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT actor, session FROM routine_events WHERE routine_id=?1 AND kind='saved'
+             ORDER BY id LIMIT 1",
+            [r.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let actor = match creator {
+        Some((name, session)) => Actor { name, session },
+        None => Actor::new("human"),
+    };
+    db::default_task_owner(conn, &actor)
+}
 pub(crate) fn audit(
     conn: &Connection,
     id: i64,
@@ -387,7 +408,7 @@ fn occurrence(
         t.workload.as_deref(),
         None,
         &db::Fields {
-            owner: t.owner.clone(),
+            owner: Some(owner(conn, r)?),
             repos: t.repos.clone(),
             labels: t.labels.clone(),
             uses: None,
