@@ -422,8 +422,15 @@ pub fn live_chats(conn: &Connection, name: &str) -> Result<Vec<(i64, Option<i64>
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// Bot `name`'s row id. A plain lookup: [`bot::get`] also computes the
+/// bot's run and event columns, which costs milliseconds per call on a
+/// busy bot, and the board loops call this many times a pass (task 3138).
+/// A missing name still errors as `bot::get` does (renamed or not found).
 pub(crate) fn bot_id(conn: &Connection, name: &str) -> Result<i64> {
-    Ok(bot::get(conn, name)?.id)
+    match bot::id_of(conn, name)? {
+        Some(id) => Ok(id),
+        None => Ok(bot::get(conn, name)?.id),
+    }
 }
 
 pub fn get_message(conn: &Connection, name: &str, id: i64) -> Result<StoredMessage> {
@@ -553,5 +560,39 @@ mod button_tests {
             assert!(e.contains(err), "{rows:?}: {e}");
         }
         assert!(check_buttons(&[("A".into(), String::new())], &[]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod bot_id_tests {
+    use super::bot_id;
+    use crate::bot::{self, NewBot};
+    use crate::db::{self, Actor};
+
+    /// The plain id lookup answers as `bot::get` does: the id of a bot, and
+    /// for a name it no longer has, the same "renamed" error.
+    #[test]
+    fn bot_id_matches_bot_get_for_current_and_renamed_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = db::open(&dir.path().join("axe.db")).unwrap();
+        let human = Actor::new("human");
+        let new = NewBot {
+            name: "r".into(),
+            agent: Some("fake".into()),
+            identity: String::new(),
+            conduct: String::new(),
+            notes: String::new(),
+            heartbeat: None,
+            nudge_after: None,
+            labels: vec![],
+        };
+        let b = bot::create(&mut conn, &human, &new, 1_800_000_000).unwrap();
+        assert_eq!(bot_id(&conn, "r").unwrap(), b.id);
+        bot::rename(&mut conn, &human, "r", "r2", "w", None).unwrap();
+        assert_eq!(bot_id(&conn, "r2").unwrap(), b.id);
+        let err = format!("{:#}", bot_id(&conn, "r").unwrap_err());
+        assert!(err.contains("renamed to r2"), "{err}");
+        let err = format!("{:#}", bot_id(&conn, "nope").unwrap_err());
+        assert!(err.contains("bot nope not found"), "{err}");
     }
 }

@@ -252,3 +252,82 @@ fn over_the_connection_cap_answers_503_and_counts_it() {
     assert!(gauge(&body, "axe_connections") >= 201);
     drop(held);
 }
+
+/// Routes that used to fall into `unknown` (task 3138) have their own
+/// bounded labels; node operations are split from the other node calls.
+#[test]
+fn api_collections_and_node_calls_have_their_own_labels() {
+    let r = |p: &[&str]| axe::metrics::route(&p.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(
+        r(&["api", "dispatcher", "operation"]),
+        "/api/dispatcher/operation"
+    );
+    assert_eq!(
+        r(&["api", "dispatcher", "runtime-alert"]),
+        "/api/dispatcher/action"
+    );
+    assert_eq!(r(&["api", "stats", "cost"]), "/api/stats/cost");
+    assert_eq!(r(&["api", "stats", "attention"]), "/api/stats/attention");
+    assert_eq!(
+        r(&["api", "bots", "b", "board", "items", "3"]),
+        "/api/bots/:name/board"
+    );
+    assert_eq!(r(&["api", "bots", "b", "tg", "send"]), "/api/bots/:name/tg");
+    assert_eq!(
+        r(&["api", "bots", "b", "services", "s", "logs"]),
+        "/api/bots/:name/services"
+    );
+    assert_eq!(
+        r(&["api", "bots", "b", "schedules", "x"]),
+        "/api/bots/:name/action"
+    );
+    assert_eq!(
+        r(&["api", "runtimes", "claude-1", "login"]),
+        "/api/runtimes"
+    );
+    assert_eq!(r(&["api", "asks", "a1", "rate"]), "/api/asks");
+    assert_eq!(r(&["api", "nope"]), "unknown");
+}
+
+/// Node operations are labelled by op from a fixed list, never by what a
+/// client sends, and `/metrics` carries the CPU, lock and thread families.
+#[test]
+fn node_operations_and_cpu_families_are_bounded() {
+    let m = Metrics::default();
+    m.observe_op("bot_ready", Instant::now(), 0.002);
+    for i in 0..100 {
+        m.observe_op(&format!("secret-op-{i}"), Instant::now(), 0.0);
+    }
+    m.db_lock(Duration::from_millis(5));
+    m.observe("GET", "/api/tasks/:id", 200, Instant::now());
+    let body = m.render(0, 0);
+    assert!(
+        body.contains("axe_dispatcher_operation_duration_seconds_count{op=\"bot_ready\"} 1\n"),
+        "{body}"
+    );
+    assert!(
+        body.contains("axe_dispatcher_operation_cpu_seconds_total{op=\"bot_ready\"} 0.002\n"),
+        "{body}"
+    );
+    assert!(
+        body.contains("axe_dispatcher_operation_duration_seconds_count{op=\"other\"} 100\n"),
+        "{body}"
+    );
+    assert!(!body.contains("secret-op"));
+    assert!(
+        body.contains("axe_db_lock_acquisitions_total 1\n"),
+        "{body}"
+    );
+    assert!(
+        body.contains("axe_db_lock_wait_seconds_total 0.005\n"),
+        "{body}"
+    );
+    assert!(body.contains("axe_http_request_cpu_seconds_total{method=\"GET\",route=\"/api/tasks/:id\",status=\"200\"} "), "{body}");
+    if cfg!(target_os = "linux") {
+        let threads = Metrics::render_threads();
+        for name in ["main", "tg-board", "other"] {
+            let line = format!("axe_thread_cpu_seconds_total{{thread=\"{name}\"}} ");
+            assert!(threads.contains(&line), "{threads}");
+        }
+    }
+}

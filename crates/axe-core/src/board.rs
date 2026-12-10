@@ -426,12 +426,12 @@ fn first_line(text: &str, flags: &serde_json::Value) -> String {
 /// sent for them by any bot since their escalation (open or already closed),
 /// oldest first.
 pub fn card_needs(conn: &Connection, name: &str) -> Result<Vec<CardNeed>> {
-    let b = bot::get(conn, name)?;
+    let b = bot_id(conn, name)?;
     let mut out = Vec::new();
     for e in escalated_tasks(conn)? {
         let mine = match card_bot(conn, e.owner.as_deref())? {
-            Some(id) => id == b.id,
-            None => follows(conn, b.id, &e)?,
+            Some(id) => id == b,
+            None => follows(conn, b, &e)?,
         };
         if !mine {
             continue;
@@ -1182,9 +1182,9 @@ pub fn board(
     now: i64,
     links: &Links,
 ) -> Result<Board> {
-    let b = bot::get(conn, name)?;
+    let b = bot_id(conn, name)?;
     let goals = goal_board::pinned_lines(conn, name, links.web)?;
-    let items = items_of(conn, b.id, Some(done_since))?;
+    let items = items_of(conn, b, Some(done_since))?;
     let open_items = items.iter().filter(|i| i.state == "open").count();
     let goal_lines: Vec<BoardLine> = goals
         .iter()
@@ -1283,7 +1283,7 @@ pub fn board(
     push("items", "Items", plain);
     push("done", "Done today", done);
     Ok(Board {
-        bot: b.name,
+        bot: name.to_string(),
         sections,
         decide: n_decide,
         open_items,

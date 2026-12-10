@@ -15,6 +15,86 @@ struct Histogram {
     count: u64,
     sum: f64,
     buckets: [u64; 8],
+    /// CPU time of the observing thread ([`thread_cpu_seconds`]).
+    cpu: f64,
+}
+
+impl Histogram {
+    fn add(&mut self, seconds: f64, cpu: f64) {
+        self.count += 1;
+        self.sum += seconds;
+        self.cpu += cpu;
+        for (i, bound) in BUCKETS.iter().enumerate() {
+            self.buckets[i] += u64::from(seconds <= *bound);
+        }
+    }
+}
+
+/// CPU time the calling thread has used so far, in seconds (0 where the
+/// platform has no per-thread clock). The server answers each connection on
+/// its own thread, so at response selection this is the request's CPU.
+pub fn thread_cpu_seconds() -> f64 {
+    #[cfg(unix)]
+    {
+        let mut t = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `t` is a valid timespec for the call to fill.
+        if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) } == 0 {
+            return t.tv_sec as f64 + t.tv_nsec as f64 / 1e9;
+        }
+    }
+    0.0
+}
+
+/// Names of the server's long-lived threads, the `thread` label of
+/// `axe_thread_cpu_seconds_total`. Other threads (one per connection) count
+/// as `other` while they live; their CPU is in `axe_http_request_cpu_*`.
+pub const THREADS: [&str; 7] = [
+    "tg-poll",
+    "tg-board",
+    "tg-typing",
+    "tg-retro",
+    "housekeeping",
+    "forms",
+    "doc-maintain",
+];
+
+/// The `op` label of a node operation (`POST /api/dispatcher/operation`,
+/// `remote::operation`): the op name when it is one of these, else `other`.
+pub fn op_label(op: &str) -> &'static str {
+    // Every op `remote::operation` answers.
+    const OPS: [&str; 27] = [
+        "bot_ready",
+        "bot_control",
+        "bot_queued_voices",
+        "bot_claim",
+        "bot_started",
+        "bot_transcript",
+        "bot_activity",
+        "bot_finish",
+        "pending",
+        "ready",
+        "events",
+        "task",
+        "session",
+        "claim",
+        "hold",
+        "rule_import",
+        "runtime_layers",
+        "routine_profile",
+        "note",
+        "release",
+        "pre_check_done",
+        "block",
+        "prepare",
+        "started",
+        "activity",
+        "drain_abort",
+        "finish",
+    ];
+    OPS.iter().find(|o| **o == op).copied().unwrap_or("other")
 }
 
 /// Owner values every unlisted owner falls back to (`other`), a task with
@@ -28,6 +108,12 @@ pub struct Metrics {
     /// Labels with `axe_label_*` series (`[metrics] labels`).
     labels: Vec<String>,
     http: Mutex<BTreeMap<Key, Histogram>>,
+    /// Node operations by `op` ([`op_label`]).
+    ops: Mutex<BTreeMap<&'static str, Histogram>>,
+    /// Time spent waiting for the database lock, in nanoseconds, and how
+    /// often it was taken.
+    db_wait_ns: std::sync::atomic::AtomicU64,
+    db_locks: std::sync::atomic::AtomicU64,
     snapshot: Mutex<(String, f64)>,
     /// Bytes through tunnels: browser to app, app to browser.
     tunnel_in: std::sync::atomic::AtomicU64,
@@ -62,7 +148,15 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "bots"] => "/api/bots",
         ["api", "bots", _] => "/api/bots/:name",
         ["api", "bots", _, "wakes" | "events" | "activity" | "notes" | "inbox" | "pause" | "resume" | "stop"
-        | "rename" | "reset"] => "/api/bots/:name/action",
+        | "rename" | "reset" | "archive" | "unarchive" | "schedules" | "subscriptions"] => {
+            "/api/bots/:name/action"
+        }
+        ["api", "bots", _, "notes" | "schedules" | "subscriptions", ..] => "/api/bots/:name/action",
+        ["api", "bots", _, "board", ..] => "/api/bots/:name/board",
+        ["api", "bots", _, "services", ..] => "/api/bots/:name/services",
+        ["api", "bots", _, "channels", ..] => "/api/bots/:name/channels",
+        ["api", "bots", _, "tg", ..] => "/api/bots/:name/tg",
+        ["api", "bot-wakes", _] => "/api/bot-wakes/:id",
         ["api", "goals"] => "/api/goals",
         ["api", "goals", _] => "/api/goals/:name",
         ["api", "goals", _, "events" | "activate" | "pause" | "resume" | "done" | "drop" | "join" | "leave"
@@ -76,14 +170,20 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "node", "tunnels"] => "/api/node/tunnels",
         ["api", "stats", "history"] => "/api/stats/history",
         ["api", "stats", "flow"] => "/api/stats/flow",
+        ["api", "stats", "attention"] => "/api/stats/attention",
+        ["api", "stats", "cost"] => "/api/stats/cost",
         ["api", "runs"] => "/api/runs",
         ["api", "runs", _, "log"] => "/api/runs/:id/log",
         ["api", "runs", _, "meta"] => "/api/runs/:id/meta",
         ["api", "sessions", _] => "/api/sessions/:id",
         ["api", "dispatcher"] => "/api/dispatcher",
         ["api", "dispatcher", "tunnel", _] => "/api/dispatcher/tunnel",
+        // Node reads and writes; `axe_dispatcher_operation_*` splits them by op.
+        ["api", "dispatcher", "operation"] => "/api/dispatcher/operation",
         ["api", "dispatcher", "connect" | "recovery" | "log-catalog" | "admission" | "adopt-logs" | "reconcile"
-        | "register" | "operation" | "upgrade"] => "/api/dispatcher/action",
+        | "register" | "runtime-alert" | "services" | "service-notice" | "upgrade"] => {
+            "/api/dispatcher/action"
+        }
         ["api", "config"] => "/api/config",
         ["api", "overview"] => "/api/overview",
         ["api", "version"] => "/api/version",
@@ -104,8 +204,71 @@ pub fn route(path: &[String]) -> &'static str {
             "/api/docs/action"
         }
         ["b", ..] => "/b",
+        // The rest of the API, one label per collection.
+        ["api", "asks", ..] => "/api/asks",
+        ["api", "channels", ..] => "/api/channels",
+        ["api", "forms", ..] => "/api/forms",
+        ["api", "labels", ..] => "/api/labels",
+        ["api", "owner", ..] => "/api/owner",
+        ["api", "repos", ..] => "/api/repos",
+        ["api", "routing", ..] => "/api/routing",
+        ["api", "rules", ..] => "/api/rules",
+        ["api", "runtime-config", ..] => "/api/runtime-config",
+        ["api", "runtimes", ..] => "/api/runtimes",
+        ["api", "services", ..] => "/api/services",
+        ["api", "sessions"] => "/api/sessions",
+        ["api", "setup", ..] => "/api/setup",
+        ["api", "tunnels", ..] => "/api/tunnels",
+        ["api", "usage", ..] => "/api/usage",
+        ["api", "views", ..] => "/api/views",
+        ["api", "admission", ..] => "/api/admission",
         _ => "unknown",
     }
+}
+
+/// CPU seconds of this process's live threads by [`THREADS`] name (the
+/// first thread is `main`, any other `other`); empty off Linux.
+fn thread_cpu() -> BTreeMap<&'static str, f64> {
+    let mut out = BTreeMap::new();
+    let Ok(dir) = std::fs::read_dir("/proc/self/task") else {
+        return out;
+    };
+    // SAFETY: sysconf has no preconditions.
+    let ticks = match unsafe { libc::sysconf(libc::_SC_CLK_TCK) } {
+        t if t > 0 => t as f64,
+        _ => 100.0,
+    };
+    let pid = std::process::id().to_string();
+    for name in ["main", "other"].iter().chain(THREADS.iter()) {
+        out.insert(*name, 0.0);
+    }
+    for e in dir.flatten() {
+        let tid = e.file_name().to_string_lossy().into_owned();
+        let Ok(stat) = std::fs::read_to_string(e.path().join("stat")) else {
+            continue;
+        };
+        // `pid (comm) state ...`: comm may hold spaces, so split after `)`.
+        let Some((head, rest)) = stat.rsplit_once(')') else {
+            continue;
+        };
+        let comm = head.split_once('(').map_or("", |(_, c)| c);
+        let f: Vec<&str> = rest.split_whitespace().collect();
+        let (Some(u), Some(s)) = (f.get(11), f.get(12)) else {
+            continue;
+        };
+        let cpu = (u.parse::<f64>().unwrap_or(0.0) + s.parse::<f64>().unwrap_or(0.0)) / ticks;
+        let name = if tid == pid {
+            "main"
+        } else {
+            THREADS
+                .iter()
+                .find(|t| **t == comm)
+                .copied()
+                .unwrap_or("other")
+        };
+        *out.entry(name).or_default() += cpu;
+    }
+    out
 }
 
 fn header(out: &mut String, name: &str, kind: &str, help: &str) {
@@ -261,13 +424,29 @@ impl Metrics {
             _ => "OTHER",
         };
         let seconds = start.elapsed().as_secs_f64();
+        let cpu = thread_cpu_seconds();
         let mut http = self.http.lock().unwrap_or_else(|e| e.into_inner());
-        let h = http.entry((method, route, status)).or_default();
-        h.count += 1;
-        h.sum += seconds;
-        for (i, bound) in BUCKETS.iter().enumerate() {
-            h.buckets[i] += u64::from(seconds <= *bound);
-        }
+        http.entry((method, route, status))
+            .or_default()
+            .add(seconds, cpu);
+    }
+
+    /// One node operation `op` that started at `start` and used `cpu`
+    /// seconds of CPU.
+    pub fn observe_op(&self, op: &str, start: Instant, cpu: f64) {
+        let seconds = start.elapsed().as_secs_f64();
+        let mut ops = self.ops.lock().unwrap_or_else(|e| e.into_inner());
+        ops.entry(op_label(op)).or_default().add(seconds, cpu);
+    }
+
+    /// The database lock was taken after waiting `waited`.
+    pub fn db_lock(&self, waited: std::time::Duration) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.db_wait_ns.fetch_add(
+            u64::try_from(waited.as_nanos()).unwrap_or(u64::MAX),
+            Relaxed,
+        );
+        self.db_locks.fetch_add(1, Relaxed);
     }
 
     /// Called by the scheduler at most once per 15 seconds, never by a scrape.
@@ -440,6 +619,92 @@ impl Metrics {
                 .unwrap();
             }
             writeln!(out, "axe_http_request_duration_seconds_bucket{{{labels},le=\"+Inf\"}} {}\naxe_http_request_duration_seconds_count{{{labels}}} {}\naxe_http_request_duration_seconds_sum{{{labels}}} {}",h.count,h.count,h.sum).unwrap();
+        }
+        header(
+            &mut out,
+            "http_request_cpu_seconds_total",
+            "counter",
+            "CPU time of the request's thread up to response selection.",
+        );
+        for ((method, route, status), h) in http.iter() {
+            writeln!(out, "axe_http_request_cpu_seconds_total{{method=\"{method}\",route=\"{route}\",status=\"{status}\"}} {}", h.cpu).unwrap();
+        }
+        drop(http);
+        header(
+            &mut out,
+            "dispatcher_operation_duration_seconds",
+            "histogram",
+            "Node operations (POST /api/dispatcher/operation) by op, handler time.",
+        );
+        let ops = self.ops.lock().unwrap_or_else(|e| e.into_inner());
+        for (op, h) in ops.iter() {
+            for (i, bound) in BUCKETS.iter().enumerate() {
+                writeln!(out, "axe_dispatcher_operation_duration_seconds_bucket{{op=\"{op}\",le=\"{bound}\"}} {}", h.buckets[i]).unwrap();
+            }
+            writeln!(out, "axe_dispatcher_operation_duration_seconds_bucket{{op=\"{op}\",le=\"+Inf\"}} {}\naxe_dispatcher_operation_duration_seconds_count{{op=\"{op}\"}} {}\naxe_dispatcher_operation_duration_seconds_sum{{op=\"{op}\"}} {}", h.count, h.count, h.sum).unwrap();
+        }
+        header(
+            &mut out,
+            "dispatcher_operation_cpu_seconds_total",
+            "counter",
+            "CPU time of node operations by op.",
+        );
+        for (op, h) in ops.iter() {
+            writeln!(
+                out,
+                "axe_dispatcher_operation_cpu_seconds_total{{op=\"{op}\"}} {}",
+                h.cpu
+            )
+            .unwrap();
+        }
+        drop(ops);
+        use std::sync::atomic::Ordering::Relaxed;
+        header(
+            &mut out,
+            "db_lock_wait_seconds_total",
+            "counter",
+            "Time spent waiting for the server's database lock.",
+        );
+        writeln!(
+            out,
+            "axe_db_lock_wait_seconds_total {}",
+            self.db_wait_ns.load(Relaxed) as f64 / 1e9
+        )
+        .unwrap();
+        header(
+            &mut out,
+            "db_lock_acquisitions_total",
+            "counter",
+            "Times the server's database lock was taken.",
+        );
+        writeln!(
+            out,
+            "axe_db_lock_acquisitions_total {}",
+            self.db_locks.load(Relaxed)
+        )
+        .unwrap();
+        out
+    }
+
+    /// `axe_thread_cpu_seconds_total`, read from this process now (empty off
+    /// Linux). Kept out of [`Metrics::render`], which only copies caches.
+    pub fn render_threads() -> String {
+        let mut out = String::new();
+        let threads = thread_cpu();
+        if !threads.is_empty() {
+            header(
+                &mut out,
+                "thread_cpu_seconds_total",
+                "counter",
+                "CPU time of the server's live threads by name; per-connection threads are other.",
+            );
+            for (name, cpu) in threads {
+                writeln!(
+                    out,
+                    "axe_thread_cpu_seconds_total{{thread=\"{name}\"}} {cpu}"
+                )
+                .unwrap();
+            }
         }
         out
     }

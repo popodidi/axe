@@ -161,8 +161,12 @@ pub fn list_labeled(
 ) -> Result<Vec<Goal>> {
     let mut goals = rows(conn, bot_name, state)?;
     goals.retain(|g| crate::db::has_labels(&g.labels, labels));
+    if goals.is_empty() {
+        // Budgets read every recent run and event: skip them for nothing.
+        return Ok(goals);
+    }
     let now = crate::remote::epoch();
-    let spend = Spend::load(conn, now)?;
+    let spend = Spend::shared(conn, now)?;
     for g in &mut goals {
         g.budget = Some(spend.budget(g));
         g.idle_since = idle_since(conn, g, now)?;
@@ -177,7 +181,7 @@ pub fn rows(conn: &Connection, bot_name: Option<&str>, state: Option<&str>) -> R
         check_state(s)?;
     }
     let bot_id = bot_name
-        .map(|b| bot::get(conn, b).map(|b| b.id))
+        .map(|b| crate::channel::bot_id(conn, b))
         .transpose()?;
     let goals = conn
         .prepare(&format!(
@@ -248,13 +252,17 @@ pub struct LinkedTask {
 }
 
 /// Tasks whose latest `goal` event names this goal.
+/// SQL condition on task `t`: its latest `goal` event links it to goal `?1`.
+/// Only tasks ever linked to `?1` are looked at, not every task (task 3138).
+const LINKED: &str = "t.id IN (SELECT task_id FROM events WHERE kind='goal' AND to_value=?1)
+   AND (SELECT to_value FROM events WHERE task_id=t.id AND kind='goal'
+        ORDER BY id DESC LIMIT 1)=?1";
+
 pub fn tasks(conn: &Connection, name: &str) -> Result<Vec<LinkedTask>> {
     Ok(conn
-        .prepare(
-            "SELECT t.id, t.state, t.title FROM tasks t JOIN events e ON e.id=(
-               SELECT MAX(id) FROM events WHERE task_id=t.id AND kind='goal')
-             WHERE e.to_value=?1 ORDER BY t.id",
-        )?
+        .prepare(&format!(
+            "SELECT t.id, t.state, t.title FROM tasks t WHERE {LINKED} ORDER BY t.id"
+        ))?
         .query_map([name], |r| {
             Ok(LinkedTask {
                 id: r.get(0)?,
@@ -939,9 +947,7 @@ fn last_action_at(conn: &Connection, g: &Goal) -> Result<i64> {
         &[&g.id],
     )?;
     add(
-        "SELECT t.updated_at FROM tasks t JOIN events e ON e.id=(
-           SELECT MAX(id) FROM events WHERE task_id=t.id AND kind='goal')
-         WHERE e.to_value=?1",
+        &format!("SELECT t.updated_at FROM tasks t WHERE {LINKED}"),
         &[&g.name],
     )?;
     add(
@@ -1263,7 +1269,46 @@ struct Spend {
     attention: std::collections::HashMap<String, i64>,
 }
 
+/// How long a shared [`Spend`] is reused with no database change (its
+/// window moves with the clock).
+const SPEND_SHARE_SECONDS: i64 = 60;
+
+/// What a shared [`Spend`] was read from: the connection (address and file),
+/// its own changes (`total_changes`), other connections' commits
+/// (`data_version`) and the [`SPEND_SHARE_SECONDS`] slot.
+type SpendKey = (usize, String, u64, i64, i64);
+
 impl Spend {
+    /// [`Spend::load`], reused until the database changes or the slot ends.
+    /// Every bot's board pass lists its goals after the same change, and a
+    /// load reads every run, usage row, goal link and wake (task 3138), so
+    /// the first pass pays and the rest share it. In-memory databases are
+    /// never shared.
+    fn shared(conn: &Connection, now: i64) -> Result<std::sync::Arc<Spend>> {
+        use std::sync::{Arc, Mutex};
+        static LAST: Mutex<Option<(SpendKey, Arc<Spend>)>> = Mutex::new(None);
+        let path = conn.path().unwrap_or("").to_string();
+        if path.is_empty() {
+            return Ok(Arc::new(Spend::load(conn, now)?));
+        }
+        let version: i64 = conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
+        let key: SpendKey = (
+            std::ptr::from_ref(conn) as usize,
+            path,
+            conn.total_changes(),
+            version,
+            now.div_euclid(SPEND_SHARE_SECONDS),
+        );
+        if let Some((k, spend)) = &*LAST.lock().unwrap_or_else(|e| e.into_inner()) {
+            if *k == key {
+                return Ok(Arc::clone(spend));
+            }
+        }
+        let spend = Arc::new(Spend::load(conn, now)?);
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, Arc::clone(&spend)));
+        Ok(spend)
+    }
+
     fn load(conn: &Connection, now: i64) -> Result<Spend> {
         let since = now - BUDGET_WINDOW_DAYS * 86_400;
         Ok(Spend {
@@ -1320,8 +1365,11 @@ pub fn attention(
         Ok(t >= since && t < until)
     };
     let mut stmt = conn.prepare(
+        // Only tasks ever linked to a goal can count: skip the rest.
         "SELECT task_id, at, kind, from_value, to_value, body FROM events
-         WHERE kind IN ('goal','created','state','approval') ORDER BY task_id, id",
+         WHERE kind IN ('goal','created','state','approval')
+           AND task_id IN (SELECT task_id FROM events WHERE kind='goal')
+         ORDER BY task_id, id",
     )?;
     let mut rows = stmt.query([])?;
     let mut task = None;
