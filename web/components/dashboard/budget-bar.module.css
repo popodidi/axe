@@ -10,6 +10,11 @@
   color: var(--text-tertiary);
 }
 
+.note {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+
 .mono {
   font-family: var(--font-mono);
 }

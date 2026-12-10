@@ -132,3 +132,10 @@
 .pairs {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--space-8) * 4)), 1fr));
 }
+
+/* A runtime's quota bar (QuotaCell, task 3153): wide enough to read the
+   share at a glance, never so wide it crowds the other columns. */
+.quota {
+  min-width: 10rem;
+  width: 14rem;
+}
