@@ -29,9 +29,8 @@ concurrency:
   group: ci-${{ github.head_ref || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Both jobs run on GitHub-hosted runners (free for this public repository), so
-# axe pull requests do not share the hlab CI VM with other repositories.
-# release.yml's own release job stays on the hlab VM.
+# Every job runs on GitHub-hosted runners (free for this public repository),
+# as do release.yml and image.yml.
 env:
   CARGO_TERM_COLOR: never
 
