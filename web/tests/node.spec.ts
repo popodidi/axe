@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { choose } from "./fixtures";
-import { mockNode } from "./node-fixture";
+import { mockNode, tunnelList } from "./node-fixture";
 import { openView } from "./nav";
 
 for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
@@ -8,6 +8,9 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1100 });
     await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
     const ranges = await mockNode(page);
+    await page.route("http://axe.test/api/tunnels", (route) =>
+      route.fulfill({ json: tunnelList(Math.floor(Date.now() / 1000)) }),
+    );
     await page.goto("/?server=http://axe.test");
     await openView(page, "Node");
     await expect(page).toHaveURL(/\/stats\/node(\?|$)/);

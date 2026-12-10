@@ -197,9 +197,10 @@ export function tunnelList(now: number) {
 }
 
 /**
- * The desk plus `GET /api/node/metrics`, `GET /api/node/tunnels` and
- * `GET /api/tunnels` (404 with `tunnelsOff`, as a server with tunnels off
- * answers) and `GET /api/runtimes`; returns the ranges requested.
+ * The desk plus `GET /api/node/metrics`, `GET /api/node/tunnels` (404 with
+ * `tunnelsOff`, as a server with tunnels off answers) and `GET /api/runtimes`;
+ * returns the ranges requested. `GET /api/tunnels` stays the desk's 404 (the
+ * nav keeps its views) unless a test routes `tunnelList`.
  */
 export async function mockNode(page: Page, empty = false, tunnelsOff = false) {
   await mockDesk(page);
@@ -218,9 +219,5 @@ export async function mockNode(page: Page, empty = false, tunnelsOff = false) {
     const range = new URL(route.request().url()).searchParams.get("range") || "1h";
     return route.fulfill({ json: tunnelStats(range, Math.floor(Date.now() / 1000)) });
   });
-  if (!tunnelsOff)
-    await page.route("http://axe.test/api/tunnels", (route: Route) =>
-      route.fulfill({ json: tunnelList(Math.floor(Date.now() / 1000)) }),
-    );
   return ranges;
 }
