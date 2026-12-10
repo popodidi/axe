@@ -283,7 +283,12 @@ cmd=["sh","-c","sleep 3"]
     d.0.wait().unwrap();
     let refused = s.dispatcher(&["--once"], &[]).wait();
     assert!(!refused.status.success(), "{refused:?}");
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("reconcile"));
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("axe node --reconcile-note '<note>'")
+            && stderr.contains("the server is not newer"),
+        "{stderr}"
+    );
     assert_eq!(s.get("/api/tasks/1")["state"], "in_progress");
     let reconciled = s
         .dispatcher(&["--reconcile-note", "old worker stopped"], &[])
