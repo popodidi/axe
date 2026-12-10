@@ -1,5 +1,6 @@
 import { addDays, daysBetween, parseLocalDate, startOfDay } from "./local-time";
 import { type Event, type Run, type Task, matchesTask } from "./model";
+import { isNeutralLabel } from "./series";
 /** The run fields Stats reads; `/api/stats/history` returns only these. */
 export type StatsRun = Pick<
   Run,
@@ -322,21 +323,23 @@ export function trends(
   ) as Record<Metric, TrendPoint[][]>;
 }
 /**
- * Keeps at most `max` series: the largest `max - 1` groups by task count
- * (ties by original order) plus one "Other" for the rest. Returns the kept
+ * Keeps at most `hues` hued series: when there are more, the largest `hues`
+ * groups by task count (ties by original order) stay, neutral groups ("No
+ * owner") always stay, and the rest fold into one "Other". Returns the kept
  * labels and each original group's series index.
  */
 export function collapseGroups(
   groups: { label: string; tasks: number }[],
-  max = 6,
+  hues = 5,
 ) {
-  const order = groups
-    .map((g, i) => ({ ...g, i }))
-    .sort((a, b) => b.tasks - a.tasks || a.i - b.i);
-  if (groups.length <= max)
+  if (groups.filter((g) => !isNeutralLabel(g.label)).length <= hues)
     return { labels: groups.map((g) => g.label), index: groups.map((_, i) => i) };
-  const kept = order.slice(0, max - 1);
-  const index = groups.map(() => max - 1);
+  let hued = 0;
+  const kept = groups
+    .map((g, i) => ({ ...g, i }))
+    .sort((a, b) => b.tasks - a.tasks || a.i - b.i)
+    .filter((g) => isNeutralLabel(g.label) || hued++ < hues);
+  const index = groups.map(() => kept.length);
   kept.forEach((g, k) => (index[g.i] = k));
   return {
     labels: [

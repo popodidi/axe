@@ -179,6 +179,89 @@
   fill: var(--text-tertiary);
 }
 
+/* Group series (lib/series.ts seriesSlots): f* fill bars, swatches and dots,
+   t* color trend lines; every group in one chart gets its own slot. The s* and
+   c* accent slots above stay for fixed-slot charts (node, heatmap). */
+.f0 {
+  fill: var(--series-0);
+}
+
+.f1 {
+  fill: var(--series-1);
+}
+
+.f2 {
+  fill: var(--series-2);
+}
+
+.f3 {
+  fill: var(--series-3);
+}
+
+.f4 {
+  fill: var(--series-4);
+}
+
+.f5 {
+  fill: var(--series-5);
+}
+
+.f6 {
+  fill: var(--series-6);
+}
+
+.f7 {
+  fill: var(--series-7);
+}
+
+.fNone {
+  fill: var(--series-none);
+}
+
+.fOther {
+  fill: var(--series-other);
+}
+
+.t0 {
+  color: var(--series-0);
+}
+
+.t1 {
+  color: var(--series-1);
+}
+
+.t2 {
+  color: var(--series-2);
+}
+
+.t3 {
+  color: var(--series-3);
+}
+
+.t4 {
+  color: var(--series-4);
+}
+
+.t5 {
+  color: var(--series-5);
+}
+
+.t6 {
+  color: var(--series-6);
+}
+
+.t7 {
+  color: var(--series-7);
+}
+
+.tNone {
+  color: var(--series-none);
+}
+
+.tOther {
+  color: var(--series-other);
+}
+
 /* A period whose figure is incomplete; never drawn as a value. */
 .gap {
   fill: var(--text-tertiary);

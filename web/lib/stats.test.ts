@@ -837,4 +837,14 @@ describe("metric trends", () => {
     expect(c.labels).toEqual(["b", "d", "f", "g", "c", "Other (2 groups)"]);
     expect(c.index).toEqual([5, 0, 4, 1, 5, 2, 3]);
   });
+  it("never folds No owner and caps only hued groups", () => {
+    const groups = ["No owner", "a", "b", "c"].map((label, i) => ({
+      label,
+      tasks: [1, 5, 4, 3][i],
+    }));
+    expect(collapseGroups(groups, 3).labels).toEqual(["No owner", "a", "b", "c"]);
+    const c = collapseGroups(groups, 2);
+    expect(c.labels).toEqual(["a", "b", "No owner", "Other (1 groups)"]);
+    expect(c.index).toEqual([2, 0, 1, 3]);
+  });
 });

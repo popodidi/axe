@@ -1,21 +1,29 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { clusterPoints, clusterRadius, majority } from "../../lib/scatter-cluster";
 import { localDate, timeZone } from "../../lib/local-time";
+import { seriesSlots, type SeriesSlot } from "../../lib/series";
 import type { TrendPoint } from "../../lib/stats";
 import { cx } from "../ui";
 import styles from "./stats-charts.module.css";
 // Report charts. Exact values are always available as text (bar totals, a
 // screen-reader data list, dot labels); color only separates groups, and a
-// legend names them. Group colors cycle through six restrained series.
-const series = (i: number) => styles[`s${i % 6}`];
-export function Legend({ groups }: { groups: string[] }) {
+// legend names them. Every group in a chart gets its own series color
+// (lib/series.ts); "No owner" and "Other" are neutral greys.
+// Charts that show the same groups pass shared `slots` so a group keeps its
+// color across them.
+const fills = (groups: string[], slots?: SeriesSlot[]) =>
+  (slots ?? seriesSlots(groups)).map((s) => styles[`f${s}`]);
+const colors = (groups: string[], slots?: SeriesSlot[]) =>
+  (slots ?? seriesSlots(groups)).map((s) => styles[`t${s}`]);
+export function Legend({ groups, slots }: { groups: string[]; slots?: SeriesSlot[] }) {
   if (groups.length < 2) return null;
+  const fill = fills(groups, slots);
   return (
     <ul className={styles.legend} aria-label="Legend">
       {groups.map((g, i) => (
         <li key={g}>
           <svg aria-hidden="true" viewBox="0 0 10 10" className={styles.swatch}>
-            <rect width="10" height="10" rx="2" className={series(i)} />
+            <rect width="10" height="10" rx="2" className={fill[i]} />
           </svg>
           {g}
         </li>
@@ -36,6 +44,7 @@ export function BarChart({
   title,
   subtitle,
   groups,
+  slots,
   buckets,
   note,
   labelEvery = 1,
@@ -46,6 +55,8 @@ export function BarChart({
   title: string;
   subtitle: string;
   groups: string[];
+  /** Series color per group; shared across charts of the same groups. */
+  slots?: SeriesSlot[];
   buckets: { label: string; counts: number[]; gap?: string | null }[];
   note?: string;
   labelEvery?: number;
@@ -54,6 +65,7 @@ export function BarChart({
   /** Off when formatted totals would not fit above narrow bars. */
   showTotals?: boolean;
 }) {
+  const fill = fills(groups, slots);
   const totals = buckets.map((b) => b.counts.reduce((s, n) => s + n, 0));
   const max = niceMax(Math.max(0, ...totals));
   const n = buckets.length;
@@ -65,7 +77,7 @@ export function BarChart({
         <h3 className={styles.title}>{title}</h3>
         <p className={styles.subtitle}>{subtitle}</p>
       </figcaption>
-      <Legend groups={groups} />
+      <Legend groups={groups} slots={slots} />
       <div className={styles.plot}>
         <div className={styles.yAxis} aria-hidden="true">
           <span>{tick(max)}</span>
@@ -122,7 +134,7 @@ export function BarChart({
                     y={y}
                     width={1 - gap}
                     height={h}
-                    className={series(g)}
+                    className={fill[g]}
                   >
                     <title>{`${b.label} · ${groups[g]}: ${format(c)}`}</title>
                   </rect>
@@ -175,6 +187,7 @@ export function Scatter({
   title,
   subtitle,
   groups,
+  slots,
   points,
   xLabel,
   yLabel,
@@ -187,6 +200,8 @@ export function Scatter({
   title: string;
   subtitle: string;
   groups: string[];
+  /** Series color per group; shared across charts of the same groups. */
+  slots?: SeriesSlot[];
   points: Point[];
   xLabel: string;
   yLabel: string;
@@ -196,6 +211,7 @@ export function Scatter({
   note?: string;
   onOpen: (selection: ScatterSelection) => void;
 }) {
+  const fill = fills(groups, slots);
   const W = 420,
     H = 260,
     L = 52,
@@ -254,7 +270,7 @@ export function Scatter({
         <h3 className={styles.title}>{title}</h3>
         <p className={styles.subtitle}>{subtitle}</p>
       </figcaption>
-      <Legend groups={groups} />
+      <Legend groups={groups} slots={slots} />
       <svg
         viewBox={`0 0 ${W} ${H}`}
         className={styles.scatter}
@@ -322,7 +338,7 @@ export function Scatter({
               aria-label={label}
               data-cluster={items.map((p) => p.id).join(",")}
               data-count={n}
-              className={cx(styles.dot, series(majority(items.map((p) => p.group))))}
+              className={cx(styles.dot, fill[majority(items.map((p) => p.group))])}
               onClick={() => onOpen(selection(items))}
               onKeyDown={(e) => key(e, items)}
             >
@@ -349,7 +365,6 @@ export function Scatter({
   );
 }
 
-const color = (i: number) => styles[`c${i % 6}`];
 const day = (n: number) => localDate(n).slice(5);
 /**
  * Mean per completion bucket with a shaded +/-1 SD band (lower bound clipped
@@ -364,6 +379,7 @@ export function TrendChart({
   title,
   subtitle,
   groups,
+  slots,
   series,
   weekly,
   yLabel,
@@ -379,6 +395,8 @@ export function TrendChart({
   title: string;
   subtitle: string;
   groups: string[];
+  /** Series color per group; shared across charts of the same groups. */
+  slots?: SeriesSlot[];
   /** `[group][bucket]` */
   series: TrendPoint[][];
   weekly: boolean;
@@ -397,6 +415,8 @@ export function TrendChart({
    * beside its parts); by default it sums every group. */
   countGroup?: number;
 }) {
+  const fill = fills(groups, slots);
+  const color = colors(groups, slots);
   const [active, setActive] = useState(0);
   const [focus, setFocus] = useState<{ g: number; i: number } | null>(null);
   const g0 = Math.min(active, groups.length - 1);
@@ -511,7 +531,7 @@ export function TrendChart({
                 onMouseEnter={() => setActive(g)}
               >
                 <svg aria-hidden="true" viewBox="0 0 10 10" className={styles.swatch}>
-                  <rect width="10" height="10" rx="2" className={styles[`s${g % 6}`]} />
+                  <rect width="10" height="10" rx="2" className={fill[g]} />
                 </svg>
                 {label}
               </button>
@@ -607,7 +627,7 @@ export function TrendChart({
           const pts = series[g];
           const on = g === g0;
           return (
-            <g key={g} className={cx(color(g), !on && styles.muted)}>
+            <g key={g} className={cx(color[g], !on && styles.muted)}>
               {on &&
                 runs(pts).map((r) =>
                   r.length > 1 ? (
@@ -680,7 +700,7 @@ export function TrendChart({
           );
         })}
         {fp && (
-          <g className={color(focus!.g)}>
+          <g className={color[focus!.g]}>
             <line
               x1={x(focus!.i)}
               x2={x(focus!.i)}
