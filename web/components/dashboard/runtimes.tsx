@@ -11,11 +11,13 @@ import {
   type RuntimeReport,
   type RuntimesView,
   type WebLogin,
+  type QuotaBar,
 } from "../../lib/runtimes";
 import { getJson } from "../../lib/store";
 import { portalWrite } from "../../lib/portal-write";
 import { age } from "../../lib/node";
 import { Alert, Button, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th } from "../ui";
+import { BudgetBar } from "./budget-bar";
 import stats from "./stats.module.css";
 import styles from "./runtimes.module.css";
 
@@ -430,7 +432,9 @@ export function Runtimes({
                   <Td primary>{row.name}</Td>
                   <Td>{row.tool}</Td>
                   <Td>{row.attention ? <strong>{row.state}</strong> : row.state}</Td>
-                  <Td>{row.quota}</Td>
+                  <Td className={styles.quota}>
+                    <QuotaCell bar={row.bar} name={row.name} />
+                  </Td>
                   <Td className={styles.error}>{row.error ?? "–"}</Td>
                   <Td numeric>{row.running}</Td>
                   <Td>
@@ -518,5 +522,23 @@ export function Runtimes({
         )}
       </Panel>
     </div>
+  );
+}
+
+/**
+ * A runtime's quota cell: the Goals page's budget bar for the window its
+ * harness last reported (share used, when it resets; full and in danger
+ * while held), `–` when it reports none (task 3153). Shared with the Node view.
+ */
+export function QuotaCell({ bar, name }: { bar: QuotaBar | null; name: string }) {
+  if (!bar) return <>–</>;
+  return (
+    <BudgetBar
+      name={bar.window}
+      meter={bar.meter}
+      suffix={bar.suffix ?? undefined}
+      label={`${name} quota, ${bar.window}`}
+      note={bar.note ?? undefined}
+    />
   );
 }

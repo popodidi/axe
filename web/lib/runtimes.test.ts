@@ -4,8 +4,9 @@ import {
   display,
   lastError,
   managedRows,
-  meterText,
-  quotaText,
+  quotaBar,
+  resetsIn,
+  windowName,
   methodLabel,
   money,
   providerLabel,
@@ -35,22 +36,6 @@ describe("runtimes view", () => {
     expect(money(0.001)).toBe("$0");
   });
 
-  it("shows one meter per runtime: week, spend or none", () => {
-    const week = { window: "seven_day", utilization: 0.2 };
-    // A Claude subscription: its week, as before (also from an older node).
-    expect(meterText(rt({ meter: "window", quota: week }))).toBe("20% of week");
-    expect(meterText(rt({ quota: week }))).toBe("20% of week");
-    // A key runtime: the week's spend, never the window.
-    expect(meterText(rt({ meter: "spend", spend_7d: 1.837, quota: week }))).toBe("$1.84 this week");
-    expect(meterText(rt({ meter: "spend" }))).toBe("$0 this week");
-    // Codex: nothing.
-    expect(meterText(rt({ name: "codex-1", harness: "codex", meter: "none" }))).toBe("–");
-    expect(meterText(rt({ harness: "codex" }))).toBe("–");
-    // A five-hour window or a down runtime shows no week.
-    expect(meterText(rt({ meter: "window", quota: { window: "five_hour", utilization: 0.9 } }))).toBe("–");
-    expect(meterText(rt({ meter: "window", state: "limited", healthy: false, quota: week }))).toBe("–");
-  });
-
   it("says out of credit with no end time", () => {
     expect(stateText(rt({ state: "limited", until: 5, out_of_credit: false }), at)).toBe("out until t5");
     expect(stateText(rt({ state: "limited", until: null, out_of_credit: true }), at)).toBe("out of credit");
@@ -74,8 +59,36 @@ describe("runtimes view", () => {
       at,
     );
     expect(rows).toEqual([
-      { name: "Claude 1", tool: "Claude", state: "working", meter: "20% of week", running: 2, attention: false },
-      { name: "Claude 2", tool: "Claude", state: "out of credit", meter: "$12.00 this week", running: 0, attention: true },
+      {
+        name: "Claude 1",
+        tool: "Claude",
+        state: "working",
+        bar: {
+          window: "Week",
+          meter: { text: "20%", share: 0.2, over: false },
+          suffix: "used",
+          reset: null,
+          note: null,
+          held: false,
+        },
+        running: 2,
+        attention: false,
+      },
+      {
+        name: "Claude 2",
+        tool: "Claude",
+        state: "out of credit",
+        bar: {
+          window: "This week",
+          meter: { text: "$12.00", share: null, over: false },
+          suffix: null,
+          reset: null,
+          note: null,
+          held: false,
+        },
+        running: 0,
+        attention: true,
+      },
     ]);
   });
 
@@ -142,16 +155,73 @@ describe("runtimes view", () => {
       ["Pi 1", "waiting for its first login", null],
     ]);
     expect(rows.map((r) => r.tool)).toEqual(["Codex", "Claude", "Claude", "Pi"]);
-    expect(rows.map((r) => r.quota)).toEqual(["–", "–", "–", "–"]);
+    expect(rows.map((r) => r.bar)).toEqual([null, null, null, null]);
     expect(lastError(rt({ state: "ok", last_failure: { class: "overloaded", at: 7 } }), at)).toBe(null);
   });
 
-  it("shows the quota with its reset where the harness reports one", () => {
+  it("draws the quota as a bar with its reset where the harness reports one", () => {
     const week = { window: "seven_day", utilization: 0.47, resets_at: 9 };
-    expect(quotaText(rt({ meter: "window", quota: week }), at)).toBe("47% of week · resets t9");
-    expect(quotaText(rt({ meter: "window", quota: { ...week, resets_at: null } }), at)).toBe("47% of week");
-    expect(quotaText(rt({ meter: "spend", spend_7d: 1.2, quota: week }), at)).toBe("$1.20 this week");
-    expect(quotaText(rt({ name: "codex-1", harness: "codex", meter: "none" }), at)).toBe("–");
+    const bar = (r: Partial<RuntimeReport>, now = 0) => quotaBar(rt(r), at, now);
+    expect(bar({ meter: "window", quota: week })).toEqual({
+      window: "Week",
+      meter: { text: "47%", share: 0.47, over: false },
+      suffix: "used",
+      reset: 9,
+      note: "resets in 1m · t9",
+      held: false,
+    });
+    // The default meter of Claude is its window; a reset already past drops the span.
+    expect(bar({ quota: week }, 60)?.note).toBe("resets t9");
+    expect(bar({ meter: "window", quota: { ...week, resets_at: null } })?.note).toBe(null);
+    // Milliseconds in the stream read as seconds.
+    expect(bar({ quota: { ...week, resets_at: 1_800_000_000_000 } })?.reset).toBe(1_800_000_000);
+    // The five-hour window is a bar too, named as such.
+    expect(bar({ quota: { window: "five_hour", utilization: 0.9, resets_at: 3600 } })).toMatchObject({
+      window: "5-hour",
+      meter: { text: "90%", share: 0.9 },
+      note: "resets in 1h · t3600",
+    });
+    // Over the limit fills the bar in danger; never past full.
+    expect(bar({ quota: { ...week, utilization: 1.2 } })?.meter).toEqual({ text: "120%", share: 1, over: true });
+    // Held: the window refused a run, so the bar is full until it resets.
+    const held = { window: "seven_day", utilization: 0.97, resets_at: 7200, status: "rejected" };
+    expect(bar({ state: "limited", healthy: false, until: 7200, quota: held })).toEqual({
+      window: "Week",
+      meter: { text: "100%", share: 1, over: true },
+      suffix: "used · limit reached",
+      reset: 7200,
+      note: "resets in 2h · t7200",
+      held: true,
+    });
+    expect(bar({ state: "limited", healthy: false, until: 50, quota: { ...week, resets_at: null } })?.reset).toBe(50);
+    // A failing or logged-out runtime's last report is not current: no bar.
+    expect(bar({ state: "needs_login", healthy: false, quota: week })).toBe(null);
+    expect(bar({ state: "limited", healthy: false, out_of_credit: true, quota: week })).toBe(null);
+    // Spend has no limit: the amount alone; none reported: `–`.
+    expect(bar({ meter: "spend", spend_7d: 1.2, quota: week })).toMatchObject({
+      window: "This week",
+      meter: { text: "$1.20", share: null },
+    });
+    expect(bar({ name: "codex-1", harness: "codex", meter: "none" })).toBe(null);
+    expect(bar({ name: "codex-1", harness: "codex" })).toBe(null);
+  });
+
+  it("names quota windows and spans to a reset", () => {
+    expect(["seven_day", "seven_day_opus", "five_hour", "overage_x"].map(windowName)).toEqual([
+      "Week",
+      "Week (Opus)",
+      "5-hour",
+      "overage x",
+    ]);
+    expect([0, 59, 61, 3600, 3660 + 59, 86400, 86400 * 2 + 3600 * 4 + 5].map(resetsIn)).toEqual([
+      "in 0m",
+      "in 1m",
+      "in 2m",
+      "in 1h",
+      "in 1h 2m",
+      "in 1d",
+      "in 2d 4h",
+    ]);
   });
 
   it("takes only a sealed reply to the open form", () => {

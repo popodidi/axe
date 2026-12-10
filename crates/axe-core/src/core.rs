@@ -19,6 +19,7 @@ use crate::bot::{self, NewMessage};
 use crate::channel::{self, StoredMessage};
 use crate::db::Actor;
 use crate::owner_views;
+use crate::topic::Topics;
 
 fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
@@ -38,14 +39,43 @@ pub trait Axe: Send + Sync + 'static {
     /// The database, for the actions below only: channel code never calls
     /// it (`tests/layering.rs`).
     fn db(&self) -> MutexGuard<'_, Connection>;
-    /// A database change was committed (wakes SSE clients and the board
-    /// loops). Called by the actions below, not by channel code.
-    fn changed(&self);
-    /// The change counter that [`Axe::changed`] bumps.
+    /// A database change on `topics` was committed (wakes SSE clients and
+    /// the board loops waiting on any of them, `topic.rs`). Called by the
+    /// actions below, not by channel code.
+    fn changed_on(&self, topics: &Topics);
+    /// A committed change that names no topics: it wakes every waiter.
+    fn changed(&self) {
+        self.changed_on(&Topics::all());
+    }
+    /// A committed change of bot `bot`'s own state (every waiter when the
+    /// bot is not found).
+    fn changed_bot(&self, bot: &str) {
+        let id = channel::bot_id(&self.db(), bot);
+        self.changed_on(&Topics::bot_or_all(id));
+    }
+    /// A committed change of stored message `msg` (its bot's topic).
+    fn changed_message(&self, msg: i64) {
+        let id = bot::id_of_message(&self.db(), msg);
+        self.changed_on(&match id {
+            Ok(Some(id)) => Topics::bot(id),
+            _ => Topics::all(),
+        });
+    }
+    /// The change counter that [`Axe::changed_on`] bumps.
     fn seq(&self) -> u64;
-    /// Waits until the counter moves past `seen` or `timeout` elapses; returns
-    /// the counter.
-    fn wait_changed(&self, seen: u64, timeout: std::time::Duration) -> u64;
+    /// Waits until a change on `topics` moves the counter past `seen`, or
+    /// `timeout` elapses; returns the counter.
+    fn wait_changed(&self, seen: u64, topics: &Topics, timeout: std::time::Duration) -> u64;
+    /// What bot `bot`'s board pass reads ([`board::topics`]); every topic
+    /// when the bot is not found.
+    fn board_topics(&self, bot: &str) -> Topics {
+        match self.bot_id(bot) {
+            Ok(id) => board::topics(id),
+            Err(_) => Topics::all(),
+        }
+    }
+    /// Bot `bot`'s board loop ran a pass (`axe_board_passes_total`).
+    fn board_passed(&self, _bot: &str) {}
     fn stopping(&self) -> bool;
     /// The node's runtimes (`runtime::view`); none outside a server.
     fn runtimes(&self) -> Value {
@@ -340,19 +370,20 @@ pub trait Axe: Send + Sync + 'static {
 
     /// Records bot event `kind` for bot `bot`.
     fn bot_event(&self, bot: &str, actor: &Actor, kind: &str, body: &Value) -> Result<()> {
-        {
+        let id = {
             let conn = self.db();
             let id = channel::bot_id(&conn, bot)?;
             bot::event(&conn, id, actor, kind, &body.to_string())?;
-        }
-        self.changed();
+            id
+        };
+        self.changed_on(&Topics::bot(id));
         Ok(())
     }
     /// Stores message `m` of bot `bot`; returns its local id.
     fn record_message(&self, bot: &str, m: &NewMessage) -> Result<i64> {
         let actor = Actor::new("telegram");
         let (id, _) = bot::record_message_ms(&mut self.db(), &actor, bot, m, now_ms())?;
-        self.changed();
+        self.changed_message(id);
         Ok(id)
     }
     /// Stores an inbound message `m` of `m.chat_id` from `actor`, linking
@@ -384,9 +415,10 @@ pub trait Axe: Send + Sync + 'static {
                 ..m
             };
             let (msg, _) = bot::record_message_ms(&mut conn, actor, bot, &m, now_ms())?;
-            (dup, msg)
+            (dup, msg, id)
         };
-        self.changed();
+        self.changed_on(&Topics::bot(r.2));
+        let r = (r.0, r.1);
         Ok(r)
     }
     /// A button press `press` (kind `button`, message id the update id) on
@@ -430,9 +462,10 @@ pub trait Axe: Send + Sync + 'static {
                     channel::mark_answered(&conn, m.id, &answer)?;
                 }
             }
-            (stored, answered)
+            (stored, answered, id)
         };
-        self.changed();
+        self.changed_on(&Topics::bot(r.2));
+        let r = (r.0, r.1);
         Ok(r)
     }
     /// A reaction (kind `reaction`) to Telegram message `tg_msg`.
@@ -443,7 +476,7 @@ pub trait Axe: Send + Sync + 'static {
         tg_msg: Option<i64>,
         m: NewMessage,
     ) -> Result<()> {
-        {
+        let id = {
             let mut conn = self.db();
             let id = channel::bot_id(&conn, bot)?;
             let reply_to = match tg_msg {
@@ -457,8 +490,9 @@ pub trait Axe: Send + Sync + 'static {
                 &NewMessage { reply_to, ..m },
                 now_ms(),
             )?;
-        }
-        self.changed();
+            id
+        };
+        self.changed_on(&Topics::bot(id));
         Ok(())
     }
     /// [`bot::edit`] with the runtime check every caller makes
@@ -466,13 +500,13 @@ pub trait Axe: Send + Sync + 'static {
     fn bot_edit(&self, actor: &Actor, name: &str, e: &bot::Edit, why: &str) -> Result<bot::Bot> {
         let check = |n: &str| self.bot_runtime_ok(n);
         let r = bot::edit(&mut self.db(), actor, name, e, why, &check);
-        self.changed();
+        self.changed_on(&Topics::bot_or_all(r.as_ref().map(|b| b.id)));
         r
     }
     /// Stop, pause, resume or reset bot `name` (`bot::change`).
     fn bot_change(&self, actor: &Actor, name: &str, action: &str) -> Result<bot::Bot> {
         let r = bot::change(&mut self.db(), actor, name, action);
-        self.changed();
+        self.changed_on(&Topics::bot_or_all(r.as_ref().map(|b| b.id)));
         r
     }
     /// A wake for bot `name` at `due` (`bot::add_wake`); a repeated `key`
@@ -497,7 +531,7 @@ pub trait Axe: Send + Sync + 'static {
             )
         };
         if new {
-            self.changed();
+            self.changed_bot(name);
         }
         Ok(r)
     }
@@ -516,13 +550,13 @@ pub trait Axe: Send + Sync + 'static {
     /// Sets flag `path` of message `msg` to `v`.
     fn set_flag(&self, msg: i64, path: &str, v: Value) -> Result<()> {
         channel::set_flag(&self.db(), msg, path, &v)?;
-        self.changed();
+        self.changed_message(msg);
         Ok(())
     }
     /// Marks message `msg` as the runtime card of `runtime`.
     fn mark_runtime_alert(&self, msg: i64, runtime: &str) -> Result<()> {
         channel::mark_runtime_alert(&self.db(), msg, runtime)?;
-        self.changed();
+        self.changed_message(msg);
         Ok(())
     }
     /// Records an edit of message `msg` (`channel::record_edit`).
@@ -534,29 +568,29 @@ pub trait Axe: Send + Sync + 'static {
         html: bool,
     ) -> Result<()> {
         channel::record_edit(&self.db(), msg, text, buttons, html)?;
-        self.changed();
+        self.changed_message(msg);
         Ok(())
     }
     fn record_pin(&self, msg: i64, pin: bool) -> Result<()> {
         channel::record_pin(&self.db(), msg, pin)?;
-        self.changed();
+        self.changed_message(msg);
         Ok(())
     }
     fn mark_deleted(&self, msg: i64) -> Result<()> {
         channel::mark_deleted(&self.db(), msg)?;
-        self.changed();
+        self.changed_message(msg);
         Ok(())
     }
     /// Records the server's edit of message `msg` to `text`.
     fn set_text_edited(&self, msg: i64, text: &str) -> Result<()> {
         channel::set_text_edited(&self.db(), msg, text)?;
-        self.changed();
+        self.changed_message(msg);
         Ok(())
     }
     /// Settles voice ack `msg` (`channel::settle_voice_ack`).
     fn settle_voice_ack(&self, msg: i64, text: Option<&str>) -> Result<()> {
         channel::settle_voice_ack(&self.db(), msg, text)?;
-        self.changed();
+        self.changed_message(msg);
         Ok(())
     }
     /// Closes card `msg` with `text` if it still has a keyboard; false when
@@ -564,14 +598,14 @@ pub trait Axe: Send + Sync + 'static {
     fn claim_close(&self, msg: i64, text: &str, reason: &str) -> Result<bool> {
         let n = channel::claim_close(&self.db(), msg, text, reason)?;
         if n > 0 {
-            self.changed();
+            self.changed_message(msg);
         }
         Ok(n > 0)
     }
     /// Adds an item to bot `bot`'s board (`board::add`).
     fn board_add(&self, actor: &Actor, bot: &str, n: &board::NewItem) -> Result<board::Item> {
         let r = board::add(&mut self.db(), actor, bot, n, now())?;
-        self.changed();
+        self.changed_bot(bot);
         Ok(r)
     }
     /// Changes board item `id` (`board::edit`).
@@ -583,7 +617,7 @@ pub trait Axe: Send + Sync + 'static {
         e: &board::ItemEdit,
     ) -> Result<board::Item> {
         let r = board::edit(&mut self.db(), actor, bot, id, e, now())?;
-        self.changed();
+        self.changed_bot(bot);
         Ok(r)
     }
     /// `done`, `drop` or `reopen` board item `id` (`board::set_state`).
@@ -596,7 +630,7 @@ pub trait Axe: Send + Sync + 'static {
         why: &str,
     ) -> Result<board::Item> {
         let r = board::set_state(&mut self.db(), actor, bot, id, action, why, now())?;
-        self.changed();
+        self.changed_bot(bot);
         Ok(r)
     }
     /// Parks a decision for review (`board::park`). With `wake` (the
@@ -626,7 +660,7 @@ pub trait Axe: Send + Sync + 'static {
             }
             item
         };
-        self.changed();
+        self.changed_bot(bot);
         Ok(r)
     }
     /// Creates or changes bot `bot`'s view in a chat (`board::set_view`).
@@ -640,7 +674,7 @@ pub trait Axe: Send + Sync + 'static {
         e: &board::ViewEdit,
     ) -> Result<board::View> {
         let r = board::set_view(&mut self.db(), actor, bot, channel, chat, thread, e, now())?;
-        self.changed();
+        self.changed_bot(bot);
         Ok(r)
     }
     /// Bot `bot`'s first view, in the chat it sends to, when it has none
@@ -648,26 +682,26 @@ pub trait Axe: Send + Sync + 'static {
     fn board_view_default(&self, bot: &str, channel: &str, chat: i64, thread: i64) -> Result<bool> {
         let made = board::default_view(&mut self.db(), bot, channel, chat, thread, now())?;
         if made {
-            self.changed();
+            self.changed_bot(bot);
         }
         Ok(made)
     }
     /// Board pin `msg` shows `text`; `key` is its text and keyboard.
     fn set_board_text(&self, msg: i64, text: &str, key: &str) -> Result<()> {
         channel::set_board_text(&self.db(), msg, text, key)?;
-        self.changed();
+        self.changed_message(msg);
         Ok(())
     }
     /// Message `msg` is no longer a board pin (`channel::drop_board_pin`).
     fn drop_board_pin(&self, msg: i64, text: Option<&str>) -> Result<()> {
         channel::drop_board_pin(&self.db(), msg, text)?;
-        self.changed();
+        self.changed_message(msg);
         Ok(())
     }
     /// Message `msg` no longer carries a retired pin's flags.
     fn clear_legacy_pin(&self, msg: i64, unpinned: bool) -> Result<()> {
         channel::clear_legacy_pin(&self.db(), msg, unpinned)?;
-        self.changed();
+        self.changed_message(msg);
         Ok(())
     }
 }

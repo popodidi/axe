@@ -80,7 +80,7 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
         let v: i64 = c
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 36);
+        assert_eq!(v, 37);
         for t in ["tasks", "runs", "bots", "goals"] {
             let cols = columns(&c, t);
             assert!(!cols.contains(&"project".to_string()), "{t}: {cols:?}");

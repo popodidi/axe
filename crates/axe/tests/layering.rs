@@ -83,7 +83,15 @@ const CHANNEL_ALLOWLIST: &[(&str, &str, usize)] = &[
 ];
 
 /// The core's own hooks: only `core.rs` actions call them.
-const CORE_HOOKS: &[&str] = &[".db()", ".changed()", "Axe::db(", "Axe::changed("];
+const CORE_HOOKS: &[&str] = &[
+    ".db()",
+    ".changed()",
+    ".changed_on(",
+    ".changed_bot(",
+    ".changed_message(",
+    "Axe::db(",
+    "Axe::changed",
+];
 
 #[test]
 fn telegram_calls_core_actions_not_the_database_hooks() {
@@ -460,6 +468,8 @@ const CHANNEL_ONLY: &[&str] = &[
     "stopping",
     "seq",
     "wait_changed",
+    "board_topics",
+    "board_passed",
 ];
 
 #[test]

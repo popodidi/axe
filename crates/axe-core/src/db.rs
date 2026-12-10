@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
@@ -12,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 36;
+const SCHEMA_VERSION: i64 = 37;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -61,6 +62,7 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS runs_task ON runs(task_id);
 CREATE INDEX IF NOT EXISTS runs_session ON runs(session_id);
 CREATE INDEX IF NOT EXISTS events_task ON events(task_id);
+CREATE INDEX IF NOT EXISTS events_kind ON events(kind, task_id);
 CREATE TABLE IF NOT EXISTS deps (
   task_id INTEGER NOT NULL REFERENCES tasks(id),
   prereq_id INTEGER NOT NULL REFERENCES tasks(id),
@@ -437,9 +439,11 @@ pub fn default_path() -> Result<PathBuf> {
 /// `services` with an owner and globally unique names
 /// (`service::migrate_owner`), v34 `bot_subscriptions` and `bot_feed` with
 /// typed targets (`bot::migrate_targets`), v35 retires `project`
-/// ([`migrate_drop_project`]) and v36 backfills task owners
-/// ([`migrate_task_owners`], data only). The base schemas declare the v35
-/// tables, so a fresh database skips every rebuild.
+/// ([`migrate_drop_project`]), v36 backfills task owners
+/// ([`migrate_task_owners`], data only) and v37 adds the
+/// `events(kind, task_id)` and `bot_events(bot_id, kind)` indexes
+/// (`SCHEMA`, `bot::SCHEMA`). The base schemas declare the v35 tables and
+/// the v37 indexes, so a fresh database skips every rebuild.
 fn migrate_chain(tx: &Transaction) -> Result<()> {
     tx.execute_batch(crate::routine::SCHEMA)?;
     tx.execute_batch(crate::rule::SCHEMA)?;
@@ -465,6 +469,58 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     migrate_drop_project(tx)?;
     migrate_task_owners(tx)?;
     Ok(())
+}
+
+/// A value read from the database, shared by every reader until the next
+/// committed change: the server's board passes all read the same escalated
+/// tasks and goal spend after a change (task 3138), so the first pays and
+/// the rest reuse it. The key is the connection (address and file), its own
+/// changes (`total_changes`), other connections' commits (`data_version`)
+/// and the caller's `slot` (a value that also moves with the clock). An
+/// in-memory database is never shared.
+pub struct Shared<T>(Mutex<Option<(SharedKey, Arc<T>)>>);
+
+type SharedKey = (usize, String, u64, i64, i64);
+
+impl<T> Shared<T> {
+    pub const fn new() -> Self {
+        Shared(Mutex::new(None))
+    }
+    /// `load`'s value, reused while the database is unchanged and `slot` is
+    /// the same.
+    pub fn get(
+        &self,
+        conn: &Connection,
+        slot: i64,
+        load: impl FnOnce(&Connection) -> Result<T>,
+    ) -> Result<Arc<T>> {
+        let path = conn.path().unwrap_or("").to_string();
+        if path.is_empty() {
+            return Ok(Arc::new(load(conn)?));
+        }
+        let version: i64 = conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
+        let key: SharedKey = (
+            std::ptr::from_ref(conn) as usize,
+            path,
+            conn.total_changes(),
+            version,
+            slot,
+        );
+        if let Some((k, v)) = &*self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+            if *k == key {
+                return Ok(Arc::clone(v));
+            }
+        }
+        let v = Arc::new(load(conn)?);
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, Arc::clone(&v)));
+        Ok(v)
+    }
+}
+
+impl<T> Default for Shared<T> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// v36: every task has an owner (task 3143). A task stored with none gets
@@ -517,21 +573,22 @@ fn migrate_task_owners(tx: &Transaction) -> Result<usize> {
     Ok(ids.len())
 }
 
-/// Opens the database: creates a fresh v36 schema, or migrates v8-v35 to
-/// v36 in one transaction ([`migrate_chain`]). Older schemas are refused;
+/// Page cache of every connection [`open`] makes, in KiB (as negative
+/// `cache_size`).
+const PAGE_CACHE_KIB: i64 = -64 * 1024;
+
+/// Opens the database: creates a fresh v37 schema, or migrates v8-v36 to
+/// v37 in one transaction ([`migrate_chain`]). Older schemas are refused;
 /// migrate them to v8 with an earlier axe release first. Up to v33 each
 /// version only added tables and columns (v33's `services` rebuild kept
 /// `UNIQUE(bot_id, name)`), so a database lowered to an earlier
 /// `user_version` still opened with that binary. v34 (typed subscriptions)
 /// and v35 (no `project` columns, no `services.bot_id`) rebuild tables an
 /// older binary cannot use: going back below v35 means restoring a backup
-/// taken before the upgrade (`axe backup`). A database lowered to 35, 34 or
-/// 33 upgrades again in place; v36 changes data only, so a v36 database
-/// lowered to 35 still opens with a v35 binary.
-/// Page cache of every connection [`open`] makes, in KiB (as negative
-/// `cache_size`).
-const PAGE_CACHE_KIB: i64 = -64 * 1024;
-
+/// taken before the upgrade (`axe backup`). A database lowered to 36, 35, 34
+/// or 33 upgrades again in place. v36 changes data only and v37 only adds
+/// indexes (`events_kind`, `bot::SCHEMA`'s `bot_events_kind`), so a v37
+/// database lowered to 36 or 35 still opens with that binary.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;

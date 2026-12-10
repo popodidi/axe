@@ -1,5 +1,6 @@
 //! Dispatcher protocol. All durable queue mutations run under the server's DB lock.
 use crate::db::{self, Actor, Changes};
+use crate::topic::{Topic, Topics};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -573,6 +574,32 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
 }
 
 pub use crate::task_policy::{retry_wait, QUOTA_RETRY_SECONDS};
+
+/// What node operation `v` ([`operation`]) changes, for the server's
+/// change signal (`topic.rs`): run activity lines touch only `activity`, a
+/// bot run's steps only its bot, task operations `tasks`. Anything else (and
+/// a bot that cannot be found) touches every topic.
+pub fn topics(conn: &Connection, v: &Value) -> Topics {
+    let b = &v["body"];
+    let bot = |id: Result<Option<i64>>| match id {
+        Ok(Some(id)) => Topics::bot(id),
+        _ => Topics::all(),
+    };
+    match v["op"].as_str().unwrap_or("") {
+        "activity" | "bot_activity" => Topics::of([Topic::Activity]),
+        "bot_claim" => match b["bot"].as_str() {
+            Some(name) => bot(crate::bot::id_of(conn, name)),
+            None => Topics::all(),
+        },
+        "bot_started" | "bot_transcript" | "bot_finish" => match b["run"].as_i64() {
+            Some(run) => bot(crate::bot::id_of_run(conn, run)),
+            None => Topics::all(),
+        },
+        "claim" | "note" | "release" | "pre_check_done" | "block" | "prepare" | "started"
+        | "drain_abort" | "finish" => Topics::of([Topic::Tasks]),
+        _ => Topics::all(),
+    }
+}
 
 /// Operations that change nothing; they are neither journaled nor retained.
 /// Operations a node below the server's `min_protocol` may still send, so it

@@ -85,19 +85,24 @@ export function nodeSeries(range: string, now: number) {
 /**
  * `GET /api/runtimes`: a Claude subscription (its week), a Claude runtime
  * on an API key that ran out of credit (its spend), a working key runtime,
- * and Codex (no meter).
+ * a subscription its five-hour window holds, and Codex (no meter).
  */
+// Quota windows reset 2 days 4 hours (and a few seconds) after the test starts.
+const reset = Math.floor(Date.now() / 1000) + 2 * 86400 + 4 * 3600 + 30;
 export const runtimesView = {
   managed: true,
   stale: false,
   report_age_seconds: 4,
   runtimes: [
     { name: "claude-1", harness: "claude-code", state: "ok", healthy: true, in_use: 2, meter: "window",
-      out_of_credit: false, quota: { window: "seven_day", utilization: 0.2, resets_at: 1796533200 } },
+      out_of_credit: false, quota: { window: "seven_day", utilization: 0.2, resets_at: reset } },
     { name: "claude-2", harness: "claude-code", state: "ok", healthy: true, in_use: 1, meter: "spend",
       out_of_credit: false, spend_7d: 1.837, providers: [{ id: "deepseek", state: "ok" }] },
     { name: "claude-3", harness: "claude-code", state: "limited", healthy: false, until: null, in_use: 0,
       meter: "spend", out_of_credit: true, spend_7d: 12 },
+    { name: "claude-4", harness: "claude-code", state: "limited", healthy: false, until: reset, in_use: 0,
+      meter: "window", out_of_credit: false,
+      quota: { window: "five_hour", utilization: 1, resets_at: reset, status: "rejected" } },
     { name: "codex-1", harness: "codex", state: "ok", healthy: true, in_use: 0, meter: "none", out_of_credit: false },
   ],
   harnesses: [

@@ -8021,3 +8021,120 @@ fn a_cli_device_login_sends_the_owner_the_link_and_one_form() {
         rig.sent_to(OWNER)
     );
 }
+
+/// Bot `name`'s board passes so far (`axe_board_passes_total`).
+fn board_passes(rig: &Rig, name: &str) -> u64 {
+    let body = ureq::get(&format!("{}/metrics", rig.srv().url))
+        .call()
+        .unwrap()
+        .into_string()
+        .unwrap();
+    let line = format!("axe_board_passes_total{{bot=\"{name}\"}} ");
+    body.lines()
+        .find_map(|l| l.strip_prefix(line.as_str()))
+        .map_or(0, |n| n.parse().unwrap())
+}
+
+/// Waits until bot `name`'s board loop is asleep (no pass for 2 s) and
+/// returns its pass count; its next resync is then about a minute away.
+fn board_settled(rig: &Rig, name: &str) -> u64 {
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut last = board_passes(rig, name);
+    loop {
+        std::thread::sleep(Duration::from_secs(2));
+        let now = board_passes(rig, name);
+        if now == last && now > 0 {
+            return now;
+        }
+        assert!(Instant::now() < end, "{name}'s board loop never settled");
+        last = now;
+    }
+}
+
+/// A board loop wakes only for changes on what its board reads (store doc
+/// harvis/docs/decisions/axe-server-cpu-scaling.md, option A): run activity
+/// lines and another bot's messages leave `cos`'s loop asleep; a task
+/// escalation wakes it within seconds, and it asks for the card.
+#[test]
+fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
+    let rig = Rig::with("[metrics]\nenabled = true\n");
+    rig.add_bot("aux");
+    rig.srv().ok(&["bot", "subscribe", "cos", "--why", "test"]);
+    // A board pin gives cos a home chat, so it asks for escalation cards.
+    make_board(&rig);
+    rig.srv()
+        .ok(&["task", "add", "--project", "p", "--title", "Running"]);
+    rig.srv()
+        .ok(&["task", "add", "--project", "p", "--title", "Pick a colour"]);
+    // A node with a live run of task 1, to write its activity lines.
+    let post = |path: &str, body: Value| -> Value {
+        ureq::post(&format!("{}{path}", rig.srv().url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .send_json(body)
+            .unwrap()
+            .into_json()
+            .unwrap()
+    };
+    let reg = post(
+        "/api/dispatcher/register",
+        json!({"id": "fixture", "generation": ""}),
+    );
+    let op = |name: &str, body: Value| -> Value {
+        post(
+            "/api/dispatcher/operation",
+            json!({"dispatcher": "fixture", "generation": reg["generation"],
+                "operation_id": uuid::Uuid::new_v4().to_string(), "op": name, "body": body}),
+        )
+    };
+    op("claim", json!({"claim": "dispatch:t", "task": 1}));
+    let run = op(
+        "prepare",
+        json!({"task": 1, "claim": "dispatch:t", "agent": "fixture", "mode": "fresh",
+            "log": "/unused"}),
+    );
+    let card_wakes = || -> i64 {
+        rig.db()
+            .query_row(
+                "SELECT COUNT(*) FROM bot_wakes WHERE key LIKE 'wake:card-task-2-%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+
+    let cos = board_settled(&rig, "cos");
+    let aux = board_passes(&rig, "aux");
+    for i in 0..10 {
+        op(
+            "activity",
+            json!({"run": run, "activity": format!("Bash: step {i}")}),
+        );
+    }
+    rig.srv().ok(&[
+        "bot",
+        "tg",
+        "--bot",
+        "aux",
+        "send",
+        "--chat",
+        &OWNER.to_string(),
+        "hi",
+    ]);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(
+        board_passes(&rig, "cos"),
+        cos,
+        "cos woke for others' writes"
+    );
+    // The aux message woke aux's own loop.
+    assert!(board_passes(&rig, "aux") > aux, "aux did not wake");
+    assert_eq!(card_wakes(), 0);
+
+    let woke = Instant::now();
+    escalate(&rig, "2");
+    wait_for("cos's pass after the escalation", 5, || {
+        board_passes(&rig, "cos") > cos
+    });
+    wait_for("card wake", 5, || card_wakes() == 1);
+    assert!(woke.elapsed() < Duration::from_secs(10));
+}

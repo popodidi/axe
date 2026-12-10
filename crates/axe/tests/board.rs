@@ -778,7 +778,7 @@ fn migrates_v25_inbox_chats_into_views() {
     let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 36);
+    assert_eq!(version, 37);
     let v = board::views(&c, "cos").unwrap();
     assert_eq!(v.len(), 1, "the latest board message's chat: {v:?}");
     assert_eq!((v[0].chat_id, v[0].thread_id, v[0].pin), (-500, 9, true));

@@ -7,6 +7,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 ## Unreleased
 
 - Every task has an owner. `axe task add` without `--owner` gives the task its creator: the routine's owner, `bot:<name>` from a bot, the creating task's owner from a task session, else the person (`human`). The server applies the default, so older CLIs keep creating tasks and get an owner too. `axe task set --owner none` (and `PATCH /api/tasks/N` with `owner` `none`) is refused. On upgrade the server backfills every task without an owner by the same rules from its `created` event (schema v36, data only).
+- Telegram boards refresh only on changes they show: a bot's board pass runs after its own messages, board items and wakes, task and goal changes and runtime changes, not after run activity lines, node heartbeats or other bots' messages (still at least once a minute). `/metrics` counts passes in `axe_board_passes_total{bot}`. Schema v37 only adds two indexes (`events(kind, task_id)`, `bot_events(bot_id, kind)`); a database lowered to v36 still opens with the previous build.
 - New `[log]` config: the server's and the node's process logs go to stderr (default, as before) or to a rotated file (`output = "file"`, `max_size`, `keep`, `max_files`), as text or JSON lines for Loki and Cloud Logging. The node's housekeeping lines move from stdout to this log and report only removals, failures and disk pressure; `axe mono` can log to a file without a `nohup` redirect.
 
 ## v0.10.0

@@ -1273,40 +1273,17 @@ struct Spend {
 /// window moves with the clock).
 const SPEND_SHARE_SECONDS: i64 = 60;
 
-/// What a shared [`Spend`] was read from: the connection (address and file),
-/// its own changes (`total_changes`), other connections' commits
-/// (`data_version`) and the [`SPEND_SHARE_SECONDS`] slot.
-type SpendKey = (usize, String, u64, i64, i64);
-
 impl Spend {
-    /// [`Spend::load`], reused until the database changes or the slot ends.
-    /// Every bot's board pass lists its goals after the same change, and a
-    /// load reads every run, usage row, goal link and wake (task 3138), so
-    /// the first pass pays and the rest share it. In-memory databases are
-    /// never shared.
+    /// [`Spend::load`], reused until the database changes or the
+    /// [`SPEND_SHARE_SECONDS`] slot ends (`db::Shared`). Every bot's board
+    /// pass lists its goals after the same change, and a load reads every
+    /// run, usage row, goal link and wake (task 3138), so the first pass
+    /// pays and the rest share it.
     fn shared(conn: &Connection, now: i64) -> Result<std::sync::Arc<Spend>> {
-        use std::sync::{Arc, Mutex};
-        static LAST: Mutex<Option<(SpendKey, Arc<Spend>)>> = Mutex::new(None);
-        let path = conn.path().unwrap_or("").to_string();
-        if path.is_empty() {
-            return Ok(Arc::new(Spend::load(conn, now)?));
-        }
-        let version: i64 = conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
-        let key: SpendKey = (
-            std::ptr::from_ref(conn) as usize,
-            path,
-            conn.total_changes(),
-            version,
-            now.div_euclid(SPEND_SHARE_SECONDS),
-        );
-        if let Some((k, spend)) = &*LAST.lock().unwrap_or_else(|e| e.into_inner()) {
-            if *k == key {
-                return Ok(Arc::clone(spend));
-            }
-        }
-        let spend = Arc::new(Spend::load(conn, now)?);
-        *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, Arc::clone(&spend)));
-        Ok(spend)
+        static LAST: crate::db::Shared<Spend> = crate::db::Shared::new();
+        LAST.get(conn, now.div_euclid(SPEND_SHARE_SECONDS), |c| {
+            Spend::load(c, now)
+        })
     }
 
     fn load(conn: &Connection, now: i64) -> Result<Spend> {

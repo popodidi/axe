@@ -135,6 +135,8 @@ pub struct Metrics {
     tunnel_out: std::sync::atomic::AtomicU64,
     /// Connections answered 503 because the server was at its cap.
     connections_rejected: std::sync::atomic::AtomicU64,
+    /// Telegram board passes by bot name.
+    board_passes: Mutex<BTreeMap<String, u64>>,
     /// The node's state (`node_watch::state`); `None`: no node known.
     node_state: Mutex<Option<&'static str>>,
 }
@@ -543,6 +545,12 @@ impl Metrics {
         self.tunnel_out.fetch_add(bytes_out, Relaxed);
     }
 
+    /// Counts one Telegram board pass of bot `bot`.
+    pub fn board_pass(&self, bot: &str) {
+        let mut m = self.board_passes.lock().unwrap_or_else(|e| e.into_inner());
+        *m.entry(bot.to_string()).or_default() += 1;
+    }
+
     /// Counts one connection turned away at the connection cap.
     pub fn connection_rejected(&self) {
         self.connections_rejected
@@ -597,6 +605,21 @@ impl Metrics {
             .connections_rejected
             .load(std::sync::atomic::Ordering::Relaxed);
         writeln!(out, "axe_connections_rejected_total {rejected}").unwrap();
+        header(
+            &mut out,
+            "board_passes_total",
+            "counter",
+            "Telegram board passes by bot: one per change on the bot's board topics, plus resyncs.",
+        );
+        for (bot, n) in self
+            .board_passes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+        {
+            let bot = bot.replace('\\', "\\\\").replace('"', "\\\"");
+            writeln!(out, "axe_board_passes_total{{bot=\"{bot}\"}} {n}").unwrap();
+        }
         header(
             &mut out,
             "tunnel_connections",
