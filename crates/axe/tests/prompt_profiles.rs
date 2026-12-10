@@ -220,14 +220,13 @@ fn a_claim_without_telegram_from_an_older_server_assumes_telegram() {
         &human,
         &bot::NewBot {
             name: "p".into(),
-            project: "a".into(),
             agent: Some("fake".into()),
             identity: "I".into(),
             conduct: "C".into(),
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
-            labels: Vec::new(),
+            labels: vec!["a".into()],
         },
         remote::epoch(),
     )

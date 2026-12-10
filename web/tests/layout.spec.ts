@@ -288,7 +288,7 @@ for (const [w, h] of [
 test("the item pane widens past 720px up to the list's minimum and persists", async ({
   page,
 }, info) => {
-  const routine = { id: 9, name: "Acceptance routine", project: "atlas", cron: "0 9 * * 1-5", timezone: "Europe/London", title: "Record acceptance", detail: "## Outcome\nRecord acceptance only.\n\n## Verify\n- A long routine template line that reads better in a wide pane, with enough words to wrap at 720px but not much wider.", enabled: true, archived: false, next_at: 1793696400, latest_task: 3 };
+  const routine = { id: 9, name: "Acceptance routine", labels: ["atlas"], cron: "0 9 * * 1-5", timezone: "Europe/London", title: "Record acceptance", detail: "## Outcome\nRecord acceptance only.\n\n## Verify\n- A long routine template line that reads better in a wide pane, with enough words to wrap at 720px but not much wider.", enabled: true, archived: false, next_at: 1793696400, latest_task: 3 };
   await page.setViewportSize({ width: 1600, height: 1000 });
   await mockDesk(page);
   await page.route("http://axe.test/api/routines**", (route) =>

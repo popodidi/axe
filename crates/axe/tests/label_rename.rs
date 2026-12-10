@@ -1,23 +1,22 @@
-//! `axe project rename`: every row keyed by the project name and its docs
-//! move at once; refusals; dry-run counts.
+//! `axe label rename`: every list, subscription, rule and routine naming the
+//! label and its docs move at once; refusals; dry-run counts.
 mod common;
 
 use axe::db::{self, Actor, Fields, NewTask};
 use axe::doc::{Body, Scope, Store};
-use axe::project::{self, Request};
+use axe::label::{self, Request};
 use common::Server;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 const NOW: &str = "2026-01-01T00:00:00Z";
 
-fn task(conn: &mut Connection, project: &str, state: &str, labels: &[&str]) -> i64 {
+fn task(conn: &mut Connection, state: &str, labels: &[&str]) -> i64 {
     db::add_task_full(
         conn,
         &Actor::new("human"),
         &NewTask {
             agent: None,
-            project,
             title: "t",
             detail: "",
             state,
@@ -40,31 +39,31 @@ fn exec(conn: &Connection, sql: &str, p: impl rusqlite::Params) -> i64 {
     conn.last_insert_rowid()
 }
 
-/// A database with one of everything naming project `old`, plus rows of
-/// project `keep` that must not move, and a doc store with `old/` docs.
+/// A database with one of everything naming label `old`, plus rows of
+/// label `keep` that must not move, and a doc store with `old/` docs.
 fn fixture(dir: &std::path::Path) -> (Connection, Store, i64) {
     let mut c = db::open(&dir.join("axe.db")).unwrap();
-    let t1 = task(&mut c, "old", "pending", &["old", "x"]);
-    task(&mut c, "old", "done", &[]);
-    // Another project's task labelled with the project: the label moves too.
-    let other = task(&mut c, "keep", "pending", &["old"]);
-    task(&mut c, "keep", "pending", &["x"]);
+    let t1 = task(&mut c, "pending", &["old", "x"]);
+    task(&mut c, "done", &["old"]);
+    // A task with the label later in its list: it moves in place.
+    let other = task(&mut c, "pending", &["keep", "old"]);
+    task(&mut c, "pending", &["keep", "x"]);
     exec(
         &c,
-        "INSERT INTO runs (task_id, project, agent, mode, claim, started_at, ended_at, log_path)
-         VALUES (?1, 'old', 'a', 'fresh', 'c', ?2, ?2, 'l')",
+        "INSERT INTO runs (task_id, agent, mode, claim, started_at, ended_at, log_path)
+         VALUES (?1, 'a', 'fresh', 'c', ?2, ?2, 'l')",
         params![t1, NOW],
     );
     let bot = exec(
         &c,
-        "INSERT INTO bots (name, project, agent, state, created_at, updated_at)
-         VALUES ('b', 'old', 'a', 'active', ?1, ?1)",
+        "INSERT INTO bots (name, agent, state, created_at, updated_at, labels)
+         VALUES ('b', 'a', 'active', ?1, ?1, '[\"old\"]')",
         [NOW],
     );
     exec(
         &c,
-        "INSERT INTO bots (name, project, agent, state, created_at, updated_at)
-         VALUES ('k', 'keep', 'a', 'active', ?1, ?1)",
+        "INSERT INTO bots (name, agent, state, created_at, updated_at, labels)
+         VALUES ('k', 'a', 'active', ?1, ?1, '[\"keep\"]')",
         [NOW],
     );
     for p in ["old", "keep"] {
@@ -85,26 +84,31 @@ fn fixture(dir: &std::path::Path) -> (Connection, Store, i64) {
     );
     exec(
         &c,
-        "INSERT INTO goals (name, project, state, created_at, updated_at)
-         VALUES ('g', 'old', 'active', ?1, ?1)",
+        "INSERT INTO goals (name, state, created_at, updated_at, labels)
+         VALUES ('g', 'active', ?1, ?1, '[\"old\",\"y\"]')",
         [NOW],
     );
-    let routine = |project: &str| {
-        json!({"name": "r", "project": project, "cron": "0 9 * * *", "timezone": "UTC",
-               "title": "t", "detail": "d", "labels": ["old", "y"]})
-        .to_string()
-    };
+    exec(
+        &c,
+        "INSERT INTO services (owner, name, command, restart, enabled, created_at, updated_at,
+           labels)
+         VALUES ('bot:b', 'feed', 'true', 'never', 1, ?1, ?1, '[\"old\"]')",
+        [NOW],
+    );
+    let routine = json!({"name": "r", "cron": "0 9 * * *", "timezone": "UTC",
+           "title": "t", "detail": "d", "labels": ["old", "y"]})
+    .to_string();
     let r = exec(
         &c,
         "INSERT INTO routines (config, enabled, next_at, created_at, updated_at)
          VALUES (?1, 1, 0, ?2, ?2)",
-        params![routine("old"), NOW],
+        params![routine, NOW],
     );
     exec(
         &c,
         "INSERT INTO routine_occurrences (routine_id, identity, task_id, snapshot, created_at)
          VALUES (?1, 'i', ?2, ?3, ?4)",
-        params![r, t1, routine("old"), NOW],
+        params![r, t1, routine, NOW],
     );
     exec(
         &c,
@@ -164,29 +168,31 @@ fn n(c: &Connection, sql: &str) -> i64 {
 /// Rows still naming `name`, over every column a rename moves.
 fn left(c: &Connection, name: &str) -> i64 {
     let q = |sql: &str| -> i64 { c.query_row(sql, [name], |r| r.get(0)).unwrap() };
-    q("SELECT COUNT(*) FROM tasks WHERE project=?1")
-        + q("SELECT COUNT(*) FROM tasks WHERE labels LIKE '%\"' || ?1 || '\"%'")
-        + q("SELECT COUNT(*) FROM runs WHERE project=?1")
-        + q("SELECT COUNT(*) FROM bots WHERE project=?1")
+    let mut total = 0;
+    for table in ["tasks", "bots", "goals", "services", "bot_feed"] {
+        total += q(&format!(
+            "SELECT COUNT(*) FROM {table} WHERE labels LIKE '%\"' || ?1 || '\"%'"
+        ));
+    }
+    total
         + q("SELECT COUNT(*) FROM bot_subscriptions WHERE target_kind='label' AND target_id=?1")
-        + q("SELECT COUNT(*) FROM bot_feed WHERE labels LIKE '%\"' || ?1 || '\"%'")
-        + q("SELECT COUNT(*) FROM goals WHERE project=?1")
         + q("SELECT COUNT(*) FROM routines WHERE config LIKE '%\"' || ?1 || '\"%'")
         + q("SELECT COUNT(*) FROM routine_occurrences WHERE snapshot LIKE '%\"' || ?1 || '\"%'")
         + q("SELECT COUNT(*) FROM rules WHERE matcher LIKE '%\"' || ?1 || '\"%'")
 }
 
 #[test]
-fn rename_moves_every_keyed_row_and_the_docs() {
+fn rename_moves_every_list_and_the_docs() {
     let dir = tempfile::tempdir().unwrap();
     let (mut c, store, other) = fixture(dir.path());
     let human = Actor::new("human");
 
-    let plan = project::rename(&mut c, &human, &req("old", "new", true), Some(&store)).unwrap();
+    let plan = label::rename(&mut c, &human, &req("old", "new", true), Some(&store)).unwrap();
     assert!(plan.dry_run);
     let want: Value = json!({
-        "tasks": 2, "tasks.labels": 2, "runs": 1, "bots": 1, "bot_subscriptions": 1,
-        "bot_feed": 1, "goals": 1, "routines": 1, "routine_occurrences": 1, "rules": 1,
+        "tasks.labels": 3, "bots.labels": 1, "goals.labels": 1, "services.labels": 1,
+        "bot_feed.labels": 1, "bot_subscriptions": 1, "routines": 1,
+        "routine_occurrences": 1, "rules": 1,
     });
     assert_eq!(serde_json::to_value(&plan.tables).unwrap(), want);
     let docs = plan.docs.clone().unwrap();
@@ -206,31 +212,22 @@ fn rename_moves_every_keyed_row_and_the_docs() {
     assert_eq!(docs.label_attachments, 2);
     assert_eq!(docs.version, None);
     // The dry run changed nothing.
-    assert_eq!(left(&c, "old"), 12);
+    assert_eq!(left(&c, "old"), 11);
     assert_eq!(left(&c, "new"), 0);
     assert!(store.version("old/docs/index.md").unwrap().is_some());
 
-    let done = project::rename(&mut c, &human, &req("old", "new", false), Some(&store)).unwrap();
+    let done = label::rename(&mut c, &human, &req("old", "new", false), Some(&store)).unwrap();
     assert!(!done.dry_run);
     assert_eq!(done.tables, plan.tables, "dry-run counts match the rename");
     assert_eq!(left(&c, "old"), 0);
-    assert_eq!(left(&c, "new"), 12);
-    // Other projects stay; the other project's label moved.
-    assert_eq!(n(&c, "SELECT COUNT(*) FROM tasks WHERE project='keep'"), 2);
-    assert_eq!(n(&c, "SELECT COUNT(*) FROM bots WHERE project='keep'"), 1);
-    assert_eq!(
-        n(
-            &c,
-            "SELECT COUNT(*) FROM bot_subscriptions WHERE target_id='keep'"
-        ),
-        1
-    );
-    assert_eq!(db::get_task(&c, other).unwrap().labels, ["new"]);
-    let t1 = db::get_task(&c, 1).unwrap();
-    assert_eq!(
-        (t1.project.as_str(), t1.labels.clone()),
-        ("new", vec!["new".to_string(), "x".to_string()])
-    );
+    assert_eq!(left(&c, "new"), 11);
+    // Other labels stay; the label moves in place in each list.
+    assert_eq!(left(&c, "keep"), 5);
+    assert_eq!(db::get_task(&c, other).unwrap().labels, ["keep", "new"]);
+    assert_eq!(db::get_task(&c, 1).unwrap().labels, ["new", "x"]);
+    assert_eq!(axe::bot::get(&c, "b").unwrap().labels, ["new"]);
+    assert_eq!(axe::goal::get(&c, "g").unwrap().labels, ["new", "y"]);
+    assert_eq!(axe::service::get(&c, "feed").unwrap().labels, ["new"]);
     let e = db::events(&c, 1).unwrap().pop().unwrap();
     assert_eq!(
         (
@@ -238,27 +235,27 @@ fn rename_moves_every_keyed_row_and_the_docs() {
             e.from_value.as_deref(),
             e.to_value.as_deref()
         ),
-        ("project", Some("old"), Some("new"))
+        ("labels", Some("old,x"), Some("new,x"))
     );
     assert_eq!(
-        n(&c, "SELECT COUNT(*) FROM bot_events WHERE kind='project'"),
+        n(&c, "SELECT COUNT(*) FROM bot_events WHERE kind='labels'"),
         1
     );
     assert_eq!(
-        n(&c, "SELECT COUNT(*) FROM goal_events WHERE kind='project'"),
+        n(&c, "SELECT COUNT(*) FROM goal_events WHERE kind='labels'"),
         1
     );
     assert_eq!(
         n(
             &c,
-            "SELECT COUNT(*) FROM routine_events WHERE kind='project-renamed'"
+            "SELECT COUNT(*) FROM routine_events WHERE kind='label-renamed'"
         ),
         1
     );
     assert_eq!(
         n(
             &c,
-            "SELECT COUNT(*) FROM rule_events WHERE kind='project-renamed'"
+            "SELECT COUNT(*) FROM rule_events WHERE kind='label-renamed'"
         ),
         1
     );
@@ -298,16 +295,16 @@ fn rename_refusals_change_nothing() {
     let mut err = |r: Request, actor: &Actor| -> String {
         format!(
             "{:#}",
-            project::rename(&mut c, actor, &r, Some(&store)).unwrap_err()
+            label::rename(&mut c, actor, &r, Some(&store)).unwrap_err()
         )
     };
-    // NEW in use as a project, a label, or a doc folder.
-    assert!(err(req("old", "keep", false), &human).contains("project keep already exists"));
-    assert!(err(req("old", "x", false), &human).contains("project x already exists"));
+    // NEW in use as a label or a doc folder.
+    assert!(err(req("old", "keep", false), &human).contains("label keep is already in use"));
+    assert!(err(req("old", "x", false), &human).contains("label x is already in use"));
     assert!(err(req("old", "older", false), &human).contains("docs under older/ already exist"));
     assert!(err(req("old", "old", false), &human).contains("already has that name"));
-    assert!(err(req("nope", "new", false), &human).contains("project nope not found"));
-    assert!(err(req("old", "bad name", false), &human).contains("invalid project"));
+    assert!(err(req("nope", "new", false), &human).contains("label nope not found"));
+    assert!(err(req("old", "bad name", false), &human).contains("invalid label"));
     assert!(err(req("old", "new", false), &Actor::new("bot:b")).contains("--owner-ref"));
     let mut no_why = req("old", "new", false);
     no_why.why = " ";
@@ -315,10 +312,10 @@ fn rename_refusals_change_nothing() {
     drop(err);
 
     // A task in progress, then a live bot run.
-    let t = task(&mut c, "old", "pending", &[]);
+    let t = task(&mut c, "pending", &["old"]);
     c.execute("UPDATE tasks SET state='in_progress' WHERE id=?1", [t])
         .unwrap();
-    let e = project::rename(&mut c, &human, &req("old", "new", true), Some(&store)).unwrap_err();
+    let e = label::rename(&mut c, &human, &req("old", "new", true), Some(&store)).unwrap_err();
     assert!(format!("{e:#}").contains("1 task(s) in progress"), "{e:#}");
     c.execute("UPDATE tasks SET state='pending' WHERE id=?1", [t])
         .unwrap();
@@ -328,7 +325,7 @@ fn rename_refusals_change_nothing() {
          VALUES (1, 'a', 'fresh', 'c', 'd', 'g', ?1)",
         [NOW],
     );
-    let e = project::rename(&mut c, &human, &req("old", "new", false), Some(&store)).unwrap_err();
+    let e = label::rename(&mut c, &human, &req("old", "new", false), Some(&store)).unwrap_err();
     assert!(format!("{e:#}").contains("1 live run(s)"), "{e:#}");
 
     assert_eq!(left(&c, "new"), 0);
@@ -336,58 +333,54 @@ fn rename_refusals_change_nothing() {
     assert!(store.version("new/docs/index.md").unwrap().is_none());
 }
 
-/// The CLI and route: dry run, then the rename, as the owner.
+/// The CLI and route: dry run, then the rename, as the owner. `axe project
+/// rename` is gone.
 #[test]
 fn cli_dry_run_then_rename() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&[
-        "task",
-        "add",
-        "--project",
-        "old",
-        "--title",
-        "a",
-        "--label",
-        "old",
-    ]);
-    srv.ok(&["task", "add", "--project", "old", "--title", "b"]);
+    srv.ok(&["task", "add", "--label", "old", "--title", "a"]);
+    srv.ok(&["task", "add", "--label", "old,x", "--title", "b"]);
     let note = dir.path().join("n.md");
     std::fs::write(&note, "hi\n").unwrap();
     srv.ok(&["doc", "set", "old/docs/n.md", note.to_str().unwrap()]);
     srv.ok(&["doc", "attach", "old/docs/n.md", "label:old"]);
 
     let rename = |extra: &[&str]| {
-        let mut a = vec!["project", "rename", "old", "new", "--why", "clearer"];
+        let mut a = vec!["label", "rename", "old", "new", "--why", "clearer"];
         a.extend_from_slice(extra);
         srv.ok(&a)
     };
     let plan: Value = serde_json::from_str(&rename(&["--dry-run", "--json"])).unwrap();
     let r = &plan["renamed"];
     assert_eq!(r["dry_run"], true);
-    assert_eq!(r["tables"], json!({"tasks": 2, "tasks.labels": 1}));
+    assert_eq!(r["tables"], json!({"tasks.labels": 2}));
     assert_eq!(r["docs"]["docs"], json!(["old/docs/n.md"]));
     assert_eq!(r["docs"]["label_attachments"], 1);
     assert!(
-        srv.ok(&["task", "list", "--project", "new"])
-            .lines()
-            .count()
-            <= 1
+        srv.ok(&["task", "list", "--label", "new"]).lines().count() <= 1,
+        "nothing moved yet"
     );
 
     let out = rename(&[]);
-    assert!(out.contains("project old renamed to new"), "{out}");
-    assert!(out.contains("tasks                  2"), "{out}");
-    let listed = srv.ok(&["task", "list", "--project", "new"]);
+    assert!(out.contains("label old renamed to new"), "{out}");
+    assert!(out.contains("tasks.labels           2"), "{out}");
+    let listed = srv.ok(&["task", "list", "--label", "new"]);
     assert_eq!(listed.lines().count(), 3, "{listed}");
     assert_eq!(srv.ok(&["doc", "show", "new/docs/n.md"]), "hi\n");
     assert!(srv
         .ok(&["doc", "list", "--scope", "label:new"])
         .contains("new/docs/n.md"));
 
-    // Again: the old project is gone, the new one exists.
-    let out = srv.run(&["project", "rename", "old", "new", "--why", "w"]);
+    // Again: the old label is gone, the new one is in use.
+    let out = srv.run(&["label", "rename", "new", "x", "--why", "w"]);
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("already exists"), "{err}");
+    assert!(err.contains("already in use"), "{err}");
+    let out = srv.run(&["label", "rename", "old", "z", "--why", "w"]);
+    assert!(!out.status.success());
+    assert!(!srv
+        .run(&["project", "rename", "new", "z", "--why", "w"])
+        .status
+        .success());
 }

@@ -12,19 +12,18 @@ use axe::subscription::{self as sub, Change, EVENTS};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-/// Bot `b` on project `a`, subscribed to every task event there.
+/// Bot `b` labelled `a`, subscribed to every task event carrying it.
 fn subscriber(c: &mut Connection) {
     let who = Actor::new("test");
     let b = NewBot {
         name: "b".into(),
-        project: "a".into(),
         agent: None,
         identity: "i".into(),
         conduct: "c".into(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["a".into()],
     };
     bot::create(c, &who, &b, epoch()).unwrap();
     let all = Change {
@@ -55,7 +54,7 @@ fn http_task_writes_wake_a_subscriber() {
     let s = common::Server::start(d.path());
     let mut c = db::open(&s.db).unwrap();
     subscriber(&mut c);
-    let id = s.ok(&["task", "add", "--project", "a", "--title", "t"]);
+    let id = s.ok(&["task", "add", "--label", "a", "--title", "t"]);
     let id: i64 = id.trim().parse().unwrap();
     s.ok(&[
         "task",
@@ -80,23 +79,22 @@ fn node_operations_wake_a_subscriber() {
     subscriber(&mut c);
     let t = db::NewTask {
         agent: None,
-        project: "a",
         title: "t",
         detail: "",
         state: "pending",
     };
-    let id = db::add_task(&mut c, &Actor::new("human"), &t).unwrap();
+    let f = db::Fields {
+        labels: vec!["a".into()],
+        ..Default::default()
+    };
+    let id = db::add_task_full(&mut c, &Actor::new("human"), &t, &[], None, None, &f).unwrap();
     let reg = remote::register(&c, &json!({"id":"one","generation":""})).unwrap();
     let op = |op_id: &str, op: &str, body: Value| {
         let v = json!({"dispatcher":"one","generation":reg["generation"],
             "operation_id":op_id,"op":op,"body":body});
         remote::operation(&c, &v).unwrap()
     };
-    op(
-        "claim",
-        "claim",
-        json!({"project":"a","claim":"dispatch:c","max_runs":3}),
-    );
+    op("claim", "claim", json!({"claim":"dispatch:c","max_runs":3}));
     op(
         "block",
         "block",
@@ -113,7 +111,6 @@ fn routine_tick_wakes_a_subscriber() {
     let t = Template {
         agent: None,
         name: "R".into(),
-        project: "a".into(),
         cron: "* * * * *".into(),
         timezone: "UTC".into(),
         title: "Tick".into(),
@@ -121,7 +118,7 @@ fn routine_tick_wakes_a_subscriber() {
         workload: None,
         owner: None,
         repos: None,
-        labels: vec![],
+        labels: vec!["a".into()],
         pre_check: None,
         model: None,
         effort: None,
@@ -131,7 +128,11 @@ fn routine_tick_wakes_a_subscriber() {
     routine::save(&mut c, &Actor::new("test"), None, &t, 0).unwrap();
     assert_eq!(routine::tick(&mut c, 60).unwrap(), 1);
     let id: i64 = c
-        .query_row("SELECT id FROM tasks WHERE project='a'", [], |r| r.get(0))
+        .query_row(
+            "SELECT id FROM tasks WHERE EXISTS (SELECT 1 FROM json_each(labels) WHERE value='a')",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(wakes(&c, id), ["new"]);
 }

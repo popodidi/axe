@@ -23,7 +23,7 @@ workspace_root = "{ws}"
 log_dir = "{logs}"
 poll_seconds = 1
 
-# One pass admits every project.
+# One pass admits every owner.
 [pool]
 total = 4
 
@@ -58,25 +58,24 @@ fn run_dispatch_once(dir: &Path, db_path: &Path, cfg: &Path) {
     assert!(out.status.success(), "{out:?}");
 }
 
-/// A pending task in `project`; tasks in `b` and `c` pin `write_config`'s
-/// `bad` and `codexish` agents, the rest run on its default `good`.
-fn add(conn: &mut rusqlite::Connection, project: &str) -> i64 {
-    let agent = match project {
+/// A pending task; kinds `b` and `c` pin `write_config`'s `bad` and
+/// `codexish` agents, the rest run on its default `good`.
+fn add(conn: &mut rusqlite::Connection, kind: &str) -> i64 {
+    let agent = match kind {
         "b" => Some("bad"),
         "c" => Some("codexish"),
         _ => None,
     };
-    add_pinned(conn, project, agent)
+    add_pinned(conn, kind, agent)
 }
 
-/// A pending task in `project` pinned to `agent`.
-fn add_pinned(conn: &mut rusqlite::Connection, project: &str, agent: Option<&str>) -> i64 {
+/// A pending task pinned to `agent` (`_kind` only tells callers apart).
+fn add_pinned(conn: &mut rusqlite::Connection, _kind: &str, agent: Option<&str>) -> i64 {
     db::add_task(
         conn,
         &Actor::new("human"),
         &NewTask {
             agent,
-            project,
             title: "do it",
             detail: "Outcome: x",
             state: "pending",
@@ -173,7 +172,7 @@ fn dispatch_once_runs_agents_and_blocks_silent_exits() {
     let end: serde_json::Value = serde_json::from_str(end.body.as_deref().unwrap()).unwrap();
     assert_eq!(end["session_id"], "th-1");
 
-    // A project with no directory runs in its run workspace all the same.
+    // A task with no repos runs in its run workspace all the same.
     let t = db::get_task(&conn, missing).unwrap();
     assert_eq!(t.state, "done");
     let note = db::events(&conn, missing)
@@ -195,14 +194,7 @@ fn server_restart_preserves_unresolved_claims() {
     let path = dir.path().join("t.db");
     let mut conn = db::open(&path).unwrap();
     let id = add(&mut conn, "a");
-    db::claim(
-        &mut conn,
-        &Actor::new("dispatcher"),
-        None,
-        "dispatch:old",
-        None,
-    )
-    .unwrap();
+    db::claim(&mut conn, &Actor::new("dispatcher"), "dispatch:old", None).unwrap();
     let _srv = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
     assert_eq!(db::get_task(&conn, id).unwrap().state, "in_progress");
 }
@@ -458,7 +450,6 @@ fn task_resumes_its_one_session_across_runs() {
         &Actor::new("human"),
         &NewTask {
             agent: None,
-            project: "a",
             title: "prereq",
             detail: "",
             state: "blocked",
@@ -837,7 +828,7 @@ resource = {{ "service.namespace" = "orchid", "deployment.environment" = "prod-v
         assert_eq!(run["task_id"], id);
         assert_eq!(run["mode"], *mode);
         assert_eq!(run["agent"], "rec");
-        assert_eq!(run["project"], "a");
+        assert!(run.get("project").is_none());
         assert_eq!(run["live"], true);
         assert!(run["last_activity_at"].is_string());
         let claim = run["claim"].as_str().unwrap().to_string();
@@ -857,9 +848,11 @@ resource = {{ "service.namespace" = "orchid", "deployment.environment" = "prod-v
 
         // The child env carries per-run OTel resource attributes.
         let otel = poll("otel note", || otel_note(&srv, id, nth));
+        // The first run adds its runtime label; commas are encoded.
+        let labels = if nth == 0 { "a" } else { "a%2Cruntime:rec" };
         assert_eq!(
             otel,
-            format!("inherited=1,deployment.environment=prod-vm,service.namespace=orchid,orchid.task_id={id},orchid.project=a,orchid.agent=rec,orchid.mode={mode},orchid.run={claim}")
+            format!("inherited=1,deployment.environment=prod-vm,service.namespace=orchid,orchid.task_id={id},orchid.labels={labels},orchid.agent=rec,orchid.mode={mode},orchid.run={claim}")
         );
 
         std::fs::write(&release, "").unwrap();
@@ -1033,7 +1026,6 @@ fn dispatcher_skips_waiting_tasks_without_using_slots_or_budget() {
         &Actor::new("human"),
         &NewTask {
             agent: None,
-            project: "a",
             title: "prereq",
             detail: "",
             state: "blocked",
@@ -1045,7 +1037,6 @@ fn dispatcher_skips_waiting_tasks_without_using_slots_or_budget() {
         &Actor::new("human"),
         &NewTask {
             agent: None,
-            project: "a",
             title: "waits",
             detail: "Outcome: x",
             state: "pending",

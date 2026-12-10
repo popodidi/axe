@@ -3,16 +3,22 @@ mod common;
 use axe::db::{self, Actor, Changes, Claim, NewTask};
 use common::Server;
 
-fn add(conn: &mut rusqlite::Connection, project: &str) -> i64 {
-    db::add_task(
+fn add(conn: &mut rusqlite::Connection, label: &str) -> i64 {
+    db::add_task_full(
         conn,
         &Actor::new("ops"),
         &NewTask {
             agent: None,
-            project,
             title: "t",
             detail: "",
             state: "pending",
+        },
+        &[],
+        None,
+        None,
+        &db::Fields {
+            labels: vec![label.into()],
+            ..Default::default()
         },
     )
     .unwrap()
@@ -49,7 +55,7 @@ fn sleeping_task_is_not_claimable_until_its_wake_time() {
     let t = db::get_task(&conn, id).unwrap();
     assert!(t.sleeping() && !t.ready());
     assert_eq!(t.status, "blocked");
-    assert_eq!(db::pending_projects(&conn).unwrap(), Vec::<String>::new());
+    assert!(db::ready_heads(&conn).unwrap().is_empty());
     assert_eq!(claim(&mut conn), None);
 
     set(

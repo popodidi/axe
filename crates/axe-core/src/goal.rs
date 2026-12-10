@@ -19,10 +19,11 @@ use crate::db::{Actor, Forbidden};
 /// `bot_schedules.goal_id` column added by [`migrate`].
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS goals (
- id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, project TEXT NOT NULL,
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
  state TEXT NOT NULL CHECK (state IN ('proposed','active','paused','done','dropped')),
  intent TEXT NOT NULL DEFAULT '', deadline TEXT, budget_cost_week REAL,
- budget_attention_week INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+ budget_attention_week INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ labels TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS goal_bots (
  goal_id INTEGER NOT NULL REFERENCES goals(id), bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -84,7 +85,6 @@ pub fn migrate(tx: &Transaction) -> Result<()> {
 pub struct Goal {
     pub id: i64,
     pub name: String,
-    pub project: String,
     pub state: String,
     pub intent: String,
     pub deadline: Option<String>,
@@ -92,8 +92,8 @@ pub struct Goal {
     pub budget_attention_week: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
-    /// What the goal is about (`goals.labels`, in order); a new goal starts
-    /// with its project. Empty from servers that predate goal labels.
+    /// What the goal is about (`goals.labels`, in order). Empty from servers
+    /// that predate goal labels.
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub labels: Vec<String>,
@@ -121,7 +121,6 @@ fn from_row(r: &Row) -> rusqlite::Result<Goal> {
     Ok(Goal {
         id: r.get("id")?,
         name: r.get("name")?,
-        project: r.get("project")?,
         state: r.get("state")?,
         intent: r.get("intent")?,
         deadline: r.get("deadline")?,
@@ -451,7 +450,6 @@ fn attach(tx: &Transaction, goal: i64, bot_name: &str, at: &str) -> Result<bool>
 #[serde(deny_unknown_fields)]
 pub struct NewGoal {
     pub name: String,
-    pub project: String,
     #[serde(default)]
     pub intent: String,
     #[serde(default)]
@@ -463,7 +461,7 @@ pub struct NewGoal {
     /// Bots to attach; the proposing bot is always attached.
     #[serde(default)]
     pub bots: Vec<String>,
-    /// Labels after the project, which is always the first ([`Goal::labels`]).
+    /// What the goal is about ([`Goal::labels`]), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
 }
@@ -478,11 +476,8 @@ pub fn propose(
     now: i64,
 ) -> Result<Goal> {
     check_name(&g.name)?;
-    if g.project.trim().is_empty() {
-        bail!("project must not be empty");
-    }
     check_cap("intent", &g.intent, INTENT_CAP)?;
-    let labels = bot::project_first(&g.project, &g.labels)?;
+    let labels = crate::db::names("label", &g.labels)?;
     let deadline = g.deadline.as_deref().map(parse_deadline).transpose()?;
     let cost = g.budget_cost_week.map(check_cost).transpose()?;
     let attention = g.budget_attention_week.map(check_attention).transpose()?;
@@ -509,12 +504,11 @@ pub fn propose(
     }
     let at = ts(now);
     tx.execute(
-        "INSERT INTO goals (name, project, state, intent, deadline, budget_cost_week,
+        "INSERT INTO goals (name, state, intent, deadline, budget_cost_week,
            budget_attention_week, created_at, updated_at, labels)
-         VALUES (?1,?2,'proposed',?3,?4,?5,?6,?7,?7,?8)",
+         VALUES (?1,'proposed',?2,?3,?4,?5,?6,?6,?7)",
         params![
             g.name,
-            g.project,
             g.intent,
             deadline,
             cost,
@@ -531,7 +525,7 @@ pub fn propose(
         "proposed",
         None,
         owner,
-        &json!({"project":g.project,"deadline":deadline,"budget_cost_week":cost,
+        &json!({"deadline":deadline,"budget_cost_week":cost,
             "budget_attention_week":attention,"bots":bots,"labels":labels})
         .to_string(),
         &at,
@@ -561,8 +555,6 @@ pub struct Edit {
     pub deadline: Option<String>,
     pub budget_cost_week: Option<String>,
     pub budget_attention_week: Option<String>,
-    #[serde(default)]
-    pub project: Option<String>,
     /// Labels to add (after the ones it has) and to remove ([`Goal::labels`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub add_labels: Vec<String>,
@@ -596,19 +588,10 @@ pub fn edit(
         && e.deadline.is_none()
         && e.budget_cost_week.is_none()
         && e.budget_attention_week.is_none()
-        && e.project.is_none()
         && e.add_labels.is_empty()
         && e.remove_labels.is_empty()
     {
-        bail!(
-            "nothing to edit: give --intent-file, --deadline, a budget, --project, --label or --unlabel"
-        );
-    }
-    let project = e.project.as_deref().map(str::trim);
-    if let Some(p) = project {
-        if p.is_empty() || p.chars().any(char::is_whitespace) {
-            bail!("invalid project {p:?}");
-        }
+        bail!("nothing to edit: give --intent-file, --deadline, a budget, --label or --unlabel");
     }
     let owner = owner_ref(actor, owner, "editing a goal")?;
     if let Some(i) = &e.intent {
@@ -659,26 +642,7 @@ pub fn edit(
         event(&tx, g.id, actor, "deadline", None, owner, &body, &at)?;
         changed = true;
     }
-    let mut labels = g.labels.clone();
-    if let Some(new) = project.filter(|p| *p != g.project) {
-        tx.execute(
-            "UPDATE goals SET project=?1 WHERE id=?2",
-            params![new, g.id],
-        )?;
-        let body = format!("why: {why}\n{} -> {new}", g.project);
-        event(&tx, g.id, actor, "project", None, owner, &body, &at)?;
-        // The project's label moves with it, as a bot's.
-        if let Some(i) = labels.iter().position(|l| *l == g.project) {
-            let mut moved = labels.clone();
-            if moved.iter().any(|l| l == new) {
-                moved.remove(i);
-            } else {
-                moved[i] = new.to_string();
-            }
-            labels = set_labels(&tx, &g, actor, owner, why, &at, &labels, moved)?;
-        }
-        changed = true;
-    }
+    let labels = g.labels.clone();
     if !e.add_labels.is_empty() || !e.remove_labels.is_empty() {
         let new = bot::relabel(&labels, &e.add_labels, &e.remove_labels)?;
         if new != labels {

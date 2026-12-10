@@ -378,8 +378,9 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
             }
             finished
         }
-        // Nodes before owner admission list projects, then claim by one.
-        "pending" => json!(db::pending_projects(&tx)?),
+        // Nodes before owner admission listed projects, then claimed by one;
+        // projects are gone (v35), so such a node must upgrade.
+        "pending" => bail!("this node is older than the server: upgrade axe on it"),
         "ready" => json!(db::ready_heads(&tx)?),
         "events" => json!(db::events(&tx, task()?)?),
         "task" => json!(db::get_task(&tx, task()?)?),
@@ -387,7 +388,10 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
         "claim" => {
             let pick = match b["task"].as_i64() {
                 Some(t) => db::Pick::Task(t),
-                None => db::Pick::from(b["project"].as_str()),
+                None if b.get("project").is_some_and(|p| !p.is_null()) => {
+                    bail!("this node is older than the server: upgrade axe on it")
+                }
+                None => db::Pick::Oldest,
             };
             let result = db::claim_in(&tx, &actor, pick, claim()?, b["max_runs"].as_i64())?;
             if matches!(result, db::Claim::Claimed(_)) {
@@ -481,7 +485,6 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
                 &tx,
                 &db::NewRun {
                     task_id: t.id,
-                    project: &t.project,
                     agent: field(b, "agent")?,
                     mode: field(b, "mode")?,
                     session_id: b["session_id"].as_str(),
@@ -574,7 +577,7 @@ pub use crate::task_policy::{retry_wait, QUOTA_RETRY_SECONDS};
 pub fn read_only(op: &str) -> bool {
     matches!(
         op,
-        "pending"
+        "ready"
             | "events"
             | "task"
             | "session"

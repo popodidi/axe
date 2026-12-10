@@ -4906,7 +4906,7 @@ mod tests {
 
         fn bot(name: &str, primary: &str, backup: Option<&str>, state: &str) -> bot::Bot {
             let mut b: bot::Bot = serde_json::from_value(json!({
-                "id": 1, "name": name, "project": "p", "agent": primary, "identity": "",
+                "id": 1, "name": name, "agent": primary, "identity": "",
                 "conduct": "", "notes": "", "heartbeat_seconds": 0, "nudge_after_seconds": 0,
                 "state": state, "session_agent": null, "session_id": null, "resume_count": 0,
                 "failures": 0, "created_at": "", "updated_at": ""}))
@@ -5331,7 +5331,7 @@ mod tests {
                  svc-test     Claude 1 · no backup (paused)\n\
                  \n\
                  Tasks\n\
-                 All projects   Claude · then waits\n\
+                 All tasks   Claude · then waits\n\
                  \n\
                  ! If Claude 1 runs out, everything waits.\n\
                  \x20 Codex 1 is idle.\n\
@@ -5347,7 +5347,7 @@ mod tests {
                     button("Done", "rtdone")
                 ]]
             );
-            // Backups, a bot's model, a project route and other rules.
+            // Backups, a bot's model, a label route and other rules.
             let bots = [
                 bot("tn-cos", "claude", Some("codex-1"), "active"),
                 bot("rake-quant", "codex-1", Some("claude-1"), "active"),
@@ -5381,8 +5381,8 @@ mod tests {
                  tt-ceo       Claude 1 · no backup\n\
                  \n\
                  Tasks\n\
-                 All projects   Claude → Codex\n\
-                 tiktape        Claude · opus high · then waits\n\
+                 All tasks   Claude → Codex\n\
+                 tiktape     Claude · opus high · then waits\n\
                  + 2 more rules (by repo or workload): axe rule list\n\
                  \n\
                  To change any of this, just tell me, e.g.\n\
@@ -5394,8 +5394,8 @@ mod tests {
                 "! Claude 1 is out until Sun 05:00.",
                 "tn-cos       on Codex 1 (backup) · Claude 1 out  (this chat)",
                 "tt-ceo       waiting · Claude 1 out, no backup",
-                "All projects   on Codex (2nd) · Claude out",
-                "tiktape        waiting · Claude only",
+                "All tasks   on Codex (2nd) · Claude out",
+                "tiktape     waiting · Claude only",
                 "! If Codex 1 runs out: tn-cos, rake-quant and all tasks wait.",
             ] {
                 assert!(text.contains(line), "{line:?} in:\n{text}");
@@ -5408,7 +5408,7 @@ mod tests {
             );
             assert_eq!(
                 check(&routing_screen(&one, "tn-cos", &c)),
-                "Routing\nEverything runs on Claude 1.\nBots: tn-cos\nTasks: all projects\n\
+                "Routing\nEverything runs on Claude 1.\nBots: tn-cos\nTasks: all\n\
                  No backup possible: add a second runtime."
             );
             // The node is not reporting: no live column.

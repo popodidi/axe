@@ -4,9 +4,9 @@ import { labelsOf, matchesScope, NO_OWNER, scopeChoices, scopeOf } from "./scope
 const p = (q: string) => new URLSearchParams(q);
 
 describe("scope filters", () => {
-  it("counts the project as the first label, each label once", () => {
-    expect(labelsOf(["web", "axe", ""], "axe")).toEqual(["axe", "web"]);
-    expect(labelsOf(undefined, "")).toEqual([]);
+  it("keeps each label once, in order, dropping empty ones", () => {
+    expect(labelsOf(["web", "axe", "", "web"])).toEqual(["web", "axe"]);
+    expect(labelsOf(undefined)).toEqual([]);
   });
 
   it("matches owner (none = no owner) and label", () => {

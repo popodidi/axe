@@ -111,7 +111,7 @@ function Budgets({ goals }: { goals: AttentionStats["goals"] }) {
         <thead>
           <tr>
             <Th>Goal</Th>
-            <Th>Project</Th>
+            <Th>Labels</Th>
             <Th numeric>Spent</Th>
             <Th numeric>Weekly budget</Th>
           </tr>
@@ -120,7 +120,7 @@ function Budgets({ goals }: { goals: AttentionStats["goals"] }) {
           {goals.map((g) => (
             <tr key={g.name}>
               <Td primary>{g.name}</Td>
-              <Td>{g.project}</Td>
+              <Td>{g.labels.join(", ") || "-"}</Td>
               <Td numeric>{count(g.spent)}</Td>
               <Td numeric>{count(g.week)}</Td>
             </tr>

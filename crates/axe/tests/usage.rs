@@ -15,8 +15,8 @@ fn open() -> (tempfile::TempDir, Connection) {
 
 fn task(c: &Connection, id: i64, state: &str) {
     c.execute(
-        "INSERT INTO tasks (id, project, title, state, created_at, updated_at)
-         VALUES (?1, 'p', 't', ?2, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')",
+        "INSERT INTO tasks (id, title, state, created_at, updated_at, labels)
+         VALUES (?1, 't', ?2, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', '[\"p\"]')",
         params![id, state],
     )
     .unwrap();
@@ -24,9 +24,9 @@ fn task(c: &Connection, id: i64, state: &str) {
 
 fn run(c: &Connection, id: i64, task: i64, ended: Option<&str>, log: &str) {
     c.execute(
-        "INSERT INTO runs (id, task_id, project, agent, mode, session_id, claim, started_at,
+        "INSERT INTO runs (id, task_id, agent, mode, session_id, claim, started_at,
            ended_at, log_path)
-         VALUES (?1, ?2, 'p', 'claude', ?3, 's', 'c', ?4, ?5, ?6)",
+         VALUES (?1, ?2, 'claude', ?3, 's', 'c', ?4, ?5, ?6)",
         params![
             id,
             task,
@@ -43,9 +43,9 @@ const ENDED: Option<&str> = Some("2026-11-02T00:00:00Z");
 
 fn bot(c: &Connection, run_id: i64) {
     c.execute(
-        "INSERT OR IGNORE INTO bots (id, name, project, agent, identity, conduct, notes,
+        "INSERT OR IGNORE INTO bots (id, name, agent, identity, conduct, notes,
            heartbeat_seconds, nudge_after_seconds, state, created_at, updated_at)
-         VALUES (1, 'axe', 'p', 'claude', '', '', '', 14400, 600, 'active',
+         VALUES (1, 'axe', 'claude', '', '', '', 14400, 600, 'active',
            '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')",
         [],
     )
@@ -675,7 +675,6 @@ fn finish_records_usage_and_a_bad_payload_never_fails_the_run() {
             &db::Actor::new("human"),
             &db::NewTask {
                 agent: None,
-                project: "p",
                 title: "t",
                 detail: "",
                 state: "pending",
@@ -690,7 +689,7 @@ fn finish_records_usage_and_a_bad_payload_never_fails_the_run() {
         let claimed = request(
             &format!("claim{task}"),
             "claim",
-            json!({"project":"p","claim":claim,"max_runs":3}),
+            json!({"task":task,"claim":claim,"max_runs":3}),
         );
         remote::operation(&c, &claimed).unwrap();
         let prepared = request(
@@ -779,18 +778,13 @@ fn cli_backfill_reports_coverage_and_is_idempotent() {
 
 const DAY0: i64 = 1_793_491_200; // 2026-11-01T00:00:00Z
 
-fn cost_run(c: &Connection, id: i64, task: i64, project: &str, agent: &str, day: i64) {
+/// A task run; `_label` is its task's (the task carries it).
+fn cost_run(c: &Connection, id: i64, task: i64, _label: &str, agent: &str, day: i64) {
     c.execute(
-        "INSERT INTO runs (id, task_id, project, agent, mode, session_id, claim, started_at,
+        "INSERT INTO runs (id, task_id, agent, mode, session_id, claim, started_at,
            ended_at, log_path)
-         VALUES (?1, ?2, ?3, ?4, 'fresh', 's', 'c', '2026-11-01T00:00:00Z', ?5, 'x')",
-        params![
-            id,
-            task,
-            project,
-            agent,
-            format!("2026-11-{:02}T12:00:00Z", day + 1)
-        ],
+         VALUES (?1, ?2, ?3, 'fresh', 's', 'c', '2026-11-01T00:00:00Z', ?4, 'x')",
+        params![id, task, agent, format!("2026-11-{:02}T12:00:00Z", day + 1)],
     )
     .unwrap();
 }
@@ -812,7 +806,7 @@ fn cost_fixture(c: &Connection) {
     task(c, 2, "escalated");
     task(c, 3, "done");
     c.execute(
-        "UPDATE tasks SET project = CASE id WHEN 2 THEN 'beta' ELSE 'alpha' END",
+        "UPDATE tasks SET labels = CASE id WHEN 2 THEN '[\"beta\"]' ELSE '[\"alpha\"]' END",
         [],
     )
     .unwrap();
@@ -836,9 +830,9 @@ fn cost_fixture(c: &Connection) {
     )
     .unwrap();
     c.execute(
-        "INSERT INTO bots (id, name, project, agent, identity, conduct, notes,
+        "INSERT INTO bots (id, name, agent, identity, conduct, notes,
            heartbeat_seconds, nudge_after_seconds, state, created_at, updated_at, labels)
-         VALUES (1, 'axe', 'ops', 'claude', '', '', '', 14400, 600, 'active', 'd', 'd', '[\"ops\"]')",
+         VALUES (1, 'axe', 'claude', '', '', '', 14400, 600, 'active', 'd', 'd', '[\"ops\"]')",
         [],
     )
     .unwrap();
@@ -1826,16 +1820,16 @@ fn pi_runs_are_per_run_and_name_their_provider_model() {
 #[test]
 fn a_label_breakdown_counts_tasks_per_label_and_mixed_bots_once() {
     let (_d, c) = open();
-    for (id, project, labels) in [
-        (1, "truenorth", "[]"),
-        (2, "trading", "[]"),
-        (3, "truenorth", "[\"truenorth\",\"infra\"]"),
+    for (id, labels) in [
+        (1, "[\"truenorth\"]"),
+        (2, "[\"trading\"]"),
+        (3, "[\"truenorth\",\"infra\"]"),
     ] {
         c.execute(
-            "INSERT INTO tasks (id, project, title, state, created_at, updated_at, owner, labels)
-             VALUES (?1, ?2, 't', 'done', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z',
-               'bot:cos', ?3)",
-            params![id, project, labels],
+            "INSERT INTO tasks (id, title, state, created_at, updated_at, owner, labels)
+             VALUES (?1, 't', 'done', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z',
+               'bot:cos', ?2)",
+            params![id, labels],
         )
         .unwrap();
     }
@@ -1845,9 +1839,9 @@ fn a_label_breakdown_counts_tasks_per_label_and_mixed_bots_once() {
         (3, "bare", "[]"),
     ] {
         c.execute(
-            "INSERT INTO bots (id, name, project, agent, identity, conduct, notes,
+            "INSERT INTO bots (id, name, agent, identity, conduct, notes,
                heartbeat_seconds, nudge_after_seconds, state, created_at, updated_at, labels)
-             VALUES (?1, ?2, 'p', 'claude', '', '', '', 14400, 600, 'active', 'd', 'd', ?3)",
+             VALUES (?1, ?2, 'claude', '', '', '', 14400, 600, 'active', 'd', 'd', ?3)",
             params![id, name, labels],
         )
         .unwrap();

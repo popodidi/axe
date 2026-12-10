@@ -32,13 +32,14 @@ fn state_parser() -> PossibleValuesParser {
 }
 
 #[derive(Subcommand)]
-enum ProjectCmd {
-    /// Rename a project (an owner decision) in one transaction: its tasks,
-    /// runs, bots, subscriptions, feed, goals, routines and their
-    /// occurrences, the label (tasks, routines, rules), and in the doc store
-    /// its `NAME/` docs, the attachments of paths under them and the
-    /// `label:NAME` scope. Refused when NEW_NAME is in use, a task of NAME is
-    /// in progress or a run is live. The old name is not kept as an alias
+enum LabelCmd {
+    /// Rename a label (an owner decision) in one transaction: in the label
+    /// lists of tasks, bots, goals, services, routines and their
+    /// occurrences and the bot feed, label subscriptions, selection rules,
+    /// and in the doc store its `NAME/` docs, the attachments of paths under
+    /// them and the `label:NAME` scope. Refused when NEW_NAME is in use, a
+    /// task carrying NAME is in progress or a run is live. The old name is
+    /// not kept as an alias
     Rename {
         name: String,
         new_name: String,
@@ -130,12 +131,12 @@ enum Cmd {
         #[command(subcommand)]
         command: UsageCmd,
     },
-    /// Delivery statistics for a project (JSON)
+    /// Delivery statistics for the tasks carrying a label (JSON)
     ///
     /// Interventions per verified shipped task, escalations by class, throughput, reopens, effort and backlog aging
     Stats {
-        #[arg(long)]
-        project: String,
+        #[arg(long, alias = "project")]
+        label: String,
         /// RFC3339 or an age such as 14d, 12h
         #[arg(long, default_value = "14d")]
         since: String,
@@ -247,10 +248,10 @@ enum Cmd {
     },
     /// Download a consistent server-side snapshot of the database to a new file
     Backup { to: PathBuf },
-    /// Projects: rename one everywhere at once
-    Project {
+    /// Labels: rename one everywhere at once
+    Label {
         #[command(subcommand)]
-        command: ProjectCmd,
+        command: LabelCmd,
     },
     /// Content-addressed files, shared through signed, expiring links
     ///
@@ -378,7 +379,7 @@ enum WorkspaceCmd {
 pub(crate) enum TaskCmd {
     /// Create a task; prints its id
     Add {
-        /// Runtime (or agent) for fresh sessions, overriding project rules
+        /// Runtime (or agent) for fresh sessions, overriding selection rules
         /// and --use; --use still sets its model and effort
         #[arg(long)]
         agent: Option<String>,
@@ -387,8 +388,6 @@ pub(crate) enum TaskCmd {
         /// rule's entries as fallbacks
         #[arg(long = "use", value_name = "HARNESS[:MODEL[:EFFORT]]", help = use_help())]
         uses: Vec<String>,
-        #[arg(long)]
-        project: String,
         #[arg(long)]
         title: String,
         /// Kind of work, so statistics compare like with like
@@ -420,8 +419,10 @@ pub(crate) enum TaskCmd {
         /// A run workspace with no repos (the same as omitting --repo)
         #[arg(long)]
         no_repos: bool,
-        /// Free-form labels (repeat or comma-separate)
-        #[arg(long, value_delimiter = ',')]
+        /// What the task is about (repeat or comma-separate): docs attached
+        /// to `label:<l>`, selection rules and subscriptions match them
+        /// (`--project`: an old name, kept as an alias)
+        #[arg(long, value_delimiter = ',', alias = "project")]
         label: Vec<String>,
     },
     /// List tasks (done hidden unless --all or --state done)
@@ -430,11 +431,9 @@ pub(crate) enum TaskCmd {
     List {
         #[arg(long, value_parser = state_parser())]
         state: Option<String>,
-        #[arg(long)]
-        project: Option<String>,
-        /// Tasks with this label (the project counts as a label); repeat
-        /// or comma-separate for tasks with every one
-        #[arg(long, value_delimiter = ',')]
+        /// Tasks with this label; repeat or comma-separate for tasks with
+        /// every one
+        #[arg(long, value_delimiter = ',', alias = "project")]
         label: Vec<String>,
         #[arg(long)]
         owner: Option<String>,
@@ -640,8 +639,6 @@ pub(crate) enum TaskCmd {
     },
     /// Claim the oldest ready task; exits 1 if none
     Claim {
-        #[arg(long)]
-        project: Option<String>,
         #[arg(long)]
         by: String,
     },
@@ -1159,14 +1156,17 @@ fn print_table(tasks: &[db::Task]) {
         .map(|t| {
             [
                 t.id.to_string(),
-                t.project.clone(),
+                match t.labels.is_empty() {
+                    true => "-".into(),
+                    false => t.labels.join(","),
+                },
                 dispatch::status_label(t),
                 t.runs.to_string(),
                 t.title.clone(),
             ]
         })
         .collect();
-    let header = ["ID", "PROJECT", "STATE", "RUNS", "TITLE"].map(String::from);
+    let header = ["ID", "LABELS", "STATE", "RUNS", "TITLE"].map(String::from);
     let mut widths = [0usize; 4];
     for r in std::iter::once(&header).chain(&rows) {
         for (w, c) in widths.iter_mut().zip(r.iter()) {
@@ -1894,8 +1894,8 @@ enum RuleCmd {
     /// Add a rule, e.g. `--match workload=prod-bug --use claude-code:opus:high
     /// --use codex::high`, or `--default --use claude-code`
     Add {
-        /// KEY=VALUE, repeatable; keys: workload, repo, goal, label (the
-        /// project counts as a label), bot (a bot's runs), owner
+        /// KEY=VALUE, repeatable; keys: workload, repo, goal, label, bot (a
+        /// bot's runs), owner
         #[arg(
             long = "match",
             value_name = "KEY=VALUE",
@@ -1923,7 +1923,7 @@ enum RuleCmd {
     },
     /// Remove a rule
     Rm { id: i64 },
-    /// The runtime config a task or bot resolves to (default -> project
+    /// The runtime config a task or bot resolves to (default -> label
     /// rule -> bot -> use layer -> task pin), before runtime health
     Explain {
         #[arg(long, conflicts_with = "bot", required_unless_present = "bot")]
@@ -2694,8 +2694,8 @@ enum RoutineCmd {
         /// Only routines whose tasks have this owner (bot:<name> or a person)
         #[arg(long)]
         owner: Option<String>,
-        /// Only routines whose tasks have this label (the project counts as
-        /// one); repeat or comma-separate for every one
+        /// Only routines whose tasks have this label; repeat or
+        /// comma-separate for every one
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
         /// Only routines whose tasks work in this repo
@@ -2704,8 +2704,8 @@ enum RoutineCmd {
     },
     /// One routine: its template, schedule and state
     Show { id: i64 },
-    /// Create a routine from a complete JSON template. Fields: name,
-    /// project, cron, timezone (default UTC), title, detail, and optionally
+    /// Create a routine from a complete JSON template. Fields: name, cron,
+    /// timezone (default UTC), title, detail, and optionally
     /// agent, workload, owner, repos and labels. owner, repos and labels set
     /// each created task as `axe task add --owner/--repo/--label` do: repos omitted
     /// or [] is a run workspace with no repos. Cost
@@ -2770,14 +2770,13 @@ enum NotesCmd {
 
 #[derive(Subcommand)]
 enum BotCmd {
-    /// Create a bot from JSON: name, project, agent (default claude), identity,
-    /// conduct, notes, nudge_after (default 10m), labels (after the project,
-    /// which is always the first)
+    /// Create a bot from JSON: name, agent (default claude), identity,
+    /// conduct, notes, nudge_after (default 10m), labels (what it works on:
+    /// its runs get the docs attached to each)
     Add {
         #[arg(long)]
         file: PathBuf,
-        /// Labels after the project, which is always the first (repeat or
-        /// comma-separate)
+        /// Labels after the file's (repeat or comma-separate)
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
     },
@@ -2806,7 +2805,7 @@ enum BotCmd {
         #[arg(long, conflicts_with = "json")]
         notes: bool,
     },
-    /// Change identity, conduct, notes, nudge, repos, labels, project, retro,
+    /// Change identity, conduct, notes, nudge, repos, labels, retro,
     /// rotation or runtime; each change is recorded with --why
     Set {
         #[arg(env = "AXE_BOT")]
@@ -2824,10 +2823,6 @@ enum BotCmd {
         /// primary once that is healthy. `none` clears it.
         #[arg(long)]
         backup: Option<String>,
-        /// Move the bot to another project (existing subscriptions keep
-        /// theirs; its label moves with it)
-        #[arg(long)]
-        project: Option<String>,
         /// Add labels (repeat or comma-separate): its runs get the docs
         /// attached to each, an earlier label first
         #[arg(long, value_delimiter = ',')]
@@ -2986,20 +2981,15 @@ enum BotCmd {
     Subscribe {
         #[arg(env = "AXE_BOT")]
         name: String,
-        /// Label to follow: tasks, routines and services carrying it (a
-        /// task's project counts as a label; default: the bot's own project)
-        #[arg(long, conflicts_with_all = ["project", "all", "all_projects", "service", "all_services", "routine", "all_routines"])]
+        /// Label to follow: tasks, routines and services carrying it
+        /// (default: the bot's first label; `--project`: its old name)
+        #[arg(long, alias = "project", conflicts_with_all = ["all", "service", "all_services", "routine", "all_routines"])]
         label: Option<String>,
-        /// Deprecated: same as --label
-        #[arg(long, conflicts_with_all = ["all", "all_projects", "service", "all_services", "routine", "all_routines"])]
-        project: Option<String>,
         /// Follow everything: every task, and every routine and service for
-        /// the routine and service events in --wake
-        #[arg(long, conflicts_with_all = ["all_projects", "service", "all_services", "routine", "all_routines"])]
+        /// the routine and service events in --wake (`--all-projects`: its
+        /// old name)
+        #[arg(long, alias = "all-projects", conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
         all: bool,
-        /// Deprecated: same as --all
-        #[arg(long, conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
-        all_projects: bool,
         /// A service's events instead: its NAME (BOT/NAME also names a bot's own).
         /// Events: started, stopped, failed, crash_loop, run_finished
         /// (default failed,crash_loop)
@@ -3038,18 +3028,14 @@ enum BotCmd {
     Unsubscribe {
         #[arg(env = "AXE_BOT")]
         name: String,
-        /// Label to stop following (default: the bot's own project)
-        #[arg(long, conflicts_with_all = ["project", "all", "all_projects", "service", "all_services", "routine", "all_routines"])]
+        /// Label to stop following (default: the bot's first label;
+        /// `--project`: its old name)
+        #[arg(long, alias = "project", conflicts_with_all = ["all", "service", "all_services", "routine", "all_routines"])]
         label: Option<String>,
-        /// Deprecated: same as --label
-        #[arg(long, conflicts_with_all = ["all", "all_projects", "service", "all_services", "routine", "all_routines"])]
-        project: Option<String>,
-        /// Remove the subscription to everything (--all)
-        #[arg(long, conflicts_with_all = ["all_projects", "service", "all_services", "routine", "all_routines"])]
+        /// Remove the subscription to everything (--all; `--all-projects`:
+        /// its old name)
+        #[arg(long, alias = "all-projects", conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
         all: bool,
-        /// Deprecated: same as --all
-        #[arg(long, conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
-        all_projects: bool,
         /// Remove a service subscription: NAME (or BOT/NAME)
         #[arg(long, conflicts_with_all = ["all_services", "routine", "all_routines"])]
         service: Option<String>,
@@ -3225,7 +3211,7 @@ enum AdmissionCmd {
         json: bool,
     },
     /// Admit no new task sessions for a short window (default and most 30
-    /// min; --long with a --reason for up to 24 h). It stops every project's
+    /// min; --long with a --reason for up to 24 h). It stops every owner's
     /// queue: to restart when idle, wait for idle without a hold and hold only
     /// for the final drain. Running sessions continue and bot runs are
     /// unaffected. The server has the node write it: a file on the node host
@@ -3485,8 +3471,8 @@ enum AskCmd {
         /// RFC3339 or an age; default now
         #[arg(long)]
         until: Option<String>,
-        /// Only asks about this label: a task carrying it (its project
-        /// counts), a card from a bot carrying it (`--project`: its old name)
+        /// Only asks about this label: a task carrying it, a card from a bot
+        /// carrying it (`--project`: its old name)
         #[arg(long, alias = "project")]
         label: Option<String>,
         #[arg(long)]
@@ -3572,7 +3558,7 @@ enum AskCmd {
 
 #[derive(Subcommand)]
 enum GoalCmd {
-    /// Propose a goal from JSON: name, project, intent, deadline,
+    /// Propose a goal from JSON: name, intent, deadline,
     /// budget_cost_week, budget_attention_week, bots, labels. The proposing
     /// bot ($AXE_BOT) is attached
     Add {
@@ -3581,8 +3567,7 @@ enum GoalCmd {
         /// Owner decision this rests on, needed to attach another bot
         #[arg(long)]
         owner_ref: Option<String>,
-        /// Labels after the project, which is always the first (repeat or
-        /// comma-separate)
+        /// Labels after the file's (repeat or comma-separate)
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
     },
@@ -3616,13 +3601,10 @@ enum GoalCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Change intent, deadline, budget, project or labels (an owner
-    /// decision); "none" clears a value
+    /// Change intent, deadline, budget or labels (an owner decision);
+    /// "none" clears a value
     Set {
         name: String,
-        /// Move the goal to another project (its label moves with it)
-        #[arg(long)]
-        project: Option<String>,
         /// Add labels (repeat or comma-separate)
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
@@ -3731,9 +3713,8 @@ enum GoalCmd {
 }
 
 fn format_goal_line(g: &crate::goal::Goal) -> String {
-    let mut s = format!("{}  {}  {}", g.name, g.state, g.project);
-    // Labels other than just the project.
-    if !g.labels.is_empty() && g.labels != [g.project.clone()] {
+    let mut s = format!("{}  {}", g.name, g.state);
+    if !g.labels.is_empty() {
         s.push_str(&format!("  labels={}", g.labels.join(",")));
     }
     s.push_str(&format!(
@@ -3987,8 +3968,7 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
             owner_ref,
             label,
         } => {
-            let mut goal: crate::goal::NewGoal = serde_json::from_str(&read_file(file)?)
-                .with_context(|| format!("parse {}", file.display()))?;
+            let mut goal: crate::goal::NewGoal = folded_file(file)?;
             goal.labels.extend(label.iter().cloned());
             let g: Goal = c.send(
                 "POST",
@@ -4101,7 +4081,6 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
         }
         GoalCmd::Set {
             name,
-            project,
             label,
             unlabel,
             intent_file,
@@ -4118,14 +4097,9 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
                 json!({"intent": intent, "deadline": deadline,
                     "budget_cost_week": budget_cost_week,
                     "budget_attention_week": budget_attention_week,
-                    "project": project, "add_labels": label, "remove_labels": unlabel,
+                    "add_labels": label, "remove_labels": unlabel,
                     "why": why, "owner_ref": owner_ref}),
             )?;
-            if let Some(p) = project {
-                if g.project != p.trim() {
-                    anyhow::bail!("the server did not move the goal; it predates goal projects");
-                }
-            }
             // A server from before goal labels ignores the fields.
             if label.iter().any(|l| !g.labels.contains(l))
                 || unlabel
@@ -5092,6 +5066,15 @@ fn run_schedule(c: &Client, bot: &str, command: &ScheduleCmd) -> Result<()> {
     Ok(())
 }
 
+/// A JSON file written for `axe bot add` or `axe goal add`: a `project` key
+/// (files written before v35) joins its labels ([`crate::db::fold_project`]).
+fn folded_file<T: serde::de::DeserializeOwned>(file: &PathBuf) -> Result<T> {
+    let mut v: Value = serde_json::from_str(&read_file(file)?)
+        .with_context(|| format!("parse {}", file.display()))?;
+    crate::db::fold_project(&mut v);
+    serde_json::from_value(v).with_context(|| format!("parse {}", file.display()))
+}
+
 fn format_bot(b: &crate::bot::Bot) -> String {
     let state = if b.attention {
         format!(
@@ -5102,9 +5085,8 @@ fn format_bot(b: &crate::bot::Bot) -> String {
         b.state.clone()
     };
     format!(
-        "name: {}\nproject: {}\nlabels: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nsession: {}\nlive_run: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}",
+        "name: {}\nlabels: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nsession: {}\nlive_run: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}",
         b.name,
-        b.project,
         if b.labels.is_empty() {
             "-".into()
         } else {
@@ -5147,8 +5129,8 @@ fn format_subscription(s: &crate::subscription::Subscription) -> String {
     };
     if s.task.is_some() {
         return format!(
-            "{}\twatch\twake={}\tbatch={}s",
-            s.project,
+            "#{}\twatch\twake={}\tbatch={}s",
+            s.target_id,
             join(&s.wake),
             s.batch_seconds
         );
@@ -5173,7 +5155,7 @@ fn format_subscription(s: &crate::subscription::Subscription) -> String {
     };
     format!(
         "{}\twake={}{owned}\tride={}\tbatch={}s",
-        s.project,
+        s.target_id,
         join(&s.wake),
         join(&s.ride),
         s.batch_seconds
@@ -5266,8 +5248,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
     use crate::subscription::Subscription;
     match command {
         BotCmd::Add { file, label } => {
-            let mut b: crate::bot::NewBot = serde_json::from_str(&read_file(file)?)
-                .with_context(|| format!("parse {}", file.display()))?;
+            let mut b: crate::bot::NewBot = folded_file(file)?;
             b.labels.extend(label.iter().cloned());
             let bot: Bot = c.send("POST", "/api/bots", json!({ "bot": b }))?;
             println!("{}", bot.name);
@@ -5296,7 +5277,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             }
             println!(
                 "{:<20} {:<12} {:<8} {:<8} {:<6} {:<6} NEXT_WAKE",
-                "NAME", "PROJECT", "AGENT", "STATE", "LIVE", "QUEUED"
+                "NAME", "LABELS", "AGENT", "STATE", "LIVE", "QUEUED"
             );
             for b in bots {
                 let state = if b["archived"] == true {
@@ -5309,7 +5290,14 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 println!(
                     "{:<20} {:<12} {:<8} {:<8} {:<6} {:<6} {}",
                     b["name"].as_str().unwrap_or("?"),
-                    b["project"].as_str().unwrap_or("?"),
+                    match b["labels"].as_array().filter(|l| !l.is_empty()) {
+                        Some(l) => l
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(","),
+                        None => "-".into(),
+                    },
                     b["agent"].as_str().unwrap_or("?"),
                     state,
                     b["live_run"].as_i64().map_or("-".into(), |r| r.to_string()),
@@ -5387,7 +5375,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             notes_file,
             agent,
             backup,
-            project,
             label,
             unlabel,
             identity_file,
@@ -5426,7 +5413,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 )?;
                 let other = agent.is_some()
                     || backup.is_some()
-                    || project.is_some()
                     || identity_file.is_some()
                     || conduct_file.is_some()
                     || nudge_after.is_some()
@@ -5443,7 +5429,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 "PATCH",
                 &format!("/api/bots/{name}"),
                 json!({"identity":read(identity_file)?,"conduct":read(conduct_file)?,
-                    "nudge_after":nudge_after,"repos":repos,"project":project,
+                    "nudge_after":nudge_after,"repos":repos,
                     "add_labels":label,"remove_labels":unlabel,
                     "retro":retro_edit,"owner_ref":owner_ref,"rotation":rotation_edit,
                     "agent":agent,"backup":backup,"why":why}),
@@ -5487,11 +5473,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 anyhow::bail!(
                     "the server did not apply the retro change; it predates per-bot retros"
                 );
-            }
-            if let Some(p) = project {
-                if b.project != p.trim() {
-                    anyhow::bail!("the server did not move the bot; it predates bot projects");
-                }
             }
             // A server from before bot labels ignores the fields.
             if label.iter().any(|l| !b.labels.contains(l))
@@ -5627,9 +5608,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
         BotCmd::Subscribe {
             name,
             label,
-            project,
             all,
-            all_projects,
             service,
             all_services,
             routine,
@@ -5658,8 +5637,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 body["service"] = json!(service);
                 body["routine"] = json!(routine);
             } else {
-                body["label"] = json!(label.as_ref().or(project.as_ref()));
-                body["all"] = json!(*all || *all_projects);
+                body["label"] = json!(label);
+                body["all"] = json!(*all);
                 body["ride"] = json!(event_list(ride));
                 body["owned"] = json!(event_list(owned_wake));
             }
@@ -5670,9 +5649,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
         BotCmd::Unsubscribe {
             name,
             label,
-            project,
             all,
-            all_projects,
             service,
             all_services,
             routine,
@@ -5682,8 +5659,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             let _: Value = c.send(
                 "POST",
                 &format!("/api/bots/{name}/subscriptions/remove"),
-                json!({"label": label.as_ref().or(project.as_ref()),
-                    "all": *all || *all_projects,
+                json!({"label": label,
+                    "all": *all,
                     "service": all_or(service, *all_services),
                     "routine": all_or(routine, *all_routines), "why": why}),
             )?;
@@ -5867,17 +5844,17 @@ fn print_archive(action: &str, r: &crate::bot_archive::Change) {
     }
 }
 
-/// `axe project rename` output: rows per table, then the doc store part.
-fn print_project_rename(r: &Value) {
+/// `axe label rename` output: rows per table, then the doc store part.
+fn print_label_rename(r: &Value) {
     let m = &r["renamed"];
     let (from, to) = (
         m["from"].as_str().unwrap_or_default(),
         m["to"].as_str().unwrap_or_default(),
     );
     if m["dry_run"].as_bool().unwrap_or(false) {
-        println!("dry run: project {from} -> {to} would move:");
+        println!("dry run: label {from} -> {to} would move:");
     } else {
-        println!("project {from} renamed to {to}:");
+        println!("label {from} renamed to {to}:");
     }
     for (table, n) in m["tables"].as_object().into_iter().flatten() {
         println!("  {table:<22} {n}");
@@ -5938,7 +5915,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "web",
             "usage",
             "stats",
-            "project",
+            "label",
             "skill",
             "upgrade",
         ],
@@ -6505,8 +6482,9 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 }
                 RoutineCmd::Show { id } => c.get(&format!("/api/routines/{id}"), &[])?,
                 RoutineCmd::Add { file, uses } | RoutineCmd::Set { file, uses, .. } => {
-                    let mut template: crate::routine::Template =
-                        serde_json::from_slice(&std::fs::read(file)?)?;
+                    let mut template = crate::routine::parse_template(serde_json::from_slice(
+                        &std::fs::read(file)?,
+                    )?)?;
                     if let Some(u) = use_arg(uses, false)? {
                         template.uses = Some(u);
                     }
@@ -6632,13 +6610,13 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             }
             println!("first task, with the stub agent (no model):");
             println!("  axe server &");
-            println!("  axe task add --project demo --title \"first task\" --agent stub");
+            println!("  axe task add --label demo --title \"first task\" --agent stub");
             println!("  axe node --once");
             println!("  axe task list --all");
         }
-        Cmd::Project {
+        Cmd::Label {
             command:
-                ProjectCmd::Rename {
+                LabelCmd::Rename {
                     name,
                     new_name,
                     why,
@@ -6649,13 +6627,13 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         } => {
             let r: Value = client().send(
                 "POST",
-                &format!("/api/projects/{name}/rename"),
+                &format!("/api/labels/{name}/rename"),
                 json!({"to": new_name, "why": why, "owner_ref": owner_ref, "dry_run": dry_run}),
             )?;
             if *json {
                 println!("{}", serde_json::to_string_pretty(&r)?);
             } else {
-                print_project_rename(&r);
+                print_label_rename(&r);
             }
             for w in r["warnings"].as_array().into_iter().flatten() {
                 eprintln!("warning: {}", w.as_str().unwrap_or_default());
@@ -6831,14 +6809,14 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Usage { command } => run_usage(&client(), command)?,
         Cmd::Skill { .. } | Cmd::Upgrade { .. } => unreachable!("handled in run"),
         Cmd::Stats {
-            project,
+            label,
             since,
             until,
             workload,
             origin,
         } => {
             let mut q = vec![
-                ("project", project.as_str()),
+                ("label", label.as_str()),
                 ("since", since.as_str()),
                 ("until", until.as_str()),
             ];
@@ -6890,7 +6868,6 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
         TaskCmd::Add {
             agent,
             uses,
-            project,
             title,
             detail,
             detail_file,
@@ -6906,7 +6883,6 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             let detail = detail_arg(detail.clone(), detail_file.clone())?.unwrap_or_default();
             let repos = (*no_repos || !repo.is_empty()).then_some(repo);
             let mut body = json!({
-                    "project": project,
                     "title": title,
                     "detail": detail,
                     "state": state,
@@ -6948,7 +6924,6 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
         }
         TaskCmd::List {
             state,
-            project,
             label,
             owner,
             repo,
@@ -6960,7 +6935,6 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             let mut q: Vec<(&str, &str)> = Vec::new();
             for (k, v) in [
                 ("state", state),
-                ("project", project),
                 ("label", &label),
                 ("owner", owner),
                 ("repo", repo),
@@ -7145,12 +7119,8 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
                 json!({ "sha": sha, "scope": scope, "note": note }),
             )?;
         }
-        TaskCmd::Claim { project, by } => {
-            let v: Value = client().send(
-                "POST",
-                "/api/claim",
-                json!({ "project": project, "by": by }),
-            )?;
+        TaskCmd::Claim { by } => {
+            let v: Value = client().send("POST", "/api/claim", json!({ "by": by }))?;
             match v["task"]["id"].as_i64() {
                 Some(id) => println!("{id}"),
                 None => std::process::exit(1),
@@ -7251,21 +7221,11 @@ mod tests {
     /// One sample invocation per task verb, as written after `axe task`.
     const TASK_CASES: &[&[&str]] = &[
         &[
-            "add",
-            "--project",
-            "p",
-            "--title",
-            "t",
-            "--repo",
-            "a,b",
-            "--label",
-            "x",
-            "--owner",
-            "bot:o",
+            "add", "--title", "t", "--repo", "a,b", "--label", "x", "--owner", "bot:o",
         ],
         &[
             "add",
-            "--project",
+            "--label",
             "p",
             "--title",
             "t",
@@ -7278,17 +7238,7 @@ mod tests {
             "--no-repos",
         ],
         &[
-            "list",
-            "--state",
-            "pending",
-            "--project",
-            "p",
-            "--label",
-            "l",
-            "--owner",
-            "o",
-            "--all",
-            "--json",
+            "list", "--state", "pending", "--label", "l", "--owner", "o", "--all", "--json",
         ],
         &["show", "7", "--json"],
         &["inbox", "7", "--hook", "post-tool"],
@@ -7342,7 +7292,7 @@ mod tests {
         &["protect", "7", "--note", "merge"],
         &["protect", "7", "--clear"],
         &["abort", "7", "--run", "3", "--timeout", "5"],
-        &["claim", "--project", "p", "--by", "me"],
+        &["claim", "--by", "me"],
     ];
 
     fn parse(args: &[&str]) -> Result<Cmd, clap::Error> {
@@ -7367,7 +7317,7 @@ mod tests {
         for bad in [
             &["task", "show"][..],
             &["task", "wait", "7", "--note", "n"],
-            &["task", "add", "--project", "p"],
+            &["task", "add", "--label", "p"],
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }

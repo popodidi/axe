@@ -258,11 +258,10 @@ describe("bot model", () => {
     );
   });
   it("maps bot runs to RunList runs", () => {
-    const r = asRun(run(9, t(0), t(0, 1), { session_id: "abc" }), { project: "tundra-desk" });
+    const r = asRun(run(9, t(0), t(0, 1), { session_id: "abc" }));
     expect(r.task_id).toBe(0);
-    expect(r.project).toBe("tundra-desk");
     expect(r.log_path).toBe("/logs/bot-9.log");
-    expect(asRun(run(2, t(0), t(0, 1), { stop_reason: "stop" }), { project: "p" }).current_activity).toBe("Ended: stop");
+    expect(asRun(run(2, t(0), t(0, 1), { stop_reason: "stop" })).current_activity).toBe("Ended: stop");
   });
   it("profile history keeps one field, newest first", () => {
     const e = (id: number, kind: string) => ({ id, at: t(0, id), actor: "human", session: null, kind, body: "why: x" });

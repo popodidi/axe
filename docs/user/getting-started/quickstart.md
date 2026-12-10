@@ -70,7 +70,7 @@ Queue a task now: it shows on the portal's **Tasks** board and waits for a
 runtime.
 
 ```sh
-axe task add --project demo --title "Write hello.md with one line about axe"   # prints the task id
+axe task add --label demo --title "Write hello.md with one line about axe"   # prints the task id
 ```
 
 A runtime is a coding-agent CLI and its login, kept in the node's registry
@@ -100,7 +100,7 @@ A [bot](../primitives/bot.md) is an agent that stays: one resumed session,
 woken by your messages, schedules and task events, that turns requests into
 tasks and reports back. Its runs need a runtime (section 5).
 
-In the portal: **Bots** → **New bot**: a name, a project and a runtime. It
+In the portal: **Bots** → **New bot**: a name, a runtime and optionally a label. It
 opens on its **Settings** tab. To chat with it from your phone, connect
 Telegram there:
 
@@ -116,7 +116,7 @@ portal](../guides/bots-from-the-portal.md), [Telegram](../guides/telegram.md).
 From the terminal:
 
 ```sh
-echo '{"name": "ops", "project": "demo"}' > bot.json
+echo '{"name": "ops", "labels": ["demo"]}' > bot.json
 axe bot add --file bot.json
 axe bot wake ops --now --note "Queue a task: write a two-line poem about queues to poem.md. Follow it to done."
 axe bot channel telegram connect ops   # asks for the token, prints the pairing link
@@ -141,7 +141,7 @@ See [Service](../primitives/service.md).
 The installer also installed the axe skill for your coding agent
 (`axe skill show` checks it). In Claude Code or Codex, ask in plain words:
 
-> Use the axe skill. Queue a task in project demo: add a README with one
+> Use the axe skill. Queue a task labelled demo: add a README with one
 > line describing the project. Then follow it until it is done and show me
 > the log.
 

@@ -24,19 +24,18 @@ fn setup() -> (tempfile::TempDir, Connection) {
     for name in ["cos", "other"] {
         let b = NewBot {
             name: name.into(),
-            project: "p".into(),
             agent: Some("fake".into()),
             identity: String::new(),
             conduct: String::new(),
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
-            labels: Vec::new(),
+            labels: vec!["p".into()],
         };
         bot::create(&mut c, &human(), &b, T0).unwrap();
     }
     let sub = Change {
-        project: Some("p".into()),
+        label: Some("p".into()),
         ..Default::default()
     };
     subscription::subscribe(&mut c, &human(), "cos", &sub, "test", T0).unwrap();
@@ -46,12 +45,15 @@ fn setup() -> (tempfile::TempDir, Connection) {
 fn task(c: &mut Connection, title: &str) -> i64 {
     let t = NewTask {
         agent: None,
-        project: "p",
         title,
         detail: "d",
         state: "pending",
     };
-    db::add_task(c, &human(), &t).unwrap()
+    let f = db::Fields {
+        labels: vec!["p".into()],
+        ..Default::default()
+    };
+    db::add_task_full(c, &human(), &t, &[], None, None, &f).unwrap()
 }
 
 fn escalate(c: &mut Connection, id: i64) {
@@ -128,8 +130,8 @@ fn active_goal(c: &mut Connection) -> i64 {
         &Actor::new("bot:cos"),
         &NewGoal {
             name: "bot-cost".into(),
-            project: "p".into(),
             intent: "Cut cost.".into(),
+            labels: vec!["p".into()],
             ..Default::default()
         },
         None,
@@ -627,14 +629,13 @@ fn convert_turns_derived_decide_lines_into_stored_lines_once() {
     // A bot created now is bot-kept from the start.
     let nb = NewBot {
         name: "fresh".into(),
-        project: "p".into(),
         agent: Some("fake".into()),
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["p".into()],
     };
     bot::create(&mut c, &human(), &nb, T0).unwrap();
     assert_eq!(board::convert(&mut c, T0 + 300).unwrap(), 0);
@@ -739,14 +740,13 @@ fn migrates_v25_inbox_chats_into_views() {
     let mut c = db::open(&path).unwrap();
     let b = NewBot {
         name: "cos".into(),
-        project: "p".into(),
         agent: Some("fake".into()),
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["p".into()],
     };
     bot::create(&mut c, &human(), &b, T0).unwrap();
     for (msg, chat, thread, flags) in [
@@ -778,7 +778,7 @@ fn migrates_v25_inbox_chats_into_views() {
     let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 34);
+    assert_eq!(version, 35);
     let v = board::views(&c, "cos").unwrap();
     assert_eq!(v.len(), 1, "the latest board message's chat: {v:?}");
     assert_eq!((v[0].chat_id, v[0].thread_id, v[0].pin), (-500, 9, true));

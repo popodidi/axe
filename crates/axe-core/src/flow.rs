@@ -13,7 +13,8 @@ const WEEK: f64 = 604_800.0;
 pub const UNSET: &str = "unset";
 
 pub struct Query<'a> {
-    pub project: &'a str,
+    /// Tasks carrying this label (and, for owner messages, bots carrying it).
+    pub label: &'a str,
     pub since: i64,
     pub until: i64,
     pub workload: Option<&'a str>,
@@ -293,15 +294,18 @@ fn metrics(tasks: &[&Facts], ready: &[(i64, i64)], q: &Query, now: i64) -> Value
     })
 }
 
-fn load_events(conn: &Connection, project: &str) -> Result<BTreeMap<i64, Vec<Ev>>> {
-    let mut stmt = conn.prepare(
+/// SQL: task `t` carries label `?1`.
+const LABELLED: &str = "EXISTS (SELECT 1 FROM json_each(t.labels) WHERE value = ?1)";
+
+fn load_events(conn: &Connection, label: &str) -> Result<BTreeMap<i64, Vec<Ev>>> {
+    let mut stmt = conn.prepare(&format!(
         "SELECT e.task_id, e.at, e.actor, e.kind, e.from_value, e.to_value, e.body
          FROM events e JOIN tasks t ON t.id = e.task_id
-         WHERE t.project = ?1 AND e.kind IN
+         WHERE {LABELLED} AND e.kind IN
            ('created','state','edit','artifact','workload','approval','note','escalation_class')
-         ORDER BY e.task_id, e.id",
-    )?;
-    let mut rows = stmt.query([project])?;
+         ORDER BY e.task_id, e.id"
+    ))?;
+    let mut rows = stmt.query([label])?;
     let mut out: BTreeMap<i64, Vec<Ev>> = BTreeMap::new();
     while let Some(r) = rows.next()? {
         out.entry(r.get(0)?).or_default().push(Ev {
@@ -318,18 +322,18 @@ fn load_events(conn: &Connection, project: &str) -> Result<BTreeMap<i64, Vec<Ev>
 
 /// Ready tasks and when each became runnable: the latest of entering pending, its
 /// wake time and its last prerequisite finishing, so holds are not counted.
-fn ready(conn: &Connection, project: &str, facts: &HashMap<i64, Facts>) -> Result<Vec<(i64, i64)>> {
-    let mut stmt = conn.prepare(
+fn ready(conn: &Connection, label: &str, facts: &HashMap<i64, Facts>) -> Result<Vec<(i64, i64)>> {
+    let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.not_before,
            (SELECT MAX(strftime('%s', e.at)) FROM deps d JOIN events e ON e.task_id = d.prereq_id
             WHERE d.task_id = t.id AND e.kind = 'state' AND e.to_value = 'done')
          FROM tasks t
-         WHERE t.project = ?1 AND t.state = 'pending'
+         WHERE {LABELLED} AND t.state = 'pending'
            AND (t.not_before IS NULL OR t.not_before <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
            AND NOT EXISTS (SELECT 1 FROM deps d JOIN tasks p ON p.id = d.prereq_id
-                           WHERE d.task_id = t.id AND p.state != 'done')",
-    )?;
-    let mut rows = stmt.query([project])?;
+                           WHERE d.task_id = t.id AND p.state != 'done')"
+    ))?;
+    let mut rows = stmt.query([label])?;
     let mut out = Vec::new();
     while let Some(r) = rows.next()? {
         let id: i64 = r.get(0)?;
@@ -345,7 +349,7 @@ fn ready(conn: &Connection, project: &str, facts: &HashMap<i64, Facts>) -> Resul
     Ok(out)
 }
 
-/// Delivery statistics for one project over `[since, until)`, overall and by workload.
+/// Delivery statistics for the tasks carrying one label over `[since, until)`, overall and by workload.
 pub fn stats(conn: &Connection, q: &Query) -> Result<Value> {
     if q.since >= q.until {
         bail!("since must be before until");
@@ -354,7 +358,7 @@ pub fn stats(conn: &Connection, q: &Query) -> Result<Value> {
         db::validate_workload(w)?;
     }
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    let mut facts: HashMap<i64, Facts> = load_events(conn, q.project)?
+    let mut facts: HashMap<i64, Facts> = load_events(conn, q.label)?
         .into_iter()
         .map(|(id, evs)| (id, analyze(&evs, q.since, q.until)))
         .collect();
@@ -368,19 +372,19 @@ pub fn stats(conn: &Connection, q: &Query) -> Result<Value> {
             .collect::<rusqlite::Result<_>>()?;
         facts.retain(|id, _| routine.contains(id) == (origin == "routine"));
     }
-    let mut stmt = conn.prepare(
-        "SELECT task_id, COUNT(*),
-           COALESCE(SUM(MAX(0, strftime('%s', ended_at) - strftime('%s', started_at))), 0)
-         FROM runs WHERE project = ?1 GROUP BY task_id",
-    )?;
-    let mut rows = stmt.query([q.project])?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT r.task_id, COUNT(*),
+           COALESCE(SUM(MAX(0, strftime('%s', r.ended_at) - strftime('%s', r.started_at))), 0)
+         FROM runs r JOIN tasks t ON t.id = r.task_id WHERE {LABELLED} GROUP BY r.task_id"
+    ))?;
+    let mut rows = stmt.query([q.label])?;
     while let Some(r) = rows.next()? {
         if let Some(f) = facts.get_mut(&r.get::<_, i64>(0)?) {
             f.runs = r.get(1)?;
             f.run_seconds = r.get(2)?;
         }
     }
-    let ready = ready(conn, q.project, &facts)?;
+    let ready = ready(conn, q.label, &facts)?;
     let workload_of = |f: &Facts| f.workload.clone().unwrap_or_else(|| UNSET.into());
     let mut groups: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     for (id, f) in &facts {
@@ -411,21 +415,21 @@ pub fn stats(conn: &Connection, q: &Query) -> Result<Value> {
         .collect();
     let owner_messages: i64 = conn.query_row(
         "SELECT COUNT(*) FROM bot_messages m JOIN bots b ON b.id = m.bot_id
-         WHERE b.project = ?1 AND m.direction = 'in'
+         WHERE EXISTS (SELECT 1 FROM json_each(b.labels) WHERE value = ?1) AND m.direction = 'in'
            AND CAST(strftime('%s', m.at) AS INTEGER) >= ?2
            AND CAST(strftime('%s', m.at) AS INTEGER) < ?3",
-        rusqlite::params![q.project, q.since, q.until],
+        rusqlite::params![q.label, q.since, q.until],
         |r| r.get(0),
     )?;
     let mut out = json!({
-        "project": q.project,
+        "label": q.label,
         "since": iso(q.since)?,
         "until": iso(q.until)?,
         "overall": overall,
         "workloads": workloads,
         "owner_messages": owner_messages,
         // Owner asks and their ratings per bot, in 7-day blocks (`ask.rs`).
-        "asks": crate::ask::stats(conn, Some(q.project), q.since, q.until)?,
+        "asks": crate::ask::stats(conn, Some(q.label), q.since, q.until)?,
     });
     if let Some(o) = q.origin {
         out["origin"] = json!(o);

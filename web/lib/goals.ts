@@ -15,7 +15,6 @@ export type Budget = {
 export type Goal = {
   id: number;
   name: string;
-  project: string;
   /** What the goal is about (`goals.labels`); absent from older servers. */
   labels?: string[];
   state: string;
@@ -97,12 +96,11 @@ export function linkedTasks(tasks: GoalTask[]) {
     .sort((a, b) => b.id - a.id);
   return [...openTasks(tasks), ...closed];
 }
-/** A goal's labels (its project standing in on servers before goal labels). */
-export const goalLabels = (g: Pick<Goal, "labels" | "project">) =>
-  g.labels?.length ? labelsOf(g.labels) : labelsOf([], g.project);
+/** A goal's labels. */
+export const goalLabels = (g: Pick<Goal, "labels">) => labelsOf(g.labels);
 /** A goal for the Owner and Label filters: its owners are its bots
  * (`bot:<name>`, `goal_bots`). */
-export const goalScope = (g: Pick<Goal, "labels" | "project" | "bots">): Scope => ({
+export const goalScope = (g: Pick<Goal, "labels" | "bots">): Scope => ({
   owners: g.bots.map((b) => `bot:${b}`),
   labels: goalLabels(g),
 });

@@ -1,4 +1,4 @@
-//! Bots: a persistent identity in a project, one resumed agent session, and one
+//! Bots: a persistent identity, one resumed agent session, and one
 //! wake schedule (self-wakes, named schedules, task events and messages). The
 //! bot protocol, the prompt parts of attached bundles, identity and conduct are
 //! delivered as the system prompt; wakes are the only user prompt.
@@ -17,12 +17,13 @@ use crate::db::Actor;
 /// by the Telegram gateway (T2); [`record_message`] is its entry point.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS bots (
- id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, project TEXT NOT NULL, agent TEXT NOT NULL,
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, agent TEXT NOT NULL,
  identity TEXT NOT NULL DEFAULT '', conduct TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
  heartbeat_seconds INTEGER NOT NULL DEFAULT 14400, nudge_after_seconds INTEGER NOT NULL DEFAULT 600,
  state TEXT NOT NULL CHECK (state IN ('active','paused')),
  session_agent TEXT, session_id TEXT, resume_count INTEGER NOT NULL DEFAULT 0,
- failures INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+ failures INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ repos TEXT, retro TEXT, backup TEXT, labels TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS bot_messages (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -291,7 +292,6 @@ fn clock(at: &str) -> String {
 pub struct Bot {
     pub id: i64,
     pub name: String,
-    pub project: String,
     pub agent: String,
     pub identity: String,
     pub conduct: String,
@@ -314,9 +314,7 @@ pub struct Bot {
     pub repos: Option<Vec<String>>,
     /// What the bot works on (`bots.labels`, in order): its runs get the
     /// docs attached to `label:<l>` for each, an earlier label first
-    /// (`context::bot_scopes`). A new bot starts with its project. With
-    /// none (every label removed, or a server that predates bot labels),
-    /// its project stands in.
+    /// (`context::bot_scopes`).
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub labels: Vec<String>,
@@ -387,7 +385,6 @@ impl Bot {
         Ok(Bot {
             id: r.get("id")?,
             name: r.get("name")?,
-            project: r.get("project")?,
             agent: r.get("agent")?,
             identity: r.get("identity")?,
             conduct: r.get("conduct")?,
@@ -490,7 +487,7 @@ pub fn list(conn: &Connection) -> Result<Vec<Bot>> {
 /// Metadata for lists and the overview: no identity, conduct or notes.
 pub fn summary(b: &Bot) -> Value {
     json!({
-        "name": b.name, "project": b.project, "agent": b.agent, "state": b.state,
+        "name": b.name, "agent": b.agent, "state": b.state,
         "attention": b.attention, "failures": b.failures, "live_run": b.live_run,
         "next_wake": b.next_wake, "queued": b.queued, "last_run_end": b.last_run_end,
         "heartbeat_seconds": b.heartbeat_seconds, "archived": b.archived,
@@ -509,18 +506,6 @@ pub fn matches(b: &Bot, labels: &[String], repo: Option<&str>) -> bool {
                 .iter()
                 .any(|x| x == r)
         })
-}
-
-/// A new bot's or goal's labels: its project first (when it is a valid
-/// label name), then `labels`, validated and de-duplicated.
-pub(crate) fn project_first(project: &str, labels: &[String]) -> Result<Vec<String>> {
-    let project = project.trim();
-    let mut all: Vec<String> = Vec::new();
-    if crate::db::validate_name("label", project).is_ok() {
-        all.push(project.to_string());
-    }
-    all.extend(labels.iter().cloned());
-    crate::db::names("label", &all)
 }
 
 /// `old -> new` for a label or repo list change event (`-` for none).
@@ -607,7 +592,6 @@ fn diff(field: &str, old: &str, new: &str) -> String {
 #[serde(deny_unknown_fields)]
 pub struct NewBot {
     pub name: String,
-    pub project: String,
     #[serde(default)]
     pub agent: Option<String>,
     #[serde(default)]
@@ -622,7 +606,7 @@ pub struct NewBot {
     /// Duration after which the PostToolUse hook nudges a long run; default 10m.
     #[serde(default)]
     pub nudge_after: Option<String>,
-    /// Labels after the project, which is always the first ([`Bot::labels`]).
+    /// What the bot works on ([`Bot::labels`]), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
 }
@@ -640,9 +624,6 @@ fn refuse_heartbeat(heartbeat: Option<&String>) -> Result<()> {
 pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Result<Bot> {
     refuse_heartbeat(b.heartbeat.as_ref())?;
     check_name(&b.name)?;
-    if b.project.trim().is_empty() {
-        bail!("project must not be empty");
-    }
     check_cap("identity", &b.identity, IDENTITY_CAP)?;
     check_cap("conduct", &b.conduct, CONDUCT_CAP)?;
     check_cap("notes", &b.notes, NOTES_CAP)?;
@@ -651,7 +632,7 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
         .clone()
         .unwrap_or_else(|| crate::harness::DEFAULT_AGENT.into());
     let nudge = b.nudge_after.as_deref().map_or(Ok(600), parse_duration)?;
-    let labels = project_first(&b.project, &b.labels)?;
+    let labels = crate::db::names("label", &b.labels)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM bots WHERE name=?1)",
@@ -669,12 +650,11 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
     }
     let at = ts(now);
     tx.execute(
-        "INSERT INTO bots (name, project, agent, identity, conduct, notes,
+        "INSERT INTO bots (name, agent, identity, conduct, notes,
            nudge_after_seconds, state, created_at, updated_at, labels)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,'active',?8,?8,?9)",
+         VALUES (?1,?2,?3,?4,?5,?6,'active',?7,?7,?8)",
         params![
             b.name,
-            b.project,
             agent,
             b.identity,
             b.conduct,
@@ -690,8 +670,7 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
         id,
         actor,
         "created",
-        &json!({"project":b.project,"agent":agent,"nudge_after_seconds":nudge,"labels":labels})
-            .to_string(),
+        &json!({"agent":agent,"nudge_after_seconds":nudge,"labels":labels}).to_string(),
     )?;
     // A new bot's board is bot-kept from the start.
     event(&tx, id, actor, crate::board::CONVERTED, "{\"new\":true}")?;
@@ -805,8 +784,8 @@ pub fn rename(
         &format!("bot:{new}"),
     )?;
     tx.execute(
-        "UPDATE services SET owner=?2 WHERE bot_id=?1",
-        params![b.id, format!("bot:{new}")],
+        "UPDATE services SET owner=?2 WHERE owner=?1",
+        params![format!("bot:{}", b.name), format!("bot:{new}")],
     )?;
     let rules = crate::rule::rename_bot(&tx, actor, &b.name, new)?;
     let routines = crate::routine::rename_bot(&tx, actor, &b.name, new)?;
@@ -841,10 +820,6 @@ pub struct Edit {
     /// Replaces the repo list; an empty list clears it (no repos).
     #[serde(default)]
     pub repos: Option<Vec<String>>,
-    /// Moves the bot to another project. Existing subscriptions keep the
-    /// project they name.
-    #[serde(default)]
-    pub project: Option<String>,
     /// Labels to add (after the ones it has) and to remove ([`Bot::labels`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub add_labels: Vec<String>,
@@ -1064,46 +1039,7 @@ pub fn edit(
         )?;
         changed = true;
     }
-    let mut labels = b.labels.clone();
-    if let Some(new) = e.project.as_deref().map(str::trim) {
-        if new.is_empty() || new.chars().any(char::is_whitespace) {
-            bail!("invalid project {new:?}");
-        }
-        if new != b.project {
-            tx.execute("UPDATE bots SET project=?1 WHERE id=?2", params![new, b.id])?;
-            event(
-                &tx,
-                b.id,
-                actor,
-                "project",
-                &format!("why: {why}\n{} -> {new}", b.project),
-            )?;
-            // The project's label moves with it, so the bot's runs keep
-            // following its project's docs.
-            if labels.contains(&b.project) {
-                let mut moved: Vec<String> = Vec::new();
-                for l in &labels {
-                    let l = if *l == b.project { new } else { l.as_str() };
-                    if !moved.iter().any(|m| m == l) {
-                        moved.push(l.to_string());
-                    }
-                }
-                tx.execute(
-                    "UPDATE bots SET labels=?1 WHERE id=?2",
-                    params![serde_json::to_string(&moved)?, b.id],
-                )?;
-                event(
-                    &tx,
-                    b.id,
-                    actor,
-                    "labels",
-                    &format!("why: {why}\n{}", list_change(&labels, &moved)),
-                )?;
-                labels = moved;
-            }
-            changed = true;
-        }
-    }
+    let labels = b.labels.clone();
     let old = b.nudge_after_seconds;
     let nudge = e.nudge_after.as_deref().map(parse_duration).transpose()?;
     if let Some(new) = nudge.filter(|n| *n != old) {
@@ -3359,7 +3295,8 @@ pub struct MessageMeta {
     pub at: String,
 }
 
-/// One task event in the bot's project by `bot:<name>` or `human` (no body).
+/// One task event by `bot:<name>` or `human` (no body) on a task the bot
+/// owns or that carries one of its labels.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TaskAction {
@@ -3402,16 +3339,25 @@ pub fn activity(conn: &Connection, name: &str, limit: i64) -> Result<Activity> {
     let mut task_actions: Vec<TaskAction> = conn
         .prepare(
             "SELECT e.task_id, e.at, e.actor, e.kind FROM events e JOIN tasks t ON t.id=e.task_id
-             WHERE t.project=?1 AND e.actor IN (?2, 'human') ORDER BY e.id DESC LIMIT ?3",
+             WHERE (t.owner=?2 OR EXISTS (SELECT 1 FROM json_each(t.labels) tl
+                      JOIN json_each(?1) bl ON bl.value=tl.value))
+               AND e.actor IN (?2, 'human') ORDER BY e.id DESC LIMIT ?3",
         )?
-        .query_map(params![b.project, format!("bot:{}", b.name), limit], |r| {
-            Ok(TaskAction {
-                task_id: r.get(0)?,
-                at: r.get(1)?,
-                actor: r.get(2)?,
-                kind: r.get(3)?,
-            })
-        })?
+        .query_map(
+            params![
+                serde_json::to_string(&b.labels)?,
+                format!("bot:{}", b.name),
+                limit
+            ],
+            |r| {
+                Ok(TaskAction {
+                    task_id: r.get(0)?,
+                    at: r.get(1)?,
+                    actor: r.get(2)?,
+                    kind: r.get(3)?,
+                })
+            },
+        )?
         .collect::<rusqlite::Result<_>>()?;
     task_actions.reverse();
     Ok(Activity {

@@ -26,6 +26,21 @@ import {
   type NodeSeries,
 } from "../../lib/node";
 import { getJson } from "../../lib/store";
+import {
+  byteAxis,
+  openNow,
+  openTop,
+  partialNote,
+  rateSeries,
+  requestAxis,
+  stackMax,
+  stepText,
+  tunnelStatsPath,
+  type Axis,
+  type Metric,
+  type TunnelStats,
+} from "../../lib/node-tunnels";
+import { isOff } from "../../lib/tunnels";
 import { runtimeRows, type RuntimesView } from "../../lib/runtimes";
 import { timeZone } from "../../lib/local-time";
 import { Alert, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th, cx } from "../ui";
@@ -137,6 +152,110 @@ function Runtimes({ base }: { base: string }) {
         </Table>
       )}
     </Panel>
+  );
+}
+
+/** `GET /api/node/tunnels` for `range`; `off` when the server has tunnels turned off (404). */
+function useTunnelStats(base: string, range: NodeRange) {
+  const [state, setState] = useState<{ range: NodeRange; data?: TunnelStats; off?: boolean; error?: string } | null>(
+    null,
+  );
+  useEffect(() => {
+    const c = new AbortController();
+    const load = () =>
+      getJson<TunnelStats>(base + tunnelStatsPath(range), { signal: c.signal })
+        .then((data) => setState({ range, data }))
+        .catch((e) => {
+          if (c.signal.aborted) return;
+          if (isOff(e)) setState({ range, off: true });
+          else setState((s) => ({ range, data: s?.data, error: String(e) }));
+        });
+    void load();
+    const timer = setInterval(load, REFRESH_MS);
+    return () => {
+      c.abort();
+      clearInterval(timer);
+    };
+  }, [base, range]);
+  return state;
+}
+
+/** Each tunnel chart's metric, title, what it counts and its axis for the largest value. */
+const TUNNEL_RATES: { metric: Metric; title: string; what: string; axis: (max: number) => Axis }[] = [
+  { metric: "requests", title: "Requests", what: "requests", axis: requestAxis },
+  { metric: "bytes_in", title: "Ingress", what: "bytes from browsers to apps", axis: byteAxis },
+  { metric: "bytes_out", title: "Egress", what: "bytes from apps to browsers", axis: byteAxis },
+];
+
+/**
+ * Tunnel use over the page's range: open tunnels, requests per second and
+ * bytes each way, stacked by the busiest tunnels. Nothing when the server
+ * has tunnels off; the tunnel list itself is the Tunnels view.
+ */
+function Tunnels({ base, range }: { base: string; range: NodeRange }) {
+  const state = useTunnelStats(base, range);
+  if (state?.off) return null;
+  const s = state?.data;
+  const loading = state?.range !== range;
+  const note = s ? partialNote(s) : null;
+  return (
+    <section aria-label="Tunnels" className={styles.section}>
+      <div>
+        <h2 className={stats.sectionTitle}>Tunnels</h2>
+        <p className={stats.sectionLede}>
+          {s
+            ? `${openNow(s)} open now. Requests count when they start; a WebSocket counts once, with its bytes, when it closes.`
+            : "Tunnel use over this range."}
+        </p>
+        {note && <p className={stats.sectionLede}>{note}</p>}
+      </div>
+      {state?.error && !s ? (
+        <Alert>Could not load tunnel stats: {state.error}</Alert>
+      ) : !s ? (
+        <Skeleton label="Loading tunnel stats…" lines={3} />
+      ) : (
+        <div className={cx(styles.charts, styles.pairs, loading && styles.loading)} aria-busy={loading}>
+          {state?.error && <Alert>Could not refresh: {state.error}</Alert>}
+          <Panel>
+            <TimeChart
+              title="Open tunnels"
+              subtitle={`Most open at once per ${stepText(s.step_seconds)}`}
+              points={s.points}
+              step={s.step_seconds}
+              from={s.from}
+              to={s.to}
+              series={[{ label: "Open tunnels", slot: 0, values: s.points.map((p) => p.open) }]}
+              yMax={openTop(Math.max(0, ...s.points.map((p) => p.open)))}
+              format={count}
+              tick={(n) => String(Math.round(n))}
+              yLabel="Tunnels"
+            />
+          </Panel>
+          {TUNNEL_RATES.map((r) => {
+            const series = rateSeries(s, r.metric);
+            const axis = r.axis(stackMax(series));
+            return (
+              <Panel key={r.metric}>
+                <TimeChart
+                  title={r.title}
+                  subtitle={`${r.what[0].toUpperCase()}${r.what.slice(1)}, averaged per ${stepText(s.step_seconds)}${series.length > 1 ? "; stacked by tunnel" : ""}`}
+                  points={s.points}
+                  step={s.step_seconds}
+                  from={s.from}
+                  to={s.to}
+                  bars
+                  series={series}
+                  yMax={axis.top}
+                  format={axis.format}
+                  tick={axis.tick}
+                  yLabel={axis.label}
+                />
+              </Panel>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -416,6 +535,7 @@ export function Node({
           </Panel>
         </div>
       )}
+      <Tunnels base={base} range={range} />
       <Runtimes base={base} />
     </div>
   );

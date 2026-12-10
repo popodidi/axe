@@ -27,7 +27,7 @@ deadline or budget.
 | `axe goal activate NAME --why TEXT` | Your decision: start it |
 | `axe goal list` / `axe goal show NAME` / `axe goal log NAME` | Intent, budget, linked tasks, trajectory |
 | `axe goal list --label web --bot ops` | Only goals with every label (repeat `--label`), or with that bot |
-| `axe goal set NAME …` | Change intent, deadline, budget or labels (`--label`, `--unlabel`; a goal starts with its project as its label) |
+| `axe goal set NAME …` | Change intent, deadline, budget or labels (`--label`, `--unlabel`) |
 | `axe goal record NAME TEXT --kind hypothesis\|test\|verdict\|observation\|note` | Append to the trajectory |
 | `axe task add … --goal NAME` | Link a task (an experiment) to the goal |
 | `axe goal pause` / `resume` / `done` / `rm` | Lifecycle |
@@ -38,7 +38,7 @@ deadline or budget.
 cat > g.json <<'JSON'
 {
   "name": "faster-builds",
-  "project": "web",
+  "labels": ["web"],
   "intent": "CI for web finishes in under 5 minutes at p50. Try anything that keeps the test suite unchanged; ask before changing runners.",
   "deadline": "2027-01-31",
   "budget_cost_week": 20,

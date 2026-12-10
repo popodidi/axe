@@ -9,10 +9,9 @@ fn open(dir: &tempfile::TempDir) -> Connection {
     db::open(&dir.path().join("t.db")).unwrap()
 }
 
-fn task(project: &str, state: &str) -> NewTask<'static> {
+fn task(state: &str) -> NewTask<'static> {
     NewTask {
         agent: None,
-        project: Box::leak(project.to_string().into_boxed_str()),
         title: "t",
         detail: "",
         state: Box::leak(state.to_string().into_boxed_str()),
@@ -23,8 +22,12 @@ fn add(conn: &mut Connection, deps: &[i64]) -> i64 {
     add_as(conn, "p", "pending", deps)
 }
 
-fn add_as(conn: &mut Connection, project: &str, state: &str, deps: &[i64]) -> i64 {
-    db::add_task_with_deps(conn, &Actor::new("ops"), &task(project, state), deps).unwrap()
+fn add_as(conn: &mut Connection, label: &str, state: &str, deps: &[i64]) -> i64 {
+    let f = db::Fields {
+        labels: vec![label.into()],
+        ..Default::default()
+    };
+    db::add_task_full(conn, &Actor::new("ops"), &task(state), deps, None, None, &f).unwrap()
 }
 
 fn set_state(conn: &mut Connection, id: i64, state: &str) {
@@ -36,7 +39,7 @@ fn set_state(conn: &mut Connection, id: i64, state: &str) {
 }
 
 fn claim(conn: &mut Connection) -> Option<i64> {
-    match db::claim(conn, &Actor::new("dispatcher"), None, "c", None).unwrap() {
+    match db::claim(conn, &Actor::new("dispatcher"), "c", None).unwrap() {
         Claim::Claimed(t) => Some(t.id),
         Claim::Blocked(id) => panic!("unexpected max_runs block of {id}"),
         Claim::None => None,
@@ -90,7 +93,7 @@ fn create_with_deps_is_atomic_and_dedups() {
     let e = err(db::add_task_with_deps(
         &mut conn,
         &Actor::new("ops"),
-        &task("p", "pending"),
+        &task("pending"),
         &[a, 999],
     ));
     assert!(e.contains("prerequisite task 999 does not exist"), "{e}");
@@ -101,7 +104,7 @@ fn create_with_deps_is_atomic_and_dedups() {
     let e = err(db::add_task_with_deps(
         &mut conn,
         &Actor::new("ops"),
-        &task("p", "in_progress"),
+        &task("in_progress"),
         &[a],
     ));
     assert!(e.contains("refusing to add unfinished prerequisite"), "{e}");
@@ -124,10 +127,7 @@ fn add_remove_reverse_queries_cross_project_and_audit() {
     assert_eq!(ids(&get(&conn, a).deps.blocks), [c]);
     assert_eq!(ids(&get(&conn, b).deps.blocks), [c]);
     let dep = &get(&conn, a).deps.blocks[0];
-    assert_eq!(
-        (dep.project.as_str(), dep.status.as_str()),
-        ("ivy-ops", "blocked")
-    );
+    assert_eq!((dep.title.as_str(), dep.status.as_str()), ("t", "blocked"));
 
     // Duplicates are explicit no-ops: no change, no event.
     let events = count(&conn, "SELECT COUNT(*) FROM events");
@@ -290,13 +290,18 @@ fn waiting_tasks_use_no_run_budget_and_do_not_starve_ready_work() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = open(&dir);
     let a = add_as(&mut conn, "x", "blocked", &[]);
-    // The oldest tasks wait; newer ready work in another project runs.
+    // The oldest tasks wait; newer ready work runs.
     let w1 = add_as(&mut conn, "p", "pending", &[a]);
     let w2 = add_as(&mut conn, "q", "pending", &[a]);
     let ready = add_as(&mut conn, "q", "pending", &[]);
-    assert_eq!(db::pending_projects(&conn).unwrap(), ["q"]);
+    let heads: Vec<i64> = db::ready_heads(&conn)
+        .unwrap()
+        .iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(heads, [ready]);
     // max_runs 0 would block any claimed task; waiting ones are never touched.
-    let r = db::claim(&mut conn, &Actor::new("d"), None, "c", Some(0)).unwrap();
+    let r = db::claim(&mut conn, &Actor::new("d"), "c", Some(0)).unwrap();
     assert!(matches!(r, Claim::Blocked(id) if id == ready), "{r:?}");
     for w in [w1, w2] {
         let t = get(&conn, w);
@@ -306,7 +311,7 @@ fn waiting_tasks_use_no_run_budget_and_do_not_starve_ready_work() {
             .iter()
             .all(|e| e.kind != "claimed" && e.kind != "state"));
     }
-    assert!(db::pending_projects(&conn).unwrap().is_empty());
+    assert!(db::ready_heads(&conn).unwrap().is_empty());
     assert_eq!(claim(&mut conn), None);
 }
 
@@ -509,7 +514,7 @@ fn concurrent_final_completion_and_claims_have_one_valid_winner() {
                     for _ in 0..200 {
                         let by = format!("c{i}");
                         if let Claim::Claimed(t) =
-                            db::claim(&mut conn, &Actor::new("d"), None, &by, None).unwrap()
+                            db::claim(&mut conn, &Actor::new("d"), &by, None).unwrap()
                         {
                             won.push(t.id);
                         }
@@ -646,9 +651,7 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
         "{show}"
     );
     assert!(
-        show.contains(&format!(
-            "blocked_by:\n  #{a} [orchid] pending A\n  #{b} [fern] pending B"
-        )),
+        show.contains(&format!("blocked_by:\n  #{a} pending A\n  #{b} pending B")),
         "{show}"
     );
     assert!(
@@ -657,9 +660,7 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     );
     let deps = srv.ok(&["task", "deps", &a.to_string()]);
     assert!(
-        deps.contains(&format!(
-            "blocks:\n  #{c} [orchid] blocked C\n  #{d} [fern] blocked D"
-        )),
+        deps.contains(&format!("blocks:\n  #{c} blocked C\n  #{d} blocked D")),
         "{deps}"
     );
     let list = srv.ok(&["task", "list"]);

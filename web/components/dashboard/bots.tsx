@@ -179,7 +179,7 @@ export function BotList({
       {adding && (
         <NewBot
           base={base}
-          projects={Array.from(new Set(labels))}
+          labels={Array.from(new Set(labels))}
           onClose={() => setAdding(false)}
           onCreated={(name) => {
             setAdding(false);
@@ -441,7 +441,7 @@ export function BotPane({
             <RunList
               taskContext
               titles={new Map()}
-              runs={d.runs.map((r) => asRun(r, d.bot))}
+              runs={d.runs.map((r) => asRun(r))}
               now={now}
               onOpen={() => {}}
               onWatch={onWatch}
@@ -805,7 +805,7 @@ function BotStats({
         <Panel>
           <BarChart
             title="Task actions per day"
-            subtitle={`Task events in ${d.bot.project} by the bot and by the owner`}
+            subtitle="Task events on tasks the bot owns or that carry its labels, by the bot and by the owner"
             groups={[`bot:${d.bot.name}`, "human"]}
             labelEvery={labelEvery}
             buckets={s.taskActions.perDay.map((b) => ({

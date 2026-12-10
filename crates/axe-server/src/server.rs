@@ -761,6 +761,23 @@ impl Request {
         serde_json::from_slice(body)
             .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")).into())
     }
+
+    /// [`json`](Self::json) for a body a client before v35 may send: its
+    /// `project` (in the object at key `at`, else at the top) joins its
+    /// labels ([`db::fold_project`]).
+    fn json_folded<T: DeserializeOwned>(&self, at: Option<&str>) -> Result<T> {
+        let mut v: serde_json::Value = self.json()?;
+        match at {
+            Some(k) => {
+                if let Some(inner) = v.get_mut(k) {
+                    db::fold_project(inner);
+                }
+            }
+            None => db::fold_project(&mut v),
+        }
+        serde_json::from_value(v)
+            .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")).into())
+    }
 }
 
 struct Response {
@@ -986,7 +1003,7 @@ fn store_read(req: &Request) -> bool {
 /// 2993), bot creation and edits, each bot's channels (connect, change,
 /// re-pair, disconnect), the owner identity reset (task 2995) and the
 /// setup dismissals (the start panel, task 2996). A bot edit may change
-/// only its runtime (task 3046, owner msg #8490): project, identity and
+/// only its runtime (task 3046, owner msg #8490): labels, identity and
 /// conduct change with the token. Nothing else a session sends writes.
 fn portal_write(req: &Request) -> bool {
     let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
@@ -2423,7 +2440,6 @@ fn uses_of(entries: Option<&[String]>) -> Result<Option<Vec<crate::rule::Use>>> 
 #[derive(Deserialize)]
 struct AddBody {
     agent: Option<String>,
-    project: String,
     title: String,
     #[serde(default)]
     detail: String,
@@ -2725,7 +2741,6 @@ struct ApproveBody {
 
 #[derive(Deserialize)]
 struct ClaimBody {
-    project: Option<String>,
     by: String,
     #[serde(flatten)]
     who: Who,
@@ -2794,15 +2809,16 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         ("POST", ["api", "routines"]) | ("PUT", ["api", "routines", _]) => {
             #[derive(Deserialize)]
             struct Save {
-                template: routine::Template,
+                template: serde_json::Value,
                 #[serde(flatten)]
                 who: Who,
             }
             let b: Save = req.json()?;
-            st.check_agent(|c| c.validate_agent(b.template.agent.as_deref()))?;
+            let template = routine::parse_template(b.template)?;
+            st.check_agent(|c| c.validate_agent(template.agent.as_deref()))?;
             let id = path.get(2).map(|id| task_id(id)).transpose()?;
             let mut conn = st.conn();
-            let id = routine::save(&mut conn, &b.who.actor(), id, &b.template, routine::now())?;
+            let id = routine::save(&mut conn, &b.who.actor(), id, &template, routine::now())?;
             ok(200, &routine::get(&conn, id)?)
         }
         (
@@ -2901,12 +2917,13 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             if let Some(s) = state {
                 db::validate_state(s)?;
             }
-            let labels = db::label_filter(req.query("label"))?;
+            let mut labels = db::label_filter(req.query("label"))?;
+            // `project` is the deprecated name of `label`.
+            labels.extend(db::label_filter(req.query("project"))?);
             let tasks = db::list_tasks(
                 &st.conn(),
                 &Filter {
                     state,
-                    project: req.query("project"),
                     include_done: req.flag("all"),
                     labels: &labels,
                     owner: req.query("owner"),
@@ -3147,15 +3164,16 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         }
         ("GET", ["api", "stats", "flow"]) => {
             let now = crate::routine::now();
-            let project = req
-                .query("project")
-                .ok_or_else(|| HttpError(400, "project is required".into()))?;
+            let label = req
+                .query("label")
+                .or_else(|| req.query("project"))
+                .ok_or_else(|| HttpError(400, "label is required".into()))?;
             let bound = |name, default: &str| {
                 let s = req.query(name).unwrap_or(default);
                 crate::flow::parse_bound(s, now).map_err(|e| HttpError(400, format!("{e:#}")))
             };
             let q = crate::flow::Query {
-                project,
+                label,
                 since: bound("since", "14d")?,
                 until: bound("until", "0s")?,
                 workload: req.query("workload"),
@@ -3398,6 +3416,21 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             )
             .map_err(|e| HttpError(400, format!("{e:#}")))?,
         ),
+        // The Node view's tunnel charts, on its time grid; 404 like every
+        // tunnel route when tunnels are off.
+        ("GET", ["api", "node", "tunnels"]) => {
+            if st.hosts.is_none() || !st.tunnels_on {
+                return Err(HttpError(404, TUNNELS_OFF.into()).into());
+            }
+            let now = remote::epoch();
+            let grid = node_metrics::grid(
+                req.query("range").unwrap_or("1h"),
+                now,
+                &st.cfg.node_metrics,
+            )
+            .map_err(|e| HttpError(400, format!("{e:#}")))?;
+            ok(200, &tunnel::stats(&st.conn(), &grid, now)?)
+        }
         ("GET", ["api", "runtimes"]) => ok(200, &runtimes_view(st)),
         ("GET", ["api", "setup"]) => ok(200, &setup_view(st)?),
         ("POST", ["api", "setup", "dismissals"]) => {
@@ -3434,7 +3467,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                     let task = db::get_task(&conn, id)?;
                     (
                         Layers::of_task(&conn, id)?,
-                        Limits::of(&st.cfg, &task.all_labels(), task.owner.as_deref()),
+                        Limits::of(&st.cfg, &task.labels, task.owner.as_deref()),
                     )
                 }
                 (None, Some(b)) => (Layers::of_bot(&conn, b)?, Limits::of(&st.cfg, &[], None)),
@@ -3539,7 +3572,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 }),
             )
         }
-        ("POST", ["api", "projects", name, "rename"]) => {
+        ("POST", ["api", "labels", name, "rename"]) => {
             #[derive(Deserialize)]
             struct Body {
                 to: String,
@@ -3552,10 +3585,10 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             }
             let b: Body = req.json()?;
             let actor = b.who.actor();
-            let renamed = crate::project::rename(
+            let renamed = crate::label::rename(
                 &mut st.conn(),
                 &actor,
-                &crate::project::Request {
+                &crate::label::Request {
                     from: name,
                     to: &b.to,
                     why: &b.why,
@@ -3587,7 +3620,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             ok(200, &json!({"renamed": renamed, "warnings": warnings}))
         }
         ("POST", ["api", "tasks"]) => {
-            let b: AddBody = req.json()?;
+            let b: AddBody = req.json_folded(None)?;
             st.check_agent(|c| c.validate_agent(b.agent.as_deref()))?;
             let mut conn = st.conn();
             let id = db::add_task_full(
@@ -3595,7 +3628,6 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 &b.who.actor(),
                 &NewTask {
                     agent: b.agent.as_deref(),
-                    project: &b.project,
                     title: &b.title,
                     detail: &b.detail,
                     state: b.state.as_deref().unwrap_or("pending"),
@@ -3732,13 +3764,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         }
         ("POST", ["api", "claim"]) => {
             let b: ClaimBody = req.json()?;
-            let claimed = db::claim(
-                &mut st.conn(),
-                &b.who.actor(),
-                b.project.as_deref(),
-                &b.by,
-                None,
-            )?;
+            let claimed = db::claim(&mut st.conn(), &b.who.actor(), &b.by, None)?;
             let task = match claimed {
                 Claim::Claimed(t) => Some(t),
                 _ => None,
@@ -4854,7 +4880,7 @@ fn goal_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Respons
             )?,
         ),
         ("POST", ["api", "goals"]) => {
-            let b: Propose = req.json()?;
+            let b: Propose = req.json_folded(Some("goal"))?;
             ok(
                 201,
                 &goal::propose(
@@ -5068,9 +5094,9 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
     }
     #[derive(Deserialize)]
     struct UnsubscribeBody {
+        /// `project` is its deprecated name.
+        #[serde(alias = "project")]
         label: Option<String>,
-        /// Deprecated name of `label`.
-        project: Option<String>,
         #[serde(default)]
         all: bool,
         task: Option<i64>,
@@ -5201,7 +5227,7 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
                 (Some(s), _) => subscription::Target::Service(s),
                 (_, Some(r)) => subscription::Target::Routine(r),
                 _ if b.all => subscription::Target::All,
-                _ => subscription::Target::Label(b.label.as_deref().or(b.project.as_deref())),
+                _ => subscription::Target::Label(b.label.as_deref()),
             };
             match b.task {
                 Some(task) => {
@@ -5306,7 +5332,7 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             ok(200, &meta)
         }
         ("POST", ["api", "bots"]) => {
-            let b: Create = req.json()?;
+            let b: Create = req.json_folded(Some("bot"))?;
             bot_runtime_ok(
                 st,
                 b.bot
@@ -6498,10 +6524,10 @@ mod tests {
         assert!(edit(r#"{"agent":"codex-1","why":"edited in the portal"}"#));
         assert!(edit(r#"{"agent":"codex-1"}"#));
         for body in [
-            r#"{"project":"lab-2","why":"edited in the portal"}"#,
+            r#"{"add_labels":["lab-2"],"why":"edited in the portal"}"#,
             r#"{"agent":"codex-1","identity":"x","why":"w"}"#,
             r#"{"agent":"codex-1","conduct":"x","why":"w"}"#,
-            r#"{"agent":"codex-1","project":"x","why":"w"}"#,
+            r#"{"agent":"codex-1","add_labels":["x"],"why":"w"}"#,
             r#"{"agent":"codex-1","actor":"bot:cos","why":"w"}"#,
             r#"{"why":"w"}"#,
             "",

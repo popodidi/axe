@@ -120,7 +120,7 @@ max_runs = 3
         );
         let t = db::get_task(&db::open(&s.db).unwrap(), *id).unwrap();
         assert_eq!(t.state, "done");
-        assert_eq!(t.labels, [format!("runtime:{want}")]);
+        assert_eq!(t.labels, [project.to_string(), format!("runtime:{want}")]);
     }
 
     // The imported rows: the default, then each [[rule]] with agents, in

@@ -16,7 +16,7 @@ upkeep. Write `goal.json`:
 ```json
 {
   "name": "bot-cost",
-  "project": "<home project>",
+  "labels": ["<your label>"],
   "intent": "## Outcome\n...\n\n## Evidence of progress\n...\n\n## Guardrails\n...\n\n## Autonomy tier\n...\n\n## Stop conditions\n...",
   "deadline": "2026-12-31",
   "budget_cost_week": 20,
@@ -52,7 +52,7 @@ intervention, the predicted outcome, the eval date and a kill criterion.
 
 1. Check open H tasks first: `axe goal show G` lists linked tasks. At most 2
    open H tasks per goal, across all its bots.
-2. Create the H task: `axe task add --project P --goal G --title "H<n>: <claim>"
+2. Create the H task: `axe task add --label L --goal G --title "H<n>: <claim>"
    --detail-file spec.md`. Its Verify is the outcome measurement at the eval
    date, separate from the delivery verification.
 3. Record it: `axe goal record G --kind hypothesis --task ID "<claim>; predict

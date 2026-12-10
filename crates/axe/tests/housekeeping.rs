@@ -139,10 +139,10 @@ fn serve(mut routes: HashMap<String, Value>, post_status: u16) -> Fake {
     Fake { url, posts }
 }
 
-fn task(routes: &mut HashMap<String, Value>, id: u64, project: &str, state: &str, done_at: &str) {
+fn task(routes: &mut HashMap<String, Value>, id: u64, state: &str, done_at: &str) {
     routes.insert(
         format!("/api/tasks/{id}"),
-        json!({"id": id, "project": project, "state": state}),
+        json!({"id": id, "state": state}),
     );
     routes.insert(
         format!("/api/tasks/{id}/events"),
@@ -201,7 +201,7 @@ fn worktree_lines(lines: &[Value]) -> HashMap<PathBuf, (String, String)> {
         .iter()
         .filter(|v| v.get("path").is_some() && v.get("kind").is_none())
         .map(|v| {
-            assert_eq!(v["project"], "proj", "{v}");
+            assert_eq!(v["root"], "proj", "{v}");
             let s = |k: &str| v[k].as_str().unwrap().to_string();
             (PathBuf::from(s("path")), (s("decision"), s("reason")))
         })
@@ -258,7 +258,8 @@ fn removes_only_old_done(pressure: fn(&Path) -> String, retention_reason: &str) 
     // task-8: dependency worktree under <root>/<repo>/.
     let wt8 = root.join("dep/task-8--work");
     add_worktree(&dep, &wt8, "task-8");
-    // Retained: not done, too recent, other project, unknown task, symlink, other name.
+    // Retained: not done, too recent, not a git worktree (matched by task id
+    // whatever folder it is under), unknown task, symlink, other name.
     for name in [
         "task-9--work",
         "task-10--work",
@@ -271,19 +272,19 @@ fn removes_only_old_done(pressure: fn(&Path) -> String, retention_reason: &str) 
     std::os::unix::fs::symlink(&main, root.join("task-12--work")).unwrap();
 
     let mut routes = HashMap::new();
-    task(&mut routes, 7, "proj", "done", OLD);
-    task(&mut routes, 8, "proj", "done", OLD);
-    task(&mut routes, 9, "proj", "pending", OLD);
-    task(&mut routes, 10, "proj", "done", &ago(Duration::minutes(5)));
-    task(&mut routes, 11, "other", "done", OLD);
-    task(&mut routes, 12, "proj", "done", OLD);
+    task(&mut routes, 7, "done", OLD);
+    task(&mut routes, 8, "done", OLD);
+    task(&mut routes, 9, "pending", OLD);
+    task(&mut routes, 10, "done", &ago(Duration::minutes(5)));
+    task(&mut routes, 11, "done", OLD);
+    task(&mut routes, 12, "done", OLD);
     let url = serve(routes, 200).url;
 
     let retained = |lines: &HashMap<PathBuf, (String, String)>| {
         for (name, reason) in [
             ("task-9--work", "task state is \"pending\""),
             ("task-10--work", retention_reason),
-            ("task-11--work", "project \"other\""),
+            ("task-11--work", "not a registered git worktree"),
             ("task-12--work", "not a real directory"),
             ("task-13--work", "lookup failed"),
         ] {
@@ -365,7 +366,7 @@ fn safety_conditions_block(pressure: fn(&Path) -> String) {
     let mut worktree = |id: u64| {
         let wt = root.join(format!("task-{id}--work"));
         add_worktree(&main, &wt, &format!("task-{id}"));
-        task(&mut routes, id, "proj", "done", OLD);
+        task(&mut routes, id, "done", OLD);
         wt
     };
 
@@ -402,7 +403,7 @@ fn safety_conditions_block(pressure: fn(&Path) -> String) {
     );
     let not_git = root.join("task-12--work");
     fs::create_dir_all(&not_git).unwrap();
-    task(&mut routes, 12, "proj", "done", OLD);
+    task(&mut routes, 12, "done", OLD);
 
     routes.insert(
         "/api/tasks/8/events".into(),
@@ -468,7 +469,7 @@ fn retention_is_short_only_under_pressure() {
     let wt = root.join("task-1--work");
     add_worktree(&main, &wt, "task-1");
     let mut routes = HashMap::new();
-    task(&mut routes, 1, "proj", "done", &ago(Duration::hours(2)));
+    task(&mut routes, 1, "done", &ago(Duration::hours(2)));
     let url = serve(routes, 200).url;
 
     let (ok, lines) = run(&tmp, &config(&workspace, &calm(&tmp)), &url, true);
@@ -696,11 +697,11 @@ fn cache_fixture(tmp: &Path) -> (PathBuf, String) {
         fs::write(caches.join(name).join("debug/deps/lib.rlib"), "x").unwrap();
     }
     let mut routes = HashMap::new();
-    task(&mut routes, 1, "proj", "done", OLD);
-    task(&mut routes, 2, "other", "done", &ago(Duration::hours(2)));
-    task(&mut routes, 3, "proj", "in_progress", OLD);
-    task(&mut routes, 4, "proj", "done", OLD);
-    task(&mut routes, 5, "proj", "done", OLD);
+    task(&mut routes, 1, "done", OLD);
+    task(&mut routes, 2, "done", &ago(Duration::hours(2)));
+    task(&mut routes, 3, "in_progress", OLD);
+    task(&mut routes, 4, "done", OLD);
+    task(&mut routes, 5, "done", OLD);
     routes.insert(
         "/api/tasks/4/events".into(),
         json!([
@@ -813,7 +814,7 @@ fn dispatcher_thread_applies_and_stops() {
     let wt = workspace.join(".worktrees/proj/task-1--work");
     add_worktree(&main, &wt, "task-1");
     let mut routes = HashMap::new();
-    task(&mut routes, 1, "proj", "done", OLD);
+    task(&mut routes, 1, "done", OLD);
     let url = serve(routes, 200).url;
     let cfg = config(&workspace, "");
     let stop = Arc::new(AtomicBool::new(false));
@@ -853,8 +854,8 @@ fn cli_dry_run_prints_decisions() {
     let recent = workspace.join(".worktrees/proj/task-2--work");
     add_worktree(&main, &recent, "task-2");
     let mut routes = HashMap::new();
-    task(&mut routes, 1, "proj", "done", OLD);
-    task(&mut routes, 2, "proj", "done", &ago(Duration::minutes(1)));
+    task(&mut routes, 1, "done", OLD);
+    task(&mut routes, 2, "done", &ago(Duration::minutes(1)));
     let url = serve(routes, 200).url;
     let config = tmp.join("config.toml");
     let cli = |args: &[&str], cfg: &str| {
@@ -911,7 +912,7 @@ fn held_task(
 ) {
     routes.insert(
         format!("/api/tasks/{id}"),
-        json!({"id": id, "project": "proj", "state": state, "status": status, "updated_at": updated}),
+        json!({"id": id, "state": state, "status": status, "updated_at": updated}),
     );
     let mut events = vec![json!({"at": OLD, "kind": "created", "to_value": null})];
     if state == "done" {
@@ -1527,15 +1528,15 @@ fn done_task_run_folders_go_after_retention() {
 
     let mut routes = HashMap::new();
     for id in [20, 21, 28, 29, 30] {
-        task(&mut routes, id, "proj", "done", OLD);
+        task(&mut routes, id, "done", OLD);
     }
     held_task(&mut routes, 22, "pending", "blocked", OLD);
     held_task(&mut routes, 23, "blocked", "blocked", OLD);
     held_task(&mut routes, 24, "escalated", "escalated", OLD);
-    task(&mut routes, 25, "proj", "in_progress", OLD);
+    task(&mut routes, 25, "in_progress", OLD);
     live_run(&mut routes, 25);
-    task(&mut routes, 26, "proj", "done", &ago(Duration::minutes(5)));
-    task(&mut routes, 27, "proj", "done", OLD);
+    task(&mut routes, 26, "done", &ago(Duration::minutes(5)));
+    task(&mut routes, 27, "done", OLD);
     routes.insert(
         "/api/tasks/27/events".into(),
         json!([

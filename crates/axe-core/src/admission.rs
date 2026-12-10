@@ -839,7 +839,7 @@ pub fn check_window(
             );
         }
         bail!(
-            "a hold lasts at most {} min; it stops every project's queue. Wait for idle \
+            "a hold lasts at most {} min; it stops all task admission. Wait for idle \
              without a hold, or pass --long with a --reason for a longer one",
             HOLD_MAX.as_secs() / 60
         );

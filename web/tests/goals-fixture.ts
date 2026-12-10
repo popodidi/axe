@@ -20,7 +20,7 @@ const budget = (b: Partial<Budget>): Budget => ({
 });
 const goal = (g: Partial<Goal> & { name: string; state: string }): Goal => ({
   id: 1,
-  project: "atlas",
+  labels: ["atlas"],
   intent: "",
   deadline: null,
   budget_cost_week: null,
@@ -50,7 +50,7 @@ export const goals: Goal[] = [
   goal({
     id: 2,
     name: "weekly-digest",
-    project: "orbit",
+    labels: ["orbit"],
     state: "proposed",
     budget_cost_week: 2,
     bots: ["ops-bot"],
@@ -58,7 +58,7 @@ export const goals: Goal[] = [
   }),
   goal({ id: 3, name: "lark-replies", state: "paused" }),
   goal({ id: 4, name: "registry-certs", state: "done", deadline: ago(2) }),
-  goal({ id: 5, name: "old-backtests", project: "orbit", state: "dropped" }),
+  goal({ id: 5, name: "old-backtests", labels: ["orbit"], state: "dropped" }),
 ];
 const event = (id: number, kind: string, day: number, body: string, task_id: number | null = null): GoalEvent => ({
   id,

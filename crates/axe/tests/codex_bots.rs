@@ -299,14 +299,13 @@ fn a_runtime_switch_is_refused_during_a_live_run() {
         &Actor::new("human"),
         &NewBot {
             name: "b".into(),
-            project: "a".into(),
             agent: Some("claude".into()),
             identity: "I".into(),
             conduct: "C".into(),
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
-            labels: Vec::new(),
+            labels: vec!["a".into()],
         },
         now,
     )

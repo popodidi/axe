@@ -67,7 +67,6 @@ pub struct Template {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     pub name: String,
-    pub project: String,
     pub cron: String,
     #[serde(default = "utc")]
     pub timezone: String,
@@ -124,6 +123,13 @@ pub struct Profile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills: Option<Vec<String>>,
 }
+/// A template from a JSON file or request: a `project` key (templates
+/// written before v35) joins the labels, first, as the v35 migration merged
+/// stored ones.
+pub fn parse_template(mut v: Value) -> Result<Template> {
+    db::fold_project(&mut v);
+    Ok(serde_json::from_value(v)?)
+}
 fn utc() -> String {
     "UTC".into()
 }
@@ -137,7 +143,6 @@ impl Template {
     fn validate(&self, now: i64) -> Result<i64> {
         for (key, value) in [
             ("name", &self.name),
-            ("project", &self.project),
             ("title", &self.title),
             ("detail", &self.detail),
         ] {
@@ -186,14 +191,12 @@ pub struct Routine {
 }
 impl Routine {
     /// True when the tasks it creates have owner `owner`, every label in
-    /// `labels` (AND; the project counts as one, as for tasks) and, given a
+    /// `labels` (AND) and, given a
     /// `repo`, work in it: the `axe routine list` filters.
     pub fn matches(&self, owner: Option<&str>, labels: &[String], repo: Option<&str>) -> bool {
         let t = &self.template;
         owner.is_none_or(|o| t.owner.as_deref() == Some(o))
-            && labels
-                .iter()
-                .all(|l| *l == t.project || t.labels.contains(l))
+            && labels.iter().all(|l| t.labels.contains(l))
             && repo.is_none_or(|r| {
                 t.repos
                     .as_deref()
@@ -376,7 +379,6 @@ fn occurrence(
         actor,
         &db::NewTask {
             agent: t.agent.as_deref(),
-            project: &t.project,
             title: &t.title,
             detail: &t.detail,
             state: "pending",

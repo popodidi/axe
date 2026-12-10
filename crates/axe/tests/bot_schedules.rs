@@ -17,14 +17,13 @@ fn setup() -> (tempfile::TempDir, Connection) {
     let mut c = db::open(&dir.path().join("t.db")).unwrap();
     let b = NewBot {
         name: "b".into(),
-        project: "a".into(),
         agent: Some("fake".into()),
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["a".into()],
     };
     bot::create(&mut c, &who(), &b, T0 - 10).unwrap();
     // Consume the "bot created" wake so counts below are only schedule wakes.
@@ -157,14 +156,13 @@ fn restart_mid_window_neither_loses_nor_doubles_a_firing() {
     let mut c = db::open(&path).unwrap();
     let b = NewBot {
         name: "b".into(),
-        project: "a".into(),
         agent: Some("fake".into()),
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["a".into()],
     };
     bot::create(&mut c, &who(), &b, T0).unwrap();
     add(&mut c, "digest", "0 9 * * *");

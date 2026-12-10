@@ -184,7 +184,7 @@ pub struct BotRoute {
     pub with: Option<Use>,
 }
 
-/// One task route: the default rule (`label` none) or a `label=<project>`
+/// One task route: the default rule (`label` none) or a `label=<l>`
 /// rule, and its ordered `use` list.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TaskRoute {
@@ -198,7 +198,7 @@ pub struct Routing {
     /// Logged-in runtimes (pending ones are not runtimes yet).
     pub accounts: Vec<Account>,
     pub bots: Vec<BotRoute>,
-    /// The default route first, then one per project.
+    /// The default route first, then one per label.
     pub tasks: Vec<TaskRoute>,
     /// Rules of any other shape (repo, workload, goal, owner, several
     /// keys): counted, not shown.
@@ -506,7 +506,7 @@ mod tests {
 
     pub(crate) fn bot(name: &str, primary: &str, backup: Option<&str>) -> crate::bot::Bot {
         let mut b: crate::bot::Bot = serde_json::from_value(json!({
-            "id": 1, "name": name, "project": "p", "agent": primary, "identity": "",
+            "id": 1, "name": name, "agent": primary, "identity": "",
             "conduct": "", "notes": "", "heartbeat_seconds": 0, "nudge_after_seconds": 0,
             "state": "active", "session_agent": null, "session_id": null, "resume_count": 0,
             "failures": 0, "created_at": "", "updated_at": ""}))

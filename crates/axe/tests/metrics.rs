@@ -17,12 +17,12 @@ fn scrape(srv: &Server) -> String {
 fn aggregate_snapshot_is_read_only_bounded_and_survives_reset() {
     let dir = tempfile::tempdir().unwrap();
     let conn = db::open(&dir.path().join("fixture.db")).unwrap();
-    conn.execute_batch("INSERT INTO tasks (project,title,detail,state,created_at,updated_at,owner,labels) VALUES
-        ('orchid','private-title','private-detail','pending','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','bot:ops','[\"web\"]'),
-        ('secret-project','hidden','secret','done','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',NULL,'[\"web\",\"secret-label\"]');
-        INSERT INTO runs(task_id,project,agent,mode,claim,started_at,ended_at,log_path) VALUES
-        (1,'orchid','secret-agent','fresh','secret-claim','2026-01-01T00:00:00Z',NULL,'private-path'),
-        (2,'secret-project','secret-agent','fresh','secret-claim','2026-01-01T00:00:00Z','2026-01-01T00:01:00Z','private-path');").unwrap();
+    conn.execute_batch("INSERT INTO tasks (title,detail,state,created_at,updated_at,owner,labels) VALUES
+        ('private-title','private-detail','pending','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','bot:ops','[\"orchid\",\"web\"]'),
+        ('hidden','secret','done','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',NULL,'[\"secret-project\",\"web\",\"secret-label\"]');
+        INSERT INTO runs(task_id,agent,mode,claim,started_at,ended_at,log_path) VALUES
+        (1,'secret-agent','fresh','secret-claim','2026-01-01T00:00:00Z',NULL,'private-path'),
+        (2,'secret-agent','fresh','secret-claim','2026-01-01T00:00:00Z','2026-01-01T00:01:00Z','private-path');").unwrap();
     let changes = conn.total_changes();
     // Without `[metrics] owners`, every owner is `other`; no task owner is
     // `unowned`; without `[metrics] labels`, no label series.

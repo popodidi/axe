@@ -57,8 +57,8 @@ Back the repository up with git (`git clone --mirror`); `axe backup` covers
 the database only.
 
 **Run context.** When the node builds a run workspace it collects the
-docs attached to the task's scopes: each repo, the owner, each label (the
-project first) and `global`. A conflict (the same skill name, or the same path
+docs attached to the task's scopes: each repo, the owner, each label (in
+order) and `global`. A conflict (the same skill name, or the same path
 on two scopes) goes to the more specific scope: repo > owner > label > global.
 Paths under `policy/` and a repo's own `.agents/skills` are never overridden.
 Each attached skill is written whole into `skills/<name>/` (`SKILL.md` and
@@ -66,8 +66,8 @@ its scripts, references and tests; found through `.claude/skills` and
 `.agents/skills`); each doc is a line in `docs/index.md` whose body loads on
 use with `axe doc show <path>` (`context.rs`, `write_skills`). A bot's system
 prompt lists what is attached to its repos, `owner:bot:<name>`, each of its
-labels (in order: an earlier label wins a conflict with a later one; a bot
-starts with its project as its label) and `global`; a bot with repos also gets
+labels (in order: an earlier label wins a conflict with a later one) and
+`global`; a bot with repos also gets
 those skills in its run folder. `axe context explain --bot <name>` shows what
 it gets and why. Nothing
 attached means nothing changes.

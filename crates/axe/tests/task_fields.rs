@@ -43,22 +43,8 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     let a = srv.ok(&[
-        "task",
-        "add",
-        "--project",
-        "p",
-        "--title",
-        "a",
-        "--owner",
-        "bot:ops",
-        "--repo",
-        "one,two",
-        "--repo",
-        "one",
-        "--label",
-        "x",
-        "--label",
-        "y,x",
+        "task", "add", "--title", "a", "--owner", "bot:ops", "--repo", "one,two", "--repo", "one",
+        "--label", "x", "--label", "y,x",
     ]);
     let t = show(&srv, &a);
     assert_eq!(t["owner"], "bot:ops");
@@ -71,13 +57,15 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
     );
 
     // A task without the fields: a run workspace with no repos.
+    // `--project` is an alias of `--label`.
     let b = srv.ok(&["task", "add", "--project", "p", "--title", "b"]);
     let t = show(&srv, &b);
     assert_eq!(
         (t["owner"].clone(), t["repos"].clone()),
         (Value::Null, Value::Null)
     );
-    assert_eq!(t["labels"], json!([]));
+    assert_eq!(t["labels"], json!(["p"]));
+    assert!(t.get("project").is_none());
     assert!(srv
         .ok(&["task", "show", b.trim()])
         .contains("\nrepos: none\n"));
@@ -119,7 +107,7 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         (Some("one,two"), Some(""))
     );
 
-    // The API takes the same fields.
+    // The API takes the same fields; a legacy `project` is the first label.
     let v: Value = ureq::post(&format!("{}/api/tasks", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
         .send_json(json!({"project":"q","title":"c","owner":"bob","repos":[],"labels":["p"]}))
@@ -134,14 +122,17 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         .unwrap()
         .into_json()
         .unwrap();
-    assert_eq!(v["task"]["labels"], json!(["k"]));
+    assert_eq!(v["task"]["labels"], json!(["q", "k"]));
     assert_eq!(v["task"]["owner"], "carol");
-    assert_eq!(srv.get(&format!("/api/tasks/{c}"))["labels"], json!(["k"]));
+    assert_eq!(
+        srv.get(&format!("/api/tasks/{c}"))["labels"],
+        json!(["q", "k"])
+    );
 
-    // Filters: a label matches labels and the project; owner matches exactly.
+    // Filters: a label matches labels; owner matches exactly.
     let (a, b): (i64, i64) = (a.trim().parse().unwrap(), b.trim().parse().unwrap());
     assert_eq!(ids(&srv, &["--label", "z"]), [a]);
-    assert_eq!(ids(&srv, &["--label", "p"]), [a, b]);
+    assert_eq!(ids(&srv, &["--label", "p"]), [b]);
     assert_eq!(ids(&srv, &["--label", "k"]), [c]);
     assert_eq!(ids(&srv, &["--owner", "alice"]), [b]);
     let api: Vec<i64> = srv

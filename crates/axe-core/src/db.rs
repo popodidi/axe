@@ -12,7 +12,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 34;
+const SCHEMA_VERSION: i64 = 35;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -31,14 +31,14 @@ CREATE TABLE IF NOT EXISTS dispatch_claims (
 );
 CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY,
-  project TEXT NOT NULL,
   title TEXT NOT NULL,
   detail TEXT NOT NULL DEFAULT '',
   state TEXT NOT NULL CHECK (state IN ('pending','in_progress','blocked','escalated','done')),
   claimed_by TEXT, runs INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   not_before TEXT,
-  agent TEXT
+  agent TEXT,
+  owner TEXT, repos TEXT, labels TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id),
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id),
-  project TEXT NOT NULL, agent TEXT NOT NULL, mode TEXT NOT NULL,
+  agent TEXT NOT NULL, mode TEXT NOT NULL,
   session_id TEXT, claim TEXT NOT NULL,
   started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER, log_path TEXT NOT NULL,
   current_activity TEXT, last_activity_at TEXT
@@ -69,6 +69,34 @@ CREATE TABLE IF NOT EXISTS deps (
   CHECK (task_id != prereq_id)
 );
 CREATE INDEX IF NOT EXISTS deps_prereq ON deps(prereq_id);
+";
+
+/// The v9 `tasks`, `sessions` and `runs` tables the v8 migration rebuilds
+/// into ([`MIGRATE_V8`]): tasks and runs still carry `project`, which v35
+/// merges into the task labels and drops ([`migrate_drop_project`]).
+const V9_TABLES: &str = "
+CREATE TABLE IF NOT EXISTS tasks (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL CHECK (state IN ('pending','in_progress','blocked','escalated','done')),
+  claimed_by TEXT, runs INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  not_before TEXT,
+  agent TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  task_id INTEGER PRIMARY KEY REFERENCES tasks(id),
+  agent TEXT NOT NULL, session_id TEXT NOT NULL, resume_count INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id),
+  project TEXT NOT NULL, agent TEXT NOT NULL, mode TEXT NOT NULL,
+  session_id TEXT, claim TEXT NOT NULL,
+  started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER, log_path TEXT NOT NULL,
+  current_activity TEXT, last_activity_at TEXT
+);
 ";
 
 /// v8 to v9: one agent per task. Drops `tasks.owner`, `runs.persona` and the retired
@@ -212,19 +240,172 @@ fn migrate_labels(tx: &Transaction) -> Result<()> {
         }
     }
     for table in ["bots", "goals"] {
-        tx.execute_batch(&format!(
-            "UPDATE {table} SET labels = json_array(project) WHERE labels = '[]' AND project != ''"
-        ))?;
+        // From v35 the column is gone, its value merged into the labels.
+        if has_column(tx, table, "project")? {
+            tx.execute_batch(&format!(
+                "UPDATE {table} SET labels = json_array(project) WHERE labels = '[]' AND project != ''"
+            ))?;
+        }
     }
     Ok(())
 }
 
-/// The v9 `CREATE TABLE` statement for `name`, renamed to `<name>_new`.
-fn new_table(name: &str) -> String {
+fn has_column(tx: &Transaction, table: &str, col: &str) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
+        params![table, col],
+        |r| r.get(0),
+    )?)
+}
+
+/// A request body or file written for a server before v35: its `project`
+/// key joins its `labels` (first, unless already there) and is removed, as
+/// the v35 migration merged stored projects. Anything else is unchanged.
+pub fn fold_project(v: &mut serde_json::Value) {
+    let Some(obj) = v.as_object_mut() else {
+        return;
+    };
+    let Some(p) = obj.remove("project") else {
+        return;
+    };
+    let p = p.as_str().unwrap_or_default().trim().to_string();
+    let mut labels: Vec<serde_json::Value> = obj
+        .get("labels")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if !p.is_empty() && !labels.iter().any(|l| *l == p.as_str()) {
+        labels.insert(0, serde_json::Value::from(p));
+    }
+    obj.insert("labels".into(), serde_json::Value::from(labels));
+}
+
+/// `labels` (a JSON array text, or NULL) with `first` in front unless it
+/// is already there or empty; every other label once, in order.
+fn merge_label(first: &str, labels: Option<&str>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    if !first.trim().is_empty() {
+        out.push(first.to_string());
+    }
+    for l in labels
+        .and_then(|l| serde_json::from_str::<Vec<String>>(l).ok())
+        .unwrap_or_default()
+    {
+        if !out.contains(&l) {
+            out.push(l);
+        }
+    }
+    serde_json::to_string(&out).expect("string list")
+}
+
+/// A routine template or occurrence snapshot with its `project` merged into
+/// its `labels` (first) and removed; `None` when it has no `project`.
+fn merge_template(text: &str) -> Option<String> {
+    let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let project = v.as_object_mut()?.remove("project")?;
+    let project = project.as_str().unwrap_or_default();
+    let labels = v.get("labels").map(|l| l.to_string());
+    let merged: serde_json::Value =
+        serde_json::from_str(&merge_label(project, labels.as_deref())).expect("list");
+    v["labels"] = merged;
+    Some(v.to_string())
+}
+
+/// Rebuilds `table` as `ddl` declares it (a `CREATE TABLE IF NOT EXISTS
+/// <table> (...)` in a schema constant), copying every column the new table
+/// has and keeping its indexes. The caller has foreign keys off and checks
+/// them before committing.
+fn rebuild(tx: &Transaction, schema: &str, table: &str) -> Result<()> {
+    let indexes: Vec<String> = tx
+        .prepare(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=?1 AND sql IS NOT NULL",
+        )?
+        .query_map([table], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    tx.execute_batch(&format!("DROP TABLE IF EXISTS {table}_new"))?;
+    tx.execute_batch(&new_table(schema, table))?;
+    let cols: Vec<String> = tx
+        .prepare("SELECT name FROM pragma_table_info(?1) ORDER BY cid")?
+        .query_map([format!("{table}_new")], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let cols = cols.join(", ");
+    tx.execute_batch(&format!(
+        "INSERT INTO {table}_new ({cols}) SELECT {cols} FROM {table};
+         DROP TABLE {table};
+         ALTER TABLE {table}_new RENAME TO {table};"
+    ))?;
+    for sql in indexes {
+        tx.execute_batch(&sql)?;
+    }
+    Ok(())
+}
+
+/// v35: the project noun is retired. Every task's, bot's and goal's project
+/// joins its labels (first, unless it is already there), as does each
+/// routine template's and occurrence snapshot's `project` (then removed from
+/// the JSON); then `tasks`, `runs`, `bots` and `goals` are rebuilt without
+/// `project`, and `services` without the legacy `bot_id` (and its
+/// `UNIQUE(bot_id, name)`: the owner says which bot a service is). Rows,
+/// ids and indexes stay. Idempotent: a table already without the column is
+/// left alone. One-way: a binary before v35 cannot open the result, so going
+/// back means restoring a backup taken before the upgrade (`axe backup`).
+/// The caller turns foreign keys off around the transaction.
+fn migrate_drop_project(tx: &Transaction) -> Result<()> {
+    for table in ["tasks", "bots", "goals"] {
+        if !has_column(tx, table, "project")? {
+            continue;
+        }
+        let rows: Vec<(i64, String, Option<String>)> = tx
+            .prepare(&format!("SELECT id, project, labels FROM {table}"))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, project, labels) in rows {
+            let merged = merge_label(&project, labels.as_deref());
+            if labels.as_deref() != Some(merged.as_str()) {
+                tx.execute(
+                    &format!("UPDATE {table} SET labels=?2 WHERE id=?1"),
+                    params![id, merged],
+                )?;
+            }
+        }
+    }
+    for (table, col) in [("routines", "config"), ("routine_occurrences", "snapshot")] {
+        let rows: Vec<(i64, String)> = tx
+            .prepare(&format!(
+                "SELECT id, {col} FROM {table} WHERE json_valid({col})
+                   AND json_type({col}, '$.project') IS NOT NULL"
+            ))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, text) in rows {
+            if let Some(new) = merge_template(&text) {
+                tx.execute(
+                    &format!("UPDATE {table} SET {col}=?2 WHERE id=?1"),
+                    params![id, new],
+                )?;
+            }
+        }
+    }
+    for (schema, table, col) in [
+        (SCHEMA, "tasks", "project"),
+        (SCHEMA, "runs", "project"),
+        (crate::bot::SCHEMA, "bots", "project"),
+        (crate::goal::SCHEMA, "goals", "project"),
+        (crate::service::SCHEMA, "services", "bot_id"),
+    ] {
+        if has_column(tx, table, col)? {
+            rebuild(tx, schema, table)?;
+        }
+    }
+    Ok(())
+}
+
+/// The `CREATE TABLE` statement for `name` in `schema`, renamed to `<name>_new`.
+fn new_table(schema: &str, name: &str) -> String {
     let head = format!("CREATE TABLE IF NOT EXISTS {name} (");
-    let start = SCHEMA.find(&head).expect("table in schema");
-    let len = SCHEMA[start..].find(");").expect("table end") + 2;
-    SCHEMA[start..start + len].replace(&head, &format!("CREATE TABLE {name}_new ("))
+    let start = schema.find(&head).expect("table in schema");
+    let len = schema[start..].find(");").expect("table end") + 2;
+    schema[start..start + len].replace(&head, &format!("CREATE TABLE {name}_new ("))
 }
 
 pub fn default_path() -> Result<PathBuf> {
@@ -236,34 +417,64 @@ pub fn default_path() -> Result<PathBuf> {
         .context("cannot determine home directory")
 }
 
-/// Opens the database: creates a fresh v34 schema, or migrates v8-v33 to v34. Older
-/// schemas are refused; migrate them to v8 with an earlier axe release first.
-/// v12, v13 and v15 only add bot tables (`bot::SCHEMA`), v14 only adds usage
-/// tables (`usage::SCHEMA`), v16 only adds goal tables and a nullable column
-/// (`goal::migrate`), v17 only adds the task field columns
-/// ([`migrate_task_fields`]), v18 only adds `bots.repos`
-/// ([`migrate_bot_repos`]), v19 only adds the rule tables (`rule::SCHEMA`) and
-/// v20 only adds `bots.retro` ([`migrate_bot_retro`]), v21 only adds the
-/// repo registry table (`repo::SCHEMA`), v22 only adds the services table
-/// (`service::SCHEMA`), v23 only adds `services.schedule`
-/// (`service::migrate`) and v24 only adds the node metrics tables
-/// (`node_metrics::SCHEMA`), v25 only adds `bots.backup`
-/// ([`migrate_bot_backup`]) and v26 only adds the board tables and a view per
-/// old inbox chat (`board::migrate`) and v27 only adds `bot_schedules.uses`
-/// and `bot_wakes.uses` ([`migrate_uses`]) and v28 only adds the tunnel
-/// tables (`tunnel::SCHEMA`) and v29 only adds the tunnel access log and
-/// byte meter (`tunnel::migrate`) and v30 only adds `services.tunnel` and
-/// `services.tunnel_id` (`service::migrate`) and v31 only adds the channel
-/// tables (`channels::SCHEMA`) and v32 only adds bot, goal and service
-/// labels ([`migrate_labels`]) and v33 rebuilds `services` with an owner and
-/// globally unique names, keeping `UNIQUE(bot_id, name)`
-/// (`service::migrate_owner`), so a database lowered to
-/// `user_version` 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12 or 11
-/// still opens with that binary and upgrades again in place. v34 rebuilds
-/// `bot_subscriptions` and `bot_feed` with typed targets in place of their
-/// `project` column (`bot::migrate_targets`): a binary before v34 cannot use
-/// them, so going back below v34 means restoring a backup taken before the
-/// upgrade (`axe backup`); a database lowered to 33 upgrades again in place.
+/// Every table and migration after the base schema, in order. Each step is
+/// additive and idempotent (it checks before it adds) except the rebuilds,
+/// which run only while the old shape is there, so every version from v9
+/// on runs the same chain: v12, v13 and v15 only add bot tables
+/// (`bot::SCHEMA`), v14 usage tables (`usage::SCHEMA`), v16 goal tables and
+/// a nullable column (`goal::migrate`), v17 the task field columns
+/// ([`migrate_task_fields`]), v18 `bots.repos` ([`migrate_bot_repos`]), v19
+/// the rule tables (`rule::SCHEMA`), v20 `bots.retro`
+/// ([`migrate_bot_retro`]), v21 the repo registry (`repo::SCHEMA`), v22 the
+/// services table (`service::SCHEMA`), v23 `services.schedule`
+/// (`service::migrate`), v24 the node metrics tables
+/// (`node_metrics::SCHEMA`), v25 `bots.backup` ([`migrate_bot_backup`]),
+/// v26 the board tables (`board::migrate`), v27 `bot_schedules.uses` and
+/// `bot_wakes.uses` ([`migrate_uses`]), v28 and v29 the tunnel tables
+/// (`tunnel::SCHEMA`, `tunnel::migrate`), v30 `services.tunnel` and
+/// `services.tunnel_id`, v31 the channel tables (`channels::SCHEMA`), v32
+/// bot, goal and service labels ([`migrate_labels`]); v33 rebuilds
+/// `services` with an owner and globally unique names
+/// (`service::migrate_owner`), v34 `bot_subscriptions` and `bot_feed` with
+/// typed targets (`bot::migrate_targets`) and v35 retires `project`
+/// ([`migrate_drop_project`]). The base schemas declare the v35 tables, so
+/// a fresh database skips every rebuild.
+fn migrate_chain(tx: &Transaction) -> Result<()> {
+    tx.execute_batch(crate::routine::SCHEMA)?;
+    tx.execute_batch(crate::rule::SCHEMA)?;
+    tx.execute_batch(crate::bot::SCHEMA)?;
+    tx.execute_batch(crate::usage::SCHEMA)?;
+    crate::goal::migrate(tx)?;
+    migrate_task_fields(tx)?;
+    migrate_bot_repos(tx)?;
+    migrate_bot_retro(tx)?;
+    migrate_bot_backup(tx)?;
+    tx.execute_batch(crate::repo::SCHEMA)?;
+    tx.execute_batch(crate::service::SCHEMA)?;
+    crate::service::migrate(tx)?;
+    tx.execute_batch(crate::node_metrics::SCHEMA)?;
+    crate::board::migrate(tx)?;
+    migrate_uses(tx)?;
+    tx.execute_batch(crate::tunnel::SCHEMA)?;
+    crate::tunnel::migrate(tx)?;
+    tx.execute_batch(crate::channels::SCHEMA)?;
+    migrate_labels(tx)?;
+    crate::service::migrate_owner(tx)?;
+    crate::bot::migrate_targets(tx)?;
+    migrate_drop_project(tx)?;
+    Ok(())
+}
+
+/// Opens the database: creates a fresh v35 schema, or migrates v8-v34 to
+/// v35 in one transaction ([`migrate_chain`]). Older schemas are refused;
+/// migrate them to v8 with an earlier axe release first. Up to v33 each
+/// version only added tables and columns (v33's `services` rebuild kept
+/// `UNIQUE(bot_id, name)`), so a database lowered to an earlier
+/// `user_version` still opened with that binary. v34 (typed subscriptions)
+/// and v35 (no `project` columns, no `services.bot_id`) rebuild tables an
+/// older binary cannot use: going back below v35 means restoring a backup
+/// taken before the upgrade (`axe backup`). A database lowered to 34 or 33
+/// upgrades again in place.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
@@ -287,94 +498,12 @@ pub fn open(path: &Path) -> Result<Connection> {
     if empty {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(SCHEMA)?;
-        tx.execute_batch(crate::routine::SCHEMA)?;
-        tx.execute_batch(crate::rule::SCHEMA)?;
-        tx.execute_batch(crate::bot::SCHEMA)?;
-        tx.execute_batch(crate::usage::SCHEMA)?;
-        crate::goal::migrate(&tx)?;
-        migrate_task_fields(&tx)?;
-        migrate_bot_repos(&tx)?;
-        migrate_bot_retro(&tx)?;
-        migrate_bot_backup(&tx)?;
-        tx.execute_batch(crate::repo::SCHEMA)?;
-        tx.execute_batch(crate::service::SCHEMA)?;
-        crate::service::migrate(&tx)?;
-        tx.execute_batch(crate::node_metrics::SCHEMA)?;
-        crate::board::migrate(&tx)?;
-        migrate_uses(&tx)?;
-        tx.execute_batch(crate::tunnel::SCHEMA)?;
-        crate::tunnel::migrate(&tx)?;
-        tx.execute_batch(crate::channels::SCHEMA)?;
-        migrate_labels(&tx)?;
-        crate::service::migrate_owner(&tx)?;
-        crate::bot::migrate_targets(&tx)?;
+        migrate_chain(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         return Ok(conn);
     }
-    if (11..=33).contains(&version) {
-        let tx = conn.unchecked_transaction()?;
-        tx.execute_batch(crate::rule::SCHEMA)?;
-        tx.execute_batch(crate::bot::SCHEMA)?;
-        tx.execute_batch(crate::usage::SCHEMA)?;
-        crate::goal::migrate(&tx)?;
-        migrate_task_fields(&tx)?;
-        migrate_bot_repos(&tx)?;
-        migrate_bot_retro(&tx)?;
-        migrate_bot_backup(&tx)?;
-        tx.execute_batch(crate::repo::SCHEMA)?;
-        tx.execute_batch(crate::service::SCHEMA)?;
-        crate::service::migrate(&tx)?;
-        tx.execute_batch(crate::node_metrics::SCHEMA)?;
-        crate::board::migrate(&tx)?;
-        migrate_uses(&tx)?;
-        tx.execute_batch(crate::tunnel::SCHEMA)?;
-        crate::tunnel::migrate(&tx)?;
-        tx.execute_batch(crate::channels::SCHEMA)?;
-        migrate_labels(&tx)?;
-        crate::service::migrate_owner(&tx)?;
-        crate::bot::migrate_targets(&tx)?;
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        tx.commit()?;
-        return Ok(conn);
-    }
-    if version == 9 || version == 10 {
-        let tx = conn.unchecked_transaction()?;
-        // A compatibility rollback can retain this additive column at v10.
-        let has_agent: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name='agent')",
-            [],
-            |r| r.get(0),
-        )?;
-        if !has_agent {
-            tx.execute_batch("ALTER TABLE tasks ADD COLUMN agent TEXT")?;
-        }
-        tx.execute_batch(crate::routine::SCHEMA)?;
-        tx.execute_batch(crate::rule::SCHEMA)?;
-        tx.execute_batch(crate::bot::SCHEMA)?;
-        tx.execute_batch(crate::usage::SCHEMA)?;
-        crate::goal::migrate(&tx)?;
-        migrate_task_fields(&tx)?;
-        migrate_bot_repos(&tx)?;
-        migrate_bot_retro(&tx)?;
-        migrate_bot_backup(&tx)?;
-        tx.execute_batch(crate::repo::SCHEMA)?;
-        tx.execute_batch(crate::service::SCHEMA)?;
-        crate::service::migrate(&tx)?;
-        tx.execute_batch(crate::node_metrics::SCHEMA)?;
-        crate::board::migrate(&tx)?;
-        migrate_uses(&tx)?;
-        tx.execute_batch(crate::tunnel::SCHEMA)?;
-        crate::tunnel::migrate(&tx)?;
-        tx.execute_batch(crate::channels::SCHEMA)?;
-        migrate_labels(&tx)?;
-        crate::service::migrate_owner(&tx)?;
-        crate::bot::migrate_targets(&tx)?;
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        tx.commit()?;
-        return Ok(conn);
-    }
-    if version != 8 {
+    if version < 8 {
         bail!(
             "database schema {version} is too old; migrate it to schema 8 with an earlier axe release first"
         );
@@ -383,38 +512,36 @@ pub fn open(path: &Path) -> Result<Connection> {
     // transaction; retain child tables and validate before commit.
     conn.pragma_update(None, "foreign_keys", "OFF")?;
     let tx = conn.unchecked_transaction()?;
-    for t in ["tasks", "sessions", "runs"] {
-        tx.execute_batch(&new_table(t))?;
+    let violations = |tx: &Transaction| -> Result<i64> {
+        Ok(
+            tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })?,
+        )
+    };
+    // Only violations the migration adds fail it: a row an older binary
+    // left dangling is not the upgrade's to judge.
+    let before = violations(&tx)?;
+    if version == 8 {
+        for t in ["tasks", "sessions", "runs"] {
+            tx.execute_batch(&new_table(V9_TABLES, t))?;
+        }
+        tx.execute_batch(MIGRATE_V8)?;
     }
-    tx.execute_batch(MIGRATE_V8)?;
+    if version <= 10 {
+        // A compatibility rollback can retain this additive column at v10.
+        if !has_column(&tx, "tasks", "agent")? {
+            tx.execute_batch("ALTER TABLE tasks ADD COLUMN agent TEXT")?;
+        }
+    }
     tx.execute_batch(SCHEMA)?;
-    tx.execute_batch(crate::routine::SCHEMA)?;
-    tx.execute_batch(crate::rule::SCHEMA)?;
-    tx.execute_batch(crate::bot::SCHEMA)?;
-    tx.execute_batch(crate::usage::SCHEMA)?;
-    crate::goal::migrate(&tx)?;
-    migrate_task_fields(&tx)?;
-    migrate_bot_repos(&tx)?;
-    migrate_bot_retro(&tx)?;
-    migrate_bot_backup(&tx)?;
-    tx.execute_batch(crate::repo::SCHEMA)?;
-    tx.execute_batch(crate::service::SCHEMA)?;
-    crate::service::migrate(&tx)?;
-    tx.execute_batch(crate::node_metrics::SCHEMA)?;
-    crate::board::migrate(&tx)?;
-    migrate_uses(&tx)?;
-    tx.execute_batch(crate::tunnel::SCHEMA)?;
-    crate::tunnel::migrate(&tx)?;
-    tx.execute_batch(crate::channels::SCHEMA)?;
-    migrate_labels(&tx)?;
-    crate::service::migrate_owner(&tx)?;
-    crate::bot::migrate_targets(&tx)?;
-    let violations: i64 =
-        tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
-            r.get(0)
-        })?;
-    if violations != 0 {
-        bail!("schema migration found {violations} foreign key violations");
+    migrate_chain(&tx)?;
+    let after = violations(&tx)?;
+    if after > before {
+        bail!(
+            "schema migration found {} new foreign key violations",
+            after - before
+        );
     }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
@@ -524,7 +651,6 @@ fn task_cols() -> String {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Task {
     pub id: i64,
-    pub project: String,
     pub title: String,
     pub detail: String,
     /// Stored state.
@@ -555,21 +681,13 @@ pub struct Task {
     /// (tasks from before repos existed) is the same as none.
     #[serde(default)]
     pub repos: Option<Vec<String>>,
-    /// Free-form labels. Filters also match the project as a label.
+    /// Free-form labels: what the task is about (docs attached to
+    /// `label:<l>`, rules, subscriptions and filters match them).
     #[serde(default)]
     pub labels: Vec<String>,
 }
 
 impl Task {
-    /// The task's labels, its project first: it counts as a label until the
-    /// noun is retired (as in filters and rule matching).
-    pub fn all_labels(&self) -> Vec<String> {
-        let mut out = vec![self.project.clone()];
-        out.extend(self.labels.iter().filter(|l| **l != self.project).cloned());
-        out.retain(|l| !l.is_empty());
-        out
-    }
-
     /// The task's owner key for node run counts: its owner, or `unowned`.
     pub fn owner_key(&self) -> String {
         self.owner.clone().unwrap_or_else(|| UNOWNED.into())
@@ -593,7 +711,6 @@ pub struct Deps {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct DepRef {
     pub id: i64,
-    pub project: String,
     pub title: String,
     pub state: String,
     pub status: String,
@@ -603,7 +720,6 @@ impl Task {
     fn from_row(r: &Row) -> rusqlite::Result<Self> {
         Ok(Task {
             id: r.get("id")?,
-            project: r.get("project")?,
             title: r.get("title")?,
             detail: r.get("detail")?,
             state: r.get("state")?,
@@ -726,7 +842,6 @@ fn dep_refs(conn: &Connection, join_on: &str, where_col: &str, id: i64) -> Resul
     let rows = stmt.query_map([id], |r| {
         Ok(DepRef {
             id: r.get("id")?,
-            project: r.get("project")?,
             title: r.get("title")?,
             state: r.get("state")?,
             status: r.get("status")?,
@@ -864,7 +979,6 @@ pub fn block_note(blocker: &str, resolver: &str, resume: &str) -> String {
 
 pub struct NewTask<'a> {
     pub agent: Option<&'a str>,
-    pub project: &'a str,
     pub title: &'a str,
     pub detail: &'a str,
     pub state: &'a str,
@@ -1111,11 +1225,10 @@ pub fn add_task_in(
     let labels = names("label", &f.labels)?;
     let ts = now();
     tx.execute(
-        "INSERT INTO tasks (project, title, detail, state, created_at, updated_at, agent,
+        "INSERT INTO tasks (title, detail, state, created_at, updated_at, agent,
            owner, repos, labels)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9)",
+         VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7, ?8)",
         params![
-            t.project,
             t.title,
             t.detail,
             t.state,
@@ -1316,9 +1429,8 @@ pub fn get_task(conn: &Connection, id: i64) -> Result<Task> {
 #[derive(Debug, Default)]
 pub struct Filter<'a> {
     pub state: Option<&'a str>,
-    pub project: Option<&'a str>,
     pub include_done: bool,
-    /// Labels the task must all carry (AND); the project counts as one.
+    /// Labels the task must all carry (AND).
     pub labels: &'a [String],
     pub owner: Option<&'a str>,
     /// A repo the task works in.
@@ -1333,20 +1445,17 @@ pub fn list_tasks(conn: &Connection, f: &Filter) -> Result<Vec<Task>> {
         &format!(
             "SELECT * FROM (SELECT {} FROM tasks)
              WHERE (?1 IS NULL OR status = ?1)
-               AND (?2 IS NULL OR project = ?2)
-               AND (?1 IS NOT NULL OR ?3 OR state != 'done')
-               AND NOT EXISTS (SELECT 1 FROM json_each(?4) want
-                    WHERE want.value != project
-                      AND NOT EXISTS (SELECT 1 FROM json_each(labels) WHERE value = want.value))
-               AND (?5 IS NULL OR owner = ?5)
-               AND (?6 IS NULL OR EXISTS (SELECT 1 FROM json_each(COALESCE(repos, '[]'))
-                    WHERE value = ?6))
+               AND (?1 IS NOT NULL OR ?2 OR state != 'done')
+               AND NOT EXISTS (SELECT 1 FROM json_each(?3) want
+                    WHERE NOT EXISTS (SELECT 1 FROM json_each(labels) WHERE value = want.value))
+               AND (?4 IS NULL OR owner = ?4)
+               AND (?5 IS NULL OR EXISTS (SELECT 1 FROM json_each(COALESCE(repos, '[]'))
+                    WHERE value = ?5))
              ORDER BY id",
             task_cols()
         ),
         params![
             f.state,
-            f.project,
             f.include_done,
             serde_json::to_string(f.labels)?,
             f.owner,
@@ -1926,31 +2035,22 @@ pub enum Claim {
 pub fn claim(
     conn: &mut Connection,
     actor: &Actor,
-    project: Option<&str>,
     by: &str,
     max_runs: Option<i64>,
 ) -> Result<Claim> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let result = claim_in(&tx, actor, Pick::from(project), by, max_runs)?;
+    let result = claim_in(&tx, actor, Pick::Oldest, by, max_runs)?;
     tx.commit()?;
     Ok(result)
 }
 
 /// Which ready task [`claim_in`] takes.
 #[derive(Debug, Clone, Copy)]
-pub enum Pick<'a> {
+pub enum Pick {
     /// The oldest ready task.
     Oldest,
-    /// The oldest ready task in a project (nodes before owner admission).
-    Project(&'a str),
     /// This task, if it is still ready (a [`ready_heads`] entry).
     Task(i64),
-}
-
-impl<'a> From<Option<&'a str>> for Pick<'a> {
-    fn from(project: Option<&'a str>) -> Self {
-        project.map_or(Pick::Oldest, Pick::Project)
-    }
 }
 
 pub fn claim_in(
@@ -1995,19 +2095,17 @@ pub fn claim_in(
 
 /// The oldest ready task (id, runs) `pick` allows, as `claim_in` would take it.
 fn oldest_ready(tx: &Transaction, pick: Pick) -> Result<Option<(i64, i64)>> {
-    let (project, task) = match pick {
-        Pick::Oldest => (None, None),
-        Pick::Project(p) => (Some(p), None),
-        Pick::Task(t) => (None, Some(t)),
+    let task = match pick {
+        Pick::Oldest => None,
+        Pick::Task(t) => Some(t),
     };
     Ok(tx
         .query_row(
             &format!(
-                "SELECT id, runs FROM tasks WHERE state = 'pending'
-                   AND (?1 IS NULL OR project = ?1) AND (?2 IS NULL OR id = ?2)
+                "SELECT id, runs FROM tasks WHERE state = 'pending' AND (?1 IS NULL OR id = ?1)
                    AND {NO_UNMET} AND {AWAKE} ORDER BY id LIMIT 1"
             ),
-            params![project, task],
+            params![task],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?)
@@ -2019,8 +2117,7 @@ fn oldest_ready(tx: &Transaction, pick: Pick) -> Result<Option<(i64, i64)>> {
 pub struct Ready {
     pub id: i64,
     pub owner: Option<String>,
-    /// The task's labels, its project first (it counts as a label until the
-    /// noun is retired).
+    /// The task's labels.
     pub labels: Vec<String>,
 }
 
@@ -2033,41 +2130,18 @@ pub fn ready_heads(conn: &Connection) -> Result<Vec<Ready>> {
         "WITH heads AS (
            SELECT COALESCE(owner, '') AS who, MIN(id) AS id FROM tasks
            WHERE state = 'pending' AND {NO_UNMET} AND {AWAKE} GROUP BY who)
-         SELECT t.id, t.owner, t.project, t.labels FROM heads h JOIN tasks t ON t.id = h.id
+         SELECT t.id, t.owner, t.labels FROM heads h JOIN tasks t ON t.id = h.id
          ORDER BY (SELECT COUNT(*) FROM tasks r
                    WHERE r.state = 'in_progress' AND COALESCE(r.owner, '') = h.who), h.id"
     ))?;
     let rows = stmt.query_map([], |r| {
-        let project: String = r.get(2)?;
-        let labels: Option<String> = r.get(3)?;
-        let mut all = vec![project];
-        for l in labels
-            .and_then(|l| serde_json::from_str::<Vec<String>>(&l).ok())
-            .unwrap_or_default()
-        {
-            if !all.contains(&l) {
-                all.push(l);
-            }
-        }
-        all.retain(|l| !l.is_empty());
+        let labels: String = r.get(2)?;
         Ok(Ready {
             id: r.get(0)?,
             owner: r.get(1)?,
-            labels: all,
+            labels: serde_json::from_str(&labels).unwrap_or_default(),
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-/// Projects with ready tasks (pending, prerequisites done, awake), ordered by
-/// their oldest ready task. Only nodes before owner admission
-/// ([`ready_heads`]) ask for it.
-pub fn pending_projects(conn: &Connection) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT project FROM tasks WHERE state = 'pending' AND {NO_UNMET} AND {AWAKE}
-         GROUP BY project ORDER BY MIN(id)"
-    ))?;
-    let rows = stmt.query_map([], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -2136,7 +2210,6 @@ pub fn delete_session(conn: &Connection, task: i64) -> Result<()> {
 pub struct RunRecord {
     pub id: i64,
     pub task_id: i64,
-    pub project: String,
     pub agent: String,
     pub mode: String,
     pub session_id: Option<String>,
@@ -2156,7 +2229,6 @@ impl RunRecord {
         Ok(RunRecord {
             id: r.get("id")?,
             task_id: r.get("task_id")?,
-            project: r.get("project")?,
             agent: r.get("agent")?,
             mode: r.get("mode")?,
             session_id: r.get("session_id")?,
@@ -2174,7 +2246,6 @@ impl RunRecord {
 
 pub struct NewRun<'a> {
     pub task_id: i64,
-    pub project: &'a str,
     pub agent: &'a str,
     pub mode: &'a str,
     pub session_id: Option<&'a str>,
@@ -2184,11 +2255,10 @@ pub struct NewRun<'a> {
 
 pub fn insert_run(conn: &Connection, r: &NewRun) -> Result<i64> {
     conn.execute(
-        "INSERT INTO runs (task_id, project, agent, mode, session_id, claim, started_at, log_path)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO runs (task_id, agent, mode, session_id, claim, started_at, log_path)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             r.task_id,
-            r.project,
             r.agent,
             r.mode,
             r.session_id,
@@ -2310,7 +2380,6 @@ pub fn is_sql_error(e: &anyhow::Error) -> bool {
 pub struct SessionInfo {
     pub session_id: String,
     pub task_id: i64,
-    pub project: String,
     pub agent: String,
     pub run: Option<RunRecord>,
 }
@@ -2357,22 +2426,19 @@ pub fn find_session(conn: &Connection, session_id: &str) -> Result<Option<Sessio
         return Ok(Some(SessionInfo {
             session_id: session_id.to_string(),
             task_id: run.task_id,
-            project: run.project.clone(),
             agent: run.agent.clone(),
             run: Some(run),
         }));
     }
     Ok(conn
         .query_row(
-            "SELECT s.task_id, t.project, s.agent FROM sessions s
-             JOIN tasks t ON t.id = s.task_id WHERE s.session_id = ?1 LIMIT 1",
+            "SELECT task_id, agent FROM sessions WHERE session_id = ?1 LIMIT 1",
             [session_id],
             |r| {
                 Ok(SessionInfo {
                     session_id: session_id.to_string(),
                     task_id: r.get(0)?,
-                    project: r.get(1)?,
-                    agent: r.get(2)?,
+                    agent: r.get(1)?,
                     run: None,
                 })
             },
@@ -2382,7 +2448,6 @@ pub fn find_session(conn: &Connection, session_id: &str) -> Result<Option<Sessio
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Count {
-    pub project: String,
     /// Derived task `status` (dependency waits count as blocked).
     pub state: String,
     pub count: i64,
@@ -2465,16 +2530,14 @@ fn queue_item(conn: &Connection, task: Task) -> Result<QueueItem> {
 
 pub fn overview(conn: &Connection) -> Result<Overview> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT project, status, COUNT(*) FROM (SELECT {} FROM tasks)
-         GROUP BY project, status ORDER BY project, status",
+        "SELECT status, COUNT(*) FROM (SELECT {} FROM tasks) GROUP BY status ORDER BY status",
         task_cols()
     ))?;
     let counts = stmt
         .query_map([], |r| {
             Ok(Count {
-                project: r.get(0)?,
-                state: r.get(1)?,
-                count: r.get(2)?,
+                state: r.get(0)?,
+                count: r.get(1)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -2512,7 +2575,6 @@ mod tests {
             &Actor::new("human"),
             &NewTask {
                 agent: None,
-                project: "p",
                 title: "t",
                 detail: "",
                 state: "pending",

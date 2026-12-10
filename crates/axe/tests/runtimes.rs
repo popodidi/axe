@@ -97,7 +97,7 @@ harness = "codex"
 
     fn add(&self) -> i64 {
         self.srv
-            .ok(&["task", "add", "--project", "p", "--title", "t"])
+            .ok(&["task", "add", "--title", "t"])
             .trim()
             .parse()
             .unwrap()

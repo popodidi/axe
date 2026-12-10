@@ -80,7 +80,7 @@ test("trend charts follow range, scope and split, with readable groups", async (
   await expect(runsChart).toContainText(`${inRange(90) - routine} known samples`);
   await choose(page.getByLabel("Task type", { exact: true }), "all");
 
-  // Split by project: one mean line per group, only the highlighted band.
+  // Split by label: one mean line per group, only the highlighted band.
   await choose(page.getByLabel("Split by", { exact: true }), "label");
   const legend = runsChart.getByRole("list", { name: "Legend: highlight a group" });
   await expect(legend.getByRole("button")).toHaveText(["atlas", "orbit", "tundra-desk"]);
@@ -100,7 +100,7 @@ test("trend charts follow range, scope and split, with readable groups", async (
   await expect(legend.getByRole("button", { name: "tundra-desk" })).toHaveAttribute("aria-pressed", "true");
   await expect(runsChart.locator("ul li").filter({ hasText: /^atlas · / })).toHaveCount(13);
   await page.getByLabel("Split by", { exact: true }).focus();
-  await section.screenshot({ path: test.info().outputPath("trends-project.png") });
+  await section.screenshot({ path: test.info().outputPath("trends-label.png") });
 
   await choose(page.getByLabel("Split by", { exact: true }), "agent");
   await expect(legend.getByRole("button")).toHaveText(["claude", "codex"]);

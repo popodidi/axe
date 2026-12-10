@@ -17,7 +17,7 @@ const task = (id: number, state = "pending"): Task => ({
   id,
   title: "Task " + id,
   detail: "A spec",
-  project: "atlas",
+  labels: ["atlas"],
   state,
   created_at: `2026-10-${id + 10}`,
   updated_at: "",
@@ -38,8 +38,8 @@ describe("URL task selection", () => {
         new URLSearchParams("state=done&label=atlas&q=Task+2"),
       ).map((t) => t.id),
     ).toEqual([2]));
-  it("filters by owner (none: unowned) and label (the project counts)", () => {
-    const rows = [task(1), { ...task(2), owner: "bot:ops", labels: ["web"] }];
+  it("filters by owner (none: unowned) and label", () => {
+    const rows = [task(1), { ...task(2), owner: "bot:ops", labels: ["atlas", "web"] }];
     const pick = (q: string) => selectTasks(rows, new URLSearchParams(q)).map((t) => t.id);
     expect(pick("owner=bot:ops")).toEqual([2]);
     expect(pick("owner=none")).toEqual([1]);

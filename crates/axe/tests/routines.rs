@@ -8,7 +8,6 @@ fn template() -> Template {
     Template {
         agent: None,
         name: "Acceptance".into(),
-        project: "orchid".into(),
         cron: "* * * * *".into(),
         timezone: "UTC".into(),
         title: "Record acceptance".into(),
@@ -151,16 +150,27 @@ fn migration_preserves_all_existing_rows() {
     let d = tempfile::tempdir().unwrap();
     let path = d.path().join("db");
     let c = db::open(&path).unwrap();
+    // A v9 database: tasks and runs with a project, no task fields, no
+    // routine tables.
     c.execute_batch("ALTER TABLE tasks DROP COLUMN agent; ALTER TABLE tasks DROP COLUMN owner; ALTER TABLE tasks DROP COLUMN repos; ALTER TABLE tasks DROP COLUMN labels; DROP TABLE routine_events; DROP TABLE routine_occurrences; DROP TABLE routines; PRAGMA user_version=9;
- INSERT INTO tasks VALUES(7,'orchid','active','spec','in_progress','dispatch:x',1,'a','b',NULL);
+ ALTER TABLE tasks ADD COLUMN project TEXT NOT NULL DEFAULT '';
+ ALTER TABLE runs ADD COLUMN project TEXT NOT NULL DEFAULT '';
+ INSERT INTO tasks (id,project,title,detail,state,claimed_by,runs,created_at,updated_at,not_before)
+   VALUES(7,'orchid','active','spec','in_progress','dispatch:x',1,'a','b',NULL);
  INSERT INTO sessions VALUES(7,'codex','session',2);
- INSERT INTO runs VALUES(3,7,'orchid','codex','fresh','session','dispatch:x','a',NULL,NULL,'log',NULL,NULL);
+ INSERT INTO runs (id,task_id,project,agent,mode,session_id,claim,started_at,ended_at,exit_code,
+   log_path,current_activity,last_activity_at)
+   VALUES(3,7,'orchid','codex','fresh','session','dispatch:x','a',NULL,NULL,'log',NULL,NULL);
  INSERT INTO events VALUES(5,7,'a','actor','session','created',NULL,'active','body');").unwrap();
+    // Every column but the project, which v35 makes a label.
     fn rows(c: &rusqlite::Connection, table: &str) -> Vec<Vec<rusqlite::types::Value>> {
-        let cols = if table == "tasks" {
-            "id,project,title,detail,state,claimed_by,runs,created_at,updated_at,not_before"
-        } else {
-            "*"
+        let cols = match table {
+            "tasks" => "id,title,detail,state,claimed_by,runs,created_at,updated_at,not_before",
+            "runs" => {
+                "id,task_id,agent,mode,session_id,claim,started_at,ended_at,exit_code,log_path,\
+                 current_activity,last_activity_at"
+            }
+            _ => "*",
         };
         let mut q = c.prepare(&format!("SELECT {cols} FROM {table}")).unwrap();
         let n = q.column_count();
@@ -181,8 +191,9 @@ fn migration_preserves_all_existing_rows() {
     assert_eq!(
         c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        34
+        35
     );
+    assert_eq!(db::get_task(&c, 7).unwrap().labels, ["orchid"]);
     assert_eq!(
         c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
             .get::<_, i64>(
@@ -299,11 +310,22 @@ fn template_sets_owner_repos_and_labels() {
     }
     // The JSON shape `axe routine add --file` reads.
     let parsed: Template = serde_json::from_value(json!({
-        "name": "n", "project": "p", "cron": "* * * * *", "title": "t",
+        "name": "n", "cron": "* * * * *", "title": "t",
         "detail": "d", "owner": "o", "repos": ["axe"], "labels": ["l"]
     }))
     .unwrap();
     assert_eq!(parsed.repos, Some(vec!["axe".to_string()]));
+    // A file written before v35: its `project` is the first label.
+    let legacy = routine::parse_template(json!({
+        "name": "n", "project": "p", "cron": "* * * * *", "title": "t",
+        "detail": "d", "labels": ["l"]
+    }))
+    .unwrap();
+    assert_eq!(legacy.labels, ["p", "l"]);
+    assert!(serde_json::from_value::<Template>(json!({
+        "name": "n", "project": "p", "cron": "* * * * *", "title": "t", "detail": "d"
+    }))
+    .is_err());
 }
 
 #[test]
@@ -369,7 +391,6 @@ fn profile_fields_are_validated_and_read_from_the_occurrence_snapshot() {
         &a,
         &db::NewTask {
             agent: None,
-            project: "p",
             title: "t",
             detail: "d",
             state: "pending",
@@ -381,7 +402,7 @@ fn profile_fields_are_validated_and_read_from_the_occurrence_snapshot() {
     let raw = serde_json::to_value(template()).unwrap();
     assert!(raw.get("pre_check").is_none() && raw.get("skills").is_none());
     let parsed: Template = serde_json::from_value(json!({
-        "name": "n", "project": "p", "cron": "* * * * *", "title": "t", "detail": "d",
+        "name": "n", "cron": "* * * * *", "title": "t", "detail": "d",
         "pre_check": "true", "model": "m", "effort": "high", "skills": []
     }))
     .unwrap();

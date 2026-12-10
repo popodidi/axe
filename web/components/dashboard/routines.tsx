@@ -21,7 +21,6 @@ import { labelsOf, matchesScope, scopeOf } from "../../lib/scope";
 type Routine = {
   id: number;
   name: string;
-  project: string;
   /** The created tasks' owner and labels (the template's). */
   owner?: string | null;
   labels?: string[];
@@ -42,13 +41,13 @@ type Occurrence = {
   title: string;
   state: string;
 };
-/** A routine's owner and labels (its project counts as the first) for the
- * Owner and Label filters, as `axe routine list` matches them. */
-export const routineScope = (r: Pick<Routine, "owner" | "labels" | "project">) =>
-  scopeOf(r.owner, labelsOf(r.labels, r.project));
+/** A routine's owner and labels for the Owner and Label filters, as
+ * `axe routine list` matches them. */
+export const routineScope = (r: Pick<Routine, "owner" | "labels">) =>
+  scopeOf(r.owner, labelsOf(r.labels));
 /** Labels and owner as one line, `-` for none. */
 const scopeLine = (r: Routine) =>
-  [r.owner, labelsOf(r.labels, r.project).join(", ")].filter(Boolean).join(" · ") || "-";
+  [r.owner, labelsOf(r.labels).join(", ")].filter(Boolean).join(" · ") || "-";
 export type RoutinesState = { rows: Routine[] | null; error: string };
 const status = (r: Routine) =>
   r.archived ? "Archived" : r.enabled ? "Enabled" : "Paused";
@@ -290,7 +289,7 @@ export function RoutinePane({
               { label: "Timezone", value: r.timezone },
               { label: "Next trigger", value: next(r) },
               { label: "Owner", value: r.owner || "-" },
-              { label: "Labels", value: labelsOf(r.labels, r.project).join(", ") || "-" },
+              { label: "Labels", value: labelsOf(r.labels).join(", ") || "-" },
               { label: "Task title", value: r.title, wide: true },
             ]}
           />

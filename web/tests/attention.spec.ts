@@ -37,7 +37,7 @@ const stats = {
       };
     }),
   },
-  goals: [{ name: "rake-funbet", project: "rake", spent: 6, week: 10 }],
+  goals: [{ name: "rake-funbet", labels: ["rake"], spent: 6, week: 10 }],
   bot_options: ["axe-os", "no bot", "tn-cos"],
   heatmap: {
     days: Array.from({ length: 14 }, (_, i) =>

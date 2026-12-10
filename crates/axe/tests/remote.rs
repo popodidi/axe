@@ -50,7 +50,6 @@ fn operations_are_atomic_replayable_and_fenced() {
         &db::Actor::new("human"),
         &db::NewTask {
             agent: None,
-            project: "p",
             title: "t",
             detail: "",
             state: "pending",
@@ -64,15 +63,20 @@ fn operations_are_atomic_replayable_and_fenced() {
         reg
     );
     let request = |id: &str, op: &str, body: Value| json!({"dispatcher":"one","generation":generation,"operation_id":id,"op":op,"body":body});
-    assert_eq!(
-        remote::operation(&c, &request("pending", "pending", json!({}))).unwrap(),
-        json!(["p"])
-    );
-    let q = request(
-        "claim",
-        "claim",
-        json!({"project":"p","claim":"dispatch:c","max_runs":3}),
-    );
+    // A node from before owner admission (it lists projects, then claims
+    // by one) is told to upgrade: projects are gone.
+    for (id, op, body) in [
+        ("pending", "pending", json!({})),
+        (
+            "old-claim",
+            "claim",
+            json!({"project":"p","claim":"dispatch:c"}),
+        ),
+    ] {
+        let e = remote::operation(&c, &request(id, op, body)).unwrap_err();
+        assert!(format!("{e:#}").contains("upgrade axe"), "{e:#}");
+    }
+    let q = request("claim", "claim", json!({"claim":"dispatch:c","max_runs":3}));
     let a = remote::operation(&c, &q).unwrap();
     assert_eq!(a, remote::operation(&c, &q).unwrap());
     assert_eq!(db::get_task(&c, 1).unwrap().runs, 1);
@@ -127,7 +131,6 @@ fn prepare_without_a_session_clears_the_stored_one() {
         &db::Actor::new("human"),
         &db::NewTask {
             agent: None,
-            project: "p",
             title: "t",
             detail: "",
             state: "pending",
@@ -148,11 +151,7 @@ fn prepare_without_a_session_clears_the_stored_one() {
     let request = |id: &str, op: &str, body: Value| json!({"dispatcher":"one","generation":r["generation"],"operation_id":id,"op":op,"body":body});
     remote::operation(
         &c,
-        &request(
-            "claim",
-            "claim",
-            json!({"project":"p","claim":"dispatch:c"}),
-        ),
+        &request("claim", "claim", json!({"claim":"dispatch:c"})),
     )
     .unwrap();
     // A JSONL agent's fresh run has no session id until it exits.
@@ -177,7 +176,6 @@ fn expired_lease_does_not_requeue_or_allow_replacement_of_live_work() {
         &db::Actor::new("human"),
         &db::NewTask {
             agent: None,
-            project: "p",
             title: "t",
             detail: "",
             state: "pending",

@@ -3,7 +3,8 @@ title: "Task"
 description: "A unit of work with a spec and a state, carried by one agent session from spec to done."
 ---
 
-A task is a piece of work: a project, a spec and a state. The node gives it
+A task is a piece of work: a spec and a state, with an optional owner, labels
+and repos. The node gives it
 one agent session that carries it from spec to `done` and is resumed every
 time the task comes back, so the agent keeps its context across holds and
 waits. Every change is an event in the task's log.
@@ -24,10 +25,10 @@ the workflow: axe has no pipelines.
 
 | Command | What it does |
 |---|---|
-| `axe task add --project P --title T --detail-file spec.md` | Queue a task (`--repo`, `--owner`, `--label`, `--agent`, `--use`, `--goal`, `--blocked-by`; `--detail-file -` reads stdin) |
+| `axe task add --title T --detail-file spec.md` | Queue a task (`--label`, `--repo`, `--owner`, `--agent`, `--use`, `--goal`, `--blocked-by`; `--detail-file -` reads stdin) |
 | `axe node` | Claim ready tasks and run their agent sessions (`--once` for one pass) |
 | `axe task list` / `axe task show ID` / `axe task log ID` | Follow work; `--state escalated` is what waits on you |
-| `axe task list --label web --label ops --owner bot:ops --repo axe` | Only tasks with every label (repeat `--label`; the project counts), that owner and that repo |
+| `axe task list --label web --label ops --owner bot:ops --repo axe` | Only tasks with every label (repeat `--label`), that owner and that repo |
 | `axe task note ID TEXT` / `axe task artifact ID URL` | Record evidence |
 | `axe task escalate ID --blocked … --resolver … --resume … --class …` | Hold for a human, with a block note |
 | `axe task approve ID` | Your decision: resume a held task |
@@ -47,7 +48,7 @@ README has a "Development" section with the build and test commands.
 ## Verify
 - The commands in it run on a fresh clone.
 SPEC
-axe task add --project web --repo web --title "Document the dev loop" --detail-file spec.md
+axe task add --label web --repo web --title "Document the dev loop" --detail-file spec.md
 axe node --once
 axe task log 1
 ```

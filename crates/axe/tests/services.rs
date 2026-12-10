@@ -58,7 +58,7 @@ bot_args = []
         let f = dir.path().join("bot.json");
         std::fs::write(
             &f,
-            json!({"name":"b","project":"a","agent":"quiet","identity":"I","conduct":"C"})
+            json!({"name":"b","labels":["a"],"agent":"quiet","identity":"I","conduct":"C"})
                 .to_string(),
         )
         .unwrap();
@@ -365,7 +365,7 @@ fn migrates_v21_to_the_services_table_and_keeps_it_after_downgrade() {
     axe::bot::create(
         &mut c,
         &db::Actor::new("test"),
-        &serde_json::from_value(json!({"name":"b","project":"a","agent":"claude"})).unwrap(),
+        &serde_json::from_value(json!({"name":"b","labels":["a"],"agent":"claude"})).unwrap(),
         1_800_000_000,
     )
     .unwrap();
@@ -376,7 +376,7 @@ fn migrates_v21_to_the_services_table_and_keeps_it_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 34);
+    assert_eq!(v, 35);
     let new: axe::service::NewService =
         serde_json::from_value(json!({"command":"sleep 1"})).unwrap();
     axe::service::put(&mut c, &db::Actor::new("t"), "b", "s", &new, None).unwrap();
@@ -394,7 +394,7 @@ fn migrates_v22_to_the_schedule_column_and_keeps_it_after_downgrade() {
     axe::bot::create(
         &mut c,
         &db::Actor::new("test"),
-        &serde_json::from_value(json!({"name":"b","project":"a","agent":"claude"})).unwrap(),
+        &serde_json::from_value(json!({"name":"b","labels":["a"],"agent":"claude"})).unwrap(),
         1_800_000_000,
     )
     .unwrap();
@@ -408,7 +408,7 @@ fn migrates_v22_to_the_schedule_column_and_keeps_it_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 34);
+    assert_eq!(v, 35);
     assert_eq!(axe::service::get(&c, "long").unwrap().spec.schedule, None);
     // A scheduled service is stored `restart never`, whatever it was sent with.
     let new: axe::service::NewService = serde_json::from_value(
@@ -719,7 +719,7 @@ fn a_notice_wakes_its_bot_once_per_key_and_escalation_has_owner_text() {
     axe::bot::create(
         &mut c,
         &db::Actor::new("test"),
-        &serde_json::from_value(json!({"name":"b","project":"a","agent":"claude"})).unwrap(),
+        &serde_json::from_value(json!({"name":"b","labels":["a"],"agent":"claude"})).unwrap(),
         1_800_000_000,
     )
     .unwrap();
@@ -754,7 +754,7 @@ fn node_reports_renew_and_reopen_a_service_tunnel_under_one_id() {
     axe::bot::create(
         &mut c,
         &db::Actor::new("test"),
-        &serde_json::from_value(json!({"name":"b","project":"a","agent":"claude"})).unwrap(),
+        &serde_json::from_value(json!({"name":"b","labels":["a"],"agent":"claude"})).unwrap(),
         1_800_000_000,
     )
     .unwrap();
@@ -853,7 +853,7 @@ fn migrates_v29_to_the_service_tunnel_columns_and_keeps_them_after_downgrade() {
     axe::bot::create(
         &mut c,
         &db::Actor::new("test"),
-        &serde_json::from_value(json!({"name":"b","project":"a","agent":"claude"})).unwrap(),
+        &serde_json::from_value(json!({"name":"b","labels":["a"],"agent":"claude"})).unwrap(),
         1_800_000_000,
     )
     .unwrap();
@@ -870,7 +870,7 @@ fn migrates_v29_to_the_service_tunnel_columns_and_keeps_them_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 34);
+    assert_eq!(v, 35);
     assert_eq!(axe::service::get(&c, "long").unwrap().spec.tunnel, None);
     let on = axe::service::Tunnels {
         ttl: 100,
@@ -896,8 +896,7 @@ fn migrates_v29_to_the_service_tunnel_columns_and_keeps_them_after_downgrade() {
 /// in place. The oldest `feed` keeps its name, the other is renamed (to
 /// `<bot>-<name>`, else `<name>-<id>`) with a `rename` event on its bot;
 /// every row keeps its id, so subscriptions still name it; owners are
-/// backfilled; reopening changes nothing; and one lowered to v32 keeps
-/// working with that binary's writes, which the next upgrade backfills.
+/// backfilled; reopening changes nothing; v35 then drops the bot column.
 #[test]
 fn migrates_v32_bot_services_to_owners_and_globally_unique_names() {
     let dir = tempfile::tempdir().unwrap();
@@ -926,7 +925,7 @@ fn migrates_v32_bot_services_to_owners_and_globally_unique_names() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 34);
+    assert_eq!(v, 35);
     let all = axe::service::list(&c, None).unwrap();
     let got: Vec<(String, String, String)> = all
         .iter()
@@ -984,8 +983,8 @@ fn migrates_v32_bot_services_to_owners_and_globally_unique_names() {
     assert_eq!((s.bot.as_str(), s.owner().as_deref()), ("", Some("human")));
     assert!(c
         .execute(
-            "INSERT INTO services (bot_id, name, command, restart, enabled, created_at, updated_at)
-             VALUES (1, 'solo', 'x', 'always', 1, 'x', 'x')",
+            "INSERT INTO services (owner, name, command, restart, enabled, created_at, updated_at)
+             VALUES ('bot:cos', 'solo', 'x', 'always', 1, 'x', 'x')",
             [],
         )
         .is_err());
@@ -994,33 +993,15 @@ fn migrates_v32_bot_services_to_owners_and_globally_unique_names() {
     drop(c);
     let c = db::open(&path).unwrap();
     assert_eq!(axe::service::list(&c, None).unwrap().len(), 5);
-
-    // Lowered to v32: that binary's upsert (ON CONFLICT(bot_id, name)) and
-    // bot-joined reads still work; its rows get their owner on upgrade.
-    c.pragma_update(None, "user_version", 32).unwrap();
-    c.execute(
-        "INSERT INTO services (bot_id, name, command, restart, enabled, created_at, updated_at)
-         VALUES (1, 'late', 'x', 'always', 1, 'x', 'x')
-         ON CONFLICT(bot_id, name) DO UPDATE SET command=excluded.command",
-        [],
-    )
-    .unwrap();
-    let joined: i64 = c
-        .query_row(
-            "SELECT COUNT(*) FROM services s JOIN bots b ON b.id=s.bot_id",
-            [],
-            |r| r.get(0),
-        )
+    // v35 then drops the legacy bot column: the owner says whose it is.
+    let cols: Vec<String> = c
+        .prepare("SELECT name FROM pragma_table_info('services')")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
         .unwrap();
-    assert_eq!(joined, 5, "the older binary sees the bots' services");
-    drop(c);
-    let c = db::open(&path).unwrap();
-    let owner: Option<String> = c
-        .query_row("SELECT owner FROM services WHERE name='late'", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(owner.as_deref(), Some("bot:cos"));
+    assert!(!cols.contains(&"bot_id".to_string()), "{cols:?}");
     assert_eq!(
         axe::service::get(&c, "solo").unwrap().owner().as_deref(),
         Some("human")

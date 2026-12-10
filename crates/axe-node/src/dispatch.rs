@@ -307,10 +307,7 @@ fn dep_lines(label: &str, deps: &[db::DepRef]) -> String {
         s.push_str(" -");
     }
     for d in deps {
-        s.push_str(&format!(
-            "\n  #{} [{}] {} {}",
-            d.id, d.project, d.status, d.title
-        ));
+        s.push_str(&format!("\n  #{} {} {}", d.id, d.status, d.title));
     }
     s
 }
@@ -375,9 +372,8 @@ pub fn format_show(t: &Task) -> String {
         format!("{label} (stored {})", t.state)
     };
     let mut s = format!(
-        "id: {}\nproject: {}\ntitle: {}\nstate: {}\nclaimed_by: {}\nruns: {}\ncreated_at: {}\nupdated_at: {}",
+        "id: {}\ntitle: {}\nstate: {}\nclaimed_by: {}\nruns: {}\ncreated_at: {}\nupdated_at: {}",
         t.id,
-        t.project,
         t.title,
         state,
         t.claimed_by.as_deref().unwrap_or("-"),
@@ -439,8 +435,8 @@ pub fn format_event(e: &db::Event, body_max: Option<usize>) -> String {
 
 /// Built-in prompt for a task's first run, or a fresh session after a
 /// fallback (`[prompts] fresh`).
-pub fn fresh_prompt(id: i64, project: &str) -> String {
-    Prompts::render(&Prompts::default().fresh, id, project)
+pub fn fresh_prompt(id: i64, label: &str) -> String {
+    Prompts::render(&Prompts::default().fresh, id, label)
 }
 
 /// Built-in prompt for resuming a task's stored session (`[prompts] resume`).
@@ -1530,7 +1526,7 @@ impl Dispatcher {
             Claim::Blocked(_) | Claim::None => return Ok(()),
         };
         // The claimed task's own labels and owner, should they have changed.
-        let limits = self.limits(&task.all_labels(), task.owner.as_deref());
+        let limits = self.limits(&task.labels, task.owner.as_deref());
         let mut resume = self
             .store
             .request::<Option<db::Session>>("session", json!({"task":task.id}))?;
@@ -1731,7 +1727,7 @@ impl Dispatcher {
         });
         let prompts = &self.cfg.prompts;
         // `{project}` in an older template: the task's first label.
-        let first_label = task.all_labels().into_iter().next().unwrap_or_default();
+        let first_label = task.labels.first().cloned().unwrap_or_default();
         let mut prompt = match resume {
             Some(_) => Prompts::render(&prompts.resume, task.id, &first_label),
             None => Prompts::render(&prompts.fresh, task.id, &first_label),
@@ -1754,7 +1750,8 @@ impl Dispatcher {
             ("prompt", prompt),
             ("cwd", cwd.display().to_string()),
             ("task_id", task.id.to_string()),
-            ("project", task.project.clone()),
+            // Deprecated: the task's first label.
+            ("project", first_label.clone()),
         ]);
         let template = if resume.is_some() {
             agent.resume_cmd.as_ref().expect("resume template checked")
@@ -1781,7 +1778,7 @@ impl Dispatcher {
         let mode = if resume.is_some() { "resume" } else { "fresh" };
         let attrs = self.cfg.otel.attributes(&[
             ("task_id", &task.id.to_string()),
-            ("project", &task.project),
+            ("labels", &task.labels.join(",")),
             ("agent", agent_name),
             ("mode", mode),
             ("run", claim),
@@ -1986,7 +1983,7 @@ impl Dispatcher {
                     let picked = self
                         .runtime_config(
                             json!({"task":task.id}),
-                            self.limits(&task.all_labels(), task.owner.as_deref()),
+                            self.limits(&task.labels, task.owner.as_deref()),
                         )
                         .map(|c| self.pick(&c, false));
                     match picked? {
@@ -2332,17 +2329,13 @@ impl Drop for Dispatcher {
 }
 
 /// Where a task without repos ran before run workspaces:
-/// `<workspace_root>/.worktrees/<project>/task-<id>--work`, when a directory is
-/// still there. A renamed project's directory keeps its old name (an agent
-/// session resumes by its directory), so any project directory holding the
-/// task's (task ids are unique) is it.
+/// `<workspace_root>/.worktrees/<folder>/task-<id>--work`, when a directory
+/// is still there, under a folder named after its project of the time (an
+/// agent session resumes by its directory). Task ids are unique, so any
+/// folder holding the task's is it.
 fn legacy_task_dir(cfg: &Config, task: &Task) -> Option<PathBuf> {
     let root = cfg.workspace_root().join(".worktrees");
     let name = format!("task-{}--work", task.id);
-    let dir = root.join(&task.project).join(&name);
-    if dir.is_dir() {
-        return Some(dir);
-    }
     let mut found: Vec<PathBuf> = std::fs::read_dir(&root)
         .ok()?
         .filter_map(|e| e.ok())
@@ -2490,7 +2483,7 @@ session = "jsonl:thread_id"
             ..Config::default()
         };
         let task: Task = serde_json::from_value(serde_json::json!({
-            "id": 7, "project": "new", "title": "t", "detail": "", "state": "pending",
+            "id": 7, "title": "t", "detail": "", "state": "pending",
             "claimed_by": null, "runs": 1, "created_at": "", "updated_at": "",
             "not_before": null, "status": "pending"
         }))

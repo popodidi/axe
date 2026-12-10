@@ -16,7 +16,7 @@
 //! A task's worktrees are created once and never reset; `AGENTS.md`, `skills/`
 //! and `docs/` are generated again at the start of every session. A task with
 //! no repos (an empty or absent list) gets the folder without `repos/`;
-//! nothing needs a project checkout.
+//! nothing needs a checkout of its own.
 //!
 //! A bot gets the same layout at `<run_root>/bot-<name>` ([`build_bot`]), on
 //! branch `<branch_prefix>bot-<name>--work`, with the skills attached to the
@@ -672,9 +672,11 @@ fn agents_md(
         }
     );
     let _ = writeln!(s, "- Owner: {}", task.owner.as_deref().unwrap_or("-"));
-    let mut labels = vec![task.project.clone()];
-    labels.extend(task.labels.iter().filter(|l| **l != task.project).cloned());
-    let _ = writeln!(s, "- Labels: {}", labels.join(", "));
+    let labels = match task.labels.is_empty() {
+        true => "-".to_string(),
+        false => task.labels.join(", "),
+    };
+    let _ = writeln!(s, "- Labels: {labels}");
     if repos.is_empty() {
         s.push_str("- Repos: none\n");
     } else {

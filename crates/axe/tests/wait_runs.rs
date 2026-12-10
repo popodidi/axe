@@ -34,11 +34,7 @@ impl Node {
     /// escalated the task instead.
     fn start(&mut self, c: &Connection, task: i64) -> Option<i64> {
         let claim = format!("dispatch:{}", self.ops);
-        let r = self.call(
-            c,
-            "claim",
-            json!({"project":"p","claim":claim,"max_runs":MAX_RUNS}),
-        );
+        let r = self.call(c, "claim", json!({"claim":claim,"max_runs":MAX_RUNS}));
         match serde_json::from_value(r).unwrap() {
             Claim::Claimed(_) => {}
             Claim::Blocked(_) => return None,
@@ -71,7 +67,6 @@ fn setup(dir: &std::path::Path) -> (Connection, i64, Node) {
     let mut c = db::open(&dir.join("db")).unwrap();
     let t = db::NewTask {
         agent: None,
-        project: "p",
         title: "daily",
         detail: "",
         state: "pending",

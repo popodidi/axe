@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { StatsRun } from "../lib/stats";
 // Read-only API fixture for the desk: an ops queue, live and ended runs,
-// per-project counts, and a spec that exercises compact Markdown.
+// per-state counts, and a spec that exercises compact Markdown.
 const spec = `## Outcome
 
 The dashboard opens on one **Overview** desk page.
@@ -34,10 +34,10 @@ const rows: [number, string, string, string][] = [
   [7, "Triage summit-desk intake", "summit-desk", "escalated"],
   [8, "Close out shipped dashboard rebuild", "atlas", "done"],
 ];
-export const tasks = rows.map(([id, title, project, state]) => ({
+export const tasks = rows.map(([id, title, label, state]) => ({
   id,
   title,
-  project,
+  labels: [label],
   state,
   detail: spec,
   created_at: at(id),
@@ -48,7 +48,6 @@ export const runs = [
   {
     id: 11,
     task_id: 3,
-    project: "atlas",
     agent: "claude",
     mode: "dispatch",
     started_at: at(20),
@@ -62,7 +61,6 @@ export const runs = [
   {
     id: 10,
     task_id: 4,
-    project: "atlas",
     agent: "codex",
     mode: "dispatch",
     started_at: at(5),
@@ -117,29 +115,27 @@ const queueOf = (list: FixtureTask[]) =>
  * With `finished`, #21 is done: #23 becomes ready, #22 keeps its hold.
  */
 export function depTasks(finished = false) {
-  const base = (id: number, title: string, project: string) => ({
+  const base = (id: number, title: string, label: string) => ({
     ...tasks[0],
     id,
     title,
-    project,
+    labels: [label],
     created_at: at(id),
     updated_at: at(id + 10),
   });
   const s21 = finished ? "done" : "in_progress";
-  const ref = (
-    id: number,
-    title: string,
-    project: string,
-    state: string,
-    status = state,
-  ) => ({ id, title, project, state, status });
-  const r20 = ref(20, "Build dependency storage", "atlas", "done");
-  const r21 = ref(21, "Build dependency dashboard", "orbit", s21);
-  const r22 = ref(22, "Integrate dependencies", "atlas", "blocked");
+  const ref = (id: number, title: string, state: string, status = state) => ({
+    id,
+    title,
+    state,
+    status,
+  });
+  const r20 = ref(20, "Build dependency storage", "done");
+  const r21 = ref(21, "Build dependency dashboard", s21);
+  const r22 = ref(22, "Integrate dependencies", "blocked");
   const r23 = ref(
     23,
     "Document dependencies",
-    "atlas",
     "pending",
     finished ? "pending" : "blocked",
   );
@@ -176,7 +172,6 @@ export function depTasks(finished = false) {
   ];
 }
 export const counts = tasks.map((t) => ({
-  project: t.project,
   state: t.state,
   count: 1,
 }));

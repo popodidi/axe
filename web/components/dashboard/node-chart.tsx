@@ -17,7 +17,8 @@ export type TimeSeries = {
 
 /**
  * Time-series chart for the Node view: one line per series with an optional
- * avg-to-peak band, or stacked areas (`stacked`). Missing steps split the
+ * avg-to-peak band, stacked areas (`stacked`), or stacked bars (`bars`: per
+ * step counts, where one busy step among idle ones stays visible). Missing steps split the
  * marks. A crosshair snaps to the nearest point on hover; arrow keys move it
  * when the chart has focus; the tooltip lists every series at that time.
  * Exact values are also in a screen-reader list.
@@ -30,7 +31,8 @@ export function TimeChart({
   from,
   to,
   series,
-  stacked = false,
+  stacked: stackedAreas = false,
+  bars = false,
   yMax,
   reference,
   format,
@@ -45,6 +47,8 @@ export function TimeChart({
   to: number;
   series: TimeSeries[];
   stacked?: boolean;
+  /** Stacked bars, one per step, at least 2 px wide; zero steps draw nothing. */
+  bars?: boolean;
   /** A fixed axis maximum (100 for percent); otherwise from the data. */
   yMax?: number;
   /** A dashed reference line (memory total). */
@@ -53,6 +57,7 @@ export function TimeChart({
   tick?: (n: number) => string;
   yLabel: string;
 }) {
+  const stacked = stackedAreas || bars;
   const box = useRef<HTMLDivElement>(null);
   const [W, setW] = useState(560);
   const [focus, setFocus] = useState<number | null>(null);
@@ -238,6 +243,22 @@ export function TimeChart({
                 const at = (i: number) => x(points[i].t);
                 const known = r.filter((i) => tops[g][i] !== null);
                 if (!known.length) return null;
+                if (bars) {
+                  const lo = (i: number) => (g > 0 ? (tops[g - 1][i] ?? 0) : 0);
+                  const w = Math.max(2, ((W - L - R) * step) / Math.max(1, to - from) - 1);
+                  return known
+                    .filter((i) => (s.values[i] ?? 0) > 0)
+                    .map((i) => (
+                      <rect
+                        key={i}
+                        x={at(i) - w / 2}
+                        width={w}
+                        y={y(tops[g][i]!)}
+                        height={Math.max(1, y(lo(i)) - y(tops[g][i]!))}
+                        className={styles.bar}
+                      />
+                    ));
+                }
                 if (stacked) {
                   const lo = (i: number) => (g > 0 ? (tops[g - 1][i] ?? 0) : 0);
                   const d =

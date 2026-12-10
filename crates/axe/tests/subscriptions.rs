@@ -20,14 +20,13 @@ fn rig() -> (tempfile::TempDir, std::path::PathBuf, Connection) {
     let mut c = db::open(&path).unwrap();
     let b = NewBot {
         name: "b".into(),
-        project: "a".into(),
         agent: None,
         identity: "i".into(),
         conduct: "c".into(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["a".into()],
     };
     bot::create(&mut c, &who(), &b, epoch()).unwrap();
     let first = claim(&mut c, epoch()).expect("creation run");
@@ -50,15 +49,18 @@ fn subscribe_default(c: &mut Connection) {
     sub::subscribe(c, &who(), "b", &Change::default(), "test", epoch()).unwrap();
 }
 
-fn add(c: &mut Connection, project: &str, actor: &Actor) -> i64 {
+fn add(c: &mut Connection, label: &str, actor: &Actor) -> i64 {
     let t = NewTask {
         agent: None,
-        project,
         title: "a   task\ntitle",
         detail: "",
         state: "pending",
     };
-    db::add_task(c, actor, &t).unwrap()
+    let f = db::Fields {
+        labels: vec![label.into()],
+        ..Default::default()
+    };
+    db::add_task_full(c, actor, &t, &[], None, None, &f).unwrap()
 }
 
 fn set(c: &mut Connection, id: i64, state: &str, actor: &Actor) {
@@ -107,7 +109,10 @@ fn default_subscription_has_the_agreed_settings_and_is_audited() {
     let (_d, _p, mut c) = rig();
     subscribe_default(&mut c);
     let s = &sub::list(&c, "b").unwrap()[0];
-    assert_eq!(s.project, "a");
+    assert_eq!(
+        (s.target_kind.as_str(), s.target_id.as_str()),
+        ("label", "a")
+    );
     assert_eq!(s.wake, ["escalated"]);
     assert_eq!(s.ride, ["new", "done"]);
     assert_eq!(s.batch_seconds, 300);
@@ -173,12 +178,15 @@ fn a_task_created_escalated_counts_as_an_escalation() {
     subscribe_default(&mut c);
     let t = NewTask {
         agent: None,
-        project: "a",
         title: "held from birth",
         detail: "",
         state: "escalated",
     };
-    let id = db::add_task(&mut c, &who(), &t).unwrap();
+    let f = db::Fields {
+        labels: vec!["a".into()],
+        ..Default::default()
+    };
+    let id = db::add_task_full(&mut c, &who(), &t, &[], None, None, &f).unwrap();
     let run = claim(&mut c, epoch() + PAST_BATCH).expect("wakes");
     let body = bodies(&run);
     assert!(body.contains(&format!("#{id} [a] escalated")), "{body}");
@@ -301,7 +309,7 @@ fn invalid_config_is_rejected_and_stores_nothing() {
             ..Default::default()
         },
         Change {
-            project: Some("has space".into()),
+            label: Some("has space".into()),
             ..Default::default()
         },
     ];
@@ -494,7 +502,7 @@ fn a_watched_task_wakes_on_the_follow_batch_and_the_watch_drops_at_done() {
     let watched = add(&mut c, "z", &who());
     let w = watch(&mut c, watched);
     assert_eq!(w.task, Some(watched));
-    assert_eq!(w.project, format!("#{watched}"));
+    assert_eq!(w.target_id, watched.to_string());
     assert_eq!(w.wake, sub::WATCH_EVENTS);
     assert_eq!(w.batch_seconds, FOLLOW);
     let ev = bot::events(&c, "b", 5).unwrap();
@@ -570,7 +578,7 @@ fn watch_validation_and_unwatch() {
         },
         Change {
             task: Some(t),
-            project: Some("a".into()),
+            label: Some("a".into()),
             ..Default::default()
         },
         Change {
@@ -584,7 +592,7 @@ fn watch_validation_and_unwatch() {
             ..Default::default()
         },
         Change {
-            project: Some("#5".into()),
+            label: Some("#5".into()),
             ..Default::default()
         },
         Change {
@@ -633,12 +641,15 @@ fn add_spec(
 ) -> i64 {
     let t = NewTask {
         agent: None,
-        project: "a",
         title,
         detail,
         state: "pending",
     };
-    db::add_linked_task(c, &who(), &t, blocked_by, None, goal).unwrap()
+    let f = db::Fields {
+        labels: vec!["a".into()],
+        ..Default::default()
+    };
+    db::add_task_full(c, &who(), &t, blocked_by, None, goal, &f).unwrap()
 }
 
 /// The P1b case: tasks cite a design doc only in spec text, and the board
@@ -686,8 +697,8 @@ fn task_lines_goals_and_prerequisites_mark_their_lines() {
         &Actor::new("bot:b"),
         &axe::goal::NewGoal {
             name: "cut-cost".into(),
-            project: "a".into(),
             intent: "Cut cost.".into(),
+            labels: vec!["a".into()],
             ..Default::default()
         },
         None,

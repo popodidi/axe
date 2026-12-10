@@ -24,7 +24,6 @@ export type RunMeta = {
   task?: {
     id: number;
     title: string;
-    project: string;
     state: string;
     status?: string;
     owner?: string | null;
@@ -33,9 +32,9 @@ export type RunMeta = {
   };
   bot?: {
     name: string;
-    project: string;
     state: string;
     agent: string;
+    labels?: string[];
     repos?: string[] | null;
   };
   start?: Record<string, unknown> | null;

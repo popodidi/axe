@@ -7,7 +7,7 @@
 // read the same as in axe-core.
 use axe_core::{
     admission, ask, attention, blob, blob_refs, board, bot, bot_archive, channel, channels, config,
-    core, db, doc, flow, form, goal, harness, hosts, metrics, node_metrics, project, provider,
+    core, db, doc, flow, form, goal, harness, hosts, label, metrics, node_metrics, provider,
     remote, repo, routine, rule, run_meta, runtime, runtime_config, schedule, sealed, service,
     setup, subscription, tunnel, tunnel_wire, url, usage, version,
 };

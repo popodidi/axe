@@ -1,9 +1,8 @@
 use axe::db::{self, Actor, Changes, Claim, NewTask};
 
-fn new_task(project: &str) -> NewTask<'_> {
+fn new_task() -> NewTask<'static> {
     NewTask {
         agent: None,
-        project,
         title: "t",
         detail: "",
         state: "pending",
@@ -26,7 +25,7 @@ fn mutations_write_expected_events() {
         name: "agent".into(),
         session: Some("s1".into()),
     };
-    let id = db::add_task(&mut conn, &actor, &new_task("orchid")).unwrap();
+    let id = db::add_task(&mut conn, &actor, &new_task()).unwrap();
     assert_eq!(kinds(&conn, id), ["created"]);
     assert_eq!(
         db::events(&conn, id).unwrap()[0].body.as_deref(),
@@ -76,7 +75,7 @@ fn detail_edit_stores_unified_diff() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let a = Actor::new("ops");
-    let mut t = new_task("orchid");
+    let mut t = new_task();
     t.detail = "## Outcome\nold line\n## Verify\nrun tests\n";
     let id = db::add_task(&mut conn, &a, &t).unwrap();
     let c = Changes {
@@ -123,10 +122,10 @@ fn invalid_state_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let a = Actor::new("human");
-    let mut weird = new_task("p");
+    let mut weird = new_task();
     weird.state = "weird";
     assert!(db::add_task(&mut conn, &a, &weird).is_err());
-    let id = db::add_task(&mut conn, &a, &new_task("p")).unwrap();
+    let id = db::add_task(&mut conn, &a, &new_task()).unwrap();
     let bad_state = Changes {
         state: Some("weird".into()),
         ..Default::default()
@@ -140,8 +139,8 @@ fn leaving_in_progress_clears_claim() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let a = Actor::new("human");
-    let id = db::add_task(&mut conn, &a, &new_task("p")).unwrap();
-    let Claim::Claimed(t) = db::claim(&mut conn, &a, None, "me", None).unwrap() else {
+    let id = db::add_task(&mut conn, &a, &new_task()).unwrap();
+    let Claim::Claimed(t) = db::claim(&mut conn, &a, "me", None).unwrap() else {
         panic!("expected claim");
     };
     assert_eq!(
@@ -161,10 +160,10 @@ fn max_runs_guard_escalates() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let a = Actor::new("dispatcher");
-    let id = db::add_task(&mut conn, &a, &new_task("p")).unwrap();
+    let id = db::add_task(&mut conn, &a, &new_task()).unwrap();
     for _ in 0..2 {
         assert!(matches!(
-            db::claim(&mut conn, &a, Some("p"), "x", Some(2)).unwrap(),
+            db::claim(&mut conn, &a, "x", Some(2)).unwrap(),
             Claim::Claimed(_)
         ));
         let back = Changes {
@@ -174,7 +173,7 @@ fn max_runs_guard_escalates() {
         db::set_task(&mut conn, &a, id, &back).unwrap();
     }
     assert!(matches!(
-        db::claim(&mut conn, &a, Some("p"), "x", Some(2)).unwrap(),
+        db::claim(&mut conn, &a, "x", Some(2)).unwrap(),
         Claim::Blocked(i) if i == id
     ));
     let t = db::get_task(&conn, id).unwrap();
@@ -187,7 +186,7 @@ fn max_runs_guard_escalates() {
     // Blocked tasks are never claimed, with or without a run budget.
     for max in [None, Some(2)] {
         assert!(matches!(
-            db::claim(&mut conn, &a, Some("p"), "x", max).unwrap(),
+            db::claim(&mut conn, &a, "x", max).unwrap(),
             Claim::None
         ));
     }
@@ -203,7 +202,7 @@ fn max_runs_guard_escalates() {
         ..Default::default()
     };
     db::set_task(&mut conn, &a, id, &resume).unwrap();
-    let Claim::Claimed(t) = db::claim(&mut conn, &a, Some("p"), "x", Some(2)).unwrap() else {
+    let Claim::Claimed(t) = db::claim(&mut conn, &a, "x", Some(2)).unwrap() else {
         panic!("expected claim after reset and resume");
     };
     assert_eq!((t.id, t.runs), (id, 1));
@@ -244,7 +243,7 @@ fn tables(conn: &rusqlite::Connection) -> Vec<String> {
 fn fresh_database_is_created_at_v18() {
     let dir = tempfile::tempdir().unwrap();
     let conn = db::open(&dir.path().join("t.db")).unwrap();
-    assert_eq!(user_version(&conn), 34);
+    assert_eq!(user_version(&conn), 35);
     assert!(!tables(&conn).contains(&"dream_attempts".to_string()));
     // v17's `owner` is the task's follow-up owner, not the persona column v9 dropped.
     assert!(columns(&conn, "tasks").ends_with(&["owner".into(), "repos".into(), "labels".into()]));
@@ -290,7 +289,7 @@ fn migrates_v8_to_one_session_per_task() {
     drop(conn);
 
     let mut conn = db::open(&path).unwrap();
-    assert_eq!(user_version(&conn), 34);
+    assert_eq!(user_version(&conn), 35);
     assert!(!tables(&conn).contains(&"dream_attempts".to_string()));
     // The v8 persona `owner` is dropped; v17 adds an empty follow-up owner.
     let owners: i64 = conn
@@ -388,7 +387,7 @@ fn migrates_v8_to_one_session_per_task() {
     assert_eq!(fk, 0);
 
     // The migrated schema accepts new rows and reopens as a no-op.
-    db::add_task(&mut conn, &Actor::new("human"), &new_task("p")).unwrap();
+    db::add_task(&mut conn, &Actor::new("human"), &new_task()).unwrap();
     db::save_session(
         &conn,
         3,
@@ -422,7 +421,7 @@ fn schemas_older_than_v8_are_refused() {
 fn session_is_one_row_per_task() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
-    let id = db::add_task(&mut conn, &Actor::new("human"), &new_task("p")).unwrap();
+    let id = db::add_task(&mut conn, &Actor::new("human"), &new_task()).unwrap();
     assert!(db::session(&conn, id).unwrap().is_none());
     for (sid, n) in [("a", 0), ("a", 1), ("b", 0)] {
         db::save_session(
@@ -453,7 +452,6 @@ fn open_run(conn: &rusqlite::Connection, task: i64, session: &str, claim: &str) 
         conn,
         &db::NewRun {
             task_id: task,
-            project: "p",
             agent: "claude",
             mode: "fresh",
             session_id: Some(session),
@@ -472,7 +470,7 @@ fn approve_records_approval_and_resumes() {
         name: "ops".into(),
         session: Some("interactive".into()),
     };
-    let mut t = new_task("p");
+    let mut t = new_task();
     t.state = "blocked";
     let id = db::add_task(&mut conn, &a, &t).unwrap();
     db::approve(&mut conn, &a, id, "abc123", "prod", Some("ship it")).unwrap();
@@ -515,13 +513,13 @@ fn approve_validation_errors_change_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let a = Actor::new("human");
-    let mut t = new_task("p");
+    let mut t = new_task();
     t.state = "blocked";
     let ops = db::add_task(&mut conn, &a, &t).unwrap();
     // Only held tasks: not pending, in-progress or done work.
     let mut others = Vec::new();
     for state in ["pending", "in_progress", "done"] {
-        let mut t = new_task("p");
+        let mut t = new_task();
         t.state = state;
         let id = db::add_task(&mut conn, &a, &t).unwrap();
         let err = db::approve(&mut conn, &a, id, "s", "x", None).unwrap_err();
@@ -554,7 +552,7 @@ fn approve_refuses_open_dispatcher_sessions() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let a = Actor::new("human");
-    let mut t = new_task("p");
+    let mut t = new_task();
     t.state = "blocked";
     let id = db::add_task(&mut conn, &a, &t).unwrap();
     let run = open_run(&conn, id, "sess-1", "dispatch:c1");
@@ -589,7 +587,7 @@ fn migrates_v10_agent_column_and_retains_it_after_compatibility_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v10.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task("orchid")).unwrap();
+    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch("ALTER TABLE tasks DROP COLUMN agent; PRAGMA user_version=10;")
         .unwrap();
     let before: String = c
@@ -597,7 +595,7 @@ fn migrates_v10_agent_column_and_retains_it_after_compatibility_downgrade() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(db::get_task(&c, id).unwrap().title, before);
     assert_eq!(db::get_task(&c, id).unwrap().agent, None);
     c.execute("UPDATE tasks SET agent='claude' WHERE id=?1", [id])
@@ -605,7 +603,7 @@ fn migrates_v10_agent_column_and_retains_it_after_compatibility_downgrade() {
     c.pragma_update(None, "user_version", 10).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(
         db::get_task(&c, id).unwrap().agent.as_deref(),
         Some("claude")
@@ -619,12 +617,12 @@ fn migrates_v23_to_v24_node_metrics_tables_and_keeps_samples_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v23.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task("orchid")).unwrap();
+    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch("DROP TABLE node_samples; DROP TABLE node_rollups; PRAGMA user_version=23;")
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     for t in ["node_samples", "node_rollups"] {
         assert!(tables(&c).contains(&t.to_string()), "{t}");
     }
@@ -634,7 +632,7 @@ fn migrates_v23_to_v24_node_metrics_tables_and_keeps_samples_after_downgrade() {
     c.pragma_update(None, "user_version", 23).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(
         axe::node_metrics::latest(&c).unwrap().unwrap().at,
         1_800_000_000
@@ -646,12 +644,12 @@ fn migrates_v12_to_v14_subscription_tables_and_keeps_rows_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v12.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task("orchid")).unwrap();
+    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch("DROP TABLE bot_feed; DROP TABLE bot_subscriptions; PRAGMA user_version=12;")
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     for t in ["bot_feed", "bot_subscriptions"] {
         assert!(tables(&c).contains(&t.to_string()), "{t}");
     }
@@ -659,7 +657,7 @@ fn migrates_v12_to_v14_subscription_tables_and_keeps_rows_after_downgrade() {
     c.pragma_update(None, "user_version", 12).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(db::get_task(&c, id).unwrap().title, "t");
 }
 
@@ -668,7 +666,7 @@ fn migrates_v11_to_v12_bot_tables_and_retains_them_after_compatibility_downgrade
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v11.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task("orchid")).unwrap();
+    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch(
         "DROP TABLE bot_feed; DROP TABLE bot_subscriptions; DROP TABLE bot_events; DROP TABLE bot_wakes; DROP TABLE bot_runs; DROP TABLE bot_messages;
          DROP TABLE bots; PRAGMA user_version=11;",
@@ -676,7 +674,7 @@ fn migrates_v11_to_v12_bot_tables_and_retains_them_after_compatibility_downgrade
     .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     for t in [
         "bots",
         "bot_messages",
@@ -689,14 +687,13 @@ fn migrates_v11_to_v12_bot_tables_and_retains_them_after_compatibility_downgrade
     assert_eq!(db::get_task(&c, id).unwrap().title, "t");
     let bot = axe::bot::NewBot {
         name: "b".into(),
-        project: "orchid".into(),
         agent: None,
         identity: "i".into(),
         conduct: "c".into(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["orchid".into()],
     };
     axe::bot::create(&mut c, &Actor::new("test"), &bot, 1_800_000_000).unwrap();
     // Compatibility downgrade: lowering user_version keeps every bot row, and the
@@ -704,7 +701,7 @@ fn migrates_v11_to_v12_bot_tables_and_retains_them_after_compatibility_downgrade
     c.pragma_update(None, "user_version", 11).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(count(&c, "bots"), 1);
     assert_eq!(count(&c, "bot_wakes"), 1);
 }
@@ -714,7 +711,7 @@ fn migrates_v16_task_fields_and_keeps_them_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v16.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task("orchid")).unwrap();
+    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch(
         "ALTER TABLE tasks DROP COLUMN owner; ALTER TABLE tasks DROP COLUMN repos;
          ALTER TABLE tasks DROP COLUMN labels; PRAGMA user_version=16;",
@@ -722,7 +719,7 @@ fn migrates_v16_task_fields_and_keeps_them_after_downgrade() {
     .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     for col in ["owner", "repos", "labels"] {
         assert!(columns(&c, "tasks").contains(&col.to_string()), "{col}");
     }
@@ -746,7 +743,7 @@ fn migrates_v16_task_fields_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 16).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     let t = db::get_task(&c, id).unwrap();
     assert_eq!(t.owner.as_deref(), Some("bot:b"));
     assert_eq!(t.repos, Some(vec!["a".to_string(), "b".to_string()]));
@@ -760,21 +757,20 @@ fn migrates_v17_bot_repos_and_keeps_them_after_downgrade() {
     let mut c = db::open(&path).unwrap();
     let bot = axe::bot::NewBot {
         name: "b".into(),
-        project: "orchid".into(),
         agent: None,
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["orchid".into()],
     };
     axe::bot::create(&mut c, &Actor::new("test"), &bot, 1_800_000_000).unwrap();
     c.execute_batch("ALTER TABLE bots DROP COLUMN repos; PRAGMA user_version=17;")
         .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert!(columns(&c, "bots").contains(&"repos".to_string()));
     // An existing bot has no repo list: a run folder with no repos.
     assert_eq!(axe::bot::get(&c, "b").unwrap().repos, None);
@@ -786,7 +782,7 @@ fn migrates_v17_bot_repos_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 17).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(
         axe::bot::get(&c, "b").unwrap().repos,
         Some(vec!["a".to_string(), "b".to_string()])
@@ -800,21 +796,20 @@ fn migrates_v19_bot_retro_and_keeps_it_after_downgrade() {
     let mut c = db::open(&path).unwrap();
     let bot = axe::bot::NewBot {
         name: "b".into(),
-        project: "orchid".into(),
         agent: None,
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["orchid".into()],
     };
     axe::bot::create(&mut c, &Actor::new("test"), &bot, 1_800_000_000).unwrap();
     c.execute_batch("ALTER TABLE bots DROP COLUMN retro; PRAGMA user_version=19;")
         .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert!(columns(&c, "bots").contains(&"retro".to_string()));
     // An existing bot has no stored retro: it keeps the defaults.
     let stored: Option<String> = c
@@ -844,7 +839,7 @@ fn migrates_v19_bot_retro_and_keeps_it_after_downgrade() {
     c.pragma_update(None, "user_version", 19).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(axe::bot::get(&c, "b").unwrap().retro.unwrap().every, "14d");
 }
 
@@ -853,19 +848,19 @@ fn migrates_v20_to_the_repo_registry_and_keeps_it_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v20.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task("orchid")).unwrap();
+    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     // A v20 database: everything but the repos table.
     c.execute_batch("DROP TABLE repos; PRAGMA user_version=20;")
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(
         columns(&c, "repos"),
         ["name", "url", "default_branch", "created_at", "updated_at"]
     );
     assert_eq!(count(&c, "repos"), 0);
-    assert_eq!(db::get_task(&c, id).unwrap().project, "orchid");
+    assert_eq!(db::get_task(&c, id).unwrap().title, "t");
     let new = axe::repo::NewRepo {
         url: "https://example.com/a.git".into(),
         default_branch: None,
@@ -876,7 +871,7 @@ fn migrates_v20_to_the_repo_registry_and_keeps_it_after_downgrade() {
     c.pragma_update(None, "user_version", 20).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(axe::repo::get(&c, "a").unwrap().unwrap().url, new.url);
 }
 
@@ -958,7 +953,7 @@ fn retention_sessions_split_resumable_from_known() {
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let human = Actor::new("human");
     let task = |conn: &mut rusqlite::Connection, session: &str| {
-        let id = db::add_task(conn, &human, &new_task("p")).unwrap();
+        let id = db::add_task(conn, &human, &new_task()).unwrap();
         let s = db::Session {
             agent: "claude".into(),
             session_id: session.into(),
@@ -997,14 +992,13 @@ fn migrates_v24_to_v25_bot_backup_from_its_events_and_keeps_them() {
     for name in ["a", "b"] {
         let bot = axe::bot::NewBot {
             name: name.into(),
-            project: "orchid".into(),
             agent: None,
             identity: String::new(),
             conduct: String::new(),
             notes: String::new(),
             heartbeat: None,
             nudge_after: None,
-            labels: Vec::new(),
+            labels: vec!["orchid".into()],
         };
         axe::bot::create(&mut c, &Actor::new("test"), &bot, 1_800_000_000).unwrap();
     }
@@ -1023,7 +1017,7 @@ fn migrates_v24_to_v25_bot_backup_from_its_events_and_keeps_them() {
     }
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(
         axe::bot::get(&c, "a").unwrap().backup.as_deref(),
         Some("claude-2")
@@ -1040,7 +1034,7 @@ fn migrates_v24_to_v25_bot_backup_from_its_events_and_keeps_them() {
     c.pragma_update(None, "user_version", 24).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(
         axe::bot::get(&c, "a").unwrap().backup.as_deref(),
         Some("claude-2")
@@ -1055,7 +1049,7 @@ fn migrates_v26_to_v27_use_columns_and_keeps_them_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v26.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task("orchid")).unwrap();
+    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch(
         "ALTER TABLE bot_schedules DROP COLUMN uses; ALTER TABLE bot_wakes DROP COLUMN uses;
          PRAGMA user_version=26;",
@@ -1063,7 +1057,7 @@ fn migrates_v26_to_v27_use_columns_and_keeps_them_after_downgrade() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(db::get_task(&c, id).unwrap().title, "t");
     for t in ["bot_schedules", "bot_wakes"] {
         let has: bool = c
@@ -1077,7 +1071,7 @@ fn migrates_v26_to_v27_use_columns_and_keeps_them_after_downgrade() {
     }
     c.pragma_update(None, "user_version", 26).unwrap();
     drop(c);
-    assert_eq!(user_version(&db::open(&path).unwrap()), 34);
+    assert_eq!(user_version(&db::open(&path).unwrap()), 35);
 }
 
 /// v28 only adds the tunnel tables: a v27 database gains them with its rows
@@ -1087,12 +1081,12 @@ fn migrates_v27_to_v28_tunnel_tables_and_keeps_them_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v27.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task("orchid")).unwrap();
+    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch("DROP TABLE tunnel_events; DROP TABLE tunnels; PRAGMA user_version=27;")
         .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(db::get_task(&c, id).unwrap().title, "t");
     let t = axe::tunnel::add(
         &mut c,
@@ -1111,7 +1105,7 @@ fn migrates_v27_to_v28_tunnel_tables_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 27).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(axe::tunnel::get(&c, &t.id).unwrap().state, "open");
 }
 
@@ -1123,7 +1117,7 @@ fn migrates_v28_to_v29_tunnel_access_log_and_keeps_it_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v28.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task("orchid")).unwrap();
+    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     let t = axe::tunnel::add(
         &mut c,
         &Actor::new("test"),
@@ -1146,7 +1140,7 @@ fn migrates_v28_to_v29_tunnel_access_log_and_keeps_it_after_downgrade() {
     .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert!(tables(&c).contains(&"tunnel_requests".to_string()));
     let line = axe::tunnel::Request {
         at: axe::tunnel::at(axe::remote::epoch()),
@@ -1164,7 +1158,7 @@ fn migrates_v28_to_v29_tunnel_access_log_and_keeps_it_after_downgrade() {
     c.pragma_update(None, "user_version", 28).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     let t = axe::tunnel::get(&c, &t.id).unwrap();
     assert_eq!((t.state.as_str(), t.bytes_in, t.bytes_out), ("open", 1, 2));
     assert_eq!(axe::tunnel::requests(&c, &t.id, 10).unwrap(), vec![line]);
@@ -1185,8 +1179,8 @@ fn migrates_v30_to_v31_channel_tables_and_keeps_them_after_downgrade() {
     .unwrap();
     let id: i64 = {
         c.execute(
-            "INSERT INTO bots (name, project, agent, state, created_at, updated_at)
-             VALUES ('cos', 'p', 'claude', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            "INSERT INTO bots (name, agent, state, created_at, updated_at)
+             VALUES ('cos', 'claude', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
             [],
         )
         .unwrap();
@@ -1194,7 +1188,7 @@ fn migrates_v30_to_v31_channel_tables_and_keeps_them_after_downgrade() {
     };
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     for t in [
         "channels",
         "channel_chats",
@@ -1223,7 +1217,7 @@ fn migrates_v30_to_v31_channel_tables_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 30).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     let list = axe::channels::list(&c).unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(
@@ -1235,9 +1229,8 @@ fn migrates_v30_to_v31_channel_tables_and_keeps_them_after_downgrade() {
 /// v32 adds `labels` to bots, goals and services and backfills each bot's
 /// and goal's project as its one label: a real v31 database
 /// (`fixtures/schema-v31.sql`, as a fresh v31 server creates it) with bots,
-/// goals and services upgrades in place; reopening changes nothing; one
-/// lowered to v31 keeps the labels it has and backfills only rows the older
-/// binary wrote without them.
+/// goals and services upgrades in place (on to v35, which drops the
+/// project columns); reopening changes nothing.
 #[test]
 fn migrates_v31_to_v32_labels_with_project_backfill_in_place() {
     let dir = tempfile::tempdir().unwrap();
@@ -1260,7 +1253,7 @@ fn migrates_v31_to_v32_labels_with_project_backfill_in_place() {
     drop(c);
 
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     for t in ["bots", "goals", "services"] {
         assert!(columns(&c, t).contains(&"labels".to_string()), "{t}");
     }
@@ -1280,8 +1273,11 @@ fn migrates_v31_to_v32_labels_with_project_backfill_in_place() {
     assert_eq!(count(&c, "services"), 1);
     assert_eq!(svc.spec.command, "sleep 1");
 
-    // Idempotent: a labelled bot keeps its labels through a downgrade and
-    // upgrade; a bot the v31 binary created meanwhile gets its project.
+    // v35 then drops the project columns (and `services.bot_id`).
+    assert!(!columns(&c, "bots").contains(&"project".to_string()));
+    assert!(!columns(&c, "services").contains(&"bot_id".to_string()));
+
+    // Idempotent: a relabelled bot keeps its labels when reopened.
     let a = db::Actor::new("human");
     axe::bot::edit(
         &mut { c },
@@ -1297,22 +1293,9 @@ fn migrates_v31_to_v32_labels_with_project_backfill_in_place() {
     )
     .unwrap();
     let c = db::open(&path).unwrap();
-    c.pragma_update(None, "user_version", 31).unwrap();
-    c.execute(
-        "INSERT INTO bots (name, project, agent, state, created_at, updated_at)
-         VALUES ('late', 'p', 'claude', 'active', 'x', 'x')",
-        [],
-    )
-    .unwrap();
-    drop(c);
-    let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 34);
+    assert_eq!(user_version(&c), 35);
     assert_eq!(axe::bot::get(&c, "cos").unwrap().labels, ["trading"]);
-    assert_eq!(axe::bot::get(&c, "late").unwrap().labels, ["p"]);
     assert_eq!(axe::bot::get(&c, "ops").unwrap().labels, ["axe-os"]);
-    drop(c);
-    let c = db::open(&path).unwrap();
-    assert_eq!(axe::bot::get(&c, "late").unwrap().labels, ["p"]);
 }
 
 /// Admission is fair by owner: one ready task per owner, the owner with the
@@ -1324,8 +1307,8 @@ fn ready_heads_are_fair_by_owner_and_claims_take_that_task() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let a = Actor::new("human");
-    let add = |conn: &mut rusqlite::Connection, project: &str, owner: Option<&str>| {
-        let id = db::add_task(conn, &a, &new_task(project)).unwrap();
+    let add = |conn: &mut rusqlite::Connection, _first: &str, owner: Option<&str>| {
+        let id = db::add_task(conn, &a, &new_task()).unwrap();
         conn.execute(
             "UPDATE tasks SET owner=?1, labels='[\"x\",\"p\"]' WHERE id=?2",
             rusqlite::params![owner, id],
@@ -1349,7 +1332,7 @@ fn ready_heads_are_fair_by_owner_and_claims_take_that_task() {
     assert_eq!(heads(&conn), [a1, b1, u1]);
     let first = &db::ready_heads(&conn).unwrap()[0];
     assert_eq!(first.owner.as_deref(), Some("bot:a"));
-    assert_eq!(first.labels, ["p", "x"], "project first, each label once");
+    assert_eq!(first.labels, ["x", "p"], "the task's labels, in order");
     // bot:a has one in progress: the others go first.
     let tx = conn.transaction().unwrap();
     let claimed = db::claim_in(&tx, &a, db::Pick::Task(a1), "n", None).unwrap();

@@ -589,7 +589,7 @@ fn uses_text(uses: &[crate::rule::Use]) -> String {
 }
 
 /// The routing view (R1), read only: per bot the runtime it runs on and its
-/// backup (live: on its backup, or waiting), per project the task route,
+/// backup (live: on its backup, or waiting), per label the task route,
 /// what happens if a runtime runs out, and how to change it (tell the bot).
 /// `me`: the chat's bot, listed first.
 pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
@@ -632,13 +632,10 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
             let names: Vec<&str> = r.bots.iter().map(|b| b.name.as_str()).collect();
             out.push(format!("Everything runs on {}.", display(&a.name)));
             out.push(format!("Bots: {}", names.join(", ")));
-            let projects: Vec<&str> = r.tasks.iter().filter_map(|t| t.label.as_deref()).collect();
-            out.push(match projects.is_empty() {
-                true => "Tasks: all projects".into(),
-                false => format!(
-                    "Tasks: all projects ({} with their own model)",
-                    projects.join(", ")
-                ),
+            let labels: Vec<&str> = r.tasks.iter().filter_map(|t| t.label.as_deref()).collect();
+            out.push(match labels.is_empty() {
+                true => "Tasks: all".into(),
+                false => format!("Tasks: all ({} with their own model)", labels.join(", ")),
             });
             out.push("No backup possible: add a second runtime.".into());
             if r.stale {
@@ -698,11 +695,11 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
     let width = r
         .tasks
         .iter()
-        .map(|t| t.label.as_deref().unwrap_or("All projects").chars().count())
+        .map(|t| t.label.as_deref().unwrap_or("All tasks").chars().count())
         .max()
         .unwrap_or(0);
     for t in &r.tasks {
-        let label = t.label.as_deref().unwrap_or("All projects");
+        let label = t.label.as_deref().unwrap_or("All tasks");
         let first = tool_name(&t.uses[0].harness);
         let text = match (live, r.task_live(t, None)) {
             (true, None) => {

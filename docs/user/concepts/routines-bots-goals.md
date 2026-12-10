@@ -136,8 +136,7 @@ unknown usage are counted, never shown as $0.
 in `arg` picks a breakdown.
 
 The `label` breakdown is the one that does not add up: a task run counts
-under each of its task's labels (its project counts as one; tokens are not
-split), a bot run under its bot's label when it has one, under
+under each of its task's labels (tokens are not split), a bot run under its bot's label when it has one, under
 `multi-label` when it has several (its session mixes them, as a bot run
 whose wakes mix goals counts under no goal) and `unlabeled` when it has
 none. `GET /api/stats/cost` says so in `additive` (`label: false`), and the
@@ -145,9 +144,8 @@ Cost tab marks the label table and chart as overlapping; use the owner split
 for totals that sum to 100%. Every other breakdown, and the series' fixed
 `owner`, `source` and `model` splits, partitions the spend. The Cost tab and
 the API filter by `owner` (a bot, as in the owner split) and `label` (runs
-counted under it; `project` is its old name); inside a filter, every
-additive breakdown sums to the filtered total. `axe ask list` and
-`axe ask stats` take `--label` (`--project` is its old name): asks about
+counted under it); inside a filter, every additive breakdown sums to the
+filtered total. `axe ask list` and `axe ask stats` take `--label`: asks about
 tasks carrying it and cards from bots carrying it.
 
 The Cost tab's "Per run and per task" charts plot, per day (per week past

@@ -26,7 +26,7 @@ Read it with `axe task log <id> --full`.
 
 ```json
 {
-  "name": "Issue intake", "project": "p", "cron": "30 */2 * * *",
+  "name": "Issue intake", "labels": ["p"], "cron": "30 */2 * * *",
   "title": "Queue tickets", "detail": "## Outcome\n...", "repos": ["tn-clam"],
   "pre_check": "python3 skills/intake/scripts/precheck.py",
   "model": "claude-sonnet-5-5", "effort": "low",

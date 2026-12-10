@@ -19,7 +19,7 @@ const task = (id = 1, state = "done"): Task => ({
   id,
   state,
   title: "Task",
-  project: "atlas",
+  labels: ["atlas"],
   detail: "",
   runs: 0,
   created_at: "2026-11-01T00:00:00Z",
@@ -43,7 +43,6 @@ const run = (id = 1, agent = "codex"): Run => ({
   id,
   task_id: 1,
   agent,
-  project: "atlas",
   mode: "dispatch",
   started_at: "2026-11-01T01:00:00Z",
   ended_at: "2026-11-01T02:00:00Z",
@@ -198,7 +197,7 @@ describe("completed task distributions", () => {
   });
   it("attributes mixed-agent tasks once and group bucket counts equal known samples", () => {
     const s = calc(
-      [task(), { ...task(2), project: "orbit" }],
+      [task(), { ...task(2), labels: ["orbit"] }],
       [run(), run(2, "claude")],
       { 1: [event(1, "done")], 2: [event(2, "done")] },
     );
@@ -293,17 +292,17 @@ describe("completed task distributions", () => {
   });
 });
 describe("large completed cohort", () => {
-  // 75 qualifying tasks across three projects with full event history, plus
+  // 75 qualifying tasks across three labels with full event history, plus
   // newer tasks completed outside the range and a reopened task.
   const DAY = 86400000;
-  const projects = ["atlas", "tundra-desk", "orbit"];
+  const labels = ["atlas", "tundra-desk", "orbit"];
   const inRange = Array.from({ length: 75 }, (_, i) => i + 1);
   const ts: Task[] = [];
   const events: Record<number, Event[]> = {};
   for (const id of inRange) {
     ts.push({
       ...task(id),
-      project: projects[id % 3],
+      labels: [labels[id % 3]],
       created_at: "2026-09-01T00:00:00Z",
     });
     // Spread completions over the 7 UTC days 2026-10-27 .. 2026-11-02. Low-ID
@@ -349,7 +348,7 @@ describe("large completed cohort", () => {
     expect(s.unknownCompletion).toBe(1);
     expect(s.open).toBe(1);
     const groupOf = (r: (typeof s.rows)[number]) =>
-      s.labels.findIndex((g) => g.label === r.task.project);
+      s.labels.findIndex((g) => g.label === r.task.labels?.[0]);
     const days = dailyCompletions(
       s.rows,
       s.start,
@@ -374,7 +373,7 @@ describe("large completed cohort", () => {
     }
     expect(s.total[0].metrics.runCount).toMatchObject({ n: 75, unknown: 0 });
   });
-  it("filters by label (the project counts) and UTC range without dropping older or low-ID tasks", () => {
+  it("filters by label and UTC range without dropping older or low-ID tasks", () => {
     const orbit = calc(ts, runs, events, "days=7&label=orbit");
     expect(orbit.rows.map((r) => r.task.id).sort((a, b) => a - b)).toEqual(
       inRange.filter((id) => id % 3 === 2),
@@ -495,17 +494,17 @@ describe("history loading", () => {
 
 describe("normal and routine task types", () => {
   // Routine-heavy cohort over the 7 UTC days 2026-10-27..2026-11-02: 60
-  // routine and 15 normal completions across three projects, 2 completions of
+  // routine and 15 normal completions across three labels, 2 completions of
   // unknown type, plus open, unknown-completion and out-of-range tasks.
   const DAY = 86400000;
-  const projects = ["atlas", "tundra-desk", "orbit"];
+  const labels = ["atlas", "tundra-desk", "orbit"];
   const ts: Task[] = [];
   const events: Record<number, Event[]> = {};
   const routines: Record<number, boolean> = {};
   const done = (id: number, time: string, routine: boolean | null) => {
     ts.push({
       ...task(id),
-      project: projects[id % 3],
+      labels: [labels[id % 3]],
       // Titles never decide type: normal tasks look routine-like and back.
       title: routine ? `Ship feature ${id}` : `Routine: daily report ${id}`,
       created_at: "2026-09-01T00:00:00Z",
@@ -537,7 +536,7 @@ describe("normal and routine task types", () => {
     [114, false],
     [115, null],
   ] as const) {
-    ts.push({ ...task(id, "pending"), project: projects[id % 3] });
+    ts.push({ ...task(id, "pending"), labels: [labels[id % 3]] });
     if (routine !== null) routines[id] = routine;
   }
   // Done with failed event history: unknown completion, one of each type.
@@ -546,7 +545,7 @@ describe("normal and routine task types", () => {
     [121, false],
     [122, null],
   ] as const) {
-    ts.push({ ...task(id), project: projects[id % 3] });
+    ts.push({ ...task(id), labels: [labels[id % 3]] });
     if (routine !== null) routines[id] = routine;
   }
   const runs = ts.map((t) => ({ ...run(t.id), task_id: t.id }));
@@ -605,7 +604,7 @@ describe("normal and routine task types", () => {
     const atlas = stats("days=7&label=atlas&type=routine");
     expect(ids(atlas)).toEqual(range(1, 60).filter((id) => id % 3 === 0));
     expect(atlas.open).toBe(
-      [110, 111, 112].filter((id) => projects[id % 3] === "atlas").length,
+      [110, 111, 112].filter((id) => labels[id % 3] === "atlas").length,
     );
     const first = stats("start=2026-10-27&end=2026-10-27&type=routine");
     expect(ids(first)).toContain(1);
@@ -643,10 +642,10 @@ describe("metric trends", () => {
   const row = (
     completedAt: number,
     values: Partial<Record<"runCount" | "escalations" | "elapsed" | "runtime", number | null>> = {},
-    project = "atlas",
+    label = "atlas",
   ) =>
     ({
-      task: { ...task(), project },
+      task: { ...task(), labels: [label] },
       type: "normal",
       agents: "codex",
       completedAt,
@@ -747,7 +746,7 @@ describe("metric trends", () => {
   it("per-group series split the total cohort exactly", () => {
     const tasks = Array.from({ length: 12 }, (_, i) => ({
       ...task(i + 1),
-      project: ["atlas", "orbit", "alder"][i % 3],
+      labels: [["atlas", "orbit", "alder"][i % 3]],
       created_at: "2026-10-20T00:00:00Z",
     }));
     const events = Object.fromEntries(
@@ -761,7 +760,7 @@ describe("metric trends", () => {
     const { buckets } = trendBuckets(s.start, s.end);
     const total = trends(s.rows, buckets, 1, () => 0);
     const groupOf = (r: (typeof s.rows)[number]) =>
-      s.labels.findIndex((g) => g.label === r.task.project);
+      s.labels.findIndex((g) => g.label === r.task.labels?.[0]);
     const split = trends(s.rows, buckets, s.labels.length, groupOf);
     for (const m of metrics)
       buckets.forEach((_, i) => {

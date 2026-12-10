@@ -557,7 +557,7 @@ function ReplaceToken({
 
 /**
  * The bot's runtime over `PATCH /api/bots/<name>` (task 3046, owner msg #8490):
- * the only basic the portal edits; project, identity and conduct are shown
+ * the only basic the portal edits; labels, identity and conduct are shown
  * elsewhere on the bot page and change through the CLI or API.
  */
 function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; onOpenRuntimes: () => void }) {

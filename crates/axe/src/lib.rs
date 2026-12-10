@@ -6,7 +6,7 @@
 pub use axe_core::{
     activity, admission, ask, attention, blob, blob_refs, board, bot, bot_archive, channel,
     channels, client, config, core, db, doc, failure, flow, form, goal, goal_board, harness,
-    harness_cli, housekeeping, log_format, metrics, node_metrics, owner_views, project, provider,
+    harness_cli, housekeeping, label, log_format, metrics, node_metrics, owner_views, provider,
     remote, repo, retention, routine, rule, run_meta, runtime, runtime_config, runtime_views,
     schedule, sealed, service, subscription, task_policy, trace, transcribe, tunnel, tunnel_wire,
     url, usage, version,

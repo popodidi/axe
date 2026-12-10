@@ -111,6 +111,6 @@ describe("local calendar days", () => {
       first_known: null,
       buckets: [bucket("2026-10-31T16:00:00Z"), bucket("2026-11-01T16:00:00Z")],
     };
-    expect(splitBars(series, "project").buckets.map((b) => b.label)).toEqual(["11-01", "11-02"]);
+    expect(splitBars(series, "label").buckets.map((b) => b.label)).toEqual(["11-01", "11-02"]);
   });
 });

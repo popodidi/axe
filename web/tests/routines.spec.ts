@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { choose, mockDesk } from "./fixtures";
 import { openView } from "./nav";
-const routine = { id: 9, name: "Acceptance routine", project: "atlas", cron: "0 9 * * 1-5", timezone: "Europe/London", title: "Record acceptance", detail: "## Outcome\nRecord acceptance only.", enabled: true, archived: false, next_at: 1793696400, latest_task: 3 };
+const routine = { id: 9, name: "Acceptance routine", labels: ["atlas"], cron: "0 9 * * 1-5", timezone: "Europe/London", title: "Record acceptance", detail: "## Outcome\nRecord acceptance only.", enabled: true, archived: false, next_at: 1793696400, latest_task: 3 };
 async function inViewport(locator: Locator, page: Page, minWidth: number) {
   await expect(locator).toBeVisible();
   await expect.poll(async () => {
@@ -130,11 +130,11 @@ test("routine history loading empty and error", async ({ page }) => {
 });
 test.describe("routine status filter", () => {
   const rows = [
-    { ...routine, id: 1, name: "Nightly enabled", project: "atlas" },
-    { ...routine, id: 2, name: "Nightly paused", project: "atlas", enabled: false },
-    { ...routine, id: 3, name: "Nightly archived", project: "atlas", enabled: false, archived: true },
-    { ...routine, id: 4, name: "Weekly archived", project: "orbit", enabled: true, archived: true },
-    { ...routine, id: 5, name: "Weekly enabled", project: "orbit" },
+    { ...routine, id: 1, name: "Nightly enabled", labels: ["atlas"] },
+    { ...routine, id: 2, name: "Nightly paused", labels: ["atlas"], enabled: false },
+    { ...routine, id: 3, name: "Nightly archived", labels: ["atlas"], enabled: false, archived: true },
+    { ...routine, id: 4, name: "Weekly archived", labels: ["orbit"], enabled: true, archived: true },
+    { ...routine, id: 5, name: "Weekly enabled", labels: ["orbit"] },
   ];
   const shown = (page: Page) => page.locator("tbody tr td:first-child button");
   const open = async (page: Page, query = "") => {

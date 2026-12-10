@@ -15,7 +15,7 @@
 <text x="28" y="229" xml:space="preserve"><tspan fill="#777777">[-] Connect Telegram   blocked (needs bot)</tspan></text>
 <text x="28" y="433" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">axe doc set docs/conventions.md conventions.md</tspan></text>
 <text x="28" y="456" xml:space="preserve"><tspan fill="#b0b0b0">5da26773…  docs/conventions.md  </tspan><tspan fill="#9bc6ac">written</tspan></text>
-<text x="28" y="479" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">axe task add --project demo --title "Write hello.md"</tspan><tspan fill="#777777">   # waits for a runtime</tspan></text>
+<text x="28" y="479" xml:space="preserve"><tspan fill="#a0a0a0">$ </tspan><tspan fill="#ededed">axe task add --label demo --title "Write hello.md"</tspan><tspan fill="#777777">   # waits for a runtime</tspan></text>
 <text x="28" y="502" xml:space="preserve"><tspan fill="#b0b0b0">1</tspan></text>
 <text x="48" y="283" xml:space="preserve"><tspan fill="#ededed">What do you want axe for?</tspan></text>
 <text x="48" y="309" xml:space="preserve"><tspan fill="#9bc6ac">✓ </tspan><tspan fill="#b0b0b0">Keep docs and notes for agents       </tspan><tspan fill="#777777">nothing to set up</tspan></text>

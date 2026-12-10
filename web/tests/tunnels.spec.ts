@@ -244,7 +244,11 @@ test("the node page has no Tunnels table: the Tunnels view lists them", async ({
   await page.goto(base);
   await openView(page, "Node");
   await expect(page.getByRole("region", { name: "Runtimes" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Tunnels" })).toHaveCount(0);
+  // Its Tunnels section is charts of use (node.spec.ts), never the list.
+  const section = page.getByRole("region", { name: "Tunnels" });
+  await expect(section.getByRole("figure", { name: "Open tunnels" })).toBeVisible();
+  await expect(section.getByRole("table")).toHaveCount(0);
+  await expect(section.getByRole("link")).toHaveCount(0);
 });
 
 for (const width of [1440, 390])

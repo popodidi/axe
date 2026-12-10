@@ -23,8 +23,8 @@
 //!
 //! An escalated task with no card since its escalation wakes one bot to post
 //! a card and add its Decide line ([`card_needs`], [`card_wake_note`]): its
-//! owner bot, else its project's bot, else each bot subscribed to its
-//! project. [`convert`] turned what the server once derived into stored
+//! owner bot, else each bot following it (a subscription to one of its
+//! labels, to all, or a watch). [`convert`] turned what the server once derived into stored
 //! lines, once per bot.
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -290,14 +290,13 @@ pub struct Links<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardNeed {
     pub task: i64,
-    pub project: String,
     pub title: String,
     /// When it was escalated (epoch seconds).
     pub since: i64,
 }
 
 /// Whether bot `bot` follows an escalated task: it subscribes to all, to
-/// one of the task's labels (its project counts as one), or watches it.
+/// one of the task's labels, or watches it.
 fn follows(conn: &Connection, bot: i64, task: &Escalated) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM bot_subscriptions WHERE bot_id=?1 AND (target_kind='all'
@@ -312,11 +311,9 @@ fn follows(conn: &Connection, bot: i64, task: &Escalated) -> Result<bool> {
     )?)
 }
 
-/// An escalated task, in any project.
+/// An escalated task.
 struct Escalated {
     id: i64,
-    project: String,
-    /// The task's project, then its labels.
     labels: Vec<String>,
     title: String,
     /// When it was escalated (epoch seconds).
@@ -327,7 +324,7 @@ struct Escalated {
 /// Every escalated task, by id.
 fn escalated_tasks(conn: &Connection) -> Result<Vec<Escalated>> {
     let mut stmt = conn.prepare(
-        "SELECT t.id, t.project, t.title, t.updated_at,
+        "SELECT t.id, t.title, t.updated_at,
                 (SELECT MAX(e.at) FROM events e WHERE e.task_id=t.id
                    AND e.kind='state' AND e.to_value='escalated'),
                 t.owner, t.labels
@@ -338,15 +335,14 @@ fn escalated_tasks(conn: &Connection) -> Result<Vec<Escalated>> {
             r.get::<_, i64>(0)?,
             r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
+            r.get::<_, Option<String>>(3)?,
             r.get::<_, Option<String>>(4)?,
             r.get::<_, Option<String>>(5)?,
-            r.get::<_, Option<String>>(6)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, project, title, updated, escalated, owner, labels) = row?;
+        let (id, title, updated, escalated, owner, labels) = row?;
         let since = escalated
             .as_deref()
             .and_then(epoch_of)
@@ -354,8 +350,7 @@ fn escalated_tasks(conn: &Connection) -> Result<Vec<Escalated>> {
             .unwrap_or(0);
         out.push(Escalated {
             id,
-            labels: crate::subscription::label_list(Some(&project), labels.as_deref()),
-            project,
+            labels: crate::subscription::label_list(labels.as_deref()),
             title,
             since,
             owner,
@@ -443,7 +438,6 @@ pub fn card_needs(conn: &Connection, name: &str) -> Result<Vec<CardNeed>> {
         }
         let Escalated {
             id: task,
-            project,
             title,
             since,
             ..
@@ -461,12 +455,7 @@ pub fn card_needs(conn: &Connection, name: &str) -> Result<Vec<CardNeed>> {
         {
             continue;
         }
-        out.push(CardNeed {
-            task,
-            project,
-            title,
-            since,
-        });
+        out.push(CardNeed { task, title, since });
     }
     Ok(out)
 }
@@ -479,7 +468,7 @@ pub fn card_wake_note(n: &CardNeed) -> String {
          axe bot tg send --task {} --buttons \"<label>=<data>;...\" \"<short blocked/resolver text>\", \
          and add its Decide line: axe bot board add '<one sentence>' --ref task:{} --section Decide. \
          Remove the line when the owner answers.",
-        n.task, n.project, n.task, n.task
+        n.task, n.title, n.task, n.task
     )
 }
 
@@ -1310,7 +1299,7 @@ pub const CONVERTED: &str = "board_convert";
 /// The one-time switch to the bot-kept board, for every bot without a
 /// [`CONVERTED`] event: what the server derived at render time becomes stored
 /// rows, so nothing shown is lost. Each Decide line it derived (an escalated
-/// task in the bot's subscribed projects with no open card for it, then each
+/// task the bot followed with no open card for it, then each
 /// open card; parked ones left out) becomes a Decide item, or moves the open
 /// item merged into it there. Open items with no text take their linked
 /// task's, goal's or card's title, and open items on a done task or a done or

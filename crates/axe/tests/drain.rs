@@ -256,7 +256,7 @@ fn protect_needs_a_live_run_and_is_refused_while_aborting() {
                 "operation_id":uuid::Uuid::new_v4().to_string(),"op":name,"body":body}),
         )
     };
-    op("claim", serde_json::json!({"project":"p","claim":"c"}));
+    op("claim", serde_json::json!({"claim":"c"}));
     let run = op(
         "prepare",
         serde_json::json!({"task":1,"claim":"c","agent":"fixture","mode":"fresh",

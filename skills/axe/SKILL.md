@@ -15,7 +15,8 @@ allowed-tools:
 # axe
 
 `axe` is a task queue and agent node (formerly the dispatcher), not a workflow engine. A task has a
-project, a spec and a state, and every change is logged (`axe task log <id>`).
+spec and a state, an optional owner, labels and repos, and every change is logged
+(`axe task log <id>`).
 The node runs one agent session per task, from spec to done, and resumes
 that same session every time the task comes back. The workflow is whatever the
 spec says; how a project ships, what needs a human and how to test live in the
@@ -42,7 +43,7 @@ steps per goal. Docs (`axe doc set`) and the task board work at once. Tasks
 run once a runtime is ready (`axe setup` shows "claude-1 ready"): the user
 adds one from the portal's **Runtimes** view or with `axe runtimes add
 claude-code` and logs it in; a CLI already logged in on the machine is not
-picked up by itself. With none, queue a first task anyway (project `demo`, no repo) and tell the
+picked up by itself. With none, queue a first task anyway (label `demo`, no repo) and tell the
 user it waits for one. Otherwise follow it to done and show its
 `axe task log`. Leave bots and Telegram to the user (portal **Bots** →
 **New bot**, its **Settings** tab pairs Telegram). Tell the user `axe mono`
@@ -97,7 +98,7 @@ usage error lists what the command takes.
 
 | Situation | Command |
 |---|---|
-| Queue a spec | `axe task add --project <p> --title "<imperative>" --detail-file <spec>` (`--blocked-by <ids>` for prerequisites, `--agent <name>` to pick an agent) |
+| Queue a spec | `axe task add --title "<imperative>" --detail-file <spec>` (`--label <l>` for what it is about, `--blocked-by <ids>` for prerequisites, `--agent <name>` to pick an agent) |
 | Owner, repos, labels | `axe task add`/`axe task set` with `--owner <bot:name\|person>` (`none` clears), `--repo <r>` (repeat; omitted or `--no-repos`: none), `--label <l>` (`--unlabel` on set; also on `bot add/set`, `goal add/set`, `service set`); `axe task list --label <l> --owner <o> --repo <r>` (repeat `--label` = all of them; the same filters on `bot`, `goal`, `routine` and `service list`) |
 | Read a task | `axe task show <id>`, `axe task log <id>` (`--full` for whole event bodies) |
 | Done | `axe task done <id> --note "<what holds now>"` |
@@ -134,7 +135,7 @@ Bots are a separate primitive with their own commands under `axe bot`
 `axe bot tg --help`. A bot follows a task with `axe bot watch <task>`, or all
 tasks it owns with `axe bot subscribe --owned-wake done,escalated`; `axe bot
 subscribe --label L` follows the tasks, routines and services carrying label
-`L` (`--all` everything; `--project` is a deprecated alias of `--label`). Service and
+`L` (`--all` everything). Service and
 routine events use the same commands: `axe bot subscribe --service NAME
 --wake started,stopped,failed,crash_loop,run_finished` or `--routine ID --wake
 fired,failed` (`--all-services`, `--all-routines`; `unsubscribe` takes the
@@ -147,10 +148,11 @@ To retire a bot and keep all its data: `axe bot archive NAME` (kills its
 live run, cancels queued wakes, pauses it, its schedules, services and
 Telegram channel, and hides it from `axe bot list`; `--all` shows it);
 `axe bot unarchive NAME` turns back on only what archiving turned off.
-To rename a project (its tasks, runs, bots, subscriptions, goals, routines,
-label and `OLD/` docs at once): `axe project rename OLD NEW --why "..."
---owner-ref "msg #N" --dry-run` first, then without `--dry-run` (an owner
-decision; refused while its tasks run). The old name is not kept as an alias.
+To rename a label everywhere (tasks, bots, goals, services, routines,
+subscriptions, rules, and the `OLD/` docs and `label:OLD` attachments at
+once): `axe label rename OLD NEW --why "..." --owner-ref "msg #N" --dry-run`
+first, then without `--dry-run` (an owner decision; refused while a task
+carrying it runs). The old name is not kept as an alias.
 
 Bots pursuing goals: see [references/goals.md](references/goals.md).
 

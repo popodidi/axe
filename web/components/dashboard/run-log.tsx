@@ -978,8 +978,8 @@ function RunDetails({
               ]
             : ["Bot", ""],
           [
-            "Project",
-            meta?.task?.project ?? meta?.bot?.project ?? run?.project ?? "",
+            "Labels",
+            (meta?.task?.labels ?? meta?.bot?.labels ?? []).join(", ") || "-",
           ],
           ["Mode", run?.mode ?? ""],
           [

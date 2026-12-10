@@ -29,7 +29,7 @@ export type AttentionStats = {
   /** Needed share of rated asks; null with none rated. */
   needed_share: number | null;
   series?: { step_days: number; buckets: AttentionBucket[] };
-  goals: { name: string; project: string; spent: number; week: number }[];
+  goals: { name: string; labels: string[]; spent: number; week: number }[];
   bot_options: string[];
   /** Present when asked with `heatmap_days`. */
   heatmap?: AttentionHeatmap;

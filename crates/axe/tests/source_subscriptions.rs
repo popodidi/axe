@@ -23,14 +23,13 @@ fn who() -> Actor {
 fn new_bot(c: &mut Connection, name: &str) {
     let b = NewBot {
         name: name.into(),
-        project: "a".into(),
         agent: None,
         identity: "i".into(),
         conduct: "c".into(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["a".into()],
     };
     bot::create(c, &who(), &b, epoch()).unwrap();
     let first = claim(c, name, epoch()).expect("creation run");
@@ -290,7 +289,6 @@ fn template(owner: Option<&str>) -> Template {
     Template {
         agent: None,
         name: "Nightly".into(),
-        project: "x".into(),
         cron: "* * * * *".into(),
         timezone: "UTC".into(),
         title: "Nightly report".into(),
@@ -298,7 +296,7 @@ fn template(owner: Option<&str>) -> Template {
         workload: None,
         owner: owner.map(String::from),
         repos: None,
-        labels: vec![],
+        labels: vec!["x".into()],
         pre_check: None,
         model: None,
         effort: None,

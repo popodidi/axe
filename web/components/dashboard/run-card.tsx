@@ -77,7 +77,7 @@ function RunCard({
             #{r.task_id}
           </Button>
           <span className={styles.title}>{title}</span>
-          <Tag>{r.project}</Tag>
+          {task?.labels?.[0] && <Tag>{task.labels[0]}</Tag>}
           {task && <StatusPill task={task} />}
         </div>
       )}

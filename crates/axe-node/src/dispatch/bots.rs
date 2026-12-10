@@ -571,7 +571,8 @@ impl Dispatcher {
             ("prompt", prompt),
             ("cwd", cwd.display().to_string()),
             ("task_id", String::new()),
-            ("project", b.project.clone()),
+            // Deprecated: the bot's first label.
+            ("project", b.labels.first().cloned().unwrap_or_default()),
             ("system_prompt_file", system_file.display().to_string()),
             ("settings_file", settings_file.display().to_string()),
             ("system_prompt_toml", bot::toml_string(&system)),
@@ -595,7 +596,7 @@ impl Dispatcher {
         let mode = if resume.is_some() { "resume" } else { "fresh" };
         let attrs = self.cfg.otel.attributes(&[
             ("bot", &b.name),
-            ("project", &b.project),
+            ("labels", &b.labels.join(",")),
             ("agent", &rt.name),
             ("mode", mode),
             ("bot_run", &c.run.to_string()),

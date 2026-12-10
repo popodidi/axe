@@ -12,7 +12,7 @@ test("archive a bot, the Archived toggle, unarchive", async ({ page }, info) => 
   const writes: string[] = [];
   const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type" };
   const reply = (route: Route, json: unknown, status = 200) => route.fulfill({ status, json, headers: cors });
-  const trial = { ...fixtureBots[1], name: "old-trial", project: "sandbox", state: "paused", attention: false, failures: 0 };
+  const trial = { ...fixtureBots[1], name: "old-trial", labels: ["sandbox"], state: "paused", attention: false, failures: 0 };
   const list = () =>
     [...fixtureBots, trial].map((b) => ({
       ...b,

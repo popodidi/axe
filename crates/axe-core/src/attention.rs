@@ -91,7 +91,7 @@ pub struct Bucket {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct GoalBudget {
     pub name: String,
-    pub project: String,
+    pub labels: Vec<String>,
     /// Units spent over the 7 days before now ([`crate::goal::attention`]).
     pub spent: i64,
     pub week: i64,
@@ -306,7 +306,7 @@ pub fn stats(conn: &Connection, q: &Query) -> Result<Stats> {
                 spent: spent.get(&g.name).copied().unwrap_or(0),
                 week: g.budget_attention_week?,
                 name: g.name,
-                project: g.project,
+                labels: g.labels,
             })
         })
         .collect();

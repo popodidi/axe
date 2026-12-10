@@ -160,14 +160,13 @@ fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
 fn new_bot(name: &str) -> NewBot {
     NewBot {
         name: name.into(),
-        project: "a".into(),
         agent: Some("fake".into()),
         identity: "I".into(),
         conduct: "C".into(),
         notes: String::new(),
         heartbeat: None,
         nudge_after: None,
-        labels: Vec::new(),
+        labels: vec!["a".into()],
     }
 }
 
@@ -1697,7 +1696,6 @@ fn bot_actors_can_approve_and_task_agents_still_cannot() {
             &human,
             &NewTask {
                 agent: None,
-                project: "a",
                 title: "t",
                 detail: "",
                 state: "escalated",
@@ -1735,7 +1733,6 @@ fn bot_actors_can_approve_and_task_agents_still_cannot() {
         &conn,
         &db::NewRun {
             task_id: id,
-            project: "a",
             agent: "claude",
             mode: "fresh",
             session_id: Some("live-task-session"),
@@ -2003,7 +2000,7 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
     let id = rig.srv.ok(&[
         "task",
         "add",
-        "--project",
+        "--label",
         "a",
         "--title",
         "do it",
@@ -2023,6 +2020,7 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
         kinds,
         [
             "created",
+            "labels",
             "claimed",
             "labels",
             "run_start",
@@ -2031,7 +2029,7 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
             "run_end"
         ]
     );
-    assert_eq!(ev[4]["actor"], "agent");
+    assert_eq!(ev[5]["actor"], "agent");
     let task_runs: Vec<Value> = serde_json::from_value(rig.srv.get("/api/runs")).unwrap();
     assert_eq!(task_runs.len(), 1);
     assert_eq!(rig.runs().len(), 1);
@@ -2373,16 +2371,22 @@ fn activity_is_metadata_only_and_scoped_to_the_bot() {
         ..message(8, "text", "SECRET-OUT")
     };
     record_msg(&mut conn, "b", &out, T0 + 30).unwrap();
-    let add = |conn: &mut rusqlite::Connection, actor: &str, project: &str| {
-        db::add_task(
+    let add = |conn: &mut rusqlite::Connection, actor: &str, label: &str| {
+        db::add_task_full(
             conn,
             &Actor::new(actor),
             &NewTask {
                 agent: None,
-                project,
                 title: "t",
                 detail: "",
                 state: "pending",
+            },
+            &[],
+            None,
+            None,
+            &db::Fields {
+                labels: vec![label.into()],
+                ..Default::default()
             },
         )
         .unwrap()
@@ -2412,7 +2416,12 @@ fn activity_is_metadata_only_and_scoped_to_the_bot() {
     assert_eq!(m[1]["direction"], "out");
     assert_eq!(m[1]["reply_to"], 7);
     let a = v["task_actions"].as_array().unwrap();
-    let actors: Vec<_> = a.iter().map(|e| e["actor"].as_str().unwrap()).collect();
+    // Each task's `created` and `labels` events, on the bot's label only.
+    let actors: Vec<_> = a
+        .iter()
+        .filter(|e| e["kind"] == "created")
+        .map(|e| e["actor"].as_str().unwrap())
+        .collect();
     assert_eq!(actors, ["bot:b", "human"], "{a:?}");
     assert_eq!(a[0]["task_id"], by_bot);
     assert!(a.iter().all(|e| e.get("body").is_none()));
@@ -3065,34 +3074,45 @@ fn bot_runs_fetch_nothing_and_repo_sync_fast_forwards_unless_dirty_or_ahead() {
 }
 
 #[test]
-fn edit_moves_a_bot_to_another_project_and_keeps_its_subscriptions() {
+fn edit_relabels_a_bot_and_keeps_its_subscriptions() {
     let rig = Rig::new(1);
+    // A bot file's legacy `project` becomes its first label.
     rig.create(json!({}));
-    let before = rig.bot()["project"].as_str().unwrap().to_string();
+    assert_eq!(rig.bot()["labels"], json!(["a"]));
+    assert!(rig.bot().get("project").is_none());
     let out = rig.srv.run(&["bot", "subscribe", "b", "--why", "w"]);
     assert!(out.status.success(), "{out:?}");
-    let out = rig
-        .srv
-        .run(&["bot", "set", "b", "--project", "q", "--why", "move"]);
+    let out = rig.srv.run(&[
+        "bot",
+        "set",
+        "b",
+        "--label",
+        "q",
+        "--unlabel",
+        "a",
+        "--why",
+        "move",
+    ]);
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(rig.bot()["project"], "q");
+    assert_eq!(rig.bot()["labels"], json!(["q"]));
     let out = rig.srv.run(&["bot", "show", "b"]);
     let shown = String::from_utf8_lossy(&out.stdout);
-    assert!(shown.contains("project: q"), "{shown}");
+    assert!(
+        shown.contains("labels: q") && !shown.contains("project"),
+        "{shown}"
+    );
     let out = rig.srv.run(&["bot", "log", "b"]);
     let log = String::from_utf8_lossy(&out.stdout);
-    assert!(log.contains("project"), "{log}");
-    assert!(log.contains(&format!("{before} -> q")), "{log}");
+    assert!(log.contains("labels"), "{log}");
     let out = rig.srv.run(&["bot", "subscriptions", "b"]);
     let subs = String::from_utf8_lossy(&out.stdout);
-    assert!(subs.contains(&before), "old subscription kept: {subs}");
-    for bad in ["", "a b"] {
-        let out = rig
-            .srv
-            .run(&["bot", "set", "b", "--project", bad, "--why", "w"]);
-        assert!(!out.status.success(), "{bad:?} refused: {out:?}");
-    }
-    assert_eq!(rig.bot()["project"], "q");
+    assert!(subs.contains("a\t"), "old subscription kept: {subs}");
+    // `bot set --project` is gone.
+    let out = rig
+        .srv
+        .run(&["bot", "set", "b", "--project", "z", "--why", "w"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(rig.bot()["labels"], json!(["q"]));
 }
 
 #[test]
