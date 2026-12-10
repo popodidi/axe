@@ -468,6 +468,8 @@ const CHANNEL_ONLY: &[&str] = &[
     "stopping",
     "seq",
     "wait_changed",
+    "board_topics",
+    "board_passed",
 ];
 
 #[test]
