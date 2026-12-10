@@ -422,26 +422,34 @@ fn first_line(text: &str, flags: &serde_json::Value) -> String {
         .to_string()
 }
 
+/// What bot row `bot`'s Telegram board pass reads, so its loop wakes only
+/// for these (`topic.rs`): its own messages, items, views and wakes; tasks
+/// (escalation cards, Decide lines, task refs); goals (pinned goal lines);
+/// and the node's runtimes (runtime cards). Not run activity, node
+/// heartbeats or other bots' writes. Goal spend and "done today" drift with
+/// time and activity; the loop's resync covers them.
+pub fn topics(bot: i64) -> crate::topic::Topics {
+    use crate::topic::Topic;
+    crate::topic::Topics::of([Topic::Bot(bot), Topic::Tasks, Topic::Goals, Topic::Runtimes])
+}
+
 /// Escalated tasks whose card bot ([`card_bot`]) is bot `name`, with no card
 /// sent for them by any bot since their escalation (open or already closed),
 /// oldest first.
 pub fn card_needs(conn: &Connection, name: &str) -> Result<Vec<CardNeed>> {
     let b = bot_id(conn, name)?;
     let mut out = Vec::new();
-    for e in escalated_tasks(conn)? {
+    // Every bot's board pass asks after the same change: read once.
+    static ESCALATED: crate::db::Shared<Vec<Escalated>> = crate::db::Shared::new();
+    for e in ESCALATED.get(conn, 0, escalated_tasks)?.iter() {
         let mine = match card_bot(conn, e.owner.as_deref())? {
             Some(id) => id == b,
-            None => follows(conn, b, &e)?,
+            None => follows(conn, b, e)?,
         };
         if !mine {
             continue;
         }
-        let Escalated {
-            id: task,
-            title,
-            since,
-            ..
-        } = e;
+        let (task, title, since) = (e.id, e.title.clone(), e.since);
         let sent: Vec<String> = conn
             .prepare(
                 "SELECT at FROM bot_messages WHERE direction='out'

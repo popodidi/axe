@@ -3958,8 +3958,10 @@ fn thinking_pass(
 }
 
 /// Keeps the bot's board pins in step with stored state ([`board_pass`]): a pass
-/// after every committed change (paced by [`board_pause`]) and at least
-/// every [`BOARD_RESYNC`]. A failed pass is logged (stderr and a
+/// after every committed change on what the board reads
+/// ([`Axe::board_topics`]: the bot's own writes, tasks, goals, runtimes;
+/// not run activity or other bots' messages), paced by [`board_pause`], and
+/// at least every [`BOARD_RESYNC`]. A failed pass is logged (stderr and a
 /// `board_error` bot event) and retried with backoff.
 fn board_loop(b: &TgBot, store: &dyn Axe) {
     let mut backoff: Option<Duration> = None;
@@ -3968,7 +3970,10 @@ fn board_loop(b: &TgBot, store: &dyn Axe) {
         let started = Instant::now();
         let pass = match b.pairing() {
             true => Ok(()),
-            false => board_pass(b, store),
+            false => {
+                store.board_passed(&b.name());
+                board_pass(b, store)
+            }
         };
         let took = started.elapsed();
         match pass {
@@ -3996,7 +4001,8 @@ fn board_loop(b: &TgBot, store: &dyn Axe) {
                 }
             }
             None => {
-                store.wait_changed(seen, BOARD_RESYNC);
+                let topics = store.board_topics(&b.name());
+                store.wait_changed(seen, &topics, BOARD_RESYNC);
                 std::thread::sleep(board_pause(took));
             }
         }
