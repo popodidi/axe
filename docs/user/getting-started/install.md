@@ -104,8 +104,9 @@ every 10 minutes (every minute while paused). An upgrade:
    only), from GitHub with `axe upgrade`'s download (`$AXE_RELEASE_API`
    and a proxy apply), check it against its `.sha256`, check it runs, and
    unpack it beside the binary. The node keeps working meanwhile; a failed
-   fetch (a release pruned or not published yet) is reported once and
-   retried every 10 minutes. Nothing is ever downloaded from the server.
+   fetch (a release pruned or not published yet) is retried after a minute,
+   then every 10 minutes, and reported (the server alerts the owner) from the
+   second failure on. Nothing is ever downloaded from the server.
 2. **Pause and drain**: the admission reason is `upgrade: <from> -> <to>`.
    With `upgrade_abort_unprotected = false` the drain waits for every run;
    `true` aborts unprotected task runs at `drain_abort_seconds` (they resume

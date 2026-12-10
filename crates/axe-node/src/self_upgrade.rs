@@ -39,7 +39,11 @@ pub const POLL: Duration = Duration::from_secs(600);
 /// The same while paused below `min_protocol`, so a server rollback
 /// resumes it soon; also how often it logs why it is paused.
 pub const PAUSED_POLL: Duration = Duration::from_secs(60);
-/// How long after a failed fetch the node fetches the same release again.
+/// How long after a first failed fetch the node tries again: a server
+/// deployed right after its build's image may name a release published
+/// seconds later. A first failure is not reported (no owner alert).
+pub const FIRST_RETRY: Duration = Duration::from_secs(60);
+/// After that, how long between fetches of the same release.
 pub const FETCH_RETRY: Duration = Duration::from_secs(600);
 
 /// The environment variable a re-exec'd node finds its hand-off in.
@@ -250,6 +254,8 @@ pub struct Upgrader {
     staged: Option<(String, PathBuf)>,
     /// Releases not to fetch again before the time (`None`: not again).
     skip: BTreeMap<String, Option<Instant>>,
+    /// Failed fetches in a row, per release.
+    fails: BTreeMap<String, u32>,
     /// The drain for `staged` was reported.
     reported_upgrading: Option<String>,
     /// Reports not yet accepted by the server.
@@ -270,6 +276,7 @@ impl Upgrader {
             fetching: None,
             staged: None,
             skip: BTreeMap::new(),
+            fails: BTreeMap::new(),
             reported_upgrading: None,
             reports: Vec::new(),
             next_poll: Instant::now() + POLL,
@@ -409,6 +416,7 @@ impl Upgrader {
                 match f.rx.try_recv() {
                     Err(mpsc::TryRecvError::Empty) => return,
                     Ok(Ok(path)) => {
+                        self.fails.remove(to);
                         axe_core::info!("axe node: fetched and verified {to}");
                         self.staged = Some((to.to_string(), path));
                     }
@@ -440,11 +448,17 @@ impl Upgrader {
     }
 
     fn fetch_failed(&mut self, to: &str, error: String, now: Instant) {
+        let n = self.fails.entry(to.to_string()).or_default();
+        *n += 1;
+        let (n, retry) = (*n, if *n == 1 { FIRST_RETRY } else { FETCH_RETRY });
         axe_core::warn!(
             "axe node: upgrade to {to} failed ({error}); retrying in {}s",
-            FETCH_RETRY.as_secs()
+            retry.as_secs()
         );
-        self.skip.insert(to.to_string(), Some(now + FETCH_RETRY));
+        self.skip.insert(to.to_string(), Some(now + retry));
+        if n < 2 {
+            return;
+        }
         self.reports.push(Report {
             state: "failed",
             from: self.own.artifact.clone(),
@@ -714,8 +728,21 @@ mod tests {
         assert_eq!(ready.staged, staged);
     }
 
+    /// Ticks at `at` until the fetch started there has finished.
+    fn settle_at(u: &mut Upgrader, s: &ServerInfo, at: Instant) -> Step {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let step = u.tick(s, at);
+            if u.fetching.is_none() || Instant::now() > deadline {
+                return step;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
-    fn a_failed_fetch_is_reported_once_and_retried_later_while_a_below_min_node_waits() {
+    fn a_failed_fetch_is_retried_and_reported_from_the_second_failure_while_a_below_min_node_waits()
+    {
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let c = Arc::clone(&calls);
         let mut u = upgrader(
@@ -725,16 +752,24 @@ mod tests {
                 bail!("no release {tag} in popodidi/axe")
             }),
         );
+        let n =
+            |c: &Arc<std::sync::atomic::AtomicUsize>| c.load(std::sync::atomic::Ordering::SeqCst);
         let s = server(Some(build("b")), PROTOCOL + 1);
-        let step = settle(&mut u, &s);
+        let t0 = Instant::now();
+        let step = settle_at(&mut u, &s, t0);
         assert!(
             matches!(&step, Step::Pause(w) if w.contains("failed")),
             "{step:?}"
         );
         for _ in 0..5 {
-            assert!(matches!(u.tick(&s, Instant::now()), Step::Pause(_)));
+            assert!(matches!(u.tick(&s, t0), Step::Pause(_)));
         }
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(n(&calls), 1);
+        assert!(u.reports.is_empty(), "a first failure alerts nobody");
+        // A minute later it fetches again; the second failure is reported.
+        let t1 = t0 + FIRST_RETRY + Duration::from_secs(1);
+        settle_at(&mut u, &s, t1);
+        assert_eq!(n(&calls), 2);
         assert_eq!(u.reports.len(), 1);
         assert_eq!(u.reports[0].state, "failed");
         assert!(u.reports[0]
@@ -742,14 +777,11 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("no release sha-b"));
-        // After the retry delay it fetches again.
-        let later = Instant::now() + FETCH_RETRY + Duration::from_secs(1);
-        u.tick(&s, later);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while calls.load(std::sync::atomic::Ordering::SeqCst) < 2 {
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        // Then every FETCH_RETRY, not sooner.
+        u.tick(&s, t1 + FIRST_RETRY + Duration::from_secs(1));
+        assert_eq!(n(&calls), 2);
+        settle_at(&mut u, &s, t1 + FETCH_RETRY + Duration::from_secs(1));
+        assert_eq!(n(&calls), 3);
     }
 
     #[test]
