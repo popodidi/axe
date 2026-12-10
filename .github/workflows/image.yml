@@ -9,7 +9,8 @@ name: image
 # Deploys by commit and nodes matching their server's commit fetch these
 # instead of building. What already exists for the commit is not rebuilt (a
 # rerun finishes a half-done publish). Only the newest KEEP sha-* prereleases
-# (and their tags) are kept. Release tags are published by release.yml.
+# (and their tags) and the newest KEEP image versions tagged only sha-* are
+# kept. Release tags are published by release.yml.
 on:
   push:
     branches: [main]
@@ -122,4 +123,20 @@ jobs:
             | while read -r tag; do
                 echo "deleting $tag"
                 gh release delete "$tag" --cleanup-tag --yes
+              done
+      - name: Keep the newest ${{ env.KEEP }} sha-* image versions
+        # Only versions whose tags are all sha-<commit>: v* release images and
+        # untagged versions are never deleted. Images are single-platform (no
+        # index children). Deleting needs the repo's admin access to the package.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          versions=/users/popodidi/packages/container/axe/versions
+          gh api --paginate "$versions?per_page=100" \
+            --jq '.[] | select((.metadata.container.tags | length) > 0 and all(.metadata.container.tags[]; test("^sha-[0-9a-f]{40}$"))) | "\(.created_at) \(.id) \(.metadata.container.tags | join(","))"' \
+            | sort -r | tail -n "+$((KEEP + 1))" \
+            | while read -r _ id tags; do
+                echo "deleting version $id ($tags)"
+                gh api --method DELETE "$versions/$id" --silent
               done
