@@ -563,7 +563,10 @@ fn bot_runtime_ok(st: &State, name: &str) -> Result<()> {
 
 impl State {
     fn conn(&self) -> MutexGuard<'_, Connection> {
-        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+        let asked = Instant::now();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        self.metrics.db_lock(asked.elapsed());
+        conn
     }
 
     /// The token requests must carry: none without one or with no auth.
@@ -683,18 +686,18 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     });
     {
         let st = Arc::clone(&state);
-        std::thread::spawn(move || form_loop(&st));
+        spawn_named("forms", move || form_loop(&st));
     }
     channel_api::startup(&state);
     state.metrics.refresh(&state.conn())?;
     listener.set_nonblocking(true)?;
     {
         let st = Arc::clone(&state);
-        std::thread::spawn(move || housekeeping_loop(&st));
+        spawn_named("housekeeping", move || housekeeping_loop(&st));
     }
     {
         let st = Arc::clone(&state);
-        std::thread::spawn(move || doc_maintain_loop(&st));
+        spawn_named("doc-maintain", move || doc_maintain_loop(&st));
     }
     if let Some(ready) = &opts.ready {
         let _ = ready.send(local);
@@ -721,6 +724,15 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         }
     }
     Ok(())
+}
+
+/// Starts a long-lived thread named `name` (one of
+/// [`crate::metrics::THREADS`]: `/metrics` reports CPU by thread name).
+fn spawn_named(name: &str, f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(f)
+        .expect("spawn thread");
 }
 
 /// Answers a connection over [`MAX_CONNECTIONS`] with a minimal 503 on the
@@ -3466,10 +3478,15 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             });
             ok(200, &v)
         }
-        ("POST", ["api", "dispatcher", "operation"]) => ok(
-            200,
-            &remote::operation(&st.conn(), &req.json::<serde_json::Value>()?)?,
-        ),
+        ("POST", ["api", "dispatcher", "operation"]) => {
+            let (start, cpu) = (Instant::now(), crate::metrics::thread_cpu_seconds());
+            let v = req.json::<serde_json::Value>()?;
+            let result = remote::operation(&st.conn(), &v);
+            let op = v["op"].as_str().unwrap_or("");
+            let used = crate::metrics::thread_cpu_seconds() - cpu;
+            st.metrics.observe_op(op, start, used);
+            ok(200, &result?)
+        }
         ("GET", ["api", "overview"]) => {
             let mut v = serde_json::to_value(db::overview(&st.conn())?)?;
             v["admission"] = st.admission();

@@ -674,6 +674,15 @@ fn card_buttons(a: &Value, r: &Routing) -> (Vec<(String, String)>, bool) {
     (buttons, state_card)
 }
 
+/// Starts a gateway thread named `name` (`axe_core::metrics::THREADS`:
+/// the server's `/metrics` reports CPU by thread name).
+fn spawn_named(name: &str, f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(f)
+        .expect("spawn thread");
+}
+
 /// First wait after a failed board edit; it doubles up to [`BOARD_RETRY_MAX`].
 const BOARD_RETRY: Duration = Duration::from_secs(5);
 const BOARD_RETRY_MAX: Duration = Duration::from_secs(300);
@@ -682,6 +691,19 @@ const BOARD_RETRY_MAX: Duration = Duration::from_secs(300);
 const BOARD_RESYNC: Duration = Duration::from_secs(60);
 /// At most one board pass this often, however busy the database is.
 const BOARD_MIN_INTERVAL: Duration = Duration::from_millis(500);
+/// After a pass, wait at least this many times as long as it took
+/// ([`board_pause`]), so each bot's board loop stays under about a tenth of
+/// the server's time however slow its passes get: every bot runs one, and
+/// every change wakes them all (task 3138).
+const BOARD_DUTY: u32 = 9;
+/// The longest [`board_pause`] a slow pass earns.
+const BOARD_MAX_PAUSE: Duration = Duration::from_secs(15);
+
+/// The wait after a board pass that took `took`: [`BOARD_MIN_INTERVAL`], or
+/// [`BOARD_DUTY`] times `took` when longer, at most [`BOARD_MAX_PAUSE`].
+fn board_pause(took: Duration) -> Duration {
+    (took * BOARD_DUTY).clamp(BOARD_MIN_INTERVAL, BOARD_MAX_PAUSE)
+}
 
 /// A failed Bot API call. Never contains the token.
 #[derive(Debug, Clone)]
@@ -1280,11 +1302,11 @@ impl Gateway {
 
     fn spawn(self: &Arc<Self>, b: &Arc<TgBot>, store: Arc<dyn Axe>) {
         let (gw, b2, store2) = (Arc::clone(self), Arc::clone(b), Arc::clone(&store));
-        std::thread::spawn(move || gw.poll(&b2, store2.as_ref()));
+        spawn_named("tg-poll", move || gw.poll(&b2, store2.as_ref()));
         let (b2, store2) = (Arc::clone(b), Arc::clone(&store));
-        std::thread::spawn(move || board_loop(&b2, store2.as_ref()));
+        spawn_named("tg-board", move || board_loop(&b2, store2.as_ref()));
         let (b, store) = (Arc::clone(b), Arc::clone(&store));
-        std::thread::spawn(move || typing_loop(&b, store.as_ref()));
+        spawn_named("tg-typing", move || typing_loop(&b, store.as_ref()));
     }
 
     /// Stops channel `id` if it runs: its threads end at their next check,
@@ -1402,7 +1424,7 @@ impl Gateway {
             self.spawn(&b, Arc::clone(&store));
         }
         let (gw, store) = (Arc::clone(self), Arc::clone(&store));
-        std::thread::spawn(move || gw.retro_loop(store.as_ref()));
+        spawn_named("tg-retro", move || gw.retro_loop(store.as_ref()));
     }
 
     /// Sends each bot's retro card at its own slots (`bots.retro`, read
@@ -3936,17 +3958,19 @@ fn thinking_pass(
 }
 
 /// Keeps the bot's board pins in step with stored state ([`board_pass`]): a pass
-/// after every committed change (at most one per [`BOARD_MIN_INTERVAL`]) and
-/// at least every [`BOARD_RESYNC`]. A failed pass is logged (stderr and a
+/// after every committed change (paced by [`board_pause`]) and at least
+/// every [`BOARD_RESYNC`]. A failed pass is logged (stderr and a
 /// `board_error` bot event) and retried with backoff.
 fn board_loop(b: &TgBot, store: &dyn Axe) {
     let mut backoff: Option<Duration> = None;
     while !store.stopping() && !b.stopped() {
         let seen = store.seq();
+        let started = Instant::now();
         let pass = match b.pairing() {
             true => Ok(()),
             false => board_pass(b, store),
         };
+        let took = started.elapsed();
         match pass {
             Ok(_) => backoff = None,
             Err(e) => {
@@ -3973,7 +3997,7 @@ fn board_loop(b: &TgBot, store: &dyn Axe) {
             }
             None => {
                 store.wait_changed(seen, BOARD_RESYNC);
-                std::thread::sleep(BOARD_MIN_INTERVAL);
+                std::thread::sleep(board_pause(took));
             }
         }
     }
@@ -4884,6 +4908,20 @@ impl TgBot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A board loop waits [`BOARD_MIN_INTERVAL`] after a quick pass, nine
+    /// times a slow pass's length after a slow one, and never more than
+    /// [`BOARD_MAX_PAUSE`].
+    #[test]
+    fn board_pause_scales_with_the_pass_and_is_bounded() {
+        assert_eq!(board_pause(Duration::ZERO), BOARD_MIN_INTERVAL);
+        assert_eq!(board_pause(Duration::from_millis(40)), BOARD_MIN_INTERVAL);
+        assert_eq!(
+            board_pause(Duration::from_millis(200)),
+            Duration::from_millis(1800)
+        );
+        assert_eq!(board_pause(Duration::from_secs(5)), BOARD_MAX_PAUSE);
+    }
 
     /// The `/runtimes` screens and runtime cards (store doc
     /// harvis/research/20261130-runtime-tg-ux-proposal-v2.md, sections 3, 4

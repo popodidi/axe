@@ -475,6 +475,10 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
 /// older binary cannot use: going back below v35 means restoring a backup
 /// taken before the upgrade (`axe backup`). A database lowered to 34 or 33
 /// upgrades again in place.
+/// Page cache of every connection [`open`] makes, in KiB (as negative
+/// `cache_size`).
+const PAGE_CACHE_KIB: i64 = -64 * 1024;
+
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
@@ -483,6 +487,11 @@ pub fn open(path: &Path) -> Result<Connection> {
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
+    // SQLite's default page cache is 2 MB: on a large database every scan
+    // reads its pages again through syscalls. The server's reads touch tens
+    // of MB (events, bot_events, tasks), so a bigger cache halves their CPU
+    // (task 3138). Pages are allocated as used: small databases pay nothing.
+    conn.pragma_update(None, "cache_size", PAGE_CACHE_KIB)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version == SCHEMA_VERSION {
         return Ok(conn);

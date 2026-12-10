@@ -732,3 +732,29 @@ fn runtime_spend_sums_the_last_seven_days_per_runtime() {
     assert_eq!(spend.get("claude"), None, "run 2 is older than a week");
     assert!(usage::runtime_spend(&c, t).unwrap().is_empty());
 }
+
+/// Goal lists share one spend read between database changes (every bot's
+/// board lists its goals after the same change, task 3138), but any write,
+/// from this connection or another, shows at once.
+#[test]
+fn listed_budgets_follow_every_write() {
+    let (d, mut c) = setup();
+    let spent = |c: &Connection| {
+        let g = goal::list(c, None, None).unwrap();
+        let g = g.iter().find(|g| g.name == "g").unwrap();
+        g.budget.clone().unwrap().cost_spent
+    };
+    let id = old_linked_task(&mut c, "g");
+    assert_eq!(spent(&c), 0.0);
+    assert_eq!(spent(&c), 0.0);
+    task_run(&c, 1, id, now() - 60, 2.0);
+    assert_eq!(spent(&c), 2.0);
+    // A cost repriced in place (an UPDATE, no new row) shows too.
+    c.execute("UPDATE run_usage_models SET cost=5.0", [])
+        .unwrap();
+    assert_eq!(spent(&c), 5.0);
+    // A write from another connection.
+    let other = db::open(&d.path().join("t.db")).unwrap();
+    task_run(&other, 2, id, now() - 30, 1.0);
+    assert_eq!(spent(&c), 6.0);
+}

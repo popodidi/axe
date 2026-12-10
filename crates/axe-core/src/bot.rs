@@ -461,6 +461,14 @@ pub fn bound_name(conn: &Connection, name: &str) -> Result<Option<String>> {
     renamed_to(conn, name)
 }
 
+/// The row id of the bot named `name` now, if any: a plain lookup, without
+/// the run and event columns [`get`] computes.
+pub fn id_of(conn: &Connection, name: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row("SELECT id FROM bots WHERE name=?1", [name], |r| r.get(0))
+        .optional()?)
+}
+
 pub fn get(conn: &Connection, name: &str) -> Result<Bot> {
     conn.query_row(
         &format!("SELECT {BOT_COLS} FROM bots b WHERE b.name=?1"),
