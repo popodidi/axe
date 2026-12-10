@@ -1200,7 +1200,7 @@ fn now() -> i64 {
 /// advanced.
 fn poll_recovered(b: &TgBot, store: &dyn Axe, since: i64, polls: u32, min_secs: u64) {
     let secs = now() - since;
-    eprintln!(
+    axe_core::warn!(
         "telegram: bot {}: getUpdates recovered after {polls} failed polls over {secs}s (since {})",
         b.name(),
         bot::ts(since)
@@ -1210,7 +1210,7 @@ fn poll_recovered(b: &TgBot, store: &dyn Axe, since: i64, polls: u32, min_secs: 
     }
     let body = json!({"failed_polls": polls, "since": bot::ts(since), "seconds": secs});
     if let Err(e) = store.bot_event(&b.name(), &Actor::new("telegram"), "poll_recovered", &body) {
-        eprintln!("telegram: bot {}: poll_recovered event: {e:#}", b.name());
+        axe_core::warn!("telegram: bot {}: poll_recovered event: {e:#}", b.name());
     }
 }
 
@@ -1439,7 +1439,7 @@ impl Gateway {
             for name in self.names() {
                 let mut t = tried.get(&name).copied();
                 if let Err(e) = self.retro_tick(store, &name, &mut t) {
-                    eprintln!("telegram: bot {name}: retro: {e:#}");
+                    axe_core::warn!("telegram: bot {name}: retro: {e:#}");
                 }
                 if let Some(t) = t {
                     tried.insert(name, t);
@@ -1470,7 +1470,7 @@ impl Gateway {
         // bot gets the wake now, once per card. A failure here does not
         // hold up the new card.
         if let Err(e) = self.retro_wake_open(store, name, slot) {
-            eprintln!("telegram: bot {name}: retro wake: {e:#}");
+            axe_core::warn!("telegram: bot {name}: retro wake: {e:#}");
         }
         let last = store.last_retro(name)?;
         if ask::retro_due(now, at, every, last, *tried).is_none() {
@@ -1494,9 +1494,10 @@ impl Gateway {
         )?;
         *tried = Some(slot);
         if v["sent"] == true {
-            eprintln!(
+            axe_core::info!(
                 "telegram: bot {name}: retro sent #{} ({} asks)",
-                v["id"], v["items"]
+                v["id"],
+                v["items"]
             );
         }
         Ok(())
@@ -1531,7 +1532,7 @@ impl Gateway {
             }
             if !b.pairing() {
                 if let Err(e) = self.attention_alerts(b, store, id, &mut last_attention) {
-                    eprintln!("telegram: bot {}: attention alerts: {e:#}", b.name());
+                    axe_core::warn!("telegram: bot {}: attention alerts: {e:#}", b.name());
                 }
             }
             let mut params =
@@ -1551,7 +1552,7 @@ impl Gateway {
                 Err(e) if e.code == Some(409) => {
                     // Another poller or a webhook on this token: do not fight.
                     conflicts += 1;
-                    eprintln!("telegram: bot {}: {e}", b.name());
+                    axe_core::warn!("telegram: bot {}: {e}", b.name());
                     if conflicts >= CONFLICT_LIMIT {
                         self.fail(
                             b,
@@ -1576,7 +1577,7 @@ impl Gateway {
                     return;
                 }
                 Err(e) => {
-                    eprintln!("telegram: bot {}: {e}", b.name());
+                    axe_core::warn!("telegram: bot {}: {e}", b.name());
                     outage.get_or_insert((now(), 0)).1 += 1;
                     std::thread::sleep(Duration::from_secs(
                         e.retry_after.unwrap_or(3).min(MAX_RETRY_AFTER),
@@ -1599,7 +1600,7 @@ impl Gateway {
                     Err(e) => {
                         let n = failures.entry(uid).or_default();
                         *n += 1;
-                        eprintln!(
+                        axe_core::warn!(
                             "telegram: bot {}: update {uid} (attempt {n}): {e:#}",
                             b.name()
                         );
@@ -1626,10 +1627,10 @@ impl Gateway {
     /// The channel failed for good (`error`): stops it, records the state
     /// and tells the owner through another channel, if one runs.
     fn fail(&self, b: &TgBot, store: &dyn Axe, error: &str) {
-        eprintln!("telegram: bot {}: channel error: {error}", b.name());
+        axe_core::warn!("telegram: bot {}: channel error: {error}", b.name());
         self.retire(b);
         if let Err(e) = store.channel_report(b.channel, Err(error.to_string())) {
-            eprintln!("telegram: bot {}: record channel error: {e:#}", b.name());
+            axe_core::warn!("telegram: bot {}: record channel error: {e:#}", b.name());
         }
         if let Some(ops) = self.ops_bot().filter(|o| o.channel != b.channel) {
             self.notify_owner(
@@ -1660,7 +1661,7 @@ impl Gateway {
                 }
                 let groups = b.chats().iter().any(|c| *c < 0);
                 if me["can_join_groups"] == true && !groups {
-                    eprintln!(
+                    axe_core::info!(
                         "telegram: bot {} (@{}) can join groups but no group is allowlisted; \
                          disable it with BotFather /setjoingroups",
                         b.name(),
@@ -1674,7 +1675,7 @@ impl Gateway {
                     e.description
                 ));
             }
-            Err(e) => eprintln!("telegram: bot {}: {e}", b.name()),
+            Err(e) => axe_core::warn!("telegram: bot {}: {e}", b.name()),
         }
         if !b.pairing() {
             self.publish_commands(b);
@@ -1701,7 +1702,7 @@ impl Gateway {
             let private = scope["type"] == "chat";
             let params = json!({"commands": commands(private), "scope": scope});
             if let Err(e) = b.api.call("setMyCommands", &params) {
-                eprintln!("telegram: bot {}: command menu for {scope}: {e}", b.name());
+                axe_core::warn!("telegram: bot {}: command menu for {scope}: {e}", b.name());
             }
         }
     }
@@ -1758,7 +1759,7 @@ impl Gateway {
                 if let Err(e) = b.paced(store, m.chat_id, || {
                     b.api.call("editMessageReplyMarkup", &p)
                 }) {
-                    eprintln!("telegram: bot {}: drop the Resume button: {e}", b.name());
+                    axe_core::warn!("telegram: bot {}: drop the Resume button: {e}", b.name());
                 }
             }
             Err(e) => self.toast(b, query, &format!("Resume: {e:#}")),
@@ -1797,10 +1798,10 @@ impl Gateway {
                     json!([]),
                     flags,
                 ) {
-                    eprintln!("telegram: bot {}: record alert: {e:#}", b.name());
+                    axe_core::warn!("telegram: bot {}: record alert: {e:#}", b.name());
                 }
             }
-            Err(e) => eprintln!("telegram: bot {}: alert: {e}", b.name()),
+            Err(e) => axe_core::warn!("telegram: bot {}: alert: {e}", b.name()),
         }
     }
 
@@ -1917,13 +1918,13 @@ impl Gateway {
                 }
                 b.pairing.store(false, Ordering::SeqCst);
                 self.publish_commands(b);
-                eprintln!("telegram: bot {bot}: paired with the owner's private chat");
+                axe_core::info!("telegram: bot {bot}: paired with the owner's private chat");
                 format!("Connected to axe bot {bot}.")
             }
         };
         let params = json!({"chat_id": chat, "text": reply});
         if let Err(e) = b.api.call("sendMessage", &params) {
-            eprintln!("telegram: bot {}: pairing reply: {e}", b.name());
+            axe_core::warn!("telegram: bot {}: pairing reply: {e}", b.name());
         }
         Ok(true)
     }
@@ -2096,7 +2097,7 @@ impl Gateway {
                 &json!({"callback_query_id": qid, "text": text}),
             );
             if let Err(e) = r {
-                eprintln!("telegram: bot {}: {e}", b.name());
+                axe_core::warn!("telegram: bot {}: {e}", b.name());
             }
         }
         if answered {
@@ -2214,7 +2215,7 @@ impl Gateway {
                 .api
                 .call("answerCallbackQuery", &json!({"callback_query_id": qid}))
             {
-                eprintln!("telegram: bot {}: {e}", b.name());
+                axe_core::warn!("telegram: bot {}: {e}", b.name());
             }
         }
     }
@@ -2267,7 +2268,7 @@ impl Gateway {
             if let Some(qid) = query {
                 let p = json!({"callback_query_id": qid, "text": CARD_CLOSED_TOAST});
                 if let Err(e) = b.api.call("answerCallbackQuery", &p) {
-                    eprintln!("telegram: bot {}: {e}", b.name());
+                    axe_core::warn!("telegram: bot {}: {e}", b.name());
                 }
             }
             return Ok(true);
@@ -2309,7 +2310,7 @@ impl Gateway {
                 p["text"] = json!(t);
             }
             if let Err(e) = b.api.call("answerCallbackQuery", &p) {
-                eprintln!("telegram: bot {}: {e}", b.name());
+                axe_core::warn!("telegram: bot {}: {e}", b.name());
             }
         }
         let me = b.name();
@@ -2414,7 +2415,7 @@ impl Gateway {
             RuntimePress::CancelLogin(name) => match raw(name) {
                 Some(rt) if rt["pending"] == true => {
                     if let Err(e) = store.runtime_cancel_add(name) {
-                        eprintln!("telegram: bot {me}: drop {name}: {e:#}");
+                        axe_core::warn!("telegram: bot {me}: drop {name}: {e:#}");
                     }
                     let mut r = r.clone();
                     r.accounts.retain(|a| a.name != name);
@@ -2468,7 +2469,7 @@ impl Gateway {
             Err(e) => Err(e.into()),
         };
         if let Err(e) = r {
-            eprintln!("telegram: bot {}: runtimes screen: {e:#}", b.name());
+            axe_core::warn!("telegram: bot {}: runtimes screen: {e:#}", b.name());
         }
     }
 
@@ -2508,10 +2509,10 @@ impl Gateway {
                     json!({"system": true, "runtimes_list": true}),
                 );
                 if let Err(e) = r {
-                    eprintln!("telegram: bot {}: record runtimes screen: {e:#}", b.name());
+                    axe_core::warn!("telegram: bot {}: record runtimes screen: {e:#}", b.name());
                 }
             }
-            Err(e) => eprintln!("telegram: bot {}: runtimes screen: {e}", b.name()),
+            Err(e) => axe_core::warn!("telegram: bot {}: runtimes screen: {e}", b.name()),
         }
     }
 
@@ -2520,7 +2521,7 @@ impl Gateway {
         let p = json!({"chat_id": chat, "message_id": tg_msg,
                        "reply_markup": {"inline_keyboard": []}});
         if let Err(e) = b.api.call("editMessageReplyMarkup", &p) {
-            eprintln!("telegram: bot {}: clear buttons: {e}", b.name());
+            axe_core::warn!("telegram: bot {}: clear buttons: {e}", b.name());
         }
     }
 
@@ -2615,10 +2616,10 @@ impl Gateway {
                     json!({"system": true}),
                 );
                 if let Err(e) = r {
-                    eprintln!("telegram: bot {}: record form reply: {e:#}", b.name());
+                    axe_core::warn!("telegram: bot {}: record form reply: {e:#}", b.name());
                 }
             }
-            Err(e) => eprintln!("telegram: bot {}: form reply: {e}", b.name()),
+            Err(e) => axe_core::warn!("telegram: bot {}: form reply: {e}", b.name()),
         }
     }
 
@@ -2888,7 +2889,7 @@ impl Gateway {
             let rated = store.ratings(&ids)?;
             let text = ask::dismissed_retro(&items, &rated, Some(&b.name()), every);
             if let Err(e) = self.edit(store, &b.name(), stored.id, Some(&text), false, None, &[]) {
-                eprintln!("telegram: bot {}: retro card: {e:#}", b.name());
+                axe_core::warn!("telegram: bot {}: retro card: {e:#}", b.name());
             }
             store.set_flag(stored.id, "$.dismissed", json!(true))?;
             retro_closed(store, &b.name(), &stored, every, rated.len(), false)?;
@@ -2935,7 +2936,7 @@ impl Gateway {
                 Some(&r.buttons),
                 &r.rows,
             ) {
-                eprintln!("telegram: bot {}: retro card: {e:#}", b.name());
+                axe_core::warn!("telegram: bot {}: retro card: {e:#}", b.name());
             }
         }
         self.toast(b, query, &toast);
@@ -2951,7 +2952,7 @@ impl Gateway {
                 &json!({"callback_query_id": qid, "text": truncate(text, TOAST_LIMIT)}),
             );
             if let Err(e) = r {
-                eprintln!("telegram: bot {}: {e}", b.name());
+                axe_core::warn!("telegram: bot {}: {e}", b.name());
             }
         }
     }
@@ -3050,13 +3051,13 @@ impl Gateway {
                 }
                 match b.paced(store, chat, || b.api.call("editMessageText", &p)) {
                     Ok(_) => return,
-                    Err(e) => eprintln!("telegram: bot {}: {e}", b.name()),
+                    Err(e) => axe_core::warn!("telegram: bot {}: {e}", b.name()),
                 }
             }
         }
         let p = json!({"chat_id": chat, "message_id": tg_msg, "reply_markup": none});
         if let Err(e) = b.paced(store, chat, || b.api.call("editMessageReplyMarkup", &p)) {
-            eprintln!("telegram: bot {}: {e}", b.name());
+            axe_core::warn!("telegram: bot {}: {e}", b.name());
         }
     }
 
@@ -3073,7 +3074,7 @@ impl Gateway {
                 Some(c) => match b.api.call("leaveChat", &json!({"chat_id": c})) {
                     Ok(_) => "added to a chat that is not allowlisted; left it",
                     Err(e) => {
-                        eprintln!("telegram: bot {}: {e}", b.name());
+                        axe_core::warn!("telegram: bot {}: {e}", b.name());
                         "added to a chat that is not allowlisted; leaveChat failed"
                     }
                 },
@@ -3147,7 +3148,7 @@ impl Gateway {
         // A `command` bot event per owner command, for usage counts: the
         // name only, never its argument (an argument can be message content).
         if let Err(e) = store.bot_event(&b.name(), actor, COMMAND_EVENT, &json!({"command": cmd})) {
-            eprintln!("telegram: bot {}: record /{cmd}: {e:#}", b.name());
+            axe_core::warn!("telegram: bot {}: record /{cmd}: {e:#}", b.name());
         }
         if cmd == "runtimes" {
             self.runtimes_reply(b, store, chat, Some(tg_id), m["message_thread_id"].as_i64());
@@ -3228,10 +3229,10 @@ impl Gateway {
                     json!([]),
                     flags,
                 ) {
-                    eprintln!("telegram: bot {}: record /{cmd} reply: {e:#}", b.name());
+                    axe_core::warn!("telegram: bot {}: record /{cmd} reply: {e:#}", b.name());
                 }
             }
-            Err(e) => eprintln!("telegram: bot {}: /{cmd} reply: {e}", b.name()),
+            Err(e) => axe_core::warn!("telegram: bot {}: /{cmd} reply: {e}", b.name()),
         }
         Ok(())
     }
@@ -3286,13 +3287,13 @@ impl Gateway {
                     json!([]),
                     json!({"system": true}),
                 ) {
-                    eprintln!(
+                    axe_core::warn!(
                         "telegram: bot {}: record /{WEB_COMMAND} reply: {e:#}",
                         b.name()
                     );
                 }
             }
-            Err(e) => eprintln!("telegram: bot {}: /{WEB_COMMAND} reply: {e}", b.name()),
+            Err(e) => axe_core::warn!("telegram: bot {}: /{WEB_COMMAND} reply: {e}", b.name()),
         }
     }
 
@@ -3941,7 +3942,7 @@ fn thinking_pass(
                 l.paused = None;
             }
             Err(e) => {
-                eprintln!("telegram: bot {}: status line: {e}", b.name());
+                axe_core::warn!("telegram: bot {}: status line: {e}", b.name());
                 if e.code == Some(429) {
                     // Hold the frame: real sends share the chat's budget.
                     l.spin_held = true;
@@ -3984,7 +3985,7 @@ fn board_loop(b: &TgBot, store: &dyn Axe) {
                     d = d.max(Duration::from_secs(s.min(MAX_RETRY_AFTER)));
                 }
                 backoff = Some(d);
-                eprintln!(
+                axe_core::warn!(
                     "telegram: bot {}: board: {e:#}; retrying in {}s",
                     b.name(),
                     d.as_secs()
@@ -4041,7 +4042,7 @@ fn voice_ack(b: &TgBot, store: &dyn Axe, chat: i64, thread: Option<i64>, tg_msg:
     }
     let sent = match b.paced(store, chat, || b.api.call("sendMessage", &p)) {
         Ok(s) => s,
-        Err(e) => return eprintln!("telegram: bot {}: voice ack #{msg}: {e}", b.name()),
+        Err(e) => return axe_core::warn!("telegram: bot {}: voice ack #{msg}: {e}", b.name()),
     };
     let flags = json!({"system": true, "voice_ack": msg});
     let r = record_out(
@@ -4055,7 +4056,7 @@ fn voice_ack(b: &TgBot, store: &dyn Axe, chat: i64, thread: Option<i64>, tg_msg:
         flags,
     );
     if let Err(e) = r {
-        eprintln!("telegram: bot {}: record voice ack #{msg}: {e:#}", b.name());
+        axe_core::warn!("telegram: bot {}: record voice ack #{msg}: {e:#}", b.name());
     }
 }
 
@@ -4260,7 +4261,7 @@ fn close_runtime_card(
         Ok(_) => {}
         Err(e) if e.description.contains("message is not modified") => {}
         Err(e) => {
-            eprintln!(
+            axe_core::warn!(
                 "telegram: bot {}: close runtime card {}: {e}",
                 b.name(),
                 m.id
@@ -4821,7 +4822,7 @@ impl TgBot {
     fn status_delete(&self, chat: i64, id: i64) {
         let p = json!({"chat_id": chat, "message_id": id});
         if let Err(e) = self.api.call_unnoted("deleteMessage", &p) {
-            eprintln!("telegram: bot {}: status line: {e}", self.name());
+            axe_core::warn!("telegram: bot {}: status line: {e}", self.name());
         }
     }
 
@@ -4839,7 +4840,7 @@ impl TgBot {
             p["message_thread_id"] = json!(t);
         }
         if let Err(e) = self.api.call("sendChatAction", &p) {
-            eprintln!("telegram: bot {}: {e}", self.name());
+            axe_core::warn!("telegram: bot {}: {e}", self.name());
         }
     }
 
@@ -4893,7 +4894,7 @@ impl TgBot {
     /// Records a `send_retry` bot event: call `attempt` failed with `e` and
     /// is retried after `wait`. Best effort: the send goes on regardless.
     fn send_retry(&self, store: &dyn Axe, e: &ApiError, attempt: usize, wait: Duration) {
-        eprintln!(
+        axe_core::warn!(
             "telegram: bot {}: {e} (attempt {attempt}/{SEND_ATTEMPTS}, retrying in {}s)",
             self.name(),
             wait.as_secs_f64()
@@ -4906,7 +4907,7 @@ impl TgBot {
         });
         if let Err(e) = store.bot_event(&self.name(), &Actor::new("telegram"), "send_retry", &body)
         {
-            eprintln!("telegram: bot {}: send_retry event: {e:#}", self.name());
+            axe_core::warn!("telegram: bot {}: send_retry event: {e:#}", self.name());
         }
     }
 }

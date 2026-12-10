@@ -281,7 +281,7 @@ fn form_key(path: &std::path::Path) -> Value {
     match crate::sealed::Key::load_or_create(path) {
         Ok(k) => json!({"pubkey": k.pubkey(), "fingerprint": k.fingerprint()}),
         Err(e) => {
-            eprintln!("axe node: sealed form key: {e:#}");
+            axe_core::warn!("axe node: sealed form key: {e:#}");
             Value::Null
         }
     }
@@ -471,7 +471,7 @@ impl Dispatcher {
         // `axe node` checked the registry at startup; a registry that broke
         // since then runs nothing, loudly.
         let runtimes = Registry::load(&cfg).unwrap_or_else(|e| {
-            eprintln!("axe node: runtimes unavailable ({e:#}); nothing runs until it loads");
+            axe_core::warn!("axe node: runtimes unavailable ({e:#}); nothing runs until it loads");
             Registry::new(Vec::new())
         });
         // The node installs its runtimes' CLIs into `cli_dir` (first on its
@@ -558,11 +558,11 @@ impl Dispatcher {
             .request::<Value>("rule_import", body)
             .context("axe node: import the config's agent lists as stored rules")?;
         if v["already"] != true {
-            eprintln!("axe node: imported config rules once: {v}");
+            axe_core::info!("axe node: imported config rules once: {v}");
         }
-        eprintln!("axe node: agents picked by stored rules (axe rule list)");
+        axe_core::info!("axe node: agents picked by stored rules (axe rule list)");
         if self.cfg.sets_legacy_selection() {
-            eprintln!(
+            axe_core::info!(
                 "axe node: [defaults] and [[rule]] agents/strategy are deprecated \
                  and no longer pick agents; edit selection with axe rule"
             );
@@ -978,9 +978,10 @@ impl Dispatcher {
                 a.to_json(),
             ) {
                 Ok(v) => {
-                    eprintln!(
+                    axe_core::info!(
                         "axe node: runtime {} turned {}: card {v}",
-                        a.runtime, a.state
+                        a.runtime,
+                        a.state
                     );
                     // A login check's card, a nearly-out card and a
                     // provider login's card are no runtime state episode of
@@ -1003,7 +1004,7 @@ impl Dispatcher {
                 }
                 Err(e) => {
                     if !self.alert_failed {
-                        eprintln!("axe node: runtime {} card not sent yet: {e:#}", a.runtime);
+                        axe_core::warn!("axe node: runtime {} card not sent yet: {e:#}", a.runtime);
                     }
                     self.alert_failed = true;
                     i += 1;
@@ -1046,7 +1047,7 @@ impl Dispatcher {
             self.alerts.push(alert);
         }
         let r = self.runtimes.get(name);
-        eprintln!(
+        axe_core::info!(
             "axe node: runtime {name}: {} -> {}",
             f.class,
             r.map_or("?", |r| r.health.state.as_str())
@@ -1136,7 +1137,7 @@ impl Dispatcher {
                 s.min_protocol = v.min_protocol;
             }
             Ok(_) => {}
-            Err(e) => eprintln!("axe node: server version check failed: {e:#}"),
+            Err(e) => axe_core::warn!("axe node: server version check failed: {e:#}"),
         }
     }
 
@@ -1171,7 +1172,7 @@ impl Dispatcher {
                 }
                 Err(e) if crate::client::retryable(&e) => return,
                 Err(e) => {
-                    eprintln!("axe node: upgrade report dropped: {e:#}");
+                    axe_core::warn!("axe node: upgrade report dropped: {e:#}");
                     self.up.reports.remove(0);
                 }
             }
@@ -1184,14 +1185,14 @@ impl Dispatcher {
         let reason = hold.reason();
         if reason != self.hold_logged {
             match (&reason, &hold) {
-                (Some(r), _) => eprintln!("axe admission: task admission held: {r}"),
+                (Some(r), _) => axe_core::info!("axe admission: task admission held: {r}"),
                 (None, admission::HoldState::Expired(h)) => {
-                    eprintln!(
+                    axe_core::info!(
                         "axe admission: hold expired at {}; admitting tasks",
                         h.until
                     )
                 }
-                (None, _) => eprintln!("axe admission: hold released; admitting tasks"),
+                (None, _) => axe_core::info!("axe admission: hold released; admitting tasks"),
             }
             self.hold_logged = reason;
         }
@@ -1217,12 +1218,12 @@ impl Dispatcher {
             Ok(_) => {
                 self.lapse_retry = None;
                 if let Err(e) = admission::remove_hold(&self.hold_path) {
-                    eprintln!("axe admission: {e:#}");
+                    axe_core::warn!("axe admission: {e:#}");
                 }
             }
             Err(e) => {
                 if self.lapse_retry.is_none() {
-                    eprintln!("axe admission: lapsed hold report failed: {e:#}");
+                    axe_core::warn!("axe admission: lapsed hold report failed: {e:#}");
                 }
                 self.lapse_retry = Some(Instant::now() + Duration::from_secs(60));
             }
@@ -1397,7 +1398,7 @@ impl Dispatcher {
         // cannot flood the journal every sample.
         if let Some(e) = &failed {
             if self.reported.is_some() {
-                eprintln!("axe node: admission report failed: {e:#}");
+                axe_core::warn!("axe node: admission report failed: {e:#}");
             }
             self.reported = None;
         } else {
@@ -1420,7 +1421,7 @@ impl Dispatcher {
             .cfg
             .pool_bots()
             .map_or("one per active bot".to_string(), |n| n.to_string());
-        eprintln!("axe node: pool total={} bots={bots}", self.cfg.pool_total());
+        axe_core::info!("axe node: pool total={} bots={bots}", self.cfg.pool_total());
         let now = now_unix();
         let list: Vec<String> = self
             .runtimes
@@ -1428,10 +1429,10 @@ impl Dispatcher {
             .iter()
             .map(|r| format!("{} ({}, {})", r.name, r.harness, r.state(now)))
             .collect();
-        eprintln!("axe node: runtimes {}", list.join(", "));
+        axe_core::info!("axe node: runtimes {}", list.join(", "));
         match &self.gate {
-            Some(g) => eprintln!("axe node: resource admission {}", g.summary()),
-            None => eprintln!("axe node: resource admission off (no [resources])"),
+            Some(g) => axe_core::info!("axe node: resource admission {}", g.summary()),
+            None => axe_core::info!("axe node: resource admission off (no [resources])"),
         }
         let poll = Duration::from_secs(self.cfg.poll_seconds);
         let mut next_poll = Instant::now();
@@ -1556,12 +1557,12 @@ impl Dispatcher {
         let aborts = self.store.draining.load(Ordering::SeqCst) || self.up.abort_unprotected;
         self.drain.get_or_insert_with(|| {
             if aborts {
-                eprintln!(
+                axe_core::info!(
                     "axe node: draining; aborting unprotected task runs after {}s",
                     grace.as_secs()
                 );
             } else {
-                eprintln!("axe node: draining; waiting for every run");
+                axe_core::info!("axe node: draining; waiting for every run");
             }
             Drain {
                 abort_at: now + grace,
@@ -1601,7 +1602,7 @@ impl Dispatcher {
             }
             self.runs[i].drain_aborting = true;
             if let Err(e) = kill_tree(&mut self.runs[i].child) {
-                eprintln!("axe node: run {run_id} drain abort unconfirmed: {e:#}");
+                axe_core::warn!("axe node: run {run_id} drain abort unconfirmed: {e:#}");
                 i += 1;
                 continue;
             }
@@ -1665,14 +1666,14 @@ impl Dispatcher {
             });
             if held != self.runtime_hold_logged {
                 match &held {
-                    Some(_) if self.runtimes.runtimes.is_empty() => eprintln!(
+                    Some(_) if self.runtimes.runtimes.is_empty() => axe_core::info!(
                         "axe node: claims held: no runtime; add one with `axe runtimes add <harness>` \
                          or the portal's Runtimes view"
                     ),
                     Some(why) => {
-                        eprintln!("axe node: claims held: no healthy runtime ({why})")
+                        axe_core::info!("axe node: claims held: no healthy runtime ({why})")
                     }
-                    None => eprintln!("axe node: a runtime is healthy again; claiming"),
+                    None => axe_core::info!("axe node: a runtime is healthy again; claiming"),
                 }
                 self.runtime_hold_logged = held.clone();
             }
@@ -1824,7 +1825,7 @@ impl Dispatcher {
             Ok(p) => p,
             Err(e) => {
                 if !self.profiles_unsupported {
-                    eprintln!(
+                    axe_core::warn!(
                         "axe node: routine profiles unavailable ({e:#}); tasks run without them"
                     );
                     self.profiles_unsupported = true;
@@ -1983,7 +1984,7 @@ impl Dispatcher {
         // A model the rule names is declared in the runtime's config first.
         if with.is_some_and(|u| u.model.is_some()) {
             if let Err(e) = rt.write_config_for(with) {
-                eprintln!("axe node: runtime {}: config: {e:#}", rt.name);
+                axe_core::warn!("axe node: runtime {}: config: {e:#}", rt.name);
             }
         }
         let (login, unset) = rt.env();
@@ -2075,7 +2076,7 @@ impl Dispatcher {
             }
             if aborts.contains(&self.runs[i].run_id) {
                 if let Err(e) = kill_tree(&mut self.runs[i].child) {
-                    eprintln!(
+                    axe_core::warn!(
                         "axe node: run {} abort unconfirmed: {e:#}",
                         self.runs[i].run_id
                     );
@@ -2342,7 +2343,7 @@ impl Dispatcher {
                 ) {
                 Ok(decls) => {
                     if self.service_sync_failed {
-                        eprintln!("axe node: services synced again");
+                        axe_core::info!("axe node: services synced again");
                     }
                     self.service_sync_failed = false;
                     // A draining node starts no new service and
@@ -2353,7 +2354,9 @@ impl Dispatcher {
                 }
                 Err(e) => {
                     if !self.service_sync_failed {
-                        eprintln!("axe node: services sync failed (services keep running): {e:#}");
+                        axe_core::warn!(
+                            "axe node: services sync failed (services keep running): {e:#}"
+                        );
                     }
                     self.service_sync_failed = true;
                 }
@@ -2376,7 +2379,7 @@ impl Dispatcher {
                 Some(Duration::from_secs(10)),
             ) {
                 Ok(v) => {
-                    eprintln!(
+                    axe_core::info!(
                         "axe node: service notice {} to bot {} ({}): {v}",
                         n.kind,
                         n.bot,
@@ -2387,11 +2390,11 @@ impl Dispatcher {
                 Err(e) => {
                     // An unknown bot (removed meanwhile) never accepts it.
                     if !crate::client::retryable(&e) {
-                        eprintln!("axe node: service notice dropped: {e:#}");
+                        axe_core::warn!("axe node: service notice dropped: {e:#}");
                         self.service_notices.remove(0);
                         continue;
                     }
-                    eprintln!("axe node: service notice not sent yet: {e:#}");
+                    axe_core::warn!("axe node: service notice not sent yet: {e:#}");
                     return;
                 }
             }
@@ -2415,7 +2418,7 @@ impl Dispatcher {
             self.service_notices
                 .push(stop_notice(bot, names, secs, &key));
         }
-        eprintln!(
+        axe_core::info!(
             "axe node: draining; services stop in {secs}s ({} bots warned)",
             alive.len()
         );
@@ -2429,7 +2432,7 @@ impl Dispatcher {
     /// reports their final state and sends pending notices, best effort.
     fn stop_services_finish(&mut self) {
         if self.services.alive() > 0 {
-            eprintln!(
+            axe_core::warn!(
                 "axe node: stopping {} services (SIGTERM, then SIGKILL after {}s)",
                 self.services.alive(),
                 self.cfg.services.stop_grace_seconds

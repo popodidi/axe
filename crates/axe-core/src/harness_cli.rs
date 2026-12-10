@@ -804,8 +804,8 @@ impl Clis {
                 by,
             };
             match &outcome.error {
-                Some(e) => eprintln!("axe node: {} {op} failed: {e}", h.name),
-                None => eprintln!(
+                Some(e) => crate::warn!("axe node: {} {op} failed: {e}", h.name),
+                None => crate::info!(
                     "axe node: {} {op}: {} -> {}",
                     h.name,
                     outcome.from.map_or("none".into(), |v| v.to_string()),

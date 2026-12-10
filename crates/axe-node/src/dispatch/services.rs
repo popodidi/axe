@@ -484,7 +484,7 @@ impl Supervisor {
             let exited = match p.child.as_mut().map(|c| c.try_wait()) {
                 Some(Ok(Some(st))) => Some(st),
                 Some(Err(e)) => {
-                    eprintln!("axe node: service {key}: wait failed: {e}");
+                    axe_core::warn!("axe node: service {key}: wait failed: {e}");
                     None
                 }
                 _ => None,
@@ -585,7 +585,7 @@ impl Supervisor {
                         p.started = Some(now);
                     }
                     Err(e) => {
-                        eprintln!("axe node: service {key}: start failed: {e:#}");
+                        axe_core::warn!("axe node: service {key}: start failed: {e:#}");
                         p.status.error = Some(format!("{e:#}"));
                         p.status.failures += 1;
                         p.started = Some(now);
@@ -614,7 +614,7 @@ impl Supervisor {
         let exited = match p.child.as_mut().map(|c| c.try_wait()) {
             Some(Ok(Some(st))) => Some(st),
             Some(Err(e)) => {
-                eprintln!("axe node: service {key}: wait failed: {e}");
+                axe_core::warn!("axe node: service {key}: wait failed: {e}");
                 None
             }
             _ => None,
@@ -697,7 +697,7 @@ impl Supervisor {
                         p.started = Some(now);
                     }
                     Err(e) => {
-                        eprintln!("axe node: service {key}: start failed: {e:#}");
+                        axe_core::warn!("axe node: service {key}: start failed: {e:#}");
                         p.status.error = Some(format!("{e:#}"));
                         p.status.failures += 1;
                         p.status.started_at = Some(crate::bot::ts(epoch));

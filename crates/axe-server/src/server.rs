@@ -206,7 +206,7 @@ impl crate::core::Axe for State {
     }
     fn runtime_check(&self, runtime: &str) -> Result<()> {
         runtime_job(self, json!({"kind": "runtime_check", "runtime": runtime}))?;
-        eprintln!("axe server: runtime {runtime}: check requested");
+        axe_core::info!("axe server: runtime {runtime}: check requested");
         Ok(())
     }
     fn runtime_retry(&self, runtime: &str) -> Result<(String, Vec<i64>)> {
@@ -264,7 +264,7 @@ fn runtime_add(
         .as_str()
         .context("the node named no runtime")?
         .to_string();
-    eprintln!("axe server: runtime {name} ({harness}) added");
+    axe_core::info!("axe server: runtime {name} ({harness}) added");
     let mut primary_of = None;
     if let Some(b) = bot {
         let me = bot::get(&st.conn(), b)?;
@@ -283,7 +283,7 @@ fn runtime_add(
             // The runtime exists either way; a refused primary is logged.
             match bot::edit(&mut st.conn(), actor, b, &e, why, &check) {
                 Ok(_) => primary_of = Some(b.to_string()),
-                Err(e) => eprintln!("axe server: bot {b}: primary {name}: {e:#}"),
+                Err(e) => axe_core::warn!("axe server: bot {b}: primary {name}: {e:#}"),
             }
             st.notifier.bump(&Topics::all());
         }
@@ -298,14 +298,14 @@ fn runtime_add(
 fn runtime_remove(st: &State, runtime: &str, pending: bool) -> Result<String> {
     let job = json!({"kind": "runtime_remove", "runtime": runtime, "pending": pending});
     let v = runtime_job(st, job)?;
-    eprintln!("axe server: runtime {runtime} removed");
+    axe_core::info!("axe server: runtime {runtime} removed");
     Ok(v["note"].as_str().unwrap_or("").to_string())
 }
 
 /// Has the node install `target`'s pinned CLI (a runtime or a harness).
 fn runtime_install(st: &State, target: &str) -> Result<serde_json::Value> {
     let v = runtime_job(st, json!({"kind": "runtime_install", "target": target}))?;
-    eprintln!("axe server: {target}: CLI install requested");
+    axe_core::info!("axe server: {target}: CLI install requested");
     Ok(v)
 }
 
@@ -342,7 +342,7 @@ fn runtime_retry(st: &State, name: &str) -> Result<(String, Vec<i64>)> {
     let v = runtime_job(st, json!({"kind": "runtime_retry", "runtime": name}))?;
     let note = v["note"].as_str().unwrap_or_default().to_string();
     let woken = db::wake_held(&mut st.conn(), &Actor::new("server"))?;
-    eprintln!(
+    axe_core::warn!(
         "axe server: runtime {name}: retry: {note}; woke {} held task(s)",
         woken.len()
     );
@@ -502,7 +502,7 @@ fn with_spend(st: &State, view: &mut serde_json::Value) {
     let spend = match crate::usage::runtime_spend(&st.conn(), since) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("axe server: runtime spend: {e:#}");
+            axe_core::warn!("axe server: runtime spend: {e:#}");
             return;
         }
     };
@@ -592,16 +592,16 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     // A failed conversion is retried at the next start; it never blocks this one.
     match crate::board::convert(&mut api_conn, crate::remote::epoch()) {
         Ok(0) => {}
-        Ok(n) => eprintln!("axe server: {n} bot boards are bot-kept now (board::convert)"),
+        Ok(n) => axe_core::info!("axe server: {n} bot boards are bot-kept now (board::convert)"),
         Err(e) => {
-            eprintln!("axe server: board conversion failed, retried at the next start: {e:#}")
+            axe_core::warn!("axe server: board conversion failed, retried at the next start: {e:#}")
         }
     }
     let blobs = blob::Store::open(&cfg.blobs, &opts.db_path).context("open the blob store")?;
     let docs = doc::Store::open(&cfg.docs, &opts.db_path)
         .context("open the doc store (is git installed?)")?;
     for w in cfg.deprecation_warnings() {
-        eprintln!("axe server: {w}");
+        axe_core::info!("axe server: {w}");
     }
     let listener =
         TcpListener::bind(&addrs[..]).with_context(|| format!("bind {}", opts.listen))?;
@@ -613,13 +613,13 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     println!("axe server listening on http://{local}");
     std::io::stdout().flush()?;
     if no_auth && !loopback {
-        eprintln!("{}", no_auth_warning(&local.to_string()));
+        axe_core::warn!("{}", no_auth_warning(&local.to_string()));
     } else if no_auth {
-        eprintln!(
+        axe_core::info!(
             "axe server: no auth (--no-auth or [server] no_auth): every request may read and write"
         );
     } else if token.is_none() {
-        eprintln!(
+        axe_core::info!(
             "axe server: no token at {}; writes are unauthenticated (loopback only)",
             opts.token_path.display()
         );
@@ -1634,7 +1634,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         }
         let r = connect_dispatcher(st, stream, &req, start);
         if let Err(e) = &r {
-            eprintln!("axe server: dispatcher connection ended: {e:#}");
+            axe_core::warn!("axe server: dispatcher connection ended: {e:#}");
         }
         return r;
     }
@@ -1908,7 +1908,7 @@ fn replayable(st: &State, req: &Request, id: &str) -> Response {
         "body": String::from_utf8_lossy(&resp.body),
     });
     if let Err(e) = remote::cli_record(&st.conn(), &key, &stored.to_string()) {
-        eprintln!("axe server: cannot record response of request {id}: {e:#}");
+        axe_core::warn!("axe server: cannot record response of request {id}: {e:#}");
     }
     resp
 }
@@ -2682,7 +2682,7 @@ fn watch_pause(st: &State) -> Result<()> {
             now,
         ) {
             Ok(_) => woke = true,
-            Err(e) => eprintln!("axe server: pause wake for {bot}: {e:#}"),
+            Err(e) => axe_core::warn!("axe server: pause wake for {bot}: {e:#}"),
         }
     }
     if woke {
@@ -2704,7 +2704,7 @@ struct LapsedBody {
 fn hold_lapsed(st: &State, b: LapsedBody) -> Result<serde_json::Value> {
     let h = &b.hold;
     let note = admission::lapse_note(h, b.live_tasks);
-    eprintln!("axe server: {note}");
+    axe_core::info!("axe server: {note}");
     let key = format!(
         "admission-lapsed:{}:{}",
         h.set_at.as_deref().unwrap_or(""),
@@ -2733,14 +2733,14 @@ fn hold_lapsed(st: &State, b: LapsedBody) -> Result<serde_json::Value> {
         };
         match tell() {
             Ok(()) => told.push(format!("task {id}")),
-            Err(e) => eprintln!("axe server: lapsed hold: task {id}: {e:#}"),
+            Err(e) => axe_core::warn!("axe server: lapsed hold: task {id}: {e:#}"),
         }
     }
     if let Some(bot) = h.set_by.as_deref().and_then(|a| a.strip_prefix("bot:")) {
         let now = remote::epoch();
         match bot::add_wake(&mut st.conn(), &actor, bot, now, &note, Some(&key), now) {
             Ok(_) => told.push(format!("bot:{bot}")),
-            Err(e) => eprintln!("axe server: lapsed hold: bot {bot}: {e:#}"),
+            Err(e) => axe_core::warn!("axe server: lapsed hold: bot {bot}: {e:#}"),
         }
     }
     st.notifier.bump(&Topics::all());
@@ -3428,7 +3428,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 st.notifier.bump(&Topics::of([Topic::Runtimes]));
             }
             if let Err(e) = watch_pause(st) {
-                eprintln!("axe server: pause watch: {e:#}");
+                axe_core::warn!("axe server: pause watch: {e:#}");
             }
             // A node sample (`node_metrics.rs`); a bad one never fails the report.
             if b["sample"].is_object() {
@@ -3444,7 +3444,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                         )
                     });
                 if let Err(e) = stored {
-                    eprintln!("axe server: node sample: {e:#}");
+                    axe_core::warn!("axe server: node sample: {e:#}");
                 }
             }
             ok(200, &json!({"ok":true}))
@@ -4565,7 +4565,7 @@ fn tunnel_forward(
     st.metrics
         .tunnel_bytes(line.bytes_in as u64, line.bytes_out as u64);
     if let Err(e) = tunnel::log_request(&mut st.conn(), &t.id, &line) {
-        eprintln!("axe server: tunnel {} access log: {e:#}", t.id);
+        axe_core::warn!("axe server: tunnel {} access log: {e:#}", t.id);
     }
     Ok(())
 }
@@ -5959,14 +5959,14 @@ fn deliver_form(st: &State, id: &str) -> Option<form::Form> {
     let f = st.forms.finish(id, &d, remote::epoch())?;
     match &d {
         form::Delivery::Done(_) => {
-            eprintln!(
+            axe_core::info!(
                 "axe server: form {id}: delivered to {}",
                 f.spec.target.describe()
             );
             form_event(st, &f, &form::outcome_text(&f));
         }
-        form::Delivery::Refused(e) => eprintln!("axe server: form {id}: refused: {e}"),
-        form::Delivery::Unavailable(e) => eprintln!("axe server: form {id}: held: {e}"),
+        form::Delivery::Refused(e) => axe_core::warn!("axe server: form {id}: refused: {e}"),
+        form::Delivery::Unavailable(e) => axe_core::warn!("axe server: form {id}: held: {e}"),
     }
     st.notifier.bump(&Topics::all());
     Some(f)
@@ -5981,7 +5981,7 @@ fn form_event(st: &State, f: &form::Form, body: &str) {
     let actor = Actor::new("forms");
     let r = db::event_if_task(&st.conn(), &actor, task, "form", Some(f.state), &body);
     if let Err(e) = r {
-        eprintln!("axe server: form {}: event: {e:#}", f.spec.form);
+        axe_core::warn!("axe server: form {}: event: {e:#}", f.spec.form);
     }
 }
 
@@ -6036,11 +6036,11 @@ fn node_watch_tick(st: &State) {
         .step(&seen, now, after);
     for text in due {
         if !st.cfg.server.node_alerts {
-            eprintln!("axe server: node alert (off by [server] node_alerts): {text}");
+            axe_core::info!("axe server: node alert (off by [server] node_alerts): {text}");
             continue;
         }
         let told = owner_alert(st, "", &text);
-        eprintln!("axe server: node alert: {text} ({told})");
+        axe_core::info!("axe server: node alert: {text} ({told})");
     }
 }
 
@@ -6070,13 +6070,13 @@ fn expire_replays(st: &State) {
                 }
             }
             Err(e) => {
-                eprintln!("replay cache expiry: {e:#}");
+                axe_core::warn!("replay cache expiry: {e:#}");
                 break;
             }
         }
     }
     if total >= BATCH as usize {
-        eprintln!("axe server: expired {total} replay cache rows");
+        axe_core::info!("axe server: expired {total} replay cache rows");
     }
 }
 
@@ -6091,18 +6091,18 @@ fn housekeeping_loop(st: &State) {
         let started = Instant::now();
         match routine::tick(&mut st.conn(), routine::now()) {
             Ok(n) if n > 0 => st.notifier.bump(&Topics::of([Topic::Tasks])),
-            Err(e) => eprintln!("routine scheduler: {e:#}"),
+            Err(e) => axe_core::warn!("routine scheduler: {e:#}"),
             _ => {}
         }
         match schedule::tick(&mut st.conn(), routine::now()) {
             Ok(n) if n > 0 => st.notifier.bump(&Topics::all()),
-            Err(e) => eprintln!("bot schedule tick: {e:#}"),
+            Err(e) => axe_core::warn!("bot schedule tick: {e:#}"),
             _ => {}
         }
         if last_idle.is_none_or(|t| t.elapsed() >= GOAL_IDLE_EVERY) {
             match goal::idle_tick(&mut st.conn(), routine::now()) {
                 Ok(n) if n > 0 => st.notifier.bump(&Topics::of([Topic::Goals])),
-                Err(e) => eprintln!("goal idle tick: {e:#}"),
+                Err(e) => axe_core::warn!("goal idle tick: {e:#}"),
                 _ => {}
             }
             last_idle = Some(Instant::now());
@@ -6110,13 +6110,13 @@ fn housekeeping_loop(st: &State) {
         if st.tunnels_on {
             match tunnel::expire_due(&mut st.conn(), remote::epoch()) {
                 Ok(n) if n > 0 => st.notifier.bump(&Topics::all()),
-                Err(e) => eprintln!("tunnel expiry: {e:#}"),
+                Err(e) => axe_core::warn!("tunnel expiry: {e:#}"),
                 _ => {}
             }
         }
         if last_metrics.elapsed() >= Duration::from_secs(15) {
             if let Err(e) = st.metrics.refresh(&st.conn()) {
-                eprintln!("metrics snapshot: {e:#}");
+                axe_core::warn!("metrics snapshot: {e:#}");
             }
             last_metrics = Instant::now();
         }
@@ -6129,9 +6129,9 @@ fn housekeeping_loop(st: &State) {
             match node_metrics::prune(&st.conn(), remote::epoch(), &st.cfg.node_metrics) {
                 Ok((0, 0)) => {}
                 Ok((raw, rolled)) => {
-                    eprintln!("axe server: pruned {raw} node samples and {rolled} rollups")
+                    axe_core::info!("axe server: pruned {raw} node samples and {rolled} rollups")
                 }
-                Err(e) => eprintln!("node metrics prune: {e:#}"),
+                Err(e) => axe_core::warn!("node metrics prune: {e:#}"),
             }
             last_prune = Some(Instant::now());
         }
@@ -6147,12 +6147,12 @@ fn doc_maintain_loop(st: &State) {
     while !st.stop.load(Ordering::SeqCst) {
         let started = Instant::now();
         match docs.maintain(false) {
-            Ok(true) => eprintln!(
+            Ok(true) => axe_core::info!(
                 "axe server: packed the doc store in {} ms",
                 started.elapsed().as_millis()
             ),
             Ok(false) => {}
-            Err(e) => eprintln!("doc store maintenance: {e:#}"),
+            Err(e) => axe_core::warn!("doc store maintenance: {e:#}"),
         }
         for _ in 0..60 {
             if st.stop.load(Ordering::SeqCst) {
@@ -6258,7 +6258,7 @@ fn form_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     f.spec.expires
                 ),
             );
-            eprintln!(
+            axe_core::info!(
                 "axe server: form {}: asked for {}",
                 f.spec.form,
                 f.spec.target.describe()
@@ -6437,7 +6437,7 @@ fn runtime_login(
         if let Some(e) = v["error"].as_str() {
             bail!("{e}");
         }
-        eprintln!("axe server: runtime {runtime}: device login started");
+        axe_core::info!("axe server: runtime {runtime}: device login started");
         let output = v["output"].as_str().unwrap_or("");
         let device = Some(device_view(output));
         let (text, form) = if v["code"] != true {
@@ -6591,9 +6591,9 @@ fn login_form(
         LoginVia::Web => "",
     };
     for old in st.forms.supersede(&f.spec.form, bot, now) {
-        eprintln!("axe server: form {old}: replaced by form {}", f.spec.form);
+        axe_core::info!("axe server: form {old}: replaced by form {}", f.spec.form);
     }
-    eprintln!(
+    axe_core::info!(
         "axe server: form {}: asked for {}{}",
         f.spec.form,
         f.spec.target.describe(),

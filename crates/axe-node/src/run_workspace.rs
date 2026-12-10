@@ -443,7 +443,7 @@ fn checkout(
             worktree::ensure_clone_from(cfg, name, url.url())
         })?;
         if fresh {
-            eprintln!(
+            axe_core::info!(
                 "{}: cloned repo {name} into {}",
                 match mode {
                     Mode::Run => "axe node",

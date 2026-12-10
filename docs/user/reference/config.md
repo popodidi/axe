@@ -6,7 +6,7 @@ description: "One TOML file read at startup by the server and the node."
 One TOML file, `$AXE_CONFIG` (default `~/.config/axe/config.toml`; built-in
 defaults when missing), read once at startup by both `axe server` and
 `axe node`. The server uses `[server]`, `[tunnels]`, `[metrics]`,
-`[blobs]`, `[docs]` and the agent names;
+`[blobs]`, `[docs]` and the agent names; both use `[log]`;
 the node uses the rest, so keep agent
 names aligned when they run on different machines. Unknown keys fail validation.
 Telegram is not configured here: each bot's channel (token, chats, ops bot,
@@ -190,8 +190,47 @@ no runtime, tasks and bot wakes wait ([Runtimes](../concepts/runtimes.md)).
 | Listen address | `127.0.0.1:8790` | `axe server --listen`, `axe mono --listen` |
 | Admission hold (node host) | `~/.local/state/axe/admission-hold.json` | `$AXE_ADMISSION_HOLD` |
 | Agent logs and node journal | `~/.local/state/axe/logs` | `log_dir` |
+| Process logs with `[log] output = "file"` | `~/.local/state/axe/log` | `[log] dir` |
 | Harness CLIs the node installs ([Runtimes](../concepts/runtimes.md), Installed) | `~/.local/state/axe/clis` | `cli_dir`; `$AXE_CLI_DIR` wins |
 | Speech engine and model (node) | `~/.cache/axe/stt`, fetched on first use | none: voice transcription is always on |
+
+Where data goes: the database holds business data (tasks, events, chat,
+bot runs, usage, docs, blobs) and live state, plus two bounded operational
+stores shown on the control plane: the tunnel access log (1,000 lines per
+tunnel) and node metrics (`[node_metrics]`). Process logs, what `axe server`,
+`axe node` and `axe mono` say about themselves, go to the `[log]` output; the
+collector (journald, a container runtime, Loki, Cloud Logging) or the file
+rotation decides how long they are kept. Run logs and agent session
+transcripts are per-run output the portal reads: they stay under `log_dir`
+and `[housekeeping.logs]` (`max_age`, `max_size`), not `[log]`.
+
+`[log]` (`crates/axe-core/src/log.rs`): `output` is `"stderr"` (default),
+`"stdout"` or `"file"`. On a stream, `format = "text"` (default) writes each
+message alone, as before, and the collector stamps it. `"file"` writes
+`<dir>/server.log`, `node.log` or `mono.log` (one file for both halves of
+`axe mono`) with each line starting with its UTC time, level (`INFO`, `WARN`,
+`ERROR`) and source module; at `max_size` the file is renamed `.1` (older ones
+move up to `.2`, ...), and rotated files older than `keep` or numbered past
+`max_files` are deleted at each rotation, at start and hourly while the
+process logs. `format = "json"` writes one object per line with `time`,
+`severity` (`INFO`, `WARNING`, `ERROR`), `process`, `target` and `message`,
+the fields Cloud Logging reads and Loki can parse. The node's housekeeping
+lines (JSON objects, now in this output rather than stdout) report removals,
+failures and disk pressure only, not kept files, pressure checks with room to
+spare or log sweeps that deleted nothing (`axe housekeeping --dry-run` still
+prints every decision). With `output = "file"`, `axe mono` needs no
+`nohup ... > mono.log` redirect.
+
+```toml
+[log]
+output = "stderr"   # or "stdout", "file"
+format = "text"     # or "json"
+# file output only:
+# dir = "~/.local/state/axe/log"
+# max_size = "50M"
+# keep = "14d"
+# max_files = 20
+```
 
 Outbound HTTP (blob store, model providers, downloads, Telegram, `axe upgrade`
 and the node's self-upgrade)

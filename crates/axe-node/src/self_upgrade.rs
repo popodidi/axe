@@ -195,7 +195,9 @@ pub fn check_start<T>(exe: Option<&Path>, handoff: Option<&Handoff>, r: Result<T
     };
     let exe = swapped.as_deref().unwrap_or(exe);
     let error = format!("{e:#}");
-    eprintln!("axe node: upgrade {from} -> {to}: start check failed ({error}); restoring {from}");
+    axe_core::warn!(
+        "axe node: upgrade {from} -> {to}: start check failed ({error}); restoring {from}"
+    );
     if let Err(re) = restore(exe) {
         return Err(re.context(format!("start check failed: {error}")));
     }
@@ -287,7 +289,7 @@ impl Upgrader {
     pub fn handed(&mut self, h: &Handoff) {
         match h {
             Handoff::Failed { from, to, error } => {
-                eprintln!("axe node: upgrade {from} -> {to} failed: {error}; running {from}, not trying {to} again");
+                axe_core::warn!("axe node: upgrade {from} -> {to} failed: {error}; running {from}, not trying {to} again");
                 self.skip.insert(to.clone(), None);
                 self.reports.push(Report {
                     state: "failed",
@@ -297,11 +299,11 @@ impl Upgrader {
                 });
             }
             Handoff::Started { from, to, .. } => {
-                eprintln!("axe node: upgraded {from} -> {to}");
+                axe_core::info!("axe node: upgraded {from} -> {to}");
                 // A release whose binary says it is another build would
                 // otherwise be fetched again and again.
                 if self.own.artifact != *to {
-                    eprintln!(
+                    axe_core::warn!(
                         "axe node: {to} runs as build {}; not upgrading to {to} again",
                         self.own.artifact
                     );
@@ -342,11 +344,11 @@ impl Upgrader {
                 .as_ref()
                 .is_none_or(|(w, at)| w != why || now.duration_since(*at) >= PAUSED_POLL);
             if due {
-                eprintln!("axe node: claims paused: {why}");
+                axe_core::warn!("axe node: claims paused: {why}");
                 self.logged = Some((why.clone(), now));
             }
         } else if self.logged.take().is_some() && step == Step::Run {
-            eprintln!("axe node: claims resumed");
+            axe_core::info!("axe node: claims resumed");
         }
         step
     }
@@ -407,7 +409,7 @@ impl Upgrader {
                 match f.rx.try_recv() {
                     Err(mpsc::TryRecvError::Empty) => return,
                     Ok(Ok(path)) => {
-                        eprintln!("axe node: fetched and verified {to}");
+                        axe_core::info!("axe node: fetched and verified {to}");
                         self.staged = Some((to.to_string(), path));
                     }
                     Ok(Err(e)) => self.fetch_failed(to, format!("fetch: {e:#}"), now),
@@ -422,7 +424,7 @@ impl Upgrader {
         let Some(fetch) = self.fetch.clone() else {
             return;
         };
-        eprintln!(
+        axe_core::info!(
             "axe node: server runs {to}; fetching it ({})",
             self.mode.as_str()
         );
@@ -438,7 +440,7 @@ impl Upgrader {
     }
 
     fn fetch_failed(&mut self, to: &str, error: String, now: Instant) {
-        eprintln!(
+        axe_core::warn!(
             "axe node: upgrade to {to} failed ({error}); retrying in {}s",
             FETCH_RETRY.as_secs()
         );
@@ -454,7 +456,7 @@ impl Upgrader {
     /// A staged binary the server no longer runs is deleted.
     fn drop_staged(&mut self) {
         if let Some((a, path)) = self.staged.take() {
-            eprintln!("axe node: server no longer runs {a}; upgrade called off");
+            axe_core::info!("axe node: server no longer runs {a}; upgrade called off");
             if let Some(dir) = path.parent().filter(|d| is_stage_dir(d)) {
                 let _ = std::fs::remove_dir_all(dir);
             }
@@ -469,7 +471,7 @@ impl Upgrader {
             return;
         }
         self.reported_upgrading = Some(to.clone());
-        eprintln!(
+        axe_core::info!(
             "axe node: upgrade {} -> {to}: draining{}",
             self.own.artifact,
             if self.abort_unprotected {
@@ -536,7 +538,7 @@ impl Ready {
     pub fn swap_and_exec(self) -> anyhow::Error {
         let handoff = match preflight(&self.staged).and_then(|()| swap(&self.exe, &self.staged)) {
             Ok(()) => {
-                eprintln!(
+                axe_core::info!(
                     "axe node: upgrade {} -> {}: swapped {} (old binary kept as {}); re-exec",
                     self.from,
                     self.to,
@@ -550,7 +552,7 @@ impl Ready {
                 }
             }
             Err(e) => {
-                eprintln!("axe node: upgrade {} -> {}: {e:#}", self.from, self.to);
+                axe_core::warn!("axe node: upgrade {} -> {}: {e:#}", self.from, self.to);
                 if let Some(dir) = self.staged.parent().filter(|d| is_stage_dir(d)) {
                     let _ = std::fs::remove_dir_all(dir);
                 }

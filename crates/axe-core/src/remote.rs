@@ -416,7 +416,7 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
                 }
                 Err(e) => {
                     tx.execute_batch("ROLLBACK TO bot_shrink; RELEASE bot_shrink")?;
-                    eprintln!("axe: bot run {run} shrink check failed: {e:#}");
+                    crate::warn!("axe: bot run {run} shrink check failed: {e:#}");
                 }
             }
             finished

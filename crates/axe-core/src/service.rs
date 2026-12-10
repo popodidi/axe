@@ -1110,7 +1110,7 @@ pub fn report(
             Ok(()) => tx.execute_batch("RELEASE service_tunnel")?,
             Err(e) => {
                 tx.execute_batch("ROLLBACK TO service_tunnel; RELEASE service_tunnel")?;
-                eprintln!("axe server: service {} tunnel: {e:#}", s.key());
+                crate::warn!("axe server: service {} tunnel: {e:#}", s.key());
             }
         }
     }

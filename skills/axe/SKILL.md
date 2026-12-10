@@ -29,12 +29,14 @@ own skills and instructions.
 ## First run on one machine
 
 Asked to set up axe, and `axe task list` cannot reach a server: start
-`axe mono` (server and node in one process, built-in defaults, no config
-file, no sign-in on loopback) in the background, then report what is ready:
+`axe mono` (server and node in one process, built-in defaults, no sign-in
+on loopback) in the background, its log in a rotated file (`[log]`, the only
+config it needs), then report what is ready:
 
 ```bash
-mkdir -p ~/.local/state/axe
-nohup axe mono > ~/.local/state/axe/mono.log 2>&1 &   # portal http://127.0.0.1:8790
+mkdir -p ~/.config/axe ~/.local/state/axe
+[ -e ~/.config/axe/config.toml ] || printf '[log]\noutput = "file"\n' > ~/.config/axe/config.toml
+nohup axe mono > ~/.local/state/axe/mono.out 2>&1 &   # portal http://127.0.0.1:8790; log ~/.local/state/axe/log/mono.log
 axe setup     # node, runtime, bot, Telegram: done or to do, and what each unlocks
 ```
 

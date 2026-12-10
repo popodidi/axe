@@ -30,6 +30,7 @@ pub mod harness_cli;
 pub mod hosts;
 pub mod housekeeping;
 pub mod label;
+pub mod log;
 pub mod log_format;
 pub mod metrics;
 pub mod node_metrics;

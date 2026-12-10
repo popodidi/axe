@@ -550,7 +550,7 @@ impl ModelPrices {
             }
         }
         let price = model_price(p, model, self.base.as_deref()).unwrap_or_else(|e| {
-            eprintln!("axe node: no {} price for {model}: {e}", p.label);
+            crate::warn!("axe node: no {} price for {model}: {e}", p.label);
             None
         });
         self.seen

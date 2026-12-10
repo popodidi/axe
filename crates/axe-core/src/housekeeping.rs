@@ -2086,6 +2086,31 @@ fn print(tick: &Tick) {
     }
 }
 
+/// The node's lines for one tick, to the process log (`log.rs`): what
+/// changed, failed or is under pressure. Lines that report no change are
+/// left out ([`is_quiet`]); `axe housekeeping --dry-run` still prints them.
+fn log_tick(tick: &Tick) {
+    for l in tick.lines.iter().filter(|l| !is_quiet(l)) {
+        if l["decision"] == "error" {
+            crate::warn!("{l}");
+        } else {
+            crate::info!("{l}");
+        }
+    }
+}
+
+/// A kept file, a pressure check with room to spare, a disk-pause alert
+/// with nothing to report, or a log sweep that deleted nothing.
+fn is_quiet(line: &Value) -> bool {
+    let no_error = line.get("error").is_none();
+    line["decision"] == "retain"
+        || (line["event"] == "pressure" && line["under_pressure"] == false && no_error)
+        || (line["event"] == "disk_pause_alert" && line["result"] == r#"Ok("clear")"#)
+        || (line["event"] == "log_retention"
+            && line["deleted"] == 0
+            && line["skipped"].as_array().is_none_or(|s| s.is_empty()))
+}
+
 /// `axe housekeeping --dry-run`: one sweep that prints every decision.
 /// Returns whether no step failed.
 pub fn once(cfg: &Config, client: Client) -> Result<bool> {
@@ -2114,7 +2139,7 @@ pub fn start(
             l.limits.max_size
         )
     });
-    eprintln!(
+    crate::info!(
         "axe node: housekeeping every {}s, retention {}s, roots under {}; {}",
         TICK.as_secs(),
         rules.retention,
@@ -2127,7 +2152,7 @@ pub fn start(
         .spawn(move || {
             while !stop.load(Ordering::SeqCst) {
                 let view = admission::view(&admission);
-                print(&keeper.tick(Some(&view), &stop));
+                log_tick(&keeper.tick(Some(&view), &stop));
                 let end = Instant::now() + TICK;
                 while !stop.load(Ordering::SeqCst) && Instant::now() < end {
                     std::thread::sleep(Duration::from_millis(200));
@@ -2140,6 +2165,27 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_node_log_leaves_out_lines_that_report_no_change() {
+        let p = Path::new("/w/task-1--work");
+        assert!(is_quiet(&line(p, "/w", Some(1), "retain", "busy")));
+        assert!(!is_quiet(&line(p, "/w", Some(1), "deleted", "done")));
+        assert!(!is_quiet(&line(p, "/w", Some(1), "error", "EPERM")));
+        let pressure =
+            |under| json!({"event": "pressure", "free_bytes": 1, "under_pressure": under});
+        assert!(is_quiet(&pressure(false)));
+        assert!(!is_quiet(&pressure(true)));
+        assert!(!is_quiet(&json!({"event": "pressure", "error": "statvfs"})));
+        let alert = |r: &str| json!({"event": "disk_pause_alert", "result": r});
+        assert!(is_quiet(&alert(r#"Ok("clear")"#)));
+        assert!(!is_quiet(&alert(r#"Ok("fired")"#)));
+        assert!(!is_quiet(&alert(r#"Err("boom")"#)));
+        let logs = |deleted, skipped: Value| json!({"event": "log_retention", "deleted": deleted, "skipped": skipped});
+        assert!(is_quiet(&logs(0, json!([]))));
+        assert!(!is_quiet(&logs(3, json!([]))));
+        assert!(!is_quiet(&logs(0, json!(["/x: busy"]))));
+    }
 
     #[test]
     fn task_names() {

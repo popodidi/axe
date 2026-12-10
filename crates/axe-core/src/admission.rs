@@ -397,7 +397,7 @@ impl Gate {
             path,
             probe,
             clock,
-            emit: Box::new(|line| eprintln!("{line}")),
+            emit: Box::new(|line| crate::info!("{line}")),
             started,
             next_sample: started,
             cpu: VecDeque::new(),

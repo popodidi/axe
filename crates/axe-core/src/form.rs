@@ -156,14 +156,14 @@ impl Forms {
                     );
                 }
                 if !map.is_empty() {
-                    eprintln!(
+                    crate::info!(
                         "axe server: {} open form(s) restored from {}",
                         map.len(),
                         path.display()
                     );
                 }
             }
-            Err(e) => eprintln!("axe server: forms: {e:#}"),
+            Err(e) => crate::warn!("axe server: forms: {e:#}"),
         }
         forms
     }
@@ -180,7 +180,7 @@ impl Forms {
             return;
         };
         if let Err(e) = save(path, forms) {
-            eprintln!("axe server: forms: save {}: {e:#}", path.display());
+            crate::warn!("axe server: forms: save {}: {e:#}", path.display());
         }
     }
 
