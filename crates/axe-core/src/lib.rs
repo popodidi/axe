@@ -33,6 +33,7 @@ pub mod label;
 pub mod log_format;
 pub mod metrics;
 pub mod node_metrics;
+pub mod node_watch;
 pub mod owner_views;
 pub mod provider;
 pub mod proxy;
