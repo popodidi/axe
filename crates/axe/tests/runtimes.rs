@@ -465,7 +465,7 @@ fn a_402_puts_the_runtime_out_of_credit_with_one_card() {
         "{claude}"
     );
     assert!(claude["spend_7d"].is_f64(), "{claude}");
-    assert_eq!(list[1]["meter"], "none");
+    assert_eq!(list[1]["meter"], "window");
     assert!(list[1].get("spend_7d").is_none(), "{}", list[1]);
     let shown = rig.srv.ok(&["runtimes", "list"]);
     assert!(
