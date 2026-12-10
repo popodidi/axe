@@ -6150,36 +6150,77 @@ pub fn run() -> Result<()> {
     };
     let result = run_cmd(&cli);
     check.finish();
+    // The server is past this CLI's protocol level: the hint, and exit 2.
+    if let Some(u) = result
+        .as_ref()
+        .err()
+        .and_then(crate::version::UpgradeRequired::of)
+    {
+        eprintln!("axe: {}", u.hint());
+        std::process::exit(2);
+    }
     result
 }
 
+/// What `axe node` needs to replace itself (`[node] auto_upgrade`,
+/// `self_upgrade.rs`): its binary, and what the process it replaced
+/// handed over.
+struct NodeExe {
+    exe: std::path::PathBuf,
+    handoff: Option<crate::self_upgrade::Handoff>,
+}
+
 /// `axe node`'s body, until `stop` (or, with `once`, one pass). `client`
-/// is the server to work for; `None` is `$AXE_SERVER`.
+/// is the server to work for; `None` is `$AXE_SERVER`. `exe`: the node may
+/// re-exec itself (not `axe mono`).
 fn run_node(
     cfg: &Config,
     once: bool,
     reconcile_note: Option<&str>,
     client: Option<Client>,
     stop: Arc<AtomicBool>,
+    exe: Option<NodeExe>,
 ) -> Result<()> {
+    use crate::self_upgrade::check_start;
     // Runs, logins and probes find the node's own harness CLIs
     // first (task 2735); set before any thread starts.
     crate::harness_cli::put_first_on_path(&cfg.cli_dir().join("bin"));
     config::deprecated::warn(cfg, "axe node");
+    let path = exe.as_ref().map(|e| e.exe.clone());
+    let handoff = exe.as_ref().and_then(|e| e.handoff.clone());
+    let client = client.unwrap_or_else(|| Client::from_env("dispatcher".into()));
     // The node owns the runtime registry: a broken `[runtimes] dir`
     // stops it here, not the server or the CLI.
-    crate::runtime::Registry::load(cfg).context("runtimes")?;
-    let client = client.unwrap_or_else(|| Client::from_env("dispatcher".into()));
-    let store = crate::node_link::Store::open_with(cfg, client, Arc::clone(&stop), reconcile_note)?;
+    let opened = crate::runtime::Registry::load(cfg)
+        .context("runtimes")
+        .and_then(|_| {
+            crate::node_link::Store::open_with(cfg, client, Arc::clone(&stop), reconcile_note)
+        });
+    // After a self-upgrade, every step up to `register` is the new build's
+    // start check: a failure puts the old binary back and re-execs it.
+    let store = check_start(path.as_deref(), handoff.as_ref(), opened)?;
     if reconcile_note.is_some() {
         println!("node reconciled; start `axe node` to resume admissions");
         return Ok(());
     }
     signal_hook::flag::register(signal_hook::consts::SIGUSR1, Arc::clone(&store.draining))?;
-    store.start_control(cfg)?;
+    let started = store.start_control(cfg);
+    check_start(path.as_deref(), handoff.as_ref(), started)?;
     let keeper_client =
         crate::client::Client::at(store.client.base().to_string(), "housekeeper".into());
     let mut dispatcher = crate::dispatch::Dispatcher::new(cfg.clone(), store);
+    if let Some(exe) = &path {
+        if cfg.node.auto_upgrade != config::AutoUpgrade::Off && !once {
+            let at = exe.clone();
+            dispatcher = dispatcher.with_self_upgrade(
+                exe.clone(),
+                Arc::new(move |tag: &str| crate::upgrade::stage(tag, &at)),
+            );
+        }
+    }
+    if let Some(h) = &handoff {
+        dispatcher.handed(h);
+    }
     let keeper = crate::housekeeping::start(
         cfg,
         keeper_client,
@@ -6190,6 +6231,13 @@ fn run_node(
     stop.store(true, std::sync::atomic::Ordering::SeqCst);
     // Finishes the candidate in progress, so no removal is cut short.
     let _ = keeper.join();
+    // Drained for a self-upgrade: swap the binary in and become it.
+    if result.is_ok() {
+        if let Some(ready) = dispatcher.take_upgrade() {
+            drop(dispatcher);
+            return Err(ready.swap_and_exec());
+        }
+    }
     result
 }
 
@@ -6294,7 +6342,7 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
             print_mono_checklist(client, std::time::Duration::from_secs(15))
         });
     }
-    let node = run_node(&cfg, false, None, Some(client), Arc::clone(&stop));
+    let node = run_node(&cfg, false, None, Some(client), Arc::clone(&stop), None);
     server_stop.store(true, Ordering::SeqCst);
     let served = server
         .join()
@@ -6571,11 +6619,31 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             once,
             reconcile_note,
         } => {
-            let cfg = Config::load(&config::default_path()?)?;
+            // Read before any thread starts: it clears the variable.
+            let handoff = crate::self_upgrade::Handoff::take_env();
+            // After a self-upgrade, the binary that was swapped; else this one.
+            let swapped = match &handoff {
+                Some(crate::self_upgrade::Handoff::Started { exe: Some(e), .. }) => Some(e.clone()),
+                _ => None,
+            };
+            let exe = swapped
+                .map(Ok)
+                .unwrap_or_else(|| std::env::current_exe().and_then(|p| p.canonicalize()))
+                .ok()
+                .map(|exe| NodeExe {
+                    exe,
+                    handoff: handoff.clone(),
+                });
+            let loaded = config::default_path().and_then(|p| Config::load(&p));
+            let cfg = crate::self_upgrade::check_start(
+                exe.as_ref().map(|e| e.exe.as_path()),
+                handoff.as_ref(),
+                loaded,
+            )?;
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
-            run_node(&cfg, *once, reconcile_note.as_deref(), None, stop)?;
+            run_node(&cfg, *once, reconcile_note.as_deref(), None, stop, exe)?;
         }
         Cmd::Config => {
             let cfg_path = config::default_path()?;

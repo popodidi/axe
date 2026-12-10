@@ -322,10 +322,16 @@ impl Client {
                 .into()
             }),
             Err(ureq::Error::Status(code, resp)) => {
-                let server_error = resp
-                    .into_json::<Value>()
-                    .ok()
-                    .and_then(|v| v["error"].as_str().map(String::from));
+                let body = resp.into_json::<Value>().ok();
+                // Below the server's `min_protocol`: a typed error, so the
+                // node pauses (never exits) and the CLI prints the hint.
+                if let Some(u) = body
+                    .as_ref()
+                    .and_then(crate::version::UpgradeRequired::from_body)
+                {
+                    return Err(u.into());
+                }
+                let server_error = body.and_then(|v| v["error"].as_str().map(String::from));
                 // Traefik returns a plain 404 while a Recreate service has no
                 // endpoints. Keep semantic axe JSON errors non-retryable.
                 let ingress_unavailable = code == 404 && server_error.is_none();

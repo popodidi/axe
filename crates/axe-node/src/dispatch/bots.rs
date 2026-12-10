@@ -173,6 +173,8 @@ impl Dispatcher {
                 self.bots_unsupported = false;
                 r
             }
+            // Below the server's `min_protocol`: the node loop pauses.
+            Err(e) if crate::version::UpgradeRequired::of(&e).is_some() => return Err(e),
             Err(e) => {
                 // An older server has no bot operations; tasks still run.
                 if !self.bots_unsupported {

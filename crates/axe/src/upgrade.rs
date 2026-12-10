@@ -405,62 +405,102 @@ fn expected_sha256(release: &Release, name: &str) -> Result<String> {
 fn replace(exe: &Path, release: &Release, asset: &Asset) -> Result<()> {
     let dir = exe.parent().context("the axe binary has no directory")?;
     let work = dir.join(format!(".axe-upgrade-{}", std::process::id()));
-    if let Err(e) = std::fs::create_dir(&work) {
+    let result = unpack(&work, exe, release, asset).and_then(|new| {
+        std::fs::rename(&new, exe).with_context(|| format!("replace {}", exe.display()))
+    });
+    let _ = std::fs::remove_dir_all(&work);
+    result
+}
+
+/// The node's self-upgrade fetch (`axe-node` `self_upgrade.rs`): the
+/// binary of release `tag` (`v<tag>` or `sha-<commit>`, the server's
+/// `build.artifact`) for this platform, downloaded and verified against its
+/// sha256 like `axe upgrade`'s, unpacked into `.axe-upgrade-<tag>/axe`
+/// beside `exe` (so the swap is one rename) and returned. Nothing is
+/// replaced.
+pub fn stage(tag: &str, exe: &Path) -> Result<PathBuf> {
+    let release = fetch_release(Some(tag), Duration::from_secs(30))?;
+    let name = asset_name(&release.tag_name, &platform());
+    let asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == name)
+        .with_context(|| format!("release {tag} has no {name}"))?;
+    let dir = exe.parent().context("the axe binary has no directory")?;
+    let work = dir.join(format!(".axe-upgrade-{tag}"));
+    let _ = std::fs::remove_dir_all(&work);
+    // Only `.axe-upgrade-<tag>/axe` stays: the node deletes that folder.
+    let staged = unpack(&work, exe, &release, asset).and_then(|p| {
+        let to = work.join("axe");
+        std::fs::rename(&p, &to)?;
+        let _ = std::fs::remove_dir_all(work.join("x"));
+        let _ = std::fs::remove_file(work.join(&asset.name));
+        Ok(to)
+    });
+    match staged {
+        Ok(p) => Ok(p),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&work);
+            Err(e)
+        }
+    }
+}
+
+/// Creates `work`, downloads `asset` into it, checks its sha256 and that its
+/// `axe` runs here; returns that `axe` (`work/x/axe`). `exe` names the
+/// binary it is for, in the error when its folder is not writable.
+fn unpack(work: &Path, exe: &Path, release: &Release, asset: &Asset) -> Result<PathBuf> {
+    if let Err(e) = std::fs::create_dir(work) {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             bail!(
                 "cannot replace {}: {} is not writable; rerun with access to it, or reinstall",
                 exe.display(),
-                dir.display()
+                work.parent().unwrap_or(work).display()
             );
         }
         return Err(e).with_context(|| format!("create {}", work.display()));
     }
-    let result = (|| -> Result<()> {
-        let want = expected_sha256(release, &asset.name)?;
-        let bytes = download(&asset.browser_download_url)?;
-        let have: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        if have != want {
-            bail!(
-                "checksum mismatch for {}: expected {want}, got {have}; the binary was not replaced",
-                asset.name
-            );
-        }
-        let tarball = work.join(&asset.name);
-        std::fs::write(&tarball, &bytes)?;
-        let out = work.join("x");
-        std::fs::create_dir(&out)?;
-        let status = std::process::Command::new("tar")
-            .arg("-xzf")
-            .arg(&tarball)
-            .arg("-C")
-            .arg(&out)
-            .arg("axe")
-            .status()
-            .context("run tar")?;
-        let new = out.join("axe");
-        if !status.success() || !new.is_file() {
-            bail!("{} has no axe binary", asset.name);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
-        }
-        let ran = std::process::Command::new(&new)
-            .arg("--version")
-            .output()
-            .context("run the downloaded axe")?;
-        if !ran.status.success() {
-            bail!("the downloaded axe does not run on this machine");
-        }
-        std::fs::rename(&new, exe).with_context(|| format!("replace {}", exe.display()))?;
-        Ok(())
-    })();
-    let _ = std::fs::remove_dir_all(&work);
-    result
+    let want = expected_sha256(release, &asset.name)?;
+    let bytes = download(&asset.browser_download_url)?;
+    let have: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if have != want {
+        bail!(
+            "checksum mismatch for {}: expected {want}, got {have}; the binary was not replaced",
+            asset.name
+        );
+    }
+    let tarball = work.join(&asset.name);
+    std::fs::write(&tarball, &bytes)?;
+    let out = work.join("x");
+    std::fs::create_dir(&out)?;
+    let status = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(&tarball)
+        .arg("-C")
+        .arg(&out)
+        .arg("axe")
+        .status()
+        .context("run tar")?;
+    let new = out.join("axe");
+    if !status.success() || !new.is_file() {
+        bail!("{} has no axe binary", asset.name);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let ran = std::process::Command::new(&new)
+        .arg("--version")
+        .output()
+        .context("run the downloaded axe")?;
+    if !ran.status.success() {
+        bail!("the downloaded axe does not run on this machine");
+    }
+    Ok(new)
 }
 
 #[cfg(test)]

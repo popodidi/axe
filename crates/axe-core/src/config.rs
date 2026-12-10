@@ -214,10 +214,51 @@ pub struct Config {
     /// `[tunnels]`: the server's tunnels (`tunnel.rs`).
     #[serde(default)]
     pub tunnels: Tunnels,
+    /// `[node]`: whether and how the node upgrades itself to its server's
+    /// build (`axe-node` `self_upgrade.rs`).
+    #[serde(default)]
+    pub node: Node,
     /// One line per removed key the file still sets ([`deprecated`]); the
     /// server and the node print them at start.
     #[serde(skip)]
     pub deprecated: Vec<String>,
+}
+
+/// `[node] auto_upgrade`: when the node replaces itself with its server's
+/// build (store doc harvis/docs/decisions/axe-node-server-skew.md, 1.4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoUpgrade {
+    /// Never: below the server's `min_protocol` the node pauses claims,
+    /// keeps its runs and waits for a person to upgrade it.
+    #[default]
+    Off,
+    /// Only when the server needs a newer protocol level than this node's.
+    Breaking,
+    /// Whenever the server's build differs from the node's, down as well
+    /// as up (a server rollback).
+    Match,
+}
+
+impl AutoUpgrade {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AutoUpgrade::Off => "off",
+            AutoUpgrade::Breaking => "breaking",
+            AutoUpgrade::Match => "match",
+        }
+    }
+}
+
+/// `[node]`: the node's self-upgrade. Every field has a default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Node {
+    pub auto_upgrade: AutoUpgrade,
+    /// The drain before a self-upgrade aborts unprotected task runs after
+    /// `drain_abort_seconds` (they resume on the new build), as a rollout
+    /// drain does; `false` waits for every run.
+    pub upgrade_abort_unprotected: bool,
 }
 
 /// `[tunnels]`: whether the server offers tunnels (`t-<id>{host_sep}D`),

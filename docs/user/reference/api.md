@@ -44,7 +44,7 @@ CLI level it still serves; `version` and `commit` also stay at the top level.
 The node and the CLI send their level on every request as
 `x-axe-protocol: N` (`crates/axe-core/src/version.rs`); a request without it
 is level 0, every build from before the header. The node also sends
-`protocol` and `build` in `POST /api/dispatcher/register`, whose reply's
+`protocol`, `build` and its `[node] auto_upgrade` mode in `POST /api/dispatcher/register`, whose reply's
 `server` object carries the server's `build`, `protocol` and `min_protocol`;
 `GET /api/node` returns what the node last registered with (`id`,
 `protocol`, `build`, `auto_upgrade`, `registered_at`), or `null`. A node
@@ -55,7 +55,8 @@ the step holds until the next one, or until the node registers with
 
 Below `min_protocol` a request gets HTTP 426
 `{"code": "upgrade_required", "error": "server needs protocol >= M, this client is N: run axe upgrade", "min_protocol": M, "protocol": P, "client_protocol": N, "build": {...}}`,
-and `axe` prints that error. Exempt, so an old node finishes what it runs:
+and `axe` prints `server needs protocol >= M; run: axe upgrade` and exits 2;
+the node pauses instead of exiting ([Install](../getting-started/install.md#node-self-upgrade)). Exempt, so an old node finishes what it runs:
 `/api/version`, the node's register, admission (heartbeat), log catalog and
 adoption, recovery, reconcile, self-upgrade reports, control socket and tunnel dials, and the run
 and bot-run operations `started`, `activity`, `finish`, `drain_abort`,

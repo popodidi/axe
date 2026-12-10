@@ -91,8 +91,27 @@ impl Server {
     }
 
     pub fn dispatcher(&self, args: &[&str], env: &[(&str, &str)]) -> Worker {
+        let mut c = self.node_cmd(Path::new(BIN), args, env);
+        c.stdout(Stdio::piped()).stderr(Stdio::piped());
+        Worker(c.spawn().unwrap())
+    }
+
+    /// The node command [`Server::dispatcher`] runs, from binary `bin`,
+    /// with stdout and stderr left to the caller.
+    pub fn node_cmd(&self, bin: &Path, args: &[&str], env: &[(&str, &str)]) -> Command {
         test_runtimes(&self.config);
         let mut c = self.cli(&["dispatch"]);
+        c = {
+            let mut n = Command::new(bin);
+            n.args(c.get_args());
+            for (k, v) in c.get_envs() {
+                match v {
+                    Some(v) => n.env(k, v),
+                    None => n.env_remove(k),
+                };
+            }
+            n
+        };
         c.args(args)
             .env("AXE_CONFIG", &self.config)
             .env("AXE_DB", "/nonexistent/forbidden.sqlite")
@@ -100,10 +119,8 @@ impl Server {
             // The node's own CLI installs stay in the test's folder (task 2735).
             .env("AXE_CLI_DIR", self.config.with_file_name("clis"))
             .envs(env.iter().copied())
-            .env("PATH", self.harness_path(env))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        Worker(c.spawn().unwrap())
+            .env("PATH", self.harness_path(env));
+        c
     }
     /// The node's `PATH`: the test's own (`env`'s `PATH`, else the
     /// process's), then a directory with a stub (exits 1: signed out, and

@@ -264,6 +264,12 @@ pub struct Dispatcher {
     node_sampler: node_metrics::Sampler,
     /// When the next sample is due.
     next_sample: Instant,
+    /// Version skew and self-upgrade (`self_upgrade.rs`).
+    up: crate::self_upgrade::Upgrader,
+    /// What it said on its last tick: run, pause or drain for an upgrade.
+    skew: crate::self_upgrade::Step,
+    /// A drained upgrade for `axe node` to swap in and re-exec.
+    ready: Option<crate::self_upgrade::Ready>,
 }
 
 /// The public half of the sealed form key at `path`, when it exists (the
@@ -516,6 +522,12 @@ impl Dispatcher {
             services_warned_until: None,
             node_sampler: node_metrics::Sampler::new(cfg.run_root()),
             next_sample: Instant::now(),
+            up: crate::self_upgrade::Upgrader::new(
+                cfg.node.auto_upgrade,
+                cfg.node.upgrade_abort_unprotected,
+            ),
+            skew: crate::self_upgrade::Step::Run,
+            ready: None,
             cfg,
         }
     }
@@ -1054,6 +1066,118 @@ impl Dispatcher {
         self
     }
 
+    /// Lets the node replace its binary `exe` with what `fetch` returns
+    /// (`[node] auto_upgrade`); without it the node only pauses on skew.
+    pub fn with_self_upgrade(mut self, exe: PathBuf, fetch: crate::self_upgrade::Fetch) -> Self {
+        let up = std::mem::replace(
+            &mut self.up,
+            crate::self_upgrade::Upgrader::new(Default::default(), false),
+        );
+        self.up = up.with_exec(exe, fetch);
+        self
+    }
+
+    /// What the process before this one handed over across a re-exec.
+    pub fn handed(&mut self, h: &crate::self_upgrade::Handoff) {
+        self.up.handed(h);
+        self.send_upgrade_reports();
+    }
+
+    /// The upgrade to finish once [`Dispatcher::run`] returned: it drained
+    /// for it.
+    pub fn take_upgrade(&mut self) -> Option<crate::self_upgrade::Ready> {
+        self.ready.take()
+    }
+
+    /// Draining: for a rollout (SIGUSR1) or for a self-upgrade.
+    fn draining(&self) -> bool {
+        self.store.draining.load(Ordering::SeqCst)
+            || matches!(self.skew, crate::self_upgrade::Step::Drain(_))
+    }
+
+    /// One self-upgrade tick: poll the server's build when due, decide, and
+    /// send the step reports.
+    fn skew_tick(&mut self) {
+        use crate::self_upgrade::Step;
+        let now = Instant::now();
+        if self.up.poll_due(now, matches!(self.skew, Step::Pause(_))) {
+            self.poll_version();
+        }
+        let server = self.store.server.lock().unwrap().clone();
+        let was_draining = matches!(self.skew, Step::Drain(_));
+        self.skew = self.up.tick(&server, now);
+        match &self.skew {
+            Step::Drain(_) => self.up.draining(),
+            // Called off (the server went back): a rollout drain goes on,
+            // anything else admits again.
+            _ if was_draining && !self.store.draining.load(Ordering::SeqCst) => {
+                self.drain = None;
+                self.drain_since = None;
+                self.services_warned_until = None;
+            }
+            _ => {}
+        }
+        self.send_upgrade_reports();
+    }
+
+    /// `GET /api/version` into what the node knows of the server.
+    fn poll_version(&mut self) {
+        let v = self
+            .store
+            .client
+            .clone()
+            .fail_fast(Duration::from_secs(5))
+            .get::<crate::version::Version>("/api/version", &[]);
+        match v {
+            Ok(v) if v.build.is_some() => {
+                let mut s = self.store.server.lock().unwrap();
+                s.build = v.build;
+                s.protocol = v.protocol;
+                s.min_protocol = v.min_protocol;
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("axe node: server version check failed: {e:#}"),
+        }
+    }
+
+    /// `r`, with a 426 turned into a pause (the node never exits on skew).
+    fn tolerate_skew(&mut self, r: Result<()>) -> Result<()> {
+        let Err(e) = r else { return Ok(()) };
+        let Some(u) = crate::version::UpgradeRequired::of(&e).cloned() else {
+            return Err(e);
+        };
+        {
+            let mut s = self.store.server.lock().unwrap();
+            s.min_protocol = s.min_protocol.max(u.min_protocol);
+        }
+        self.up.poll_soon();
+        self.skew_tick();
+        Ok(())
+    }
+
+    /// Sends queued self-upgrade reports, oldest first; best effort.
+    fn send_upgrade_reports(&mut self) {
+        while let Some(r) = self.up.reports.first() {
+            let body = serde_json::to_value(r).expect("report serializes");
+            match self
+                .store
+                .client
+                .clone()
+                .fail_fast(Duration::from_secs(5))
+                .send::<Value>("POST", "/api/dispatcher/upgrade", body)
+            {
+                Ok(_) => {
+                    self.up.reports.remove(0);
+                }
+                Err(e) if crate::client::retryable(&e) => return,
+                Err(e) => {
+                    eprintln!("axe node: upgrade report dropped: {e:#}");
+                    self.up.reports.remove(0);
+                }
+            }
+        }
+    }
+
     /// The manual admission hold now; journals each change of state.
     fn hold(&mut self) -> admission::HoldState {
         let hold = admission::read_hold(&self.hold_path, time::OffsetDateTime::now_utc());
@@ -1209,8 +1333,14 @@ impl Dispatcher {
         // So is a hold being set, released or expiring.
         let hold = self.hold();
         let runtimes = self.runtimes.heartbeat(|n| self.in_use(n), now_unix());
-        let draining = self.store.draining.load(Ordering::SeqCst);
-        let held = json!([hold.json(), runtimes, draining]);
+        let draining = self.draining();
+        let skew = match &self.skew {
+            crate::self_upgrade::Step::Run => None,
+            crate::self_upgrade::Step::Pause(w) | crate::self_upgrade::Step::Drain(w) => {
+                Some(w.clone())
+            }
+        };
+        let held = json!([hold.json(), runtimes, draining, skew]);
         // A due node sample rides on the report (`node_metrics.rs`).
         let sample = self.node_sample();
         if sample.is_none()
@@ -1226,11 +1356,19 @@ impl Dispatcher {
         };
         let mut view = admission::view(&self.admission);
         admission::apply_hold(&mut view, &hold);
+        if let (crate::self_upgrade::Step::Pause(why), false) = (&self.skew, draining) {
+            view["admitting"] = json!(false);
+            view["reason"] = json!(why);
+            view["restarting"] = json!(false);
+        }
         if draining {
             // A drain admits no new task session either: say so first, with
             // the unit and since when, so it is not taken for pressure.
             let since = self.drain_since.get_or_insert_with(db::now).clone();
-            let why = drain_reason(node_unit().as_deref(), &since);
+            let why = match (&self.skew, self.store.draining.load(Ordering::SeqCst)) {
+                (crate::self_upgrade::Step::Drain(w), false) => format!("{w} since {since}"),
+                _ => drain_reason(node_unit().as_deref(), &since),
+            };
             let reason = match view["reason"]
                 .as_str()
                 .filter(|_| view["admitting"] == false)
@@ -1268,7 +1406,16 @@ impl Dispatcher {
     }
 
     pub fn run(&mut self, once: bool, stop: Arc<AtomicBool>) -> Result<()> {
-        self.init_rules()?;
+        // Below the server's `min_protocol` the import waits for the pause
+        // to end (the node never exits on skew).
+        let mut rules_pending = false;
+        match self.init_rules() {
+            Err(e) if !once && crate::version::UpgradeRequired::of(&e).is_some() => {
+                rules_pending = true;
+                self.tolerate_skew(Err(e))?;
+            }
+            r => r?,
+        }
         let bots = self
             .cfg
             .pool_bots()
@@ -1311,14 +1458,24 @@ impl Dispatcher {
             let reopened = self.gate.as_mut().is_some_and(|g| g.tick());
             if slow {
                 self.runtime_tick();
+                // A single pass (`--once`) never pauses or upgrades: it
+                // reports a skew as the error it is.
+                if !once {
+                    self.skew_tick();
+                }
             }
             self.report_admission();
-            if self.store.draining.load(Ordering::SeqCst) {
+            if self.draining() {
                 if self.drain_step()? {
                     // Deferred fallbacks hold claims without a process and bots
                     // past their grace are still live: release them as a stop
                     // does, so a restart needs no reconciliation.
                     self.stop_all()?;
+                    // Drained for an upgrade (not a rollout, which restarts
+                    // the node itself): `axe node` swaps and re-execs.
+                    if !self.store.draining.load(Ordering::SeqCst) {
+                        self.ready = self.up.take_ready();
+                    }
                     return Ok(());
                 }
                 // Task runs may outlast the drain window, and bots warned of
@@ -1327,7 +1484,8 @@ impl Dispatcher {
                     .services_warned_until
                     .is_some_and(|t| Instant::now() < t);
                 if (!self.runs.is_empty() || warning) && Instant::now() >= next_bot_poll {
-                    self.schedule_bots()?;
+                    let r = self.schedule_bots();
+                    self.tolerate_skew(r)?;
                     next_bot_poll = Instant::now() + TICK;
                 }
                 sleep_interruptible(Duration::from_millis(200), &stop);
@@ -1353,14 +1511,28 @@ impl Dispatcher {
                 sleep_interruptible(Duration::from_millis(200), &stop);
                 continue;
             }
+            // Paused on skew: no claim and no new bot run; what runs goes on.
+            let mut paused = matches!(self.skew, crate::self_upgrade::Step::Pause(_));
+            if rules_pending && !paused {
+                let r = self.init_rules();
+                rules_pending = r.is_err();
+                self.tolerate_skew(r)?;
+                paused = matches!(self.skew, crate::self_upgrade::Step::Pause(_));
+            }
             if reopened || Instant::now() >= next_poll {
-                self.schedule()?;
+                if !paused {
+                    let r = self.schedule();
+                    self.tolerate_skew(r)?;
+                }
                 next_poll = Instant::now() + poll;
                 next_bot_poll = Instant::now() + BOT_TICK;
             }
             // Bot wakes (messages) are latency sensitive: check them every bot tick.
             if Instant::now() >= next_bot_poll {
-                self.schedule_bots()?;
+                if !paused {
+                    let r = self.schedule_bots();
+                    self.tolerate_skew(r)?;
+                }
                 next_bot_poll = Instant::now() + BOT_TICK;
             }
             let until_poll = next_poll.saturating_duration_since(Instant::now());
@@ -1379,11 +1551,18 @@ impl Dispatcher {
     fn drain_step(&mut self) -> Result<bool> {
         let now = Instant::now();
         let grace = Duration::from_secs(self.cfg.drain_abort_seconds);
+        // A rollout drain aborts unprotected task runs at its deadline; an
+        // upgrade drain only with `upgrade_abort_unprotected`.
+        let aborts = self.store.draining.load(Ordering::SeqCst) || self.up.abort_unprotected;
         self.drain.get_or_insert_with(|| {
-            eprintln!(
-                "axe node: draining; aborting unprotected task runs after {}s",
-                grace.as_secs()
-            );
+            if aborts {
+                eprintln!(
+                    "axe node: draining; aborting unprotected task runs after {}s",
+                    grace.as_secs()
+                );
+            } else {
+                eprintln!("axe node: draining; waiting for every run");
+            }
             Drain {
                 abort_at: now + grace,
                 next_check: now,
@@ -1399,7 +1578,7 @@ impl Dispatcher {
                 .get_or_insert(now.max(warned) + DRAIN_BOT_GRACE);
             return Ok(now >= warned && (self.live_bots() == 0 || now >= until));
         }
-        if now >= drain.abort_at && now >= drain.next_check {
+        if aborts && now >= drain.abort_at && now >= drain.next_check {
             drain.next_check = now + DRAIN_CHECK;
             self.abort_unprotected()?;
         }
@@ -2168,7 +2347,7 @@ impl Dispatcher {
                     self.service_sync_failed = false;
                     // A draining node starts no new service and
                     // restarts none for a changed definition.
-                    if !self.store.draining.load(Ordering::SeqCst) {
+                    if !self.draining() {
                         self.services.apply(&decls, now);
                     }
                 }
@@ -2180,8 +2359,8 @@ impl Dispatcher {
                 }
             }
         }
-        self.services
-            .hold_runs(self.store.draining.load(Ordering::SeqCst));
+        let draining = self.draining();
+        self.services.hold_runs(draining);
         let notices = self.services.tick(now);
         self.service_notices.extend(notices);
         self.send_service_notices();

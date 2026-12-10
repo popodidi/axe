@@ -209,6 +209,14 @@ impl Store {
                     if self.stop.load(Ordering::SeqCst) {
                         return Err(e);
                     }
+                    // Refused at the protocol gate, before the server read
+                    // it: nothing was applied, so nothing stays pending (a
+                    // node paused on skew restarts or upgrades cleanly).
+                    if durable && crate::version::UpgradeRequired::of(&e).is_some() {
+                        let mut j = self.journal.lock().unwrap();
+                        j.pending = None;
+                        save(&self.path, &j)?;
+                    }
                     if !crate::client::retryable(&e) {
                         return Err(e);
                     }
@@ -257,6 +265,7 @@ impl Store {
         let token = self.client.token()?;
         let control = self.client.clone();
         let node_jobs = Arc::clone(&self.runtime_jobs);
+        let auto_upgrade = cfg.node.auto_upgrade.as_str();
         // Tunnels: the node's own target policy, and how it dials back.
         let tunnel_policy = Arc::new(crate::tunnel::Policy::new(&cfg.tunnels.allow, &base));
         let tunnel_server = crate::tunnel::Server {
@@ -307,6 +316,7 @@ impl Store {
                             "generation": generation,
                             "protocol": crate::version::PROTOCOL,
                             "build": crate::version::build(),
+                            "auto_upgrade": auto_upgrade,
                         }),
                     )?;
                     let generation = field(&registered, "generation")?.to_owned();

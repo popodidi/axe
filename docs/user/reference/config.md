@@ -153,6 +153,24 @@ max_body_bytes = 67108864
 # node: allow = ["devbox.lan:3000", "10.0.0.0/24"]
 ```
 
+`[node]` (node): whether the node replaces itself with its server's build
+([Install](../getting-started/install.md#node-self-upgrade)).
+`auto_upgrade` is `"off"` (default: never; below the server's
+`min_protocol` the node pauses claims, keeps its runs and logs once a
+minute `server needs protocol >= M, this node is N: run axe upgrade`),
+`"breaking"` (only when the server needs a newer protocol level) or
+`"match"` (whenever the server's build differs, down as well as up after a
+server rollback). `upgrade_abort_unprotected` (`false`) is the drain policy
+before a self-upgrade: `false` waits for every task and bot run, `true`
+aborts unprotected task runs after `drain_abort_seconds` and waits only for
+protected ones, as a rollout drain does. `axe mono` never upgrades itself.
+
+```toml
+[node]
+auto_upgrade = "off"               # "off" | "breaking" | "match"
+upgrade_abort_unprotected = false
+```
+
 Each harness row (`crates/axe-core/src/harness.rs`) owns its launch and
 resume commands and session mode and gives a built-in agent: `claude`
 (Claude Code), `codex` (Codex), `antigravity` (Antigravity), `opencode`
@@ -175,7 +193,8 @@ no runtime, tasks and bot wakes wait ([Runtimes](../concepts/runtimes.md)).
 | Harness CLIs the node installs ([Runtimes](../concepts/runtimes.md), Installed) | `~/.local/state/axe/clis` | `cli_dir`; `$AXE_CLI_DIR` wins |
 | Speech engine and model (node) | `~/.cache/axe/stt`, fetched on first use | none: voice transcription is always on |
 
-Outbound HTTP (blob store, model providers, downloads, Telegram, `axe upgrade`)
+Outbound HTTP (blob store, model providers, downloads, Telegram, `axe upgrade`
+and the node's self-upgrade)
 goes through a forward proxy when the environment sets one: `HTTPS_PROXY` for
 `https://` targets, `HTTP_PROXY` for `http://`, `ALL_PROXY` for either (upper
 or lower case). Hosts in `NO_PROXY` connect directly: a comma- or

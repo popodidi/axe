@@ -115,7 +115,10 @@ anything. It stops all task admission, so it is short: 30 min by default
 and at most, or up to 24 h with `--long` and a `--reason`. When it lapses the
 holder (its task or bot) is told (`admission.rs` `check_window`,
 `lapse_note`). For a non-urgent restart, wait for an idle queue without a
-hold and drain only then.
+hold and drain only then. The node never exits on version skew: below the
+server's `min_protocol` it pauses claims and keeps its runs, and `[node]
+auto_upgrade` lets it drain, fetch the server's build from GitHub, swap and
+re-exec ([Install](../getting-started/install.md#node-self-upgrade)).
 
 **Agent environment.** Sessions get `AXE_ACTOR=agent`, `AXE_SESSION`,
 `AXE_TASK`, `AXE_SERVER`, `AXE_WORKTREE`, `TMPDIR` (`TMP`, `TEMP`: the

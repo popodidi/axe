@@ -60,12 +60,52 @@ pub struct Version {
     pub min_protocol: u32,
 }
 
+/// This binary's build. `$AXE_BUILD_ARTIFACT` (for tests and rehearsals
+/// only, like `$AXE_MIN_PROTOCOL`) makes the process say it is that
+/// release instead: `sha-<commit>` also sets the commit, and `v<tag>` the
+/// version.
 pub fn build() -> Build {
     let commit = env!("AXE_COMMIT");
-    Build {
+    let own = Build {
         version: VERSION.to_string(),
         commit: (!commit.is_empty()).then(|| commit.to_string()),
         artifact: env!("AXE_ARTIFACT").to_string(),
+    };
+    match std::env::var("AXE_BUILD_ARTIFACT") {
+        Ok(a) if !a.trim().is_empty() => as_artifact(own, a.trim()),
+        _ => own,
+    }
+}
+
+fn as_artifact(own: Build, artifact: &str) -> Build {
+    match (artifact.strip_prefix("sha-"), artifact.strip_prefix('v')) {
+        (Some(c), _) => Build {
+            version: format!(
+                "{} ({})",
+                own.version.split(' ').next().unwrap_or_default(),
+                &c[..c.len().min(12)]
+            ),
+            commit: Some(c.to_string()),
+            artifact: artifact.to_string(),
+        },
+        (_, Some(v)) => Build {
+            version: v.to_string(),
+            commit: None,
+            artifact: artifact.to_string(),
+        },
+        _ => Build {
+            artifact: artifact.to_string(),
+            ..own
+        },
+    }
+}
+
+/// Whether `a` and `b` are the same build: the same commit when both know
+/// theirs, else the same release.
+pub fn same_build(a: &Build, b: &Build) -> bool {
+    match (&a.commit, &b.commit) {
+        (Some(x), Some(y)) => x == y,
+        _ => a.artifact == b.artifact,
     }
 }
 
@@ -117,6 +157,28 @@ impl std::fmt::Display for UpgradeRequired {
 impl std::error::Error for UpgradeRequired {}
 
 impl UpgradeRequired {
+    /// The error in a 426 body ([`UpgradeRequired::body`]); `None` for any
+    /// other body.
+    pub fn from_body(v: &serde_json::Value) -> Option<UpgradeRequired> {
+        (v["code"] == "upgrade_required").then(|| UpgradeRequired {
+            client: v["client_protocol"].as_u64().map_or(PROTOCOL, |n| n as u32),
+            min_protocol: v["min_protocol"].as_u64().unwrap_or(0) as u32,
+        })
+    }
+
+    /// The CLI's one line for it (it then exits 2).
+    pub fn hint(&self) -> String {
+        format!(
+            "server needs protocol >= {}; run: axe upgrade (this axe speaks {})",
+            self.min_protocol, self.client
+        )
+    }
+
+    /// `e` or an error in its chain, when it is a 426.
+    pub fn of(e: &anyhow::Error) -> Option<&UpgradeRequired> {
+        e.chain().find_map(|c| c.downcast_ref::<UpgradeRequired>())
+    }
+
     /// The 426 body: `code`, the levels, the server's build, and `error`
     /// (what every client prints for an error).
     pub fn body(&self) -> serde_json::Value {

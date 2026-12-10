@@ -10,7 +10,6 @@ use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::process::Child;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -173,7 +172,7 @@ impl Dispatcher {
             return Ok(());
         }
         // A rollout drain admits no new agent: the next claim runs it all again.
-        if self.store.draining.load(Ordering::SeqCst) {
+        if self.draining() {
             let note = format!(
                 "pre-check {outcome} while the node drains: back to pending, it runs \
                  again on the next claim (log {log})\n{out}"

@@ -76,3 +76,51 @@ For an air-gapped shell, switch the release check off with the environment:
 ```bash
 export AXE_UPDATE_CHECK=0
 ```
+
+A CLI older than its server's `min_protocol` (the oldest protocol level the
+server still serves, `GET /api/version`) gets HTTP 426 for any work, prints
+`axe: server needs protocol >= M; run: axe upgrade` and exits 2.
+
+## Node self-upgrade
+
+The node never exits because its server is newer. Below the server's
+`min_protocol` it pauses: it claims no task and starts no bot run, keeps
+every run it has and logs why once a minute; the server tells the owner
+once. `[node] auto_upgrade` ([Configuration](../reference/config.md)) lets
+it replace itself with the server's build instead:
+
+| `auto_upgrade` | Upgrades when | Use |
+|---|---|---|
+| `off` (default) | Never: a person runs `axe upgrade` on it | A node that changes only when you change it |
+| `breaking` | The server needs a newer protocol level (a 426, or `min_protocol` above the node's) | Never stuck, otherwise left alone |
+| `match` | The server's build differs from the node's, after every server deploy and after a rollback (it follows the server down) | Node and server always one build: deploying the server is the whole rollout |
+
+The node learns the server's build when it registers (a server restart
+drops its control socket, so within seconds) and from `GET /api/version`
+every 10 minutes (every minute while paused). An upgrade:
+
+1. **Fetch** the release the server's `build.artifact` names, `v<tag>` or
+   `sha-<commit>` (the per-commit prerelease of a `main` build, Linux x86_64
+   only), from GitHub with `axe upgrade`'s download (`$AXE_RELEASE_API`
+   and a proxy apply), check it against its `.sha256`, check it runs, and
+   unpack it beside the binary. The node keeps working meanwhile; a failed
+   fetch (a release pruned or not published yet) is reported once and
+   retried every 10 minutes. Nothing is ever downloaded from the server.
+2. **Pause and drain**: the admission reason is `upgrade: <from> -> <to>`.
+   With `upgrade_abort_unprotected = false` the drain waits for every run;
+   `true` aborts unprotected task runs at `drain_abort_seconds` (they resume
+   in their session on the new build) and waits for protected ones
+   (`axe task protect`).
+3. **Swap and re-exec**: the new binary must load the node's config
+   (`axe config`); then it replaces the old one, which stays beside it as
+   `axe.previous`, and the node re-execs in place (same process, so a
+   service manager sees no restart).
+4. **Start check**: until the new build has registered with the server, a
+   failure puts `axe.previous` back and re-execs it; that node reports the
+   failure (the server alerts the owner) and does not try that build again.
+5. **Resume** claiming.
+
+Each step is reported to the server (`POST /api/dispatcher/upgrade`;
+`GET /api/node` shows the node's build and mode). `axe node --once` and
+`axe mono` never upgrade. To stop upgrades, set `auto_upgrade = "off"`
+and restart the node; `axe.previous` is the binary to go back to by hand.
