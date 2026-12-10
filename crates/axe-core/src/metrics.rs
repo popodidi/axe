@@ -48,6 +48,21 @@ pub fn thread_cpu_seconds() -> f64 {
     0.0
 }
 
+/// Caps glibc's malloc arenas at two for this process (a no-op elsewhere).
+/// glibc keeps up to 8 per core, and the server answers every connection on
+/// its own thread: memory freed after a large response stays in that
+/// thread's arena. On hlab that held ~400 MB against a 512 MiB limit once
+/// requests ran in parallel (task 3138); two arenas held a 16-client load to
+/// a 158 MB peak (272 MB by default).
+pub fn limit_malloc_arenas() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: mallopt only changes allocator tuning; called before the
+    // server starts its threads.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
+}
+
 /// Names of the server's long-lived threads, the `thread` label of
 /// `axe_thread_cpu_seconds_total`. Other threads (one per connection) count
 /// as `other` while they live; their CPU is in `axe_http_request_cpu_*`.

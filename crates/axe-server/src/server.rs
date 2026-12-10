@@ -589,6 +589,7 @@ impl State {
 /// Binds the API, then runs the node on the calling thread until `stop`
 /// (or, with `once`, until the single pass and its sessions finish).
 pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
+    crate::metrics::limit_malloc_arenas();
     let token = config::read_token(&opts.token_path)?;
     let addrs: Vec<SocketAddr> = opts
         .listen
