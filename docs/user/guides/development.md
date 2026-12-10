@@ -45,5 +45,6 @@ and check that older nodes and CLIs get 426 for work and still finish their
 runs.
 
 A build's `artifact` is `$AXE_ARTIFACT` when set at build time (a release
-build sets `v<tag>`), else `sha-<commit>`, else `v<version>` when no commit
+build sets `v<tag>`: `.github/workflows/release.yml` and the `Dockerfile`'s
+`AXE_ARTIFACT` argument), else `sha-<commit>`, else `v<version>` when no commit
 is known (`crates/axe-core/build.rs`).
