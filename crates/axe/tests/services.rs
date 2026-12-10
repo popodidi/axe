@@ -376,7 +376,7 @@ fn migrates_v21_to_the_services_table_and_keeps_it_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 35);
+    assert_eq!(v, 36);
     let new: axe::service::NewService =
         serde_json::from_value(json!({"command":"sleep 1"})).unwrap();
     axe::service::put(&mut c, &db::Actor::new("t"), "b", "s", &new, None).unwrap();
@@ -408,7 +408,7 @@ fn migrates_v22_to_the_schedule_column_and_keeps_it_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 35);
+    assert_eq!(v, 36);
     assert_eq!(axe::service::get(&c, "long").unwrap().spec.schedule, None);
     // A scheduled service is stored `restart never`, whatever it was sent with.
     let new: axe::service::NewService = serde_json::from_value(
@@ -870,7 +870,7 @@ fn migrates_v29_to_the_service_tunnel_columns_and_keeps_them_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 35);
+    assert_eq!(v, 36);
     assert_eq!(axe::service::get(&c, "long").unwrap().spec.tunnel, None);
     let on = axe::service::Tunnels {
         ttl: 100,
@@ -925,7 +925,7 @@ fn migrates_v32_bot_services_to_owners_and_globally_unique_names() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 35);
+    assert_eq!(v, 36);
     let all = axe::service::list(&c, None).unwrap();
     let got: Vec<(String, String, String)> = all
         .iter()

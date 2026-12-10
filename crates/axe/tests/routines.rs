@@ -172,7 +172,15 @@ fn migration_preserves_all_existing_rows() {
             }
             _ => "*",
         };
-        let mut q = c.prepare(&format!("SELECT {cols} FROM {table}")).unwrap();
+        // v36's owner backfill adds an `owner` event by `migrate`.
+        let only = if table == "events" {
+            " WHERE actor <> 'migrate'"
+        } else {
+            ""
+        };
+        let mut q = c
+            .prepare(&format!("SELECT {cols} FROM {table}{only}"))
+            .unwrap();
         let n = q.column_count();
         let result = q
             .query_map([], |r| (0..n).map(|i| r.get(i)).collect())
@@ -191,7 +199,7 @@ fn migration_preserves_all_existing_rows() {
     assert_eq!(
         c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
             .unwrap(),
-        35
+        36
     );
     assert_eq!(db::get_task(&c, 7).unwrap().labels, ["orchid"]);
     assert_eq!(
@@ -242,9 +250,13 @@ fn template_sets_owner_repos_and_labels() {
     for k in ["owner", "repos", "labels"] {
         assert!(stored.get(k).is_none(), "{k} stored for a plain template");
     }
+    // Its tasks' owner is the routine's creator (every task has one).
     let task = routine::trigger(&mut c, &a, plain, "k").unwrap();
     let task = db::get_task(&c, task).unwrap();
-    assert_eq!((task.owner, task.repos, task.labels), (None, None, vec![]));
+    assert_eq!(
+        (task.owner.as_deref(), task.repos, task.labels),
+        (Some("test"), None, vec![])
+    );
     // A template with the fields creates tasks carrying them, with the same
     // events `axe task add` writes.
     let mut t = template();

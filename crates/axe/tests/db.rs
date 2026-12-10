@@ -26,7 +26,7 @@ fn mutations_write_expected_events() {
         session: Some("s1".into()),
     };
     let id = db::add_task(&mut conn, &actor, &new_task()).unwrap();
-    assert_eq!(kinds(&conn, id), ["created"]);
+    assert_eq!(kinds(&conn, id), ["created", "owner"]);
     assert_eq!(
         db::events(&conn, id).unwrap()[0].body.as_deref(),
         Some("state=pending")
@@ -39,14 +39,14 @@ fn mutations_write_expected_events() {
         ..Default::default()
     };
     assert!(db::set_task(&mut conn, &actor, id, &c).unwrap());
-    assert_eq!(kinds(&conn, id), ["created", "note"]);
+    assert_eq!(kinds(&conn, id), ["created", "owner", "note"]);
 
     let unchanged = Changes {
         state: Some("pending".into()),
         ..Default::default()
     };
     assert!(!db::set_task(&mut conn, &actor, id, &unchanged).unwrap());
-    assert_eq!(kinds(&conn, id).len(), 2);
+    assert_eq!(kinds(&conn, id).len(), 3);
 
     let both = Changes {
         state: Some("blocked".into()),
@@ -58,13 +58,13 @@ fn mutations_write_expected_events() {
     db::append(&mut conn, &actor, id, "artifact", "https://pr").unwrap();
     assert_eq!(
         kinds(&conn, id),
-        ["created", "note", "state", "edit", "note", "artifact"]
+        ["created", "owner", "note", "state", "edit", "note", "artifact"]
     );
 
     let ev = db::events(&conn, id).unwrap();
-    assert_eq!(ev[2].from_value.as_deref(), Some("pending"));
-    assert_eq!(ev[2].to_value.as_deref(), Some("blocked"));
-    assert_eq!(ev[5].body.as_deref(), Some("https://pr"));
+    assert_eq!(ev[3].from_value.as_deref(), Some("pending"));
+    assert_eq!(ev[3].to_value.as_deref(), Some("blocked"));
+    assert_eq!(ev[6].body.as_deref(), Some("https://pr"));
     assert!(ev
         .iter()
         .all(|e| e.actor == "agent" && e.session.as_deref() == Some("s1")));
@@ -86,7 +86,7 @@ fn detail_edit_stores_unified_diff() {
     db::set_task(&mut conn, &a, id, &c).unwrap();
 
     let ev = db::events(&conn, id).unwrap();
-    let title = &ev[1];
+    let title = &ev[2];
     assert_eq!(
         (
             title.kind.as_str(),
@@ -96,7 +96,7 @@ fn detail_edit_stores_unified_diff() {
         ),
         ("edit", Some("t"), Some("t2"), Some("title"))
     );
-    let detail = &ev[2];
+    let detail = &ev[3];
     assert_eq!(detail.kind, "edit");
     assert_eq!(
         (detail.from_value.as_deref(), detail.to_value.as_deref()),
@@ -131,7 +131,7 @@ fn invalid_state_rejected() {
         ..Default::default()
     };
     assert!(db::set_task(&mut conn, &a, id, &bad_state).is_err());
-    assert_eq!(kinds(&conn, id), ["created"]);
+    assert_eq!(kinds(&conn, id), ["created", "owner"]);
 }
 
 #[test]
@@ -243,7 +243,7 @@ fn tables(conn: &rusqlite::Connection) -> Vec<String> {
 fn fresh_database_is_created_at_v18() {
     let dir = tempfile::tempdir().unwrap();
     let conn = db::open(&dir.path().join("t.db")).unwrap();
-    assert_eq!(user_version(&conn), 35);
+    assert_eq!(user_version(&conn), 36);
     assert!(!tables(&conn).contains(&"dream_attempts".to_string()));
     // v17's `owner` is the task's follow-up owner, not the persona column v9 dropped.
     assert!(columns(&conn, "tasks").ends_with(&["owner".into(), "repos".into(), "labels".into()]));
@@ -289,17 +289,16 @@ fn migrates_v8_to_one_session_per_task() {
     drop(conn);
 
     let mut conn = db::open(&path).unwrap();
-    assert_eq!(user_version(&conn), 35);
+    assert_eq!(user_version(&conn), 36);
     assert!(!tables(&conn).contains(&"dream_attempts".to_string()));
-    // The v8 persona `owner` is dropped; v17 adds an empty follow-up owner.
-    let owners: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM tasks WHERE owner IS NOT NULL",
-            [],
-            |r| r.get(0),
-        )
+    // The v8 persona `owner` is dropped; v17 adds an empty follow-up owner
+    // and v36 fills it from each task's creator.
+    let unowned: i64 = conn
+        .query_row("SELECT COUNT(*) FROM tasks WHERE owner IS NULL", [], |r| {
+            r.get(0)
+        })
         .unwrap();
-    assert_eq!(owners, 0);
+    assert_eq!(unowned, 0);
     assert!(!columns(&conn, "runs").contains(&"persona".to_string()));
     let index: i64 = conn
         .query_row(
@@ -313,7 +312,8 @@ fn migrates_v8_to_one_session_per_task() {
     // Every row survives with its id; sessions collapse to one per task.
     for (table, n) in [
         ("tasks", 3),
-        ("events", 3),
+        // Plus v36's backfilled `owner` event per task.
+        ("events", 6),
         ("runs", 3),
         ("dispatch_runs", 1),
         ("deps", 1),
@@ -475,7 +475,7 @@ fn approve_records_approval_and_resumes() {
     let id = db::add_task(&mut conn, &a, &t).unwrap();
     db::approve(&mut conn, &a, id, "abc123", "prod", Some("ship it")).unwrap();
     let ev = db::events(&conn, id).unwrap();
-    let tail: Vec<_> = ev[1..]
+    let tail: Vec<_> = ev[2..]
         .iter()
         .map(|e| {
             (
@@ -505,7 +505,7 @@ fn approve_records_approval_and_resumes() {
     let id2 = db::add_task(&mut conn, &a, &t).unwrap();
     db::approve(&mut conn, &a, id2, "def", "prod", None).unwrap();
     let ev = db::events(&conn, id2).unwrap();
-    assert_eq!(ev[1].body.as_deref(), Some("sha=def scope=prod by=ops"));
+    assert_eq!(ev[2].body.as_deref(), Some("sha=def scope=prod by=ops"));
 }
 
 #[test]
@@ -540,9 +540,9 @@ fn approve_validation_errors_change_nothing() {
         assert!(err.to_string().contains("single word"), "{err}");
     }
     assert!(db::approve(&mut conn, &a, 99, "s", "x", None).is_err());
-    assert_eq!(kinds(&conn, ops), ["created"]);
+    assert_eq!(kinds(&conn, ops), ["created", "owner"]);
     for id in others {
-        assert_eq!(kinds(&conn, id), ["created"]);
+        assert_eq!(kinds(&conn, id), ["created", "owner"]);
     }
     assert_eq!(db::get_task(&conn, ops).unwrap().state, "blocked");
 }
@@ -571,7 +571,7 @@ fn approve_refuses_open_dispatcher_sessions() {
         let err = db::approve(&mut conn, &agent, id, "s", "x", None).unwrap_err();
         assert!(err.downcast_ref::<db::Forbidden>().is_some(), "{err}");
     }
-    assert_eq!(kinds(&conn, id), ["created"]);
+    assert_eq!(kinds(&conn, id), ["created", "owner"]);
 
     db::end_run(&conn, run, Some(0), None).unwrap();
     let ended = Actor {
@@ -595,7 +595,7 @@ fn migrates_v10_agent_column_and_retains_it_after_compatibility_downgrade() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(db::get_task(&c, id).unwrap().title, before);
     assert_eq!(db::get_task(&c, id).unwrap().agent, None);
     c.execute("UPDATE tasks SET agent='claude' WHERE id=?1", [id])
@@ -603,7 +603,7 @@ fn migrates_v10_agent_column_and_retains_it_after_compatibility_downgrade() {
     c.pragma_update(None, "user_version", 10).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(
         db::get_task(&c, id).unwrap().agent.as_deref(),
         Some("claude")
@@ -622,7 +622,7 @@ fn migrates_v23_to_v24_node_metrics_tables_and_keeps_samples_after_downgrade() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     for t in ["node_samples", "node_rollups"] {
         assert!(tables(&c).contains(&t.to_string()), "{t}");
     }
@@ -632,7 +632,7 @@ fn migrates_v23_to_v24_node_metrics_tables_and_keeps_samples_after_downgrade() {
     c.pragma_update(None, "user_version", 23).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(
         axe::node_metrics::latest(&c).unwrap().unwrap().at,
         1_800_000_000
@@ -649,7 +649,7 @@ fn migrates_v12_to_v14_subscription_tables_and_keeps_rows_after_downgrade() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     for t in ["bot_feed", "bot_subscriptions"] {
         assert!(tables(&c).contains(&t.to_string()), "{t}");
     }
@@ -657,7 +657,7 @@ fn migrates_v12_to_v14_subscription_tables_and_keeps_rows_after_downgrade() {
     c.pragma_update(None, "user_version", 12).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(db::get_task(&c, id).unwrap().title, "t");
 }
 
@@ -674,7 +674,7 @@ fn migrates_v11_to_v12_bot_tables_and_retains_them_after_compatibility_downgrade
     .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     for t in [
         "bots",
         "bot_messages",
@@ -701,7 +701,7 @@ fn migrates_v11_to_v12_bot_tables_and_retains_them_after_compatibility_downgrade
     c.pragma_update(None, "user_version", 11).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(count(&c, "bots"), 1);
     assert_eq!(count(&c, "bot_wakes"), 1);
 }
@@ -719,13 +719,16 @@ fn migrates_v16_task_fields_and_keeps_them_after_downgrade() {
     .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     for col in ["owner", "repos", "labels"] {
         assert!(columns(&c, "tasks").contains(&col.to_string()), "{col}");
     }
-    // An old task has no owner, repos or labels.
+    // An old task has no repos or labels; v36 gives it its creator as owner.
     let t = db::get_task(&c, id).unwrap();
-    assert_eq!((t.owner, t.repos, t.labels), (None, None, vec![]));
+    assert_eq!(
+        (t.owner.as_deref(), t.repos, t.labels),
+        (Some("test"), None, vec![])
+    );
     db::set_task(
         &mut c,
         &Actor::new("test"),
@@ -743,7 +746,7 @@ fn migrates_v16_task_fields_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 16).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     let t = db::get_task(&c, id).unwrap();
     assert_eq!(t.owner.as_deref(), Some("bot:b"));
     assert_eq!(t.repos, Some(vec!["a".to_string(), "b".to_string()]));
@@ -770,7 +773,7 @@ fn migrates_v17_bot_repos_and_keeps_them_after_downgrade() {
         .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert!(columns(&c, "bots").contains(&"repos".to_string()));
     // An existing bot has no repo list: a run folder with no repos.
     assert_eq!(axe::bot::get(&c, "b").unwrap().repos, None);
@@ -782,7 +785,7 @@ fn migrates_v17_bot_repos_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 17).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(
         axe::bot::get(&c, "b").unwrap().repos,
         Some(vec!["a".to_string(), "b".to_string()])
@@ -809,7 +812,7 @@ fn migrates_v19_bot_retro_and_keeps_it_after_downgrade() {
         .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert!(columns(&c, "bots").contains(&"retro".to_string()));
     // An existing bot has no stored retro: it keeps the defaults.
     let stored: Option<String> = c
@@ -839,7 +842,7 @@ fn migrates_v19_bot_retro_and_keeps_it_after_downgrade() {
     c.pragma_update(None, "user_version", 19).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(axe::bot::get(&c, "b").unwrap().retro.unwrap().every, "14d");
 }
 
@@ -854,7 +857,7 @@ fn migrates_v20_to_the_repo_registry_and_keeps_it_after_downgrade() {
         .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(
         columns(&c, "repos"),
         ["name", "url", "default_branch", "created_at", "updated_at"]
@@ -871,7 +874,7 @@ fn migrates_v20_to_the_repo_registry_and_keeps_it_after_downgrade() {
     c.pragma_update(None, "user_version", 20).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(axe::repo::get(&c, "a").unwrap().unwrap().url, new.url);
 }
 
@@ -1017,7 +1020,7 @@ fn migrates_v24_to_v25_bot_backup_from_its_events_and_keeps_them() {
     }
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(
         axe::bot::get(&c, "a").unwrap().backup.as_deref(),
         Some("claude-2")
@@ -1034,7 +1037,7 @@ fn migrates_v24_to_v25_bot_backup_from_its_events_and_keeps_them() {
     c.pragma_update(None, "user_version", 24).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(
         axe::bot::get(&c, "a").unwrap().backup.as_deref(),
         Some("claude-2")
@@ -1057,7 +1060,7 @@ fn migrates_v26_to_v27_use_columns_and_keeps_them_after_downgrade() {
     .unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(db::get_task(&c, id).unwrap().title, "t");
     for t in ["bot_schedules", "bot_wakes"] {
         let has: bool = c
@@ -1071,7 +1074,7 @@ fn migrates_v26_to_v27_use_columns_and_keeps_them_after_downgrade() {
     }
     c.pragma_update(None, "user_version", 26).unwrap();
     drop(c);
-    assert_eq!(user_version(&db::open(&path).unwrap()), 35);
+    assert_eq!(user_version(&db::open(&path).unwrap()), 36);
 }
 
 /// v28 only adds the tunnel tables: a v27 database gains them with its rows
@@ -1086,7 +1089,7 @@ fn migrates_v27_to_v28_tunnel_tables_and_keeps_them_after_downgrade() {
         .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(db::get_task(&c, id).unwrap().title, "t");
     let t = axe::tunnel::add(
         &mut c,
@@ -1105,7 +1108,7 @@ fn migrates_v27_to_v28_tunnel_tables_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 27).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(axe::tunnel::get(&c, &t.id).unwrap().state, "open");
 }
 
@@ -1140,7 +1143,7 @@ fn migrates_v28_to_v29_tunnel_access_log_and_keeps_it_after_downgrade() {
     .unwrap();
     drop(c);
     let mut c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert!(tables(&c).contains(&"tunnel_requests".to_string()));
     let line = axe::tunnel::Request {
         at: axe::tunnel::at(axe::remote::epoch()),
@@ -1158,7 +1161,7 @@ fn migrates_v28_to_v29_tunnel_access_log_and_keeps_it_after_downgrade() {
     c.pragma_update(None, "user_version", 28).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     let t = axe::tunnel::get(&c, &t.id).unwrap();
     assert_eq!((t.state.as_str(), t.bytes_in, t.bytes_out), ("open", 1, 2));
     assert_eq!(axe::tunnel::requests(&c, &t.id, 10).unwrap(), vec![line]);
@@ -1188,7 +1191,7 @@ fn migrates_v30_to_v31_channel_tables_and_keeps_them_after_downgrade() {
     };
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     for t in [
         "channels",
         "channel_chats",
@@ -1217,7 +1220,7 @@ fn migrates_v30_to_v31_channel_tables_and_keeps_them_after_downgrade() {
     c.pragma_update(None, "user_version", 30).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     let list = axe::channels::list(&c).unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(
@@ -1253,7 +1256,7 @@ fn migrates_v31_to_v32_labels_with_project_backfill_in_place() {
     drop(c);
 
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     for t in ["bots", "goals", "services"] {
         assert!(columns(&c, t).contains(&"labels".to_string()), "{t}");
     }
@@ -1293,7 +1296,7 @@ fn migrates_v31_to_v32_labels_with_project_backfill_in_place() {
     )
     .unwrap();
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 35);
+    assert_eq!(user_version(&c), 36);
     assert_eq!(axe::bot::get(&c, "cos").unwrap().labels, ["trading"]);
     assert_eq!(axe::bot::get(&c, "ops").unwrap().labels, ["axe-os"]);
 }

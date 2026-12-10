@@ -79,8 +79,8 @@ optional resource gate is open, and no admission hold is set
 gate's hard floor, so a full task queue never delays a bot's reply. Waiting
 tasks stay `pending` and spend nothing. Each claim takes one owner's oldest
 ready task: the owner with the fewest tasks in progress goes first, ties to
-the oldest ready task, so one owner's backlog never holds back another's;
-tasks with no owner share one first-in-first-out queue (`db::ready_heads`).
+the oldest ready task, so one owner's backlog never holds back another's
+(`db::ready_heads`).
 Its run limits come from the node's `[[rule]]` matching the task's labels
 and owner. `axe admission show`, `axe task show` and
 `axe task list` show why; a pause or hold lasting past `[server]

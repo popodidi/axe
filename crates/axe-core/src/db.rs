@@ -12,7 +12,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 35;
+const SCHEMA_VERSION: i64 = 36;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -436,9 +436,10 @@ pub fn default_path() -> Result<PathBuf> {
 /// bot, goal and service labels ([`migrate_labels`]); v33 rebuilds
 /// `services` with an owner and globally unique names
 /// (`service::migrate_owner`), v34 `bot_subscriptions` and `bot_feed` with
-/// typed targets (`bot::migrate_targets`) and v35 retires `project`
-/// ([`migrate_drop_project`]). The base schemas declare the v35 tables, so
-/// a fresh database skips every rebuild.
+/// typed targets (`bot::migrate_targets`), v35 retires `project`
+/// ([`migrate_drop_project`]) and v36 backfills task owners
+/// ([`migrate_task_owners`], data only). The base schemas declare the v35
+/// tables, so a fresh database skips every rebuild.
 fn migrate_chain(tx: &Transaction) -> Result<()> {
     tx.execute_batch(crate::routine::SCHEMA)?;
     tx.execute_batch(crate::rule::SCHEMA)?;
@@ -462,19 +463,71 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     crate::service::migrate_owner(tx)?;
     crate::bot::migrate_targets(tx)?;
     migrate_drop_project(tx)?;
+    migrate_task_owners(tx)?;
     Ok(())
 }
 
-/// Opens the database: creates a fresh v35 schema, or migrates v8-v34 to
-/// v35 in one transaction ([`migrate_chain`]). Older schemas are refused;
+/// v36: every task has an owner (task 3143). A task stored with none gets
+/// the owner it would get today from its `created` event: its routine's
+/// (`routine=N` in the event body, `routine::owner`), else
+/// [`default_task_owner`] of the event's actor and session; a task with no
+/// `created` event gets `human`. In id order, so a task created by another
+/// task's session takes that task's backfilled owner. Each change is an
+/// `owner` event by `migrate`, written without the event fan-out (no bot
+/// wakes). Data only and idempotent: a database lowered to 35 still opens
+/// with a v35 binary and upgrades again in place.
+fn migrate_task_owners(tx: &Transaction) -> Result<usize> {
+    let ids: Vec<i64> = tx
+        .prepare("SELECT id FROM tasks WHERE owner IS NULL OR owner = '' ORDER BY id")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for &id in &ids {
+        let created: Option<(String, Option<String>, Option<String>)> = tx
+            .query_row(
+                "SELECT actor, session, body FROM events WHERE task_id=?1 AND kind='created'
+                 ORDER BY id LIMIT 1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let owner = match created {
+            None => "human".to_string(),
+            Some((name, session, body)) => {
+                let routine = body
+                    .as_deref()
+                    .and_then(|b| {
+                        b.split_whitespace()
+                            .find_map(|w| w.strip_prefix("routine="))
+                    })
+                    .and_then(|n| n.parse::<i64>().ok())
+                    .and_then(|n| crate::routine::get(tx, n).ok());
+                match routine {
+                    Some(r) => crate::routine::owner(tx, &r)?,
+                    None => default_task_owner(tx, &Actor { name, session })?,
+                }
+            }
+        };
+        tx.execute("UPDATE tasks SET owner=?2 WHERE id=?1", params![id, owner])?;
+        tx.execute(
+            "INSERT INTO events (task_id, at, actor, kind, from_value, to_value, body)
+             VALUES (?1, ?2, 'migrate', 'owner', NULL, ?3, 'backfill: every task has an owner')",
+            params![id, now(), owner],
+        )?;
+    }
+    Ok(ids.len())
+}
+
+/// Opens the database: creates a fresh v36 schema, or migrates v8-v35 to
+/// v36 in one transaction ([`migrate_chain`]). Older schemas are refused;
 /// migrate them to v8 with an earlier axe release first. Up to v33 each
 /// version only added tables and columns (v33's `services` rebuild kept
 /// `UNIQUE(bot_id, name)`), so a database lowered to an earlier
 /// `user_version` still opened with that binary. v34 (typed subscriptions)
 /// and v35 (no `project` columns, no `services.bot_id`) rebuild tables an
 /// older binary cannot use: going back below v35 means restoring a backup
-/// taken before the upgrade (`axe backup`). A database lowered to 34 or 33
-/// upgrades again in place.
+/// taken before the upgrade (`axe backup`). A database lowered to 35, 34 or
+/// 33 upgrades again in place; v36 changes data only, so a v36 database
+/// lowered to 35 still opens with a v35 binary.
 /// Page cache of every connection [`open`] makes, in KiB (as negative
 /// `cache_size`).
 const PAGE_CACHE_KIB: i64 = -64 * 1024;
@@ -790,8 +843,59 @@ pub fn validate_name(kind: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Actors that are not a person and own nothing by themselves: the node's
+/// task sessions (`agent`, resolved through their session), its scheduler,
+/// pre-checks, forms and migrations, and the v8-era agent personas (`ops`,
+/// `builder`, `verifier`, `delivery`). A task they create with no routine or
+/// creating task to take an owner from is the person's: `human`.
+const NOT_A_PERSON: [&str; 10] = [
+    "agent",
+    "scheduler",
+    "dispatcher",
+    "pre-check",
+    "forms",
+    "taskq-migrate",
+    "ops",
+    "builder",
+    "verifier",
+    "delivery",
+];
+
+/// The owner a new task gets when none is given (task 3143). A routine's
+/// tasks take the routine's (`routine::owner`); otherwise, in order: `bot:<name>`
+/// when a bot creates it; the owner of the creating task when a node task
+/// session (`agent`) creates it, found by the session's run; else the actor
+/// itself for a person, and `human` for anything that is not one
+/// ([`NOT_A_PERSON`], `service:<name>`, an invalid name).
+pub fn default_task_owner(conn: &Connection, actor: &Actor) -> Result<String> {
+    let name = actor.name.as_str();
+    if name.starts_with("bot:") && validate_owner(name).is_ok() {
+        return Ok(name.to_string());
+    }
+    if name == "agent" {
+        if let Some(s) = &actor.session {
+            let owner: Option<String> = conn
+                .query_row(
+                    "SELECT t.owner FROM runs r JOIN tasks t ON t.id = r.task_id
+                     WHERE r.session_id = ?1 OR r.claim = ?1 ORDER BY r.id DESC LIMIT 1",
+                    [s],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten()
+                .filter(|o: &String| !o.is_empty());
+            if let Some(o) = owner {
+                return Ok(o);
+            }
+        }
+    }
+    let person =
+        !NOT_A_PERSON.contains(&name) && !name.contains(':') && validate_owner(name).is_ok();
+    Ok(if person { name.into() } else { "human".into() })
+}
+
 /// Checks an owner: non-empty, no whitespace, at most 128 characters; `none`
-/// is reserved for clearing it.
+/// is reserved for clearing it (services; a task's owner cannot be cleared).
 pub fn validate_owner(owner: &str) -> Result<()> {
     if owner.is_empty()
         || owner.len() > 128
@@ -1227,9 +1331,14 @@ pub fn add_task_in(
     if let Some(w) = workload {
         validate_workload(w)?;
     }
-    if let Some(o) = &f.owner {
-        validate_owner(o)?;
-    }
+    // Every task has an owner (task 3143): unset, it defaults from the actor.
+    let owner = match &f.owner {
+        Some(o) => {
+            validate_owner(o)?;
+            o.clone()
+        }
+        None => default_task_owner(tx, actor)?,
+    };
     let repos = f.repos.as_deref().map(|r| names("repo", r)).transpose()?;
     let labels = names("label", &f.labels)?;
     let ts = now();
@@ -1243,7 +1352,7 @@ pub fn add_task_in(
             t.state,
             ts,
             t.agent,
-            f.owner,
+            owner,
             repos.as_deref().map(fields_json),
             fields_json(&labels)
         ],
@@ -1255,9 +1364,7 @@ pub fn add_task_in(
         None => format!("state={}", t.state),
     };
     write_event(tx, actor, id, "created", None, Some(t.title), Some(&body))?;
-    if let Some(o) = &f.owner {
-        write_event(tx, actor, id, "owner", None, Some(o), None)?;
-    }
+    write_event(tx, actor, id, "owner", None, Some(&owner), None)?;
     if let Some(r) = &repos {
         write_event(tx, actor, id, "repos", None, Some(&r.join(",")), None)?;
     }
@@ -1548,7 +1655,7 @@ pub struct Changes {
     pub escalation_class: Option<String>,
     /// Link the task to a goal by name, or `none` to unlink; latest wins.
     pub goal: Option<String>,
-    /// New owner, or `none` to clear it.
+    /// New owner; a task's owner cannot be cleared (`none` is refused).
     pub owner: Option<String>,
     /// Replaces the task's repo list (an empty list is a run workspace with no
     /// repos).
@@ -1719,13 +1826,13 @@ pub fn apply_changes(
         changed |= set_uses(tx, actor, id, u)?;
     }
     if let Some(o) = &c.owner {
-        let to = (o != "none").then_some(o.as_str());
-        if let Some(o) = to {
-            validate_owner(o)?;
+        if o.is_empty() || o == "none" {
+            bail!("a task's owner is required: give a bot (bot:<name>) or a person, it cannot be cleared");
         }
-        if to != task.owner.as_deref() {
-            tx.execute("UPDATE tasks SET owner = ?1 WHERE id = ?2", params![to, id])?;
-            write_event(tx, actor, id, "owner", task.owner.as_deref(), to, None)?;
+        validate_owner(o)?;
+        if Some(o.as_str()) != task.owner.as_deref() {
+            tx.execute("UPDATE tasks SET owner = ?1 WHERE id = ?2", params![o, id])?;
+            write_event(tx, actor, id, "owner", task.owner.as_deref(), Some(o), None)?;
             changed = true;
         }
     }

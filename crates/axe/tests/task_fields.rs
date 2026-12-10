@@ -56,13 +56,13 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         "{text}"
     );
 
-    // A task without the fields: a run workspace with no repos.
-    // `--project` is an alias of `--label`.
+    // A task without the fields: a run workspace with no repos, and its
+    // creator as owner. `--project` is an alias of `--label`.
     let b = srv.ok(&["task", "add", "--project", "p", "--title", "b"]);
     let t = show(&srv, &b);
     assert_eq!(
         (t["owner"].clone(), t["repos"].clone()),
-        (Value::Null, Value::Null)
+        (json!("human"), Value::Null)
     );
     assert_eq!(t["labels"], json!(["p"]));
     assert!(t.get("project").is_none());
@@ -75,7 +75,7 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         "set",
         a.trim(),
         "--owner",
-        "none",
+        "human",
         "--no-repos",
         "--label",
         "z",
@@ -83,7 +83,7 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         "x",
     ]);
     let t = show(&srv, &a);
-    assert_eq!(t["owner"], Value::Null);
+    assert_eq!(t["owner"], "human");
     assert_eq!(t["repos"], json!([]));
     assert_eq!(t["labels"], json!(["y", "z"]));
     srv.ok(&["task", "set", b.trim(), "--owner", "alice", "--repo", "one"]);
