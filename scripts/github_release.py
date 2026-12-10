@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Create a GitHub Release for a tag and upload its assets (stdlib only).
 
-Used by .github/workflows/release.yml with the workflow's GITHUB_TOKEN. The
+Used by .github/workflows/release.yml and image.yml (a per-commit prerelease,
+--target <commit>) with the workflow's GITHUB_TOKEN. The
 release is created as a draft, assets are uploaded, then it is published, so a
 failure never leaves a published release with missing assets. An existing
 release for the tag is an error: release tags are never reused.
@@ -45,6 +46,9 @@ def main():
     p.add_argument("--tag", required=True)
     p.add_argument("--notes-file", required=True)
     p.add_argument("--prerelease", action="store_true")
+    # The commit a new tag is created at; without it GitHub uses the default
+    # branch's head. An existing tag (a pushed v* tag) ignores it.
+    p.add_argument("--target")
     p.add_argument("assets", nargs="+")
     a = p.parse_args()
     token = os.environ["GITHUB_TOKEN"]
@@ -54,13 +58,18 @@ def main():
     if status != 404:
         sys.exit(f"release for {a.tag} already exists or lookup failed (HTTP {status}); tags are never reused")
 
-    status, rel = call("POST", base, token, body={
+    body = {
         "tag_name": a.tag,
         "name": a.tag,
         "body": Path(a.notes_file).read_text(),
         "draft": True,
         "prerelease": a.prerelease,
-    })
+    }
+    if a.target:
+        body["target_commitish"] = a.target
+    if a.prerelease:
+        body["make_latest"] = "false"
+    status, rel = call("POST", base, token, body=body)
     if status != 201:
         sys.exit(f"create release failed: HTTP {status}: {rel}")
     print(f"draft release {rel['id']} created")

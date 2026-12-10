@@ -53,7 +53,7 @@ const added = (name: string, harness: string): Rt => ({
 async function mockRuntimes(page: Page) {
   const calls: { method: string; path: string; body: unknown }[] = [];
   const list: Rt[] = [
-    { name: "claude-1", harness: "claude-code", state: "ok", healthy: true, in_use: 1, meter: "window", logins: claudeLogins, login_providers: claudeProviders },
+    { name: "claude-1", harness: "claude-code", state: "ok", healthy: true, in_use: 1, meter: "window", quota: { window: "seven_day", utilization: 0.47, resets_at: Math.floor(Date.now() / 1000) + 86400 }, logins: claudeLogins, login_providers: claudeProviders },
     {
       name: "claude-2",
       harness: "claude-code",
@@ -152,6 +152,9 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     const row = (name: string) => table.getByRole("row").filter({ hasText: name });
     await expect(table.getByRole("row")).toHaveCount(4);
     await expect(row("Claude 1")).toContainText("working");
+    // Its usage quota where the harness reports one (task 3127).
+    await expect(table.getByRole("columnheader", { name: "Quota" })).toBeVisible();
+    await expect(row("Claude 1")).toContainText(/47% of week · resets /);
     await expect(row("Claude 2")).toContainText(/failing until/);
     await expect(row("Claude 2")).toContainText("overloaded");
     await expect(row("Codex 1")).toContainText("waiting for its first login");

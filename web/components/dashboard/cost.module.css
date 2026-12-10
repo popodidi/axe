@@ -32,6 +32,8 @@
 
 .reasons {
   display: grid;
+  /* The reset zeroes list padding: keep the bullets inside the card, as in prose. */
+  padding-inline-start: var(--space-3);
   gap: var(--space-half);
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
