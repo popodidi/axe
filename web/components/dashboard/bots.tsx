@@ -421,7 +421,7 @@ export function BotPane({
           <Facts
             items={[
               { label: "Labels", value: botLabels(d.bot).join(", ") || "-" },
-              { label: "Agent", value: d.bot.agent },
+              { label: "Runtime", value: d.bot.agent },
               { label: "Live run", value: d.bot.live_run ? `#${d.bot.live_run}` : "Idle" },
               { label: "Next wake", value: `${wakeTitle(d.bot)} · ${d.bot.queued} queued` },
               {

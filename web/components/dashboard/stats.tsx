@@ -350,7 +350,7 @@ export function Stats({
             options={[
               { value: "none", label: "None" },
               { value: "label", label: "Label" },
-              { value: "agent", label: "Coding agent" },
+              { value: "agent", label: "Runtime" },
               { value: "type", label: "Task type" },
             ]}
           />
@@ -583,7 +583,7 @@ export function Stats({
               title="By label (a task counts under each of its labels)"
               groups={s.labels}
             />
-            <Comparison title="By coding agent" groups={s.agents} />
+            <Comparison title="By runtime (no-run tasks by how they closed)" groups={s.agents} />
           </>
         ))}
     </div>

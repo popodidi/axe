@@ -115,7 +115,7 @@ export const costSections: { title: string; groups: CostGroup[] }[] = [
   {
     title: "How",
     groups: [
-      { key: "agent", title: "Agent" },
+      { key: "agent", title: "Runtime" },
       { key: "model", title: "Model" },
       { key: "mode", title: "Fresh or resumed" },
     ],
@@ -147,7 +147,7 @@ export const costFilters = [
   { name: "source", param: "source", label: "Source" },
   { name: "bot", param: "cost_bot", label: "Bot" },
   { name: "routine", param: "cost_routine", label: "Routine" },
-  { name: "agent", param: "agent", label: "Agent" },
+  { name: "agent", param: "agent", label: "Runtime" },
   { name: "model", param: "model", label: "Model" },
   { name: "workload", param: "workload", label: "Workload" },
 ] as const;

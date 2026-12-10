@@ -113,7 +113,7 @@ function RunCard({
       <div id={detailsId} hidden={!expanded} className={styles.details}>
         <p className={styles.result}>{activity}</p>
         <div className={styles.metadata}>
-          <Tag>{r.agent || "Unknown agent"}</Tag>
+          <Tag>{r.agent || "Unknown runtime"}</Tag>
           <Tag>{r.mode || "Unknown mode"}</Tag>
           {r.ended_at && <Tag mono>exit {r.exit_code ?? "?"}</Tag>}
         </div>
