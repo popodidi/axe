@@ -20,7 +20,7 @@ export type RuntimeReport = {
   meter?: string;
   out_of_credit?: boolean;
   spend_7d?: number;
-  quota?: { window?: string | null; utilization?: number | null } | null;
+  quota?: { window?: string | null; utilization?: number | null; resets_at?: number | null } | null;
   providers?: { id: string; state: string }[];
   /** Why its CLI is not installed (`not_installed`). */
   install?: string | null;
@@ -110,6 +110,16 @@ export function meterText(r: RuntimeReport): string {
   if (meter === "window" && healthy && r.quota?.window?.startsWith("seven_day") && typeof u === "number")
     return `${Math.round(u * 100)}% of week`;
   return "–";
+}
+
+/**
+ * A runtime's usage quota for the Runtimes section: its meter with when the
+ * window resets (`47% of week · resets …`), `–` when its harness reports none.
+ */
+export function quotaText(r: RuntimeReport, at: (unixSeconds: number) => string): string {
+  const m = meterText(r);
+  const reset = r.quota?.resets_at;
+  return m.endsWith("of week") && reset ? `${m} · resets ${at(reset)}` : m;
 }
 
 /** The rows of the view: runtimes waiting for their first login are not runtimes yet. */
@@ -202,6 +212,7 @@ export function managedRows(v: RuntimesView, at = (t: number) => localDateTime(t
     state: r.pending ? "waiting for its first login" : stateText(r, at),
     attention: r.pending || stateText(r, at) !== "working",
     error: lastError(r, at),
+    quota: quotaText(r, at),
     running: r.in_use ?? 0,
     actions: runtimeActions(r, managed),
   }));

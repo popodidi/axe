@@ -128,6 +128,18 @@ test("shows every breakdown from one request and labels the estimate", async ({
   await expect(page.getByRole("region", { name: "Unknown runs" })).toContainText(
     "no result event",
   );
+  // Bullets sit inside the card's padding, not in its gutter (task 3127).
+  const unknown = page.getByRole("region", { name: "Unknown runs" });
+  const [card, item] = await Promise.all([
+    unknown.boundingBox(),
+    unknown.locator("ul").evaluate((ul) => ({
+      text: (ul.firstElementChild as HTMLElement).getBoundingClientRect().left,
+      pad: parseFloat(getComputedStyle(ul.parentElement!).paddingLeft),
+    })),
+  ]);
+  // The marker hangs left of the text, so the text starts a gutter's width
+  // past the card's own padding.
+  expect(item.text - card!.x).toBeGreaterThanOrEqual(item.pad + 16);
   expect(requests).toHaveLength(1);
   await openView(page, "Tasks");
   await openView(page, "Cost");

@@ -5,6 +5,7 @@ import {
   lastError,
   managedRows,
   meterText,
+  quotaText,
   methodLabel,
   money,
   providerLabel,
@@ -141,7 +142,16 @@ describe("runtimes view", () => {
       ["Pi 1", "waiting for its first login", null],
     ]);
     expect(rows.map((r) => r.tool)).toEqual(["Codex", "Claude", "Claude", "Pi"]);
+    expect(rows.map((r) => r.quota)).toEqual(["–", "–", "–", "–"]);
     expect(lastError(rt({ state: "ok", last_failure: { class: "overloaded", at: 7 } }), at)).toBe(null);
+  });
+
+  it("shows the quota with its reset where the harness reports one", () => {
+    const week = { window: "seven_day", utilization: 0.47, resets_at: 9 };
+    expect(quotaText(rt({ meter: "window", quota: week }), at)).toBe("47% of week · resets t9");
+    expect(quotaText(rt({ meter: "window", quota: { ...week, resets_at: null } }), at)).toBe("47% of week");
+    expect(quotaText(rt({ meter: "spend", spend_7d: 1.2, quota: week }), at)).toBe("$1.20 this week");
+    expect(quotaText(rt({ name: "codex-1", harness: "codex", meter: "none" }), at)).toBe("–");
   });
 
   it("takes only a sealed reply to the open form", () => {

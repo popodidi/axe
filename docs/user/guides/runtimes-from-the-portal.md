@@ -9,8 +9,10 @@ Paths in `crates/axe-server/src/` or `web/` unless noted.
 older `/runtimes` links land there; `components/dashboard/runtimes.tsx`)
 lists every runtime the node reports: its tool, state (working, not logged
 in, waiting for its first login, needs login, out until a time, out of
-credit, failing, CLI not installed, installing CLI), last error and live
-runs, and offers the actions Telegram's `/runtimes` offers
+credit, failing, CLI not installed, installing CLI), quota where its
+harness reports one (Claude: the share of its weekly window used and when
+it resets, `47% of week · resets …`; a spend-metered runtime: its spend
+this week; others `–`), last error and live runs, and offers the actions Telegram's `/runtimes` offers
 ([runtimes from Telegram](runtimes-from-telegram.md)):
 
 - *Add*: pick the tool (Claude, Codex, Antigravity, OpenCode or Pi: every
