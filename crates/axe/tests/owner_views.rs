@@ -6,6 +6,7 @@ use axe::db::{self, Actor, Changes, NewTask};
 use axe::owner_views::{self, COST_DAYS};
 use axe::usage::{self, Parsed, Totals};
 use rusqlite::{params, Connection};
+use serde_json::{json, Value};
 
 const WEB: &str = "http://axe.example/";
 const DAY: i64 = 86_400;
@@ -460,7 +461,7 @@ fn status_is_a_headline_wakes_and_sorted_schedules() {
     let now = MON; // 08:00 in Taipei
                    // Not the creation wake (at the real time).
     c.execute("DELETE FROM bot_wakes", []).unwrap();
-    let out = owner_views::status(&c, "a", now).unwrap();
+    let out = owner_views::status(&c, "a", now, &Value::Null).unwrap();
     assert_eq!(
         out,
         "<b>a · active</b> · idle\nNo wakes queued · no runs yet"
@@ -490,7 +491,7 @@ fn status_is_a_headline_wakes_and_sorted_schedules() {
         params![ts(now - 55 * 60)],
     )
     .unwrap();
-    let out = owner_views::status(&c, "a", now).unwrap();
+    let out = owner_views::status(&c, "a", now, &Value::Null).unwrap();
     assert_eq!(
         out,
         "<b>a · active</b> · idle\n\
@@ -506,7 +507,7 @@ fn status_is_a_headline_wakes_and_sorted_schedules() {
         !out.contains("Z ") && !out.contains("T0"),
         "no RFC3339: {out}"
     );
-    assert!(owner_views::status(&c, "b", now)
+    assert!(owner_views::status(&c, "b", now, &Value::Null)
         .unwrap()
         .find("Schedules")
         .is_none());
@@ -524,7 +525,7 @@ fn status_shows_the_live_run_and_attention() {
         params![ts(now - 4 * 60)],
     )
     .unwrap();
-    let out = owner_views::status(&c, "a", now).unwrap();
+    let out = owner_views::status(&c, "a", now, &Value::Null).unwrap();
     assert!(
         out.starts_with("<b>a · active</b> · running: reading &lt;PR&gt; 12, 4m\n"),
         "{out}"
@@ -536,7 +537,7 @@ fn status_shows_the_live_run_and_attention() {
         params![bot::FAILURES_PAUSE],
     )
     .unwrap();
-    let out = owner_views::status(&c, "a", now).unwrap();
+    let out = owner_views::status(&c, "a", now, &Value::Null).unwrap();
     assert_eq!(
         out,
         format!(
@@ -545,6 +546,75 @@ fn status_shows_the_live_run_and_attention() {
              No wakes queued · last run 07:59 (1m ago)",
             bot::FAILURES_PAUSE
         )
+    );
+}
+
+/// A wake the bot's limited primary runtime holds reads "held until"
+/// the limit's end, not "due now" (task 3126); a healthy backup or a
+/// lapsed limit leaves it due.
+#[test]
+fn status_shows_a_wake_held_by_a_limited_runtime() {
+    let (_d, mut c) = setup();
+    let now = MON; // 08:00 in Taipei
+    c.execute("DELETE FROM bot_wakes", []).unwrap();
+    // Due an hour ago, while the primary is limited for two days.
+    bot::add_wake(&mut c, &human(), "a", now - 3600, "x", None, now - 7200).unwrap();
+    let rt = |name: &str, state: &str, until: Option<i64>, healthy: bool| {
+        json!({"name": name, "agent": name, "state": state, "until": until,
+               "healthy": healthy, "out_of_credit": false})
+    };
+    let view = |l: Vec<Value>| json!({"runtimes": l});
+    let wakes = |c: &Connection, v: &Value| {
+        let out = owner_views::status(c, "a", now, v).unwrap();
+        out.lines().nth(1).unwrap().to_string()
+    };
+    let limited = view(vec![rt(
+        "fake",
+        "limited",
+        Some(now + 2 * DAY + 3600),
+        false,
+    )]);
+    assert_eq!(
+        wakes(&c, &limited),
+        "Wake held until Wed 09:00 (in 2d) (runtime limited) · no runs yet"
+    );
+    // Out of credit: limited with no end.
+    let mut credit = rt("fake", "limited", None, false);
+    credit["out_of_credit"] = json!(true);
+    assert_eq!(
+        wakes(&c, &view(vec![credit])),
+        "Wake held (runtime out of credit) · no runs yet"
+    );
+    // No runtime view (outside a server), a working runtime, or a limit
+    // already past: due now, as before.
+    assert_eq!(wakes(&c, &Value::Null), "Wake due now · no runs yet");
+    assert_eq!(
+        wakes(&c, &view(vec![rt("fake", "ok", None, true)])),
+        "Wake due now · no runs yet"
+    );
+    assert_eq!(
+        wakes(
+            &c,
+            &view(vec![rt("fake", "limited", Some(now - 60), false)])
+        ),
+        "Wake due now · no runs yet"
+    );
+    // A healthy backup takes the run.
+    c.execute("UPDATE bots SET backup='spare' WHERE name='a'", [])
+        .unwrap();
+    let both = view(vec![
+        rt("fake", "limited", Some(now + 2 * DAY), false),
+        rt("spare", "ok", None, true),
+    ]);
+    assert_eq!(wakes(&c, &both), "Wake due now · no runs yet");
+    // A wake due after the limit ends is not held.
+    c.execute("UPDATE bots SET backup=NULL WHERE name='a'", [])
+        .unwrap();
+    c.execute("DELETE FROM bot_wakes", []).unwrap();
+    bot::add_wake(&mut c, &human(), "a", now + 3 * DAY, "y", None, now).unwrap();
+    assert_eq!(
+        wakes(&c, &limited),
+        "Next wake Thu 08:00 (in 3d) · no runs yet"
     );
 }
 

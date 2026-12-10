@@ -341,6 +341,20 @@ pub fn nearly_out_window(q: &Value, alerted: Option<i64>) -> Option<i64> {
     (used >= crate::routing::NEARLY_OUT && alerted != Some(window)).then_some(window)
 }
 
+/// The reset (Unix seconds) of quota report `q` while it holds its runtime:
+/// its status is `rejected` and its reset is after `now`. A run would be
+/// refused until then, so the runtime is limited before one fails
+/// ([`Registry::tick`]).
+pub fn quota_hold(q: &Value, now: i64) -> Option<i64> {
+    if q["status"] != "rejected" {
+        return None;
+    }
+    // Seconds in the stream; accept milliseconds too.
+    let t = q["resets_at"].as_i64()?;
+    let t = if t > 100_000_000_000 { t / 1000 } else { t };
+    (t > now).then_some(t)
+}
+
 fn unix_now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
@@ -1954,6 +1968,17 @@ impl Registry {
             rt.health.state = OK.into();
             rt.health.until = None;
             rt.health.alerted = None;
+            // A rejected quota report would limit it again at the next tick:
+            // the owner's retry outranks it until a run reports anew.
+            if rt
+                .health
+                .quota
+                .as_ref()
+                .and_then(|q| quota_hold(q, unix_now()))
+                .is_some()
+            {
+                rt.health.quota = None;
+            }
         }
         for p in stuck {
             rt.health.providers.insert(p, OK.into());
@@ -1986,8 +2011,12 @@ impl Registry {
             }
         }
         // Nearly out is a subscription window's: a runtime billed per use
-        // gets no such card (#6261).
-        if rt.health.state != OK || rt.meter() != crate::harness::Meter::Window {
+        // gets no such card (#6261). A rejected report gets the limited
+        // card instead ([`Registry::tick`]).
+        if rt.health.state != OK
+            || rt.meter() != crate::harness::Meter::Window
+            || quota_hold(&quota, unix_now()).is_some()
+        {
             return None;
         }
         let window = nearly_out_window(&quota, alerted)?;
@@ -2024,6 +2053,38 @@ impl Registry {
         for (name, harness) in abandoned {
             let why = "no login was finished in time".to_string();
             alerts.extend(self.remove_added(&name, &harness, ADD_REMOVED, why));
+        }
+        // A working runtime whose latest quota report is rejected is limited
+        // until its reset: the next run would fail on it (task 3126).
+        for rt in &mut self.runtimes {
+            let Some(until) = rt.health.quota.as_ref().and_then(|q| quota_hold(q, now)) else {
+                continue;
+            };
+            if rt.disabled || rt.health.state != OK {
+                continue;
+            }
+            let window = rt.health.quota.as_ref().and_then(|q| q["window"].as_str());
+            let message = match window {
+                Some(w) => format!("quota report: rejected ({w} window)"),
+                None => "quota report: rejected".to_string(),
+            };
+            rt.health.state = LIMITED.into();
+            rt.health.until = Some(until);
+            if rt.health.alerted.as_deref() != Some(LIMITED) {
+                alerts.push(Alert {
+                    runtime: rt.name.clone(),
+                    harness: rt.harness.clone(),
+                    state: LIMITED.into(),
+                    class: QUOTA_EXHAUSTED.into(),
+                    message,
+                    until: Some(until),
+                    quota: None,
+                    provider: None,
+                });
+            }
+            if let Err(e) = rt.save() {
+                eprintln!("axe node: runtime {}: {e:#}", rt.name);
+            }
         }
         for rt in &mut self.runtimes {
             if matches!(rt.health.state.as_str(), LIMITED | DEGRADED)
@@ -2702,6 +2763,57 @@ pub fn resolve_listed<'a>(list: &'a [Value], name: &str) -> Option<&'a Value> {
         .or_else(|| own().next())
         .or_else(|| of().find(|r| r["healthy"] == true))
         .or_else(|| of().next())
+}
+
+/// Why and until when bot wakes are held ([`wake_hold`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WakeHold {
+    /// Unix seconds; `None`: no end (out of credit, it waits for a check).
+    pub until: Option<i64>,
+    /// `runtime limited` or `runtime out of credit`.
+    pub why: &'static str,
+}
+
+impl WakeHold {
+    /// `{"until": <RFC 3339 or null>, "why": ...}` for the API.
+    pub fn to_json(&self) -> Value {
+        json!({"until": self.until.map(crate::bot::ts), "why": self.why})
+    }
+}
+
+/// The hold on a bot's wakes at `now`: its primary runtime (`primary`, a
+/// bot's `agent`; empty is the default agent) is limited in `list` (a
+/// [`view`]'s runtimes, as [`resolve_listed`] finds it) and no healthy
+/// backup takes its runs. `None`: nothing holds them.
+pub fn wake_hold(
+    list: &[Value],
+    primary: &str,
+    backup: Option<&str>,
+    now: i64,
+) -> Option<WakeHold> {
+    let primary = match primary.trim() {
+        "" => crate::harness::DEFAULT_AGENT,
+        p => p,
+    };
+    let rt = resolve_listed(list, primary)?;
+    if rt["state"] != LIMITED {
+        return None;
+    }
+    let until = rt["until"].as_i64();
+    if until.is_some_and(|u| u <= now) {
+        return None;
+    }
+    if backup
+        .and_then(|b| resolve_listed(list, b))
+        .is_some_and(|b| b["healthy"] == true)
+    {
+        return None;
+    }
+    let why = match rt["out_of_credit"] == true || until.is_none() {
+        true => "runtime out of credit",
+        false => "runtime limited",
+    };
+    Some(WakeHold { until, why })
 }
 
 /// Adds each runtime's `uses` to a [`view`]: `primary of <bots>` and
@@ -3900,6 +4012,84 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         assert_eq!(nearly_out_window(&week(0.8, w1), None), Some(w1));
         assert_eq!(nearly_out_window(&week(0.8, w1), Some(w1)), None);
         assert_eq!(nearly_out_window(&week(0.8, w2), Some(w1)), Some(w2));
+    }
+
+    /// A rejected quota report with a future reset limits a working runtime
+    /// until that reset at the next tick, before any run fails on it (task
+    /// 3126): one limited card, then ok again once the reset passes. An
+    /// allowed or past report leaves it ok; a retry outranks the report.
+    #[test]
+    fn a_rejected_quota_report_limits_the_runtime_until_its_reset() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("runtimes/claude-1");
+        let (cfg, _) = registry(tmp.path());
+        let now = unix_now();
+        let reset = now + 2 * 86_400;
+        let report = |status: &str, at: i64| json!({"status": status, "window": "seven_day", "utilization": 1.0, "resets_at": at});
+        // As a pilot's state.json had it: ok, with a rejected report.
+        let state = json!({"state": "ok", "quota": report("rejected", reset)});
+        std::fs::write(dir.join("state.json"), state.to_string()).unwrap();
+        let mut reg = Registry::load(&cfg).unwrap();
+        assert_eq!(reg.get("claude-1").unwrap().state(now), OK);
+        let alerts = reg.tick(now);
+        let a = alerts
+            .iter()
+            .find(|a| a.runtime == "claude-1")
+            .expect("a limited card");
+        assert_eq!(
+            (a.state.as_str(), a.class.as_str(), a.until),
+            (LIMITED, QUOTA_EXHAUSTED, Some(reset))
+        );
+        assert!(a.message.contains("seven_day"), "{}", a.message);
+        let rt = reg.get("claude-1").unwrap();
+        assert_eq!((rt.state(now), rt.health.until), (LIMITED, Some(reset)));
+        assert!(!rt.healthy(now));
+        let hb = reg.heartbeat(|_| 0, now);
+        let listed = hb["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "claude-1")
+            .unwrap();
+        assert_eq!(
+            (&listed["state"], &listed["until"]),
+            (&json!(LIMITED), &json!(reset))
+        );
+        let saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("state.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            (&saved["state"], &saved["until"]),
+            (&json!(LIMITED), &json!(reset))
+        );
+        // Once the card went out, no second one while it holds.
+        reg.alerted("claude-1", LIMITED);
+        assert!(reg.tick(now + 60).iter().all(|a| a.runtime != "claude-1"));
+        // The reset passes: ok again, and the stale report holds nothing.
+        reg.tick(reset);
+        assert_eq!(reg.get("claude-1").unwrap().state(reset), OK);
+        reg.tick(reset + 1);
+        assert_eq!(reg.get("claude-1").unwrap().state(reset + 1), OK);
+        // An allowed report never limits it; a rejected one in milliseconds does.
+        reg.set_quota("claude-1", report("allowed", now + 86_400));
+        reg.tick(now);
+        assert_eq!(reg.get("claude-1").unwrap().state(now), OK);
+        assert_eq!(
+            reg.set_quota("claude-1", report("rejected", reset * 1000)),
+            None,
+            "no nearly-out card for a rejected report"
+        );
+        reg.tick(now);
+        assert_eq!(reg.get("claude-1").unwrap().health.until, Some(reset));
+        // The owner's retry clears it, and the report does not limit it again.
+        reg.retry("claude-1").unwrap();
+        reg.tick(now);
+        assert_eq!(reg.get("claude-1").unwrap().state(now), OK);
+        // The pure rule.
+        assert_eq!(quota_hold(&report("rejected", reset), now), Some(reset));
+        assert_eq!(quota_hold(&report("rejected", now), now), None);
+        assert_eq!(quota_hold(&report("allowed", reset), now), None);
+        assert_eq!(quota_hold(&json!({"status": "rejected"}), now), None);
     }
 
     /// `retry` forces a limited or degraded runtime back to ok, in memory and

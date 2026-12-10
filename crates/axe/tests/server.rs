@@ -1663,3 +1663,60 @@ fn owner_views_are_served_by_the_api() {
     let r = s.request("/api/views/nope?bot=cos").call();
     assert!(r.is_err(), "an unknown view is refused");
 }
+
+/// A bot whose primary runtime the node reports limited shows its due wake
+/// held until the limit ends, in `/status` and in the portal's bot reads
+/// (`wake_hold`), not due now (task 3126).
+#[test]
+fn a_wake_held_by_a_limited_runtime_is_shown_held() {
+    let d = tempfile::tempdir().unwrap();
+    let s = Server::start(d.path());
+    let f = d.path().join("bot.json");
+    std::fs::write(&f, r#"{"name":"cos","agent":"claude"}"#).unwrap();
+    s.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
+    // Its creation wake is due now.
+    let post = |path: &str, body: Value| -> Value {
+        ureq::post(&format!("{}{path}", s.url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .send_json(body)
+            .unwrap()
+            .into_json()
+            .unwrap()
+    };
+    let reg = post(
+        "/api/dispatcher/register",
+        serde_json::json!({"id":"d1","generation":""}),
+    );
+    let until = axe::remote::epoch() + 2 * 86_400;
+    let report = |state: &str, until: Option<i64>| {
+        let list = serde_json::json!([{"name":"claude-1","harness":"claude-code","agent":"claude",
+            "default_login":true,"state":state,"healthy":state == "ok","until":until,
+            "out_of_credit":false,"quota":null,"in_use":0}]);
+        post(
+            "/api/dispatcher/admission",
+            serde_json::json!({"id":"d1","generation":reg["generation"],
+                "admission":{"runtimes":{"managed":true,"list":list}}}),
+        );
+    };
+    report("limited", Some(until));
+    let text = s.get("/api/views/status?bot=cos")["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        text.contains("Wake held until ") && text.contains("(runtime limited)"),
+        "{text}"
+    );
+    assert!(!text.contains("Wake due now"), "{text}");
+    let hold = serde_json::json!({"until": axe::bot::ts(until), "why": "runtime limited"});
+    assert_eq!(s.get("/api/bots")[0]["wake_hold"], hold);
+    assert_eq!(s.get("/api/bots/cos")["wake_hold"], hold);
+    // Working again: due now, and no hold.
+    report("ok", None);
+    let text = s.get("/api/views/status?bot=cos")["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(text.contains("Wake due now"), "{text}");
+    assert_eq!(s.get("/api/bots")[0]["wake_hold"], Value::Null);
+}

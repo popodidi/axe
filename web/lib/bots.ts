@@ -14,6 +14,8 @@ export type BotSummary = {
   failures: number;
   live_run: number | null;
   next_wake: string | null;
+  /** Wakes held by the bot's limited primary runtime (`runtime::wake_hold`); absent from older servers. */
+  wake_hold?: WakeHold | null;
   queued: number;
   last_run_end: string | null;
   /** The bot's Telegram channel for the list badge; absent from older servers. */
@@ -114,6 +116,14 @@ export function poolSummary(a: Admission | null) {
   return `Bot slots ${slots(p.bots)}${auto} · Task slots ${slots(p.tasks)}`;
 }
 /** Why new bot runs are held (the resource floor), or null when they start. */
+/** Why a bot's wakes wait: `until` null is no end (out of credit). */
+export type WakeHold = { until: string | null; why: string };
+/** The wake a hold delays: due before the hold ends, so it waits (task 3126). */
+export function heldWake(b: Pick<BotSummary, "next_wake" | "wake_hold">): WakeHold | null {
+  const h = b.wake_hold;
+  if (!h || !b.next_wake) return null;
+  return !h.until || Date.parse(b.next_wake) < Date.parse(h.until) ? h : null;
+}
 export function botHold(a: Admission | null) {
   return a?.bots_admitting === false ? a.bots_reason || "unknown" : null;
 }
