@@ -662,8 +662,9 @@ version: string,
  */
 commit: string | null, 
 /**
- * The GitHub release this build is published as: `v<tag>` for a release
- * build, else `sha-<commit>` (`build.rs`).
+ * What this build is published as: `v<tag>` for a release build (its
+ * GitHub release), else `sha-<commit>` (the image
+ * `ghcr.io/popodidi/axe:sha-<commit>`; `build.rs`).
  */
 artifact: string, };
 
