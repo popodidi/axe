@@ -359,7 +359,7 @@ export function Stats({
             options={[
               { value: "none", label: "None" },
               { value: "owner", label: "Owner" },
-              { value: "agent", label: "Coding agent" },
+              { value: "agent", label: "Runtime" },
               { value: "type", label: "Task type" },
             ]}
           />
@@ -591,7 +591,7 @@ export function Stats({
             />
             <Comparison title="By task type" groups={s.taskTypes} />
             <Comparison title="By owner" groups={s.owners} />
-            <Comparison title="By coding agent" groups={s.agents} />
+            <Comparison title="By runtime (no-run tasks by how they closed)" groups={s.agents} />
           </>
         ))}
     </div>

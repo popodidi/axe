@@ -59,7 +59,7 @@ counts toward the bot's open tunnels.
 ## In the web portal
 
 The portal's Tunnels view (next to Services, `/tunnels`, keyboard `g l`)
-lists every open tunnel, read-only: its owner, link, target and node, when it
+lists every open tunnel, read-only, searchable and filtered by owner: its owner, link, target and node, when it
 closes ("with service" for a service's tunnel), its requests over the last
 day with the latest one, and its bytes. Selecting one opens it beside the
 list (`/tunnels/<id>`) with its address, owner, target, host header, who

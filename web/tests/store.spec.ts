@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page, type Route } from "@playwright/test";
-import { mockDesk } from "./fixtures";
+import { choose, mockDesk } from "./fixtures";
 
 // Synthetic store fixtures: signed links, a read session, blob refs and docs.
 const sha = (c: string) => c.repeat(64);
@@ -375,6 +375,21 @@ test("the store page lists, searches and opens blobs and docs", async ({ page })
   await expect(stats).toContainText("other 70 MiB");
   await expect(stats).toContainText("2.0 KiB no task event links");
   await expect(stats.getByText("Docs", { exact: true })).toBeVisible();
+  // Settings' title section with the search and kind filter, then the stats
+  // row, then the list (task 3127).
+  const header = page.getByRole("region", { name: "View header" });
+  await expect(header.getByRole("heading", { level: 1, name: "Store" })).toBeVisible();
+  await expect(header.getByLabel("Search blobs")).toBeVisible();
+  const [h, st, list] = await Promise.all(
+    [header, stats, page.getByRole("region", { name: "Store", exact: true })].map((l) => l.boundingBox()),
+  );
+  expect(h!.y + h!.height).toBeLessThanOrEqual(st!.y);
+  expect(st!.y + st!.height).toBeLessThanOrEqual(list!.y);
+  await expect(page.getByRole("region", { name: "Store", exact: true })).toContainText("3 of 3 blobs");
+  await page.screenshot({ path: test.info().outputPath("store-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.screenshot({ path: test.info().outputPath("store-phone.png"), fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 1000 });
   // Newest first.
   await expect(blobsTable.locator("tbody tr").first()).toContainText("dufs-artifact-map.tsv");
   await page.getByLabel("Search blobs").fill("#1241");
@@ -408,7 +423,7 @@ test("the store page lists, searches and opens blobs and docs", async ({ page })
   await pane.getByRole("button", { name: "Close" }).click();
   await expect(page.locator("[data-store-viewer]")).toHaveCount(0);
 
-  await page.getByRole("tab", { name: "docs" }).click();
+  await choose(page.getByLabel("kind", { exact: true }), "docs");
   const tree = page.getByRole("list", { name: "Docs" });
   await page.getByLabel("Search docs").fill("label:harvis");
   // A search opens every folder holding a match.
@@ -430,7 +445,7 @@ test("the store page lists, searches and opens blobs and docs", async ({ page })
     "/d/harvis/docs/reference/brand-guide.md?server=http%3A%2F%2Faxe.test",
   );
   // A linked task opens from its blob.
-  await page.getByRole("tab", { name: "blobs" }).click();
+  await choose(page.getByLabel("kind", { exact: true }), "blobs");
   await page.getByLabel("Search blobs").fill("");
   await blobsTable.getByRole("button", { name: "#3" }).click();
   await expect(page).toHaveURL(/task=3/);

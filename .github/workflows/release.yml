@@ -1,7 +1,7 @@
 name: release
 run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v') && ' (dry run)' || '' }}
 
-# A `vX.Y.Z[-pre]` tag publishes, from one Docker build on the self-hosted CI VM:
+# A `vX.Y.Z[-pre]` tag publishes, from one Docker build on a GitHub-hosted runner:
 # - image ghcr.io/popodidi/axe:<tag> (its digest is in the release notes)
 # - axe-<tag>-linux-x86_64.tar.gz: the image's `axe` binary (dashboard embedded)
 # - axe-<tag>-macos-aarch64.tar.gz: a macOS arm64 `axe` (dashboard embedded),
@@ -23,9 +23,9 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 #
 # Pushing a `release-dry-run/<name>` branch is a dry run of the same path at
 # that commit: the gate, the image build and its smoke test, and the assets,
-# with nothing pushed or published. Delete the branch afterwards. (A branch
-# push rather than workflow_dispatch: the CI VM schedules only push and
-# pull_request events for this public repository.)
+# with nothing pushed or published. Delete the branch afterwards.
+#
+# Every main commit also gets its own image, sha-<commit>, from image.yml.
 on:
   push:
     tags: ["v*"]
@@ -38,8 +38,6 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-# Build parallelism (CARGO_BUILD_JOBS, MAKEFLAGS) comes from the self-hosted CI
-# runner's environment, sized to its guest VM.
 env:
   CARGO_TERM_COLOR: never
 
@@ -110,7 +108,7 @@ jobs:
 
   release:
     needs: [gate, macos]
-    runs-on: [self-hosted, hlab-ci]
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
       contents: write
@@ -155,10 +153,12 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
           REGISTRY_USER: ${{ github.actor }}
         run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
+      # A docker-container builder: its metadata file records the pushed
+      # manifest digest, and a dry run still loads into the local daemon.
+      - uses: docker/setup-buildx-action@v3
       - name: Build and push the image
         # Single-platform manifest (no attestation index) so the recorded digest
-        # is the one kubelet reports as the pod imageID. BUILDX_BUILDER is the
-        # runner's parallelism-limited builder.
+        # is the one kubelet reports as the pod imageID.
         run: |
           set -euo pipefail
           # A dry run loads the image into the local daemon instead of pushing.
@@ -166,7 +166,7 @@ jobs:
           docker buildx build . \
             --platform linux/amd64 --provenance=false --sbom=false \
             --build-arg "GIT_COMMIT=$GITHUB_SHA" \
-            --build-arg "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1}" \
+            --build-arg "CARGO_BUILD_JOBS=$(nproc)" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.version=$VERSION" \
@@ -254,8 +254,3 @@ jobs:
       - name: Remove the dry-run image
         if: always() && env.PUBLISH != 'true'
         run: docker image rm "$IMAGE:${TAG:-none}" || true
-
-      # The self-hosted PR VM is persistent: free this job's outputs (see ci.yml).
-      - name: Free the runner's disk
-        if: always()
-        run: rm -rf target "$RUNNER_TEMP/dist" "$RUNNER_TEMP/stage" "$RUNNER_TEMP/macos" && df -B1 /

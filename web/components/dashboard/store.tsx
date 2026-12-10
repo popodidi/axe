@@ -24,15 +24,16 @@ import {
   Button,
   cx,
   EmptyState,
+  Filter,
   Panel,
   PanelHead,
   Search,
   Skeleton,
   Table,
-  Tabs,
   Td,
   Th,
 } from "../ui";
+import { PageHeader } from "./page-header";
 import { BlobViewer, DocViewer, StoreUnlock } from "./store-viewer";
 import { Kpi } from "./stats";
 import kpi from "./stats.module.css";
@@ -172,43 +173,62 @@ export function Store({
         .filter((d) => matches([d.path, ...d.scopes], query)),
     [data, query],
   );
-  if (session.read === null) return <Skeleton label="Checking the store session…" lines={3} />;
+  const lede = "Files and docs agents keep: run evidence, reports and the docs attached to their runs.";
   if (!session.read)
     return (
-      <Panel aria-label="Store">
-        <PanelHead label="Store" />
-        <StoreUnlock
-          base={base}
-          reason="Blobs and docs are private reads. Unlock the store with the server's token to browse them."
-        />
-      </Panel>
-    );
-  const count = kind === "blobs" ? blobs.length : docs.length;
-  return (
-    <Panel aria-label="Store">
-      <PanelHead label="Store" />
-      {data?.stats && <StoreStatsRow stats={data.stats} />}
-      <Tabs
-        tabs={["blobs", "docs"]}
-        value={kind}
-        onChange={(t) => onChange({ kind: t === "blobs" ? null : t })}
-      />
-      <div className={styles.toolbar}>
-        <Search
-          compact
-          aria-label={`Search ${kind}`}
-          placeholder={kind === "blobs" ? "Name, sha256, type or #task" : "Path or label"}
-          value={query}
-          onChange={(e) => onChange({ q: e.target.value || null })}
-        />
-        {data && (
-          <span role="status">
-            {kind === "blobs" && count > LIMIT ? `First ${LIMIT} of ${count}` : count} of{" "}
-            {kind === "blobs" ? data.blobs.length : data.docs.length} {kind}
-            {kind === "blobs" ? " · Newest first" : ""}
-          </span>
+      <div className={kpi.desk}>
+        <PageHeader title="Store" lede={lede} />
+        {session.read === null ? (
+          <Skeleton label="Checking the store session…" lines={3} />
+        ) : (
+          <Panel aria-label="Store">
+            <StoreUnlock
+              base={base}
+              reason="Blobs and docs are private reads. Unlock the store with the server's token to browse them."
+            />
+          </Panel>
         )}
       </div>
+    );
+  const count = kind === "blobs" ? blobs.length : docs.length;
+  // The list views' pattern (PageHeader): title, then search and filters;
+  // the store's sums follow as a row of figures.
+  return (
+    <div className={kpi.desk}>
+      <PageHeader title="Store" lede={lede}>
+        <div className={styles.toolbar}>
+          <Search
+            compact
+            id="list-search"
+            aria-label={`Search ${kind}`}
+            placeholder={kind === "blobs" ? "Name, sha256, type or #task" : "Path or label"}
+            value={query}
+            onChange={(e) => onChange({ q: e.target.value || null })}
+          />
+          <Filter
+            label="kind"
+            aria-label="kind"
+            value={kind}
+            options={[
+              { value: "blobs", label: "Blobs" },
+              { value: "docs", label: "Docs" },
+            ]}
+            onChange={(t) => onChange({ kind: t === "blobs" ? null : t })}
+          />
+        </div>
+      </PageHeader>
+      {data?.stats && <StoreStatsRow stats={data.stats} />}
+      <Panel aria-label="Store">
+      <PanelHead
+        label={kind === "blobs" ? "Blobs" : "Docs"}
+        meta={
+          data
+            ? `${kind === "blobs" && count > LIMIT ? `First ${LIMIT} of ${count}` : count} of ${
+                kind === "blobs" ? data.blobs.length : data.docs.length
+              } ${kind}${kind === "blobs" ? " · Newest first" : ""}`
+            : undefined
+        }
+      />
       {error ? (
         <Alert>Unable to load the store: {error}</Alert>
       ) : !data ? (
@@ -287,6 +307,7 @@ export function Store({
         />
       )}
     </Panel>
+    </div>
   );
 }
 

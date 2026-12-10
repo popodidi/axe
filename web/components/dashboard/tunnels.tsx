@@ -143,7 +143,7 @@ export function TunnelList({
   const selected = params.get("tunnel");
   const q = (params.get("q") || "").toLowerCase();
   const all = state.rows && openTunnels(state.rows);
-  const rows = state.rows && openTunnels(state.rows, undefined, q);
+  const rows = state.rows && openTunnels(state.rows, params.get("owner") || undefined, q);
   const secs = Math.floor(now / 1000);
   return (
     <div className={styles.stack}>

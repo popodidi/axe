@@ -229,6 +229,10 @@
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--space-snug);
+}
+
+/* A list view's title section (PageHeader) above its list. */
+.pageHeader {
   margin-bottom: var(--space-2);
 }
 

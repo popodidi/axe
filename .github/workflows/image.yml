@@ -1,0 +1,125 @@
+name: image
+
+# Every push to main publishes that commit's build, linux/amd64 only:
+# - image ghcr.io/popodidi/axe:sha-<full commit>, the Dockerfile image,
+#   smoke-tested before it is pushed
+# - GitHub prerelease sha-<full commit> with axe-sha-<commit>-linux-x86_64.tar.gz
+#   (the image's `axe` binary) and its .sha256; never marked latest, so
+#   `axe upgrade` and install.sh keep to v* releases
+# Deploys by commit and nodes matching their server's commit fetch these
+# instead of building. What already exists for the commit is not rebuilt (a
+# rerun finishes a half-done publish). Only the newest KEEP sha-* prereleases
+# (and their tags) are kept. Release tags are published by release.yml.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  IMAGE: ghcr.io/popodidi/axe
+  KEEP: 30
+
+jobs:
+  image:
+    if: github.repository == 'popodidi/axe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: What is already published
+        id: have
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "REF=$IMAGE:sha-$GITHUB_SHA" >> "$GITHUB_ENV"
+          echo "TAG=sha-$GITHUB_SHA" >> "$GITHUB_ENV"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/axe/Cargo.toml", "rb"))["package"]["version"])')
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          # Anonymous: the package is public.
+          image=false; docker manifest inspect "$IMAGE:sha-$GITHUB_SHA" >/dev/null 2>&1 && image=true
+          release=false; gh release view "sha-$GITHUB_SHA" >/dev/null 2>&1 && release=true
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "sha-$GITHUB_SHA: image exists $image, release exists $release" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build
+        if: steps.have.outputs.image != 'true'
+        run: |
+          # Same build as release.yml; the revision and version labels are the
+          # ones the hlab deploy (harvis infra/axe-server/axe_sha.py) reads.
+          docker buildx build . \
+            --platform linux/amd64 --provenance=false --sbom=false \
+            --build-arg "GIT_COMMIT=$GITHUB_SHA" \
+            --build-arg "CARGO_BUILD_JOBS=$(nproc)" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION+${GITHUB_SHA:0:7}" \
+            --tag "$REF" --load
+      - name: Smoke-test the image
+        if: steps.have.outputs.image != 'true'
+        run: scripts/smoke_image.sh "$REF" "$GITHUB_SHA" "$VERSION"
+      - name: Push the image
+        if: steps.have.outputs.image != 'true'
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push --quiet "$REF"
+      - name: Publish the prerelease
+        if: steps.have.outputs.release != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ "${{ steps.have.outputs.image }}" != true ] || docker pull --quiet "$REF"
+          digest=$(docker image inspect --format '{{json .RepoDigests}}' "$REF" \
+            | python3 -c 'import json,sys; print(next(d.split("@")[1] for d in json.load(sys.stdin) if d.startswith(sys.argv[1] + "@")))' "$IMAGE")
+          dist="$RUNNER_TEMP/dist" stage="$RUNNER_TEMP/stage"
+          mkdir -p "$dist" "$stage"
+          cid=$(docker create "$REF")
+          docker cp "$cid:/usr/local/bin/axe" "$stage/axe"
+          docker rm "$cid" >/dev/null
+          test "$("$stage/axe" --version)" = "axe $VERSION (${GITHUB_SHA:0:12})"
+          cp LICENSE-MIT LICENSE-APACHE README.md "$stage/"
+          bin="axe-$TAG-linux-x86_64.tar.gz"
+          tar --sort=name --owner=0 --group=0 --numeric-owner -czf "$dist/$bin" -C "$stage" axe LICENSE-MIT LICENSE-APACHE README.md
+          (cd "$dist" && sha256sum "$bin" > "$bin.sha256")
+          {
+            echo "Build of main commit $GITHUB_SHA (axe $VERSION), not a release: \`axe upgrade\` installs v* releases only."
+            echo
+            echo '```'
+            echo "$IMAGE:$TAG@$digest"
+            cat "$dist/$bin.sha256"
+            echo '```'
+            echo
+            echo "Built by run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
+          } > "$RUNNER_TEMP/notes.md"
+          python3 scripts/github_release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" --target "$GITHUB_SHA" \
+            --prerelease --notes-file "$RUNNER_TEMP/notes.md" "$dist/$bin" "$dist/$bin.sha256"
+          echo "$IMAGE:$TAG@$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the newest ${{ env.KEEP }} sha-* prereleases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 1000 --json tagName,isPrerelease,createdAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | test("^sha-[0-9a-f]{40}$")))] | sort_by(.createdAt) | reverse | .[(env.KEEP | tonumber):] | .[].tagName' \
+            | while read -r tag; do
+                echo "deleting $tag"
+                gh release delete "$tag" --cleanup-tag --yes
+              done
