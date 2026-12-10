@@ -64,7 +64,7 @@ fn operations_are_atomic_replayable_and_fenced() {
     );
     let request = |id: &str, op: &str, body: Value| json!({"dispatcher":"one","generation":generation,"operation_id":id,"op":op,"body":body});
     // A node from before owner admission (it lists projects, then claims
-    // by one) is told to upgrade: projects are gone.
+    // by one) is told to upgrade, typed (HTTP 426): projects are gone.
     for (id, op, body) in [
         ("pending", "pending", json!({})),
         (
@@ -74,7 +74,14 @@ fn operations_are_atomic_replayable_and_fenced() {
         ),
     ] {
         let e = remote::operation(&c, &request(id, op, body)).unwrap_err();
-        assert!(format!("{e:#}").contains("upgrade axe"), "{e:#}");
+        assert_eq!(
+            e.downcast_ref::<axe::version::UpgradeRequired>(),
+            Some(&axe::version::UpgradeRequired {
+                client: 0,
+                min_protocol: 1
+            }),
+            "{e:#}"
+        );
     }
     let q = request("claim", "claim", json!({"claim":"dispatch:c","max_runs":3}));
     let a = remote::operation(&c, &q).unwrap();

@@ -631,13 +631,41 @@ export type TunnelStatsTunnel = { id: string, name: string | null, requests: Arr
 export type ServerVersion = { 
 /**
  * What `axe --version` prints: the crate version, plus the short commit
- * when the build knew it (`build.rs`).
+ * when the build knew it (`build.rs`). Same as `build.version`.
+ */
+version: string, 
+/**
+ * The whole commit the binary was built from, when known. Same as
+ * `build.commit`.
+ */
+commit: string | null, 
+/**
+ * The build, with the release a node fetches it as.
+ */
+build?: ServerBuild, 
+/**
+ * The newest protocol level the server serves ([`PROTOCOL`]).
+ */
+protocol: number, 
+/**
+ * The oldest level it serves ([`MIN_PROTOCOL`]).
+ */
+min_protocol: number, };
+
+export type ServerBuild = { 
+/**
+ * What `axe --version` prints.
  */
 version: string, 
 /**
  * The whole commit the binary was built from, when known.
  */
-commit: string | null, };
+commit: string | null, 
+/**
+ * The GitHub release this build is published as: `v<tag>` for a release
+ * build, else `sha-<commit>` (`build.rs`).
+ */
+artifact: string, };
 
 export type NodeSeries = { range: string, 
 /**

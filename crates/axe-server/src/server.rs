@@ -35,7 +35,7 @@ use crate::telegram;
 use crate::telegram::Gateway;
 use crate::tunnel;
 use crate::url::pct_decode;
-use crate::version::version;
+use crate::version::{self, UpgradeRequired, PROTOCOL, PROTOCOL_HEADER};
 
 mod channel_api;
 
@@ -138,6 +138,12 @@ struct State {
     tunnel_codes: crate::login::Codes,
     /// Reverse connections asked of the node and not dialled yet.
     tunnel_streams: Streams,
+    /// The oldest node or CLI protocol level served (`version::MIN_PROTOCOL`;
+    /// `$AXE_MIN_PROTOCOL` overrides it for rehearsals and tests).
+    min_protocol: u32,
+    /// What the node said of itself on its last `register`: id, protocol
+    /// level, build and when (`GET /api/node`).
+    node: Mutex<Option<serde_json::Value>>,
     /// Tunnelled connections in flight, per tunnel and in all.
     tunnel_slots: Slots,
 }
@@ -672,6 +678,8 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         tunnel_codes: crate::login::Codes::default(),
         tunnel_streams: Streams::default(),
         tunnel_slots: Slots::default(),
+        min_protocol: min_protocol()?,
+        node: Mutex::new(None),
     });
     {
         let st = Arc::clone(&state);
@@ -821,7 +829,79 @@ fn error(status: u16, msg: &str) -> Response {
     }
 }
 
+/// HTTP 426: the client is below the level this request needs.
+fn upgrade_required(u: &UpgradeRequired) -> Response {
+    Response {
+        status: 426,
+        body: serde_json::to_vec(&u.body()).unwrap_or_default(),
+    }
+}
+
+/// `$AXE_MIN_PROTOCOL`, else `version::MIN_PROTOCOL`: the oldest node or CLI
+/// level served. The override is for rehearsals and tests of a contract
+/// release; a release raises the constant.
+fn min_protocol() -> Result<u32> {
+    match std::env::var("AXE_MIN_PROTOCOL") {
+        Ok(v) if !v.trim().is_empty() => v
+            .trim()
+            .parse()
+            .with_context(|| format!("AXE_MIN_PROTOCOL={v}: want a non-negative integer")),
+        _ => Ok(version::MIN_PROTOCOL),
+    }
+}
+
+/// Whether a request is node or CLI work that the protocol gate applies
+/// to. Not: anything outside `/api/`; the portal (a browser sends
+/// `Sec-Fetch-Site`; the portal ships with the server, so it is never
+/// older); `/api/version` (how a client learns what to upgrade to); and the
+/// liveness operations that let an old node finish what it runs: register,
+/// heartbeats and admission reports, run log catalog and adoption, recovery
+/// and reconcile, and the run and bot-run operations of `remote::liveness`.
+fn protocol_gated(req: &Request) -> bool {
+    if req.path.first().is_none_or(|p| p != "api") || req.headers.contains_key("sec-fetch-site") {
+        return false;
+    }
+    let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
+    match path.as_slice() {
+        ["api", "version"] => false,
+        ["api", "dispatcher", "register" | "admission" | "log-catalog" | "adopt-logs" | "recovery" | "reconcile"
+        | "connect"] => false,
+        ["api", "dispatcher", "tunnel", _] => false,
+        ["api", "dispatcher", "operation"] => !req
+            .json::<serde_json::Value>()
+            .ok()
+            .and_then(|v| v["op"].as_str().map(remote::liveness))
+            .unwrap_or(false),
+        _ => true,
+    }
+}
+
+/// The 426 for a node or CLI request below `min_protocol`, or 400 for a
+/// protocol header that is not a level.
+fn protocol_gate(min_protocol: u32, req: &Request) -> Option<Response> {
+    if !protocol_gated(req) {
+        return None;
+    }
+    let Some(level) =
+        version::client_protocol(req.headers.get(PROTOCOL_HEADER).map(String::as_str))
+    else {
+        return Some(error(
+            400,
+            "invalid x-axe-protocol header: want a non-negative integer",
+        ));
+    };
+    (level < min_protocol).then(|| {
+        upgrade_required(&UpgradeRequired {
+            client: level,
+            min_protocol,
+        })
+    })
+}
+
 fn error_response(e: &anyhow::Error) -> Response {
+    if let Some(u) = e.downcast_ref::<UpgradeRequired>() {
+        return upgrade_required(u);
+    }
     let msg = format!("{e:#}");
     let status = if e.to_string() == "dispatcher lease expired" {
         503
@@ -863,6 +943,7 @@ fn reason(status: u16) -> &'static str {
         411 => "Length Required",
         413 => "Payload Too Large",
         416 => "Range Not Satisfiable",
+        426 => "Upgrade Required",
         431 => "Request Header Fields Too Large",
         501 => "Not Implemented",
         503 => "Service Unavailable",
@@ -1637,6 +1718,10 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
             )?);
         }
         return Ok(write_response(&mut w, &error(401, "unauthorized"), None)?);
+    }
+    if let Some(r) = protocol_gate(st.min_protocol, &req) {
+        observe(r.status);
+        return Ok(write_response(&mut w, &r, None)?);
     }
     if req.path.first().is_some_and(|p| p == "api") && req.path.get(1).is_some_and(|p| p == "blobs")
     {
@@ -2891,7 +2976,8 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         }
         ("DELETE", ["api", "repos", name]) => ok(200, &crate::repo::remove(&st.conn(), name)?),
         ("GET", ["healthz"]) => ok(200, &json!({ "ok": true })),
-        ("GET", ["api", "version"]) => ok(200, &version()),
+        ("GET", ["api", "version"]) => ok(200, &version::version_at(st.min_protocol)),
+        ("GET", ["api", "node"]) => ok(200, &*st.node.lock().unwrap_or_else(|e| e.into_inner())),
         ("POST", ["api", "login-links"]) => {
             #[derive(Deserialize)]
             struct B {
@@ -3355,9 +3441,29 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             &remote::reconcile(&st.conn(), &req.json::<serde_json::Value>()?)?,
         ),
         ("POST", ["api", "dispatcher", "register"]) => {
-            let mut v = remote::register(&st.conn(), &req.json::<serde_json::Value>()?)?;
-            // What the node gates its prompts on (`bot::ServerInfo`).
-            v["server"] = json!({"portal_url": st.links().portal(), "tunnels": st.tunnels_on});
+            let b: serde_json::Value = req.json()?;
+            let mut v = remote::register(&st.conn(), &b)?;
+            // The level the node speaks: its body's, else its header's (missing: 0).
+            let protocol = b["protocol"].as_u64().unwrap_or_else(|| {
+                version::client_protocol(req.headers.get(PROTOCOL_HEADER).map(String::as_str))
+                    .unwrap_or(0)
+                    .into()
+            });
+            *st.node.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({
+                "id": b["id"],
+                "protocol": protocol,
+                "build": b["build"],
+                "registered_at": db::now(),
+            }));
+            // What the node gates its prompts on, and the build and levels it
+            // checks itself against (`bot::ServerInfo`).
+            v["server"] = json!({
+                "portal_url": st.links().portal(),
+                "tunnels": st.tunnels_on,
+                "build": version::build(),
+                "protocol": PROTOCOL,
+                "min_protocol": st.min_protocol,
+            });
             ok(200, &v)
         }
         ("POST", ["api", "dispatcher", "operation"]) => ok(
@@ -6460,8 +6566,8 @@ fn connect_dispatcher(
 #[cfg(test)]
 mod tests {
     use super::{
-        byte_range, device_view, doc_redirect, origin_matches, portal_write, reason, ByteRange::*,
-        Request,
+        byte_range, device_view, doc_redirect, origin_matches, portal_write, protocol_gate, reason,
+        ByteRange::*, Request,
     };
 
     fn req(method: &str, path: &str) -> Request {
@@ -6479,6 +6585,75 @@ mod tests {
             body: vec![],
             streamed: None,
         }
+    }
+
+    /// Below `min_protocol`, work gets 426 `upgrade_required`; liveness,
+    /// `/api/version`, the portal and non-API paths are never gated; a
+    /// missing level is 0.
+    #[test]
+    fn protocol_gate_spares_liveness() {
+        let op = |op: &str| {
+            let mut r = req("POST", "/api/dispatcher/operation");
+            r.body = serde_json::to_vec(&serde_json::json!({"op": op})).unwrap();
+            r
+        };
+        let status = |min: u32, r: &Request| protocol_gate(min, r).map(|r| r.status);
+        for r in [
+            req("GET", "/api/tasks"),
+            req("POST", "/api/tasks"),
+            req("GET", "/api/bots/cos"),
+            req("POST", "/api/blobs"),
+            op("ready"),
+            op("claim"),
+            op("prepare"),
+            op("bot_claim"),
+            op("pending"),
+        ] {
+            assert_eq!(status(1, &r), Some(426), "{:?}", r.path);
+            assert_eq!(status(0, &r), None, "min 0 serves level 0: {:?}", r.path);
+            let body: serde_json::Value =
+                serde_json::from_slice(&protocol_gate(1, &r).unwrap().body).unwrap();
+            assert_eq!(body["code"], "upgrade_required");
+            assert_eq!(body["min_protocol"], 1);
+        }
+        for r in [
+            req("GET", "/api/version"),
+            req("GET", "/healthz"),
+            req("GET", "/metrics"),
+            req("GET", "/"),
+            req("POST", "/api/dispatcher/register"),
+            req("POST", "/api/dispatcher/admission"),
+            req("POST", "/api/dispatcher/log-catalog"),
+            req("POST", "/api/dispatcher/adopt-logs"),
+            req("POST", "/api/dispatcher/recovery"),
+            req("POST", "/api/dispatcher/reconcile"),
+            req("GET", "/api/dispatcher/connect"),
+            req("GET", "/api/dispatcher/tunnel/s1"),
+            op("started"),
+            op("activity"),
+            op("finish"),
+            op("drain_abort"),
+            op("release"),
+            op("block"),
+            op("bot_started"),
+            op("bot_activity"),
+            op("bot_transcript"),
+            op("bot_finish"),
+        ] {
+            assert_eq!(status(9, &r), None, "{} {:?}", r.method, r.path);
+        }
+        let mut portal = req("GET", "/api/tasks");
+        portal
+            .headers
+            .insert("sec-fetch-site".into(), "same-origin".into());
+        assert_eq!(status(9, &portal), None);
+        let mut level = req("GET", "/api/tasks");
+        level.headers.insert("x-axe-protocol".into(), "2".into());
+        assert_eq!(status(2, &level), None);
+        assert_eq!(status(3, &level), Some(426));
+        level.headers.insert("x-axe-protocol".into(), "two".into());
+        assert_eq!(status(0, &level), Some(400));
+        assert_eq!(reason(426), "Upgrade Required");
     }
 
     #[test]

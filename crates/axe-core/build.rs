@@ -5,18 +5,32 @@
 //! tree (a clone, or a `cargo install --git` checkout). A crates.io build has
 //! neither and reports the version alone. `AXE_COMMIT` is that whole commit
 //! (empty when unknown), which the server reports at `/api/version`.
-//! `version.rs` holds both; every other crate reads them from there.
+//! `AXE_ARTIFACT` is the GitHub release a node fetches this build as:
+//! `$AXE_ARTIFACT` when set (a release build sets `v<tag>`), else
+//! `sha-<commit>` (main's per-commit prereleases), else `v<version>` (a
+//! crates.io build is a release).
+//! `version.rs` holds them; every other crate reads them from there.
 use std::path::Path;
 use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=AXE_GIT_COMMIT");
+    println!("cargo:rerun-if-env-changed=AXE_ARTIFACT");
     let version = std::env::var("CARGO_PKG_VERSION").unwrap();
     let commit = std::env::var("AXE_GIT_COMMIT")
         .ok()
         .map(|c| c.trim().to_string())
         .filter(|c| !c.is_empty())
         .or_else(git_head);
+    let artifact = std::env::var("AXE_ARTIFACT")
+        .ok()
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty())
+        .unwrap_or_else(|| match &commit {
+            Some(c) => format!("sha-{c}"),
+            None => format!("v{version}"),
+        });
+    println!("cargo:rustc-env=AXE_ARTIFACT={artifact}");
     let full = match &commit {
         Some(c) => format!("{version} ({})", &c[..c.len().min(12)]),
         None => version,

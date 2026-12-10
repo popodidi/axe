@@ -379,8 +379,9 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
             finished
         }
         // Nodes before owner admission listed projects, then claimed by one;
-        // projects are gone (v35), so such a node must upgrade.
-        "pending" => bail!("this node is older than the server: upgrade axe on it"),
+        // projects are gone (v35), so such a node must upgrade: protocol 1
+        // is the first level without them.
+        "pending" => return Err(project_node()),
         "ready" => json!(db::ready_heads(&tx)?),
         "events" => json!(db::events(&tx, task()?)?),
         "task" => json!(db::get_task(&tx, task()?)?),
@@ -389,7 +390,7 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
             let pick = match b["task"].as_i64() {
                 Some(t) => db::Pick::Task(t),
                 None if b.get("project").is_some_and(|p| !p.is_null()) => {
-                    bail!("this node is older than the server: upgrade axe on it")
+                    return Err(project_node())
                 }
                 None => db::Pick::Oldest,
             };
@@ -574,6 +575,35 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
 pub use crate::task_policy::{retry_wait, QUOTA_RETRY_SECONDS};
 
 /// Operations that change nothing; they are neither journaled nor retained.
+/// Operations a node below the server's `min_protocol` may still send, so it
+/// finishes what it runs (HTTP 426 answers every other one): a run's
+/// progress, finish and drain bookkeeping, a claim given back, and the same
+/// for bot runs.
+pub fn liveness(op: &str) -> bool {
+    matches!(
+        op,
+        "started"
+            | "activity"
+            | "finish"
+            | "drain_abort"
+            | "release"
+            | "block"
+            | "bot_started"
+            | "bot_activity"
+            | "bot_transcript"
+            | "bot_finish"
+    )
+}
+
+/// The answer to a project-scheduling node (before protocol 1): upgrade.
+fn project_node() -> anyhow::Error {
+    crate::version::UpgradeRequired {
+        client: 0,
+        min_protocol: 1,
+    }
+    .into()
+}
+
 pub fn read_only(op: &str) -> bool {
     matches!(
         op,

@@ -33,3 +33,30 @@ at `GET /api/dispatcher/tunnel/<stream>` with its token (`tunnel_reverse`);
 request count and latest request) to each, and both add `service` for a
 service's tunnel. A service with `--tunnel` carries `tunnel`, `tunnel_id` and,
 while tunnels are on, `tunnel_url`.
+
+## Versions and protocol levels
+
+`GET /api/version` is open to any signed-in client and reports the server's
+`build` (`version`, the whole `commit` when known, and `artifact`, the GitHub
+release a node fetches that build as: `v<tag>` for a release, else
+`sha-<commit>`), its `protocol` level and `min_protocol`, the oldest node or
+CLI level it still serves; `version` and `commit` also stay at the top level.
+The node and the CLI send their level on every request as
+`x-axe-protocol: N` (`crates/axe-core/src/version.rs`); a request without it
+is level 0, every build from before the header. The node also sends
+`protocol` and `build` in `POST /api/dispatcher/register`, whose reply's
+`server` object carries the server's `build`, `protocol` and `min_protocol`;
+`GET /api/node` returns what the node last registered with (`id`,
+`protocol`, `build`, `registered_at`), or `null`.
+
+Below `min_protocol` a request gets HTTP 426
+`{"code": "upgrade_required", "error": "server needs protocol >= M, this client is N: run axe upgrade", "min_protocol": M, "protocol": P, "client_protocol": N, "build": {...}}`,
+and `axe` prints that error. Exempt, so an old node finishes what it runs:
+`/api/version`, the node's register, admission (heartbeat), log catalog and
+adoption, recovery, reconcile, control socket and tunnel dials, and the run
+and bot-run operations `started`, `activity`, `finish`, `drain_abort`,
+`release`, `block`, `bot_started`, `bot_activity`, `bot_transcript` and
+`bot_finish` (`protocol_gated` in `server.rs`, `remote::liveness`). The
+portal ships with the server and is never gated (a browser sends
+`Sec-Fetch-Site`). A node that still schedules by project (`pending`) gets the
+same 426. How levels move: [Development](../guides/development.md#node-and-cli-protocol).

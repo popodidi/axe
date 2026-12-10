@@ -1,0 +1,240 @@
+{
+  "min_protocol": 0,
+  "responses": {
+    "GET /api/tasks": [
+      {
+        "agent": null,
+        "claimed_by": null,
+        "created_at": "2026-12-10T02:49:56.266919705Z",
+        "deps": {
+          "blocked_by": [],
+          "blocks": []
+        },
+        "detail": "golden",
+        "id": 1,
+        "labels": [],
+        "not_before": null,
+        "owner": null,
+        "repos": null,
+        "runs": 1,
+        "state": "escalated",
+        "status": "escalated",
+        "title": "wire",
+        "updated_at": "2026-12-10T02:49:56.517300264Z",
+        "waiting_on": []
+      }
+    ],
+    "GET /api/tasks/1": {
+      "agent": null,
+      "claimed_by": null,
+      "created_at": "2026-12-10T02:49:56.266919705Z",
+      "deps": {
+        "blocked_by": [],
+        "blocks": []
+      },
+      "detail": "golden",
+      "id": 1,
+      "labels": [],
+      "not_before": null,
+      "owner": null,
+      "repos": null,
+      "runs": 1,
+      "state": "escalated",
+      "status": "escalated",
+      "title": "wire",
+      "updated_at": "2026-12-10T02:49:56.517300264Z",
+      "waiting_on": []
+    },
+    "GET /api/tasks/1/events": [
+      {
+        "actor": "human",
+        "at": "2026-12-10T02:49:56.267076213Z",
+        "body": "state=pending",
+        "from_value": null,
+        "id": 1,
+        "kind": "created",
+        "session": null,
+        "task_id": 1,
+        "to_value": "wire"
+      },
+      {
+        "actor": "dispatcher",
+        "at": "2026-12-10T02:49:56.340609299Z",
+        "body": null,
+        "from_value": "pending",
+        "id": 2,
+        "kind": "claimed",
+        "session": null,
+        "task_id": 1,
+        "to_value": "dispatch:w"
+      },
+      {
+        "actor": "dispatcher",
+        "at": "2026-12-10T02:49:56.466533832Z",
+        "body": "null",
+        "from_value": null,
+        "id": 3,
+        "kind": "run_start",
+        "session": null,
+        "task_id": 1,
+        "to_value": "dispatch:w"
+      },
+      {
+        "actor": "dispatcher",
+        "at": "2026-12-10T02:49:56.516726389Z",
+        "body": "{}",
+        "from_value": null,
+        "id": 4,
+        "kind": "run_end",
+        "session": null,
+        "task_id": 1,
+        "to_value": "dispatch:w"
+      },
+      {
+        "actor": "dispatcher",
+        "at": "2026-12-10T02:49:56.517175604Z",
+        "body": null,
+        "from_value": "in_progress",
+        "id": 5,
+        "kind": "state",
+        "session": null,
+        "task_id": 1,
+        "to_value": "escalated"
+      },
+      {
+        "actor": "dispatcher",
+        "at": "2026-12-10T02:49:56.517272467Z",
+        "body": null,
+        "from_value": null,
+        "id": 6,
+        "kind": "escalation_class",
+        "session": null,
+        "task_id": 1,
+        "to_value": "runtime"
+      },
+      {
+        "actor": "dispatcher",
+        "at": "2026-12-10T02:49:56.517288913Z",
+        "body": "blocked: wire\nresolver: ops: inspect the run log and fix the cause\nresume: axe task set 1 --state pending",
+        "from_value": null,
+        "id": 7,
+        "kind": "note",
+        "session": null,
+        "task_id": 1,
+        "to_value": null
+      }
+    ],
+    "GET /api/version": {
+      "commit": "bc8196407180858612173aac7e13cd10d49ffd95",
+      "version": "0.9.0 (bc8196407180)"
+    },
+    "log-catalog": [
+      {
+        "agent": "a",
+        "claim": "dispatch:w",
+        "current_activity": null,
+        "ended_at": "2026-12-10T02:49:56.516632286Z",
+        "exit_code": 0,
+        "id": 1,
+        "last_activity_at": null,
+        "live": false,
+        "log_path": "/wire/log",
+        "mode": "fresh",
+        "session_id": "s1",
+        "started_at": "2026-12-10T02:49:56.466450404Z",
+        "task_id": 1
+      }
+    ],
+    "op claim": {
+      "Claimed": {
+        "agent": null,
+        "claimed_by": "dispatch:w",
+        "created_at": "2026-12-10T02:49:56.266919705Z",
+        "deps": {
+          "blocked_by": [],
+          "blocks": []
+        },
+        "detail": "golden",
+        "id": 1,
+        "labels": [],
+        "not_before": null,
+        "owner": null,
+        "repos": null,
+        "runs": 1,
+        "state": "in_progress",
+        "status": "in_progress",
+        "title": "wire",
+        "updated_at": "2026-12-10T02:49:56.340455071Z",
+        "waiting_on": []
+      }
+    },
+    "op events": [
+      {
+        "actor": "human",
+        "at": "2026-12-10T02:49:56.267076213Z",
+        "body": "state=pending",
+        "from_value": null,
+        "id": 1,
+        "kind": "created",
+        "session": null,
+        "task_id": 1,
+        "to_value": "wire"
+      },
+      {
+        "actor": "dispatcher",
+        "at": "2026-12-10T02:49:56.340609299Z",
+        "body": null,
+        "from_value": "pending",
+        "id": 2,
+        "kind": "claimed",
+        "session": null,
+        "task_id": 1,
+        "to_value": "dispatch:w"
+      }
+    ],
+    "op finish": false,
+    "op prepare": 1,
+    "op ready": [
+      {
+        "id": 1,
+        "labels": [],
+        "owner": null
+      }
+    ],
+    "op runtime_layers": {
+      "bot": null,
+      "rule": null,
+      "task_agent": null,
+      "uses": null
+    },
+    "op session": null,
+    "op task": {
+      "agent": null,
+      "claimed_by": "dispatch:w",
+      "created_at": "2026-12-10T02:49:56.266919705Z",
+      "deps": {
+        "blocked_by": [],
+        "blocks": []
+      },
+      "detail": "golden",
+      "id": 1,
+      "labels": [],
+      "not_before": null,
+      "owner": null,
+      "repos": null,
+      "runs": 1,
+      "state": "in_progress",
+      "status": "in_progress",
+      "title": "wire",
+      "updated_at": "2026-12-10T02:49:56.340455071Z",
+      "waiting_on": []
+    },
+    "register": {
+      "generation": "ba4405e2-4943-4075-adab-6c278e991cdf",
+      "server": {
+        "portal_url": null,
+        "tunnels": false
+      }
+    }
+  }
+}

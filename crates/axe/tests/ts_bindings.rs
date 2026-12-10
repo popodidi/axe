@@ -50,6 +50,7 @@ fn bindings() -> String {
         tunnel::StatsPoint::decl(&cfg),
         tunnel::StatsTunnel::decl(&cfg),
         version::Version::decl(&cfg),
+        version::Build::decl(&cfg),
         node_metrics::Series::decl(&cfg),
         node_metrics::Point::decl(&cfg),
         node_metrics::Sample::decl(&cfg),

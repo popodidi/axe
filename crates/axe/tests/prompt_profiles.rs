@@ -294,11 +294,19 @@ fn register_reports_the_portal_and_tunnels() {
     let reply = register(&srv);
     assert_eq!(
         reply["server"],
-        json!({"portal_url":"http://axe.test","tunnels":true}),
+        json!({
+            "portal_url": "http://axe.test",
+            "tunnels": true,
+            "build": axe::version::build(),
+            "protocol": axe::version::PROTOCOL,
+            "min_protocol": axe::version::MIN_PROTOCOL,
+        }),
         "{reply}"
     );
     let info = ServerInfo::from_register(&reply);
     assert!(info.control_plane && info.tunnels);
+    assert_eq!(info.build, Some(axe::version::build()));
+    assert_eq!(info.protocol, axe::version::PROTOCOL);
     drop(srv);
 
     // No domain: control plane and tunnels off.
@@ -307,7 +315,13 @@ fn register_reports_the_portal_and_tunnels() {
     let reply = register(&srv);
     assert_eq!(
         reply["server"],
-        json!({"portal_url":null,"tunnels":false}),
+        json!({
+            "portal_url": null,
+            "tunnels": false,
+            "build": axe::version::build(),
+            "protocol": axe::version::PROTOCOL,
+            "min_protocol": axe::version::MIN_PROTOCOL,
+        }),
         "{reply}"
     );
     assert!(!ServerInfo::from_register(&reply).control_plane);

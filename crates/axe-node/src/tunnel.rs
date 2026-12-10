@@ -248,7 +248,9 @@ fn dial_server(
     };
     write!(
         s,
-        "GET /api/dispatcher/tunnel/{stream}{query} HTTP/1.1\r\nHost: {authority}\r\n{auth}Connection: Upgrade\r\nUpgrade: axe-tunnel\r\nContent-Length: 0\r\n\r\n"
+        "GET /api/dispatcher/tunnel/{stream}{query} HTTP/1.1\r\nHost: {authority}\r\n{auth}{header}: {protocol}\r\nConnection: Upgrade\r\nUpgrade: axe-tunnel\r\nContent-Length: 0\r\n\r\n",
+        header = crate::version::PROTOCOL_HEADER,
+        protocol = crate::version::PROTOCOL,
     )?;
     s.flush()?;
     let mut r = BufReader::new(s);
