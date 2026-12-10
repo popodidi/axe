@@ -18,7 +18,10 @@ worker on one machine. Wire names keep `dispatcher` (the event actor,
 `/api/dispatcher/*`, `dispatch:` claims, `dispatcher.key`) so an older
 server or node keeps working with a newer one. One node at a time holds a
 server-issued lease; its operations go through a journaled, replayable endpoint so a retry after an
-outage is applied once (`remote.rs`). While the server is unreachable it
+outage is applied once (`remote.rs`). Replies are kept for replay for 1 h
+(activity updates, safe to apply twice, are not kept); a resend the node sent
+more than 50 min earlier with no kept reply gets 409 and the node must
+reconcile. While the server is unreachable it
 admits nothing and keeps workers running; a node that finds unresolved
 runs refuses to start until `axe node --reconcile-note '<note>'` escalates them;
 its error names that command and says whether the server's protocol is newer

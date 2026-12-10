@@ -225,3 +225,29 @@ fn below_min_protocol_work_gets_426_and_liveness_answers() {
         .unwrap();
     assert_eq!(r.status(), 200);
 }
+
+/// A node resend older than the replay cache's guard, with no stored reply,
+/// is refused with 409 (`remote::OperationExpired`), not applied.
+#[test]
+fn an_expired_resend_gets_409() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), None);
+    let (_, reg) = send(
+        &srv,
+        "POST",
+        "/api/dispatcher/register",
+        None,
+        json!({"id":"n","generation":"","protocol":PROTOCOL}),
+    );
+    let sent = axe::remote::epoch() - axe::remote::REPLAY_GUARD_SECS - 60;
+    let (status, body) = send(
+        &srv,
+        "POST",
+        "/api/dispatcher/operation",
+        None,
+        json!({"dispatcher":"n","generation":reg["generation"],"operation_id":"o",
+            "op":"claim","body":{"claim":"dispatch:c"},"sent_at":sent}),
+    );
+    assert_eq!(status, 409, "{body}");
+    assert!(body.to_string().contains("reconcile"), "{body}");
+}

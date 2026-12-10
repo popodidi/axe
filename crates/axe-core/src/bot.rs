@@ -2004,14 +2004,6 @@ pub fn claim_ms(
         _ => None,
     };
     let mode = if session.is_some() { "resume" } else { "fresh" };
-    let previous: Option<(String, String)> = tx
-        .query_row(
-            "SELECT started_at, ended_at FROM bot_runs WHERE bot_id=?1 AND ended_at IS NOT NULL
-             ORDER BY id DESC LIMIT 1",
-            [bot_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
     tx.execute(
         "INSERT INTO bot_runs (bot_id, agent, mode, session_id, claim, dispatcher, generation, started_at)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
@@ -2034,7 +2026,40 @@ pub fn claim_ms(
          WHERE bot_id=?2 AND run_id IS NULL AND julianday(due_at)<=julianday(?3)",
         params![run, bot_id, ts_ms(now_ms)],
     )?;
-    let wakes = wakes_where(tx, "w.run_id=?1", [run])?;
+    Ok(Some(claimed_run(tx, run)?))
+}
+
+/// The claim reply of bot run `run`: what `claim_ms` answers, rebuilt from the
+/// run so a replayed `bot_claim` keeps only the run id (`remote::operation`).
+/// The bot's fields are read now; the run's agent, mode, session and wakes
+/// are the ones claimed.
+pub fn claimed_run(conn: &Connection, run: i64) -> Result<Claimed> {
+    let (bot_id, name, agent, mode, session_id): (i64, String, String, String, Option<String>) =
+        conn.query_row(
+            "SELECT r.bot_id, b.name, r.agent, r.mode, r.session_id
+             FROM bot_runs r JOIN bots b ON b.id=r.bot_id WHERE r.id=?1",
+            [run],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+    let mut b = get(conn, &name)?;
+    b.agent = agent;
+    let session = match (mode.as_str(), &b.session_agent, session_id) {
+        ("resume", Some(agent), Some(id)) => Some(Session {
+            agent: agent.clone(),
+            session_id: id,
+            resume_count: b.resume_count,
+        }),
+        _ => None,
+    };
+    let previous: Option<(String, String)> = conn
+        .query_row(
+            "SELECT started_at, ended_at FROM bot_runs WHERE bot_id=?1 AND id<?2
+             AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 1",
+            params![bot_id, run],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let wakes = wakes_where(conn, "w.run_id=?1", [run])?;
     let during_previous = match &previous {
         Some((start, end)) => wakes
             .iter()
@@ -2044,27 +2069,22 @@ pub fn claim_ms(
         None => Vec::new(),
     };
     let context_tokens = match &session {
-        Some(s) => session_context(tx, bot_id, &s.session_id)?,
+        Some(s) => session_context(conn, bot_id, &s.session_id)?,
         None => None,
     };
-    let open_cards = open_cards_for(tx, bot_id, &wakes)?;
-    let telegram = has_telegram(tx, bot_id)?;
-    // Re-read for the claim's state; the run's agent stays the picked one.
-    let mut b = get(tx, name)?;
-    if let Some(a) = agent {
-        b.agent = a.to_string();
-    }
-    Ok(Some(Claimed {
+    let open_cards = open_cards_for(conn, bot_id, &wakes)?;
+    let telegram = has_telegram(conn, bot_id)?;
+    Ok(Claimed {
         run,
         bot: b,
         wakes,
-        mode: mode.into(),
+        mode,
         session,
         during_previous,
         context_tokens,
         open_cards,
         telegram,
-    }))
+    })
 }
 
 /// Ids of a bot run's owner bot, if the run belongs to this node generation.

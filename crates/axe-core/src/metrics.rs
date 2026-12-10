@@ -533,6 +533,37 @@ impl Metrics {
                 " Per listed label a task carries ([metrics] labels); does not sum.",
             );
         }
+        let replays: i64 = conn.query_row("SELECT count(*) FROM dispatch_ops", [], |r| r.get(0))?;
+        header(
+            &mut out,
+            "replay_rows",
+            "gauge",
+            "Rows in the replay cache (dispatch_ops: node operations and CLI request ids), kept 1 h.",
+        );
+        writeln!(out, "axe_replay_rows {replays}").unwrap();
+        let pragma = |name: &str| -> Result<i64> {
+            Ok(conn.query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))?)
+        };
+        let page = pragma("page_size")?;
+        header(
+            &mut out,
+            "db_size_bytes",
+            "gauge",
+            "Size of the main database file (page count times page size).",
+        );
+        writeln!(out, "axe_db_size_bytes {}", pragma("page_count")? * page).unwrap();
+        header(
+            &mut out,
+            "db_free_bytes",
+            "gauge",
+            "Free pages inside the database file; VACUUM gives them back to the disk.",
+        );
+        writeln!(
+            out,
+            "axe_db_free_bytes {}",
+            pragma("freelist_count")? * page
+        )
+        .unwrap();
         let now = time::OffsetDateTime::now_utc().unix_timestamp() as f64;
         *self.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = (out, now);
         Ok(())

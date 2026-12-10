@@ -81,8 +81,6 @@ struct State {
     notifier: Notifier,
     stop: Arc<AtomicBool>,
     connections: AtomicUsize,
-    /// When `cli:` replay rows were last pruned (epoch seconds).
-    last_replay_prune: std::sync::atomic::AtomicI64,
     relay: remote::Relay,
     /// The node's last admission report and when it arrived.
     admission: Mutex<Option<(serde_json::Value, Instant)>>,
@@ -644,7 +642,6 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         notifier: Notifier::default(),
         stop: Arc::clone(&stop),
         connections: AtomicUsize::new(0),
-        last_replay_prune: std::sync::atomic::AtomicI64::new(0),
         relay: Mutex::new(None),
         admission: Mutex::new(None),
         pause: Mutex::new(None),
@@ -913,6 +910,7 @@ fn error_response(e: &anyhow::Error) -> Response {
         403
     } else if e.downcast_ref::<doc::Conflict>().is_some()
         || e.downcast_ref::<doc::StillAttached>().is_some()
+        || e.downcast_ref::<remote::OperationExpired>().is_some()
     {
         409
     } else if e.downcast_ref::<doc::Invalid>().is_some() {
@@ -1826,8 +1824,6 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
 
 /// Header a retrying client sets on writes; the same id on every attempt.
 const REQUEST_ID_HEADER: &str = "x-axe-request-id";
-/// How long a request id is remembered. Clients retry for about two minutes.
-const REPLAY_WINDOW_SECS: i64 = 3600;
 
 /// FNV-1a: a hash that stays stable across server builds, so a retry that
 /// spans a server upgrade still matches its original request.
@@ -1860,20 +1856,8 @@ fn replayable(st: &State, req: &Request, id: &str) -> Response {
     let path = req.path.join("/");
     let fingerprint = fnv1a(&[req.method.as_bytes(), path.as_bytes(), &query, &req.body]);
     let reserved = (|| -> Result<Option<Response>> {
-        let now = remote::epoch();
-        let last = st.last_replay_prune.load(Ordering::SeqCst);
-        let prune = now - last >= 60
-            && st
-                .last_replay_prune
-                .compare_exchange(last, now, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok();
-        let request = json!({"at": now, "fingerprint": fingerprint}).to_string();
-        let prior = remote::cli_reserve(
-            &st.conn(),
-            &key,
-            &request,
-            prune.then_some(now - REPLAY_WINDOW_SECS),
-        )?;
+        let request = json!({"at": remote::epoch(), "fingerprint": fingerprint}).to_string();
+        let prior = remote::cli_reserve(&st.conn(), &key, &request)?;
         let Some((request, response)) = prior else {
             return Ok(None);
         };
@@ -6070,10 +6054,39 @@ fn node_watch_loop(st: &State) {
     }
 }
 
+/// Expires the replay cache (`remote::expire_replays`) in batches, taking
+/// the DB lock per batch so other writers run in between. The first pass
+/// after an upgrade deletes every row kept before the cache expired.
+fn expire_replays(st: &State) {
+    const BATCH: i64 = 5000;
+    let now = remote::epoch();
+    let mut total = 0;
+    loop {
+        match remote::expire_replays(&st.conn(), now, BATCH) {
+            Ok(n) => {
+                total += n;
+                if (n as i64) < BATCH || st.stop.load(Ordering::SeqCst) {
+                    break;
+                }
+            }
+            Err(e) => {
+                axe_core::warn!("replay cache expiry: {e:#}");
+                break;
+            }
+        }
+    }
+    if total >= BATCH as usize {
+        axe_core::info!("axe server: expired {total} replay cache rows");
+    }
+}
+
 fn housekeeping_loop(st: &State) {
     let mut last_metrics = Instant::now();
     let mut last_idle: Option<Instant> = None;
     let mut last_prune: Option<Instant> = None;
+    // Not at start: rows from before the upgrade carry no time, and a node
+    // resend in flight across the restart (backoff up to 10 s) needs its row.
+    let mut next_replays = Instant::now() + Duration::from_secs(300);
     while !st.stop.load(Ordering::SeqCst) {
         let started = Instant::now();
         match routine::tick(&mut st.conn(), routine::now()) {
@@ -6106,6 +6119,10 @@ fn housekeeping_loop(st: &State) {
                 axe_core::warn!("metrics snapshot: {e:#}");
             }
             last_metrics = Instant::now();
+        }
+        if Instant::now() >= next_replays {
+            expire_replays(st);
+            next_replays = Instant::now() + Duration::from_secs(60);
         }
         let prune_every = Duration::from_secs(st.cfg.node_metrics.prune_seconds);
         if last_prune.is_none_or(|t| t.elapsed() >= prune_every) {

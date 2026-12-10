@@ -81,6 +81,11 @@ node's state and 0 for the others (all 0 until a node has connected):
 node_silent_seconds`, if shorter), `upgrading` while it reports a
 self-upgrade, `upgrade_required` when it registered below the server's
 `min_protocol` or its self-upgrade failed.
+`axe_replay_rows` counts the replay cache (node operation replies and CLI
+request ids, each kept 1 h and then deleted by the server; no setting), and
+`axe_db_size_bytes` / `axe_db_free_bytes` give the database file's size and
+its free pages; the first expiry pass runs 5 min after the server starts. Deleted rows leave free pages until a `VACUUM`, while
+`axe backup` copies stay compact.
 
 ```toml
 [metrics]

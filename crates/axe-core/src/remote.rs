@@ -103,22 +103,14 @@ pub fn adopt_logs(conn: &Connection, id: &str, generation: &str, runs: &[i64]) -
 }
 
 /// Reserves CLI request `key` (rows `cli:<id>` in `dispatch_ops`, node
-/// `cli`) with `request`, first pruning reservations older than `prune_before`
-/// when given. Returns the prior (request, response) instead when the key is
-/// already reserved; an empty response means it has none yet.
+/// `cli`) with `request`. Returns the prior (request, response) instead when
+/// the key is already reserved; an empty response means it has none yet.
+/// [`expire_replays`] drops reservations past [`REPLAY_SECS`].
 pub fn cli_reserve(
     conn: &Connection,
     key: &str,
     request: &str,
-    prune_before: Option<i64>,
 ) -> Result<Option<(String, String)>> {
-    if let Some(before) = prune_before {
-        conn.execute(
-            "DELETE FROM dispatch_ops WHERE dispatcher='cli' \
-             AND CAST(json_extract(request,'$.at') AS INTEGER) < ?1",
-            [before],
-        )?;
-    }
     let prior: Option<(String, String)> = conn
         .query_row(
             "SELECT request,response FROM dispatch_ops WHERE id=?1 AND dispatcher='cli'",
@@ -128,11 +120,47 @@ pub fn cli_reserve(
         .optional()?;
     if prior.is_none() {
         conn.execute(
-            "INSERT INTO dispatch_ops VALUES(?1,'cli',?2,'')",
+            "INSERT INTO dispatch_ops(id,dispatcher,request,response) VALUES(?1,'cli',?2,'')",
             params![key, request],
         )?;
     }
     Ok(prior)
+}
+
+/// How long `dispatch_ops` keeps a reply for replay: node operations and CLI
+/// request ids alike. A replay cache, not a log (`expire_replays`).
+pub const REPLAY_SECS: i64 = 3600;
+/// A node resend older than this (its `sent_at`) is refused with
+/// [`OperationExpired`] instead of applied: its row may be gone. The margin
+/// under [`REPLAY_SECS`] covers node and server clock skew.
+pub const REPLAY_GUARD_SECS: i64 = REPLAY_SECS - 600;
+
+/// A node operation resent past [`REPLAY_GUARD_SECS`] with no stored reply:
+/// it may have applied once already, so the node must reconcile (HTTP 409).
+#[derive(Debug)]
+pub struct OperationExpired;
+impl std::fmt::Display for OperationExpired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "operation expired: sent more than {} min ago and its reply is no longer kept; reconcile the node",
+            REPLAY_GUARD_SECS / 60
+        )
+    }
+}
+impl std::error::Error for OperationExpired {}
+
+/// Deletes `dispatch_ops` rows stored more than [`REPLAY_SECS`] before `now`,
+/// and rows with no stored time (written before the cache expired), at most
+/// `batch` rows per call so the writer lock is held briefly. Returns the
+/// number deleted; call again while it equals `batch`.
+pub fn expire_replays(conn: &Connection, now: i64, batch: i64) -> Result<usize> {
+    Ok(conn.execute(
+        "DELETE FROM dispatch_ops WHERE rowid IN (SELECT rowid FROM dispatch_ops \
+         WHERE json_extract(request,'$.at') IS NULL \
+            OR CAST(json_extract(request,'$.at') AS INTEGER) < ?1 LIMIT ?2)",
+        params![now - REPLAY_SECS, batch],
+    )?)
 }
 
 /// Stores the response of CLI request `key` (`cli_reserve`).
@@ -274,7 +302,6 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
         }
         bail!("stale dispatcher ownership");
     }
-    let request = serde_json::to_string(&json!({"op":op,"body":b}))?;
     let prior: Option<(String, String, String)> = tx
         .query_row(
             "SELECT dispatcher,request,response FROM dispatch_ops WHERE id=?1",
@@ -283,10 +310,25 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
         )
         .optional()?;
     if let Some((owner, req, response)) = prior {
-        if owner != id || req != request {
+        // The stored request also carries its time (`$.at`): compare the op.
+        let req: Value = serde_json::from_str(&req).unwrap_or_default();
+        if owner != id || req["op"] != op || req["body"] != *b {
             bail!("operation ID reused with different request");
         }
-        return Ok(serde_json::from_str(&response)?);
+        let response: Value = serde_json::from_str(&response)?;
+        if op == "bot_claim" {
+            if let Some(run) = response["run"].as_i64() {
+                return Ok(json!(crate::bot::claimed_run(&tx, run)?));
+            }
+        }
+        return Ok(response);
+    }
+    // No reply kept: a resend past the guard may already have applied once
+    // and had its row expired. Nodes before the cache expired send no `sent_at`.
+    if let Some(sent) = v["sent_at"].as_i64() {
+        if journaled(op) && epoch() - sent > REPLAY_GUARD_SECS {
+            return Err(OperationExpired.into());
+        }
     }
     let actor = Actor::new("dispatcher");
     let task = || number(b, "task");
@@ -562,11 +604,17 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
         "finish" => crate::task_policy::finish(&tx, &actor, check_run()?, b)?,
         _ => bail!("unknown dispatcher operation {op}"),
     };
-    // Read operations are not retained; writes are replayable after a lost response.
-    if !read_only(op) {
+    // Writes are replayable after a lost response, for `REPLAY_SECS`. A
+    // claimed bot run's reply is rebuilt from the run (`bot::claimed_run`).
+    if journaled(op) {
+        let request = json!({"op":op,"body":b,"at":epoch()}).to_string();
+        let stored = match (op, result["run"].as_i64()) {
+            ("bot_claim", Some(run)) => json!({"run":run}),
+            _ => result.clone(),
+        };
         tx.execute(
-            "INSERT INTO dispatch_ops VALUES(?1,?2,?3,?4)",
-            params![op_id, id, request, result.to_string()],
+            "INSERT INTO dispatch_ops(id,dispatcher,request,response) VALUES(?1,?2,?3,?4)",
+            params![op_id, id, request, stored.to_string()],
         )?;
     }
     tx.commit()?;
@@ -629,6 +677,12 @@ fn project_node() -> anyhow::Error {
         min_protocol: 1,
     }
     .into()
+}
+
+/// Operations kept for replay (`dispatch_ops`) and in the node's journal:
+/// all but reads and the activity overwrites, which are harmless to apply twice.
+pub fn journaled(op: &str) -> bool {
+    !read_only(op) && !matches!(op, "activity" | "bot_activity")
 }
 
 pub fn read_only(op: &str) -> bool {
