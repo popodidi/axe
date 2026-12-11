@@ -303,6 +303,7 @@ fn register_reports_the_portal_and_tunnels() {
             "build": axe::version::build(),
             "protocol": axe::version::PROTOCOL,
             "min_protocol": axe::version::MIN_PROTOCOL,
+            "relay_ids": true,
         }),
         "{reply}"
     );
@@ -325,6 +326,7 @@ fn register_reports_the_portal_and_tunnels() {
             "build": axe::version::build(),
             "protocol": axe::version::PROTOCOL,
             "min_protocol": axe::version::MIN_PROTOCOL,
+            "relay_ids": true,
         }),
         "{reply}"
     );

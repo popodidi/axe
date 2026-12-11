@@ -317,6 +317,9 @@ impl Store {
                             "protocol": crate::version::PROTOCOL,
                             "build": crate::version::build(),
                             "auto_upgrade": auto_upgrade,
+                            // It echoes each query's `rid`: the server
+                            // may multiplex the control socket (P7).
+                            "relay_ids": true,
                         }),
                     )?;
                     let generation = field(&registered, "generation")?.to_owned();
@@ -512,6 +515,12 @@ impl Store {
                         } else {
                             json!({"ok":true})
                         };
+                        // A multiplexed server matches the reply by its
+                        // query's request id.
+                        let mut response = response;
+                        if let (Some(rid), Some(o)) = (q.get("rid"), response.as_object_mut()) {
+                            o.insert("rid".into(), rid.clone());
+                        }
                         ws.send(tungstenite::Message::text(response.to_string()))?;
                     }
                     Ok(())

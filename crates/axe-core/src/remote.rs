@@ -715,11 +715,6 @@ pub fn read_only(op: &str) -> bool {
     )
 }
 
-pub struct LogJob {
-    pub query: Value,
-    pub reply: std::sync::mpsc::SyncSender<Value>,
-}
-
 pub fn socket_config() -> tungstenite::protocol::WebSocketConfig {
     tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(2 * 1024 * 1024))

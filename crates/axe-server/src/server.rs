@@ -191,6 +191,8 @@ struct State {
     watch: Mutex<crate::node_watch::Watch>,
     /// Tunnelled connections in flight, per tunnel and in all.
     tunnel_slots: tunnel_proxy::Slots,
+    /// Tunnel access lines queued for one group commit.
+    tunnel_log: tunnel_proxy::AccessLog,
 }
 
 impl State {
@@ -808,6 +810,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         tunnel_codes: crate::login::Codes::default(),
         tunnel_streams: tunnel_proxy::Streams::default(),
         tunnel_slots: tunnel_proxy::Slots::default(),
+        tunnel_log: tunnel_proxy::AccessLog::default(),
         min_protocol: min_protocol()?,
         node: Mutex::new(None),
         upgrade: Mutex::new(None),
@@ -3816,6 +3819,8 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 "protocol": protocol,
                 "build": b["build"],
                 "auto_upgrade": b["auto_upgrade"],
+                // It echoes relay request ids: its link is multiplexed.
+                "relay_ids": b["relay_ids"] == true,
                 "registered_at": db::now(),
             }));
             // On the build it was upgrading to: that upgrade is over.
@@ -3834,6 +3839,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 "build": version::build(),
                 "protocol": PROTOCOL,
                 "min_protocol": st.min_protocol,
+                "relay_ids": true,
                 "axe_chat": st.cfg.experimental.axe_chat,
             });
             ok(200, &v)
@@ -3922,6 +3928,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 &st.cfg.node_metrics,
             )
             .map_err(|e| HttpError(400, format!("{e:#}")))?;
+            tunnel_proxy::settle(st);
             ok(200, &tunnel::stats(&st.conn(), &grid, now)?)
         }
         ("GET", ["api", "runtimes"]) => ok(200, &runtimes_view(st)),
@@ -4318,22 +4325,21 @@ fn relay_log(
 /// Asks dispatcher `owner` over its control socket; an unavailable or busy
 /// dispatcher answers `{"unavailable", "retryable": true}`.
 fn relay(st: &State, owner: Option<String>, query: serde_json::Value) -> serde_json::Value {
-    let sender = st
-        .relay
-        .lock()
-        .unwrap()
-        .as_ref()
-        .filter(|(id, _, _)| Some(id) == owner.as_ref())
-        .map(|(_, _, s)| s.clone());
-    let Some(sender) = sender else {
-        return json!({"unavailable":"Node unavailable","retryable":true});
-    };
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    if sender
-        .try_send(remote::LogJob { query, reply: tx })
-        .is_err()
-    {
-        return json!({"unavailable":"Node busy","retryable":true});
+    let queued = node_link::submit(
+        st,
+        |id| Some(id) == owner.as_deref(),
+        query,
+        move |v| {
+            let _ = tx.try_send(v);
+        },
+    );
+    match queued {
+        Err(node_link::Refused::Unavailable) => {
+            return json!({"unavailable":"Node unavailable","retryable":true})
+        }
+        Err(node_link::Refused::Busy) => return json!({"unavailable":"Node busy","retryable":true}),
+        Ok(()) => {}
     }
     rx.recv_timeout(Duration::from_secs(5))
         .unwrap_or_else(|_| json!({"unavailable":"Node unavailable","retryable":true}))
@@ -4398,6 +4404,8 @@ fn tunnel_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Respo
         return Err(HttpError(404, TUNNELS_OFF.into()).into());
     };
     let now = remote::epoch();
+    // Access lines queued by finished requests, before any read of them.
+    tunnel_proxy::settle(st);
     tunnel::expire_due(&mut st.conn(), now)?;
     let r = match (req.method.as_str(), path) {
         ("GET", ["api", "tunnels"]) => {
@@ -5877,20 +5885,19 @@ fn relay_job(
     dispatcher: Option<&str>,
     timeout: Duration,
 ) -> std::result::Result<serde_json::Value, String> {
-    let sender = st
-        .relay
-        .lock()
-        .unwrap()
-        .as_ref()
-        .filter(|(id, _, _)| dispatcher.is_none_or(|d| d == id))
-        .map(|(_, _, s)| s.clone());
-    let Some(sender) = sender else {
-        return Err("the node is not connected".into());
-    };
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    sender
-        .try_send(remote::LogJob { query, reply: tx })
-        .map_err(|_| "the node is busy".to_string())?;
+    node_link::submit(
+        st,
+        |id| dispatcher.is_none_or(|d| d == id),
+        query,
+        move |v| {
+            let _ = tx.try_send(v);
+        },
+    )
+    .map_err(|e| match e {
+        node_link::Refused::Unavailable => "the node is not connected".to_string(),
+        node_link::Refused::Busy => "the node is busy".to_string(),
+    })?;
     rx.recv_timeout(timeout)
         .map_err(|_| "the node did not answer".to_string())
 }

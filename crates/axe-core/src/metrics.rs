@@ -37,26 +37,45 @@ const WAIT_BUCKETS: [f64; 10] = [
     0.0001, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.1, 1.0, 5.0,
 ];
 
-/// A histogram over [`WAIT_BUCKETS`].
-#[derive(Default)]
+/// Bounds of `axe_tunnel_open_seconds`: around the 50 ms open target
+/// (store doc axe-tokio-server.md §4, task 3263).
+const OPEN_BUCKETS: [f64; 10] = [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1.0, 5.0];
+
+/// A histogram over `bounds` ([`WAIT_BUCKETS`] by default).
 struct Waits {
+    bounds: &'static [f64; 10],
     count: u64,
     sum: f64,
     buckets: [u64; 10],
 }
 
+impl Default for Waits {
+    fn default() -> Self {
+        Waits::over(&WAIT_BUCKETS)
+    }
+}
+
 impl Waits {
+    fn over(bounds: &'static [f64; 10]) -> Waits {
+        Waits {
+            bounds,
+            count: 0,
+            sum: 0.0,
+            buckets: [0; 10],
+        }
+    }
+
     fn add(&mut self, seconds: f64) {
         self.count += 1;
         self.sum += seconds;
-        for (i, bound) in WAIT_BUCKETS.iter().enumerate() {
+        for (i, bound) in self.bounds.iter().enumerate() {
             self.buckets[i] += u64::from(seconds <= *bound);
         }
     }
 
     fn render(&self, out: &mut String, name: &str, labels: &str) {
         let sep = if labels.is_empty() { "" } else { "," };
-        for (i, bound) in WAIT_BUCKETS.iter().enumerate() {
+        for (i, bound) in self.bounds.iter().enumerate() {
             writeln!(
                 out,
                 "axe_{name}_bucket{{{labels}{sep}le=\"{bound}\"}} {}",
@@ -86,10 +105,11 @@ impl Waits {
 
 /// The server's async runtime as `/metrics` reports it (`axe_runtime_*`,
 /// `axe_blocking_*`): set by the server, read by the scrape.
-#[derive(Default)]
 struct Runtime {
     /// Lateness of the runtime's 100 ms canary tick.
     lag: Waits,
+    /// A tunnel connection's open: the relay to the node and its dial-back.
+    tunnel_open: Waits,
     /// Time a request waited for a blocking-pool permit.
     blocking_wait: Waits,
     /// Requests answered 503 because no permit came in time.
@@ -97,6 +117,20 @@ struct Runtime {
     alive_tasks: u64,
     global_queue_depth: u64,
     workers: u64,
+}
+
+impl Default for Runtime {
+    fn default() -> Self {
+        Runtime {
+            lag: Waits::default(),
+            tunnel_open: Waits::over(&OPEN_BUCKETS),
+            blocking_wait: Waits::default(),
+            blocking_rejected: 0,
+            alive_tasks: 0,
+            global_queue_depth: 0,
+            workers: 0,
+        }
+    }
 }
 
 /// CPU time the calling thread has used so far, in seconds (0 where the
@@ -686,6 +720,13 @@ impl Metrics {
         }
     }
 
+    /// A tunnel connection's reverse stream arrived `took` after its open
+    /// was asked of the node.
+    pub fn tunnel_open(&self, took: std::time::Duration) {
+        let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        rt.tunnel_open.add(took.as_secs_f64());
+    }
+
     /// A request started (`true`) or finished on the blocking pool.
     pub fn blocking_running(&self, started: bool) {
         use std::sync::atomic::Ordering::Relaxed;
@@ -935,6 +976,13 @@ impl Metrics {
             "Lateness of the async runtime's 100 ms canary tick (a blocked worker shows here).",
         );
         rt.lag.render(&mut out, "runtime_lag_seconds", "");
+        header(
+            &mut out,
+            "tunnel_open_seconds",
+            "histogram",
+            "From asking the node to open a tunnel connection to its dial-back.",
+        );
+        rt.tunnel_open.render(&mut out, "tunnel_open_seconds", "");
         header(
             &mut out,
             "runtime_alive_tasks",

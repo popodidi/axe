@@ -154,6 +154,13 @@ fn bearer() -> String {
 /// The app behind every tunnel: `ok` over HTTP, an echo over WebSocket.
 fn app() -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    // A real app's backlog (Node's is 511), not std's 128: a burst of
+    // node dials past 128 would cost dropped SYNs a 1 s retransmit.
+    // SAFETY: listen(2) on the listener's own open fd.
+    assert_eq!(
+        unsafe { libc::listen(std::os::fd::AsRawFd::as_raw_fd(&l), 1024) },
+        0
+    );
     let port = l.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
@@ -1160,4 +1167,328 @@ fn srv_get_connected(addr: &str) -> String {
     }
     let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
     v["connected"].to_string()
+}
+
+/// Peak `Threads` and `VmRSS` (MiB) of each process in `pids` while a
+/// sampler runs: start it, do the work, then `stop` it.
+struct Peak {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    handle: std::thread::JoinHandle<Vec<(u64, f64)>>,
+}
+
+impl Peak {
+    fn start(pids: Vec<u32>) -> Peak {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let handle = std::thread::spawn(move || {
+            let mut peak = vec![(0u64, 0f64); pids.len()];
+            while !flag.load(Ordering::SeqCst) {
+                for (p, pid) in peak.iter_mut().zip(&pids) {
+                    let (t, rss) = proc_stats(*pid);
+                    p.0 = p.0.max(t);
+                    p.1 = p.1.max(rss);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            peak
+        });
+        Peak { stop, handle }
+    }
+
+    fn stop(self) -> Vec<(u64, f64)> {
+        self.stop.store(true, Ordering::SeqCst);
+        self.handle.join().unwrap()
+    }
+}
+
+/// Task 3263 (store doc harvis/docs/decisions/axe-tokio-server.md, P7): a
+/// scratch server with raised tunnel caps (`AXE_LOAD_TUNNEL_CAP`, default
+/// 1024, per tunnel and in all) and a real node. A burst of
+/// `AXE_LOAD_BURST` (default 200) parallel GETs through one tunnel to a
+/// static app, five rounds: latency, statuses, "Node busy" replies, peak
+/// server and node threads and RSS. Then tunnel WebSockets held at 256,
+/// 512 and the cap: threads and RSS of both, echo latency, and what the
+/// next one gets. A node without relay ids (an older build) shows "Node
+/// busy" retries in the burst.
+#[test]
+#[ignore = "load test: cargo test --release --test load -- --ignored --nocapture"]
+fn load_tunnel_burst() {
+    let env = |k: &str, d: usize| {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(d)
+    };
+    let cap = env("AXE_LOAD_TUNNEL_CAP", 1024);
+    let burst = env("AXE_LOAD_BURST", 200);
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config_with(dir.path(), 4096);
+    let mut text = std::fs::read_to_string(&cfg).unwrap();
+    text.push_str(&format!(
+        "[tunnels]\nmax_connections_per_tunnel = {cap}\nmax_connections = {cap}\n"
+    ));
+    std::fs::write(&cfg, text).unwrap();
+    let srv = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
+    let pid = srv.child.id();
+    let addr = srv.url.trim_start_matches("http://").to_string();
+    let node: Worker = srv.dispatcher(&[], &[]);
+    let npid = node.0.id();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while srv.get("/api/dispatcher")["connected"] != true {
+        assert!(Instant::now() < deadline, "the node never connected");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut rep = Report(Vec::new());
+    eprintln!("| Measure | Value | Note |\n|---|---|---|");
+    let both = |what: &str, note: String, rep: &mut Report| {
+        let (t, rss) = proc_stats(pid);
+        let (nt, nrss) = proc_stats(npid);
+        rep.row(
+            what,
+            format!("server {t} threads, {rss:.1} MiB; node {nt} threads, {nrss:.1} MiB"),
+            note,
+        );
+    };
+    let relay_ids = srv.get("/api/node")["relay_ids"].clone();
+    both(
+        "idle",
+        format!("node relay_ids {relay_ids}; tunnel caps {cap}/{cap}"),
+        &mut rep,
+    );
+
+    let port = app();
+    let mut jar = Jar::default();
+    let link = srv.ok(&["web", "login-link"]);
+    let link = link
+        .split_whitespace()
+        .find(|w| w.starts_with("http"))
+        .unwrap();
+    jar.navigate(&addr, link);
+    let out = srv.ok(&["task", "add", "--project", "p", "--title", "owns a tunnel"]);
+    let n = out
+        .split_whitespace()
+        .find_map(|w| w.trim_start_matches('#').parse::<i64>().ok())
+        .unwrap()
+        .to_string();
+    srv.ok(&["task", "set", &n, "--state", "blocked"]);
+    let out = srv
+        .cli(&["tunnel", "add", &port.to_string()])
+        .env("AXE_TASK", &n)
+        .env_remove("AXE_BOT")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let url = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    assert_eq!(jar.navigate(&addr, &url), 200, "{url}");
+    let host = url
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string();
+    let cookie = jar.header(&host);
+    let get = || http(&addr, "GET", &host, "/", &cookie, "");
+    rep.latency(
+        "tunnel HTTP GET, sequential",
+        &bench(100, 1, 200, || get().0),
+    );
+
+    // The burst: every client starts at once, five rounds. First on the
+    // portal's `/healthz`, the floor this machine's clients and accept set.
+    let mut floor = Vec::new();
+    for _ in 0..5 {
+        let gate = std::sync::Barrier::new(burst);
+        std::thread::scope(|s| {
+            let hs: Vec<_> = (0..burst)
+                .map(|_| {
+                    s.spawn(|| {
+                        gate.wait();
+                        let t = Instant::now();
+                        let (status, _) = http(&addr, "GET", PORTAL, "/healthz", "", "");
+                        (t.elapsed(), status)
+                    })
+                })
+                .collect();
+            for h in hs {
+                let (dt, status) = h.join().unwrap();
+                if status == 200 {
+                    floor.push(dt);
+                }
+            }
+        });
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    floor.sort();
+    rep.row(
+        &format!("burst: {burst} parallel portal GET /healthz x5"),
+        format!(
+            "p50 {:.1} ms, p99 {:.1} ms",
+            percentile(&floor, 0.5),
+            percentile(&floor, 0.99)
+        ),
+        format!("n={} 200s (the client and accept floor)", floor.len()),
+    );
+    let mut all = Vec::new();
+    let mut statuses: std::collections::BTreeMap<u16, usize> = Default::default();
+    let mut busy = 0;
+    let mut rounds = Vec::new();
+    let peak = Peak::start(vec![pid, npid]);
+    for _ in 0..5 {
+        let gate = std::sync::Barrier::new(burst);
+        let t = Instant::now();
+        let got: Vec<(Duration, u16, String)> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..burst)
+                .map(|_| {
+                    s.spawn(|| {
+                        gate.wait();
+                        let t = Instant::now();
+                        let (status, body) = get();
+                        (t.elapsed(), status, body)
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        rounds.push(t.elapsed());
+        for (dt, status, body) in got {
+            *statuses.entry(status).or_default() += 1;
+            if body.contains("busy") {
+                busy += 1;
+            }
+            if status == 200 {
+                all.push(dt);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let peaks = peak.stop();
+    all.sort();
+    let open = scrape_quantile(&addr, "axe_tunnel_open_seconds", 0.99);
+    let open50 = scrape_quantile(&addr, "axe_tunnel_open_seconds", 0.5);
+    let (_, metrics) = http(&addr, "GET", PORTAL, "/metrics", "", "");
+    let wait = |conn: &str| {
+        let get = |s: &str| {
+            metrics
+                .lines()
+                .find_map(|l| {
+                    l.strip_prefix(&format!("axe_db_lock_wait_seconds_{s}{{conn=\"{conn}\"}} "))
+                })
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(0.0)
+        };
+        format!("{:.0} ms over {}", get("sum") * 1000., get("count"))
+    };
+    rep.row(
+        &format!("burst: {burst} parallel tunnel GETs x5"),
+        format!(
+            "p50 {:.1} ms, p99 {:.1} ms, max {:.1} ms",
+            percentile(&all, 0.5),
+            percentile(&all, 0.99),
+            percentile(&all, 1.0)
+        ),
+        format!(
+            "statuses {statuses:?}; \"Node busy\" {busy}; rounds {:?} ms",
+            rounds.iter().map(|r| r.as_millis()).collect::<Vec<_>>()
+        ),
+    );
+    rep.row(
+        "burst: tunnel open p99 (server)",
+        open,
+        format!(
+            "p50 {open50}; axe_tunnel_open_seconds: relay to the node + its dial-back, sequential GETs included"
+        ),
+    );
+    rep.row(
+        "burst: database waits",
+        format!("writer {}", wait("write")),
+        format!("read-only {}", wait("read")),
+    );
+    rep.row(
+        "burst peak",
+        format!(
+            "server {} threads, {:.1} MiB; node {} threads, {:.1} MiB",
+            peaks[0].0, peaks[0].1, peaks[1].0, peaks[1].1
+        ),
+        "sampled every 5 ms",
+    );
+    rep.row(
+        "runtime lag p99 after the burst",
+        scrape_quantile(&addr, "axe_runtime_lag_seconds", 0.99),
+        format!(
+            "p50 {}; axe_blocking_rejected_total {}",
+            scrape_quantile(&addr, "axe_runtime_lag_seconds", 0.5),
+            scrape(&addr, "axe_blocking_rejected_total")
+        ),
+    );
+
+    // Tunnel WebSockets held, up to the cap.
+    let mut sockets = Vec::new();
+    let mut lost = 0;
+    for level in [256, 512, cap] {
+        if level > cap || level <= sockets.len() {
+            continue;
+        }
+        let t = Instant::now();
+        while sockets.len() < level {
+            match websocket(&addr, &host, &jar) {
+                Ok(mut ws) => {
+                    if echo(&mut ws) {
+                        sockets.push(ws);
+                    } else {
+                        lost += 1;
+                    }
+                }
+                Err(s) => panic!("websocket {} under the tunnel cap: {s}", sockets.len()),
+            }
+        }
+        let opened = t.elapsed();
+        std::thread::sleep(Duration::from_millis(500));
+        let mut echoes = Vec::new();
+        for ws in sockets.iter_mut() {
+            let t = Instant::now();
+            assert!(echo(ws), "a held WebSocket closed");
+            echoes.push(t.elapsed());
+        }
+        echoes.sort();
+        both(
+            &format!("{level} tunnel WebSockets held"),
+            format!(
+                "opened in {:.0} ms ({lost} lost); echo p50 {:.1} ms, p99 {:.1} ms; axe_tunnel_connections {}",
+                opened.as_secs_f64() * 1000.,
+                percentile(&echoes, 0.5),
+                percentile(&echoes, 0.99),
+                scrape(&addr, "axe_tunnel_connections")
+            ),
+            &mut rep,
+        );
+    }
+    let next = websocket(&addr, &host, &jar).err();
+    rep.row("next WebSocket past the cap", format!("{next:?}"), "");
+    // Free 16 places: GETs beside the held sockets.
+    sockets.truncate(sockets.len().saturating_sub(16));
+    std::thread::sleep(Duration::from_millis(500));
+    let held = sockets.len();
+    rep.latency(
+        &format!("tunnel HTTP GET, {held} WebSockets held"),
+        &bench(100, 4, 200, || get().0),
+    );
+    drop(sockets);
+    std::thread::sleep(Duration::from_secs(3));
+    both(
+        "after release",
+        format!(
+            "axe_tunnel_connections {}; node connected {}",
+            scrape(&addr, "axe_tunnel_connections"),
+            srv_get_connected(&addr)
+        ),
+        &mut rep,
+    );
+    rep.row(
+        "runtime lag p99, whole run",
+        scrape_quantile(&addr, "axe_runtime_lag_seconds", 0.99),
+        format!(
+            "p50 {}",
+            scrape_quantile(&addr, "axe_runtime_lag_seconds", 0.5)
+        ),
+    );
+    drop(node);
+    assert!(!rep.0.is_empty());
 }
