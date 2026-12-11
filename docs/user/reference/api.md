@@ -18,9 +18,39 @@ the server's own pages (`Origin` must match), recorded as the owner.
 ([What to set up next](../guides/progressive-setup.md)). A browser gets one from `axe web login-link` (a one-time code,
 `crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), the token
 on `/login`, or `POST /api/session` with the token; `POST /api/session-end`
-clears it. Signing in on a page's login screen returns to that page. The server refuses a non-loopback listen address without a token
+clears it (and revokes the session). Signing in on a page's login screen returns to that page. The server refuses a non-loopback listen address without a token
 file. Expose it only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
 `{"error": "..."}`, and `X-Axe-Request-Id` makes a write retry-safe.
+
+## Credentials and permissions
+
+Every secret but one is a row in the `tokens` table, stored as its SHA-256
+(`crates/axe-core/src/iam.rs`): CLI API keys (`axe token create`, or
+**Settings > API Keys & Sessions** in the portal), browser sessions, one-time
+login links and each agent run's own token. `axe token list`, `axe token
+revoke <id>` and `GET/POST/DELETE /api/tokens` manage them (the owner only;
+a new key's secret is in the reply once). The one secret outside the
+database is the boot ops token: the file at `$AXE_OPS_TOKEN_FILE`, else
+`ops.token` (0600) beside the database, made on the first start. It can only
+mint login links (`POST /api/login-links`) and gets 403 everywhere else.
+
+Each request is a principal: `owner`, `ops`, `bot:<name>`, `agent` (a task
+run) or `node:<id>`. A route needs one permission (`route_perm` in
+`crates/axe-server/src/server/access.rs`), which the principal's role grants:
+`roles/owner` (everything), `roles/ops.login_minter`, `roles/bot.default`
+(everything but IAM, the node's routes and the owner identity) or
+`roles/node.default`. A missing permission is 403. A login link may carry a
+narrower role (`axe web login-link --role roles/ops.login_minter`), and so
+does the session it opens.
+
+The node mints a token for each run it starts (`AXE_TOKEN` in the agent's
+environment, in place of the node's own) and the token dies when the run
+finishes. A write made with a `tokens` credential takes its actor from the
+principal: a body `actor` that names someone else is refused (400), so a bot
+cannot write as the owner or another bot. The instance token file
+(`~/.config/axe/token`) still signs in as the owner with the actor the
+request names, for one more release; give each device its own API key
+instead. `axe mono` gives its node a key of its own (`node:default`).
 
 The route table is `route`, `service_route`, `tunnel_route`, `bot_route`, `goal_route`, `doc_route` and `blob_api` in
 `crates/axe-server/src/server.rs`; node operations are in `remote.rs`. Response

@@ -242,6 +242,11 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
         "mono: the database folder on this host",
     ),
     (
+        "run_mono",
+        "let client = match db::open(&node_db)",
+        "mono: the co-located node's own key, minted on this host's database",
+    ),
+    (
         "write_new_token",
         "use std::os::unix::fs::OpenOptionsExt as _;",
         "mono --auth: this host's token file",

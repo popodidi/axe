@@ -379,7 +379,12 @@ fn read_session_cookie_reads_but_never_writes() {
         .send_json(serde_json::json!({"project": "p", "title": "t"}));
     assert!(matches!(add, Err(ureq::Error::Status(401, _))));
     // A forged or ended session reads nothing.
-    let forged = cookie.replace('.', ".0");
+    let last = cookie.chars().last().unwrap();
+    let forged = format!(
+        "{}{}",
+        &cookie[..cookie.len() - 1],
+        if last == 'A' { 'B' } else { 'A' }
+    );
     assert_eq!(
         fetch_with(&format!("{}/api/blobs", srv.url), Some(&forged)).0,
         401

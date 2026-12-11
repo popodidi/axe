@@ -207,13 +207,15 @@ including `axe node`, is a client of it.
 | Setting | Source |
 |---|---|
 | Server address | `$AXE_SERVER` (default `http://127.0.0.1:8790`) |
-| Write token | `$AXE_TOKEN`, or the file at `$AXE_TOKEN_FILE` (default `~/.config/axe/token`) |
+| Write token | `$AXE_TOKEN`, or the file at `$AXE_TOKEN_FILE` (default `~/.config/axe/token`); `axe token create` mints a per-device API key |
 | Config | `$AXE_CONFIG` (default `~/.config/axe/config.toml`) |
 
 Node task sessions have `AXE_ACTOR=agent`, `AXE_SESSION`, `AXE_TASK`,
 `AXE_SERVER` and `AXE_WORKTREE` (the task's run workspace) set. Bot sessions have
 `AXE_ACTOR=bot:<name>`, `AXE_BOT`, `AXE_BOT_RUN`, `AXE_SESSION` and
-`AXE_WORKTREE`, and no `AXE_TASK`.
+`AXE_WORKTREE`, and no `AXE_TASK`. Each run also gets its own `AXE_TOKEN`,
+which ends with the run: writes are recorded as the run's own actor (naming
+another is refused), and the node's routes and `axe token` are refused.
 
 In a Claude Code task session, notes, spec edits and other changes someone
 else makes to the task arrive after your next tool call

@@ -661,6 +661,11 @@ impl Dispatcher {
         env.extend(crate::run_workspace::scratch_env(&tmp));
         let mut remove = vec!["AXE_TASK", "AXE_WORKTREE"];
         remove.extend(unset);
+        // The run's own API token, its only one (`run_token`).
+        if let Some(token) = super::run_token(&self.store, json!({"run":c.run})) {
+            remove.extend(super::PARENT_TOKEN_ENV);
+            env.push(("AXE_TOKEN", token));
+        }
         let log = OpenOptions::new()
             .write(true)
             .create_new(true)

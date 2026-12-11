@@ -53,9 +53,9 @@ use crate::hosts::HostKind;
 
 use super::tunnel_proxy;
 use super::{
-    allowed, bearer_ok, body_limit, error, error_response, handle, needs_connection, parse_target,
-    private_read, protocol_gate, serve, write_head, write_response, Request, State, IO_TIMEOUT,
-    KEEPALIVE, MAX_HEADER_BYTES,
+    allowed, bearer_credential, body_limit, error, error_response, handle, needs_connection,
+    parse_target, private_read, protocol_gate, serve, write_head, write_response, Request, State,
+    IO_TIMEOUT, KEEPALIVE, MAX_HEADER_BYTES,
 };
 
 /// Threads of the blocking pool, and requests that may run on it at once.
@@ -381,6 +381,7 @@ fn bridged(st: &State, head: &httparse::Request) -> bool {
         raw_headers: Vec::new(),
         body: Vec::new(),
         streamed: None,
+        auth: Default::default(),
     };
     needs_connection(st, &req)
 }
@@ -540,7 +541,7 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
                 reader = Box::new(BodyReader::new(body));
             }
             Some(len) => {
-                let authorized = bearer_ok(&r.headers, st.auth_token());
+                let authorized = bearer_credential(&st, &r.headers);
                 if len > body_limit(&r.method, &r.path, authorized) {
                     return fail(413, "request body too large").await;
                 }
@@ -680,6 +681,7 @@ fn request_of(parts: &http::request::Parts) -> Request {
         raw_headers,
         body: Vec::new(),
         streamed: None,
+        auth: Default::default(),
     }
 }
 

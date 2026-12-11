@@ -55,7 +55,7 @@ use crate::tunnel_wire::{self as wire, Activity};
 
 use super::ingress::{buffered, stopped, Held, Peer};
 use super::{
-    bearer_ok, error, error_response, ok, parse_target, relay, tunnel_client, tunnel_site,
+    authorized, error, error_response, ok, parse_target, relay, tunnel_client, tunnel_site,
     write_response, Request, State, TUNNEL_DIAL_BACK, TUNNEL_RELAY_WAIT,
 };
 
@@ -142,6 +142,7 @@ fn request_of(parts: &http::request::Parts) -> Option<Request> {
         raw_headers,
         body: Vec::new(),
         streamed: None,
+        auth: Default::default(),
     })
 }
 
@@ -373,15 +374,32 @@ async fn dial_back(st: Arc<State>, mut req: http::Request<Incoming>, id: String)
             start,
         )
     };
-    let headers = req
-        .headers()
-        .iter()
-        .map(|(k, v)| {
-            let v = String::from_utf8_lossy(v.as_bytes()).trim().to_string();
-            (k.as_str().to_string(), v)
-        })
-        .collect();
-    if !bearer_ok(&headers, st.auth_token()) {
+    // The node's credential (the instance token or a token whose role may
+    // claim), checked as for any API call: a token lookup reads the
+    // database, so on the blocking pool.
+    let r = Request {
+        method: req.method().as_str().to_string(),
+        target: req.uri().to_string(),
+        path: path.clone(),
+        query: query.clone(),
+        headers: req
+            .headers()
+            .iter()
+            .map(|(k, v)| {
+                let v = String::from_utf8_lossy(v.as_bytes()).trim().to_string();
+                (k.as_str().to_string(), v)
+            })
+            .collect(),
+        raw_headers: Vec::new(),
+        body: Vec::new(),
+        streamed: None,
+        auth: Default::default(),
+    };
+    let gate = Arc::clone(&st);
+    let allowed = tokio::task::spawn_blocking(move || authorized(&gate, &r))
+        .await
+        .unwrap_or(false);
+    if !allowed {
         observe(401);
         return answer(error(401, "unauthorized")).await;
     }
