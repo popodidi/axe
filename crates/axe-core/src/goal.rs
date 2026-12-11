@@ -896,7 +896,7 @@ fn review_schedules(tx: &Transaction, actor: &Actor, g: &Goal, now: i64) -> Resu
             uses: None,
         };
         let why = format!("goal {} activated: default review schedule", g.name);
-        crate::schedule::insert(tx, actor, bot_id, &s, Some(g), &why, now)?;
+        crate::schedule::insert(tx, actor, bot_id, &s, Some(g), None, &why, now)?;
     }
     Ok(())
 }

@@ -23,7 +23,9 @@ CREATE TABLE IF NOT EXISTS bots (
  state TEXT NOT NULL CHECK (state IN ('active','paused')),
  session_agent TEXT, session_id TEXT, resume_count INTEGER NOT NULL DEFAULT 0,
  failures INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- repos TEXT, retro TEXT, backup TEXT, labels TEXT NOT NULL DEFAULT '[]'
+ repos TEXT, retro TEXT, backup TEXT, labels TEXT NOT NULL DEFAULT '[]',
+ max_concurrent_runs INTEGER NOT NULL DEFAULT 3, notes_rev INTEGER NOT NULL DEFAULT 0,
+ home_context TEXT
 );
 CREATE TABLE IF NOT EXISTS bot_messages (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -39,7 +41,8 @@ CREATE TABLE IF NOT EXISTS bot_runs (
  mode TEXT NOT NULL, session_id TEXT, claim TEXT NOT NULL, dispatcher TEXT NOT NULL,
  generation TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER,
  stop_reason TEXT, stop_requested INTEGER NOT NULL DEFAULT 0, nudged_at TEXT,
- log_path TEXT NOT NULL DEFAULT '', current_activity TEXT, last_activity_at TEXT
+ log_path TEXT NOT NULL DEFAULT '', current_activity TEXT, last_activity_at TEXT,
+ context_id INTEGER REFERENCES bot_contexts(id)
 );
 CREATE TABLE IF NOT EXISTS bot_wakes (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -49,6 +52,7 @@ CREATE TABLE IF NOT EXISTS bot_wakes (
  run_id INTEGER REFERENCES bot_runs(id),
  delivered_via TEXT CHECK (delivered_via IN ('prompt','hook')),
  redelivered INTEGER NOT NULL DEFAULT 0,
+ context_id INTEGER REFERENCES bot_contexts(id),
  UNIQUE (bot_id, key)
 );
 CREATE TABLE IF NOT EXISTS bot_events (
@@ -60,7 +64,7 @@ CREATE TABLE IF NOT EXISTS bot_subscriptions (
  target_kind TEXT NOT NULL CHECK (target_kind IN ('label','task','service','routine','all')),
  target_id TEXT NOT NULL,
  wake_events TEXT NOT NULL, ride_events TEXT NOT NULL, batch_seconds INTEGER NOT NULL,
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL, context_key TEXT,
  UNIQUE (bot_id, target_kind, target_id)
 );
 CREATE TABLE IF NOT EXISTS bot_feed (
@@ -76,7 +80,7 @@ CREATE TABLE IF NOT EXISTS bot_schedules (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id), name TEXT NOT NULL,
  cron TEXT NOT NULL, timezone TEXT NOT NULL, objective TEXT NOT NULL,
  enabled INTEGER NOT NULL, next_at TEXT NOT NULL, last_fired_at TEXT,
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL, context_key TEXT,
  UNIQUE (bot_id, name)
 );
 CREATE INDEX IF NOT EXISTS bot_schedules_due ON bot_schedules(enabled, next_at);
@@ -302,12 +306,31 @@ pub struct Bot {
     pub heartbeat_seconds: i64,
     pub nudge_after_seconds: i64,
     pub state: String,
+    /// Derived: the session of the context that ran last (each context
+    /// resumes its own, [`crate::bot_context`]).
     pub session_agent: Option<String>,
     pub session_id: Option<String>,
     pub resume_count: i64,
+    /// Consecutive failed runs across its contexts; the bot pauses at
+    /// [`FAILURES_PAUSE`].
     pub failures: i64,
     pub created_at: String,
     pub updated_at: String,
+    /// Runs of its contexts that may be live at once (default 3).
+    #[serde(default = "default_max_runs")]
+    pub max_concurrent_runs: i64,
+    /// The notebook's revision: every write bumps it, and a write given an
+    /// older one is refused ([`set_notes`]).
+    #[serde(default)]
+    pub notes_rev: i64,
+    /// The context a `background` run messages the owner in
+    /// (`telegram:<chat_id>`), if set.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub home_context: Option<String>,
+    /// Derived: live runs, one per context at most.
+    #[serde(default)]
+    pub live_runs: i64,
     /// Repos the bot works in: each run gets a run folder with one worktree
     /// per repo (`run_workspace.rs`). `None` (also an empty list): a run
     /// folder with no repos.
@@ -367,8 +390,16 @@ pub struct Bot {
     pub archived_at: Option<String>,
 }
 
+fn default_max_runs() -> i64 {
+    crate::bot_context::DEFAULT_MAX_CONCURRENT_RUNS
+}
+
 const BOT_COLS: &str = "b.*,
  (SELECT id FROM bot_runs r WHERE r.bot_id=b.id AND r.ended_at IS NULL ORDER BY id DESC LIMIT 1) AS live_run,
+ (SELECT COUNT(*) FROM bot_runs r WHERE r.bot_id=b.id AND r.ended_at IS NULL) AS live_runs,
+ (SELECT json_array(c.session_agent, c.session_id, c.resume_count) FROM bot_contexts c
+  WHERE c.bot_id=b.id AND c.session_id IS NOT NULL
+  ORDER BY c.last_run_at DESC, c.id DESC LIMIT 1) AS ctx_session,
  (SELECT MIN(due_at) FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL) AS next_wake,
  (SELECT COUNT(*) FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL) AS queued,
  (SELECT MAX(ended_at) FROM bot_runs r WHERE r.bot_id=b.id) AS last_run_end,
@@ -383,6 +414,10 @@ impl Bot {
     fn from_row(r: &Row) -> rusqlite::Result<Self> {
         let state: String = r.get("state")?;
         let failures: i64 = r.get("failures")?;
+        let session: Value = r
+            .get::<_, Option<String>>("ctx_session")?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| json!([null, null, 0]));
         Ok(Bot {
             id: r.get("id")?,
             name: r.get("name")?,
@@ -394,12 +429,16 @@ impl Bot {
             nudge_after_seconds: r.get("nudge_after_seconds")?,
             attention: state == "paused" && failures >= FAILURES_PAUSE,
             state,
-            session_agent: r.get("session_agent")?,
-            session_id: r.get("session_id")?,
-            resume_count: r.get("resume_count")?,
+            session_agent: session[0].as_str().map(String::from),
+            session_id: session[1].as_str().map(String::from),
+            resume_count: session[2].as_i64().unwrap_or(0),
             failures,
             created_at: r.get("created_at")?,
             updated_at: r.get("updated_at")?,
+            max_concurrent_runs: r.get("max_concurrent_runs")?,
+            notes_rev: r.get("notes_rev")?,
+            home_context: r.get("home_context")?,
+            live_runs: r.get("live_runs")?,
             repos: r
                 .get::<_, Option<String>>("repos")?
                 .and_then(|s| serde_json::from_str(&s).ok()),
@@ -716,6 +755,7 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
     get(conn, &b.name)
 }
 
+/// Inserts a wake in bot `bot`'s `background` context ([`insert_wake_in`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn insert_wake(
     conn: &Connection,
@@ -728,10 +768,31 @@ pub(crate) fn insert_wake(
     created: &str,
     actor: &Actor,
 ) -> Result<i64> {
+    let ctx = crate::bot_context::ensure(conn, bot, crate::bot_context::BACKGROUND)?;
+    insert_wake_in(
+        conn, bot, ctx, kind, key, message, body, due, created, actor,
+    )
+}
+
+/// Inserts a wake in context `context` (a `bot_contexts` id) of bot `bot`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn insert_wake_in(
+    conn: &Connection,
+    bot: i64,
+    context: i64,
+    kind: &str,
+    key: &str,
+    message: Option<i64>,
+    body: &str,
+    due: &str,
+    created: &str,
+    actor: &Actor,
+) -> Result<i64> {
     conn.execute(
-        "INSERT INTO bot_wakes (bot_id, kind, key, message_ref, body, due_at, created_at, actor)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-        params![bot, kind, key, message, body, due, created, actor.name],
+        "INSERT INTO bot_wakes (bot_id, kind, key, message_ref, body, due_at, created_at, actor,
+           context_id)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![bot, kind, key, message, body, due, created, actor.name, context],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -874,6 +935,13 @@ pub struct Edit {
     /// is unhealthy.
     #[serde(default)]
     pub backup: Option<String>,
+    /// Sets how many of its contexts may run at once
+    /// ([`Bot::max_concurrent_runs`]).
+    #[serde(default)]
+    pub max_concurrent_runs: Option<i64>,
+    /// Sets its home context ([`Bot::home_context`]); `none` clears it.
+    #[serde(default)]
+    pub home_context: Option<String>,
 }
 
 /// A change to a bot's rotation settings ([`Rotation`]); `None` keeps the
@@ -953,6 +1021,11 @@ pub fn edit(
                 "UPDATE bots SET agent=?1, session_agent=NULL, session_id=NULL, resume_count=0,
                    failures=0 WHERE id=?2",
                 params![new, b.id],
+            )?;
+            tx.execute(
+                "UPDATE bot_contexts SET session_agent=NULL, session_id=NULL, resume_count=0,
+                   failures=0 WHERE bot_id=?1",
+                [b.id],
             )?;
             event(
                 &tx,
@@ -1066,6 +1139,51 @@ pub fn edit(
         )?;
         changed = true;
     }
+    if let Some(new) = e
+        .max_concurrent_runs
+        .filter(|n| *n != b.max_concurrent_runs)
+    {
+        let (lo, hi) = crate::bot_context::MAX_CONCURRENT_RANGE;
+        if !(lo..=hi).contains(&new) {
+            bail!("max concurrent runs must be {lo}-{hi}, got {new}");
+        }
+        tx.execute(
+            "UPDATE bots SET max_concurrent_runs=?1 WHERE id=?2",
+            params![new, b.id],
+        )?;
+        event(
+            &tx,
+            b.id,
+            actor,
+            "max_concurrent_runs",
+            &format!("why: {why}\n{} -> {new}", b.max_concurrent_runs),
+        )?;
+        changed = true;
+    }
+    if let Some(new) = e.home_context.as_deref().map(str::trim) {
+        let new = (!matches!(new, "" | "none")).then_some(new);
+        if let Some(k) = new {
+            crate::bot_context::parse_key(k)?;
+        }
+        if new != b.home_context.as_deref() {
+            tx.execute(
+                "UPDATE bots SET home_context=?1 WHERE id=?2",
+                params![new, b.id],
+            )?;
+            event(
+                &tx,
+                b.id,
+                actor,
+                "home_context",
+                &format!(
+                    "why: {why}\n{} -> {}",
+                    b.home_context.as_deref().unwrap_or("none"),
+                    new.unwrap_or("none")
+                ),
+            )?;
+            changed = true;
+        }
+    }
     let labels = b.labels.clone();
     let old = b.nudge_after_seconds;
     let nudge = e.nudge_after.as_deref().map(parse_duration).transpose()?;
@@ -1175,17 +1293,30 @@ fn paused_for_missing_runtime(conn: &Connection, bot: i64) -> Result<bool> {
         .unwrap_or(false))
 }
 
-/// Replaces the notebook; the diff and reason are recorded.
-pub fn set_notes(
-    conn: &mut Connection,
-    actor: &Actor,
-    name: &str,
-    notes: &str,
-    why: &str,
-) -> Result<Bot> {
-    if why.trim().is_empty() {
-        bail!("--why must not be empty");
+/// A notes write given an older revision than the stored one
+/// ([`set_notes_at`]): another context wrote the notebook since it was read.
+#[derive(Debug)]
+pub struct NotesConflict {
+    pub bot: String,
+    pub base: i64,
+    pub current: i64,
+}
+
+impl std::fmt::Display for NotesConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "notes of bot {} changed since revision {} (now {}): another run wrote them. \
+             Re-read them (`axe bot show --notes`), merge your change and set them again \
+             with --notes-rev {}, or add a line with `axe bot notes append`",
+            self.bot, self.base, self.current, self.current
+        )
     }
+}
+
+impl std::error::Error for NotesConflict {}
+
+fn check_notes_cap(notes: &str) -> Result<()> {
     if notes.len() > NOTES_CAP {
         bail!(
             "notes is {} bytes; the cap is {NOTES_CAP} bytes ({} KiB). Keep notes to open \
@@ -1196,11 +1327,50 @@ pub fn set_notes(
             NOTES_CAP / 1024
         );
     }
+    Ok(())
+}
+
+/// Replaces the notebook; the diff and reason are recorded ([`set_notes_at`]
+/// with no revision check).
+pub fn set_notes(
+    conn: &mut Connection,
+    actor: &Actor,
+    name: &str,
+    notes: &str,
+    why: &str,
+) -> Result<Bot> {
+    set_notes_at(conn, actor, name, notes, why, None)
+}
+
+/// Replaces the notebook when `base` (the revision the writer read, if
+/// given) is still the stored one, else fails with [`NotesConflict`]:
+/// contexts of one bot run at once, so a write never silently drops
+/// another's. A change bumps `notes_rev`; the diff and reason are recorded.
+pub fn set_notes_at(
+    conn: &mut Connection,
+    actor: &Actor,
+    name: &str,
+    notes: &str,
+    why: &str,
+    base: Option<i64>,
+) -> Result<Bot> {
+    if why.trim().is_empty() {
+        bail!("--why must not be empty");
+    }
+    check_notes_cap(notes)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = get(&tx, name)?;
+    if let Some(base) = base.filter(|r| *r != b.notes_rev) {
+        return Err(NotesConflict {
+            bot: b.name,
+            base,
+            current: b.notes_rev,
+        }
+        .into());
+    }
     if b.notes != notes {
         tx.execute(
-            "UPDATE bots SET notes=?1, updated_at=?2 WHERE id=?3",
+            "UPDATE bots SET notes=?1, notes_rev=notes_rev+1, updated_at=?2 WHERE id=?3",
             params![notes, ts(crate::remote::epoch()), b.id],
         )?;
         event(
@@ -1211,6 +1381,32 @@ pub fn set_notes(
             &format!("why: {why}\n{}", diff("notes", &b.notes, notes)),
         )?;
     }
+    tx.commit()?;
+    get(conn, name)
+}
+
+/// Appends `text` to the notebook as its own line(s), whatever was written
+/// since: no revision to give, so concurrent contexts never conflict. Bumps
+/// `notes_rev`; refused past [`NOTES_CAP`].
+pub fn append_notes(conn: &mut Connection, actor: &Actor, name: &str, text: &str) -> Result<Bot> {
+    let text = text.trim_end();
+    if text.trim().is_empty() {
+        bail!("nothing to append");
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let b = get(&tx, name)?;
+    let mut notes = b.notes.trim_end().to_string();
+    if !notes.is_empty() {
+        notes.push('\n');
+    }
+    notes.push_str(text);
+    notes.push('\n');
+    check_notes_cap(&notes)?;
+    tx.execute(
+        "UPDATE bots SET notes=?1, notes_rev=notes_rev+1, updated_at=?2 WHERE id=?3",
+        params![notes, ts(crate::remote::epoch()), b.id],
+    )?;
+    event(&tx, b.id, actor, "notes_append", text)?;
     tx.commit()?;
     get(conn, name)
 }
@@ -1231,6 +1427,11 @@ pub struct WakeRequest {
     /// takes this wake ([`next_wake_uses`]).
     #[serde(rename = "use", default)]
     pub uses: Option<Vec<String>>,
+    /// The context the wake runs in (`background`, `telegram:<chat_id>`);
+    /// none: `background`. `axe bot wake` inside a run sends its own
+    /// (`$AXE_BOT_CONTEXT`).
+    #[serde(default)]
+    pub context: Option<String>,
 }
 
 /// Parses `w` and schedules its wake ([`add_wake`]); returns its id and due
@@ -1261,7 +1462,7 @@ pub fn request_wake(
         Some(g) => crate::goal::label(&g.name, &w.note),
         None => w.note.clone(),
     };
-    add_wake_using(
+    add_wake_in(
         conn,
         actor,
         name,
@@ -1269,6 +1470,7 @@ pub fn request_wake(
         &note,
         w.key.as_deref(),
         w.uses.as_deref(),
+        w.context.as_deref(),
         now,
     )
 }
@@ -1331,12 +1533,32 @@ pub fn add_wake_using(
     uses: Option<&[String]>,
     now: i64,
 ) -> Result<(i64, String)> {
+    add_wake_in(conn, actor, name, due, note, key, uses, None, now)
+}
+
+/// [`add_wake_using`] in context `context` (a key; none: `background`).
+#[allow(clippy::too_many_arguments)]
+pub fn add_wake_in(
+    conn: &mut Connection,
+    actor: &Actor,
+    name: &str,
+    due: i64,
+    note: &str,
+    key: Option<&str>,
+    uses: Option<&[String]>,
+    context: Option<&str>,
+    now: i64,
+) -> Result<(i64, String)> {
     if note.trim().is_empty() {
         bail!("--note must not be empty");
     }
     let uses = uses_json(uses)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = get(&tx, name)?;
+    let context = &match context.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(k) => crate::bot_context::resolve(&tx, b.id, k)?,
+        None => crate::bot_context::BACKGROUND.to_string(),
+    };
     let key = match key {
         Some(k) if !k.is_empty() && k.len() <= 128 => format!("wake:{k}"),
         Some(_) => bail!("wake key must contain 1..128 bytes"),
@@ -1352,9 +1574,11 @@ pub fn add_wake_using(
     {
         return Ok(existing);
     }
-    let id = insert_wake(
+    let ctx = crate::bot_context::ensure(&tx, b.id, context)?;
+    let id = insert_wake_in(
         &tx,
         b.id,
+        ctx,
         "wake",
         &key,
         None,
@@ -1364,7 +1588,7 @@ pub fn add_wake_using(
         actor,
     )?;
     set_wake_uses(&tx, id, uses.as_deref())?;
-    let mut body = json!({"wake":id,"due_at":ts(due),"note":note});
+    let mut body = json!({"wake":id,"due_at":ts(due),"note":note,"context":context});
     if let Some(u) = &uses {
         body["use"] = serde_json::from_str(u)?;
     }
@@ -1677,9 +1901,13 @@ pub fn record_message_ms(
                  AND julianday(w.due_at)>=julianday(?4))",
             params![due, b.id, m.chat_id, ts_ms(now_ms)],
         )?;
-        wake = Some(insert_wake(
+        // Each Telegram chat is its own context (§4.2).
+        let ctx =
+            crate::bot_context::ensure(&tx, b.id, &crate::bot_context::telegram_key(m.chat_id))?;
+        wake = Some(insert_wake_in(
             &tx,
             b.id,
+            ctx,
             kind,
             &format!("msg:{msg}"),
             Some(msg),
@@ -1693,12 +1921,49 @@ pub fn record_message_ms(
     Ok((msg, wake))
 }
 
-/// `pause`, `resume`, `stop` (kill the live run, keep the bot active) or `reset`
-/// (clear the session and failures; the next run starts fresh).
+/// `pause`, `resume`, `stop` (kill the live runs, keep the bot active) or `reset`
+/// (clear the sessions and failures; the next runs start fresh), on every
+/// context ([`change_in`]).
 pub fn change(conn: &mut Connection, actor: &Actor, name: &str, action: &str) -> Result<Bot> {
+    change_in(conn, actor, name, action, None)
+}
+
+/// [`change`]; `stop` and `reset` on one context (`context`, a key) when
+/// given: `stop` kills that context's live run, `reset` forgets its session.
+/// `pause` and `resume` are bot-wide.
+pub fn change_in(
+    conn: &mut Connection,
+    actor: &Actor,
+    name: &str,
+    action: &str,
+    context: Option<&str>,
+) -> Result<Bot> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = get(&tx, name)?;
     let now = ts(crate::remote::epoch());
+    let ctx = match context {
+        Some(key) => {
+            if matches!(action, "pause" | "resume") {
+                bail!("{action} is bot-wide; it takes no context");
+            }
+            let key = crate::bot_context::resolve(&tx, b.id, key)?;
+            let id = crate::bot_context::find(&tx, b.id, &key)?
+                .with_context(|| format!("bot {name} has no context {key}"))?;
+            Some((id, key))
+        }
+        None => None,
+    };
+    // The live runs in scope: the context's, else all of the bot's.
+    let live: Vec<i64> = tx
+        .prepare(
+            "SELECT id FROM bot_runs WHERE bot_id=?1 AND ended_at IS NULL
+               AND (?2 IS NULL OR context_id=?2) ORDER BY id",
+        )?
+        .query_map(params![b.id, ctx.as_ref().map(|c| c.0)], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let scope = ctx
+        .as_ref()
+        .map_or(String::new(), |(_, k)| format!(" in context {k}"));
     match action {
         "pause" => {
             tx.execute(
@@ -1716,59 +1981,101 @@ pub fn change(conn: &mut Connection, actor: &Actor, name: &str, action: &str) ->
             )?;
         }
         "stop" => {
-            let Some(run) = b.live_run else {
-                bail!("bot {name} has no live run");
-            };
-            tx.execute("UPDATE bot_runs SET stop_requested=1 WHERE id=?1", [run])?;
+            if live.is_empty() {
+                bail!("bot {name} has no live run{scope}");
+            }
+            for run in &live {
+                tx.execute("UPDATE bot_runs SET stop_requested=1 WHERE id=?1", [run])?;
+            }
         }
         "reset" => {
-            if b.live_run.is_some() {
-                bail!("bot {name} has a live run; stop it first");
+            if let Some(run) = live.first() {
+                bail!("bot {name} has a live run{scope} ({run}); stop it first");
             }
             tx.execute(
-                "UPDATE bots SET session_agent=NULL, session_id=NULL, resume_count=0, failures=0,
-                   updated_at=?1 WHERE id=?2",
-                params![now, b.id],
+                "UPDATE bot_contexts SET session_agent=NULL, session_id=NULL, resume_count=0,
+                   failures=0 WHERE bot_id=?1 AND (?2 IS NULL OR id=?2)",
+                params![b.id, ctx.as_ref().map(|c| c.0)],
             )?;
+            if ctx.is_none() {
+                tx.execute(
+                    "UPDATE bots SET session_agent=NULL, session_id=NULL, resume_count=0, failures=0,
+                       updated_at=?1 WHERE id=?2",
+                    params![now, b.id],
+                )?;
+            }
         }
         _ => bail!("invalid bot action {action:?}"),
     }
-    event(
-        &tx,
-        b.id,
-        actor,
-        action,
-        &b.live_run
-            .map_or(String::new(), |r| format!("live run {r}")),
-    )?;
+    let mut body = match live.as_slice() {
+        [] => String::new(),
+        [r] => format!("live run {r}"),
+        runs => format!(
+            "live runs {}",
+            runs.iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+    };
+    if let Some((_, k)) = &ctx {
+        body = format!(
+            "context {k}{}{body}",
+            if body.is_empty() { "" } else { "; " }
+        );
+    }
+    event(&tx, b.id, actor, action, &body)?;
     tx.commit()?;
     get(conn, name)
 }
 
-/// SQL: bot `b` is active, has no live run, and has a due wake at `?1`
-/// ([`ts_ms`]; due times compare through `julianday()`, as message wakes'
-/// carry milliseconds).
+/// SQL: context `c` of bot `b` is ready at `?1` ([`ts_ms`]; due times
+/// compare through `julianday()`, as message wakes' carry milliseconds): the
+/// bot is active, the context has no live run, the bot runs fewer than its
+/// `max_concurrent_runs`, and the context has a due wake.
 /// A wake a model-API outage returned and postponed (redelivered, due later) holds
 /// the whole bot until its retry time; no other wake is redelivered into the future.
 const READY: &str = "b.state='active'
- AND NOT EXISTS (SELECT 1 FROM bot_runs r WHERE r.bot_id=b.id AND r.ended_at IS NULL)
- AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL
+ AND c.live_run_id IS NULL
+ AND (SELECT COUNT(*) FROM bot_runs r WHERE r.bot_id=b.id AND r.ended_at IS NULL)
+   < b.max_concurrent_runs
+ AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.context_id=c.id AND w.run_id IS NULL
    AND julianday(w.due_at)<=julianday(?1))
  AND NOT EXISTS (SELECT 1 FROM bot_wakes w WHERE w.bot_id=b.id AND w.run_id IS NULL
    AND w.redelivered=1 AND julianday(w.due_at)>julianday(?1))";
+
+/// SQL order of ready contexts: one with a due owner message (or press)
+/// first, then the earliest due wake.
+const READY_ORDER: &str = "EXISTS (SELECT 1 FROM bot_wakes w WHERE w.context_id=c.id
+   AND w.run_id IS NULL AND w.kind IN ('message','button') AND julianday(w.due_at)<=julianday(?1)) DESC,
+ (SELECT MIN(julianday(w.due_at)) FROM bot_wakes w WHERE w.context_id=c.id AND w.run_id IS NULL),
+ c.id";
 
 /// Names of bots ready to run at whole second `now`, oldest bot first.
 pub fn ready(conn: &Connection, now: i64) -> Result<Vec<String>> {
     ready_ms(conn, now * 1000)
 }
 
-/// Names of bots ready to run at `now_ms`, oldest bot first.
+/// Names of bots with a ready context at `now_ms`, oldest bot first, each
+/// once: the node claims a bot until no context of it is ready.
 pub fn ready_ms(conn: &Connection, now_ms: i64) -> Result<Vec<String>> {
     Ok(conn
         .prepare(&format!(
-            "SELECT b.name FROM bots b WHERE {READY} ORDER BY b.id"
+            "SELECT b.name FROM bots b WHERE EXISTS (SELECT 1 FROM bot_contexts c
+               WHERE c.bot_id=b.id AND {READY}) ORDER BY b.id"
         ))?
         .query_map(params![ts_ms(now_ms)], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The ready contexts of bot `name` at `now_ms`, in claim order (keys).
+pub fn ready_contexts_ms(conn: &Connection, name: &str, now_ms: i64) -> Result<Vec<String>> {
+    Ok(conn
+        .prepare(&format!(
+            "SELECT c.context_key FROM bot_contexts c JOIN bots b ON b.id=c.bot_id
+             WHERE b.name=?2 AND {READY} ORDER BY {READY_ORDER}"
+        ))?
+        .query_map(params![ts_ms(now_ms), name], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -1808,15 +2115,21 @@ pub struct Wake {
     #[serde(rename = "use", default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub uses: Option<Vec<String>>,
+    /// The context it runs in (`bot_context`); none from servers before
+    /// contexts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub context: Option<String>,
 }
 
 fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Result<Vec<Wake>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT w.id, w.kind, w.body, w.due_at, w.created_at, w.actor, w.run_id, w.delivered_via,
            w.redelivered, m.id, m.kind, m.text, m.reply_to, m.edit_of, m.attachments, m.flags, m.at,
-           t.text, w.uses
+           t.text, w.uses, c.context_key
          FROM bot_wakes w LEFT JOIN bot_messages m ON m.id=w.message_ref
            LEFT JOIN bot_messages t ON t.id=m.reply_to AND t.bot_id=m.bot_id
+           LEFT JOIN bot_contexts c ON c.id=w.context_id
          WHERE {clause} ORDER BY julianday(w.due_at), w.id"
     ))?;
     let rows = stmt.query_map(p, |r| {
@@ -1852,6 +2165,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
             uses: r
                 .get::<_, Option<String>>(18)?
                 .and_then(|u| serde_json::from_str(&u).ok()),
+            context: r.get(19)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1898,6 +2212,14 @@ pub struct Claimed {
     /// none: assume it has (the full prompt, as before).
     #[serde(default = "yes")]
     pub telegram: bool,
+    /// The run's context (`telegram:<chat_id>`, `background`;
+    /// `$AXE_BOT_CONTEXT`). `None` from servers before contexts.
+    #[serde(default)]
+    pub context: Option<String>,
+    /// The prompt line naming the bot's other active contexts
+    /// (`bot_context::others_line`).
+    #[serde(default)]
+    pub other_contexts: Option<String>,
 }
 
 /// Whether bot `bot_id` has an active Telegram channel.
@@ -1952,8 +2274,9 @@ fn open_cards_text(cards: &[OpenCard]) -> String {
     s
 }
 
-/// Claims a ready bot: inserts its run, delivers its due wakes, and returns the
-/// payload, or `None` when the bot is not ready. `agent`, when given, is the
+/// Claims a ready context of a bot: inserts its run, delivers the
+/// context's due wakes, and returns the payload, or `None` when no context of
+/// the bot is ready. `agent`, when given, is the
 /// agent a selection rule picked for this run instead of the bot's own; the
 /// payload's `bot.agent` is the run's agent. `now` is whole seconds
 /// ([`claim_ms`]).
@@ -1980,33 +2303,65 @@ pub fn claim_ms(
     generation: &str,
     now_ms: i64,
 ) -> Result<Option<Claimed>> {
+    claim_context_ms(tx, name, None, agent, claim, dispatcher, generation, now_ms)
+}
+
+/// [`claim_ms`] of context `context` (a key) when given, else of the
+/// bot's first ready context ([`ready_contexts_ms`]).
+#[allow(clippy::too_many_arguments)]
+pub fn claim_context_ms(
+    tx: &Transaction,
+    name: &str,
+    context: Option<&str>,
+    agent: Option<&str>,
+    claim: &str,
+    dispatcher: &str,
+    generation: &str,
+    now_ms: i64,
+) -> Result<Option<Claimed>> {
     let now = now_ms.div_euclid(1000);
-    let ready: Option<i64> = tx
+    let ready: Option<(i64, i64)> = tx
         .query_row(
-            &format!("SELECT b.id FROM bots b WHERE b.name=?2 AND {READY}"),
-            params![ts_ms(now_ms), name],
-            |r| r.get(0),
+            &format!(
+                "SELECT b.id, c.id FROM bot_contexts c JOIN bots b ON b.id=c.bot_id
+                 WHERE b.name=?2 AND (?3 IS NULL OR c.context_key=?3) AND {READY}
+                 ORDER BY {READY_ORDER} LIMIT 1"
+            ),
+            params![ts_ms(now_ms), name, context],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let Some(bot_id) = ready else {
+    let Some((bot_id, ctx)) = ready else {
         return Ok(None);
     };
     let mut b = get(tx, name)?;
     if let Some(a) = agent {
         b.agent = a.to_string();
     }
-    let session = match (&b.session_agent, &b.session_id) {
-        (Some(agent), Some(id)) => Some(Session {
-            agent: agent.clone(),
-            session_id: id.clone(),
-            resume_count: b.resume_count,
-        }),
-        _ => None,
-    };
+    let session: Option<Session> = tx.query_row(
+        "SELECT session_agent, session_id, resume_count FROM bot_contexts WHERE id=?1",
+        [ctx],
+        |r| {
+            Ok(
+                match (
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                ) {
+                    (Some(agent), Some(session_id)) => Some(Session {
+                        agent,
+                        session_id,
+                        resume_count: r.get(2)?,
+                    }),
+                    _ => None,
+                },
+            )
+        },
+    )?;
     let mode = if session.is_some() { "resume" } else { "fresh" };
     tx.execute(
-        "INSERT INTO bot_runs (bot_id, agent, mode, session_id, claim, dispatcher, generation, started_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+        "INSERT INTO bot_runs (bot_id, agent, mode, session_id, claim, dispatcher, generation,
+           started_at, context_id)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         params![
             bot_id,
             b.agent,
@@ -2015,16 +2370,21 @@ pub fn claim_ms(
             claim,
             dispatcher,
             generation,
-            ts(now)
+            ts(now),
+            ctx
         ],
     )?;
     let run = tx.last_insert_rowid();
+    tx.execute(
+        "UPDATE bot_contexts SET live_run_id=?1, last_run_at=?2 WHERE id=?3",
+        params![run, ts(now), ctx],
+    )?;
     crate::subscription::attach_ride(tx, bot_id, run, now)?;
     crate::subscription::refresh_batches(tx, bot_id, now)?;
     tx.execute(
         "UPDATE bot_wakes SET run_id=?1, delivered_via='prompt'
-         WHERE bot_id=?2 AND run_id IS NULL AND julianday(due_at)<=julianday(?3)",
-        params![run, bot_id, ts_ms(now_ms)],
+         WHERE context_id=?2 AND run_id IS NULL AND julianday(due_at)<=julianday(?3)",
+        params![run, ctx, ts_ms(now_ms)],
     )?;
     Ok(Some(claimed_run(tx, run)?))
 }
@@ -2034,28 +2394,52 @@ pub fn claim_ms(
 /// The bot's fields are read now; the run's agent, mode, session and wakes
 /// are the ones claimed.
 pub fn claimed_run(conn: &Connection, run: i64) -> Result<Claimed> {
-    let (bot_id, name, agent, mode, session_id): (i64, String, String, String, Option<String>) =
-        conn.query_row(
-            "SELECT r.bot_id, b.name, r.agent, r.mode, r.session_id
-             FROM bot_runs r JOIN bots b ON b.id=r.bot_id WHERE r.id=?1",
-            [run],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )?;
+    let (bot_id, name, agent, mode, session_id, started): (
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+    ) = conn.query_row(
+        "SELECT r.bot_id, b.name, r.agent, r.mode, r.session_id, r.started_at
+         FROM bot_runs r JOIN bots b ON b.id=r.bot_id WHERE r.id=?1",
+        [run],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        },
+    )?;
+    let context = crate::bot_context::of_run(conn, run)?;
     let mut b = get(conn, &name)?;
     b.agent = agent;
-    let session = match (mode.as_str(), &b.session_agent, session_id) {
+    let (session_agent, resume_count): (Option<String>, i64) = match &context {
+        Some((ctx, _)) => conn.query_row(
+            "SELECT session_agent, resume_count FROM bot_contexts WHERE id=?1",
+            [ctx],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?,
+        None => (b.session_agent.clone(), b.resume_count),
+    };
+    let session = match (mode.as_str(), session_agent, session_id) {
         ("resume", Some(agent), Some(id)) => Some(Session {
-            agent: agent.clone(),
+            agent,
             session_id: id,
-            resume_count: b.resume_count,
+            resume_count,
         }),
         _ => None,
     };
     let previous: Option<(String, String)> = conn
         .query_row(
             "SELECT started_at, ended_at FROM bot_runs WHERE bot_id=?1 AND id<?2
-             AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 1",
-            params![bot_id, run],
+             AND context_id IS ?3 AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 1",
+            params![bot_id, run, context.as_ref().map(|c| c.0)],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
@@ -2074,6 +2458,15 @@ pub fn claimed_run(conn: &Connection, run: i64) -> Result<Claimed> {
     };
     let open_cards = open_cards_for(conn, bot_id, &wakes)?;
     let telegram = has_telegram(conn, bot_id)?;
+    let other_contexts = match &context {
+        Some((ctx, _)) => crate::bot_context::others_line(
+            conn,
+            bot_id,
+            *ctx,
+            epoch_of(&started).unwrap_or_else(crate::remote::epoch),
+        )?,
+        None => None,
+    };
     Ok(Claimed {
         run,
         bot: b,
@@ -2084,6 +2477,8 @@ pub fn claimed_run(conn: &Connection, run: i64) -> Result<Claimed> {
         context_tokens,
         open_cards,
         telegram,
+        context: context.map(|c| c.1),
+        other_contexts,
     })
 }
 
@@ -2098,7 +2493,7 @@ pub fn run_owned(conn: &Connection, run: i64, dispatcher: &str, generation: &str
 
 /// Stores the transcript of voice message `msg` (`transcribe.rs`) under its
 /// `flags.transcript`: a wake of bot run `run`, or one still queued for that
-/// run's bot while `run` is live (transcribed on arrival, so a hook can take
+/// run's context while `run` is live (transcribed on arrival, so a hook can take
 /// it mid-run). Fails when `msg` is neither.
 pub fn set_transcript(
     conn: &Connection,
@@ -2110,7 +2505,7 @@ pub fn set_transcript(
         "UPDATE bot_messages SET flags=json_set(flags,'$.transcript',json(?1))
          WHERE id=?2 AND kind='voice' AND direction='in'
            AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.message_ref=?2 AND (w.run_id=?3
-             OR (w.run_id IS NULL AND w.bot_id=(SELECT bot_id FROM bot_runs
+             OR (w.run_id IS NULL AND w.context_id=(SELECT context_id FROM bot_runs
                  WHERE id=?3 AND ended_at IS NULL))))",
         params![serde_json::to_string(t)?, msg, run],
     )?;
@@ -2140,7 +2535,7 @@ pub fn queued_voices(
     Ok(conn
         .prepare(
             "SELECT b.name, r.id, m.id FROM bot_runs r JOIN bots b ON b.id=r.bot_id
-             JOIN bot_wakes w ON w.bot_id=r.bot_id AND w.run_id IS NULL
+             JOIN bot_wakes w ON w.context_id=r.context_id AND w.run_id IS NULL
              JOIN bot_messages m ON m.id=w.message_ref
              WHERE r.ended_at IS NULL AND r.dispatcher=?1 AND r.generation=?2
                AND m.kind='voice' AND m.direction='in'
@@ -2204,8 +2599,10 @@ fn undeliver(conn: &Connection, run: i64) -> Result<usize> {
 /// with consecutive outage runs (due at once for a bot with a backup, which
 /// takes the retry while the node holds its primary unhealthy). Anything
 /// else is a failure:
-/// prompt wakes return, failures increment, the session is cleared at
-/// [`FAILURES_FRESH`] and the bot pauses at [`FAILURES_PAUSE`].
+/// prompt wakes return, failures increment (the bot's and its context's),
+/// the context's session is cleared at [`FAILURES_FRESH`] failures in that
+/// context and the bot pauses at [`FAILURES_PAUSE`] across its contexts. The
+/// session saved and the slot freed are the run's context's.
 pub fn finish(
     conn: &Connection,
     run: i64,
@@ -2234,11 +2631,20 @@ pub fn finish(
         "UPDATE bot_runs SET ended_at=?1, exit_code=?2, stop_reason=?3, session_id=?4 WHERE id=?5",
         params![ts(now), code, reason, session_id, run],
     )?;
+    // The run's context frees its slot and keeps (or loses) its session.
+    let ctx: Option<i64> =
+        conn.query_row("SELECT context_id FROM bot_runs WHERE id=?1", [run], |r| {
+            r.get(0)
+        })?;
+    conn.execute(
+        "UPDATE bot_contexts SET live_run_id=NULL WHERE live_run_id=?1",
+        [run],
+    )?;
     let ok = reason == "exit" && code == Some(0);
     let interrupted = matches!(reason, "stop" | "pause" | "dispatcher_stopped");
     let outage = reason == "api_error";
-    let save = |failures_sql: &str| -> Result<()> {
-        if let Some(sid) = &session_id {
+    let save = || -> Result<()> {
+        if let (Some(sid), Some(ctx)) = (&session_id, ctx) {
             let resumes = if mode == "resume" {
                 "resume_count+1"
             } else {
@@ -2246,18 +2652,10 @@ pub fn finish(
             };
             conn.execute(
                 &format!(
-                    "UPDATE bots SET session_agent=?1, session_id=?2, resume_count={resumes}{failures_sql}
-                     WHERE id=?3"
+                    "UPDATE bot_contexts SET session_agent=?1, session_id=?2,
+                       resume_count={resumes} WHERE id=?3"
                 ),
-                params![agent, sid, bot],
-            )?;
-        } else if !failures_sql.is_empty() {
-            conn.execute(
-                &format!(
-                    "UPDATE bots SET {} WHERE id=?1",
-                    failures_sql.trim_start_matches(", ")
-                ),
-                [bot],
+                params![agent, sid, ctx],
             )?;
         }
         Ok(())
@@ -2268,7 +2666,7 @@ pub fn finish(
         conn.query_row("SELECT failures FROM bots WHERE id=?1", [bot], |r| r.get(0))?;
     if outage {
         returned = undeliver(conn, run)?;
-        save("")?;
+        save()?;
         let streak = outage_streak(conn, bot)?;
         // With a backup, no wait: the node marked the primary unhealthy, so
         // the retry goes to the backup (or waits for a healthy runtime).
@@ -2288,24 +2686,42 @@ pub fn finish(
         )?;
         retry_at = Some(at);
     } else if ok {
-        save(", failures=0")?;
+        save()?;
+        conn.execute("UPDATE bots SET failures=0 WHERE id=?1", [bot])?;
+        conn.execute("UPDATE bot_contexts SET failures=0 WHERE id=?1", [ctx])?;
         failures = 0;
     } else if interrupted {
         if reason == "dispatcher_stopped" {
             returned = undeliver(conn, run)?;
         }
-        save("")?;
+        save()?;
     } else {
         returned = undeliver(conn, run)?;
         failures += 1;
-        if failures >= FAILURES_FRESH {
+        conn.execute(
+            "UPDATE bots SET failures=?1 WHERE id=?2",
+            params![failures, bot],
+        )?;
+        conn.execute(
+            "UPDATE bot_contexts SET failures=failures+1 WHERE id=?1",
+            [ctx],
+        )?;
+        let in_context: i64 = conn
+            .query_row(
+                "SELECT failures FROM bot_contexts WHERE id=?1",
+                [ctx],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(failures);
+        if in_context >= FAILURES_FRESH {
             conn.execute(
-                "UPDATE bots SET session_agent=NULL, session_id=NULL, resume_count=0, failures=?1
-                 WHERE id=?2",
-                params![failures, bot],
+                "UPDATE bot_contexts SET session_agent=NULL, session_id=NULL, resume_count=0
+                 WHERE id=?1",
+                [ctx],
             )?;
         } else {
-            save(&format!(", failures={failures}"))?;
+            save()?;
         }
     }
     let mut body = json!({"run":run,"exit_code":code,"reason":reason,"failures":failures,
@@ -2432,33 +2848,43 @@ pub fn shrink_after(
     let Some(session) = session else {
         return Ok(None);
     };
-    let stored: Option<String> =
-        conn.query_row("SELECT session_id FROM bots WHERE id=?1", [bot], |r| {
-            r.get(0)
-        })?;
+    let Some((ctx, key)) = crate::bot_context::of_run(conn, run)? else {
+        return Ok(None);
+    };
+    let stored: Option<String> = conn.query_row(
+        "SELECT session_id FROM bot_contexts WHERE id=?1",
+        [ctx],
+        |r| r.get(0),
+    )?;
     if stored.as_deref() != Some(session.as_str()) {
         return Ok(None);
     }
     // Replies are not threaded reliably, so the rule is by order: the owner's
     // latest message (not a button press or reaction) needs a later reply.
-    // The server's voice ack (`telegram.rs`) is not one.
-    let (last_in, last_out): (Option<i64>, Option<i64>) = conn.query_row(
-        "SELECT MAX(CASE WHEN direction='in' AND kind NOT IN ('button','reaction') THEN id END),
-                MAX(CASE WHEN direction='out' AND json_type(flags,'$.voice_ack') IS NULL THEN id END)
-         FROM bot_messages WHERE bot_id=?1",
-        [bot],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
+    // The server's voice ack (`telegram.rs`) is not one. Only a Telegram
+    // context holds a conversation: its own chat's messages count.
+    let chat = crate::bot_context::parse_key(&key)?.1;
+    let (last_in, last_out): (Option<i64>, Option<i64>) = match chat {
+        Some(chat) => conn.query_row(
+            "SELECT MAX(CASE WHEN direction='in' AND kind NOT IN ('button','reaction') THEN id END),
+                    MAX(CASE WHEN direction='out' AND json_type(flags,'$.voice_ack') IS NULL THEN id END)
+             FROM bot_messages WHERE bot_id=?1 AND chat_id=?2",
+            params![bot, chat],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?,
+        None => (None, None),
+    };
     let unanswered = last_in.filter(|i| last_out.is_none_or(|o| o < *i));
     let mut body = json!({"run":run,"session_id":session,"context_tokens":tokens,
-        "threshold":threshold});
+        "threshold":threshold,"context":key});
     let kind = if let Some(msg) = unanswered {
         body["unanswered_message"] = json!(msg);
         "shrink_deferred"
     } else {
         conn.execute(
-            "UPDATE bots SET session_agent=NULL, session_id=NULL, resume_count=0 WHERE id=?1",
-            [bot],
+            "UPDATE bot_contexts SET session_agent=NULL, session_id=NULL, resume_count=0
+             WHERE id=?1",
+            [ctx],
         )?;
         "shrink"
     };
@@ -2497,6 +2923,10 @@ pub fn reconcile(conn: &Connection, dispatcher: &str, note: &str) -> Result<usiz
         conn.execute(
             "UPDATE bot_runs SET ended_at=?1, stop_reason='reconciled' WHERE id=?2",
             params![ts(crate::remote::epoch()), run],
+        )?;
+        conn.execute(
+            "UPDATE bot_contexts SET live_run_id=NULL WHERE live_run_id=?1",
+            [run],
         )?;
         undeliver(conn, *run)?;
         event(
@@ -2553,9 +2983,17 @@ pub fn inbox(
         });
     }
     let run = run.context("--take needs the live run ($AXE_BOT_RUN)")?;
-    if b.live_run != Some(run) {
-        bail!("run {run} is not the live run of bot {name}");
-    }
+    // A run takes only its own context's wakes: a message in another chat
+    // never interrupts it (§4.2).
+    let ctx: Option<i64> = tx
+        .query_row(
+            "SELECT context_id FROM bot_runs WHERE id=?1 AND bot_id=?2 AND ended_at IS NULL",
+            params![run, b.id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .with_context(|| format!("run {run} is not a live run of bot {name}"))?;
+    let ctx = ctx.with_context(|| format!("run {run} has no context"))?;
     let via = if hook.is_some() { "hook" } else { "prompt" };
     // A hook never takes a voice message still without a transcript: it stays
     // queued for the follow-up run, whose node transcribes it before the
@@ -2575,10 +3013,10 @@ pub fn inbox(
     };
     let ids: Vec<i64> = tx
         .prepare(&format!(
-            "SELECT id FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL{due}{held}
+            "SELECT id FROM bot_wakes WHERE context_id=?1 AND run_id IS NULL{due}{held}
              ORDER BY julianday(due_at), id"
         ))?
-        .query_map(params![b.id, ts(now)], |r| r.get(0))?
+        .query_map(params![ctx, ts(now)], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for id in &ids {
         tx.execute(
@@ -2630,9 +3068,9 @@ pub fn inbox(
             && since_nudge.is_none_or(|s| s >= b.nudge_after_seconds)
         {
             let waiting: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM bot_wakes WHERE bot_id=?1 AND kind IN ('message','button')
+                "SELECT COUNT(*) FROM bot_wakes WHERE context_id=?1 AND kind IN ('message','button')
                    AND (run_id IS NULL OR (run_id=?2 AND delivered_via='hook'))",
-                params![b.id, run],
+                params![ctx, run],
                 |r| r.get(0),
             )?;
             nudge = Some(format!(
@@ -2673,7 +3111,7 @@ pub fn message_wake(conn: &Connection, name: &str, msg: i64) -> Result<Option<Me
     Ok(conn
         .query_row(
             "SELECT w.run_id IS NOT NULL, w.delivered_via,
-               EXISTS (SELECT 1 FROM bot_runs r WHERE r.bot_id=b.id AND r.ended_at IS NULL)
+               EXISTS (SELECT 1 FROM bot_runs r WHERE r.context_id=w.context_id AND r.ended_at IS NULL)
              FROM bot_wakes w JOIN bots b ON b.id=w.bot_id WHERE b.name=?1 AND w.message_ref=?2",
             params![name, msg],
             |r| {
@@ -2815,6 +3253,10 @@ pub fn render_prompt(c: &Claimed, resumed: bool) -> String {
         s.push_str("\n- (none)");
     }
     s.push_str(&open_cards_text(&c.open_cards));
+    if let Some(line) = &c.other_contexts {
+        s.push('\n');
+        s.push_str(line);
+    }
     let rotation = c.bot.rotation.clone().unwrap_or_default();
     // The Telegram history is worth reading only when the bot has Telegram.
     let tg = if c.telegram {
@@ -2825,8 +3267,9 @@ pub fn render_prompt(c: &Claimed, resumed: bool) -> String {
     if !resumed && rotation.inline_notes {
         let notes = c.bot.notes.trim();
         s.push_str(&format!(
-            "\nFresh session. Your notes (`axe bot show --notes`) as of this run:\n<notes>\n{}\n</notes>\n\
+            "\nFresh session. Your notes (`axe bot show --notes`, revision {}) as of this run:\n<notes>\n{}\n</notes>\n\
              Read `axe bot log --limit 50`{tg}`axe goal list --bot $AXE_BOT` first.",
+            c.bot.notes_rev,
             if notes.is_empty() { "(empty)" } else { notes }
         ));
     } else if !resumed {

@@ -358,9 +358,10 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
         "bot_ready" => json!(crate::bot::ready_ms(&tx, epoch_ms())?),
         "bot_control" => json!(crate::bot::control(&tx, id, generation)?),
         "bot_queued_voices" => json!(crate::bot::queued_voices(&tx, id, generation)?),
-        "bot_claim" => json!(crate::bot::claim_ms(
+        "bot_claim" => json!(crate::bot::claim_context_ms(
             &tx,
             field(b, "bot")?,
+            b["context"].as_str(),
             b["agent"].as_str(),
             claim()?,
             id,
