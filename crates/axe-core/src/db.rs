@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 40;
+const SCHEMA_VERSION: i64 = 41;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -479,6 +479,7 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     tx.execute_batch(crate::iam::SCHEMA)?;
     crate::iam::seed(tx)?;
     crate::bot_context::migrate(tx)?;
+    crate::messaging::migrate(tx)?;
     Ok(())
 }
 
@@ -607,7 +608,9 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// (`bot_context::migrate`) and keeps `bots.session_*`, so a v40 database
 /// lowered to 39 still opens with that binary (resuming the session each
 /// bot had at the upgrade); upgraded again, its new wakes and runs join
-/// contexts in place.
+/// contexts in place. v41 only adds the `axe_chat` tables and the nullable
+/// `bot_wakes.chat_message_ref` (`messaging::migrate`), so a v41 database
+/// lowered to 40 still opens with that binary.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;

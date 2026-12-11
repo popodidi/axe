@@ -80,6 +80,10 @@ cannot write as the owner or another bot. The instance token file
 request names, for one more release; give each device its own API key
 instead. `axe mono` gives its node a key of its own (`node:default`).
 
+With `[experimental] axe_chat` on, `/api/chats` and its sub-routes serve
+[axe_chat](../guides/axe-chat.md) (`chat.member`: each call is checked
+against the chat's members); off, they answer 404.
+
 The route table is `route`, `service_route`, `tunnel_route`, `bot_route`, `goal_route`, `doc_route` and `blob_api` in
 `crates/axe-server/src/server.rs`; node operations are in `remote.rs`. Response
 shapes are the serialized Rust types, exported to `web/lib/api.ts`. There is

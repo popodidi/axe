@@ -41,6 +41,7 @@ use crate::version::{self, UpgradeRequired, PROTOCOL, PROTOCOL_HEADER};
 
 mod access;
 mod channel_api;
+mod chat_api;
 mod ingress;
 mod node_link;
 mod tunnel_proxy;
@@ -522,6 +523,7 @@ fn setup_view(st: &State) -> Result<crate::setup::Setup> {
             .into_iter()
             .map(|c| (c.bot, c.state, c.username, c.last_error))
             .collect(),
+        axe_chat: st.cfg.experimental.axe_chat,
     };
     Ok(crate::setup::readiness(&inputs, st.setup.list()))
 }
@@ -3151,6 +3153,9 @@ fn route(st: &State, req: &Request) -> Result<Response> {
     if let Some(r) = channel_api::route(st, req, &path)? {
         return Ok(r);
     }
+    if let Some(r) = chat_api::route(st, req, &path)? {
+        return Ok(r);
+    }
     if path.get(1) == Some(&"tokens") && path[0] == "api" {
         if let Some(r) = access::tokens_route(st, req, &path)? {
             return Ok(r);
@@ -3820,6 +3825,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 "build": version::build(),
                 "protocol": PROTOCOL,
                 "min_protocol": st.min_protocol,
+                "axe_chat": st.cfg.experimental.axe_chat,
             });
             ok(200, &v)
         }
@@ -5406,7 +5412,18 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
                     .unwrap_or(crate::harness::DEFAULT_AGENT),
             )?;
             let actor = writer(st, req, b.who);
-            let created = bot::create(&mut st.conn(), &actor, &b.bot, now)?;
+            let mut created = bot::create(&mut st.conn(), &actor, &b.bot, now)?;
+            // With axe_chat on, every new bot starts with a direct chat with
+            // the owner, its home context (§9).
+            if st.cfg.experimental.axe_chat {
+                crate::messaging::seed_direct(
+                    &mut st.conn(),
+                    &crate::messaging::NoopSink,
+                    &created.name,
+                    now,
+                )?;
+                created = bot::get(&st.conn(), &created.name)?;
+            }
             ok(201, &created)
         }
         ("PATCH", ["api", "bots", name]) => {
@@ -5723,10 +5740,19 @@ fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Respo
         .telegram
         .as_ref()
         .ok_or_else(|| HttpError(409, "telegram is not configured on this server".into()))?;
+    // Sends, edits, reactions and deletes enter the core, which delivers
+    // through the gateway (`messaging::ChannelSink`, §7.2).
+    let sink = telegram::TgSink {
+        gateway: gw,
+        store: st,
+    };
     match action {
         "send" => {
             let b: Send = req.json()?;
-            ok(200, &gw.send(st, name, &b.text, &b.opts)?)
+            ok(
+                200,
+                &crate::messaging::send_tg_message(&sink, name, &b.text, &b.opts)?,
+            )
         }
         "send-sealed" => {
             #[derive(Deserialize)]
@@ -5786,17 +5812,15 @@ fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Respo
         }
         "edit" => {
             let b: Edit = req.json()?;
+            let e = crate::messaging::TgEdit {
+                text: b.text,
+                html: b.html,
+                buttons: b.buttons,
+                rows: b.rows,
+            };
             ok(
                 200,
-                &gw.edit(
-                    st,
-                    name,
-                    b.msg,
-                    b.text.as_deref(),
-                    b.html,
-                    b.buttons.as_deref(),
-                    &b.rows,
-                )?,
+                &crate::messaging::ChannelSink::tg_edit(&sink, name, b.msg, &e)?,
             )
         }
         "retro" => {
@@ -5815,11 +5839,17 @@ fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Respo
         }
         "react" => {
             let b: Msg = req.json()?;
-            ok(200, &gw.react(st, name, b.msg, &b.emoji)?)
+            ok(
+                200,
+                &crate::messaging::ChannelSink::tg_react(&sink, name, b.msg, &b.emoji)?,
+            )
         }
         "delete" => {
             let b: Msg = req.json()?;
-            ok(200, &gw.delete(st, name, b.msg)?)
+            ok(
+                200,
+                &crate::messaging::ChannelSink::tg_rm(&sink, name, b.msg)?,
+            )
         }
         "typing" => {
             let b: Typing = req.json()?;

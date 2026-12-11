@@ -100,6 +100,25 @@ enum Cmd {
         #[command(subcommand)]
         command: BotCmd,
     },
+    /// axe_chat, axe's own chat channel (experimental): talk with bots
+    ///
+    /// Needs a server with [experimental] axe_chat = true. Inside a bot run
+    /// in an axe_chat context, CHAT defaults to that chat ($AXE_BOT_CONTEXT)
+    Chat {
+        #[command(subcommand)]
+        command: ChatCmd,
+    },
+    /// Talk on Telegram through the server (bots never hold the token)
+    ///
+    /// Inside a bot run --bot defaults to $AXE_BOT and the chat to the run's
+    /// Telegram chat ($AXE_BOT_CONTEXT). `axe bot tg` is a deprecated alias
+    Tg {
+        /// Bot name (default $AXE_BOT)
+        #[arg(long, env = "AXE_BOT", global = true)]
+        bot: Option<String>,
+        #[command(subcommand)]
+        command: TgCmd,
+    },
     /// Services: long-running or scheduled processes the node runs
     ///
     /// The node starts every declared, enabled service, restarts it by
@@ -167,6 +186,10 @@ enum Cmd {
         /// `[server] no_auth`); warns loudly on a non-loopback address
         #[arg(long)]
         no_auth: bool,
+        /// Serve the experimental axe_chat channel (also `[experimental]
+        /// axe_chat = true`)
+        #[arg(long, env = "AXE_EXPERIMENTAL_CHAT")]
+        experimental_chat: bool,
     },
     /// Run the server and a node together: one command for one machine
     ///
@@ -183,6 +206,10 @@ enum Cmd {
         /// token file when there is none)
         #[arg(long)]
         auth: bool,
+        /// Serve the experimental axe_chat channel (also `[experimental]
+        /// axe_chat = true`)
+        #[arg(long, env = "AXE_EXPERIMENTAL_CHAT")]
+        experimental_chat: bool,
     },
     /// Run this machine's axe node: claim work, supervise agents and services
     ///
@@ -3575,7 +3602,8 @@ enum BotCmd {
         #[command(subcommand)]
         command: AccessCmd,
     },
-    /// Talk on Telegram through the server (bots never hold the token)
+    /// Deprecated alias of `axe tg` (kept for one release)
+    #[command(hide = true)]
     Tg {
         /// Bot name (default $AXE_BOT)
         #[arg(long, env = "AXE_BOT", global = true)]
@@ -4655,6 +4683,131 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
 }
 
 #[derive(Subcommand)]
+enum ChatCmd {
+    /// Send a message: `send [CHAT] TEXT` (CHAT defaults to the run's chat)
+    Send {
+        /// [CHAT] TEXT; with --text-file or only attachments, just [CHAT]
+        #[arg(num_args = 0..=2)]
+        args: Vec<String>,
+        /// Message id to reply to
+        #[arg(long)]
+        reply_to: Option<i64>,
+        /// A typed reference (task:3089, doc:PATH, ...); repeat
+        #[arg(long = "ref")]
+        refs: Vec<String>,
+        /// Attach a file (uploaded as a blob); repeat
+        #[arg(long)]
+        file: Vec<PathBuf>,
+        /// Attach a blob already uploaded (its sha256); repeat
+        #[arg(long)]
+        blob: Vec<String>,
+        /// Read the text from a file (`-`: stdin)
+        #[arg(long)]
+        text_file: Option<PathBuf>,
+        /// Buttons: "Label=data,Other=data2" (data 1-64 bytes)
+        #[arg(long)]
+        buttons: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read a chat, oldest first
+    Log {
+        chat: Option<String>,
+        /// Only messages after this id (the sync cursor)
+        #[arg(long)]
+        after: Option<i64>,
+        /// Only messages before this id
+        #[arg(long)]
+        before: Option<i64>,
+        #[arg(long, default_value_t = 50)]
+        limit: i64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Edit one of your messages: `edit [CHAT] ID [TEXT]`
+    Edit {
+        #[arg(num_args = 1..=3)]
+        args: Vec<String>,
+        /// Replace the buttons: "Label=data,Other=data2"
+        #[arg(long, conflicts_with = "clear_buttons")]
+        buttons: Option<String>,
+        /// Remove the buttons
+        #[arg(long)]
+        clear_buttons: bool,
+    },
+    /// React to a message: `react [CHAT] ID EMOJI` (empty EMOJI removes yours)
+    React {
+        #[arg(num_args = 2..=3)]
+        args: Vec<String>,
+    },
+    /// Delete one of your messages (its record is kept): `rm [CHAT] ID`
+    Rm {
+        #[arg(num_args = 1..=2)]
+        args: Vec<String>,
+    },
+    /// Download an attachment: `file [CHAT] MSG` or `MSG/N`
+    File {
+        #[arg(num_args = 1..=2)]
+        args: Vec<String>,
+        /// Directory (default $AXE_WORKTREE/.inbox, else ./.inbox)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// The chats you are in (the owner: all), newest activity first
+    List {
+        /// Only chats this bot is in
+        #[arg(long)]
+        bot: Option<String>,
+        /// Include archived chats
+        #[arg(long)]
+        archived: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Start a chat: one other member is a direct chat, more a group
+    New {
+        /// Members: bot:<name> or a bot name; repeat or comma-separate
+        #[arg(long, required = true)]
+        with: Vec<String>,
+        #[arg(long)]
+        title: Option<String>,
+        /// Which messages wake bot members: all (direct default) or mention
+        /// (group default: `@name` or a reply)
+        #[arg(long, value_parser = PossibleValuesParser::new(["all", "mention"]))]
+        bot_wake: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// A chat's metadata, members, policy and status
+    Show {
+        chat: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List a chat's members, or `add` / `rm` one (bot:<name>)
+    Members {
+        chat: String,
+        #[arg(value_parser = PossibleValuesParser::new(["add", "rm"]))]
+        action: Option<String>,
+        principal: Option<String>,
+    },
+    /// Change a chat's title or wake policy
+    Set {
+        chat: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long, value_parser = PossibleValuesParser::new(["all", "mention"]))]
+        bot_wake: Option<String>,
+    },
+    /// Archive a chat (history kept); --undo unarchives it
+    Archive {
+        chat: String,
+        #[arg(long)]
+        undo: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum TgCmd {
     /// Send a message; text over 4096 characters is split at line boundaries
     Send {
@@ -4705,6 +4858,7 @@ enum TgCmd {
     /// Edit one of the bot's text messages: its text, its buttons, or both.
     /// Without --buttons or --clear-buttons a text edit sends no keyboard, and
     /// Telegram drops any existing buttons; pass --buttons to keep them
+    #[command(visible_alias = "edit")]
     Set {
         msg: i64,
         #[arg(required_unless_present_any = ["buttons", "clear_buttons"])]
@@ -5252,9 +5406,29 @@ fn run_telegram_channel(c: &Client, command: &TelegramChannelCmd) -> Result<()> 
     Ok(())
 }
 
+/// The Telegram chat of the bot run's context (`$AXE_BOT_CONTEXT` =
+/// `telegram:<chat_id>`), when `bot` is the run's bot.
+fn context_tg_chat(bot: &str) -> Option<i64> {
+    if std::env::var("AXE_BOT").ok().as_deref() != Some(bot) {
+        return None;
+    }
+    std::env::var("AXE_BOT_CONTEXT")
+        .ok()?
+        .strip_prefix(crate::bot_context::TELEGRAM_PREFIX)?
+        .parse()
+        .ok()
+}
+
 fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
     use crate::channel::StoredMessage;
     let base = format!("/api/bots/{bot}/tg");
+    // A new message goes to the run's own chat unless it names one (or
+    // replies to a message, whose chat it is).
+    let here = |chat: &Option<i64>, reply_to: &Option<i64>| match (chat, reply_to) {
+        (Some(c), _) => Some(*c),
+        (None, None) => context_tg_chat(bot),
+        (None, Some(_)) => None,
+    };
     let print_sent = |v: &Value| {
         for m in v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]) {
             println!("sent #{}", m["id"]);
@@ -5277,6 +5451,7 @@ fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
                 None => text.clone().unwrap_or_default(),
             };
             let (buttons, rows) = parse_buttons(buttons.as_deref().unwrap_or(""))?;
+            let chat = here(chat, reply_to);
             // Parts are paced ~1 s apart and 429s wait `retry_after`: allow
             // more than the default timeout so a slow send is not retried.
             let v: Value = c.send_timeout(
@@ -5306,6 +5481,7 @@ fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "file".into());
             let mut query = vec![("as", as_.clone()), ("name", name)];
+            let chat = &here(chat, reply_to);
             for (k, v) in [("reply_to", reply_to), ("chat", chat), ("thread", thread)] {
                 if let Some(v) = v {
                     query.push((k, v.to_string()));
@@ -5366,6 +5542,7 @@ fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
             )?;
         }
         TgCmd::Typing { chat } => {
+            let chat = here(chat, &None);
             let _: Value = c.send("POST", &format!("{base}/typing"), json!({"chat":chat}))?;
         }
         TgCmd::Rm { msg } => {
@@ -6464,7 +6641,8 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
     (
         "Primitives",
         &[
-            "task", "bot", "service", "tunnel", "goal", "routine", "rule", "ask", "form",
+            "task", "bot", "chat", "tg", "service", "tunnel", "goal", "routine", "rule", "ask",
+            "form",
         ],
     ),
     ("Store", &["blob", "doc", "context", "workspace", "repo"]),
@@ -6807,11 +6985,12 @@ fn mono_no_auth(loopback: bool, no_auth: bool, auth: bool, cfg_no_auth: bool) ->
 /// `axe mono`: the server on a thread and the node on this one. Ctrl-C
 /// stops the node first and the server after it, so the node's last calls
 /// still reach it; the server stopping on its own stops the node.
-fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
+fn run_mono(listen: &str, no_auth: bool, auth: bool, experimental_chat: bool) -> Result<()> {
     use std::net::ToSocketAddrs;
     use std::sync::atomic::Ordering;
     let config_path = config::default_path()?;
     let mut cfg = Config::load(&config_path)?;
+    cfg.experimental.axe_chat |= experimental_chat;
     axe_core::log::init(&cfg.log, "mono")?;
     if !config_path.exists() {
         println!(
@@ -7019,6 +7198,14 @@ fn run_cmd(cli: &Cli) -> Result<()> {
     match &cli.cmd {
         Cmd::Task { command } => run_task(&client, command)?,
         Cmd::Bot { command } => run_bot(&client(), command)?,
+        Cmd::Chat { command } => run_chat(&client(), &cli.actor, command)?,
+        Cmd::Tg { bot, command } => {
+            let bot = bot
+                .as_deref()
+                .filter(|b| !b.is_empty())
+                .context("give --bot NAME or set $AXE_BOT")?;
+            run_tg(&client(), bot, command)?;
+        }
         Cmd::Blob { command } => run_blob(&client(), command)?,
         Cmd::Doc { command } => run_doc(&client(), command)?,
         Cmd::Context {
@@ -7154,9 +7341,14 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             };
             println!("{}", serde_json::to_string_pretty(&value)?);
         }
-        Cmd::Server { listen, no_auth } => {
+        Cmd::Server {
+            listen,
+            no_auth,
+            experimental_chat,
+        } => {
             let config_path = config::default_path()?;
-            let cfg = Config::load(&config_path)?;
+            let mut cfg = Config::load(&config_path)?;
+            cfg.experimental.axe_chat |= *experimental_chat;
             axe_core::log::init(&cfg.log, "server")?;
             config::deprecated::warn(&cfg, "axe server");
             let stop = Arc::new(AtomicBool::new(false));
@@ -7180,7 +7372,8 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             listen,
             no_auth,
             auth,
-        } => run_mono(listen, *no_auth, *auth)?,
+            experimental_chat,
+        } => run_mono(listen, *no_auth, *auth, *experimental_chat)?,
         Cmd::Housekeeping { dry_run: _ } => {
             let cfg = Config::load(&config::default_path()?)?;
             let client = crate::client::Client::from_env("housekeeper".into());
@@ -7868,6 +8061,396 @@ fn run_usage(client: &Client, command: &UsageCmd) -> Result<()> {
         "coverage": stats["coverage"],
     });
     println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+/// The chat a command names: `7`, `c7` or `axe_chat:7`.
+fn chat_id(s: &str) -> Result<i64> {
+    let t = s.trim();
+    let t = t
+        .strip_prefix("axe_chat:")
+        .or_else(|| t.strip_prefix('c'))
+        .unwrap_or(t);
+    t.parse()
+        .with_context(|| format!("invalid chat {s:?}: use its id (7, c7 or axe_chat:7)"))
+}
+
+/// The chat of the bot run's context (`$AXE_BOT_CONTEXT` = `axe_chat:<id>`).
+fn context_chat() -> Option<i64> {
+    std::env::var("AXE_BOT_CONTEXT")
+        .ok()
+        .and_then(|c| crate::messaging::chat_of_key(&c))
+}
+
+/// `[CHAT] REST...`: with `n` more values than the command needs, the first
+/// is the chat; else the chat is the run's (`$AXE_BOT_CONTEXT`).
+fn chat_and_rest(args: &[String], need: usize) -> Result<(i64, Vec<String>)> {
+    if args.len() > need {
+        return Ok((chat_id(&args[0])?, args[1..].to_vec()));
+    }
+    let chat = context_chat()
+        .context("give the chat (CHAT): there is no axe_chat context ($AXE_BOT_CONTEXT)")?;
+    Ok((chat, args.to_vec()))
+}
+
+fn msg_id(s: &str) -> Result<i64> {
+    s.trim_start_matches('#')
+        .parse()
+        .with_context(|| format!("invalid message id {s:?}"))
+}
+
+/// A chat command's error, with the enable hint when the server has
+/// `axe_chat` off.
+fn chat_hint(e: anyhow::Error) -> anyhow::Error {
+    let s = format!("{e:#}");
+    if s.contains("404") && !s.contains("experimental") && !s.contains("not found") {
+        return e.context(
+            "axe_chat is experimental: the server needs [experimental] axe_chat = true \
+             (or AXE_EXPERIMENTAL_CHAT=1 / --experimental-chat)",
+        );
+    }
+    e
+}
+
+fn chat_line(c: &Value) -> String {
+    let members: Vec<&str> = c["members"]
+        .as_array()
+        .map(|m| m.iter().filter_map(|x| x["principal"].as_str()).collect())
+        .unwrap_or_default();
+    format!(
+        "{} {:<6} {:<8} {} [{}] wake={}{}",
+        c["id"],
+        c["kind"].as_str().unwrap_or(""),
+        c["status"].as_str().unwrap_or(""),
+        c["title"].as_str().unwrap_or(""),
+        members.join(", "),
+        c["policy"]["bot_wake"].as_str().unwrap_or(""),
+        match c["unread"].as_i64() {
+            Some(n) if n > 0 => format!(" unread={n}"),
+            _ => String::new(),
+        }
+    )
+}
+
+fn chat_message_line(m: &Value) -> String {
+    let mut line = format!(
+        "#{} {} {}",
+        m["id"],
+        m["at"].as_str().unwrap_or(""),
+        m["sender"].as_str().unwrap_or("")
+    );
+    if let Some(r) = m["reply_to"].as_i64() {
+        line.push_str(&format!(" re #{r}"));
+    }
+    if m["flags"]["deleted"] == true {
+        line.push_str(" (deleted)");
+        return line;
+    }
+    if let Some(a) = m["attachments"].as_array().filter(|a| !a.is_empty()) {
+        let names: Vec<&str> = a
+            .iter()
+            .map(|x| x["name"].as_str().unwrap_or("-"))
+            .collect();
+        line.push_str(&format!(" [files: {}]", names.join(", ")));
+    }
+    if let Some(b) = m["flags"]["buttons"].as_array().filter(|b| !b.is_empty()) {
+        let labels: Vec<&str> = b.iter().filter_map(|x| x[0].as_str()).collect();
+        line.push_str(&format!(" [buttons: {}]", labels.join(" | ")));
+    }
+    if let Some(r) = m["flags"]["reactions"]
+        .as_object()
+        .filter(|r| !r.is_empty())
+    {
+        let all: Vec<String> = r
+            .iter()
+            .map(|(who, e)| format!("{} {who}", e.as_str().unwrap_or("")))
+            .collect();
+        line.push_str(&format!(" [{}]", all.join(", ")));
+    }
+    if m["flags"]["edited_at"].is_string() {
+        line.push_str(" (edited)");
+    }
+    if let Some(t) = m["text"].as_str().filter(|t| !t.is_empty()) {
+        line.push_str(&format!(": {t}"));
+    }
+    line
+}
+
+fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
+    run_chat_inner(c, actor, command).map_err(chat_hint)
+}
+
+fn run_chat_inner(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
+    let base = |chat: i64| format!("/api/chats/{chat}");
+    // Reads name the caller too: with the legacy token the server takes it.
+    let who = [("as", actor)];
+    match command {
+        ChatCmd::Send {
+            args,
+            reply_to,
+            refs,
+            file,
+            blob,
+            text_file,
+            buttons,
+            json,
+        } => {
+            // The values after CHAT: the text, unless it comes from a file,
+            // or there are only attachments and the one value is the chat.
+            let only_files = (!file.is_empty() || !blob.is_empty())
+                && args.len() == 1
+                && context_chat().is_none();
+            let need = usize::from(text_file.is_none() && !only_files);
+            let (chat, rest) = chat_and_rest(args, need)?;
+            let text = match text_file {
+                Some(f) => read_file(f)?,
+                None => rest.first().cloned().unwrap_or_default(),
+            };
+            let mut attachments = Vec::new();
+            for f in file {
+                let ct = crate::blob::guess_content_type(&f.to_string_lossy()).to_string();
+                let size = std::fs::metadata(f)
+                    .with_context(|| format!("read {}", f.display()))?
+                    .len();
+                let v = c.put_blob(f, &ct)?;
+                let name = f
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "file".into());
+                attachments.push(json!({"sha256": v["sha256"], "name": name, "mime": ct,
+                    "size": size}));
+            }
+            for b in blob {
+                attachments.push(json!({"sha256": b, "name": b}));
+            }
+            let (buttons, _) = parse_buttons(buttons.as_deref().unwrap_or(""))?;
+            let v: Value = c.send(
+                "POST",
+                &format!("{}/messages", base(chat)),
+                json!({"text": text, "reply_to": reply_to, "refs": refs,
+                    "attachments": attachments, "buttons": buttons}),
+            )?;
+            if *json {
+                return print_json(&v);
+            }
+            println!("sent #{} in chat {chat}", v["id"]);
+        }
+        ChatCmd::Log {
+            chat,
+            after,
+            before,
+            limit,
+            json,
+        } => {
+            let chat = match chat {
+                Some(c) => chat_id(c)?,
+                None => context_chat().context("give the chat: there is no axe_chat context")?,
+            };
+            let mut q = vec![("limit", limit.to_string()), ("as", actor.to_string())];
+            if let Some(a) = after {
+                q.push(("after", a.to_string()));
+            }
+            if let Some(b) = before {
+                q.push(("before", b.to_string()));
+            }
+            let q: Vec<(&str, &str)> = q.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let v: Value = c.get_private(&format!("{}/messages", base(chat)), &q)?;
+            if *json {
+                return print_json(&v["messages"]);
+            }
+            for m in v["messages"].as_array().into_iter().flatten() {
+                println!("{}", chat_message_line(m));
+            }
+        }
+        ChatCmd::Edit {
+            args,
+            buttons,
+            clear_buttons,
+        } => {
+            // [CHAT] ID [TEXT]: two values are ID TEXT unless a button flag
+            // stands in for the text.
+            let need = if buttons.is_some() || *clear_buttons {
+                if args.len() >= 3 {
+                    2
+                } else {
+                    1
+                }
+            } else {
+                2
+            };
+            let (chat, rest) = chat_and_rest(args, need)?;
+            let id = msg_id(rest.first().context("give the message id")?)?;
+            let buttons = match (buttons, clear_buttons) {
+                (Some(b), _) => Some(parse_buttons(b)?.0),
+                (None, true) => Some(Vec::new()),
+                (None, false) => None,
+            };
+            let v: Value = c.send(
+                "PATCH",
+                &format!("{}/messages/{id}", base(chat)),
+                json!({"text": rest.get(1), "buttons": buttons}),
+            )?;
+            println!("edited #{}", v["id"]);
+        }
+        ChatCmd::React { args } => {
+            let (chat, rest) = chat_and_rest(args, 2)?;
+            let (id, emoji) = match rest.as_slice() {
+                [id, emoji] => (msg_id(id)?, emoji.clone()),
+                _ => anyhow::bail!("give [CHAT] ID EMOJI"),
+            };
+            let _: Value = c.send(
+                "PATCH",
+                &format!("{}/messages/{id}", base(chat)),
+                json!({"react": emoji}),
+            )?;
+            println!("reacted to #{id}");
+        }
+        ChatCmd::Rm { args } => {
+            let (chat, rest) = chat_and_rest(args, 1)?;
+            let id = msg_id(rest.first().context("give the message id")?)?;
+            let _: Value = c.send(
+                "PATCH",
+                &format!("{}/messages/{id}", base(chat)),
+                json!({"delete": true}),
+            )?;
+            println!("deleted #{id}");
+        }
+        ChatCmd::File { args, out } => {
+            let (chat, rest) = chat_and_rest(args, 1)?;
+            let target = rest.first().context("give the message: MSG or MSG/N")?;
+            let (msg, n) = match target.split_once('/') {
+                Some((m, n)) => (
+                    msg_id(m)?,
+                    n.parse::<usize>()
+                        .with_context(|| format!("invalid attachment index in {target:?}"))?,
+                ),
+                None => (msg_id(target)?, 1),
+            };
+            let m: Value = c.get_private(&format!("{}/messages/{msg}", base(chat)), &who)?;
+            let a = m["attachments"]
+                .as_array()
+                .and_then(|a| a.get(n.saturating_sub(1)))
+                .with_context(|| format!("message #{msg} has no attachment {n}"))?;
+            let sha = a["sha256"].as_str().context("attachment without sha256")?;
+            let dir = match out {
+                Some(d) => d.clone(),
+                None => std::env::var_os("AXE_WORKTREE")
+                    .filter(|w| !w.is_empty())
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("."))
+                    .join(".inbox"),
+            };
+            std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+            let name = crate::channel::safe_name(a["name"].as_str().unwrap_or(sha));
+            let file = dir.join(format!("{msg}-{name}"));
+            let mut f = std::fs::File::create(&file)
+                .with_context(|| format!("write {}", file.display()))?;
+            c.download(&format!("/api/blobs/{sha}"), &mut f)?;
+            println!("{}", file.display());
+        }
+        ChatCmd::List {
+            bot,
+            archived,
+            json,
+        } => {
+            let mut q = vec![("as", actor.to_string())];
+            if let Some(b) = bot {
+                q.push(("bot", b.clone()));
+            }
+            if *archived {
+                q.push(("archived", "1".into()));
+            }
+            let q: Vec<(&str, &str)> = q.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let v: Value = c.get_private("/api/chats", &q)?;
+            if *json {
+                return print_json(&v["chats"]);
+            }
+            for ch in v["chats"].as_array().into_iter().flatten() {
+                println!("{}", chat_line(ch));
+            }
+        }
+        ChatCmd::New {
+            with,
+            title,
+            bot_wake,
+            json,
+        } => {
+            let with: Vec<String> = with
+                .iter()
+                .flat_map(|w| w.split(','))
+                .map(|w| w.trim().to_string())
+                .filter(|w| !w.is_empty())
+                .collect();
+            let v: Value = c.send(
+                "POST",
+                "/api/chats",
+                json!({"with": with, "title": title, "bot_wake": bot_wake}),
+            )?;
+            if *json {
+                return print_json(&v);
+            }
+            println!("{}", chat_line(&v));
+        }
+        ChatCmd::Show { chat, json } => {
+            let v: Value = c.get_private(&base(chat_id(chat)?), &who)?;
+            if *json {
+                return print_json(&v);
+            }
+            println!("{}", chat_line(&v));
+            for m in v["members"].as_array().into_iter().flatten() {
+                println!(
+                    "  {} ({}) read #{}",
+                    m["principal"].as_str().unwrap_or(""),
+                    m["role"].as_str().unwrap_or(""),
+                    m["read_seq"]
+                );
+            }
+        }
+        ChatCmd::Members {
+            chat,
+            action,
+            principal,
+        } => {
+            let chat = chat_id(chat)?;
+            let v: Value = match (action.as_deref(), principal) {
+                (None, _) => c.get_private(&format!("{}/members", base(chat)), &who)?,
+                (Some("add"), Some(p)) => c.send(
+                    "POST",
+                    &format!("{}/members", base(chat)),
+                    json!({"member": p}),
+                )?,
+                (Some("rm"), Some(p)) => c.send(
+                    "DELETE",
+                    &format!("{}/members/{}", base(chat), p),
+                    json!({}),
+                )?,
+                _ => anyhow::bail!("use `axe chat members CHAT [add|rm PRINCIPAL]`"),
+            };
+            for m in v["members"].as_array().into_iter().flatten() {
+                println!(
+                    "{} ({})",
+                    m["principal"].as_str().unwrap_or(""),
+                    m["role"].as_str().unwrap_or("")
+                );
+            }
+        }
+        ChatCmd::Set {
+            chat,
+            title,
+            bot_wake,
+        } => {
+            let v: Value = c.send(
+                "PATCH",
+                &base(chat_id(chat)?),
+                json!({"title": title, "bot_wake": bot_wake}),
+            )?;
+            println!("{}", chat_line(&v));
+        }
+        ChatCmd::Archive { chat, undo } => {
+            let v: Value = c.send("PATCH", &base(chat_id(chat)?), json!({"archived": !undo}))?;
+            println!("{}", chat_line(&v));
+        }
+    }
     Ok(())
 }
 

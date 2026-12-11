@@ -227,7 +227,7 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
     ),
     (
         "run_cmd",
-        "let cfg = Config::load(&config_path)?;",
+        "let mut cfg = Config::load(&config_path)?;",
         "server",
     ),
     ("run_cmd", "let cfg = Config::load(&cfg_path)?;", "config"),
