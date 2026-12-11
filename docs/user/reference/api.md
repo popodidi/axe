@@ -51,7 +51,7 @@ notes, board, schedules, subscriptions, inbox, Telegram and control) and
 On another bot, a wake (`POST /api/bots/<name>/wakes`) needs `bot.reach`
 and everything else `bot.control` (`effective_perm` in
 `crates/axe-core/src/iam.rs`); a task run acts as the bot that owns its
-task. Only that bot's own run token takes its inbox (`inbox --take`, the
+task, with that bot's bindings. Only that bot's own run token takes its inbox (`inbox --take`, the
 hooks). A refused call on another bot is a 403 whose body adds
 `missing_perm` and `blocked_by` (`bot:<name>`), writes a metadata-only
 `security_drop` event on that bot and alerts the owner (at most every 10

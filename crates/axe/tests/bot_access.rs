@@ -263,7 +263,8 @@ fn bots_are_owner_only_until_the_owner_allows_more() {
 }
 
 /// A task run reaches the bot that owns its task (it is that bot's
-/// delegated work), and no other bot without a binding.
+/// delegated work) and whatever that bot may reach, and no other bot
+/// without a binding.
 #[test]
 fn a_task_run_acts_as_its_owner_bot() {
     let dir = tempfile::tempdir().unwrap();
@@ -283,13 +284,26 @@ fn a_task_run_acts_as_its_owner_bot() {
     let (s, v) = call(&srv, "POST", "/api/bots/b/wakes", &t, Some(wake()));
     assert_eq!(s, 403, "{v}");
     assert_eq!(drops(&c, "b")[0]["principal"], "agent");
+    // It holds its owner bot's bindings: a may reach b, so a's task may.
+    srv.ok(&["bot", "access", "allow", "b", "bot:a"]);
+    assert_eq!(
+        call(&srv, "POST", "/api/bots/b/wakes", &t, Some(wake())).0,
+        201
+    );
+    srv.ok(&["bot", "access", "deny", "b", "bot:a"]);
+    let (s, v) = call(&srv, "POST", "/api/bots/b/wakes", &t, Some(wake()));
+    assert_eq!(s, 403, "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("allow b bot:a"),
+        "the hint names the owner bot: {v}"
+    );
     srv.ok(&["bot", "access", "allow", "b", "agent"]);
     assert_eq!(
         call(&srv, "POST", "/api/bots/b/wakes", &t, Some(wake())).0,
         201
     );
     let audit = srv.ok(&["bot", "access", "audit-wakes"]);
-    assert!(audit.contains("agent -> b: 1 wakes"), "{audit}");
+    assert!(audit.contains("agent -> b: 2 wakes"), "{audit}");
 }
 
 /// An owner decision a bot cites (`owner_ref`, an approval's note) must cite
