@@ -249,7 +249,8 @@ async fn connection(
         .header_read_timeout(IO_TIMEOUT)
         .keep_alive(true)
         // A client that sends its request and hangs up still has it served
-        // to the end (its write lands); only the response is lost.
+        // to the end, as before tokio: its write lands, only the response
+        // is lost. A stream to a client that left ends on its next write.
         .half_close(true)
         // Header names as the server always wrote them (`Content-Type`).
         .title_case_headers(true)
@@ -445,7 +446,16 @@ async fn buffered(
 
 /// Every other request: read into a [`Request`] and answered by [`serve`]
 /// on a blocking thread, its response streamed back through [`respond`].
-async fn legacy(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::response::Response {
+/// It runs as a task of its own, so a client that sends its request and
+/// hangs up (Hyper then drops this future) still has it served to the end:
+/// its write lands, only the response is lost.
+async fn legacy(ctx: Shared<Ctx>, req: axum::extract::Request) -> axum::response::Response {
+    tokio::spawn(answer(ctx, req))
+        .await
+        .unwrap_or_else(|_| internal("the request handler failed"))
+}
+
+async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::response::Response {
     let start = Instant::now();
     let st = Arc::clone(&ctx.st);
     let (parts, body) = req.into_parts();
