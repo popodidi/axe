@@ -673,6 +673,104 @@ pub fn open(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// Read-only connections a [`Db`] keeps beside its writer.
+pub const READERS: usize = 4;
+
+/// Page cache of each [`Db`] reader, in KiB (as negative `cache_size`):
+/// half the writer's, so four readers add at most 128 MiB.
+const READER_PAGE_CACHE_KIB: i64 = -32 * 1024;
+
+/// The server's database, split for WAL (store doc
+/// harvis/docs/decisions/axe-tokio-server.md §2.3): one writer connection
+/// that every write goes through (`BEGIN IMMEDIATE`, `synchronous =
+/// NORMAL`), and a few read-only connections (`SQLITE_OPEN_READ_ONLY`,
+/// `query_only`) that reads use, so a read never queues behind a write or
+/// another read. Each is a `Mutex<Connection>`: callers stay synchronous.
+pub struct Db {
+    writer: Mutex<Connection>,
+    readers: Vec<Mutex<Connection>>,
+    next: std::sync::atomic::AtomicUsize,
+}
+
+impl Db {
+    /// [`open`]s (and migrates) the database at `path` as the writer, then
+    /// opens `readers` read-only connections to it.
+    pub fn open(path: &Path, readers: usize) -> Result<Db> {
+        Db::with_writer(open(path)?, path, readers)
+    }
+
+    /// A [`Db`] whose writer is `writer`, an [`open`]ed connection to `path`.
+    pub fn with_writer(mut writer: Connection, path: &Path, readers: usize) -> Result<Db> {
+        writer.pragma_update(None, "synchronous", "NORMAL")?;
+        writer.set_transaction_behavior(TransactionBehavior::Immediate);
+        let readers = (0..readers)
+            .map(|_| open_reader(path).map(Mutex::new))
+            .collect::<Result<_>>()?;
+        Ok(Db {
+            writer: Mutex::new(writer),
+            readers,
+            next: Default::default(),
+        })
+    }
+
+    /// The writer, and how long its lock took.
+    pub fn write(&self) -> (std::sync::MutexGuard<'_, Connection>, std::time::Duration) {
+        let asked = std::time::Instant::now();
+        let conn = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        (conn, asked.elapsed())
+    }
+
+    /// A free reader (the writer when there are none), and how long it
+    /// took. When every reader is busy it waits for the next one in turn.
+    pub fn read(&self) -> (std::sync::MutexGuard<'_, Connection>, std::time::Duration) {
+        use std::sync::atomic::Ordering::Relaxed;
+        use std::sync::TryLockError;
+        if self.readers.is_empty() {
+            return self.write();
+        }
+        let asked = std::time::Instant::now();
+        let first = self.next.fetch_add(1, Relaxed);
+        let n = self.readers.len();
+        for i in 0..n {
+            match self.readers[(first + i) % n].try_lock() {
+                Ok(conn) => return (conn, asked.elapsed()),
+                Err(TryLockError::Poisoned(e)) => return (e.into_inner(), asked.elapsed()),
+                Err(TryLockError::WouldBlock) => {}
+            }
+        }
+        let conn = self.readers[first % n]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        (conn, asked.elapsed())
+    }
+}
+
+/// One of a [`Db`]'s read-only connections: it refuses any write
+/// ([`is_read_only_error`]).
+fn open_reader(path: &Path) -> Result<Connection> {
+    use rusqlite::OpenFlags;
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("open {} read-only", path.display()))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.pragma_update(None, "query_only", "ON")?;
+    conn.pragma_update(None, "cache_size", READER_PAGE_CACHE_KIB)?;
+    Ok(conn)
+}
+
+/// The error is SQLite refusing a write on a read-only connection.
+pub fn is_read_only_error(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        matches!(
+            c.downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::SqliteFailure(f, _))
+                if f.code == rusqlite::ErrorCode::ReadOnly
+        )
+    })
+}
+
 /// Writes a consistent snapshot of the whole database, including commits still in
 /// the WAL, to `to` with `VACUUM INTO`. Refuses to overwrite an existing file.
 /// Unlike copying `tasks.db`, this never misses uncheckpointed transactions.
@@ -2762,6 +2860,47 @@ pub fn overview(conn: &Connection) -> Result<Overview> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The WAL split: readers see the writer's commits, never write, and
+    /// never wait for the writer.
+    #[test]
+    fn db_readers_see_commits_refuse_writes_and_skip_the_writer_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("t.db"), READERS).unwrap();
+        let id = add(&mut db.write().0);
+        let title: String = db
+            .read()
+            .0
+            .query_row("SELECT title FROM tasks WHERE id=?1", [id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(title, "t");
+        let write = db
+            .read()
+            .0
+            .execute("UPDATE tasks SET title='x' WHERE id=?1", [id])
+            .map_err(anyhow::Error::from)
+            .context("update");
+        assert!(is_read_only_error(&write.unwrap_err()));
+        let sync: i64 = db
+            .write()
+            .0
+            .query_row("PRAGMA synchronous", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sync, 1, "synchronous = NORMAL");
+        // A held writer (a long write) does not hold up reads, even all of
+        // the readers at once.
+        let writer = db.write().0;
+        let readers: Vec<_> = (0..READERS).map(|_| db.read()).collect();
+        for (conn, waited) in &readers {
+            assert!(waited.as_millis() < 100);
+            let n: i64 = conn
+                .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 1);
+        }
+        drop((writer, readers));
+        assert!(!is_read_only_error(&anyhow::anyhow!("other")));
+    }
 
     fn add(c: &mut Connection) -> i64 {
         add_task(

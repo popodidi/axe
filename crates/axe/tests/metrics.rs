@@ -201,14 +201,17 @@ fn bot_routes_have_bounded_labels() {
     assert_eq!(r(&["api", "store", "stats"]), "/api/store/stats");
 }
 
-/// Over the global connection cap (256) a connection gets a 503 with
+/// Over the global connection cap (here 256) a connection gets a 503 with
 /// `Retry-After` instead of being dropped, and `/metrics` counts it.
 #[test]
 fn over_the_connection_cap_answers_503_and_counts_it() {
     use std::io::{Read, Write};
     use std::net::TcpStream;
     let dir = tempfile::tempdir().unwrap();
-    let srv = Server::start(dir.path());
+    // The cap before `[server] max_connections` (default 4096).
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, "[server]\nmax_connections = 256\n").unwrap();
+    let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
     let addr = srv.url.trim_start_matches("http://").to_string();
     let gauge = |body: &str, name: &str| -> u64 {
         body.lines()

@@ -1289,6 +1289,19 @@ pub struct ServerConfig {
     /// again at 1 h and every 6 h of silence).
     #[serde(default = "default_node_silent_seconds")]
     pub node_silent_seconds: u64,
+    /// Worker threads of the server's async runtime; unset: one per CPU
+    /// core. Small pilot VMs can pin it low.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workers: Option<usize>,
+    /// Connections the server holds at once (event streams, tunnelled
+    /// requests and WebSockets among them); more get `503` with
+    /// `Retry-After: 1`.
+    #[serde(default = "default_max_connections")]
+    pub max_connections: usize,
+}
+
+fn default_max_connections() -> usize {
+    4096
 }
 
 impl Default for MetricsConfig {
@@ -1312,6 +1325,8 @@ impl Default for ServerConfig {
             no_auth: false,
             node_alerts: true,
             node_silent_seconds: default_node_silent_seconds(),
+            workers: None,
+            max_connections: default_max_connections(),
         }
     }
 }
@@ -1565,6 +1580,12 @@ impl Config {
     pub fn validate(&self) -> Result<()> {
         if self.server.node_silent_seconds == 0 {
             bail!("server.node_silent_seconds must be at least 1");
+        }
+        if self.server.max_connections == 0 {
+            bail!("server.max_connections must be at least 1");
+        }
+        if self.server.workers == Some(0) {
+            bail!("server.workers must be at least 1 (or unset: one per CPU core)");
         }
         if self.poll_seconds == 0 {
             bail!("poll_seconds must be >= 1");

@@ -79,10 +79,28 @@ lists the task owners reported by name, every other owner is `other`, a
 task with no owner `unowned`, and `all` sums them. `labels` (optional; its
 old name `projects` still loads) adds the same gauges as `axe_label_*`
 with a `label` label, one series per listed label a task carries, so they
-overlap and do not sum. The server holds at most 256 connections at
-once, each portal event stream and tunnelled request or WebSocket among them;
-more get `503` with `Retry-After: 1`, counted in
-`axe_connections_rejected_total` beside the `axe_connections` gauge.
+overlap and do not sum. The server holds at most `[server]
+max_connections` connections at once (default 4096), each portal event
+stream and tunnelled request or WebSocket among them; more get `503` with
+`Retry-After: 1`, counted in `axe_connections_rejected_total` beside the
+`axe_connections` gauge. A client that sends `Connection: keep-alive` (a
+browser) keeps its connection for more requests until it is idle for 30 s;
+any other gets one response, then the connection closes. The server runs on an async runtime with `[server]
+workers` threads (default one per CPU core; pin it low on a small VM). API
+work runs on a pool of 64 threads: a request that waits 5 s for a free one
+gets `503` with `Retry-After: 1` (`axe_blocking_rejected_total`).
+`axe_blocking_in_flight` and `axe_blocking_wait_seconds` show the pool,
+`axe_db_lock_wait_seconds{conn="write|read"}` the wait for the database's
+writer or one of its read-only connections, and `axe_runtime_lag_seconds`
+how late the runtime's 100 ms tick fires (a blocked worker), beside
+`axe_runtime_alive_tasks`, `axe_runtime_global_queue_depth` and
+`axe_runtime_workers`.
+
+```toml
+[server]
+max_connections = 4096
+# workers = 2
+```
 `axe_node_state{state="ok|upgrade_required|upgrading|silent"}` is 1 for the
 node's state and 0 for the others (all 0 until a node has connected):
 `silent` when it has not reported for 60 s (or `[server]

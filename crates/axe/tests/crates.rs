@@ -120,3 +120,30 @@ fn each_crate_depends_only_on_the_layers_below_it() {
     }
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
+
+/// The async runtime and HTTP stack stay in `axe-server` (store doc
+/// harvis/docs/decisions/axe-tokio-server.md §3): `axe-core` is synchronous
+/// and shared by every front end, and the node and the Telegram gateway run
+/// on std threads. None of them names tokio, hyper or axum directly.
+#[test]
+fn only_the_server_depends_on_tokio() {
+    const ASYNC: [&str; 4] = ["tokio", "hyper", "hyper-util", "axum"];
+    let mut errors = Vec::new();
+    for dir in ["axe-core", "axe-node", "axe-telegram"] {
+        let manifest = toml_at(&workspace().join("crates").join(dir).join("Cargo.toml"));
+        for table in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            for (dep, spec) in manifest
+                .get(table)
+                .and_then(|t| t.as_table())
+                .into_iter()
+                .flatten()
+            {
+                let pkg = spec.get("package").and_then(|p| p.as_str()).unwrap_or(dep);
+                if ASYNC.contains(&pkg) {
+                    errors.push(format!("{dir} [{table}] names {pkg}: only axe-server may"));
+                }
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
