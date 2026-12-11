@@ -253,6 +253,11 @@ server itself never use a proxy. Unset, everything connects directly.
 The database uses WAL: back it up with `axe backup PATH`, a consistent
 snapshot from the running server, never by copying the file. Schema upgrades
 run on server start (`db.rs`); back up before upgrading.
+The server takes the snapshot on a connection of its own, so it does not
+hold up other requests, and writes it next to the database (a hidden
+`.axe-backup-*.db`, removed once sent), never in the temp dir: that
+directory needs room for one compacted copy. A backup that fails answers
+HTTP 500 with the reason, which `axe backup` prints and the server logs.
 `axe backup` copies the database only. Keep `channel.key` (next to the
 database, 0600) with it: it seals the Telegram channel tokens, and a database
 restored without it starts with every channel at `token unreadable` until

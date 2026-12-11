@@ -1651,22 +1651,46 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
             observe(401);
             return Ok(write_response(&mut w, &error(401, "unauthorized"), None)?);
         }
-        let path = std::env::temp_dir().join(format!("axe-backup-{}.db", uuid::Uuid::new_v4()));
-        let result = (|| -> Result<()> {
-            db::backup(&st.conn(), &path)?;
-            let mut file = std::fs::File::open(&path)?;
-            observe(200);
-            write_head(
-                &mut w,
-                200,
-                "application/octet-stream",
-                Some(file.metadata()?.len() as usize),
-                None,
-                "",
-            )?;
-            std::io::copy(&mut file, &mut w)?;
-            Ok(())
-        })();
+        // Staged next to the database, never in the temp dir: that is often a
+        // small tmpfs or under a per-user quota, and a write refused there
+        // failed every backup of a healthy database. The database's own
+        // directory already has to hold a file this size.
+        let dir = st
+            .db_path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let path = dir.join(format!(".axe-backup-{}.db", uuid::Uuid::new_v4()));
+        let snapshot = db::backup_file(&st.db_path, &path).and_then(|()| {
+            let file = std::fs::File::open(&path)?;
+            let len = file.metadata()?.len();
+            Ok((file, len))
+        });
+        let result = match snapshot {
+            Ok((mut file, len)) => {
+                observe(200);
+                let sent = write_head(
+                    &mut w,
+                    200,
+                    "application/octet-stream",
+                    Some(len as usize),
+                    None,
+                    "",
+                )
+                .and_then(|()| std::io::copy(&mut file, &mut w))
+                .and_then(|_| w.flush());
+                if let Err(e) = &sent {
+                    axe_core::warn!("axe server: backup: sending the snapshot: {e}");
+                }
+                sent.map_err(Into::into)
+            }
+            Err(e) => {
+                axe_core::warn!("axe server: backup failed: {e:#}");
+                observe(500);
+                let r = error(500, &format!("backup failed: {e:#}"));
+                Ok(write_response(&mut w, &r, None)?)
+            }
+        };
         let _ = std::fs::remove_file(path);
         return result;
     }

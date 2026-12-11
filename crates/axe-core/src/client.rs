@@ -289,9 +289,19 @@ impl Client {
         if to.exists() {
             bail!("backup target {} already exists", to.display());
         }
-        let mut req = self.agent.post(&format!("{}/api/backup", self.base));
+        // A large database takes longer than the default timeout to snapshot
+        // and stream, as a download does.
+        let mut req = self
+            .agent
+            .post(&format!("{}/api/backup", self.base))
+            .timeout(Duration::from_secs(3600));
         req = self.authed(req)?;
-        let response = req.call()?;
+        let response = match req.call() {
+            Ok(r) => r,
+            // The server's reason (`{"error": ...}`), not just the status.
+            Err(e @ ureq::Error::Status(..)) => return self.finish::<Value>(Err(e)).map(drop),
+            Err(e) => return Err(e.into()),
+        };
         let mut file = std::fs::OpenOptions::new()
             .create_new(true)
             .write(true)

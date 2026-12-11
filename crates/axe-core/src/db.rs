@@ -688,6 +688,22 @@ pub fn backup(conn: &Connection, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// [`backup`] of the database file `db` through a read-only connection of
+/// its own, never a caller's shared one: a live server's connection is busy
+/// serving requests (and `VACUUM` refuses a connection with statements in
+/// progress), and would be held for the whole copy. In WAL mode the snapshot
+/// is a read transaction, so writers carry on while it is taken.
+pub fn backup_file(db: &Path, to: &Path) -> Result<()> {
+    use rusqlite::OpenFlags;
+    let conn = Connection::open_with_flags(
+        db,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("open {} for backup", db.display()))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    backup(&conn, to)
+}
+
 /// Fixed-width UTC format for wake times; string order is time order.
 const WAKE_FORMAT: &[time::format_description::FormatItem<'static>] =
     time::macros::format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]Z");
