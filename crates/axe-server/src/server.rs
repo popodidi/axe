@@ -1297,7 +1297,7 @@ impl Session {
             Some(t) => t.ctx(),
             None => iam::Ctx {
                 principal: iam::OWNER.into(),
-                role_override: None,
+                ..iam::Ctx::default()
             },
         }
     }
@@ -1884,9 +1884,9 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     }
     match access::bearer_gate(st, &req) {
         access::Gate::Ok => {}
-        access::Gate::Forbidden(why) => {
+        access::Gate::Forbidden(d) => {
             observe(403);
-            return Ok(write_response(&mut w, &error(403, &why), None)?);
+            return Ok(write_response(&mut w, &access::denied(st, &req, &d), None)?);
         }
         access::Gate::Unauthorized => {
             observe(401);
@@ -2036,9 +2036,9 @@ fn serve(
     if req.path == ["api", "backup"] && req.method == "POST" {
         match access::bearer_gate(st, req) {
             access::Gate::Ok => {}
-            access::Gate::Forbidden(why) => {
+            access::Gate::Forbidden(d) => {
                 observe(403);
-                return Ok(write_response(w, &error(403, &why), None)?);
+                return Ok(write_response(w, &access::denied(st, req, &d), None)?);
             }
             access::Gate::Unauthorized => {
                 observe(401);
@@ -2167,9 +2167,9 @@ fn serve(
     let read = req.method == "GET";
     match gate(st, req) {
         access::Gate::Ok => {}
-        access::Gate::Forbidden(why) => {
+        access::Gate::Forbidden(d) => {
             observe(403);
-            return Ok(write_response(w, &error(403, &why), None)?);
+            return Ok(write_response(w, &access::denied(st, req, &d), None)?);
         }
         access::Gate::Unauthorized => {
             observe(401);
@@ -2190,6 +2190,11 @@ fn serve(
     if let Some(why) = access::actor_mismatch(req.auth(st), req) {
         observe(400);
         return Ok(write_response(w, &error(400, &why), None)?);
+    }
+    // An owner decision a bot or task run cites must cite the owner.
+    if let Some(why) = access::cite_mismatch(st, req.auth(st), req) {
+        observe(403);
+        return Ok(write_response(w, &error(403, &why), None)?);
     }
     let _bound = access::bind(req.auth(st).expect());
     if let Some(r) = protocol_gate(st.min_protocol, req) {
@@ -3307,6 +3312,9 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         if let Some(r) = access::tokens_route(st, req, &path)? {
             return Ok(r);
         }
+    }
+    if let Some(r) = access::iam_route(st, req, &path)? {
+        return Ok(r);
     }
     if matches!(path.get(1), Some(&("bots" | "bot-runs" | "bot-wakes"))) && path[0] == "api" {
         if let Some(r) = bot_route(st, req, &path)? {
@@ -6016,6 +6024,10 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
                     bail!("hook must be pre-tool, post-tool or stop");
                 }
             }
+            let take = b.take || b.hook.is_some();
+            if take {
+                access::take_ok(req.auth(st), name, b.run).map_err(|why| HttpError(403, why))?;
+            }
             ok(
                 200,
                 &bot::inbox(
@@ -6023,7 +6035,7 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
                     &b.who.actor(),
                     name,
                     b.run,
-                    b.take || b.hook.is_some(),
+                    take,
                     b.hook.as_deref(),
                     b.stop_hook_active,
                     now,

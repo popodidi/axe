@@ -48,6 +48,9 @@ pub const OPS: &str = "ops";
 pub const AGENT: &str = "agent";
 /// The co-located node's principal (`axe mono`, cloud pods).
 pub const NODE_DEFAULT: &str = "node:default";
+/// Every local bot: a binding to this group applies to each `bot:<name>`
+/// (`axe bot access allow <bot> local_bots` opens a bot to all of them).
+pub const LOCAL_BOTS: &str = "group:local_bots";
 
 pub const ROLE_OWNER: &str = "roles/owner";
 pub const ROLE_OPS: &str = "roles/ops.login_minter";
@@ -75,6 +78,7 @@ pub const PERMS: &[&str] = &[
     "task.rw",
     "doc.rw",
     "blob.rw",
+    "bot.read",
     "bot.self",
     "bot.reach",
     "bot.control",
@@ -98,16 +102,18 @@ pub const PERMS: &[&str] = &[
 ];
 
 /// The bot role: what bots and task runs did with the shared token before
-/// P1, but the IAM, node and owner-identity routes. P2 (task 3276) narrows
-/// `bot.self` to a bot's own resources and adds `bot.reach`/`bot.control`
-/// checks; `login_link.create` stays until bots stop sending the owner
-/// sign-in links themselves (`axe web login-link --tg`).
+/// P1, but the IAM, node and owner-identity routes. `bot.self` reaches only
+/// the bot's own resources ([`effective_perm`]): no `bot.reach` or
+/// `bot.control` on any other bot, so every bot is owner-only until the
+/// owner binds more. `login_link.create` stays until bots stop sending the
+/// owner sign-in links themselves (`axe web login-link --tg`).
 const BOT_PERMS: &[&str] = &[
     "meta.read",
     "login_link.create",
     "task.rw",
     "doc.rw",
     "blob.rw",
+    "bot.read",
     "bot.self",
     "chat.member",
     "service.manage",
@@ -128,7 +134,8 @@ const BOT_PERMS: &[&str] = &[
 ];
 
 /// The node role: its own routes and the reads (and doc writes) its run
-/// workspaces make.
+/// workspaces make, the attachments its bot runs fetch and the wakes its
+/// housekeeper queues (`bot.control`: the node runs every bot).
 const NODE_PERMS: &[&str] = &[
     "meta.read",
     "dispatcher.claim",
@@ -136,7 +143,9 @@ const NODE_PERMS: &[&str] = &[
     "task.rw",
     "doc.rw",
     "repo.rw",
+    "bot.read",
     "bot.self",
+    "bot.control",
     "stats.read",
 ];
 
@@ -162,17 +171,38 @@ pub struct Grant {
     pub resource: String,
 }
 
+/// Whether permission `held` covers `perm`: itself, `*`, or `bot.control`
+/// (which covers `bot.reach`: whoever may control a bot may wake it).
+fn covers(held: &str, perm: &str) -> bool {
+    held == "*" || held == perm || (held == "bot.control" && perm == "bot.reach")
+}
+
 /// Whether `grants` give `perm` on `resource`.
 pub fn allows(grants: &[Grant], perm: &str, resource: &str) -> bool {
     grants.iter().any(|g| {
         let on = g.resource == "*" || g.resource == resource;
         let has = if g.role {
-            role_perms(&g.name).is_some_and(|p| p.iter().any(|x| *x == "*" || *x == perm))
+            role_perms(&g.name).is_some_and(|p| p.iter().any(|x| covers(x, perm)))
         } else {
-            g.name == "*" || g.name == perm
+            covers(&g.name, perm)
         };
         on && has
     })
+}
+
+/// The permission a call really needs on `resource` from a caller that acts
+/// as bot `own` (its own `bot:<name>`, if any): on its own bot a wake needs
+/// only `bot.self`; on any other bot `bot.self` (control, notes, board,
+/// schedules, Telegram) needs `bot.control`, so no role's `bot.self` ever
+/// reaches past its own bot.
+pub fn effective_perm<'a>(own: Option<&str>, perm: &'a str, resource: &str) -> &'a str {
+    let is_bot = resource.starts_with("bot:");
+    let mine = is_bot && own == Some(resource);
+    match perm {
+        "bot.self" if is_bot && !mine => "bot.control",
+        "bot.reach" if mine => "bot.self",
+        p => p,
+    }
 }
 
 /// The principal kind of an id.
@@ -184,6 +214,7 @@ pub fn kind_of(principal: &str) -> &'static str {
         p if p.starts_with("bot:") => "bot",
         p if p.starts_with("node:") => "node",
         p if p.starts_with("peer:") => "peer",
+        p if p.starts_with("group:") => "group",
         _ => "human",
     }
 }
@@ -228,12 +259,15 @@ pub fn ensure_principal(conn: &Connection, principal: &str, now: i64) -> Result<
     Ok(())
 }
 
-/// A principal's grants.
+/// A principal's grants, with those of the groups it is in (every
+/// `bot:<name>` is in [`LOCAL_BOTS`]).
 pub fn grants(conn: &Connection, principal: &str) -> Result<Vec<Grant>> {
+    let group = principal.starts_with("bot:").then_some(LOCAL_BOTS);
     let mut stmt = conn.prepare(
-        "SELECT grant_kind, grant_name, resource FROM iam_bindings WHERE principal=?1 ORDER BY id",
+        "SELECT grant_kind, grant_name, resource FROM iam_bindings
+         WHERE principal=?1 OR principal=?2 ORDER BY id",
     )?;
-    let rows = stmt.query_map([principal], |r| {
+    let rows = stmt.query_map(params![principal, group], |r| {
         Ok(Grant {
             role: r.get::<_, String>(0)? == "role",
             name: r.get(1)?,
@@ -288,6 +322,7 @@ pub fn grant(
     if resource != "*" && !resource.starts_with("bot:") {
         bail!("a resource is * or bot:<name>, not {resource:?}");
     }
+    bindable(principal)?;
     let kind = if role { "role" } else { "perm" };
     let added = conn.execute(
         "INSERT OR IGNORE INTO iam_bindings(principal, grant_kind, grant_name, resource, created_by, created_at)
@@ -347,19 +382,67 @@ pub fn ungrant(
     Ok(removed)
 }
 
+/// Whether `principal` may hold a binding: a bot, task runs (`agent`), a
+/// node or [`LOCAL_BOTS`]. The owner holds everything already, and `ops`
+/// stays a login minter.
+pub fn bindable(principal: &str) -> Result<()> {
+    let named = |p: &str| {
+        !p.is_empty()
+            && p.len() <= 64
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    let ok = principal == AGENT
+        || principal == LOCAL_BOTS
+        || principal.strip_prefix("bot:").is_some_and(named)
+        || principal.strip_prefix("node:").is_some_and(named);
+    if !ok {
+        bail!(
+            "a binding's principal is bot:<name>, agent, node:<id> or {LOCAL_BOTS}, not {principal:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Who a request is, for authorization.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ctx {
     pub principal: String,
     /// A narrower role the credential carries (a role-scoped login link's
     /// session): its permissions replace the principal's.
     pub role_override: Option<String>,
+    /// A task run's task: the run acts as the bot that owns it (`bot.self`
+    /// on that bot, so it can wake it or write through its Telegram).
+    pub task: Option<i64>,
+}
+
+/// The bot a caller acts as: its own `bot:<name>`, or for a task run the
+/// bot that owns its task.
+pub fn acts_as(conn: &Connection, ctx: &Ctx) -> Result<Option<String>> {
+    if ctx.principal.starts_with("bot:") {
+        return Ok(Some(ctx.principal.clone()));
+    }
+    let Some(task) = ctx.task.filter(|_| ctx.principal == AGENT) else {
+        return Ok(None);
+    };
+    let owner: Option<String> = conn
+        .query_row("SELECT owner FROM tasks WHERE id=?1", [task], |r| r.get(0))
+        .optional()?
+        .flatten();
+    Ok(owner.filter(|o| o.starts_with("bot:")))
 }
 
 /// Whether `ctx` may use `perm` on `resource` (`*` or `bot:<name>`): the
-/// principal's bindings grant it and, when the credential carries a role
+/// principal's bindings grant it ([`effective_perm`]: on another bot,
+/// `bot.self` needs `bot.control`) and, when the credential carries a role
 /// override, that role has it too (an override only ever narrows).
 pub fn check(conn: &Connection, ctx: &Ctx, perm: &str, resource: &str) -> Result<bool> {
+    let own = if resource.starts_with("bot:") {
+        acts_as(conn, ctx)?
+    } else {
+        None
+    };
+    let perm = effective_perm(own.as_deref(), perm, resource);
     if let Some(role) = &ctx.role_override {
         let narrowed = [Grant {
             role: true,
@@ -371,6 +454,172 @@ pub fn check(conn: &Connection, ctx: &Ctx, perm: &str, resource: &str) -> Result
         }
     }
     Ok(allows(&grants(conn, &ctx.principal)?, perm, resource))
+}
+
+/// One `iam_bindings` row as the API shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Binding {
+    pub id: i64,
+    pub principal: String,
+    /// `role` or `perm`.
+    pub grant_kind: String,
+    pub grant: String,
+    pub resource: String,
+    pub created_by: String,
+    pub created_at: String,
+}
+
+/// Bindings, oldest first, optionally of one principal and/or on one
+/// resource (`bot:<name>` also lists the `*` ones that apply to it).
+pub fn bindings(
+    conn: &Connection,
+    principal: Option<&str>,
+    resource: Option<&str>,
+) -> Result<Vec<Binding>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, principal, grant_kind, grant_name, resource, created_by, created_at
+         FROM iam_bindings WHERE (?1 IS NULL OR principal=?1)
+           AND (?2 IS NULL OR resource=?2 OR resource='*') ORDER BY id",
+    )?;
+    let rows = stmt.query_map(params![principal, resource], |r| {
+        Ok(Binding {
+            id: r.get(0)?,
+            principal: r.get(1)?,
+            grant_kind: r.get(2)?,
+            grant: r.get(3)?,
+            resource: r.get(4)?,
+            created_by: r.get(5)?,
+            created_at: crate::sealed::format_time(r.get(6)?),
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Who may reach bot `bot` (wake it, message it): the bindings that give
+/// `bot.reach` (or `bot.control`) on it. The owner is always among them.
+pub fn reach_of(conn: &Connection, bot: &str) -> Result<Vec<Binding>> {
+    let resource = format!("bot:{bot}");
+    Ok(bindings(conn, None, Some(&resource))?
+        .into_iter()
+        .filter(|b| {
+            let g = [Grant {
+                role: b.grant_kind == "role",
+                name: b.grant.clone(),
+                resource: b.resource.clone(),
+            }];
+            allows(&g, "bot.reach", &resource)
+        })
+        .collect())
+}
+
+/// A cross-bot wake link seen in `bot_wakes` ([`audit_wakes`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct WakeLink {
+    /// Who queued the wakes: `bot:<name>` or `agent` (task runs).
+    pub from: String,
+    /// The bot woken.
+    pub to: String,
+    pub wakes: i64,
+    pub last_at: String,
+    /// Whether `from` may reach `to` now by its bindings. (A task run
+    /// always reaches the bot that owns its task: wakes from those count
+    /// here too, and need no binding.)
+    pub allowed: bool,
+}
+
+/// The cross-bot wakes of the last `days` days: who (another bot, or a task
+/// run) woke which bot, how often, and whether that is still allowed.
+/// Migration aid: each link not allowed is an `axe bot access allow` for the
+/// owner to approve or leave.
+pub fn audit_wakes(conn: &Connection, days: i64, now: i64) -> Result<Vec<WakeLink>> {
+    if days <= 0 {
+        bail!("days must be positive");
+    }
+    let since = crate::sealed::format_time(now - days * 86_400);
+    let mut stmt = conn.prepare(
+        "SELECT w.actor, b.name, count(*), max(w.created_at) FROM bot_wakes w
+         JOIN bots b ON b.id = w.bot_id
+         WHERE w.kind = 'wake' AND julianday(w.created_at) >= julianday(?1)
+           AND (w.actor LIKE 'bot:%' OR w.actor = 'agent') AND w.actor != 'bot:' || b.name
+         GROUP BY w.actor, b.name ORDER BY count(*) DESC, w.actor, b.name",
+    )?;
+    let rows: Vec<(String, String, i64, String)> = stmt
+        .query_map([since], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = Vec::new();
+    for (from, to, wakes, last_at) in rows {
+        let ctx = Ctx {
+            principal: from.clone(),
+            ..Ctx::default()
+        };
+        let allowed = check(conn, &ctx, "bot.reach", &format!("bot:{to}"))?;
+        out.push(WakeLink {
+            from,
+            to,
+            wakes,
+            last_at,
+            allowed,
+        });
+    }
+    Ok(out)
+}
+
+/// The message ids (`#N`, a `bot_messages` id as `axe bot tg log` shows
+/// them) that `text` cites.
+pub fn cited_ids(text: &str) -> Vec<i64> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('#') {
+        rest = &rest[i + 1..];
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(n) = digits.parse() {
+            if !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+/// Checks an owner decision a bot or task run cites (`--owner-ref "msg
+/// #873"`, an approval's note): it names at least one message id, and every
+/// one is an inbound message from the owner (their verified Telegram user,
+/// `owner_identities`). Returns the ids.
+pub fn verify_owner_cite(conn: &Connection, text: &str) -> Result<Vec<i64>> {
+    let ids = cited_ids(text);
+    if ids.is_empty() {
+        bail!(
+            "an owner decision cites the owner's message: name its id, e.g. \"msg #873\" (axe bot tg log)"
+        );
+    }
+    let owner: Option<String> = conn
+        .query_row(
+            "SELECT external_user_id FROM owner_identities WHERE kind='telegram'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    for id in &ids {
+        let from: Option<(String, Option<i64>)> = conn
+            .query_row(
+                "SELECT direction, from_id FROM bot_messages WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let from_owner = match (&from, &owner) {
+            (Some((dir, Some(f))), Some(o)) => dir == "in" && f.to_string() == *o,
+            _ => false,
+        };
+        if !from_owner {
+            bail!("message #{id} is not a message from the owner, so it authorizes nothing");
+        }
+    }
+    Ok(ids)
 }
 
 /// A token as the API shows it: never its secret or hash.
@@ -572,6 +821,11 @@ impl Resolved {
         Ctx {
             principal: self.principal.clone(),
             role_override: self.role_override.clone(),
+            task: self
+                .context_id
+                .as_deref()
+                .and_then(|c| c.strip_prefix("task:"))
+                .and_then(|t| t.parse().ok()),
         }
     }
 }
@@ -891,17 +1145,20 @@ mod tests {
         let owner = Ctx {
             principal: OWNER.into(),
             role_override: None,
+            task: None,
         };
         assert!(check(&conn, &owner, "iam.admin", "*").unwrap());
         let ops = Ctx {
             principal: OPS.into(),
             role_override: None,
+            task: None,
         };
         assert!(check(&conn, &ops, "login_link.create", "*").unwrap());
         assert!(!check(&conn, &ops, "task.rw", "*").unwrap());
         let narrowed = Ctx {
             principal: OWNER.into(),
             role_override: Some(ROLE_OPS.into()),
+            task: None,
         };
         assert!(!check(&conn, &narrowed, "iam.admin", "*").unwrap());
     }
@@ -999,6 +1256,68 @@ mod tests {
         let ctx = r.ctx();
         assert!(check(&conn, &ctx, "dispatcher.claim", "*").unwrap());
         assert!(!check(&conn, &ctx, "iam.admin", "*").unwrap());
+    }
+
+    #[test]
+    fn bindings_name_bots_task_runs_nodes_or_the_group() {
+        let conn = db();
+        let owner = Ctx {
+            principal: OWNER.into(),
+            ..Ctx::default()
+        };
+        let by = By::system();
+        for p in ["bot:a", AGENT, "node:x", LOCAL_BOTS] {
+            assert!(grant(&conn, &owner, &by, p, false, "bot.reach", "bot:b", None, 1).unwrap());
+        }
+        for p in [OWNER, OPS, "human", "bot:", "bot:a b", "group:other"] {
+            assert!(
+                grant(&conn, &owner, &by, p, false, "bot.reach", "bot:b", None, 1).is_err(),
+                "{p}"
+            );
+        }
+        ensure_principal(&conn, "bot:c", 1).unwrap();
+        let bot = Ctx {
+            principal: "bot:c".into(),
+            ..Ctx::default()
+        };
+        assert!(check(&conn, &bot, "bot.reach", "bot:b").unwrap(), "group");
+        assert!(
+            !check(&conn, &bot, "bot.self", "bot:b").unwrap(),
+            "reach is not control"
+        );
+        assert!(check(&conn, &bot, "bot.self", "bot:c").unwrap(), "its own");
+        let reach: Vec<String> = reach_of(&conn, "b")
+            .unwrap()
+            .into_iter()
+            .map(|b| b.principal)
+            .collect();
+        assert_eq!(reach, [OWNER, "bot:a", AGENT, "node:x", LOCAL_BOTS]);
+    }
+
+    #[test]
+    fn an_owner_cite_names_the_owners_inbound_messages() {
+        assert_eq!(cited_ids("owner msg #12 and #7, #12; #x"), [12, 7]);
+        let conn = db();
+        conn.execute_batch(
+            "INSERT INTO bots(name, agent, state, created_at, updated_at)
+              VALUES('a','x','active','t','t');
+             INSERT INTO bot_messages(id, bot_id, direction, chat_id, message_id, from_id, kind, at)
+              VALUES(1,1,'in',5,1,5,'text','t'), (2,1,'out',5,2,9,'text','t'), (3,1,'in',6,3,6,'text','t');",
+        )
+        .unwrap();
+        assert!(
+            verify_owner_cite(&conn, "msg #1").is_err(),
+            "no owner identity yet"
+        );
+        conn.execute(
+            "INSERT INTO owner_identities(kind, external_user_id, verified_at) VALUES('telegram','5','t')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(verify_owner_cite(&conn, "msg #1").unwrap(), [1]);
+        for bad in ["no id", "msg #2", "msg #3", "#1 and #4"] {
+            assert!(verify_owner_cite(&conn, bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
