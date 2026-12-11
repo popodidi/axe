@@ -1,0 +1,55 @@
+name: form-page
+
+# Publishes the sealed form page (crates/axe-server/form: only the files
+# `axe server` serves at /form/, form_page.rs) to this repository's GitHub
+# Pages at https://popodidi.github.io/axe/form/, the page form links open
+# when `[forms] page` resolves to `public` (config.rs `PUBLIC_FORM_PAGE`).
+# Nothing else of the repository is published. Runs on a `main` push that
+# changes the page, or by hand.
+on:
+  push:
+    branches: [main]
+    paths:
+      - crates/axe-server/form/**
+      - .github/workflows/form-page.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time; a newer push waits rather than cancelling one
+# mid-way.
+concurrency:
+  group: form-page
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}form/
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Form page unit tests
+        run: node crates/axe-server/form/test/unit.mjs
+      - name: Stage the page
+        run: |
+          mkdir -p _site/form
+          cd crates/axe-server/form
+          cp index.html app.js sealed.js device.js passkey.js style.css "$GITHUB_WORKSPACE/_site/form/"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v5

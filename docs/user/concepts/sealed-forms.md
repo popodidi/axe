@@ -48,9 +48,8 @@ axe form ask --bot ops --purpose "Deploy token" --field token:secret:required:en
   made on first start next to the config file; `axe form key` prints its
   fingerprint, as do `axe runtimes list` and every form). Compare it
   once.
-- The link opens a static page (`[forms] page_url`, default
-  [`DEFAULT_FORM_PAGE`](../../../crates/axe-core/src/config.rs)) with the signed spec in its
-  URL fragment. The page encrypts the values in the browser to the node
+- The link opens the static form page (see [The form page](#the-form-page))
+  with the signed spec in its URL fragment. The page encrypts the values in the browser to the node
   key and returns `sealed.v1.<form>.<ciphertext>`: through the Telegram Mini
   App button the server sends the owner, pasted into the chat, a `.sealed`
   file, or `axe form submit`.
@@ -82,3 +81,51 @@ host, encrypts there and sends an inline "Open sealed message" Mini App
 button whose form page link carries the ciphertext in its fragment. The page
 asks for the passphrase and decrypts in the browser. Telegram and the server
 see only the sender, purpose, expiry and ciphertext.
+
+## The form page
+
+The page ([`crates/axe-server/form`](../../../crates/axe-server/form/README.md))
+is static: it verifies the spec, encrypts in the browser and sends nothing
+anywhere; the reply leaves only through Telegram, a paste or a file. Its
+Content-Security-Policy allows only its own scripts and styles, no inline
+script, no third-party origin and no connections. The spec or message rides
+in the URL fragment, which browsers never send to the page's host. There are
+two copies of the same files:
+
+- **Instance**: `axe server` serves the page, embedded in its binary, at
+  `<portal>/form/` on its `[server] domain`, with no sign-in and the policy
+  as a response header (`form_page.rs`).
+- **Public**: <https://popodidi.github.io/axe/form/>, published from `main`
+  by the repository's `form-page` workflow.
+
+`[forms] page` picks one (the server reads it; `Forms::page_for` in
+`config.rs`):
+
+```toml
+[forms]
+page = "auto"        # default; or "instance", "public"
+# page_url = "https://forms.example/"   # an explicit page instead of page
+```
+
+- `auto`: the instance page when the domain is served over HTTPS
+  (`[server] scheme = "https"`), else the public page. The page needs the
+  browser's WebCrypto and passkeys, which browsers give only to a secure
+  context (HTTPS or `localhost`), and Telegram opens only HTTPS Mini Apps,
+  so an `http` domain (a LAN name such as `axe.lan`) or no domain at all
+  (a Telegram-only server, `axe mono`) uses the public page.
+- `instance`: always the instance page. It needs `[server] domain` over
+  HTTPS, or a loopback domain for local testing (`localhost:8790`, where
+  Telegram buttons cannot open it); the server refuses to start otherwise.
+- `public`: always the public page.
+- `page_url`: a page you host yourself (a copy of the same files); it cannot
+  be combined with `page`.
+
+The server logs the resolved page at startup ("form links open ...").
+Changing it applies to links made afterwards; a form already sent keeps its
+link. Trust: the page is the code that sees the owner's values before
+encryption. The instance page is only as trustworthy as the server serving
+it (and whoever can change its binary or its TLS); the public page is only
+as trustworthy as this repository's `main` and GitHub Pages. Passkeys and
+saved keys are kept per site, so a device that saved a key on one page asks
+for the passphrase once on the other.
+

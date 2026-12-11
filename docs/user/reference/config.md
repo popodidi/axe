@@ -6,7 +6,7 @@ description: "One TOML file read at startup by the server and the node."
 One TOML file, `$AXE_CONFIG` (default `~/.config/axe/config.toml`; built-in
 defaults when missing), read once at startup by both `axe server` and
 `axe node`. The server uses `[server]`, `[tunnels]`, `[metrics]`,
-`[blobs]`, `[docs]` and the agent names; both use `[log]`;
+`[blobs]`, `[docs]`, `[forms] page`/`page_url` and the agent names; both use `[log]`;
 the node uses the rest, so keep agent
 names aligned when they run on different machines. Unknown keys fail validation.
 Telegram is not configured here: each bot's channel (token, chats, ops bot,
@@ -127,6 +127,22 @@ prints a loud warning. `axe mono` (server and node in one process) is
 no-auth by default on a loopback address and requires auth elsewhere;
 `axe mono --auth` and `--no-auth` override that (`--auth` also wins over
 `no_auth`).
+
+`[forms]`: [sealed forms](../concepts/sealed-forms.md). The server reads
+`page` (`auto` by default, `instance` or `public`) or `page_url` (an
+explicit page; not both) for the form page every form link opens: `auto` is
+the server's own copy at `<portal>/form/` when `[server] scheme = "https"`,
+else <https://popodidi.github.io/axe/form/>; `instance` without an HTTPS
+(or loopback) domain fails at server start
+([The form page](../concepts/sealed-forms.md#the-form-page)). The node
+reads its key and credential files: `key_file` (default `dispatcher.key`
+next to the config file), `reply_key_file` (`reply.key`) and
+`git_credentials` (`git-credentials`).
+
+```toml
+[forms]
+page = "auto"   # or "instance", "public"; or page_url = "https://..."
+```
 
 `[tunnels]` (server): [tunnels](../primitives/tunnel.md) live on
 `t-<id>{host_sep}D`, so they need `[server] domain`; with it they are on

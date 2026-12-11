@@ -1,11 +1,18 @@
-# sealed-form
+# Sealed form page
 
 A static page that encrypts form input in the browser to a public key named
 in the link, so the server, the chat and this page's host relay only
-ciphertext. Any tool that can sign a form spec and decrypt the reply can use
-it; [axe](https://github.com/popodidi/axe) (`axe form ask`) does.
+ciphertext. axe (`axe form ask`, `axe form send`) links to it; any tool that
+can sign a form spec and decrypt the reply can use it.
 
-- **Link.** `https://popodidi.github.io/sealed-form/#f=<spec>.<sig>`: a base64url
+It lives here since task 3248 (imported from
+[popodidi/sealed-form](https://github.com/popodidi/sealed-form) at
+`2074fad`). `axe server` embeds these files and serves them at `/form/` on its
+domain (`src/form_page.rs`), and `.github/workflows/form-page.yml` publishes
+them to <https://popodidi.github.io/axe/form/>. Which one a link opens is
+`[forms] page` ([Sealed forms](../../../docs/user/concepts/sealed-forms.md)).
+
+- **Link.** `<page>#f=<spec>.<sig>`: a base64url
   JSON spec and its ECDSA P-256 SHA-256 signature (r||s) by the key in the
   spec. The fragment is never sent to the page's host.
 - **Checks.** The signature, the expiry and each field's shape. The page shows
@@ -51,6 +58,7 @@ Everything is in [`sealed.js`](sealed.js) (crypto) and [`app.js`](app.js)
 (page). There is no build step and no third-party script, and the CSP allows
 no network connections.
 
-`node test/unit.mjs` runs the checks that need no issuer.
+`node test/unit.mjs` runs the checks that need no issuer (CI's `form-page`
+job).
 
 Licensed under MIT or Apache-2.0, at your option.

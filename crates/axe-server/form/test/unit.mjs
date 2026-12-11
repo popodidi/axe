@@ -75,12 +75,13 @@ const badSig = new Uint8Array(await s.sign({ name: "ECDSA", hash: "SHA-256" }, k
 await assert.rejects(openSpec(b64urlEncode(badEnc) + "." + b64urlEncode(badSig)), /invalid check/);
 console.log("unit: ok");
 
-// Sealed messages: the vector axe seals (crates/axe/tests/fixtures/
+// Sealed messages: the vector axe seals, the same file sealed.rs
+// `sealed_message_cross_vector_opens` opens (crates/axe-core/tests/fixtures/
 // sealed-message-vector.txt; passphrase "correct horse battery", 1000
 // iterations, expires 2096).
 import { readFileSync } from "node:fs";
 import { messageFrom, parseMessage, replyKey, openMessage } from "../sealed.js";
-const vector = readFileSync(new URL("./message-vector.txt", import.meta.url), "utf8").trim();
+const vector = readFileSync(new URL("../../../axe-core/tests/fixtures/sealed-message-vector.txt", import.meta.url), "utf8").trim();
 assert.equal(messageFrom("#m=" + vector + "&tgWebAppData=x"), vector);
 assert.equal(messageFrom("#f=abc.def"), null);
 const msg = parseMessage(vector);
