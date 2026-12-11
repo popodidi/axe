@@ -156,6 +156,14 @@ pub fn splice_bot_args(template: &[String], bot_args: &[String]) -> Vec<String> 
     out
 }
 
+/// Writes `body` to `path` through a sibling temp file and a rename, so a
+/// reader sees the old file or the new one, never a partial one.
+fn write_replace(path: &Path, body: &str) -> Result<()> {
+    let tmp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
+    std::fs::write(&tmp, body).with_context(|| format!("write {}", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("replace {}", path.display()))
+}
+
 impl Dispatcher {
     /// True while the bot pool has a free slot. Task runs never count here.
     fn bot_slot_free(&self) -> bool {
@@ -218,23 +226,38 @@ impl Dispatcher {
                 }
             };
             let agent = pick.agent.clone();
-            let Some(c) = self.store.request::<Option<Claimed>>(
-                "bot_claim",
-                json!({"bot":name,"claim":claim,"agent":agent}),
-            )?
-            else {
-                continue;
-            };
-            let voices = voice_wakes(&c);
-            if !voices.is_empty() {
-                self.prepare_bot(c, Some(pick), config, voices);
-                continue;
-            }
-            if let Err(e) = self.spawn_bot(&c, Some(&pick), &config) {
-                self.store.request::<serde_json::Value>(
-                    "bot_finish",
-                    json!({"run":c.run,"code":null,"reason":"error","note":format!("{e:#}")}),
-                )?;
+            // One claim per ready context of the bot (each its own run, up
+            // to the bot's `max_concurrent_runs`, which the server keeps),
+            // while the pool has room.
+            let mut claim = claim;
+            loop {
+                let Some(c) = self.store.request::<Option<Claimed>>(
+                    "bot_claim",
+                    json!({"bot":name,"claim":claim,"agent":agent}),
+                )?
+                else {
+                    break;
+                };
+                let contexts = c.context.is_some();
+                let voices = voice_wakes(&c);
+                if !voices.is_empty() {
+                    self.prepare_bot(c, Some(pick.clone()), config.clone(), voices);
+                } else if let Err(e) = self.spawn_bot(&c, Some(&pick), &config) {
+                    self.store.request::<serde_json::Value>(
+                        "bot_finish",
+                        json!({"run":c.run,"code":null,"reason":"error","note":format!("{e:#}")}),
+                    )?;
+                }
+                // A server before contexts claims a bot once: no second run.
+                if !contexts || !self.bot_slot_free() {
+                    break;
+                }
+                if let Some(g) = &mut self.gate {
+                    if !g.check_bots() {
+                        return Ok(());
+                    }
+                }
+                claim = format!("bot:{}", uuid::Uuid::new_v4());
             }
         }
         Ok(())
@@ -508,14 +531,25 @@ impl Dispatcher {
         // of its repos (none when it has none) and its attached skills written
         // in full. Its worktrees are not fetched: the bot syncs a repo when
         // it needs it (`axe repo sync`), so a reply does not wait on Git.
-        let (cwd, repos_cloned) = crate::run_workspace::build_bot(
-            &self.cfg,
-            &b.name,
-            b.home(),
-            b.repos.as_deref().unwrap_or_default(),
-            &attached,
-            &self.store.client,
-        )?;
+        // Another context of the bot running here already built the folder
+        // and works in it: it is not rebuilt under that run (skills and docs
+        // stay as that run's build left them).
+        let busy = self.bots.iter().any(|r| r.name == b.name);
+        let (cwd, repos_cloned) = if busy {
+            (
+                crate::run_workspace::bot_dir(&self.cfg, b.home()),
+                Vec::new(),
+            )
+        } else {
+            crate::run_workspace::build_bot(
+                &self.cfg,
+                &b.name,
+                b.home(),
+                b.repos.as_deref().unwrap_or_default(),
+                &attached,
+                &self.store.client,
+            )?
+        };
         let dir = self.cfg.log_dir().join("bots").join(b.home());
         std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
         let system_file = dir.join("system.md");
@@ -523,8 +557,9 @@ impl Dispatcher {
         let facts = bot::Facts::new(&server, b, c.telegram);
         let system = bot::system_prompt(b, &facts, &crate::context::bot_prompt_parts(&attached))
             + &crate::context::prompt_section(&attached);
-        std::fs::write(&system_file, &system)
-            .with_context(|| format!("write {}", system_file.display()))?;
+        // Replaced, never rewritten in place: a run of another context of the
+        // bot may be starting from it.
+        write_replace(&system_file, &system)?;
         // `system.md` is rewritten every run; this run's copy is for the run
         // page (`run_log::run_files`). Best effort.
         let _ = std::fs::write(dir.join(format!("{}.system.md", c.run)), &system);
@@ -534,8 +569,7 @@ impl Dispatcher {
         let exe = std::env::current_exe().context("locate the axe binary")?;
         let exe = exe.display().to_string();
         let exe = exe.strip_suffix(" (deleted)").unwrap_or(&exe);
-        std::fs::write(&settings_file, bot::settings_json(exe))
-            .with_context(|| format!("write {}", settings_file.display()))?;
+        write_replace(&settings_file, &bot::settings_json(exe))?;
         // A CLI that does not read the hook settings above (OpenCode, Pi,
         // Antigravity): its inbox hook adapter, next to the settings or in
         // the run folder.
@@ -616,6 +650,9 @@ impl Dispatcher {
             ("AXE_ACTOR", format!("bot:{}", b.name)),
             ("AXE_BOT", b.name.clone()),
             ("AXE_BOT_RUN", c.run.to_string()),
+            // The run's conversation context (`telegram:<chat_id>`,
+            // `background`): `axe bot wake` and `axe bot watch` bind to it.
+            ("AXE_BOT_CONTEXT", c.context.clone().unwrap_or_default()),
             (
                 "AXE_SESSION",
                 session_id

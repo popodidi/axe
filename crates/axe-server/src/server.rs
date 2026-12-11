@@ -1007,6 +1007,7 @@ fn error_response(e: &anyhow::Error) -> Response {
     } else if e.downcast_ref::<db::Forbidden>().is_some() {
         403
     } else if e.downcast_ref::<doc::Conflict>().is_some()
+        || e.downcast_ref::<bot::NotesConflict>().is_some()
         || e.downcast_ref::<doc::StillAttached>().is_some()
         || e.downcast_ref::<remote::OperationExpired>().is_some()
     {
@@ -5102,6 +5103,8 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
     struct NotesBody {
         notes: String,
         why: String,
+        /// The revision the writer read: refused (409) when the notes moved.
+        notes_rev: Option<i64>,
         #[serde(flatten)]
         who: Who,
     }
@@ -5162,6 +5165,7 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
         #[serde(flatten)]
         schedule: schedule::NewSchedule,
         goal: Option<String>,
+        context: Option<String>,
         why: String,
         #[serde(flatten)]
         who: Who,
@@ -5187,12 +5191,13 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             let b: ScheduleAdd = req.json()?;
             ok(
                 201,
-                &schedule::add_for_goal(
+                &schedule::add_in(
                     &mut st.conn(),
                     &b.who.actor(),
                     name,
                     &b.schedule,
                     b.goal.as_deref(),
+                    b.context.as_deref(),
                     &b.why,
                     now,
                 )?,
@@ -5416,8 +5421,25 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             let b: NotesBody = req.json()?;
             ok(
                 200,
-                &bot::set_notes(&mut st.conn(), &b.who.actor(), name, &b.notes, &b.why)?,
+                &bot::set_notes_at(
+                    &mut st.conn(),
+                    &b.who.actor(),
+                    name,
+                    &b.notes,
+                    &b.why,
+                    b.notes_rev,
+                )?,
             )
+        }
+        ("POST", ["api", "bots", name, "notes", "append"]) => {
+            let b: ArchiveBody = req.json()?;
+            ok(
+                200,
+                &bot::append_notes(&mut st.conn(), &b.who.actor(), name, &b.text)?,
+            )
+        }
+        ("GET", ["api", "bots", name, "contexts"]) => {
+            ok(200, &crate::bot_context::list(&st.conn(), name)?)
         }
         ("POST", ["api", "bots", name, "notes", "archive"]) => {
             let b: ArchiveBody = req.json()?;
@@ -5482,10 +5504,23 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             ok(200, &change)
         }
         ("POST", ["api", "bots", name, action @ ("pause" | "resume" | "stop" | "reset")]) => {
-            let who: Who = req.json()?;
+            #[derive(Deserialize)]
+            struct Change {
+                /// `stop` and `reset` on one context (a key); none: all.
+                context: Option<String>,
+                #[serde(flatten)]
+                who: Who,
+            }
+            let b: Change = req.json()?;
             ok(
                 200,
-                &crate::core::Axe::bot_change(st, &who.actor(), name, action)?,
+                &crate::core::Axe::bot_change_in(
+                    st,
+                    &b.who.actor(),
+                    name,
+                    action,
+                    b.context.as_deref(),
+                )?,
             )
         }
         ("GET", ["api", "bots", name, "tg", "history"]) => {

@@ -241,7 +241,8 @@ fn switching_a_bots_runtime_ends_its_session_and_is_recorded() {
     {
         let conn = db::open(&srv.db).unwrap();
         conn.execute(
-            "UPDATE bots SET session_agent='claude', session_id='s-1', resume_count=3 WHERE name='b'",
+            "UPDATE bot_contexts SET session_agent='claude', session_id='s-1', resume_count=3
+             WHERE context_key='background' AND bot_id=(SELECT id FROM bots WHERE name='b')",
             [],
         )
         .unwrap();

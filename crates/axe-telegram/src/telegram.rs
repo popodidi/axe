@@ -3168,10 +3168,18 @@ impl Gateway {
                 v if view => store.view(v, &b.name(), arg, web),
                 "runtimes" => Ok(crate::runtime_views::render(&store.runtimes())),
                 // `/stop` is the hidden alias (typed by habit).
+                // This chat's run (its context); with none live there, every
+                // live run of the bot, as before contexts.
                 "cancel" | "stop" => match store.get_bot(&b.name()) {
                     Ok(bot) if bot.live_run.is_none() => Ok("Nothing is running".to_string()),
                     Ok(_) => store
-                        .bot_change(actor, &b.name(), "stop")
+                        .bot_change_in(
+                            actor,
+                            &b.name(),
+                            "stop",
+                            Some(&axe_core::bot_context::telegram_key(chat)),
+                        )
+                        .or_else(|_| store.bot_change(actor, &b.name(), "stop"))
                         .map(|_| "Cancelled the current run; queued messages run next".to_string()),
                     Err(e) => Err(e),
                 },

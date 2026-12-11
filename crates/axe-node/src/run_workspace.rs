@@ -170,7 +170,8 @@ pub fn build_task(
 /// its worktrees and the agent session that lives there.
 /// Worktrees persist across runs and are not fetched here (the bot syncs a
 /// repo on demand, `axe repo sync`); the repos cloned first are returned for
-/// the run's start event. The caller guarantees the bot has no live run. The skills
+/// the run's start event. The caller guarantees the bot has no live run on
+/// this node (another context's run keeps the folder as it is). The skills
 /// attached to the bot's scopes (`attached`, read from `store`) are written
 /// into `skills/` like a task's; attached docs and bundles stay in the bot's
 /// system prompt.
@@ -182,9 +183,14 @@ pub fn build_bot(
     attached: &context::Resolution,
     store: &dyn context::Source,
 ) -> Result<(PathBuf, Vec<String>)> {
-    let dir = cfg.run_root().join(format!("bot-{home}"));
+    let dir = bot_dir(cfg, home);
     let out = build_bot_in(cfg, name, home, repos, attached, store, &dir, Mode::Run)?;
     Ok((dir, out.cloned))
+}
+
+/// The run folder of the bot whose folders are keyed by `home`.
+pub fn bot_dir(cfg: &Config, home: &str) -> PathBuf {
+    cfg.run_root().join(format!("bot-{home}"))
 }
 
 /// Name of a run's own temp folder inside its run folder.

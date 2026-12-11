@@ -3127,6 +3127,62 @@ enum NotesCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Add lines to the end of the notebook, whatever another run wrote
+    /// meanwhile (no revision to give, never a conflict)
+    Append {
+        /// The text to add
+        #[arg(long, required_unless_present = "file", conflicts_with = "file")]
+        text: Option<String>,
+        /// Read the text from a file; `-` reads stdin
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+}
+
+/// The conversation context a bot command targets (store doc
+/// harvis/docs/decisions/axe-chat-channel.md §4.2).
+#[derive(clap::Args, Clone, Default)]
+struct ContextArgs {
+    /// A context by key: `background` or `telegram:<chat_id>`
+    #[arg(long, conflicts_with_all = ["chat", "tg"])]
+    context: Option<String>,
+    /// An axe_chat chat's context (`axe_chat:<id>`; with axe_chat)
+    #[arg(long, conflicts_with = "tg")]
+    chat: Option<String>,
+    /// A Telegram chat's context: CHAT_ID, or none for the bot's Telegram
+    /// chat (its home context, else the one that ran last)
+    #[arg(long, num_args = 0..=1, default_missing_value = "", allow_negative_numbers = true)]
+    tg: Option<String>,
+}
+
+impl ContextArgs {
+    /// The context key the flags name, if any.
+    fn key(&self) -> Option<String> {
+        if let Some(k) = &self.context {
+            return Some(k.clone());
+        }
+        if let Some(c) = &self.chat {
+            return Some(format!("axe_chat:{c}"));
+        }
+        self.tg.as_ref().map(|t| {
+            if t.is_empty() {
+                "telegram".to_string()
+            } else {
+                format!("telegram:{t}")
+            }
+        })
+    }
+
+    /// [`ContextArgs::key`], else the calling run's own context
+    /// (`$AXE_BOT_CONTEXT`) when `bot` is the calling bot (`$AXE_BOT`).
+    fn key_or_own(&self, bot: &str) -> Option<String> {
+        self.key().or_else(|| {
+            std::env::var("AXE_BOT").ok().filter(|b| b == bot)?;
+            std::env::var("AXE_BOT_CONTEXT")
+                .ok()
+                .filter(|c| !c.is_empty())
+        })
+    }
 }
 
 #[derive(Subcommand)]
@@ -3231,6 +3287,17 @@ enum BotCmd {
         /// Put the notes in a fresh session's first prompt
         #[arg(long, value_parser = PossibleValuesParser::new(["on", "off"]))]
         inline_notes: Option<String>,
+        /// With --notes-file: the notes revision you read (`axe bot show`);
+        /// refused if another run wrote the notes since
+        #[arg(long, requires = "notes_file")]
+        notes_rev: Option<i64>,
+        /// How many of its contexts may run at once (1-16; default 3)
+        #[arg(long)]
+        max_concurrent_runs: Option<i64>,
+        /// The context a background run messages the owner in
+        /// (`telegram:<chat_id>`; `none` clears it)
+        #[arg(long)]
+        home_context: Option<String>,
         #[arg(long)]
         why: String,
     },
@@ -3275,6 +3342,10 @@ enum BotCmd {
         /// task add --use`; it lifts the bot's primary for that run
         #[arg(long = "use", value_name = "HARNESS[:MODEL[:EFFORT]]", help = use_help())]
         uses: Vec<String>,
+        /// The context it runs in (default: inside a run of this bot, the
+        /// run's own context, `$AXE_BOT_CONTEXT`; else background)
+        #[command(flatten)]
+        ctx: ContextArgs,
     },
     /// Undelivered wakes; --take delivers the due ones to the live run.
     /// --hook prints hook JSON (Claude Code, Codex or Antigravity, --format;
@@ -3320,15 +3391,35 @@ enum BotCmd {
         #[arg(env = "AXE_BOT")]
         name: String,
     },
-    /// Kill the live run without pausing; its queued wakes are kept
+    /// Kill the live runs without pausing (one context's with --context,
+    /// --chat or --tg); queued wakes are kept
     Stop {
         #[arg(env = "AXE_BOT")]
         name: String,
+        #[command(flatten)]
+        ctx: ContextArgs,
+        /// Every context (the default)
+        #[arg(long, conflicts_with_all = ["context", "chat", "tg"])]
+        all: bool,
     },
-    /// Forget the session: the next run starts fresh
+    /// Forget the sessions (one context's with --context, --chat or --tg):
+    /// the next run there starts fresh
     Reset {
         #[arg(env = "AXE_BOT")]
         name: String,
+        #[command(flatten)]
+        ctx: ContextArgs,
+        /// Every context (the default)
+        #[arg(long, conflicts_with_all = ["context", "chat", "tg"])]
+        all: bool,
+    },
+    /// The bot's conversation contexts: each Telegram chat and background,
+    /// with its session, live run and queued wakes
+    Contexts {
+        #[arg(env = "AXE_BOT")]
+        name: String,
+        #[arg(long)]
+        json: bool,
     },
     /// Retire a bot, keeping all its data: kill its live run, cancel its
     /// queued wakes, pause it and its schedules, stop its services and its
@@ -3382,6 +3473,9 @@ enum BotCmd {
         /// Batch period for wake events (1m to 24h), e.g. 5m
         #[arg(long)]
         batch: Option<String>,
+        /// The context its wakes run in (default background)
+        #[command(flatten)]
+        ctx: ContextArgs,
         #[arg(long)]
         why: String,
     },
@@ -3424,6 +3518,10 @@ enum BotCmd {
         /// Batch period (1m to 24h), e.g. 1m
         #[arg(long)]
         batch: Option<String>,
+        /// The context its wakes run in (default: inside a run of this bot,
+        /// the run's own context, so the news returns to the chat that asked)
+        #[command(flatten)]
+        ctx: ContextArgs,
         #[arg(long)]
         why: String,
     },
@@ -3777,6 +3875,9 @@ enum ScheduleCmd {
         /// wake --use`
         #[arg(long = "use", value_name = "HARNESS[:MODEL[:EFFORT]]", help = use_help())]
         uses: Vec<String>,
+        /// The context each firing runs in (default background)
+        #[command(flatten)]
+        ctx: ContextArgs,
         #[arg(long)]
         why: String,
     },
@@ -5367,8 +5468,12 @@ fn format_schedule(s: &crate::schedule::Schedule) -> String {
         .uses
         .as_ref()
         .map_or(String::new(), |u| format!("[use {}] ", u.join(", ")));
+    let context = s
+        .context
+        .as_ref()
+        .map_or(String::new(), |k| format!("[context {k}] "));
     format!(
-        "{}  {} ({})  {next}  {goal}{uses}{}",
+        "{}  {} ({})  {next}  {goal}{uses}{context}{}",
         s.name, s.cron, s.timezone, s.objective
     )
 }
@@ -5384,10 +5489,14 @@ fn run_schedule(c: &Client, bot: &str, command: &ScheduleCmd) -> Result<()> {
             objective,
             goal,
             uses,
+            ctx,
             why,
         } => {
             let mut body = json!({"name":name,"cron":cron,"timezone":timezone,
                 "objective":objective,"goal":goal,"why":why});
+            if let Some(k) = ctx.key() {
+                body["context"] = json!(k);
+            }
             if let Some(u) = use_arg(uses, false)? {
                 body["use"] = json!(u);
             }
@@ -5452,7 +5561,7 @@ fn format_bot(b: &crate::bot::Bot) -> String {
         b.state.clone()
     };
     format!(
-        "name: {}\nlabels: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nsession: {}\nlive_run: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}",
+        "name: {}\nlabels: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nnotes_rev: {}\nsession: {}\nlive_run: {}\nlive_runs: {} (max {})\nhome_context: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}",
         b.name,
         if b.labels.is_empty() {
             "-".into()
@@ -5474,8 +5583,12 @@ fn format_bot(b: &crate::bot::Bot) -> String {
             .as_ref()
             .map_or(String::new(), |r| format!("rotation: {}\n", r.line())),
         crate::bot::notes_archive_path(b),
+        b.notes_rev,
         b.session_id.as_deref().unwrap_or("-"),
         b.live_run.map_or("-".into(), |r| r.to_string()),
+        b.live_runs,
+        b.max_concurrent_runs,
+        b.home_context.as_deref().unwrap_or("-"),
         b.next_wake.as_deref().unwrap_or("-"),
         b.queued,
         b.last_run_end.as_deref().unwrap_or("-"),
@@ -5486,7 +5599,30 @@ fn format_bot(b: &crate::bot::Bot) -> String {
     )
 }
 
+/// One context of `axe bot contexts`.
+fn format_context(c: &crate::bot_context::BotContext) -> String {
+    format!(
+        "{}{}\tsession={}\tlive_run={}\tqueued={}\tnext_wake={}\tlast_run={}\tfailures={}",
+        c.context_key,
+        if c.home { " (home)" } else { "" },
+        c.session_id.as_deref().unwrap_or("-"),
+        c.live_run.map_or("-".into(), |r| r.to_string()),
+        c.queued,
+        c.next_wake.as_deref().unwrap_or("-"),
+        c.last_run_at.as_deref().unwrap_or("-"),
+        c.failures,
+    )
+}
+
 fn format_subscription(s: &crate::subscription::Subscription) -> String {
+    let line = format_subscription_target(s);
+    match &s.context {
+        Some(k) => format!("{line}\tcontext={k}"),
+        None => line,
+    }
+}
+
+fn format_subscription_target(s: &crate::subscription::Subscription) -> String {
     let join = |v: &[String]| {
         if v.is_empty() {
             "-".to_string()
@@ -5683,6 +5819,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 if !b.notes.is_empty() && !b.notes.ends_with('\n') {
                     println!();
                 }
+                // The revision a rewrite gives (`bot set --notes-rev`), apart
+                // from the notes themselves.
+                eprintln!("(notes revision {})", b.notes_rev);
                 return Ok(());
             }
             let subs: Vec<Subscription> = c.get(&format!("/api/bots/{name}/subscriptions"), &[])?;
@@ -5756,6 +5895,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             owner_ref,
             shrink_at,
             inline_notes,
+            notes_rev,
+            max_concurrent_runs,
+            home_context,
             why,
         } => {
             let read = |f: &Option<PathBuf>| f.as_ref().map(read_file).transpose();
@@ -5776,9 +5918,11 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 let _: Bot = c.send(
                     "PUT",
                     &format!("/api/bots/{name}/notes"),
-                    json!({"notes":read_file(f)?,"why":why}),
+                    json!({"notes":read_file(f)?,"why":why,"notes_rev":notes_rev}),
                 )?;
                 let other = agent.is_some()
+                    || max_concurrent_runs.is_some()
+                    || home_context.is_some()
                     || backup.is_some()
                     || identity_file.is_some()
                     || conduct_file.is_some()
@@ -5799,8 +5943,15 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                     "nudge_after":nudge_after,"repos":repos,
                     "add_labels":label,"remove_labels":unlabel,
                     "retro":retro_edit,"owner_ref":owner_ref,"rotation":rotation_edit,
-                    "agent":agent,"backup":backup,"why":why}),
+                    "agent":agent,"backup":backup,"why":why,
+                    "max_concurrent_runs":max_concurrent_runs,"home_context":home_context}),
             )?;
+            // A server from before contexts ignores the fields.
+            if max_concurrent_runs.is_some_and(|n| n != b.max_concurrent_runs) {
+                anyhow::bail!(
+                    "the server did not set max concurrent runs; it predates bot contexts"
+                );
+            }
             // A server from before runtime switches ignores the field.
             if let Some(a) = agent {
                 if b.agent != a.trim() {
@@ -5900,6 +6051,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             key,
             goal,
             uses,
+            ctx,
         } => {
             let (Some(name), Some(note)) = (name, note) else {
                 anyhow::bail!("axe bot wake needs a bot name and --note");
@@ -5907,6 +6059,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             let in_seconds = in_.as_deref().map(crate::bot::parse_duration).transpose()?;
             let mut body = json!({"in_seconds":in_seconds,"at":at,"now":now,"note":note,
                 "key":key,"goal":goal});
+            if let Some(k) = ctx.key_or_own(name) {
+                body["context"] = json!(k);
+            }
             if let Some(u) = use_arg(uses, false)? {
                 body["use"] = json!(u);
             }
@@ -5984,6 +6139,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             ride,
             owned_wake,
             batch,
+            ctx,
             why,
         } => {
             let batch_seconds = batch
@@ -5995,6 +6151,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 "batch_seconds": batch_seconds,
                 "why": why,
             });
+            if let Some(k) = ctx.key() {
+                body["context"] = json!(k);
+            }
             let service = all_or(service, *all_services);
             let routine = all_or(routine, *all_routines);
             if service.is_some() || routine.is_some() {
@@ -6038,22 +6197,24 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             bot,
             wake,
             batch,
+            ctx,
             why,
         } => {
             let batch_seconds = batch
                 .as_deref()
                 .map(crate::bot::parse_duration)
                 .transpose()?;
-            let s: Subscription = c.send(
-                "POST",
-                &format!("/api/bots/{bot}/subscriptions"),
-                json!({
-                    "task": task,
-                    "wake": event_list(wake),
-                    "batch_seconds": batch_seconds,
-                    "why": why,
-                }),
-            )?;
+            let mut body = json!({
+                "task": task,
+                "wake": event_list(wake),
+                "batch_seconds": batch_seconds,
+                "why": why,
+            });
+            if let Some(k) = ctx.key_or_own(bot) {
+                body["context"] = json!(k);
+            }
+            let s: Subscription =
+                c.send("POST", &format!("/api/bots/{bot}/subscriptions"), body)?;
             println!("{}", format_subscription(&s));
         }
         BotCmd::Unwatch { task, bot, why } => {
@@ -6092,7 +6253,23 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 .as_deref()
                 .filter(|b| !b.is_empty())
                 .context("give --bot NAME or set $AXE_BOT")?;
-            let NotesCmd::Archive { file, json } = command;
+            let (file, json) = match command {
+                NotesCmd::Archive { file, json } => (file, json),
+                NotesCmd::Append { text, file } => {
+                    let text = match (text, file) {
+                        (Some(t), _) => t.clone(),
+                        (None, Some(f)) => read_file(f)?,
+                        (None, None) => anyhow::bail!("give --text or --file"),
+                    };
+                    let b: Bot = c.send(
+                        "POST",
+                        &format!("/api/bots/{bot}/notes/append"),
+                        json!({"text": text}),
+                    )?;
+                    println!("bot {}: notes appended (revision {})", b.name, b.notes_rev);
+                    return Ok(());
+                }
+            };
             let text = read_file(file)?;
             let v: Value = c.send(
                 "POST",
@@ -6146,18 +6323,42 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 eprintln!("warning: {}", w.as_str().unwrap_or_default());
             }
         }
-        BotCmd::Pause { name }
-        | BotCmd::Resume { name }
-        | BotCmd::Stop { name }
-        | BotCmd::Reset { name } => {
+        BotCmd::Pause { name } | BotCmd::Resume { name } => {
             let action = match command {
                 BotCmd::Pause { .. } => "pause",
-                BotCmd::Resume { .. } => "resume",
-                BotCmd::Stop { .. } => "stop",
-                _ => "reset",
+                _ => "resume",
             };
             let b: Bot = c.send("POST", &format!("/api/bots/{name}/{action}"), json!({}))?;
             println!("bot {}: {action} ({})", b.name, b.state);
+        }
+        BotCmd::Stop { name, ctx, .. } | BotCmd::Reset { name, ctx, .. } => {
+            let action = match command {
+                BotCmd::Stop { .. } => "stop",
+                _ => "reset",
+            };
+            let key = ctx.key();
+            let b: Bot = c.send(
+                "POST",
+                &format!("/api/bots/{name}/{action}"),
+                json!({"context": key}),
+            )?;
+            match key {
+                Some(k) => println!("bot {}: {action} context {k} ({})", b.name, b.state),
+                None => println!("bot {}: {action} ({})", b.name, b.state),
+            }
+        }
+        BotCmd::Contexts { name, json } => {
+            let list: Vec<crate::bot_context::BotContext> =
+                c.get(&format!("/api/bots/{name}/contexts"), &[])?;
+            if *json {
+                return print_json(&list);
+            }
+            if list.is_empty() {
+                println!("(no contexts yet)");
+            }
+            for x in &list {
+                println!("{}", format_context(x));
+            }
         }
         BotCmd::Archive { name } | BotCmd::Unarchive { name } => {
             let action = if matches!(command, BotCmd::Archive { .. }) {
