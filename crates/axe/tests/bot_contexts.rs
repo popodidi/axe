@@ -394,3 +394,149 @@ fn two_contexts_of_one_bot_run_at_once_without_cross_talk() {
     let r: Value = srv.get(&format!("/api/bot-runs/{bg_run}"));
     assert_eq!(r["stop_reason"], "exit");
 }
+
+/// A real database copy (`AXE_MIGRATION_DB`, e.g. a read-only backup of a
+/// live server's) migrates to v40: every bot keeps its session (and resume
+/// count) in a context, the home one when it has a Telegram chat; every run
+/// and wake has a context; no context holds an ended run; each bot's next
+/// claim resumes its session. Works on a copy; never on the file given.
+/// `AXE_MIGRATION_DB=/path/axe.db cargo test --test bot_contexts -- --ignored`
+#[test]
+#[ignore = "needs AXE_MIGRATION_DB, a copy of a real database"]
+fn a_real_database_copy_migrates_into_contexts() {
+    let src = std::env::var("AXE_MIGRATION_DB").expect("AXE_MIGRATION_DB");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("axe.db");
+    std::fs::copy(&src, &path).unwrap();
+    type Before = (
+        i64,
+        String,
+        Option<String>,
+        Option<String>,
+        i64,
+        Option<i64>,
+    );
+    let before: Vec<Before> = {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        let rows = c
+            .prepare(
+                "SELECT b.id, b.name, b.session_agent, b.session_id, b.resume_count,
+               (SELECT chat_id FROM bot_messages m WHERE m.bot_id=b.id AND m.direction='in'
+                ORDER BY m.id DESC LIMIT 1)
+             FROM bots b ORDER BY b.id",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        rows
+    };
+    let started = Instant::now();
+    let mut c = db::open(&path).unwrap();
+    eprintln!("migrated {} bots in {:?}", before.len(), started.elapsed());
+    let v: i64 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 40);
+    for (id, name, agent, session, resumes, chat) in &before {
+        let home = chat.map_or("background".to_string(), |c| format!("telegram:{c}"));
+        let row: (Option<String>, Option<String>, i64) = c
+            .query_row(
+                "SELECT session_agent, session_id, resume_count FROM bot_contexts
+                 WHERE bot_id=?1 AND context_key=?2",
+                params![id, home],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (agent.clone(), session.clone(), *resumes),
+            "{name} {home}"
+        );
+        let b = bot::get(&c, name).unwrap();
+        assert_eq!(b.home_context, chat.map(|_| home.clone()), "{name}");
+        assert_eq!(b.session_id, *session, "{name}");
+        eprintln!("{name}: {home} session={session:?} resumes={resumes}");
+    }
+    for (what, sql) in [
+        (
+            "runs",
+            "SELECT COUNT(*) FROM bot_runs WHERE context_id IS NULL",
+        ),
+        (
+            "wakes",
+            "SELECT COUNT(*) FROM bot_wakes WHERE context_id IS NULL",
+        ),
+        (
+            "slots",
+            "SELECT COUNT(*) FROM bot_contexts c WHERE live_run_id IS NOT NULL AND NOT EXISTS
+               (SELECT 1 FROM bot_runs r WHERE r.id=c.live_run_id AND r.ended_at IS NULL)",
+        ),
+        (
+            "bots without background",
+            "SELECT COUNT(*) FROM bots b WHERE NOT EXISTS (SELECT 1 FROM bot_contexts c
+               WHERE c.bot_id=b.id AND c.context_key='background')",
+        ),
+    ] {
+        let n: i64 = c.query_row(sql, [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "{what}");
+    }
+    // Each active bot's home context resumes its session on its next claim
+    // (a wake is added there; rolled back).
+    for (_, name, _, session, _, _) in &before {
+        let b = bot::get(&c, name).unwrap();
+        if b.state != "active" || b.live_runs > 0 {
+            continue;
+        }
+        let home = b.home_context.clone().unwrap_or("background".into());
+        let tx = c.transaction().unwrap();
+        let ctx = axe::bot_context::find(&tx, b.id, &home).unwrap().unwrap();
+        tx.execute(
+            "INSERT INTO bot_wakes (bot_id, kind, key, body, due_at, created_at, actor, context_id)
+             VALUES (?1,'wake','wake:migration-check','x','2000-01-01T00:00:00Z',
+               '2000-01-01T00:00:00Z','human',?2)",
+            params![b.id, ctx],
+        )
+        .unwrap();
+        let got = bot::claim_context_ms(
+            &tx,
+            name,
+            Some(&home),
+            None,
+            "check",
+            "d",
+            "g",
+            axe::remote::epoch() * 1000,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(got.context.as_deref(), Some(home.as_str()), "{name}");
+        assert_eq!(
+            got.session.as_ref().map(|s| s.session_id.clone()),
+            session.clone(),
+            "{name} resumes its session"
+        );
+        tx.rollback().unwrap();
+    }
+    drop(c);
+    // Opening again changes nothing.
+    let count = |c: &rusqlite::Connection| -> i64 {
+        c.query_row("SELECT COUNT(*) FROM bot_contexts", [], |r| r.get(0))
+            .unwrap()
+    };
+    let c = db::open(&path).unwrap();
+    let n = count(&c);
+    c.pragma_update(None, "user_version", 39).unwrap();
+    drop(c);
+    assert_eq!(count(&db::open(&path).unwrap()), n);
+}
