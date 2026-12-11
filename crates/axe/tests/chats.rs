@@ -1432,9 +1432,14 @@ fn echo_bots_stop_at_the_guard_and_the_owner_still_gets_replies() {
                 .any(|m| m["flags"]["hop_capped"] == true || m["flags"]["throttled"].is_string()),
             "round {round}: the chain did not reach a guard: {got:#?}"
         );
-        assert!(got
-            .iter()
-            .all(|m| m["hops"].as_i64().unwrap() <= chat::MAX_HOPS));
+        // At the cap a message is stored but wakes nobody (a bot may still
+        // answer an older wake after it, one hop deeper again).
+        for m in &got {
+            if m["hops"].as_i64().unwrap() >= chat::MAX_HOPS {
+                assert!(m["flags"]["woke"].is_null(), "{m}");
+                assert_eq!(m["flags"]["hop_capped"], true, "{m}");
+            }
+        }
         if got
             .iter()
             .any(|m| m["flags"]["throttled"] == "pair_cooldown")
