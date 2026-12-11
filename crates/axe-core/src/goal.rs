@@ -147,6 +147,17 @@ pub fn get(conn: &Connection, name: &str) -> Result<Goal> {
     .with_context(|| format!("goal {name} not found"))
 }
 
+/// Goal `id`.
+pub fn by_id(conn: &Connection, id: i64) -> Result<Goal> {
+    conn.query_row(
+        &format!("SELECT {GOAL_COLS} FROM goals g WHERE g.id=?1"),
+        [id],
+        from_row,
+    )
+    .optional()?
+    .with_context(|| format!("goal {id} not found"))
+}
+
 /// Goals, optionally only those a bot is attached to and in one state.
 pub fn list(conn: &Connection, bot_name: Option<&str>, state: Option<&str>) -> Result<Vec<Goal>> {
     list_labeled(conn, bot_name, state, &[])

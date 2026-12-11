@@ -41,6 +41,7 @@ pub mod node_watch;
 pub mod owner_views;
 pub mod provider;
 pub mod proxy;
+pub mod refs;
 pub mod remote;
 pub mod repo;
 pub mod retention;

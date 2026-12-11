@@ -3236,6 +3236,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         return form_route(st, req, &path);
     }
     match (req.method.as_str(), path.as_slice()) {
+        ("GET", ["api", "refs"]) => refs_route(st, req),
         ("GET", ["api", "routines"]) => {
             let labels = db::label_filter(req.query("label"))?;
             let mut list = routine::list(&st.conn())?;
@@ -5751,6 +5752,43 @@ fn runtime_alert(st: &State, b: &serde_json::Value) -> Result<serde_json::Value>
     }
 }
 
+/// `GET /api/refs?ids=task:3089,doc:PATH,...`: typed refs resolved in one
+/// batch for preview cards (`refs::resolve`; store doc
+/// harvis/docs/decisions/axe-chat-channel.md §8). `ids` is comma-separated;
+/// a chat resolves only for a caller that may see it.
+fn refs_route(st: &State, req: &Request) -> Result<Response> {
+    let ids: Vec<String> = req
+        .query("ids")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if ids.is_empty() {
+        return Err(HttpError(400, "ids: one or more KIND:ID, comma-separated".into()).into());
+    }
+    if ids.len() > crate::refs::RESOLVE_CAP {
+        return Err(HttpError(
+            400,
+            format!("ids: at most {} refs per request", crate::refs::RESOLVE_CAP),
+        )
+        .into());
+    }
+    // A caller with no chat principal (a task run of no bot) sees no chat.
+    let who = chat_api::principal(st, req, None).unwrap_or_default();
+    let conn = st.conn();
+    let src = crate::refs::Sources {
+        conn: &conn,
+        docs: Some(&st.docs),
+        blobs: Some(&st.blobs),
+        links: st.links(),
+        who: &who,
+        now: crate::remote::epoch(),
+    };
+    ok(200, &json!({"refs": crate::refs::resolve(&src, &ids)?}))
+}
+
 /// `POST /api/bots/<name>/tg/<action>`: outbound Telegram calls.
 fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Response> {
     #[derive(Deserialize)]
@@ -5801,9 +5839,20 @@ fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Respo
     match action {
         "send" => {
             let b: Send = req.json()?;
+            let refs = crate::refs::collect("", &b.opts.refs)
+                .map_err(|e| HttpError(400, format!("{e:#}")))?;
+            let text = crate::refs::with_links(
+                &st.conn(),
+                &st.links(),
+                Some(&st.blobs),
+                &b.text,
+                &refs,
+                b.opts.html,
+                crate::remote::epoch(),
+            );
             ok(
                 200,
-                &crate::messaging::send_tg_message(&sink, name, &b.text, &b.opts)?,
+                &crate::messaging::send_tg_message(&sink, name, &text, &b.opts)?,
             )
         }
         "send-sealed" => {

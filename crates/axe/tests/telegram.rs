@@ -970,6 +970,83 @@ fn callback_queries_are_authorized_answered_and_become_button_wakes() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("1-64 bytes"));
 }
 
+/// `axe tg send --ref` (axe_chat P6, store doc
+/// harvis/docs/decisions/axe-chat-channel.md §8): every primitive's ref
+/// becomes a line after the text, linked by the server's link builders
+/// (`hosts::Links`; an `<a>` with `--html`); a chat (no page yet) and every
+/// ref without `[server] domain` stay plain; a bad ref sends nothing.
+#[test]
+fn tg_send_refs_fall_back_to_links() {
+    let sha = "ab".repeat(32);
+    let all = [
+        "task:12".to_string(),
+        "doc:team/refs.md".into(),
+        format!("blob:{sha}"),
+        "service:feed".into(),
+        "tunnel:k3x9".into(),
+        "goal:grow".into(),
+        "bot:cos".into(),
+        "chat:5".into(),
+    ];
+    let send = |rig: &Rig, extra: &[&str]| -> String {
+        let mut args = vec!["send"];
+        for r in &all {
+            args.extend_from_slice(&["--ref", r]);
+        }
+        args.extend_from_slice(extra);
+        rig.tg_ok(&args);
+        let sent = rig.stub.calls("sendMessage").pop().unwrap();
+        sent.params["text"].as_str().unwrap().to_string()
+    };
+    let rig = Rig::with_domain();
+    let text = send(&rig, &["See these"]);
+    let (head, links) = text.split_once("\n\n").unwrap();
+    assert_eq!(head, "See these");
+    let lines: Vec<&str> = links.lines().collect();
+    assert_eq!(
+        lines[..2],
+        [
+            format!("task:12 {WEB}/tasks/12"),
+            format!("doc:team/refs.md {WEB}/d/team/refs.md"),
+        ]
+    );
+    assert!(
+        lines[2].starts_with(&format!("blob:{sha} http://b.axe.example/b/{sha}?exp=")),
+        "{}",
+        lines[2]
+    );
+    assert_eq!(
+        lines[3..],
+        [
+            format!("service:feed {WEB}/services/feed"),
+            "tunnel:k3x9 http://t-k3x9.axe.example".to_string(),
+            format!("goal:grow {WEB}/goals/grow"),
+            format!("bot:cos {WEB}/bots/cos"),
+            "chat:5".to_string(),
+        ]
+    );
+    let html = send(&rig, &["--html", "<b>See</b>"]);
+    assert!(
+        html.starts_with(&format!(
+            "<b>See</b>\n\n<a href=\"{WEB}/tasks/12\">task:12</a>\n\
+             <a href=\"{WEB}/d/team/refs.md\">doc:team/refs.md</a>\n"
+        )),
+        "{html}"
+    );
+    assert!(html.ends_with("\nchat:5"), "{html}");
+    assert!(html.contains("&amp;sig="), "{html}");
+    let before = rig.stub.calls("sendMessage").len();
+    let out = rig.tg(&["send", "--ref", "task:nope", "x"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("task:nope"));
+    assert_eq!(rig.stub.calls("sendMessage").len(), before);
+
+    // No `[server] domain`: no links, the refs still listed.
+    let rig = Rig::new();
+    let text = send(&rig, &["See these"]);
+    assert_eq!(text, format!("See these\n\n{}", all.join("\n")));
+}
+
 #[test]
 fn presses_on_html_and_unknown_messages_mark_the_selection() {
     let rig = Rig::new();

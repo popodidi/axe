@@ -226,6 +226,11 @@ impl<'a> Links<'a> {
     pub fn blob(&self, path: &str) -> Option<String> {
         self.hosts.map(|h| format!("{}{path}", h.blob_url()))
     }
+
+    /// A tunnel's address, `t-<id>{sep}D` ([`Hosts::tunnel_url`]).
+    pub fn tunnel(&self, id: &str) -> Option<String> {
+        self.hosts.map(|h| h.tunnel_url(id))
+    }
 }
 
 /// When `[server] domain` names an IP address (v4 or v6, any port), the

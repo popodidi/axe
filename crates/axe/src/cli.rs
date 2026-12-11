@@ -4831,6 +4831,11 @@ enum TgCmd {
         /// Send without a notification sound
         #[arg(long)]
         silent: bool,
+        /// A typed reference (task:3089, doc:PATH, blob:SHA, service:NAME,
+        /// tunnel:ID, goal:N, bot:NAME, chat:ID), sent as a link line after
+        /// the text; repeat
+        #[arg(long = "ref")]
+        refs: Vec<String>,
         /// Make this card the pinned inbox item of escalated task N (needs
         /// --buttons); it closes when the task leaves escalated
         #[arg(long, requires = "buttons")]
@@ -5442,6 +5447,7 @@ fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
             html,
             buttons,
             silent,
+            refs,
             task,
             file,
             text,
@@ -5458,7 +5464,8 @@ fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
                 "POST",
                 &format!("{base}/send"),
                 json!({"text":text,"reply_to":reply_to,"thread":thread,"chat":chat,
-                    "html":html,"buttons":buttons,"rows":rows,"silent":silent,"task":task}),
+                    "html":html,"buttons":buttons,"rows":rows,"silent":silent,"task":task,
+                    "refs":refs}),
                 Some(std::time::Duration::from_secs(600)),
             )?;
             print_sent(&v);

@@ -25,7 +25,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot add --file bot.json` | Create a bot: `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label) |
 | `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later; `--context KEY` or `--tg [CHAT_ID]` for a context, default `background`, or the calling run's own context inside a run of the bot) |
 | `axe bot contexts NAME` | Its contexts: session, live run, queued wakes and last run of each |
-| `axe tg send --reply-to ID 'text'` / `axe chat send 'text'` | Talk on Telegram (`axe bot tg` is a deprecated alias for one release) or in [axe_chat](../guides/axe-chat.md); inside a run both default to the run's own chat |
+| `axe tg send --reply-to ID 'text'` / `axe chat send 'text'` | Talk on Telegram (`axe bot tg` is a deprecated alias for one release) or in [axe_chat](../guides/axe-chat.md); inside a run both default to the run's own chat; `--ref task:3089` adds a [typed ref](../guides/axe-chat.md#refs) (a link line on Telegram) |
 | `axe bot inbox NAME` / `axe bot wake rm ID` / `axe bot wake set ID --in 4h` | List its queued wakes, cancel one, change one's time or `--note` |
 | `axe bot inbox --take --hook pre-tool --format codex` | Run by a live run's hooks, never by hand: `--hook pre-tool`, `post-tool` or `stop`, `--format claude` (default), `codex`, `agy` (Antigravity) or `text` (the message alone, for the OpenCode plugin and the Pi extension); delivers new owner messages mid-run (see below) |
 | `axe bot schedule add SCHEDULE --bot NAME --cron … --objective … --why …` | A recurring wake |

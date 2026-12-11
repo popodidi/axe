@@ -198,7 +198,12 @@ chat?: number,
 /**
  * A chat message's sender (`owner`, `bot:<name>`).
  */
-sender?: string, };
+sender?: string, 
+/**
+ * A chat message's typed refs (`task:3089`, `doc:PATH`; `refs`), named
+ * on its wake line; none for Telegram.
+ */
+refs?: Array<string>, };
 
 export type Wake = { id: number, kind: string, body: string, due_at: string, created_at: string, actor: string, run_id: number | null, delivered_via: string | null, redelivered: boolean, message: Message | null, 
 /**
