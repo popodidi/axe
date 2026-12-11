@@ -98,6 +98,16 @@ request count and latest request) to each, and both add `service` for a
 service's tunnel. A service with `--tunnel` carries `tunnel`, `tunnel_id` and,
 while tunnels are on, `tunnel_url`.
 
+`GET /api/chat/ws?topic=changes` is a WebSocket on the portal with the same
+access as `GET /api/stream` (and, from a browser, an `Origin` of the portal
+or `[server] cors_origins`): it sends `{"seq":N}`, the change counter, first
+and then on every committed change. Each topic keeps the last 256 deltas; a
+client further behind is closed with code `4000` (`resync`): reload, then
+reconnect. The server pings every 30 s and closes a socket that sent nothing
+for 600 s. `axe_chat_clients`, `axe_chat_topics` and
+`axe_chat_resyncs_total` on `/metrics` count them
+(`crates/axe-server/src/server/chat_hub.rs`).
+
 ## Versions and protocol levels
 
 `GET /api/version` is open to any signed-in client and reports the server's

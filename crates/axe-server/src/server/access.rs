@@ -568,7 +568,8 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         | ["api", "node", ..]
         | ["api", "config"]
         | ["api", "usage", "catalog"]
-        | ["api", "stream"] => "stats.read",
+        | ["api", "stream"]
+        | ["api", "chat", "ws"] => "stats.read",
         _ => return None,
     };
     Some((perm, resource))
@@ -932,6 +933,7 @@ mod tests {
     const OTHER_ROUTES: &[(&str, &[&str])] = &[
         ("POST", &["api", "backup"]),
         ("GET", &["api", "stream"]),
+        ("GET", &["api", "chat", "ws"]),
         ("GET", &["api", "session"]),
         ("POST", &["api", "session-end"]),
         ("GET", &["api", "dispatcher", "connect"]),

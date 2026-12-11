@@ -29,7 +29,7 @@
 //!
 //! The node's control WebSocket (P4) is upgraded the same way on any
 //! portal connection and runs on the runtime ([`node_link`]); it keeps its
-//! connection's slot.
+//! connection's slot. So does a chat WebSocket (P6, [`chat_hub`]).
 use std::convert::Infallible;
 use std::future::Future;
 use std::io::{Read, Write};
@@ -63,7 +63,7 @@ use super::{
     protocol_gate, serve, write_head, write_response, Request, State, IO_TIMEOUT, KEEPALIVE,
     MAX_HEADER_BYTES,
 };
-use super::{node_link, tunnel_proxy};
+use super::{chat_hub, node_link, tunnel_proxy};
 
 /// Threads of the blocking pool, and requests that may run on it at once.
 const BLOCKING_THREADS: usize = 64;
@@ -271,6 +271,7 @@ async fn connection(
             let mut resp = match tunnel_proxy::route(&st, &req) {
                 Some(route) => tunnel_proxy::serve(st, req, route, stop).await,
                 None if node_link::is_link(&st, &req) => node_link::serve(st, req, stop).await,
+                None if chat_hub::is_chat(&st, &req) => chat_hub::serve(st, req, stop).await,
                 None => tower::ServiceExt::oneshot(app, req).await?,
             };
             if close && resp.status() != http::StatusCode::SWITCHING_PROTOCOLS {
@@ -357,6 +358,7 @@ async fn metrics(ctx: Shared<Ctx>, req: axum::extract::Request) -> axum::respons
         st.tunnel_slots.in_flight(),
     );
     body.push_str(&crate::metrics::Metrics::render_threads());
+    body.push_str(&st.changes.hub.render());
     st.metrics.observe("GET", "/metrics", 200, start);
     buffered(|w| {
         write_head(
@@ -707,7 +709,7 @@ fn waits(parts: &http::request::Parts) -> bool {
 }
 
 /// The [`Request`] of a Hyper request head (the body is read apart).
-fn request_of(parts: &http::request::Parts) -> Request {
+pub(super) fn request_of(parts: &http::request::Parts) -> Request {
     let target = parts
         .uri
         .path_and_query()

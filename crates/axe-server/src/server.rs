@@ -42,6 +42,7 @@ use crate::version::{self, UpgradeRequired, PROTOCOL, PROTOCOL_HEADER};
 mod access;
 mod channel_api;
 mod chat_api;
+mod chat_hub;
 mod ingress;
 mod node_link;
 mod tunnel_proxy;
@@ -81,6 +82,8 @@ pub struct Options {
 struct Signal {
     notifier: Notifier,
     watch: tokio::sync::watch::Sender<u64>,
+    /// The chat hub; every change goes to its `changes` topic.
+    hub: Arc<chat_hub::ChatHub>,
 }
 
 impl Default for Signal {
@@ -88,6 +91,7 @@ impl Default for Signal {
         Signal {
             notifier: Notifier::default(),
             watch: tokio::sync::watch::Sender::new(0),
+            hub: Arc::default(),
         }
     }
 }
@@ -96,11 +100,15 @@ impl Signal {
     /// Records a committed change on `topics` and wakes every waiter.
     fn bump(&self, topics: &Topics) {
         let seq = self.notifier.bump(topics);
-        // Two bumps may send out of order: keep the highest.
+        // Two bumps may send out of order: keep the highest, and publish
+        // it to the chat hub under the same lock, so its clients see the
+        // counter rise.
         self.watch.send_if_modified(|at| {
             let newer = seq > *at;
             if newer {
                 *at = seq;
+                self.hub
+                    .publish(chat_hub::CHANGES, format!("{{\"seq\":{seq}}}").into());
             }
             newer
         });
@@ -2065,6 +2073,7 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
             st.tunnel_slots.in_flight(),
         );
         body.push_str(&crate::metrics::Metrics::render_threads());
+        body.push_str(&st.changes.hub.render());
         observe(200);
         write_head(
             w,
