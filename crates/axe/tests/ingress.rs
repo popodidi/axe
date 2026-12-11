@@ -1,8 +1,8 @@
 //! The server's tokio front (store doc harvis/docs/decisions/axe-tokio-server.md,
 //! P1): Hyper keep-alive, the configured connection cap, a slow core call
 //! beside other clients, a write that outlives its client, graceful stop,
-//! the bridge for the node's link, tunnel hosts on any connection (P3), the runtime
-//! metrics, and event streams on the runtime (P2).
+//! tunnel hosts on any connection (P3), the runtime metrics, event streams on
+//! the runtime (P2), and the node's link upgraded on any connection (P4).
 mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -108,12 +108,13 @@ fn a_kept_alive_connection_serves_request_after_request() {
     assert!(rest.is_empty());
 }
 
-/// The node's link needs a connection of its own: later on a kept-alive
-/// connection it gets 421 (first on a connection it is served as before,
-/// `remote.rs`). A tunnel's host does not (P3): its requests go to the
-/// tunnel service on any connection, and the connection stays open.
+/// Tunnel hosts (P3) and the node's link (P4) are served on any
+/// connection: a tunnel host's requests go to the tunnel service and the
+/// connection stays open; the link upgrades a kept-alive connection after
+/// other requests and speaks the released protocol (a heartbeat query
+/// carrying `aborts` and the generation, answered by one text reply).
 #[test]
-fn only_the_node_link_needs_its_own_connection() {
+fn tunnel_hosts_and_the_node_link_share_connections() {
     let dir = tempfile::tempdir().unwrap();
     let srv = start(dir.path(), "[server]\ndomain = \"axe.lan\"\n");
     let conn = TcpStream::connect(addr(&srv)).unwrap();
@@ -145,12 +146,57 @@ fn only_the_node_link_needs_its_own_connection() {
     )
     .unwrap();
     assert_eq!(response(&mut r).0, 200);
+    // Unregistered: refused with a status, the connection kept.
     write!(
         w,
-        "GET /api/dispatcher/connect?id=x&generation=y HTTP/1.1\r\nHost: axe.lan\r\nConnection: keep-alive\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+        "GET /api/dispatcher/connect?id=x&generation=y HTTP/1.1\r\nHost: axe.lan\r\nConnection: keep-alive\r\nAuthorization: Bearer {TOKEN}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
     )
     .unwrap();
-    assert_eq!(response(&mut r).0, 421);
+    let (status, head, body) = response(&mut r);
+    assert_eq!(status, 400, "{head}");
+    assert!(
+        String::from_utf8_lossy(&body).contains("stale dispatcher ownership"),
+        "{head}"
+    );
+    let reg: Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({"id":"n1","generation":""}))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let generation = reg["generation"].as_str().unwrap().to_string();
+    write!(
+        w,
+        "GET /api/dispatcher/connect?id=n1&generation={generation} HTTP/1.1\r\nHost: axe.lan\r\nAuthorization: Bearer {TOKEN}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    )
+    .unwrap();
+    let (status, head, _) = response(&mut r);
+    assert_eq!(status, 101, "{head}");
+    // RFC 6455's sample key and accept.
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("sec-websocket-accept: s3pplmbitxaq9kygzzhzrbk+xoo="),
+        "{head}"
+    );
+    assert!(r.buffer().is_empty());
+    let conn = r.into_inner();
+    conn.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let mut ws =
+        tungstenite::WebSocket::from_raw_socket(conn, tungstenite::protocol::Role::Client, None);
+    let q: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(q["kind"], "heartbeat", "{q}");
+    assert_eq!(q["dispatcher_generation"], generation.as_str(), "{q}");
+    assert!(q["aborts"].is_array(), "{q}");
+    ws.send(tungstenite::Message::text(json!({"ok":true}).to_string()))
+        .unwrap();
+    let d: Value = ureq::get(&format!("{}/api/dispatcher", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert_eq!(d["connected"], true, "{d}");
     // First on its own connection, a tunnel host is the tunnel site too.
     let mut c = TcpStream::connect(addr(&srv)).unwrap();
     write!(c, "GET / HTTP/1.1\r\nHost: t-abc.axe.lan\r\n\r\n").unwrap();

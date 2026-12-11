@@ -127,7 +127,7 @@ fn each_crate_depends_only_on_the_layers_below_it() {
 /// on std threads. None of them names tokio, hyper or axum directly.
 #[test]
 fn only_the_server_depends_on_tokio() {
-    const ASYNC: [&str; 4] = ["tokio", "hyper", "hyper-util", "axum"];
+    const ASYNC: [&str; 5] = ["tokio", "hyper", "hyper-util", "axum", "tokio-tungstenite"];
     let mut errors = Vec::new();
     for dir in ["axe-core", "axe-node", "axe-telegram"] {
         let manifest = toml_at(&workspace().join("crates").join(dir).join("Cargo.toml"));

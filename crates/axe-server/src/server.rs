@@ -3,8 +3,8 @@
 //! in the same process.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -42,6 +42,7 @@ use crate::version::{self, UpgradeRequired, PROTOCOL, PROTOCOL_HEADER};
 mod access;
 mod channel_api;
 mod ingress;
+mod node_link;
 mod tunnel_proxy;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
@@ -139,7 +140,7 @@ struct State {
     connections: AtomicUsize,
     /// `[server] max_connections`: connections held at once.
     max_connections: usize,
-    relay: remote::Relay,
+    relay: node_link::Relay,
     /// The node's last admission report and when it arrived.
     admission: Mutex<Option<(serde_json::Value, Instant)>>,
     /// The current pause episode of task admission, if any.
@@ -1048,82 +1049,6 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-/// Reads one request; `Ok(None)` when the peer closed without sending one.
-/// `token` decides whether a large upload body is allowed. A blob upload's
-/// body stays in `reader` for the handler to stream.
-fn read_request(
-    reader: &mut BufReader<&TcpStream>,
-    authed: &dyn Fn(&HashMap<String, String>) -> bool,
-) -> Result<Option<Request>, HttpError> {
-    let bad = |m: &str| HttpError(400, m.to_string());
-    let mut head = 0usize;
-    let mut lines = Vec::new();
-    loop {
-        let mut line = String::new();
-        let limit = (MAX_HEADER_BYTES - head) as u64;
-        let n = (&mut *reader)
-            .take(limit)
-            .read_line(&mut line)
-            .map_err(|_| bad("unreadable request"))?;
-        if n == 0 {
-            if lines.is_empty() {
-                return Ok(None);
-            }
-            return Err(bad("truncated request"));
-        }
-        head += n;
-        if !line.ends_with('\n') {
-            return Err(HttpError(431, "request head too large".into()));
-        }
-        let line = line.trim_end_matches(['\r', '\n']).to_string();
-        if line.is_empty() {
-            break;
-        }
-        lines.push(line);
-    }
-    let mut parts = lines[0].split(' ');
-    let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
-        return Err(bad("malformed request line"));
-    };
-    let mut headers = HashMap::new();
-    let mut raw_headers = Vec::with_capacity(lines.len() - 1);
-    for h in &lines[1..] {
-        let (k, v) = h.split_once(':').ok_or_else(|| bad("malformed header"))?;
-        headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
-        raw_headers.push((k.to_string(), v.trim().to_string()));
-    }
-    let (path, query) = parse_target(target);
-    let mut body = Vec::new();
-    let mut streamed = None;
-    if let Some(len) = headers.get("content-length") {
-        let len: usize = len.parse().map_err(|_| bad("invalid content-length"))?;
-        if method == "POST" && path == ["api", "blobs"] {
-            streamed = Some(len as u64);
-        } else {
-            if len > body_limit(method, &path, authed(&headers)) {
-                return Err(HttpError(413, "request body too large".into()));
-            }
-            body.resize(len, 0);
-            reader
-                .read_exact(&mut body)
-                .map_err(|_| bad("truncated body"))?;
-        }
-    } else if headers.contains_key("transfer-encoding") {
-        return Err(HttpError(411, "content-length required".into()));
-    }
-    Ok(Some(Request {
-        method: method.to_string(),
-        target: target.to_string(),
-        path,
-        query,
-        headers,
-        raw_headers,
-        body,
-        streamed,
-        auth: Default::default(),
-    }))
-}
-
 /// A request target's path segments and query parameters, decoded.
 fn parse_target(target: &str) -> (Vec<String>, HashMap<String, String>) {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
@@ -1825,71 +1750,8 @@ fn token_ok(given: &str, token: Option<&str>) -> bool {
             == 0
 }
 
-/// Serves one connection the pre-tokio way, on its own thread: the node's
-/// control WebSocket, which [`ingress`] bridges until its async port (store
-/// doc harvis/docs/decisions/axe-tokio-server.md, P4). One request, then the
-/// connection closes.
-fn handle(st: &State, stream: TcpStream) -> Result<()> {
-    let start = Instant::now();
-    // Accepted sockets inherit the listener's non-blocking flag on BSD/macOS.
-    stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(IO_TIMEOUT))?;
-    stream.set_write_timeout(Some(IO_TIMEOUT))?;
-    let mut w = stream.try_clone()?;
-    let mut reader = BufReader::new(&stream);
-    let authed = |h: &HashMap<String, String>| bearer_credential(st, h);
-    let req = match read_request(&mut reader, &authed) {
-        Ok(Some(r)) => r,
-        Ok(None) => return Ok(()),
-        Err(HttpError(status, msg)) => {
-            st.metrics.observe("OTHER", "unknown", status, start);
-            return Ok(write_response(&mut w, &error(status, &msg), None)?);
-        }
-    };
-    if !needs_connection(st, &req) {
-        return serve(st, &req, &mut reader, &mut w, start);
-    }
-    let observe = |status| {
-        st.metrics
-            .observe(&req.method, crate::metrics::route(&req.path), status, start)
-    };
-    match access::bearer_gate(st, &req) {
-        access::Gate::Ok => {}
-        access::Gate::Forbidden(why) => {
-            observe(403);
-            return Ok(write_response(&mut w, &error(403, &why), None)?);
-        }
-        access::Gate::Unauthorized => {
-            observe(401);
-            return Ok(write_response(&mut w, &error(401, "unauthorized"), None)?);
-        }
-    }
-    let r = connect_dispatcher(st, stream, &req, start);
-    if let Err(e) = &r {
-        axe_core::warn!("axe server: dispatcher connection ended: {e:#}");
-    }
-    r
-}
-
-/// A request that needs the connection itself ([`handle`]): on the portal,
-/// the node's control WebSocket (other hosts answer its path 404 in
-/// [`serve`], as before). [`ingress`] hands such a connection over whole
-/// when it starts with one, and answers 421 when one comes later on a
-/// connection it serves. Tunnel hosts and the node's dial-back are
-/// [`tunnel_proxy`]'s, on any connection.
-fn needs_connection(st: &State, req: &Request) -> bool {
-    let kind = st
-        .hosts
-        .as_ref()
-        .map(|h| h.classify(req.headers.get("host").map(String::as_str)));
-    matches!(kind, None | Some(HostKind::Portal))
-        && req.method != "OPTIONS"
-        && req.path == ["api", "dispatcher", "connect"]
-}
-
-/// Answers one request read by [`handle`] or [`ingress`]: the response
-/// goes to `w`, and a streamed upload's body comes from `body`. Requests
-/// that [`needs_connection`] are not served here.
+/// Answers one request read by [`ingress`]: the response goes to `w`, and
+/// a streamed upload's body comes from `body`.
 fn serve(
     st: &State,
     req: &Request,
@@ -1899,17 +1761,6 @@ fn serve(
 ) -> Result<()> {
     let metric_route = crate::metrics::route(&req.path);
     let observe = |status| st.metrics.observe(&req.method, metric_route, status, start);
-    if needs_connection(st, req) {
-        observe(421);
-        return Ok(write_response(
-            w,
-            &error(
-                421,
-                "this request must start its own connection (the node's link)",
-            ),
-            None,
-        )?);
-    }
     // HEAD answers a link with GET's headers (media players probe with it).
     let is_link =
         matches!(req.method.as_str(), "GET" | "HEAD") && req.path.first().is_some_and(|p| p == "b");
@@ -6638,85 +6489,6 @@ fn form_prompt(st: &State, f: &form::Form, name: &str) -> serde_json::Value {
             json!({"sent": false, "reason": format!("{e:#}")})
         }
     }
-}
-
-fn connect_dispatcher(
-    st: &State,
-    mut stream: TcpStream,
-    req: &Request,
-    start: Instant,
-) -> Result<()> {
-    let id = req
-        .query("id")
-        .context("missing dispatcher id")?
-        .to_string();
-    let generation = req
-        .query("generation")
-        .context("missing generation")?
-        .to_string();
-    remote::heartbeat(&st.conn(), &id, &generation)?;
-    let key = req
-        .headers
-        .get("sec-websocket-key")
-        .context("missing websocket key")?;
-    if req.method != "GET"
-        || req.headers.get("sec-websocket-version").map(String::as_str) != Some("13")
-        || !req
-            .headers
-            .get("upgrade")
-            .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
-    {
-        bail!("invalid websocket upgrade");
-    }
-    // Registration already fenced ownership, so a new connection replaces one
-    // whose peer died before its heartbeat noticed.
-    let mut relay = st.relay.lock().unwrap();
-    let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
-    st.metrics
-        .observe(&req.method, crate::metrics::route(&req.path), 101, start);
-    write!(stream,"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n")?;
-    stream.flush()?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    let mut ws = tungstenite::WebSocket::from_raw_socket(
-        stream,
-        tungstenite::protocol::Role::Server,
-        Some(remote::socket_config()),
-    );
-    let (sender, receiver) = std::sync::mpsc::sync_channel::<remote::LogJob>(4);
-    let connection = uuid::Uuid::new_v4().to_string();
-    *relay = Some((id.clone(), connection.clone(), sender));
-    drop(relay);
-    let result = (|| -> Result<()> {
-        while !st.stop.load(Ordering::SeqCst) {
-            let job = match receiver.recv_timeout(Duration::from_secs(10)) {
-                Ok(job) => Some(job),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
-                // A newer connection replaced this one.
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
-            };
-            let mut query = job
-                .as_ref()
-                .map(|j| j.query.clone())
-                .unwrap_or_else(|| json!({"kind":"heartbeat"}));
-            query["aborts"] = json!(remote::pending_aborts(&st.conn(), &id, &generation)?);
-            query["dispatcher_generation"] = json!(generation);
-            ws.send(tungstenite::Message::text(query.to_string()))?;
-            let response: serde_json::Value = serde_json::from_str(ws.read()?.to_text()?)?;
-            remote::heartbeat(&st.conn(), &id, &generation)?;
-            if let Some(job) = job {
-                let _ = job.reply.send(response);
-            }
-        }
-        Ok(())
-    })();
-    let mut relay = st.relay.lock().unwrap();
-    if relay
-        .as_ref()
-        .is_some_and(|(i, c, _)| i == &id && c == &connection)
-    {
-        *relay = None;
-    }
-    result
 }
 
 #[cfg(test)]

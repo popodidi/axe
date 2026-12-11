@@ -20,11 +20,9 @@
 //! service's splice; a tunnelled WebSocket keeps its connection's slot
 //! ([`Held`]), the dial-back's leaves the cap, as before tokio.
 //!
-//! Bridged until its own port: a connection that starts with the node's
-//! control WebSocket is handed whole to [`handle`] on a thread of its own
-//! (P4). The first request's head is peeked, not read, so [`handle`] reads
-//! it as before. Such a request later on a Hyper connection gets 421
-//! ([`serve`]).
+//! The node's control WebSocket (P4) is upgraded the same way on any
+//! portal connection and runs on the runtime ([`node_link`]); it keeps its
+//! connection's slot.
 use std::convert::Infallible;
 use std::future::Future;
 use std::io::{Read, Write};
@@ -52,12 +50,12 @@ use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 
 use crate::hosts::HostKind;
 
-use super::tunnel_proxy;
 use super::{
-    allowed, bearer_credential, body_limit, error, error_response, handle, needs_connection,
-    parse_target, private_read, protocol_gate, serve, write_head, write_response, Request, State,
-    IO_TIMEOUT, KEEPALIVE, MAX_HEADER_BYTES,
+    allowed, bearer_credential, body_limit, error, error_response, parse_target, private_read,
+    protocol_gate, serve, write_head, write_response, Request, State, IO_TIMEOUT, KEEPALIVE,
+    MAX_HEADER_BYTES,
 };
+use super::{node_link, tunnel_proxy};
 
 /// Threads of the blocking pool, and requests that may run on it at once.
 const BLOCKING_THREADS: usize = 64;
@@ -241,9 +239,8 @@ pub(super) struct Held {
     _slot: Arc<(Open, OwnedSemaphorePermit)>,
 }
 
-/// Serves one accepted connection: bridged whole to [`handle`] when its
-/// first request [`needs_connection`], else on Hyper, which closes it
-/// gracefully once the server stops.
+/// Serves one accepted connection on Hyper, which closes it gracefully once
+/// the server stops.
 async fn connection(
     st: Arc<State>,
     app: Router,
@@ -251,11 +248,6 @@ async fn connection(
     slot: (Open, OwnedSemaphorePermit),
     mut stop: watch::Receiver<bool>,
 ) {
-    match first_request(&st, &stream).await {
-        None => return,
-        Some(true) => return bridge(st, stream, slot),
-        Some(false) => {}
-    }
     let tcp = Arc::new(stream);
     let peer = Peer(Arc::clone(&tcp));
     let held = Held {
@@ -272,6 +264,7 @@ async fn connection(
         async move {
             let mut resp = match tunnel_proxy::route(&st, &req) {
                 Some(route) => tunnel_proxy::serve(st, req, route, stop).await,
+                None if node_link::is_link(&st, &req) => node_link::serve(st, req, stop).await,
                 None => tower::ServiceExt::oneshot(app, req).await?,
             };
             if close && resp.status() != http::StatusCode::SWITCHING_PROTOCOLS {
@@ -318,89 +311,6 @@ fn keep_alive(headers: &http::HeaderMap) -> bool {
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(','))
         .any(|t| t.trim().eq_ignore_ascii_case("keep-alive"))
-}
-
-/// Peeks at the connection's first request head: `Some(true)` when it
-/// [`needs_connection`], `Some(false)` for Hyper (which also answers a
-/// malformed or oversized head), `None` when the peer closed or sent no
-/// complete head within the head timeout.
-async fn first_request(st: &State, stream: &TcpStream) -> Option<bool> {
-    let deadline = tokio::time::Instant::now() + IO_TIMEOUT;
-    let mut buf = vec![0u8; MAX_HEADER_BYTES];
-    let (mut seen, mut pause) = (0, Duration::from_millis(1));
-    loop {
-        let n = tokio::time::timeout_at(deadline, stream.peek(&mut buf))
-            .await
-            .ok()?
-            .ok()?;
-        if n == 0 {
-            return None;
-        }
-        if let Some(bridge) = peeked(st, &buf[..n], n < buf.len()) {
-            return Some(bridge);
-        }
-        // Peeking again returns at once: wait for more bytes to arrive.
-        if n == seen {
-            tokio::time::sleep(pause).await;
-            pause = (pause * 2).min(Duration::from_millis(50));
-        } else {
-            (seen, pause) = (n, Duration::from_millis(1));
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return None;
-        }
-    }
-}
-
-/// What the bytes peeked so far say ([`first_request`]): `None` for a
-/// partial head with `room` to grow. Not async, so its header array stays
-/// off the state every connection's task holds for its whole life.
-fn peeked(st: &State, bytes: &[u8], room: bool) -> Option<bool> {
-    let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
-    let mut head = httparse::Request::new(&mut headers);
-    match head.parse(bytes) {
-        Ok(httparse::Status::Complete(_)) => Some(bridged(st, &head)),
-        Ok(httparse::Status::Partial) if room => None,
-        _ => Some(false),
-    }
-}
-
-/// Whether a parsed first head [`needs_connection`].
-fn bridged(st: &State, head: &httparse::Request) -> bool {
-    let (path, _) = parse_target(head.path.unwrap_or("/"));
-    let host = head
-        .headers
-        .iter()
-        .find(|h| h.name.eq_ignore_ascii_case("host"))
-        .map(|h| String::from_utf8_lossy(h.value).trim().to_string());
-    let req = Request {
-        method: head.method.unwrap_or("GET").to_string(),
-        target: String::new(),
-        path,
-        query: Default::default(),
-        headers: host.map(|h| ("host".to_string(), h)).into_iter().collect(),
-        raw_headers: Vec::new(),
-        body: Vec::new(),
-        streamed: None,
-        auth: Default::default(),
-    };
-    needs_connection(st, &req)
-}
-
-/// Hands a connection to [`handle`] on a thread of its own.
-fn bridge(st: Arc<State>, stream: TcpStream, slot: (Open, OwnedSemaphorePermit)) {
-    let Ok(stream) = stream.into_std() else {
-        return;
-    };
-    let spawned = std::thread::Builder::new()
-        .name("axe-bridge".into())
-        .spawn(move || {
-            let _ = handle(&st, stream);
-            drop(slot);
-        });
-    if let Err(e) = spawned {
-        axe_core::warn!("axe server: no thread for a connection: {e}");
-    }
 }
 
 fn router(ctx: Ctx) -> Router {
@@ -528,37 +438,35 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
         buffered(move |w| write_response(w, &resp, None))
     };
     let mut reader: Box<dyn Read + Send> = Box::new(std::io::empty());
-    if !needs_connection(&st, &r) {
-        let length = match parts.headers.get(http::header::CONTENT_LENGTH) {
-            None => None,
-            Some(v) => match v.to_str().ok().and_then(|v| v.trim().parse::<usize>().ok()) {
-                Some(n) => Some(n),
-                None => return fail(400, "invalid content-length").await,
-            },
-        };
-        match length {
-            Some(len) if r.method == "POST" && r.path == ["api", "blobs"] => {
-                r.streamed = Some(len as u64);
-                reader = Box::new(BodyReader::new(body));
-            }
-            Some(len) => {
-                let authorized = bearer_credential(&st, &r.headers);
-                if len > body_limit(&r.method, &r.path, authorized) {
-                    return fail(413, "request body too large").await;
-                }
-                match http_body_util::Limited::new(body, len).collect().await {
-                    Ok(b) => r.body = b.to_bytes().to_vec(),
-                    _ => return fail(400, "truncated body").await,
-                }
-                if r.body.len() != len {
-                    return fail(400, "truncated body").await;
-                }
-            }
-            None if parts.headers.contains_key(http::header::TRANSFER_ENCODING) => {
-                return fail(411, "content-length required").await
-            }
-            None => {}
+    let length = match parts.headers.get(http::header::CONTENT_LENGTH) {
+        None => None,
+        Some(v) => match v.to_str().ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+            Some(n) => Some(n),
+            None => return fail(400, "invalid content-length").await,
+        },
+    };
+    match length {
+        Some(len) if r.method == "POST" && r.path == ["api", "blobs"] => {
+            r.streamed = Some(len as u64);
+            reader = Box::new(BodyReader::new(body));
         }
+        Some(len) => {
+            let authorized = bearer_credential(&st, &r.headers);
+            if len > body_limit(&r.method, &r.path, authorized) {
+                return fail(413, "request body too large").await;
+            }
+            match http_body_util::Limited::new(body, len).collect().await {
+                Ok(b) => r.body = b.to_bytes().to_vec(),
+                _ => return fail(400, "truncated body").await,
+            }
+            if r.body.len() != len {
+                return fail(400, "truncated body").await;
+            }
+        }
+        None if parts.headers.contains_key(http::header::TRANSFER_ENCODING) => {
+            return fail(411, "content-length required").await
+        }
+        None => {}
     }
     let (tx, rx) = mpsc::channel(CHUNKS);
     let rt = Handle::current();
