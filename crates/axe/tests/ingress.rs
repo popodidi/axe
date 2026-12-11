@@ -2,7 +2,8 @@
 //! P1): Hyper keep-alive, the configured connection cap, a slow core call
 //! beside other clients, a write that outlives its client, graceful stop,
 //! tunnel hosts on any connection (P3), the runtime metrics, event streams on
-//! the runtime (P2), and the node's link upgraded on any connection (P4).
+//! the runtime (P2), the node's link upgraded on any connection (P4), and
+//! chat WebSockets on the hub (P6).
 mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -559,6 +560,157 @@ fn event_stream_statuses_off_the_happy_path() {
     assert!(status("b.axe.lan", &bearer).starts_with("HTTP/1.1 404 "));
     assert!(status("elsewhere.example", &bearer).starts_with("HTTP/1.1 404 "));
     assert!(status("axe.lan", &bearer).starts_with("HTTP/1.1 200 "));
+}
+
+/// A `/metrics` sample by its exact name.
+fn metric(srv: &Server, name: &str) -> u64 {
+    let body = ureq::get(&format!("{}/metrics", srv.url))
+        .call()
+        .unwrap()
+        .into_string()
+        .unwrap();
+    body.lines()
+        .find_map(|l| l.strip_prefix(&format!("{name} ")))
+        .unwrap_or_else(|| panic!("no {name}"))
+        .parse()
+        .unwrap()
+}
+
+type Ws = tungstenite::WebSocket<TcpStream>;
+
+/// Opens `GET /api/chat/ws?topic=<topic>` with `headers`: the socket, or
+/// the refusal's status.
+fn chat_ws(srv: &Server, host: &str, topic: &str, headers: &[(&str, &str)]) -> Result<Ws, u16> {
+    use tungstenite::client::IntoClientRequest;
+    let s = TcpStream::connect(addr(srv)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let mut req = format!("ws://{host}/api/chat/ws?topic={topic}")
+        .into_client_request()
+        .unwrap();
+    for (k, v) in headers {
+        req.headers_mut().insert(
+            tungstenite::http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+            tungstenite::http::HeaderValue::from_str(v).unwrap(),
+        );
+    }
+    match tungstenite::client(req, s) {
+        Ok((ws, _)) => Ok(ws),
+        Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => {
+            Err(r.status().as_u16())
+        }
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// The next `{"seq":N}` on a chat socket.
+fn chat_seq(ws: &mut Ws) -> u64 {
+    loop {
+        match ws.read().unwrap() {
+            tungstenite::Message::Text(t) => {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                return v["seq"].as_u64().unwrap();
+            }
+            tungstenite::Message::Ping(_) | tungstenite::Message::Pong(_) => {}
+            m => panic!("unexpected {m:?}"),
+        }
+    }
+}
+
+/// Chat WebSockets on the hub: each gets the change counter first and then
+/// every change, holds no thread, and frees its subscription and slot on
+/// close.
+#[test]
+#[cfg(target_os = "linux")]
+fn chat_websockets_fan_out_changes_hold_no_thread_and_free_their_slot() {
+    const N: usize = 40;
+    let threads = |pid: u32| -> usize {
+        std::fs::read_dir(format!("/proc/{pid}/task"))
+            .unwrap()
+            .count()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "[server]\nworkers = 2\nmax_connections = 64\n");
+    let pid = srv.child.id();
+    let bearer = format!("Bearer {TOKEN}");
+    let auth = [("authorization", bearer.as_str())];
+    srv.get("/api/tasks");
+    let mut held = vec![chat_ws(&srv, "x", "changes", &auth).unwrap()];
+    let first = chat_seq(&mut held[0]);
+    let before = threads(pid);
+    for _ in 1..N {
+        let mut ws = chat_ws(&srv, "x", "changes", &auth).unwrap();
+        assert_eq!(chat_seq(&mut ws), first);
+        held.push(ws);
+    }
+    let after = threads(pid);
+    assert!(
+        after < before + 5,
+        "{N} chat sockets took threads: {before} -> {after}"
+    );
+    assert_eq!(metric(&srv, "axe_chat_clients"), N as u64);
+    assert_eq!(metric(&srv, "axe_chat_topics"), 1);
+
+    // A change reaches every socket.
+    srv.ok(&["task", "add", "--title", "seen", "--state", "blocked"]);
+    for ws in held.iter_mut() {
+        assert!(chat_seq(ws) > first);
+    }
+
+    // Closed sockets leave the topic and free their slots.
+    let t = Instant::now();
+    for mut ws in held.drain(..) {
+        ws.close(None).unwrap();
+        let _ = ws.flush();
+    }
+    while metric(&srv, "axe_chat_clients") > 0 || open_connections(&srv) > 1 {
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "closed chat sockets still subscribed or holding slots"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(metric(&srv, "axe_chat_topics"), 0);
+    assert_eq!(metric(&srv, "axe_chat_resyncs_total"), 0);
+}
+
+/// A chat WebSocket answers like `GET /api/stream` (401, 404 off the
+/// portal), refuses another site's page (403), an unknown topic (404) and
+/// a plain GET (400).
+#[test]
+fn chat_websocket_statuses_off_the_happy_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "[server]\ndomain = \"axe.lan\"\n");
+    let bearer = format!("Bearer {TOKEN}");
+    let auth = ("authorization", bearer.as_str());
+    let status = |host: &str, topic: &str, headers: &[(&str, &str)]| -> u16 {
+        chat_ws(&srv, host, topic, headers).map_or_else(|s| s, |_| 101)
+    };
+    assert_eq!(status("axe.lan", "changes", &[]), 401);
+    assert_eq!(status("b.axe.lan", "changes", &[auth]), 404);
+    assert_eq!(status("axe.lan", "chat:1", &[auth]), 404);
+    assert_eq!(
+        status(
+            "axe.lan",
+            "changes",
+            &[auth, ("origin", "https://evil.example")]
+        ),
+        403
+    );
+    assert_eq!(
+        status("axe.lan", "changes", &[auth, ("origin", "http://axe.lan")]),
+        101
+    );
+    assert_eq!(status("axe.lan", "changes", &[auth]), 101);
+    let mut c = TcpStream::connect(addr(&srv)).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    write!(
+        c,
+        "GET /api/chat/ws?topic=changes HTTP/1.1\r\nHost: axe.lan\r\nConnection: close\r\nAuthorization: {bearer}\r\n\r\n"
+    )
+    .unwrap();
+    let mut line = String::new();
+    BufReader::new(c).read_line(&mut line).unwrap();
+    assert!(line.starts_with("HTTP/1.1 400 "), "{line}");
 }
 
 /// `axe_blocking_in_flight`: requests and transfer pieces on the blocking
