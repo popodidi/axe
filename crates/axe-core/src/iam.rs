@@ -412,7 +412,7 @@ pub struct Ctx {
     /// session): its permissions replace the principal's.
     pub role_override: Option<String>,
     /// A task run's task: the run acts as the bot that owns it (`bot.self`
-    /// on that bot, so it can wake it or write through its Telegram).
+    /// on that bot, and that bot's bindings on other bots).
     pub task: Option<i64>,
 }
 
@@ -453,7 +453,12 @@ pub fn check(conn: &Connection, ctx: &Ctx, perm: &str, resource: &str) -> Result
             return Ok(false);
         }
     }
-    Ok(allows(&grants(conn, &ctx.principal)?, perm, resource))
+    // A task run holds its owner bot's bindings too: it is that bot's work.
+    let mut held = grants(conn, &ctx.principal)?;
+    if let Some(o) = own.as_deref().filter(|o| *o != ctx.principal) {
+        held.extend(grants(conn, o)?);
+    }
+    Ok(allows(&held, perm, resource))
 }
 
 /// One `iam_bindings` row as the API shows it.

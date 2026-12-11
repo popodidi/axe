@@ -438,7 +438,7 @@ pub(super) fn permits(st: &State, ctx: &iam::Ctx, method: &str, path: &[String])
                 format!(
                     "; {resource} is owner-only to other principals (the owner can run `axe bot access allow {} {}`)",
                     &resource[4..],
-                    ctx.principal
+                    own.as_deref().unwrap_or(&ctx.principal)
                 )
             } else {
                 String::new()
