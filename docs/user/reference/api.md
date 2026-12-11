@@ -43,6 +43,34 @@ run) or `node:<id>`. A route needs one permission (`route_perm` in
 narrower role (`axe web login-link --role roles/ops.login_minter`), and so
 does the session it opens.
 
+### Bot access
+
+Every bot is owner-only: `roles/bot.default` holds `bot.self` (its own
+notes, board, schedules, subscriptions, inbox, Telegram and control) and
+`bot.read` (reads), but no `bot.reach` or `bot.control` on any other bot.
+On another bot, a wake (`POST /api/bots/<name>/wakes`) needs `bot.reach`
+and everything else `bot.control` (`effective_perm` in
+`crates/axe-core/src/iam.rs`); a task run acts as the bot that owns its
+task. Only that bot's own run token takes its inbox (`inbox --take`, the
+hooks). A refused call on another bot is a 403 whose body adds
+`missing_perm` and `blocked_by` (`bot:<name>`), writes a metadata-only
+`security_drop` event on that bot and alerts the owner (at most every 10
+minutes per caller and bot). A bot or task run citing an owner decision
+(`owner_ref`, or a task approval's `note`) must cite an inbound message
+from the owner by id (`msg #873`), checked server-side.
+
+The owner opens a bot with IAM bindings: `axe bot access allow <bot>
+bot:<other>` (or `local_bots`, every local bot; `agent`, task runs) grants
+`bot.reach` on it, `axe bot access deny` takes it back and `axe bot access
+show <bot>` lists who may reach it. `axe iam list|grant|revoke` manage any
+binding (a role or one permission, on `*` or `bot:<name>`), e.g.
+`axe iam grant bot:hlab-admin --perm bot.control --on bot:tn-cos`. Both are
+`GET/POST/DELETE /api/iam/bindings` and `/api/bots/<name>/access`; changes
+need `iam.admin` (the owner), are recorded in `iam_events` and send the
+owner one notice. `axe bot access audit-wakes --days 30`
+(`GET /api/iam/audit-wakes`) lists the cross-bot wakes of the last days with
+the `allow` that would keep each working, for the owner to pick.
+
 The node mints a token for each run it starts (`AXE_TOKEN` in the agent's
 environment, in place of the node's own) and the token dies when the run
 finishes. A write made with a `tokens` credential takes its actor from the

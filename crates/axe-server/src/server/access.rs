@@ -176,6 +176,62 @@ pub(super) fn actor_mismatch(auth: &Auth, req: &Request) -> Option<String> {
     })
 }
 
+/// A write by a bot or task run credential that records an owner
+/// decision but does not cite one of the owner's messages: the error (403).
+/// Covers every body `owner_ref` (bot and label renames, goal and bot
+/// edits) and a task approval's `note` (a bot approving on the owner's
+/// word). The cited ids must be inbound messages from the owner
+/// (`iam::verify_owner_cite`), checked here, server-side.
+pub(super) fn cite_mismatch(st: &State, auth: &Auth, req: &Request) -> Option<String> {
+    let Cred::Token { t, enforce: true } = &auth.cred else {
+        return None;
+    };
+    if iam::kind_of(&t.principal) == "owner" || req.method == "GET" || req.body.is_empty() {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_slice(&req.body).ok()?;
+    let approve = matches!(req.path.as_slice(), [a, t, _, ap] if a == "api" && t == "tasks" && ap == "approve");
+    let cite = match v.get("owner_ref").and_then(|r| r.as_str()) {
+        Some(r) if !r.trim().is_empty() => r.to_string(),
+        _ if approve => v
+            .get("note")
+            .and_then(|n| n.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        _ => return None,
+    };
+    let checked = super::reading(|| iam::verify_owner_cite(&st.conn(), &cite));
+    checked.err().map(|e| {
+        format!(
+            "{} cites an owner decision it cannot show: {e:#}",
+            t.principal
+        )
+    })
+}
+
+/// Whether a credential may take bot `bot`'s inbox (`inbox --take`, the
+/// hooks): only that bot's own live run token, for its own run. The legacy
+/// token and an open server take as before.
+pub(super) fn take_ok(auth: &Auth, bot: &str, run: Option<i64>) -> Result<(), String> {
+    let Cred::Token { t, enforce: true } = &auth.cred else {
+        return Ok(());
+    };
+    let own = t.principal.strip_prefix("bot:") == Some(bot);
+    if !own || t.kind != iam::RUN {
+        return Err(format!(
+            "{} may not take bot {bot}'s inbox: only {bot}'s own run token takes it",
+            t.principal
+        ));
+    }
+    match run {
+        Some(r) if t.run_id != Some(r) => Err(format!(
+            "this run token is run {}'s, not run {r}'s",
+            t.run_id.unwrap_or_default()
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// The `Authorization: Bearer` secret, if any.
 fn bearer(req: &Request) -> Option<&str> {
     req.headers
@@ -246,7 +302,105 @@ pub(super) enum Gate {
     /// No credential (401).
     Unauthorized,
     /// A credential without the permission (403).
-    Forbidden(String),
+    Forbidden(Denial),
+}
+
+/// Why a credential was refused: the message and, for a policy denial, the
+/// structured part a client can act on (`missing_perm`, `blocked_by`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Denial {
+    pub why: String,
+    /// Who was refused.
+    pub principal: String,
+    /// The permission it lacks (after [`iam::effective_perm`]).
+    pub perm: Option<&'static str>,
+    /// The resource whose policy refused it (`bot:<name>`, `*`).
+    pub resource: Option<String>,
+}
+
+impl Denial {
+    fn plain(principal: &str, why: String) -> Denial {
+        Denial {
+            why,
+            principal: principal.to_string(),
+            perm: None,
+            resource: None,
+        }
+    }
+
+    /// The 403 body: `error`, plus `missing_perm` and `blocked_by` for a
+    /// policy denial.
+    pub fn body(&self) -> serde_json::Value {
+        let mut v = json!({"error": self.why});
+        if let Some(p) = self.perm {
+            v["missing_perm"] = json!(p);
+        }
+        if let Some(r) = &self.resource {
+            v["blocked_by"] = json!(r);
+            if r.starts_with("bot:") {
+                v["policy"] = json!("owner_only");
+            }
+        }
+        v
+    }
+
+    /// The bot whose policy refused another principal, if this is a
+    /// cross-bot denial.
+    fn target_bot(&self) -> Option<&str> {
+        let r = self.resource.as_deref()?;
+        (r.starts_with("bot:") && r != self.principal).then(|| &r[4..])
+    }
+}
+
+/// Alerts the owner of refused cross-bot calls at most this often per
+/// (caller, bot) pair.
+const DROP_ALERT_SECS: u64 = 600;
+
+/// The 403 for `d`. A refused call on another bot also writes a
+/// metadata-only `security_drop` on that bot (who, what permission, which
+/// route: no body) and alerts the owner, rate-limited per caller and bot.
+pub(super) fn denied(st: &State, req: &Request, d: &Denial) -> Response {
+    if let Some(bot) = d.target_bot() {
+        let route = crate::metrics::route(&req.path);
+        let body = json!({"principal": d.principal, "perm": d.perm, "method": req.method,
+            "route": route, "reason": "iam"});
+        let actor = axe_core::db::Actor::new("server");
+        if let Err(e) = crate::core::Axe::bot_event(st, bot, &actor, "security_drop", &body) {
+            axe_core::warn!("axe server: security_drop on {bot}: {e:#}");
+        }
+        if drop_alert_due(&d.principal, bot) {
+            let perm = d.perm.unwrap_or("bot.reach");
+            let text = format!(
+                "axe: refused {} on bot {bot}: {} lacks {perm} ({} {route}). {bot} is owner-only. \
+                 To allow it: axe bot access allow {bot} {}",
+                d.principal, d.principal, req.method, d.principal
+            );
+            let told = super::owner_alert(st, bot, &text);
+            axe_core::info!("axe server: security_drop alert: {text} ({told})");
+        }
+    }
+    Response {
+        status: 403,
+        body: serde_json::to_vec(&d.body()).unwrap_or_default(),
+    }
+}
+
+/// Whether a refused (caller, bot) pair may alert the owner now.
+fn drop_alert_due(principal: &str, bot: &str) -> bool {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static LAST: Mutex<Option<HashMap<(String, String), Instant>>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let map = last.get_or_insert_with(HashMap::new);
+    let key = (principal.to_string(), bot.to_string());
+    let due = map
+        .get(&key)
+        .is_none_or(|t| t.elapsed() >= Duration::from_secs(DROP_ALERT_SECS));
+    if due {
+        map.insert(key, Instant::now());
+    }
+    due
 }
 
 /// Whether `ctx` may make the request: its route's permission
@@ -259,26 +413,70 @@ pub(super) fn permits(st: &State, ctx: &iam::Ctx, method: &str, path: &[String])
         return if owner {
             Gate::Ok
         } else {
-            Gate::Forbidden(format!(
-                "{} may not call {method} /{}",
-                ctx.principal,
-                p.join("/")
+            Gate::Forbidden(Denial::plain(
+                &ctx.principal,
+                format!("{} may not call {method} /{}", ctx.principal, p.join("/")),
             ))
         };
     };
-    let allowed = super::reading(|| iam::check(&st.conn(), ctx, perm, &resource));
-    match allowed {
-        Ok(true) => Gate::Ok,
-        Ok(false) => Gate::Forbidden(format!(
-            "{} lacks {perm} on {resource}{}",
-            ctx.principal,
-            ctx.role_override
-                .as_deref()
-                .map(|r| format!(" (this credential carries only {r})"))
-                .unwrap_or_default()
+    let checked = super::reading(|| -> Result<(bool, String, Option<String>)> {
+        let conn = st.conn();
+        let resource = match resource.strip_prefix("wake:") {
+            Some(id) => {
+                wake_bot(&conn, id)?.map_or_else(|| "*".to_string(), |b| format!("bot:{b}"))
+            }
+            None => resource,
+        };
+        let own = iam::acts_as(&conn, ctx)?;
+        Ok((iam::check(&conn, ctx, perm, &resource)?, resource, own))
+    });
+    match checked {
+        Ok((true, ..)) => Gate::Ok,
+        Ok((false, resource, own)) => {
+            let need = iam::effective_perm(own.as_deref(), perm, &resource);
+            let policy = if resource.starts_with("bot:") && need != "bot.self" {
+                format!(
+                    "; {resource} is owner-only to other principals (the owner can run `axe bot access allow {} {}`)",
+                    &resource[4..],
+                    ctx.principal
+                )
+            } else {
+                String::new()
+            };
+            Gate::Forbidden(Denial {
+                why: format!(
+                    "{} lacks {need} on {resource}{}{policy}",
+                    ctx.principal,
+                    ctx.role_override
+                        .as_deref()
+                        .map(|r| format!(" (this credential carries only {r})"))
+                        .unwrap_or_default()
+                ),
+                principal: ctx.principal.clone(),
+                perm: Some(need),
+                resource: Some(resource),
+            })
+        }
+        Err(e) => Gate::Forbidden(Denial::plain(
+            &ctx.principal,
+            format!("checking access: {e:#}"),
         )),
-        Err(e) => Gate::Forbidden(format!("checking access: {e:#}")),
     }
+}
+
+/// The bot a queued wake belongs to.
+fn wake_bot(conn: &rusqlite::Connection, id: &str) -> Result<Option<String>> {
+    let Ok(id) = id.parse::<i64>() else {
+        return Ok(None);
+    };
+    use rusqlite::OptionalExtension as _;
+    Ok(conn
+        .query_row(
+            "SELECT b.name FROM bot_wakes w JOIN bots b ON b.id = w.bot_id WHERE w.id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 /// The bearer half of the sign-in gate: the request's own credential and
@@ -291,6 +489,7 @@ pub(super) fn bearer_gate(st: &State, req: &Request) -> Gate {
             let ctx = iam::Ctx {
                 principal: iam::OPS.into(),
                 role_override: Some(iam::ROLE_OPS.into()),
+                task: None,
             };
             permits(st, &ctx, &req.method, &req.path)
         }
@@ -299,14 +498,22 @@ pub(super) fn bearer_gate(st: &State, req: &Request) -> Gate {
     }
 }
 
-/// The permission a route needs and the resource it acts on (`*`, or
-/// `bot:<name>` under `/api/bots/<name>`). `None`: a route the table does
-/// not know, the owner's alone; the unit test below fails for any route
-/// arm in the server that is missing here.
+/// The permission a route needs and the resource it acts on (`*`,
+/// `bot:<name>` under `/api/bots/<name>`, or `wake:<id>` for a queued
+/// wake, checked as its bot's). `None`: a route the table does not know,
+/// the owner's alone; the unit test below fails for any route arm in the
+/// server that is missing here.
+///
+/// On a bot (store doc harvis/docs/decisions/axe-chat-channel.md §3.2):
+/// reads need `bot.read`; a wake `bot.reach`; Telegram (sends, history,
+/// files), control, notes, board, schedules, subscriptions and the inbox
+/// `bot.self`, which on another bot means `bot.control`
+/// (`iam::effective_perm`); its access list `iam.admin` to change.
 pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)> {
-    let _ = method;
+    let read = method == "GET";
     let resource = match path {
         ["api", "bots", name, ..] => format!("bot:{name}"),
+        ["api", "bot-wakes", id, ..] if !read => format!("wake:{id}"),
         _ => "*".to_string(),
     };
     let perm = match path {
@@ -328,6 +535,15 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "docs" | "store", ..] => "doc.rw",
         ["api", "blobs", ..] => "blob.rw",
         ["api", "bots", _, "services", ..] | ["api", "services", ..] => "service.manage",
+        ["api", "bots", _, "access"] if read => "bot.read",
+        ["api", "bots", _, "access"] => "iam.admin",
+        ["api", "bots", _, "wakes"] if !read => "bot.reach",
+        ["api", "bots", _, "tg", ..] => "bot.self",
+        ["api", "bots", ..] | ["api", "bot-runs" | "bot-wakes", ..] | ["api", "channels"]
+            if read =>
+        {
+            "bot.read"
+        }
         ["api", "bots", ..] | ["api", "bot-runs" | "bot-wakes", ..] | ["api", "channels"] => {
             "bot.self"
         }
@@ -433,6 +649,204 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
         _ => return Ok(None),
     }
     .map(Some)
+}
+
+/// Who a request is, for an IAM write: its credential's principal (a
+/// portal session's, or the owner's for the legacy token and an open
+/// server).
+fn caller(st: &State, req: &Request) -> iam::Ctx {
+    match &req.auth(st).cred {
+        Cred::Token { t, .. } => t.ctx(),
+        Cred::Ops => iam::Ctx {
+            principal: iam::OPS.into(),
+            role_override: Some(iam::ROLE_OPS.into()),
+            task: None,
+        },
+        Cred::None => match super::session_token(st, req) {
+            Some(t) => t.ctx(),
+            None => iam::Ctx {
+                principal: iam::OWNER.into(),
+                ..iam::Ctx::default()
+            },
+        },
+        Cred::Open | Cred::Legacy => iam::Ctx {
+            principal: iam::OWNER.into(),
+            ..iam::Ctx::default()
+        },
+    }
+}
+
+/// A binding change's body: a role or a single permission for `principal`
+/// on `resource` (default `*`).
+#[derive(Deserialize)]
+struct BindingBody {
+    principal: String,
+    role: Option<String>,
+    perm: Option<String>,
+    resource: Option<String>,
+    why: Option<String>,
+    #[serde(flatten)]
+    _who: super::Who,
+}
+
+/// `principal` as the access sugar takes it: `local_bots` is the group, a
+/// bare name a bot.
+fn access_principal(p: &str) -> String {
+    match p.trim() {
+        "local_bots" => iam::LOCAL_BOTS.into(),
+        p if p.contains(':') || p == iam::AGENT => p.into(),
+        p => format!("bot:{p}"),
+    }
+}
+
+/// Adds or removes one binding (`iam.admin`, checked again by `iam`) and,
+/// when it changed something, tells the owner once on the bot's channel (a
+/// binding on `bot:<name>`), else on the ops bot's.
+#[allow(clippy::too_many_arguments)]
+fn change_binding(
+    st: &State,
+    req: &Request,
+    add: bool,
+    principal: &str,
+    role: bool,
+    name: &str,
+    resource: &str,
+    why: Option<&str>,
+) -> Result<Response> {
+    let now = crate::remote::epoch();
+    let ctx = caller(st, req);
+    let by = super::request_by(st, req);
+    let f = if add { iam::grant } else { iam::ungrant };
+    let changed = f(
+        &st.conn(),
+        &ctx,
+        &by,
+        principal,
+        role,
+        name,
+        resource,
+        why,
+        now,
+    )
+    .map_err(|e| {
+        let status = if format!("{e}").contains("lacks iam.admin") {
+            403
+        } else {
+            400
+        };
+        HttpError(status, format!("{e:#}"))
+    })?;
+    let mut notice = serde_json::Value::Null;
+    if changed {
+        let kind = if role { "role" } else { "permission" };
+        let text = format!(
+            "axe IAM: {} {} {kind} {name} {} {resource}{} (by {})",
+            if add { "granted" } else { "revoked" },
+            principal,
+            if add { "on" } else { "from" },
+            why.map(|w| format!(": {w}")).unwrap_or_default(),
+            by.actor
+        );
+        let bot = resource.strip_prefix("bot:").unwrap_or("");
+        notice = super::owner_alert(st, bot, &text);
+        axe_core::info!("axe server: {text} ({notice})");
+    }
+    ok(
+        if add && changed { 201 } else { 200 },
+        &json!({"changed": changed, "principal": principal,
+            "grant_kind": if role { "role" } else { "perm" }, "grant": name,
+            "resource": resource, "notice": notice}),
+    )
+}
+
+/// `/api/iam/*` and `/api/bots/<name>/access`: list, grant and revoke
+/// bindings (`iam.admin` to change; store doc
+/// harvis/docs/decisions/axe-chat-channel.md §3.3), and the cross-bot wake
+/// audit a migration starts from.
+pub(super) fn iam_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
+    let one = |b: &BindingBody| -> Result<(bool, String)> {
+        match (&b.role, &b.perm) {
+            (Some(r), None) => Ok((true, r.clone())),
+            (None, Some(p)) => Ok((false, p.clone())),
+            _ => Err(HttpError(400, "give exactly one of role or perm".into()).into()),
+        }
+    };
+    let r = match (req.method.as_str(), path) {
+        ("GET", ["api", "iam", "bindings"]) => {
+            let list = iam::bindings(&st.conn(), req.query("principal"), req.query("resource"))?;
+            ok(200, &json!({"bindings": list}))
+        }
+        ("POST" | "DELETE", ["api", "iam", "bindings"]) => {
+            let b: BindingBody = req.json()?;
+            let (role, name) = one(&b)?;
+            let resource = b.resource.as_deref().unwrap_or("*");
+            change_binding(
+                st,
+                req,
+                req.method == "POST",
+                b.principal.trim(),
+                role,
+                &name,
+                resource,
+                b.why.as_deref(),
+            )
+        }
+        ("GET", ["api", "iam", "audit-wakes"]) => {
+            let days = match req.query("days") {
+                Some(d) => d
+                    .parse()
+                    .map_err(|_| HttpError(400, format!("invalid days {d:?}")))?,
+                None => 30,
+            };
+            let now = crate::remote::epoch();
+            let links = iam::audit_wakes(&st.conn(), days, now)
+                .map_err(|e| HttpError(400, format!("{e:#}")))?;
+            ok(200, &json!({"days": days, "links": links}))
+        }
+        ("GET", ["api", "bots", name, "access"]) => {
+            axe_core::bot::get(&st.conn(), name)?;
+            let reach = iam::reach_of(&st.conn(), name)?;
+            let open = reach.iter().any(|b| b.principal == iam::LOCAL_BOTS);
+            let others = reach
+                .iter()
+                .any(|b| b.principal != iam::OWNER && b.principal != iam::LOCAL_BOTS);
+            let policy = match (open, others) {
+                (true, _) => "local_bots",
+                (false, true) => "allowlist",
+                (false, false) => "owner_only",
+            };
+            ok(200, &json!({"bot": name, "policy": policy, "reach": reach}))
+        }
+        ("POST" | "DELETE", ["api", "bots", name, "access"]) => {
+            #[derive(Deserialize)]
+            struct Body {
+                principal: String,
+                why: Option<String>,
+                #[serde(flatten)]
+                _who: super::Who,
+            }
+            let b: Body = req.json()?;
+            if req.method == "POST" {
+                axe_core::bot::get(&st.conn(), name)?;
+            }
+            let principal = access_principal(&b.principal);
+            if principal == format!("bot:{name}") {
+                return Err(HttpError(400, format!("bot {name} always reaches itself")).into());
+            }
+            change_binding(
+                st,
+                req,
+                req.method == "POST",
+                &principal,
+                false,
+                "bot.reach",
+                &format!("bot:{name}"),
+                b.why.as_deref(),
+            )
+        }
+        _ => return Ok(None),
+    };
+    r.map(Some)
 }
 
 #[cfg(test)]

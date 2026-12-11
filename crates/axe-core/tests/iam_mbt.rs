@@ -12,7 +12,10 @@
 //!   `login_link.create` and `meta.read`;
 //! - bots and task runs never pass `iam.admin` or the node's routes, never
 //!   change a binding, and never write as `owner`, `human` or another bot;
-//! - a bot reaches another bot only with an explicit `bot.reach` binding.
+//! - a bot reaches another bot only with an explicit `bot.reach` (or
+//!   `bot.control`) binding, its own or `group:local_bots`'; it controls
+//!   another bot (`bot.self` there, `bot.control`) only with `bot.control`;
+//!   on its own bot it needs no binding (P2, task 3276).
 //!
 //! `AXE_MBT_CASES` sets the number of sequences (default 1000).
 use std::collections::BTreeSet;
@@ -22,7 +25,7 @@ use proptest::prelude::*;
 use rusqlite::{params, Connection};
 
 const PRINCIPALS: [&str; 6] = ["owner", "ops", "bot:a", "bot:b", "agent", "node:default"];
-const PERMS_PROBED: [&str; 8] = [
+const PERMS_PROBED: [&str; 9] = [
     "meta.read",
     "login_link.create",
     "iam.admin",
@@ -30,8 +33,13 @@ const PERMS_PROBED: [&str; 8] = [
     "task.rw",
     "bot.reach",
     "bot.self",
+    "bot.control",
     "backup",
 ];
+/// Who a binding may name: the two bots, task runs and every local bot.
+const GRANTEES: [&str; 4] = ["bot:a", "bot:b", "agent", "group:local_bots"];
+/// What a binding grants on a bot.
+const BOT_GRANTS: [&str; 2] = ["bot.reach", "bot.control"];
 const RESOURCES: [&str; 3] = ["*", "bot:a", "bot:b"];
 const ROLES: [Option<&str>; 3] = [None, Some(iam::ROLE_OPS), Some(iam::ROLE_BOT)];
 
@@ -50,10 +58,12 @@ enum Action {
     StartRun(Option<usize>),
     FinishRun(usize),
     Redeem(usize),
-    /// A credential grants `bot.reach` on bot `to` to bot `from`.
+    /// A credential grants (or revokes) `BOT_GRANTS[perm]` on bot `to` to
+    /// `GRANTEES[from]`.
     Grant {
         caller: usize,
         from: usize,
+        perm: usize,
         to: usize,
         add: bool,
     },
@@ -75,8 +85,8 @@ fn action() -> impl Strategy<Value = Action> {
         2 => proptest::option::of(0usize..2).prop_map(Action::StartRun),
         1 => (0usize..64).prop_map(Action::FinishRun),
         1 => (0usize..64).prop_map(Action::Redeem),
-        2 => (0usize..64, 0usize..2, 0usize..2, any::<bool>())
-            .prop_map(|(caller, from, to, add)| Action::Grant { caller, from, to, add }),
+        3 => (0usize..64, 0..GRANTEES.len(), 0..BOT_GRANTS.len(), 0usize..2, any::<bool>())
+            .prop_map(|(caller, from, perm, to, add)| Action::Grant { caller, from, perm, to, add }),
         6 => (0usize..64, 0..PERMS_PROBED.len(), 0..RESOURCES.len(), 0usize..6)
             .prop_map(|(token, perm, resource, actor)| Action::Call { token, perm, resource, actor }),
     ]
@@ -101,8 +111,21 @@ struct Model {
     /// Live runs: (is task run, id).
     live: BTreeSet<(bool, i64)>,
     runs: Vec<(bool, i64)>,
-    /// `bot.reach` bindings, (from bot, to bot).
-    reach: BTreeSet<(usize, usize)>,
+    /// Bot bindings: (grantee, granted perm, to bot).
+    bound: BTreeSet<(usize, usize, usize)>,
+}
+
+impl Model {
+    /// Whether `principal`'s bindings give `perm` (reach 0, control 1) on
+    /// bot `to`: its own or, for a bot, `group:local_bots`'. Control
+    /// covers reach.
+    fn has(&self, principal: &str, perm: usize, to: usize) -> bool {
+        let me = GRANTEES.iter().position(|g| *g == principal);
+        let group = principal.starts_with("bot:").then_some(3);
+        [me, group].into_iter().flatten().any(|g| {
+            self.bound.contains(&(g, 1, to)) || (perm == 0 && self.bound.contains(&(g, 0, to)))
+        })
+    }
 }
 
 impl Model {
@@ -176,7 +199,7 @@ fn run(actions: Vec<Action>) -> Result<(), TestCaseError> {
         toks: Vec::new(),
         live: BTreeSet::new(),
         runs: Vec::new(),
-        reach: BTreeSet::new(),
+        bound: BTreeSet::new(),
     };
     let ops_file = "axe_o_the-boot-ops-token".to_string();
     for a in actions {
@@ -289,6 +312,7 @@ fn run(actions: Vec<Action>) -> Result<(), TestCaseError> {
             Action::Grant {
                 caller,
                 from,
+                perm,
                 to,
                 add,
             } => {
@@ -298,7 +322,7 @@ fn run(actions: Vec<Action>) -> Result<(), TestCaseError> {
                     prop_assert!(!m.live(&t));
                     continue;
                 };
-                let from_p = format!("bot:{}", ["a", "b"][from]);
+                let from_p = GRANTEES[from];
                 let to_r = format!("bot:{}", ["a", "b"][to]);
                 let f = if add { iam::grant } else { iam::ungrant };
                 let by = By {
@@ -309,9 +333,9 @@ fn run(actions: Vec<Action>) -> Result<(), TestCaseError> {
                     &conn,
                     &r.ctx(),
                     &by,
-                    &from_p,
+                    from_p,
                     false,
-                    "bot.reach",
+                    BOT_GRANTS[perm],
                     &to_r,
                     None,
                     m.now,
@@ -320,9 +344,9 @@ fn run(actions: Vec<Action>) -> Result<(), TestCaseError> {
                 prop_assert_eq!(res.is_ok(), admin, "{:?} changing bindings: {:?}", t, res);
                 if admin {
                     if add {
-                        m.reach.insert((from, to));
+                        m.bound.insert((from, perm, to));
                     } else {
-                        m.reach.remove(&(from, to));
+                        m.bound.remove(&(from, perm, to));
                     }
                 }
             }
@@ -338,6 +362,7 @@ fn run(actions: Vec<Action>) -> Result<(), TestCaseError> {
                 let ops = Ctx {
                     principal: iam::OPS.into(),
                     role_override: Some(iam::ROLE_OPS.into()),
+                    task: None,
                 };
                 let ops_may = iam::check(&conn, &ops, perm, resource).unwrap();
                 prop_assert_eq!(
@@ -356,9 +381,18 @@ fn run(actions: Vec<Action>) -> Result<(), TestCaseError> {
                 prop_assert_eq!(&r.principal, &t.principal);
                 let may = iam::check(&conn, &r.ctx(), perm, resource).unwrap();
                 let kind = iam::kind_of(&t.principal);
-                // A narrowed credential never exceeds its role.
+                // A narrowed credential never exceeds its role (on its own
+                // bot, a wake needs only `bot.self`; control covers reach).
                 if let Some(role) = t.role {
-                    let in_role = iam::role_perms(role).unwrap().contains(&perm);
+                    let own = t
+                        .principal
+                        .starts_with("bot:")
+                        .then_some(t.principal.as_str());
+                    let need = iam::effective_perm(own, perm, resource);
+                    let in_role = iam::role_perms(role)
+                        .unwrap()
+                        .iter()
+                        .any(|p| *p == need || (need == "bot.reach" && *p == "bot.control"));
                     prop_assert!(!may || in_role, "{:?} passed {} beyond {}", t, perm, role);
                 }
                 if kind != "owner" || t.role.is_some() {
@@ -373,21 +407,40 @@ fn run(actions: Vec<Action>) -> Result<(), TestCaseError> {
                         "{:?} passed the node's route",
                         t
                     );
-                    if perm == "bot.reach" {
-                        let from = match t.principal.as_str() {
-                            "bot:a" => Some(0),
-                            "bot:b" => Some(1),
-                            _ => None,
+                    let to = match resource {
+                        "bot:a" => Some(0),
+                        "bot:b" => Some(1),
+                        _ => None,
+                    };
+                    if let (Some(to), true) = (to, perm.starts_with("bot.")) {
+                        // The task run's task has no owner: it is no bot's.
+                        let own = t.principal == resource;
+                        // What the call needs after the own-bot rule.
+                        let need = match (perm, own) {
+                            ("bot.reach" | "bot.self", true) => "bot.self",
+                            ("bot.reach", false) => "bot.reach",
+                            _ => "bot.control",
                         };
-                        let to = match resource {
-                            "bot:a" => Some(0),
-                            "bot:b" => Some(1),
-                            _ => None,
+                        let role_ok = t.role.is_none_or(|r| {
+                            iam::role_perms(r)
+                                .unwrap()
+                                .iter()
+                                .any(|p| *p == need || (need == "bot.reach" && *p == "bot.control"))
+                        });
+                        let granted = match need {
+                            "bot.self" => true,
+                            "bot.reach" => m.has(&t.principal, 0, to),
+                            _ => m.has(&t.principal, 1, to),
                         };
-                        let bound = matches!((from, to), (Some(f), Some(t)) if m.reach.contains(&(f, t)))
-                            && t.role
-                                .is_none_or(|r| iam::role_perms(r).unwrap().contains(&"bot.reach"));
-                        prop_assert_eq!(may, bound, "{:?} reaching {}", t, resource);
+                        prop_assert_eq!(
+                            may,
+                            role_ok && granted,
+                            "{:?} {} on {} (needs {})",
+                            t,
+                            perm,
+                            resource,
+                            need
+                        );
                     }
                 }
                 if kind == "owner" && t.role.is_none() {

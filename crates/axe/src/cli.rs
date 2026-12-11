@@ -265,6 +265,17 @@ enum Cmd {
         #[command(subcommand)]
         command: TokenCmd,
     },
+    /// IAM bindings: who holds which role or permission on what
+    ///
+    /// The owner's. A binding gives a principal (bot:<name>, agent for task
+    /// runs, node:<id>, group:local_bots) a built-in role or one permission
+    /// on `*` or on one bot (bot:<name>). Every bot is owner-only until the
+    /// owner binds more: `axe bot access allow` is the shortcut for
+    /// bot.reach. Each change is audited and the owner told
+    Iam {
+        #[command(subcommand)]
+        command: IamCmd,
+    },
     /// Download a consistent server-side snapshot of the database to a new file
     Backup { to: PathBuf },
     /// Labels: rename one everywhere at once
@@ -1493,6 +1504,216 @@ enum WebCmd {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Subcommand, Clone)]
+enum IamCmd {
+    /// Bindings, oldest first
+    List {
+        /// Only this principal's (bot:<name>, agent, node:<id>, group:local_bots)
+        #[arg(long)]
+        principal: Option<String>,
+        /// Only those on this resource (bot:<name> includes the `*` ones)
+        #[arg(long)]
+        resource: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Grant a role or one permission
+    Grant {
+        principal: String,
+        #[command(flatten)]
+        grant: IamGrant,
+    },
+    /// Revoke a role or permission granted before
+    Revoke {
+        principal: String,
+        #[command(flatten)]
+        grant: IamGrant,
+    },
+}
+
+#[derive(clap::Args, Clone)]
+struct IamGrant {
+    /// A built-in role, e.g. roles/bot.default
+    #[arg(long, conflicts_with = "perm", required_unless_present = "perm")]
+    role: Option<String>,
+    /// One permission, e.g. bot.reach or service.manage
+    #[arg(long)]
+    perm: Option<String>,
+    /// What it applies to: `*` (default) or bot:<name>
+    #[arg(long = "on", default_value = "*")]
+    on: String,
+    /// Why, for the audit log and the owner's notice
+    #[arg(long)]
+    why: Option<String>,
+}
+
+fn binding_line(b: &Value) -> String {
+    let s = |k: &str| b[k].as_str().unwrap_or("-").to_string();
+    format!(
+        "{}\t{}\t{} {}\ton {}\tby {}\t{}",
+        b["id"],
+        s("principal"),
+        s("grant_kind"),
+        s("grant"),
+        s("resource"),
+        s("created_by"),
+        s("created_at"),
+    )
+}
+
+fn run_iam(c: &Client, command: IamCmd) -> Result<()> {
+    let add = matches!(command, IamCmd::Grant { .. });
+    match command {
+        IamCmd::List {
+            principal,
+            resource,
+            json,
+        } => {
+            let mut q = Vec::new();
+            if let Some(p) = principal.as_deref() {
+                q.push(("principal", p));
+            }
+            if let Some(r) = resource.as_deref() {
+                q.push(("resource", r));
+            }
+            let v: Value = c.get("/api/iam/bindings", &q)?;
+            if json {
+                return print_json(&v);
+            }
+            for b in v["bindings"].as_array().into_iter().flatten() {
+                println!("{}", binding_line(b));
+            }
+        }
+        IamCmd::Grant { principal, grant } | IamCmd::Revoke { principal, grant } => {
+            let v: Value = c.send(
+                if add { "POST" } else { "DELETE" },
+                "/api/iam/bindings",
+                json!({"principal": principal, "role": grant.role, "perm": grant.perm,
+                    "resource": grant.on, "why": grant.why}),
+            )?;
+            print_binding_change(&v, add);
+        }
+    }
+    Ok(())
+}
+
+fn print_binding_change(v: &Value, add: bool) {
+    let s = |k: &str| v[k].as_str().unwrap_or("-").to_string();
+    let what = format!(
+        "{} {} {} on {}",
+        s("principal"),
+        s("grant_kind"),
+        s("grant"),
+        s("resource")
+    );
+    match (v["changed"].as_bool().unwrap_or(false), add) {
+        (true, true) => println!("granted: {what}"),
+        (true, false) => println!("revoked: {what}"),
+        (false, true) => println!("already granted: {what}"),
+        (false, false) => println!("no such binding: {what}"),
+    }
+}
+
+#[derive(Subcommand, Clone)]
+enum AccessCmd {
+    /// Who may reach (wake, message) a bot, and its policy: owner_only,
+    /// allowlist or local_bots
+    Show {
+        bot: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Let a principal reach a bot: grants it bot.reach on bot:<bot>
+    /// (`local_bots`: every local bot)
+    Allow {
+        bot: String,
+        /// bot:<name> (or a bare bot name), agent, or local_bots
+        principal: String,
+        /// Why, for the audit log and the owner's notice
+        #[arg(long)]
+        why: Option<String>,
+    },
+    /// Take back what `allow` granted
+    Deny {
+        bot: String,
+        principal: String,
+        #[arg(long)]
+        why: Option<String>,
+    },
+    /// Cross-bot wakes of the last days, each with the `allow` that would
+    /// keep it working: for the owner to approve the links they want
+    AuditWakes {
+        #[arg(long, default_value_t = 30)]
+        days: i64,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn run_access(c: &Client, command: AccessCmd) -> Result<()> {
+    let add = matches!(command, AccessCmd::Allow { .. });
+    match command {
+        AccessCmd::Show { bot, json } => {
+            let v: Value = c.get(&format!("/api/bots/{bot}/access"), &[])?;
+            if json {
+                return print_json(&v);
+            }
+            println!("{bot}: {}", v["policy"].as_str().unwrap_or("owner_only"));
+            for b in v["reach"].as_array().into_iter().flatten() {
+                println!("{}", binding_line(b));
+            }
+        }
+        AccessCmd::Allow {
+            bot,
+            principal,
+            why,
+        }
+        | AccessCmd::Deny {
+            bot,
+            principal,
+            why,
+        } => {
+            let v: Value = c.send(
+                if add { "POST" } else { "DELETE" },
+                &format!("/api/bots/{bot}/access"),
+                json!({"principal": principal, "why": why}),
+            )?;
+            print_binding_change(&v, add);
+        }
+        AccessCmd::AuditWakes { days, json } => {
+            let d = days.to_string();
+            let v: Value = c.get("/api/iam/audit-wakes", &[("days", d.as_str())])?;
+            if json {
+                return print_json(&v);
+            }
+            let links = v["links"].as_array().cloned().unwrap_or_default();
+            if links.is_empty() {
+                println!("no cross-bot wakes in the last {days} days");
+            }
+            for l in &links {
+                let from = l["from"].as_str().unwrap_or("-");
+                let to = l["to"].as_str().unwrap_or("-");
+                let line = format!(
+                    "{from} -> {to}: {} wakes, last {}",
+                    l["wakes"],
+                    l["last_at"].as_str().unwrap_or("-")
+                );
+                if l["allowed"].as_bool().unwrap_or(false) {
+                    println!("{line}: allowed");
+                } else {
+                    let note = if from == axe_core::iam::AGENT {
+                        " (task runs: those from tasks the bot owns need no binding)"
+                    } else {
+                        ""
+                    };
+                    println!("{line}{note}\n  axe bot access allow {to} {from}");
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Subcommand, Clone)]
@@ -3249,6 +3470,12 @@ enum BotCmd {
         bot: Option<String>,
         #[command(subcommand)]
         command: NotesCmd,
+    },
+    /// Who may reach a bot: every bot is owner-only until the owner allows
+    /// more (IAM bot.reach bindings, `axe iam`)
+    Access {
+        #[command(subcommand)]
+        command: AccessCmd,
     },
     /// Talk on Telegram through the server (bots never hold the token)
     Tg {
@@ -5884,6 +6111,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 println!("{url}");
             }
         }
+        BotCmd::Access { command } => run_access(c, command.clone())?,
         BotCmd::Tg { bot, command } => {
             let bot = bot
                 .as_deref()
@@ -6054,6 +6282,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "backup",
             "web",
             "token",
+            "iam",
             "usage",
             "stats",
             "label",
@@ -6659,6 +6888,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Form { command } => run_form(&client(), command.clone())?,
         Cmd::Web { command } => run_web(&client(), command.clone())?,
         Cmd::Token { command } => run_token(&client(), command.clone())?,
+        Cmd::Iam { command } => run_iam(&client(), command.clone())?,
         Cmd::Setup { json } => {
             let v: Value = client().get("/api/setup", &[])?;
             match json {
