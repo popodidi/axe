@@ -42,6 +42,7 @@ use crate::version::{self, UpgradeRequired, PROTOCOL, PROTOCOL_HEADER};
 mod access;
 mod channel_api;
 mod ingress;
+mod tunnel_proxy;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
 
@@ -165,7 +166,7 @@ struct State {
     /// Open tunnel hand-off codes, each bound to its tunnel id.
     tunnel_codes: crate::login::Codes,
     /// Reverse connections asked of the node and not dialled yet.
-    tunnel_streams: Streams,
+    tunnel_streams: tunnel_proxy::Streams,
     /// The oldest node or CLI protocol level served (`version::MIN_PROTOCOL`;
     /// `$AXE_MIN_PROTOCOL` overrides it for rehearsals and tests).
     min_protocol: u32,
@@ -179,7 +180,7 @@ struct State {
     /// What the owner has been told about the node (`node_watch_loop`).
     watch: Mutex<crate::node_watch::Watch>,
     /// Tunnelled connections in flight, per tunnel and in all.
-    tunnel_slots: Slots,
+    tunnel_slots: tunnel_proxy::Slots,
 }
 
 impl State {
@@ -794,8 +795,8 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         setup: crate::setup::Dismissals::open(setup_path),
         tunnels_on: cfg.tunnels_enabled(),
         tunnel_codes: crate::login::Codes::default(),
-        tunnel_streams: Streams::default(),
-        tunnel_slots: Slots::default(),
+        tunnel_streams: tunnel_proxy::Streams::default(),
+        tunnel_slots: tunnel_proxy::Slots::default(),
         min_protocol: min_protocol()?,
         node: Mutex::new(None),
         upgrade: Mutex::new(None),
@@ -1049,12 +1050,10 @@ fn reason(status: u16) -> &'static str {
 
 /// Reads one request; `Ok(None)` when the peer closed without sending one.
 /// `token` decides whether a large upload body is allowed. A blob upload's
-/// body stays in `reader` for the handler to stream, and so does any body
-/// sent to a host `tunnel_host` says is a tunnel's (framed by the tunnel).
+/// body stays in `reader` for the handler to stream.
 fn read_request(
     reader: &mut BufReader<&TcpStream>,
     authed: &dyn Fn(&HashMap<String, String>) -> bool,
-    tunnel_host: &dyn Fn(Option<&str>) -> bool,
 ) -> Result<Option<Request>, HttpError> {
     let bad = |m: &str| HttpError(400, m.to_string());
     let mut head = 0usize;
@@ -1096,9 +1095,7 @@ fn read_request(
     let (path, query) = parse_target(target);
     let mut body = Vec::new();
     let mut streamed = None;
-    if tunnel_host(headers.get("host").map(String::as_str)) {
-        // The tunnel checks and streams the body itself.
-    } else if let Some(len) = headers.get("content-length") {
+    if let Some(len) = headers.get("content-length") {
         let len: usize = len.parse().map_err(|_| bad("invalid content-length"))?;
         if method == "POST" && path == ["api", "blobs"] {
             streamed = Some(len as u64);
@@ -1828,11 +1825,10 @@ fn token_ok(given: &str, token: Option<&str>) -> bool {
             == 0
 }
 
-/// Serves one connection the pre-tokio way, on its own thread: the
-/// connections [`ingress`] bridges (a tunnel's host, the node's dial-back
-/// and its control WebSocket) until their async ports (store doc
-/// harvis/docs/decisions/axe-tokio-server.md, P3 and P4). One request, then
-/// the connection closes.
+/// Serves one connection the pre-tokio way, on its own thread: the node's
+/// control WebSocket, which [`ingress`] bridges until its async port (store
+/// doc harvis/docs/decisions/axe-tokio-server.md, P4). One request, then the
+/// connection closes.
 fn handle(st: &State, stream: TcpStream) -> Result<()> {
     let start = Instant::now();
     // Accepted sockets inherit the listener's non-blocking flag on BSD/macOS.
@@ -1841,15 +1837,8 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     let mut w = stream.try_clone()?;
     let mut reader = BufReader::new(&stream);
-    let tunnel_host = |host: Option<&str>| {
-        st.tunnels_on
-            && st
-                .hosts
-                .as_ref()
-                .is_some_and(|h| matches!(h.classify(host), HostKind::Tunnel(_)))
-    };
     let authed = |h: &HashMap<String, String>| bearer_credential(st, h);
-    let req = match read_request(&mut reader, &authed, &tunnel_host) {
+    let req = match read_request(&mut reader, &authed) {
         Ok(Some(r)) => r,
         Ok(None) => return Ok(()),
         Err(HttpError(status, msg)) => {
@@ -1857,20 +1846,6 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
             return Ok(write_response(&mut w, &error(status, &msg), None)?);
         }
     };
-    if let Some(HostKind::Tunnel(id)) = st
-        .hosts
-        .as_ref()
-        .filter(|_| st.tunnels_on)
-        .map(|h| h.classify(req.headers.get("host").map(String::as_str)))
-    {
-        let h = st.hosts.as_ref().expect("tunnel host");
-        let observe = |status| {
-            st.metrics
-                .observe(&req.method, crate::metrics::TUNNEL_ROUTE, status, start)
-        };
-        let peer = stream.peer_addr().ok();
-        return tunnel_site(st, h, &mut w, &mut reader, &req, &id, peer, &observe);
-    }
     if !needs_connection(st, &req) {
         return serve(st, &req, &mut reader, &mut w, start);
     }
@@ -1878,10 +1853,6 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         st.metrics
             .observe(&req.method, crate::metrics::route(&req.path), status, start)
     };
-    if let [_, _, _, id] = req.path.as_slice() {
-        let id = id.clone();
-        return tunnel_reverse(st, stream, &req, &id, &observe);
-    }
     match access::bearer_gate(st, &req) {
         access::Gate::Ok => {}
         access::Gate::Forbidden(d) => {
@@ -1900,26 +1871,20 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     r
 }
 
-/// A request that needs the connection itself ([`handle`]): to a tunnel's
-/// host, or on the portal the node's dial-back or its control WebSocket
-/// (other hosts answer those paths 404 in [`serve`], as before). [`ingress`]
-/// hands such a connection over whole when it starts with one, and answers
-/// 421 when one comes later on a connection it serves.
+/// A request that needs the connection itself ([`handle`]): on the portal,
+/// the node's control WebSocket (other hosts answer its path 404 in
+/// [`serve`], as before). [`ingress`] hands such a connection over whole
+/// when it starts with one, and answers 421 when one comes later on a
+/// connection it serves. Tunnel hosts and the node's dial-back are
+/// [`tunnel_proxy`]'s, on any connection.
 fn needs_connection(st: &State, req: &Request) -> bool {
     let kind = st
         .hosts
         .as_ref()
         .map(|h| h.classify(req.headers.get("host").map(String::as_str)));
-    if st.tunnels_on && matches!(kind, Some(HostKind::Tunnel(_))) {
-        return true;
-    }
-    let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
     matches!(kind, None | Some(HostKind::Portal))
         && req.method != "OPTIONS"
-        && matches!(
-            path.as_slice(),
-            ["api", "dispatcher", "connect"] | ["api", "dispatcher", "tunnel", _]
-        )
+        && req.path == ["api", "dispatcher", "connect"]
 }
 
 /// Answers one request read by [`handle`] or [`ingress`]: the response
@@ -1940,7 +1905,7 @@ fn serve(
             w,
             &error(
                 421,
-                "this request must start its own connection (a tunnel host, or the node's link)",
+                "this request must start its own connection (the node's link)",
             ),
             None,
         )?);
@@ -1958,9 +1923,17 @@ fn serve(
         Some(h) => match h.classify(host) {
             HostKind::Portal => false,
             HostKind::Blob => true,
-            // A tunnel host is a site of its own ([`handle`]: the hand-off
-            // and the tunnelled app). Tunnels off: an unknown host.
-            HostKind::Tunnel(_) if st.tunnels_on => unreachable!("needs_connection"),
+            // A tunnel host is a site of its own ([`tunnel_proxy`]: the
+            // hand-off and the tunnelled app), never served here. Tunnels
+            // off: an unknown host.
+            HostKind::Tunnel(_) if st.tunnels_on => {
+                observe(421);
+                return Ok(write_response(
+                    w,
+                    &error(421, "a tunnel's host is served by the tunnel service"),
+                    None,
+                )?);
+            }
             HostKind::Tunnel(_) | HostKind::Unknown
                 if matches!(req.method.as_str(), "GET" | "HEAD") && probe_path(st, &req.path) =>
             {
@@ -4637,36 +4610,40 @@ fn navigation(req: &Request) -> bool {
 /// `t-<id>{sep}D`: an open tunnel's own site. Without a valid tunnel
 /// cookie a navigation goes to the portal's hand-off (`/tunnel/auth`) and
 /// anything else gets 401; the reserved `/__axe_tunnel_auth` redeems the
-/// portal's one-time code for the cookie. With the cookie, the app
-/// ([`tunnel_forward`]). It never reads or sets the portal's cookie.
-#[allow(clippy::too_many_arguments)]
+/// portal's one-time code for the cookie. With the cookie: the open tunnel,
+/// for [`tunnel_proxy`] to forward the request to its app; else the answer
+/// is written to `w`. It never reads or sets the portal's cookie.
 fn tunnel_site(
     st: &State,
-    h: &Hosts,
-    w: &mut TcpStream,
-    reader: &mut BufReader<&TcpStream>,
+    w: &mut dyn Write,
     req: &Request,
     id: &str,
-    peer: Option<SocketAddr>,
     observe: &dyn Fn(u16),
-) -> Result<()> {
+) -> Result<Option<tunnel::Tunnel>> {
+    let Some(h) = st.hosts.as_ref() else {
+        observe(404);
+        write_response(w, &error(404, TUNNELS_OFF), None)?;
+        return Ok(None);
+    };
     let now = remote::epoch();
     let Some(t) = tunnel::open(&st.conn(), id, now)? else {
         observe(404);
-        return Ok(write_response(
+        write_response(
             w,
             &error(
                 404,
                 "unknown tunnel: it is closed, expired or was never added",
             ),
             None,
-        )?);
+        )?;
+        return Ok(None);
     };
     let (name, secure) = tunnel_cookie_name(h);
     if req.path == ["__axe_tunnel_auth"] {
         if req.method != "GET" {
             observe(405);
-            return Ok(write_response(w, &error(405, "use GET"), None)?);
+            write_response(w, &error(405, "use GET"), None)?;
+            return Ok(None);
         }
         let next = crate::login::next_or_root(req.query("next")).to_string();
         let redeemed = req
@@ -4674,14 +4651,15 @@ fn tunnel_site(
             .is_some_and(|code| st.tunnel_codes.redeem_for(id, code, now));
         if !redeemed {
             observe(401);
-            return Ok(write_response(
+            write_response(
                 w,
                 &error(
                     401,
                     "this tunnel sign-in link was already used or has expired: open the tunnel again",
                 ),
                 None,
-            )?);
+            )?;
+            return Ok(None);
         }
         let exp = tunnel::epoch_of(&t.expires_at)?;
         let cookie = format!(
@@ -4698,7 +4676,7 @@ fn tunnel_site(
             None,
             &format!("Set-Cookie: {cookie}\r\nLocation: {next}\r\n"),
         )?;
-        return Ok(w.flush()?);
+        return Ok(None);
     }
     let signed_in = req.headers.get("cookie").is_some_and(|cookies| {
         cookies
@@ -4708,7 +4686,7 @@ fn tunnel_site(
             .any(|(_, v)| st.blobs.verify_tunnel(id, v, now))
     });
     if signed_in {
-        return tunnel_forward(st, h, w, reader, req, &t, peer, observe);
+        return Ok(Some(t));
     }
     if navigation(req) {
         let next = crate::login::next_or_root(Some(&req.target));
@@ -4726,17 +4704,18 @@ fn tunnel_site(
             None,
             &format!("Location: {to}\r\n"),
         )?;
-        return Ok(w.flush()?);
+        return Ok(None);
     }
     observe(401);
-    Ok(write_response(
+    write_response(
         w,
         &error(
             401,
             "tunnel sign-in needed: open the tunnel's address in a browser",
         ),
         None,
-    )?)
+    )?;
+    Ok(None)
 }
 
 /// `GET /tunnel/auth?tunnel=<id>&next=<path>` on the portal: the owner's
@@ -4780,64 +4759,6 @@ fn tunnel_auth_route(st: &State, req: &Request) -> (u16, String) {
     )
 }
 
-/// Reverse connections asked of the node (`tunnel_open`) and not dialled
-/// back yet, by stream id: the tunnel each is for and where to hand it.
-#[derive(Default)]
-struct Streams(Mutex<HashMap<String, (String, std::sync::mpsc::SyncSender<Reverse>)>>);
-
-/// What the node's dial back to `/api/dispatcher/tunnel/<stream>` brings.
-enum Reverse {
-    /// The node reached the target: this socket is spliced to it.
-    Ready(TcpStream),
-    /// It did not: refused by its policy (`denied`) or unreachable.
-    Failed { denied: bool, error: String },
-}
-
-/// Tunnelled connections in flight: in all, and per tunnel id.
-#[derive(Default)]
-struct Slots(Mutex<(usize, HashMap<String, usize>)>);
-
-/// One taken slot, given back when dropped.
-struct Slot<'a> {
-    slots: &'a Slots,
-    id: String,
-}
-
-impl Slots {
-    /// A slot for tunnel `id`, unless it already has `per` or all tunnels
-    /// have `all` connections in flight.
-    fn take(&self, id: &str, per: u32, all: u32) -> Option<Slot<'_>> {
-        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mine = g.1.get(id).copied().unwrap_or(0);
-        if mine >= per as usize || g.0 >= all as usize {
-            return None;
-        }
-        g.0 += 1;
-        g.1.insert(id.to_string(), mine + 1);
-        Some(Slot {
-            slots: self,
-            id: id.to_string(),
-        })
-    }
-
-    fn in_flight(&self) -> usize {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).0
-    }
-}
-
-impl Drop for Slot<'_> {
-    fn drop(&mut self) {
-        let mut g = self.slots.0.lock().unwrap_or_else(|e| e.into_inner());
-        g.0 = g.0.saturating_sub(1);
-        if let Some(n) = g.1.get_mut(&self.id) {
-            *n -= 1;
-            if *n == 0 {
-                g.1.remove(&self.id);
-            }
-        }
-    }
-}
-
 /// How long the node has to dial back after `tunnel_open`.
 const TUNNEL_DIAL_BACK: Duration = Duration::from_secs(10);
 /// How long `tunnel_open` waits for a place on the busy relay.
@@ -4862,383 +4783,6 @@ fn tunnel_client(peer: Option<SocketAddr>, headers: &[(String, String)]) -> std:
         .and_then(|v| v.rsplit(',').next())
         .and_then(|v| v.trim().parse::<IpAddr>().ok())
         .map_or(ip, tunnel::canonical)
-}
-
-/// `GET /api/dispatcher/tunnel/<stream>` with the node's token: the node
-/// dialling back for a `tunnel_open`. A `101` hands this socket to the
-/// browser's request waiting on the stream; `?error=` (and `denied=1`)
-/// reports why the node did not reach the target.
-fn tunnel_reverse(
-    st: &State,
-    mut stream: TcpStream,
-    req: &Request,
-    id: &str,
-    observe: &dyn Fn(u16),
-) -> Result<()> {
-    if !authorized(st, req) {
-        observe(401);
-        return Ok(write_response(
-            &mut stream,
-            &error(401, "unauthorized"),
-            None,
-        )?);
-    }
-    let pending = st
-        .tunnel_streams
-        .0
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(id);
-    let Some((_, tx)) = pending.filter(|_| req.method == "GET") else {
-        observe(404);
-        return Ok(write_response(
-            &mut stream,
-            &error(404, "no such tunnel stream: it was answered or timed out"),
-            None,
-        )?);
-    };
-    if let Some(e) = req.query("error") {
-        let _ = tx.try_send(Reverse::Failed {
-            denied: req.flag("denied"),
-            error: e.to_string(),
-        });
-        observe(200);
-        return Ok(write_response(
-            &mut stream,
-            &ok(200, &json!({"ok":true}))?,
-            None,
-        )?);
-    }
-    observe(101);
-    stream.write_all(
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: axe-tunnel\r\nConnection: Upgrade\r\n\r\n",
-    )?;
-    stream.flush()?;
-    let _ = tx.try_send(Reverse::Ready(stream));
-    Ok(())
-}
-
-/// Asks the tunnel's node to open a reverse stream for it and waits for
-/// the node to dial back. Errors carry the status the browser gets.
-fn tunnel_open(st: &State, t: &tunnel::Tunnel) -> std::result::Result<TcpStream, (u16, String)> {
-    let stream = uuid::Uuid::new_v4().simple().to_string();
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    st.tunnel_streams
-        .0
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(stream.clone(), (t.id.clone(), tx));
-    let forget = || {
-        st.tunnel_streams
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&stream);
-    };
-    let node = t.node.clone().or_else(|| {
-        st.relay
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|(id, _, _)| id.clone())
-    });
-    let query = json!({
-        "kind": "tunnel_open",
-        "stream": stream,
-        "tunnel": {"id": t.id, "target": t.target},
-    });
-    let waited = Instant::now();
-    let answer = loop {
-        let a = relay(st, node.clone(), query.clone());
-        if a["unavailable"] == "Node busy" && waited.elapsed() < TUNNEL_RELAY_WAIT {
-            std::thread::sleep(Duration::from_millis(20));
-            continue;
-        }
-        break a;
-    };
-    if answer["ok"] != true {
-        forget();
-        let why = answer["error"]
-            .as_str()
-            .or(answer["unavailable"].as_str())
-            .unwrap_or("no answer");
-        return Err((502, format!("the tunnel's node did not open it: {why}")));
-    }
-    match rx.recv_timeout(TUNNEL_DIAL_BACK) {
-        Ok(Reverse::Ready(s)) => Ok(s),
-        Ok(Reverse::Failed { denied, error }) => Err((if denied { 403 } else { 502 }, error)),
-        Err(_) => {
-            forget();
-            Err((504, "the tunnel's node did not connect back in time".into()))
-        }
-    }
-}
-
-/// How a forwarded request ended, for its access line.
-struct Outcome {
-    status: u16,
-    websocket: bool,
-}
-
-/// Forwards one signed-in request on a tunnel's host to its app (2A c):
-/// a slot, a reverse stream from the node, the rewritten request head
-/// (`tunnel_wire::request_head`), the body streamed under its cap, the
-/// rewritten response head and body streamed back, or, after `101`, both
-/// ways raw until either side ends or the WebSocket idles out. Writes one
-/// access log line.
-#[allow(clippy::too_many_arguments)]
-fn tunnel_forward(
-    st: &State,
-    h: &Hosts,
-    w: &mut TcpStream,
-    reader: &mut BufReader<&TcpStream>,
-    req: &Request,
-    t: &tunnel::Tunnel,
-    peer: Option<SocketAddr>,
-    observe: &dyn Fn(u16),
-) -> Result<()> {
-    use std::sync::atomic::AtomicU64;
-    let started = Instant::now();
-    let at = tunnel::at(remote::epoch());
-    let client = tunnel_client(peer, &req.raw_headers);
-    let bytes_in = AtomicU64::new(0);
-    let bytes_out = AtomicU64::new(0);
-    let outcome = tunnel_exchange(
-        st, h, w, reader, req, t, client, &bytes_in, &bytes_out, observe,
-    );
-    let line = tunnel::Request {
-        at,
-        method: req.method.clone(),
-        path: req.target.split('?').next().unwrap_or("/").to_string(),
-        status: outcome.status,
-        bytes_in: bytes_in.load(Ordering::Relaxed) as i64,
-        bytes_out: bytes_out.load(Ordering::Relaxed) as i64,
-        duration_ms: started.elapsed().as_millis() as i64,
-        who: "owner".into(),
-        client_ip: client.to_string(),
-        websocket: outcome.websocket,
-    };
-    st.metrics
-        .tunnel_bytes(line.bytes_in as u64, line.bytes_out as u64);
-    if let Err(e) = tunnel::log_request(&mut st.conn(), &t.id, &line) {
-        axe_core::warn!("axe server: tunnel {} access log: {e:#}", t.id);
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn tunnel_exchange(
-    st: &State,
-    h: &Hosts,
-    w: &mut TcpStream,
-    reader: &mut BufReader<&TcpStream>,
-    req: &Request,
-    t: &tunnel::Tunnel,
-    client: std::net::IpAddr,
-    bytes_in: &std::sync::atomic::AtomicU64,
-    bytes_out: &std::sync::atomic::AtomicU64,
-    observe: &dyn Fn(u16),
-) -> Outcome {
-    use crate::tunnel_wire::{self as wire, Activity, Body};
-    let cfg = &st.cfg.tunnels;
-    let fail = |w: &mut TcpStream, status: u16, msg: &str| {
-        observe(status);
-        let r = error(status, msg);
-        let _ = write_response(w, &r, None);
-        bytes_out.fetch_add(r.body.len() as u64, Ordering::Relaxed);
-        Outcome {
-            status,
-            websocket: false,
-        }
-    };
-    let body = match wire::request_body(&req.raw_headers) {
-        Ok(b) => b,
-        Err((status, msg)) => return fail(w, status, msg),
-    };
-    if !req.target.starts_with('/') {
-        return fail(w, 400, "a tunnel takes origin-form request targets (/path)");
-    }
-    if !wire::token_ok(&req.method)
-        || req.target.bytes().any(|b| b.is_ascii_control())
-        || !req.raw_headers.iter().all(|(k, v)| wire::header_ok(k, v))
-    {
-        return fail(w, 400, "malformed request head");
-    }
-    if req
-        .raw_headers
-        .iter()
-        .filter(|(k, _)| k.eq_ignore_ascii_case("host"))
-        .count()
-        != 1
-    {
-        return fail(w, 400, "one Host header");
-    }
-    if matches!(body, Body::Length(n) if n > cfg.max_body_bytes) {
-        return fail(
-            w,
-            413,
-            "request body over the tunnel's cap ([tunnels] max_body_bytes)",
-        );
-    }
-    let upgrade = wire::upgrade(&req.raw_headers).is_some();
-    if upgrade && body != Body::None {
-        return fail(w, 400, "an upgrade request carries no body");
-    }
-    let Some(_slot) =
-        st.tunnel_slots
-            .take(&t.id, cfg.max_connections_per_tunnel, cfg.max_connections)
-    else {
-        return fail(
-            w,
-            503,
-            "tunnel busy: too many connections in flight ([tunnels] max_connections_per_tunnel, max_connections)",
-        );
-    };
-    let result = (|| {
-        let up = match tunnel_open(st, t) {
-            Ok(up) => up,
-            Err((status, msg)) => return fail(w, status, &msg),
-        };
-        let act = Activity::new(Duration::from_secs(cfg.http_idle_seconds));
-        for s in [&up, &*w] {
-            let _ = s.set_read_timeout(Some(act.tick()));
-            let _ = s.set_write_timeout(Some(Duration::from_secs(cfg.http_idle_seconds)));
-        }
-        let to_host = t.target.strip_prefix("http://").unwrap_or(&t.target);
-        let head = wire::request_head(&wire::Forward {
-            method: &req.method,
-            target: &req.target,
-            headers: &req.raw_headers,
-            to_host,
-            preserve_host: t.host_header == "preserve",
-            proto: h.scheme(),
-            client,
-            token: st.token.as_deref(),
-        });
-        if (&up).write_all(head.as_bytes()).is_err() {
-            return fail(w, 502, "the tunnel's app closed the connection");
-        }
-        bytes_in.fetch_add(head.len() as u64, Ordering::Relaxed);
-        let mut up_r = BufReader::new(&up);
-        let outcome = std::thread::scope(|scope| {
-            let sending = scope.spawn(|| {
-                let r = match body {
-                    Body::None | Body::UntilClose => Ok(0),
-                    Body::Length(n) => wire::pump(reader, &mut &up, &act, Some(n), bytes_in),
-                    Body::Chunked => wire::copy_chunked(
-                        reader,
-                        &mut &up,
-                        &act,
-                        Some(cfg.max_body_bytes),
-                        bytes_in,
-                    ),
-                };
-                if r.is_err() {
-                    let _ = up.shutdown(std::net::Shutdown::Both);
-                }
-                r
-            });
-            let answer = tunnel_response(&mut up_r, w, &req.method, upgrade, &act, bytes_out);
-            // A request with no body to send (an upgrade's) has nothing to
-            // cut short: its sender may simply not have run yet, and cutting
-            // here closed a fresh WebSocket right after its 101 (task 3082).
-            if !matches!(body, Body::None | Body::UntilClose) && !sending.is_finished() {
-                let _ = up.shutdown(std::net::Shutdown::Both);
-                let _ = w.shutdown(std::net::Shutdown::Read);
-            }
-            let sent = sending.join();
-            match answer {
-                Ok(status) => {
-                    observe(status);
-                    Ok(status)
-                }
-                Err(_) => Err(match sent {
-                    Ok(Err(e)) if e.to_string() == wire::TOO_LARGE => (
-                        413,
-                        "request body over the tunnel's cap ([tunnels] max_body_bytes)",
-                    ),
-                    _ if act.expired() => (504, "the tunnel's app did not answer in time"),
-                    _ => (502, "the tunnel's app sent no valid response"),
-                }),
-            }
-        });
-        let status = match outcome {
-            Ok(s) => s,
-            Err((status, msg)) => return fail(w, status, msg),
-        };
-        if status != 101 {
-            return Outcome {
-                status,
-                websocket: false,
-            };
-        }
-        // A WebSocket (or other upgrade): raw bytes both ways.
-        act.set_idle(Duration::from_secs(cfg.websocket_idle_seconds));
-        for s in [&up, &*w] {
-            let _ = s.set_read_timeout(Some(act.tick()));
-            let _ = s.set_write_timeout(Some(Duration::from_secs(cfg.websocket_idle_seconds)));
-        }
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                let _ = wire::pump(reader, &mut &up, &act, None, bytes_in);
-                let _ = up.shutdown(std::net::Shutdown::Both);
-                let _ = reader.get_ref().shutdown(std::net::Shutdown::Both);
-            });
-            let _ = wire::pump(&mut up_r, w, &act, None, bytes_out);
-            let _ = up.shutdown(std::net::Shutdown::Both);
-            let _ = w.shutdown(std::net::Shutdown::Both);
-        });
-        Outcome {
-            status: 101,
-            websocket: true,
-        }
-    })();
-    result
-}
-
-/// Reads the app's response head (forwarding any `1xx` interim head as
-/// it is), writes the rewritten head and streams the body by its framing,
-/// or stops after a `101` answering an upgrade. Returns the status.
-fn tunnel_response(
-    up: &mut BufReader<&TcpStream>,
-    w: &mut TcpStream,
-    method: &str,
-    upgrade: bool,
-    act: &crate::tunnel_wire::Activity,
-    count: &std::sync::atomic::AtomicU64,
-) -> std::io::Result<u16> {
-    use crate::tunnel_wire::{self as wire, Body};
-    let bad = |m: &'static str| std::io::Error::new(std::io::ErrorKind::InvalidData, m);
-    let head = loop {
-        let head = wire::read_head(up, act)?
-            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::UnexpectedEof))?;
-        let status = head.status().ok_or_else(|| bad("bad status line"))?;
-        if status == 101 && !upgrade {
-            return Err(bad("101 to a request that asked for no upgrade"));
-        }
-        if (100..200).contains(&status) && status != 101 {
-            let interim = format!("{}\r\n\r\n", head.line.replacen("HTTP/1.0", "HTTP/1.1", 1));
-            w.write_all(interim.as_bytes())?;
-            count.fetch_add(interim.len() as u64, Ordering::Relaxed);
-            continue;
-        }
-        break head;
-    };
-    let status = head.status().unwrap_or(502);
-    let out = wire::response_head(&head);
-    w.write_all(out.as_bytes())?;
-    count.fetch_add(out.len() as u64, Ordering::Relaxed);
-    let body = wire::response_body(method, &head);
-    // The head is out: a failure from here on just ends the connection.
-    let _ = match body {
-        _ if status == 101 => Ok(0),
-        Body::None => Ok(0),
-        Body::Length(n) => wire::pump(up, w, act, Some(n), count),
-        Body::Chunked => wire::copy_chunked(up, w, act, None, count),
-        Body::UntilClose => wire::pump(up, w, act, None, count),
-    };
-    let _ = w.flush();
-    Ok(status)
 }
 
 /// Most log lines `GET .../services/<name>/logs` returns.
