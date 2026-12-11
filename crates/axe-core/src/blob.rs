@@ -45,6 +45,41 @@ pub struct Store {
     pub max_bytes: u64,
 }
 
+/// A blob being stored ([`Store::upload`]): its bytes so far in the spool.
+/// Dropped unfinished, its spool file goes.
+pub struct Upload {
+    file: File,
+    tmp: PathBuf,
+    hasher: Sha256,
+    len: u64,
+    left: u64,
+    content_type: String,
+}
+
+impl Upload {
+    /// Bytes still to come.
+    pub fn left(&self) -> u64 {
+        self.left
+    }
+
+    /// Appends the next bytes; more than the declared length is an error.
+    pub fn write(&mut self, data: &[u8]) -> Result<()> {
+        if data.len() as u64 > self.left {
+            bail!("upload is longer than its {} bytes", self.len);
+        }
+        self.hasher.update(data);
+        self.file.write_all(data)?;
+        self.left -= data.len() as u64;
+        Ok(())
+    }
+}
+
+impl Drop for Upload {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.tmp);
+    }
+}
+
 enum Backend {
     Local(PathBuf),
     S3(Box<S3>),
@@ -88,45 +123,64 @@ impl Store {
     /// them, then stores them under their sha256. Returns the blob and
     /// whether it was new (false: the same bytes were already stored).
     pub fn put(&self, body: &mut dyn Read, len: u64, content_type: &str) -> Result<(Meta, bool)> {
+        let mut up = self.upload(len, content_type)?;
+        let mut buf = vec![0u8; 64 * 1024];
+        while up.left() > 0 {
+            let want = buf.len().min(up.left() as usize);
+            let n = body.read(&mut buf[..want])?;
+            if n == 0 {
+                bail!("upload ended after {} of {len} bytes", len - up.left());
+            }
+            up.write(&buf[..n])?;
+        }
+        self.finish(up)
+    }
+
+    /// Starts storing a blob of exactly `len` bytes that arrive in pieces
+    /// ([`Upload::write`], then [`Store::finish`]): a server spools a slow
+    /// client's body without a thread waiting on it.
+    pub fn upload(&self, len: u64, content_type: &str) -> Result<Upload> {
         if len > self.max_bytes {
             bail!(
                 "blob of {len} bytes is over the {} byte limit",
                 self.max_bytes
             );
         }
-        let content_type = clean_content_type(content_type);
         let tmp = self.spool.join(uuid::Uuid::new_v4().to_string());
-        let result = (|| {
-            let mut file = File::create(&tmp)?;
-            let mut hasher = Sha256::new();
-            let mut buf = vec![0u8; 64 * 1024];
-            let mut left = len;
-            while left > 0 {
-                let want = buf.len().min(left as usize);
-                let n = body.read(&mut buf[..want])?;
-                if n == 0 {
-                    bail!("upload ended after {} of {len} bytes", len - left);
-                }
-                hasher.update(&buf[..n]);
-                file.write_all(&buf[..n])?;
-                left -= n as u64;
-            }
-            file.sync_all()?;
-            let sha = hex(&hasher.finalize());
-            let meta = Meta {
-                sha256: sha,
-                size: len,
-                content_type,
-                created_at: Some(now_rfc3339()),
-            };
-            let created = match &self.backend {
-                Backend::Local(dir) => local_put(dir, &tmp, &meta)?,
-                Backend::S3(s3) => s3.put(&tmp, &meta)?,
-            };
-            Ok((meta, created))
-        })();
-        let _ = std::fs::remove_file(&tmp);
-        result
+        let file = File::create(&tmp)?;
+        Ok(Upload {
+            file,
+            tmp,
+            hasher: Sha256::new(),
+            len,
+            left: len,
+            content_type: clean_content_type(content_type),
+        })
+    }
+
+    /// Stores a complete [`Upload`] under its sha256. Returns the blob and
+    /// whether it was new.
+    pub fn finish(&self, mut up: Upload) -> Result<(Meta, bool)> {
+        if up.left > 0 {
+            bail!(
+                "upload ended after {} of {} bytes",
+                up.len - up.left,
+                up.len
+            );
+        }
+        up.file.sync_all()?;
+        let sha = hex(&std::mem::take(&mut up.hasher).finalize());
+        let meta = Meta {
+            sha256: sha,
+            size: up.len,
+            content_type: std::mem::take(&mut up.content_type),
+            created_at: Some(now_rfc3339()),
+        };
+        let created = match &self.backend {
+            Backend::Local(dir) => local_put(dir, &up.tmp, &meta)?,
+            Backend::S3(s3) => s3.put(&up.tmp, &meta)?,
+        };
+        Ok((meta, created))
     }
 
     /// The blob's metadata, or `None` when it is not stored.

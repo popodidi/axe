@@ -5,9 +5,16 @@
 //! HTTP/1.1 with a 30 s head timeout and keep-alive for clients that ask
 //! for it ([`keep_alive`]), and an Axum 0.8 router.
 //! `/healthz` and `/metrics` are Axum routes; every other request falls
-//! back to the synchronous [`serve`] on a blocking thread: the buffered API
-//! on a pool capped at [`BLOCKING_THREADS`] (503 after a 5 s wait for a
-//! slot), streams and long polls on a thread of their own.
+//! back to the synchronous [`serve`] on a blocking thread: the API on a
+//! pool capped at [`BLOCKING_THREADS`] (503 after a 5 s wait for a slot),
+//! long polls and other waits on another party on a thread of their own
+//! ([`waits`]).
+//!
+//! Transfers (P5): a blob, a signed link, the backup, a doc export or a
+//! Telegram attachment leaves the handler as a tail that [`pump`] sends a
+//! chunk at a time, reading each on a blocking thread only once the
+//! response has room; a blob upload's body is spooled the same way
+//! ([`spool`]). A client that reads or sends slowly holds no thread.
 //!
 //! Event streams (`GET /api/stream`) run on the runtime itself ([`events`]):
 //! no thread per client.
@@ -46,8 +53,9 @@ use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
 
+use crate::blob;
 use crate::hosts::HostKind;
 
 use super::{
@@ -203,9 +211,7 @@ fn reject_busy(stream: TcpStream) {
         }
     }
     let _ = stream.try_write(BUSY);
-    if let Ok(s) = stream.into_std() {
-        let _ = s.shutdown(std::net::Shutdown::Write);
-    }
+    let _ = socket2::SockRef::from(&stream).shutdown(std::net::Shutdown::Write);
 }
 
 /// The runtime's canary: a tick every [`TICK`] that records how late it
@@ -437,7 +443,6 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
         let resp = error(status, msg);
         buffered(move |w| write_response(w, &resp, None))
     };
-    let mut reader: Box<dyn Read + Send> = Box::new(std::io::empty());
     let length = match parts.headers.get(http::header::CONTENT_LENGTH) {
         None => None,
         Some(v) => match v.to_str().ok().and_then(|v| v.trim().parse::<usize>().ok()) {
@@ -445,10 +450,12 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
             None => return fail(400, "invalid content-length").await,
         },
     };
+    // A blob upload's body is spooled after its checks ([`spool`]).
+    let mut upload = None;
     match length {
         Some(len) if r.method == "POST" && r.path == ["api", "blobs"] => {
             r.streamed = Some(len as u64);
-            reader = Box::new(BodyReader::new(body));
+            upload = Some(body);
         }
         Some(len) => {
             let authorized = bearer_credential(&st, &r.headers);
@@ -469,22 +476,35 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
         None => {}
     }
     let (tx, rx) = mpsc::channel(CHUNKS);
+    let (accepted_tx, accepted) = oneshot::channel();
     let rt = Handle::current();
+    let method = r.method.clone();
+    let route = crate::metrics::route(&r.path);
     let job = {
         let st = Arc::clone(&st);
         move || {
-            let mut w = ChannelWriter::new(tx, rt);
-            if let Err(e) = serve(&st, &r, &mut reader, &mut w, start) {
+            let mut w = ChannelWriter::new(tx, rt.clone());
+            if let Err(e) = serve(&st, &r, &mut w, start) {
                 if w.sent == 0 && w.buf.is_empty() {
                     let _ = write_response(&mut w, &error_response(&e), None);
                 }
             }
             let _ = w.flush();
+            // What the handler left: an upload to spool, or a body to send.
+            match (w.upload, w.tail) {
+                (Some(up), _) => {
+                    let _ = accepted_tx.send((up, w.tx));
+                }
+                (None, Some(tail)) => {
+                    rt.spawn(pump(st, w.tx, tail));
+                }
+                (None, None) => {}
+            }
         }
     };
-    if streams(&parts) {
+    if waits(&parts) {
         let spawned = std::thread::Builder::new()
-            .name("axe-bridge".into())
+            .name("axe-wait".into())
             .spawn(job);
         if spawned.is_err() {
             return busy(&st, start).await;
@@ -492,7 +512,129 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
     } else if blocking(&ctx, job).await.is_err() {
         return busy(&st, start).await;
     }
+    if let Some(body) = upload {
+        // The checks either accepted the upload or answered already.
+        if let Ok((up, tx)) = accepted.await {
+            let resp = super::blob_stored(spool(&st, body, up).await);
+            st.metrics.observe(&method, route, resp.status, start);
+            let mut out = Vec::new();
+            if write_response(&mut out, &resp, None).is_ok() {
+                let _ = tx.send(Bytes::from(out)).await;
+            }
+        }
+    }
     respond(rx).await
+}
+
+/// Runs `f` on a blocking-pool thread, counted in `axe_blocking_in_flight`
+/// while it runs: one short piece of a transfer (a chunk read or written).
+async fn hop<T: Send + 'static>(
+    st: &Arc<State>,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let st = Arc::clone(st);
+    tokio::task::spawn_blocking(move || {
+        st.metrics.blocking_running(true);
+        let out = f();
+        st.metrics.blocking_running(false);
+        out
+    })
+    .await
+}
+
+/// Sends `tail` as the rest of a response: each chunk is read on a
+/// blocking thread only once the body has room for it, so a client that
+/// stops reading holds a parked task, no thread. A client that takes no
+/// chunk for the I/O timeout, or leaves, ends the response early (Hyper
+/// then closes the connection), as a socket write would.
+async fn pump(st: Arc<State>, tx: mpsc::Sender<Bytes>, tail: super::Tail) {
+    let super::Tail {
+        mut body,
+        skip,
+        mut len,
+    } = tail;
+    if skip > 0 {
+        let skipped = hop(&st, move || {
+            let n = std::io::copy(&mut (&mut body).take(skip), &mut std::io::sink());
+            (body, n)
+        })
+        .await;
+        match skipped {
+            Ok((b, Ok(n))) if n == skip => body = b,
+            Ok((_, Ok(n))) => {
+                axe_core::warn!("axe server: body ended at byte {n} before {skip}");
+                return;
+            }
+            Ok((_, Err(e))) => {
+                axe_core::warn!("axe server: reading a response body: {e}");
+                return;
+            }
+            Err(_) => return,
+        }
+    }
+    while len > 0 {
+        let Ok(Ok(room)) = tokio::time::timeout(IO_TIMEOUT, tx.reserve()).await else {
+            return;
+        };
+        let want = len.min(CHUNK as u64) as usize;
+        let read = hop(&st, move || {
+            let mut buf = vec![0u8; want];
+            let mut n = 0;
+            while n < want {
+                match body.read(&mut buf[n..]) {
+                    Ok(0) => break,
+                    Ok(k) => n += k,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(e) => return (body, Err(e)),
+                }
+            }
+            buf.truncate(n);
+            (body, Ok(buf))
+        })
+        .await;
+        match read {
+            Ok((b, Ok(chunk))) if !chunk.is_empty() => {
+                body = b;
+                len -= chunk.len() as u64;
+                room.send(Bytes::from(chunk));
+            }
+            Ok((_, Ok(_))) => {
+                axe_core::warn!("axe server: a response body ended {len} bytes short");
+                return;
+            }
+            Ok((_, Err(e))) => {
+                axe_core::warn!("axe server: reading a response body: {e}");
+                return;
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+/// Stores an upload's request body: each frame is awaited on the runtime
+/// (at most the I/O timeout apart) and written on a blocking thread, so a
+/// client that sends slowly holds no thread; then the blob is stored.
+async fn spool(
+    st: &Arc<State>,
+    mut body: Body,
+    mut up: blob::Upload,
+) -> Result<(blob::Meta, bool)> {
+    use anyhow::anyhow;
+    while up.left() > 0 {
+        let data = match tokio::time::timeout(IO_TIMEOUT, body.frame()).await {
+            Ok(Some(Ok(f))) => match f.into_data() {
+                Ok(d) if !d.is_empty() => d,
+                _ => continue,
+            },
+            Ok(Some(Err(e))) => return Err(anyhow!(e)),
+            // `finish` names how much arrived.
+            Ok(None) => break,
+            Err(_) => return Err(anyhow!("request body timed out")),
+        };
+        up = hop(st, move || up.write(&data).map(|()| up)).await??;
+    }
+    let s = Arc::clone(st);
+    hop(st, move || s.blobs.finish(up)).await?
 }
 
 /// Runs `job` on the blocking pool once a slot is free, waiting at most
@@ -548,20 +690,19 @@ async fn busy(st: &State, start: Instant) -> axum::response::Response {
     .await
 }
 
-/// Requests that hold their thread for long (blob and file transfers, a
-/// form's long poll, the backup): they run on a thread of their own instead
-/// of the capped pool, as before tokio (P5 ports them).
-fn streams(parts: &http::request::Parts) -> bool {
+/// Requests whose handler waits on another party for long (a form's long
+/// poll, the backup's snapshot, an attachment fetched from Telegram): they
+/// run on a thread of their own instead of the capped pool. Never while a
+/// client reads: their bodies go out as a [`super::Tail`].
+fn waits(parts: &http::request::Parts) -> bool {
     let (path, _) = parse_target(parts.uri.path());
     let p: Vec<&str> = path.iter().map(String::as_str).collect();
-    let waits = parts.uri.query().is_some_and(|q| {
+    let polls = parts.uri.query().is_some_and(|q| {
         q.split('&')
             .any(|kv| kv.starts_with("wait=") && kv != "wait=0")
     });
-    matches!(
-        p.as_slice(),
-        ["api", "blobs", ..] | ["api", "backup"] | ["api", "docs", "file"] | ["b", ..]
-    ) || (matches!(p.as_slice(), ["api", "forms", _]) && waits)
+    matches!(p.as_slice(), ["api", "backup"])
+        || (matches!(p.as_slice(), ["api", "forms", _]) && polls)
         || (path.len() >= 6 && private_read(&path) && path[4] == "file")
 }
 
@@ -678,6 +819,8 @@ struct ChannelWriter {
     rt: Handle,
     buf: Vec<u8>,
     sent: usize,
+    tail: Option<super::Tail>,
+    upload: Option<blob::Upload>,
 }
 
 impl ChannelWriter {
@@ -687,6 +830,8 @@ impl ChannelWriter {
             rt,
             buf: Vec::new(),
             sent: 0,
+            tail: None,
+            upload: None,
         }
     }
 
@@ -702,6 +847,16 @@ impl ChannelWriter {
     }
 }
 
+impl super::Out for ChannelWriter {
+    fn tail(&mut self, tail: super::Tail) {
+        self.tail = Some(tail);
+    }
+
+    fn upload(&mut self, up: blob::Upload) {
+        self.upload = Some(up);
+    }
+}
+
 impl Write for ChannelWriter {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
         self.buf.extend_from_slice(data);
@@ -713,56 +868,6 @@ impl Write for ChannelWriter {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.send()
-    }
-}
-
-/// A request body read by a blocking handler (a streamed blob upload),
-/// each read waiting at most the I/O timeout.
-struct BodyReader {
-    body: Body,
-    rt: Handle,
-    buf: Bytes,
-    done: bool,
-}
-
-impl BodyReader {
-    fn new(body: Body) -> BodyReader {
-        BodyReader {
-            body,
-            rt: Handle::current(),
-            buf: Bytes::new(),
-            done: false,
-        }
-    }
-}
-
-impl Read for BodyReader {
-    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        use std::io::{Error, ErrorKind};
-        while self.buf.is_empty() {
-            if self.done {
-                return Ok(0);
-            }
-            // The timer is made inside the runtime (this is not its thread).
-            let body = &mut self.body;
-            let frame = self
-                .rt
-                .block_on(async { tokio::time::timeout(IO_TIMEOUT, body.frame()).await });
-            match frame {
-                Ok(Some(Ok(f))) => {
-                    if let Ok(data) = f.into_data() {
-                        self.buf = data;
-                    }
-                }
-                Ok(Some(Err(e))) => return Err(Error::other(e)),
-                Ok(None) => self.done = true,
-                Err(_) => return Err(Error::new(ErrorKind::TimedOut, "request body timed out")),
-            }
-        }
-        let n = out.len().min(self.buf.len());
-        out[..n].copy_from_slice(&self.buf[..n]);
-        self.buf = self.buf.slice(n..);
-        Ok(n)
     }
 }
 
