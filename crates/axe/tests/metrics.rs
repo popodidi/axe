@@ -160,6 +160,7 @@ fn arbitrary_methods_and_paths_cannot_expand_labels() {
             axe::metrics::route(&path),
             404,
             Instant::now(),
+            0.0,
         );
     }
     let body = m.render(0, 0);
@@ -306,7 +307,7 @@ fn node_operations_and_cpu_families_are_bounded() {
         m.observe_op(&format!("secret-op-{i}"), Instant::now(), 0.0);
     }
     m.db_lock(Duration::from_millis(5));
-    m.observe("GET", "/api/tasks/:id", 200, Instant::now());
+    m.observe("GET", "/api/tasks/:id", 200, Instant::now(), 0.0);
     let body = m.render(0, 0);
     assert!(
         body.contains("axe_dispatcher_operation_duration_seconds_count{op=\"bot_ready\"} 1\n"),
@@ -337,4 +338,85 @@ fn node_operations_and_cpu_families_are_bounded() {
             assert!(threads.contains(&line), "{threads}");
         }
     }
+}
+
+/// Spins this thread for about `ms` milliseconds of its own CPU.
+fn burn(ms: u64) {
+    let until = axe::metrics::thread_cpu_seconds() + ms as f64 / 1000.0;
+    let mut x = 0u64;
+    while axe::metrics::thread_cpu_seconds() < until {
+        x = std::hint::black_box(x.wrapping_mul(31).wrapping_add(7));
+    }
+}
+
+fn request_cpu(body: &str) -> f64 {
+    body.lines()
+        .filter(|l| l.starts_with("axe_http_request_cpu_seconds_total{"))
+        .map(|l| l.rsplit(' ').next().unwrap().parse::<f64>().unwrap())
+        .sum()
+}
+
+/// Two requests served one after the other on one reused thread (as on
+/// the async runtime's blocking pool) each record their own CPU, not the
+/// thread's lifetime CPU (task 3297).
+#[test]
+fn request_cpu_is_each_requests_own_on_a_reused_thread() {
+    if !cfg!(unix) {
+        return;
+    }
+    let m = Metrics::default();
+    std::thread::spawn(move || {
+        burn(60); // the thread's earlier work: no request's
+        let mut own = 0.0;
+        for _ in 0..2 {
+            let start = Instant::now();
+            let ((), cpu) = axe::metrics::with_thread_cpu(|| burn(20));
+            assert!((0.019..0.2).contains(&cpu), "{cpu}");
+            own += cpu;
+            m.observe("GET", "/api/tasks/:id", 200, start, cpu);
+        }
+        let recorded = request_cpu(&m.render(0, 0));
+        assert!((recorded - own).abs() < 1e-9, "{recorded} vs {own}");
+        // The thread's lifetime CPU, 100+ ms, appears in neither.
+        assert!(recorded < 0.06 + 0.04 * 2.0, "{recorded}");
+    })
+    .join()
+    .unwrap();
+}
+
+/// Over a small load loop against a real server, the summed request CPU
+/// is at most the server process's CPU.
+#[test]
+fn summed_request_cpu_stays_within_process_cpu() {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    srv.ok(&["task", "add", "--title", "load", "--state", "blocked"]);
+    for _ in 0..100 {
+        srv.get("/api/tasks/1");
+        srv.get("/api/tasks");
+        srv.get("/healthz");
+    }
+    let body = scrape(&srv);
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", srv.child.id())).unwrap();
+    // Fields after the `(comm)`: utime and stime are the 12th and 13th.
+    let fields: Vec<&str> = stat
+        .rsplit(')')
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    let ticks: f64 = fields[11].parse::<f64>().unwrap() + fields[12].parse::<f64>().unwrap();
+    // SAFETY: sysconf only reads a system constant.
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
+    let process = ticks / hz;
+    let requests = request_cpu(&body);
+    assert!(requests > 0.0, "{body}");
+    // One tick of slack for the process clock's resolution.
+    assert!(
+        requests <= process + 1.0 / hz,
+        "request CPU {requests} s > process CPU {process} s"
+    );
 }

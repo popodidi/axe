@@ -147,13 +147,17 @@ pub(super) async fn serve(
     // A token lookup and the heartbeat read and write the database: on the
     // blocking pool.
     let gate = Arc::clone(&st);
-    let checked = tokio::task::spawn_blocking(move || check(&gate, &r))
-        .await
-        .unwrap_or_else(|e| Err(error(500, &format!("the link check failed: {e}"))));
+    let (checked, cpu) =
+        tokio::task::spawn_blocking(move || crate::metrics::with_thread_cpu(|| check(&gate, &r)))
+            .await
+            .unwrap_or_else(|e| {
+                let resp = error(500, &format!("the link check failed: {e}"));
+                (Err(resp), 0.0)
+            });
     let link = match checked {
         Ok(v) => v,
         Err(resp) => {
-            st.metrics.observe(&method, route, resp.status, start);
+            st.metrics.observe(&method, route, resp.status, start, cpu);
             if !matches!(resp.status, 401 | 403) {
                 axe_core::warn!(
                     "axe server: dispatcher connection refused: {}",
@@ -163,7 +167,7 @@ pub(super) async fn serve(
             return buffered(move |w| write_response(w, &resp, None)).await;
         }
     };
-    st.metrics.observe(&method, route, 101, start);
+    st.metrics.observe(&method, route, 101, start, cpu);
     let held = req.extensions().get::<Held>().cloned();
     let accept = link.accept.clone();
     let on = hyper::upgrade::on(&mut req);

@@ -262,13 +262,17 @@ pub(super) async fn serve(
     let route = crate::metrics::route(&r.path);
     // A token lookup reads the database: on the blocking pool.
     let gate = Arc::clone(&st);
-    let checked = tokio::task::spawn_blocking(move || check(&gate, &r))
-        .await
-        .unwrap_or_else(|e| Err(error(500, &format!("the chat check failed: {e}"))));
+    let (checked, mut cpu) =
+        tokio::task::spawn_blocking(move || crate::metrics::with_thread_cpu(|| check(&gate, &r)))
+            .await
+            .unwrap_or_else(|e| {
+                let resp = error(500, &format!("the chat check failed: {e}"));
+                (Err(resp), 0.0)
+            });
     let (topic, accept) = match checked {
         Ok(v) => v,
         Err(resp) => {
-            st.metrics.observe("GET", route, resp.status, start);
+            st.metrics.observe("GET", route, resp.status, start, cpu);
             return buffered(move |w| write_response(w, &resp, None)).await;
         }
     };
@@ -287,20 +291,26 @@ pub(super) async fn serve(
             let sub = st.changes.hub.subscribe(&chat_topic(chat));
             let reader = Arc::clone(&st);
             let started = tokio::task::spawn_blocking(move || {
-                reading(|| messaging::Follow::start(&reader.conn(), &who, chat, after))
+                crate::metrics::with_thread_cpu(|| {
+                    reading(|| messaging::Follow::start(&reader.conn(), &who, chat, after))
+                })
             })
             .await;
+            let started = started.map(|(f, used)| {
+                cpu += used;
+                f
+            });
             match started {
                 Ok(Ok(f)) => (sub, None, Some(Follower::new(Arc::clone(&st), f))),
                 _ => {
                     let resp = error(404, &format!("chat {chat} not found"));
-                    st.metrics.observe("GET", route, resp.status, start);
+                    st.metrics.observe("GET", route, resp.status, start, cpu);
                     return buffered(move |w| write_response(w, &resp, None)).await;
                 }
             }
         }
     };
-    st.metrics.observe("GET", route, 101, start);
+    st.metrics.observe("GET", route, 101, start, cpu);
     let held = req.extensions().get::<Held>().cloned();
     let on = hyper::upgrade::on(&mut req);
     tokio::spawn(async move {
