@@ -182,8 +182,10 @@ fn the_protocol_with_every_fact_on_is_the_source_without_its_markers() {
     let stripped = stripped.replace(
         "nest) are kept only when every named fact holds for the bot (`!FACT`: when\n\
          it does not; `bot::protocol`): `control_plane` (the server has a portal domain),\n\
-         `telegram` (the bot has an active Telegram channel), `retro` (retro on and\n\
-         Telegram) and `tunnels`. -->\n",
+         `telegram` (the bot has an active Telegram channel), `tg_here` (it has, and\n\
+         the run answers on Telegram rather than in an `axe_chat` chat), `retro`\n\
+         (retro on and Telegram) and `tunnels`. The `axe_chat` block is synthesized\n\
+         per run after this file (`bot::messaging_section`). -->\n",
         "",
     );
     // Only the `!control_plane` block differs: it is off when the portal is on.
@@ -295,6 +297,7 @@ fn register_reports_the_portal_and_tunnels() {
     assert_eq!(
         reply["server"],
         json!({
+            "axe_chat": false,
             "portal_url": "http://axe.test",
             "tunnels": true,
             "build": axe::version::build(),
@@ -316,6 +319,7 @@ fn register_reports_the_portal_and_tunnels() {
     assert_eq!(
         reply["server"],
         json!({
+            "axe_chat": false,
             "portal_url": null,
             "tunnels": false,
             "build": axe::version::build(),

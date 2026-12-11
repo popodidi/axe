@@ -195,6 +195,16 @@ max_body_bytes = 67108864
 # node: allow = ["devbox.lan:3000", "10.0.0.0/24"]
 ```
 
+`[experimental]` (server): features off until you turn them on.
+`axe_chat` (`false`) serves [axe_chat](../guides/axe-chat.md), axe's own
+chat channel; also `axe server --experimental-chat` or
+`AXE_EXPERIMENTAL_CHAT=1`.
+
+```toml
+[experimental]
+axe_chat = true
+```
+
 `[node]` (node): whether the node replaces itself with its server's build
 ([Install](../getting-started/install.md#node-self-upgrade)).
 `auto_upgrade` is `"off"` (default: never; below the server's

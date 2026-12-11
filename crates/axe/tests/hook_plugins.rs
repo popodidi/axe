@@ -74,7 +74,7 @@ fn an_opencode_bot_run_loads_the_inbox_plugin() {
     assert_eq!(
         config,
         json!({
-            "instructions": [bot_dir.join("system.md")],
+            "instructions": [bot_dir.join("1.system.md")],
             "plugins": [bot_dir.join("opencode-plugin")],
         })
     );
@@ -102,7 +102,7 @@ fn a_pi_bot_run_loads_the_inbox_extension() {
         .collect();
     let bot_dir = dir.join("logs/bots/b");
     let ext = bot_dir.join("pi-extension.js").display().to_string();
-    let system = bot_dir.join("system.md").display().to_string();
+    let system = bot_dir.join("1.system.md").display().to_string();
     let at = args
         .iter()
         .position(|a| a == "--append-system-prompt")

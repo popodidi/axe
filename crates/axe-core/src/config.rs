@@ -222,10 +222,30 @@ pub struct Config {
     /// build (`axe-node` `self_upgrade.rs`).
     #[serde(default)]
     pub node: Node,
+    /// `[experimental]`: features off by default until they settle.
+    #[serde(default, skip_serializing_if = "Experimental::is_off")]
+    pub experimental: Experimental,
     /// One line per removed key the file still sets ([`deprecated`]); the
     /// server and the node print them at start.
     #[serde(skip)]
     pub deprecated: Vec<String>,
+}
+
+/// `[experimental]`: features a server serves only when asked.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Experimental {
+    /// `axe_chat`, axe's own chat channel (`messaging`; also
+    /// `AXE_EXPERIMENTAL_CHAT=1` or `--experimental-chat` on `axe server` /
+    /// `axe mono`). Off: `/api/chats*` answer 404, new bots get no direct
+    /// chat and bot runs get no `axe_chat` protocol.
+    pub axe_chat: bool,
+}
+
+impl Experimental {
+    fn is_off(&self) -> bool {
+        !self.axe_chat
+    }
 }
 
 /// `[log]`: the process log of `axe server`, `axe node` and `axe mono`

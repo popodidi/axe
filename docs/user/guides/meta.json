@@ -3,6 +3,7 @@
   "pages": [
     "progressive-setup",
     "telegram",
+    "axe-chat",
     "runtimes-from-telegram",
     "runtimes-from-the-portal",
     "bots-from-the-portal",

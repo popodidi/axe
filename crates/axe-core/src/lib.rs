@@ -34,6 +34,7 @@ pub mod iam;
 pub mod label;
 pub mod log;
 pub mod log_format;
+pub mod messaging;
 pub mod metrics;
 pub mod node_metrics;
 pub mod node_watch;

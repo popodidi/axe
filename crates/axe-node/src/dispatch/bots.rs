@@ -554,15 +554,22 @@ impl Dispatcher {
         std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
         let system_file = dir.join("system.md");
         let server = self.store.server.lock().unwrap().clone();
-        let facts = bot::Facts::new(&server, b, c.telegram);
+        // The messaging protocol is the run's context's (§6.2).
+        let facts = bot::Facts::new(&server, b, c.telegram)
+            .in_context(c.context.as_deref(), c.chat_title.as_deref());
         let system = bot::system_prompt(b, &facts, &crate::context::bot_prompt_parts(&attached))
             + &crate::context::prompt_section(&attached);
         // Replaced, never rewritten in place: a run of another context of the
         // bot may be starting from it.
         write_replace(&system_file, &system)?;
-        // `system.md` is rewritten every run; this run's copy is for the run
-        // page (`run_log::run_files`). Best effort.
-        let _ = std::fs::write(dir.join(format!("{}.system.md", c.run)), &system);
+        // This run's own copy: the harness reads it (another context's run
+        // may replace `system.md` with its own protocol meanwhile), and the
+        // run page shows it (`run_log::run_files`).
+        let run_system = dir.join(format!("{}.system.md", c.run));
+        let system_file = match std::fs::write(&run_system, &system) {
+            Ok(()) => run_system,
+            Err(_) => system_file,
+        };
         let settings_file = dir.join("settings.json");
         // After an atomic binary replacement Linux reports "<path> (deleted)";
         // the hook must call the installed path.
