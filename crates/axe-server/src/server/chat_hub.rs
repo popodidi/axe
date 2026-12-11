@@ -10,13 +10,29 @@
 //! [`RESYNC`] and reloads over the API, and no client ever grows the
 //! server's memory.
 //!
-//! `GET /api/chat/ws?topic=<topic>` ([`serve`]) upgrades on the portal
-//! with the same access as `GET /api/stream`. The one topic today is
-//! `changes`: `{"seq":N}` on every committed change (the event stream's
-//! counter), first the current one. `axe_chat` adds its chat topics, with
-//! their own membership checks and catch-up, on this hub. A session pings
-//! every [`PING`] and closes after [`IDLE`] without a frame from the
-//! client; it runs as a task with no thread and a small read buffer.
+//! `GET /api/chat/ws` ([`serve`]) upgrades on the portal. Two kinds of
+//! topic:
+//!
+//! - `?topic=changes`, with the same access as `GET /api/stream`:
+//!   `{"seq":N}` on every committed change (the event stream's counter),
+//!   first the current one.
+//! - `?chat=<id>&after=<msg_id>` (`axe_chat` P5, store doc
+//!   harvis/docs/decisions/axe-chat-channel.md §7.3; 404 unless
+//!   `[experimental] axe_chat = true`): a member of chat `<id>` (or the
+//!   owner) gets `{"type":"message",...}` for each message after
+//!   `<msg_id>` (none: from now on), then `{"type":"ready","last":N}`, then
+//!   live frames: new messages, edits and deletes, read cursors, context
+//!   states and chat changes. [`HubSink`] publishes each committed
+//!   `messaging` event to the chat's topic (`chat:<id>`); the session reads
+//!   messages from the read-only connections after its cursor
+//!   (`messaging::Follow`), so a client sees each message once, in id
+//!   order, with no gaps. One that falls behind is closed with [`RESYNC`]
+//!   and reconnects with `after=` its last id; one that may no longer see
+//!   the chat is closed with [`GONE`].
+//!
+//! A session pings every [`PING`] and closes after [`IDLE`] without a frame
+//! from the client; it runs as a task with no thread and a small read
+//! buffer.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -34,17 +50,40 @@ use tokio_tungstenite::tungstenite::{self, Message, Utf8Bytes};
 use tokio_tungstenite::WebSocketStream;
 
 use crate::hosts::HostKind;
+use crate::messaging;
 
 use super::ingress::{buffered, request_of, stopped, Held};
-use super::{access, error, protocol_gate, write_response, Request, State};
+use super::{access, chat_api, error, protocol_gate, reading, write_response, Request, State};
 
 /// Deltas a client may fall behind its topic before it is closed with
 /// [`RESYNC`].
 pub(super) const QUEUE: usize = 256;
 /// The close code of a client that fell behind: reload, then reconnect.
 pub(super) const RESYNC: u16 = 4000;
+/// The close code of a chat client that may no longer see its chat.
+pub(super) const GONE: u16 = 4004;
 /// The topic of committed changes (`{"seq":N}`).
 pub(super) const CHANGES: &str = "changes";
+
+/// The topic of chat `id`'s events.
+pub(super) fn chat_topic(id: i64) -> String {
+    format!("chat:{id}")
+}
+
+/// The [`messaging::EventSink`] of the server: each committed chat event
+/// to its chat's topic, as JSON (`CoreEvent`). Writers emit while they
+/// hold the one write connection, so a topic gets events in commit order.
+#[derive(Clone)]
+pub(super) struct HubSink(pub(super) Arc<ChatHub>);
+
+impl messaging::EventSink for HubSink {
+    fn emit(&self, ev: messaging::CoreEvent) {
+        let Some(chat) = ev.chat() else { return };
+        if let Ok(json) = serde_json::to_string(&ev) {
+            self.0.publish(&chat_topic(chat), json.into());
+        }
+    }
+}
 /// A session pings this often.
 const PING: Duration = Duration::from_secs(30);
 /// A session closes after this long without a frame from its client.
@@ -233,9 +272,34 @@ pub(super) async fn serve(
             return buffered(move |w| write_response(w, &resp, None)).await;
         }
     };
-    // Subscribed before the 101, so nothing published after it is missed.
-    let sub = st.changes.hub.subscribe(&topic);
-    let first = Utf8Bytes::from(format!("{{\"seq\":{}}}", st.changes.current()));
+    // Subscribed before the 101 (and before a chat's catch-up read), so
+    // nothing published after it is missed.
+    let (sub, first, follow) = match topic {
+        Topic::Changes => (
+            st.changes.hub.subscribe(CHANGES),
+            Some(Utf8Bytes::from(format!(
+                "{{\"seq\":{}}}",
+                st.changes.current()
+            ))),
+            None,
+        ),
+        Topic::Chat { who, chat, after } => {
+            let sub = st.changes.hub.subscribe(&chat_topic(chat));
+            let reader = Arc::clone(&st);
+            let started = tokio::task::spawn_blocking(move || {
+                reading(|| messaging::Follow::start(&reader.conn(), &who, chat, after))
+            })
+            .await;
+            match started {
+                Ok(Ok(f)) => (sub, None, Some(Follower::new(Arc::clone(&st), f))),
+                _ => {
+                    let resp = error(404, &format!("chat {chat} not found"));
+                    st.metrics.observe("GET", route, resp.status, start);
+                    return buffered(move |w| write_response(w, &resp, None)).await;
+                }
+            }
+        }
+    };
     st.metrics.observe("GET", route, 101, start);
     let held = req.extensions().get::<Held>().cloned();
     let on = hyper::upgrade::on(&mut req);
@@ -244,7 +308,7 @@ pub(super) async fn serve(
         let ws =
             WebSocketStream::from_raw_socket(TokioIo::new(up), Role::Server, Some(socket_config()))
                 .await;
-        session(ws, sub, Some(first), stop, Limits::default()).await;
+        session(ws, sub, first, follow, stop, Limits::default()).await;
         drop(held);
     });
     http::Response::builder()
@@ -256,9 +320,53 @@ pub(super) async fn serve(
         .expect("static response")
 }
 
+/// What a client subscribes to.
+enum Topic {
+    Changes,
+    /// Chat `chat` as `who`, after message `after`.
+    Chat {
+        who: String,
+        chat: i64,
+        after: Option<i64>,
+    },
+}
+
 /// The client's credential, protocol level, `Origin`, topic and handshake
-/// headers, in that order: its topic and `Sec-WebSocket-Accept`.
-fn check(st: &State, req: &Request) -> std::result::Result<(String, String), super::Response> {
+/// headers, in that order: its topic and `Sec-WebSocket-Accept`. A chat
+/// topic needs `[experimental] axe_chat` (else 404, as an unknown route),
+/// is gated as the chat's REST routes (`chat.member`) and needs a chat
+/// principal (the owner, or a bot); membership is checked when it starts.
+fn check(st: &State, req: &Request) -> std::result::Result<(Topic, String), super::Response> {
+    let chat = match req.query("chat") {
+        None => None,
+        Some(_) if !st.cfg.experimental.axe_chat => return Err(error(
+            404,
+            "axe_chat is experimental and off on this server: set [experimental] axe_chat = true",
+        )),
+        Some(c) => match c.trim_start_matches('#').parse::<i64>() {
+            Ok(id) => Some(id),
+            Err(_) => return Err(error(404, &format!("chat {c:?} not found"))),
+        },
+    };
+    let gated;
+    let req = match chat {
+        // Gated as the chat's own routes.
+        Some(id) => {
+            gated = Request {
+                path: vec!["api".into(), "chats".into(), id.to_string()],
+                method: req.method.clone(),
+                target: req.target.clone(),
+                query: req.query.clone(),
+                headers: req.headers.clone(),
+                raw_headers: Vec::new(),
+                body: Vec::new(),
+                streamed: None,
+                auth: Default::default(),
+            };
+            &gated
+        }
+        None => req,
+    };
     match super::gate(st, req) {
         access::Gate::Ok => {}
         access::Gate::Forbidden(d) => return Err(access::denied(st, req, &d)),
@@ -274,10 +382,26 @@ fn check(st: &State, req: &Request) -> std::result::Result<(String, String), sup
             return Err(error(403, "cross-origin websocket refused"));
         }
     }
-    let topic = req.query("topic").unwrap_or_default();
-    if topic != CHANGES {
-        return Err(error(404, &format!("unknown chat topic {topic:?}")));
-    }
+    let topic = match chat {
+        Some(chat) => {
+            let after = match req.query("after") {
+                None => None,
+                Some(a) => match a.trim_start_matches('#').parse::<i64>() {
+                    Ok(a) => Some(a),
+                    Err(_) => return Err(error(400, &format!("invalid after {a:?}"))),
+                },
+            };
+            let who = chat_api::principal(st, req, None).map_err(|e| super::error_response(&e))?;
+            Topic::Chat { who, chat, after }
+        }
+        None => {
+            let topic = req.query("topic").unwrap_or_default();
+            if topic != CHANGES {
+                return Err(error(404, &format!("unknown chat topic {topic:?}")));
+            }
+            Topic::Changes
+        }
+    };
     let key = req.headers.get("sec-websocket-key");
     let upgrade = req
         .headers
@@ -289,7 +413,7 @@ fn check(st: &State, req: &Request) -> std::result::Result<(String, String), sup
                 && req.headers.get("sec-websocket-version").map(String::as_str) == Some("13") =>
         {
             Ok((
-                topic.to_string(),
+                topic,
                 tungstenite::handshake::derive_accept_key(key.as_bytes()),
             ))
         }
@@ -313,6 +437,74 @@ impl Default for Limits {
     }
 }
 
+/// A chat session's reader: turns the chat topic's events into frames,
+/// reading messages after its cursor on the read-only connections.
+pub(super) struct Follower {
+    st: Arc<State>,
+    f: Option<messaging::Follow>,
+}
+
+/// The chat is gone for the client (left, removed, or the read failed).
+struct Gone;
+
+impl Follower {
+    fn new(st: Arc<State>, f: messaging::Follow) -> Follower {
+        Follower { st, f: Some(f) }
+    }
+
+    /// Runs `work` on the reader's cursor on a blocking thread.
+    async fn blocking<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&State, &mut messaging::Follow) -> anyhow::Result<T> + Send + 'static,
+    ) -> Result<T, Gone> {
+        let st = Arc::clone(&self.st);
+        let mut f = self.f.take().ok_or(Gone)?;
+        let (f, r) = tokio::task::spawn_blocking(move || {
+            let r = reading(|| work(&st, &mut f));
+            (f, r)
+        })
+        .await
+        .map_err(|_| Gone)?;
+        self.f = Some(f);
+        r.map_err(|_| Gone)
+    }
+
+    /// One page of messages after the cursor, as frames, and whether more
+    /// may follow.
+    async fn page(&mut self) -> Result<(Vec<Delta>, bool), Gone> {
+        let page = self.blocking(|st, f| f.pull(&st.conn())).await?;
+        let more = page.len() as i64 >= messaging::READ_CAP;
+        let frames = page
+            .iter()
+            .map(|m| Utf8Bytes::from(messaging::message_frame(m).to_string()))
+            .collect();
+        Ok((frames, more))
+    }
+
+    /// The frames of event `d` (a `CoreEvent`); `pull` when it asks for
+    /// the messages after the cursor (the caller pages them).
+    async fn on(&mut self, d: Delta) -> Result<(Vec<Delta>, bool), Gone> {
+        let Ok(ev) = serde_json::from_str::<messaging::CoreEvent>(d.as_str()) else {
+            return Ok((Vec::new(), false));
+        };
+        if self.f.as_ref().is_some_and(|f| f.wants_pull(&ev)) {
+            return Ok((Vec::new(), true));
+        }
+        let frames = self.blocking(move |st, f| f.on(&st.conn(), &ev)).await?;
+        Ok((
+            frames
+                .into_iter()
+                .map(|v| Utf8Bytes::from(v.to_string()))
+                .collect(),
+            false,
+        ))
+    }
+
+    fn last(&self) -> i64 {
+        self.f.as_ref().map_or(0, messaging::Follow::last)
+    }
+}
+
 /// Why a session ended.
 #[derive(Debug, PartialEq)]
 pub(super) enum End {
@@ -320,18 +512,55 @@ pub(super) enum End {
     Client,
     /// The client fell behind: closed with [`RESYNC`].
     Resync,
+    /// A chat client may no longer see its chat: closed with [`GONE`].
+    Gone,
     /// No frame from the client for [`Limits::idle`].
     Idle,
     /// The server stops.
     Stopped,
 }
 
-/// One client: sends `first`, then every delta of its topic, and pings,
-/// until the client closes, falls behind, goes idle or the server stops.
+/// Sends `frames` in order; the first that does not go out ends it.
+async fn deliver_all<S>(ws: &mut WebSocketStream<S>, sub: &Subscription, frames: Vec<Delta>) -> Sent
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    for f in frames {
+        match deliver(ws, sub, f).await {
+            Sent::Ok => {}
+            other => return other,
+        }
+    }
+    Sent::Ok
+}
+
+/// Pages a chat client through the messages after its cursor.
+async fn catch_up<S>(
+    ws: &mut WebSocketStream<S>,
+    sub: &Subscription,
+    follow: &mut Follower,
+) -> Result<Sent, Gone>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    loop {
+        let (frames, more) = follow.page().await?;
+        match deliver_all(ws, sub, frames).await {
+            Sent::Ok if more => {}
+            sent => return Ok(sent),
+        }
+    }
+}
+
+/// One client: sends `first` (a chat client: the messages after its
+/// cursor, then `ready`), then every delta of its topic (a chat client:
+/// as its [`Follower`] frames it), and pings, until the client closes,
+/// falls behind, goes idle, loses its chat or the server stops.
 pub(super) async fn session<S>(
     mut ws: WebSocketStream<S>,
     mut sub: Subscription,
     first: Option<Delta>,
+    mut follow: Option<Follower>,
     mut stop: watch::Receiver<bool>,
     limits: Limits,
 ) -> End
@@ -343,6 +572,28 @@ where
             return End::Client;
         }
     }
+    if let Some(f) = follow.as_mut() {
+        let sent = match catch_up(&mut ws, &sub, f).await {
+            Ok(Sent::Ok) => {
+                let ready = format!("{{\"type\":\"ready\",\"last\":{}}}", f.last());
+                deliver(&mut ws, &sub, ready.into()).await
+            }
+            Ok(sent) => sent,
+            Err(Gone) => {
+                drop(sub);
+                return close(ws, End::Gone, CloseCode::Library(GONE), "gone").await;
+            }
+        };
+        match sent {
+            Sent::Ok => {}
+            Sent::Failed => return End::Client,
+            Sent::Behind => {
+                sub.resynced();
+                drop(sub);
+                return close(ws, End::Resync, CloseCode::Library(RESYNC), "resync").await;
+            }
+        }
+    }
     let mut heard = tokio::time::Instant::now();
     let mut ping = tokio::time::interval_at(heard + limits.ping, limits.ping);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -350,9 +601,20 @@ where
         tokio::select! {
             _ = stopped(&mut stop) => break (End::Stopped, CloseCode::Away, "server stopping"),
             next = sub.next() => {
-                let sent = match next {
-                    Next::Delta(d) => deliver(&mut ws, &sub, d).await,
-                    Next::Resync => Sent::Behind,
+                let sent = match (next, follow.as_mut()) {
+                    (Next::Delta(d), None) => deliver(&mut ws, &sub, d).await,
+                    (Next::Delta(d), Some(f)) => {
+                        let framed = match f.on(d).await {
+                            Ok((frames, false)) => Ok(deliver_all(&mut ws, &sub, frames).await),
+                            Ok((_, true)) => catch_up(&mut ws, &sub, f).await,
+                            Err(g) => Err(g),
+                        };
+                        match framed {
+                            Ok(sent) => sent,
+                            Err(Gone) => break (End::Gone, CloseCode::Library(GONE), "gone"),
+                        }
+                    }
+                    (Next::Resync, _) => Sent::Behind,
                 };
                 match sent {
                     Sent::Ok => {}
@@ -390,11 +652,19 @@ where
     };
     // Out of the topic before the close frame waits on the client.
     drop(sub);
+    close(ws, end, code, reason).await
+}
+
+/// Closes with `code` (after what is already queued, so a client that
+/// reads on gets it); returns `end`.
+async fn close<S>(mut ws: WebSocketStream<S>, end: End, code: CloseCode, reason: &str) -> End
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let frame = CloseFrame {
         code,
-        reason: reason.into(),
+        reason: reason.to_string().into(),
     };
-    // After what is already queued, so a client that reads on gets it.
     let _ = tokio::time::timeout(CLOSE_WAIT, ws.close(Some(frame))).await;
     end
 }
@@ -491,7 +761,7 @@ mod tests {
         let (stop_tx, stop) = watch::channel(false);
         let ws =
             WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config())).await;
-        let task = tokio::spawn(session(ws, sub, Some(delta("first")), stop, limits));
+        let task = tokio::spawn(session(ws, sub, Some(delta("first")), None, stop, limits));
         let client = WebSocketStream::from_raw_socket(client, Role::Client, None).await;
         (task, client, stop_tx)
     }
@@ -567,7 +837,7 @@ mod tests {
         let (_stop_tx, stop) = watch::channel(false);
         let ws =
             WebSocketStream::from_raw_socket(server, Role::Server, Some(socket_config())).await;
-        let task = tokio::spawn(session(ws, sub, None, stop, limits));
+        let task = tokio::spawn(session(ws, sub, None, None, stop, limits));
         // A raw reader: sees frames without answering pings.
         let mut raw = client;
         let mut seen = Vec::new();
