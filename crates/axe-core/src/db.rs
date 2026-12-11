@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 38;
+const SCHEMA_VERSION: i64 = 39;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -443,7 +443,9 @@ pub fn default_path() -> Result<PathBuf> {
 /// ([`migrate_task_owners`], data only) and v37 adds the
 /// `events(kind, task_id)` and `bot_events(bot_id, kind)` indexes
 /// (`SCHEMA`, `bot::SCHEMA`); v38 the node network columns and
-/// `node_net_rollups` (`node_metrics::migrate`, `node_metrics::SCHEMA`).
+/// `node_net_rollups` (`node_metrics::migrate`, `node_metrics::SCHEMA`);
+/// v39 the IAM tables, with the `owner` and `ops` principals (`iam::SCHEMA`,
+/// `iam::seed`).
 /// The base schemas declare the v35 tables, the v37 indexes and the v38
 /// columns, so a fresh database skips every rebuild.
 fn migrate_chain(tx: &Transaction) -> Result<()> {
@@ -471,6 +473,8 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     crate::bot::migrate_targets(tx)?;
     migrate_drop_project(tx)?;
     migrate_task_owners(tx)?;
+    tx.execute_batch(crate::iam::SCHEMA)?;
+    crate::iam::seed(tx)?;
     Ok(())
 }
 
@@ -593,7 +597,9 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// indexes (`events_kind`, `bot::SCHEMA`'s `bot_events_kind`), so a v37
 /// database lowered to 36 or 35 still opens with that binary. v38 only
 /// adds nullable `node_samples` columns (named in every insert) and the
-/// `node_net_rollups` table, so a v38 database lowered to 37 does too.
+/// `node_net_rollups` table, so a v38 database lowered to 37 does too. v39
+/// only adds the IAM tables (`iam::SCHEMA`), so a v39 database lowered to 38
+/// does too.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;

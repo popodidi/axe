@@ -2027,6 +2027,13 @@ impl Dispatcher {
         let label = db::validate_name("label", &label).is_ok().then_some(label);
         let run_id=self.store.request::<i64>("prepare",json!({"task":task.id,"claim":claim,"agent":agent_name,"mode":mode,"session_id":session_id,"log":log_path,"session":session,"event":body,"label":label}))?;
         self.store.log(run_id, log_path.clone(), false)?;
+        // The run's own API token, its only one (`run_token`).
+        if let Some(token) = run_token(&self.store, json!({"task":task.id,"run":run_id})) {
+            for k in PARENT_TOKEN_ENV {
+                command.env_remove(k);
+            }
+            command.env("AXE_TOKEN", token);
+        }
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(e) => {
@@ -2291,6 +2298,26 @@ fn with_profile(
             .clone()
             .or_else(|| with.and_then(|u| u.effort.clone())),
     })
+}
+
+/// The node's own credentials, which no agent run inherits once it has its
+/// run token.
+pub(crate) const PARENT_TOKEN_ENV: [&str; 3] =
+    ["AXE_TOKEN", "AXE_TOKEN_FILE", "AXE_OPS_TOKEN_FILE"];
+
+/// A run's own API token (store doc harvis/docs/decisions/axe-chat-channel.md
+/// §3.1): the server mints it for the run's principal (`agent` for a task
+/// run, `bot:<name>` for a bot run) and it dies when the run finishes. A
+/// server from before run tokens refuses the operation: the run then
+/// inherits the node's token, as before.
+pub(crate) fn run_token(store: &Store, body: serde_json::Value) -> Option<String> {
+    match store.request::<serde_json::Value>("run_token", body) {
+        Ok(v) => v["token"].as_str().map(str::to_string),
+        Err(e) => {
+            axe_core::warn!("axe node: no run token ({e:#}); the run uses the node's token");
+            None
+        }
+    }
 }
 
 fn refresh_activity(store: &Store, run: &mut Run) -> Result<()> {

@@ -1,0 +1,1014 @@
+//! Identity and access (store doc harvis/docs/decisions/axe-chat-channel.md
+//! §2-§3, phase P1): who a request is (`principals`), the secrets that say
+//! so (`tokens`), what each principal may do (`iam_bindings` over the four
+//! built-in roles) and the audit trail (`iam_events`).
+//!
+//! Every bearer secret but the boot `ops` token (a file, the server's) is a
+//! `tokens` row: CLI API keys, browser sessions, one-time login links and
+//! the per-run tokens the node hands each agent run. Only a secret's
+//! SHA-256 is stored; the secret itself is shown once, when it is minted.
+//!
+//! Principals are text ids: `owner`, `ops`, `bot:<name>`, `agent` (every
+//! task run: task runs share the bot role) and `node:<id>`.
+use anyhow::{bail, Context, Result};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use base64::Engine as _;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// v39: the IAM tables. Additive: a v39 database lowered to 38 still opens
+/// with a v38 binary, which never reads them.
+pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS principals (
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL, ref TEXT, display TEXT, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tokens (
+ id INTEGER PRIMARY KEY, principal_id TEXT NOT NULL REFERENCES principals(id),
+ kind TEXT NOT NULL, label TEXT, hash TEXT NOT NULL UNIQUE, role_override TEXT,
+ run_id INTEGER, context_id TEXT, expires_at INTEGER, last_used_at INTEGER,
+ revoked_at INTEGER, created_at INTEGER NOT NULL, created_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS tokens_run ON tokens(run_id) WHERE run_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS iam_bindings (
+ id INTEGER PRIMARY KEY, principal TEXT NOT NULL, grant_kind TEXT NOT NULL,
+ grant_name TEXT NOT NULL, resource TEXT NOT NULL DEFAULT '*',
+ created_by TEXT NOT NULL, created_at INTEGER NOT NULL,
+ UNIQUE(principal, grant_kind, grant_name, resource)
+);
+CREATE TABLE IF NOT EXISTS iam_events (
+ id INTEGER PRIMARY KEY, at INTEGER NOT NULL, token_id INTEGER, actor TEXT NOT NULL,
+ kind TEXT NOT NULL, target TEXT, detail TEXT, why TEXT
+);
+";
+
+pub const OWNER: &str = "owner";
+pub const OPS: &str = "ops";
+/// The principal of every task run (`AXE_ACTOR=agent`).
+pub const AGENT: &str = "agent";
+/// The co-located node's principal (`axe mono`, cloud pods).
+pub const NODE_DEFAULT: &str = "node:default";
+
+pub const ROLE_OWNER: &str = "roles/owner";
+pub const ROLE_OPS: &str = "roles/ops.login_minter";
+pub const ROLE_BOT: &str = "roles/bot.default";
+pub const ROLE_NODE: &str = "roles/node.default";
+
+/// Token kinds.
+pub const API_KEY: &str = "api_key";
+pub const SESSION: &str = "session";
+pub const LOGIN_LINK: &str = "login_link";
+pub const RUN: &str = "run";
+pub const KINDS: [&str; 4] = [API_KEY, SESSION, LOGIN_LINK, RUN];
+
+/// A run token outlives no run, and no run lives past this anyway.
+pub const RUN_TTL: i64 = 7 * 86_400;
+
+/// Every permission a route may need ([`ROLES`]; the server's route table
+/// maps each route to one).
+pub const PERMS: &[&str] = &[
+    "meta.read",
+    "login_link.create",
+    "iam.admin",
+    "dispatcher.claim",
+    "dispatcher.report",
+    "task.rw",
+    "doc.rw",
+    "blob.rw",
+    "bot.self",
+    "bot.reach",
+    "bot.control",
+    "chat.member",
+    "service.manage",
+    "runtime.manage",
+    "goal.rw",
+    "routine.rw",
+    "rule.rw",
+    "repo.rw",
+    "form.rw",
+    "ask.rw",
+    "tunnel.rw",
+    "admission.manage",
+    "label.rename",
+    "setup.rw",
+    "owner.identity",
+    "stats.read",
+    "usage.rw",
+    "backup",
+];
+
+/// The bot role: what bots and task runs did with the shared token before
+/// P1, but the IAM, node and owner-identity routes. P2 (task 3276) narrows
+/// `bot.self` to a bot's own resources and adds `bot.reach`/`bot.control`
+/// checks; `login_link.create` stays until bots stop sending the owner
+/// sign-in links themselves (`axe web login-link --tg`).
+const BOT_PERMS: &[&str] = &[
+    "meta.read",
+    "login_link.create",
+    "task.rw",
+    "doc.rw",
+    "blob.rw",
+    "bot.self",
+    "chat.member",
+    "service.manage",
+    "runtime.manage",
+    "goal.rw",
+    "routine.rw",
+    "rule.rw",
+    "repo.rw",
+    "form.rw",
+    "ask.rw",
+    "tunnel.rw",
+    "admission.manage",
+    "label.rename",
+    "setup.rw",
+    "stats.read",
+    "usage.rw",
+    "backup",
+];
+
+/// The node role: its own routes and the reads (and doc writes) its run
+/// workspaces make.
+const NODE_PERMS: &[&str] = &[
+    "meta.read",
+    "dispatcher.claim",
+    "dispatcher.report",
+    "task.rw",
+    "doc.rw",
+    "repo.rw",
+    "bot.self",
+    "stats.read",
+];
+
+/// The four built-in roles and their permissions (`*`: every one).
+pub const ROLES: &[(&str, &[&str])] = &[
+    (ROLE_OWNER, &["*"]),
+    (ROLE_OPS, &["meta.read", "login_link.create"]),
+    (ROLE_BOT, BOT_PERMS),
+    (ROLE_NODE, NODE_PERMS),
+];
+
+/// A role's permissions; `None` for no such role.
+pub fn role_perms(role: &str) -> Option<&'static [&'static str]> {
+    ROLES.iter().find(|(r, _)| *r == role).map(|(_, p)| *p)
+}
+
+/// One grant: a role or a single permission on a resource (`*` or
+/// `bot:<name>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grant {
+    pub role: bool,
+    pub name: String,
+    pub resource: String,
+}
+
+/// Whether `grants` give `perm` on `resource`.
+pub fn allows(grants: &[Grant], perm: &str, resource: &str) -> bool {
+    grants.iter().any(|g| {
+        let on = g.resource == "*" || g.resource == resource;
+        let has = if g.role {
+            role_perms(&g.name).is_some_and(|p| p.iter().any(|x| *x == "*" || *x == perm))
+        } else {
+            g.name == "*" || g.name == perm
+        };
+        on && has
+    })
+}
+
+/// The principal kind of an id.
+pub fn kind_of(principal: &str) -> &'static str {
+    match principal {
+        OWNER => "owner",
+        OPS => "ops",
+        AGENT => "bot",
+        p if p.starts_with("bot:") => "bot",
+        p if p.starts_with("node:") => "node",
+        p if p.starts_with("peer:") => "peer",
+        _ => "human",
+    }
+}
+
+/// The role a new principal of `kind` gets on `*`.
+fn default_role(kind: &str) -> Option<&'static str> {
+    match kind {
+        "owner" => Some(ROLE_OWNER),
+        "ops" => Some(ROLE_OPS),
+        "bot" => Some(ROLE_BOT),
+        "node" => Some(ROLE_NODE),
+        _ => None,
+    }
+}
+
+/// Seeds `owner` and `ops` with their roles; idempotent.
+pub fn seed(conn: &Connection) -> Result<()> {
+    let now = crate::remote::epoch();
+    for p in [OWNER, OPS] {
+        ensure_principal(conn, p, now)?;
+    }
+    Ok(())
+}
+
+/// Adds `principal` (and its kind's default role binding) if new.
+pub fn ensure_principal(conn: &Connection, principal: &str, now: i64) -> Result<()> {
+    let kind = kind_of(principal);
+    let reference = principal.split_once(':').map(|(_, r)| r);
+    let added = conn.execute(
+        "INSERT OR IGNORE INTO principals(id, kind, ref, display, created_at) VALUES(?1,?2,?3,?1,?4)",
+        params![principal, kind, reference, now],
+    )?;
+    if added > 0 {
+        if let Some(role) = default_role(kind) {
+            conn.execute(
+                "INSERT OR IGNORE INTO iam_bindings(principal, grant_kind, grant_name, resource, created_by, created_at)
+                 VALUES(?1,'role',?2,'*','system',?3)",
+                params![principal, role, now],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// A principal's grants.
+pub fn grants(conn: &Connection, principal: &str) -> Result<Vec<Grant>> {
+    let mut stmt = conn.prepare(
+        "SELECT grant_kind, grant_name, resource FROM iam_bindings WHERE principal=?1 ORDER BY id",
+    )?;
+    let rows = stmt.query_map([principal], |r| {
+        Ok(Grant {
+            role: r.get::<_, String>(0)? == "role",
+            name: r.get(1)?,
+            resource: r.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Whether a write by `principal`'s credential may name `actor` in its body
+/// (`None`: omitted, which takes the principal's own). The owner may write
+/// as `human` or `owner`; a node as its own actors; a bot or task run only
+/// as itself, so no bot can speak for the owner or another bot.
+pub fn actor_ok(principal: &str, actor: Option<&str>) -> bool {
+    let Some(actor) = actor.filter(|a| !a.is_empty()) else {
+        return true;
+    };
+    match kind_of(principal) {
+        "owner" => matches!(actor, "human" | "owner"),
+        "node" => matches!(actor, "dispatcher" | "housekeeper" | "ops"),
+        _ => actor == principal,
+    }
+}
+
+/// Adds a binding: `principal` gets role or permission `name` on
+/// `resource`. Only a caller with `iam.admin` (the owner) may; the change
+/// is audited. Returns whether it was new.
+#[allow(clippy::too_many_arguments)]
+pub fn grant(
+    conn: &Connection,
+    caller: &Ctx,
+    by: &By,
+    principal: &str,
+    role: bool,
+    name: &str,
+    resource: &str,
+    why: Option<&str>,
+    now: i64,
+) -> Result<bool> {
+    if !check(conn, caller, "iam.admin", "*")? {
+        bail!(
+            "{} lacks iam.admin: only the owner changes IAM bindings",
+            caller.principal
+        );
+    }
+    if role && role_perms(name).is_none() {
+        bail!("unknown role {name:?}");
+    }
+    if !role && name != "*" && !PERMS.contains(&name) {
+        bail!("unknown permission {name:?}");
+    }
+    if resource != "*" && !resource.starts_with("bot:") {
+        bail!("a resource is * or bot:<name>, not {resource:?}");
+    }
+    let kind = if role { "role" } else { "perm" };
+    let added = conn.execute(
+        "INSERT OR IGNORE INTO iam_bindings(principal, grant_kind, grant_name, resource, created_by, created_at)
+         VALUES(?1,?2,?3,?4,?5,?6)",
+        params![principal, kind, name, resource, by.actor, now],
+    )? > 0;
+    if added {
+        record(
+            conn,
+            by,
+            "binding_add",
+            principal,
+            &serde_json::json!({"grant_kind": kind, "grant": name, "resource": resource}),
+            why,
+            now,
+        )?;
+    }
+    Ok(added)
+}
+
+/// Removes a binding ([`grant`]'s inverse, `iam.admin` only). Returns
+/// whether there was one.
+#[allow(clippy::too_many_arguments)]
+pub fn ungrant(
+    conn: &Connection,
+    caller: &Ctx,
+    by: &By,
+    principal: &str,
+    role: bool,
+    name: &str,
+    resource: &str,
+    why: Option<&str>,
+    now: i64,
+) -> Result<bool> {
+    if !check(conn, caller, "iam.admin", "*")? {
+        bail!(
+            "{} lacks iam.admin: only the owner changes IAM bindings",
+            caller.principal
+        );
+    }
+    let kind = if role { "role" } else { "perm" };
+    let removed = conn.execute(
+        "DELETE FROM iam_bindings WHERE principal=?1 AND grant_kind=?2 AND grant_name=?3 AND resource=?4",
+        params![principal, kind, name, resource],
+    )? > 0;
+    if removed {
+        record(
+            conn,
+            by,
+            "binding_rm",
+            principal,
+            &serde_json::json!({"grant_kind": kind, "grant": name, "resource": resource}),
+            why,
+            now,
+        )?;
+    }
+    Ok(removed)
+}
+
+/// Who a request is, for authorization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ctx {
+    pub principal: String,
+    /// A narrower role the credential carries (a role-scoped login link's
+    /// session): its permissions replace the principal's.
+    pub role_override: Option<String>,
+}
+
+/// Whether `ctx` may use `perm` on `resource` (`*` or `bot:<name>`): the
+/// principal's bindings grant it and, when the credential carries a role
+/// override, that role has it too (an override only ever narrows).
+pub fn check(conn: &Connection, ctx: &Ctx, perm: &str, resource: &str) -> Result<bool> {
+    if let Some(role) = &ctx.role_override {
+        let narrowed = [Grant {
+            role: true,
+            name: role.clone(),
+            resource: "*".into(),
+        }];
+        if !allows(&narrowed, perm, resource) {
+            return Ok(false);
+        }
+    }
+    Ok(allows(&grants(conn, &ctx.principal)?, perm, resource))
+}
+
+/// A token as the API shows it: never its secret or hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "ApiToken"))]
+pub struct Token {
+    pub id: i64,
+    pub principal: String,
+    pub kind: String,
+    pub label: Option<String>,
+    pub role_override: Option<String>,
+    pub run_id: Option<i64>,
+    pub context_id: Option<String>,
+    pub expires_at: Option<String>,
+    pub last_used_at: Option<String>,
+    pub revoked_at: Option<String>,
+    pub created_at: String,
+}
+
+/// What [`mint`] makes.
+#[derive(Debug, Clone, Default)]
+pub struct NewToken {
+    pub principal: String,
+    pub kind: String,
+    pub label: Option<String>,
+    pub role_override: Option<String>,
+    pub run_id: Option<i64>,
+    pub context_id: Option<String>,
+    /// Seconds from now; `None`: no expiry.
+    pub ttl: Option<i64>,
+}
+
+/// Who did an IAM change: the credential (a token id; none for the legacy
+/// instance token, the ops file or the server itself) and its actor name.
+#[derive(Debug, Clone)]
+pub struct By {
+    pub token_id: Option<i64>,
+    pub actor: String,
+}
+
+impl By {
+    pub fn system() -> By {
+        By {
+            token_id: None,
+            actor: "system".into(),
+        }
+    }
+}
+
+/// The SHA-256 a secret is stored as.
+pub fn hash(secret: &str) -> String {
+    let d = Sha256::digest(secret.as_bytes());
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A new secret: `axe_<k|s|l|r>_` and 32 random bytes, so a leaked one is
+/// recognisable (and its kind with it).
+pub fn new_secret(kind: &str) -> String {
+    let mut raw = [0u8; 32];
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut raw);
+    let tag = match kind {
+        API_KEY => "k",
+        SESSION => "s",
+        LOGIN_LINK => "l",
+        _ => "r",
+    };
+    format!("axe_{tag}_{}", B64.encode(raw))
+}
+
+/// Whether `secret` has the shape of a [`new_secret`].
+pub fn looks_like_token(secret: &str) -> bool {
+    secret.len() == 49 && secret.starts_with("axe_") && secret.as_bytes()[5] == b'_'
+}
+
+fn time_of(t: Option<i64>) -> Option<String> {
+    t.map(crate::sealed::format_time)
+}
+
+const COLS: &str = "id, principal_id, kind, label, role_override, run_id, context_id, expires_at,
+ last_used_at, revoked_at, created_at";
+
+fn row(r: &rusqlite::Row) -> rusqlite::Result<Token> {
+    Ok(Token {
+        id: r.get(0)?,
+        principal: r.get(1)?,
+        kind: r.get(2)?,
+        label: r.get(3)?,
+        role_override: r.get(4)?,
+        run_id: r.get(5)?,
+        context_id: r.get(6)?,
+        expires_at: time_of(r.get(7)?),
+        last_used_at: time_of(r.get(8)?),
+        revoked_at: time_of(r.get(9)?),
+        created_at: crate::sealed::format_time(r.get(10)?),
+    })
+}
+
+pub fn get(conn: &Connection, id: i64) -> Result<Option<Token>> {
+    Ok(conn
+        .query_row(&format!("SELECT {COLS} FROM tokens WHERE id=?1"), [id], row)
+        .optional()?)
+}
+
+/// Appends an `iam_events` row.
+pub fn record(
+    conn: &Connection,
+    by: &By,
+    kind: &str,
+    target: &str,
+    detail: &serde_json::Value,
+    why: Option<&str>,
+    now: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO iam_events(at, token_id, actor, kind, target, detail, why) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        params![now, by.token_id, by.actor, kind, target, detail.to_string(), why],
+    )?;
+    Ok(())
+}
+
+/// Mints a token; returns it and its secret (shown this once).
+pub fn mint(conn: &Connection, t: &NewToken, by: &By, now: i64) -> Result<(Token, String)> {
+    if !KINDS.contains(&t.kind.as_str()) {
+        bail!("unknown token kind {:?}", t.kind);
+    }
+    if let Some(role) = &t.role_override {
+        if role_perms(role).is_none() {
+            bail!(
+                "unknown role {role:?}: one of {}",
+                ROLES.iter().map(|(r, _)| *r).collect::<Vec<_>>().join(", ")
+            );
+        }
+    }
+    if let Some(ttl) = t.ttl {
+        if ttl <= 0 {
+            bail!("a token's ttl must be positive");
+        }
+    }
+    if let Some(l) = &t.label {
+        if l.chars().count() > 100 || l.chars().any(char::is_control) {
+            bail!("a token label is at most 100 characters, with no control characters");
+        }
+    }
+    ensure_principal(conn, &t.principal, now)?;
+    let secret = new_secret(&t.kind);
+    conn.execute(
+        "INSERT INTO tokens(principal_id, kind, label, hash, role_override, run_id, context_id,
+          expires_at, created_at, created_by) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        params![
+            t.principal,
+            t.kind,
+            t.label,
+            hash(&secret),
+            t.role_override,
+            t.run_id,
+            t.context_id,
+            t.ttl.map(|s| now + s),
+            now,
+            by.token_id,
+        ],
+    )?;
+    let id = conn.last_insert_rowid();
+    let event = if t.kind == LOGIN_LINK {
+        "login_mint"
+    } else {
+        "token_mint"
+    };
+    // Run tokens come and go with every run: the run's own events say so.
+    if t.kind != RUN {
+        record(
+            conn,
+            by,
+            event,
+            &format!("token:{id}"),
+            &serde_json::json!({"principal": t.principal, "kind": t.kind, "label": t.label,
+                "role": t.role_override, "ttl": t.ttl}),
+            None,
+            now,
+        )?;
+    }
+    Ok((get(conn, id)?.context("minted token")?, secret))
+}
+
+/// A live token a secret names ([`resolve`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub id: i64,
+    pub principal: String,
+    pub kind: String,
+    pub role_override: Option<String>,
+    pub run_id: Option<i64>,
+    pub context_id: Option<String>,
+    pub expires_at: Option<i64>,
+    pub last_used_at: Option<i64>,
+}
+
+impl Resolved {
+    pub fn ctx(&self) -> Ctx {
+        Ctx {
+            principal: self.principal.clone(),
+            role_override: self.role_override.clone(),
+        }
+    }
+}
+
+/// A task run's context id.
+pub fn task_context(task: i64) -> String {
+    format!("task:{task}")
+}
+
+/// Whether a run token's run is still going: a task run (context
+/// `task:<id>`) in `runs`, any other in `bot_runs`.
+fn run_live(conn: &Connection, run: i64, context: Option<&str>) -> Result<bool> {
+    let table = if context.is_some_and(|c| c.starts_with("task:")) {
+        "runs"
+    } else {
+        "bot_runs"
+    };
+    Ok(conn
+        .query_row(
+            &format!("SELECT ended_at IS NULL FROM {table} WHERE id=?1"),
+            [run],
+            |r| r.get::<_, bool>(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
+
+/// The live token `secret` names: not revoked, not expired, and for a run
+/// token its run not finished. Login links never authenticate a request
+/// (they are redeemed, [`redeem_login`]).
+pub fn resolve(conn: &Connection, secret: &str, now: i64) -> Result<Option<Resolved>> {
+    if !looks_like_token(secret) {
+        return Ok(None);
+    }
+    let found = conn
+        .query_row(
+            "SELECT id, principal_id, kind, role_override, run_id, context_id, expires_at,
+              last_used_at FROM tokens WHERE hash=?1 AND revoked_at IS NULL
+              AND (expires_at IS NULL OR expires_at > ?2) AND kind != 'login_link'",
+            params![hash(secret), now],
+            |r| {
+                Ok(Resolved {
+                    id: r.get(0)?,
+                    principal: r.get(1)?,
+                    kind: r.get(2)?,
+                    role_override: r.get(3)?,
+                    run_id: r.get(4)?,
+                    context_id: r.get(5)?,
+                    expires_at: r.get(6)?,
+                    last_used_at: r.get(7)?,
+                })
+            },
+        )
+        .optional()?;
+    let Some(t) = found else {
+        return Ok(None);
+    };
+    if t.kind == RUN {
+        let Some(run) = t.run_id else {
+            return Ok(None);
+        };
+        if !run_live(conn, run, t.context_id.as_deref())? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(t))
+}
+
+/// How stale `last_used_at` may get before a use writes it again.
+pub const TOUCH_SECS: i64 = 60;
+
+/// Records a use of token `id` at `now`.
+pub fn touch(conn: &Connection, id: i64, now: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE tokens SET last_used_at=?2 WHERE id=?1",
+        params![id, now],
+    )?;
+    Ok(())
+}
+
+/// Redeems a login link once: revokes it and mints a browser session for
+/// the same principal and role (`session_ttl` seconds). Returns the session
+/// and its secret, or `None` for a link that is unknown, used or expired.
+pub fn redeem_login(
+    conn: &Connection,
+    secret: &str,
+    session_ttl: i64,
+    now: i64,
+) -> Result<Option<(Token, String)>> {
+    if !looks_like_token(secret) {
+        return Ok(None);
+    }
+    let tx = conn.unchecked_transaction()?;
+    let link: Option<(i64, String, Option<String>)> = tx
+        .query_row(
+            "SELECT id, principal_id, role_override FROM tokens WHERE hash=?1 AND kind='login_link'
+              AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2)",
+            params![hash(secret), now],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((id, principal, role)) = link else {
+        return Ok(None);
+    };
+    tx.execute(
+        "UPDATE tokens SET revoked_at=?2, last_used_at=?2 WHERE id=?1",
+        params![id, now],
+    )?;
+    let by = By {
+        token_id: Some(id),
+        actor: principal.clone(),
+    };
+    let session = mint(
+        &tx,
+        &NewToken {
+            principal,
+            kind: SESSION.into(),
+            label: Some(format!("login link {id}")),
+            role_override: role,
+            ttl: Some(session_ttl),
+            ..Default::default()
+        },
+        &by,
+        now,
+    )?;
+    tx.commit()?;
+    Ok(Some(session))
+}
+
+/// Revokes token `id`. Revoking a revoked token changes nothing.
+pub fn revoke(conn: &Connection, id: i64, by: &By, why: Option<&str>, now: i64) -> Result<Token> {
+    let t = get(conn, id)?.with_context(|| format!("no token {id}"))?;
+    if t.revoked_at.is_none() {
+        conn.execute(
+            "UPDATE tokens SET revoked_at=?2 WHERE id=?1 AND revoked_at IS NULL",
+            params![id, now],
+        )?;
+        record(
+            conn,
+            by,
+            "token_revoke",
+            &format!("token:{id}"),
+            &serde_json::json!({"principal": t.principal, "kind": t.kind}),
+            why,
+            now,
+        )?;
+    }
+    Ok(get(conn, id)?.context("revoked token")?)
+}
+
+/// Revokes the live tokens of run `run` (a task run with `task`, else a bot
+/// run): its run finished.
+pub fn revoke_run(conn: &Connection, run: i64, task: bool, now: i64) -> Result<usize> {
+    let pattern = if task { "task:%" } else { "" };
+    Ok(conn.execute(
+        "UPDATE tokens SET revoked_at=?2 WHERE kind='run' AND run_id=?1 AND revoked_at IS NULL
+          AND (CASE WHEN ?3 = '' THEN context_id IS NULL OR context_id NOT LIKE 'task:%'
+               ELSE context_id LIKE ?3 END)",
+        params![run, now, pattern],
+    )?)
+}
+
+/// Mints run `run`'s token: a task run's (`task`, principal [`AGENT`]) or a
+/// bot run's (principal `bot:<name>`). An earlier token of the same run is
+/// revoked first, so a node that asks again (a lost reply) leaves one.
+pub fn mint_run(conn: &Connection, run: i64, task: Option<i64>, now: i64) -> Result<String> {
+    let principal = match task {
+        Some(t) => {
+            let ok: bool = conn
+                .query_row(
+                    "SELECT ended_at IS NULL FROM runs WHERE id=?1 AND task_id=?2",
+                    params![run, t],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or(false);
+            if !ok {
+                bail!("task {t} has no live run {run}");
+            }
+            AGENT.to_string()
+        }
+        None => {
+            let name: Option<String> = conn
+                .query_row(
+                    "SELECT b.name FROM bot_runs r JOIN bots b ON b.id=r.bot_id
+                     WHERE r.id=?1 AND r.ended_at IS NULL",
+                    [run],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            format!(
+                "bot:{}",
+                name.with_context(|| format!("no live bot run {run}"))?
+            )
+        }
+    };
+    revoke_run(conn, run, task.is_some(), now)?;
+    let (_, secret) = mint(
+        conn,
+        &NewToken {
+            principal,
+            kind: RUN.into(),
+            run_id: Some(run),
+            context_id: task.map(task_context),
+            ttl: Some(RUN_TTL),
+            ..Default::default()
+        },
+        &By::system(),
+        now,
+    )?;
+    Ok(secret)
+}
+
+/// The label of the co-located node's key ([`bootstrap_node_key`]).
+pub const NODE_KEY_LABEL: &str = "co-located node";
+
+/// A fresh API key for the co-located node (`node:default`,
+/// `roles/node.default`): the previous one is revoked, so each start leaves
+/// one live key and never hands the node an owner or `ops` secret.
+pub fn bootstrap_node_key(conn: &Connection, now: i64) -> Result<String> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE tokens SET revoked_at=?2 WHERE principal_id=?1 AND kind='api_key' AND label=?3
+          AND revoked_at IS NULL",
+        params![NODE_DEFAULT, now, NODE_KEY_LABEL],
+    )?;
+    let (_, secret) = mint(
+        &tx,
+        &NewToken {
+            principal: NODE_DEFAULT.into(),
+            kind: API_KEY.into(),
+            label: Some(NODE_KEY_LABEL.into()),
+            ..Default::default()
+        },
+        &By::system(),
+        now,
+    )?;
+    tx.commit()?;
+    Ok(secret)
+}
+
+/// Tokens, newest first: the live ones, or with `all` every one but run
+/// tokens' history (`kind` filters).
+pub fn list(conn: &Connection, all: bool, kind: Option<&str>, now: i64) -> Result<Vec<Token>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLS} FROM tokens
+         WHERE (?1 OR (revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2)))
+           AND (?3 IS NULL OR kind = ?3)
+         ORDER BY id DESC LIMIT 500"
+    ))?;
+    let rows = stmt.query_map(params![all, now, kind], row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The ops token: the file at `path`, made (0600, 32 random bytes) when
+/// missing. The only secret outside the database.
+pub fn ops_token(path: &std::path::Path) -> Result<String> {
+    if let Some(t) = crate::config::read_token(path)? {
+        return Ok(t);
+    }
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    }
+    let mut raw = [0u8; 32];
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut raw);
+    let secret = format!("axe_o_{}", B64.encode(raw));
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .with_context(|| format!("create {}", path.display()))?;
+    f.write_all(format!("{secret}\n").as_bytes())?;
+    Ok(secret)
+}
+
+/// Whether two secrets are equal, in constant time over their bytes.
+pub fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn db() -> Connection {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = crate::db::open(&dir.path().join("t.db")).unwrap();
+        std::mem::forget(dir);
+        conn
+    }
+
+    #[test]
+    fn roles_name_known_perms_only() {
+        for (role, perms) in ROLES {
+            for p in *perms {
+                assert!(*p == "*" || PERMS.contains(p), "{role}: unknown perm {p}");
+            }
+        }
+        let ops = role_perms(ROLE_OPS).unwrap();
+        assert_eq!(ops, ["meta.read", "login_link.create"]);
+        for r in [ROLE_BOT, ROLE_NODE, ROLE_OPS] {
+            assert!(!role_perms(r).unwrap().contains(&"iam.admin"), "{r}");
+        }
+        assert!(!BOT_PERMS.iter().any(|p| p.starts_with("dispatcher.")));
+    }
+
+    #[test]
+    fn seeded_owner_and_ops_have_their_roles() {
+        let conn = db();
+        let owner = Ctx {
+            principal: OWNER.into(),
+            role_override: None,
+        };
+        assert!(check(&conn, &owner, "iam.admin", "*").unwrap());
+        let ops = Ctx {
+            principal: OPS.into(),
+            role_override: None,
+        };
+        assert!(check(&conn, &ops, "login_link.create", "*").unwrap());
+        assert!(!check(&conn, &ops, "task.rw", "*").unwrap());
+        let narrowed = Ctx {
+            principal: OWNER.into(),
+            role_override: Some(ROLE_OPS.into()),
+        };
+        assert!(!check(&conn, &narrowed, "iam.admin", "*").unwrap());
+    }
+
+    #[test]
+    fn a_login_link_redeems_once_into_a_session() {
+        let conn = db();
+        let now = 1_000_000;
+        let (link, secret) = mint(
+            &conn,
+            &NewToken {
+                principal: OWNER.into(),
+                kind: LOGIN_LINK.into(),
+                role_override: Some(ROLE_OPS.into()),
+                ttl: Some(600),
+                ..Default::default()
+            },
+            &By::system(),
+            now,
+        )
+        .unwrap();
+        assert_eq!(link.kind, LOGIN_LINK);
+        assert!(
+            resolve(&conn, &secret, now).unwrap().is_none(),
+            "a link is not a bearer"
+        );
+        let (session, s) = redeem_login(&conn, &secret, 3600, now + 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(session.role_override.as_deref(), Some(ROLE_OPS));
+        assert!(
+            redeem_login(&conn, &secret, 3600, now + 2)
+                .unwrap()
+                .is_none(),
+            "once"
+        );
+        let r = resolve(&conn, &s, now + 2).unwrap().unwrap();
+        assert_eq!(r.principal, OWNER);
+        assert!(resolve(&conn, &s, now + 3602).unwrap().is_none(), "expired");
+        let (_, late) = mint(
+            &conn,
+            &NewToken {
+                principal: OWNER.into(),
+                kind: LOGIN_LINK.into(),
+                ttl: Some(60),
+                ..Default::default()
+            },
+            &By::system(),
+            now,
+        )
+        .unwrap();
+        assert!(redeem_login(&conn, &late, 3600, now + 61)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn revoked_tokens_stop_resolving() {
+        let conn = db();
+        let (t, s) = mint(
+            &conn,
+            &NewToken {
+                principal: OWNER.into(),
+                kind: API_KEY.into(),
+                label: Some("laptop".into()),
+                ..Default::default()
+            },
+            &By::system(),
+            10,
+        )
+        .unwrap();
+        assert!(resolve(&conn, &s, 11).unwrap().is_some());
+        revoke(&conn, t.id, &By::system(), Some("lost"), 12).unwrap();
+        assert!(resolve(&conn, &s, 13).unwrap().is_none());
+        assert!(list(&conn, false, None, 13).unwrap().is_empty());
+        assert_eq!(list(&conn, true, None, 13).unwrap().len(), 1);
+        let kinds: Vec<String> = conn
+            .prepare("SELECT kind FROM iam_events ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(kinds, ["token_mint", "token_revoke"]);
+    }
+
+    #[test]
+    fn the_node_key_is_one_live_key() {
+        let conn = db();
+        let a = bootstrap_node_key(&conn, 1).unwrap();
+        let b = bootstrap_node_key(&conn, 2).unwrap();
+        assert!(resolve(&conn, &a, 3).unwrap().is_none());
+        let r = resolve(&conn, &b, 3).unwrap().unwrap();
+        assert_eq!(r.principal, NODE_DEFAULT);
+        let ctx = r.ctx();
+        assert!(check(&conn, &ctx, "dispatcher.claim", "*").unwrap());
+        assert!(!check(&conn, &ctx, "iam.admin", "*").unwrap());
+    }
+
+    #[test]
+    fn the_ops_file_is_made_once_and_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("ops.token");
+        let a = ops_token(&p).unwrap();
+        assert_eq!(ops_token(&p).unwrap(), a);
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}

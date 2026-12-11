@@ -255,6 +255,16 @@ enum Cmd {
         #[command(subcommand)]
         command: WebCmd,
     },
+    /// API keys and browser sessions: list, create and revoke them
+    ///
+    /// The owner's; the portal's Settings > API Keys & Sessions does the
+    /// same. Every secret but the server's boot ops token is a token: CLI API
+    /// keys, browser sessions, one-time login links and each run's own
+    /// token. A new key's secret is shown once
+    Token {
+        #[command(subcommand)]
+        command: TokenCmd,
+    },
     /// Download a consistent server-side snapshot of the database to a new file
     Backup { to: PathBuf },
     /// Labels: rename one everywhere at once
@@ -1476,9 +1486,125 @@ enum WebCmd {
         /// of --bot (default: the dashboard's first page)
         #[arg(long)]
         next: Option<String>,
+        /// The session's role (default roles/owner): a narrower built-in
+        /// role, such as roles/ops.login_minter, limits what it may do
+        #[arg(long)]
+        role: Option<String>,
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Subcommand, Clone)]
+enum TokenCmd {
+    /// Live API keys and browser sessions, newest first
+    List {
+        /// Also revoked and expired ones
+        #[arg(long)]
+        all: bool,
+        /// Only this kind: api_key, session, login_link or run
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create an API key for the CLI (`AXE_TOKEN`, or the token file); its
+    /// secret is printed once
+    Create {
+        /// What it is for, e.g. the device that holds it
+        #[arg(long)]
+        label: Option<String>,
+        /// A narrower built-in role than roles/owner
+        #[arg(long)]
+        role: Option<String>,
+        /// How long it works, e.g. 30d or 12h (default: until revoked)
+        #[arg(long)]
+        ttl: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Revoke a token (an API key, a browser session, a login link) by id
+    Revoke {
+        id: i64,
+        /// Why, for the audit log
+        #[arg(long)]
+        why: Option<String>,
+    },
+}
+
+fn run_token(c: &Client, command: TokenCmd) -> Result<()> {
+    let line = |t: &Value| {
+        let s = |k: &str| t[k].as_str().unwrap_or("-").to_string();
+        format!(
+            "{}\t{}\t{}\t{}\t{}\tcreated {}\tlast used {}\texpires {}{}",
+            t["id"],
+            s("kind"),
+            s("principal"),
+            s("label"),
+            t["role_override"]
+                .as_str()
+                .unwrap_or(axe_core::iam::ROLE_OWNER),
+            s("created_at"),
+            s("last_used_at"),
+            s("expires_at"),
+            t["revoked_at"]
+                .as_str()
+                .map(|r| format!("\trevoked {r}"))
+                .unwrap_or_default(),
+        )
+    };
+    match command {
+        TokenCmd::List { all, kind, json } => {
+            let mut q = Vec::new();
+            if all {
+                q.push(("all", "1"));
+            }
+            if let Some(k) = kind.as_deref() {
+                q.push(("kind", k));
+            }
+            let v: Value = c.get("/api/tokens", &q)?;
+            if json {
+                return print_json(&v);
+            }
+            let list = v["tokens"].as_array().cloned().unwrap_or_default();
+            if list.is_empty() {
+                println!("no tokens: create an API key with `axe token create --label <device>`");
+            }
+            for t in &list {
+                println!("{}", line(t));
+            }
+        }
+        TokenCmd::Create {
+            label,
+            role,
+            ttl,
+            json,
+        } => {
+            let ttl = ttl.as_deref().map(crate::bot::parse_duration).transpose()?;
+            let v: Value = c.send(
+                "POST",
+                "/api/tokens",
+                json!({"label": label, "role": role, "ttl": ttl}),
+            )?;
+            if json {
+                return print_json(&v);
+            }
+            println!(
+                "{}",
+                v["secret"].as_str().context("no secret in the reply")?
+            );
+            eprintln!(
+                "API key {} created; the secret above is shown once. Use it as AXE_TOKEN (or in \
+                 the token file); revoke it with `axe token revoke {}`",
+                v["token"]["id"], v["token"]["id"]
+            );
+        }
+        TokenCmd::Revoke { id, why } => {
+            let t: Value = c.send("DELETE", &format!("/api/tokens/{id}"), json!({"why": why}))?;
+            println!("revoked {}", line(&t));
+        }
+    }
+    Ok(())
 }
 
 /// Who a sealed message is from: this task, this bot, else `axe`.
@@ -1537,6 +1663,7 @@ fn run_web(c: &Client, command: WebCmd) -> Result<()> {
             bot,
             ttl,
             next,
+            role,
             json,
         } => {
             let ttl = ttl
@@ -1575,7 +1702,7 @@ fn run_web(c: &Client, command: WebCmd) -> Result<()> {
             let v: Value = c.send(
                 "POST",
                 "/api/login-links",
-                json!({"ttl": ttl, "next": next}),
+                json!({"ttl": ttl, "next": next, "role": role}),
             )?;
             match bot {
                 None if json => print_json(&v),
@@ -5926,6 +6053,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "init",
             "backup",
             "web",
+            "token",
             "usage",
             "stats",
             "label",
@@ -6206,8 +6334,7 @@ fn run_node(
     signal_hook::flag::register(signal_hook::consts::SIGUSR1, Arc::clone(&store.draining))?;
     let started = store.start_control(cfg);
     check_start(path.as_deref(), handoff.as_ref(), started)?;
-    let keeper_client =
-        crate::client::Client::at(store.client.base().to_string(), "housekeeper".into());
+    let keeper_client = store.client.as_actor("housekeeper");
     let mut dispatcher = crate::dispatch::Dispatcher::new(cfg.clone(), store);
     if let Some(exe) = &path {
         if cfg.node.auto_upgrade != config::AutoUpgrade::Off && !once {
@@ -6283,6 +6410,7 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
     let (ready_tx, ready) = std::sync::mpsc::channel();
+    let node_db = db_path.clone();
     let opts = server::Options {
         listen: listen.to_string(),
         config_path,
@@ -6321,7 +6449,18 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
         _ => url.clone(),
     };
     println!("axe mono: portal at {portal}");
+    // The node signs in with its own key (`node:default`, the node role),
+    // never the owner's token, which its runs would otherwise inherit.
     let client = Client::at(url.clone(), "dispatcher".into());
+    let client = match db::open(&node_db)
+        .and_then(|c| axe_core::iam::bootstrap_node_key(&c, axe_core::remote::epoch()))
+    {
+        Ok(key) => client.with_token(&key),
+        Err(e) => {
+            axe_core::warn!("axe mono: no node key ({e:#}); the node uses the owner token");
+            client
+        }
+    };
     if !open {
         // One sign-in for this browser; `axe web login-link` makes more.
         match Client::at(url.clone(), "owner".into()).send::<Value>(
@@ -6519,6 +6658,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Tunnel { command } => run_tunnel(&client(), command.clone())?,
         Cmd::Form { command } => run_form(&client(), command.clone())?,
         Cmd::Web { command } => run_web(&client(), command.clone())?,
+        Cmd::Token { command } => run_token(&client(), command.clone())?,
         Cmd::Setup { json } => {
             let v: Value = client().get("/api/setup", &[])?;
             match json {

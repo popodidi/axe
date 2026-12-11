@@ -59,6 +59,7 @@ tar = { version = "0.4", default-features = false }
 # Harness CLI release archives (tar.gz; task 2735).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 tempfile = "3"
+proptest = { version = "1", default-features = false, features = ["std"] }
 # axe-server only (tests/crates.rs keeps tokio out of the other crates): the
 # async runtime, HTTP/1.1 ingress and routing (store doc
 # harvis/docs/decisions/axe-tokio-server.md).

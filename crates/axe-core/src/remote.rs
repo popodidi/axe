@@ -404,6 +404,7 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
                 epoch(),
             )?;
             crate::usage::record_best_effort(&tx, "bot", run, &b["usage"]);
+            crate::iam::revoke_run(&tx, run, false, epoch())?;
             let mut finished = finished;
             // A shrink is an optimization; it must never fail the finish.
             tx.execute_batch("SAVEPOINT bot_shrink")?;
@@ -601,7 +602,21 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
             json!(abort)
         }
         // The post-run task policy is the task primitive's (`task_policy`).
-        "finish" => crate::task_policy::finish(&tx, &actor, check_run()?, b)?,
+        "finish" => {
+            let run = check_run()?;
+            let finished = crate::task_policy::finish(&tx, &actor, run, b)?;
+            crate::iam::revoke_run(&tx, run, true, epoch())?;
+            finished
+        }
+        // The run's own API token (`iam::mint_run`), for its agent's
+        // `AXE_TOKEN`. Not journaled: a resend mints a fresh one and revokes
+        // the one a lost reply carried, so no secret is kept for a replay.
+        "run_token" => match b["task"].as_i64() {
+            Some(task) => {
+                json!({"token": crate::iam::mint_run(&tx, check_run()?, Some(task), epoch())?})
+            }
+            None => json!({"token": crate::iam::mint_run(&tx, check_bot_run()?, None, epoch())?}),
+        },
         _ => bail!("unknown dispatcher operation {op}"),
     };
     // Writes are replayable after a lost response, for `REPLAY_SECS`. A
@@ -634,7 +649,7 @@ pub fn topics(conn: &Connection, v: &Value) -> Topics {
         _ => Topics::all(),
     };
     match v["op"].as_str().unwrap_or("") {
-        "activity" | "bot_activity" => Topics::of([Topic::Activity]),
+        "activity" | "bot_activity" | "run_token" => Topics::of([Topic::Activity]),
         "bot_claim" => match b["bot"].as_str() {
             Some(name) => bot(crate::bot::id_of(conn, name)),
             None => Topics::all(),
@@ -682,7 +697,7 @@ fn project_node() -> anyhow::Error {
 /// Operations kept for replay (`dispatch_ops`) and in the node's journal:
 /// all but reads and the activity overwrites, which are harmless to apply twice.
 pub fn journaled(op: &str) -> bool {
-    !read_only(op) && !matches!(op, "activity" | "bot_activity")
+    !read_only(op) && !matches!(op, "activity" | "bot_activity" | "run_token")
 }
 
 pub fn read_only(op: &str) -> bool {

@@ -26,6 +26,7 @@ use crate::doc;
 use crate::form;
 use crate::goal;
 use crate::hosts::{HostKind, Hosts, Links};
+use crate::iam;
 use crate::node_metrics;
 use crate::remote;
 use crate::routine;
@@ -38,6 +39,7 @@ use crate::tunnel;
 use crate::url::pct_decode;
 use crate::version::{self, UpgradeRequired, PROTOCOL, PROTOCOL_HEADER};
 
+mod access;
 mod channel_api;
 mod ingress;
 
@@ -120,7 +122,12 @@ struct State {
     /// The database: one writer and a few read-only connections
     /// ([`db::Db`]); [`State::conn`] picks one.
     db: db::Db,
+    /// The legacy instance token: the owner, with self-declared actors, for
+    /// one release (store doc harvis/docs/decisions/axe-chat-channel.md §3.1).
     token: Option<String>,
+    /// The boot ops token (`$AXE_OPS_TOKEN_FILE`, else `ops.token` beside
+    /// the database): it can only mint login links (`access.rs`).
+    ops_token: Option<String>,
     /// No auth (`--no-auth`, `[server] no_auth`): every request may, as with
     /// no token; the token is kept only to strip it from tunnel requests.
     no_auth: bool,
@@ -152,8 +159,6 @@ struct State {
     /// What the owner dismissed of the progressive setup (`setup.json` next
     /// to the db, `setup.rs`).
     setup: crate::setup::Dismissals,
-    /// Open web login codes (`login.rs`).
-    logins: crate::login::Codes,
     /// Tunnels are on: `[server] domain` is set and `[tunnels] enabled` is
     /// not `false` (`Config::tunnels_enabled`).
     tunnels_on: bool,
@@ -268,7 +273,11 @@ impl crate::core::Axe for State {
         if !self.links().on() {
             bail!("no [server] domain: this install has no web portal links");
         }
-        let (path, exp) = login_path(self, crate::login::DEFAULT_TTL, None);
+        let by = iam::By {
+            token_id: None,
+            actor: "telegram".into(),
+        };
+        let (path, exp) = login_path(self, crate::login::DEFAULT_TTL, None, None, &by)?;
         let url = self.links().page(&path).context("no portal")?;
         Ok((url, exp))
     }
@@ -282,16 +291,32 @@ impl crate::core::Axe for State {
     }
 }
 
-/// Mints a one-time login code valid for `ttl` seconds and returns its
-/// portal path (landing on `next`, a checked path) with its expiry.
-fn login_path(st: &State, ttl: i64, next: Option<&str>) -> (String, i64) {
+/// Mints a one-time login link valid for `ttl` seconds (a `login_link`
+/// token of the owner, narrowed to `role` when it names a role other than
+/// `roles/owner`) and returns its portal path (landing on `next`, a checked
+/// path) with its expiry. The mint is audited in `iam_events` (`by`).
+fn login_path(
+    st: &State,
+    ttl: i64,
+    next: Option<&str>,
+    role: Option<&str>,
+    by: &iam::By,
+) -> Result<(String, i64)> {
     let now = remote::epoch();
-    let code = st.logins.mint(ttl, now);
+    let new = iam::NewToken {
+        principal: iam::OWNER.into(),
+        kind: iam::LOGIN_LINK.into(),
+        label: Some("login link".into()),
+        role_override: role.filter(|r| *r != iam::ROLE_OWNER).map(str::to_string),
+        ttl: Some(ttl),
+        ..Default::default()
+    };
+    let (_, code) = iam::mint(&st.conn(), &new, by, now)?;
     let url = match next {
         Some(n) if n != "/" => format!("/login?code={code}&next={}", crate::channel::pct_encode(n)),
         _ => format!("/login?code={code}"),
     };
-    (url, now + ttl)
+    Ok((url, now + ttl))
 }
 
 /// Adds a node runtime of `harness` (`runtime::Registry::create`): login
@@ -679,6 +704,27 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     for w in cfg.deprecation_warnings() {
         axe_core::info!("axe server: {w}");
     }
+    let ops_path = std::env::var_os("AXE_OPS_TOKEN_FILE")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            opts.db_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join("ops.token")
+        });
+    let ops_token = Some(iam::ops_token(&ops_path).context("the ops token")?);
+    axe_core::info!(
+        "axe server: ops token (login links only) at {}",
+        ops_path.display()
+    );
+    if token.is_some() && !no_auth {
+        axe_core::info!(
+            "axe server: the instance token ({}) signs in as the owner with self-declared actors \
+             for one more release; give each device its own key (`axe token create --label <device>`)",
+            opts.token_path.display()
+        );
+    }
     let listener =
         TcpListener::bind(&addrs[..]).with_context(|| format!("bind {}", opts.listen))?;
     let local = listener.local_addr()?;
@@ -725,6 +771,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         db_path: opts.db_path,
         db,
         token,
+        ops_token,
         no_auth,
         changes: Signal::default(),
         stop: Arc::clone(&stop),
@@ -745,7 +792,6 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         refs: crate::blob_refs::Cache::default(),
         forms: form::Forms::open(forms_path, remote::epoch()),
         setup: crate::setup::Dismissals::open(setup_path),
-        logins: crate::login::Codes::default(),
         tunnels_on: cfg.tunnels_enabled(),
         tunnel_codes: crate::login::Codes::default(),
         tunnel_streams: Streams::default(),
@@ -797,9 +843,16 @@ struct Request {
     body: Vec<u8>,
     /// Length of a body left unread for streaming (blob uploads).
     streamed: Option<u64>,
+    /// The bearer credential, resolved on first use ([`Request::auth`]).
+    auth: std::sync::OnceLock<access::Auth>,
 }
 
 impl Request {
+    /// The request's bearer credential (`access::resolve`), resolved once.
+    fn auth(&self, st: &State) -> &access::Auth {
+        self.auth.get_or_init(|| access::resolve(st, self))
+    }
+
     fn query(&self, key: &str) -> Option<&str> {
         self.query
             .get(key)
@@ -1000,7 +1053,7 @@ fn reason(status: u16) -> &'static str {
 /// sent to a host `tunnel_host` says is a tunnel's (framed by the tunnel).
 fn read_request(
     reader: &mut BufReader<&TcpStream>,
-    token: Option<&str>,
+    authed: &dyn Fn(&HashMap<String, String>) -> bool,
     tunnel_host: &dyn Fn(Option<&str>) -> bool,
 ) -> Result<Option<Request>, HttpError> {
     let bad = |m: &str| HttpError(400, m.to_string());
@@ -1050,7 +1103,7 @@ fn read_request(
         if method == "POST" && path == ["api", "blobs"] {
             streamed = Some(len as u64);
         } else {
-            if len > body_limit(method, &path, bearer_ok(&headers, token)) {
+            if len > body_limit(method, &path, authed(&headers)) {
                 return Err(HttpError(413, "request body too large".into()));
             }
             body.resize(len, 0);
@@ -1070,6 +1123,7 @@ fn read_request(
         raw_headers,
         body,
         streamed,
+        auth: Default::default(),
     }))
 }
 
@@ -1144,7 +1198,8 @@ fn store_read(req: &Request) -> bool {
 /// re-pair, disconnect), the owner identity reset (task 2995) and the
 /// setup dismissals (the start panel, task 2996). A bot edit may change
 /// only its runtime (task 3046, owner msg #8490): labels, identity and
-/// conduct change with the token. Nothing else a session sends writes.
+/// conduct change with the token. API keys and sessions are minted and
+/// revoked from Settings (task 3275). Nothing else a session sends writes.
 fn portal_write(req: &Request) -> bool {
     let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
     if let ("PATCH", ["api", "bots", _]) = (req.method.as_str(), p.as_slice()) {
@@ -1168,6 +1223,7 @@ fn portal_write(req: &Request) -> bool {
                 | ["api", "bots", _, "archive" | "unarchive"]
                 | ["api", "bots", _, "channels", _, "pair"]
                 | ["api", "setup", "dismissals"]
+                | ["api", "tokens"]
         ) | ("PATCH", ["api", "bots", _, "channels", _])
             | ("PUT", ["api", "bots", _, "channels", _])
             | (
@@ -1176,6 +1232,7 @@ fn portal_write(req: &Request) -> bool {
                     | ["api", "bots", _, "channels", _]
                     | ["api", "owner", "identities", _]
                     | ["api", "setup", "dismissals", _]
+                    | ["api", "tokens", _]
             )
     )
 }
@@ -1226,39 +1283,129 @@ fn session_cookie_name(st: &State) -> (&'static str, &'static str) {
     }
 }
 
-/// The expiry of the request's valid read-session cookie.
-fn session(st: &State, req: &Request) -> Option<i64> {
+/// A browser's read session: a `session` token's (`iam`), or a signed
+/// cookie from before them (the owner's, kept until it expires).
+struct Session {
+    expires: Option<i64>,
+    token: Option<iam::Resolved>,
+}
+
+impl Session {
+    /// Who the session is, for authorization.
+    fn ctx(&self) -> iam::Ctx {
+        match &self.token {
+            Some(t) => t.ctx(),
+            None => iam::Ctx {
+                principal: iam::OWNER.into(),
+                role_override: None,
+            },
+        }
+    }
+}
+
+/// The request's session cookie value, if any.
+fn session_cookie_value<'a>(st: &State, req: &'a Request) -> Option<&'a str> {
     let cookies = req.headers.get("cookie")?;
     let (name, _) = session_cookie_name(st);
     cookies
         .split(';')
         .filter_map(|c| c.trim().split_once('='))
         .filter(|(k, _)| *k == name)
-        .find_map(|(_, v)| st.blobs.verify_session(v, remote::epoch()))
+        .map(|(_, v)| v)
+        .find(|v| !v.is_empty())
 }
 
-/// A new read-session cookie and its expiry. `SameSite=Lax`, so a sign-in
-/// link opened from another app lands signed in. The cookie reads; its only
-/// writes are the owner's control-plane writes from this server's own pages
-/// ([`portal_write`], [`same_origin`]), so it carries no cross-site write.
-fn session_cookie(st: &State) -> (String, i64) {
-    let exp = remote::epoch() + blob::SESSION_SECS;
+/// The request's valid read session.
+fn session(st: &State, req: &Request) -> Option<Session> {
+    let v = session_cookie_value(st, req)?;
+    if iam::looks_like_token(v) {
+        let t = access::resolve_token(st, v).filter(|t| t.kind == iam::SESSION)?;
+        return Some(Session {
+            expires: t.expires_at,
+            token: Some(t),
+        });
+    }
+    st.blobs
+        .verify_session(v, remote::epoch())
+        .map(|exp| Session {
+            expires: Some(exp),
+            token: None,
+        })
+}
+
+/// The request's session token, when its cookie is one.
+fn session_token(st: &State, req: &Request) -> Option<iam::Resolved> {
+    session(st, req).and_then(|s| s.token)
+}
+
+/// The `Set-Cookie` value for session `secret`, `SameSite=Lax`, so a
+/// sign-in link opened from another app lands signed in. The cookie reads;
+/// its only writes are the owner's control-plane writes from this server's
+/// own pages ([`portal_write`], [`same_origin`]), so it carries no
+/// cross-site write.
+fn session_set_cookie(st: &State, secret: &str) -> String {
     let (name, secure) = session_cookie_name(st);
-    let cookie = format!(
-        "{name}={}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{secure}",
-        st.blobs.session_value(exp),
+    format!(
+        "{name}={secret}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{secure}",
         blob::SESSION_SECS
-    );
-    (cookie, exp)
+    )
+}
+
+/// A new session for `principal` (narrowed to `role`), as a cookie, and
+/// its expiry.
+fn session_cookie(
+    st: &State,
+    principal: &str,
+    role: Option<String>,
+    by: &iam::By,
+) -> Result<(String, i64)> {
+    let now = remote::epoch();
+    let new = iam::NewToken {
+        principal: principal.into(),
+        kind: iam::SESSION.into(),
+        label: Some("browser".into()),
+        role_override: role,
+        ttl: Some(blob::SESSION_SECS),
+        ..Default::default()
+    };
+    let (t, secret) = iam::mint(&st.conn(), &new, by, now)?;
+    let exp = t
+        .expires_at
+        .as_deref()
+        .and_then(|e| crate::sealed::parse_time(e).ok())
+        .unwrap_or(now + blob::SESSION_SECS);
+    Ok((session_set_cookie(st, &secret), exp))
+}
+
+/// The owner a bearer credential signs a browser in as, with its role: the
+/// legacy token, an open server or an owner API key. Run, node and ops
+/// credentials never get a browser session.
+fn bearer_owner(st: &State, req: &Request) -> Option<Option<String>> {
+    match &req.auth(st).cred {
+        access::Cred::Open | access::Cred::Legacy => Some(None),
+        access::Cred::Token { t, .. } if t.principal == iam::OWNER => Some(t.role_override.clone()),
+        _ => None,
+    }
+}
+
+/// The IAM audit's "who" for this request: its bearer, else its session.
+fn request_by(st: &State, req: &Request) -> iam::By {
+    match &req.auth(st).cred {
+        access::Cred::None => iam::By {
+            token_id: session_token(st, req).map(|t| t.id),
+            actor: iam::OWNER.into(),
+        },
+        _ => req.auth(st).by(),
+    }
 }
 
 /// `/api/session` and `/api/session-end`: the browser's read session. A
-/// `POST /api/session` with the token (or a redeemed login code, `/login`)
-/// sets an HttpOnly cookie that lets the browser make reads (and the
-/// owner's control-plane writes, [`allowed`])
+/// `POST /api/session` with an owner credential (or a redeemed login link,
+/// `/login`) sets an HttpOnly cookie that lets the browser make reads (and
+/// the owner's control-plane writes, [`allowed`])
 /// for [`blob::SESSION_SECS`], so the page keeps no token. `GET` reports it;
-/// `POST /api/session-end` clears it. Returns the response and the
-/// `Set-Cookie` value, if any.
+/// `POST /api/session-end` clears it and revokes its session token.
+/// Returns the response and the `Set-Cookie` value, if any.
 fn session_route(st: &State, req: &Request) -> (Response, Option<String>) {
     let at = |exp: i64| {
         time::OffsetDateTime::from_unix_timestamp(exp)
@@ -1279,13 +1426,42 @@ fn session_route(st: &State, req: &Request) -> (Response, Option<String>) {
         ("GET", false) if st.auth_token().is_none() => {
             (reply(200, json!({"read": true, "expires_at": null})), None)
         }
-        ("GET", false) => (reply(200, open(session(st, req))), None),
-        ("POST", false) if authorized(st, req) => {
-            let (cookie, exp) = session_cookie(st);
-            (reply(200, open(Some(exp))), Some(cookie))
-        }
-        ("POST", false) => (error(401, "unauthorized"), None),
+        ("GET", false) => match session(st, req) {
+            Some(s) => {
+                let mut v = open(Some(s.expires.unwrap_or(i64::MAX / 2)));
+                if s.expires.is_none() {
+                    v["expires_at"] = serde_json::Value::Null;
+                }
+                v["role"] = json!(s.ctx().role_override);
+                (reply(200, v), None)
+            }
+            None => (reply(200, open(None)), None),
+        },
+        ("POST", false) => match bearer_owner(st, req) {
+            Some(role) => match session_cookie(st, iam::OWNER, role, &req.auth(st).by()) {
+                Ok((cookie, exp)) => (reply(200, open(Some(exp))), Some(cookie)),
+                Err(e) => (error_response(&e), None),
+            },
+            None if matches!(req.auth(st).cred, access::Cred::None) => {
+                (error(401, "unauthorized"), None)
+            }
+            None => (
+                error(403, "only an owner credential signs a browser in"),
+                None,
+            ),
+        },
         ("POST", true) => {
+            if let Some(t) = session_token(st, req) {
+                let by = iam::By {
+                    token_id: Some(t.id),
+                    actor: t.principal.clone(),
+                };
+                if let Err(e) =
+                    iam::revoke(&st.conn(), t.id, &by, Some("signed out"), remote::epoch())
+                {
+                    axe_core::warn!("axe server: sign-out: {e:#}");
+                }
+            }
             let (name, secure) = session_cookie_name(st);
             (
                 reply(200, open(None)),
@@ -1340,8 +1516,25 @@ fn write_response(w: &mut dyn Write, r: &Response, cors: Option<&str>) -> std::i
     w.flush()
 }
 
+/// The request's bearer credential may make it (`access::bearer_gate`):
+/// a full API credential, not a browser session.
 fn authorized(st: &State, req: &Request) -> bool {
-    bearer_ok(&req.headers, st.auth_token())
+    access::bearer_gate(st, req) == access::Gate::Ok
+}
+
+/// Whether a request's bearer is a credential, before its body is read
+/// (the body size limit): the instance token (or none needed), or a live
+/// `tokens` secret.
+fn bearer_credential(st: &State, headers: &HashMap<String, String>) -> bool {
+    if bearer_ok(headers, st.auth_token()) {
+        return true;
+    }
+    headers
+        .get("authorization")
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .map(str::trim)
+        .and_then(|s| access::resolve_token(st, s))
+        .is_some()
 }
 
 /// The startup warning for no auth on an address other hosts can reach.
@@ -1403,26 +1596,45 @@ fn read_only_operation(req: &Request) -> bool {
 /// enabled`) need neither. With no token configured (loopback only),
 /// everything may.
 fn allowed(st: &State, req: &Request) -> bool {
+    gate(st, req) == access::Gate::Ok
+}
+
+/// [`allowed`] with why not: 401 with no credential, 403 with one that
+/// lacks the route's permission (`access.rs`). A session's role, when its
+/// login link named one, narrows what it may do on top of the session
+/// rules.
+fn gate(st: &State, req: &Request) -> access::Gate {
     let read = req.method == "GET";
     if read && probe_path(st, &req.path) {
-        return true;
+        return access::Gate::Ok;
     }
-    if authorized(st, req) {
-        return true;
+    match access::bearer_gate(st, req) {
+        access::Gate::Unauthorized => {}
+        g => return g,
     }
-    session(st, req).is_some()
-        && ((read && !private_read(&req.path))
-            || store_read(req)
-            || (portal_write(req) && same_origin(st, req)))
+    let Some(s) = session(st, req) else {
+        return access::Gate::Unauthorized;
+    };
+    let session_may = (read && !private_read(&req.path))
+        || store_read(req)
+        || (portal_write(req) && same_origin(st, req));
+    if !session_may {
+        return access::Gate::Unauthorized;
+    }
+    let ctx = s.ctx();
+    if ctx.role_override.is_none() && ctx.principal == iam::OWNER {
+        return access::Gate::Ok;
+    }
+    access::permits(st, &ctx, &req.method, &req.path)
 }
 
 /// Who a portal write ([`portal_write`]) is from: the body's actor with the
 /// token; the owner from a read session, which cannot name anyone else.
 fn writer(st: &State, req: &Request, who: Who) -> Actor {
-    if authorized(st, req) {
-        who.actor()
-    } else {
+    if matches!(req.auth(st).cred, access::Cred::None) {
         Actor::new("owner")
+    } else {
+        who.actor()
     }
 }
 
@@ -1491,8 +1703,15 @@ fn login_route(st: &State, req: &Request) -> (u16, String, String) {
     };
     let refused = |note: &str| (401, crate::login::page(note, &next), String::new());
     match req.method.as_str() {
-        "GET" => match req.query("code") {
-            Some(code) if st.logins.redeem(code, remote::epoch()) => go(Some(session_cookie(st).0)),
+        "GET" => match req
+            .query("code")
+            .map(|code| iam::redeem_login(&st.conn(), code, blob::SESSION_SECS, remote::epoch()))
+        {
+            Some(Ok(Some((_, secret)))) => go(Some(session_set_cookie(st, &secret))),
+            Some(Err(e)) => {
+                axe_core::warn!("axe server: login link: {e:#}");
+                refused("This sign-in link could not be checked; try again.")
+            }
             // A used link in a browser that is signed in already goes on.
             Some(_) if session(st, req).is_some() => go(None),
             Some(_) => refused("This sign-in link was already used or has expired."),
@@ -1500,10 +1719,27 @@ fn login_route(st: &State, req: &Request) -> (u16, String, String) {
             None => (200, crate::login::page("", &next), String::new()),
         },
         "POST" => {
-            if token_ok(field("token").unwrap_or_default().trim(), st.auth_token()) {
-                go(Some(session_cookie(st).0))
+            // The instance token, or an owner API key.
+            let given = field("token").unwrap_or_default();
+            let given = given.trim();
+            let role = if token_ok(given, st.auth_token()) {
+                Some(None)
             } else {
-                refused("Wrong token.")
+                access::resolve_token(st, given)
+                    .filter(|t| t.kind == iam::API_KEY && t.principal == iam::OWNER)
+                    .map(|t| t.role_override)
+            };
+            let by = iam::By {
+                token_id: None,
+                actor: iam::OWNER.into(),
+            };
+            match role.map(|r| session_cookie(st, iam::OWNER, r, &by)) {
+                Some(Ok((cookie, _))) => go(Some(cookie)),
+                Some(Err(e)) => {
+                    axe_core::warn!("axe server: sign-in: {e:#}");
+                    refused("Could not sign in; try again.")
+                }
+                None => refused("Wrong token."),
             }
         }
         _ => (405, crate::login::page("", &next), String::new()),
@@ -1612,7 +1848,8 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
                 .as_ref()
                 .is_some_and(|h| matches!(h.classify(host), HostKind::Tunnel(_)))
     };
-    let req = match read_request(&mut reader, st.auth_token(), &tunnel_host) {
+    let authed = |h: &HashMap<String, String>| bearer_credential(st, h);
+    let req = match read_request(&mut reader, &authed, &tunnel_host) {
         Ok(Some(r)) => r,
         Ok(None) => return Ok(()),
         Err(HttpError(status, msg)) => {
@@ -1645,9 +1882,16 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         let id = id.clone();
         return tunnel_reverse(st, stream, &req, &id, &observe);
     }
-    if !authorized(st, &req) {
-        observe(401);
-        return Ok(write_response(&mut w, &error(401, "unauthorized"), None)?);
+    match access::bearer_gate(st, &req) {
+        access::Gate::Ok => {}
+        access::Gate::Forbidden(why) => {
+            observe(403);
+            return Ok(write_response(&mut w, &error(403, &why), None)?);
+        }
+        access::Gate::Unauthorized => {
+            observe(401);
+            return Ok(write_response(&mut w, &error(401, "unauthorized"), None)?);
+        }
     }
     let r = connect_dispatcher(st, stream, &req, start);
     if let Err(e) = &r {
@@ -1790,9 +2034,16 @@ fn serve(
         return blob_link_get(st, w, req, &observe);
     }
     if req.path == ["api", "backup"] && req.method == "POST" {
-        if !authorized(st, req) {
-            observe(401);
-            return Ok(write_response(w, &error(401, "unauthorized"), None)?);
+        match access::bearer_gate(st, req) {
+            access::Gate::Ok => {}
+            access::Gate::Forbidden(why) => {
+                observe(403);
+                return Ok(write_response(w, &error(403, &why), None)?);
+            }
+            access::Gate::Unauthorized => {
+                observe(401);
+                return Ok(write_response(w, &error(401, "unauthorized"), None)?);
+            }
         }
         // Staged next to the database, never in the temp dir: that is often a
         // small tmpfs or under a per-user quota, and a write refused there
@@ -1914,19 +2165,33 @@ fn serve(
         return Ok(w.flush()?);
     }
     let read = req.method == "GET";
-    if !allowed(st, req) {
-        observe(401);
-        if read && is_page(&req.path) {
-            // Signing in from here comes back to this page.
-            return Ok(write_page(
-                w,
-                401,
-                &crate::login::page("", &req.target),
-                "",
-            )?);
+    match gate(st, req) {
+        access::Gate::Ok => {}
+        access::Gate::Forbidden(why) => {
+            observe(403);
+            return Ok(write_response(w, &error(403, &why), None)?);
         }
-        return Ok(write_response(w, &error(401, "unauthorized"), None)?);
+        access::Gate::Unauthorized => {
+            observe(401);
+            if read && is_page(&req.path) {
+                // Signing in from here comes back to this page.
+                return Ok(write_page(
+                    w,
+                    401,
+                    &crate::login::page("", &req.target),
+                    "",
+                )?);
+            }
+            return Ok(write_response(w, &error(401, "unauthorized"), None)?);
+        }
     }
+    // A `tokens` credential is its principal: a write naming another
+    // actor is refused, and an omitted one is filled in (`access.rs`).
+    if let Some(why) = access::actor_mismatch(req.auth(st), req) {
+        observe(400);
+        return Ok(write_response(w, &error(400, &why), None)?);
+    }
+    let _bound = access::bind(req.auth(st).expect());
     if let Some(r) = protocol_gate(st.min_protocol, req) {
         observe(r.status);
         return Ok(write_response(w, &r, None)?);
@@ -2698,12 +2963,11 @@ struct Who {
 }
 
 impl Who {
+    /// The writer: the body's actor under the request's credential
+    /// (`access::actor_name`: a `tokens` credential's principal).
     fn actor(self) -> Actor {
         Actor {
-            name: self
-                .actor
-                .filter(|a| !a.is_empty())
-                .unwrap_or_else(|| "human".into()),
+            name: access::actor_name(self.actor),
             session: self.session.filter(|s| !s.is_empty()),
         }
     }
@@ -3039,6 +3303,11 @@ fn route(st: &State, req: &Request) -> Result<Response> {
     if let Some(r) = channel_api::route(st, req, &path)? {
         return Ok(r);
     }
+    if path.get(1) == Some(&"tokens") && path[0] == "api" {
+        if let Some(r) = access::tokens_route(st, req, &path)? {
+            return Ok(r);
+        }
+    }
     if matches!(path.get(1), Some(&("bots" | "bot-runs" | "bot-wakes"))) && path[0] == "api" {
         if let Some(r) = bot_route(st, req, &path)? {
             return Ok(r);
@@ -3167,6 +3436,9 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 /// The page the link lands on after signing in (a path on
                 /// this server, e.g. `/bots/cos?tab=board`); `/` without.
                 next: Option<String>,
+                /// The session's role (`roles/owner` when omitted): a
+                /// narrower built-in role scopes what the browser may do.
+                role: Option<String>,
             }
             let b: B = req.json()?;
             let next = match b.next.as_deref() {
@@ -3183,7 +3455,13 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             // Without `[server] domain` there is no portal address to
             // name: only the path (`url` null), for whoever reaches the
             // server some other way.
-            let (path, expires) = login_path(st, ttl, next);
+            if let Some(r) = b.role.as_deref() {
+                if iam::role_perms(r).is_none() {
+                    return Err(HttpError(400, format!("unknown role {r:?}")).into());
+                }
+            }
+            let by = request_by(st, req);
+            let (path, expires) = login_path(st, ttl, next, b.role.as_deref(), &by)?;
             ok(
                 201,
                 &json!({"url": st.links().page(&path), "path": path,
@@ -6918,6 +7196,7 @@ mod tests {
             raw_headers: vec![],
             body: vec![],
             streamed: None,
+            auth: Default::default(),
         }
     }
 
@@ -7018,6 +7297,10 @@ mod tests {
             // Setup dismissals (task 2996).
             ("POST", "/api/setup/dismissals"),
             ("DELETE", "/api/setup/dismissals/start_panel"),
+            // API keys and sessions (task 3275): the owner's session only,
+            // its role checked after (`gate`).
+            ("POST", "/api/tokens"),
+            ("DELETE", "/api/tokens/7"),
         ] {
             assert!(portal_write(&req(m, p)), "{m} {p}");
         }
@@ -7041,6 +7324,8 @@ mod tests {
             ("POST", "/api/owner/identities/telegram"),
             ("PUT", "/api/setup"),
             ("DELETE", "/api/setup/dismissals"),
+            ("DELETE", "/api/tokens"),
+            ("PATCH", "/api/tokens/7"),
         ] {
             assert!(!portal_write(&req(m, p)), "{m} {p}");
         }
