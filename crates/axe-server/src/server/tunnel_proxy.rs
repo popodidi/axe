@@ -171,28 +171,37 @@ async fn site(
     let observe = {
         let st = Arc::clone(&st);
         let method = parts.method.as_str().to_string();
-        move |status: u16| {
+        move |status: u16, cpu: f64| {
             st.metrics
-                .observe(&method, crate::metrics::TUNNEL_ROUTE, status, start)
+                .observe(&method, crate::metrics::TUNNEL_ROUTE, status, start, cpu)
         }
     };
     let Some(r) = request_of(&parts) else {
-        observe(400);
+        observe(400, 0.0);
         return answer(error(400, "malformed request head")).await;
     };
     let gate = {
         let (st, observe) = (Arc::clone(&st), observe.clone());
         tokio::task::spawn_blocking(move || {
             let mut out = Vec::new();
+            // The gate's CPU: this thread's since here. What `forward`
+            // does after it runs across awaits on the runtime, uncounted.
+            let cpu = crate::metrics::thread_cpu_seconds();
+            let used = || (crate::metrics::thread_cpu_seconds() - cpu).max(0.0);
             // A lookup: on the read-only connections, beside the writer.
-            let site = super::reading(|| tunnel_site(&st, &mut out, &r, &id, &observe));
-            (r, site, out)
+            let site = super::reading(|| {
+                tunnel_site(&st, &mut out, &r, &id, &|status| observe(status, used()))
+            });
+            (r, site, out, used())
         })
     };
     match gate.await {
-        Ok((r, Ok(Some(t)), _)) => forward(st, parts, body, r, t, stop, observe).await,
-        Ok((_, Ok(None), out)) => buffered(move |w| w.write_all(&out)).await,
-        Ok((_, Err(e), _)) => answer(error_response(&e)).await,
+        Ok((r, Ok(Some(t)), _, cpu)) => {
+            let observe = move |status| observe(status, cpu);
+            forward(st, parts, body, r, t, stop, observe).await
+        }
+        Ok((_, Ok(None), out, _)) => buffered(move |w| w.write_all(&out)).await,
+        Ok((_, Err(e), _, _)) => answer(error_response(&e)).await,
         Err(_) => answer(error(500, "the tunnel handler failed")).await,
     }
 }
@@ -419,12 +428,13 @@ enum Reverse {
 async fn dial_back(st: Arc<State>, mut req: http::Request<Incoming>, id: String) -> Response {
     let start = Instant::now();
     let (path, query) = parse_target(&req.uri().to_string());
-    let observe = |status| {
+    let observe = |status, cpu| {
         st.metrics.observe(
             req.method().as_str(),
             crate::metrics::route(&path),
             status,
             start,
+            cpu,
         )
     };
     // The node's credential (the instance token or a token whose role may
@@ -449,16 +459,18 @@ async fn dial_back(st: Arc<State>, mut req: http::Request<Incoming>, id: String)
         auth: Default::default(),
     };
     let gate = Arc::clone(&st);
-    let allowed = tokio::task::spawn_blocking(move || authorized(&gate, &r))
-        .await
-        .unwrap_or(false);
+    let (allowed, cpu) = tokio::task::spawn_blocking(move || {
+        crate::metrics::with_thread_cpu(|| authorized(&gate, &r))
+    })
+    .await
+    .unwrap_or((false, 0.0));
     if !allowed {
-        observe(401);
+        observe(401, cpu);
         return answer(error(401, "unauthorized")).await;
     }
     let pending = st.tunnel_streams.remove(&id);
     let Some(tx) = pending.filter(|_| req.method() == http::Method::GET) else {
-        observe(404);
+        observe(404, cpu);
         return answer(error(
             404,
             "no such tunnel stream: it was answered or timed out",
@@ -473,13 +485,13 @@ async fn dial_back(st: Arc<State>, mut req: http::Request<Incoming>, id: String)
             denied,
             error: e.to_string(),
         });
-        observe(200);
+        observe(200, cpu);
         return match ok(200, &json!({"ok":true})) {
             Ok(r) => answer(r).await,
             Err(e) => answer(error_response(&e)).await,
         };
     }
-    observe(101);
+    observe(101, cpu);
     let on = hyper::upgrade::on(&mut req);
     tokio::spawn(async move {
         if let Ok(up) = on.await {
