@@ -35,6 +35,8 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot pause` / `resume` / `stop` | Control its runs (Telegram `/cancel` aborts the live run and keeps queued messages; an automatic pause alert has a *Resume* button; a bot pauses after 3 failed runs in a row, and when all 3 failed with the same CLI error the alert quotes that error in plain words instead of pointing at `axe bot log`) |
 | `axe bot reset NAME` | Operator only: clear its agent session so the next run starts fresh |
 | `axe bot archive NAME` / `axe bot unarchive NAME` | Retire a bot you no longer use, keeping all its data (runs, messages, notes, board, declarations); also *Archive* in the portal's bot Settings. See [Archiving a bot](#archiving-a-bot) |
+| `axe bot access show NAME` / `axe bot access allow NAME bot:OTHER --why …` / `axe bot access deny NAME bot:OTHER` | Who may wake or message it: every bot is owner-only until the owner allows another bot (`local_bots`: all of them; `agent`: task runs). See [Bot access](../reference/api.md#bot-access) |
+| `axe bot access audit-wakes --days 30` | The cross-bot wakes of the last 30 days, each with the `allow` that would keep it working |
 | `axe bot list --all` | Include archived bots (hidden by default) |
 | `axe bot list --label web --label ops --repo axe` | Only bots with every label (repeat `--label`) and, with `--repo`, working in that repo |
 | `axe context explain --bot NAME` | What its runs get from the doc store and why: its repos, `owner:bot:NAME`, its labels in order, `global` |

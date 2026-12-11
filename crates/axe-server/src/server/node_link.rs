@@ -139,7 +139,7 @@ struct Link {
 fn check(st: &State, req: &Request) -> std::result::Result<Link, super::Response> {
     match access::bearer_gate(st, req) {
         access::Gate::Ok => {}
-        access::Gate::Forbidden(why) => return Err(error(403, &why)),
+        access::Gate::Forbidden(d) => return Err(access::denied(st, req, &d)),
         access::Gate::Unauthorized => return Err(error(401, "unauthorized")),
     }
     handshake(st, req).map_err(|e| error_response(&e))
