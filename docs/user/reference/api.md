@@ -56,8 +56,10 @@ The route table is `route`, `service_route`, `tunnel_route`, `bot_route`, `goal_
 `crates/axe-server/src/server.rs`; node operations are in `remote.rs`. Response
 shapes are the serialized Rust types, exported to `web/lib/api.ts`. There is
 no version prefix. A tunnel's host (`t-<id>{host_sep}D`) is `tunnel_site`
-and `tunnel_forward`, and the node dials back for each tunnelled connection
-at `GET /api/dispatcher/tunnel/<stream>` with its token (`tunnel_reverse`);
+and `crates/axe-server/src/server/tunnel_proxy.rs` (classified per request,
+so a kept-alive connection may carry portal and tunnel requests), and the
+node dials back for each tunnelled connection at
+`GET /api/dispatcher/tunnel/<stream>` with its token (`dial_back` there);
 `GET /api/tunnels/<id>` adds `requests`, the tunnel's latest access log lines
 (`?limit=`, 20 by default); `GET /api/tunnels` adds `access` (the last day's
 request count and latest request) to each, and both add `service` for a
