@@ -30,6 +30,75 @@ impl Histogram {
     }
 }
 
+/// Bounds of the server's wait and lag histograms (`axe_db_lock_wait_seconds`,
+/// `axe_blocking_wait_seconds`, `axe_runtime_lag_seconds`): finer than
+/// [`BUCKETS`], since a healthy wait is well under a millisecond.
+const WAIT_BUCKETS: [f64; 10] = [
+    0.0001, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.1, 1.0, 5.0,
+];
+
+/// A histogram over [`WAIT_BUCKETS`].
+#[derive(Default)]
+struct Waits {
+    count: u64,
+    sum: f64,
+    buckets: [u64; 10],
+}
+
+impl Waits {
+    fn add(&mut self, seconds: f64) {
+        self.count += 1;
+        self.sum += seconds;
+        for (i, bound) in WAIT_BUCKETS.iter().enumerate() {
+            self.buckets[i] += u64::from(seconds <= *bound);
+        }
+    }
+
+    fn render(&self, out: &mut String, name: &str, labels: &str) {
+        let sep = if labels.is_empty() { "" } else { "," };
+        for (i, bound) in WAIT_BUCKETS.iter().enumerate() {
+            writeln!(
+                out,
+                "axe_{name}_bucket{{{labels}{sep}le=\"{bound}\"}} {}",
+                self.buckets[i]
+            )
+            .unwrap();
+        }
+        let braces = |l: &str| {
+            if l.is_empty() {
+                String::new()
+            } else {
+                format!("{{{l}}}")
+            }
+        };
+        writeln!(
+            out,
+            "axe_{name}_bucket{{{labels}{sep}le=\"+Inf\"}} {}\naxe_{name}_count{} {}\naxe_{name}_sum{} {}",
+            self.count,
+            braces(labels),
+            self.count,
+            braces(labels),
+            self.sum
+        )
+        .unwrap();
+    }
+}
+
+/// The server's async runtime as `/metrics` reports it (`axe_runtime_*`,
+/// `axe_blocking_*`): set by the server, read by the scrape.
+#[derive(Default)]
+struct Runtime {
+    /// Lateness of the runtime's 100 ms canary tick.
+    lag: Waits,
+    /// Time a request waited for a blocking-pool permit.
+    blocking_wait: Waits,
+    /// Requests answered 503 because no permit came in time.
+    blocking_rejected: u64,
+    alive_tasks: u64,
+    global_queue_depth: u64,
+    workers: u64,
+}
+
 /// CPU time the calling thread has used so far, in seconds (0 where the
 /// platform has no per-thread clock). The server answers each connection on
 /// its own thread, so at response selection this is the request's CPU.
@@ -66,7 +135,12 @@ pub fn limit_malloc_arenas() {
 /// Names of the server's long-lived threads, the `thread` label of
 /// `axe_thread_cpu_seconds_total`. Other threads (one per connection) count
 /// as `other` while they live; their CPU is in `axe_http_request_cpu_*`.
-pub const THREADS: [&str; 7] = [
+pub const THREADS: [&str; 10] = [
+    // The server's async runtime: workers, its capped blocking pool, and
+    // the threads of connections still served the pre-tokio way.
+    "axe-worker",
+    "axe-blocking",
+    "axe-bridge",
     "tg-poll",
     "tg-board",
     "tg-typing",
@@ -129,6 +203,11 @@ pub struct Metrics {
     /// often it was taken.
     db_wait_ns: std::sync::atomic::AtomicU64,
     db_locks: std::sync::atomic::AtomicU64,
+    /// Lock waits by connection kind (`write`, `read`, [`Metrics::db_lock_on`]).
+    db_waits: Mutex<BTreeMap<&'static str, Waits>>,
+    /// Requests running on the server's blocking pool now.
+    blocking_in_flight: std::sync::atomic::AtomicU64,
+    runtime: Mutex<Runtime>,
     snapshot: Mutex<(String, f64)>,
     /// Bytes through tunnels: browser to app, app to browser.
     tunnel_in: std::sync::atomic::AtomicU64,
@@ -460,7 +539,19 @@ impl Metrics {
 
     /// The database lock was taken after waiting `waited`.
     pub fn db_lock(&self, waited: std::time::Duration) {
+        self.db_lock_on("write", waited);
+    }
+
+    /// A database connection of `kind` (`write`: the writer, `read`: a
+    /// read-only one) was taken after waiting `waited`.
+    pub fn db_lock_on(&self, kind: &'static str, waited: std::time::Duration) {
         use std::sync::atomic::Ordering::Relaxed;
+        self.db_waits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(kind)
+            .or_default()
+            .add(waited.as_secs_f64());
         self.db_wait_ns.fetch_add(
             u64::try_from(waited.as_nanos()).unwrap_or(u64::MAX),
             Relaxed,
@@ -582,6 +673,42 @@ impl Metrics {
     pub fn board_pass(&self, bot: &str) {
         let mut m = self.board_passes.lock().unwrap_or_else(|e| e.into_inner());
         *m.entry(bot.to_string()).or_default() += 1;
+    }
+
+    /// A request got a blocking-pool permit after `waited` (`None`: it gave
+    /// up and was answered 503).
+    pub fn blocking_wait(&self, waited: std::time::Duration, got: bool) {
+        let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        rt.blocking_wait.add(waited.as_secs_f64());
+        if !got {
+            rt.blocking_rejected += 1;
+        }
+    }
+
+    /// A request started (`true`) or finished on the blocking pool.
+    pub fn blocking_running(&self, started: bool) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if started {
+            self.blocking_in_flight.fetch_add(1, Relaxed);
+        } else {
+            self.blocking_in_flight.fetch_sub(1, Relaxed);
+        }
+    }
+
+    /// One canary tick of the async runtime: how late it fired, and the
+    /// runtime's stable counters at that moment.
+    pub fn runtime_tick(
+        &self,
+        lag: std::time::Duration,
+        alive_tasks: usize,
+        global_queue_depth: usize,
+        workers: usize,
+    ) {
+        let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        rt.lag.add(lag.as_secs_f64());
+        rt.alive_tasks = alive_tasks as u64;
+        rt.global_queue_depth = global_queue_depth as u64;
+        rt.workers = workers as u64;
     }
 
     /// Counts one connection turned away at the connection cap.
@@ -754,6 +881,81 @@ impl Metrics {
             self.db_locks.load(Relaxed)
         )
         .unwrap();
+        header(
+            &mut out,
+            "db_lock_wait_seconds",
+            "histogram",
+            "Wait for a database connection by kind: the writer (write) or a read-only one (read).",
+        );
+        for (kind, w) in self
+            .db_waits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+        {
+            w.render(&mut out, "db_lock_wait_seconds", &format!("conn=\"{kind}\""));
+        }
+        let rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        header(
+            &mut out,
+            "blocking_in_flight",
+            "gauge",
+            "Requests running on the server's capped blocking pool.",
+        );
+        writeln!(
+            out,
+            "axe_blocking_in_flight {}",
+            self.blocking_in_flight.load(Relaxed)
+        )
+        .unwrap();
+        header(
+            &mut out,
+            "blocking_wait_seconds",
+            "histogram",
+            "Wait for a blocking-pool permit before a request runs.",
+        );
+        rt.blocking_wait
+            .render(&mut out, "blocking_wait_seconds", "");
+        header(
+            &mut out,
+            "blocking_rejected_total",
+            "counter",
+            "Requests answered 503 because no blocking-pool permit came within 5 s.",
+        );
+        writeln!(out, "axe_blocking_rejected_total {}", rt.blocking_rejected).unwrap();
+        header(
+            &mut out,
+            "runtime_lag_seconds",
+            "histogram",
+            "Lateness of the async runtime's 100 ms canary tick (a blocked worker shows here).",
+        );
+        rt.lag.render(&mut out, "runtime_lag_seconds", "");
+        header(
+            &mut out,
+            "runtime_alive_tasks",
+            "gauge",
+            "Tasks alive on the async runtime.",
+        );
+        writeln!(out, "axe_runtime_alive_tasks {}", rt.alive_tasks).unwrap();
+        header(
+            &mut out,
+            "runtime_global_queue_depth",
+            "gauge",
+            "Tasks waiting in the async runtime's global queue.",
+        );
+        writeln!(
+            out,
+            "axe_runtime_global_queue_depth {}",
+            rt.global_queue_depth
+        )
+        .unwrap();
+        header(
+            &mut out,
+            "runtime_workers",
+            "gauge",
+            "Worker threads of the async runtime.",
+        );
+        writeln!(out, "axe_runtime_workers {}", rt.workers).unwrap();
         out
     }
 

@@ -1,0 +1,355 @@
+//! The server's tokio front (store doc harvis/docs/decisions/axe-tokio-server.md,
+//! P1): Hyper keep-alive, the configured connection cap, a slow core call
+//! beside other clients, a write that outlives its client, graceful stop,
+//! the bridge for requests that need their own connection, and the runtime
+//! metrics.
+mod common;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use common::{Server, TOKEN};
+use serde_json::{json, Value};
+
+/// A server with `extra` appended to a minimal config.
+fn start(dir: &Path, extra: &str) -> Server {
+    let ws = dir.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let config = dir.join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "workspace_root = \"{}\"\nlog_dir = \"{}\"\npoll_seconds = 1\n{extra}",
+            ws.display(),
+            dir.join("logs").display()
+        ),
+    )
+    .unwrap();
+    Server::start_with(dir, &config, Some(TOKEN), &[], &[])
+}
+
+fn addr(srv: &Server) -> String {
+    srv.url.trim_start_matches("http://").to_string()
+}
+
+/// Reads one response off a kept-alive connection: status, head, body.
+fn response(r: &mut BufReader<TcpStream>) -> (u16, String, Vec<u8>) {
+    let mut head = String::new();
+    loop {
+        let mut line = String::new();
+        assert!(r.read_line(&mut line).unwrap() > 0, "closed after {head:?}");
+        if line == "\r\n" {
+            break;
+        }
+        head.push_str(&line);
+    }
+    let status = head[9..12].parse().unwrap();
+    let len: usize = head
+        .lines()
+        .find_map(|l| l.strip_prefix("Content-Length: "))
+        .map_or(0, |n| n.trim().parse().unwrap());
+    let mut body = vec![0; len];
+    r.read_exact(&mut body).unwrap();
+    (status, head, body)
+}
+
+/// Requests on one connection are answered in turn, which stays open.
+#[test]
+fn a_kept_alive_connection_serves_request_after_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    let conn = TcpStream::connect(addr(&srv)).unwrap();
+    conn.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut w = conn.try_clone().unwrap();
+    let mut r = BufReader::new(conn);
+    for path in ["/healthz", "/api/tasks", "/metrics", "/api/version"] {
+        write!(
+            w,
+            "GET {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+        )
+        .unwrap();
+        let (status, head, _) = response(&mut r);
+        assert_eq!(status, 200, "{path}: {head}");
+        assert!(!head.contains("Connection: close"), "{head}");
+    }
+    // A write on the same connection, then a read of what it wrote.
+    let body = json!({"title":"kept","detail":"","labels":[]}).to_string();
+    write!(
+        w,
+        "POST /api/tasks HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let (status, _, body) = response(&mut r);
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&body));
+    let id = serde_json::from_slice::<Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    write!(
+        w,
+        "GET /api/tasks/{id} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+    )
+    .unwrap();
+    let (status, _, body) = response(&mut r);
+    assert_eq!(status, 200);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["title"], "kept");
+}
+
+/// A request that needs a connection of its own (a tunnel's host, the
+/// node's link) later on a kept-alive connection gets 421; first on a
+/// connection it is served as before (`tunnels.rs`, `remote.rs`).
+#[test]
+fn a_request_needing_its_own_connection_gets_421_on_a_kept_alive_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "[server]\ndomain = \"axe.lan\"\n");
+    let conn = TcpStream::connect(addr(&srv)).unwrap();
+    conn.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut w = conn.try_clone().unwrap();
+    let mut r = BufReader::new(conn);
+    write!(w, "GET /healthz HTTP/1.1\r\nHost: axe.lan\r\n\r\n").unwrap();
+    assert_eq!(response(&mut r).0, 200);
+    write!(w, "GET / HTTP/1.1\r\nHost: t-abc.axe.lan\r\n\r\n").unwrap();
+    assert_eq!(response(&mut r).0, 421);
+    write!(
+        w,
+        "GET /api/dispatcher/connect?id=x&generation=y HTTP/1.1\r\nHost: axe.lan\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+    )
+    .unwrap();
+    assert_eq!(response(&mut r).0, 421);
+    // First on its own connection, a tunnel host is the tunnel site.
+    let mut c = TcpStream::connect(addr(&srv)).unwrap();
+    write!(c, "GET / HTTP/1.1\r\nHost: t-abc.axe.lan\r\n\r\n").unwrap();
+    let mut reply = String::new();
+    c.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 404 "), "{reply}");
+    assert!(reply.contains("unknown tunnel"), "{reply}");
+}
+
+/// `[server] max_connections` caps held connections; the next one gets
+/// 503 with `Retry-After`, and a freed slot serves again.
+#[test]
+fn the_connection_cap_is_configurable() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "[server]\nmax_connections = 4\n");
+    let held: Vec<TcpStream> = (0..4)
+        .map(|_| TcpStream::connect(addr(&srv)).unwrap())
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let reply = loop {
+        let mut probe = TcpStream::connect(addr(&srv)).unwrap();
+        probe
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        probe
+            .write_all(b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut reply = String::new();
+        let _ = probe.read_to_string(&mut reply);
+        if reply.starts_with("HTTP/1.1 503 ") {
+            break reply;
+        }
+        assert!(Instant::now() < deadline, "never got a 503: {reply}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(reply.contains("\r\nRetry-After: 1\r\n"), "{reply}");
+    drop(held);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while ureq::get(&format!("{}/healthz", srv.url)).call().is_err() {
+        assert!(Instant::now() < deadline, "slots never freed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A core call that takes 2 s (a form's long poll) holds its own thread:
+/// on a one-worker runtime other clients' API calls and event stream are
+/// answered meanwhile.
+#[test]
+fn a_slow_core_call_does_not_stall_other_clients() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(
+        dir.path(),
+        "[server]\nworkers = 1\n[defaults]\nagents = [\"run\"]\n[agents.run]\nharness = \"codex\"\ncmd = [\"true\"]\n",
+    );
+    let _node = srv.dispatcher(&[], &[]);
+    srv.ok(&["task", "add", "--title", "asks", "--state", "blocked"]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let form = loop {
+        let out = srv.run(&[
+            "form",
+            "ask",
+            "--json",
+            "--no-telegram",
+            "--task",
+            "1",
+            "--purpose",
+            "slow call",
+            "--field",
+            "x:secret:required",
+        ]);
+        if out.status.success() {
+            let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+            break v["form"].as_str().unwrap().to_string();
+        }
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(Instant::now() < deadline, "form ask: {err}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let url = format!("{}/api/forms/{form}?wait=2", srv.url);
+    let slow = std::thread::spawn(move || {
+        let t = Instant::now();
+        let r = ureq::get(&url)
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .call()
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        t.elapsed()
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    // An event stream's first event, and API reads, while the call waits.
+    let t = Instant::now();
+    let mut sse = TcpStream::connect(addr(&srv)).unwrap();
+    write!(
+        sse,
+        "GET /api/stream HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+    )
+    .unwrap();
+    let mut r = BufReader::new(sse.try_clone().unwrap());
+    let mut seen = String::new();
+    while !seen.contains("event: change") {
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        seen.push_str(&line);
+    }
+    let first_event = t.elapsed();
+    let mut worst = Duration::ZERO;
+    for _ in 0..10 {
+        let t = Instant::now();
+        srv.get("/api/tasks");
+        worst = worst.max(t.elapsed());
+    }
+    let waited = slow.join().unwrap();
+    assert!(waited >= Duration::from_millis(1900), "{waited:?}");
+    assert!(first_event < Duration::from_millis(500), "{first_event:?}");
+    assert!(worst < Duration::from_millis(500), "{worst:?}");
+    let _ = sse.shutdown(std::net::Shutdown::Both);
+}
+
+/// A client that hangs up right after sending a write still gets the
+/// whole write: the action runs to its end on its blocking thread, and only
+/// the response is lost.
+#[test]
+fn a_client_that_hangs_up_leaves_the_whole_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    let body = json!({
+        "title": "gone",
+        "detail": "the client left",
+        "labels": ["a", "b"],
+        "repos": [],
+        "owner": "bob",
+    })
+    .to_string();
+    let mut c = TcpStream::connect(addr(&srv)).unwrap();
+    write!(
+        c,
+        "POST /api/tasks HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    c.shutdown(std::net::Shutdown::Both).unwrap();
+    drop(c);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let tasks = loop {
+        let tasks = srv.get("/api/tasks");
+        if !tasks.as_array().unwrap().is_empty() {
+            break tasks;
+        }
+        assert!(Instant::now() < deadline, "the write never landed");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(tasks.as_array().unwrap().len(), 1, "{tasks}");
+    let id = tasks[0]["id"].as_i64().unwrap();
+    let t = srv.get(&format!("/api/tasks/{id}"));
+    assert_eq!(t["title"], "gone");
+    assert_eq!(t["detail"], "the client left");
+    assert_eq!(t["labels"], json!(["a", "b"]));
+    assert_eq!(t["owner"], "bob");
+    let events = srv.get(&format!("/api/tasks/{id}/events"));
+    assert!(!events.as_array().unwrap().is_empty(), "{events}");
+}
+
+/// SIGTERM stops the server: it stops accepting, ends kept-alive
+/// connections and exits cleanly within the drain window, with an event
+/// stream still open.
+#[test]
+fn stopping_drains_and_exits() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut srv = start(dir.path(), "");
+    let mut sse = TcpStream::connect(addr(&srv)).unwrap();
+    write!(
+        sse,
+        "GET /api/stream HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+    )
+    .unwrap();
+    let idle = TcpStream::connect(addr(&srv)).unwrap();
+    let mut kept = TcpStream::connect(addr(&srv)).unwrap();
+    write!(kept, "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    let mut r = BufReader::new(kept.try_clone().unwrap());
+    assert_eq!(response(&mut r).0, 200);
+    let t = Instant::now();
+    unsafe {
+        libc::kill(srv.child.id() as i32, libc::SIGTERM);
+    }
+    let status = loop {
+        if let Some(s) = srv.child.try_wait().unwrap() {
+            break s;
+        }
+        assert!(t.elapsed() < Duration::from_secs(15), "server never exited");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "{status:?}");
+    // The kept-alive connection was closed, not left hanging.
+    kept.set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut rest = Vec::new();
+    assert!(kept.read_to_end(&mut rest).is_ok());
+    drop((sse, idle));
+}
+
+/// `/metrics` carries the runtime, blocking-pool and database-wait families.
+#[test]
+fn runtime_and_pool_metrics_are_served() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "[server]\nworkers = 2\n");
+    srv.get("/api/tasks");
+    std::thread::sleep(Duration::from_millis(300));
+    let body = ureq::get(&format!("{}/metrics", srv.url))
+        .call()
+        .unwrap()
+        .into_string()
+        .unwrap();
+    for family in [
+        "axe_blocking_in_flight ",
+        "axe_blocking_wait_seconds_count ",
+        "axe_blocking_rejected_total 0",
+        "axe_db_lock_wait_seconds_count{conn=\"read\"} ",
+        "axe_db_lock_wait_seconds_count{conn=\"write\"} ",
+        "axe_runtime_lag_seconds_count ",
+        "axe_runtime_alive_tasks ",
+        "axe_runtime_global_queue_depth ",
+        "axe_runtime_workers 2",
+    ] {
+        assert!(body.contains(family), "{family} missing:\n{body}");
+    }
+    let lag_ticks: u64 = body
+        .lines()
+        .find_map(|l| l.strip_prefix("axe_runtime_lag_seconds_count "))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(lag_ticks >= 2, "{lag_ticks}");
+}

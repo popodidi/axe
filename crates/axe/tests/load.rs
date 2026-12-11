@@ -1,5 +1,6 @@
 //! Load test, ignored: a scratch `axe server` with `[server] domain` and a
-//! real `axe node`, driven to its global connection cap (256) by portal API
+//! real `axe node`, driven to its global connection cap (`[server]
+//! max_connections = 256`, the cap before tokio, so runs compare) by portal API
 //! and SSE clients and by tunnel HTTP and WebSocket connections through the
 //! node to a local app. Prints a table: latency p50/p99, connections held
 //! before the first 503, server threads and RSS, and what a client sees at
@@ -35,7 +36,7 @@ fn config(dir: &Path) -> std::path::PathBuf {
     std::fs::write(
         &path,
         format!(
-            "workspace_root = \"{}\"\nlog_dir = \"{}\"\npoll_seconds = 1\n[server]\ndomain = \"{PORTAL}\"\n[forms]\nkey_file = \"{}\"\n",
+            "workspace_root = \"{}\"\nlog_dir = \"{}\"\npoll_seconds = 1\n[server]\ndomain = \"{PORTAL}\"\nmax_connections = 256\n[forms]\nkey_file = \"{}\"\n",
             ws.display(),
             dir.join("logs").display(),
             dir.join("node.key").display()
@@ -333,6 +334,28 @@ fn scrape(addr: &str, name: &str) -> String {
         .to_string()
 }
 
+/// The bucket bound under which `p` of histogram `name`'s observations fall
+/// (Prometheus `le` buckets), in milliseconds, with the count.
+fn scrape_quantile(addr: &str, name: &str, p: f64) -> String {
+    let (_, body) = http(addr, "GET", PORTAL, "/metrics", "", "");
+    let count: f64 = body
+        .lines()
+        .find_map(|l| l.strip_prefix(&format!("{name}_count ")))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
+    let prefix = format!("{name}_bucket{{le=\"");
+    let bound = body
+        .lines()
+        .filter_map(|l| l.strip_prefix(&prefix))
+        .filter_map(|l| l.split_once("\"} "))
+        .find(|(_, n)| n.parse::<f64>().unwrap_or(0.0) >= count * p)
+        .map_or("?".to_string(), |(le, _)| match le.parse::<f64>() {
+            Ok(s) => format!("<= {} ms", s * 1000.0),
+            Err(_) => le.to_string(),
+        });
+    format!("{bound} (of {count} ticks)")
+}
+
 struct Report(Vec<[String; 3]>);
 
 impl Report {
@@ -598,6 +621,17 @@ fn load_portal_and_tunnels_to_the_connection_cap() {
             scrape(&addr, "axe_connections"),
             scrape(&addr, "axe_connections_rejected_total"),
             srv_get_connected(&addr)
+        ),
+    );
+    // The async runtime's canary over the whole run (no such metric before
+    // tokio: "?").
+    rep.row(
+        "runtime lag p99",
+        scrape_quantile(&addr, "axe_runtime_lag_seconds", 0.99),
+        format!(
+            "p50 {}; axe_blocking_rejected_total {}",
+            scrape_quantile(&addr, "axe_runtime_lag_seconds", 0.5),
+            scrape(&addr, "axe_blocking_rejected_total")
         ),
     );
     drop(node);

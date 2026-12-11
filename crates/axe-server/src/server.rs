@@ -39,6 +39,7 @@ use crate::url::pct_decode;
 use crate::version::{self, UpgradeRequired, PROTOCOL, PROTOCOL_HEADER};
 
 mod channel_api;
+mod ingress;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
 
@@ -46,7 +47,6 @@ const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// `bot tg send-file` bodies carry the raw file (Telegram's 50 MB upload cap).
 const MAX_UPLOAD_BYTES: usize = channel::UPLOAD_LIMIT as usize + 1024 * 1024;
-const MAX_CONNECTIONS: usize = 256;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const KEEPALIVE: Duration = Duration::from_secs(15);
 const DEFAULT_RUNS_LIMIT: i64 = 50;
@@ -73,7 +73,9 @@ struct State {
     cfg: Config,
     config_path: PathBuf,
     db_path: PathBuf,
-    conn: Mutex<Connection>,
+    /// The database: one writer and a few read-only connections
+    /// ([`db::Db`]); [`State::conn`] picks one.
+    db: db::Db,
     token: Option<String>,
     /// No auth (`--no-auth`, `[server] no_auth`): every request may, as with
     /// no token; the token is kept only to strip it from tunnel requests.
@@ -81,6 +83,8 @@ struct State {
     notifier: Notifier,
     stop: Arc<AtomicBool>,
     connections: AtomicUsize,
+    /// `[server] max_connections`: connections held at once.
+    max_connections: usize,
     relay: remote::Relay,
     /// The node's last admission report and when it arrived.
     admission: Mutex<Option<(serde_json::Value, Instant)>>,
@@ -543,11 +547,35 @@ fn bot_runtime_ok(st: &State, name: &str) -> Result<()> {
     })
 }
 
+thread_local! {
+    /// This thread serves a read ([`reading`]): [`State::conn`] hands out
+    /// a read-only connection.
+    static READING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with [`State::conn`] on the read-only connections. A write
+/// inside fails ([`db::is_read_only_error`]) and never commits.
+fn reading<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            READING.set(self.0);
+        }
+    }
+    let _reset = Reset(READING.replace(true));
+    f()
+}
+
 impl State {
+    /// A database connection: the writer, or a read-only one inside
+    /// [`reading`].
     fn conn(&self) -> MutexGuard<'_, Connection> {
-        let asked = Instant::now();
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        self.metrics.db_lock(asked.elapsed());
+        let (kind, (conn, waited)) = if READING.get() {
+            ("read", self.db.read())
+        } else {
+            ("write", self.db.write())
+        };
+        self.metrics.db_lock_on(kind, waited);
         conn
     }
 
@@ -643,17 +671,19 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         .unwrap_or_else(|| Path::new("."))
         .join("forms.json");
     let setup_path = crate::setup::Dismissals::path_for(&opts.db_path);
+    let db = db::Db::with_writer(api_conn, &opts.db_path, db::READERS)?;
     let state = Arc::new(State {
         metrics: crate::metrics::Metrics::new(&cfg.metrics.owners, &cfg.metrics.labels),
         cfg: cfg.clone(),
         config_path: opts.config_path,
         db_path: opts.db_path,
-        conn: Mutex::new(api_conn),
+        db,
         token,
         no_auth,
         notifier: Notifier::default(),
         stop: Arc::clone(&stop),
         connections: AtomicUsize::new(0),
+        max_connections: cfg.server.max_connections,
         relay: Mutex::new(None),
         admission: Mutex::new(None),
         pause: Mutex::new(None),
@@ -685,7 +715,6 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     }
     channel_api::startup(&state);
     state.metrics.refresh(&state.conn())?;
-    listener.set_nonblocking(true)?;
     {
         let st = Arc::clone(&state);
         spawn_named("housekeeping", move || housekeeping_loop(&st));
@@ -698,31 +727,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         let st = Arc::clone(&state);
         std::thread::spawn(move || node_watch_loop(&st));
     }
-    if let Some(ready) = &opts.ready {
-        let _ = ready.send(local);
-    }
-    while !stop.load(Ordering::SeqCst) {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                if state.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
-                    state.connections.fetch_sub(1, Ordering::SeqCst);
-                    state.metrics.connection_rejected();
-                    reject_busy(stream);
-                    continue;
-                }
-                let st = Arc::clone(&state);
-                std::thread::spawn(move || {
-                    let _ = handle(&st, stream);
-                    st.connections.fetch_sub(1, Ordering::SeqCst);
-                });
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(25))
-            }
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(())
+    ingress::run(state, listener, opts.ready, cfg.server.workers)
 }
 
 /// Starts a long-lived thread named `name` (one of
@@ -732,27 +737,6 @@ fn spawn_named(name: &str, f: impl FnOnce() + Send + 'static) {
         .name(name.into())
         .spawn(f)
         .expect("spawn thread");
-}
-
-/// Answers a connection over [`MAX_CONNECTIONS`] with a minimal 503 on the
-/// accept thread: never blocks (the socket is non-blocking and the reply fits
-/// an empty send buffer) and spawns nothing. The request bytes already
-/// received are read first so that closing does not reset the connection
-/// before the client reads the reply.
-fn reject_busy(mut stream: TcpStream) {
-    const BUSY: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 34\r\nConnection: close\r\n\r\nserver busy: too many connections\n";
-    if stream.set_nonblocking(true).is_err() {
-        return;
-    }
-    let mut buf = [0u8; 4096];
-    for _ in 0..16 {
-        match stream.read(&mut buf) {
-            Ok(n) if n > 0 => {}
-            _ => break,
-        }
-    }
-    let _ = stream.write_all(BUSY);
-    let _ = stream.shutdown(std::net::Shutdown::Write);
 }
 
 struct Request {
@@ -1010,21 +994,7 @@ fn read_request(
         headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         raw_headers.push((k.to_string(), v.trim().to_string()));
     }
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let query = query
-        .split('&')
-        .filter(|p| !p.is_empty())
-        .map(|p| {
-            let (k, v) = p.split_once('=').unwrap_or((p, ""));
-            (pct_decode(k, true), pct_decode(v, true))
-        })
-        .collect();
-    let path: Vec<String> = path
-        .trim_matches('/')
-        .split('/')
-        .filter(|s| !s.is_empty())
-        .map(|s| pct_decode(s, false))
-        .collect();
+    let (path, query) = parse_target(target);
     let mut body = Vec::new();
     let mut streamed = None;
     if tunnel_host(headers.get("host").map(String::as_str)) {
@@ -1055,6 +1025,26 @@ fn read_request(
         body,
         streamed,
     }))
+}
+
+/// A request target's path segments and query parameters, decoded.
+fn parse_target(target: &str) -> (Vec<String>, HashMap<String, String>) {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let query = query
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (k, v) = p.split_once('=').unwrap_or((p, ""));
+            (pct_decode(k, true), pct_decode(v, true))
+        })
+        .collect();
+    let path = path
+        .trim_matches('/')
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(|s| pct_decode(s, false))
+        .collect();
+    (path, query)
 }
 
 /// Body size limit of a request: only authorized uploads may be large.
@@ -1263,7 +1253,7 @@ fn session_route(st: &State, req: &Request) -> (Response, Option<String>) {
 }
 
 fn write_head(
-    w: &mut TcpStream,
+    w: &mut dyn Write,
     status: u16,
     content_type: &str,
     length: Option<usize>,
@@ -1291,7 +1281,7 @@ fn write_head(
     w.write_all(head.as_bytes())
 }
 
-fn write_response(w: &mut TcpStream, r: &Response, cors: Option<&str>) -> std::io::Result<()> {
+fn write_response(w: &mut dyn Write, r: &Response, cors: Option<&str>) -> std::io::Result<()> {
     write_head(
         w,
         r.status,
@@ -1474,7 +1464,7 @@ fn login_route(st: &State, req: &Request) -> (u16, String, String) {
     }
 }
 
-fn write_page(w: &mut TcpStream, status: u16, html: &str, extra: &str) -> std::io::Result<()> {
+fn write_page(w: &mut dyn Write, status: u16, html: &str, extra: &str) -> std::io::Result<()> {
     write_head(
         w,
         status,
@@ -1490,7 +1480,7 @@ fn write_page(w: &mut TcpStream, status: u16, html: &str, extra: &str) -> std::i
 /// Writes the form page's answer (`form_page.rs`): a file under the page's
 /// policy, or the redirect from `/form` to `/form/`.
 fn form_page(
-    w: &mut TcpStream,
+    w: &mut dyn Write,
     req: &Request,
     a: crate::form_page::Answer,
     observe: &dyn Fn(u16),
@@ -1556,6 +1546,11 @@ fn token_ok(given: &str, token: Option<&str>) -> bool {
             == 0
 }
 
+/// Serves one connection the pre-tokio way, on its own thread: the
+/// connections [`ingress`] bridges (a tunnel's host, the node's dial-back
+/// and its control WebSocket) until their async ports (store doc
+/// harvis/docs/decisions/axe-tokio-server.md, P3 and P4). One request, then
+/// the connection closes.
 fn handle(st: &State, stream: TcpStream) -> Result<()> {
     let start = Instant::now();
     // Accepted sockets inherit the listener's non-blocking flag on BSD/macOS.
@@ -1579,8 +1574,87 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
             return Ok(write_response(&mut w, &error(status, &msg), None)?);
         }
     };
+    if let Some(HostKind::Tunnel(id)) = st
+        .hosts
+        .as_ref()
+        .filter(|_| st.tunnels_on)
+        .map(|h| h.classify(req.headers.get("host").map(String::as_str)))
+    {
+        let h = st.hosts.as_ref().expect("tunnel host");
+        let observe = |status| {
+            st.metrics
+                .observe(&req.method, crate::metrics::TUNNEL_ROUTE, status, start)
+        };
+        let peer = stream.peer_addr().ok();
+        return tunnel_site(st, h, &mut w, &mut reader, &req, &id, peer, &observe);
+    }
+    if !needs_connection(st, &req) {
+        return serve(st, &req, &mut reader, &mut w, start);
+    }
+    let observe = |status| {
+        st.metrics
+            .observe(&req.method, crate::metrics::route(&req.path), status, start)
+    };
+    if let [_, _, _, id] = req.path.as_slice() {
+        let id = id.clone();
+        return tunnel_reverse(st, stream, &req, &id, &observe);
+    }
+    if !authorized(st, &req) {
+        observe(401);
+        return Ok(write_response(&mut w, &error(401, "unauthorized"), None)?);
+    }
+    let r = connect_dispatcher(st, stream, &req, start);
+    if let Err(e) = &r {
+        axe_core::warn!("axe server: dispatcher connection ended: {e:#}");
+    }
+    r
+}
+
+/// A request that needs the connection itself ([`handle`]): to a tunnel's
+/// host, or on the portal the node's dial-back or its control WebSocket
+/// (other hosts answer those paths 404 in [`serve`], as before). [`ingress`]
+/// hands such a connection over whole when it starts with one, and answers
+/// 421 when one comes later on a connection it serves.
+fn needs_connection(st: &State, req: &Request) -> bool {
+    let kind = st
+        .hosts
+        .as_ref()
+        .map(|h| h.classify(req.headers.get("host").map(String::as_str)));
+    if st.tunnels_on && matches!(kind, Some(HostKind::Tunnel(_))) {
+        return true;
+    }
+    let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
+    matches!(kind, None | Some(HostKind::Portal))
+        && req.method != "OPTIONS"
+        && matches!(
+            path.as_slice(),
+            ["api", "dispatcher", "connect"] | ["api", "dispatcher", "tunnel", _]
+        )
+}
+
+/// Answers one request read by [`handle`] or [`ingress`]: the response
+/// goes to `w`, and a streamed upload's body comes from `body`. Requests
+/// that [`needs_connection`] are not served here.
+fn serve(
+    st: &State,
+    req: &Request,
+    body: &mut dyn Read,
+    w: &mut dyn Write,
+    start: Instant,
+) -> Result<()> {
     let metric_route = crate::metrics::route(&req.path);
     let observe = |status| st.metrics.observe(&req.method, metric_route, status, start);
+    if needs_connection(st, req) {
+        observe(421);
+        return Ok(write_response(
+            w,
+            &error(
+                421,
+                "this request must start its own connection (a tunnel host, or the node's link)",
+            ),
+            None,
+        )?);
+    }
     // HEAD answers a link with GET's headers (media players probe with it).
     let is_link =
         matches!(req.method.as_str(), "GET" | "HEAD") && req.path.first().is_some_and(|p| p == "b");
@@ -1594,16 +1668,9 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         Some(h) => match h.classify(host) {
             HostKind::Portal => false,
             HostKind::Blob => true,
-            // A tunnel host is a site of its own: the hand-off and, from
-            // Milestone 3, the tunnelled app. Tunnels off: an unknown host.
-            HostKind::Tunnel(id) if st.tunnels_on => {
-                let observe = |status| {
-                    st.metrics
-                        .observe(&req.method, crate::metrics::TUNNEL_ROUTE, status, start)
-                };
-                let peer = stream.peer_addr().ok();
-                return tunnel_site(st, h, &mut w, &mut reader, &req, &id, peer, &observe);
-            }
+            // A tunnel host is a site of its own ([`handle`]: the hand-off
+            // and the tunnelled app). Tunnels off: an unknown host.
+            HostKind::Tunnel(_) if st.tunnels_on => unreachable!("needs_connection"),
             HostKind::Tunnel(_) | HostKind::Unknown
                 if matches!(req.method.as_str(), "GET" | "HEAD") && probe_path(st, &req.path) =>
             {
@@ -1611,7 +1678,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
             }
             HostKind::Tunnel(_) | HostKind::Unknown => {
                 observe(404);
-                return Ok(write_response(&mut w, &error(404, "unknown host"), None)?);
+                return Ok(write_response(w, &error(404, "unknown host"), None)?);
             }
         },
     };
@@ -1620,11 +1687,11 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     // cookie.
     if blob_site {
         if is_link {
-            return blob_link_get(st, &mut w, &req, &observe);
+            return blob_link_get(st, w, &req, &observe);
         }
         observe(404);
         return Ok(write_response(
-            &mut w,
+            w,
             &error(404, "this host serves only signed blob links"),
             None,
         )?);
@@ -1633,7 +1700,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     if req.path == ["metrics"] && !st.cfg.metrics.enabled {
         observe(404);
         return Ok(write_response(
-            &mut w,
+            w,
             &error(404, "metrics are off ([metrics] enabled = false)"),
             None,
         )?);
@@ -1647,7 +1714,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         observe(204);
         // CORS is GET-only: preflights never allow writes from browsers.
         write_head(
-            &mut w,
+            w,
             204,
             "text/plain",
             Some(0),
@@ -1665,7 +1732,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         if let Some(site) = st.hosts.as_ref().map(Hosts::blob_url) {
             observe(302);
             write_head(
-                &mut w,
+                w,
                 302,
                 "text/plain",
                 Some(0),
@@ -1674,29 +1741,12 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
             )?;
             return Ok(w.flush()?);
         }
-        return blob_link_get(st, &mut w, &req, &observe);
-    }
-    if let [api, dispatcher, kind, id] = req.path.as_slice() {
-        if api == "api" && dispatcher == "dispatcher" && kind == "tunnel" {
-            let id = id.clone();
-            return tunnel_reverse(st, stream, &req, &id, &observe);
-        }
-    }
-    if req.path == ["api", "dispatcher", "connect"] {
-        if !authorized(st, &req) {
-            observe(401);
-            return Ok(write_response(&mut w, &error(401, "unauthorized"), None)?);
-        }
-        let r = connect_dispatcher(st, stream, &req, start);
-        if let Err(e) = &r {
-            axe_core::warn!("axe server: dispatcher connection ended: {e:#}");
-        }
-        return r;
+        return blob_link_get(st, w, &req, &observe);
     }
     if req.path == ["api", "backup"] && req.method == "POST" {
-        if !authorized(st, &req) {
+        if !authorized(st, req) {
             observe(401);
-            return Ok(write_response(&mut w, &error(401, "unauthorized"), None)?);
+            return Ok(write_response(w, &error(401, "unauthorized"), None)?);
         }
         // Staged next to the database, never in the temp dir: that is often a
         // small tmpfs or under a per-user quota, and a write refused there
@@ -1717,14 +1767,14 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
             Ok((mut file, len)) => {
                 observe(200);
                 let sent = write_head(
-                    &mut w,
+                    w,
                     200,
                     "application/octet-stream",
                     Some(len as usize),
                     None,
                     "",
                 )
-                .and_then(|()| std::io::copy(&mut file, &mut w))
+                .and_then(|()| std::io::copy(&mut file, w))
                 .and_then(|_| w.flush());
                 if let Err(e) = &sent {
                     axe_core::warn!("axe server: backup: sending the snapshot: {e}");
@@ -1735,7 +1785,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
                 axe_core::warn!("axe server: backup failed: {e:#}");
                 observe(500);
                 let r = error(500, &format!("backup failed: {e:#}"));
-                Ok(write_response(&mut w, &r, None)?)
+                Ok(write_response(w, &r, None)?)
             }
         };
         let _ = std::fs::remove_file(path);
@@ -1748,10 +1798,10 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         )
         && req.path.len() == 2
     {
-        let (r, cookie) = session_route(st, &req);
+        let (r, cookie) = session_route(st, req);
         observe(r.status);
         write_head(
-            &mut w,
+            w,
             r.status,
             "application/json",
             Some(r.body.len()),
@@ -1764,12 +1814,12 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         return Ok(w.flush()?);
     }
     if req.path == ["login"] {
-        let (status, page, extra) = login_route(st, &req);
+        let (status, page, extra) = login_route(st, req);
         observe(status);
-        return Ok(write_page(&mut w, status, &page, &extra)?);
+        return Ok(write_page(w, status, &page, &extra)?);
     }
     if req.path == ["tunnel", "auth"] {
-        let (status, extra) = tunnel_auth_route(st, &req);
+        let (status, extra) = tunnel_auth_route(st, req);
         observe(status);
         let body = if status >= 400 {
             error(
@@ -1785,7 +1835,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
             Vec::new()
         };
         write_head(
-            &mut w,
+            w,
             status,
             "application/json",
             Some(body.len()),
@@ -1800,7 +1850,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     if matches!(req.method.as_str(), "GET" | "HEAD") {
         let target = req.target.split('?').next().unwrap_or("");
         if let Some(a) = crate::form_page::answer(target) {
-            return form_page(&mut w, &req, a, &observe);
+            return form_page(w, &req, a, &observe);
         }
     }
     if req.path == ["doc"] && matches!(req.method.as_str(), "GET" | "HEAD") {
@@ -1808,7 +1858,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         observe(308);
         let to = doc_redirect(&req.target);
         write_head(
-            &mut w,
+            w,
             308,
             "text/plain",
             Some(0),
@@ -1818,32 +1868,32 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         return Ok(w.flush()?);
     }
     let read = req.method == "GET";
-    if !allowed(st, &req) {
+    if !allowed(st, req) {
         observe(401);
         if read && is_page(&req.path) {
             // Signing in from here comes back to this page.
             return Ok(write_page(
-                &mut w,
+                w,
                 401,
                 &crate::login::page("", &req.target),
                 "",
             )?);
         }
-        return Ok(write_response(&mut w, &error(401, "unauthorized"), None)?);
+        return Ok(write_response(w, &error(401, "unauthorized"), None)?);
     }
     if let Some(r) = protocol_gate(st.min_protocol, &req) {
         observe(r.status);
-        return Ok(write_response(&mut w, &r, None)?);
+        return Ok(write_response(w, &r, None)?);
     }
     if req.path.first().is_some_and(|p| p == "api") && req.path.get(1).is_some_and(|p| p == "blobs")
     {
-        return blob_api(st, &mut w, &mut reader, &req, &observe);
+        return blob_api(st, w, body, &req, &observe);
     }
     if read && req.path.len() >= 6 && private_read(&req.path) && req.path[4] == "file" {
-        return tg_file(st, &mut w, &req, &observe);
+        return tg_file(st, w, &req, &observe);
     }
     if read && req.path == ["api", "docs", "file"] && req.query("download").is_some() {
-        return doc_download(st, &mut w, &req, &observe);
+        return doc_download(st, w, &req, &observe);
     }
     if read && req.path == ["metrics"] {
         let mut body = st.metrics.render(
@@ -1853,7 +1903,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         body.push_str(&crate::metrics::Metrics::render_threads());
         observe(200);
         write_head(
-            &mut w,
+            w,
             200,
             "text/plain; version=0.0.4; charset=utf-8",
             Some(body.len()),
@@ -1866,7 +1916,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     if read && crate::web::is_ui_path(&req.path) {
         if let Some((mime, body)) = crate::web::asset(&req.path) {
             observe(200);
-            write_head(&mut w, 200, mime, Some(body.len()), None, "")?;
+            write_head(w, 200, mime, Some(body.len()), None, "")?;
             w.write_all(&body)?;
             return Ok(w.flush()?);
         }
@@ -1874,7 +1924,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
             let body = crate::web::NOT_BUILT;
             observe(404);
             write_head(
-                &mut w,
+                w,
                 404,
                 "text/plain; charset=utf-8",
                 Some(body.len()),
@@ -1887,7 +1937,7 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
     }
     if read && req.path == ["api", "stream"] {
         observe(200);
-        return Ok(stream_events(st, &mut w, cors)?);
+        return Ok(stream_events(st, w, cors)?);
     }
     // A login code is never stored: a retried mint just mints another one.
     let request_id = req
@@ -1895,18 +1945,36 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         .get(REQUEST_ID_HEADER)
         .filter(|_| !read && req.path != ["api", "login-links"]);
     let resp = match request_id {
-        Some(id) => replayable(st, &req, id),
-        None => route(st, &req).unwrap_or_else(|e| error_response(&e)),
+        Some(id) => replayable(st, req, id),
+        None if read => read_route(st, req),
+        None => route(st, req).unwrap_or_else(|e| error_response(&e)),
     };
     observe(resp.status);
-    if !read && resp.status < 300 && !read_only_operation(&req) {
-        st.notifier.bump(&write_topics(st, &req));
+    if !read && resp.status < 300 && !read_only_operation(req) {
+        st.notifier.bump(&write_topics(st, req));
     }
     Ok(write_response(
-        &mut w,
+        w,
         &resp,
         if read { cors } else { None },
     )?)
+}
+
+/// A GET's [`route`] on a read-only connection ([`reading`]), so it never
+/// waits for a write. One that turns out to write fails there before
+/// anything commits, and runs again on the writer.
+fn read_route(st: &State, req: &Request) -> Response {
+    match reading(|| route(st, req)) {
+        Ok(r) => r,
+        Err(e) if db::is_read_only_error(&e) => {
+            axe_core::warn!(
+                "axe server: GET {} wrote to the database; served on the writer",
+                crate::metrics::route(&req.path)
+            );
+            route(st, req).unwrap_or_else(|e| error_response(&e))
+        }
+        Err(e) => error_response(&e),
+    }
 }
 
 /// Header a retrying client sets on writes; the same id on every attempt.
@@ -2057,7 +2125,7 @@ fn byte_range(header: Option<&str>, size: u64) -> ByteRange {
 /// range (206, or 416 past the end) or the whole body (200), and only the
 /// head for HEAD. Returns the status.
 fn send_blob(
-    w: &mut TcpStream,
+    w: &mut dyn Write,
     req: &Request,
     meta: &blob::Meta,
     mut body: Box<dyn Read + Send>,
@@ -2113,8 +2181,8 @@ fn send_blob(
 /// and link signing.
 fn blob_api(
     st: &State,
-    w: &mut TcpStream,
-    reader: &mut BufReader<&TcpStream>,
+    w: &mut dyn Write,
+    reader: &mut dyn Read,
     req: &Request,
     observe: &dyn Fn(u16),
 ) -> Result<()> {
@@ -2269,7 +2337,7 @@ fn file_name_param(n: &str) -> String {
 /// bytes as a file named after its last path segment (the portal's Export,
 /// task 2853), with the same read rights as the JSON read. A folder has no
 /// single file to export.
-fn doc_download(st: &State, w: &mut TcpStream, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
+fn doc_download(st: &State, w: &mut dyn Write, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let result = (|| -> Result<doc::Got> {
         let docs = &st.docs;
         let path = req
@@ -2326,7 +2394,7 @@ fn doc_download(st: &State, w: &mut TcpStream, req: &Request, observe: &dyn Fn(u
 /// as anyone holding the link can.
 fn blob_link_get(
     st: &State,
-    w: &mut TcpStream,
+    w: &mut dyn Write,
     req: &Request,
     observe: &dyn Fn(u16),
 ) -> Result<()> {
@@ -2418,7 +2486,7 @@ fn blob_error(e: &anyhow::Error) -> Response {
     r
 }
 
-fn tg_file(st: &State, w: &mut TcpStream, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
+fn tg_file(st: &State, w: &mut dyn Write, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let result = (|| -> Result<(String, String, Vec<u8>)> {
         let gw = st
             .telegram
@@ -2468,7 +2536,7 @@ fn tg_file(st: &State, w: &mut TcpStream, req: &Request, observe: &dyn Fn(u16)) 
 
 /// Server-sent events: a `change` event (data `{"seq":N}`) on every committed
 /// task, event, or run change; clients refetch what they display.
-fn stream_events(st: &State, w: &mut TcpStream, cors: Option<&str>) -> std::io::Result<()> {
+fn stream_events(st: &State, w: &mut dyn Write, cors: Option<&str>) -> std::io::Result<()> {
     write_head(w, 200, "text/event-stream", None, cors, "")?;
     let mut seen = st.notifier.current();
     write!(
