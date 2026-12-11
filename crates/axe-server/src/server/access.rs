@@ -559,6 +559,8 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "setup", ..] => "setup.rw",
         // Membership is checked per chat (`messaging`).
         ["api", "chats", ..] => "chat.member",
+        // Preview cards of chat refs; a chat ref resolves per membership.
+        ["api", "refs"] => "chat.member",
         ["api", "owner", "identities", ..] => "owner.identity",
         ["api", "usage", "ingest"] => "usage.rw",
         ["api", "backup"] => "backup",

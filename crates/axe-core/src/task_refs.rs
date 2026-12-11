@@ -39,7 +39,7 @@ pub struct Cited {
     pub docs: BTreeSet<String>,
 }
 
-fn decode(s: &str) -> String {
+pub(crate) fn decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -61,11 +61,11 @@ fn decode(s: &str) -> String {
 }
 
 /// `s` up to the first of `stops`.
-fn until<'a>(s: &'a str, stops: &[char]) -> &'a str {
+pub(crate) fn until<'a>(s: &'a str, stops: &[char]) -> &'a str {
     s.split(|c| stops.contains(&c)).next().unwrap_or("")
 }
 
-fn number(s: &str) -> Option<i64> {
+pub(crate) fn number(s: &str) -> Option<i64> {
     let d: &str = until(s, &['/', '?', '#', '-']);
     (!d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
         .then(|| d.parse().ok())
@@ -93,13 +93,19 @@ fn numbers(s: &str) -> Vec<i64> {
     }
 }
 
+/// The words of `text` refs are read from: split at whitespace, quotes,
+/// brackets, `,`, `|` and `*`, trailing `.:;!?` dropped. Also what
+/// [`crate::refs::cited`] reads.
+pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|ch: char| ch.is_whitespace() || "`\"'()[]<>{},|*".contains(ch))
+        .map(|w| w.trim_end_matches(['.', ':', ';', '!', '?']))
+        .filter(|w| !w.is_empty())
+}
+
 /// The refs `text` cites (rules in the module doc).
 pub fn cited(text: &str) -> Cited {
     let mut c = Cited::default();
-    let words = text
-        .split(|ch: char| ch.is_whitespace() || "`\"'()[]<>{},|*".contains(ch))
-        .map(|w| w.trim_end_matches(['.', ':', ';', '!', '?']))
-        .filter(|w| !w.is_empty());
+    let words = words(text);
     let mut after_task = false;
     let mut not_task = false;
     for w in words {

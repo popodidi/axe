@@ -35,6 +35,10 @@ pub struct SendOpts {
     pub rows: Vec<usize>,
     #[serde(default)]
     pub silent: bool,
+    /// Typed refs (`task:3089`, `doc:PATH`; `refs::parse`) the server
+    /// appends to the text as links, one line each (`refs::with_links`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
     /// The escalated task this card stands for: the card is its pinned
     /// inbox item and closes when the task leaves escalated. Needs buttons.
     #[serde(default, skip_serializing_if = "Option::is_none")]

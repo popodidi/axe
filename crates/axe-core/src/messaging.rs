@@ -399,7 +399,8 @@ pub struct Post {
     pub text: String,
     #[serde(default)]
     pub reply_to: Option<i64>,
-    /// Typed references (`task:3089`, `doc:PATH`, ...).
+    /// Typed references (`task:3089`, `doc:PATH`, ...; `refs::parse`),
+    /// stored before the ones the text cites (`refs::collect`).
     #[serde(default)]
     pub refs: Vec<String>,
     #[serde(default)]
@@ -1059,6 +1060,7 @@ pub fn post(
         bail!("text is over {TEXT_CAP} bytes");
     }
     check_buttons(&p.buttons)?;
+    let refs = crate::refs::collect(&p.text, &p.refs)?;
     let from_bot = bot_name(who).is_some();
     if from_bot {
         check_rate(&tx, who, now_ms)?;
@@ -1147,7 +1149,7 @@ pub fn post(
             chat,
             who,
             p.text,
-            json!(p.refs).to_string(),
+            json!(refs).to_string(),
             json!(p.attachments).to_string(),
             p.reply_to,
             cause,
@@ -1521,9 +1523,19 @@ pub fn change(
         if t.trim().is_empty() || t.len() > TEXT_CAP {
             bail!("text: 1 to {TEXT_CAP} bytes");
         }
+        // The refs only given explicitly stay (one also cited by the old
+        // text counts as the text's); the text's are read again.
+        let cited = crate::refs::cited(&m.text);
+        let explicit: Vec<String> = crate::refs::stored(&m.refs)
+            .into_iter()
+            .filter(|r| !cited.contains(r))
+            .map(|r| r.to_string())
+            .collect();
+        let refs = crate::refs::collect(t, &explicit)?;
         tx.execute(
-            "UPDATE chat_messages SET text=?2, flags=json_set(flags,'$.edited_at',?3) WHERE id=?1",
-            params![id, t, ts(now)],
+            "UPDATE chat_messages SET text=?2, refs=?4, flags=json_set(flags,'$.edited_at',?3)
+             WHERE id=?1",
+            params![id, t, ts(now), json!(refs).to_string()],
         )?;
     }
     if let Some(b) = &e.buttons {
@@ -1558,7 +1570,7 @@ pub fn change(
     }
     if e.delete {
         tx.execute(
-            "UPDATE chat_messages SET text='', attachments='[]',
+            "UPDATE chat_messages SET text='', attachments='[]', refs='[]',
                flags=json_set(json_remove(flags,'$.buttons'),'$.deleted',json('true'),'$.deleted_at',?2)
              WHERE id=?1",
             params![id, ts(now)],

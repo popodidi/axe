@@ -84,6 +84,29 @@ the `axe bot access allow` that fixes it. Each bot run's instructions are built 
 `axe chat` reference in a chat, Telegram's in a Telegram chat, and one line
 pointing at the other channel when the bot has it.
 
+## Refs
+
+A message's `refs` are typed references to axe primitives: `task:N`,
+`doc:PATH`, `blob:SHA`, `service:NAME`, `tunnel:ID`, `goal:N` (or its name),
+`bot:NAME` and `chat:ID`. They come from `--ref` (checked; a bad one is
+refused) and from the text: `kind:id` words and portal or blob links
+(`/tasks/N`, `/d/PATH`, `/b/SHA`, ...). A bare `#N` or path is not a ref.
+Each is stored once as `{"kind": "task", "id": "3089"}`, at most 32 per
+message; an edit reads the text's refs again. A bot's wake line lists them,
+`(refs: task:3089 doc:a/b.md)`, without inlining what they hold.
+`axe tg send --ref task:3089` sends a ref to Telegram as a link line after
+the text (plain with no `[server] domain`). Rules are in
+`crates/axe-core/src/refs.rs`.
+
+`GET /api/refs?ids=task:3089,doc:a/b.md,...` resolves up to 100 refs in one
+call for preview cards: per distinct ref, `found`, its portal `url` and its
+kind's fields (a task's `title`, `state`, `owner`; a doc's `title`,
+`description`; a blob's `name`, `size`; a service's `state`; a tunnel's
+`address`, `expires_at`; a goal's `objective`; a bot's `state`,
+`active_contexts`; a chat's `title`, `members`), or `found: false` with an
+`error`. A chat resolves only for its members and the owner. It is served
+with `[experimental] axe_chat` off too.
+
 ## API
 
 `GET/POST /api/chats` (`?bot=`, `?archived=1`), `GET/PATCH /api/chats/<id>`
