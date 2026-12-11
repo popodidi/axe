@@ -1503,7 +1503,6 @@ fn send_sealed(
     let from = sealed_from();
     let (h, text) =
         crate::sealed::seal_message(&key, &from, purpose, payload, ttl, crate::remote::epoch())?;
-    let link = crate::sealed::message_link(cfg.forms.page(), &text);
     let note = format!(
         "Sealed message from {from}: {purpose}\nOpen it with Face ID or your passphrase before {}.",
         h.expires
@@ -1511,7 +1510,8 @@ fn send_sealed(
     let sent: Value = c.send(
         "POST",
         &format!("/api/bots/{bot}/tg/send-sealed"),
-        json!({"text": note, "link": link}),
+        // The server makes the link to its form page (`[forms] page`).
+        json!({"text": note, "message": text}),
     )?;
     Ok(json!({"id": h.id, "expires": h.expires, "telegram": sent}))
 }

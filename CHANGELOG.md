@@ -4,6 +4,10 @@ User-facing changes per release, newest first. Each `## vX.Y.Z` section is
 written in the release's version-bump pull request and opens that release's
 GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
+## Unreleased
+
+- Behaviour change: the sealed form page moved into this repository (`crates/axe-server/form`) and is hosted by axe. New `[forms] page`: `auto` (default) opens the server's own copy at `<portal>/form/` when `[server] scheme = "https"`, else the public copy at `https://popodidi.github.io/axe/form/` (published from `main`); `instance` and `public` pick one, and `page_url` stays the explicit override (setting both is refused; `instance` without an HTTPS or loopback domain fails at start). Links already sent to `popodidi.github.io/sealed-form` keep working. `POST /api/bots/<name>/tg/send-sealed` now takes the sealed `message` instead of a `link` and builds the link to the server's page, so `axe form send` and `axe web login-link --tg` need a server from this release.
+
 ## v0.11.0
 
 - Migration: the database moves from schema v35 to v38; the server upgrades it in place on first open. v36 gives every task without an owner one from its `created` event (data only), v37 adds two indexes and v38 adds node network columns and the `node_net_rollups` table. The first pass after upgrading also deletes replay-cache (`dispatch_ops`) rows older than 1 h, on a long-running server most of the database file: back up first (`axe backup`) and run `VACUUM` afterwards to give the space back.

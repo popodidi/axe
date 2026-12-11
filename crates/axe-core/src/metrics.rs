@@ -153,6 +153,8 @@ pub fn route(path: &[String]) -> &'static str {
         [] | ["_next", ..] => "/ui",
         [file] if file.ends_with(".html") || file.ends_with(".txt") => "/ui",
         ["metrics"] => "/metrics",
+        // The sealed form page (`axe_server::form_page`).
+        ["form", ..] => "/form",
         ["api", "tasks"] => "/api/tasks",
         ["api", "tasks", _] => "/api/tasks/:id",
         ["api", "tasks", _, "events" | "notes" | "artifacts" | "deps" | "approve" | "abort" | "protect" | "routine"

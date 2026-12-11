@@ -6590,7 +6590,7 @@ fn sealed_messages_reach_the_owner_as_ciphertext_only() {
     assert_eq!(button["text"], "Open sealed message");
     let link = button["web_app"]["url"].as_str().unwrap();
     let text = link
-        .strip_prefix(&format!("{}#m=", axe::config::DEFAULT_FORM_PAGE))
+        .strip_prefix(&format!("{}#m=", axe::config::PUBLIC_FORM_PAGE))
         .unwrap();
     // The page's view: the passphrase-derived key opens it.
     let page_key = axe::sealed::ReplyKey::derive(
@@ -6684,11 +6684,17 @@ fn sealed_messages_reach_the_owner_as_ciphertext_only() {
         }
     }
 
-    // The relay takes only form page message links.
-    let bad = ureq::post(&format!("{}/api/bots/cos/tg/send-sealed", rig.srv().url))
-        .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"text": "x", "link": "https://evil.example/#m=x"}));
-    assert!(matches!(bad, Err(ureq::Error::Status(400, _))));
+    // The relay takes only a sealed message and makes the form page link
+    // itself: no other link, no fragment of its own.
+    for message in ["", "https://evil.example/#m=x", "a.b#f=c", "a b"] {
+        let bad = ureq::post(&format!("{}/api/bots/cos/tg/send-sealed", rig.srv().url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .send_json(json!({"text": "x", "message": message}));
+        assert!(
+            matches!(bad, Err(ureq::Error::Status(400, _))),
+            "{message:?}"
+        );
+    }
 }
 
 #[test]

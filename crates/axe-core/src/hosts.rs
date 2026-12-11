@@ -112,6 +112,12 @@ impl Hosts {
         }
     }
 
+    /// Whether `D` is a loopback host (`localhost`, `127.0.0.1`, `::1`):
+    /// a browser treats it as a secure context even over `http`.
+    pub fn loopback(&self) -> bool {
+        is_loopback(&self.host)
+    }
+
     /// The bare host of `D` (no port).
     pub fn host(&self) -> &str {
         &self.host

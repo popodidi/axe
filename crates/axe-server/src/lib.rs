@@ -13,6 +13,7 @@ use axe_core::{
 };
 use axe_telegram::telegram;
 
+pub mod form_page;
 pub mod login;
 pub mod server;
 pub mod web;

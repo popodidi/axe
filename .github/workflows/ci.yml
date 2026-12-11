@@ -3,7 +3,8 @@ name: ci
 # Pull requests run the fast checks: fmt, clippy and tests without the built
 # dashboard (tests/embed_ui.rs checks `/` says the portal is not built), which include tests/doc_commands.rs: every `axe ...` command in README.md
 # and docs/user/ parses against the CLI), the TS types test, the docs link
-# check, and the web job when the dashboard changed (scripts/ci_scope.py).
+# check, the form page's unit tests, and the web job when the dashboard
+# changed (scripts/ci_scope.py).
 # release.yml calls this workflow with `full: true` on a v* tag (and on a
 # release-dry-run/* branch push): that builds the dashboard (web/out) before
 # the Rust checks, so they run on the embedded dashboard as releases ship it,
@@ -106,6 +107,23 @@ jobs:
       # version bump without release notes fails here, not at the tag.
       - name: Release notes
         run: python3 scripts/release_notes.py
+
+  form-page:
+    # Same-repository branches only: fork pull requests get no CI.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      # The sealed form page (crates/axe-server/form) with WebCrypto,
+      # including the sealed message vector sealed.rs opens too.
+      - name: Form page unit tests
+        run: node crates/axe-server/form/test/unit.mjs
 
   web:
     # Same-repository branches only: fork pull requests get no CI.

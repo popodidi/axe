@@ -91,6 +91,8 @@ struct State {
     blobs: blob::Store,
     /// `[server] domain`'s host model; `None`: every host is the portal.
     hosts: Option<Hosts>,
+    /// The form page every form link opens (`[forms] page`, `page_url`).
+    form_page: String,
     /// The doc store (startup fails when it cannot open, like the blob store).
     docs: doc::Store,
     /// Blob references for the store views, cached by doc commit and event.
@@ -172,7 +174,7 @@ impl crate::core::Axe for State {
             chat,
         };
         let open = self.forms.claim_close(form, &at)?;
-        Some(form::buttons(&open, self.cfg.forms.page()))
+        Some(form::buttons(&open, &self.form_page))
     }
     fn runtime_login(
         &self,
@@ -610,6 +612,8 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         cfg.server.domain = Some(format!("localhost:{}", local.port()));
     }
     let hosts = cfg.server.hosts()?;
+    let form_page = cfg.forms.page_for(hosts.as_ref())?;
+    axe_core::info!("axe server: form links open {form_page}");
     if let Some(w) = cfg
         .server
         .domain
@@ -660,6 +664,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         ))),
         blobs,
         hosts,
+        form_page,
         docs,
         refs: crate::blob_refs::Cache::default(),
         forms: form::Forms::open(forms_path, remote::epoch()),
@@ -1482,6 +1487,48 @@ fn write_page(w: &mut TcpStream, status: u16, html: &str, extra: &str) -> std::i
     w.flush()
 }
 
+/// Writes the form page's answer (`form_page.rs`): a file under the page's
+/// policy, or the redirect from `/form` to `/form/`.
+fn form_page(
+    w: &mut TcpStream,
+    req: &Request,
+    a: crate::form_page::Answer,
+    observe: &dyn Fn(u16),
+) -> Result<()> {
+    use crate::form_page::{Answer, CSP};
+    match a {
+        Answer::Slash => {
+            observe(308);
+            write_head(
+                w,
+                308,
+                "text/plain",
+                Some(0),
+                None,
+                &format!("Location: {}\r\n", axe_core::config::FORM_PATH),
+            )?;
+        }
+        Answer::File(mime, body) => {
+            observe(200);
+            write_head(
+                w,
+                200,
+                mime,
+                Some(body.len()),
+                None,
+                &format!(
+                    "Content-Security-Policy: {CSP}\r\nX-Content-Type-Options: nosniff\r\n\
+                     Referrer-Policy: no-referrer\r\n"
+                ),
+            )?;
+            if req.method == "GET" {
+                w.write_all(body)?;
+            }
+        }
+    }
+    Ok(w.flush()?)
+}
+
 /// The request carries the server token (always true without a token).
 fn bearer_ok(headers: &HashMap<String, String>, token: Option<&str>) -> bool {
     let Some(token) = token else {
@@ -1747,6 +1794,14 @@ fn handle(st: &State, stream: TcpStream) -> Result<()> {
         )?;
         w.write_all(&body)?;
         return Ok(w.flush()?);
+    }
+    // The sealed form page: public (the owner opens it from Telegram, signed
+    // out), static, and under its own policy (`form_page.rs`).
+    if matches!(req.method.as_str(), "GET" | "HEAD") {
+        let target = req.target.split('?').next().unwrap_or("");
+        if let Some(a) = crate::form_page::answer(target) {
+            return form_page(&mut w, &req, a, &observe);
+        }
     }
     if req.path == ["doc"] && matches!(req.method.as_str(), "GET" | "HEAD") {
         // The old doc link, `/doc?path=P&...`, is `/d/P?...` forever.
@@ -3716,7 +3771,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 }
             };
             let l = runtime_login(st, via, name, &b.method, b.provider.as_deref())?;
-            let page = st.cfg.forms.page();
+            let page = &st.form_page;
             let mut out = json!({"runtime": name, "text": l.text});
             if let LoginVia::Web = via {
                 out["via"] = json!("web");
@@ -5853,20 +5908,26 @@ fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Respo
             #[derive(Deserialize)]
             struct Sealed {
                 text: String,
-                link: String,
+                message: String,
             }
             let b: Sealed = req.json()?;
-            // Only a link to the form page's message mode: the button opens
-            // nothing else, and the link carries only ciphertext.
-            let prefix = format!("{}#m=", st.cfg.forms.page());
-            if !b.link.starts_with(&prefix) || b.link.len() > SEALED_LINK_MAX {
+            // The button opens only the form page's message mode, and the
+            // link carries only the ciphertext (`sealed::seal_message`).
+            let link = crate::sealed::message_link(&st.form_page, &b.message);
+            let sealed_chars = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.');
+            if b.message.is_empty()
+                || !b.message.bytes().all(sealed_chars)
+                || link.len() > SEALED_LINK_MAX
+            {
                 return Err(HttpError(
                     400,
-                    format!("a sealed message link is {prefix}<message>, at most {SEALED_LINK_MAX} bytes"),
+                    format!(
+                        "message: a sealed message (base64url and '.'), its link at most {SEALED_LINK_MAX} bytes"
+                    ),
                 )
                 .into());
             }
-            ok(200, &gw.send_sealed(st, name, &b.text, &b.link)?)
+            ok(200, &gw.send_sealed(st, name, &b.text, &link)?)
         }
         "send-file" => {
             let num = |k: &str| -> Result<Option<i64>> {
@@ -6207,7 +6268,7 @@ fn form_loop(st: &State) {
             }
         }
         for (f, open) in st.forms.take_closing(remote::epoch()) {
-            let buttons = form::buttons(&open, st.cfg.forms.page());
+            let buttons = form::buttons(&open, &st.form_page);
             form_notify(st, &f, Some(&buttons));
         }
         for _ in 0..50 {
@@ -6242,7 +6303,7 @@ fn form_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         sealed: String,
     }
     let now = remote::epoch();
-    let page = st.cfg.forms.page();
+    let page = &st.form_page;
     match (req.method.as_str(), path) {
         ("POST", ["api", "forms"]) => {
             let b: Ask = req.json()?;
@@ -6658,7 +6719,7 @@ fn form_prompt(st: &State, f: &form::Form, name: &str) -> serde_json::Value {
     let Some(gw) = &st.telegram else {
         return json!({"sent": false, "reason": "telegram is not configured on this server"});
     };
-    let page = st.cfg.forms.page();
+    let page = &st.form_page;
     // The prompt is recorded before it is sent, so a form closing meanwhile
     // keeps this one's button in the keyboard it re-sends.
     let open = |at: &form::Prompt| form::buttons(&st.forms.prompt_at(&f.spec.form, at), page);

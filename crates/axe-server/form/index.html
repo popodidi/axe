@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Sealed form</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <section id="loading"><p class="muted">Checking the form...</p></section>
+  <section id="error" hidden>
+    <h1>Cannot open this form</h1>
+    <p id="error-text"></p>
+  </section>
+  <section id="ask" hidden>
+    <h1 id="purpose"></h1>
+    <p id="from" class="muted"></p>
+    <form id="fields" autocomplete="off" novalidate></form>
+    <p id="ask-error" class="error" role="alert"></p>
+    <button id="seal" class="primary" type="submit" form="fields">Seal and send</button>
+    <dl class="meta">
+      <dt>Dispatcher key</dt><dd><code id="fingerprint"></code></dd>
+      <dt>Expires</dt><dd id="expires"></dd>
+    </dl>
+    <p id="key-note" class="muted"></p>
+    <p class="muted">Your values are encrypted in this browser to the dispatcher's key. This page sends nothing anywhere; only the sealed reply leaves it.</p>
+  </section>
+  <section id="copy" hidden>
+    <h1>Sealed</h1>
+    <p>Paste this reply into the chat that sent you the link, or send the file.</p>
+    <textarea id="sealed" rows="6" readonly spellcheck="false"></textarea>
+    <div class="actions">
+      <button id="copy-button" class="primary" type="button">Copy</button>
+      <a id="download" class="button">Download .sealed file</a>
+    </div>
+  </section>
+  <section id="message" hidden>
+    <h1>Sealed message</h1>
+    <p id="msg-from" class="muted"></p>
+    <div class="actions">
+      <button id="msg-passkey" class="primary" type="button" hidden>Open with Face ID</button>
+      <button id="msg-browser" type="button" hidden>Open in your browser to use Face ID</button>
+    </div>
+    <p id="msg-passkey-note" class="muted"></p>
+    <form id="msg-unlock" autocomplete="off" novalidate>
+      <div class="field">
+        <label for="msg-pass">Passphrase</label>
+        <input id="msg-pass" type="password" autocomplete="off" spellcheck="false" autocapitalize="off">
+      </div>
+      <label class="check"><input id="msg-remember" type="checkbox"> Remember on this device</label>
+    </form>
+    <p id="msg-error" class="error" role="alert"></p>
+    <button id="msg-open" class="primary" type="submit" form="msg-unlock">Open</button>
+    <dl class="meta">
+      <dt>Expires</dt><dd id="msg-expires"></dd>
+    </dl>
+    <p id="msg-note" class="muted"></p>
+    <p class="muted">The message is decrypted in this browser with your passphrase or this device's passkey. This page sends nothing anywhere.</p>
+  </section>
+  <section id="shown" hidden>
+    <h1 id="shown-purpose"></h1>
+    <p id="shown-from" class="muted"></p>
+    <div id="shown-secret" class="actions" hidden>
+      <input id="secret-value" type="password" readonly spellcheck="false">
+      <button id="secret-show" type="button">Show</button>
+      <button id="secret-copy" class="primary" type="button">Copy</button>
+    </div>
+    <div id="shown-link" class="actions" hidden>
+      <a id="link-open" class="button primary" rel="noopener noreferrer" target="_blank">Open link</a>
+      <p class="muted">Works once. Opens in your browser.</p>
+    </div>
+    <div id="shown-file" class="actions" hidden>
+      <a id="file-download" class="button primary">Download</a>
+    </div>
+    <p id="shown-note" class="muted"></p>
+    <div id="enroll" class="actions" hidden>
+      <button id="enroll-button" type="button">Use Face ID next time</button>
+      <p id="enroll-note" class="muted">Saves the key on this device, locked by a passkey (Face ID, Touch ID or the device PIN). The passphrase keeps working.</p>
+    </div>
+  </section>
+  <section id="sent" hidden>
+    <h1>Sent</h1>
+    <p id="sent-text"></p>
+  </section>
+  <p class="device"><button id="forget-device" type="button" hidden>Forget this device</button></p>
+</main>
+</body>
+</html>

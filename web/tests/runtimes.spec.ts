@@ -8,7 +8,7 @@ import { openView } from "./nav";
 // (`"via": "web"`: a sealed form link whose reply is pasted back, or a
 // device link and code), Retry and Remove. Synthetic fixtures only.
 const FORM = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
-const PAGE = "https://popodidi.github.io/sealed-form/";
+const PAGE = "https://popodidi.github.io/axe/form/";
 
 type Rt = Record<string, unknown>;
 const claudeLogins = [

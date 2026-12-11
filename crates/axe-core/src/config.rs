@@ -475,15 +475,37 @@ impl Services {
     }
 }
 
-/// The static sealed form page every form link opens.
-pub const DEFAULT_FORM_PAGE: &str = "https://popodidi.github.io/sealed-form/";
+/// The form page's path on the server's own domain (`[forms] page`
+/// `instance`): `axe server` serves the embedded page there (`form.rs`).
+pub const FORM_PATH: &str = "/form/";
 
-/// `[forms]`: sealed forms. The server uses `page_url`; the node its
-/// key and git credential files.
+/// The public copy of the form page, published from the same source
+/// (`crates/axe-server/form`) to the axe repository's GitHub Pages.
+pub const PUBLIC_FORM_PAGE: &str = "https://popodidi.github.io/axe/form/";
+
+/// `[forms] page`: where form links open the form page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FormPage {
+    /// `instance` when the server's domain is served over HTTPS
+    /// (`[server] scheme = "https"`), else `public`.
+    #[default]
+    Auto,
+    /// The server's own copy, `<portal>/form/`.
+    Instance,
+    /// [`PUBLIC_FORM_PAGE`].
+    Public,
+}
+
+/// `[forms]`: sealed forms. The server resolves the form page from `page`
+/// and `page_url`; the node uses its key and git credential files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Forms {
-    /// The static form page (default [`DEFAULT_FORM_PAGE`]).
+    /// Which form page links open (default `auto`; [`Forms::page_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<FormPage>,
+    /// An explicit form page URL; it replaces `page`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_url: Option<String>,
     /// The node's private key (default `dispatcher.key` next to the
@@ -502,8 +524,40 @@ pub struct Forms {
 }
 
 impl Forms {
-    pub fn page(&self) -> &str {
-        self.page_url.as_deref().unwrap_or(DEFAULT_FORM_PAGE)
+    fn validate(&self) -> Result<()> {
+        if self.page.is_some() && self.page_url.is_some() {
+            bail!("forms.page and forms.page_url: set one (page_url is an explicit page)");
+        }
+        Ok(())
+    }
+
+    /// The form page every form link opens, on a server with the host model
+    /// `hosts` (`[server] domain`): `page_url` when set; else `instance` is
+    /// `<portal>/form/` and `public` is [`PUBLIC_FORM_PAGE`]; `auto` is
+    /// `instance` when the portal is HTTPS, else `public`. The page needs
+    /// WebCrypto, which browsers give only to a secure context (HTTPS, or a
+    /// loopback host), and Telegram opens only HTTPS Mini Apps: an `http`
+    /// domain is not one, so `instance` there is an error.
+    pub fn page_for(&self, hosts: Option<&crate::hosts::Hosts>) -> Result<String> {
+        if let Some(url) = &self.page_url {
+            return Ok(url.clone());
+        }
+        let instance = |h: &crate::hosts::Hosts| format!("{}{FORM_PATH}", h.portal_url());
+        match (self.page.unwrap_or_default(), hosts) {
+            (FormPage::Public, _) => Ok(PUBLIC_FORM_PAGE.to_string()),
+            (FormPage::Auto, Some(h)) if h.https() => Ok(instance(h)),
+            (FormPage::Auto, _) => Ok(PUBLIC_FORM_PAGE.to_string()),
+            (FormPage::Instance, None) => {
+                bail!("forms.page = \"instance\" needs server.domain (the page is served on it)")
+            }
+            (FormPage::Instance, Some(h)) if h.https() || h.loopback() => Ok(instance(h)),
+            (FormPage::Instance, Some(h)) => bail!(
+                "forms.page = \"instance\" needs server.scheme = \"https\": browsers give the \
+                 form page its crypto only over HTTPS (or on localhost), so {} cannot seal; \
+                 use \"public\" or serve the domain over HTTPS",
+                instance(h)
+            ),
+        }
     }
     /// `key_file`, else `dispatcher.key` next to the config file.
     pub fn key_path(&self) -> PathBuf {
@@ -525,6 +579,36 @@ impl Forms {
             Some(p) => expand_tilde(p),
             None => beside_config("git-credentials"),
         }
+    }
+}
+
+#[cfg(test)]
+mod form_page_tests {
+    use super::*;
+
+    fn page(forms: &str, server: &str) -> Result<String> {
+        let cfg = Config::parse(&format!("[forms]\n{forms}\n[server]\n{server}\n"))?;
+        cfg.forms.page_for(cfg.server.hosts()?.as_ref())
+    }
+
+    #[test]
+    fn auto_is_the_instance_only_over_https() {
+        let https = "domain = \"axe.example\"\nscheme = \"https\"";
+        assert_eq!(page("", https).unwrap(), "https://axe.example/form/");
+        assert_eq!(page("", "domain = \"axe.hlab\"").unwrap(), PUBLIC_FORM_PAGE);
+        assert_eq!(page("", "").unwrap(), PUBLIC_FORM_PAGE);
+        assert_eq!(page("page = \"public\"", https).unwrap(), PUBLIC_FORM_PAGE);
+        assert_eq!(
+            page("page = \"instance\"", "domain = \"localhost:8790\"").unwrap(),
+            "http://localhost:8790/form/"
+        );
+        let e = page("page = \"instance\"", "domain = \"axe.hlab\"").unwrap_err();
+        assert!(format!("{e:#}").contains("https"), "{e:#}");
+        assert!(page("page = \"instance\"", "").is_err());
+        let url = "page_url = \"https://forms.example/p/\"";
+        assert_eq!(page(url, "").unwrap(), "https://forms.example/p/");
+        assert!(page(&format!("{url}\npage = \"public\""), "").is_err());
+        assert!(page("page = \"lan\"", "").is_err());
     }
 }
 
@@ -1493,6 +1577,7 @@ impl Config {
             s3.validate()?;
         }
         self.server.hosts()?;
+        self.forms.validate()?;
         if self.tunnels.enabled == Some(true) && self.server.domain.is_none() {
             bail!(
                 "tunnels.enabled = true needs server.domain (tunnels live on t-<id>{{host_sep}}<domain>); \

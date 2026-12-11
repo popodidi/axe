@@ -162,7 +162,7 @@ pub struct Check {
 }
 
 /// How a whitespace problem reads: "contains 2 spaces: likely a wrapped
-/// line". The page words it the same (`sealed-form`'s `formatProblem`).
+/// line". The page words it the same (`formatProblem` in `crates/axe-server/form/sealed.js`).
 fn whitespace_problem(s: &str) -> Option<String> {
     let n = s.chars().filter(|c| c.is_whitespace()).count();
     if n == 0 {
@@ -1949,7 +1949,8 @@ mod tests {
         .is_err());
     }
 
-    /// The vector `sealed-form`'s `test/unit.mjs` opens with WebCrypto.
+    /// The vector the form page's `test/unit.mjs` (`crates/axe-server/form`)
+    /// opens with WebCrypto.
     #[test]
     fn sealed_message_cross_vector_opens() {
         let text = include_str!("../tests/fixtures/sealed-message-vector.txt").trim();

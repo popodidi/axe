@@ -17,6 +17,11 @@ use serde_json::{json, Value};
 const DUMMY: &str = "dummy-secret-8c1f0e5a7b";
 
 fn setup() -> (tempfile::TempDir, Server) {
+    setup_with("")
+}
+
+/// [`setup`] with `extra` appended to the config.
+fn setup_with(extra: &str) -> (tempfile::TempDir, Server) {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("ws");
     std::fs::create_dir_all(ws.join("a")).unwrap();
@@ -34,6 +39,7 @@ max_runs = 3
 [agents.run]
 harness = "codex"
 cmd = ["sh", "-c", "printf '%s|%s' \"$AXE_SECRETS_DIR\" \"$DEPLOY_TOKEN\" > {out}"]
+{extra}
 "#,
             ws = ws.display(),
             logs = dir.path().join("logs").display(),
@@ -160,7 +166,8 @@ fn a_sealed_reply_reaches_only_the_requesting_task() {
     assert_eq!(v["state"], "open");
     assert_eq!(v["target"], json!({"kind": "task", "task": task}));
     let link = v["link"].as_str().unwrap();
-    assert!(link.starts_with(axe::config::DEFAULT_FORM_PAGE));
+    // No `[server] domain`: the public page.
+    assert!(link.starts_with(axe::config::PUBLIC_FORM_PAGE), "{link}");
     let s = signed(link);
     let spec = s.decode().unwrap();
     assert_eq!(spec.from, format!("task {task}"));
@@ -268,6 +275,63 @@ fn a_sealed_reply_reaches_only_the_requesting_task() {
             assert!(!contains(&p, DUMMY), "{} holds the value", p.display());
         }
     }
+}
+
+/// `[forms] page = "instance"`: links open the server's own copy of the
+/// page, which it serves signed out under the page's policy, and nothing
+/// else under `/form/`.
+#[test]
+fn the_instance_serves_the_form_page() {
+    let (_dir, srv) =
+        setup_with("[server]\ndomain = \"localhost\"\n[forms]\npage = \"instance\"\n");
+    let task = srv.ok(&[
+        "task",
+        "add",
+        "--project",
+        "a",
+        "--title",
+        "t",
+        "--state",
+        "blocked",
+    ]);
+    let task = task.trim().trim_start_matches("added ").to_string();
+    let _disp = srv.dispatcher(&[], &[]);
+    let v = ask(
+        &srv,
+        &[
+            "--task",
+            &task,
+            "--purpose",
+            "p",
+            "--field",
+            "token:secret:required",
+        ],
+    );
+    let link = v["link"].as_str().unwrap();
+    assert!(link.starts_with("http://localhost/form/#f="), "{link}");
+
+    let get = |path: &str| {
+        ureq::AgentBuilder::new()
+            .redirects(0)
+            .build()
+            .get(&format!("{}{path}", srv.url))
+            .call()
+            .map_err(Box::new)
+    };
+    let page = get("/form/").unwrap();
+    assert_eq!(page.status(), 200);
+    let csp = page.header("content-security-policy").unwrap().to_string();
+    assert_eq!(csp, axe_server::form_page::CSP);
+    assert!(csp.contains("connect-src 'none'") && !csp.contains("unsafe-inline"));
+    assert!(page.into_string().unwrap().contains("Seal and send"));
+    let js = get("/form/sealed.js").unwrap();
+    assert!(js.content_type().contains("javascript"));
+    let slash = get("/form").unwrap();
+    assert_eq!(slash.status(), 308);
+    assert_eq!(slash.header("location"), Some("/form/"));
+    // Not part of the page: the signed-in server's usual answer.
+    let other = get("/form/README.md").unwrap_err();
+    assert!(matches!(*other, ureq::Error::Status(401, _)), "{other}");
 }
 
 #[test]
