@@ -343,7 +343,8 @@ fn a_bot_session_from_before_runtimes_still_resumes() {
     rig.srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
     let c = db::open(&rig.srv.db).unwrap();
     c.execute(
-        "UPDATE bots SET session_agent='claude', session_id='old-bot-session' WHERE name='b'",
+        "UPDATE bot_contexts SET session_agent='claude', session_id='old-bot-session'
+         WHERE context_key='background' AND bot_id=(SELECT id FROM bots WHERE name='b')",
         [],
     )
     .unwrap();

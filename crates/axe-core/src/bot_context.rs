@@ -286,6 +286,14 @@ fn has_column(tx: &Transaction, table: &str, col: &str) -> Result<bool> {
 /// already have a context are skipped, so a database lowered to 39 and used
 /// there upgrades again in place.
 pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
+    add_columns(tx)?;
+    backfill(tx)
+}
+
+/// The v40 table, columns and indexes, without data. Also run before the
+/// v35 table rebuilds (`db::migrate_drop_project`), which copy every column
+/// the base schema declares.
+pub(crate) fn add_columns(tx: &Transaction) -> Result<()> {
     tx.execute_batch(SCHEMA)?;
     let columns: [(&str, &str, &str); 7] = [
         ("bots", "max_concurrent_runs", "INTEGER NOT NULL DEFAULT 3"),
@@ -310,7 +318,14 @@ pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
         }
     }
     tx.execute_batch(INDEXES)?;
-    let bots: Vec<(i64, Option<String>, Option<String>, i64, i64)> = tx
+    Ok(())
+}
+
+/// Every bot's contexts, and a context for each run and wake without one.
+fn backfill(tx: &Transaction) -> Result<()> {
+    // (bot, session agent, session id, resume count, failures)
+    type Stored = (i64, Option<String>, Option<String>, i64, i64);
+    let bots: Vec<Stored> = tx
         .prepare(
             "SELECT id, session_agent, session_id, resume_count, failures FROM bots
              WHERE EXISTS (SELECT 1 FROM bot_runs r WHERE r.bot_id=bots.id AND r.context_id IS NULL)

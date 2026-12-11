@@ -473,6 +473,7 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     migrate_labels(tx)?;
     crate::service::migrate_owner(tx)?;
     crate::bot::migrate_targets(tx)?;
+    crate::bot_context::add_columns(tx)?;
     migrate_drop_project(tx)?;
     migrate_task_owners(tx)?;
     tx.execute_batch(crate::iam::SCHEMA)?;

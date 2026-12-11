@@ -307,8 +307,9 @@ fn wakes_list_and_claim_in_due_order_across_millisecond_due_times() {
     // (08:00:01.500Z), which sorts first as text.
     let first = wake(&mut c, T0 + 1, "whole second");
     c.execute(
-        "INSERT INTO bot_wakes (bot_id, kind, key, body, due_at, created_at, actor)
-         SELECT id, 'message', 'msg:1', '', '2027-01-15T08:00:01.500Z', '2027-01-15T08:00:00Z', 'owner'
+        "INSERT INTO bot_wakes (bot_id, kind, key, body, due_at, created_at, actor, context_id)
+         SELECT id, 'message', 'msg:1', '', '2027-01-15T08:00:01.500Z', '2027-01-15T08:00:00Z', 'owner',
+           (SELECT c.id FROM bot_contexts c WHERE c.bot_id=bots.id AND c.context_key='background')
          FROM bots WHERE name='b'",
         [],
     )

@@ -2993,7 +2993,10 @@ pub fn inbox(
         )
         .optional()?
         .with_context(|| format!("run {run} is not a live run of bot {name}"))?;
-    let ctx = ctx.with_context(|| format!("run {run} has no context"))?;
+    // A run from before contexts has none: nothing is its to take.
+    let Some(ctx) = ctx else {
+        return Ok(Inbox::default());
+    };
     let via = if hook.is_some() { "hook" } else { "prompt" };
     // A hook never takes a voice message still without a transcript: it stays
     // queued for the follow-up run, whose node transcribes it before the
