@@ -29,6 +29,9 @@ than the node's (then install a matching node first).
 Its read operations (polled every tick) send no change on the stream.
 Worker logs stay on the node host and the server relays reads over the
 node's WebSocket without storing them (`run_log.rs`, `relay_log` in `server.rs`).
+A node that registers with `relay_ids` gets many relayed queries (log
+reads, tunnel opens) at once, each with a request id it echoes; an older
+node gets one at a time (`axe-server` `server/node_link.rs`).
 Beside each log the node keeps when it saw each line, the run's user
 prompt and its system prompt or run instructions; the run page's details
 (`/api/runs/<id>/meta`, `/api/bot-runs/<id>/meta`) join them with the run's

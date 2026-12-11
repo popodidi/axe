@@ -55,7 +55,7 @@ use crate::tunnel_wire::{self as wire, Activity};
 
 use super::ingress::{buffered, stopped, Held, Peer};
 use super::{
-    authorized, error, error_response, ok, parse_target, relay, tunnel_client, tunnel_site,
+    authorized, error, error_response, node_link, ok, parse_target, tunnel_client, tunnel_site,
     write_response, Request, State, TUNNEL_DIAL_BACK, TUNNEL_RELAY_WAIT,
 };
 
@@ -184,7 +184,8 @@ async fn site(
         let (st, observe) = (Arc::clone(&st), observe.clone());
         tokio::task::spawn_blocking(move || {
             let mut out = Vec::new();
-            let site = tunnel_site(&st, &mut out, &r, &id, &observe);
+            // A lookup: on the read-only connections, beside the writer.
+            let site = super::reading(|| tunnel_site(&st, &mut out, &r, &id, &observe));
             (r, site, out)
         })
     };
@@ -196,10 +197,10 @@ async fn site(
     }
 }
 
-/// One access log line, written once the exchange ends: before its last
+/// One access log line, queued once the exchange ends: before its last
 /// bytes reach the browser when it ends normally ([`Access::finish`]), so
-/// a client that read the whole response finds it; at once (not waited
-/// for) when it is cut short.
+/// a client that read the whole response finds it (the log's readers
+/// [`settle`] the queue first); when it is cut short, at once.
 struct Access {
     st: Arc<State>,
     id: String,
@@ -251,35 +252,86 @@ impl Access {
         Some((Arc::clone(&self.st), self.id.clone(), line))
     }
 
-    fn write(st: &State, id: &str, line: &tunnel::Request) {
-        if let Err(e) = tunnel::log_request(&mut st.conn(), id, line) {
-            axe_core::warn!("axe server: tunnel {id} access log: {e:#}");
+    /// Queues `line` (so a read of the log after this finds it, see
+    /// [`settle`]) and commits it on the blocking pool, not waited for:
+    /// the response never waits on the database writer (a WAL checkpoint
+    /// there held a burst of 200 GETs 300 ms, task 3263). One committer
+    /// at a time is pending, and it commits every line queued by then (a
+    /// group commit), so a stalled writer holds one pool thread, not one
+    /// per request.
+    fn write(st: Arc<State>, id: &str, line: &tunnel::Request) {
+        if !st.tunnel_log.queue(id, line) {
+            return;
+        }
+        let commit = move || st.tunnel_log.commit(&st);
+        match tokio::runtime::Handle::try_current() {
+            Ok(rt) => drop(rt.spawn_blocking(commit)),
+            Err(_) => commit(),
         }
     }
 
-    async fn finish(&mut self) {
+    fn finish(&mut self) {
         if let Some((st, id, line)) = self.take() {
-            let _ = tokio::task::spawn_blocking(move || Access::write(&st, &id, &line)).await;
+            Access::write(st, &id, &line);
         }
     }
 }
 
 impl Drop for Access {
     fn drop(&mut self) {
-        if let Some((st, id, line)) = self.take() {
-            let write = move || Access::write(&st, &id, &line);
-            match tokio::runtime::Handle::try_current() {
-                Ok(rt) => drop(rt.spawn_blocking(write)),
-                Err(_) => write(),
-            }
-        }
+        self.finish();
     }
+}
+
+/// Commits every access line queued so far: the tunnel routes call it
+/// before they read the log.
+pub(super) fn settle(st: &State) {
+    st.tunnel_log.commit(st);
 }
 
 /// A tunnelled connection in flight ([`Slots`]), given back when dropped.
 struct Slot {
     st: Arc<State>,
     id: String,
+}
+
+/// Access lines queued by [`Access::write`] and not committed yet, and
+/// whether a committer is pending.
+#[derive(Default)]
+pub(super) struct AccessLog(Mutex<(Vec<(String, tunnel::Request)>, bool)>);
+
+impl AccessLog {
+    /// Queues a line; whether the caller must start a committer (none is
+    /// pending).
+    fn queue(&self, id: &str, line: &tunnel::Request) -> bool {
+        let mut q = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        q.0.push((id.to_string(), line.clone()));
+        !std::mem::replace(&mut q.1, true)
+    }
+
+    /// Commits every queued line in one transaction. The batch is taken
+    /// while holding the writer, so a caller that returns has every line
+    /// queued before it committed (by itself or by the holder before it);
+    /// a line queued after the take starts the next committer.
+    fn commit(&self, st: &State) {
+        let (mut conn, waited) = st.db.write();
+        st.metrics.db_lock_on("write", waited);
+        let batch = {
+            let mut q = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            q.1 = false;
+            std::mem::take(&mut q.0)
+        };
+        if batch.is_empty() {
+            return;
+        }
+        let lines = batch.iter().map(|(i, l)| (i.as_str(), l));
+        if let Err(e) = tunnel::log_requests(&mut conn, lines) {
+            axe_core::warn!(
+                "axe server: tunnel access log ({} lines): {e:#}",
+                batch.len()
+            );
+        }
+    }
 }
 
 /// Tunnelled connections in flight: in all, and per tunnel id.
@@ -476,17 +528,32 @@ async fn tunnel_open(st: &Arc<State>, t: &tunnel::Tunnel) -> Result<Up, (u16, St
         "stream": stream,
         "tunnel": {"id": t.id, "target": t.target},
     });
+    // A lockstep node's queue fills under a burst ("Node busy"): retry
+    // until [`TUNNEL_RELAY_WAIT`]. A multiplexed one takes the burst.
     let waited = Instant::now();
     let answer = loop {
-        let (st, node, query) = (Arc::clone(st), node.clone(), query.clone());
-        let a = tokio::task::spawn_blocking(move || relay(&st, node, query))
-            .await
-            .unwrap_or_else(|_| json!({"unavailable": "the relay failed"}));
-        if a["unavailable"] == "Node busy" && waited.elapsed() < TUNNEL_RELAY_WAIT {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            continue;
+        let (tx, rx) = oneshot::channel();
+        let queued = node_link::submit(st, |id| Some(id) == node.as_deref(), query.clone(), {
+            move |v| {
+                let _ = tx.send(v);
+            }
+        });
+        match queued {
+            Ok(()) => {
+                break tokio::time::timeout(TUNNEL_RELAY_WAIT, rx)
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_else(|| json!({"unavailable": "Node unavailable"}))
+            }
+            Err(node_link::Refused::Busy) if waited.elapsed() < TUNNEL_RELAY_WAIT => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(node_link::Refused::Busy) => break json!({"unavailable": "Node busy"}),
+            Err(node_link::Refused::Unavailable) => {
+                break json!({"unavailable": "Node unavailable"})
+            }
         }
-        break a;
     };
     if answer["ok"] != true {
         let why = answer["error"]
@@ -496,7 +563,10 @@ async fn tunnel_open(st: &Arc<State>, t: &tunnel::Tunnel) -> Result<Up, (u16, St
         return Err((502, format!("the tunnel's node did not open it: {why}")));
     }
     match tokio::time::timeout(TUNNEL_DIAL_BACK, rx).await {
-        Ok(Ok(Reverse::Ready(up))) => Ok(up),
+        Ok(Ok(Reverse::Ready(up))) => {
+            st.metrics.tunnel_open(waited.elapsed());
+            Ok(up)
+        }
         Ok(Ok(Reverse::Failed { denied, error })) => Err((if denied { 403 } else { 502 }, error)),
         _ => Err((504, "the tunnel's node did not connect back in time".into())),
     }
@@ -714,7 +784,7 @@ async fn forward(
                 .bytes_out
                 .fetch_add(resp.body.len() as u64, Ordering::Relaxed);
             access.set(status, false);
-            access.finish().await;
+            access.finish();
             return answer(resp).await;
         }};
     }
@@ -859,7 +929,7 @@ async fn forward(
         let (Some(on), Some(w)) = (on, writer.take()) else {
             let mut x = x;
             x.access.set(502, false);
-            x.access.finish().await;
+            x.access.finish();
             return answer(error(502, "the tunnel's app sent no valid response")).await;
         };
         let leftover = Bytes::copy_from_slice(up_r.buffer());
@@ -882,7 +952,7 @@ async fn forward(
         _writer: writer,
     };
     if matches!(down.framing, Framing::Done) {
-        down.x.access.finish().await;
+        down.x.access.finish();
         return resp.map(|()| Body::empty());
     }
     let frames = futures_util::stream::unfold(down, |mut d| async move {
@@ -986,7 +1056,7 @@ impl Down {
                     self.framing = Framing::Length(left);
                     if left == 0 {
                         // Hyper may stop asking once it has the length.
-                        self.x.access.finish().await;
+                        self.x.access.finish();
                         self.framing = Framing::Done;
                     }
                     return Ok(Some(Frame::data(data)));
@@ -994,7 +1064,7 @@ impl Down {
                 Framing::Close => {
                     let data = self.read(u64::MAX).await?;
                     if data.is_empty() {
-                        self.x.access.finish().await;
+                        self.x.access.finish();
                         return Ok(None);
                     }
                     return Ok(Some(Frame::data(data)));
@@ -1003,7 +1073,7 @@ impl Down {
                     let size = self.chunk_size().await?;
                     if size == 0 {
                         let trailers = self.trailers().await?;
-                        self.x.access.finish().await;
+                        self.x.access.finish();
                         self.framing = Framing::Done;
                         return Ok(trailers.map(Frame::trailers));
                     }
@@ -1152,7 +1222,7 @@ async fn splice(
         .set_idle(Duration::from_secs(cfg.websocket_idle_seconds));
     x.access.set(101, true);
     let Ok(browser) = on.await else {
-        x.access.finish().await;
+        x.access.finish();
         return;
     };
     let mut browser = Counted {
@@ -1196,7 +1266,7 @@ async fn splice(
     let _ = tokio::time::timeout(Duration::from_secs(1), browser.shutdown()).await;
     let _ = tokio::time::timeout(Duration::from_secs(1), up.shutdown()).await;
     drop((browser, up));
-    x.access.finish().await;
+    x.access.finish();
     drop(x.slot);
     drop(x.held);
 }

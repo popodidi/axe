@@ -3,10 +3,18 @@
 //! the upgrade on any portal connection, and the link runs on
 //! `tokio-tungstenite` as a task of the runtime, no thread of its own.
 //!
-//! The protocol is the one released nodes speak, unchanged: lockstep, one
-//! text query in flight (a relayed job, else a heartbeat every
-//! [`IDLE`]), each answered by one text reply within [`IDLE`]. The relay
-//! holds up to 4 queued jobs ([`Relay`]); a full queue is "Node busy".
+//! Two ways to speak, chosen by what the node said at register
+//! (`relay_ids`, store doc §2.5, P7):
+//!
+//! - **Lockstep**, what released nodes speak: one text query in flight (a
+//!   relayed job, else a heartbeat every [`IDLE`]), each answered by one
+//!   text reply within [`IDLE`]. The relay holds up to [`QUEUE`] queued
+//!   jobs; a full queue is "Node busy".
+//! - **Multiplexed**, for a node that registered with `relay_ids: true`:
+//!   each query carries a request id `rid` the node echoes in its reply, so
+//!   up to [`IN_FLIGHT`] queries are out at once and replies may come in
+//!   any order. The relay holds [`MUX_QUEUE`] jobs.
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -29,13 +37,67 @@ use super::{
 };
 
 /// Connected node: (node id, connection id, job sender).
-pub(super) type Relay = std::sync::Mutex<Option<(String, String, mpsc::Sender<remote::LogJob>)>>;
+pub(super) type Relay = std::sync::Mutex<Option<(String, String, mpsc::Sender<Job>)>>;
 
-/// Jobs queued for the node beyond the one in flight.
+/// A query relayed to the node and what to do with its reply.
+pub(super) struct Job {
+    pub query: serde_json::Value,
+    pub reply: Box<dyn FnOnce(serde_json::Value) + Send>,
+}
+
+/// Why [`submit`] did not queue a job.
+pub(super) enum Refused {
+    /// No matching node is connected.
+    Unavailable,
+    /// Its queue is full ("Node busy").
+    Busy,
+}
+
+/// Queues `query` for the connected node if `node` accepts its id; `reply`
+/// gets the node's answer (never called when the link ends first).
+pub(super) fn submit(
+    st: &State,
+    node: impl FnOnce(&str) -> bool,
+    query: serde_json::Value,
+    reply: impl FnOnce(serde_json::Value) + Send + 'static,
+) -> std::result::Result<(), Refused> {
+    let sender = st
+        .relay
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|(id, _, _)| node(id))
+        .map(|(_, _, s)| s.clone())
+        .ok_or(Refused::Unavailable)?;
+    sender
+        .try_send(Job {
+            query,
+            reply: Box::new(reply),
+        })
+        .map_err(|_| Refused::Busy)
+}
+
+/// Jobs queued for a lockstep node beyond the one in flight.
 const QUEUE: usize = 4;
+/// Jobs queued for a multiplexed node.
+const MUX_QUEUE: usize = 1024;
+/// Queries out at once on a multiplexed link.
+const IN_FLIGHT: usize = 256;
 /// A heartbeat goes out after this long without a job, and the node's
-/// reply must come within it.
+/// reply (to any query) must come within it.
 const IDLE: Duration = Duration::from_secs(10);
+/// A multiplexed link renews the node's lease and re-reads its pending
+/// aborts at most this often (a lockstep link does both per query).
+const REFRESH: Duration = Duration::from_millis(500);
+
+/// Whether node `id` asked for multiplexed relay ids at its last register.
+fn relay_ids(st: &State, id: &str) -> bool {
+    st.node
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|n| n["id"] == id && n["relay_ids"] == true)
+}
 
 /// Whether `req` is the node's link: its path on the portal (other hosts
 /// answer it 404 in [`super::serve`]).
@@ -177,55 +239,28 @@ fn handshake(st: &State, req: &Request) -> Result<Link> {
 
 /// The link: takes the relay (registration already fenced ownership, so a
 /// new connection replaces one whose peer died before its heartbeat
-/// noticed), then sends each job or a heartbeat and waits for its reply,
+/// noticed), then relays jobs and heartbeats, lockstep or multiplexed,
 /// until the server stops, a newer connection replaces this one, or the
 /// node fails to answer.
 async fn run<S>(
     st: &Arc<State>,
-    mut ws: WebSocketStream<S>,
+    ws: WebSocketStream<S>,
     link: &Link,
-    mut stop: watch::Receiver<bool>,
+    stop: watch::Receiver<bool>,
 ) -> Result<()>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
-    let (sender, mut receiver) = mpsc::channel::<remote::LogJob>(QUEUE);
+    let mux = relay_ids(st, &link.id);
+    let (sender, receiver) = mpsc::channel::<Job>(if mux { MUX_QUEUE } else { QUEUE });
     let connection = uuid::Uuid::new_v4().to_string();
     *st.relay.lock().unwrap_or_else(|e| e.into_inner()) =
         Some((link.id.clone(), connection.clone(), sender));
-    let result = async {
-        loop {
-            let job = tokio::select! {
-                _ = stopped(&mut stop) => return Ok(()),
-                next = tokio::time::timeout(IDLE, receiver.recv()) => match next {
-                    Ok(Some(job)) => Some(job),
-                    // A newer connection replaced this one.
-                    Ok(None) => return Ok(()),
-                    Err(_) => None,
-                },
-            };
-            let mut query = job
-                .as_ref()
-                .map(|j| j.query.clone())
-                .unwrap_or_else(|| json!({"kind":"heartbeat"}));
-            let aborts = db(|| remote::pending_aborts(&st.conn(), &link.id, &link.generation))?;
-            query["aborts"] = json!(aborts);
-            query["dispatcher_generation"] = json!(link.generation);
-            tokio::time::timeout(IO_TIMEOUT, ws.send(Message::text(query.to_string())))
-                .await
-                .context("sending to the node timed out")??;
-            let message = tokio::time::timeout(IDLE, ws.next())
-                .await
-                .context("the node did not answer in time")?
-                .context("the node closed the link")??;
-            let response: serde_json::Value = serde_json::from_str(message.to_text()?)?;
-            db(|| remote::heartbeat(&st.conn(), &link.id, &link.generation))?;
-            if let Some(job) = job {
-                let _ = job.reply.try_send(response);
-            }
-        }
-    }
-    .await;
+    let result = if mux {
+        multiplexed(st, ws, link, receiver, stop).await
+    } else {
+        lockstep(st, ws, link, receiver, stop).await
+    };
     let mut relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
     if relay
         .as_ref()
@@ -234,6 +269,129 @@ where
         *relay = None;
     }
     result
+}
+
+/// One query at a time: send it, wait for its reply.
+async fn lockstep<S>(
+    st: &Arc<State>,
+    mut ws: WebSocketStream<S>,
+    link: &Link,
+    mut receiver: mpsc::Receiver<Job>,
+    mut stop: watch::Receiver<bool>,
+) -> Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    loop {
+        let job = tokio::select! {
+            _ = stopped(&mut stop) => return Ok(()),
+            next = tokio::time::timeout(IDLE, receiver.recv()) => match next {
+                Ok(Some(job)) => Some(job),
+                // A newer connection replaced this one.
+                Ok(None) => return Ok(()),
+                Err(_) => None,
+            },
+        };
+        let mut query = job
+            .as_ref()
+            .map(|j| j.query.clone())
+            .unwrap_or_else(|| json!({"kind":"heartbeat"}));
+        let aborts = db(|| remote::pending_aborts(&st.conn(), &link.id, &link.generation))?;
+        query["aborts"] = json!(aborts);
+        query["dispatcher_generation"] = json!(link.generation);
+        tokio::time::timeout(IO_TIMEOUT, ws.send(Message::text(query.to_string())))
+            .await
+            .context("sending to the node timed out")??;
+        let message = tokio::time::timeout(IDLE, ws.next())
+            .await
+            .context("the node did not answer in time")?
+            .context("the node closed the link")??;
+        let response: serde_json::Value = serde_json::from_str(message.to_text()?)?;
+        db(|| remote::heartbeat(&st.conn(), &link.id, &link.generation))?;
+        if let Some(job) = job {
+            (job.reply)(response);
+        }
+    }
+}
+
+/// Up to [`IN_FLIGHT`] queries out at once, each with its `rid`; a reply
+/// goes to the job its `rid` names. The oldest query unanswered for
+/// [`IDLE`] ends the link, as a late lockstep reply does.
+async fn multiplexed<S>(
+    st: &Arc<State>,
+    ws: WebSocketStream<S>,
+    link: &Link,
+    mut receiver: mpsc::Receiver<Job>,
+    mut stop: watch::Receiver<bool>,
+) -> Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let (mut sink, mut stream) = ws.split();
+    // rid -> (sent at, the job; `None` for a heartbeat).
+    let mut pending: HashMap<u64, (Instant, Option<Job>)> = HashMap::new();
+    let mut rid: u64 = 0;
+    let mut sent = Instant::now();
+    // The last lease renewal and aborts read; `None`: due now.
+    let mut renewed: Option<Instant> = None;
+    let mut read: Option<Instant> = None;
+    loop {
+        let oldest = pending.values().map(|(at, _)| *at).min();
+        let deadline = oldest.unwrap_or(sent) + IDLE;
+        let job = tokio::select! {
+            _ = stopped(&mut stop) => return Ok(()),
+            next = receiver.recv(), if pending.len() < IN_FLIGHT => match next {
+                Some(job) => Some(job),
+                None => return Ok(()),
+            },
+            message = stream.next() => {
+                let message = message.context("the node closed the link")??;
+                if !message.is_text() {
+                    continue;
+                }
+                let mut response: serde_json::Value = serde_json::from_str(message.to_text()?)?;
+                let id = response
+                    .as_object_mut()
+                    .and_then(|o| o.remove("rid"))
+                    .and_then(|r| r.as_u64())
+                    .context("a reply without its rid")?;
+                if let Some((_, job)) = pending.remove(&id) {
+                    if renewed.is_none_or(|t| t.elapsed() >= REFRESH) {
+                        db(|| remote::heartbeat(&st.conn(), &link.id, &link.generation))?;
+                        renewed = Some(Instant::now());
+                    }
+                    if let Some(job) = job {
+                        (job.reply)(response);
+                    }
+                }
+                continue;
+            },
+            _ = tokio::time::sleep_until(deadline.into()) => {
+                if oldest.is_some() {
+                    bail!("the node did not answer in time");
+                }
+                None
+            },
+        };
+        let mut query = job
+            .as_ref()
+            .map(|j| j.query.clone())
+            .unwrap_or_else(|| json!({"kind":"heartbeat"}));
+        // A query without `aborts` leaves the node's list as it is.
+        if job.is_none() || read.is_none_or(|t| t.elapsed() >= REFRESH) {
+            let aborts = db(|| remote::pending_aborts(&st.conn(), &link.id, &link.generation))?;
+            query["aborts"] = json!(aborts);
+            read = Some(Instant::now());
+        }
+        query["dispatcher_generation"] = json!(link.generation);
+        rid += 1;
+        query["rid"] = json!(rid);
+        tokio::time::timeout(IO_TIMEOUT, sink.send(Message::text(query.to_string())))
+            .await
+            .context("sending to the node timed out")??;
+        sent = Instant::now();
+        pending.insert(rid, (sent, job));
+    }
 }
 
 /// A database call of the link, on this task's worker with the runtime
