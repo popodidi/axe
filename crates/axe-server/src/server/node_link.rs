@@ -208,11 +208,7 @@ where
                 .as_ref()
                 .map(|j| j.query.clone())
                 .unwrap_or_else(|| json!({"kind":"heartbeat"}));
-            let (s, id, generation) = (Arc::clone(st), link.id.clone(), link.generation.clone());
-            let aborts = tokio::task::spawn_blocking(move || {
-                remote::pending_aborts(&s.conn(), &id, &generation)
-            })
-            .await??;
+            let aborts = db(|| remote::pending_aborts(&st.conn(), &link.id, &link.generation))?;
             query["aborts"] = json!(aborts);
             query["dispatcher_generation"] = json!(link.generation);
             tokio::time::timeout(IO_TIMEOUT, ws.send(Message::text(query.to_string())))
@@ -223,9 +219,7 @@ where
                 .context("the node did not answer in time")?
                 .context("the node closed the link")??;
             let response: serde_json::Value = serde_json::from_str(message.to_text()?)?;
-            let (s, id, generation) = (Arc::clone(st), link.id.clone(), link.generation.clone());
-            tokio::task::spawn_blocking(move || remote::heartbeat(&s.conn(), &id, &generation))
-                .await??;
+            db(|| remote::heartbeat(&st.conn(), &link.id, &link.generation))?;
             if let Some(job) = job {
                 let _ = job.reply.try_send(response);
             }
@@ -240,4 +234,12 @@ where
         *relay = None;
     }
     result
+}
+
+/// A database call of the link, on this task's worker with the runtime
+/// told it blocks. Not on the blocking pool: callers waiting on the relay
+/// (tunnel opens, form and log relays) hold pool threads, and a full pool
+/// would stall the link they wait for.
+fn db<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    tokio::task::block_in_place(f)
 }
