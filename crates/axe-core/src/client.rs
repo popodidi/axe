@@ -107,6 +107,15 @@ impl Client {
         self
     }
 
+    /// The same server and credential, writing as `actor`, with no retries.
+    pub fn as_actor(&self, actor: &str) -> Client {
+        Client {
+            actor: actor.to_string(),
+            retry: Duration::ZERO,
+            ..self.clone()
+        }
+    }
+
     /// Uses `token` for writes instead of the environment or token file.
     pub fn with_token(mut self, token: &str) -> Client {
         self.token = Some(token.to_string());

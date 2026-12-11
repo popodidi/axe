@@ -633,6 +633,8 @@ bytes_out: number, };
 
 export type TunnelStatsTunnel = { id: string, name: string | null, requests: Array<number>, bytes_in: Array<number>, bytes_out: Array<number>, };
 
+export type ApiToken = { id: number, principal: string, kind: string, label: string | null, role_override: string | null, run_id: number | null, context_id: string | null, expires_at: string | null, last_used_at: string | null, revoked_at: string | null, created_at: string, };
+
 export type ServerVersion = { 
 /**
  * What `axe --version` prints: the crate version, plus the short commit

@@ -1,0 +1,449 @@
+//! Identity and access end to end (store doc
+//! harvis/docs/decisions/axe-chat-channel.md §3, phase P1, task 3275): a real
+//! server, node and CLI. A run's own token: its actor, no node routes, dead
+//! after the run. The boot ops token: login links only. Role-scoped login
+//! links and their sessions, API keys and their revocation, the legacy
+//! instance token's self-declared actor, and attribution without auth.
+mod common;
+use common::{Server, BIN, TOKEN};
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+
+fn wait(what: &str, mut f: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(30);
+    while !f() {
+        assert!(Instant::now() < until, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A request with `bearer` (and a JSON body for writes): its status and body.
+fn call(srv: &Server, method: &str, path: &str, bearer: &str, body: Option<Value>) -> (u16, Value) {
+    let r = ureq::request(method, &format!("{}{path}", srv.url))
+        .set("Authorization", &format!("Bearer {bearer}"));
+    let r = match body {
+        Some(b) => r.send_json(b),
+        None => r.call(),
+    };
+    match r {
+        Ok(r) => (r.status(), r.into_json().unwrap_or(Value::Null)),
+        Err(ureq::Error::Status(c, r)) => (c, r.into_json().unwrap_or(Value::Null)),
+        Err(e) => panic!("{method} {path}: {e}"),
+    }
+}
+
+/// The CLI with `token` as `AXE_TOKEN` and `actor` as `AXE_ACTOR`.
+fn cli_as(srv: &Server, token: &str, actor: Option<&str>, args: &[&str]) -> std::process::Output {
+    let mut c = srv.cli(args);
+    c.env("AXE_TOKEN", token).env("AXE_RETRY_SECS", "0");
+    if let Some(a) = actor {
+        c.env("AXE_ACTOR", a);
+    }
+    c.output().unwrap()
+}
+
+fn no_redirects() -> ureq::Agent {
+    ureq::AgentBuilder::new().redirects(0).build()
+}
+
+/// Opens login link `path`: its session cookie (`name=value`).
+fn sign_in(srv: &Server, path: &str) -> String {
+    let r = no_redirects()
+        .get(&format!("{}{path}", srv.url))
+        .call()
+        .unwrap();
+    assert_eq!(r.status(), 303);
+    let set = r.header("set-cookie").unwrap();
+    set.split(';').next().unwrap().to_string()
+}
+
+fn events(srv: &Server, task: i64) -> Vec<Value> {
+    srv.get(&format!("/api/tasks/{task}/events"))
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+/// A task run gets its own `AXE_TOKEN` in place of the node's: it writes
+/// only as `agent` (naming the owner is refused), cannot call the node's
+/// routes or the IAM ones, and stops working when the run ends.
+#[test]
+fn a_task_run_token_is_its_own_and_dies_with_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("run");
+    std::fs::create_dir_all(&out).unwrap();
+    let gate = dir.path().join("finish");
+    let script = dir.path().join("agent.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "printf %s \"$AXE_TOKEN\" > {o}/token.tmp && mv {o}/token.tmp {o}/token\n\
+             echo \"file=${{AXE_TOKEN_FILE:-none}}\" > {o}/env\n\
+             {bin} task note \"$AXE_TASK\" 'from the run' > {o}/note.out 2>&1\n\
+             AXE_ACTOR=owner {bin} task note \"$AXE_TASK\" 'as the owner' > {o}/spoof.out 2>&1\n\
+             echo $? > {o}/spoof.code\n\
+             while [ ! -e {g} ]; do sleep 0.1; done\n",
+            o = out.display(),
+            g = gate.display(),
+            bin = BIN,
+        ),
+    )
+    .unwrap();
+    let cfg = dir.path().join("config.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            r#"workspace_root={ws:?}
+log_dir={logs:?}
+poll_seconds=1
+[defaults]
+agents=["fixture"]
+[agents.fixture]
+harness = "codex"
+cmd=["sh",{script:?}]
+"#,
+            ws = dir.path().join("ws").to_str().unwrap(),
+            logs = dir.path().join("logs").to_str().unwrap(),
+            script = script.to_str().unwrap(),
+        ),
+    )
+    .unwrap();
+    let srv = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
+    srv.ok(&["task", "add", "--title", "run tokens"]);
+    let _node = srv.dispatcher(&[], &[]);
+    let token_file = out.join("token");
+    wait("the run's token", || token_file.exists());
+    wait("the spoofed note", || out.join("spoof.code").exists());
+    let token = std::fs::read_to_string(&token_file).unwrap();
+    assert!(token.starts_with("axe_r_"), "{token}");
+    assert_ne!(token, TOKEN);
+    assert_eq!(
+        std::fs::read_to_string(out.join("env")).unwrap().trim(),
+        "file=none",
+        "the node's token file is not passed on"
+    );
+    // The run's own note is the agent's; the one naming the owner is refused.
+    assert_eq!(
+        std::fs::read_to_string(out.join("spoof.code"))
+            .unwrap()
+            .trim(),
+        "1"
+    );
+    let spoof = std::fs::read_to_string(out.join("spoof.out")).unwrap();
+    assert!(spoof.contains("does not match"), "{spoof}");
+    let notes: Vec<(String, String)> = events(&srv, 1)
+        .iter()
+        .filter(|e| e["kind"] == "note")
+        .map(|e| {
+            (
+                e["actor"].as_str().unwrap().into(),
+                e["body"].as_str().unwrap_or("").into(),
+            )
+        })
+        .collect();
+    assert!(
+        notes.contains(&("agent".into(), "from the run".into())),
+        "{notes:?}"
+    );
+    assert!(!notes.iter().any(|(_, b)| b == "as the owner"), "{notes:?}");
+    // Reads work; the node's and the IAM routes do not.
+    assert_eq!(call(&srv, "GET", "/api/tasks", &token, None).0, 200);
+    for (m, p) in [
+        ("POST", "/api/dispatcher/operation"),
+        ("POST", "/api/dispatcher/register"),
+        ("POST", "/api/dispatcher/recovery"),
+        ("GET", "/api/tokens"),
+        ("POST", "/api/tokens"),
+    ] {
+        let body = (m == "POST").then(|| json!({}));
+        let (status, v) = call(&srv, m, p, &token, body);
+        assert_eq!(status, 403, "{m} {p}: {v}");
+    }
+    // The run ends: its token stops working.
+    std::fs::write(&gate, "").unwrap();
+    wait("the run to finish", || {
+        srv.get("/api/runs")[0]["ended_at"].is_string()
+    });
+    assert_eq!(call(&srv, "GET", "/api/tasks", &token, None).0, 401);
+    let listed = srv.get("/api/tokens?kind=run&all=1");
+    let t = &listed["tokens"][0];
+    assert_eq!(t["principal"], "agent");
+    assert_eq!(t["context_id"], "task:1");
+    assert!(t["revoked_at"].is_string(), "{listed}");
+}
+
+/// The boot ops token (made 0600 beside the database on first start) mints
+/// login links and nothing else: every data, bot, node and IAM route is 403.
+/// Its mints are audited.
+#[test]
+fn the_ops_token_only_mints_login_links() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let path = dir.path().join("ops.token");
+    let ops = std::fs::read_to_string(&path).unwrap().trim().to_string();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    srv.ok(&["task", "add", "--title", "t"]);
+    for (m, p) in [
+        ("GET", "/api/tasks"),
+        ("GET", "/api/tasks/1"),
+        ("POST", "/api/tasks"),
+        ("GET", "/api/bots"),
+        ("POST", "/api/bots/cos/wakes"),
+        ("GET", "/api/docs"),
+        ("GET", "/api/blobs"),
+        ("GET", "/api/tokens"),
+        ("POST", "/api/tokens"),
+        ("DELETE", "/api/tokens/1"),
+        ("POST", "/api/dispatcher/operation"),
+        ("GET", "/api/runs"),
+        ("POST", "/api/backup"),
+        ("GET", "/api/stats/cost"),
+        ("POST", "/api/session"),
+    ] {
+        let body = (m != "GET").then(|| json!({}));
+        let (status, v) = call(&srv, m, p, &ops, body);
+        assert_eq!(status, 403, "{m} {p}: {v}");
+    }
+    assert_eq!(call(&srv, "GET", "/api/version", &ops, None).0, 200);
+    let (status, v) = call(&srv, "POST", "/api/login-links", &ops, Some(json!({})));
+    assert_eq!(status, 201, "{v}");
+    // The ops CLI works the same (`axe web login-link` with AXE_TOKEN).
+    let out = cli_as(&srv, &ops, None, &["web", "login-link"]);
+    assert!(out.status.success(), "{out:?}");
+    // The owner sees the mints in the audit log.
+    let c = rusqlite::Connection::open(&srv.db).unwrap();
+    let by_ops: i64 = c
+        .query_row(
+            "SELECT count(*) FROM iam_events WHERE kind='login_mint' AND actor='ops'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(by_ops, 2);
+}
+
+/// A login link may carry a narrower role: its session gets only that
+/// role's routes. A default link's session is the owner's, sees the API
+/// keys and sessions, and revoking a session signs that browser out.
+#[test]
+fn role_scoped_links_and_revocable_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    srv.ok(&["task", "add", "--title", "t"]);
+    let mint = |role: Option<&str>| -> String {
+        let (s, v) = call(
+            &srv,
+            "POST",
+            "/api/login-links",
+            TOKEN,
+            Some(json!({"role": role})),
+        );
+        assert_eq!(s, 201, "{v}");
+        v["path"].as_str().unwrap().to_string()
+    };
+    let get = |path: &str, cookie: &str| -> u16 {
+        match ureq::get(&format!("{}{path}", srv.url))
+            .set("Cookie", cookie)
+            .call()
+        {
+            Ok(r) => r.status(),
+            Err(ureq::Error::Status(c, _)) => c,
+            Err(e) => panic!("{e}"),
+        }
+    };
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/login-links",
+        TOKEN,
+        Some(json!({"role": "roles/nope"})),
+    );
+    assert_eq!(s, 400, "{v}");
+    let narrow = sign_in(&srv, &mint(Some("roles/ops.login_minter")));
+    assert_eq!(get("/api/tasks", &narrow), 403);
+    assert_eq!(get("/api/tokens", &narrow), 403);
+    let session: Value = ureq::get(&format!("{}/api/session", srv.url))
+        .set("Cookie", &narrow)
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert_eq!(session["role"], "roles/ops.login_minter", "{session}");
+    let owner = sign_in(&srv, &mint(None));
+    assert_eq!(get("/api/tasks", &owner), 200);
+    let listed: Value = ureq::get(&format!("{}/api/tokens", srv.url))
+        .set("Cookie", &owner)
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let sessions: Vec<&Value> = listed["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["kind"] == "session")
+        .collect();
+    assert_eq!(sessions.len(), 2, "{listed}");
+    let mine = listed["current"].as_i64().unwrap();
+    // The owner's page mints a key (same origin) and revokes the narrow session.
+    let host = srv.url.trim_start_matches("http://").to_string();
+    let created: Value = ureq::post(&format!("{}/api/tokens", srv.url))
+        .set("Cookie", &owner)
+        .set("Origin", &srv.url)
+        .set("Host", &host)
+        .send_json(json!({"label": "laptop"}))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let secret = created["secret"].as_str().unwrap().to_string();
+    assert!(secret.starts_with("axe_k_"));
+    assert_eq!(call(&srv, "GET", "/api/tasks", &secret, None).0, 200);
+    let other = sessions
+        .iter()
+        .find(|t| t["id"].as_i64() != Some(mine))
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let revoked = ureq::delete(&format!("{}/api/tokens/{other}", srv.url))
+        .set("Cookie", &owner)
+        .set("Origin", &srv.url)
+        .call()
+        .unwrap();
+    assert_eq!(revoked.status(), 200);
+    assert_eq!(
+        get("/api/version", &narrow),
+        401,
+        "a revoked session is out"
+    );
+    // Signing out revokes the session itself.
+    let end = ureq::post(&format!("{}/api/session-end", srv.url))
+        .set("Cookie", &owner)
+        .call()
+        .unwrap();
+    assert_eq!(end.status(), 200);
+    assert_eq!(get("/api/tasks", &owner), 401);
+    // A narrow session never mints keys, even from the portal.
+    let narrow2 = sign_in(&srv, &mint(Some("roles/bot.default")));
+    let refused = ureq::post(&format!("{}/api/tokens", srv.url))
+        .set("Cookie", &narrow2)
+        .set("Origin", &srv.url)
+        .send_json(json!({"label": "x"}));
+    assert!(
+        matches!(refused, Err(ureq::Error::Status(403, _))),
+        "{refused:?}"
+    );
+}
+
+/// An API key is the owner, strictly: `human` and `owner` are its actors,
+/// any other is refused (400), and a revoked key is out. The legacy instance
+/// token keeps the self-declared actor of before, for one release.
+#[test]
+fn api_keys_are_strict_and_the_instance_token_is_legacy() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let out = srv.run(&["token", "create", "--label", "laptop", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let key = v["secret"].as_str().unwrap().to_string();
+    let id = v["token"]["id"].as_i64().unwrap();
+    assert!(
+        cli_as(&srv, &key, None, &["task", "add", "--title", "by key"])
+            .status
+            .success()
+    );
+    assert!(
+        cli_as(&srv, &key, Some("owner"), &["task", "note", "1", "ok"])
+            .status
+            .success()
+    );
+    let spoof = cli_as(
+        &srv,
+        &key,
+        Some("bot:cos"),
+        &["task", "note", "1", "as cos"],
+    );
+    assert!(!spoof.status.success());
+    assert!(
+        String::from_utf8_lossy(&spoof.stderr).contains("does not match"),
+        "{spoof:?}"
+    );
+    // The instance token: as before, the actor is what the request says.
+    assert!(cli_as(
+        &srv,
+        TOKEN,
+        Some("bot:cos"),
+        &["task", "note", "1", "legacy"]
+    )
+    .status
+    .success());
+    let actors: Vec<String> = events(&srv, 1)
+        .iter()
+        .filter(|e| e["kind"] == "note")
+        .map(|e| e["actor"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(actors, ["owner", "bot:cos"]);
+    let list = srv.ok(&["token", "list"]);
+    assert!(
+        list.contains("laptop") && list.contains("api_key"),
+        "{list}"
+    );
+    srv.ok(&["token", "revoke", &id.to_string(), "--why", "lost"]);
+    let out = cli_as(&srv, &key, None, &["task", "list"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(!srv.ok(&["token", "list"]).contains("laptop"));
+    assert!(srv.ok(&["token", "list", "--all"]).contains("revoked"));
+}
+
+/// With no auth (`--no-auth`), a bot run's token still names the bot: a
+/// write that names no actor is the bot's, and one naming the owner is
+/// refused.
+#[test]
+fn no_auth_still_attributes_bot_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("config.toml");
+    std::fs::write(&cfg, "").unwrap();
+    let srv = Server::start_with(dir.path(), &cfg, None, &["--no-auth"], &[]);
+    // A live bot run, as the node's claim leaves it.
+    let c = axe::db::open(&srv.db).unwrap();
+    c.execute_batch(
+        "INSERT INTO bots(name, agent, state, created_at, updated_at)
+          VALUES('cos','x','active','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z');
+         INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
+          VALUES(1,'x','fresh','c','d','g','2026-12-11T00:00:00Z');",
+    )
+    .unwrap();
+    let token = axe::iam::mint_run(&c, 1, None, axe::remote::epoch()).unwrap();
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/tasks",
+        &token,
+        Some(json!({"title": "from cos"})),
+    );
+    assert_eq!(s, 201, "{v}");
+    let id = v["id"].as_i64().unwrap();
+    assert_eq!(v["task"]["owner"], "bot:cos");
+    let created = &events(&srv, id)[0];
+    assert_eq!(created["actor"], "bot:cos", "{created}");
+    let (s, _) = call(
+        &srv,
+        "POST",
+        &format!("/api/tasks/{id}/notes"),
+        &token,
+        Some(json!({"body": "x", "actor": "owner"})),
+    );
+    assert_eq!(s, 400);
+    // No token at all: as before, the request's own actor.
+    let (s, _) = call(
+        &srv,
+        "POST",
+        &format!("/api/tasks/{id}/notes"),
+        "",
+        Some(json!({"body": "y", "actor": "bot:cos"})),
+    );
+    assert_eq!(s, 201);
+}

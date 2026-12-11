@@ -29,6 +29,7 @@ pub mod harness;
 pub mod harness_cli;
 pub mod hosts;
 pub mod housekeeping;
+pub mod iam;
 pub mod label;
 pub mod log;
 pub mod log_format;

@@ -7,6 +7,7 @@ import type { Identity } from "../../lib/channels";
 import { localDateTime } from "../../lib/local-time";
 import type { Setup } from "../../lib/setup";
 import { Alert, Button, EmptyState, Panel, Skeleton } from "../ui";
+import { ApiKeys } from "./api-keys";
 import { PageHeader } from "./page-header";
 import { Runtimes } from "./runtimes";
 import { Checklist } from "./start-panel";
@@ -16,7 +17,7 @@ import styles from "./bot-settings.module.css";
 /**
  * Settings (design §3.4.8, task 2995): the get-started checklist, the
  * node's runtimes (task 3031, owner #8431: both moved here from their own
- * places) and the instance owner. One owner per axe (D3c): the first
+ * places), the instance owner and its API keys and sessions (task 3275). One owner per axe (D3c): the first
  * Telegram pairing sets it; Reset owner lets the next pairing set a new one.
  * Each bot's channel is in its Settings tab. `section` (`?section=`) scrolls
  * to one section and focuses its heading.
@@ -71,8 +72,8 @@ export function Settings({
         title="Settings"
         lede={
           <>
-            Getting started, the runtimes the node runs on, and this axe&apos;s owner. Each bot&apos;s Telegram
-            connection is in the bot&apos;s Settings tab.
+            Getting started, the runtimes the node runs on, this axe&apos;s owner and its API keys and sessions. Each
+            bot&apos;s Telegram connection is in the bot&apos;s Settings tab.
           </>
         }
       />
@@ -142,6 +143,7 @@ export function Settings({
         {note &&
           (note.error ? <Alert>{note.text}</Alert> : <p role="status" className={styles.note}>{note.text}</p>)}
       </Panel>
+      <ApiKeys base={base} revision={revision} />
     </div>
   );
 }
