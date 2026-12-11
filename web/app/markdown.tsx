@@ -1,12 +1,24 @@
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import rehypeSanitize from "rehype-sanitize";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import rehypeHighlight from "rehype-highlight";
 import type { Element, ElementContent } from "hast";
-import { Callout, CodeBlock, MathFormula, MermaidDiagram, Prose, Table } from "../components/ui";
+import { BlobEmbed, Callout, CodeBlock, MathFormula, MermaidDiagram, Prose, Table } from "../components/ui";
 import { rehypeHeadingIds } from "../lib/doc-toc";
 import { rehypeCallouts, type CalloutType } from "../lib/markdown-callouts";
 import { remarkMathSafe } from "../lib/markdown-math";
+import { blobEmbedSha } from "../lib/blob-embed";
+// The default schema, plus `blob:` image sources: an embed by sha
+// (`![alt](blob:<sha256>)`, lib/blob-embed.ts). `img` below draws it from
+// this server's blob API; doc text never sets the element or its source.
+const schema = {
+  ...defaultSchema,
+  protocols: { ...defaultSchema.protocols, src: [...(defaultSchema.protocols?.src ?? []), "blob"] },
+};
+// Keep only a well-formed `blob:<sha256>` image source; every other URL
+// goes through react-markdown's safe-protocol filter.
+const urlTransform = (url: string, key: string) =>
+  key === "src" && blobEmbedSha(url) ? url : defaultUrlTransform(url);
 const text = (n: ElementContent): string =>
   n.type === "text" ? n.value : n.type === "element" ? n.children.map(text).join("") : "";
 const isLanguage = (code: Element | undefined, lang: string) => {
@@ -27,6 +39,7 @@ export default function Markdown({
   compact = false,
   headingIds,
   document = false,
+  blobBase,
 }: {
   body: string;
   compact?: boolean;
@@ -34,6 +47,9 @@ export default function Markdown({
   headingIds?: string;
   // Set as a document on its own page (the doc page).
   document?: boolean;
+  // The server that `blob:<sha256>` embeds read from (the doc's own); with
+  // none, an embed shows as a placeholder.
+  blobBase?: string;
 }) {
   return (
     <Prose compact={compact} document={document}>
@@ -41,14 +57,21 @@ export default function Markdown({
         remarkPlugins={[remarkGfm, remarkMathSafe]}
         rehypePlugins={[
           // Sanitize first: callouts and math work on the sanitized tree.
-          rehypeSanitize,
+          [rehypeSanitize, schema],
           rehypeCallouts,
           rehypeHighlight,
           ...(headingIds === undefined
             ? []
             : [[rehypeHeadingIds, { prefix: headingIds }] as [typeof rehypeHeadingIds, object]]),
         ]}
+        urlTransform={urlTransform}
         components={{
+          img: ({ node, ...props }) => {
+            const sha = blobEmbedSha(typeof props.src === "string" ? props.src : undefined);
+            if (sha) return <BlobEmbed base={blobBase} sha={sha} alt={props.alt || ""} />;
+            // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
+            return <img {...props} />;
+          },
           // In-page anchors stay in the page; other links open a new tab.
           a: ({ children, node, ...props }) =>
             props.href?.startsWith("#") ? (

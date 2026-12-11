@@ -53,6 +53,17 @@ letter or digit (`web/lib/markdown-math.ts`). So dollar amounts in prose
 (`$19 base and $29 pro`) stay text; write `\$` for a literal dollar inside
 math and `$$2^n$$` for a formula that starts with a digit. A formula that
 does not parse shows its source with an error line.
+A stored blob embeds by its sha256 as an image reference,
+`![Demo clip](blob:<sha256>)` (`axe blob add` prints the sha), so the doc
+never holds a link that expires; other Markdown viewers show the alt text.
+The doc page and the Store's doc preview read it from the server's own
+`/api/blobs/<sha256>` with the viewer's session and preview it by stored
+type: an image inline, video and audio with native controls (seeking reads
+byte ranges), a PDF in the browser's viewer, anything else as a download
+link with the alt text as its name and the size. A blob that is missing or
+not readable shows a quiet placeholder (`web/components/ui/blob-embed.tsx`).
+Only a whole `blob:<sha256>` image source passes the sanitizer; HTML in a
+doc never becomes an element (`web/app/markdown.tsx`).
 Back the repository up with git (`git clone --mirror`); `axe backup` covers
 the database only.
 

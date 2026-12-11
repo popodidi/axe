@@ -48,12 +48,12 @@ export function Facts({ label, rows }: { label: string; rows: [string, ReactNode
 // What the store pane knows about a blob beyond its link.
 // Rendered markdown; leading YAML frontmatter shows as a small facts block,
 // like the metadata above it, not as a bold paragraph.
-function MarkdownText({ text }: { text: string }) {
+function MarkdownText({ text, base }: { text: string; base?: string }) {
   const { meta, body } = splitFrontmatter(text);
   return (
     <div className={styles.text}>
       {meta.length > 0 && <Facts label="Frontmatter" rows={meta} />}
-      <Markdown body={body} compact />
+      <Markdown body={body} compact blobBase={base} />
     </div>
   );
 }
@@ -468,7 +468,7 @@ export function DocViewer({
         <section key={f.path} aria-label={f.path || doc.path} className={styles.docFile}>
           {f.path && <h4 className={styles.mono}>{f.path}</h4>}
           {/\.md$/i.test(f.path || doc.path) ? (
-            <MarkdownText text={f.content} />
+            <MarkdownText text={f.content} base={base} />
           ) : (
             <CodeBlock className={styles.text}>{f.content}</CodeBlock>
           )}

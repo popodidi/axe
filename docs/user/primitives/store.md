@@ -33,6 +33,7 @@ The store is what the server keeps besides work items. It has two parts:
 | `axe workspace TASK_OR_BOT` | Build that run folder on your machine; `axe workspace sync` writes edits back |
 | `axe blob add FILE --link 7d` | Store a file and print a signed link |
 | `axe blob link SHA256 --ttl 7d` | A new link for a stored file |
+| `![alt](blob:SHA256)` in a doc | Embed a stored file in the doc page by sha: no expiring link |
 
 ## Example
 

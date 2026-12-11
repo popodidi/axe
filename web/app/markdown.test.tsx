@@ -87,4 +87,37 @@ describe("task context Markdown", () => {
     // A formula that starts with a digit uses $$.
     expect(renderToStaticMarkup(<Markdown body="$$2^n$$" />)).toContain("data-math");
   });
+  it("embeds a blob by sha only as the generated element, never from doc HTML", () => {
+    const sha = "ab".repeat(32);
+    const html = renderToStaticMarkup(
+      <Markdown
+        blobBase="http://axe.test"
+        body={[
+          `![Clip](blob:${sha})`,
+          `![upper](blob:${sha.toUpperCase()})`,
+          "![short](blob:abc)",
+          "![object](blob:https://evil.test/x)",
+          "![remote](https://example.com/a.png)",
+          `[link](blob:${sha})`,
+          `<video src="/api/blobs/${sha}"></video><iframe src="https://evil.test"></iframe><img src="/api/blobs/${sha}">`,
+        ].join("\n\n")}
+      />,
+    );
+    // Both well-formed embeds become the embed (loading until the probe
+    // answers in the browser); nothing else reads the blob API.
+    expect(html.match(/data-blob-embed="loading"/g)).toHaveLength(2);
+    expect(html).toContain(`title="${sha}">Clip</span>`);
+    expect(html).not.toContain("/api/blobs/");
+    // Malformed blob: sources and links are dropped; https images stay.
+    expect(html).toContain('<img alt="short"/>');
+    expect(html).toContain('<img alt="object"/>');
+    expect(html).toContain('<img src="https://example.com/a.png" alt="remote"/>');
+    expect(html).not.toContain("blob:");
+    expect(html).not.toMatch(/<video|<iframe|<audio/);
+  });
+  it("shows a blob embed as a placeholder where no server is given", () => {
+    const html = renderToStaticMarkup(<Markdown body={`![Clip](blob:${"c".repeat(64)})`} />);
+    expect(html).toContain('data-blob-embed="missing"');
+    expect(html).toContain("Clip (blob not available)");
+  });
 });

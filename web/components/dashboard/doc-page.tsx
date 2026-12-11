@@ -214,6 +214,7 @@ export function DocPage({
                 text={split ? split.body : text}
                 frontmatter={!split}
                 prefix={single ? "" : `f${i}-`}
+                base={base}
               />
             )}
           />
@@ -230,16 +231,19 @@ function MarkdownFile({
   text,
   frontmatter,
   prefix,
+  base,
 }: {
   text: string;
   frontmatter: boolean;
   prefix: string;
+  // The server blob embeds read from.
+  base: string;
 }) {
   const { meta, body } = frontmatter ? splitFrontmatter(text) : { meta: [], body: text };
   return (
     <>
       {meta.length > 0 && <Facts label="Frontmatter" rows={meta} />}
-      <Markdown body={body} headingIds={prefix} document />
+      <Markdown body={body} headingIds={prefix} document blobBase={base} />
     </>
   );
 }

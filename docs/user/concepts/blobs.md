@@ -30,7 +30,8 @@ downloads its stored file. A task's
 artifacts preview store links inline (images, text, Markdown, sandboxed
 HTML), re-signing an expired link from its sha256. Older artifact URLs open
 too when a link-map doc (any doc path ending in `.links.tsv`, with `url` and
-`sha256` columns; `blob_refs.rs`) maps them to a blob.
+`sha256` columns; `blob_refs.rs`) maps them to a blob. A doc embeds a blob
+by sha with `![alt](blob:<sha256>)` ([Docs](docs-store.md)).
 
 `[blobs.s3]` (`crates/axe-core/src/config.rs`, `BlobsS3`) names the
 endpoint, bucket, region, key prefix and path style, and how to
