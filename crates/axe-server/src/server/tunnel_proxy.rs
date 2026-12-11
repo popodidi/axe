@@ -255,10 +255,14 @@ impl Access {
     /// Queues `line` (so a read of the log after this finds it, see
     /// [`settle`]) and commits it on the blocking pool, not waited for:
     /// the response never waits on the database writer (a WAL checkpoint
-    /// there held a burst of 200 GETs 300 ms, task 3263). One writer
-    /// commits every line queued by then (a group commit).
+    /// there held a burst of 200 GETs 300 ms, task 3263). One committer
+    /// at a time is pending, and it commits every line queued by then (a
+    /// group commit), so a stalled writer holds one pool thread, not one
+    /// per request.
     fn write(st: Arc<State>, id: &str, line: &tunnel::Request) {
-        st.tunnel_log.queue(id, line);
+        if !st.tunnel_log.queue(id, line) {
+            return;
+        }
         let commit = move || st.tunnel_log.commit(&st);
         match tokio::runtime::Handle::try_current() {
             Ok(rt) => drop(rt.spawn_blocking(commit)),
@@ -291,25 +295,32 @@ struct Slot {
     id: String,
 }
 
-/// Access lines queued by [`Access::write`] and not committed yet.
+/// Access lines queued by [`Access::write`] and not committed yet, and
+/// whether a committer is pending.
 #[derive(Default)]
-pub(super) struct AccessLog(Mutex<Vec<(String, tunnel::Request)>>);
+pub(super) struct AccessLog(Mutex<(Vec<(String, tunnel::Request)>, bool)>);
 
 impl AccessLog {
-    fn queue(&self, id: &str, line: &tunnel::Request) {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((id.to_string(), line.clone()));
+    /// Queues a line; whether the caller must start a committer (none is
+    /// pending).
+    fn queue(&self, id: &str, line: &tunnel::Request) -> bool {
+        let mut q = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        q.0.push((id.to_string(), line.clone()));
+        !std::mem::replace(&mut q.1, true)
     }
 
     /// Commits every queued line in one transaction. The batch is taken
     /// while holding the writer, so a caller that returns has every line
-    /// queued before it committed (by itself or by the holder before it).
+    /// queued before it committed (by itself or by the holder before it);
+    /// a line queued after the take starts the next committer.
     fn commit(&self, st: &State) {
         let (mut conn, waited) = st.db.write();
         st.metrics.db_lock_on("write", waited);
-        let batch = std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()));
+        let batch = {
+            let mut q = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            q.1 = false;
+            std::mem::take(&mut q.0)
+        };
         if batch.is_empty() {
             return;
         }
