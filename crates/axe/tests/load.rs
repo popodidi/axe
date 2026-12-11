@@ -548,8 +548,8 @@ fn load_portal_and_tunnels_to_the_connection_cap() {
     );
 
     // Free 16 slots; the portal under ~240 held connections.
-    // An SSE stream only notices its client left when a keepalive write
-    // fails, so closed streams hold their slots for a while.
+    // Before tokio's event streams (P2), a stream only noticed its client
+    // left when a keepalive write failed (about 30 s); now at once.
     for s in streams.drain(streams.len() - 16..) {
         let _ = s.shutdown(std::net::Shutdown::Both);
     }
@@ -561,7 +561,7 @@ fn load_portal_and_tunnels_to_the_connection_cap() {
     rep.row(
         "16 SSE clients closed: first 200 after",
         format!("{:.1} s", t.elapsed().as_secs_f64()),
-        "an SSE stream frees its slot on its next keepalive (15 s) write",
+        "closed streams free their slots (pre-P2: on the next failed keepalive write)",
     );
     std::thread::sleep(Duration::from_secs(1));
     rep.row(
