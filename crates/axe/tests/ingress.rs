@@ -1,7 +1,7 @@
 //! The server's tokio front (store doc harvis/docs/decisions/axe-tokio-server.md,
 //! P1): Hyper keep-alive, the configured connection cap, a slow core call
 //! beside other clients, a write that outlives its client, graceful stop,
-//! the bridge for requests that need their own connection, the runtime
+//! the bridge for the node's link, tunnel hosts on any connection (P3), the runtime
 //! metrics, and event streams on the runtime (P2).
 mod common;
 
@@ -108,11 +108,12 @@ fn a_kept_alive_connection_serves_request_after_request() {
     assert!(rest.is_empty());
 }
 
-/// A request that needs a connection of its own (a tunnel's host, the
-/// node's link) later on a kept-alive connection gets 421; first on a
-/// connection it is served as before (`tunnels.rs`, `remote.rs`).
+/// The node's link needs a connection of its own: later on a kept-alive
+/// connection it gets 421 (first on a connection it is served as before,
+/// `remote.rs`). A tunnel's host does not (P3): its requests go to the
+/// tunnel service on any connection, and the connection stays open.
 #[test]
-fn a_request_needing_its_own_connection_gets_421_on_a_kept_alive_one() {
+fn only_the_node_link_needs_its_own_connection() {
     let dir = tempfile::tempdir().unwrap();
     let srv = start(dir.path(), "[server]\ndomain = \"axe.lan\"\n");
     let conn = TcpStream::connect(addr(&srv)).unwrap();
@@ -131,14 +132,26 @@ fn a_request_needing_its_own_connection_gets_421_on_a_kept_alive_one() {
         "GET / HTTP/1.1\r\nHost: t-abc.axe.lan\r\nConnection: keep-alive\r\n\r\n"
     )
     .unwrap();
-    assert_eq!(response(&mut r).0, 421);
+    let (status, head, body) = response(&mut r);
+    assert_eq!(status, 404, "{head}");
+    assert!(
+        String::from_utf8_lossy(&body).contains("unknown tunnel"),
+        "{head}"
+    );
+    assert!(!head.contains("Connection: close"), "{head}");
+    write!(
+        w,
+        "GET /healthz HTTP/1.1\r\nHost: axe.lan\r\nConnection: keep-alive\r\n\r\n"
+    )
+    .unwrap();
+    assert_eq!(response(&mut r).0, 200);
     write!(
         w,
         "GET /api/dispatcher/connect?id=x&generation=y HTTP/1.1\r\nHost: axe.lan\r\nConnection: keep-alive\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
     )
     .unwrap();
     assert_eq!(response(&mut r).0, 421);
-    // First on its own connection, a tunnel host is the tunnel site.
+    // First on its own connection, a tunnel host is the tunnel site too.
     let mut c = TcpStream::connect(addr(&srv)).unwrap();
     write!(c, "GET / HTTP/1.1\r\nHost: t-abc.axe.lan\r\n\r\n").unwrap();
     let mut reply = String::new();

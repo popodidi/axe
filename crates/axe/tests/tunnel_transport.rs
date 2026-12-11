@@ -428,11 +428,25 @@ fn http_get_post_and_head_rewriting() {
         "{}",
         r.text()
     );
-    // Smuggling shapes never reach the app.
+    // Smuggling shapes never reach the app. Both Transfer-Encoding and
+    // Content-Length: the chunked body alone, its length dropped by Hyper
+    // (RFC 9112 6.3), and the connection closed after.
     let r = rig.send(&format!(
-        "POST /echo HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\nabc"
+        "POST /echo HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\nConnection: keep-alive\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
     ));
-    assert_eq!(r.status, 400, "{r:?}");
+    assert_eq!(r.status, 200, "{r:?}");
+    assert!(!r.text().contains("Content-Length"), "{}", r.text());
+    assert!(
+        r.text().ends_with("\r\n\r\n3\r\nabc\r\n0\r\n\r\n"),
+        "{}",
+        r.text()
+    );
+    assert_eq!(r.header("connection"), Some("close"));
+    // A coding other than chunked is refused.
+    let r = rig.send(&format!(
+        "POST /echo HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n"
+    ));
+    assert_eq!(r.status, 501, "{r:?}");
     // A header that would read as a folded line, or a bare CR, is refused.
     for bad in [" X-Folded: 1\r\n", "X-A: 1\r2\r\n"] {
         let r = rig.send(&format!(
@@ -460,9 +474,10 @@ fn http_get_post_and_head_rewriting() {
     assert_eq!(r.all("x-content-type-options"), vec!["nosniff"], "{r:?}");
 
     // A chunked response stops at its last chunk though the app stays open.
+    // Its trailers reach only a browser that asked for them (`TE: trailers`).
     let t = Instant::now();
     let r = rig.get(&id, &cookie, "/chunked", "");
-    assert_eq!(r.text(), "3\r\nabc\r\n4\r\ndefg\r\n0\r\nX-Done: 1\r\n\r\n");
+    assert_eq!(r.text(), "3\r\nabc\r\n4\r\ndefg\r\n0\r\n\r\n");
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
 
     // `host_header = preserve`: the app sees the tunnel's host.
@@ -489,7 +504,7 @@ fn http_get_post_and_head_rewriting() {
     assert!(first["bytes_out"].as_i64().unwrap() > 0);
     assert!(lines
         .iter()
-        .any(|l| l["method"] == "POST" && l["status"] == 400));
+        .any(|l| l["method"] == "POST" && l["status"] == 501));
     assert!(show["bytes_in"].as_i64().unwrap() > 0);
     assert!(show["bytes_out"].as_i64().unwrap() > 0);
     let text = rig.srv.ok(&["tunnel", "show", &id]);
@@ -778,5 +793,136 @@ fn owners_and_the_server_cap_open_tunnels() {
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("max_open"),
         "{out:?}"
+    );
+}
+
+/// Reads one response off a kept-alive connection (by its length).
+fn reply_kept(r: &mut BufReader<TcpStream>) -> Reply {
+    let act = Activity::new(Duration::from_secs(30));
+    let head = tunnel_wire::read_head(r, &act).unwrap().unwrap();
+    let len: usize =
+        tunnel_wire::get(&head.headers, "content-length").map_or(0, |n| n.parse().unwrap());
+    let mut body = vec![0; len];
+    r.read_exact(&mut body).unwrap();
+    Reply {
+        status: head.status().unwrap(),
+        headers: head.headers,
+        body,
+    }
+}
+
+/// One kept-alive connection carries portal and tunnel requests in turn
+/// (tokio P3): each is classified by its own `Host`, so neither side's
+/// credentials open the other, the app never sees axe's, and the
+/// connection stays open across both.
+#[test]
+fn a_kept_alive_connection_keeps_portal_and_tunnel_apart() {
+    let rig = rig("");
+    let state = Arc::new(AppState::default());
+    let port = app(Arc::clone(&state)).to_string();
+    let id = rig.tunnel(&[&port]);
+    let tunnel_cookie = rig.sign_in(&id);
+    let session = rig.send(&format!(
+        "POST /api/session HTTP/1.1\r\nHost: {PORTAL}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: 0\r\n\r\n"
+    ));
+    assert_eq!(session.status, 200, "{session:?}");
+    let session = session
+        .header("set-cookie")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let host = format!("t-{id}.{PORTAL}");
+    let conn = TcpStream::connect(rig.addr()).unwrap();
+    conn.set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let mut w = conn.try_clone().unwrap();
+    let mut r = BufReader::new(conn);
+    let mut ask = |host: &str, path: &str, extra: &str| {
+        write!(
+            w,
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: keep-alive\r\n{extra}\r\n"
+        )
+        .unwrap();
+        let reply = reply_kept(&mut r);
+        assert_ne!(reply.header("connection"), Some("close"), "{reply:?}");
+        reply
+    };
+    // The portal, with its session.
+    let tasks = ask(PORTAL, "/api/tasks", &format!("Cookie: {session}\r\n"));
+    assert_eq!(tasks.status, 200, "{tasks:?}");
+    // The tunnel, with every credential at once: only the app's reach it.
+    let echo = ask(
+        &host,
+        "/echo",
+        &format!("Cookie: app=1; {tunnel_cookie}; {session}\r\nAuthorization: Bearer {TOKEN}\r\n"),
+    );
+    assert_eq!(echo.status, 200, "{echo:?}");
+    let seen = echo.text();
+    assert!(seen.starts_with("GET /echo HTTP/1.1\r\n"), "{seen}");
+    assert!(seen.contains("\r\nCookie: app=1\r\n"), "{seen}");
+    assert!(!seen.contains("axe_") && !seen.contains(TOKEN), "{seen}");
+    // The tunnel cookie is no portal session, on the same connection.
+    let portal = ask(
+        PORTAL,
+        "/api/tasks",
+        &format!("Cookie: {tunnel_cookie}\r\n"),
+    );
+    assert_eq!(portal.status, 401, "{portal:?}");
+    // The portal session (or token) opens no tunnel.
+    for extra in [
+        format!("Cookie: {session}\r\nAccept: */*\r\n"),
+        format!("Authorization: Bearer {TOKEN}\r\nAccept: */*\r\n"),
+    ] {
+        let tunnel = ask(&host, "/echo", &extra);
+        assert_eq!(tunnel.status, 401, "{extra}: {tunnel:?}");
+    }
+    // Back and forth once more.
+    assert_eq!(
+        ask(&host, "/echo", &format!("Cookie: {tunnel_cookie}\r\n")).status,
+        200
+    );
+    assert_eq!(ask(PORTAL, "/healthz", "").status, 200);
+    let show = rig.show(&id);
+    let lines = show["requests"].as_array().unwrap();
+    assert_eq!(
+        lines.iter().filter(|l| l["status"] == 200).count(),
+        2,
+        "{show}"
+    );
+}
+
+/// No tunnelled WebSocket closes right after its `101` (the race task
+/// 3082 found): 200 in a row each echo their first frame.
+#[test]
+fn websockets_stay_open_after_their_101() {
+    use tungstenite::client::IntoClientRequest;
+    let rig = rig("");
+    let port = ws_app().to_string();
+    let id = rig.tunnel(&[&port]);
+    let cookie = rig.sign_in(&id);
+    let mut closed = Vec::new();
+    for i in 0..200 {
+        let s = TcpStream::connect(rig.addr()).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut req = format!("ws://t-{id}.{PORTAL}/ws")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut().insert("Cookie", cookie.parse().unwrap());
+        let (mut ws, resp) = tungstenite::client::client(req, s).unwrap();
+        assert_eq!(resp.status(), 101);
+        let echoed = ws
+            .send(tungstenite::Message::text(format!("hi {i}")))
+            .and_then(|()| ws.read());
+        match echoed {
+            Ok(m) if m.to_text().ok() == Some(format!("hi {i}").as_str()) => {}
+            other => closed.push((i, format!("{other:?}"))),
+        }
+    }
+    assert!(
+        closed.is_empty(),
+        "{} of 200 closed: {closed:?}",
+        closed.len()
     );
 }

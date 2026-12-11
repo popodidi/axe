@@ -12,11 +12,18 @@
 //! Event streams (`GET /api/stream`) run on the runtime itself ([`events`]):
 //! no thread per client.
 //!
-//! Bridged until their own ports: a connection that starts with a request
-//! to a tunnel's host, the node's dial-back or its control WebSocket is
-//! handed whole to [`handle`] on a thread of its own (P3, P4). The first
-//! request's head is peeked, not read, so [`handle`] reads it as before.
-//! Such a request later on a Hyper connection gets 421 ([`serve`]).
+//! Tunnels (P3): every request is classified by its `Host` on its own, so
+//! one kept-alive connection may carry portal and tunnel requests in turn.
+//! A tunnel host's requests and the node's dial-back go to the tunnel
+//! service ([`tunnel_proxy`]), everything else to the router. Upgrades
+//! (a tunnelled WebSocket, the dial-back) leave Hyper for the tunnel
+//! service's splice and keep their connection's slot ([`Held`]).
+//!
+//! Bridged until its own port: a connection that starts with the node's
+//! control WebSocket is handed whole to [`handle`] on a thread of its own
+//! (P4). The first request's head is peeked, not read, so [`handle`] reads
+//! it as before. Such a request later on a Hyper connection gets 421
+//! ([`serve`]).
 use std::convert::Infallible;
 use std::future::Future;
 use std::io::{Read, Write};
@@ -44,6 +51,7 @@ use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 
 use crate::hosts::HostKind;
 
+use super::tunnel_proxy;
 use super::{
     allowed, bearer_ok, body_limit, error, error_response, handle, needs_connection, parse_target,
     private_read, protocol_gate, serve, write_head, write_response, Request, State, IO_TIMEOUT,
@@ -162,7 +170,7 @@ async fn accept(st: Arc<State>, listener: TcpListener) -> Result<()> {
 }
 
 /// Returns once the server stops (the watch holds no borrow after).
-async fn stopped(stop: &mut watch::Receiver<bool>) {
+pub(super) async fn stopped(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|s| *s).await;
 }
 
@@ -224,6 +232,14 @@ async fn canary(st: Arc<State>, stop: watch::Sender<bool>) {
     }
 }
 
+/// A connection's slot (`axe_connections` and its cap permit), in each of
+/// its requests' extensions: an upgrade that outlives Hyper's hold on the
+/// connection (a tunnelled WebSocket, the node's dial-back) keeps it.
+#[derive(Clone)]
+pub(super) struct Held {
+    _slot: Arc<(Open, OwnedSemaphorePermit)>,
+}
+
 /// Serves one accepted connection: bridged whole to [`handle`] when its
 /// first request [`needs_connection`], else on Hyper, which closes it
 /// gracefully once the server stops.
@@ -241,13 +257,23 @@ async fn connection(
     }
     let tcp = Arc::new(stream);
     let peer = Peer(Arc::clone(&tcp));
+    let held = Held {
+        _slot: Arc::new(slot),
+    };
+    let tunnels = stop.clone();
     let svc = hyper::service::service_fn(move |mut req: http::Request<hyper::body::Incoming>| {
         let close = !keep_alive(req.headers());
         req.extensions_mut().insert(peer.clone());
+        req.extensions_mut().insert(held.clone());
         let app = app.clone();
+        let st = Arc::clone(&st);
+        let stop = tunnels.clone();
         async move {
-            let mut resp = tower::ServiceExt::oneshot(app, req).await?;
-            if close {
+            let mut resp = match tunnel_proxy::route(&st, &req) {
+                Some(route) => tunnel_proxy::serve(st, req, route, stop).await,
+                None => tower::ServiceExt::oneshot(app, req).await?,
+            };
+            if close && resp.status() != http::StatusCode::SWITCHING_PROTOCOLS {
                 resp.headers_mut().insert(
                     http::header::CONNECTION,
                     http::HeaderValue::from_static("close"),
@@ -268,7 +294,8 @@ async fn connection(
         .title_case_headers(true)
         .max_buf_size(MAX_HEADER_BYTES)
         .max_headers(MAX_HEADERS)
-        .serve_connection(TokioIo::new(Sock::new(tcp)), svc);
+        .serve_connection(TokioIo::new(Sock::new(tcp)), svc)
+        .with_upgrades();
     tokio::pin!(conn);
     tokio::select! {
         _ = conn.as_mut() => {}
@@ -277,7 +304,6 @@ async fn connection(
             let _ = conn.await;
         }
     }
-    drop(slot);
 }
 
 /// Whether the client asked to keep the connection (`Connection:
@@ -458,7 +484,7 @@ fn cors_of(st: &State, origin: Option<&str>) -> Option<String> {
 }
 
 /// A response written by `write` (the server's own head and body format).
-async fn buffered(
+pub(super) async fn buffered(
     write: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
 ) -> axum::response::Response {
     let mut out = Vec::new();
@@ -832,7 +858,7 @@ impl Read for BodyReader {
 /// The socket of a connection Hyper serves, in each of its requests'
 /// extensions: an event stream peeks at it to see its client leave.
 #[derive(Clone)]
-struct Peer(Arc<TcpStream>);
+pub(super) struct Peer(pub(super) Arc<TcpStream>);
 
 /// Whether `GET /api/stream` is an event stream here: on the portal (or
 /// any host with no `[server] domain`), from a client [`allowed`] to read
