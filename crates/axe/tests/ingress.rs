@@ -560,3 +560,134 @@ fn event_stream_statuses_off_the_happy_path() {
     assert!(status("elsewhere.example", &bearer).starts_with("HTTP/1.1 404 "));
     assert!(status("axe.lan", &bearer).starts_with("HTTP/1.1 200 "));
 }
+
+/// `axe_blocking_in_flight`: requests and transfer pieces on the blocking
+/// pool now.
+fn blocking_in_flight(srv: &Server) -> u64 {
+    ureq::get(&format!("{}/metrics", srv.url))
+        .call()
+        .unwrap()
+        .into_string()
+        .unwrap()
+        .lines()
+        .find_map(|l| l.strip_prefix("axe_blocking_in_flight "))
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// Transfers (P5): downloads whose clients stop reading and uploads whose
+/// clients stop sending hold no thread (the body waits as a task, each
+/// chunk read or written on a blocking thread only once it can move), and
+/// both carry on intact when their clients do.
+#[test]
+#[cfg(target_os = "linux")]
+fn stalled_transfers_hold_no_thread() {
+    const N: usize = 16;
+    const BIG: usize = 32 * 1024 * 1024;
+    const UP: usize = 1024 * 1024;
+    let threads = |pid: u32| -> usize {
+        std::fs::read_dir(format!("/proc/{pid}/task"))
+            .unwrap()
+            .count()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "[server]\nworkers = 2\nmax_connections = 64\n");
+    let pid = srv.child.id();
+    let big: Vec<u8> = (0..BIG as u32).map(|i| (i % 251) as u8).collect();
+    let path = dir.path().join("big.bin");
+    std::fs::write(&path, &big).unwrap();
+    let added: Value =
+        serde_json::from_str(&srv.ok(&["blob", "add", path.to_str().unwrap(), "--json"])).unwrap();
+    let sha = added["sha256"].as_str().unwrap().to_string();
+    srv.get("/api/tasks");
+    let before = threads(pid);
+
+    // Downloads that read their head and a little, then stop.
+    let mut downloads = Vec::new();
+    for _ in 0..N {
+        let mut s = TcpStream::connect(addr(&srv)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        write!(
+            s,
+            "GET /api/blobs/{sha} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+        )
+        .unwrap();
+        let mut seen = vec![0u8; 4096];
+        let n = s.read(&mut seen).unwrap();
+        seen.truncate(n);
+        assert!(seen.starts_with(b"HTTP/1.1 200 OK\r\n"), "{seen:?}");
+        downloads.push((s, seen));
+    }
+    // Uploads that send their head and a part of the body, then stop.
+    let up: Vec<u8> = (0..UP as u32).map(|i| (i % 241) as u8 ^ 0x5a).collect();
+    let mut uploads = Vec::new();
+    for _ in 0..N {
+        let mut s = TcpStream::connect(addr(&srv)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        write!(
+            s,
+            "POST /api/blobs HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n\
+             Content-Type: application/octet-stream\r\nContent-Length: {UP}\r\n\r\n"
+        )
+        .unwrap();
+        s.write_all(&up[..64 * 1024]).unwrap();
+        uploads.push(s);
+    }
+    // The downloads' sockets and bodies fill, the uploads' spools drain:
+    // nothing runs on the blocking pool, and its threads that read and
+    // wrote the chunks go idle and exit (tokio keeps one 10 s), while a
+    // thread per transfer would wait for the 30 s I/O timeout.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(blocking_in_flight(&srv), 0);
+    let t = Instant::now();
+    loop {
+        let after = threads(pid);
+        if after < before + 4 {
+            break;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(20),
+            "{N} stalled downloads and {N} stalled uploads hold threads: {before} -> {after}"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert_eq!(blocking_in_flight(&srv), 0);
+    assert!(open_connections(&srv) >= 2 * N as u64);
+
+    // A stalled download reads on to its end, intact.
+    let (mut s, mut got) = downloads.swap_remove(0);
+    let mut buf = vec![0u8; 256 * 1024];
+    let body_at = loop {
+        if let Some(i) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i + 4;
+        }
+        let n = s.read(&mut buf).unwrap();
+        assert!(n > 0);
+        got.extend_from_slice(&buf[..n]);
+    };
+    let head = String::from_utf8_lossy(&got[..body_at]).to_string();
+    assert!(
+        head.contains(&format!("\r\nContent-Length: {BIG}\r\n")),
+        "{head}"
+    );
+    assert!(
+        head.contains(&format!("\r\nX-Axe-Sha256: {sha}\r\n")),
+        "{head}"
+    );
+    while got.len() - body_at < BIG {
+        let n = s.read(&mut buf).unwrap();
+        assert!(n > 0, "ended after {} bytes", got.len() - body_at);
+        got.extend_from_slice(&buf[..n]);
+    }
+    assert!(got[body_at..] == big[..], "the download's bytes differ");
+
+    // A stalled upload sends the rest and is stored.
+    let mut s = uploads.swap_remove(0);
+    s.write_all(&up[64 * 1024..]).unwrap();
+    let (status, _, body) = response(&mut BufReader::new(s));
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["sha256"], axe::blob::sha256_hex(&up));
+    assert_eq!(v["size"], UP as u64);
+}
