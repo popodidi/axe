@@ -4,7 +4,6 @@ use crate::topic::{Topic, Topics};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
-use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn epoch() -> i64 {
@@ -719,8 +718,6 @@ pub struct LogJob {
     pub query: Value,
     pub reply: std::sync::mpsc::SyncSender<Value>,
 }
-/// Connected dispatcher: (dispatcher id, connection id, log request sender).
-pub type Relay = Mutex<Option<(String, String, std::sync::mpsc::SyncSender<LogJob>)>>;
 
 pub fn socket_config() -> tungstenite::protocol::WebSocketConfig {
     tungstenite::protocol::WebSocketConfig::default()
