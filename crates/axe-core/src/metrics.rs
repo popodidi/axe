@@ -893,7 +893,11 @@ impl Metrics {
             .unwrap_or_else(|e| e.into_inner())
             .iter()
         {
-            w.render(&mut out, "db_lock_wait_seconds", &format!("conn=\"{kind}\""));
+            w.render(
+                &mut out,
+                "db_lock_wait_seconds",
+                &format!("conn=\"{kind}\""),
+            );
         }
         let rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
         header(

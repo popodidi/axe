@@ -1687,7 +1687,7 @@ fn serve(
     // cookie.
     if blob_site {
         if is_link {
-            return blob_link_get(st, w, &req, &observe);
+            return blob_link_get(st, w, req, &observe);
         }
         observe(404);
         return Ok(write_response(
@@ -1741,7 +1741,7 @@ fn serve(
             )?;
             return Ok(w.flush()?);
         }
-        return blob_link_get(st, w, &req, &observe);
+        return blob_link_get(st, w, req, &observe);
     }
     if req.path == ["api", "backup"] && req.method == "POST" {
         if !authorized(st, req) {
@@ -1850,7 +1850,7 @@ fn serve(
     if matches!(req.method.as_str(), "GET" | "HEAD") {
         let target = req.target.split('?').next().unwrap_or("");
         if let Some(a) = crate::form_page::answer(target) {
-            return form_page(w, &req, a, &observe);
+            return form_page(w, req, a, &observe);
         }
     }
     if req.path == ["doc"] && matches!(req.method.as_str(), "GET" | "HEAD") {
@@ -1881,19 +1881,19 @@ fn serve(
         }
         return Ok(write_response(w, &error(401, "unauthorized"), None)?);
     }
-    if let Some(r) = protocol_gate(st.min_protocol, &req) {
+    if let Some(r) = protocol_gate(st.min_protocol, req) {
         observe(r.status);
         return Ok(write_response(w, &r, None)?);
     }
     if req.path.first().is_some_and(|p| p == "api") && req.path.get(1).is_some_and(|p| p == "blobs")
     {
-        return blob_api(st, w, body, &req, &observe);
+        return blob_api(st, w, body, req, &observe);
     }
     if read && req.path.len() >= 6 && private_read(&req.path) && req.path[4] == "file" {
-        return tg_file(st, w, &req, &observe);
+        return tg_file(st, w, req, &observe);
     }
     if read && req.path == ["api", "docs", "file"] && req.query("download").is_some() {
-        return doc_download(st, w, &req, &observe);
+        return doc_download(st, w, req, &observe);
     }
     if read && req.path == ["metrics"] {
         let mut body = st.metrics.render(
@@ -1953,11 +1953,7 @@ fn serve(
     if !read && resp.status < 300 && !read_only_operation(req) {
         st.notifier.bump(&write_topics(st, req));
     }
-    Ok(write_response(
-        w,
-        &resp,
-        if read { cors } else { None },
-    )?)
+    Ok(write_response(w, &resp, if read { cors } else { None })?)
 }
 
 /// A GET's [`route`] on a read-only connection ([`reading`]), so it never

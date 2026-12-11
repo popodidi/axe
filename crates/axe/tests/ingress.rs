@@ -55,7 +55,9 @@ fn response(r: &mut BufReader<TcpStream>) -> (u16, String, Vec<u8>) {
     (status, head, body)
 }
 
-/// Requests on one connection are answered in turn, which stays open.
+/// A client that asks for keep-alive (as browsers do) gets request after
+/// request answered on one connection; one that does not gets one response
+/// and the close, as before tokio.
 #[test]
 fn a_kept_alive_connection_serves_request_after_request() {
     let dir = tempfile::tempdir().unwrap();
@@ -68,7 +70,7 @@ fn a_kept_alive_connection_serves_request_after_request() {
     for path in ["/healthz", "/api/tasks", "/metrics", "/api/version"] {
         write!(
             w,
-            "GET {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
         )
         .unwrap();
         let (status, head, _) = response(&mut r);
@@ -79,7 +81,7 @@ fn a_kept_alive_connection_serves_request_after_request() {
     let body = json!({"title":"kept","detail":"","labels":[]}).to_string();
     write!(
         w,
-        "POST /api/tasks HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST /api/tasks HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     )
     .unwrap();
@@ -93,9 +95,17 @@ fn a_kept_alive_connection_serves_request_after_request() {
         "GET /api/tasks/{id} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
     )
     .unwrap();
-    let (status, _, body) = response(&mut r);
+    let (status, head, body) = response(&mut r);
     assert_eq!(status, 200);
-    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["title"], "kept");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["title"],
+        "kept"
+    );
+    // No `Connection: keep-alive`: this was the last response.
+    assert!(head.contains("Connection: close"), "{head}");
+    let mut rest = Vec::new();
+    r.read_to_end(&mut rest).unwrap();
+    assert!(rest.is_empty());
 }
 
 /// A request that needs a connection of its own (a tunnel's host, the
@@ -110,13 +120,21 @@ fn a_request_needing_its_own_connection_gets_421_on_a_kept_alive_one() {
         .unwrap();
     let mut w = conn.try_clone().unwrap();
     let mut r = BufReader::new(conn);
-    write!(w, "GET /healthz HTTP/1.1\r\nHost: axe.lan\r\n\r\n").unwrap();
+    write!(
+        w,
+        "GET /healthz HTTP/1.1\r\nHost: axe.lan\r\nConnection: keep-alive\r\n\r\n"
+    )
+    .unwrap();
     assert_eq!(response(&mut r).0, 200);
-    write!(w, "GET / HTTP/1.1\r\nHost: t-abc.axe.lan\r\n\r\n").unwrap();
+    write!(
+        w,
+        "GET / HTTP/1.1\r\nHost: t-abc.axe.lan\r\nConnection: keep-alive\r\n\r\n"
+    )
+    .unwrap();
     assert_eq!(response(&mut r).0, 421);
     write!(
         w,
-        "GET /api/dispatcher/connect?id=x&generation=y HTTP/1.1\r\nHost: axe.lan\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+        "GET /api/dispatcher/connect?id=x&generation=y HTTP/1.1\r\nHost: axe.lan\r\nConnection: keep-alive\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
     )
     .unwrap();
     assert_eq!(response(&mut r).0, 421);
@@ -297,7 +315,11 @@ fn stopping_drains_and_exits() {
     .unwrap();
     let idle = TcpStream::connect(addr(&srv)).unwrap();
     let mut kept = TcpStream::connect(addr(&srv)).unwrap();
-    write!(kept, "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    write!(
+        kept,
+        "GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\n"
+    )
+    .unwrap();
     let mut r = BufReader::new(kept.try_clone().unwrap());
     assert_eq!(response(&mut r).0, 200);
     let t = Instant::now();
@@ -313,8 +335,7 @@ fn stopping_drains_and_exits() {
     };
     assert!(status.success(), "{status:?}");
     // The kept-alive connection was closed, not left hanging.
-    kept.set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
+    kept.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut rest = Vec::new();
     assert!(kept.read_to_end(&mut rest).is_ok());
     drop((sse, idle));

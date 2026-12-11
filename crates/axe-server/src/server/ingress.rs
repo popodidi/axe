@@ -2,7 +2,8 @@
 //! harvis/docs/decisions/axe-tokio-server.md, P1): a multi-thread runtime
 //! built inside [`super::run`], an async accept loop with a connection cap
 //! (`[server] max_connections`, 503 + `Retry-After` over it), Hyper 1
-//! HTTP/1.1 with keep-alive and a 30 s head timeout, and an Axum 0.8 router.
+//! HTTP/1.1 with a 30 s head timeout and keep-alive for clients that ask
+//! for it ([`keep_alive`]), and an Axum 0.8 router.
 //! `/healthz` and `/metrics` are Axum routes; every other request falls
 //! back to the synchronous [`serve`] on a blocking thread: the buffered API
 //! on a pool capped at [`BLOCKING_THREADS`] (503 after a 5 s wait for a
@@ -17,7 +18,7 @@ use std::convert::Infallible;
 use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll};
 use std::time::{Duration, Instant};
@@ -36,10 +37,11 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 
+use crate::hosts::HostKind;
+
 use super::{
     bearer_ok, body_limit, error, error_response, handle, needs_connection, parse_target,
-    private_read, serve, write_head, write_response, Request, State, IO_TIMEOUT,
-    MAX_HEADER_BYTES,
+    private_read, serve, write_head, write_response, Request, State, IO_TIMEOUT, MAX_HEADER_BYTES,
 };
 
 /// Threads of the blocking pool, and requests that may run on it at once.
@@ -228,166 +230,54 @@ async fn connection(
         Some(true) => return bridge(st, stream, slot),
         Some(false) => {}
     }
-    let idle = Arc::new(Idle::default());
-    let svc = {
-        let idle = Arc::clone(&idle);
-        hyper::service::service_fn(move |req: http::Request<hyper::body::Incoming>| {
-            let busy = Busy::new(&idle);
-            let app = app.clone();
-            async move {
-                let resp = tower::ServiceExt::oneshot(app, req).await?;
-                Ok::<_, Infallible>(resp.map(|body| Body::new(Tracked { body, _busy: busy })))
+    let svc = hyper::service::service_fn(move |req: http::Request<hyper::body::Incoming>| {
+        let close = !keep_alive(req.headers());
+        let app = app.clone();
+        async move {
+            let mut resp = tower::ServiceExt::oneshot(app, req).await?;
+            if close {
+                resp.headers_mut().insert(
+                    http::header::CONNECTION,
+                    http::HeaderValue::from_static("close"),
+                );
             }
-        })
-    };
+            Ok::<_, Infallible>(resp)
+        }
+    });
     let conn = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(IO_TIMEOUT)
         .keep_alive(true)
+        // A client that sends its request and hangs up still has it served
+        // to the end (its write lands); only the response is lost.
+        .half_close(true)
         // Header names as the server always wrote them (`Content-Type`).
         .title_case_headers(true)
         .max_buf_size(MAX_HEADER_BYTES)
         .max_headers(MAX_HEADERS)
-        .serve_connection(
-            TokioIo::new(Watched {
-                io: stream,
-                idle: Arc::clone(&idle),
-            }),
-            svc,
-        );
+        .serve_connection(TokioIo::new(stream), svc);
     tokio::pin!(conn);
-    let mut tick = tokio::time::interval(KEEPALIVE_IDLE / 4);
-    loop {
-        tokio::select! {
-            _ = conn.as_mut() => break,
-            _ = stopped(&mut stop) => {
-                conn.as_mut().graceful_shutdown();
-                let _ = conn.as_mut().await;
-                break;
-            }
-            _ = tick.tick() => {
-                if idle.since().is_some_and(|t| t.elapsed() >= KEEPALIVE_IDLE) {
-                    conn.as_mut().graceful_shutdown();
-                    let _ = conn.as_mut().await;
-                    break;
-                }
-            }
+    tokio::select! {
+        _ = conn.as_mut() => {}
+        _ = stopped(&mut stop) => {
+            conn.as_mut().graceful_shutdown();
+            let _ = conn.await;
         }
     }
     drop(slot);
 }
 
-/// How long a kept-alive connection may wait between requests: long enough
-/// for a page's burst of requests, short enough that a client reading to
-/// the end of the stream (as the server closed every connection before
-/// tokio) is not held for long. A request's head, once begun, has Hyper's
-/// head timeout instead.
-const KEEPALIVE_IDLE: Duration = Duration::from_secs(1);
-
-/// When a connection last went idle: no response in progress and no byte
-/// of a next request read since.
-#[derive(Default)]
-struct Idle {
-    busy: AtomicUsize,
-    since: std::sync::Mutex<Option<Instant>>,
-}
-
-impl Idle {
-    fn since(&self) -> Option<Instant> {
-        *self.since.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn set(&self, since: Option<Instant>) {
-        *self.since.lock().unwrap_or_else(|e| e.into_inner()) = since;
-    }
-}
-
-/// A request in progress on its connection, until its response body ends
-/// (or is dropped with the connection).
-struct Busy(Arc<Idle>);
-
-impl Busy {
-    fn new(idle: &Arc<Idle>) -> Busy {
-        idle.busy.fetch_add(1, Ordering::SeqCst);
-        idle.set(None);
-        Busy(Arc::clone(idle))
-    }
-}
-
-impl Drop for Busy {
-    fn drop(&mut self) {
-        if self.0.busy.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.0.set(Some(Instant::now()));
-        }
-    }
-}
-
-/// A response body that keeps its request [`Busy`] while it is sent.
-struct Tracked {
-    body: Body,
-    _busy: Busy,
-}
-
-impl http_body::Body for Tracked {
-    type Data = Bytes;
-    type Error = axum::Error;
-
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
-        Pin::new(&mut self.body).poll_frame(cx)
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream()
-    }
-
-    fn size_hint(&self) -> http_body::SizeHint {
-        self.body.size_hint()
-    }
-}
-
-/// A connection's socket that marks it not idle when a byte arrives.
-struct Watched {
-    io: TcpStream,
-    idle: Arc<Idle>,
-}
-
-impl tokio::io::AsyncRead for Watched {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-        buf: &mut tokio::io::ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        let before = buf.filled().len();
-        let r = Pin::new(&mut self.io).poll_read(cx, buf);
-        if buf.filled().len() > before {
-            self.idle.set(None);
-        }
-        r
-    }
-}
-
-impl tokio::io::AsyncWrite for Watched {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-        data: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.io).poll_write(cx, data)
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.io).poll_flush(cx)
-    }
-
-    fn poll_shutdown(
-        mut self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.io).poll_shutdown(cx)
-    }
+/// Whether the client asked to keep the connection (`Connection:
+/// keep-alive`, as browsers send). Others get one response, then the
+/// connection closes, as every response did before tokio: a client that
+/// reads to the end of the stream keeps working.
+fn keep_alive(headers: &http::HeaderMap) -> bool {
+    headers
+        .get_all(http::header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|t| t.trim().eq_ignore_ascii_case("keep-alive"))
 }
 
 /// Peeks at the connection's first request head: `Some(true)` when it
@@ -474,7 +364,7 @@ fn router(ctx: Ctx) -> Router {
 /// `GET /healthz`: answered on the runtime, so probes pass while the
 /// blocking pool is busy. Anything else there is [`legacy`]'s.
 async fn healthz(ctx: Shared<Ctx>, req: axum::extract::Request) -> axum::response::Response {
-    if req.method() != http::Method::GET {
+    if req.method() != http::Method::GET || !probe_host(&ctx.st, &req) {
         return legacy(ctx, req).await;
     }
     let start = Instant::now();
@@ -487,7 +377,10 @@ async fn healthz(ctx: Shared<Ctx>, req: axum::extract::Request) -> axum::respons
 /// `GET /metrics` while `[metrics] enabled`: answered on the runtime, so a
 /// scrape gets through while the blocking pool is busy.
 async fn metrics(ctx: Shared<Ctx>, req: axum::extract::Request) -> axum::response::Response {
-    if req.method() != http::Method::GET || !ctx.st.cfg.metrics.enabled {
+    if req.method() != http::Method::GET
+        || !ctx.st.cfg.metrics.enabled
+        || !probe_host(&ctx.st, &req)
+    {
         return legacy(ctx, req).await;
     }
     let start = Instant::now();
@@ -511,6 +404,20 @@ async fn metrics(ctx: Shared<Ctx>, req: axum::extract::Request) -> axum::respons
         w.write_all(body.as_bytes())
     })
     .await
+}
+
+/// A host probes answer on: any but the blob site (signed links only) and
+/// an open tunnel's (the tunnelled app), as [`serve`] decides.
+fn probe_host(st: &State, req: &axum::extract::Request) -> bool {
+    let host = req
+        .headers()
+        .get(http::header::HOST)
+        .and_then(|h| h.to_str().ok());
+    match st.hosts.as_ref().map(|h| h.classify(host)) {
+        Some(HostKind::Blob) => false,
+        Some(HostKind::Tunnel(_)) => !st.tunnels_on,
+        _ => true,
+    }
 }
 
 /// The `Origin` a read may answer to (`[server] cors_origins`).
@@ -538,10 +445,7 @@ async fn buffered(
 
 /// Every other request: read into a [`Request`] and answered by [`serve`]
 /// on a blocking thread, its response streamed back through [`respond`].
-async fn legacy(
-    Shared(ctx): Shared<Ctx>,
-    req: axum::extract::Request,
-) -> axum::response::Response {
+async fn legacy(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::response::Response {
     let start = Instant::now();
     let st = Arc::clone(&ctx.st);
     let (parts, body) = req.into_parts();
@@ -744,7 +648,10 @@ async fn respond(mut rx: mpsc::Receiver<Bytes>) -> axum::response::Response {
     };
     let mut lines = [httparse::EMPTY_HEADER; MAX_HEADERS];
     let mut parsed = httparse::Response::new(&mut lines);
-    if !matches!(parsed.parse(&head[..end]), Ok(httparse::Status::Complete(_))) {
+    if !matches!(
+        parsed.parse(&head[..end]),
+        Ok(httparse::Status::Complete(_))
+    ) {
         return internal("malformed response");
     }
     let mut resp = http::Response::builder().status(parsed.code.unwrap_or(500));

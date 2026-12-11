@@ -189,9 +189,8 @@ fn write_retried_after_a_lost_reply_is_applied_once() {
             ids.lock().unwrap().push(request_id(&raw));
             let mut up = TcpStream::connect(&upstream).unwrap();
             up.write_all(&raw).unwrap();
-            // One response (head and body): the server keeps the
-            // connection open for more requests.
-            let reply = read_request(&mut up);
+            let mut reply = Vec::new();
+            up.read_to_end(&mut reply).unwrap();
             if n > 0 {
                 client.write_all(&reply).unwrap();
             }

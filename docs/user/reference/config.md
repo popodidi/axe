@@ -83,7 +83,9 @@ overlap and do not sum. The server holds at most `[server]
 max_connections` connections at once (default 4096), each portal event
 stream and tunnelled request or WebSocket among them; more get `503` with
 `Retry-After: 1`, counted in `axe_connections_rejected_total` beside the
-`axe_connections` gauge. The server runs on an async runtime with `[server]
+`axe_connections` gauge. A client that sends `Connection: keep-alive` (a
+browser) keeps its connection for more requests until it is idle for 30 s;
+any other gets one response, then the connection closes. The server runs on an async runtime with `[server]
 workers` threads (default one per CPU core; pin it low on a small VM). API
 work runs on a pool of 64 threads: a request that waits 5 s for a free one
 gets `503` with `Retry-After: 1` (`axe_blocking_rejected_total`).
