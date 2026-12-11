@@ -458,7 +458,6 @@ pub fn check(conn: &Connection, ctx: &Ctx, perm: &str, resource: &str) -> Result
 
 /// One `iam_bindings` row as the API shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Binding {
     pub id: i64,
     pub principal: String,
@@ -515,7 +514,6 @@ pub fn reach_of(conn: &Connection, bot: &str) -> Result<Vec<Binding>> {
 
 /// A cross-bot wake link seen in `bot_wakes` ([`audit_wakes`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct WakeLink {
     /// Who queued the wakes: `bot:<name>` or `agent` (task runs).
     pub from: String,

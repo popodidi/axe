@@ -6282,6 +6282,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "backup",
             "web",
             "token",
+            "iam",
             "usage",
             "stats",
             "label",
