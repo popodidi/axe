@@ -772,6 +772,45 @@ fn slots_limit_connections_and_idle_requests_time_out() {
     in_flight(0);
 }
 
+/// Raised caps and a multiplexed relay (P7): 200 requests on one tunnel
+/// all held in the app at once, none "Node busy", then all answered.
+#[test]
+fn a_burst_of_opens_shares_the_relay() {
+    let rig = rig("max_connections_per_tunnel = 256\nmax_connections = 1024");
+    let state = Arc::new(AppState::default());
+    let port = app(Arc::clone(&state)).to_string();
+    let a = rig.tunnel(&[&port]);
+    let ca = rig.sign_in(&a);
+    let held: Vec<TcpStream> = (0..200)
+        .map(|_| {
+            let mut s = TcpStream::connect(rig.addr()).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            write!(
+                s,
+                "GET /hold HTTP/1.1\r\nHost: t-{a}.{PORTAL}\r\nCookie: {ca}\r\n\r\n"
+            )
+            .unwrap();
+            s
+        })
+        .collect();
+    let t = Instant::now();
+    loop {
+        let m = rig
+            .send(&format!("GET /metrics HTTP/1.1\r\nHost: {PORTAL}\r\n\r\n"))
+            .text();
+        if m.contains("axe_tunnel_connections 200\n") {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "{m}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    state.gate.open();
+    for mut s in held {
+        let r = reply(&mut s);
+        assert_eq!((r.status, r.text()), (200, "held".into()), "{r:?}");
+    }
+}
+
 #[test]
 fn owners_and_the_server_cap_open_tunnels() {
     let rig = rig("max_per_owner = 1\nmax_open = 2");

@@ -94,7 +94,9 @@ gets `503` with `Retry-After: 1` (`axe_blocking_rejected_total`).
 writer or one of its read-only connections, and `axe_runtime_lag_seconds`
 how late the runtime's 100 ms tick fires (a blocked worker), beside
 `axe_runtime_alive_tasks`, `axe_runtime_global_queue_depth` and
-`axe_runtime_workers`.
+`axe_runtime_workers`. `axe_tunnel_open_seconds` is how long a tunnel
+connection waits for its node: the open asked over the node's link, then
+the node's dial-back.
 
 ```toml
 [server]
@@ -171,7 +173,10 @@ without it fails config load. `default_ttl_seconds`
 The server's limits: `max_per_owner` (5) and `max_open` (50) open tunnels per
 owner (a bot or a task) and in all; `max_connections_per_tunnel` (16) and
 `max_connections` (64) requests or WebSockets in flight per tunnel and in
-all (more get `503`); `http_idle_seconds` (60) and `websocket_idle_seconds`
+all (more get `503`). Raise both for busy sites: a node of this release
+opens its tunnels' connections concurrently (each costs that node two
+threads while it lasts), while an older node opens them one at a time;
+`http_idle_seconds` (60) and `websocket_idle_seconds`
 (600), how long a tunnelled request or WebSocket may move no byte before it
 is closed (separate from the API's 30 s socket timeout); `max_body_bytes`
 (64 MiB), the largest request body a tunnel streams to its app (`413` past

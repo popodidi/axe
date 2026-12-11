@@ -661,33 +661,48 @@ pub const REQUESTS_KEPT: i64 = 1000;
 /// Records one access log line for tunnel `id` and adds its bytes to the
 /// tunnel's meter.
 pub fn log_request(conn: &mut Connection, id: &str, r: &Request) -> Result<()> {
+    log_requests(conn, [(id, r)])
+}
+
+/// [`log_request`] for many lines in one transaction (a group commit under
+/// a burst): each tunnel trimmed to [`REQUESTS_KEPT`] once.
+pub fn log_requests<'a>(
+    conn: &mut Connection,
+    lines: impl IntoIterator<Item = (&'a str, &'a Request)>,
+) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    tx.execute(
-        "INSERT INTO tunnel_requests (tunnel_id, at, method, path, status, bytes_in, bytes_out,
-         duration_ms, who, client_ip, websocket) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-        params![
-            id,
-            r.at,
-            r.method,
-            r.path,
-            r.status,
-            r.bytes_in,
-            r.bytes_out,
-            r.duration_ms,
-            r.who,
-            r.client_ip,
-            r.websocket
-        ],
-    )?;
-    tx.execute(
-        "UPDATE tunnels SET bytes_in=bytes_in+?1, bytes_out=bytes_out+?2 WHERE id=?3",
-        params![r.bytes_in, r.bytes_out, id],
-    )?;
-    tx.execute(
-        "DELETE FROM tunnel_requests WHERE tunnel_id=?1 AND id <= (SELECT id FROM tunnel_requests
-         WHERE tunnel_id=?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
-        params![id, REQUESTS_KEPT],
-    )?;
+    let mut tunnels = std::collections::BTreeSet::new();
+    for (id, r) in lines {
+        tx.execute(
+            "INSERT INTO tunnel_requests (tunnel_id, at, method, path, status, bytes_in, bytes_out,
+             duration_ms, who, client_ip, websocket) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            params![
+                id,
+                r.at,
+                r.method,
+                r.path,
+                r.status,
+                r.bytes_in,
+                r.bytes_out,
+                r.duration_ms,
+                r.who,
+                r.client_ip,
+                r.websocket
+            ],
+        )?;
+        tx.execute(
+            "UPDATE tunnels SET bytes_in=bytes_in+?1, bytes_out=bytes_out+?2 WHERE id=?3",
+            params![r.bytes_in, r.bytes_out, id],
+        )?;
+        tunnels.insert(id);
+    }
+    for id in tunnels {
+        tx.execute(
+            "DELETE FROM tunnel_requests WHERE tunnel_id=?1 AND id <= (SELECT id FROM tunnel_requests
+             WHERE tunnel_id=?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+            params![id, REQUESTS_KEPT],
+        )?;
+    }
     tx.commit()?;
     Ok(())
 }

@@ -67,6 +67,8 @@ use super::{chat_hub, node_link, tunnel_proxy};
 
 /// Threads of the blocking pool, and requests that may run on it at once.
 const BLOCKING_THREADS: usize = 64;
+/// Pending connections the kernel queues before the accept loop takes them.
+const BACKLOG: i32 = 1024;
 /// How long a request waits for a blocking-pool slot before its 503.
 const BLOCKING_WAIT: Duration = Duration::from_secs(5);
 /// How long a stopping server waits for open connections to finish.
@@ -91,6 +93,10 @@ pub(super) fn run(
 ) -> Result<()> {
     let local = listener.local_addr()?;
     listener.set_nonblocking(true)?;
+    // std listens with a backlog of 128: a burst of more connects (200
+    // tunnel GETs at once, task 3263) overflows it and a dropped SYN costs
+    // its client a 1 s retransmit. Listen again with tokio's 1024.
+    socket2::SockRef::from(&listener).listen(BACKLOG)?;
     let mut builder = tokio::runtime::Builder::new_multi_thread();
     builder
         .enable_all()
