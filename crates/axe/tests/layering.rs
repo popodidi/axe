@@ -206,6 +206,11 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
         "download to a local file",
     ),
     (
+        "run_chat_inner",
+        "std::fs::create_dir_all(&dir).with_context(|| format!(\"create {}\", dir.display()))?;",
+        "download an attachment to a local folder",
+    ),
+    (
         "run_cmd",
         ".and_then(|p| Config::load(&p).ok());",
         "context explain reads the local run workspace",

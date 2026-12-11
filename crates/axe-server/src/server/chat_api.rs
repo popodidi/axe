@@ -44,9 +44,7 @@ fn principal(st: &State, req: &Request, actor: Option<&str>) -> Result<String> {
         }
         Cred::Ops => Err(HttpError(403, "the ops token may not use axe_chat".into()).into()),
         Cred::None => Ok(iam::OWNER.into()),
-        Cred::Open | Cred::Legacy => Ok(messaging::principal_of(
-            &access::actor_name(given).replace("human", iam::OWNER),
-        )),
+        Cred::Open | Cred::Legacy => Ok(messaging::principal_of(&access::actor_name(given))),
     }
 }
 
