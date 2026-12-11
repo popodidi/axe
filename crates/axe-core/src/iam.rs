@@ -719,7 +719,7 @@ pub fn revoke(conn: &Connection, id: i64, by: &By, why: Option<&str>, now: i64) 
             now,
         )?;
     }
-    Ok(get(conn, id)?.context("revoked token")?)
+    get(conn, id)?.context("revoked token")
 }
 
 /// Revokes the live tokens of run `run` (a task run with `task`, else a bot
