@@ -17,7 +17,8 @@
 //! A tunnel host's requests and the node's dial-back go to the tunnel
 //! service ([`tunnel_proxy`]), everything else to the router. Upgrades
 //! (a tunnelled WebSocket, the dial-back) leave Hyper for the tunnel
-//! service's splice and keep their connection's slot ([`Held`]).
+//! service's splice; a tunnelled WebSocket keeps its connection's slot
+//! ([`Held`]), the dial-back's leaves the cap, as before tokio.
 //!
 //! Bridged until its own port: a connection that starts with the node's
 //! control WebSocket is handed whole to [`handle`] on a thread of its own
@@ -233,8 +234,8 @@ async fn canary(st: Arc<State>, stop: watch::Sender<bool>) {
 }
 
 /// A connection's slot (`axe_connections` and its cap permit), in each of
-/// its requests' extensions: an upgrade that outlives Hyper's hold on the
-/// connection (a tunnelled WebSocket, the node's dial-back) keeps it.
+/// its requests' extensions: a tunnelled WebSocket, which outlives
+/// Hyper's hold on the connection, keeps it.
 #[derive(Clone)]
 pub(super) struct Held {
     _slot: Arc<(Open, OwnedSemaphorePermit)>,

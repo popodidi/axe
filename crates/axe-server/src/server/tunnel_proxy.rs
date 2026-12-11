@@ -352,9 +352,10 @@ impl Streams {
 
 /// What the node's dial back to `/api/dispatcher/tunnel/<stream>` brings.
 enum Reverse {
-    /// The node reached the target: this stream is spliced to it (with the
-    /// dial-back's connection slot, held while the stream lives).
-    Ready(Up, Option<Held>),
+    /// The node reached the target: this stream is spliced to it. Once
+    /// upgraded it leaves the connection cap, as before tokio: a tunnelled
+    /// connection counts once, by its browser's connection.
+    Ready(Up),
     /// It did not: refused by its policy (`denied`) or unreachable.
     Failed { denied: bool, error: String },
 }
@@ -428,10 +429,9 @@ async fn dial_back(st: Arc<State>, mut req: http::Request<Incoming>, id: String)
     }
     observe(101);
     let on = hyper::upgrade::on(&mut req);
-    let held = req.extensions().get::<Held>().cloned();
     tokio::spawn(async move {
         if let Ok(up) = on.await {
-            let _ = tx.send(Reverse::Ready(TokioIo::new(up), held));
+            let _ = tx.send(Reverse::Ready(TokioIo::new(up)));
         }
     });
     http::Response::builder()
@@ -456,10 +456,7 @@ impl Drop for Forget<'_> {
 
 /// Asks the tunnel's node to open a reverse stream for it and waits for the
 /// node to dial back. Errors carry the status the browser gets.
-async fn tunnel_open(
-    st: &Arc<State>,
-    t: &tunnel::Tunnel,
-) -> Result<(Up, Option<Held>), (u16, String)> {
+async fn tunnel_open(st: &Arc<State>, t: &tunnel::Tunnel) -> Result<Up, (u16, String)> {
     let stream = uuid::Uuid::new_v4().simple().to_string();
     let (tx, rx) = oneshot::channel();
     st.tunnel_streams.insert(&stream, &t.id, tx);
@@ -499,7 +496,7 @@ async fn tunnel_open(
         return Err((502, format!("the tunnel's node did not open it: {why}")));
     }
     match tokio::time::timeout(TUNNEL_DIAL_BACK, rx).await {
-        Ok(Ok(Reverse::Ready(up, held))) => Ok((up, held)),
+        Ok(Ok(Reverse::Ready(up))) => Ok(up),
         Ok(Ok(Reverse::Failed { denied, error })) => Err((if denied { 403 } else { 502 }, error)),
         _ => Err((504, "the tunnel's node did not connect back in time".into())),
     }
@@ -683,8 +680,6 @@ struct Exchange {
     act: Arc<Activity>,
     access: Access,
     slot: Slot,
-    /// The dial-back's connection slot.
-    held_up: Option<Held>,
     /// The browser connection's slot, for an upgrade that outlives Hyper's
     /// hold on it.
     held: Option<Held>,
@@ -765,7 +760,7 @@ async fn forward(
             "tunnel busy: too many connections in flight ([tunnels] max_connections_per_tunnel, max_connections)"
         );
     };
-    let (up, held_up) = match tunnel_open(&st, &t).await {
+    let up = match tunnel_open(&st, &t).await {
         Ok(up) => up,
         Err((status, msg)) => fail!(status, msg),
     };
@@ -857,7 +852,6 @@ async fn forward(
         act,
         access,
         slot,
-        held_up,
         held,
     };
     if status == 101 {
@@ -1204,5 +1198,5 @@ async fn splice(
     drop((browser, up));
     x.access.finish().await;
     drop(x.slot);
-    drop((x.held_up, x.held));
+    drop(x.held);
 }
