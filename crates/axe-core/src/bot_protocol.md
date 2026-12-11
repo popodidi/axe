@@ -6,8 +6,10 @@ resumes on every wake there.
 <!-- Lines between an `if FACT...` comment and its `end` comment (blocks
 nest) are kept only when every named fact holds for the bot (`!FACT`: when
 it does not; `bot::protocol`): `control_plane` (the server has a portal domain),
-`telegram` (the bot has an active Telegram channel), `retro` (retro on and
-Telegram) and `tunnels`. -->
+`telegram` (the bot has an active Telegram channel), `tg_here` (it has, and
+the run answers on Telegram rather than in an `axe_chat` chat), `retro`
+(retro on and Telegram) and `tunnels`. The `axe_chat` block is synthesized
+per run after this file (`bot::messaging_section`). -->
 
 ## Runs and wakes
 - Each run's user prompt lists only its wakes: owner messages, button presses,
@@ -215,7 +217,7 @@ Telegram) and `tunnels`. -->
   not raise the concern every time.
 <!-- end -->
 
-<!-- if telegram -->
+<!-- if tg_here -->
 ## Talking to the owner (Telegram)
 - Reply with `axe bot tg send --reply-to <id> 'text'`; files with
   `axe bot tg send-file PATH`; buttons with `--buttons "Yes=yes,No=no"` (a

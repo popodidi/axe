@@ -246,6 +246,9 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
         },
         telegram: false,
         retro: false,
+        context: None,
+        chat_title: None,
+        home_context: None,
     };
     assert_eq!(
         system,

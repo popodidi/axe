@@ -4920,6 +4920,41 @@ impl TgBot {
     }
 }
 
+/// The gateway as the core's outbound seam (`messaging::ChannelSink`, store
+/// doc harvis/docs/decisions/axe-chat-channel.md §7.2): `axe tg` calls enter
+/// the core, which delivers through this. `store` is the host the gateway
+/// records its messages with; nothing here touches the database.
+pub struct TgSink<'a> {
+    pub gateway: &'a Gateway,
+    pub store: &'a dyn Axe,
+}
+
+impl crate::messaging::ChannelSink for TgSink<'_> {
+    fn tg_send(&self, bot: &str, text: &str, opts: &SendOpts) -> Result<Vec<Value>> {
+        self.gateway.send(self.store, bot, text, opts)
+    }
+
+    fn tg_edit(&self, bot: &str, msg: i64, e: &crate::messaging::TgEdit) -> Result<Value> {
+        self.gateway.edit(
+            self.store,
+            bot,
+            msg,
+            e.text.as_deref(),
+            e.html,
+            e.buttons.as_deref(),
+            &e.rows,
+        )
+    }
+
+    fn tg_react(&self, bot: &str, msg: i64, emoji: &str) -> Result<Value> {
+        self.gateway.react(self.store, bot, msg, emoji)
+    }
+
+    fn tg_rm(&self, bot: &str, msg: i64) -> Result<Value> {
+        self.gateway.delete(self.store, bot, msg)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

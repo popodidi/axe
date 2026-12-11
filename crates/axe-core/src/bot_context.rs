@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 pub const BACKGROUND: &str = "background";
 /// The prefix of a Telegram chat's context key (`telegram:<chat_id>`).
 pub const TELEGRAM_PREFIX: &str = "telegram:";
+/// The prefix of an `axe_chat` chat's context key (`axe_chat:<chat>`).
+pub const AXE_CHAT_PREFIX: &str = "axe_chat:";
 /// Concurrent runs of one bot unless set (`bots.max_concurrent_runs`).
 pub const DEFAULT_MAX_CONCURRENT_RUNS: i64 = 3;
 /// The range `max_concurrent_runs` may take.
@@ -78,8 +80,8 @@ pub struct BotContext {
     pub created_at: String,
 }
 
-/// `key`'s channel and Telegram chat id. Keys are `background` and
-/// `telegram:<chat_id>`; `axe_chat:<id>` arrives with `axe_chat`.
+/// `key`'s channel and Telegram chat id. Keys are `background`,
+/// `telegram:<chat_id>` and `axe_chat:<chat>`.
 pub fn parse_key(key: &str) -> Result<(&'static str, Option<i64>)> {
     if key == BACKGROUND {
         return Ok((BACKGROUND, None));
@@ -90,10 +92,12 @@ pub fn parse_key(key: &str) -> Result<(&'static str, Option<i64>)> {
             .with_context(|| format!("context {key:?}: the Telegram chat id must be a number"))?;
         return Ok(("telegram", Some(chat)));
     }
-    if key.starts_with("axe_chat:") {
-        bail!("context {key:?}: axe_chat contexts are not available yet");
+    if let Some(id) = key.strip_prefix(AXE_CHAT_PREFIX) {
+        id.parse::<i64>()
+            .with_context(|| format!("context {key:?}: the chat id must be a number"))?;
+        return Ok((crate::messaging::CHANNEL, None));
     }
-    bail!("unknown context {key:?}: use background or telegram:<chat_id>")
+    bail!("unknown context {key:?}: use background, telegram:<chat_id> or axe_chat:<chat>")
 }
 
 /// Bot `bot`'s context named by `key`: a key ([`parse_key`]), or
@@ -133,13 +137,15 @@ pub fn ensure(conn: &Connection, bot: i64, key: &str) -> Result<i64> {
         return Ok(id);
     }
     let (channel, tg) = parse_key(key)?;
+    let chat = crate::messaging::chat_of_key(key);
     conn.execute(
-        "INSERT INTO bot_contexts (bot_id, context_key, channel, tg_chat_id, created_at)
-         VALUES (?1,?2,?3,?4,?5)",
+        "INSERT INTO bot_contexts (bot_id, context_key, channel, chat_id, tg_chat_id, created_at)
+         VALUES (?1,?2,?3,?4,?5,?6)",
         params![
             bot,
             key,
             channel,
+            chat,
             tg,
             crate::bot::ts(crate::remote::epoch())
         ],

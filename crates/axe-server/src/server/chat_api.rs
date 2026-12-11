@@ -1,0 +1,221 @@
+//! The `axe_chat` REST API (store doc harvis/docs/decisions/axe-chat-channel.md
+//! §7.4): `/api/chats`, `/api/chats/{id}`, `/api/chats/{id}/messages`,
+//! `/api/chats/{id}/read` and `/api/chats/{id}/members`. Served only with
+//! `[experimental] axe_chat = true`; off, every one answers 404 as an
+//! unknown route would. Storage and every check are `messaging.rs`; this
+//! module maps the credential to a chat principal and the body to an action.
+use anyhow::Result;
+use serde::Deserialize;
+use serde_json::json;
+
+use super::access::{self, Cred};
+use super::{ok, HttpError, Request, Response, State};
+use crate::iam;
+use crate::messaging::{self, ChatEdit, MessageEdit, NewChat, NoopSink, Post};
+
+/// Whether `path` is an `axe_chat` route.
+pub(super) fn is_chat_path(path: &[&str]) -> bool {
+    matches!(path, ["api", "chats", ..])
+}
+
+/// The chat principal of the request (§3.1): a token's own principal (a
+/// task run acts as its task's owner bot, and needs one); the owner for a
+/// session, the legacy token or an open server, where a write's body actor
+/// (or a read's `as`) names a bot as before P1.
+fn principal(st: &State, req: &Request, actor: Option<&str>) -> Result<String> {
+    let given = actor
+        .map(str::to_string)
+        .or_else(|| req.query("as").map(str::to_string));
+    match &req.auth(st).cred {
+        Cred::Token { t, .. } => {
+            if t.principal == iam::OWNER || t.principal.starts_with("bot:") {
+                return Ok(messaging::principal_of(&t.principal));
+            }
+            if t.principal == iam::AGENT {
+                if let Some(bot) = iam::acts_as(&st.conn(), &t.ctx())? {
+                    return Ok(bot);
+                }
+            }
+            Err(HttpError(
+                403,
+                format!("{} may not use axe_chat (owner and bots only)", t.principal),
+            )
+            .into())
+        }
+        Cred::Ops => Err(HttpError(403, "the ops token may not use axe_chat".into()).into()),
+        Cred::None => Ok(iam::OWNER.into()),
+        Cred::Open | Cred::Legacy => Ok(messaging::principal_of(&access::actor_name(given))),
+    }
+}
+
+fn id(s: &str) -> Result<i64> {
+    s.parse()
+        .map_err(|_| HttpError(404, format!("chat {s:?} not found")).into())
+}
+
+fn num(req: &Request, k: &str) -> Result<Option<i64>> {
+    req.query(k)
+        .map(|v| {
+            v.trim_start_matches('#')
+                .parse()
+                .map_err(|_| HttpError(400, format!("invalid {k} {v:?}")).into())
+        })
+        .transpose()
+}
+
+#[derive(Deserialize)]
+struct Who {
+    #[serde(default)]
+    actor: Option<String>,
+}
+
+/// A body: the action's fields and the actor every write carries.
+fn body<T: for<'de> Deserialize<'de>>(req: &Request) -> Result<(T, Option<String>)> {
+    let v: serde_json::Value = req.json()?;
+    let who: Who = serde_json::from_value(v.clone()).unwrap_or(Who { actor: None });
+    let mut v = v;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("actor");
+        o.remove("session");
+    }
+    let t: T = serde_json::from_value(v).map_err(|e| HttpError(400, format!("{e}")))?;
+    Ok((t, who.actor))
+}
+
+#[derive(Deserialize)]
+struct ReadBody {
+    seq: i64,
+}
+
+#[derive(Deserialize)]
+struct MemberBody {
+    member: String,
+}
+
+/// The `axe_chat` routes; `None` for any other path.
+pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
+    if !is_chat_path(path) {
+        return Ok(None);
+    }
+    if !st.cfg.experimental.axe_chat {
+        return Err(HttpError(
+            404,
+            "axe_chat is experimental and off on this server: set [experimental] axe_chat = true \
+             (or AXE_EXPERIMENTAL_CHAT=1 / --experimental-chat) and restart it"
+                .into(),
+        )
+        .into());
+    }
+    let now = crate::remote::epoch();
+    let sink = NoopSink;
+    let r = match (req.method.as_str(), path) {
+        ("GET", ["api", "chats"]) => {
+            let who = principal(st, req, None)?;
+            let archived = matches!(req.query("archived"), Some("1" | "true"));
+            ok(
+                200,
+                &json!({"chats": messaging::list(&st.conn(), &who, req.query("bot"), archived)?}),
+            )
+        }
+        ("POST", ["api", "chats"]) => {
+            let (n, actor): (NewChat, _) = body(req)?;
+            let who = principal(st, req, actor.as_deref())?;
+            ok(
+                201,
+                &messaging::create(&mut st.conn(), &sink, &who, &n, now)?,
+            )
+        }
+        ("GET", ["api", "chats", c]) => {
+            let who = principal(st, req, None)?;
+            ok(200, &messaging::get(&st.conn(), &who, id(c)?)?)
+        }
+        ("PATCH", ["api", "chats", c]) => {
+            let (e, actor): (ChatEdit, _) = body(req)?;
+            let who = principal(st, req, actor.as_deref())?;
+            ok(
+                200,
+                &messaging::set(&mut st.conn(), &sink, &who, id(c)?, &e, now)?,
+            )
+        }
+        ("GET", ["api", "chats", c, "messages"]) => {
+            let who = principal(st, req, None)?;
+            let limit = num(req, "limit")?.unwrap_or(50);
+            ok(
+                200,
+                &json!({"messages": messaging::read(
+                    &st.conn(),
+                    &who,
+                    id(c)?,
+                    num(req, "after")?,
+                    num(req, "before")?,
+                    limit,
+                )?}),
+            )
+        }
+        ("GET", ["api", "chats", c, "messages", m]) => {
+            let who = principal(st, req, None)?;
+            ok(200, &messaging::message(&st.conn(), &who, id(c)?, id(m)?)?)
+        }
+        ("POST", ["api", "chats", c, "messages"]) => {
+            let (p, actor): (Post, _) = body(req)?;
+            let who = principal(st, req, actor.as_deref())?;
+            for a in &p.attachments {
+                if st.blobs.stat(&a.sha256)?.is_none() {
+                    return Err(HttpError(
+                        400,
+                        format!("attachment {}: no such blob (upload it first)", a.sha256),
+                    )
+                    .into());
+                }
+            }
+            let m = messaging::post(
+                &mut st.conn(),
+                &sink,
+                &who,
+                id(c)?,
+                &p,
+                crate::remote::epoch_ms(),
+            )?;
+            crate::core::Axe::changed(st);
+            ok(201, &m)
+        }
+        ("PATCH", ["api", "chats", c, "messages", m]) => {
+            let (e, actor): (MessageEdit, _) = body(req)?;
+            let who = principal(st, req, actor.as_deref())?;
+            ok(
+                200,
+                &messaging::change(&mut st.conn(), &sink, &who, id(c)?, id(m)?, &e, now)?,
+            )
+        }
+        ("POST", ["api", "chats", c, "read"]) => {
+            let (b, actor): (ReadBody, _) = body(req)?;
+            let who = principal(st, req, actor.as_deref())?;
+            let seq = messaging::mark_read(&mut st.conn(), &sink, &who, id(c)?, b.seq)?;
+            ok(200, &json!({"read_seq": seq}))
+        }
+        ("GET", ["api", "chats", c, "members"]) => {
+            let who = principal(st, req, None)?;
+            ok(
+                200,
+                &json!({"members": messaging::get(&st.conn(), &who, id(c)?)?.members}),
+            )
+        }
+        ("POST", ["api", "chats", c, "members"]) => {
+            let (b, actor): (MemberBody, _) = body(req)?;
+            let who = principal(st, req, actor.as_deref())?;
+            ok(
+                200,
+                &messaging::add_member(&mut st.conn(), &sink, &who, id(c)?, &b.member, now)?,
+            )
+        }
+        ("DELETE", ["api", "chats", c, "members", m]) => {
+            let who = principal(st, req, None)?;
+            ok(
+                200,
+                &messaging::remove_member(&mut st.conn(), &sink, &who, id(c)?, m, now)?,
+            )
+        }
+        _ => return Ok(None),
+    };
+    r.map(Some)
+}

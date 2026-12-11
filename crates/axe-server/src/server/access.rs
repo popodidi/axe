@@ -557,6 +557,8 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "tunnels", ..] | ["api", "node", "tunnels"] => "tunnel.rw",
         ["api", "labels", _, "rename"] => "label.rename",
         ["api", "setup", ..] => "setup.rw",
+        // Membership is checked per chat (`messaging`).
+        ["api", "chats", ..] => "chat.member",
         ["api", "owner", "identities", ..] => "owner.identity",
         ["api", "usage", "ingest"] => "usage.rw",
         ["api", "backup"] => "backup",

@@ -819,7 +819,7 @@ const ARGS_CASES: &[ArgsCase] = &[
 
 /// `arg` with this run's files and inlined values back as placeholders.
 fn placeholder(arg: &str) -> String {
-    if arg.ends_with("/system.md") {
+    if arg.ends_with("system.md") {
         "{system_prompt_file}".into()
     } else if arg.ends_with("/settings.json") {
         "{settings_file}".into()

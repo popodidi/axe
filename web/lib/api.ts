@@ -189,7 +189,16 @@ export type Message = { id: number, kind: string, text: string, reply_to: number
 /**
  * Text of the stored message `reply_to` points at, when there is one.
  */
-reply_text: string | null, edit_of: number | null, attachments: JsonValue, flags: JsonValue, at: string, };
+reply_text: string | null, edit_of: number | null, attachments: JsonValue, flags: JsonValue, at: string, 
+/**
+ * The `axe_chat` chat of a chat message (`messaging`); none for
+ * Telegram.
+ */
+chat?: number, 
+/**
+ * A chat message's sender (`owner`, `bot:<name>`).
+ */
+sender?: string, };
 
 export type Wake = { id: number, kind: string, body: string, due_at: string, created_at: string, actor: string, run_id: number | null, delivered_via: string | null, redelivered: boolean, message: Message | null, 
 /**
@@ -671,6 +680,52 @@ bytes_out: number, };
 export type TunnelStatsTunnel = { id: string, name: string | null, requests: Array<number>, bytes_in: Array<number>, bytes_out: Array<number>, };
 
 export type ApiToken = { id: number, principal: string, kind: string, label: string | null, role_override: string | null, run_id: number | null, context_id: string | null, expires_at: string | null, last_used_at: string | null, revoked_at: string | null, created_at: string, };
+
+export type Chat = { id: number, title: string, 
+/**
+ * `direct` or `group`.
+ */
+kind: string, created_by: string, policy: Policy, archived_at: string | null, created_at: string, updated_at: string, 
+/**
+ * Current members (left ones are not listed).
+ */
+members: Array<Member>, 
+/**
+ * Derived: the newest message id.
+ */
+last_message: number | null, 
+/**
+ * Derived: messages newer than the caller's read cursor.
+ */
+unread: number, 
+/**
+ * Derived (§10): `working` (a bot member's run in this chat is live),
+ * `queued` (a bot member has an undelivered wake here), `archived` or
+ * `idle`.
+ */
+status: string, };
+
+export type Member = { principal: string, 
+/**
+ * `owner`, `member` or `observer`.
+ */
+role: string, joined_at: string, left_at: string | null, 
+/**
+ * The newest message id this member has read.
+ */
+read_seq: number, };
+
+export type Policy = { 
+/**
+ * `all` or `mention`.
+ */
+bot_wake: string, };
+
+export type ChatMessage = { 
+/**
+ * Global and monotonic: the sync cursor (`after=`).
+ */
+id: number, chat_id: number, sender: string, kind: string, text: string, refs: unknown, attachments: unknown, reply_to: number | null, edit_of: number | null, cause: number | null, hops: number, flags: unknown, at: string, };
 
 export type ServerVersion = { 
 /**
