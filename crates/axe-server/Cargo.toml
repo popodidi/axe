@@ -33,6 +33,8 @@ http-body.workspace = true
 http-body-util.workspace = true
 bytes.workspace = true
 httparse.workspace = true
+futures-util.workspace = true
+socket2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -68,6 +68,50 @@ pub struct Options {
     pub localhost_domain: bool,
 }
 
+/// The change signal: a counter bumped on every committed change. The
+/// Telegram board loops wait on [`Notifier`]'s `Condvar` from their threads
+/// (`Axe::wait_changed`); event streams await a `watch` on the async
+/// runtime, which keeps only the last value, so a slow client skips counters
+/// instead of queueing them.
+struct Signal {
+    notifier: Notifier,
+    watch: tokio::sync::watch::Sender<u64>,
+}
+
+impl Default for Signal {
+    fn default() -> Self {
+        Signal {
+            notifier: Notifier::default(),
+            watch: tokio::sync::watch::Sender::new(0),
+        }
+    }
+}
+
+impl Signal {
+    /// Records a committed change on `topics` and wakes every waiter.
+    fn bump(&self, topics: &Topics) {
+        let seq = self.notifier.bump(topics);
+        // Two bumps may send out of order: keep the highest.
+        self.watch.send_if_modified(|at| {
+            let newer = seq > *at;
+            if newer {
+                *at = seq;
+            }
+            newer
+        });
+    }
+    fn current(&self) -> u64 {
+        self.notifier.current()
+    }
+    fn wait(&self, seen: u64, topics: &Topics, timeout: Duration) -> u64 {
+        self.notifier.wait(seen, topics, timeout)
+    }
+    /// A receiver of the counter, for an event stream.
+    fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.watch.subscribe()
+    }
+}
+
 struct State {
     metrics: crate::metrics::Metrics,
     cfg: Config,
@@ -80,7 +124,9 @@ struct State {
     /// No auth (`--no-auth`, `[server] no_auth`): every request may, as with
     /// no token; the token is kept only to strip it from tunnel requests.
     no_auth: bool,
-    notifier: Notifier,
+    /// The change signal: event streams and the Telegram board loops wait
+    /// on it.
+    changes: Signal,
     stop: Arc<AtomicBool>,
     connections: AtomicUsize,
     /// `[server] max_connections`: connections held at once.
@@ -151,13 +197,13 @@ impl crate::core::Axe for State {
         State::conn(self)
     }
     fn changed_on(&self, topics: &Topics) {
-        self.notifier.bump(topics);
+        self.changes.bump(topics);
     }
     fn seq(&self) -> u64 {
-        self.notifier.current()
+        self.changes.current()
     }
     fn wait_changed(&self, seen: u64, topics: &Topics, timeout: Duration) -> u64 {
-        self.notifier.wait(seen, topics, timeout)
+        self.changes.wait(seen, topics, timeout)
     }
     fn board_passed(&self, bot: &str) {
         self.metrics.board_pass(bot);
@@ -291,7 +337,7 @@ fn runtime_add(
                 Ok(_) => primary_of = Some(b.to_string()),
                 Err(e) => axe_core::warn!("axe server: bot {b}: primary {name}: {e:#}"),
             }
-            st.notifier.bump(&Topics::all());
+            st.changes.bump(&Topics::all());
         }
     }
     Ok(json!({"runtime": name, "primary_of": primary_of}))
@@ -680,7 +726,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         db,
         token,
         no_auth,
-        notifier: Notifier::default(),
+        changes: Signal::default(),
         stop: Arc::clone(&stop),
         connections: AtomicUsize::new(0),
         max_connections: cfg.server.max_connections,
@@ -1935,10 +1981,6 @@ fn serve(
             return Ok(w.flush()?);
         }
     }
-    if read && req.path == ["api", "stream"] {
-        observe(200);
-        return Ok(stream_events(st, w, cors)?);
-    }
     // A login code is never stored: a retried mint just mints another one.
     let request_id = req
         .headers
@@ -1951,7 +1993,7 @@ fn serve(
     };
     observe(resp.status);
     if !read && resp.status < 300 && !read_only_operation(req) {
-        st.notifier.bump(&write_topics(st, req));
+        st.changes.bump(&write_topics(st, req));
     }
     Ok(write_response(w, &resp, if read { cors } else { None })?)
 }
@@ -2530,29 +2572,6 @@ fn tg_file(st: &State, w: &mut dyn Write, req: &Request, observe: &dyn Fn(u16)) 
     }
 }
 
-/// Server-sent events: a `change` event (data `{"seq":N}`) on every committed
-/// task, event, or run change; clients refetch what they display.
-fn stream_events(st: &State, w: &mut dyn Write, cors: Option<&str>) -> std::io::Result<()> {
-    write_head(w, 200, "text/event-stream", None, cors, "")?;
-    let mut seen = st.notifier.current();
-    write!(
-        w,
-        "retry: 3000\n\nevent: change\ndata: {{\"seq\":{seen}}}\n\n"
-    )?;
-    w.flush()?;
-    while !st.stop.load(Ordering::SeqCst) {
-        let seq = st.notifier.wait(seen, &Topics::all(), KEEPALIVE);
-        if seq != seen {
-            seen = seq;
-            write!(w, "event: change\ndata: {{\"seq\":{seen}}}\n\n")?;
-        } else {
-            w.write_all(b": keepalive\n\n")?;
-        }
-        w.flush()?;
-    }
-    Ok(())
-}
-
 /// Days `GET /api/store/stats` counts as recent.
 const STORE_RECENT_DAYS: i64 = 7;
 /// Content types `GET /api/store/stats` names; the rest are summed.
@@ -2837,7 +2856,7 @@ fn watch_pause(st: &State) -> Result<()> {
         }
     }
     if woke {
-        st.notifier.bump(&Topics::all());
+        st.changes.bump(&Topics::all());
     }
     Ok(())
 }
@@ -2894,7 +2913,7 @@ fn hold_lapsed(st: &State, b: LapsedBody) -> Result<serde_json::Value> {
             Err(e) => axe_core::warn!("axe server: lapsed hold: bot {bot}: {e:#}"),
         }
     }
-    st.notifier.bump(&Topics::all());
+    st.changes.bump(&Topics::all());
     Ok(json!({"ok": true, "told": told}))
 }
 
@@ -3576,7 +3595,7 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             // The report itself is `node` (`write_topics`); runtime cards
             // close on a change of the listed runtimes.
             if runtimes_changed {
-                st.notifier.bump(&Topics::of([Topic::Runtimes]));
+                st.changes.bump(&Topics::of([Topic::Runtimes]));
             }
             if let Err(e) = watch_pause(st) {
                 axe_core::warn!("axe server: pause watch: {e:#}");
@@ -6128,7 +6147,7 @@ fn deliver_form(st: &State, id: &str) -> Option<form::Form> {
         form::Delivery::Refused(e) => axe_core::warn!("axe server: form {id}: refused: {e}"),
         form::Delivery::Unavailable(e) => axe_core::warn!("axe server: form {id}: held: {e}"),
     }
-    st.notifier.bump(&Topics::all());
+    st.changes.bump(&Topics::all());
     Some(f)
 }
 
@@ -6250,18 +6269,18 @@ fn housekeeping_loop(st: &State) {
     while !st.stop.load(Ordering::SeqCst) {
         let started = Instant::now();
         match routine::tick(&mut st.conn(), routine::now()) {
-            Ok(n) if n > 0 => st.notifier.bump(&Topics::of([Topic::Tasks])),
+            Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Tasks])),
             Err(e) => axe_core::warn!("routine scheduler: {e:#}"),
             _ => {}
         }
         match schedule::tick(&mut st.conn(), routine::now()) {
-            Ok(n) if n > 0 => st.notifier.bump(&Topics::all()),
+            Ok(n) if n > 0 => st.changes.bump(&Topics::all()),
             Err(e) => axe_core::warn!("bot schedule tick: {e:#}"),
             _ => {}
         }
         if last_idle.is_none_or(|t| t.elapsed() >= GOAL_IDLE_EVERY) {
             match goal::idle_tick(&mut st.conn(), routine::now()) {
-                Ok(n) if n > 0 => st.notifier.bump(&Topics::of([Topic::Goals])),
+                Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Goals])),
                 Err(e) => axe_core::warn!("goal idle tick: {e:#}"),
                 _ => {}
             }
@@ -6269,7 +6288,7 @@ fn housekeeping_loop(st: &State) {
         }
         if st.tunnels_on {
             match tunnel::expire_due(&mut st.conn(), remote::epoch()) {
-                Ok(n) if n > 0 => st.notifier.bump(&Topics::all()),
+                Ok(n) if n > 0 => st.changes.bump(&Topics::all()),
                 Err(e) => axe_core::warn!("tunnel expiry: {e:#}"),
                 _ => {}
             }
