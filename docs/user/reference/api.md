@@ -106,7 +106,9 @@ client further behind is closed with code `4000` (`resync`): reload, then
 reconnect. The server pings every 30 s and closes a socket that sent nothing
 for 600 s. `axe_chat_clients`, `axe_chat_topics` and
 `axe_chat_resyncs_total` on `/metrics` count them
-(`crates/axe-server/src/server/chat_hub.rs`).
+(`crates/axe-server/src/server/chat_hub.rs`). With `[experimental] axe_chat`
+on, `GET /api/chat/ws?chat=<id>&after=<msg_id>` streams one chat
+([axe_chat](../guides/axe-chat.md#live-websocket)); off, it answers 404.
 
 ## Versions and protocol levels
 

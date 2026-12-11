@@ -664,6 +664,12 @@ impl State {
         conn
     }
 
+    /// Where `messaging` tells committed chat events: the chat hub
+    /// (`/api/chat/ws?chat=`).
+    fn chat_sink(&self) -> chat_hub::HubSink {
+        chat_hub::HubSink(Arc::clone(&self.changes.hub))
+    }
+
     /// The token requests must carry: none without one or with no auth.
     fn auth_token(&self) -> Option<&str> {
         self.token.as_deref().filter(|_| !self.no_auth)
@@ -1012,6 +1018,23 @@ fn error_response(e: &anyhow::Error) -> Response {
     if let Some(u) = e.downcast_ref::<UpgradeRequired>() {
         return upgrade_required(u);
     }
+    if let Some(n) = e.downcast_ref::<crate::messaging::NoReach>() {
+        // Structured as an IAM denial (`access::Denial::body`).
+        let body = json!({"error": n.to_string(), "principal": n.principal,
+            "missing_perm": "bot.reach", "blocked_by": n.resource, "policy": "owner_only"});
+        return Response {
+            status: 403,
+            body: serde_json::to_vec(&body).unwrap_or_default(),
+        };
+    }
+    if let Some(r) = e.downcast_ref::<crate::messaging::RateLimited>() {
+        // `write_response` turns `retry_after` into `Retry-After`.
+        let body = json!({"error": r.to_string(), "retry_after": r.retry_after});
+        return Response {
+            status: 429,
+            body: serde_json::to_vec(&body).unwrap_or_default(),
+        };
+    }
     let msg = format!("{e:#}");
     let status = if e.to_string() == "dispatcher lease expired" {
         503
@@ -1056,6 +1079,7 @@ fn reason(status: u16) -> &'static str {
         413 => "Payload Too Large",
         416 => "Range Not Satisfiable",
         426 => "Upgrade Required",
+        429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         501 => "Not Implemented",
         503 => "Service Unavailable",
@@ -1440,13 +1464,22 @@ fn write_head(
 }
 
 fn write_response(w: &mut dyn Write, r: &Response, cors: Option<&str>) -> std::io::Result<()> {
+    // A 429 says when to retry (`retry_after` in its body).
+    let extra = match r.status {
+        429 => serde_json::from_slice::<serde_json::Value>(&r.body)
+            .ok()
+            .and_then(|v| v["retry_after"].as_i64())
+            .map(|s| format!("Retry-After: {s}\r\n"))
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
     write_head(
         w,
         r.status,
         "application/json",
         Some(r.body.len()),
         cors,
-        "",
+        &extra,
     )?;
     w.write_all(&r.body)?;
     w.flush()
@@ -5433,12 +5466,7 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             // With axe_chat on, every new bot starts with a direct chat with
             // the owner, its home context (§9).
             if st.cfg.experimental.axe_chat {
-                crate::messaging::seed_direct(
-                    &mut st.conn(),
-                    &crate::messaging::NoopSink,
-                    &created.name,
-                    now,
-                )?;
+                crate::messaging::seed_direct(&mut st.conn(), &st.chat_sink(), &created.name, now)?;
                 created = bot::get(&st.conn(), &created.name)?;
             }
             ok(201, &created)

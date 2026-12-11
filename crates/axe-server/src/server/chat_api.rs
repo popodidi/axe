@@ -11,7 +11,7 @@ use serde_json::json;
 use super::access::{self, Cred};
 use super::{ok, HttpError, Request, Response, State};
 use crate::iam;
-use crate::messaging::{self, ChatEdit, MessageEdit, NewChat, NoopSink, Post};
+use crate::messaging::{self, ChatEdit, MessageEdit, NewChat, Post};
 
 /// Whether `path` is an `axe_chat` route.
 pub(super) fn is_chat_path(path: &[&str]) -> bool {
@@ -22,7 +22,7 @@ pub(super) fn is_chat_path(path: &[&str]) -> bool {
 /// task run acts as its task's owner bot, and needs one); the owner for a
 /// session, the legacy token or an open server, where a write's body actor
 /// (or a read's `as`) names a bot as before P1.
-fn principal(st: &State, req: &Request, actor: Option<&str>) -> Result<String> {
+pub(super) fn principal(st: &State, req: &Request, actor: Option<&str>) -> Result<String> {
     let given = actor
         .map(str::to_string)
         .or_else(|| req.query("as").map(str::to_string));
@@ -107,7 +107,7 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
         .into());
     }
     let now = crate::remote::epoch();
-    let sink = NoopSink;
+    let sink = st.chat_sink();
     let r = match (req.method.as_str(), path) {
         ("GET", ["api", "chats"]) => {
             let who = principal(st, req, None)?;

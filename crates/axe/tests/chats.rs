@@ -31,6 +31,29 @@ fn new_bot(name: &str) -> NewBot {
     }
 }
 
+/// Bots `a` and `b` may reach each other (`bot.reach` both ways): what a
+/// group of both needs.
+fn link(c: &Connection, a: &str, b: &str) {
+    let owner = axe::iam::Ctx {
+        principal: "owner".into(),
+        ..axe::iam::Ctx::default()
+    };
+    for (from, to) in [(a, b), (b, a)] {
+        axe::iam::grant(
+            c,
+            &owner,
+            &axe::iam::By::system(),
+            &format!("bot:{from}"),
+            false,
+            "bot.reach",
+            &format!("bot:{to}"),
+            None,
+            T0,
+        )
+        .unwrap();
+    }
+}
+
 /// A database with bots `a` and `b`, their creation wakes gone.
 fn rig() -> (tempfile::TempDir, Connection) {
     let dir = tempfile::tempdir().unwrap();
@@ -133,6 +156,7 @@ fn messages_wake_bot_members_by_the_chat_policy_in_their_own_context() {
     post(&mut c, "bot:a", direct.id, "hi", T0 * 1000 + 300);
     assert_eq!(queued(&c, "a"), [(key, 2)]);
 
+    link(&c, "a", "b");
     let group = new_chat(&mut c, "owner", &["a", "b"], None);
     assert_eq!(
         (group.kind.as_str(), group.policy.bot_wake.as_str()),
@@ -280,7 +304,11 @@ fn members_only_and_events_after_commit() {
         T0,
     )
     .unwrap_err();
-    assert!(e.downcast_ref::<db::Forbidden>().is_some(), "{e:#}");
+    let denied = e.downcast_ref::<chat::NoReach>().expect("a reach denial");
+    assert_eq!(
+        (denied.principal.as_str(), denied.resource.as_str()),
+        ("bot:a", "bot:b")
+    );
     // A bot's own chat with the owner is fine.
     let mine = chat::create(&mut c, &sink, "bot:a", &NewChat::default(), T0).unwrap();
     assert_eq!(mine.kind, "direct");
@@ -723,7 +751,10 @@ fn with_the_flag_on_axe_chat_works_through_the_cli() {
     let list = srv.ok(&["chat", "list"]);
     assert_eq!(list.lines().count(), 2, "{list}");
     assert!(list.contains("bot:b") && list.contains("direct"), "{list}");
-    // A group with both bots; owner writes, b answers as itself.
+    // A group with both bots (they reach each other); owner writes, b
+    // answers as itself.
+    srv.ok(&["bot", "access", "allow", "b", "bot:c"]);
+    srv.ok(&["bot", "access", "allow", "c", "bot:b"]);
     let made = srv.ok(&[
         "chat", "new", "--with", "bot:b,c", "--title", "Ops", "--json",
     ]);
@@ -1087,4 +1118,516 @@ fn two_axe_chat_threads_and_a_telegram_chat_run_at_once() {
         .collect();
     ks.sort();
     assert!(ks.contains(&k1) && ks.contains(&k2) && ks.contains(&"telegram:42".to_string()));
+}
+
+// P5: the live WebSocket API and the group and bot-to-bot guards, end to
+// end on a real server.
+
+type Ws = tungstenite::WebSocket<std::net::TcpStream>;
+
+/// Opens `GET /api/chat/ws?<query>` with the server's token: the socket, or
+/// the refusal's status and body.
+fn chat_socket(srv: &Server, query: &str) -> Result<Ws, (u16, String)> {
+    use tungstenite::client::IntoClientRequest;
+    let host = srv.url.trim_start_matches("http://");
+    let s = std::net::TcpStream::connect(host).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut req = format!("ws://{host}/api/chat/ws?{query}")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
+    match tungstenite::client(req, s) {
+        Ok((ws, _)) => Ok(ws),
+        Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => Err((
+            r.status().as_u16(),
+            String::from_utf8_lossy(r.body().as_deref().unwrap_or_default()).into_owned(),
+        )),
+        Err(e) => panic!("{e}"),
+    }
+}
+
+#[derive(Debug)]
+enum Frame {
+    Json(Value),
+    Close(Option<u16>),
+    /// The read timed out.
+    Quiet,
+}
+
+fn frame(ws: &mut Ws) -> Frame {
+    loop {
+        match ws.read() {
+            Ok(tungstenite::Message::Text(t)) => {
+                return Frame::Json(serde_json::from_str(&t).unwrap())
+            }
+            Ok(tungstenite::Message::Close(f)) => {
+                return Frame::Close(f.map(|f| u16::from(f.code)))
+            }
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Frame::Quiet
+            }
+            Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
+                return Frame::Close(None)
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
+/// Reads frames until `ready`: the message ids of the catch-up and the
+/// `last` it reports.
+fn catch_up(ws: &mut Ws) -> (Vec<i64>, i64) {
+    let mut ids = Vec::new();
+    loop {
+        match frame(ws) {
+            Frame::Json(v) if v["type"] == "message" => {
+                ids.push(v["message"]["id"].as_i64().unwrap())
+            }
+            Frame::Json(v) if v["type"] == "ready" => return (ids, v["last"].as_i64().unwrap()),
+            f => panic!("before ready: {f:?}"),
+        }
+    }
+}
+
+/// POSTs `body` to `path` with the server's token: status and JSON body.
+fn send(srv: &Server, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let r = ureq::request(method, &format!("{}{path}", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(body);
+    match r {
+        Ok(r) => (r.status(), r.into_json().unwrap_or(Value::Null)),
+        Err(ureq::Error::Status(s, r)) => (s, r.into_json().unwrap_or(Value::Null)),
+        Err(e) => panic!("{e}"),
+    }
+}
+
+fn say(srv: &Server, chat: i64, who: &str, text: &str, reply_to: Option<i64>) -> Value {
+    let (s, v) = send(
+        srv,
+        "POST",
+        &format!("/api/chats/{chat}/messages"),
+        json!({"actor": who, "text": text, "reply_to": reply_to}),
+    );
+    assert_eq!(s, 201, "{who}: {v}");
+    v
+}
+
+/// Flag off: the chat topic is 404 like the REST routes. Flag on: an owner
+/// group of two owner-only bots, or adding an owner-only bot to one, is a
+/// structured 403 naming the missing reach; once the owner lets them reach
+/// each other the group works. A non-member gets no socket.
+#[test]
+fn groups_need_mutual_reach_and_the_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let off = start(&dir.path().join("off").tap_mkdir(), "");
+    assert_eq!(chat_socket(&off, "chat=1").unwrap_err().0, 404);
+    drop(off);
+
+    let srv = start(dir.path(), CHAT_CONFIG);
+    for n in ["a", "b", "c"] {
+        add_bot(&srv, dir.path(), n);
+    }
+    let (s, v) = send(
+        &srv,
+        "POST",
+        "/api/chats",
+        json!({"with": ["bot:a", "bot:b"]}),
+    );
+    assert_eq!(s, 403, "{v}");
+    assert_eq!(v["missing_perm"], "bot.reach", "{v}");
+    assert_eq!(v["policy"], "owner_only", "{v}");
+    assert_eq!(
+        (v["principal"].as_str(), v["blocked_by"].as_str()),
+        (Some("bot:a"), Some("bot:b"))
+    );
+    srv.ok(&["bot", "access", "allow", "a", "bot:b"]);
+    srv.ok(&["bot", "access", "allow", "b", "bot:a"]);
+    let (s, g) = send(
+        &srv,
+        "POST",
+        "/api/chats",
+        json!({"with": ["bot:a", "bot:b"]}),
+    );
+    assert_eq!(s, 201, "{g}");
+    let gid = g["id"].as_i64().unwrap();
+    // c is owner-only: it may not join a group with a and b.
+    let (s, v) = send(
+        &srv,
+        "POST",
+        &format!("/api/chats/{gid}/members"),
+        json!({"member": "bot:c"}),
+    );
+    assert_eq!(s, 403, "{v}");
+    assert_eq!(v["missing_perm"], "bot.reach", "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("axe bot access allow"),
+        "{v}"
+    );
+    let members = srv.get(&format!("/api/chats/{gid}/members"));
+    assert_eq!(members["members"].as_array().unwrap().len(), 3, "{members}");
+    // c sees no such chat; a does.
+    assert_eq!(
+        chat_socket(&srv, &format!("chat={gid}&as=bot:c"))
+            .unwrap_err()
+            .0,
+        404
+    );
+    let mut a = chat_socket(&srv, &format!("chat={gid}&as=bot:a&after=0")).unwrap();
+    assert_eq!(catch_up(&mut a), (vec![], 0));
+}
+
+trait TapMkdir {
+    fn tap_mkdir(self) -> Self;
+}
+
+impl TapMkdir for std::path::PathBuf {
+    fn tap_mkdir(self) -> Self {
+        std::fs::create_dir_all(&self).unwrap();
+        self
+    }
+}
+
+/// An echo bot: a socket on the chat as `bot:<name>`, answering every
+/// message that woke it (`flags.woke`) with a reply to it, until `stop`.
+fn echo_bot(
+    url: String,
+    chat: i64,
+    name: &'static str,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::thread::JoinHandle<usize> {
+    std::thread::spawn(move || {
+        use tungstenite::client::IntoClientRequest;
+        let host = url.trim_start_matches("http://").to_string();
+        let s = std::net::TcpStream::connect(&host).unwrap();
+        s.set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        let mut req = format!("ws://{host}/api/chat/ws?chat={chat}&as=bot:{name}")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
+        let (mut ws, _) = tungstenite::client(req, s).unwrap();
+        let me = format!("bot:{name}");
+        let mut replies = 0;
+        let mut n = 0;
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            let Frame::Json(v) = frame(&mut ws) else {
+                continue;
+            };
+            if v["type"] != "message" {
+                continue;
+            }
+            let m = &v["message"];
+            let woke = m["flags"]["woke"].as_array().cloned().unwrap_or_default();
+            if !woke.iter().any(|w| w == me.as_str()) {
+                continue;
+            }
+            n += 1;
+            // A new text each time (letters, not digits): no repetition.
+            let text = format!("{name} heard {} {}", m["sender"], "z".repeat(n % 40 + 1));
+            let r = ureq::post(&format!("{url}/api/chats/{chat}/messages"))
+                .set("Authorization", &format!("Bearer {TOKEN}"))
+                .send_json(json!({"actor": me, "text": text, "reply_to": m["id"]}));
+            match r {
+                Ok(_) => replies += 1,
+                Err(ureq::Error::Status(429, _)) => {}
+                Err(e) => panic!("{name}: {e}"),
+            }
+        }
+        replies
+    })
+}
+
+/// Reads the owner's socket until nothing comes for `quiet`: the messages.
+fn until_quiet(ws: &mut Ws, quiet: Duration) -> Vec<Value> {
+    ws.get_mut().set_read_timeout(Some(quiet)).unwrap();
+    let mut got = Vec::new();
+    loop {
+        match frame(ws) {
+            Frame::Json(v) if v["type"] == "message" => got.push(v["message"].clone()),
+            Frame::Json(_) => {}
+            Frame::Quiet => return got,
+            Frame::Close(c) => panic!("closed: {c:?}"),
+        }
+    }
+}
+
+/// Two echo bots in a group (`bot_wake = all`) answer every wake. Each owner
+/// message starts a chain that ends at the hop cap; within a minute their
+/// pair cools down (`flags.throttled`), and still every owner message wakes
+/// both and gets a reply from each. The owner's socket sees every message
+/// once, in order, with no gaps.
+#[test]
+fn echo_bots_stop_at_the_guard_and_the_owner_still_gets_replies() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), CHAT_CONFIG);
+    for n in ["a", "b"] {
+        add_bot(&srv, dir.path(), n);
+    }
+    srv.ok(&["bot", "access", "allow", "a", "bot:b"]);
+    srv.ok(&["bot", "access", "allow", "b", "bot:a"]);
+    let (_, g) = send(
+        &srv,
+        "POST",
+        "/api/chats",
+        json!({"with": ["bot:a", "bot:b"], "bot_wake": "all"}),
+    );
+    let gid = g["id"].as_i64().unwrap();
+    let mut owner = chat_socket(&srv, &format!("chat={gid}")).unwrap();
+    assert_eq!(catch_up(&mut owner), (vec![], 0));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let bots: Vec<_> = ["a", "b"]
+        .into_iter()
+        .map(|n| echo_bot(srv.url.clone(), gid, n, stop.clone()))
+        .collect();
+    // The bots' sockets are up once a message reaches them: wait for the
+    // subscriptions on the metric.
+    wait_for("echo bot sockets", || {
+        ureq::get(&format!("{}/metrics", srv.url))
+            .call()
+            .unwrap()
+            .into_string()
+            .unwrap()
+            .lines()
+            .any(|l| l == "axe_chat_clients 3")
+    });
+    let mut seen: Vec<Value> = Vec::new();
+    let mut cooled = false;
+    for round in 0..8 {
+        let o = say(
+            &srv,
+            gid,
+            "owner",
+            &format!("round {round}: hello both"),
+            None,
+        );
+        let oid = o["id"].as_i64().unwrap();
+        assert_eq!(o["hops"], 0);
+        assert_eq!(o["flags"]["woke"], json!(["bot:a", "bot:b"]), "{o}");
+        assert!(o["flags"]["throttled"].is_null(), "{o}");
+        let got = until_quiet(&mut owner, Duration::from_millis(2500));
+        assert!(got.iter().any(|m| m["id"] == oid), "{got:#?}");
+        // Both bots answered the owner.
+        for b in ["bot:a", "bot:b"] {
+            assert!(
+                got.iter().any(|m| m["sender"] == b && m["reply_to"] == oid),
+                "round {round}: no reply from {b}: {got:#?}"
+            );
+        }
+        // The chain ended: at the hop cap, or held by the pair cooldown.
+        let bot_msgs = got.iter().filter(|m| m["sender"] != "owner").count();
+        assert!(bot_msgs <= 16, "round {round}: {bot_msgs} bot messages");
+        assert!(
+            got.iter()
+                .any(|m| m["flags"]["hop_capped"] == true || m["flags"]["throttled"].is_string()),
+            "round {round}: the chain did not reach a guard: {got:#?}"
+        );
+        // At the cap a message is stored but wakes nobody (a bot may still
+        // answer an older wake after it, one hop deeper again).
+        for m in &got {
+            if m["hops"].as_i64().unwrap() >= chat::MAX_HOPS {
+                assert!(m["flags"]["woke"].is_null(), "{m}");
+                assert_eq!(m["flags"]["hop_capped"], true, "{m}");
+            }
+        }
+        if got
+            .iter()
+            .any(|m| m["flags"]["throttled"] == "pair_cooldown")
+        {
+            cooled = true;
+        }
+        seen.extend(got);
+        if cooled && round >= 2 {
+            break;
+        }
+    }
+    assert!(cooled, "the pair never cooled down");
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let replies: usize = bots.into_iter().map(|h| h.join().unwrap()).sum();
+    assert!(replies > 0);
+    // Every message, once and in order, as the REST log has it.
+    let ids: Vec<i64> = seen.iter().map(|m| m["id"].as_i64().unwrap()).collect();
+    let log = srv.get(&format!("/api/chats/{gid}/messages?after=0&limit=500"));
+    let all: Vec<i64> = log["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, all);
+}
+
+/// The live socket: catch-up from `after=`, live messages, edits, read
+/// cursors; a member removed is closed with 4004; a client that stops
+/// reading is closed with 4000 and, reconnecting from its last id, gets
+/// the rest with no gap or duplicate.
+#[test]
+fn the_chat_socket_catches_up_streams_and_resyncs() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), CHAT_CONFIG);
+    add_bot(&srv, dir.path(), "a");
+    let chat = 1;
+    let ids: Vec<i64> = (0..5)
+        .map(|i| {
+            say(&srv, chat, "owner", &format!("m{i}"), None)["id"]
+                .as_i64()
+                .unwrap()
+        })
+        .collect();
+    let mut ws = chat_socket(&srv, &format!("chat={chat}&after={}", ids[1])).unwrap();
+    assert_eq!(catch_up(&mut ws), (ids[2..].to_vec(), ids[4]));
+    let mut a = chat_socket(&srv, &format!("chat={chat}&as=bot:a")).unwrap();
+    assert_eq!(catch_up(&mut a), (vec![], ids[4]));
+    // Live: a new message, its edit, a read cursor.
+    let new = say(&srv, chat, "bot:a", "live one", None)["id"]
+        .as_i64()
+        .unwrap();
+    let next = |ws: &mut Ws| loop {
+        match frame(ws) {
+            Frame::Json(v) if v["type"] == "context_state_changed" => {}
+            Frame::Json(v) => return v,
+            f => panic!("{f:?}"),
+        }
+    };
+    let v = next(&mut ws);
+    assert_eq!(
+        (v["type"].as_str(), v["message"]["id"].as_i64()),
+        (Some("message"), Some(new))
+    );
+    let (s, _) = send(
+        &srv,
+        "PATCH",
+        &format!("/api/chats/{chat}/messages/{new}"),
+        json!({"actor": "bot:a", "text": "live one (edited)"}),
+    );
+    assert_eq!(s, 200);
+    let v = next(&mut ws);
+    assert_eq!(v["type"], "message_updated", "{v}");
+    assert_eq!(v["message"]["text"], "live one (edited)");
+    let (s, _) = send(
+        &srv,
+        "POST",
+        &format!("/api/chats/{chat}/read"),
+        json!({"seq": new}),
+    );
+    assert_eq!(s, 200);
+    let v = next(&mut ws);
+    assert_eq!(
+        (v["type"].as_str(), v["seq"].as_i64()),
+        (Some("read_cursor_updated"), Some(new))
+    );
+    // a leaves the chat: its socket closes with 4004.
+    let (s, _) = send(
+        &srv,
+        "DELETE",
+        &format!("/api/chats/{chat}/members/bot:a"),
+        json!({}),
+    );
+    assert_eq!(s, 200);
+    let code = loop {
+        match frame(&mut a) {
+            Frame::Close(c) => break c,
+            Frame::Json(_) => {}
+            Frame::Quiet => panic!("no close"),
+        }
+    };
+    assert_eq!(code, Some(4004));
+    drop(ws);
+
+    // A client that stops reading while big messages pour in.
+    let mut slow = chat_socket(&srv, &format!("chat={chat}")).unwrap();
+    let (_, start_at) = catch_up(&mut slow);
+    let big = "x".repeat(30 * 1024);
+    let mut posted = Vec::new();
+    let t = Instant::now();
+    let mut closed = false;
+    for i in 0..3000 {
+        posted.push(
+            say(&srv, chat, "owner", &format!("{big} {i}"), None)["id"]
+                .as_i64()
+                .unwrap(),
+        );
+        if i % 100 == 99 && resyncs(&srv) > 0 {
+            closed = true;
+            break;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(120),
+            "no resync after {i} posts"
+        );
+    }
+    assert!(closed, "the slow client was never closed");
+    // It reads what was queued, then the resync close.
+    let mut got = Vec::new();
+    let code = loop {
+        match frame(&mut slow) {
+            Frame::Json(v) if v["type"] == "message" => {
+                got.push(v["message"]["id"].as_i64().unwrap())
+            }
+            Frame::Json(_) => {}
+            Frame::Close(c) => break c,
+            Frame::Quiet => panic!("no close frame"),
+        }
+    };
+    assert_eq!(code, Some(4000));
+    let last = got.last().copied().unwrap_or(start_at);
+    let mut again = chat_socket(&srv, &format!("chat={chat}&after={last}")).unwrap();
+    let (rest, end) = catch_up(&mut again);
+    got.extend(rest);
+    assert_eq!(got, posted, "gaps or duplicates across the resync");
+    assert_eq!(end, *posted.last().unwrap());
+}
+
+fn resyncs(srv: &Server) -> u64 {
+    ureq::get(&format!("{}/metrics", srv.url))
+        .call()
+        .unwrap()
+        .into_string()
+        .unwrap()
+        .lines()
+        .find_map(|l| l.strip_prefix("axe_chat_resyncs_total "))
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// A bot over 60 messages a minute gets 429 with `Retry-After`; a retried
+/// post with the same idempotency key is stored once.
+#[test]
+fn bots_are_rate_limited_and_retries_are_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), CHAT_CONFIG);
+    add_bot(&srv, dir.path(), "a");
+    let body = json!({"actor": "bot:a", "text": "same", "idempotency_key": "k1"});
+    let (s1, m1) = send(&srv, "POST", "/api/chats/1/messages", body.clone());
+    let (s2, m2) = send(&srv, "POST", "/api/chats/1/messages", body);
+    assert_eq!((s1, s2), (201, 201));
+    assert_eq!(m1["id"], m2["id"]);
+    for i in 1..chat::BOT_RATE_PER_MINUTE {
+        say(&srv, 1, "bot:a", &format!("n{i}"), None);
+    }
+    let r = ureq::post(&format!("{}/api/chats/1/messages", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({"actor": "bot:a", "text": "one more"}));
+    match r {
+        Err(ureq::Error::Status(429, r)) => {
+            let after: i64 = r.header("Retry-After").unwrap().parse().unwrap();
+            assert!((1..=60).contains(&after), "{after}");
+            let v: Value = r.into_json().unwrap();
+            assert_eq!(v["retry_after"], after);
+        }
+        other => panic!("{other:?}"),
+    }
+    // The owner is never limited.
+    say(&srv, 1, "owner", "still fine", None);
 }

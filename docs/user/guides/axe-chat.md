@@ -57,13 +57,30 @@ own context of the bot, `axe_chat:<chat>`, with its own session (see
 [Contexts](../primitives/bot.md#contexts)), so two chats with one bot are
 two separate conversations. Messages are batched like Telegram's (500 ms
 quiet, 15 s cap); a run's prompt shows at most 20 message lines and points
-at `axe chat log` for the rest. A bot answering another bot is one hop
-deeper; from the fourth hop a message is stored but wakes nobody, and your
-next message starts over.
+at `axe chat log` for the rest.
+
+Bots answering bots are guarded in layers (`post` in `messaging.rs`); a
+message a guard holds back is still stored and shown, with
+`flags.throttled` (why) and `flags.suppressed` (whom); `flags.woke` lists
+whom a message woke. Your messages are never limited or held back.
+
+1. A bot never wakes itself.
+2. A bot answering another is one hop deeper; from the fourth hop a message
+   wakes nobody (`flags.hop_capped`), and your next message starts over.
+3. Two bots wake each other at most 10 times a minute and 30 times an hour
+   in one chat (`pair_cooldown`, `pair_budget`).
+4. A bot's third identical message in a row in a chat (ignoring case,
+   digits and spacing) wakes no bot (`repetition`).
+5. A bot posts at most 60 messages a minute: more get HTTP 429 with
+   `Retry-After`. A post may carry an `idempotency_key`: a retry with the
+   same key returns the first message (`axe chat send` sets one).
 
 Membership is the permission: a bot reads and writes only its own chats,
 and adds another bot only when that bot lets it reach it (`axe bot access
-allow`). Each bot run's instructions are built for its context: the full
+allow`). Every bot in a chat must reach every other (they wake each other):
+creating a group or adding a member otherwise answers 403 with
+`missing_perm: bot.reach`, `principal` and `blocked_by` naming the pair, and
+the `axe bot access allow` that fixes it. Each bot run's instructions are built for its context: the full
 `axe chat` reference in a chat, Telegram's in a Telegram chat, and one line
 pointing at the other channel when the bot has it.
 
@@ -78,3 +95,18 @@ pointing at the other channel when the bot has it.
 Attachments are blobs uploaded first (`POST /api/blobs`); a message carries
 their `sha256`, `name`, `mime` and `size`. Routes are in
 `crates/axe-server/src/server/chat_api.rs`.
+
+## Live WebSocket
+
+`GET /api/chat/ws?chat=<id>&after=<msg_id>` (a member's credential, or
+yours) sends each message after `<msg_id>` as
+`{"type":"message","message":{...}}`, then `{"type":"ready","last":N}`,
+then live frames: new messages, `message_updated`, `message_deleted`,
+`read_cursor_updated`, `context_state_changed` and `chat_changed`. Without
+`after` it starts from the newest message. Messages come once each, in id
+order, with no gaps. A client that falls behind is closed with code `4000`:
+reconnect with `after=` the last id you got. A member who leaves (or is
+removed) is closed with `4004`. Same pings and limits as the change stream
+([API](../reference/api.md)); the hub is
+`crates/axe-server/src/server/chat_hub.rs`, the cursor `Follow` in
+`messaging.rs`.

@@ -8224,11 +8224,19 @@ fn run_chat_inner(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                 attachments.push(json!({"sha256": b, "name": b}));
             }
             let (buttons, _) = parse_buttons(buttons.as_deref().unwrap_or(""))?;
+            // One key per send: a retried request posts the message once.
+            let key = format!(
+                "cli-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos())
+            );
             let v: Value = c.send(
                 "POST",
                 &format!("{}/messages", base(chat)),
                 json!({"text": text, "reply_to": reply_to, "refs": refs,
-                    "attachments": attachments, "buttons": buttons}),
+                    "attachments": attachments, "buttons": buttons, "idempotency_key": key}),
             )?;
             if *json {
                 return print_json(&v);

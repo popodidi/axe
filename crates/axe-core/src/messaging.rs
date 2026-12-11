@@ -68,8 +68,23 @@ pub const WAKE_ALL: &str = "all";
 /// Wake a bot member only when a message names it (`@name`) or replies to it.
 pub const WAKE_MENTION: &str = "mention";
 /// Bot-to-bot replies this deep in a chain are stored but wake nobody; an
-/// owner message starts a new chain (§4.3; the full loop guard is P5).
+/// owner message starts a new chain (§4.3, guard layer 2).
 pub const MAX_HOPS: i64 = 4;
+/// Bot-to-bot wakes one pair of bots may exchange in one chat in
+/// [`PAIR_WINDOW_SECONDS`] before a pair cooldown (§4.3, layer 3).
+pub const PAIR_WINDOW_MAX: i64 = 10;
+/// The pair cooldown's sliding window.
+pub const PAIR_WINDOW_SECONDS: i64 = 60;
+/// Bot-to-bot wakes one pair may exchange in one chat in an hour.
+pub const PAIR_HOUR_MAX: i64 = 30;
+/// A bot's consecutive normalized-identical messages in one chat from which
+/// on its messages wake no bot (§4.3, layer 4).
+pub const REPEAT_MAX: usize = 3;
+/// Messages a bot may post per minute, across chats (§4.3, layer 5); the
+/// owner has no limit.
+pub const BOT_RATE_PER_MINUTE: i64 = 60;
+/// Longest idempotency key.
+pub const IDEMPOTENCY_KEY_CAP: usize = 128;
 /// Message lines a prompt or hook shows of one batch; the rest is one
 /// summary line pointing at `axe chat log` (§4.3).
 pub const RENDER_CAP: usize = 20;
@@ -107,6 +122,67 @@ pub enum CoreEvent {
         context: String,
     },
 }
+
+impl CoreEvent {
+    /// The chat the event is about: a context event only for an
+    /// `axe_chat:<id>` context.
+    pub fn chat(&self) -> Option<i64> {
+        match self {
+            CoreEvent::MessagePosted { chat, .. }
+            | CoreEvent::MessageUpdated { chat, .. }
+            | CoreEvent::MessageDeleted { chat, .. }
+            | CoreEvent::ReadCursorUpdated { chat, .. }
+            | CoreEvent::ChatChanged { chat } => Some(*chat),
+            CoreEvent::ContextStateChanged { context, .. } => chat_of_key(context),
+        }
+    }
+}
+
+/// A bot member that may not reach another (`bot.reach`, §3.2): in a chat
+/// every bot member must reach every other (they wake each other), and a
+/// bot adding one must reach it. A structured 403.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoReach {
+    /// Who lacks the permission.
+    pub principal: String,
+    /// The bot it may not reach.
+    pub resource: String,
+}
+
+impl std::fmt::Display for NoReach {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = bot_name(&self.resource).unwrap_or(&self.resource);
+        write!(
+            f,
+            "{} may not reach {}: it is owner-only to other bots, and every bot in a chat \
+             must reach the others (the owner can run `axe bot access allow {name} {}`)",
+            self.principal, self.resource, self.principal
+        )
+    }
+}
+
+impl std::error::Error for NoReach {}
+
+/// A bot over its write rate ([`BOT_RATE_PER_MINUTE`]): a 429 with
+/// `Retry-After`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RateLimited {
+    pub principal: String,
+    /// Seconds until the oldest message of the window leaves it.
+    pub retry_after: i64,
+}
+
+impl std::fmt::Display for RateLimited {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} posted {BOT_RATE_PER_MINUTE} messages in the last minute: retry in {} s",
+            self.principal, self.retry_after
+        )
+    }
+}
+
+impl std::error::Error for RateLimited {}
 
 /// Who hears committed changes: the WebSocket hub (P5), or a test.
 pub trait EventSink: Send + Sync {
@@ -331,6 +407,10 @@ pub struct Post {
     /// Buttons: `(label, data)`.
     #[serde(default)]
     pub buttons: Vec<(String, String)>,
+    /// A client key: a retry with the same key from the same sender in the
+    /// same chat returns the first message instead of posting again.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
 }
 
 /// A change to a message (`PATCH /api/chats/{id}/messages/{msg}`).
@@ -546,16 +626,39 @@ fn check_bot_member(conn: &Connection, who: &str, principal: &str) -> Result<()>
     if is_owner(who) || who == principal {
         return Ok(());
     }
+    if !reaches(conn, who, principal)? {
+        return Err(NoReach {
+            principal: who.to_string(),
+            resource: principal.to_string(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
+/// Whether `from` holds `bot.reach` on bot `to`.
+fn reaches(conn: &Connection, from: &str, to: &str) -> Result<bool> {
     let ctx = iam::Ctx {
-        principal: who.to_string(),
+        principal: from.to_string(),
         ..iam::Ctx::default()
     };
-    if !iam::check(conn, &ctx, "bot.reach", principal)? {
-        return Err(Forbidden(format!(
-            "{who} may not reach {principal}: it is owner-only to other principals \
-             (the owner can run `axe bot access allow {name} {who}`)"
-        ))
-        .into());
+    iam::check(conn, &ctx, "bot.reach", to)
+}
+
+/// Every bot of `members` reaches every other (P5): bots in one chat wake
+/// each other, so a group needs the reach both ways.
+fn check_mutual(conn: &Connection, members: &[String]) -> Result<()> {
+    let bots: Vec<&String> = members.iter().filter(|m| bot_name(m).is_some()).collect();
+    for a in &bots {
+        for b in &bots {
+            if a != b && !reaches(conn, a, b)? {
+                return Err(NoReach {
+                    principal: a.to_string(),
+                    resource: b.to_string(),
+                }
+                .into());
+            }
+        }
     }
     Ok(())
 }
@@ -603,6 +706,9 @@ pub fn create(
     for p in &others {
         check_bot_member(&tx, who, p)?;
     }
+    let mut all = others.clone();
+    all.push(who.to_string());
+    check_mutual(&tx, &all)?;
     let kind = if others.len() == 1 { DIRECT } else { GROUP };
     let wake = n
         .bot_wake
@@ -772,6 +878,9 @@ pub fn add_member(
     check_manage(&c, who)?;
     let p = member_principal(member);
     check_bot_member(&tx, who, &p)?;
+    let mut all: Vec<String> = c.members.iter().map(|m| m.principal.clone()).collect();
+    all.push(p.clone());
+    check_mutual(&tx, &all)?;
     let role = if is_owner(&p) { "owner" } else { "member" };
     insert_member(&tx, id, &p, role, &ts(now))?;
     let count: i64 = tx.query_row(
@@ -896,10 +1005,27 @@ fn check_buttons(b: &[(String, String)]) -> Result<()> {
 }
 
 /// Posts message `p` from `who` to chat `chat`, then queues a wake for each
-/// bot member the chat's policy wakes (never the sender), debounced in that
-/// bot's `axe_chat:<chat>` context like a Telegram burst ([`QUIET_MS`],
-/// capped at [`BURST_CAP_SECONDS`]). A bot's message is one hop deeper than
-/// the newest message of anyone else; at [`MAX_HOPS`] it wakes nobody.
+/// bot member the chat's policy wakes, debounced in that bot's
+/// `axe_chat:<chat>` context like a Telegram burst ([`QUIET_MS`], capped at
+/// [`BURST_CAP_SECONDS`]).
+///
+/// A bot's message passes the bot-to-bot loop and flood guard (§4.3):
+/// 1. it never wakes its sender;
+/// 2. it is one hop deeper than the newest message of anyone else (its
+///    `cause`); at [`MAX_HOPS`] it wakes nobody (`flags.hop_capped`), and an
+///    owner message starts again at 0;
+/// 3. it wakes another bot only while their pair has exchanged fewer than
+///    [`PAIR_WINDOW_MAX`] wakes in this chat in the last
+///    [`PAIR_WINDOW_SECONDS`] and [`PAIR_HOUR_MAX`] in the last hour;
+/// 4. from its [`REPEAT_MAX`]th consecutive normalized-identical message in
+///    the chat on, it wakes no bot;
+/// 5. a bot posts at most [`BOT_RATE_PER_MINUTE`] messages a minute
+///    ([`RateLimited`]).
+///
+/// A message a guard kept from waking a bot is stored with
+/// `flags.throttled` (why) and `flags.suppressed` (whom); `flags.woke` lists
+/// the bots a message woke. The owner is never limited or throttled.
+/// A retry with the same `idempotency_key` returns the first message.
 pub fn post(
     conn: &mut Connection,
     sink: &dyn EventSink,
@@ -918,6 +1044,14 @@ pub fn post(
     if c.archived_at.is_some() {
         bail!("chat {chat} is archived: unarchive it to post");
     }
+    if let Some(k) = &p.idempotency_key {
+        if k.is_empty() || k.len() > IDEMPOTENCY_KEY_CAP {
+            bail!("idempotency_key: 1 to {IDEMPOTENCY_KEY_CAP} bytes");
+        }
+        if let Some(id) = posted_with_key(&tx, chat, who, k)? {
+            return message_in(&tx, chat, id);
+        }
+    }
     if p.text.trim().is_empty() && p.attachments.is_empty() {
         bail!("text must not be empty");
     }
@@ -925,11 +1059,15 @@ pub fn post(
         bail!("text is over {TEXT_CAP} bytes");
     }
     check_buttons(&p.buttons)?;
+    let from_bot = bot_name(who).is_some();
+    if from_bot {
+        check_rate(&tx, who, now_ms)?;
+    }
     let reply_sender = match p.reply_to {
         Some(r) => Some(message_in(&tx, chat, r)?.sender),
         None => None,
     };
-    let (hops, cause): (i64, Option<i64>) = if bot_name(who).is_some() {
+    let (hops, cause): (i64, Option<i64>) = if from_bot {
         let prior: Option<(i64, i64)> = tx
             .query_row(
                 "SELECT id, hops FROM chat_messages WHERE chat_id=?1 AND sender<>?2
@@ -945,9 +1083,61 @@ pub fn post(
     } else {
         (0, None)
     };
+    let repeats = from_bot && repeats(&tx, chat, who, &p.text)?;
+    // Who this message wakes, and whom a guard keeps it from waking.
+    let mut wake: Vec<(i64, String)> = Vec::new();
+    let mut suppressed: Vec<String> = Vec::new();
+    let mut throttled: Option<&str> = None;
+    if hops < MAX_HOPS {
+        for m in &c.members {
+            let Some(name) = bot_name(&m.principal) else {
+                continue;
+            };
+            if m.principal == who || m.role == "observer" {
+                continue;
+            }
+            let wakes = c.policy.bot_wake == WAKE_ALL
+                || mentions(&p.text, name)
+                || reply_sender.as_deref() == Some(m.principal.as_str());
+            if !wakes {
+                continue;
+            }
+            let Some(bot) = bot::id_of(&tx, name)? else {
+                continue;
+            };
+            if from_bot {
+                let why = if repeats {
+                    Some("repetition")
+                } else if !reaches(&tx, who, &m.principal)? {
+                    Some("no_reach")
+                } else {
+                    pair_limit(&tx, chat, who, &m.principal, now_ms)?
+                };
+                if let Some(why) = why {
+                    throttled.get_or_insert(why);
+                    suppressed.push(m.principal.clone());
+                    continue;
+                }
+            }
+            wake.push((bot, m.principal.clone()));
+        }
+    }
     let mut flags = json!({});
     if !p.buttons.is_empty() {
         flags["buttons"] = json!(p.buttons);
+    }
+    if hops >= MAX_HOPS {
+        flags["hop_capped"] = json!(true);
+    }
+    if let Some(k) = &p.idempotency_key {
+        flags["idempotency_key"] = json!(k);
+    }
+    if !wake.is_empty() {
+        flags["woke"] = json!(wake.iter().map(|(_, p)| p).collect::<Vec<_>>());
+    }
+    if let Some(why) = throttled {
+        flags["throttled"] = json!(why);
+        flags["suppressed"] = json!(suppressed);
     }
     tx.execute(
         "INSERT INTO chat_messages (chat_id, sender, kind, text, refs, attachments, reply_to,
@@ -973,32 +1163,13 @@ pub fn post(
         params![chat, who, id],
     )?;
     let mut woken = Vec::new();
-    if hops < MAX_HOPS {
-        for m in &c.members {
-            let Some(name) = bot_name(&m.principal) else {
-                continue;
-            };
-            if m.principal == who || m.role == "observer" {
-                continue;
-            }
-            let wakes = c.policy.bot_wake == WAKE_ALL
-                || mentions(&p.text, name)
-                || reply_sender.as_deref() == Some(m.principal.as_str());
-            if !wakes {
-                continue;
-            }
-            let Some(bot) = bot::id_of(&tx, name)? else {
-                continue;
-            };
-            let ctx = bot_context::ensure(&tx, bot, &context_key(chat))?;
-            queue_wake(&tx, bot, ctx, id, who, now_ms)?;
-            woken.push((name.to_string(), context_key(chat)));
-        }
-    } else {
-        tx.execute(
-            "UPDATE chat_messages SET flags=json_set(flags,'$.hop_capped',json('true')) WHERE id=?1",
-            [id],
-        )?;
+    for (bot, principal) in &wake {
+        let ctx = bot_context::ensure(&tx, *bot, &context_key(chat))?;
+        queue_wake(&tx, *bot, ctx, id, who, now_ms)?;
+        woken.push((
+            bot_name(principal).unwrap_or_default().to_string(),
+            context_key(chat),
+        ));
     }
     tx.execute(
         "UPDATE chats SET updated_at=?2 WHERE id=?1",
@@ -1011,6 +1182,109 @@ pub fn post(
         sink.emit(CoreEvent::ContextStateChanged { bot, context });
     }
     Ok(m)
+}
+
+/// Recent messages a guard window looks at: the newest this many (of one
+/// chat, or of all chats for the write rate), so a check reads a bounded
+/// slice through the rowid or the chat index.
+const GUARD_SCAN: i64 = 2000;
+
+/// The message `who` already posted to `chat` with idempotency key `key`
+/// (among its newest [`GUARD_SCAN`] there).
+fn posted_with_key(tx: &Connection, chat: i64, who: &str, key: &str) -> Result<Option<i64>> {
+    Ok(tx
+        .query_row(
+            "SELECT id FROM (SELECT id, flags FROM chat_messages WHERE chat_id=?1 AND sender=?2
+               ORDER BY id DESC LIMIT ?4)
+             WHERE json_extract(flags,'$.idempotency_key')=?3 ORDER BY id LIMIT 1",
+            params![chat, who, key, GUARD_SCAN],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Layer 5: bot `who` has room for one more message this minute.
+fn check_rate(tx: &Connection, who: &str, now_ms: i64) -> Result<()> {
+    let since = ts_ms(now_ms - 60_000);
+    let (n, oldest): (i64, Option<f64>) = tx.query_row(
+        "SELECT COUNT(*), MIN(julianday(at)) FROM (SELECT sender, at FROM chat_messages
+           ORDER BY id DESC LIMIT ?3)
+         WHERE sender=?1 AND julianday(at)>julianday(?2)",
+        params![who, since, GUARD_SCAN],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if n < BOT_RATE_PER_MINUTE {
+        return Ok(());
+    }
+    let oldest_ms = oldest.map_or(now_ms, |jd| ((jd - 2_440_587.5) * 86_400_000.0) as i64);
+    let retry_after = (oldest_ms + 60_000 - now_ms).div_euclid(1000) + 1;
+    Err(RateLimited {
+        principal: who.to_string(),
+        retry_after: retry_after.clamp(1, 60),
+    }
+    .into())
+}
+
+/// The form messages are compared in by the repetition guard: lower case,
+/// digits dropped (a counter does not make a loop new), whitespace folded.
+pub fn normalize(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .filter(|c| !c.is_ascii_digit())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Layer 4: `text` would be bot `who`'s [`REPEAT_MAX`]th (or later)
+/// consecutive normalized-identical message in `chat`.
+fn repeats(tx: &Connection, chat: i64, who: &str, text: &str) -> Result<bool> {
+    let prior: Vec<String> = tx
+        .prepare(
+            "SELECT text FROM chat_messages WHERE chat_id=?1 AND sender=?2
+             ORDER BY id DESC LIMIT ?3",
+        )?
+        .query_map(params![chat, who, (REPEAT_MAX - 1) as i64], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let n = normalize(text);
+    Ok(prior.len() == REPEAT_MAX - 1 && prior.iter().all(|t| normalize(t) == n))
+}
+
+/// Layer 3: whether the pair (`a`, `b`) is cooling down in `chat`: the
+/// bot-to-bot wakes between them (either way, `flags.woke`) in the sliding
+/// minute or the hour have reached their caps.
+fn pair_limit(
+    tx: &Connection,
+    chat: i64,
+    a: &str,
+    b: &str,
+    now_ms: i64,
+) -> Result<Option<&'static str>> {
+    let (minute, hour): (i64, i64) = tx.query_row(
+        "SELECT COALESCE(SUM(julianday(m.at)>julianday(?4)),0), COUNT(*) FROM
+           (SELECT sender, at, flags FROM chat_messages WHERE chat_id=?1
+              AND sender IN (?2,?3) ORDER BY id DESC LIMIT ?6) m,
+           json_each(m.flags,'$.woke') j
+         WHERE julianday(m.at)>julianday(?5)
+           AND ((m.sender=?2 AND j.value=?3) OR (m.sender=?3 AND j.value=?2))",
+        params![
+            chat,
+            a,
+            b,
+            ts_ms(now_ms - PAIR_WINDOW_SECONDS * 1000),
+            ts_ms(now_ms - 3_600_000),
+            GUARD_SCAN
+        ],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(if minute >= PAIR_WINDOW_MAX {
+        Some("pair_cooldown")
+    } else if hour >= PAIR_HOUR_MAX {
+        Some("pair_budget")
+    } else {
+        None
+    })
 }
 
 /// A message wake for chat message `msg` in context `ctx` of bot `bot`,
@@ -1089,6 +1363,92 @@ pub fn read(
         }
     };
     Ok(rows)
+}
+
+/// A live reader of one chat: the cursor behind `/api/chat/ws?chat=<id>&after=<msg_id>`
+/// (§7.3). The reader subscribes to the chat's events first, then
+/// [`Follow::start`]s and [`Follow::pull`]s the messages after its cursor,
+/// then turns each event into frames ([`Follow::on`]). Messages always come
+/// from the database, after the cursor and in id order, so a reader sees
+/// each message once, in strict id order and with no gaps, whatever order
+/// or duplicates the events arrive in (ids are assigned in commit order:
+/// one writer).
+#[derive(Debug, Clone)]
+pub struct Follow {
+    chat: i64,
+    who: String,
+    last: i64,
+}
+
+impl Follow {
+    /// A reader of chat `chat` as `who` (a member, or the owner), from
+    /// message `after` on; with none, from the newest message on (live
+    /// only).
+    pub fn start(conn: &Connection, who: &str, chat: i64, after: Option<i64>) -> Result<Follow> {
+        let c = visible(conn, who, chat)?;
+        Ok(Follow {
+            chat,
+            who: who.to_string(),
+            last: after.unwrap_or(c.last_message.unwrap_or(0)).max(0),
+        })
+    }
+
+    /// The newest message id the reader has had.
+    pub fn last(&self) -> i64 {
+        self.last
+    }
+
+    /// The next page of messages after the cursor (at most [`READ_CAP`]),
+    /// oldest first; the cursor moves past them. A page shorter than
+    /// [`READ_CAP`] means the reader is caught up. Fails when `who` may no
+    /// longer see the chat.
+    pub fn pull(&mut self, conn: &Connection) -> Result<Vec<ChatMessage>> {
+        let page = read(conn, &self.who, self.chat, Some(self.last), None, READ_CAP)?;
+        if let Some(m) = page.last() {
+            self.last = m.id;
+        }
+        Ok(page)
+    }
+
+    /// Whether event `ev` asks for a [`Follow::pull`]: a message of this
+    /// chat past the cursor.
+    pub fn wants_pull(&self, ev: &CoreEvent) -> bool {
+        matches!(ev, CoreEvent::MessagePosted { chat, id } if *chat == self.chat && *id > self.last)
+    }
+
+    /// The frames event `ev` gives the reader, other than new messages
+    /// ([`Follow::wants_pull`]): an edit or delete of a message it has
+    /// (a newer one comes with its pull), a read cursor, a context's state,
+    /// or the chat itself. Fails when `who` may no longer see the chat.
+    pub fn on(&self, conn: &Connection, ev: &CoreEvent) -> Result<Vec<Value>> {
+        if ev.chat() != Some(self.chat) {
+            return Ok(Vec::new());
+        }
+        Ok(match ev {
+            CoreEvent::MessagePosted { .. } => Vec::new(),
+            CoreEvent::MessageUpdated { id, .. } | CoreEvent::MessageDeleted { id, .. } => {
+                if *id > self.last {
+                    return Ok(Vec::new());
+                }
+                let kind = match ev {
+                    CoreEvent::MessageDeleted { .. } => "message_deleted",
+                    _ => "message_updated",
+                };
+                vec![json!({"type": kind, "message": message(conn, &self.who, self.chat, *id)?})]
+            }
+            CoreEvent::ChatChanged { .. } => {
+                vec![json!({"type": "chat_changed", "chat": visible(conn, &self.who, self.chat)?})]
+            }
+            CoreEvent::ReadCursorUpdated { .. } | CoreEvent::ContextStateChanged { .. } => {
+                vec![serde_json::to_value(ev)?]
+            }
+        })
+    }
+}
+
+/// The frame of a new message for a live reader.
+pub fn message_frame(m: &ChatMessage) -> Value {
+    json!({"type": "message", "message": m})
 }
 
 /// Moves `who`'s read cursor in chat `chat` up to `seq` (never back).
