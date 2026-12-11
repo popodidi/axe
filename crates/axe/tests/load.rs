@@ -5,8 +5,11 @@
 //! node to a local app. Prints a table: latency p50/p99, connections held
 //! before the first 503, server threads and RSS, and what a client sees at
 //! the cap. A second test holds N idle event streams (`AXE_LOAD_SSE`,
-//! default 1000 and 10000) and reports RSS and threads per stream. Never
-//! point it at a live server.
+//! default 1000 and 10000) and reports RSS and threads per stream. A third
+//! holds N chat WebSockets on the `changes` topic (`AXE_LOAD_CHAT`, default
+//! 1000 and 10000): RSS and threads per socket, the time from a write to
+//! each socket's delta, and a client that stops reading closed with
+//! `resync`. Never point it at a live server.
 //!
 //! ```sh
 //! cargo test --release --locked --test load -- --ignored --nocapture --test-threads 1
@@ -824,6 +827,322 @@ fn load_idle_event_streams() {
             ),
         );
         drop(warm);
+    }
+    assert!(!rep.0.is_empty());
+}
+
+/// A chat WebSocket on the `changes` topic.
+fn chat_open(addr: &str) -> Result<tungstenite::WebSocket<TcpStream>, String> {
+    let s = TcpStream::connect(addr).map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    let mut req = format!("ws://{PORTAL}/api/chat/ws?topic=changes")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
+    Ok(tungstenite::client(req, s).map_err(|e| e.to_string())?.0)
+}
+
+/// [`chat_open`] with its first delta read.
+fn chat_ws(addr: &str) -> Result<(tungstenite::WebSocket<TcpStream>, u64), String> {
+    let mut ws = chat_open(addr)?;
+    let seq = chat_seq(&mut ws).map_err(|e| e.to_string())?;
+    Ok((ws, seq))
+}
+
+/// The next `{"seq":N}` on a chat socket.
+fn chat_seq(ws: &mut tungstenite::WebSocket<TcpStream>) -> tungstenite::Result<u64> {
+    loop {
+        if let Message::Text(t) = ws.read()? {
+            let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+            return Ok(v["seq"].as_u64().unwrap());
+        }
+    }
+}
+
+/// `POST /api/tasks`: one committed change.
+fn task_add(addr: &str, title: &str) -> u16 {
+    http(
+        addr,
+        "POST",
+        PORTAL,
+        "/api/tasks",
+        &format!("{}Content-Type: application/json\r\n", bearer()),
+        &format!("{{\"title\":\"{title}\",\"detail\":\"\",\"state\":\"blocked\"}}"),
+    )
+    .0
+}
+
+/// Chat WebSockets on the hub (P6): N sockets held on the `changes` topic
+/// (RSS and threads per socket), the time from a write's request to each
+/// socket's delta (one reader thread per socket up to 2000, else a sweep),
+/// the API beside them, and a client that stops reading, which is closed
+/// with `resync` (4000) once it is 256 deltas behind.
+#[test]
+#[ignore = "load test: cargo test --release --test load -- --ignored --nocapture"]
+fn load_chat_fan_out() {
+    let sizes: Vec<usize> = std::env::var("AXE_LOAD_CHAT")
+        .unwrap_or_else(|_| "1000,10000".into())
+        .split(',')
+        .map(|n| n.trim().parse().unwrap())
+        .collect();
+    let rounds: usize = std::env::var("AXE_LOAD_CHAT_ROUNDS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(20);
+    let mut rep = Report(Vec::new());
+    eprintln!("| Measure | Value | Note |\n|---|---|---|");
+    for n in sizes {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config_with(dir.path(), n + 256);
+        let srv = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
+        let pid = srv.child.id();
+        let addr = srv.url.trim_start_matches("http://").to_string();
+        let warm = chat_ws(&addr).unwrap();
+        let api = || http(&addr, "GET", PORTAL, "/api/tasks", &bearer(), "").0;
+        bench(400, 8, 200, api);
+        std::thread::sleep(Duration::from_secs(1));
+        let (t0, rss0) = proc_stats(pid);
+        rep.row(
+            &format!("N={n}: server before"),
+            format!("{t0} threads, {rss0:.1} MiB RSS"),
+            "1 chat socket held",
+        );
+        let t = Instant::now();
+        let mut socks = Vec::with_capacity(n);
+        let mut refused: std::collections::BTreeMap<String, usize> = Default::default();
+        while socks.len() < n {
+            match chat_ws(&addr) {
+                Ok((ws, _)) => socks.push(ws),
+                Err(e) => {
+                    *refused.entry(e).or_default() += 1;
+                    assert!(refused.values().sum::<usize>() < 100, "{refused:?}");
+                }
+            }
+        }
+        let opened = t.elapsed();
+        // Past a ping (30 s), so every socket has written and read since.
+        std::thread::sleep(Duration::from_secs(31));
+        let (t1, rss1) = proc_stats(pid);
+        rep.row(
+            &format!("N={n}: sockets held past a ping"),
+            format!("{t1} threads, {rss1:.1} MiB RSS"),
+            format!(
+                "{:.1} KiB RSS and {:.3} threads per socket; opened in {:.1} s; refused {refused:?}; axe_chat_clients {}",
+                (rss1 - rss0) * 1024. / n as f64,
+                (t1 as f64 - t0 as f64) / n as f64,
+                opened.as_secs_f64(),
+                scrape(&addr, "axe_chat_clients")
+            ),
+        );
+        rep.latency(
+            &format!("N={n}: portal GET /api/tasks, {n} sockets held"),
+            &bench(400, 8, 200, api),
+        );
+
+        // Write -> delta at every socket, `rounds` times.
+        let round = Arc::new(AtomicU64::new(0));
+        let got = Arc::new(AtomicU64::new(0));
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let arrivals = Arc::new(std::sync::Mutex::new(Vec::<(u64, Instant)>::new()));
+        let per_socket = n <= 2000;
+        let groups: Vec<Vec<_>> = if per_socket {
+            socks.drain(..).map(|s| vec![s]).collect()
+        } else {
+            let k = 16;
+            let mut g: Vec<Vec<_>> = (0..k).map(|_| Vec::new()).collect();
+            for (i, s) in socks.drain(..).enumerate() {
+                g[i % k].push(s);
+            }
+            g
+        };
+        let readers: Vec<_> = groups
+            .into_iter()
+            .map(|mut group| {
+                let (round, got, done, arrivals) = (
+                    Arc::clone(&round),
+                    Arc::clone(&got),
+                    Arc::clone(&done),
+                    Arc::clone(&arrivals),
+                );
+                std::thread::spawn(move || {
+                    let mut seen = vec![0u64; group.len()];
+                    for ws in &mut group {
+                        let s = ws.get_mut();
+                        if per_socket {
+                            s.set_read_timeout(Some(Duration::from_millis(200)))
+                                .unwrap();
+                        } else {
+                            s.set_nonblocking(true).unwrap();
+                        }
+                    }
+                    while !done.load(Ordering::SeqCst) {
+                        let mut idle = true;
+                        for (ws, seen) in group.iter_mut().zip(seen.iter_mut()) {
+                            match ws.read() {
+                                Ok(Message::Text(_)) => {
+                                    idle = false;
+                                    let at = Instant::now();
+                                    let r = round.load(Ordering::SeqCst);
+                                    if r > *seen {
+                                        *seen = r;
+                                        arrivals.lock().unwrap().push((r, at));
+                                        got.fetch_add(1, Ordering::SeqCst);
+                                    }
+                                }
+                                Ok(_) => idle = false,
+                                Err(tungstenite::Error::Io(e))
+                                    if matches!(
+                                        e.kind(),
+                                        std::io::ErrorKind::WouldBlock
+                                            | std::io::ErrorKind::TimedOut
+                                    ) => {}
+                                Err(e) => panic!("chat socket failed: {e}"),
+                            }
+                        }
+                        if idle && !per_socket {
+                            std::thread::sleep(Duration::from_micros(200));
+                        }
+                    }
+                    group
+                })
+            })
+            .collect();
+        let mut starts = Vec::new();
+        let mut adds = Vec::new();
+        let mut incomplete = 0;
+        for i in 1..=rounds as u64 {
+            got.store(0, Ordering::SeqCst);
+            round.store(i, Ordering::SeqCst);
+            let t = Instant::now();
+            starts.push(t);
+            assert!((200..300).contains(&task_add(&addr, &format!("chat {i}"))));
+            adds.push(t.elapsed());
+            while got.load(Ordering::SeqCst) < n as u64 {
+                if t.elapsed() > Duration::from_secs(30) {
+                    incomplete += 1;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        done.store(true, Ordering::SeqCst);
+        for r in readers {
+            socks.extend(r.join().unwrap());
+        }
+        let mut lat: Vec<Duration> = arrivals
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(r, at)| at.duration_since(starts[*r as usize - 1]))
+            .collect();
+        lat.sort();
+        let samples = lat.len();
+        adds.sort();
+        rep.row(
+            &format!("N={n}: write -> delta at each socket"),
+            format!(
+                "p50 {:.1} ms, p99 {:.1} ms, max {:.1} ms",
+                percentile(&lat, 0.5),
+                percentile(&lat, 0.99),
+                lat.last().map_or(f64::NAN, |d| d.as_secs_f64() * 1000.)
+            ),
+            format!(
+                "{samples} deltas of {} ({rounds} writes x {n}); {} rounds incomplete; reader {}; the write itself p50 {:.1} ms, p99 {:.1} ms",
+                rounds * n,
+                incomplete,
+                if per_socket { "thread per socket" } else { "16-thread sweep" },
+                percentile(&adds, 0.5),
+                percentile(&adds, 0.99)
+            ),
+        );
+
+        rep.row(
+            &format!("N={n}: runtime lag p99, sockets held"),
+            scrape_quantile(&addr, "axe_runtime_lag_seconds", 0.99),
+            format!(
+                "p50 {}",
+                scrape_quantile(&addr, "axe_runtime_lag_seconds", 0.5)
+            ),
+        );
+        // Closed sockets leave the topic and free their slots (the
+        // warm one too: an unread socket would fall behind in the bursts).
+        drop(warm);
+        let t = Instant::now();
+        for mut ws in socks.drain(..) {
+            let _ = ws.get_mut().set_nonblocking(false);
+            let _ = ws.get_mut().shutdown(std::net::Shutdown::Both);
+        }
+        let freed = loop {
+            let open: u64 = scrape(&addr, "axe_chat_clients")
+                .parse()
+                .unwrap_or(u64::MAX);
+            if open == 0 || t.elapsed() > Duration::from_secs(60) {
+                break open;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        rep.row(
+            &format!("N={n}: all closed"),
+            format!(
+                "axe_chat_clients {freed} after {:.2} s",
+                t.elapsed().as_secs_f64()
+            ),
+            format!(
+                "axe_connections {}; axe_chat_topics {}",
+                scrape(&addr, "axe_connections"),
+                scrape(&addr, "axe_chat_topics")
+            ),
+        );
+        // A client that stops reading, alone on the topic: closed with
+        // resync once it is more than the queue behind.
+        let mut slow = chat_open(&addr).unwrap();
+        let resyncs = |a: &str| scrape(a, "axe_chat_resyncs_total");
+        let t = Instant::now();
+        let writes = AtomicU64::new(0);
+        std::thread::scope(|sc| {
+            for _ in 0..8 {
+                sc.spawn(|| {
+                    while resyncs(&addr) == "0" && t.elapsed() < Duration::from_secs(120) {
+                        for _ in 0..20 {
+                            let i = writes.fetch_add(1, Ordering::SeqCst);
+                            task_add(&addr, &format!("burst {i}"));
+                        }
+                    }
+                });
+            }
+        });
+        let evicted = t.elapsed();
+        let mut frames = 0u64;
+        let code = loop {
+            match slow.read() {
+                Ok(Message::Close(f)) => break f.map(|f| u16::from(f.code)),
+                Ok(_) => frames += 1,
+                Err(e) => panic!("no close frame after {frames} frames: {e}"),
+            }
+        };
+        rep.row(
+            &format!("N={n}: client that stops reading"),
+            format!("closed with {code:?} after {:.1} s", evicted.as_secs_f64()),
+            format!(
+                "{} writes meanwhile; it read {frames} frames then the close; axe_chat_resyncs_total {}; axe_chat_clients {} (0 expected)",
+                writes.load(Ordering::SeqCst),
+                resyncs(&addr),
+                scrape(&addr, "axe_chat_clients")
+            ),
+        );
+        assert_eq!(code, Some(4000));
+        let (t2, rss2) = proc_stats(pid);
+        rep.row(
+            &format!("N={n}: after the bursts"),
+            format!("{t2} threads, {rss2:.1} MiB RSS"),
+            format!(
+                "runtime lag since start p99 {}, p50 {}",
+                scrape_quantile(&addr, "axe_runtime_lag_seconds", 0.99),
+                scrape_quantile(&addr, "axe_runtime_lag_seconds", 0.5)
+            ),
+        );
     }
     assert!(!rep.0.is_empty());
 }

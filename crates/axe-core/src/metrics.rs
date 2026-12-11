@@ -288,6 +288,7 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "admission"] => "/api/admission",
         ["api", "claim"] => "/api/claim",
         ["api", "stream"] => "/api/stream",
+        ["api", "chat", "ws"] => "/api/chat/ws",
         ["api", "backup"] => "/api/backup",
         ["api", "session" | "session-end"] => "/api/session",
         ["login"] => "/login",
