@@ -1750,15 +1750,34 @@ fn token_ok(given: &str, token: Option<&str>) -> bool {
             == 0
 }
 
+/// Where [`serve`] writes a response: its head and small bodies as
+/// bytes; a file-sized body as a [`Tail`] and an accepted upload as a
+/// [`blob::Upload`], both carried on by the ingress after [`serve`]
+/// returns, so no thread waits on a client that reads or sends slowly.
+trait Out: Write {
+    /// Ends the response with `tail`, after the head written so far.
+    fn tail(&mut self, tail: Tail);
+    /// Hands over an accepted upload: the ingress stores the request body
+    /// in it and answers with [`blob_stored`].
+    fn upload(&mut self, up: blob::Upload);
+}
+
+/// The rest of a response: `len` bytes of `body` after its first `skip`.
+struct Tail {
+    body: Box<dyn Read + Send>,
+    skip: u64,
+    len: u64,
+}
+
+impl Tail {
+    fn new(body: Box<dyn Read + Send>, skip: u64, len: u64) -> Tail {
+        Tail { body, skip, len }
+    }
+}
+
 /// Answers one request read by [`ingress`]: the response goes to `w`, and
 /// a streamed upload's body comes from `body`.
-fn serve(
-    st: &State,
-    req: &Request,
-    body: &mut dyn Read,
-    w: &mut dyn Write,
-    start: Instant,
-) -> Result<()> {
+fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<()> {
     let metric_route = crate::metrics::route(&req.path);
     let observe = |status| st.metrics.observe(&req.method, metric_route, status, start);
     // HEAD answers a link with GET's headers (media players probe with it).
@@ -1884,8 +1903,10 @@ fn serve(
             let len = file.metadata()?.len();
             Ok((file, len))
         });
-        let result = match snapshot {
-            Ok((mut file, len)) => {
+        // The open file keeps its bytes once the name is gone.
+        let _ = std::fs::remove_file(&path);
+        return match snapshot {
+            Ok((file, len)) => {
                 observe(200);
                 let sent = write_head(
                     w,
@@ -1895,8 +1916,10 @@ fn serve(
                     None,
                     "",
                 )
-                .and_then(|()| std::io::copy(&mut file, w))
-                .and_then(|_| w.flush());
+                .and_then(|()| {
+                    w.tail(Tail::new(Box::new(file), 0, len));
+                    w.flush()
+                });
                 if let Err(e) = &sent {
                     axe_core::warn!("axe server: backup: sending the snapshot: {e}");
                 }
@@ -1909,8 +1932,6 @@ fn serve(
                 Ok(write_response(w, &r, None)?)
             }
         };
-        let _ = std::fs::remove_file(path);
-        return result;
     }
     if req.path.first().is_some_and(|p| p == "api")
         && matches!(
@@ -2027,7 +2048,7 @@ fn serve(
     }
     if req.path.first().is_some_and(|p| p == "api") && req.path.get(1).is_some_and(|p| p == "blobs")
     {
-        return blob_api(st, w, body, req, &observe);
+        return blob_api(st, w, req, &observe);
     }
     if read && req.path.len() >= 6 && private_read(&req.path) && req.path[4] == "file" {
         return tg_file(st, w, req, &observe);
@@ -2200,9 +2221,6 @@ fn replayable(st: &State, req: &Request, id: &str) -> Response {
     resp
 }
 
-/// `GET /api/bots/<name>/tg/file/<msg>[/<n>]`: streams an inbound attachment
-/// through the server (nothing is stored). The file name is in
-/// `X-Axe-File-Name`, percent-encoded.
 /// A request's `Range` against a body of `size` bytes.
 #[derive(Debug, PartialEq)]
 enum ByteRange {
@@ -2257,10 +2275,10 @@ fn byte_range(header: Option<&str>, size: u64) -> ByteRange {
 /// range (206, or 416 past the end) or the whole body (200), and only the
 /// head for HEAD. Returns the status.
 fn send_blob(
-    w: &mut dyn Write,
+    w: &mut dyn Out,
     req: &Request,
     meta: &blob::Meta,
-    mut body: Box<dyn Read + Send>,
+    body: Box<dyn Read + Send>,
     extra: &str,
 ) -> Result<u16> {
     let extra = format!(
@@ -2298,26 +2316,27 @@ fn send_blob(
         &format!("{range}{extra}"),
     )?;
     if req.method != "HEAD" {
-        // Both backends stream from the start; skip to the range.
-        let skipped = std::io::copy(&mut (&mut body).take(first), &mut std::io::sink())?;
-        if skipped != first {
-            anyhow::bail!("blob {} ended before byte {first}", meta.sha256);
-        }
-        std::io::copy(&mut body.take(len), w)?;
+        // Both backends stream from the start: the tail skips to the range.
+        w.tail(Tail::new(body, first, len));
     }
     w.flush()?;
     Ok(status)
 }
 
+/// The answer to an upload [`blob_api`] accepted, once its body is stored.
+fn blob_stored(stored: Result<(blob::Meta, bool)>) -> Response {
+    stored
+        .and_then(|(meta, created)| {
+            let mut v = serde_json::to_value(&meta)?;
+            v["created"] = created.into();
+            ok(if created { 201 } else { 200 }, &v)
+        })
+        .unwrap_or_else(|e| blob_error(&e))
+}
+
 /// `/api/blobs` routes (the caller checked the token): upload, list, download
 /// and link signing.
-fn blob_api(
-    st: &State,
-    w: &mut dyn Write,
-    reader: &mut dyn Read,
-    req: &Request,
-    observe: &dyn Fn(u16),
-) -> Result<()> {
+fn blob_api(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
     // `None`: the response was streamed already.
     let result = (|| -> Result<Option<Response>> {
@@ -2340,10 +2359,9 @@ fn blob_api(
                     .headers
                     .get("content-type")
                     .map_or(blob::OCTET_STREAM, String::as_str);
-                let (meta, created) = st.blobs.put(reader, len, ct)?;
-                let mut v = serde_json::to_value(&meta)?;
-                v["created"] = created.into();
-                ok(if created { 201 } else { 200 }, &v).map(Some)
+                // The caller spools the body and answers ([`blob_stored`]).
+                w.upload(st.blobs.upload(len, ct)?);
+                Ok(None)
             }
             ("GET", ["api", "blobs"]) if req.flag("refs") => {
                 let refs = st.refs.index(Some(&st.docs), || st.conn())?;
@@ -2469,7 +2487,7 @@ fn file_name_param(n: &str) -> String {
 /// bytes as a file named after its last path segment (the portal's Export,
 /// task 2853), with the same read rights as the JSON read. A folder has no
 /// single file to export.
-fn doc_download(st: &State, w: &mut dyn Write, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
+fn doc_download(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let result = (|| -> Result<doc::Got> {
         let docs = &st.docs;
         let path = req
@@ -2513,7 +2531,8 @@ fn doc_download(st: &State, w: &mut dyn Write, req: &Request, observe: &dyn Fn(u
             file_name_param(name)
         ),
     )?;
-    w.write_all(body.as_bytes())?;
+    let len = body.len() as u64;
+    w.tail(Tail::new(Box::new(std::io::Cursor::new(body)), 0, len));
     Ok(w.flush()?)
 }
 
@@ -2524,12 +2543,7 @@ fn doc_download(st: &State, w: &mut dyn Write, req: &Request, observe: &dyn Fn(u
 /// origin, https subresources but no requests of their own (see
 /// [`LINK_SITE_CSP`]); any page may read the bytes (CORS),
 /// as anyone holding the link can.
-fn blob_link_get(
-    st: &State,
-    w: &mut dyn Write,
-    req: &Request,
-    observe: &dyn Fn(u16),
-) -> Result<()> {
+fn blob_link_get(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let result = (|| -> Result<(blob::Meta, Box<dyn Read + Send>, Option<&str>)> {
         let (sha, name) = match req.path.as_slice() {
             [_, sha] => (sha.as_str(), None),
@@ -2618,7 +2632,10 @@ fn blob_error(e: &anyhow::Error) -> Response {
     r
 }
 
-fn tg_file(st: &State, w: &mut dyn Write, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
+/// `GET /api/bots/<name>/tg/file/<msg>[/<n>]`: streams an inbound attachment
+/// through the server (nothing is stored). The file name is in
+/// `X-Axe-File-Name`, percent-encoded.
+fn tg_file(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let result = (|| -> Result<(String, String, Vec<u8>)> {
         let gw = st
             .telegram
@@ -2655,7 +2672,8 @@ fn tg_file(st: &State, w: &mut dyn Write, req: &Request, observe: &dyn Fn(u16)) 
                 None,
                 &format!("X-Axe-File-Name: {}\r\n", channel::pct_encode(&name)),
             )?;
-            w.write_all(&bytes)?;
+            let len = bytes.len() as u64;
+            w.tail(Tail::new(Box::new(std::io::Cursor::new(bytes)), 0, len));
             Ok(w.flush()?)
         }
         Err(e) => {

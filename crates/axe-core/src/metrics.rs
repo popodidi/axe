@@ -137,10 +137,10 @@ pub fn limit_malloc_arenas() {
 /// as `other` while they live; their CPU is in `axe_http_request_cpu_*`.
 pub const THREADS: [&str; 10] = [
     // The server's async runtime: workers, its capped blocking pool, and
-    // the threads of connections still served the pre-tokio way.
+    // the threads of handlers that wait on another party (`axe-wait`).
     "axe-worker",
     "axe-blocking",
-    "axe-bridge",
+    "axe-wait",
     "tg-poll",
     "tg-board",
     "tg-typing",
