@@ -4834,7 +4834,10 @@ fn tunnel_exchange(
                 r
             });
             let answer = tunnel_response(&mut up_r, w, &req.method, upgrade, &act, bytes_out);
-            if !sending.is_finished() {
+            // A request with no body to send (an upgrade's) has nothing to
+            // cut short: its sender may simply not have run yet, and cutting
+            // here closed a fresh WebSocket right after its 101 (task 3082).
+            if !matches!(body, Body::None | Body::UntilClose) && !sending.is_finished() {
                 let _ = up.shutdown(std::net::Shutdown::Both);
                 let _ = w.shutdown(std::net::Shutdown::Read);
             }
