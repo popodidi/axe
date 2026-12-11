@@ -9,12 +9,16 @@
 //! on a pool capped at [`BLOCKING_THREADS`] (503 after a 5 s wait for a
 //! slot), streams and long polls on a thread of their own.
 //!
+//! Event streams (`GET /api/stream`) run on the runtime itself ([`events`]):
+//! no thread per client.
+//!
 //! Bridged until their own ports: a connection that starts with a request
 //! to a tunnel's host, the node's dial-back or its control WebSocket is
 //! handed whole to [`handle`] on a thread of its own (P3, P4). The first
 //! request's head is peeked, not read, so [`handle`] reads it as before.
 //! Such a request later on a Hyper connection gets 421 ([`serve`]).
 use std::convert::Infallible;
+use std::future::Future;
 use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -29,6 +33,7 @@ use axum::extract::State as Shared;
 use axum::routing::any;
 use axum::Router;
 use bytes::Bytes;
+use futures_util::StreamExt;
 use http_body::Frame;
 use http_body_util::BodyExt;
 use hyper::server::conn::http1;
@@ -40,8 +45,9 @@ use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 use crate::hosts::HostKind;
 
 use super::{
-    bearer_ok, body_limit, error, error_response, handle, needs_connection, parse_target,
-    private_read, serve, write_head, write_response, Request, State, IO_TIMEOUT, MAX_HEADER_BYTES,
+    allowed, bearer_ok, body_limit, error, error_response, handle, needs_connection, parse_target,
+    private_read, protocol_gate, serve, write_head, write_response, Request, State, IO_TIMEOUT,
+    KEEPALIVE, MAX_HEADER_BYTES,
 };
 
 /// Threads of the blocking pool, and requests that may run on it at once.
@@ -98,6 +104,8 @@ struct Ctx {
     st: Arc<State>,
     /// Slots of the blocking pool ([`blocking`]).
     pool: Arc<Semaphore>,
+    /// Turns `true` once the server stops (event streams end then).
+    stop: watch::Receiver<bool>,
 }
 
 async fn accept(st: Arc<State>, listener: TcpListener) -> Result<()> {
@@ -108,6 +116,7 @@ async fn accept(st: Arc<State>, listener: TcpListener) -> Result<()> {
     let ctx = Ctx {
         st: Arc::clone(&st),
         pool: Arc::new(Semaphore::new(BLOCKING_THREADS)),
+        stop: stop_rx.clone(),
     };
     let app = router(ctx);
     let mut stop = stop_rx.clone();
@@ -230,8 +239,11 @@ async fn connection(
         Some(true) => return bridge(st, stream, slot),
         Some(false) => {}
     }
-    let svc = hyper::service::service_fn(move |req: http::Request<hyper::body::Incoming>| {
+    let tcp = Arc::new(stream);
+    let peer = Peer(Arc::clone(&tcp));
+    let svc = hyper::service::service_fn(move |mut req: http::Request<hyper::body::Incoming>| {
         let close = !keep_alive(req.headers());
+        req.extensions_mut().insert(peer.clone());
         let app = app.clone();
         async move {
             let mut resp = tower::ServiceExt::oneshot(app, req).await?;
@@ -256,7 +268,7 @@ async fn connection(
         .title_case_headers(true)
         .max_buf_size(MAX_HEADER_BYTES)
         .max_headers(MAX_HEADERS)
-        .serve_connection(TokioIo::new(stream), svc);
+        .serve_connection(TokioIo::new(Sock::new(tcp)), svc);
     tokio::pin!(conn);
     tokio::select! {
         _ = conn.as_mut() => {}
@@ -297,12 +309,8 @@ async fn first_request(st: &State, stream: &TcpStream) -> Option<bool> {
         if n == 0 {
             return None;
         }
-        let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
-        let mut head = httparse::Request::new(&mut headers);
-        match head.parse(&buf[..n]) {
-            Ok(httparse::Status::Complete(_)) => return Some(bridged(st, &head)),
-            Ok(httparse::Status::Partial) if n < buf.len() => {}
-            _ => return Some(false),
+        if let Some(bridge) = peeked(st, &buf[..n], n < buf.len()) {
+            return Some(bridge);
         }
         // Peeking again returns at once: wait for more bytes to arrive.
         if n == seen {
@@ -314,6 +322,19 @@ async fn first_request(st: &State, stream: &TcpStream) -> Option<bool> {
         if tokio::time::Instant::now() >= deadline {
             return None;
         }
+    }
+}
+
+/// What the bytes peeked so far say ([`first_request`]): `None` for a
+/// partial head with `room` to grow. Not async, so its header array stays
+/// off the state every connection's task holds for its whole life.
+fn peeked(st: &State, bytes: &[u8], room: bool) -> Option<bool> {
+    let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
+    let mut head = httparse::Request::new(&mut headers);
+    match head.parse(bytes) {
+        Ok(httparse::Status::Complete(_)) => Some(bridged(st, &head)),
+        Ok(httparse::Status::Partial) if room => None,
+        _ => Some(false),
     }
 }
 
@@ -423,9 +444,15 @@ fn probe_host(st: &State, req: &axum::extract::Request) -> bool {
 
 /// The `Origin` a read may answer to (`[server] cors_origins`).
 fn cors(st: &State, req: &axum::extract::Request) -> Option<String> {
-    req.headers()
+    let origin = req
+        .headers()
         .get(http::header::ORIGIN)
-        .and_then(|o| o.to_str().ok())
+        .and_then(|o| o.to_str().ok());
+    cors_of(st, origin)
+}
+
+fn cors_of(st: &State, origin: Option<&str>) -> Option<String> {
+    origin
         .filter(|o| st.cfg.server.cors_origins.iter().any(|c| c == o))
         .map(str::to_string)
 }
@@ -460,6 +487,13 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
     let st = Arc::clone(&ctx.st);
     let (parts, body) = req.into_parts();
     let mut r = request_of(&parts);
+    if r.method == "GET" && r.path == ["api", "stream"] && streams_here(&st, &r) {
+        let peer = parts.extensions.get::<Peer>().map(|p| Arc::clone(&p.0));
+        st.metrics
+            .observe("GET", crate::metrics::route(&r.path), 200, start);
+        let origin = r.headers.get("origin").map(String::as_str);
+        return events(&st, ctx.stop.clone(), peer, cors_of(&st, origin));
+    }
     let fail = |status: u16, msg: &str| {
         st.metrics.observe("OTHER", "unknown", status, start);
         let resp = error(status, msg);
@@ -578,9 +612,9 @@ async fn busy(st: &State, start: Instant) -> axum::response::Response {
     .await
 }
 
-/// Requests that hold their thread for long (event streams, blob and file
-/// transfers, a form's long poll, the backup): they run on a thread of
-/// their own instead of the capped pool, as before tokio (P2, P5 port them).
+/// Requests that hold their thread for long (blob and file transfers, a
+/// form's long poll, the backup): they run on a thread of their own instead
+/// of the capped pool, as before tokio (P5 ports them).
 fn streams(parts: &http::request::Parts) -> bool {
     let (path, _) = parse_target(parts.uri.path());
     let p: Vec<&str> = path.iter().map(String::as_str).collect();
@@ -590,11 +624,7 @@ fn streams(parts: &http::request::Parts) -> bool {
     });
     matches!(
         p.as_slice(),
-        ["api", "stream"]
-            | ["api", "blobs", ..]
-            | ["api", "backup"]
-            | ["api", "docs", "file"]
-            | ["b", ..]
+        ["api", "blobs", ..] | ["api", "backup"] | ["api", "docs", "file"] | ["b", ..]
     ) || (matches!(p.as_slice(), ["api", "forms", _]) && waits)
         || (path.len() >= 6 && private_read(&path) && path[4] == "file")
 }
@@ -796,5 +826,195 @@ impl Read for BodyReader {
         out[..n].copy_from_slice(&self.buf[..n]);
         self.buf = self.buf.slice(n..);
         Ok(n)
+    }
+}
+
+/// The socket of a connection Hyper serves, in each of its requests'
+/// extensions: an event stream peeks at it to see its client leave.
+#[derive(Clone)]
+struct Peer(Arc<TcpStream>);
+
+/// Whether `GET /api/stream` is an event stream here: on the portal (or
+/// any host with no `[server] domain`), from a client [`allowed`] to read
+/// at a protocol level served. Anything else is [`serve`]'s answer (404 on
+/// another host, 401, 426), as for any other route.
+fn streams_here(st: &State, r: &Request) -> bool {
+    let portal = st.hosts.as_ref().is_none_or(|h| {
+        matches!(
+            h.classify(r.headers.get("host").map(String::as_str)),
+            HostKind::Portal
+        )
+    });
+    portal && allowed(st, r) && protocol_gate(st.min_protocol, r).is_none()
+}
+
+/// `GET /api/stream`, server-sent events: a `change` event (data
+/// `{"seq":N}`) on every committed change, a `: keepalive` comment after
+/// [`KEEPALIVE`] with none; clients refetch what they display. It awaits
+/// the change `watch` on the runtime, so an idle client costs its
+/// connection's buffers and no thread, and a slow one skips counters
+/// instead of queueing them. It ends when the server stops, or as soon as
+/// the client closes its side ([`gone`]); Hyper, which half-closes, would
+/// only notice at the next keepalive write that fails.
+fn events(
+    st: &State,
+    stop: watch::Receiver<bool>,
+    peer: Option<Arc<TcpStream>>,
+    cors: Option<String>,
+) -> axum::response::Response {
+    let mut changes = st.changes.subscribe();
+    let seen = *changes.borrow_and_update();
+    let first = Bytes::from(format!(
+        "retry: 3000\n\nevent: change\ndata: {{\"seq\":{seen}}}\n\n"
+    ));
+    let left: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(gone(peer));
+    let rest = futures_util::stream::unfold(
+        (changes, seen, left),
+        move |(mut changes, mut seen, mut left)| {
+            let mut stop = stop.clone();
+            async move {
+                loop {
+                    let frame = tokio::select! {
+                        _ = &mut left => return None,
+                        _ = stopped(&mut stop) => return None,
+                        changed = changes.changed() => {
+                            changed.ok()?;
+                            let seq = *changes.borrow_and_update();
+                            if seq == seen {
+                                continue;
+                            }
+                            seen = seq;
+                            Bytes::from(format!("event: change\ndata: {{\"seq\":{seq}}}\n\n"))
+                        }
+                        _ = tokio::time::sleep(KEEPALIVE) => Bytes::from_static(b": keepalive\n\n"),
+                    };
+                    return Some((Ok::<_, Infallible>(frame), (changes, seen, left)));
+                }
+            }
+        },
+    );
+    let body = futures_util::stream::iter([Ok(first)]).chain(rest);
+    let mut resp = http::Response::builder()
+        .status(200)
+        .header(http::header::CONTENT_TYPE, "text/event-stream")
+        .header(http::header::CACHE_CONTROL, "no-store");
+    if let Some(origin) = cors {
+        resp = resp
+            .header(http::header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+            .header(http::header::VARY, "Origin");
+    }
+    resp.body(Body::from_stream(body))
+        .unwrap_or_else(|_| internal("malformed response"))
+}
+
+/// Returns once the client at `peer` has closed its side or reset the
+/// connection. Bytes it sends instead (a pipelined request) are left for
+/// Hyper, and this never returns: the stream then ends on a failed write.
+async fn gone(peer: Option<Arc<TcpStream>>) {
+    if let Some(peer) = peer {
+        let mut b = [0u8; 1];
+        if !matches!(peer.peek(&mut b).await, Ok(n) if n > 0) {
+            return;
+        }
+    }
+    std::future::pending::<()>().await
+}
+
+/// A connection's socket, shared with its event streams ([`Peer`]). It
+/// reads and writes as the socket would, except that a write that makes no
+/// progress for [`IO_TIMEOUT`] (a client that stopped reading) fails, as
+/// the socket's write timeout did before tokio.
+struct Sock {
+    tcp: Arc<TcpStream>,
+    /// When a write that has made no progress since fails.
+    stalled: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl Sock {
+    fn new(tcp: Arc<TcpStream>) -> Sock {
+        Sock { tcp, stalled: None }
+    }
+
+    /// One write attempt with `write`; `Pending` until the socket takes
+    /// bytes or the stall timer fires.
+    fn poll_write_with(
+        &mut self,
+        cx: &mut TaskContext<'_>,
+        write: impl Fn(&TcpStream) -> std::io::Result<usize>,
+    ) -> Poll<std::io::Result<usize>> {
+        use std::io::{Error, ErrorKind};
+        loop {
+            match self.tcp.poll_write_ready(cx) {
+                Poll::Ready(Ok(())) => match write(&self.tcp) {
+                    Ok(n) => {
+                        self.stalled = None;
+                        return Poll::Ready(Ok(n));
+                    }
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => continue,
+                    Err(e) => return Poll::Ready(Err(e)),
+                },
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Pending => {
+                    let timer = self
+                        .stalled
+                        .get_or_insert_with(|| Box::pin(tokio::time::sleep(IO_TIMEOUT)));
+                    if timer.as_mut().poll(cx).is_ready() {
+                        return Poll::Ready(Err(Error::new(
+                            ErrorKind::TimedOut,
+                            "client stopped reading",
+                        )));
+                    }
+                    return Poll::Pending;
+                }
+            }
+        }
+    }
+}
+
+impl tokio::io::AsyncRead for Sock {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        loop {
+            std::task::ready!(self.tcp.poll_read_ready(cx))?;
+            match self.tcp.try_read_buf(buf) {
+                Ok(_) => return Poll::Ready(Ok(())),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => return Poll::Ready(Err(e)),
+            }
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for Sock {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        self.get_mut().poll_write_with(cx, |t| t.try_write(buf))
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        self.get_mut()
+            .poll_write_with(cx, |t| t.try_write_vectored(bufs))
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        true
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
+        Poll::Ready(socket2::SockRef::from(&*self.tcp).shutdown(std::net::Shutdown::Write))
     }
 }

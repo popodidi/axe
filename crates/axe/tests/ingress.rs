@@ -1,8 +1,8 @@
 //! The server's tokio front (store doc harvis/docs/decisions/axe-tokio-server.md,
 //! P1): Hyper keep-alive, the configured connection cap, a slow core call
 //! beside other clients, a write that outlives its client, graceful stop,
-//! the bridge for requests that need their own connection, and the runtime
-//! metrics.
+//! the bridge for requests that need their own connection, the runtime
+//! metrics, and event streams on the runtime (P2).
 mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -373,4 +373,131 @@ fn runtime_and_pool_metrics_are_served() {
         .parse()
         .unwrap();
     assert!(lag_ticks >= 2, "{lag_ticks}");
+}
+
+/// `/metrics`'s `axe_connections` gauge.
+fn open_connections(srv: &Server) -> u64 {
+    ureq::get(&format!("{}/metrics", srv.url))
+        .call()
+        .unwrap()
+        .into_string()
+        .unwrap()
+        .lines()
+        .find_map(|l| l.strip_prefix("axe_connections "))
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// An open `GET /api/stream` and its bytes up to its first event.
+fn event_stream(srv: &Server) -> (TcpStream, String) {
+    let mut s = TcpStream::connect(addr(srv)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    write!(
+        s,
+        "GET /api/stream HTTP/1.1\r\nHost: x\r\nAccept: text/event-stream\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+    )
+    .unwrap();
+    let mut seen = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !String::from_utf8_lossy(&seen).contains("}\n\n") {
+        let n = s.read(&mut buf).unwrap();
+        assert!(n > 0, "closed after {:?}", String::from_utf8_lossy(&seen));
+        seen.extend_from_slice(&buf[..n]);
+    }
+    (s, String::from_utf8(seen).unwrap())
+}
+
+/// Event streams run on the runtime: holding many costs no thread each,
+/// they keep their wire format, a change reaches each of them, and a client
+/// that closes frees its slot at once, not at the next keepalive write.
+#[test]
+#[cfg(target_os = "linux")]
+fn event_streams_hold_no_thread_and_free_their_slot_on_close() {
+    const N: usize = 40;
+    let threads = |pid: u32| -> usize {
+        std::fs::read_dir(format!("/proc/{pid}/task"))
+            .unwrap()
+            .count()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "[server]\nworkers = 2\nmax_connections = 64\n");
+    let pid = srv.child.id();
+    srv.get("/api/tasks");
+    let (first, head) = event_stream(&srv);
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    assert!(
+        head.contains("\r\nContent-Type: text/event-stream\r\n"),
+        "{head}"
+    );
+    assert!(head.contains("\r\nCache-Control: no-store\r\n"), "{head}");
+    let body = head.split_once("\r\n\r\n").unwrap().1;
+    // Chunked: the size line, then the first frame.
+    assert!(
+        body.contains("retry: 3000\n\nevent: change\ndata: {\"seq\":"),
+        "{body:?}"
+    );
+    let before = threads(pid);
+    let mut held = vec![first];
+    for _ in 1..N {
+        held.push(event_stream(&srv).0);
+    }
+    let after = threads(pid);
+    assert!(
+        after < before + 5,
+        "{N} event streams took threads: {before} -> {after}"
+    );
+    assert!(open_connections(&srv) >= N as u64);
+
+    // A change reaches every stream.
+    srv.ok(&["task", "add", "--title", "seen", "--state", "blocked"]);
+    for s in held.iter_mut() {
+        let mut got = Vec::new();
+        let mut buf = [0u8; 256];
+        while !String::from_utf8_lossy(&got).contains("event: change\ndata: {\"seq\":") {
+            let n = s.read(&mut buf).unwrap();
+            assert!(n > 0);
+            got.extend_from_slice(&buf[..n]);
+        }
+    }
+
+    // Closed streams free their slots well before a keepalive (15 s).
+    let t = Instant::now();
+    for s in held.drain(..) {
+        s.shutdown(std::net::Shutdown::Both).unwrap();
+    }
+    while open_connections(&srv) > 1 {
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "closed streams still hold {} slots",
+            open_connections(&srv)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// An event stream answers with the same statuses as any read: 401
+/// without credentials, 404 off the portal's host.
+#[test]
+fn event_stream_statuses_off_the_happy_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "[server]\ndomain = \"axe.lan\"\n");
+    let status = |host: &str, auth: &str| -> String {
+        let mut c = TcpStream::connect(addr(&srv)).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        write!(
+            c,
+            "GET /api/stream HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{auth}\r\n"
+        )
+        .unwrap();
+        let mut r = BufReader::new(c);
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        line
+    };
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    assert!(status("axe.lan", "").starts_with("HTTP/1.1 401 "));
+    assert!(status("b.axe.lan", &bearer).starts_with("HTTP/1.1 404 "));
+    assert!(status("elsewhere.example", &bearer).starts_with("HTTP/1.1 404 "));
+    assert!(status("axe.lan", &bearer).starts_with("HTTP/1.1 200 "));
 }

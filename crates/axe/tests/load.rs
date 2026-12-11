@@ -4,10 +4,12 @@
 //! and SSE clients and by tunnel HTTP and WebSocket connections through the
 //! node to a local app. Prints a table: latency p50/p99, connections held
 //! before the first 503, server threads and RSS, and what a client sees at
-//! the cap. Never point it at a live server.
+//! the cap. A second test holds N idle event streams (`AXE_LOAD_SSE`,
+//! default 1000 and 10000) and reports RSS and threads per stream. Never
+//! point it at a live server.
 //!
 //! ```sh
-//! cargo test --release --locked --test load -- --ignored --nocapture
+//! cargo test --release --locked --test load -- --ignored --nocapture --test-threads 1
 //! ```
 mod common;
 
@@ -30,13 +32,17 @@ const TUNNELS: usize = 4;
 const PER_TUNNEL: usize = 16;
 
 fn config(dir: &Path) -> std::path::PathBuf {
+    config_with(dir, 256)
+}
+
+fn config_with(dir: &Path, max_connections: usize) -> std::path::PathBuf {
     let ws = dir.join("ws");
     std::fs::create_dir_all(&ws).unwrap();
     let path = dir.join("config.toml");
     std::fs::write(
         &path,
         format!(
-            "workspace_root = \"{}\"\nlog_dir = \"{}\"\npoll_seconds = 1\n[server]\ndomain = \"{PORTAL}\"\nmax_connections = 256\n[forms]\nkey_file = \"{}\"\n",
+            "workspace_root = \"{}\"\nlog_dir = \"{}\"\npoll_seconds = 1\n[server]\ndomain = \"{PORTAL}\"\nmax_connections = {max_connections}\n[forms]\nkey_file = \"{}\"\n",
             ws.display(),
             dir.join("logs").display(),
             dir.join("node.key").display()
@@ -635,6 +641,190 @@ fn load_portal_and_tunnels_to_the_connection_cap() {
         ),
     );
     drop(node);
+    assert!(!rep.0.is_empty());
+}
+
+/// One idle `/api/stream` client: its socket, non-blocking once the first
+/// event is in.
+fn idle_sse(addr: &str) -> Result<TcpStream, String> {
+    let mut s = TcpStream::connect(addr).map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    write!(
+        s,
+        "GET /api/stream HTTP/1.1\r\nHost: {PORTAL}\r\nAccept: text/event-stream\r\n{}\r\n",
+        bearer()
+    )
+    .map_err(|e| e.to_string())?;
+    let mut got = Vec::new();
+    let mut buf = [0u8; 512];
+    while !String::from_utf8_lossy(&got).contains("}\n\n") {
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => return Err(String::from_utf8_lossy(&got).into_owned()),
+            Ok(n) => got.extend_from_slice(&buf[..n]),
+        }
+    }
+    if !got.starts_with(b"HTTP/1.1 200 ") {
+        return Err(String::from_utf8_lossy(&got).into_owned());
+    }
+    s.set_nonblocking(true).unwrap();
+    Ok(s)
+}
+
+/// Reads what each stream has; returns how many got a `change` event.
+fn sweep(streams: &mut [TcpStream], got: &mut [bool]) -> usize {
+    let mut buf = [0u8; 512];
+    for (s, g) in streams.iter_mut().zip(got.iter_mut()) {
+        while let Ok(n) = s.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            if String::from_utf8_lossy(&buf[..n]).contains("event: change") {
+                *g = true;
+            }
+        }
+    }
+    got.iter().filter(|g| **g).count()
+}
+
+/// N idle portal event streams held at once (P2's 10k target): RSS and
+/// threads per stream, 503s, API latency and change fan-out while they are
+/// held, and how fast closed streams free their slots.
+#[test]
+#[ignore = "load test: cargo test --release --test load -- --ignored --nocapture"]
+fn load_idle_event_streams() {
+    let sizes: Vec<usize> = std::env::var("AXE_LOAD_SSE")
+        .unwrap_or_else(|_| "1000,10000".into())
+        .split(',')
+        .map(|n| n.trim().parse().unwrap())
+        .collect();
+    let mut rep = Report(Vec::new());
+    eprintln!("| Measure | Value | Note |\n|---|---|---|");
+    for n in sizes {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config_with(dir.path(), n + 256);
+        let srv = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
+        let pid = srv.child.id();
+        let addr = srv.url.trim_start_matches("http://").to_string();
+        // Warm: one stream and a few API calls, so the base holds the
+        // runtime's buffers and pools.
+        let warm = idle_sse(&addr).unwrap();
+        let api = || http(&addr, "GET", PORTAL, "/api/tasks", &bearer(), "").0;
+        let base_api = bench(400, 8, 200, api);
+        std::thread::sleep(Duration::from_secs(1));
+        let (t0, rss0) = proc_stats(pid);
+        rep.row(
+            &format!("N={n}: server before"),
+            format!("{t0} threads, {rss0:.1} MiB RSS"),
+            "1 stream held",
+        );
+        rep.latency(
+            &format!("N={n}: portal GET /api/tasks, 1 stream"),
+            &base_api,
+        );
+        let t = Instant::now();
+        let mut streams = Vec::with_capacity(n);
+        let mut refused: std::collections::BTreeMap<String, usize> = Default::default();
+        while streams.len() < n {
+            match idle_sse(&addr) {
+                Ok(s) => streams.push(s),
+                Err(e) => {
+                    let what = e.lines().next().unwrap_or("closed").to_string();
+                    *refused.entry(what).or_default() += 1;
+                    assert!(refused.values().sum::<usize>() < 100, "{refused:?}");
+                }
+            }
+        }
+        let opened = t.elapsed();
+        std::thread::sleep(Duration::from_secs(1));
+        let (t1, rss1) = proc_stats(pid);
+        rep.row(
+            &format!("N={n}: streams held"),
+            format!("{t1} threads, {rss1:.1} MiB RSS"),
+            format!(
+                "opened in {:.1} s; refused {refused:?}; axe_connections {}",
+                opened.as_secs_f64(),
+                scrape(&addr, "axe_connections")
+            ),
+        );
+        // Past a keepalive, so every stream has written since it opened.
+        std::thread::sleep(Duration::from_secs(16));
+        let (t2, rss2) = proc_stats(pid);
+        rep.row(
+            &format!("N={n}: held past a keepalive"),
+            format!("{t2} threads, {rss2:.1} MiB RSS"),
+            format!(
+                "{:.1} KiB RSS and {:.3} threads per stream",
+                (rss2 - rss0) * 1024. / n as f64,
+                (t2 as f64 - t0 as f64) / n as f64
+            ),
+        );
+        rep.latency(
+            &format!("N={n}: portal GET /api/tasks, {n} streams held"),
+            &bench(400, 8, 200, api),
+        );
+        // A change reaches every stream.
+        let mut got = vec![false; n];
+        sweep(&mut streams, &mut got);
+        got.fill(false);
+        let mut fanout = Vec::new();
+        for i in 0..5 {
+            got.fill(false);
+            let t = Instant::now();
+            let (s, _) = http(
+                &addr,
+                "POST",
+                PORTAL,
+                "/api/tasks",
+                &format!("{}Content-Type: application/json\r\n", bearer()),
+                &format!("{{\"title\":\"load {i}\",\"detail\":\"\",\"state\":\"blocked\"}}"),
+            );
+            assert!((200..300).contains(&s), "task add: {s}");
+            while sweep(&mut streams, &mut got) < n && t.elapsed() < Duration::from_secs(30) {}
+            assert_eq!(got.iter().filter(|g| **g).count(), n, "fan-out incomplete");
+            fanout.push(t.elapsed());
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        fanout.sort();
+        rep.latency(
+            &format!("N={n}: task add until all {n} streams got the change"),
+            &(fanout.clone(), vec![200; fanout.len()]),
+        );
+        // Closed streams free their slots.
+        let t = Instant::now();
+        for s in streams.drain(..) {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
+        let freed = loop {
+            let open: u64 = scrape(&addr, "axe_connections").parse().unwrap_or(u64::MAX);
+            if open <= 2 || t.elapsed() > Duration::from_secs(60) {
+                break open;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        std::thread::sleep(Duration::from_secs(1));
+        let (t3, rss3) = proc_stats(pid);
+        rep.row(
+            &format!("N={n}: all closed"),
+            format!(
+                "axe_connections {freed} after {:.2} s",
+                t.elapsed().as_secs_f64()
+            ),
+            format!(
+                "{t3} threads, {rss3:.1} MiB RSS; axe_connections_rejected_total {}",
+                scrape(&addr, "axe_connections_rejected_total")
+            ),
+        );
+        rep.row(
+            &format!("N={n}: runtime lag p99"),
+            scrape_quantile(&addr, "axe_runtime_lag_seconds", 0.99),
+            format!(
+                "p50 {}; axe_blocking_rejected_total {}",
+                scrape_quantile(&addr, "axe_runtime_lag_seconds", 0.5),
+                scrape(&addr, "axe_blocking_rejected_total")
+            ),
+        );
+        drop(warm);
+    }
     assert!(!rep.0.is_empty());
 }
 

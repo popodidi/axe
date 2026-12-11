@@ -157,10 +157,12 @@ impl Notifier {
     pub fn current(&self) -> u64 {
         self.lock().seq
     }
-    /// Records a committed change on `topics` and wakes the waiters.
-    pub fn bump(&self, topics: &Topics) {
-        self.lock().bump(topics);
+    /// Records a committed change on `topics` and wakes the waiters;
+    /// returns the new counter.
+    pub fn bump(&self, topics: &Topics) -> u64 {
+        let seq = self.lock().bump(topics);
         self.cv.notify_all();
+        seq
     }
     /// Waits until a change on `topics` comes after counter `seen`, or
     /// `timeout` elapses; returns the counter.

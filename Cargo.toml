@@ -72,3 +72,5 @@ http-body = "1"
 http-body-util = "0.1"
 bytes = "1"
 httparse = "1"
+futures-util = { version = "0.3", default-features = false }
+socket2 = "0.6"
