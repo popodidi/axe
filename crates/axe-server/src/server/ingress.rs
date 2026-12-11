@@ -341,9 +341,12 @@ async fn healthz(ctx: Shared<Ctx>, req: axum::extract::Request) -> axum::respons
         return legacy(ctx, req).await;
     }
     let start = Instant::now();
+    // No await until the observation: one poll, one thread.
+    let cpu = crate::metrics::thread_cpu_seconds();
     let cors = cors(&ctx.st, &req);
     let resp = super::ok(200, &serde_json::json!({ "ok": true })).expect("json");
-    ctx.st.metrics.observe("GET", "/healthz", 200, start);
+    let used = (crate::metrics::thread_cpu_seconds() - cpu).max(0.0);
+    ctx.st.metrics.observe("GET", "/healthz", 200, start, used);
     buffered(|w| write_response(w, &resp, cors.as_deref())).await
 }
 
@@ -357,6 +360,8 @@ async fn metrics(ctx: Shared<Ctx>, req: axum::extract::Request) -> axum::respons
         return legacy(ctx, req).await;
     }
     let start = Instant::now();
+    // No await until the observation: one poll, one thread.
+    let cpu = crate::metrics::thread_cpu_seconds();
     let cors = cors(&ctx.st, &req);
     let st = &ctx.st;
     let mut body = st.metrics.render(
@@ -365,7 +370,8 @@ async fn metrics(ctx: Shared<Ctx>, req: axum::extract::Request) -> axum::respons
     );
     body.push_str(&crate::metrics::Metrics::render_threads());
     body.push_str(&st.changes.hub.render());
-    st.metrics.observe("GET", "/metrics", 200, start);
+    let used = (crate::metrics::thread_cpu_seconds() - cpu).max(0.0);
+    st.metrics.observe("GET", "/metrics", 200, start, used);
     buffered(|w| {
         write_head(
             w,
@@ -442,12 +448,12 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
     if r.method == "GET" && r.path == ["api", "stream"] && streams_here(&st, &r) {
         let peer = parts.extensions.get::<Peer>().map(|p| Arc::clone(&p.0));
         st.metrics
-            .observe("GET", crate::metrics::route(&r.path), 200, start);
+            .observe("GET", crate::metrics::route(&r.path), 200, start, 0.0);
         let origin = r.headers.get("origin").map(String::as_str);
         return events(&st, ctx.stop.clone(), peer, cors_of(&st, origin));
     }
     let fail = |status: u16, msg: &str| {
-        st.metrics.observe("OTHER", "unknown", status, start);
+        st.metrics.observe("OTHER", "unknown", status, start, 0.0);
         let resp = error(status, msg);
         buffered(move |w| write_response(w, &resp, None))
     };
@@ -524,7 +530,7 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
         // The checks either accepted the upload or answered already.
         if let Ok((up, tx)) = accepted.await {
             let resp = super::blob_stored(spool(&st, body, up).await);
-            st.metrics.observe(&method, route, resp.status, start);
+            st.metrics.observe(&method, route, resp.status, start, 0.0);
             let mut out = Vec::new();
             if write_response(&mut out, &resp, None).is_ok() {
                 let _ = tx.send(Bytes::from(out)).await;
@@ -682,7 +688,7 @@ async fn blocking(ctx: &Ctx, job: impl FnOnce() + Send + 'static) -> Result<(), 
 
 /// The 503 of a request that got no blocking slot in time.
 async fn busy(st: &State, start: Instant) -> axum::response::Response {
-    st.metrics.observe("OTHER", "unknown", 503, start);
+    st.metrics.observe("OTHER", "unknown", 503, start, 0.0);
     let resp = error(503, "server busy: try again");
     buffered(move |w| {
         write_head(

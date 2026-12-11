@@ -1826,7 +1826,14 @@ impl Tail {
 /// a streamed upload's body comes from `body`.
 fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<()> {
     let metric_route = crate::metrics::route(&req.path);
-    let observe = |status| st.metrics.observe(&req.method, metric_route, status, start);
+    // `serve` runs on one thread start to end: its CPU is this thread's
+    // since here.
+    let cpu = crate::metrics::thread_cpu_seconds();
+    let observe = |status| {
+        let used = (crate::metrics::thread_cpu_seconds() - cpu).max(0.0);
+        st.metrics
+            .observe(&req.method, metric_route, status, start, used)
+    };
     // HEAD answers a link with GET's headers (media players probe with it).
     let is_link =
         matches!(req.method.as_str(), "GET" | "HEAD") && req.path.first().is_some_and(|p| p == "b");
@@ -3879,11 +3886,11 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             ok(200, &v)
         }
         ("POST", ["api", "dispatcher", "operation"]) => {
-            let (start, cpu) = (Instant::now(), crate::metrics::thread_cpu_seconds());
+            let start = Instant::now();
             let v = req.json::<serde_json::Value>()?;
-            let result = remote::operation(&st.conn(), &v);
+            let (result, used) =
+                crate::metrics::with_thread_cpu(|| remote::operation(&st.conn(), &v));
             let op = v["op"].as_str().unwrap_or("");
-            let used = crate::metrics::thread_cpu_seconds() - cpu;
             st.metrics.observe_op(op, start, used);
             ok(200, &result?)
         }

@@ -134,8 +134,9 @@ impl Default for Runtime {
 }
 
 /// CPU time the calling thread has used so far, in seconds (0 where the
-/// platform has no per-thread clock). The server answers each connection on
-/// its own thread, so at response selection this is the request's CPU.
+/// platform has no per-thread clock). Threads are reused across requests,
+/// so a request's CPU is the difference of two readings on the thread that
+/// did its work ([`with_thread_cpu`]), never one reading.
 pub fn thread_cpu_seconds() -> f64 {
     #[cfg(unix)]
     {
@@ -149,6 +150,14 @@ pub fn thread_cpu_seconds() -> f64 {
         }
     }
     0.0
+}
+
+/// Runs `f` and returns its result with the CPU the calling thread used
+/// for it, in seconds.
+pub fn with_thread_cpu<T>(f: impl FnOnce() -> T) -> (T, f64) {
+    let before = thread_cpu_seconds();
+    let out = f();
+    (out, (thread_cpu_seconds() - before).max(0.0))
 }
 
 /// Caps glibc's malloc arenas at two for this process (a no-op elsewhere).
@@ -167,8 +176,8 @@ pub fn limit_malloc_arenas() {
 }
 
 /// Names of the server's long-lived threads, the `thread` label of
-/// `axe_thread_cpu_seconds_total`. Other threads (one per connection) count
-/// as `other` while they live; their CPU is in `axe_http_request_cpu_*`.
+/// `axe_thread_cpu_seconds_total`. Other threads count as `other` while
+/// they live.
 pub const THREADS: [&str; 10] = [
     // The server's async runtime: workers, its capped blocking pool, and
     // the threads of handlers that wait on another party (`axe-wait`).
@@ -545,7 +554,18 @@ impl Metrics {
             .collect()
     }
 
-    pub fn observe(&self, method: &str, route: &'static str, status: u16, start: Instant) {
+    /// One request that started at `start` and used `cpu` seconds of CPU:
+    /// its own, measured as a difference on the thread(s) that did its
+    /// work ([`with_thread_cpu`]); 0 for work on the async runtime across
+    /// awaits, which no thread clock attributes to one request.
+    pub fn observe(
+        &self,
+        method: &str,
+        route: &'static str,
+        status: u16,
+        start: Instant,
+        cpu: f64,
+    ) {
         let method = match method {
             "GET" => "GET",
             "POST" => "POST",
@@ -557,7 +577,6 @@ impl Metrics {
             _ => "OTHER",
         };
         let seconds = start.elapsed().as_secs_f64();
-        let cpu = thread_cpu_seconds();
         let mut http = self.http.lock().unwrap_or_else(|e| e.into_inner());
         http.entry((method, route, status))
             .or_default()
@@ -864,7 +883,7 @@ impl Metrics {
             &mut out,
             "http_request_cpu_seconds_total",
             "counter",
-            "CPU time of the request's thread up to response selection.",
+            "CPU time the request's own work used up to response selection (0 for its async parts).",
         );
         for ((method, route, status), h) in http.iter() {
             writeln!(out, "axe_http_request_cpu_seconds_total{{method=\"{method}\",route=\"{route}\",status=\"{status}\"}} {}", h.cpu).unwrap();
