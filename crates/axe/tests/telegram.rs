@@ -1869,6 +1869,14 @@ fn a_voice_message_during_a_run_is_transcribed_and_taken_by_a_hook() {
         "v1".into(),
         ("voice/file_1.oga".into(), ogg.len() as u64, ogg.clone()),
     );
+    // Only the chat's run: no background wake (the bot's creation) runs
+    // beside it.
+    rig.db()
+        .execute(
+            "DELETE FROM bot_wakes WHERE run_id IS NULL AND message_ref IS NULL",
+            [],
+        )
+        .unwrap();
     // A text message starts the run.
     rig.stub.push(text_msg(90, 94, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(90);

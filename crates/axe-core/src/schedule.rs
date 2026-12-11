@@ -59,6 +59,10 @@ pub struct Schedule {
     #[serde(rename = "use", default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub uses: Option<Vec<String>>,
+    /// The context each firing runs in (`bot_context`; none: `background`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub context: Option<String>,
 }
 
 /// Schedule rows with their goal name, as [`from_row`] reads them.
@@ -80,6 +84,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Schedule> {
         uses: r
             .get::<_, Option<String>>("uses")?
             .and_then(|u| serde_json::from_str(&u).ok()),
+        context: r.get("context_key")?,
     })
 }
 
@@ -189,10 +194,26 @@ pub fn add_for_goal(
     why: &str,
     now: i64,
 ) -> Result<Schedule> {
+    add_in(conn, actor, bot_name, s, goal, None, why, now)
+}
+
+/// [`add_for_goal`] whose firings run in context `context` (a key; none:
+/// `background`).
+#[allow(clippy::too_many_arguments)]
+pub fn add_in(
+    conn: &mut Connection,
+    actor: &Actor,
+    bot_name: &str,
+    s: &NewSchedule,
+    goal: Option<&str>,
+    context: Option<&str>,
+    why: &str,
+    now: i64,
+) -> Result<Schedule> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = bot::get(&tx, bot_name)?;
     let goal = goal.map(|g| goal::resolve(&tx, g)).transpose()?.flatten();
-    let created = insert(&tx, actor, b.id, s, goal.as_ref(), why, now)?;
+    let created = insert(&tx, actor, b.id, s, goal.as_ref(), context, why, now)?;
     tx.commit()?;
     Ok(created)
 }
@@ -206,10 +227,17 @@ pub(crate) fn insert(
     bot_id: i64,
     s: &NewSchedule,
     goal: Option<&goal::Goal>,
+    context: Option<&str>,
     why: &str,
     now: i64,
 ) -> Result<Schedule> {
     check_name(&s.name)?;
+    let context = context
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(|k| crate::bot_context::resolve(tx, bot_id, k))
+        .transpose()?;
+    let context = context.as_deref();
     check_why(why)?;
     if s.objective.trim().is_empty() {
         bail!("objective must not be empty");
@@ -231,8 +259,8 @@ pub(crate) fn insert(
     let at = ts(now);
     tx.execute(
         "INSERT INTO bot_schedules (bot_id, name, cron, timezone, objective, enabled, next_at,
-           created_at, updated_at, goal_id, uses)
-         VALUES (?1,?2,?3,?4,?5,1,?6,?7,?7,?8,?9)",
+           created_at, updated_at, goal_id, uses, context_key)
+         VALUES (?1,?2,?3,?4,?5,1,?6,?7,?7,?8,?9,?10)",
         params![
             bot_id,
             s.name,
@@ -242,7 +270,8 @@ pub(crate) fn insert(
             ts(next),
             at,
             goal.map(|g| g.id),
-            uses
+            uses,
+            context
         ],
     )?;
     let mut detail = json!({"schedule":s.name,"cron":s.cron,"timezone":s.timezone,
@@ -252,6 +281,9 @@ pub(crate) fn insert(
     }
     if let Some(u) = &uses {
         detail["use"] = serde_json::from_str(u)?;
+    }
+    if let Some(k) = context {
+        detail["context"] = json!(k);
     }
     bot::event(tx, bot_id, actor, "schedule_add", &detail.to_string())?;
     find(tx, bot_id, &s.name)
@@ -445,9 +477,17 @@ pub fn tick(conn: &mut Connection, now: i64) -> Result<usize> {
             json!({"schedule":s.name,"at":ts(at),"coalesced":true})
         } else {
             let created = ts(now);
-            let wake = bot::insert_wake(
+            let ctx = crate::bot_context::ensure(
                 &tx,
                 *bot_id,
+                s.context
+                    .as_deref()
+                    .unwrap_or(crate::bot_context::BACKGROUND),
+            )?;
+            let wake = bot::insert_wake_in(
+                &tx,
+                *bot_id,
+                ctx,
                 "wake",
                 &key,
                 None,

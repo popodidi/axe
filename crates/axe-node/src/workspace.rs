@@ -406,8 +406,8 @@ impl context::Source for Cached<'_> {
 
 /// A target as read from the server, before anything is written.
 enum Loaded {
-    Task(crate::db::Task),
-    Bot(crate::bot::Bot),
+    Task(Box<crate::db::Task>),
+    Bot(Box<crate::bot::Bot>),
 }
 
 /// Reads `target` from the server, refusing a task a live session owns.
@@ -417,9 +417,11 @@ fn load(c: &Client, target: &Target) -> Result<Loaded> {
         Target::Task(id) => {
             let t: crate::db::Task = c.get(&format!("/api/tasks/{id}"), &[])?;
             check_task(&t)?;
-            Ok::<_, anyhow::Error>(Loaded::Task(t))
+            Ok::<_, anyhow::Error>(Loaded::Task(Box::new(t)))
         }
-        Target::Bot(name) => Ok(Loaded::Bot(c.get(&format!("/api/bots/{name}"), &[])?)),
+        Target::Bot(name) => Ok(Loaded::Bot(Box::new(
+            c.get(&format!("/api/bots/{name}"), &[])?,
+        ))),
     })
     .with_context(|| {
         format!(

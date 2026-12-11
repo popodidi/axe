@@ -101,6 +101,9 @@ pub struct Subscription {
     pub batch_seconds: i64,
     pub created_at: String,
     pub updated_at: String,
+    /// The context its wakes run in (`bot_context`; none: `background`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
 }
 
 /// `None` keeps the stored value, or takes the default on a new subscription.
@@ -128,6 +131,11 @@ pub struct Change {
     pub owned: Option<Vec<String>>,
     pub ride: Option<Vec<String>>,
     pub batch_seconds: Option<i64>,
+    /// The context its wakes run in (`background`, `telegram:<chat_id>`);
+    /// none keeps the stored one (new: `background`). `axe bot watch`
+    /// inside a run sends its own (`$AXE_BOT_CONTEXT`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
 }
 
 /// The target of a label subscription: `label`, else the bot's first label
@@ -190,8 +198,8 @@ fn parse_list(s: String) -> Vec<String> {
     serde_json::from_str(&s).unwrap_or_default()
 }
 
-const COLUMNS: &str =
-    "target_kind, target_id, wake_events, ride_events, batch_seconds, created_at, updated_at";
+const COLUMNS: &str = "target_kind, target_id, wake_events, ride_events, batch_seconds, \
+     created_at, updated_at, context_key";
 
 fn stored(conn: &Connection, bot: i64, kind: &str, id: &str) -> Result<Option<Subscription>> {
     Ok(conn
@@ -229,6 +237,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Subscription> {
         batch_seconds: r.get(4)?,
         created_at: r.get(5)?,
         updated_at: r.get(6)?,
+        context: r.get(7)?,
     })
 }
 
@@ -299,6 +308,26 @@ pub fn subscribe(
     check_why(why)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = bot::get(&tx, name)?;
+    let context = c
+        .context
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(|k| crate::bot_context::resolve(&tx, b.id, k))
+        .transpose()?;
+    let context = context.as_deref();
+    // The context binding, after the row is written by its kind's path.
+    let bind = |tx: &Connection, s: Subscription| -> Result<Subscription> {
+        let Some(k) = context else {
+            return Ok(s);
+        };
+        tx.execute(
+            "UPDATE bot_subscriptions SET context_key=?4
+             WHERE bot_id=?1 AND target_kind=?2 AND target_id=?3",
+            params![b.id, s.target_kind, s.target_id, k],
+        )?;
+        stored(tx, b.id, &s.target_kind, &s.target_id)?.context("subscription not stored")
+    };
     if [c.task.is_some(), c.service.is_some(), c.routine.is_some()]
         .iter()
         .filter(|x| **x)
@@ -308,12 +337,12 @@ pub fn subscribe(
         bail!("give one of a task, a service or a routine");
     }
     if let Some(task) = c.task {
-        let new = watch(&tx, actor, &b, task, c, why, now)?;
+        let new = bind(&tx, watch(&tx, actor, &b, task, c, why, now)?)?;
         tx.commit()?;
         return Ok(new);
     }
     if c.service.is_some() || c.routine.is_some() {
-        let new = source(&tx, actor, &b, c, why, now)?;
+        let new = bind(&tx, source(&tx, actor, &b, c, why, now)?)?;
         tx.commit()?;
         return Ok(new);
     }
@@ -369,7 +398,10 @@ pub fn subscribe(
             at
         ],
     )?;
-    let new = stored(&tx, b.id, kind, &target)?.context("subscription not stored")?;
+    let new = bind(
+        &tx,
+        stored(&tx, b.id, kind, &target)?.context("subscription not stored")?,
+    )?;
     bot::event(
         &tx,
         b.id,
@@ -762,7 +794,9 @@ pub(crate) fn label_list(labels: Option<&str>) -> Vec<String> {
 
 /// One subscription row that could hear an event: (bot, bot name, tier,
 /// wake events, ride events, batch). Lower tiers are more specific.
-type Candidate = (i64, String, i64, String, String, i64);
+/// (bot id, bot name, tier, wake events, ride events, batch seconds,
+/// context key).
+type Candidate = (i64, String, i64, String, String, i64, Option<String>);
 
 /// Splits candidate rows (ordered by bot, then tier) per bot, and gives each
 /// bot's deciding rule: the first tier with rows decides, by its first row
@@ -820,7 +854,7 @@ pub(crate) fn fan_out(conn: &Connection, e: &crate::db::NewEvent) -> Result<()> 
     let rows: Vec<Candidate> = conn
         .prepare_cached(
             "SELECT s.bot_id, b.name, instr('task label all', s.target_kind), s.wake_events,
-               s.ride_events, s.batch_seconds
+               s.ride_events, s.batch_seconds, s.context_key
              FROM bot_subscriptions s JOIN bots b ON b.id=s.bot_id
              WHERE (s.target_kind='task' AND s.target_id=?1)
                 OR (s.target_kind='label' AND s.target_id IN (SELECT value FROM json_each(?2)))
@@ -835,6 +869,7 @@ pub(crate) fn fan_out(conn: &Connection, e: &crate::db::NewEvent) -> Result<()> 
                 r.get(3)?,
                 r.get(4)?,
                 r.get(5)?,
+                r.get(6)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -844,7 +879,7 @@ pub(crate) fn fan_out(conn: &Connection, e: &crate::db::NewEvent) -> Result<()> 
     let decided = decide(
         &rows,
         Some(WATCH_TIER),
-        |(bot_id, name, tier, wake, ride, batch)| {
+        |(bot_id, name, tier, wake, ride, batch, _)| {
             let wake = parse_list(wake.clone());
             Ok(if *tier == WATCH_TIER {
                 if event == "done" {
@@ -865,12 +900,19 @@ pub(crate) fn fan_out(conn: &Connection, e: &crate::db::NewEvent) -> Result<()> 
             })
         },
     )?;
-    for ((bot_id, name, ..), (mode, batch)) in decided {
+    for ((bot_id, name, .., context), (mode, batch)) in decided {
         if actor == format!("bot:{name}") {
             continue;
         }
         let wake_id = if mode == "wake" {
-            Some(open_batch(conn, *bot_id, event_id, batch, now)?)
+            Some(open_batch(
+                conn,
+                *bot_id,
+                context.as_deref(),
+                event_id,
+                batch,
+                now,
+            )?)
         } else {
             None
         };
@@ -1023,7 +1065,7 @@ fn fan_out_source(
         .prepare_cached(
             "SELECT s.bot_id, b.name, CASE WHEN s.target_kind=?1 AND s.target_id=?2 THEN 0
                  WHEN s.target_kind=?1 THEN 1 WHEN s.target_kind='label' THEN 2 ELSE 3 END AS tier,
-               s.wake_events, '[]', s.batch_seconds
+               s.wake_events, '[]', s.batch_seconds, s.context_key
              FROM bot_subscriptions s JOIN bots b ON b.id=s.bot_id
              WHERE (s.target_kind=?1 AND s.target_id IN (?2, '*'))
                 OR (s.target_kind='label' AND s.target_id IN (SELECT value FROM json_each(?3)))
@@ -1038,10 +1080,12 @@ fn fan_out_source(
                 r.get(3)?,
                 r.get(4)?,
                 r.get(5)?,
+                r.get(6)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let targets: Vec<(i64, i64)> = decide(&rows, None, |(_, _, _, wake, _, batch)| {
+    type Target = (i64, i64, Option<String>);
+    let targets: Vec<Target> = decide(&rows, None, |(_, _, _, wake, _, batch, _)| {
         Ok(parse_list(wake.clone())
             .iter()
             .any(|e| e == event)
@@ -1049,15 +1093,15 @@ fn fan_out_source(
     })?
     .into_iter()
     .filter(|((_, name, ..), _)| actor != format!("bot:{name}"))
-    .map(|((bot_id, ..), batch)| (*bot_id, batch))
+    .map(|((bot_id, .., context), batch)| (*bot_id, batch, context.clone()))
     .collect();
     if targets.is_empty() {
         return Ok(());
     }
     let event_id = record(conn, targets[0].0)?;
     let now = crate::remote::epoch();
-    for (bot_id, batch) in targets {
-        let wake = open_batch(conn, bot_id, event_id, batch, now)?;
+    for (bot_id, batch, context) in targets {
+        let wake = open_batch(conn, bot_id, context.as_deref(), event_id, batch, now)?;
         conn.execute(
             "INSERT OR IGNORE INTO bot_feed (bot_id, event_id, source_kind, source_id, labels,
                task_id, event, title, mode, wake_id, at)
@@ -1084,16 +1128,29 @@ fn fan_out_source(
     Ok(())
 }
 
-/// The bot's undelivered batch, or a new one. A batch is per bot, not per
+/// The undelivered batch of the bot's context `context` (a key; none:
+/// `background`), or a new one. A batch is per context, not per
 /// subscription, so several labels still cost one run; the shortest
 /// period that joined it decides when it is due.
-fn open_batch(conn: &Connection, bot_id: i64, event_id: i64, batch: i64, now: i64) -> Result<i64> {
+fn open_batch(
+    conn: &Connection,
+    bot_id: i64,
+    context: Option<&str>,
+    event_id: i64,
+    batch: i64,
+    now: i64,
+) -> Result<i64> {
     let due = ts(now + batch);
+    let ctx = crate::bot_context::ensure(
+        conn,
+        bot_id,
+        context.unwrap_or(crate::bot_context::BACKGROUND),
+    )?;
     let open: Option<(i64, String)> = conn
         .query_row(
             "SELECT id, due_at FROM bot_wakes
-             WHERE bot_id=?1 AND run_id IS NULL AND key LIKE 'sub:%' ORDER BY id LIMIT 1",
-            [bot_id],
+             WHERE context_id=?1 AND run_id IS NULL AND key LIKE 'sub:%' ORDER BY id LIMIT 1",
+            [ctx],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
@@ -1106,9 +1163,10 @@ fn open_batch(conn: &Connection, bot_id: i64, event_id: i64, batch: i64, now: i6
         }
         return Ok(id);
     }
-    bot::insert_wake(
+    bot::insert_wake_in(
         conn,
         bot_id,
+        ctx,
         "wake",
         &format!("{BATCH_PREFIX}{event_id}"),
         None,

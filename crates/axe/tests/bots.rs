@@ -191,6 +191,19 @@ fn claim(conn: &mut rusqlite::Connection, name: &str, now: i64) -> Option<bot::C
     c
 }
 
+/// [`claim`] of the bot's queued wakes moved into the owner's chat context
+/// (`telegram:42`, [`message`]'s), so its hooks take that chat's messages.
+fn claim_chat(conn: &mut rusqlite::Connection, name: &str, now: i64) -> Option<bot::Claimed> {
+    let id = bot::id_of(conn, name).unwrap().unwrap();
+    let ctx = axe::bot_context::ensure(conn, id, "telegram:42").unwrap();
+    conn.execute(
+        "UPDATE bot_wakes SET context_id=?1 WHERE bot_id=?2 AND run_id IS NULL",
+        [ctx, id],
+    )
+    .unwrap();
+    claim(conn, name, now)
+}
+
 fn claim_ms(conn: &mut rusqlite::Connection, name: &str, now_ms: i64) -> Option<bot::Claimed> {
     let tx = conn.transaction().unwrap();
     let c = bot::claim_ms(&tx, name, None, &format!("bot:{now_ms}"), "d", "g", now_ms).unwrap();
@@ -262,7 +275,7 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
     // has no Telegram channel, so no Telegram history to read.
     assert_eq!(
         lines[2..].join("\n"),
-        "Fresh session. Your notes (`axe bot show --notes`) as of this run:\n\
+        "Fresh session. Your notes (`axe bot show --notes`, revision 0) as of this run:\n\
          <notes>\nNOTES-TEXT\n</notes>\n\
          Read `axe bot log --limit 50` and \
          `axe goal list --bot $AXE_BOT` first."
@@ -429,7 +442,7 @@ fn hooks_leave_untranscribed_voice_messages_for_the_next_run() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     bot::create(&mut conn, &Actor::new("human"), &new_bot("b"), T0).unwrap();
-    let c = claim(&mut conn, "b", T0).unwrap();
+    let c = claim_chat(&mut conn, "b", T0).unwrap();
     let (voice, _) = record_msg(&mut conn, "b", &message(1, "voice", ""), T0 + 10).unwrap();
     let (text, _) = record_msg(&mut conn, "b", &message(2, "text", "and this"), T0 + 11).unwrap();
     let take = |conn: &mut rusqlite::Connection, hook: Option<&str>, now: i64| {
@@ -742,12 +755,24 @@ fn attaching_and_detaching_a_bundle_changes_the_next_runs_system_prompt() {
 #[test]
 fn mid_run_wakes_are_taken_by_hooks_and_not_redelivered() {
     let rig = Rig::new(1);
+    rig.create(json!({}));
+    // The creation wake runs (and exits) in `background` first.
+    let o = rig.dispatcher(true, "none").wait();
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(rig.runs().len(), 1);
     std::fs::write(rig.out.join("hold"), "").unwrap();
     std::fs::write(rig.out.join("hold2"), "").unwrap();
-    rig.create(json!({}));
+    // The owner writes: run 2 is the chat's context (`telegram:42`).
+    record_msg(
+        &mut rig.db(),
+        "b",
+        &message(4, "text", "look at the CI"),
+        remote::epoch() - 5,
+    )
+    .unwrap();
     let _d = rig.dispatcher(false, "hooks");
     wait_for("live run", 20, || {
-        rig.runs().first().is_some_and(|r| r["live"] == true)
+        rig.runs().get(1).is_some_and(|r| r["live"] == true)
     });
 
     // An owner message arrives mid-run (as the gateway records it).
@@ -761,9 +786,9 @@ fn mid_run_wakes_are_taken_by_hooks_and_not_redelivered() {
     .unwrap();
     std::fs::remove_file(rig.out.join("hold")).unwrap();
     wait_for("post-tool hook", 20, || {
-        std::fs::metadata(rig.out.join("post-1")).is_ok_and(|m| m.len() > 0)
+        std::fs::metadata(rig.out.join("post-2")).is_ok_and(|m| m.len() > 0)
     });
-    let post: Value = serde_json::from_str(&rig.file("post-1")).unwrap();
+    let post: Value = serde_json::from_str(&rig.file("post-2")).unwrap();
     assert_eq!(post["hookSpecificOutput"]["hookEventName"], "PostToolBatch");
     let ctx = post["hookSpecificOutput"]["additionalContext"]
         .as_str()
@@ -774,23 +799,29 @@ fn mid_run_wakes_are_taken_by_hooks_and_not_redelivered() {
         "{ctx}"
     );
 
-    // A wake before stopping: the Stop hook blocks once, then lets the run exit.
-    rig.srv
-        .ok(&["bot", "wake", "b", "--now", "--note", "check CI"]);
+    // A wake in its context before stopping: the Stop hook blocks once, then
+    // lets the run exit.
+    rig.srv.ok(&[
+        "bot", "wake", "b", "--now", "--note", "check CI", "--tg", "42",
+    ]);
     std::fs::remove_file(rig.out.join("hold2")).unwrap();
-    wait_for("run end", 20, || rig.runs()[0]["live"] == false);
-    let stop1: Value = serde_json::from_str(&rig.file("stop1-1")).unwrap();
+    wait_for("run end", 20, || rig.runs()[1]["live"] == false);
+    let stop1: Value = serde_json::from_str(&rig.file("stop1-2")).unwrap();
     assert_eq!(stop1["decision"], "block");
     assert!(stop1["reason"].as_str().unwrap().contains("check CI"));
-    assert_eq!(rig.file("pre-1"), "", "delivered once: the next tool runs");
-    assert_eq!(rig.file("stop2-1"), "", "no new wakes: exit allowed");
+    assert_eq!(rig.file("pre-2"), "", "delivered once: the next tool runs");
+    assert_eq!(rig.file("stop2-2"), "", "no new wakes: exit allowed");
     let log = rig.srv.ok(&["bot", "log", "b", "--full"]);
     assert!(log.contains("\"stop_hook_active\":false"), "{log}");
 
-    let wakes = rig.wakes();
+    let wakes: Vec<Value> = rig
+        .wakes()
+        .into_iter()
+        .filter(|w| w["context"] == "telegram:42")
+        .collect();
     assert_eq!(wakes.len(), 3);
     for w in &wakes {
-        assert_eq!(w["run_id"], 1, "{w}");
+        assert_eq!(w["run_id"], 2, "{w}");
     }
     let via: Vec<&str> = wakes
         .iter()
@@ -802,8 +833,8 @@ fn mid_run_wakes_are_taken_by_hooks_and_not_redelivered() {
     assert_eq!(m["message"]["text"], "");
     // Everything was delivered: no follow-up run.
     std::thread::sleep(Duration::from_secs(4));
-    assert_eq!(rig.runs().len(), 1);
-    assert_eq!(rig.runs()[0]["exit_code"], 0);
+    assert_eq!(rig.runs().len(), 2);
+    assert_eq!(rig.runs()[1]["exit_code"], 0);
 }
 
 #[test]
@@ -1467,15 +1498,30 @@ fn large_sessions_are_retired_after_a_clean_run_unless_a_message_is_unanswered()
         serde_json::from_value::<bot::Claimed>(v).unwrap()
     };
     let session = |conn: &rusqlite::Connection| bot::get(conn, "b").unwrap().session_id;
+    // The session is the owner chat's (`telegram:42`), whose messages count.
     let wake = |conn: &mut rusqlite::Connection, note: &str| {
         let now = remote::epoch();
-        bot::add_wake(conn, &Actor::new("human"), "b", now - 1, note, None, now).unwrap();
+        bot::add_wake_in(
+            conn,
+            &Actor::new("human"),
+            "b",
+            now - 1,
+            note,
+            None,
+            None,
+            Some("telegram:42"),
+            now,
+        )
+        .unwrap();
     };
     let msg = |conn: &mut rusqlite::Connection, id: i64, dir: &str| {
         let mut m = message(id, "text", "hi");
         m.direction = dir.into();
         record_msg(conn, "b", &m, remote::epoch()).unwrap();
     };
+    conn.execute("DELETE FROM bot_wakes WHERE key='created'", [])
+        .unwrap();
+    wake(&mut conn, "w1");
 
     // Small context: the session is kept and no event is written.
     let c = claim(&mut op, &conn);
@@ -1768,7 +1814,7 @@ fn long_run_nudge_appears_after_nudge_after() {
     let mut b = new_bot("b");
     b.nudge_after = Some("10m".into());
     bot::create(&mut conn, &human, &b, T0).unwrap();
-    let c = claim(&mut conn, "b", T0).unwrap();
+    let c = claim_chat(&mut conn, "b", T0).unwrap();
     let take = |conn: &mut rusqlite::Connection, now: i64| {
         let inbox = bot::inbox(
             conn,
@@ -1846,7 +1892,7 @@ fn pre_tool_hook_denies_the_batch_with_an_owner_message_once() {
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let human = Actor::new("human");
     bot::create(&mut conn, &human, &new_bot("b"), T0).unwrap();
-    let c = claim(&mut conn, "b", T0).unwrap();
+    let c = claim_chat(&mut conn, "b", T0).unwrap();
     let take = |conn: &mut rusqlite::Connection, hook: &str, now: i64| {
         let inbox =
             bot::inbox(conn, &human, "b", Some(c.run), true, Some(hook), None, now).unwrap();
@@ -1902,6 +1948,7 @@ fn pre_tool_hook_denies_the_batch_with_an_owner_message_once() {
         key: None,
         goal: None,
         uses: None,
+        context: Some("telegram:42".into()),
     };
     bot::request_wake(&mut conn, &human, "b", &wake, T0 + 6).unwrap();
     assert_eq!(take(&mut conn, "pre-tool", T0 + 6).1, None);
@@ -1991,6 +2038,7 @@ fn hook_context_is_capped() {
         redelivered: false,
         message: None,
         uses: None,
+        context: None,
     };
     let inbox = bot::Inbox {
         wakes: vec![w],

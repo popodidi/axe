@@ -57,7 +57,35 @@ export type Bot = { id: number, name: string, agent: string, identity: string, c
  * Retired and unused. Still served because older CLIs and dispatchers
  * require the field when they parse a bot.
  */
-heartbeat_seconds: number, nudge_after_seconds: number, state: string, session_agent: string | null, session_id: string | null, resume_count: number, failures: number, created_at: string, updated_at: string, 
+heartbeat_seconds: number, nudge_after_seconds: number, state: string, 
+/**
+ * Derived: the session of the context that ran last (each context
+ * resumes its own, [`crate::bot_context`]).
+ */
+session_agent: string | null, session_id: string | null, resume_count: number, 
+/**
+ * Consecutive failed runs across its contexts; the bot pauses at
+ * [`FAILURES_PAUSE`].
+ */
+failures: number, created_at: string, updated_at: string, 
+/**
+ * Runs of its contexts that may be live at once (default 3).
+ */
+max_concurrent_runs: number, 
+/**
+ * The notebook's revision: every write bumps it, and a write given an
+ * older one is refused ([`set_notes`]).
+ */
+notes_rev: number, 
+/**
+ * The context a `background` run messages the owner in
+ * (`telegram:<chat_id>`), if set.
+ */
+home_context?: string, 
+/**
+ * Derived: live runs, one per context at most.
+ */
+live_runs: number, 
 /**
  * Repos the bot works in: each run gets a run folder with one worktree
  * per repo (`run_workspace.rs`). `None` (also an empty list): a run
@@ -168,7 +196,12 @@ export type Wake = { id: number, kind: string, body: string, due_at: string, cre
  * The `use` list of the run that takes it (`axe bot wake --use`, or its
  * schedule's).
  */
-use?: Array<string>, };
+use?: Array<string>, 
+/**
+ * The context it runs in (`bot_context`); none from servers before
+ * contexts.
+ */
+context?: string, };
 
 export type BotRun = { id: number, bot: string, agent: string, mode: string, session_id: string | null, claim: string, started_at: string, ended_at: string | null, exit_code: number | null, stop_reason: string | null, log_path: string, current_activity: string | null, last_activity_at: string | null, live: boolean, dispatcher: string, };
 
@@ -329,7 +362,11 @@ goal: string | null,
 /**
  * The `use` list each firing's wake carries (`bot::next_wake_uses`).
  */
-use?: Array<string>, };
+use?: Array<string>, 
+/**
+ * The context each firing runs in (`bot_context`; none: `background`).
+ */
+context?: string, };
 
 export type Goal = { id: number, name: string, state: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
 /**

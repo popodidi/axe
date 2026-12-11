@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 39;
+const SCHEMA_VERSION: i64 = 40;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -445,7 +445,9 @@ pub fn default_path() -> Result<PathBuf> {
 /// (`SCHEMA`, `bot::SCHEMA`); v38 the node network columns and
 /// `node_net_rollups` (`node_metrics::migrate`, `node_metrics::SCHEMA`);
 /// v39 the IAM tables, with the `owner` and `ops` principals (`iam::SCHEMA`,
-/// `iam::seed`).
+/// `iam::seed`); v40 the bot contexts, their columns on bots, wakes, runs,
+/// schedules and subscriptions, and each bot's stored session moved into a
+/// context (`bot_context::migrate`).
 /// The base schemas declare the v35 tables, the v37 indexes and the v38
 /// columns, so a fresh database skips every rebuild.
 fn migrate_chain(tx: &Transaction) -> Result<()> {
@@ -471,10 +473,12 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     migrate_labels(tx)?;
     crate::service::migrate_owner(tx)?;
     crate::bot::migrate_targets(tx)?;
+    crate::bot_context::add_columns(tx)?;
     migrate_drop_project(tx)?;
     migrate_task_owners(tx)?;
     tx.execute_batch(crate::iam::SCHEMA)?;
     crate::iam::seed(tx)?;
+    crate::bot_context::migrate(tx)?;
     Ok(())
 }
 
@@ -599,7 +603,11 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// adds nullable `node_samples` columns (named in every insert) and the
 /// `node_net_rollups` table, so a v38 database lowered to 37 does too. v39
 /// only adds the IAM tables (`iam::SCHEMA`), so a v39 database lowered to 38
-/// does too.
+/// does too. v40 only adds `bot_contexts` and nullable or defaulted columns
+/// (`bot_context::migrate`) and keeps `bots.session_*`, so a v40 database
+/// lowered to 39 still opens with that binary (resuming the session each
+/// bot had at the upgrade); upgraded again, its new wakes and runs join
+/// contexts in place.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
@@ -2701,6 +2709,7 @@ pub fn retention_sessions(conn: &Connection) -> Result<(Vec<String>, Vec<String>
          UNION SELECT r.session_id FROM runs r JOIN tasks t ON t.id = r.task_id
            WHERE r.session_id IS NOT NULL AND (t.state != 'done' OR r.ended_at IS NULL)
          UNION SELECT session_id FROM bots WHERE session_id IS NOT NULL
+         UNION SELECT session_id FROM bot_contexts WHERE session_id IS NOT NULL
          UNION SELECT session_id FROM bot_runs
            WHERE session_id IS NOT NULL AND ended_at IS NULL
          ORDER BY 1",

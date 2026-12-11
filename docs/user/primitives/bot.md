@@ -1,10 +1,12 @@
 ---
 title: "Bot"
-description: "A persistent agent identity with one session, woken by messages, schedules and task events."
+description: "A persistent agent identity with one session per conversation context, woken by messages, schedules and task events."
 ---
 
 A bot is an agent that stays. It has a name, labels (what it works on), an
-identity and a code of conduct, and one agent session that is resumed on every wake. Wakes
+identity and a code of conduct, and one agent session per conversation context
+(each Telegram chat, and `background`) that is resumed on every wake there
+(see [Contexts](#contexts)). Wakes
 come from the bot itself, named cron schedules, task-event subscriptions and,
 optionally, Telegram messages. A bot keeps notes and its own board: the
 lines it writes for you, with what needs your decision first. Heavy work it hands off to [tasks](task.md).
@@ -21,7 +23,8 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | Command | What it does |
 |---|---|
 | `axe bot add --file bot.json` | Create a bot: `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label) |
-| `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later) |
+| `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later; `--context KEY` or `--tg [CHAT_ID]` for a context, default `background`, or the calling run's own context inside a run of the bot) |
+| `axe bot contexts NAME` | Its contexts: session, live run, queued wakes and last run of each |
 | `axe bot inbox NAME` / `axe bot wake rm ID` / `axe bot wake set ID --in 4h` | List its queued wakes, cancel one, change one's time or `--note` |
 | `axe bot inbox --take --hook pre-tool --format codex` | Run by a live run's hooks, never by hand: `--hook pre-tool`, `post-tool` or `stop`, `--format claude` (default), `codex`, `agy` (Antigravity) or `text` (the message alone, for the OpenCode plugin and the Pi extension); delivers new owner messages mid-run (see below) |
 | `axe bot schedule add SCHEDULE --bot NAME --cron … --objective … --why …` | A recurring wake |
@@ -29,11 +32,14 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot subscribe NAME --why …` / `axe bot watch ID --bot NAME --why …` | Wake on task, service or routine events, or on one task: `--label L` follows the tasks, routines and services carrying label `L` (default: the bot's first label), `--all` everything, `--service NAME` / `--routine ID` one (`--all-services`, `--all-routines`) |
 | `axe bot show NAME` / `axe bot log NAME` / `axe bot show NAME --notes` | State, history, notebook |
 | `axe bot board show` | What the owner should see (`--bot NAME`) |
-| `axe bot set NAME --notes-file F --why …` | Replace its notebook (12 KiB cap; over it is refused; `--notes-file -` reads stdin) |
+| `axe bot set NAME --notes-file F --notes-rev N --why …` | Replace its notebook (12 KiB cap; over it is refused; `--notes-file -` reads stdin); with `--notes-rev`, refused when another run wrote it since revision N (`axe bot show` prints the revision) |
+| `axe bot notes append --bot NAME --text T` | Add lines to the end of its notebook without a revision (`--file F`) |
 | `axe bot notes archive --bot NAME --file F` | Append done history to its notes archive, the store doc `bots/NAME/notes-archive.md` |
 | `axe bot set NAME …` | Change identity, conduct, repos, labels (`--label`, `--unlabel`), runtime or session rotation (with `--why`) |
 | `axe bot pause` / `resume` / `stop` | Control its runs (Telegram `/cancel` aborts the live run and keeps queued messages; an automatic pause alert has a *Resume* button; a bot pauses after 3 failed runs in a row, and when all 3 failed with the same CLI error the alert quotes that error in plain words instead of pointing at `axe bot log`) |
-| `axe bot reset NAME` | Operator only: clear its agent session so the next run starts fresh |
+| `axe bot stop NAME --context telegram:42` / `axe bot reset NAME --tg` | Stop one context's live run, or forget one context's session (default `--all`: every context) |
+| `axe bot reset NAME` | Operator only: clear its agent sessions so the next runs start fresh |
+| `axe bot set NAME --max-concurrent-runs 2 --home-context telegram:42 --why …` | How many contexts may run at once (default 3), and the chat a background run messages you in |
 | `axe bot archive NAME` / `axe bot unarchive NAME` | Retire a bot you no longer use, keeping all its data (runs, messages, notes, board, declarations); also *Archive* in the portal's bot Settings. See [Archiving a bot](#archiving-a-bot) |
 | `axe bot access show NAME` / `axe bot access allow NAME bot:OTHER --why …` / `axe bot access deny NAME bot:OTHER` | Who may wake or message it: every bot is owner-only until the owner allows another bot (`local_bots`: all of them; `agent`: task runs). See [Bot access](../reference/api.md#bot-access) |
 | `axe bot access audit-wakes --days 30` | The cross-bot wakes of the last 30 days, each with the `allow` that would keep it working |
@@ -73,6 +79,31 @@ the schedules, services and channel that archive stopped come back. Wakes
 queued while it was archived (task events of its subscriptions) are dropped,
 so it does not wake on a backlog. Both steps are `archive` / `unarchive`
 events in `axe bot log`. There is no hard delete.
+
+## Contexts
+
+A bot is one brain with many conversation contexts (store doc
+harvis/docs/decisions/axe-chat-channel.md §4). Its identity, conduct,
+notes, board and goals are shared; each context has its own resumed
+session, one live-run slot and its own failure count:
+
+- `telegram:<chat_id>`: each Telegram chat; its messages wake it there.
+- `background`: schedules, subscriptions, service and goal notices, and
+  wakes from outside a run, unless bound (`--context` on `wake`,
+  `schedule add`, `subscribe`).
+
+Up to `max_concurrent_runs` (default 3) contexts of a bot run at once, an
+owner message's context first. A run's hooks take only its own context's
+wakes, so a message in one chat never interrupts a run in another. Inside a
+run, `$AXE_BOT_CONTEXT` names its context, and `axe bot wake` and
+`axe bot watch` bind to it by default, so a follow-up or a watched task's
+news comes back to the chat that started it. Each wake prompt carries a
+`[other contexts: ...]` line with what the other contexts are doing.
+Notes are shared, so a rewrite gives the revision it read
+(`--notes-rev`) and a stale one is refused; `axe bot notes append` never
+conflicts. A bot upgraded from before contexts keeps its session in the
+context of the Telegram chat its owner wrote in last (its home context),
+else `background`. See `crates/axe-core/src/bot_context.rs`.
 
 ## Notes and fresh sessions
 
@@ -118,7 +149,8 @@ only, never its argument.
 `/status` shows a wake its limited primary runtime holds (no healthy backup)
 as "Wake held until <time> (runtime limited)", not due now; the portal's bot
 reads carry the same hold as `wake_hold` (`runtime::wake_hold`).
-`/cancel` aborts the live run and keeps the session and queued messages,
+`/cancel` aborts that chat's live run (with none there, every live run of the
+bot) and keeps the session and queued messages,
 which run next; the bot stays active ("Nothing is running" when idle). `/stop`
 still works as `/cancel` but is not in the menu; `/pause` and `/resume` were
 removed from Telegram and only say so (`axe bot pause` / `resume` remain).

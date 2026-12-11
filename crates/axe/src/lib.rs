@@ -4,9 +4,9 @@
 //! module wherever they are used: axe-core (primitives, storage, actions),
 //! axe-node, axe-server and axe-telegram.
 pub use axe_core::{
-    activity, admission, ask, attention, blob, blob_refs, board, bot, bot_archive, channel,
-    channels, client, config, core, db, doc, failure, flow, form, goal, goal_board, harness,
-    harness_cli, housekeeping, iam, label, log_format, metrics, node_metrics, node_watch,
+    activity, admission, ask, attention, blob, blob_refs, board, bot, bot_archive, bot_context,
+    channel, channels, client, config, core, db, doc, failure, flow, form, goal, goal_board,
+    harness, harness_cli, housekeeping, iam, label, log_format, metrics, node_metrics, node_watch,
     owner_views, provider, remote, repo, retention, routine, rule, run_meta, runtime,
     runtime_config, runtime_views, schedule, sealed, service, subscription, task_policy, trace,
     transcribe, tunnel, tunnel_wire, url, usage, version,
