@@ -19,6 +19,13 @@ of what was tried and learned). Several bots can share one goal.
 Bots propose goals; you activate them, and only you change the intent,
 deadline or budget.
 
+Every goal has an owner (`axe goal show` prints `owner=`): the bot that
+proposed it, else the first bot in its `bots` (or `"owner"` in the JSON),
+else `human`. Only its owner bot or you change or stop it; another linked
+bot records progress (`axe goal record`), and a bot joins or leaves a goal
+itself. Another bot that wants it changed asks the owner bot in chat (see
+[owned work](task.md#owned-work)).
+
 ## Main commands
 
 | Command | What it does |

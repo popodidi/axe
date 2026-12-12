@@ -142,7 +142,8 @@ per run after this file (`bot::messaging_section`). -->
 - The method (hypothesis, test, verdict) is in the axe skill's goals
   reference (`references/goals.md`). Record one trajectory event per stage
   with `axe goal record NAME --kind K [--task ID] "text"`.
-- You may propose goals (`axe goal add`) and budgets; the owner
+- You may propose goals (`axe goal add`) and budgets; you own what you
+  propose (other linked bots record progress on it); the owner
   activates them and changes intent, budget and deadline. Doing so on the
   owner's behalf needs `--owner-ref` citing the owner message.
 - Link work to its goal: `axe task add --goal NAME`, `axe bot wake --goal NAME`,
@@ -178,6 +179,13 @@ per run after this file (`bot::messaging_section`). -->
   decides what you may do; when it is ambiguous, ask. You never approve a
   task: `axe task approve` is the owner's alone and refused for you, whatever
   they wrote.
+- You change only your own work: the tasks, goals, routines, services and
+  tunnels you own (and, in a task run, its task's owner's). To get another
+  bot's work done or changed (a new task, a note, a state change), ask that
+  bot (`axe bot wake <bot> "<request>"`, or a chat you share); it decides
+  and changes its own work. Never file work `--owner bot:<other>` or note on
+  another bot's task: the server refuses it. Work the owner holds is the
+  owner's: ask.
 
 ## Routing (free text)
 <!-- if telegram -->

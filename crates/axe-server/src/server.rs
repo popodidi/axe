@@ -2095,6 +2095,11 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         observe(403);
         return Ok(write_response(w, &error(403, &why), None)?);
     }
+    // Owned work: a bot or task run changes only its own (or audits it).
+    if let Some(r) = access::work_gate(st, req) {
+        observe(r.status);
+        return Ok(write_response(w, &r, None)?);
+    }
     let _bound = access::bind(req.auth(st).expect());
     if let Some(r) = protocol_gate(st.min_protocol, req) {
         observe(r.status);
@@ -4794,7 +4799,11 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
         // A bot's route declares the bot's own: never another's.
         let d = service::Declare {
             owner: if bot.is_some() { None } else { b.owner },
-            default_owner: bot.map(|b| format!("bot:{b}")).or(b.default_owner),
+            // Unnamed: a bot's or task run's own (owned work), else `human`.
+            default_owner: bot
+                .map(|b| format!("bot:{b}"))
+                .or(b.default_owner)
+                .or_else(|| access::own_work_owner(st, req)),
             label: b.label,
             unlabel: b.unlabel,
         };

@@ -1318,6 +1318,22 @@ pub struct ServerConfig {
     /// `Retry-After: 1`.
     #[serde(default = "default_max_connections")]
     pub max_connections: usize,
+    /// Owned work (store doc harvis/docs/decisions/axe-principal-isolation.md
+    /// §3.2): what happens when a bot or task run changes work another
+    /// principal owns (a task, goal, routine, service or tunnel). `audit`
+    /// lets it through and records an `iam_events` `would_deny` row;
+    /// `enforce` refuses it (403).
+    #[serde(default)]
+    pub owned_work: OwnedWork,
+}
+
+/// `[server] owned_work`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OwnedWork {
+    #[default]
+    Audit,
+    Enforce,
 }
 
 fn default_max_connections() -> usize {
@@ -1347,6 +1363,7 @@ impl Default for ServerConfig {
             node_silent_seconds: default_node_silent_seconds(),
             workers: None,
             max_connections: default_max_connections(),
+            owned_work: OwnedWork::default(),
         }
     }
 }

@@ -16,14 +16,15 @@ use crate::bot::{self, ts};
 use crate::db::{Actor, Forbidden};
 
 /// Goal tables, added by schema v16 (additive only), plus the nullable
-/// `bot_schedules.goal_id` column added by [`migrate`].
+/// `bot_schedules.goal_id` column added by [`migrate`] and `goals.owner`
+/// (v42, [`migrate_owner`]).
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS goals (
  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
  state TEXT NOT NULL CHECK (state IN ('proposed','active','paused','done','dropped')),
  intent TEXT NOT NULL DEFAULT '', deadline TEXT, budget_cost_week REAL,
  budget_attention_week INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- labels TEXT NOT NULL DEFAULT '[]'
+ labels TEXT NOT NULL DEFAULT '[]', owner TEXT NOT NULL DEFAULT 'human'
 );
 CREATE TABLE IF NOT EXISTS goal_bots (
  goal_id INTEGER NOT NULL REFERENCES goals(id), bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -80,12 +81,42 @@ pub fn migrate(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
+/// v42: every goal has an owner (store doc
+/// harvis/docs/decisions/axe-principal-isolation.md §3.2, decision 5): the
+/// first bot linked to it (`goal_bots`, earliest join), else `human`.
+/// Adds `goals.owner` with default `human` and backfills it only when the
+/// column is new, so a database lowered to 41 still opens with that binary
+/// (its new goals get `human`) and upgrading again keeps every owner.
+pub fn migrate_owner(tx: &Transaction) -> Result<()> {
+    let has: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('goals') WHERE name='owner')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        tx.execute_batch(
+            "ALTER TABLE goals ADD COLUMN owner TEXT NOT NULL DEFAULT 'human';
+             UPDATE goals SET owner = COALESCE(
+               (SELECT 'bot:' || b.name FROM goal_bots gb JOIN bots b ON b.id = gb.bot_id
+                WHERE gb.goal_id = goals.id ORDER BY gb.joined_at, gb.rowid LIMIT 1),
+               'human');",
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Goal {
     pub id: i64,
     pub name: String,
     pub state: String,
+    /// Who owns it (`bot:<name>` or `human`): only the owner or the human
+    /// changes its intent, state and budget; linked bots record progress.
+    /// Empty from servers before v42.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional))]
+    pub owner: String,
     pub intent: String,
     pub deadline: Option<String>,
     pub budget_cost_week: Option<f64>,
@@ -122,6 +153,7 @@ fn from_row(r: &Row) -> rusqlite::Result<Goal> {
         id: r.get("id")?,
         name: r.get("name")?,
         state: r.get("state")?,
+        owner: r.get("owner")?,
         intent: r.get("intent")?,
         deadline: r.get("deadline")?,
         budget_cost_week: r.get("budget_cost_week")?,
@@ -483,6 +515,12 @@ pub struct NewGoal {
     /// What the goal is about ([`Goal::labels`]), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
+    /// Its owner ([`Goal::owner`]); omitted: the proposing bot (a task
+    /// run's: its task's owner bot), else the first of `bots`, else
+    /// `human`. A bot proposes only its own goals (the server refuses one
+    /// for another owner).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 /// Creates a `proposed` goal and attaches the proposing bot and `bots`.
@@ -521,11 +559,27 @@ pub fn propose(
     if exists {
         bail!("goal {} already exists", g.name);
     }
+    let goal_owner = match g.owner.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
+        Some(o) => {
+            crate::db::validate_owner(o)?;
+            if let Some(b) = o.strip_prefix("bot:") {
+                bot::get(&tx, b)?;
+            }
+            o.to_string()
+        }
+        None => {
+            let own = crate::db::default_task_owner(&tx, actor)?;
+            match bots.first() {
+                Some(b) if !own.starts_with("bot:") => format!("bot:{b}"),
+                _ => own,
+            }
+        }
+    };
     let at = ts(now);
     tx.execute(
         "INSERT INTO goals (name, state, intent, deadline, budget_cost_week,
-           budget_attention_week, created_at, updated_at, labels)
-         VALUES (?1,'proposed',?2,?3,?4,?5,?6,?6,?7)",
+           budget_attention_week, created_at, updated_at, labels, owner)
+         VALUES (?1,'proposed',?2,?3,?4,?5,?6,?6,?7,?8)",
         params![
             g.name,
             g.intent,
@@ -533,7 +587,8 @@ pub fn propose(
             cost,
             attention,
             at,
-            serde_json::to_string(&labels)?
+            serde_json::to_string(&labels)?,
+            goal_owner
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -545,7 +600,8 @@ pub fn propose(
         None,
         owner,
         &json!({"deadline":deadline,"budget_cost_week":cost,
-            "budget_attention_week":attention,"bots":bots,"labels":labels})
+            "budget_attention_week":attention,"bots":bots,"labels":labels,
+            "owner":goal_owner})
         .to_string(),
         &at,
     )?;
