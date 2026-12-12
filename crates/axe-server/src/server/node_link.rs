@@ -200,13 +200,17 @@ struct Link {
     accept: String,
 }
 
-/// The node's credential, its registration (a heartbeat on its id and
-/// generation) and the WebSocket handshake headers, in that order.
+/// The node's credential (and that it speaks for the node it names), its
+/// registration (a heartbeat on its id and generation) and the WebSocket
+/// handshake headers, in that order.
 fn check(st: &State, req: &Request) -> std::result::Result<Link, super::Response> {
     match access::bearer_gate(st, req) {
         access::Gate::Ok => {}
         access::Gate::Forbidden(d) => return Err(access::denied(st, req, &d)),
         access::Gate::Unauthorized => return Err(error(401, "unauthorized")),
+    }
+    if let Some(r) = access::node_gate(st, req) {
+        return Err(r);
     }
     handshake(st, req).map_err(|e| error_response(&e))
 }

@@ -89,7 +89,7 @@ fn v39_bots_migrate_into_contexts_and_resume_their_session() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 44);
+    assert_eq!(v, 45);
     let want = vec![
         (1, "background".to_string(), None, 0, None),
         (
@@ -447,7 +447,7 @@ fn a_real_database_copy_migrates_into_contexts() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 44);
+    assert_eq!(v, 45);
     for (id, name, agent, session, resumes, chat) in &before {
         let home = chat.map_or("background".to_string(), |c| format!("telegram:{c}"));
         let row: (Option<String>, Option<String>, i64) = c

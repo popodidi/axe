@@ -24,6 +24,7 @@ use serde_json::json;
 
 use super::{ok, HttpError, Request, Response, State};
 use crate::iam;
+use crate::node_bind;
 
 /// What the bearer header proves.
 #[derive(Debug, Clone)]
@@ -1028,10 +1029,17 @@ pub(super) fn work_gate(st: &State, req: &Request) -> Option<Response> {
 }
 
 /// The bot settings that change what a bot executes or with what: its
-/// runtime and backup runtime, the repos cloned into its runs and its
-/// labels (which pick rules, skills and docs). Only the human sets them
+/// runtime and backup runtime, the repos cloned into its runs, its labels
+/// (which pick rules, skills and docs) and its node. Only the human sets them
 /// (store doc harvis/docs/decisions/axe-principal-isolation.md §2, §3.5).
-pub const EXEC_BOT_FIELDS: [&str; 5] = ["agent", "backup", "repos", "add_labels", "remove_labels"];
+pub const EXEC_BOT_FIELDS: [&str; 6] = [
+    "agent",
+    "backup",
+    "repos",
+    "add_labels",
+    "remove_labels",
+    "node",
+];
 
 /// Why a bot or task run credential may not make a security-config write
 /// the route table leaves open to it (store doc
@@ -1166,6 +1174,115 @@ pub(super) fn security_gate(st: &State, req: &Request) -> Option<Response> {
     })
 }
 
+/// The dispatcher id a node route names: the WebSocket link's `id`, an
+/// operation's `dispatcher`, the other node routes' `id`. `None`: not a
+/// node route, or one that names no node.
+fn named_node(req: &Request) -> Option<String> {
+    let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
+    let body = || -> serde_json::Value { serde_json::from_slice(&req.body).unwrap_or_default() };
+    let id = match (req.method.as_str(), path.as_slice()) {
+        ("GET", ["api", "dispatcher", "connect"]) => req.query("id").map(String::from),
+        ("POST", ["api", "dispatcher", "operation"]) => {
+            body()["dispatcher"].as_str().map(String::from)
+        }
+        (
+            "POST",
+            ["api", "dispatcher", "register" | "recovery" | "reconcile" | "log-catalog" | "admission" | "adopt-logs"
+            | "services" | "service-token"],
+        ) => body()["id"].as_str().map(String::from),
+        _ => None,
+    }?;
+    Some(node_bind::of_dispatcher(&id))
+}
+
+/// Why the request's credential may not speak for `node`: a node key bound
+/// to another node, or (once `node` is enrolled with a key of its own) any
+/// credential but that key and the owner's. `None`: it may.
+fn node_identity_denial(
+    conn: &rusqlite::Connection,
+    cred: &Cred,
+    node: &str,
+    now: i64,
+) -> Result<Option<String>> {
+    let bound = match cred {
+        Cred::Token { t, .. } => {
+            if let Some(b) = node_bind::key_node(conn, t.id)? {
+                return Ok((b != node).then(|| format!("this key speaks for {b}, not {node}")));
+            }
+            if iam::kind_of(&t.principal) == "owner" {
+                return Ok(None);
+            }
+            "a key not bound to it"
+        }
+        Cred::Legacy => "the legacy instance token",
+        Cred::Open => "an open server",
+        Cred::Ops | Cred::None => return Ok(None),
+    };
+    Ok(node_bind::enrolled(conn, node, now)?
+        .then(|| format!("{node} is enrolled with its own key; {bound} does not speak for it")))
+}
+
+/// The node identity gate (store doc
+/// harvis/docs/decisions/axe-principal-isolation.md §3.3, rollout step 5):
+/// a node route naming a node its credential does not speak for
+/// ([`node_identity_denial`]). With `[server] node_binding = "enforce"` it
+/// is refused (403); with `"audit"` (default) it goes through. Either way
+/// an `iam_events` row records it (`deny` or `would_deny`).
+pub(super) fn node_gate(st: &State, req: &Request) -> Option<Response> {
+    let node = named_node(req)?;
+    let enforce = st.cfg.server.node_binding == crate::config::NodeBinding::Enforce;
+    let cred = &req.auth(st).cred;
+    let now = crate::remote::epoch();
+    let why = match super::reading(|| node_identity_denial(&st.conn(), cred, &node, now)) {
+        Ok(None) => return None,
+        Ok(Some(why)) => why,
+        Err(e) => {
+            axe_core::warn!("axe server: node identity check: {e:#}");
+            if !enforce {
+                return None;
+            }
+            format!("checking which node this credential speaks for: {e:#}")
+        }
+    };
+    let kind = if enforce { "deny" } else { "would_deny" };
+    let detail = json!({"method": req.method, "route": crate::metrics::route(&req.path),
+        "node": node, "class": "node", "mode": if enforce { "enforce" } else { "audit" }});
+    let by = req.auth(st).by();
+    if let Err(e) = iam::record(&st.conn(), &by, kind, &node, &detail, Some(&why), now) {
+        axe_core::warn!("axe server: node identity {kind}: {e:#}");
+    }
+    if !enforce {
+        axe_core::info!("axe server: node binding (audit): {why}");
+        return None;
+    }
+    let body = json!({"error": why, "node": node});
+    Some(Response {
+        status: 403,
+        body: serde_json::to_vec(&body).unwrap_or_default(),
+    })
+}
+
+/// The node a node route's caller runs work for ([`node_bind::Scope`]):
+/// its key's node, else the dispatcher id it names.
+pub(super) fn node_scope(st: &State, req: &Request, dispatcher: &str) -> Result<node_bind::Scope> {
+    let auth = req.auth(st);
+    let key = match &auth.cred {
+        Cred::Token { t, .. } => super::reading(|| node_bind::key_node(&st.conn(), t.id))?,
+        _ => None,
+    };
+    Ok(node_bind::Scope {
+        node: key.unwrap_or_else(|| node_bind::of_dispatcher(dispatcher)),
+        enforce: st.cfg.server.node_binding == crate::config::NodeBinding::Enforce,
+        by: auth.by(),
+    })
+}
+
+/// Whether the request's credential is a node's (`node:*`): its `POST
+/// /api/claim` takes only work bound to its node.
+pub(super) fn node_caller(req: &Request, st: &State) -> bool {
+    matches!(&req.auth(st).cred, Cred::Token { t, .. } if iam::kind_of(&t.principal) == "node")
+}
+
 /// `/api/tokens`: list, mint and revoke tokens (`iam.admin`, the owner's).
 /// A minted secret is in the reply once and never again.
 pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
@@ -1198,21 +1315,33 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
                 role: Option<String>,
                 /// Seconds; omitted: no expiry.
                 ttl: Option<i64>,
+                /// A node key: the node it speaks for (`node_bind.rs`).
+                node: Option<String>,
                 #[serde(flatten)]
                 _who: super::Who,
             }
             let b: New = req.json()?;
+            let node = match b.node.as_deref().filter(|n| !n.trim().is_empty()) {
+                Some(n) => Some(node_bind::parse(n).map_err(|e| HttpError(400, format!("{e:#}")))?),
+                None => None,
+            };
+            if node.as_deref() == Some(node_bind::DEFAULT) {
+                return Err(
+                    HttpError(400, "a node key names its node's id, not default".into()).into(),
+                );
+            }
             let label = b
                 .label
                 .map(|l| l.trim().to_string())
                 .filter(|l| !l.is_empty());
             let role = b.role.filter(|r| r != iam::ROLE_OWNER);
             let new = iam::NewToken {
-                principal: iam::OWNER.into(),
+                principal: node.clone().unwrap_or_else(|| iam::OWNER.into()),
                 kind: iam::API_KEY.into(),
                 label,
-                role_override: role,
+                role_override: if node.is_some() { None } else { role },
                 ttl: b.ttl,
+                node,
                 ..Default::default()
             };
             let by = super::request_by(st, req);

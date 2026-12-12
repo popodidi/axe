@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS tokens (
  id INTEGER PRIMARY KEY, principal_id TEXT NOT NULL REFERENCES principals(id),
  kind TEXT NOT NULL, label TEXT, hash TEXT NOT NULL UNIQUE, role_override TEXT,
  run_id INTEGER, context_id TEXT, expires_at INTEGER, last_used_at INTEGER,
- revoked_at INTEGER, created_at INTEGER NOT NULL, created_by INTEGER
+ revoked_at INTEGER, created_at INTEGER NOT NULL, created_by INTEGER, node TEXT
 );
 CREATE INDEX IF NOT EXISTS tokens_run ON tokens(run_id) WHERE run_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS iam_bindings (
@@ -636,6 +636,11 @@ pub struct Token {
     pub last_used_at: Option<String>,
     pub revoked_at: Option<String>,
     pub created_at: String,
+    /// The node a node key speaks for and a run token's run runs on
+    /// (`node:<id>`, `node_bind.rs`); none for any other token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub node: Option<String>,
 }
 
 /// What [`mint`] makes.
@@ -649,6 +654,8 @@ pub struct NewToken {
     pub context_id: Option<String>,
     /// Seconds from now; `None`: no expiry.
     pub ttl: Option<i64>,
+    /// The node a node key speaks for (`tokens.node`, `node_bind.rs`).
+    pub node: Option<String>,
 }
 
 /// Who did an IAM change: the credential (a token id; none for the legacy
@@ -698,7 +705,7 @@ fn time_of(t: Option<i64>) -> Option<String> {
 }
 
 const COLS: &str = "id, principal_id, kind, label, role_override, run_id, context_id, expires_at,
- last_used_at, revoked_at, created_at";
+ last_used_at, revoked_at, created_at, node";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Token> {
     Ok(Token {
@@ -713,6 +720,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Token> {
         last_used_at: time_of(r.get(8)?),
         revoked_at: time_of(r.get(9)?),
         created_at: crate::sealed::format_time(r.get(10)?),
+        node: r.get(11)?,
     })
 }
 
@@ -766,7 +774,7 @@ pub fn mint(conn: &Connection, t: &NewToken, by: &By, now: i64) -> Result<(Token
     let secret = new_secret(&t.kind);
     conn.execute(
         "INSERT INTO tokens(principal_id, kind, label, hash, role_override, run_id, context_id,
-          expires_at, created_at, created_by) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+          expires_at, created_at, created_by, node) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         params![
             t.principal,
             t.kind,
@@ -778,6 +786,7 @@ pub fn mint(conn: &Connection, t: &NewToken, by: &By, now: i64) -> Result<(Token
             t.ttl.map(|s| now + s),
             now,
             by.token_id,
+            t.node,
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -794,7 +803,7 @@ pub fn mint(conn: &Connection, t: &NewToken, by: &By, now: i64) -> Result<(Token
             event,
             &format!("token:{id}"),
             &serde_json::json!({"principal": t.principal, "kind": t.kind, "label": t.label,
-                "role": t.role_override, "ttl": t.ttl}),
+                "role": t.role_override, "ttl": t.ttl, "node": t.node}),
             None,
             now,
         )?;

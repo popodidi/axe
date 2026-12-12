@@ -279,6 +279,20 @@ pub fn pending_aborts(conn: &Connection, id: &str, generation: &str) -> Result<V
 
 /// One operation and its replay result commit together.
 pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
+    let scope = crate::node_bind::Scope::unbound(field(v, "dispatcher")?);
+    operation_as(conn, v, &scope)
+}
+
+/// [`operation`] by a caller on node `scope.node`: `ready`, `bot_ready`,
+/// `claim` and `bot_claim` give it only work bound to its node (store doc
+/// harvis/docs/decisions/axe-principal-isolation.md §3.3), and the run
+/// tokens it gets record that node.
+pub fn operation_as(
+    conn: &Connection,
+    v: &Value,
+    scope: &crate::node_bind::Scope,
+) -> Result<Value> {
+    use crate::node_bind;
     let id = field(v, "dispatcher")?;
     let generation = field(v, "generation")?;
     let op_id = field(v, "operation_id")?;
@@ -355,9 +369,27 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
         Ok(run)
     };
     let result = match op {
-        "bot_ready" => json!(crate::bot::ready_ms(&tx, epoch_ms())?),
+        "bot_ready" => {
+            let mut ready = Vec::new();
+            for name in crate::bot::ready_ms(&tx, epoch_ms())? {
+                if scope.lists(&node_bind::bot_node(&tx, &name)?) {
+                    ready.push(name);
+                }
+            }
+            json!(ready)
+        }
         "bot_control" => json!(crate::bot::control(&tx, id, generation)?),
         "bot_queued_voices" => json!(crate::bot::queued_voices(&tx, id, generation)?),
+        "bot_claim"
+            if !scope.allows(
+                &tx,
+                &node_bind::bot_node(&tx, field(b, "bot")?)?,
+                &format!("bot:{}", field(b, "bot")?),
+                "bot_claim",
+            )? =>
+        {
+            Value::Null
+        }
         "bot_claim" => json!(crate::bot::claim_context_ms(
             &tx,
             field(b, "bot")?,
@@ -435,7 +467,15 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
         // projects are gone (v35), so such a node must upgrade: protocol 1
         // is the first level without them.
         "pending" => return Err(project_node()),
-        "ready" => json!(db::ready_heads(&tx)?),
+        "ready" => {
+            let mut ready = Vec::new();
+            for r in db::ready_heads(&tx)? {
+                if scope.lists(&node_bind::owner_node(&tx, r.owner.as_deref())?) {
+                    ready.push(r);
+                }
+            }
+            json!(ready)
+        }
         "events" => json!(db::events(&tx, task()?)?),
         "task" => json!(db::get_task(&tx, task()?)?),
         "session" => json!(db::session(&tx, task()?)?),
@@ -447,7 +487,19 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
                 }
                 None => db::Pick::Oldest,
             };
-            let result = db::claim_in(&tx, &actor, pick, claim()?, b["max_runs"].as_i64())?;
+            let result = match node_bind::pick(&tx, scope, pick)? {
+                Some(pick) => db::claim_in(&tx, &actor, pick, claim()?, b["max_runs"].as_i64())?,
+                None => db::Claim::None,
+            };
+            if let db::Claim::Claimed(t) = &result {
+                // An oldest pick in audit mode: recorded, not refused.
+                scope.allows(
+                    &tx,
+                    &node_bind::task_node(&tx, t.id)?,
+                    &format!("task:{}", t.id),
+                    "claim",
+                )?;
+            }
             if matches!(result, db::Claim::Claimed(_)) {
                 tx.execute(
                     "INSERT INTO dispatch_claims VALUES(?1,?2,?3)",
@@ -620,12 +672,15 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
         // The run's own API token (`iam::mint_run`), for its agent's
         // `AXE_TOKEN`. Not journaled: a resend mints a fresh one and revokes
         // the one a lost reply carried, so no secret is kept for a replay.
-        "run_token" => match b["task"].as_i64() {
-            Some(task) => {
-                json!({"token": crate::iam::mint_run(&tx, check_run()?, Some(task), epoch())?})
-            }
-            None => json!({"token": crate::iam::mint_run(&tx, check_bot_run()?, None, epoch())?}),
-        },
+        "run_token" => {
+            let (run, task) = match b["task"].as_i64() {
+                Some(task) => (check_run()?, Some(task)),
+                None => (check_bot_run()?, None),
+            };
+            let token = crate::iam::mint_run(&tx, run, task, epoch())?;
+            node_bind::bind_token(&tx, run, task.is_some(), &scope.node)?;
+            json!({ "token": token })
+        }
         _ => bail!("unknown dispatcher operation {op}"),
     };
     // Writes are replayable after a lost response, for `REPLAY_SECS`. A
