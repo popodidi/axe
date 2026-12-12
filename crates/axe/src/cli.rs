@@ -2615,6 +2615,11 @@ enum ServiceCmd {
         #[arg(long, value_name = "PORT", conflicts_with = "cron",
             value_parser = clap::value_parser!(u16).range(1..))]
         tunnel: Option<u16>,
+        /// Give the process its own API token (AXE_TOKEN) that acts as its
+        /// owner bot, with only that bot's permissions; a bot's service
+        /// only. Without it a service has no API token at all
+        #[arg(long)]
+        api_token: bool,
         /// Add labels (repeat or comma-separate)
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
@@ -2711,6 +2716,9 @@ fn format_service(s: &crate::service::Service) -> String {
     if let Some(url) = &s.tunnel_url {
         line.push_str(&format!("\ttunnel {url}"));
     }
+    if s.spec.api_token {
+        line.push_str("\tapi-token");
+    }
     if !s.labels.is_empty() {
         line.push_str(&format!("\tlabels {}", s.labels.join(",")));
     }
@@ -2739,6 +2747,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             timeout,
             no_catch_up,
             tunnel,
+            api_token,
             label,
             unlabel,
             owner,
@@ -2768,6 +2777,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 restart,
                 schedule,
                 tunnel,
+                api_token,
             };
             let owner = owner.or(bot.map(|b| format!("bot:{b}")));
             let default_owner = env_bot().map(|b| format!("bot:{b}"));

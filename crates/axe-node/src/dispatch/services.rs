@@ -49,7 +49,8 @@ use crate::service::{Notice, Service, Status};
 
 /// Variables a service never inherits from the node: they belong to
 /// task and bot runs. The node's own credentials (`AXE_TOKEN*`) go too
-/// (`strip_node_token`): a service gets no API access of its own (store
+/// (`strip_node_token`): a service gets no API access unless it opts in,
+/// and then only a token scoped to its owner bot ([`service_token`]; store
 /// doc harvis/docs/decisions/axe-principal-isolation.md §3.5).
 const ENV_REMOVE: [&str; 6] = [
     "AXE_TASK",
@@ -315,8 +316,16 @@ fn catch_up(svc: &Service, epoch: i64) -> bool {
     }
 }
 
+/// Mints an opted-in service's API token by service name
+/// (`POST /api/dispatcher/service-token`).
+pub type Minter = Box<dyn Fn(&str) -> Result<String> + Send>;
+
 pub struct Supervisor {
     cfg: Cfg,
+    /// Mints the API token of a service that opted in
+    /// ([`crate::service::NewService::api_token`]); none: such a service
+    /// does not start.
+    minter: Option<Minter>,
     log_root: PathBuf,
     run_root: PathBuf,
     server_url: Option<String>,
@@ -333,6 +342,7 @@ impl Supervisor {
     pub fn new(cfg: Cfg, log_root: PathBuf, run_root: PathBuf, server_url: Option<String>) -> Self {
         Supervisor {
             cfg,
+            minter: None,
             log_root,
             run_root,
             server_url,
@@ -340,6 +350,12 @@ impl Supervisor {
             clock: None,
             hold: false,
         }
+    }
+
+    /// Mints opted-in services' API tokens with `m`.
+    pub fn with_minter(mut self, m: Minter) -> Self {
+        self.minter = Some(m);
+        self
     }
 
     /// While `hold`, no scheduled run starts (a drain).
@@ -568,12 +584,16 @@ impl Supervisor {
                 p.next_start = None;
                 p.status.next_start_at = None;
                 let first = p.started.is_none();
-                match spawn(
-                    &p.svc,
-                    &self.log_root,
-                    &self.run_root,
-                    self.server_url.as_deref(),
-                ) {
+                let started = service_token(self.minter.as_ref(), &p.svc).and_then(|token| {
+                    spawn(
+                        &p.svc,
+                        &self.log_root,
+                        &self.run_root,
+                        self.server_url.as_deref(),
+                        token.as_deref(),
+                    )
+                });
+                match started {
                     Ok((child, log)) => {
                         if !first {
                             p.status.restarts += 1;
@@ -612,6 +632,7 @@ impl Supervisor {
         let (log_root, run_root) = (&self.log_root, &self.run_root);
         let server_url = self.server_url.as_deref();
         let hold = self.hold;
+        let minter = self.minter.as_ref();
         let p = self.procs.get_mut(key).expect("key from map");
         let exited = match p.child.as_mut().map(|c| c.try_wait()) {
             Some(Ok(Some(st))) => Some(st),
@@ -688,7 +709,10 @@ impl Supervisor {
                 );
                 log_line(log_root, &p.svc, &what);
             } else {
-                match spawn(&p.svc, log_root, run_root, server_url) {
+                let started = service_token(minter, &p.svc).and_then(|token| {
+                    spawn(&p.svc, log_root, run_root, server_url, token.as_deref())
+                });
+                match started {
                     Ok((child, log)) => {
                         p.status.pid = Some(child.id());
                         p.status.state = "running".into();
@@ -838,6 +862,20 @@ pub fn default_dir(run_root: &Path, svc: &Service) -> PathBuf {
     }
 }
 
+/// The API token `svc` starts with: none unless it opted in
+/// ([`crate::service::NewService::api_token`]). Fails closed: an opted-in
+/// service whose token cannot be minted does not start (and never gets the
+/// node's own token).
+fn service_token(minter: Option<&Minter>, svc: &Service) -> Result<Option<String>> {
+    if !svc.spec.api_token {
+        return Ok(None);
+    }
+    let mint = minter.context("this node cannot mint service API tokens")?;
+    mint(&svc.name)
+        .map(Some)
+        .context("mint the service's API token")
+}
+
 /// Starts `svc`: `sh -c <command>` in its cwd (default: [`default_dir`],
 /// created if missing), in its own process group, with its bot's variables
 /// and sealed env values (a service no bot owns: `AXE_ACTOR`
@@ -849,6 +887,7 @@ fn spawn(
     log_root: &Path,
     run_root: &Path,
     server_url: Option<&str>,
+    token: Option<&str>,
 ) -> Result<(Child, PathBuf)> {
     crate::db::validate_name("service", &svc.name)?;
     let home = default_dir(run_root, svc);
@@ -917,6 +956,10 @@ fn spawn(
     if let Some(url) = &svc.tunnel_url {
         cmd.env("AXE_TUNNEL_URL", url);
     }
+    // Its own API token, scoped to its owner bot, only when it opted in.
+    if let Some(token) = token {
+        cmd.env("AXE_TOKEN", token);
+    }
     #[cfg(target_os = "linux")]
     unsafe {
         cmd.pre_exec(|| {
@@ -962,6 +1005,7 @@ mod tests {
                 restart: restart.into(),
                 schedule: None,
                 tunnel: None,
+                api_token: false,
             },
             enabled: true,
             status: Status::default(),

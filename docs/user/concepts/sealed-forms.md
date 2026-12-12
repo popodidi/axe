@@ -65,6 +65,10 @@ axe form ask --bot ops --purpose "Deploy token" --field token:secret:required:en
   `env=VAR` fields are also set on its later runs), or a git credential for
   `--git <host>` that the node's clones fall back to
   (`[forms] git_credentials`).
+- A bot or task run asks only for its own bot's or task's secrets (or the
+  owner's reply key), from its own bot: another bot's secrets and
+  `--git` are the owner's to ask for (403; see
+  [Security config](../reference/api.md#security-config)).
 
 The reverse, sealed messages to the owner (sealed messages in `sealed.rs`):
 

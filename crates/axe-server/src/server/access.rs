@@ -534,6 +534,14 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         | "service-notice" | "adopt-logs"] => "dispatcher.report",
         ["api", "dispatcher", ..] => "dispatcher.claim",
         ["api", "admission", "lapsed"] => "dispatcher.report",
+        // Security config (store doc
+        // harvis/docs/decisions/axe-principal-isolation.md §3.5): any
+        // signed-in principal reads it; only the human changes it.
+        ["api", "admission" | "runtimes" | "runtime-config" | "rules" | "routing" | "repos" | "setup", ..]
+            if read =>
+        {
+            "stats.read"
+        }
         ["api", "admission", ..] => "admission.manage",
         // Approvals and bot creation are the human's alone (store doc
         // harvis/docs/decisions/axe-principal-isolation.md §3.5).
@@ -669,8 +677,9 @@ pub fn route_class(method: &str, path: &[&str]) -> Option<Class> {
         | ["api", "refs"]
         | ["api", "bots", _, "wakes"] => Class::Collaboration,
         // The human's: credentials, nodes, routing, a bot's channels and
-        // secrets, bot creation (some still open to bots until rollout
-        // step 4 trims `BOT_PERMS`).
+        // secrets, bot creation (`iam::BOT_PERMS` holds none of their
+        // permissions; forms take only the caller's own bot or task,
+        // [`security_gate`]).
         ["api", "login-links" | "tokens" | "iam" | "dispatcher" | "admission", ..]
         | ["api", "runtimes" | "runtime-config" | "rules" | "routing" | "repos", ..]
         | ["api", "labels" | "setup" | "owner" | "usage" | "forms", ..]
@@ -1012,6 +1021,145 @@ pub(super) fn work_gate(st: &State, req: &Request) -> Option<Response> {
     if no.owner.starts_with("bot:") {
         body["blocked_by"] = json!(no.owner);
     }
+    Some(Response {
+        status: 403,
+        body: serde_json::to_vec(&body).unwrap_or_default(),
+    })
+}
+
+/// The bot settings that change what a bot executes or with what: its
+/// runtime and backup runtime, the repos cloned into its runs and its
+/// labels (which pick rules, skills and docs). Only the human sets them
+/// (store doc harvis/docs/decisions/axe-principal-isolation.md §2, §3.5).
+pub const EXEC_BOT_FIELDS: [&str; 5] = ["agent", "backup", "repos", "add_labels", "remove_labels"];
+
+/// Why a bot or task run credential may not make a security-config write
+/// the route table leaves open to it (store doc
+/// harvis/docs/decisions/axe-principal-isolation.md §3.5): a bot's
+/// executable settings ([`EXEC_BOT_FIELDS`]) and channels, and a form for
+/// anything but its own bot or task (or the owner's reply key), sent from
+/// any bot but its own. `None`: allowed. The second value is what it
+/// targets, for the audit record.
+pub(super) fn security_denial(
+    conn: &rusqlite::Connection,
+    ctx: &iam::Ctx,
+    method: &str,
+    path: &[&str],
+    body: &serde_json::Value,
+) -> Result<Option<(String, String)>> {
+    let who = &ctx.principal;
+    let owner_sets = "only the owner changes it (the portal, or the owner's own CLI)";
+    match (method, path) {
+        ("PATCH", ["api", "bots", name]) => {
+            let fields: Vec<&str> = EXEC_BOT_FIELDS
+                .into_iter()
+                .filter(|f| match body.get(*f) {
+                    None | Some(serde_json::Value::Null) => false,
+                    // An empty label change changes nothing; an empty
+                    // `repos` clears them.
+                    Some(serde_json::Value::Array(a)) => !a.is_empty() || *f == "repos",
+                    Some(_) => true,
+                })
+                .collect();
+            if fields.is_empty() {
+                return Ok(None);
+            }
+            let why = format!(
+                "{who} may not change bot {name}'s {}: a bot's runtime, repos and labels are security settings; {owner_sets}",
+                fields.join(", ")
+            );
+            Ok(Some((why, format!("bot:{name}"))))
+        }
+        (m, ["api", "bots", name, "channels", ..]) if m != "GET" => {
+            let why = format!(
+                "{who} may not change bot {name}'s channels: a bot's channels are security settings; {owner_sets}"
+            );
+            Ok(Some((why, format!("bot:{name}"))))
+        }
+        ("POST", ["api", "forms"]) => {
+            use crate::sealed::Target;
+            #[derive(Deserialize)]
+            struct Ask {
+                request: crate::sealed::Request,
+                bot: Option<String>,
+            }
+            // A body that does not parse is the handler's 400.
+            let Ok(ask) = serde_json::from_value::<Ask>(body.clone()) else {
+                return Ok(None);
+            };
+            let me = work_self(conn, ctx)?;
+            let mine = |p: String| me.as_deref() == Some(p.as_str());
+            let target = ask.request.target.describe();
+            let allowed = match &ask.request.target {
+                Target::Bot { bot } => mine(format!("bot:{bot}")),
+                Target::Task { task } => {
+                    ctx.task == Some(*task)
+                        || task_owner(conn, *task)?.is_some_and(|o| me.as_deref() == Some(&o))
+                }
+                Target::Reply => true,
+                Target::Git { .. } | Target::Runtime { .. } => false,
+            };
+            if !allowed {
+                let why = format!(
+                    "{who} may not ask for a form for {target}: a bot asks only for its own bot's or task's secrets; {owner_sets}"
+                );
+                return Ok(Some((why, "form".into())));
+            }
+            let own_bot = me.as_deref().and_then(|m| m.strip_prefix("bot:"));
+            match (own_bot, ask.bot.as_deref()) {
+                (Some(own), Some(sender)) if own != sender => {
+                    let why = format!(
+                        "{who} may not send a form from bot {sender}: a bot's forms go from its own bot ({own})"
+                    );
+                    Ok(Some((why, format!("bot:{sender}"))))
+                }
+                _ => Ok(None),
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Refuses a bot or task run credential's write to security config the
+/// route table leaves open to it ([`security_denial`]): a 403, recorded as
+/// an `iam_events` `deny`. No owner alert: the caller learns why at once.
+pub(super) fn security_gate(st: &State, req: &Request) -> Option<Response> {
+    let Cred::Token { t, enforce: true } = &req.auth(st).cred else {
+        return None;
+    };
+    if iam::kind_of(&t.principal) != "bot" || req.method == "GET" {
+        return None;
+    }
+    let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
+    if route_class(&req.method, &path) != Some(Class::Security)
+        && !matches!(path.as_slice(), ["api", "bots", _])
+    {
+        return None;
+    }
+    let body: serde_json::Value = if req.body.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(&req.body).unwrap_or_default()
+    };
+    let ctx = t.ctx();
+    let found = super::reading(|| security_denial(&st.conn(), &ctx, &req.method, &path, &body));
+    let (why, target) = match found {
+        Ok(None) => return None,
+        Ok(Some(d)) => d,
+        Err(e) => (
+            format!("checking security config access: {e:#}"),
+            "*".into(),
+        ),
+    };
+    let detail = json!({"principal": t.principal, "method": req.method,
+        "route": crate::metrics::route(&req.path), "path": format!("/{}", path.join("/")),
+        "class": "security"});
+    let by = req.auth(st).by();
+    let now = crate::remote::epoch();
+    if let Err(e) = iam::record(&st.conn(), &by, "deny", &target, &detail, Some(&why), now) {
+        axe_core::warn!("axe server: security deny: {e:#}");
+    }
+    let body = json!({"error": why, "missing_perm": "iam.admin"});
     Some(Response {
         status: 403,
         body: serde_json::to_vec(&body).unwrap_or_default(),
