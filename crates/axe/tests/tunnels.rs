@@ -763,3 +763,122 @@ fn a_service_tunnel_needs_a_long_running_service_and_tunnels_on() {
         ]);
     }
 }
+
+/// `axe service set --tunnel PORT --public` declares a public tunnel:
+/// marked in the service and the tunnel, reached with no sign-in (no
+/// hand-off, no cookie). Switching visibility gives the service a new
+/// tunnel (a new address) and closes the old one with the reason, so an
+/// address shared while private never turns public. `--public` without
+/// `--tunnel` is refused.
+#[test]
+fn a_service_tunnel_can_be_public_and_switching_gives_a_new_address() {
+    let (dir, srv) = start("[server]\ndomain = \"axe.lan\"\n");
+    ops_bot(&srv, dir.path());
+    let set = |extra: &[&str]| {
+        let base = [
+            "service",
+            "set",
+            "web",
+            "--command",
+            "sleep 30",
+            "--tunnel",
+            "5173",
+            "--bot",
+            "ops",
+        ];
+        srv.ok(&[&base[..], extra].concat())
+    };
+    let out = set(&[]);
+    assert!(!out.contains(" public"), "{out}");
+    let private = service(&srv, "web")["tunnel_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(tunnel_state(&srv, &private)["visibility"], "private");
+    assert!(service(&srv, "web").get("tunnel_public").is_none());
+
+    let out = set(&["--public"]);
+    let s = service(&srv, "web");
+    assert_eq!(s["tunnel_public"], true);
+    let public = s["tunnel_id"].as_str().unwrap().to_string();
+    assert_ne!(public, private, "a new address for a new visibility");
+    assert!(
+        out.contains(&format!("tunnel http://t-{public}.axe.lan/ public")),
+        "{out}"
+    );
+    let old = tunnel_state(&srv, &private);
+    assert_eq!(old["state"], "closed");
+    assert_eq!(
+        old["events"].as_array().unwrap().last().unwrap()["body"],
+        "visibility changed to public"
+    );
+    let t = tunnel_state(&srv, &public);
+    assert_eq!(
+        (&t["visibility"], &t["state"]),
+        (&json!("public"), &json!("open"))
+    );
+    assert_eq!(
+        t["events"][0]["body"], "http://127.0.0.1:5173, public",
+        "the audit marks it public"
+    );
+    // No node here: no sign-in is asked (no hand-off, no 401); the server
+    // goes straight to the app, which no node binds (502/504).
+    let (status, h, _) = get(&srv, &format!("t-{public}.axe.lan"), "/", NAVIGATE);
+    assert!(!matches!(status, 302 | 401), "{status} {h:?}");
+    assert!(!h.contains_key("set-cookie"), "{h:?}");
+    // The old private address is gone, not opened.
+    let (status, _, _) = get(&srv, &format!("t-{private}.axe.lan"), "/", NAVIGATE);
+    assert_eq!(status, 404);
+    // A plain redeclaration keeps the public id.
+    set(&["--public"]);
+    assert_eq!(service(&srv, "web")["tunnel_id"], public.as_str());
+    let text = srv.ok(&["tunnel", "list"]);
+    let row = text.lines().find(|l| l.starts_with(&public)).unwrap();
+    assert!(row.contains("\tpublic\t"), "{row}");
+    let show = srv.ok(&["tunnel", "show", &public]);
+    assert!(show.contains("visibility: public"), "{show}");
+
+    // Back to private: another new address, the public one closed.
+    set(&[]);
+    let back = service(&srv, "web")["tunnel_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(back != public && back != private);
+    assert_eq!(tunnel_state(&srv, &back)["visibility"], "private");
+    assert_eq!(tunnel_state(&srv, &public)["state"], "closed");
+    let (status, _, _) = get(&srv, &format!("t-{back}.axe.lan"), "/", NAVIGATE);
+    assert_eq!(status, 302, "a private one hands off to the portal again");
+
+    // --public needs --tunnel: the CLI and the server refuse it.
+    let out = srv.run(&[
+        "service",
+        "set",
+        "bare",
+        "--command",
+        "true",
+        "--public",
+        "--bot",
+        "ops",
+    ]);
+    assert!(!out.status.success());
+    let out = srv.run(&[
+        "service",
+        "set",
+        "bare",
+        "--command",
+        "true",
+        "--bot",
+        "ops",
+    ]);
+    assert!(out.status.success());
+    let r = ureq::put(&format!("{}/api/services/bare", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({"service":{"command":"true","tunnel_public":true},"owner":"bot:ops"}));
+    let Err(ureq::Error::Status(code, resp)) = r else {
+        panic!("accepted: {r:?}");
+    };
+    let body = resp.into_string().unwrap();
+    assert_eq!(code, 400, "{body}");
+    assert!(body.contains("needs a tunnel"), "{body}");
+}

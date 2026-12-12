@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS services (
  restart TEXT NOT NULL CHECK (restart IN ('always','on-failure','never')),
  enabled INTEGER NOT NULL, status TEXT NOT NULL DEFAULT '{}',
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, schedule TEXT, tunnel INTEGER, tunnel_id TEXT,
- labels TEXT NOT NULL DEFAULT '[]', api_token INTEGER NOT NULL DEFAULT 0
+ labels TEXT NOT NULL DEFAULT '[]', api_token INTEGER NOT NULL DEFAULT 0,
+ tunnel_public INTEGER NOT NULL DEFAULT 0
 );";
 
 /// v23: `services.schedule`, the [`Schedule`] as JSON, NULL for a
@@ -84,6 +85,25 @@ pub fn migrate_api_token(tx: &rusqlite::Transaction) -> Result<()> {
     )?;
     if !has {
         tx.execute_batch("ALTER TABLE services ADD COLUMN api_token INTEGER NOT NULL DEFAULT 0")?;
+    }
+    Ok(())
+}
+
+/// v45: `services.tunnel_public`, whether the service's tunnel is public
+/// ([`NewService::tunnel_public`]). Additive (default off: private), so a
+/// database lowered to 44 still opens with that binary (which keeps every
+/// service tunnel private). After [`migrate_owner`], as
+/// [`migrate_api_token`].
+pub fn migrate_tunnel_public(tx: &rusqlite::Transaction) -> Result<()> {
+    let has: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('services') WHERE name='tunnel_public')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        tx.execute_batch(
+            "ALTER TABLE services ADD COLUMN tunnel_public INTEGER NOT NULL DEFAULT 0",
+        )?;
     }
     Ok(())
 }
@@ -287,6 +307,13 @@ pub struct NewService {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub api_token: bool,
+    /// Its tunnel is public: anyone with the address reaches it, with no
+    /// axe sign-in (`crate::tunnel::PUBLIC`). Changing it gives the service
+    /// a new tunnel, with a new address. Not sent when off (private), so a
+    /// node from before it still reads the service.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub tunnel_public: bool,
 }
 
 fn on_failure() -> String {
@@ -341,6 +368,9 @@ impl NewService {
             if self.tunnel.is_some() {
                 bail!("a scheduled service cannot declare a tunnel: --tunnel is for long-running services");
             }
+        }
+        if self.tunnel_public && self.tunnel.is_none() {
+            bail!("a public tunnel needs a tunnel: pass --tunnel PORT with --public");
         }
         if self.tunnel == Some(0) {
             bail!("tunnel port must be 1-65535");
@@ -584,7 +614,7 @@ pub const STALE_SECONDS: i64 = 60;
 const SELECT: &str = "SELECT b.name, (SELECT json_extract(e.body,'$.from') FROM bot_events e
  WHERE e.bot_id=b.id AND e.kind='rename' ORDER BY e.id LIMIT 1), s.name, s.command, s.cwd, s.env, s.restart,
  s.enabled, s.status, s.created_at, s.updated_at, s.schedule, s.tunnel,
- s.tunnel_id, s.labels, s.owner, s.id, s.api_token FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name";
+ s.tunnel_id, s.labels, s.owner, s.id, s.api_token, s.tunnel_public FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
     let json_col = |i: usize, raw: String| -> rusqlite::Result<Value> {
@@ -614,6 +644,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
             schedule,
             tunnel: r.get(12)?,
             api_token: r.get(17)?,
+            tunnel_public: r.get(18)?,
         },
         enabled: r.get(7)?,
         status: serde_json::from_value(status).unwrap_or_default(),
@@ -881,13 +912,13 @@ pub fn declare(
         .map(serde_json::to_string)
         .transpose()?;
     tx.execute(
-        "INSERT INTO services (owner, name, command, cwd, env, restart, enabled, created_at, updated_at, schedule, tunnel, api_token)
-         VALUES (?1,?2,?3,?4,?5,?6,1,?7,?7,?8,?9,?10)
+        "INSERT INTO services (owner, name, command, cwd, env, restart, enabled, created_at, updated_at, schedule, tunnel, api_token, tunnel_public)
+         VALUES (?1,?2,?3,?4,?5,?6,1,?7,?7,?8,?9,?10,?11)
          ON CONFLICT(name) DO UPDATE SET owner=excluded.owner,
            command=excluded.command, cwd=excluded.cwd, env=excluded.env, restart=excluded.restart,
            updated_at=excluded.updated_at, schedule=excluded.schedule, tunnel=excluded.tunnel,
-           api_token=excluded.api_token",
-        params![owner, name, new.command, new.cwd, env, new.restart, now, schedule, new.tunnel, new.api_token],
+           api_token=excluded.api_token, tunnel_public=excluded.tunnel_public",
+        params![owner, name, new.command, new.cwd, env, new.restart, now, schedule, new.tunnel, new.api_token, new.tunnel_public],
     )?;
     // A token outlives no definition (opt-in) and no owner: the node
     // restarts the service for either and mints a fresh one. A label
@@ -904,7 +935,8 @@ pub fn declare(
     let body =
         json!({"service":name,"action":action,"owner":owner,"command":new.command,"cwd":new.cwd,
         "env":new.env.keys().collect::<Vec<_>>(),"restart":new.restart,
-        "schedule":new.schedule,"tunnel":new.tunnel,"api_token":new.api_token})
+        "schedule":new.schedule,"tunnel":new.tunnel,"api_token":new.api_token,
+        "tunnel_public":new.tunnel_public})
         .to_string();
     if let Some(b) = &b {
         bot::event(&tx, b.id, actor, "service", &body)?;
@@ -994,6 +1026,11 @@ fn sync_tunnel(
                 node: node.or(t.node.as_deref()),
                 ttl: t.ttl,
                 caps: t.caps,
+                visibility: if s.spec.tunnel_public {
+                    crate::tunnel::PUBLIC
+                } else {
+                    crate::tunnel::PRIVATE
+                },
             };
             let id = crate::tunnel::hold_in(
                 tx,
@@ -1385,6 +1422,7 @@ mod tests {
                 schedule: None,
                 tunnel: None,
                 api_token: false,
+                tunnel_public: false,
             },
             enabled,
             status,
@@ -1502,6 +1540,7 @@ mod tests {
             schedule: sched("0 9 * * 1-5"),
             tunnel: None,
             api_token: false,
+            tunnel_public: false,
         };
         n.validate().unwrap();
         n.restart = "always".into();
