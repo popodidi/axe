@@ -35,7 +35,10 @@ CREATE TABLE IF NOT EXISTS tunnel_events (
 CREATE INDEX IF NOT EXISTS tunnel_events_by_tunnel ON tunnel_events(tunnel_id, id);";
 
 /// v29: the access log (one row per tunnelled request or WebSocket) and
-/// each tunnel's byte meter. Additive, as [`SCHEMA`].
+/// each tunnel's byte meter. v46: `tunnels.visibility` ([`VISIBILITIES`],
+/// default `private`). Additive, as [`SCHEMA`]: a v45 binary ignores the
+/// column, so a database lowered to 45 opens with it (and gates every
+/// tunnel, a public one too, behind the sign-in).
 pub fn migrate(tx: &Transaction) -> Result<()> {
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS tunnel_requests (
@@ -58,7 +61,40 @@ CREATE INDEX IF NOT EXISTS tunnel_requests_by_tunnel ON tunnel_requests(tunnel_i
             ))?;
         }
     }
+    let has: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tunnels') WHERE name='visibility')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        tx.execute_batch(
+            "ALTER TABLE tunnels ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'
+             CHECK (visibility IN ('private','public'))",
+        )?;
+    }
     Ok(())
+}
+
+/// A tunnel's visibility: `private` (the default: only a browser signed in
+/// through the portal hand-off reaches the app) or `public` (anyone with the
+/// address does, with no axe sign-in, cookie or session at all). Fixed for
+/// a tunnel's life: a service that changes it gets a new tunnel, with a new
+/// address ([`hold_in`]).
+pub const VISIBILITIES: [&str; 2] = ["private", "public"];
+pub const PRIVATE: &str = "private";
+pub const PUBLIC: &str = "public";
+
+fn private() -> String {
+    PRIVATE.into()
+}
+
+/// The `add` event's body: the target, marked when public.
+fn add_body(target: &str, visibility: &str) -> String {
+    if visibility == PUBLIC {
+        format!("{target}, public")
+    } else {
+        target.to_string()
+    }
 }
 
 /// Characters of a tunnel id: lowercase letters and digits, never `-`, so
@@ -137,6 +173,9 @@ pub struct Tunnel {
     /// Bytes from the app to browsers, over the tunnel's life.
     #[serde(default)]
     pub bytes_out: i64,
+    /// `private` or `public` ([`VISIBILITIES`]).
+    #[serde(default = "private")]
+    pub visibility: String,
 }
 
 impl Tunnel {
@@ -155,7 +194,13 @@ impl Tunnel {
             state: r.get("state")?,
             bytes_in: r.get("bytes_in")?,
             bytes_out: r.get("bytes_out")?,
+            visibility: r.get("visibility")?,
         })
+    }
+
+    /// Anyone with its address reaches the app, with no sign-in.
+    pub fn is_public(&self) -> bool {
+        self.visibility == PUBLIC
     }
 
     /// Open, and its expiry not yet passed at `now`.
@@ -189,6 +234,9 @@ pub struct NewTunnel {
     /// `target` (default) or `preserve`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_header: Option<String>,
+    /// `private` (default) or `public` ([`VISIBILITIES`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visibility: Option<String>,
 }
 
 /// `<port>` is `http://127.0.0.1:<port>`; `<host>:<port>` is
@@ -306,6 +354,7 @@ fn insert_in(
     node: Option<&str>,
     target: &str,
     host_header: &str,
+    visibility: &str,
     expires: &str,
     now: i64,
 ) -> Result<String> {
@@ -317,7 +366,8 @@ fn insert_in(
     };
     tx.execute(
         "INSERT INTO tunnels (id, name, owner, node, target, host_header, expires_at,
-         created_by, created_at, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open')",
+         created_by, created_at, state, visibility)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open', ?10)",
         params![
             id,
             name,
@@ -327,10 +377,12 @@ fn insert_in(
             host_header,
             expires,
             actor.name,
-            at(now)
+            at(now),
+            visibility
         ],
     )?;
-    event(tx, actor, &id, "add", None, Some(expires), Some(target))?;
+    let body = add_body(target, visibility);
+    event(tx, actor, &id, "add", None, Some(expires), Some(&body))?;
     Ok(id)
 }
 
@@ -354,6 +406,10 @@ pub fn add(
     if !matches!(host_header, "target" | "preserve") {
         bail!("tunnel host_header {host_header:?}: want target or preserve");
     }
+    let visibility = t.visibility.as_deref().unwrap_or(PRIVATE);
+    if !VISIBILITIES.contains(&visibility) {
+        bail!("tunnel visibility {visibility:?}: want private or public");
+    }
     let name = t.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
     if let Some(n) = name {
         if n.len() > NAME_MAX || n.chars().any(char::is_control) {
@@ -373,6 +429,7 @@ pub fn add(
         node,
         &target,
         host_header,
+        visibility,
         &expires,
         now,
     )?;
@@ -396,13 +453,17 @@ pub struct Held<'a> {
     /// How long it stays open past the last renewal.
     pub ttl: i64,
     pub caps: Caps,
+    /// `private` or `public`.
+    pub visibility: &'a str,
 }
 
 /// Keeps tunnel `id` open as `h` says, inside the caller's transaction, or
 /// opens a new one when there is no `id` (or it is gone). An open one past
 /// half its life is renewed (an `extend` event); a closed or expired one is
 /// opened again under the same id (an `add` event from its old state), as is
-/// a changed target. Returns the id.
+/// a changed target. A changed visibility closes it (open) and opens a new
+/// one with a new id: an address shared while private never turns public,
+/// and one spread while public stops answering. Returns the id.
 pub fn hold_in(
     tx: &Transaction,
     actor: &Actor,
@@ -416,7 +477,24 @@ pub fn hold_in(
     let target = format!("http://127.0.0.1:{}", h.port);
     let expires = at(now.saturating_add(h.ttl));
     expire_in(tx, now)?;
-    let Some(t) = id.map(|id| get_in(tx, id)).transpose()?.flatten() else {
+    if !VISIBILITIES.contains(&h.visibility) {
+        bail!(
+            "tunnel visibility {:?}: want private or public",
+            h.visibility
+        );
+    }
+    let found = id.map(|id| get_in(tx, id)).transpose()?.flatten();
+    let found = match found {
+        Some(t) if t.visibility != h.visibility => {
+            if t.state == "open" {
+                let why = format!("visibility changed to {}", h.visibility);
+                close_in(tx, actor, &t, now, Some(&why))?;
+            }
+            None
+        }
+        found => found,
+    };
+    let Some(t) = found else {
         check_caps(tx, h.owner, h.caps)?;
         return insert_in(
             tx,
@@ -426,6 +504,7 @@ pub fn hold_in(
             h.node,
             &target,
             "target",
+            h.visibility,
             &expires,
             now,
         );
@@ -447,7 +526,7 @@ pub fn hold_in(
             "add",
             Some(&t.state),
             Some(&expires),
-            Some(&target),
+            Some(&add_body(&target, &t.visibility)),
         )?;
         return Ok(t.id);
     }
@@ -649,7 +728,8 @@ pub struct Request {
     pub bytes_in: i64,
     pub bytes_out: i64,
     pub duration_ms: i64,
-    /// How the browser got in: `owner` (the portal hand-off).
+    /// How the browser got in: `owner` (the portal hand-off), or `public`
+    /// (a public tunnel: no sign-in).
     pub who: String,
     pub client_ip: String,
     pub websocket: bool,
@@ -1203,6 +1283,35 @@ mod tests {
         // Closing again changes nothing.
         close(&mut c, &Actor::new("owner"), &t2.id, 10_003).unwrap();
         assert_eq!(events(&c, &t2.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn visibility_is_private_by_default_and_public_on_request() {
+        let (_d, mut c) = conn();
+        let n = task(&mut c);
+        let a = Actor::new("human");
+        let mut new = NewTunnel {
+            target: "3000".into(),
+            owner: format!("task:{n}"),
+            ..Default::default()
+        };
+        let t = add(&mut c, &a, &new, None, 60, Caps::default(), 0).unwrap();
+        assert_eq!(t.visibility, PRIVATE);
+        assert!(!t.is_public());
+        assert_eq!(
+            events(&c, &t.id).unwrap()[0].body.as_deref(),
+            Some("http://127.0.0.1:3000")
+        );
+        new.visibility = Some(PUBLIC.into());
+        let t = add(&mut c, &a, &new, None, 60, Caps::default(), 0).unwrap();
+        assert!(t.is_public());
+        assert_eq!(
+            events(&c, &t.id).unwrap()[0].body.as_deref(),
+            Some("http://127.0.0.1:3000, public")
+        );
+        new.visibility = Some("open".into());
+        let e = add(&mut c, &a, &new, None, 60, Caps::default(), 0).unwrap_err();
+        assert!(e.to_string().contains("want private or public"), "{e}");
     }
 
     #[test]

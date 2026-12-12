@@ -285,6 +285,7 @@ fn service(c: &mut Connection, bot: &str, name: &str, schedule: Option<&str>, st
         }),
         tunnel: None,
         api_token: false,
+        tunnel_public: false,
     };
     axe::service::put(c, &human(), bot, name, &new, None).unwrap();
     c.execute(

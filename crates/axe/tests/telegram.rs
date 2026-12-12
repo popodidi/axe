@@ -2853,6 +2853,7 @@ fn owner_commands_are_handled_without_waking_the_bot() {
             schedule: None,
             tunnel: None,
             api_token: false,
+            tunnel_public: false,
         };
         axe::service::put(
             &mut conn,

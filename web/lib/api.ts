@@ -560,7 +560,14 @@ tunnel?: number,
  * harvis/docs/decisions/axe-principal-isolation.md §3.5). Not sent
  * when off, so a node from before it still reads the service.
  */
-api_token?: boolean, };
+api_token?: boolean, 
+/**
+ * Its tunnel is public: anyone with the address reaches it, with no
+ * axe sign-in (`crate::tunnel::PUBLIC`). Changing it gives the service
+ * a new tunnel, with a new address. Not sent when off (private), so a
+ * node from before it still reads the service.
+ */
+tunnel_public?: boolean, };
 
 export type ServiceStatus = { 
 /**
@@ -656,7 +663,11 @@ bytes_in: number,
 /**
  * Bytes from the app to browsers, over the tunnel's life.
  */
-bytes_out: number, };
+bytes_out: number, 
+/**
+ * `private` or `public` ([`VISIBILITIES`]).
+ */
+visibility: string, };
 
 export type TunnelAccess = { 
 /**
@@ -671,7 +682,8 @@ last_at?: string, last_status?: number, };
 
 export type TunnelRequest = { at: string, method: string, path: string, status: number, bytes_in: number, bytes_out: number, duration_ms: number, 
 /**
- * How the browser got in: `owner` (the portal hand-off).
+ * How the browser got in: `owner` (the portal hand-off), or `public`
+ * (a public tunnel: no sign-in).
  */
 who: string, client_ip: string, websocket: boolean, };
 

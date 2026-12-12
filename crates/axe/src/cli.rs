@@ -2616,6 +2616,11 @@ enum ServiceCmd {
         #[arg(long, value_name = "PORT", conflicts_with = "cron",
             value_parser = clap::value_parser!(u16).range(1..))]
         tunnel: Option<u16>,
+        /// Make its tunnel public: anyone with the address reaches it, with
+        /// no axe sign-in [default: private]. Changing it gives the service
+        /// a new tunnel address
+        #[arg(long, requires = "tunnel")]
+        public: bool,
         /// Give the process its own API token (AXE_TOKEN) that acts as its
         /// owner bot, with only that bot's permissions; a bot's service
         /// only. Without it a service has no API token at all
@@ -2715,7 +2720,8 @@ fn format_service(s: &crate::service::Service) -> String {
     let owner = s.owner().unwrap_or_else(|| "-".into());
     let mut line = format!("{}\t{}\towner {owner}", s.summary(now), s.spec.command);
     if let Some(url) = &s.tunnel_url {
-        line.push_str(&format!("\ttunnel {url}"));
+        let public = if s.spec.tunnel_public { " public" } else { "" };
+        line.push_str(&format!("\ttunnel {url}{public}"));
     }
     if s.spec.api_token {
         line.push_str("\tapi-token");
@@ -2748,6 +2754,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             timeout,
             no_catch_up,
             tunnel,
+            public,
             api_token,
             label,
             unlabel,
@@ -2779,6 +2786,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 schedule,
                 tunnel,
                 api_token,
+                tunnel_public: public,
             };
             let owner = owner.or(bot.map(|b| format!("bot:{b}")));
             let default_owner = env_bot().map(|b| format!("bot:{b}"));
@@ -2850,7 +2858,8 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 None => println!("cwd\t{folder}"),
             }
             if let Some(url) = &s.tunnel_url {
-                println!("tunnel\t{url}");
+                let public = if s.spec.tunnel_public { " public" } else { "" };
+                println!("tunnel\t{url}{public}");
             }
             if !s.labels.is_empty() {
                 println!("labels\t{}", s.labels.join(","));
@@ -2908,6 +2917,10 @@ enum TunnelCmd {
         /// dev servers expect) or `preserve` (the tunnel's host)
         #[arg(long, value_parser = ["target", "preserve"])]
         host_header: Option<String>,
+        /// Public: anyone with the address reaches the app, with no axe
+        /// sign-in [default: private, only you after signing in]
+        #[arg(long)]
+        public: bool,
         #[arg(long)]
         json: bool,
     },
@@ -2940,13 +2953,15 @@ fn parse_tunnel_ttl(s: &str) -> std::result::Result<i64, String> {
     crate::bot::parse_duration(s).map_err(|e| format!("{e:#}"))
 }
 
-/// `id  state  owner  target  expires  name  url`, tab-separated.
+/// `id  state  visibility  owner  target  expires  name  url`,
+/// tab-separated.
 fn format_tunnel(t: &Value) -> String {
     let s = |k: &str| t[k].as_str().unwrap_or("-").to_string();
     format!(
-        "{}\t{}\t{}\t{}\texpires {}\t{}\t{}",
+        "{}\t{}\t{}\t{}\t{}\texpires {}\t{}\t{}",
         s("id"),
         s("state"),
+        t["visibility"].as_str().unwrap_or("private"),
         s("owner"),
         s("target"),
         s("expires_at"),
@@ -2989,6 +3004,7 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
             ttl,
             task,
             host_header,
+            public,
             json,
         } => {
             let bot = std::env::var("AXE_BOT").ok().filter(|b| !b.is_empty());
@@ -3005,6 +3021,7 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
                 owner,
                 ttl_seconds: ttl,
                 host_header,
+                visibility: public.then(|| crate::tunnel::PUBLIC.to_string()),
             };
             let t: Value = c.send("POST", "/api/tunnels", serde_json::to_value(new)?)?;
             if json {
@@ -3036,6 +3053,7 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
                 "id",
                 "url",
                 "state",
+                "visibility",
                 "name",
                 "owner",
                 "node",
