@@ -152,8 +152,9 @@ owned_work = "enforce"   # "audit" records only
 
 `[server] node_binding` is how the server treats a node that claims work
 bound to another node or names a node its key does not speak for
-([node binding](api.md#node-binding)): `"audit"` (default) lets it through
-and records an `iam_events` `would_deny` row; `"enforce"` refuses it.
+([node binding](api.md#node-binding)): `"enforce"` (default) refuses it;
+`"audit"` lets it through and records an `iam_events` `would_deny` row
+instead (the way back).
 
 ```toml
 [server]

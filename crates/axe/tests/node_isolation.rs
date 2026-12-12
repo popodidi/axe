@@ -42,8 +42,8 @@
 //!   credential, and run tokens record their node.
 //! - Test 8 (part): once a node is enrolled with a key, the legacy token
 //!   and an unbound node key no longer speak for it.
-//! - `[server] node_binding = "audit"` refuses nothing and records
-//!   `would_deny`.
+//! - `[server] node_binding = "enforce"` is the default; `"audit"` refuses
+//!   nothing and records `would_deny`.
 mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -1603,7 +1603,7 @@ fn a_node_key_speaks_only_for_its_node() {
     assert!(iam_rows(&srv, "deny").len() >= routes.len() + 4);
 }
 
-/// Audit mode (the default, and the revert): nothing is refused; each
+/// Audit mode (the revert): nothing is refused; each
 /// mismatch leaves a `would_deny` row.
 #[test]
 fn node_binding_audit_records_would_deny_and_refuses_nothing() {
@@ -1668,7 +1668,7 @@ fn node_binding_audit_records_would_deny_and_refuses_nothing() {
     );
 }
 
-/// A real node under `enforce`: it runs the work of a bot bound to it and
+/// A real node under the default `enforce`: it runs the work of a bot bound to it and
 /// the human's, never that of a bot bound to another node.
 #[test]
 fn a_real_node_claims_its_bound_work_only() {
@@ -1676,14 +1676,8 @@ fn a_real_node_claims_its_bound_work_only() {
     let base = dir.path().canonicalize().unwrap();
     let script = base.join("agent.sh");
     std::fs::write(&script, "exit 0\n").unwrap();
+    // No `[server] node_binding`: `enforce` is the default.
     let cfg = node_config(&base, &script);
-    let text = std::fs::read_to_string(&cfg).unwrap();
-    // `[server]` goes first: the node config's tables follow it.
-    std::fs::write(
-        &cfg,
-        format!("{text}\n[server]\nnode_binding = \"enforce\"\n"),
-    )
-    .unwrap();
     let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
