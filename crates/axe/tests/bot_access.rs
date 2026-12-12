@@ -1,6 +1,6 @@
 //! Bot access end to end (store doc harvis/docs/decisions/axe-chat-channel.md
 //! §3.2-§3.4, phase P2, task 3276): a real server and CLI, two bots with live
-//! runs and their own run tokens. Every bot is owner-only: bot B's wake,
+//! runs and their own run tokens. A bot added without `bot add` is owner-only: bot B's wake,
 //! Telegram send, stop and edit on bot A are 403 with `missing_perm` and
 //! `blocked_by`, each writing a `security_drop` on A; B cannot change
 //! bindings; `axe bot access allow a bot:b` is audited and unlocks B -> A at
@@ -304,6 +304,88 @@ fn a_task_run_acts_as_its_owner_bot() {
     );
     let audit = srv.ok(&["bot", "access", "audit-wakes"]);
     assert!(audit.contains("agent -> b: 2 wakes"), "{audit}");
+}
+
+/// `axe bot add` opens the new bot to every local bot with one binding on
+/// it, `group:local_bots` `bot.reach` on `bot:<name>` (store doc
+/// harvis/docs/decisions/axe-principal-isolation.md §3.1); `--owner-only`
+/// adds none and the bot stays unreachable by other bots, and denying
+/// `local_bots` later locks an open bot down again.
+#[test]
+fn bot_add_opens_a_bot_to_local_bots_unless_owner_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let add = |name: &str, extra: &[&str]| {
+        let f = dir.path().join(format!("{name}.json"));
+        std::fs::write(&f, json!({"name": name}).to_string()).unwrap();
+        let mut args = vec!["bot", "add", "--file", f.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        srv.ok(&args);
+    };
+    add("caller", &[]);
+    add("open", &[]);
+    add("shut", &["--owner-only"]);
+
+    // The bindings on `bot:<bot>` itself (the list also has the `*` ones).
+    let all = || {
+        srv.get("/api/iam/bindings")["bindings"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let reach = |bot: &str| -> Vec<Value> {
+        let on = format!("bot:{bot}");
+        all()
+            .into_iter()
+            .filter(|b| b["resource"] == on.as_str())
+            .collect()
+    };
+    let open = reach("open");
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!(open[0]["principal"], "group:local_bots");
+    assert_eq!(open[0]["grant_kind"], "perm");
+    assert_eq!(open[0]["grant"], "bot.reach");
+    assert_eq!(open[0]["resource"], "bot:open");
+    assert!(reach("shut").is_empty(), "{:?}", reach("shut"));
+    assert!(
+        all()
+            .iter()
+            .all(|b| b["principal"] != "group:local_bots" || b["resource"] != "*"),
+        "never a wildcard binding"
+    );
+    assert_eq!(srv.get("/api/bots/open/access")["policy"], "local_bots");
+    assert_eq!(srv.get("/api/bots/shut/access")["policy"], "owner_only");
+
+    // A live run of `caller` with its own token.
+    let c = axe::db::open(&srv.db).unwrap();
+    c.execute(
+        "INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
+         SELECT id, 'x', 'fresh', 'c', 'd', 'g', '2026-12-12T00:00:00Z' FROM bots WHERE name = 'caller'",
+        [],
+    )
+    .unwrap();
+    let t = axe::iam::mint_run(&c, c.last_insert_rowid(), None, axe::remote::epoch()).unwrap();
+    let (s, v) = call(&srv, "POST", "/api/bots/open/wakes", &t, Some(wake()));
+    assert_eq!(s, 201, "{v}");
+    let (s, v) = call(&srv, "POST", "/api/bots/shut/wakes", &t, Some(wake()));
+    assert_eq!(s, 403, "{v}");
+    assert_eq!(v["missing_perm"], "bot.reach", "{v}");
+    assert_eq!(v["policy"], "owner_only", "{v}");
+    // Reach is not control: the open bot's Telegram stays its own.
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/bots/open/tg/send",
+        &t,
+        Some(json!({"text": "hi"})),
+    );
+    assert_eq!(s, 403, "{v}");
+    assert_eq!(v["missing_perm"], "bot.control", "{v}");
+
+    srv.ok(&["bot", "access", "deny", "open", "local_bots"]);
+    assert_eq!(srv.get("/api/bots/open/access")["policy"], "owner_only");
+    let (s, v) = call(&srv, "POST", "/api/bots/open/wakes", &t, Some(wake()));
+    assert_eq!(s, 403, "{v}");
 }
 
 /// An owner decision a bot cites (`owner_ref`) must cite an inbound message

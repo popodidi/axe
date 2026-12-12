@@ -22,7 +22,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 
 | Command | What it does |
 |---|---|
-| `axe bot add --file bot.json` | Create a bot (the owner only; a bot gets 403): `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label) |
+| `axe bot add --file bot.json` (`--owner-only`) | Create a bot (the owner only; a bot gets 403): `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label). Other local bots may wake and message it (a `local_bots` binding on it) unless `--owner-only` |
 | `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later; `--context KEY` or `--tg [CHAT_ID]` for a context, default `background`, or the calling run's own context inside a run of the bot) |
 | `axe bot contexts NAME` | Its contexts: session, live run, queued wakes and last run of each |
 | `axe tg send --reply-to ID 'text'` / `axe chat send 'text'` | Talk on Telegram (`axe bot tg` is a deprecated alias for one release) or in [axe_chat](../guides/axe-chat.md); inside a run both default to the run's own chat; `--ref task:3089` adds a [typed ref](../guides/axe-chat.md#refs) (a link line on Telegram) |
@@ -42,7 +42,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot reset NAME` | Operator only: clear its agent sessions so the next runs start fresh |
 | `axe bot set NAME --max-concurrent-runs 2 --home-context telegram:42 --why …` | How many contexts may run at once (default 3), and the chat a background run messages you in |
 | `axe bot archive NAME` / `axe bot unarchive NAME` | Retire a bot you no longer use, keeping all its data (runs, messages, notes, board, declarations); also *Archive* in the portal's bot Settings. See [Archiving a bot](#archiving-a-bot) |
-| `axe bot access show NAME` / `axe bot access allow NAME bot:OTHER --why …` / `axe bot access deny NAME bot:OTHER` | Who may wake or message it: every bot is owner-only until the owner allows another bot (`local_bots`: all of them; `agent`: task runs). See [Bot access](../reference/api.md#bot-access) |
+| `axe bot access show NAME` / `axe bot access allow NAME bot:OTHER --why …` / `axe bot access deny NAME bot:OTHER` | Who may wake or message it: `local_bots` (every local bot, the `bot add` default), an allowlist of bots, or `owner_only` (`--owner-only`, or `deny NAME local_bots`); `agent` lets task runs in. See [Bot access](../reference/api.md#bot-access) |
 | `axe bot access audit-wakes --days 30` | The cross-bot wakes of the last 30 days, each with the `allow` that would keep it working |
 | `axe bot list --all` | Include archived bots (hidden by default) |
 | `axe bot list --label web --label ops --repo axe` | Only bots with every label (repeat `--label`) and, with `--repo`, working in that repo |

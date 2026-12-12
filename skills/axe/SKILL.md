@@ -217,10 +217,11 @@ Node task sessions have `AXE_ACTOR=agent`, `AXE_SESSION`, `AXE_TASK`,
 `AXE_WORKTREE`, and no `AXE_TASK`. Each run also gets its own `AXE_TOKEN`,
 which ends with the run: writes are recorded as the run's own actor (naming
 another is refused), and the node's routes and `axe token` are refused.
-Every bot is owner-only: a run may wake, message or control only its own
-bot (a task run: the bot that owns its task). A 403 naming `missing_perm`
-on another bot is that bot's policy, not a fault: ask the owner for
-`axe bot access allow <bot> <you>` instead of retrying. An `--owner-ref`
+A run controls only its own bot (a task run: the bot that owns its task).
+It may wake and message another bot that is open to local bots (the `axe
+bot add` default); an owner-only bot (`--owner-only`) takes neither. A 403
+naming `missing_perm` on another bot is that bot's policy, not a fault: ask
+the owner for `axe bot access allow <bot> <you>` instead of retrying. An `--owner-ref`
 must cite the owner's message id (`msg #873`). Approvals, login links,
 backups and `axe bot add` are the owner's alone: a run gets 403. A run
 whose own token cannot be minted does not start; services and `pre_check`

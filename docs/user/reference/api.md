@@ -49,10 +49,14 @@ does the session it opens.
 
 ### Bot access
 
-Every bot is owner-only: `roles/bot.default` holds `bot.self` (its own
-notes, board, schedules, subscriptions, inbox, Telegram and control) and
-`bot.read` (reads), but no `bot.reach` or `bot.control` on any other bot.
-On another bot, a wake (`POST /api/bots/<name>/wakes`) needs `bot.reach`
+`roles/bot.default` holds `bot.self` (its own notes, board, schedules,
+subscriptions, inbox, Telegram and control) and `bot.read` (reads), but no
+`bot.reach` or `bot.control` on any other bot. Bots reach each other
+through a per-bot binding instead: `axe bot add` grants `group:local_bots`
+`bot.reach` on `bot:<name>`, so every local bot may wake and message the
+new one; `axe bot add --owner-only` skips it, and `axe bot access deny
+<bot> local_bots` removes it later, leaving that bot owner-only (no binding
+on `*` that would open every bot at once). On another bot, a wake (`POST /api/bots/<name>/wakes`) needs `bot.reach`
 and everything else `bot.control` (`effective_perm` in
 `crates/axe-core/src/iam.rs`); a task run acts as the bot that owns its
 task, with that bot's bindings. Only that bot's own run token takes its inbox (`inbox --take`, the

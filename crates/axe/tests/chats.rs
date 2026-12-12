@@ -654,9 +654,16 @@ fn status(srv: &Server, method: &str, path: &str) -> u16 {
 }
 
 fn add_bot(srv: &Server, dir: &Path, name: &str) -> Value {
+    add_bot_with(srv, dir, name, &[])
+}
+
+/// `axe bot add` for `name` with `extra` arguments (`--owner-only`).
+fn add_bot_with(srv: &Server, dir: &Path, name: &str, extra: &[&str]) -> Value {
     let f = dir.join(format!("{name}.json"));
     std::fs::write(&f, json!({"name": name}).to_string()).unwrap();
-    srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
+    let mut args = vec!["bot", "add", "--file", f.to_str().unwrap()];
+    args.extend_from_slice(extra);
+    srv.ok(&args);
     srv.get(&format!("/api/bots/{name}"))
 }
 
@@ -1219,10 +1226,11 @@ fn say(srv: &Server, chat: i64, who: &str, text: &str, reply_to: Option<i64>) ->
     v
 }
 
-/// Flag off: the chat topic is 404 like the REST routes. Flag on: an owner
-/// group of two owner-only bots, or adding an owner-only bot to one, is a
-/// structured 403 naming the missing reach; once the owner lets them reach
-/// each other the group works. A non-member gets no socket.
+/// Flag off: the chat topic is 404 like the REST routes. Flag on: bots
+/// added the default way reach each other, so their group just works and a
+/// bot messages it; an owner group of two `--owner-only` bots, or adding one
+/// to a group, is a structured 403 naming the missing reach; once the owner
+/// lets them reach each other the group works. A non-member gets no socket.
 #[test]
 fn groups_need_mutual_reach_and_the_flag() {
     let dir = tempfile::tempdir().unwrap();
@@ -1231,8 +1239,20 @@ fn groups_need_mutual_reach_and_the_flag() {
     drop(off);
 
     let srv = start(dir.path(), CHAT_CONFIG);
-    for n in ["a", "b", "c"] {
+    for n in ["d", "e"] {
         add_bot(&srv, dir.path(), n);
+    }
+    let (s, g) = send(
+        &srv,
+        "POST",
+        "/api/chats",
+        json!({"with": ["bot:d", "bot:e"]}),
+    );
+    assert_eq!(s, 201, "default bots reach each other: {g}");
+    let de = g["id"].as_i64().unwrap();
+    say(&srv, de, "bot:d", "hi e", None);
+    for n in ["a", "b", "c"] {
+        add_bot_with(&srv, dir.path(), n, &["--owner-only"]);
     }
     let (s, v) = send(
         &srv,
