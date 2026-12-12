@@ -345,7 +345,13 @@ pub fn parse_output(fix: &crate::harness::VoiceFix, stdout: &str) -> Result<Fixe
             }
             Ok(Fixed {
                 text: result.trim().to_string(),
-                input_tokens: v["usage"]["input_tokens"].as_u64(),
+                // Cached prompt tokens are counted apart from `input_tokens`.
+                input_tokens: v["usage"]["input_tokens"].as_u64().map(|n| {
+                    n + ["cache_read_input_tokens", "cache_creation_input_tokens"]
+                        .iter()
+                        .filter_map(|k| v["usage"][k].as_u64())
+                        .sum::<u64>()
+                }),
                 output_tokens: v["usage"]["output_tokens"].as_u64(),
                 cost_usd: v["total_cost_usd"].as_f64(),
             })
@@ -481,10 +487,10 @@ mod tests {
             .voice_fix
             .as_ref()
             .unwrap();
-        let ok = r#"{"type":"result","is_error":false,"result":" Claude on the GCP VM \n","total_cost_usd":0.0001,"usage":{"input_tokens":400,"output_tokens":12}}"#;
+        let ok = r#"{"type":"result","is_error":false,"result":" Claude on the GCP VM \n","total_cost_usd":0.0001,"usage":{"input_tokens":400,"cache_read_input_tokens":20,"output_tokens":12}}"#;
         let f = parse_output(claude, ok).unwrap();
         assert_eq!(f.text, "Claude on the GCP VM");
-        assert_eq!(f.output_tokens, Some(12));
+        assert_eq!((f.input_tokens, f.output_tokens), (Some(420), Some(12)));
         assert_eq!(f.cost_usd, Some(0.0001));
         let err = r#"{"type":"result","is_error":true,"result":"Not logged in"}"#;
         assert!(format!("{:#}", parse_output(claude, err).unwrap_err()).contains("Not logged in"));
