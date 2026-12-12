@@ -197,10 +197,11 @@ pub const THREADS: [&str; 10] = [
 /// `remote::operation`): the op name when it is one of these, else `other`.
 pub fn op_label(op: &str) -> &'static str {
     // Every op `remote::operation` answers.
-    const OPS: [&str; 27] = [
+    const OPS: [&str; 28] = [
         "bot_ready",
         "bot_control",
         "bot_queued_voices",
+        "bot_voice_context",
         "bot_claim",
         "bot_started",
         "bot_transcript",

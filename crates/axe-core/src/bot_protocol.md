@@ -235,7 +235,9 @@ per run after this file (`bot::messaging_section`). -->
   than a word get one row each: `--buttons "A: raise timeout=a;B: close=b"`. Download an attachment with
   `axe bot tg file <id>`; read the conversation with `axe bot tg log`.
 - A voice message arrives as `[voice message, auto-transcribed, may contain
-  errors] <text>`: a local machine transcript, not the owner's typed words.
+  errors] <text>`: a local machine transcript, not the owner's typed words
+  (`auto-transcribed and corrected` when a correction run already fixed
+  likely mis-heard terms).
   Read past obvious slips; when a name, number or decision hinges on an
   unclear word, ask before acting. `[voice message, transcription failed:
   ...]` means only the audio exists (`axe bot tg file <id>`). The server

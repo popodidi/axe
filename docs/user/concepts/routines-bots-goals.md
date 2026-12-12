@@ -29,7 +29,13 @@ code gains no branches for them.
   (`transcribe.rs`; always on). The
   server replies "Transcribing…" to the voice message at once and edits that
   reply into the transcript, or a failure line, when the node stores it
-  (`telegram.rs` `voice_acks`).
+  (`telegram.rs` `voice_acks`). An `axe_chat` message with an audio
+  attachment takes the same path, keyed on the wake (`voice.rs`). With
+  `[experimental] voice_fix` on, a short run on the bot's own runtime then
+  corrects the transcript with the bot's glossary, and the bot and the reply
+  get only the corrected text, marked `[voice message, auto-transcribed and
+  corrected, may contain errors]` (`voice_fix.rs`;
+  [Voice notes](../primitives/bot.md#voice-notes)).
   Design: [docs/design/bots.md](../../../docs/design/bots.md).
 - **Services** (`axe service`, `service.rs`, `dispatch/services.rs`) are
   long-running processes the node runs: a name unique on the server, an

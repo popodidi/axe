@@ -1435,6 +1435,11 @@ impl Dispatcher {
             Some(g) => axe_core::info!("axe node: resource admission {}", g.summary()),
             None => axe_core::info!("axe node: resource admission off (no [resources])"),
         }
+        if self.cfg.experimental.voice_fix {
+            axe_core::info!(
+                "axe node: voice correction on ([experimental] voice_fix): voice notes are corrected on the bot's runtime"
+            );
+        }
         let poll = Duration::from_secs(self.cfg.poll_seconds);
         let mut next_poll = Instant::now();
         let mut next_bot_poll = Instant::now();

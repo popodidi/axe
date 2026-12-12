@@ -290,6 +290,17 @@ for (const [theme, width] of [
       why: "edited in the portal",
     });
 
+    // The voice glossary (task 3329): stored on the bot, saved with a PATCH.
+    const glossary = pane.getByRole("region", { name: "Voice glossary" });
+    await expect(glossary).toContainText("experimental voice correction");
+    await expect(glossary.getByRole("button", { name: "Save" })).toBeDisabled();
+    await glossary.getByLabel("Terms and names").fill("DeepSeek, SQLite");
+    await glossary.getByRole("button", { name: "Save" }).click();
+    await expect(glossary.getByRole("status")).toContainText("Saved the glossary");
+    expect(
+      calls.filter((c) => c.method === "PATCH" && c.path === "/api/bots/scratch").at(-1)?.body,
+    ).toEqual({ glossary: "DeepSeek, SQLite", why: "edited in the portal" });
+
     // Settings → Owner: the paired identity and Reset owner.
     await openView(page, "Settings");
     await expect(page).toHaveURL(/\/settings(\?|$)/);

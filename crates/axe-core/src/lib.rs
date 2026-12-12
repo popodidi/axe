@@ -67,6 +67,7 @@ pub mod tunnel_wire;
 pub mod url;
 pub mod usage;
 pub mod version;
+pub mod voice;
 
 /// Who hears task events: storage writes them (`db::write_event`) and passes
 /// each to this sink in the same transaction; subscriptions turn them into

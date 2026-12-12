@@ -1,5 +1,6 @@
 /* Bot pane Settings tab: the Telegram card (connect, pairing link and QR,
-   options, actions), the runtime form and the archive card. */
+   options, actions), the runtime form, the voice glossary and the archive
+   card. */
 .card {
   gap: var(--space-snug);
 }
@@ -115,4 +116,23 @@
 .link {
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
+}
+
+/* A multi-line field (the voice glossary; new bot's identity), drawn like
+   the shared input. */
+.text {
+  font-family: var(--font-body);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  color: var(--text-primary);
+  background: var(--card-bg);
+  border: var(--border-control);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  min-width: 0;
+  resize: vertical;
+}
+
+.text::placeholder {
+  color: var(--text-tertiary);
 }

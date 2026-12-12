@@ -195,6 +195,31 @@ pub struct Harness {
     /// inside its own process, named by `{hook_plugin}`
     /// ([`crate::bot::hook_plugin`]).
     pub hook_plugin: HookPlugin,
+    /// The built-in voice correction run (`voice.rs`) of a bot on this
+    /// harness; `None`: no verified small model yet, the raw transcript.
+    pub voice_fix: Option<VoiceFix>,
+}
+
+/// A harness's voice correction run: model, effort and the command, with
+/// `{model}`, `{effort}`, `{system}` (the rules and glossary), `{input}`
+/// (context and transcript) and `{prompt}` (both, for a CLI with no
+/// system-prompt flag). The first word stands for the runtime's CLI
+/// program. No tools, no session, no hooks.
+#[derive(Debug)]
+pub struct VoiceFix {
+    pub model: &'static str,
+    pub effort: &'static str,
+    pub args: &'static [&'static str],
+    pub output: FixOutput,
+}
+
+/// How a correction run prints its answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixOutput {
+    /// `--output-format json`: one result object.
+    ClaudeJson,
+    /// `exec --json`: JSON lines, the answer an `agent_message` item.
+    CodexJsonl,
 }
 
 /// An in-process inbox hook adapter ([`Harness::hook_plugin`]): it calls
@@ -443,6 +468,31 @@ pub const HARNESSES: &[Harness] = &[
         home_own: &[],
         bot_agent_file: None,
         hook_plugin: HookPlugin::None,
+        // Model ID from the Claude model table; flags from `claude --help`
+        // (2.1.332). `--safe-mode`: no CLAUDE.md, hooks, plugins or MCP
+        // servers from the login's shared settings.
+        voice_fix: Some(VoiceFix {
+            model: "claude-haiku-5-5",
+            effort: "low",
+            args: &[
+                "claude",
+                "-p",
+                "--model",
+                "{model}",
+                "--effort",
+                "{effort}",
+                "--tools",
+                "",
+                "--safe-mode",
+                "--no-session-persistence",
+                "--output-format",
+                "json",
+                "--system-prompt",
+                "{system}",
+                "{input}",
+            ],
+            output: FixOutput::ClaudeJson,
+        }),
     },
     Harness {
         name: "codex",
@@ -524,6 +574,28 @@ pub const HARNESSES: &[Harness] = &[
         home_own: &[],
         bot_agent_file: None,
         hook_plugin: HookPlugin::None,
+        // `gpt-6-luna` ("Fast and affordable model for easier tasks", takes
+        // `low`) from Codex 0.173.0's model list; `codex exec` has no
+        // system-prompt flag, so the rules lead the prompt.
+        voice_fix: Some(VoiceFix {
+            model: "gpt-6-luna",
+            effort: "low",
+            args: &[
+                "codex",
+                "exec",
+                "--json",
+                "--ephemeral",
+                "--sandbox",
+                "read-only",
+                "--skip-git-repo-check",
+                "-m",
+                "{model}",
+                "-c",
+                "model_reasoning_effort=\"{effort}\"",
+                "{prompt}",
+            ],
+            output: FixOutput::CodexJsonl,
+        }),
     },
     // Antigravity CLI (`agy`), verified on 1.5.22 (installed from Google's
     // manifest, https://antigravity.google/docs/getting-started?tab=cli; not
@@ -638,6 +710,7 @@ pub const HARNESSES: &[Harness] = &[
         home_own: &[".gemini", ".config/antigravity"],
         bot_agent_file: Some(".gemini/config/agents/{bot_agent}/agent.md"),
         hook_plugin: HookPlugin::Antigravity,
+        voice_fix: None,
     },
     // OpenCode 2.x (`@opencode/cli`), verified on 2.4.3 in a scratch home
     // against a local provider mock (store doc
@@ -723,6 +796,7 @@ pub const HARNESSES: &[Harness] = &[
         home_own: &[],
         bot_agent_file: None,
         hook_plugin: HookPlugin::OpenCode,
+        voice_fix: None,
     },
     // Pi (`@earendil-works/pi-coding-agent`), verified on 1.7.0 in a scratch
     // home against a local provider mock (store doc
@@ -801,6 +875,7 @@ pub const HARNESSES: &[Harness] = &[
         home_own: &[],
         bot_agent_file: None,
         hook_plugin: HookPlugin::Pi,
+        voice_fix: None,
     },
 ];
 
@@ -892,6 +967,7 @@ const TEST_HARNESSES: &[Harness] = &[Harness {
     home_own: &[],
     bot_agent_file: None,
     hook_plugin: HookPlugin::None,
+    voice_fix: None,
 }];
 
 /// The harness whose CLI binary is `bin` (a file name).

@@ -1995,6 +1995,250 @@ fn a_voice_message_during_a_run_is_transcribed_and_taken_by_a_hook() {
     assert_eq!(via, "hook");
 }
 
+/// With `[experimental] voice_fix` on (task 3329), the node corrects a
+/// voice note's transcript in a one-off run of the bot's own runtime (here a
+/// fake Claude Code CLI) with the harness's built-in model and effort and
+/// the bot's glossary: the bot's prompt and the Telegram ack show only the
+/// corrected text, and the raw one stays in the message's flags.
+#[cfg(target_os = "linux")]
+#[test]
+fn voice_fix_on_corrects_the_transcript_on_the_bots_runtime() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    // One `claude` for both: the correction run (`--no-session-persistence`)
+    // keeps its arguments and answers; the bot run keeps its prompt.
+    let claude = bin.join("claude");
+    std::fs::write(
+        &claude,
+        r#"#!/bin/sh
+case " $* " in *" --no-session-persistence "*)
+  for a; do printf '%s\n' "$a"; done > "$VOICE_OUT/fix-args"
+  echo '{"type":"result","is_error":false,"result":"ship it on Friday with Claude","total_cost_usd":0,"usage":{"input_tokens":300,"output_tokens":8}}'
+  exit 0;;
+esac
+for a; do p="$a"; done
+printf '%s' "$p" > "$VOICE_OUT/prompt-$AXE_BOT_RUN"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let extra = format!(
+        "\n[agents.fakeclaude]\ncmd = [{:?}, \"{{prompt}}\"]\nsession = \"preset\"\nbot_args = []\n\n[experimental]\nvoice_fix = true\n",
+        claude.display().to_string()
+    );
+    let rig = Rig::with(&extra);
+    rig.srv().ok(&[
+        "bot",
+        "set",
+        "cos",
+        "--agent",
+        "fakeclaude",
+        "--why",
+        "test",
+    ]);
+    let gl = rig.dir.path().join("glossary.md");
+    std::fs::write(
+        &gl,
+        "Friday
+Claude
+",
+    )
+    .unwrap();
+    rig.srv().ok(&[
+        "bot",
+        "set",
+        "cos",
+        "--glossary-file",
+        gl.to_str().unwrap(),
+        "--why",
+        "test",
+    ]);
+    assert!(rig.srv().ok(&["bot", "show", "cos"]).contains(
+        "# Glossary (voice correction)
+
+Friday
+Claude"
+    ));
+    let out = rig.dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let cache = rig.dir.path().join("cache");
+    fake_stt(&cache);
+    let ogg = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/voice/en-fleurs.ogg"),
+    )
+    .unwrap();
+    rig.stub.state.lock().unwrap().files.insert(
+        "v1".into(),
+        ("voice/file_1.oga".into(), ogg.len() as u64, ogg.clone()),
+    );
+    rig.db()
+        .execute(
+            "DELETE FROM bot_wakes WHERE run_id IS NULL AND message_ref IS NULL",
+            [],
+        )
+        .unwrap();
+    rig.stub.push(text_msg(89, 93, OWNER, OWNER, "release day"));
+    rig.stub.push(
+        json!({"update_id": 90, "message": {"message_id": 95, "date": 0, "from": user(OWNER),
+        "chat": {"id": OWNER, "type": "private"},
+        "voice": {"file_id": "v1", "file_unique_id": "u", "duration": 7,
+            "mime_type": "audio/ogg", "file_size": ogg.len()}}}),
+    );
+    rig.stub.wait_confirmed(90);
+    rig.db()
+        .execute("UPDATE bot_wakes SET due_at='2026-01-01T00:00:00Z'", [])
+        .unwrap();
+    let o = rig
+        .srv()
+        .dispatcher(
+            &["--once"],
+            &[
+                ("VOICE_OUT", out.to_str().unwrap()),
+                ("XDG_CACHE_HOME", cache.to_str().unwrap()),
+            ],
+        )
+        .wait();
+    assert!(o.status.success(), "{o:?}");
+    let log = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        log.contains("axe node: voice correction on ([experimental] voice_fix)"),
+        "{log}"
+    );
+    assert!(log.contains("then correcting"), "{log}");
+    assert!(log.contains("corrected by claude-haiku-5-5 low"), "{log}");
+
+    // The correction ran with the harness default, no tools, no session,
+    // and the bot's glossary and the message before the note.
+    let args = std::fs::read_to_string(out.join("fix-args")).unwrap();
+    let lines: Vec<&str> = args.lines().collect();
+    let after = |flag: &str| lines[lines.iter().position(|l| *l == flag).unwrap() + 1];
+    assert_eq!(after("--model"), "claude-haiku-5-5");
+    assert_eq!(after("--effort"), "low");
+    assert_eq!(after("--tools"), "");
+    assert!(
+        args.contains("This bot's glossary:\nFriday\nClaude"),
+        "{args}"
+    );
+    assert!(args.contains("- release day"), "{args}");
+
+    // The bot's prompt carries only the corrected text.
+    let prompt = std::fs::read_to_string(out.join("prompt-1")).unwrap();
+    assert!(
+        prompt.contains(
+            "[voice message, auto-transcribed and corrected, may contain errors] ship it on Friday with Claude"
+        ),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("ship it on friday"), "{prompt}");
+    let f: String = rig
+        .db()
+        .query_row(
+            "SELECT flags FROM bot_messages WHERE kind='voice'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let t = serde_json::from_str::<Value>(&f).unwrap()["transcript"].clone();
+    assert_eq!(t["text"], "ship it on friday", "raw kept");
+    assert_eq!(t["corrected"], "ship it on Friday with Claude");
+    assert_eq!(t["correction"]["model"], "claude-haiku-5-5");
+    assert_eq!(t["correction"]["runtime"], "fakeclaude");
+    // The channel-independent audio route serves the note by its wake...
+    let wake: i64 = rig
+        .db()
+        .query_row(
+            "SELECT w.id FROM bot_wakes w JOIN bot_messages m ON m.id=w.message_ref
+             WHERE m.kind='voice'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let get = |path: &str| -> Vec<u8> {
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(
+            &mut rig.srv().request(path).call().unwrap().into_reader(),
+            &mut b,
+        )
+        .unwrap();
+        b
+    };
+    assert_eq!(get(&format!("/api/bots/cos/wakes/{wake}/voice")), ogg);
+    // ...and an axe_chat audio attachment from the blob store the same way.
+    let clip = rig.dir.path().join("clip.ogg");
+    std::fs::write(&clip, &ogg).unwrap();
+    let sha = rig.srv().ok(&["blob", "add", clip.to_str().unwrap()]);
+    let sha = sha.lines().next().unwrap().trim().to_string();
+    let mut conn = rig.db();
+    let ch = axe::messaging::create(
+        &mut conn,
+        &axe::messaging::NoopSink,
+        "owner",
+        &axe::messaging::NewChat {
+            title: None,
+            with: vec!["bot:cos".into()],
+            bot_wake: None,
+        },
+        1_800_000_000,
+    )
+    .unwrap();
+    let posted = axe::messaging::post(
+        &mut conn,
+        &axe::messaging::NoopSink,
+        "owner",
+        ch.id,
+        &axe::messaging::Post {
+            attachments: vec![axe::messaging::Attachment {
+                sha256: sha,
+                name: "clip.ogg".into(),
+                mime: Some("audio/ogg".into()),
+                size: None,
+            }],
+            ..Default::default()
+        },
+        1_800_000_000_000,
+    )
+    .unwrap();
+    let chat_wake: i64 = conn
+        .query_row(
+            "SELECT id FROM bot_wakes WHERE chat_message_ref=?1",
+            [posted.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(get(&format!("/api/bots/cos/wakes/{chat_wake}/voice")), ogg);
+    // A wake that is not voice is a 404.
+    let text_wake: i64 = rig
+        .db()
+        .query_row(
+            "SELECT w.id FROM bot_wakes w JOIN bot_messages m ON m.id=w.message_ref
+             WHERE m.kind='text' AND m.direction='in'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let e = rig
+        .srv()
+        .request(&format!("/api/bots/cos/wakes/{text_wake}/voice"))
+        .call()
+        .unwrap_err();
+    assert!(matches!(e, ureq::Error::Status(404, _)), "{e:?}");
+
+    // The ack shows only the corrected text.
+    wait_for("the ack edit", 10, || {
+        rig.stub
+            .calls("editMessageText")
+            .iter()
+            .any(|c| c.params["text"] == "Transcript: ship it on Friday with Claude")
+    });
+    assert!(!rig
+        .stub
+        .calls("editMessageText")
+        .iter()
+        .any(|c| c.params["text"] == "Transcript: ship it on friday"));
+}
+
 /// Live bot runs in the store.
 fn store_live_runs(rig: &Rig) -> i64 {
     rig.db()
@@ -2121,6 +2365,10 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
     assert!(o.status.success(), "{o:?}");
     let log = String::from_utf8_lossy(&o.stderr);
     assert!(log.contains("transcribing voice message(s)"), "{log}");
+    assert!(
+        !log.contains("voice correction on") && !log.contains("then correcting"),
+        "{log}"
+    );
 
     let prompt = std::fs::read_to_string(out.join("prompt-1")).unwrap();
     let line = |id: i64| {
@@ -2187,6 +2435,11 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
     };
     let t = &flags(ids[0])["transcript"];
     assert_eq!(t["text"], "ship it on friday");
+    // `[experimental] voice_fix` off: no correction run, as before it.
+    assert!(
+        t.get("corrected").is_none() && t.get("correction").is_none(),
+        "{t}"
+    );
     assert_eq!(t["lang"], "en");
     assert_eq!(t["engine"], "sensevoice-small-int8-2024-07-17");
     assert!(
