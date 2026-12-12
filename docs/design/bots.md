@@ -38,7 +38,7 @@ routines. Nothing in code or in the dashboard is specific to one kind of bot.
 
 | Concept | Meaning |
 |---|---|
-| bot | Name, labels, repos, agent, identity, conduct, notes, active or paused, and its stored session |
+| bot | Name, labels, repos, agent, identity, conduct, notes, voice glossary, active or paused, and its stored session |
 | wake | A queued reason to run (self or owner wake, message, button, schedule, subscription batch), with a due time |
 | bot run | One spawned agent process. A bot has at most one live run, so wakes are serialized |
 | bot event | Append-only audit: identity, conduct and notes diffs, lifecycle, renames, run start and end, security drops |
@@ -174,7 +174,8 @@ history moves to a per-bot store doc, `bots/<home>/notes-archive.md`
   message until it has a transcript; the node transcribes the voice messages
   queued for its live runs on arrival (`bot::queued_voices`,
   `Dispatcher::poll_queued_voices`, one worker at a time, still on the node:
-  owner press #7581), so they reach the run mid-run too.
+  owner press #7581), so they reach the run mid-run too ([Voice
+  input](#voice-input)).
 - **Fallback for any agent.** Wakes still undelivered when a run exits make
   the bot ready again at once, and the next run resumes the same session.
 - **Owner interrupt.** Telegram `/cancel` (`/stop` still works) kills the live
@@ -218,6 +219,37 @@ labels; `axe label rename` renames one); a label or all row hears service and
 routine events its wake list names. An escalated task's card goes to its
 owner bot, else to every bot following it by label, all or watch, else to
 the owner directly; a bot's home project no longer routes it.
+
+### Voice input
+
+One path serves voice input on every channel, keyed on the wake
+(store doc `harvis/docs/decisions/axe-stt-options.md` rev 4, task 3329;
+`crates/axe-core/src/voice.rs`). A wake is voice when its Telegram message
+is `kind = 'voice'` or its `axe_chat` message has an `audio/*` attachment
+(`voice::is_voice`, no new message kind). The node fetches the audio with
+`GET /api/bots/<bot>/wakes/<wake>/voice` (a Telegram file through the
+gateway, or the blob), transcribes it locally (`transcribe.rs`), and stores
+the transcript on the source row with `voice::set_transcript` (op
+`bot_transcript` with `wake`; an older node's `message` still resolves to its
+wake). The prompt line (`transcribe::prompt_text`) is the same for every
+channel; only the display differs: the Telegram ack edit, and the stored
+chat row for `axe_chat`.
+
+With `[experimental] voice_fix` on the node, a one-off correction run
+follows the transcription (`crates/axe-node/src/voice_fix.rs`). It runs on
+the bot's current runtime (the one its run was picked for, so it swaps with
+the bot), with the harness's built-in model and effort
+(`harness::Harness::voice_fix`: Claude Code `claude-haiku-5-5` low, Codex
+`gpt-6-luna` low, the others none and so raw), no tools, no session and no
+hooks. It gets the built-in minimal-edit rules, the product glossary, the two
+messages before the note (op `bot_voice_context`) and the bot's glossary
+(`bots.glossary`, schema v43: stored on the bot row, so it survives runtime
+swaps, sessions and renames). The result keeps the raw text in
+`flags.transcript.text` and adds `corrected` and `correction` (model,
+runtime, time, tokens, cost, or the error); the prompt and the ack show only
+the corrected text, marked `[voice message, auto-transcribed and corrected,
+may contain errors]`. Any failure, an answer that is no minimal edit
+(`voice::accept`), or a run past 15 s keeps the raw transcript.
 
 ## Telegram and security
 

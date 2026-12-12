@@ -274,6 +274,17 @@ the CLI's own two minutes of retries) an unavailable provider
 are pruned by retention like Claude's transcripts
 (`retention::scan_antigravity`).
 
+**Voice correction.** With `[experimental] voice_fix` on the node, a bot's
+voice note is corrected in a one-off run on the runtime its run was picked
+for (primary, or backup while the primary is unhealthy), with the harness's
+built-in model and effort, not a rule's: Claude Code `claude-haiku-5-5` low,
+Codex `gpt-6-luna` low, none for Antigravity, OpenCode and Pi (raw
+transcript). It uses the runtime's login (`Runtime::env`), no tools and no
+session (`Harness::voice_fix`, `crates/axe-node/src/voice_fix.rs`). A login
+or provider row that does not serve that model fails the run, and the bot
+gets the raw transcript; `flags.transcript.correction.error` says why. See
+[Voice notes](../primitives/bot.md#voice-notes).
+
 **Picking by provider.** A rule's model may name its provider:
 `axe rule add --default --use claude-code:deepseek/deepseek-flash:high` (a
 provider-table id, then the model; `rule.rs`, `Use::fits`). Such an entry

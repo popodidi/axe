@@ -1120,6 +1120,7 @@ fn body_limit(method: &str, path: &[String], authorized: bool) -> usize {
 /// cards), blobs and docs need the token, unlike other reads.
 fn private_read(path: &[String]) -> bool {
     (path.len() >= 4 && path[0] == "api" && path[1] == "bots" && path[3] == "tg")
+        || is_wake_voice(path)
         // A service's log is its program's own output.
         || (path.len() == 6
             && path[0] == "api"
@@ -2112,6 +2113,9 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
     if read && req.path.len() >= 6 && private_read(&req.path) && req.path[4] == "file" {
         return tg_file(st, w, req, &observe);
     }
+    if read && is_wake_voice(&req.path) {
+        return wake_voice(st, w, req, &observe);
+    }
     if read && req.path == ["api", "docs", "file"] && req.query("download").is_some() {
         return doc_download(st, w, req, &observe);
     }
@@ -2732,6 +2736,72 @@ fn tg_file(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) ->
                 None,
                 &format!("X-Axe-File-Name: {}\r\n", channel::pct_encode(&name)),
             )?;
+            let len = bytes.len() as u64;
+            w.tail(Tail::new(Box::new(std::io::Cursor::new(bytes)), 0, len));
+            Ok(w.flush()?)
+        }
+        Err(e) => {
+            let r = error_response(&e);
+            observe(r.status);
+            Ok(write_response(w, &r, None)?)
+        }
+    }
+}
+
+/// `GET /api/bots/<bot>/wakes/<wake>/voice`.
+fn is_wake_voice(path: &[String]) -> bool {
+    path.len() == 6
+        && path[0] == "api"
+        && path[1] == "bots"
+        && path[3] == "wakes"
+        && path[5] == "voice"
+}
+
+/// `GET /api/bots/<bot>/wakes/<wake>/voice`: streams a voice input's audio
+/// whatever its channel (`voice::audio`): a Telegram voice note through the
+/// gateway (as `tg/file`), an `axe_chat` audio attachment from the blob
+/// store. Nothing is stored.
+fn wake_voice(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
+    let result = (|| -> Result<(String, Vec<u8>)> {
+        let wake = task_id(&req.path[4])?;
+        let audio = reading(|| axe_core::voice::audio(&st.conn(), &req.path[2], wake))
+            .map_err(|e| HttpError(404, format!("{e:#}")))?;
+        match audio {
+            axe_core::voice::Audio::Telegram { message } => {
+                let gw = st
+                    .telegram
+                    .as_ref()
+                    .ok_or_else(|| HttpError(409, "telegram is not configured".into()))?;
+                let (_, mime, bytes) = gw.file(st, &req.path[2], message, None)?;
+                Ok((mime, bytes))
+            }
+            axe_core::voice::Audio::Blob { sha256, mime } => {
+                let (_, mut r) = st
+                    .blobs
+                    .open_blob(&sha256)?
+                    .ok_or_else(|| HttpError(404, format!("blob {sha256} is gone")))?;
+                let mut bytes = Vec::new();
+                std::io::Read::take(&mut r, axe_core::transcribe::MAX_AUDIO_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)?;
+                if bytes.len() > axe_core::transcribe::MAX_AUDIO_BYTES {
+                    return Err(HttpError(413, "the audio is too large".into()).into());
+                }
+                Ok((mime, bytes))
+            }
+        }
+    })();
+    match result {
+        Ok((mime, bytes)) => {
+            observe(200);
+            let mime = if mime
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "/+.-".contains(c))
+            {
+                mime
+            } else {
+                "application/octet-stream".into()
+            };
+            write_head(w, 200, &mime, Some(bytes.len()), None, "")?;
             let len = bytes.len() as u64;
             w.tail(Tail::new(Box::new(std::io::Cursor::new(bytes)), 0, len));
             Ok(w.flush()?)

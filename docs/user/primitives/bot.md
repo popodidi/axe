@@ -37,6 +37,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot notes append --bot NAME --text T` | Add lines to the end of its notebook without a revision (`--file F`) |
 | `axe bot notes archive --bot NAME --file F` | Append done history to its notes archive, the store doc `bots/NAME/notes-archive.md` |
 | `axe bot set NAME …` | Change identity, conduct, repos, labels (`--label`, `--unlabel`), runtime or session rotation (with `--why`) |
+| `axe bot set NAME --glossary-file glossary.md --why …` | Its voice glossary: terms and names its voice notes are corrected with when [voice correction](#voice-notes) is on (`-` reads stdin, an empty file clears it; 4 KiB cap); also the portal's bot **Settings > Voice glossary** |
 | `axe bot pause` / `resume` / `stop` | Control its runs (Telegram `/cancel` aborts the live run and keeps queued messages; an automatic pause alert has a *Resume* button; a bot pauses after 3 failed runs in a row, and when all 3 failed with the same CLI error the alert quotes that error in plain words instead of pointing at `axe bot log`) |
 | `axe bot stop NAME --context telegram:42` / `axe bot reset NAME --tg` | Stop one context's live run, or forget one context's session (default `--all`: every context) |
 | `axe bot reset NAME` | Operator only: clear its agent sessions so the next runs start fresh |
@@ -200,6 +201,39 @@ learns the server's side when it registers, and the bot's Telegram channel on
 each run's claim. The system prompt ends the protocol with an environment
 line, `Portal links: on (<portal URL>)` or `Portal links: off (no domain)`;
 a task's `AGENTS.md` carries the same line.
+
+## Voice notes
+
+A Telegram voice note, or an [axe_chat](../guides/axe-chat.md) message with
+an audio attachment, reaches the bot as a local transcript marked
+`[voice message, auto-transcribed, may contain errors]`; the audio stays the
+message's attachment. On Telegram the server replies "Transcribing…" at once
+and edits that reply into the transcript.
+
+Voice correction is experimental and off by default. With
+`[experimental] voice_fix = true` in the node config (see
+[Config](../reference/config.md)), the node fixes likely mis-heard words
+(product terms, names) in a short extra run on the bot's own runtime before
+the bot sees the note, so it follows the bot when you change its runtime:
+
+| Bot's runtime | Model and effort |
+|---|---|
+| Claude Code | `claude-haiku-5-5`, low |
+| Codex | `gpt-6-luna`, low |
+| Antigravity, OpenCode, Pi | none: the raw transcript |
+
+The run has no tools and no session; it gets built-in rules (fix only
+mis-recognized words, keep everything else), a built-in product glossary,
+the two messages before the note, and the bot's own glossary
+(`axe bot set NAME --glossary-file`). The glossary is stored on the bot, so
+it stays across runtime changes, new sessions and renames. A corrected note
+is marked `[voice message, auto-transcribed and corrected, may contain
+errors]` and the Telegram reply shows only the corrected text; the raw text
+stays in the message's `flags.transcript.text`, next to `corrected` and
+`correction` (model, runtime, time, tokens, or why it failed). If the run
+fails, its answer is not a minimal edit, or it takes longer than 15 s, the
+bot gets the raw transcript, as with the flag off. The run is counted
+against the runtime's quota like any other call; it is not listed in Runs.
 
 ## Example
 

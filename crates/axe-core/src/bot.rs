@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS bots (
  failures INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  repos TEXT, retro TEXT, backup TEXT, labels TEXT NOT NULL DEFAULT '[]',
  max_concurrent_runs INTEGER NOT NULL DEFAULT 3, notes_rev INTEGER NOT NULL DEFAULT 0,
- home_context TEXT
+ home_context TEXT, glossary TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS bot_messages (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -96,6 +96,9 @@ CREATE INDEX IF NOT EXISTS bot_messages_bot ON bot_messages(bot_id, id);
 
 pub const IDENTITY_CAP: usize = 16 * 1024;
 pub const CONDUCT_CAP: usize = 16 * 1024;
+/// The glossary goes into every voice correction run (`voice.rs`), so it
+/// stays short: names and terms, not prose.
+pub const GLOSSARY_CAP: usize = 4 * 1024;
 /// Notes are working memory a fresh session reads first (inline in its
 /// prompt by default, [`Rotation::inline_notes`]): open threads and
 /// judgment. Done history goes to the archive ([`notes_archive_path`]).
@@ -301,6 +304,12 @@ pub struct Bot {
     pub identity: String,
     pub conduct: String,
     pub notes: String,
+    /// Terms and names its voice inputs are corrected with (`voice.rs`,
+    /// `[experimental] voice_fix`); stored on the bot row (v43), so it
+    /// survives runtime swaps, new sessions, renames and channels. Empty
+    /// from servers before v43.
+    #[serde(default)]
+    pub glossary: String,
     /// Retired and unused. Still served because older CLIs and dispatchers
     /// require the field when they parse a bot.
     pub heartbeat_seconds: i64,
@@ -425,6 +434,7 @@ impl Bot {
             identity: r.get("identity")?,
             conduct: r.get("conduct")?,
             notes: r.get("notes")?,
+            glossary: r.get("glossary")?,
             heartbeat_seconds: r.get("heartbeat_seconds")?,
             nudge_after_seconds: r.get("nudge_after_seconds")?,
             attention: state == "paused" && failures >= FAILURES_PAUSE,
@@ -903,6 +913,9 @@ pub fn rename(
 pub struct Edit {
     pub identity: Option<String>,
     pub conduct: Option<String>,
+    /// Replaces the voice glossary ([`Bot::glossary`]); empty clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glossary: Option<String>,
     /// Retired: see [`refuse_heartbeat`].
     pub heartbeat: Option<String>,
     pub nudge_after: Option<String>,
@@ -1122,6 +1135,7 @@ pub fn edit(
     for (field, new, old, cap) in [
         ("identity", &e.identity, &b.identity, IDENTITY_CAP),
         ("conduct", &e.conduct, &b.conduct, CONDUCT_CAP),
+        ("glossary", &e.glossary, &b.glossary, GLOSSARY_CAP),
     ] {
         let Some(new) = new.as_ref().filter(|n| *n != old) else {
             continue;
@@ -2545,28 +2559,20 @@ pub fn run_owned(conn: &Connection, run: i64, dispatcher: &str, generation: &str
     )?)
 }
 
-/// Stores the transcript of voice message `msg` (`transcribe.rs`) under its
-/// `flags.transcript`: a wake of bot run `run`, or one still queued for that
-/// run's context while `run` is live (transcribed on arrival, so a hook can take
-/// it mid-run). Fails when `msg` is neither.
-pub fn set_transcript(
-    conn: &Connection,
-    run: i64,
-    msg: i64,
-    t: &crate::transcribe::Transcript,
-) -> Result<()> {
-    let n = conn.execute(
-        "UPDATE bot_messages SET flags=json_set(flags,'$.transcript',json(?1))
-         WHERE id=?2 AND kind='voice' AND direction='in'
-           AND EXISTS (SELECT 1 FROM bot_wakes w WHERE w.message_ref=?2 AND (w.run_id=?3
-             OR (w.run_id IS NULL AND w.context_id=(SELECT context_id FROM bot_runs
-                 WHERE id=?3 AND ended_at IS NULL))))",
-        params![serde_json::to_string(t)?, msg, run],
-    )?;
-    if n == 0 {
-        bail!("message {msg} is not a voice message of bot run {run}");
-    }
-    Ok(())
+/// The wake of bot run `run` (taken by it, or queued for its live
+/// context) whose Telegram message is `msg`: a node before wake-keyed voice
+/// (`voice.rs`) names the message.
+pub fn voice_wake_of_message(conn: &Connection, run: i64, msg: i64) -> Result<i64> {
+    conn.query_row(
+        "SELECT w.id FROM bot_wakes w WHERE w.message_ref=?1 AND (w.run_id=?2
+           OR (w.run_id IS NULL AND w.context_id=(SELECT context_id FROM bot_runs
+               WHERE id=?2 AND ended_at IS NULL)))
+         ORDER BY w.id LIMIT 1",
+        params![msg, run],
+        |r| r.get(0),
+    )
+    .optional()?
+    .with_context(|| format!("message {msg} is not a voice message of bot run {run}"))
 }
 
 /// A voice message queued for a live bot run, still without a transcript
@@ -2575,7 +2581,14 @@ pub fn set_transcript(
 pub struct QueuedVoice {
     pub bot: String,
     pub run: i64,
+    /// Its source message: a Telegram message, or a chat message.
     pub message: i64,
+    /// Its wake (`voice.rs`); 0 from servers before wake-keyed voice.
+    #[serde(default)]
+    pub wake: i64,
+    /// The bot's glossary ([`Bot::glossary`]) for its correction run.
+    #[serde(default)]
+    pub glossary: String,
 }
 
 /// The voice messages queued (not yet taken) for the live bot runs of
@@ -2587,20 +2600,27 @@ pub fn queued_voices(
     generation: &str,
 ) -> Result<Vec<QueuedVoice>> {
     Ok(conn
-        .prepare(
-            "SELECT b.name, r.id, m.id FROM bot_runs r JOIN bots b ON b.id=r.bot_id
+        .prepare(&format!(
+            "SELECT b.name, r.id, COALESCE(m.id, cm.id), w.id, b.glossary FROM bot_runs r
+             JOIN bots b ON b.id=r.bot_id
              JOIN bot_wakes w ON w.context_id=r.context_id AND w.run_id IS NULL
-             JOIN bot_messages m ON m.id=w.message_ref
+             LEFT JOIN bot_messages m ON m.id=w.message_ref
+             LEFT JOIN chat_messages cm ON cm.id=w.chat_message_ref
              WHERE r.ended_at IS NULL AND r.dispatcher=?1 AND r.generation=?2
-               AND m.kind='voice' AND m.direction='in'
-               AND json_extract(m.flags,'$.transcript') IS NULL
-             ORDER BY m.id",
-        )?
+               AND ((m.kind='voice' AND m.direction='in'
+                     AND json_extract(m.flags,'$.transcript') IS NULL)
+                 OR (m.id IS NULL AND {}
+                     AND json_extract(cm.flags,'$.transcript') IS NULL))
+             ORDER BY w.id",
+            crate::voice::chat_audio_sql("cm")
+        ))?
         .query_map(params![dispatcher, generation], |r| {
             Ok(QueuedVoice {
                 bot: r.get(0)?,
                 run: r.get(1)?,
                 message: r.get(2)?,
+                wake: r.get(3)?,
+                glossary: r.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
@@ -3056,10 +3076,15 @@ pub fn inbox(
     // queued for the follow-up run, whose node transcribes it before the
     // prompt (`transcribe.rs`, `dispatch/bots.rs`).
     let held = if hook.is_some() {
-        " AND NOT EXISTS (SELECT 1 FROM bot_messages m WHERE m.id=bot_wakes.message_ref
-           AND m.kind='voice' AND json_extract(m.flags,'$.transcript') IS NULL)"
+        format!(
+            " AND NOT EXISTS (SELECT 1 FROM bot_messages m WHERE m.id=bot_wakes.message_ref
+               AND m.kind='voice' AND json_extract(m.flags,'$.transcript') IS NULL)
+              AND NOT EXISTS (SELECT 1 FROM chat_messages cm WHERE cm.id=bot_wakes.chat_message_ref
+               AND {} AND json_extract(cm.flags,'$.transcript') IS NULL)",
+            crate::voice::chat_audio_sql("cm")
+        )
     } else {
-        ""
+        String::new()
     };
     // A hook takes a stored owner message at once: the debounce only
     // batches messages for a new run's prompt.
@@ -3230,8 +3255,9 @@ pub fn wake_line(w: &Wake) -> String {
     let at_msg = clock(&m.at);
     let forwarded = m.flags.get("forwarded").and_then(Value::as_bool) == Some(true);
     let mut text = m.text.clone();
-    // A voice message's transcript, marked so the bot knows it is one.
-    if m.kind == "voice" {
+    // A voice input's transcript (any channel), marked so the bot knows it
+    // is one.
+    if crate::voice::is_voice(m) {
         if let Some(t) = crate::transcribe::prompt_text(&m.flags, &m.text) {
             text = t;
         }

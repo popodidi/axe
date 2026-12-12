@@ -384,8 +384,17 @@ pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
             let run = check_bot_run()?;
             let t: crate::transcribe::Transcript =
                 serde_json::from_value(b["transcript"].clone()).context("transcript")?;
-            crate::bot::set_transcript(&tx, run, number(b, "message")?, &t)?;
+            // By wake (`voice.rs`); a node before it names the Telegram message.
+            let wake = match b["wake"].as_i64().filter(|w| *w > 0) {
+                Some(w) => w,
+                None => crate::bot::voice_wake_of_message(&tx, run, number(b, "message")?)?,
+            };
+            crate::voice::set_transcript(&tx, run, wake, &t)?;
             Value::Null
+        }
+        "bot_voice_context" => {
+            let run = check_bot_run()?;
+            json!(crate::voice::context(&tx, run, number(b, "wake")?)?)
         }
         "bot_activity" => {
             let run = check_bot_run()?;
@@ -710,6 +719,7 @@ pub fn read_only(op: &str) -> bool {
             | "bot_ready"
             | "bot_control"
             | "bot_queued_voices"
+            | "bot_voice_context"
             | "runtime_layers"
             | "routine_profile"
     )
