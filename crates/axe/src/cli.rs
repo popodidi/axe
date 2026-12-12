@@ -3597,6 +3597,15 @@ enum BotCmd {
         #[arg(long)]
         json: bool,
     },
+    /// The bot's voice glossary, one term at a time (`bot set
+    /// --glossary-file` replaces it whole)
+    Glossary {
+        /// Bot name (default $AXE_BOT)
+        #[arg(long, env = "AXE_BOT", global = true)]
+        bot: Option<String>,
+        #[command(subcommand)]
+        command: GlossaryCmd,
+    },
     /// Named cron schedules, each firing a wake with an objective
     Schedule {
         /// Bot name (default $AXE_BOT)
@@ -3910,6 +3919,28 @@ enum WakeCmd {
         #[arg(long)]
         no_use: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum GlossaryCmd {
+    /// Add terms (one line each; a term already there, same case, is kept
+    /// once)
+    Add {
+        #[arg(required = true)]
+        terms: Vec<String>,
+        /// Why, recorded on the bot's glossary event (default: the terms)
+        #[arg(long)]
+        why: Option<String>,
+    },
+    /// Remove terms (a term not there is skipped)
+    Rm {
+        #[arg(required = true)]
+        terms: Vec<String>,
+        #[arg(long)]
+        why: Option<String>,
+    },
+    /// Print the glossary, one term per line
+    Show,
 }
 
 #[derive(Subcommand)]
@@ -5695,6 +5726,44 @@ fn format_schedule(s: &crate::schedule::Schedule) -> String {
     )
 }
 
+/// `axe bot glossary`: add or remove terms in one server-side edit
+/// (`bot::glossary_merge`), with the same access as `bot set --glossary-file`.
+fn run_glossary(c: &Client, bot: &str, command: &GlossaryCmd) -> Result<()> {
+    let (add, rm, why) = match command {
+        GlossaryCmd::Show => {
+            let b: crate::bot::Bot = c.get(&format!("/api/bots/{bot}"), &[])?;
+            if b.glossary.trim().is_empty() {
+                println!("(none)");
+            } else {
+                println!("{}", b.glossary.trim_end());
+            }
+            return Ok(());
+        }
+        GlossaryCmd::Add { terms, why } => (terms.clone(), Vec::new(), why),
+        GlossaryCmd::Rm { terms, why } => (Vec::new(), terms.clone(), why),
+    };
+    let verb = if add.is_empty() { "rm" } else { "add" };
+    let why = why.clone().unwrap_or_else(|| {
+        format!(
+            "glossary {verb}: {}",
+            [&add[..], &rm[..]].concat().join(", ")
+        )
+    });
+    let b: crate::bot::Bot = c.send(
+        "PATCH",
+        &format!("/api/bots/{bot}"),
+        json!({"glossary_add": add, "glossary_rm": rm, "why": why}),
+    )?;
+    let has = |t: &String| b.glossary.lines().any(|l| l.trim() == t.trim());
+    // A server from before `bot glossary` ignores the fields.
+    if add.iter().any(|t| !has(t)) || rm.iter().any(has) {
+        anyhow::bail!("the server did not change the glossary; it predates `bot glossary`");
+    }
+    let n = b.glossary.lines().filter(|l| !l.trim().is_empty()).count();
+    println!("bot {bot}: glossary has {n} terms");
+    Ok(())
+}
+
 fn run_schedule(c: &Client, bot: &str, command: &ScheduleCmd) -> Result<()> {
     use crate::schedule::Schedule;
     let base = format!("/api/bots/{bot}/schedules");
@@ -6476,6 +6545,13 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             for s in &subs {
                 println!("{}", format_subscription(s));
             }
+        }
+        BotCmd::Glossary { bot, command } => {
+            let bot = bot
+                .as_deref()
+                .filter(|b| !b.is_empty())
+                .context("give --bot NAME or set $AXE_BOT")?;
+            run_glossary(c, bot, command)?;
         }
         BotCmd::Schedule { bot, command } => {
             let bot = bot

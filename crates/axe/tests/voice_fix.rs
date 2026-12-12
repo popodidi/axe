@@ -368,6 +368,79 @@ fn the_glossary_is_durable_across_runtime_swaps_sessions_and_renames() {
     assert_eq!(bot::get(&c, "b2").unwrap().glossary, "");
 }
 
+/// `axe bot glossary add|rm` (task 3332): one term per line, appended
+/// unless a line already is it (case-sensitive), removed by exact line,
+/// other lines kept as they were; no change is no event; not together with
+/// a whole replacement.
+#[test]
+fn glossary_terms_are_added_and_removed_one_at_a_time() {
+    let (_d, mut c) = rig();
+    let human = Actor::new("human");
+    let edit = |c: &mut Connection, add: &[&str], rm: &[&str]| {
+        let e = bot::Edit {
+            glossary_add: add.iter().map(|t| t.to_string()).collect(),
+            glossary_rm: rm.iter().map(|t| t.to_string()).collect(),
+            ..Default::default()
+        };
+        bot::edit(c, &human, "b", &e, "test", &|_| Ok(())).map(|b| b.glossary)
+    };
+    let events = |c: &Connection| -> i64 {
+        c.query_row(
+            "SELECT count(*) FROM bot_events WHERE kind='glossary'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        edit(&mut c, &["Neon", " Opus "], &[]).unwrap(),
+        "Neon\nOpus\n"
+    );
+    // Idempotent; case-sensitive.
+    assert_eq!(edit(&mut c, &["Neon"], &[]).unwrap(), "Neon\nOpus\n");
+    assert_eq!(events(&c), 1);
+    assert_eq!(
+        edit(&mut c, &["neon", "axe cloud"], &[]).unwrap(),
+        "Neon\nOpus\nneon\naxe cloud\n"
+    );
+    assert_eq!(
+        edit(&mut c, &[], &["neon", "absent"]).unwrap(),
+        "Neon\nOpus\naxe cloud\n"
+    );
+    assert_eq!(
+        edit(&mut c, &[], &["absent"]).unwrap(),
+        "Neon\nOpus\naxe cloud\n"
+    );
+    assert_eq!(events(&c), 3);
+    // A file-set glossary keeps its other lines as they were.
+    let file = bot::Edit {
+        glossary: Some("DeepSeek\nSQLite".into()),
+        ..Default::default()
+    };
+    bot::edit(&mut c, &human, "b", &file, "t", &|_| Ok(())).unwrap();
+    assert_eq!(
+        edit(&mut c, &["Neon"], &["SQLite"]).unwrap(),
+        "DeepSeek\nNeon\n"
+    );
+    assert_eq!(edit(&mut c, &[], &["DeepSeek", "Neon"]).unwrap(), "");
+    // Bad terms; replace and add together.
+    assert!(edit(&mut c, &[""], &[]).is_err());
+    assert!(edit(&mut c, &["a\nb"], &[]).is_err());
+    let both = bot::Edit {
+        glossary: Some("x".into()),
+        glossary_add: vec!["y".into()],
+        ..Default::default()
+    };
+    assert!(bot::edit(&mut c, &human, "b", &both, "t", &|_| Ok(())).is_err());
+    // Capped like a file.
+    let big = vec!["x".repeat(bot::GLOSSARY_CAP + 1)];
+    let e = bot::Edit {
+        glossary_add: big,
+        ..Default::default()
+    };
+    assert!(bot::edit(&mut c, &human, "b", &e, "t", &|_| Ok(())).is_err());
+}
+
 /// A fake harness CLI at `<dir>/<bin>` running `body` (sh), its runtime
 /// `rt` in a registry, and the [`axe::voice_fix::Fixer`] for it.
 fn fixer(dir: &Path, bin: &str, body: &str, timeout: Duration) -> axe::voice_fix::Fixer {

@@ -433,3 +433,56 @@ fn a_cited_owner_decision_must_be_the_owners() {
     );
     assert_eq!(s, 403, "{v}");
 }
+
+/// `axe bot glossary` (task 3332) has the access of `bot set
+/// --glossary-file`: a bot changes its own glossary (add, rm, show
+/// round-trip), never another bot's.
+#[test]
+fn a_bot_edits_only_its_own_glossary() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let (c, a, b) = two_bots(&srv);
+    let as_bot = |token: &str, me: &str, args: &[&str]| {
+        let mut full = vec!["bot", "glossary"];
+        full.extend_from_slice(args);
+        srv.cli(&full)
+            .env("AXE_TOKEN", token)
+            .env("AXE_BOT", me)
+            .env("AXE_ACTOR", format!("bot:{me}"))
+            .output()
+            .unwrap()
+    };
+    let out = as_bot(&a, "a", &["add", "Neon", "Opus", "Neon"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "bot a: glossary has 2 terms\n"
+    );
+    assert!(as_bot(&a, "a", &["add", "Neon"]).status.success());
+    assert!(as_bot(&a, "a", &["rm", "Opus", "--why", "owner msg #1"])
+        .status
+        .success());
+    let out = as_bot(&a, "a", &["show"]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "Neon\n", "{out:?}");
+    let why: String = c
+        .query_row(
+            "SELECT body FROM bot_events WHERE kind='glossary' ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(why.starts_with("why: owner msg #1\n"), "{why}");
+
+    // B on A: refused, A's glossary unchanged; B on itself works.
+    for args in [["add", "X"], ["rm", "Neon"]] {
+        let mut full = args.to_vec();
+        full.extend(["--bot", "a"]);
+        let out = as_bot(&b, "b", &full);
+        assert!(!out.status.success(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("bot.control") || err.contains("403"), "{err}");
+    }
+    assert_eq!(axe::bot::get(&c, "a").unwrap().glossary, "Neon\n");
+    assert!(as_bot(&b, "b", &["add", "Weini"]).status.success());
+    assert_eq!(axe::bot::get(&c, "b").unwrap().glossary, "Weini\n");
+}
