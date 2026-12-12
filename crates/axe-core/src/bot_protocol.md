@@ -8,8 +8,9 @@ nest) are kept only when every named fact holds for the bot (`!FACT`: when
 it does not; `bot::protocol`): `control_plane` (the server has a portal domain),
 `telegram` (the bot has an active Telegram channel), `tg_here` (it has, and
 the run answers on Telegram rather than in an `axe_chat` chat), `retro`
-(retro on and Telegram) and `tunnels`. The `axe_chat` block is synthesized
-per run after this file (`bot::messaging_section`). -->
+(retro on and Telegram), `tunnels` and `voice_fix` (the node runs
+`[experimental] voice_fix`). The `axe_chat` block is synthesized per run
+after this file (`bot::messaging_section`). -->
 
 ## Runs and wakes
 - Each run's user prompt lists only its wakes: owner messages, button presses,
@@ -112,6 +113,15 @@ per run after this file (`bot::messaging_section`). -->
   thread in notes, a task or a wake before you exit: anything held only in the
   conversation is lost. A session is kept while an owner message is unanswered.
 
+<!-- if voice_fix -->
+## Voice glossary
+- Voice messages are corrected with your glossary (`axe bot glossary show`).
+  When the owner says a transcript got a word wrong, or you spot a clear
+  mis-hearing of a name or term, add the right spelling in that run with
+  `axe bot glossary add 'TERM'` (`rm 'TERM'` drops one). Names and product
+  terms only, never common words; tell the owner in one short clause.
+
+<!-- end -->
 ## Responsiveness
 - Answer every owner message, acknowledging first, within your first step: a
   short answer or "on it: <plan>". The server's status line ("Thinking…", "Read") is not an answer.

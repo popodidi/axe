@@ -184,8 +184,9 @@ fn the_protocol_with_every_fact_on_is_the_source_without_its_markers() {
          it does not; `bot::protocol`): `control_plane` (the server has a portal domain),\n\
          `telegram` (the bot has an active Telegram channel), `tg_here` (it has, and\n\
          the run answers on Telegram rather than in an `axe_chat` chat), `retro`\n\
-         (retro on and Telegram) and `tunnels`. The `axe_chat` block is synthesized\n\
-         per run after this file (`bot::messaging_section`). -->\n",
+         (retro on and Telegram), `tunnels` and `voice_fix` (the node runs\n\
+         `[experimental] voice_fix`). The `axe_chat` block is synthesized per run\n\
+         after this file (`bot::messaging_section`). -->\n",
         "",
     );
     // Only the `!control_plane` block differs: it is off when the portal is on.
@@ -203,7 +204,12 @@ fn a_register_reply_without_server_keeps_every_feature_on() {
     assert_eq!(old.portal_line(true), "Portal links: on");
     let b = bot_with_retro(true);
     let system = bot::system_prompt(&b, &Facts::new(&old, &b, true), &[]);
-    assert_eq!(system, bot::system_prompt(&b, &Facts::all_on(), &[]));
+    // Voice correction is the node's, not the server's: off unless it says so.
+    let all = Facts {
+        voice_fix: false,
+        ..Facts::all_on()
+    };
+    assert_eq!(system, bot::system_prompt(&b, &all, &[]));
     assert!(system.contains("/d/") && system.contains("axe tunnel"));
 
     // A current server with no domain: both off.
@@ -331,4 +337,30 @@ fn register_reports_the_portal_and_tunnels() {
         "{reply}"
     );
     assert!(!ServerInfo::from_register(&reply).control_plane);
+}
+
+/// The voice glossary section (task 3332) is in the protocol only on a node
+/// with `[experimental] voice_fix`; off, the prompt is what it was.
+#[test]
+fn the_voice_glossary_section_is_only_there_with_voice_fix() {
+    let b = bot_with_retro(true);
+    for p in profiles() {
+        let facts = Facts::new(&p.server, &b, p.telegram);
+        let off = bot::system_prompt(&b, &facts, &[]);
+        let on = bot::system_prompt(&b, &facts.clone().with_voice_fix(true), &[]);
+        assert!(!off.contains("## Voice glossary") && !off.contains("axe bot glossary"));
+        assert!(on.contains("## Voice glossary\n"), "{}\n{on}", p.name);
+        assert!(on.contains("`axe bot glossary add 'TERM'`"), "{on}");
+        // Only that section differs.
+        let section = on
+            .split_once("## Voice glossary\n")
+            .and_then(|(_, r)| r.split_once("\n\n## "))
+            .unwrap()
+            .0;
+        assert_eq!(
+            on.replace(&format!("## Voice glossary\n{section}\n\n"), ""),
+            off
+        );
+        assert!(section.lines().count() <= 6, "{section}");
+    }
 }

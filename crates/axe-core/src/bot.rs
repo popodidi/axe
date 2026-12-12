@@ -916,6 +916,13 @@ pub struct Edit {
     /// Replaces the voice glossary ([`Bot::glossary`]); empty clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glossary: Option<String>,
+    /// Terms to add to the glossary, one line each, unless a line already
+    /// is the term (case-sensitive), and to remove ([`glossary_merge`]);
+    /// not with [`Edit::glossary`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub glossary_add: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub glossary_rm: Vec<String>,
     /// Retired: see [`refuse_heartbeat`].
     pub heartbeat: Option<String>,
     pub nudge_after: Option<String>,
@@ -956,6 +963,43 @@ pub struct Edit {
     /// Sets its home context ([`Bot::home_context`]); `none` clears it.
     #[serde(default)]
     pub home_context: Option<String>,
+}
+
+/// Glossary `old` (one term per line) with each of `add` appended unless a
+/// line already is that term (case-sensitive, ignoring surrounding spaces)
+/// and every line that is one of `rm` removed. Other lines keep their text
+/// and order; `old` comes back unchanged when nothing changes.
+pub fn glossary_merge(old: &str, add: &[String], rm: &[String]) -> Result<String> {
+    let term = |t: &String| {
+        let t = t.trim();
+        if t.is_empty() || t.contains(['\n', '\r']) {
+            bail!("a glossary term is one non-empty line, got {t:?}");
+        }
+        Ok(t.to_string())
+    };
+    let add = add.iter().map(term).collect::<Result<Vec<_>>>()?;
+    let rm = rm.iter().map(term).collect::<Result<Vec<_>>>()?;
+    let mut lines: Vec<&str> = old.lines().collect();
+    let before = lines.len();
+    lines.retain(|l| !rm.iter().any(|r| r == l.trim()));
+    let mut changed = lines.len() != before;
+    for t in &add {
+        if !rm.contains(t) && !lines.iter().any(|l| l.trim() == t) {
+            lines.push(t);
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(old.to_string());
+    }
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    Ok(if lines.is_empty() {
+        String::new()
+    } else {
+        lines.join("\n") + "\n"
+    })
 }
 
 /// A change to a bot's rotation settings ([`Rotation`]); `None` keeps the
@@ -1132,10 +1176,21 @@ pub fn edit(
             changed = true;
         }
     }
+    let glossary = if e.glossary_add.is_empty() && e.glossary_rm.is_empty() {
+        e.glossary.clone()
+    } else if e.glossary.is_some() {
+        bail!("replace the glossary or add/remove terms, not both");
+    } else {
+        Some(glossary_merge(
+            &b.glossary,
+            &e.glossary_add,
+            &e.glossary_rm,
+        )?)
+    };
     for (field, new, old, cap) in [
         ("identity", &e.identity, &b.identity, IDENTITY_CAP),
         ("conduct", &e.conduct, &b.conduct, CONDUCT_CAP),
-        ("glossary", &e.glossary, &b.glossary, GLOSSARY_CAP),
+        ("glossary", &glossary, &b.glossary, GLOSSARY_CAP),
     ] {
         let Some(new) = new.as_ref().filter(|n| *n != old) else {
             continue;
@@ -3532,6 +3587,9 @@ pub struct Facts {
     pub chat_title: Option<String>,
     /// The bot's home context (`bots.home_context`).
     pub home_context: Option<String>,
+    /// The node corrects voice inputs (`[experimental] voice_fix`): the bot
+    /// keeps its own voice glossary.
+    pub voice_fix: bool,
 }
 
 impl Facts {
@@ -3545,7 +3603,14 @@ impl Facts {
             context: None,
             chat_title: None,
             home_context: b.home_context.clone(),
+            voice_fix: false,
         }
+    }
+
+    /// These facts on a node with `[experimental] voice_fix` = `on`.
+    pub fn with_voice_fix(mut self, on: bool) -> Facts {
+        self.voice_fix = on;
+        self
     }
 
     /// These facts for a run in context `context` (its chat's title, if an
@@ -3595,6 +3660,7 @@ impl Facts {
             context: None,
             chat_title: None,
             home_context: None,
+            voice_fix: true,
         }
     }
 
@@ -3609,6 +3675,7 @@ impl Facts {
             "tg_here" => self.tg_here(),
             "retro" => self.retro,
             "tunnels" => self.server.tunnels,
+            "voice_fix" => self.voice_fix,
             other => panic!("bot_protocol.md names an unknown fact {other:?}"),
         }
     }

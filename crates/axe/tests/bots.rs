@@ -249,6 +249,7 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
         context: None,
         chat_title: None,
         home_context: None,
+        voice_fix: false,
     };
     assert_eq!(
         system,
