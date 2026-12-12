@@ -122,12 +122,18 @@ fn counts_each_owner_interaction_kind_and_asks_by_rating() {
     inbound(&mut c, "b", 8, "text", OWNER, t - 10 * DAY);
 
     // Asks: bot a's escalation, approved by a person (one approval) and
-    // rated needed; bot b's, approved by bot b on the owner's message (no
-    // approval counted) and rated could_decide; one with no bot, unrated.
+    // rated needed; bot b's, with an approval bot b recorded on the owner's
+    // message before approvals became human-only (no approval counted) and
+    // rated could_decide; one with no bot, unrated.
     let ta = escalated(&mut c, Some("bot:a"));
     db::approve(&mut c, &human(), ta, "abc", "main", None).unwrap();
     let tb = escalated(&mut c, Some("bot:b"));
-    db::approve(&mut c, &Actor::new("bot:b"), tb, "abc", "main", None).unwrap();
+    c.execute(
+        "INSERT INTO events(task_id, at, actor, kind, body)
+         SELECT ?1, at, 'bot:b', kind, body FROM events WHERE task_id=?2 AND kind='approval'",
+        [tb, ta],
+    )
+    .unwrap();
     escalated(&mut c, None);
     ask::rate(&mut c, &Actor::new("owner"), &format!("t{ta}.1"), "needed").unwrap();
     ask::rate(
