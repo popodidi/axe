@@ -179,9 +179,9 @@ pub(super) fn actor_mismatch(auth: &Auth, req: &Request) -> Option<String> {
 /// A write by a bot or task run credential that records an owner
 /// decision but does not cite one of the owner's messages: the error (403).
 /// Covers every body `owner_ref` (bot and label renames, goal and bot
-/// edits) and a task approval's `note` (a bot approving on the owner's
-/// word). The cited ids must be inbound messages from the owner
-/// (`iam::verify_owner_cite`), checked here, server-side.
+/// edits). The cited ids must be inbound messages from the owner
+/// (`iam::verify_owner_cite`), checked here, server-side. Approvals take no
+/// citation: only the owner's credential approves (`route_perm`).
 pub(super) fn cite_mismatch(st: &State, auth: &Auth, req: &Request) -> Option<String> {
     let Cred::Token { t, enforce: true } = &auth.cred else {
         return None;
@@ -190,14 +190,8 @@ pub(super) fn cite_mismatch(st: &State, auth: &Auth, req: &Request) -> Option<St
         return None;
     }
     let v: serde_json::Value = serde_json::from_slice(&req.body).ok()?;
-    let approve = matches!(req.path.as_slice(), [a, t, _, ap] if a == "api" && t == "tasks" && ap == "approve");
     let cite = match v.get("owner_ref").and_then(|r| r.as_str()) {
         Some(r) if !r.trim().is_empty() => r.to_string(),
-        _ if approve => v
-            .get("note")
-            .and_then(|n| n.as_str())
-            .unwrap_or_default()
-            .to_string(),
         _ => return None,
     };
     let checked = super::reading(|| iam::verify_owner_cite(&st.conn(), &cite));
@@ -541,6 +535,10 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "dispatcher", ..] => "dispatcher.claim",
         ["api", "admission", "lapsed"] => "dispatcher.report",
         ["api", "admission", ..] => "admission.manage",
+        // Approvals and bot creation are the human's alone (store doc
+        // harvis/docs/decisions/axe-principal-isolation.md §3.5).
+        ["api", "tasks", _, "approve"] => "iam.admin",
+        ["api", "bots"] if !read => "iam.admin",
         ["api", "tasks", ..] | ["api", "claim"] | ["api", "runs", ..] | ["api", "sessions", ..] => {
             "task.rw"
         }

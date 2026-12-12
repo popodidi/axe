@@ -48,7 +48,9 @@ text.
 A new service's owner is `bot:$AXE_BOT` when a bot declares it, else
 `human`; a redeclare keeps the owner unless `--owner` or `--bot` changes it.
 A bot cannot redeclare another owner's service by accident: `set` refuses
-unless `--owner` takes it over. In a bot, `axe service list` shows the bot's
+unless `--owner` moves it, and only the owner moves a service to another
+owner (a bot or task run gets 403, for another's service or its own).
+A service gets no `AXE_TOKEN*` variable from the node. In a bot, `axe service list` shows the bot's
 own services; `--all` shows every one.
 
 Upgrading to a release with server-unique names renames a service whose name

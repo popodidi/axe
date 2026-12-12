@@ -705,17 +705,27 @@ impl Dispatcher {
         env.extend(crate::run_workspace::scratch_env(&tmp));
         let mut remove = vec!["AXE_TASK", "AXE_WORKTREE"];
         remove.extend(unset);
-        // The run's own API token, its only one (`run_token`).
-        if let Some(token) = super::run_token(&self.store, json!({"run":c.run})) {
-            remove.extend(super::PARENT_TOKEN_ENV);
-            env.push(("AXE_TOKEN", token));
-        }
+        // The run's own API token, its only one (`run_token`): none, no run.
+        let token = match super::run_token(&self.store, json!({"run":c.run})) {
+            Ok(token) => token,
+            Err(e) => {
+                axe_core::warn!("axe node: bot {} run {} not started: {e:#}", b.name, c.run);
+                self.store.request::<serde_json::Value>(
+                    "bot_finish",
+                    json!({"run":c.run,"code":null,"reason":"error",
+                        "note":format!("no run token: {e:#}; the run did not start")}),
+                )?;
+                return Ok(());
+            }
+        };
         let log = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&log_path)
             .with_context(|| format!("create log {}", log_path.display()))?;
         let mut command = agent_proc::command(&argv, &cwd, &remove, &env, log)?;
+        super::strip_node_token(&mut command);
+        command.env("AXE_TOKEN", token);
         let event = json!({"run":c.run,"mode":mode,"agent":rt.name,"session_id":session_id,
             "log":log_path,"prompt_file":prompt_path,"system_prompt_file":system_file,
             "settings_file":settings_file,"cmd":agent_proc::logged_cmd(&shown, &prompt_path),

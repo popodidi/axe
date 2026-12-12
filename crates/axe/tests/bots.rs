@@ -1745,7 +1745,7 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
 }
 
 #[test]
-fn bot_actors_can_approve_and_task_agents_still_cannot() {
+fn bot_actors_and_task_agents_cannot_approve() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let human = Actor::new("human");
@@ -1767,19 +1767,15 @@ fn bot_actors_can_approve_and_task_agents_still_cannot() {
         name: "bot:ivy-cos".into(),
         session: Some("bot-session-uuid".into()),
     };
-    db::approve(
-        &mut conn,
-        &bot_actor,
-        id,
-        "abc",
-        "merge",
-        Some("owner msg #812"),
-    )
-    .unwrap();
+    // Approvals are human-only (store doc
+    // harvis/docs/decisions/axe-principal-isolation.md §3.5), citation or not.
+    for note in [None, Some("owner msg #812")] {
+        let e = db::approve(&mut conn, &bot_actor, id, "abc", "merge", note).unwrap_err();
+        assert!(e.downcast_ref::<db::Forbidden>().is_some(), "{e}");
+    }
     let ev = db::events(&conn, id).unwrap();
-    let approval = ev.iter().find(|e| e.kind == "approval").unwrap();
-    assert_eq!(approval.actor, "bot:ivy-cos");
-    assert!(approval.body.as_deref().unwrap().contains("owner msg #812"));
+    assert!(!ev.iter().any(|e| e.kind == "approval"));
+    db::approve(&mut conn, &human, id, "abc", "merge", None).unwrap();
 
     // Regression guard: task agents and live task-run sessions are refused.
     let id = task(&mut conn);

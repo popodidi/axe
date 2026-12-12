@@ -71,7 +71,7 @@ The reverse, sealed messages to the owner (sealed messages in `sealed.rs`):
 ```sh
 axe form reply-key --bot ops --wait   # once: the owner sets a passphrase
 axe form send --bot ops --purpose "Staging DB password" --secret-file pw.txt
-axe web login-link --tg --bot ops     # a one-time portal sign-in link, sealed
+axe web login-link --tg --bot ops     # a one-time portal sign-in link, sealed (the owner's credential only)
 ```
 
 The owner's passphrase arrives through a sealed form; the node keeps
