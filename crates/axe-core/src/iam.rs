@@ -101,13 +101,15 @@ pub const PERMS: &[&str] = &[
     "backup",
 ];
 
-/// The bot role: what bots and task runs did with the shared token before
-/// P1, but the IAM, node and owner-identity routes, login links (an owner
-/// link is an owner session) and backups (the whole database). `bot.self`
-/// reaches only the bot's own resources ([`effective_perm`]): no
-/// `bot.reach` or `bot.control` on any other bot: reach comes from a
-/// binding on each bot (`bot add` grants [`LOCAL_BOTS`] one). Store doc
-/// harvis/docs/decisions/axe-principal-isolation.md §3.5.
+/// The bot role: shared content and the bot's own work. No security
+/// config (store doc harvis/docs/decisions/axe-principal-isolation.md §2,
+/// §3.5): the IAM, node and owner-identity routes, login links (an owner
+/// link is an owner session), backups (the whole database), runtimes,
+/// admission, rules and routing, the repo registry and setup are the
+/// human's; bots read them (`stats.read`). `bot.self` reaches only the
+/// bot's own resources ([`effective_perm`]): no `bot.reach` or
+/// `bot.control` on any other bot: reach comes from a binding on each bot
+/// (`bot add` grants [`LOCAL_BOTS`] one).
 const BOT_PERMS: &[&str] = &[
     "meta.read",
     "task.rw",
@@ -117,17 +119,12 @@ const BOT_PERMS: &[&str] = &[
     "bot.self",
     "chat.member",
     "service.manage",
-    "runtime.manage",
     "goal.rw",
     "routine.rw",
-    "rule.rw",
-    "repo.rw",
     "form.rw",
     "ask.rw",
     "tunnel.rw",
-    "admission.manage",
     "label.rename",
-    "setup.rw",
     "stats.read",
     "usage.rw",
 ];
@@ -1041,6 +1038,43 @@ pub fn mint_run(conn: &Connection, run: i64, task: Option<i64>, now: i64) -> Res
     Ok(secret)
 }
 
+/// The context id of service `name`'s API token ([`mint_service`]).
+pub fn service_context(name: &str) -> String {
+    format!("service:{name}")
+}
+
+/// Mints service `name`'s API token: an API key of `principal` (its owner
+/// bot), so it carries that bot's permissions and nothing more. Its earlier
+/// token is revoked first ([`revoke_service`]). No expiry: it lives until
+/// the service's next start, stop, removal, opt-out or owner change.
+pub fn mint_service(conn: &Connection, name: &str, principal: &str, now: i64) -> Result<String> {
+    if !principal.starts_with("bot:") {
+        bail!("a service token acts as a bot, not {principal}");
+    }
+    revoke_service(conn, name, now)?;
+    let (_, secret) = mint(
+        conn,
+        &NewToken {
+            principal: principal.into(),
+            kind: API_KEY.into(),
+            label: Some(format!("service {name}")),
+            context_id: Some(service_context(name)),
+            ..Default::default()
+        },
+        &By::system(),
+        now,
+    )?;
+    Ok(secret)
+}
+
+/// Revokes service `name`'s live API tokens; returns how many.
+pub fn revoke_service(conn: &Connection, name: &str, now: i64) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE tokens SET revoked_at=?2 WHERE kind='api_key' AND context_id=?1 AND revoked_at IS NULL",
+        params![service_context(name), now],
+    )?)
+}
+
 /// The label of the co-located node's key ([`bootstrap_node_key`]).
 pub const NODE_KEY_LABEL: &str = "co-located node";
 
@@ -1139,6 +1173,20 @@ mod tests {
             assert!(!role_perms(r).unwrap().contains(&"iam.admin"), "{r}");
         }
         assert!(!BOT_PERMS.iter().any(|p| p.starts_with("dispatcher.")));
+        // Security config is the human's (store doc
+        // harvis/docs/decisions/axe-principal-isolation.md §3.5).
+        for p in [
+            "login_link.create",
+            "backup",
+            "runtime.manage",
+            "admission.manage",
+            "rule.rw",
+            "repo.rw",
+            "setup.rw",
+            "owner.identity",
+        ] {
+            assert!(!BOT_PERMS.contains(&p), "bots hold {p}");
+        }
     }
 
     #[test]

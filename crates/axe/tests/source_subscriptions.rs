@@ -51,6 +51,7 @@ fn rig() -> (tempfile::TempDir, Connection) {
         restart: "on-failure".into(),
         schedule: None,
         tunnel: None,
+        api_token: false,
     };
     service::put(&mut c, &who(), "b", "s", &svc, None).unwrap();
     (dir, c)

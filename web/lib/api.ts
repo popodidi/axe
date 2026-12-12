@@ -545,7 +545,16 @@ schedule?: ServiceSchedule,
  * one id for the service's life; the service gets its address in
  * `AXE_TUNNEL_URL`.
  */
-tunnel?: number, };
+tunnel?: number, 
+/**
+ * Opt-in API access: the node gives the process `AXE_TOKEN`, a token
+ * that acts as its owner bot (only a bot's service takes one), minted
+ * at each start and revoked when the service stops, is removed, opts
+ * out or changes owner. Off: no API token at all (store doc
+ * harvis/docs/decisions/axe-principal-isolation.md §3.5). Not sent
+ * when off, so a node from before it still reads the service.
+ */
+api_token?: boolean, };
 
 export type ServiceStatus = { 
 /**

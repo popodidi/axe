@@ -38,6 +38,7 @@ text.
 | `axe service set NAME --command CMD --owner human` / `--bot B` | Set its owner: `bot:<name>`, a person, or `none`; `--bot B` is `--owner bot:B` |
 | `axe service set NAME --command CMD --cron "*/5 * * * *"` | A scheduled service (`--timezone`, `--timeout`, `--no-catch-up`) |
 | `axe service set NAME --command CMD --tunnel PORT` | A long-running service with a [tunnel](tunnel.md) to `127.0.0.1:PORT`, its address in `AXE_TUNNEL_URL` |
+| `axe service set NAME --command CMD --api-token` | A bot's service that calls the axe API: it gets its own `AXE_TOKEN`, acting as its owner bot |
 | `axe service list` | Each service's state, restarts, uptime or last run, and owner |
 | `axe service list --owner human --kind cron --label web` | Only one owner's (`--bot B`), one kind (`daemon` or `cron`), or those with every label |
 | `axe service set NAME --command CMD --label web` | Label a service (`--unlabel` removes; a redeclare keeps them) |
@@ -50,8 +51,17 @@ A new service's owner is `bot:$AXE_BOT` when a bot declares it, else
 A bot cannot redeclare another owner's service by accident: `set` refuses
 unless `--owner` moves it, and only the owner moves a service to another
 owner (a bot or task run gets 403, for another's service or its own).
-A service gets no `AXE_TOKEN*` variable from the node. In a bot, `axe service list` shows the bot's
-own services; `--all` shows every one.
+A service gets no `AXE_TOKEN*` variable from the node, so by default it
+cannot call the axe API. With `--api-token` (a bot's service only; a
+redeclare without it opts out) the node gives it `AXE_TOKEN`, a token of
+its own that acts as its owner bot, with that bot's permissions and nothing
+more (no node token, no owner rights). A fresh one is minted at each start;
+stopping, removing, opting out or moving the service revokes it. If it
+cannot be minted, the service does not start. `axe service list` marks
+such a service `api-token`. See
+[Credentials and permissions](../reference/api.md#credentials-and-permissions).
+In a bot, `axe service list` shows the bot's own services; `--all` shows
+every one.
 
 Upgrading to a release with server-unique names renames a service whose name
 another bot's service also had: the oldest keeps the name, each other becomes

@@ -459,6 +459,7 @@ pub fn interrupted_notice() -> String {
 impl Dispatcher {
     pub fn new(cfg: Config, store: Store) -> Self {
         let url = store.client.base().to_string();
+        let minter = service_minter(&store);
         let cfg_forms_path = cfg.forms.key_path();
         let gate = cfg
             .resources
@@ -515,7 +516,8 @@ impl Dispatcher {
                 cfg.log_dir(),
                 cfg.run_root(),
                 Some(url),
-            ),
+            )
+            .with_minter(minter),
             service_notices: Vec::new(),
             service_sync: None,
             service_sync_failed: false,
@@ -2330,6 +2332,29 @@ pub(crate) fn run_token(store: &Store, body: serde_json::Value) -> Result<String
         .as_str()
         .map(str::to_string)
         .context("the server minted no run token")
+}
+
+/// Mints an opted-in service's API token on the server as this node
+/// (`POST /api/dispatcher/service-token`), for its services' `AXE_TOKEN`.
+fn service_minter(store: &Store) -> services::Minter {
+    let client = store.client.clone();
+    let journal = store.journal.clone();
+    Box::new(move |name: &str| {
+        let (id, generation) = {
+            let j = journal.lock().unwrap();
+            (j.id.clone(), j.generation.clone())
+        };
+        let v = client.send_timeout::<serde_json::Value>(
+            "POST",
+            "/api/dispatcher/service-token",
+            json!({"id": id, "generation": generation, "service": name}),
+            Some(Duration::from_secs(10)),
+        )?;
+        v["token"]
+            .as_str()
+            .map(str::to_string)
+            .context("the server minted no service token")
+    })
 }
 
 /// Removes the node's own credentials ([`PARENT_TOKEN_ENV`] and any other

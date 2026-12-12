@@ -38,8 +38,9 @@ Each request is a principal: `owner`, `ops`, `bot:<name>`, `agent` (a task
 run) or `node:<id>`. A route needs one permission (`route_perm` in
 `crates/axe-server/src/server/access.rs`), which the principal's role grants:
 `roles/owner` (everything), `roles/ops.login_minter`, `roles/bot.default`
-(everything but IAM, the node's routes, the owner identity, login links and
-backups) or `roles/node.default`. Creating a bot (`POST /api/bots`) and
+(shared content and its own work; no IAM, node routes, owner identity,
+login links, backups or other [security config](#security-config)) or
+`roles/node.default`. Creating a bot (`POST /api/bots`) and
 approving a task (`POST /api/tasks/<id>/approve`) need `iam.admin`: the
 owner's credential alone, so `axe web login-link` (also `--tg`), `axe
 backup`, `axe bot add` and `axe task approve` from a bot or task run are
@@ -107,11 +108,43 @@ task owner). `[server] owned_work = "enforce"` (default) refuses them and
 records an `iam_events` row of kind `deny` (target, owner, route);
 `"audit"` lets them through and records `would_deny` instead. Owner, node and ops credentials are not checked.
 
+### Security config
+
+Security config is the human's: a bot or task run credential reads it but
+gets 403 on every change. `roles/bot.default` holds no `runtime.manage`,
+`admission.manage`, `rule.rw`, `repo.rw` or `setup.rw`, so `axe runtimes
+add|login|install|upgrade|rm`, `axe admission hold|release`, `axe rule
+add|rm`, `axe repo set|rm` and the setup dismissals are refused; their
+reads (`GET /api/runtimes`, `/api/admission`, `/api/rules`, `/api/routing`,
+`/api/runtime-config`, `/api/repos`, `/api/setup`) need only `stats.read`.
+On top of the route table (`security_denial` in
+`crates/axe-server/src/server/access.rs`), a bot or task run may not:
+
+- change a bot's runtime, backup runtime, repos or labels (`agent`,
+  `backup`, `repos`, `add_labels`, `remove_labels` on `PATCH
+  /api/bots/<name>`), its own included; its identity, conduct, notes,
+  glossary, rotation and other settings stay its own to change;
+- change a bot's channels (`/api/bots/<name>/channels/...`);
+- ask for a [sealed form](../concepts/sealed-forms.md) for anything but its
+  own bot's or task's secrets (a task run: its own task, or its task owner
+  bot's) or the owner's reply key: never another bot's, a git credential
+  or a runtime login; and a bot's form goes from its own bot (`--bot`).
+
+Each refusal is a 403 `{"error", "missing_perm": "iam.admin"}` and an
+`iam_events` row of kind `deny` (no owner alert).
+
 The node mints a token for each run it starts (`AXE_TOKEN` in the agent's
 environment, in place of the node's own) and the token dies when the run
 finishes. When the server cannot mint it, the run does not start: the node
 never hands a run its own token. Services and routine `pre_check` commands
-get no `AXE_TOKEN*` variable from the node at all. A write made with a `tokens` credential takes its actor from the
+get no `AXE_TOKEN*` variable from the node at all. A bot's service may opt
+in to API access (`axe service set --api-token`): the node then asks the
+server for the service's own token (`POST /api/dispatcher/service-token`)
+each time it starts it and passes it as `AXE_TOKEN`. That token is an API
+key of the owner bot (`bot:<name>`, label `service <name>`), so it carries
+that bot's permissions and nothing more; each start revokes the last one,
+and stopping, removing, opting out or moving the service revokes it. When
+it cannot be minted, the service does not start. A write made with a `tokens` credential takes its actor from the
 principal: a body `actor` that names someone else is refused (400), so a bot
 cannot write as the owner or another bot. The instance token file
 (`~/.config/axe/token`) still signs in as the owner with the actor the
