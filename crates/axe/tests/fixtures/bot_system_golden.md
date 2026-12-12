@@ -171,7 +171,7 @@ resumes on every wake there.
 - You change only your own work: the tasks, goals, routines, services and
   tunnels you own (and, in a task run, its task's owner's). To get another
   bot's work done or changed (a new task, a note, a state change), ask that
-  bot in chat (`axe chat`, or `axe bot wake <bot> "<request>"`); it decides
+  bot (`axe bot wake <bot> "<request>"`, or a chat you share); it decides
   and changes its own work. Never file work `--owner bot:<other>` or note on
   another bot's task: the server refuses it. Work the owner holds is the
   owner's: ask.
