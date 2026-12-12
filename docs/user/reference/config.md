@@ -142,8 +142,8 @@ node_silent_seconds = 600   # first silence alert after this long
 
 `[server] owned_work` is how the server treats a bot or task run that
 changes another principal's work ([owned work](api.md#owned-work)):
-`"audit"` (default) lets it through and records an `iam_events`
-`would_deny` row; `"enforce"` refuses it (403).
+`"enforce"` (default) refuses it (403); `"audit"` lets it through and
+records an `iam_events` `would_deny` row instead (the way back).
 
 ```toml
 [server]

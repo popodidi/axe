@@ -946,8 +946,8 @@ pub(super) fn work_denial(
 /// The owned-work gate (store doc
 /// harvis/docs/decisions/axe-principal-isolation.md §3.2, rollout step 3):
 /// a bot or task run credential changing another principal's work. With
-/// `[server] owned_work = "enforce"` it is refused (403, with how to ask
-/// the owner in chat); with `"audit"` it goes through. Either way an
+/// `[server] owned_work = "enforce"` (default) it is refused (403, with how
+/// to ask the owner in chat); with `"audit"` it goes through. Either way an
 /// `iam_events` row records it (`deny` or `would_deny`).
 pub(super) fn work_gate(st: &State, req: &Request) -> Option<Response> {
     let Cred::Token { t, enforce: true } = &req.auth(st).cred else {

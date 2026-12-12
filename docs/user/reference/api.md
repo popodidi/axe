@@ -103,10 +103,9 @@ with 403 `{"error", "missing_perm": "bot.control", "owner",
 "blocked_by"}`; the error names how to ask the owner bot in chat. A goal's
 other linked bots still record progress, and a bot joins or leaves a goal
 itself. A new service with no owner gets the calling bot's (a task run's
-task owner). `[server] owned_work = "audit"` (the default in this
-release) lets these calls through and appends an `iam_events` row of kind
-`would_deny` (target, owner, route) instead; `"enforce"` refuses them and
-records `deny`. Owner, node and ops credentials are not checked.
+task owner). `[server] owned_work = "enforce"` (default) refuses them and
+records an `iam_events` row of kind `deny` (target, owner, route);
+`"audit"` lets them through and records `would_deny` instead. Owner, node and ops credentials are not checked.
 
 The node mints a token for each run it starts (`AXE_TOKEN` in the agent's
 environment, in place of the node's own) and the token dies when the run

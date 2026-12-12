@@ -56,8 +56,8 @@ with the way to get it done: ask that bot in chat
 changes its own work. Work owned by a person (`human`) is yours alone. You
 can let one bot control another's work with a binding
 (`axe iam grant bot:cos --perm bot.control --on bot:ops`). `[server]
-owned_work` picks `audit` (the default for now: allowed, recorded as
-`would_deny`) or `enforce` ([API](../reference/api.md#owned-work)).
+owned_work` is `enforce` by default; `audit` only records them
+([API](../reference/api.md#owned-work)).
 
 States: `pending` (ready), `in_progress`, `escalated` (waits on you),
 `blocked` (an external wait), `done` (the outcome holds; dependents start).
