@@ -261,11 +261,68 @@ pub(super) fn resolve(st: &State, req: &Request) -> Auth {
             Cred::Ops
         }
         (Some(s), None) if st.token.as_deref().is_some_and(|t| iam::same_secret(s, t)) => {
+            note_legacy(st, req);
             Cred::Legacy
         }
         _ => Cred::None,
     };
     Auth { cred }
+}
+
+/// Legacy token uses by (method, route label, forwarded-for): when one was
+/// last recorded and how many came since.
+pub(super) type LegacyUses = std::sync::Mutex<std::collections::HashMap<String, (i64, u64)>>;
+
+/// Records a use of the legacy instance token (`Cred::Legacy`) as an
+/// `iam_events` `legacy_use` row, at most every [`iam::TOUCH_SECS`] per
+/// method, route and client address (`uses`: the requests it stands for),
+/// so the migration off it (store doc
+/// harvis/docs/decisions/axe-principal-isolation.md §7 step 7) can show
+/// that nothing uses it any more.
+fn note_legacy(st: &State, req: &Request) {
+    // The metrics label, else the path's first three segments (the label
+    // set does not name every route: `/api/tokens`, `/api/node/link`).
+    let route = match crate::metrics::route(&req.path) {
+        "unknown" => format!(
+            "/{}",
+            req.path
+                .iter()
+                .take(3)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("/")
+        ),
+        known => known.to_string(),
+    };
+    let from = req
+        .headers
+        .get("x-forwarded-for")
+        .or_else(|| req.headers.get("x-real-ip"))
+        .map(String::as_str)
+        .unwrap_or("");
+    let key = format!("{} {route} {from}", req.method);
+    let now = crate::remote::epoch();
+    let uses = {
+        let mut seen = st.legacy_uses.lock().unwrap_or_else(|e| e.into_inner());
+        let e = seen.entry(key).or_insert((i64::MIN, 0));
+        e.1 += 1;
+        if now.saturating_sub(e.0) < iam::TOUCH_SECS {
+            return;
+        }
+        let uses = e.1;
+        *e = (now, 0);
+        uses
+    };
+    let by = iam::By {
+        token_id: None,
+        actor: iam::OWNER.into(),
+    };
+    let detail = json!({"method": req.method, "route": route, "from": from, "uses": uses});
+    // The writer even inside `reading`: auth resolves lazily, on any route.
+    let (conn, _) = st.db.write();
+    if let Err(e) = iam::record(&conn, &by, "legacy_use", &route, &detail, None, now) {
+        axe_core::warn!("axe server: recording a legacy token use: {e:#}");
+    }
 }
 
 /// The live `tokens` row `secret` names, its use recorded.

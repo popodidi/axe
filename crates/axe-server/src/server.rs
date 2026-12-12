@@ -138,6 +138,9 @@ struct State {
     /// The legacy instance token: the owner, with self-declared actors, for
     /// one release (store doc harvis/docs/decisions/axe-chat-channel.md §3.1).
     token: Option<String>,
+    /// When each kind of legacy token use was last recorded, and the uses
+    /// since ([`access::note_legacy`]).
+    legacy_uses: access::LegacyUses,
     /// The boot ops token (`$AXE_OPS_TOKEN_FILE`, else `ops.token` beside
     /// the database): it can only mint login links (`access.rs`).
     ops_token: Option<String>,
@@ -826,6 +829,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         db_path: opts.db_path,
         db,
         token,
+        legacy_uses: Mutex::default(),
         ops_token,
         no_auth,
         changes: Signal::default(),

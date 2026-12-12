@@ -338,6 +338,82 @@ fn role_scoped_links_and_revocable_sessions() {
     );
 }
 
+/// Every use of the legacy instance token leaves an `iam_events`
+/// `legacy_use` row (at most one a minute per method, route and client
+/// address, counting the uses it stands for), so the migration off it can
+/// show none are left; API keys leave none.
+#[test]
+fn legacy_token_uses_are_audited() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let out = srv.run(&["token", "create", "--label", "laptop", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let key = serde_json::from_slice::<Value>(&out.stdout).unwrap()["secret"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let rows = |srv: &Server| -> Vec<(String, String, Value)> {
+        let c = rusqlite::Connection::open(&srv.db).unwrap();
+        let mut q = c
+            .prepare(
+                "SELECT actor, target, detail FROM iam_events WHERE kind='legacy_use' ORDER BY id",
+            )
+            .unwrap();
+        q.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                serde_json::from_str(&r.get::<_, String>(2)?).unwrap(),
+            ))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    };
+    let before = rows(&srv).len();
+    for _ in 0..3 {
+        assert_eq!(call(&srv, "GET", "/api/version", &key, None).0, 200);
+    }
+    assert_eq!(
+        rows(&srv).len(),
+        before,
+        "an API key is not the legacy token"
+    );
+    for _ in 0..3 {
+        let r = ureq::get(&format!("{}/api/version", srv.url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .set("X-Forwarded-For", "192.0.2.7")
+            .call()
+            .unwrap();
+        assert_eq!(r.status(), 200);
+    }
+    let after = rows(&srv);
+    let mine: Vec<_> = after[before..]
+        .iter()
+        .filter(|(_, _, d)| d["from"] == "192.0.2.7")
+        .collect();
+    assert_eq!(mine.len(), 1, "throttled to one row a minute: {after:?}");
+    let (actor, target, detail) = mine[0];
+    assert_eq!(actor, "owner");
+    assert_eq!(target, "/api/version");
+    assert_eq!(detail["method"], "GET");
+    assert_eq!(detail["uses"], 1);
+    // A route the metrics labels do not name keeps its path.
+    let r = ureq::get(&format!("{}/api/tokens", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .set("X-Forwarded-For", "192.0.2.8")
+        .call()
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(
+        rows(&srv)
+            .iter()
+            .any(|(_, t, d)| t == "/api/tokens" && d["from"] == "192.0.2.8"),
+        "{:?}",
+        rows(&srv)
+    );
+}
+
 /// An API key is the owner, strictly: `human` and `owner` are its actors,
 /// any other is refused (400), and a revoked key is out. The legacy instance
 /// token keeps the self-declared actor of before, for one release.

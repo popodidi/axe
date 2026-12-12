@@ -149,7 +149,12 @@ principal: a body `actor` that names someone else is refused (400), so a bot
 cannot write as the owner or another bot. The instance token file
 (`~/.config/axe/token`) still signs in as the owner with the actor the
 request names, for one more release; give each device its own API key
-instead. `axe mono` gives its node a key of its own (`node:default`).
+instead (`axe token create --label <device>`; a node: `axe node add`, or
+`axe node rotate-key <id>` for one already enrolled). Each use of the
+instance token leaves an `iam_events` row of kind `legacy_use` (at most one
+a minute per method, route and `X-Forwarded-For` client, with the `uses` it
+stands for), so `SELECT * FROM iam_events WHERE kind='legacy_use'` on a
+backup shows whatever still calls with it. `axe mono` gives its node a key of its own (`node:default`).
 
 ### Node binding
 
