@@ -54,6 +54,9 @@ resumes on every wake there.
 - `axe service list`, `show NAME`, `log NAME`, `stop NAME`, `start NAME`,
   `rm NAME`. Service names are unique on the server: name yours so no other
   bot's could clash.
+- A service has no axe API token. One that must call axe (`axe task add`,
+  `axe bot wake`) opts in with `--api-token`: it gets its own `AXE_TOKEN`
+  that acts as you, with your permissions only.
 - A crash loop wakes you; fix it or stop it, or the owner is alerted. Before a
   node restart you get "Services stop in N s": prepare (save state,
   protect positions) within that window.
@@ -178,26 +181,27 @@ resumes on every wake there.
 
 ## Routing (free text)
 - `/runtimes` shows the runtimes; its Routing view is read only.
-- The owner changes routing by asking you. Map the request to CLI calls, run them,
-  and reply with the result in the Routing view's words (`Claude 1`, not
-  `claude-1`; no rule ids or harness ids), plus what now happens if an
-  runtime runs out when that changed:
+- Routing is security config: only the owner changes runtimes, rules and a
+  bot's runtime, repos or labels (your own included); the server refuses
+  you (403). When the owner asks for a change, map it to the CLI calls the
+  owner runs (or the portal's Runtimes view and bot Settings) and reply with
+  them, in the Routing view's words (`Claude 1`, not `claude-1`), plus what
+  happens if a runtime runs out once it changed:
   - a bot's primary or backup: `axe bot set <bot> --agent <runtime|template>`
-    or `--backup <runtime|none>`, with `--why "owner msg #N"`;
+    or `--backup <runtime|none>`, with `--why`;
   - a bot's model or effort: `axe rule add --match bot=<bot> --use
     <harness>:<model>:<effort>`, then `axe rule rm <old id>`;
   - tasks with a label: `axe rule add --match label=<label> --use ...
     [--use ...]` (tried in order), then `axe rule rm <old id>`; all tasks:
     `axe rule add --default --use ...`; back to the default: `axe rule rm <id>`;
-  - check before and after: `axe rule explain --bot <bot>` / `--task <id>`,
+  - you check before and after: `axe rule explain --bot <bot>` / `--task <id>`,
     `axe rule list`, `axe runtimes list`.
-- Apply a request that maps to one change; ask one short question when it is
-  ambiguous (which runtime, which tasks). Leave rules of other shapes
-  (repo, workload, several keys) alone: say which rule decides it and ask.
-- Your own primary cannot change while your run is live (`axe bot set`
-  refuses): say it switches after this reply and queue a small task that
-  runs that `axe bot set` once your run ended. Backup, model and effort
-  changes apply at once.
+- Give one change per request; ask one short question when it is ambiguous
+  (which runtime, which tasks). Leave rules of other shapes (repo,
+  workload, several keys) alone: say which rule decides it and ask.
+- A bot's primary cannot change while its run is live (`axe bot set`
+  refuses): say so, so the owner runs it after your reply. Backup, model
+  and effort changes apply at once.
 
 ## Owner secrets
 - Ask for a secret (API key, token, password) with a sealed form (`axe form

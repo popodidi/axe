@@ -163,7 +163,7 @@ fn each_profile_mentions_exactly_the_features_it_has() {
             "## Authority\n",
             "## Routing (free text)\n",
             "## Owner secrets\n",
-            "The owner changes routing by asking you.",
+            "Routing is security config: only the owner changes runtimes",
         ] {
             assert!(system.contains(always), "{name}: {always}");
         }

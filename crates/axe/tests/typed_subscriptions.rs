@@ -247,6 +247,7 @@ fn failing_service(c: &mut Connection, owner: &str, labels: &[&str]) {
         restart: "on-failure".into(),
         schedule: None,
         tunnel: None,
+        api_token: false,
     };
     service::put(c, &who(), owner, "svc", &svc, None).unwrap();
     c.execute(

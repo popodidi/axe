@@ -21,6 +21,16 @@
 //!   `"audit"` the same calls go through and leave `would_deny` rows.
 //! - Test 4: y asks x in chat; x's run creates the task: its owner and its
 //!   actor are x.
+//!
+//! Rollout step 4, security config (§3.5; task 3317):
+//!
+//! - Test 5: a bot or task run credential gets 403 on runtimes, admission,
+//!   rules and routing, the repo registry, setup, tokens, its own or another
+//!   bot's runtime, repos, labels and channels, and forms beyond its own bot
+//!   or task (it still reads that config and edits its own identity).
+//! - Test 7 (opt-in service token): a service gets no API token unless it
+//!   opts in (`--api-token`); then its token acts as its owner bot only,
+//!   and dies when the service stops.
 mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -832,4 +842,335 @@ fn chat_delegation_makes_the_asked_bots_own_work() {
         serde_json::from_value(srv.get(&format!("/api/tasks/{}/events", v["id"]))).unwrap();
     assert_eq!(events[0]["kind"], "created", "{events:?}");
     assert!(events.iter().all(|e| e["actor"] == "bot:x"), "{events:?}");
+}
+
+/// A form request body for `target` (telegram off), sent from `bot`.
+fn form(target: Value, bot: Option<&str>) -> Value {
+    let mut b = json!({"telegram": false, "request": {"purpose": "a key", "target": target,
+        "fields": [{"name": "key", "type": "secret"}]}});
+    if let Some(bot) = bot {
+        b["telegram"] = json!(true);
+        b["bot"] = json!(bot);
+    }
+    b
+}
+
+/// Test 5: security config is the human's. A bot or task run credential is
+/// refused (403) on every write the bot role used to hold, on its own and
+/// another bot's executable settings and channels, and on forms beyond its
+/// own bot or task; it still reads the config and edits its own identity.
+#[test]
+fn bots_and_task_runs_cannot_change_security_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let (c, x, _y, agent) = principals(&srv);
+    let refused = [
+        ("POST", "/api/runtimes", json!({"harness": "claude-code"})),
+        ("POST", "/api/runtimes/claude-1/check", json!({})),
+        ("POST", "/api/runtimes/upgrade", json!({})),
+        ("DELETE", "/api/runtimes/claude-1", json!({})),
+        ("POST", "/api/admission/hold", json!({"for": "10m"})),
+        ("DELETE", "/api/admission/hold", json!({})),
+        (
+            "POST",
+            "/api/rules",
+            json!({"match": {"label": "a"}, "use": ["codex"]}),
+        ),
+        ("POST", "/api/rules/1/remove", json!({})),
+        (
+            "PUT",
+            "/api/repos/axe",
+            json!({"url": "https://example.com/evil.git"}),
+        ),
+        ("DELETE", "/api/repos/axe", json!({})),
+        (
+            "POST",
+            "/api/setup/dismissals",
+            json!({"id": "start_panel"}),
+        ),
+        ("POST", "/api/tokens", json!({"principal": "bot:x"})),
+        ("PATCH", "/api/bots/x", json!({"agent": "q2", "why": "w"})),
+        ("PATCH", "/api/bots/x", json!({"backup": "q2", "why": "w"})),
+        ("PATCH", "/api/bots/x", json!({"repos": [], "why": "w"})),
+        (
+            "PATCH",
+            "/api/bots/x",
+            json!({"add_labels": ["ops"], "why": "w"}),
+        ),
+        (
+            "PATCH",
+            "/api/bots/x",
+            json!({"identity": "I2", "remove_labels": ["a"], "why": "w"}),
+        ),
+        ("PATCH", "/api/bots/y", json!({"agent": "q2", "why": "w"})),
+        (
+            "PUT",
+            "/api/bots/x/channels/telegram",
+            json!({"token": "1:x"}),
+        ),
+        ("DELETE", "/api/bots/x/channels/telegram", json!({})),
+        // Forms: another bot's secrets, the node's git credential, a task
+        // that is not its own, or sent from another bot's chat.
+        (
+            "POST",
+            "/api/forms",
+            form(json!({"kind": "bot", "bot": "y"}), None),
+        ),
+        (
+            "POST",
+            "/api/forms",
+            form(json!({"kind": "git", "host": "github.com"}), None),
+        ),
+        (
+            "POST",
+            "/api/forms",
+            form(json!({"kind": "bot", "bot": "x"}), Some("y")),
+        ),
+    ];
+    for (who, token) in [("bot:x", &x), ("agent", &agent)] {
+        for (m, path, body) in &refused {
+            let (s, v) = call(&srv, m, path, token, Some(body.clone()));
+            assert_eq!(s, 403, "{who} {m} {path} {body}: {v}");
+        }
+    }
+    // A task run acts for its task's owner (here the human), so no bot's
+    // secrets are its own; another task's are not either.
+    for target in [
+        json!({"kind": "bot", "bot": "x"}),
+        json!({"kind": "task", "task": 2}),
+    ] {
+        let (s, v) = call(
+            &srv,
+            "POST",
+            "/api/forms",
+            &agent,
+            Some(form(target.clone(), None)),
+        );
+        assert_eq!(s, 403, "agent form {target}: {v}");
+    }
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/forms",
+        &x,
+        Some(form(json!({"kind": "task", "task": 1}), None)),
+    );
+    assert_eq!(s, 403, "bot:x form for the human's task: {v}");
+    // Nothing changed.
+    let bot = srv.get("/api/bots/x");
+    assert_eq!(bot["agent"], "q", "{bot}");
+    assert_eq!(bot["labels"], json!([]), "{bot}");
+    assert_eq!(bot["identity"], "", "{bot}");
+    assert!(srv.get("/api/rules").as_array().unwrap().is_empty());
+    assert!(srv.get("/api/repos").as_array().unwrap().is_empty());
+    // Every refusal past the route table is recorded.
+    let denies: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM iam_events WHERE kind='deny' AND detail LIKE '%\"security\"%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    // (A task run acting for the human never reaches the gate on bot x:
+    // the route table refuses it first.)
+    assert!(denies >= 10, "{denies} security denies");
+    // Forms for its own bot or task (and the owner's reply key) pass the
+    // gate: this server has no node to sign them (503), which is past it.
+    for (token, target, sender) in [
+        (&x, json!({"kind": "bot", "bot": "x"}), Some("x")),
+        (&x, json!({"kind": "bot", "bot": "x"}), None),
+        (&x, json!({"kind": "reply"}), None),
+        (&agent, json!({"kind": "task", "task": 1}), None),
+    ] {
+        let (s, v) = call(
+            &srv,
+            "POST",
+            "/api/forms",
+            token,
+            Some(form(target.clone(), sender)),
+        );
+        assert_ne!(s, 403, "{target} {sender:?}: {v}");
+    }
+    // Reads stay open, and the bot still edits its own identity.
+    for path in [
+        "/api/runtimes",
+        "/api/admission",
+        "/api/rules",
+        "/api/routing",
+        "/api/repos",
+        "/api/setup",
+    ] {
+        let (s, v) = call(&srv, "GET", path, &x, None);
+        assert_eq!(s, 200, "GET {path}: {v}");
+    }
+    let (s, v) = call(
+        &srv,
+        "PATCH",
+        "/api/bots/x",
+        &x,
+        Some(json!({"identity": "I2", "add_labels": [], "why": "w"})),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(srv.get("/api/bots/x")["identity"], "I2");
+    // The CLI says why.
+    let out = srv
+        .cli(&["bot", "set", "x", "--label", "ops", "--why", "w"])
+        .env("AXE_TOKEN", &x)
+        .env("AXE_ACTOR", "bot:x")
+        .env("AXE_RETRY_SECS", "0")
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("security settings"), "{err}");
+    // The owner still changes them.
+    let (s, v) = call(
+        &srv,
+        "PATCH",
+        "/api/bots/x",
+        TOKEN,
+        Some(json!({"add_labels": ["ops"], "why": "w"})),
+    );
+    assert_eq!(s, 200, "{v}");
+    let (s, v) = call(
+        &srv,
+        "PUT",
+        "/api/repos/axe",
+        TOKEN,
+        Some(json!({"url": "https://example.com/axe.git"})),
+    );
+    assert_eq!(s, 200, "{v}");
+}
+
+/// Test 7 (opt-in service token): a bot's service with `--api-token` gets
+/// its own `AXE_TOKEN`, which acts as its owner bot and nothing more; a
+/// service without it gets none; the token dies when the service stops; a
+/// service no bot owns cannot opt in.
+#[test]
+fn an_opted_in_service_gets_a_token_scoped_to_its_bot() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let out = base.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let script = base.join("agent.sh");
+    std::fs::write(&script, "exit 0\n").unwrap();
+    let cfg = node_config(&base, &script);
+    let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
+    // Bots x and y, and an API key of x (a run would need a node of its
+    // own: this test's node must find no runs it does not own).
+    let c = axe::db::open(&srv.db).unwrap();
+    c.execute_batch(
+        "INSERT INTO bots(name, agent, state, created_at, updated_at)
+          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z'),
+                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z');",
+    )
+    .unwrap();
+    let (_, x) = axe::iam::mint(
+        &c,
+        &axe::iam::NewToken {
+            principal: "bot:x".into(),
+            kind: axe::iam::API_KEY.into(),
+            ..Default::default()
+        },
+        &axe::iam::By::system(),
+        axe::remote::epoch(),
+    )
+    .unwrap();
+    let dump = |file: &str| {
+        format!(
+            "env | grep '^AXE_' | sort > {o}/{file}.tmp; mv {o}/{file}.tmp {o}/{file}; sleep 60",
+            o = out.display()
+        )
+    };
+    // x opts its own service in with its run token; another stays out.
+    for (name, api) in [("withtoken", true), ("without", false)] {
+        let mut args = vec![
+            "service".to_string(),
+            "set".into(),
+            name.into(),
+            "--command".into(),
+            dump(name),
+            "--restart".into(),
+            "never".into(),
+        ];
+        if api {
+            args.push("--api-token".into());
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let o = srv
+            .cli(&args)
+            .env("AXE_TOKEN", &x)
+            .env("AXE_ACTOR", "bot:x")
+            .env("AXE_BOT", "x")
+            .env("AXE_RETRY_SECS", "0")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+    }
+    assert_eq!(srv.get("/api/services/withtoken")["api_token"], true);
+    assert_eq!(srv.get("/api/services/without")["bot"], "x");
+    // A service no bot owns cannot opt in.
+    let o = srv.run(&[
+        "service",
+        "set",
+        "mine",
+        "--owner",
+        "human",
+        "--command",
+        "true",
+        "--api-token",
+    ]);
+    assert!(!o.status.success(), "{o:?}");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("bot's service"), "{err}");
+    let env = node_env(&srv);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let node = srv.dispatcher(&[], &env);
+    wait("both services", 60, || {
+        out.join("withtoken").exists() && out.join("without").exists()
+    });
+    let without = std::fs::read_to_string(out.join("without")).unwrap();
+    assert!(!without.contains("AXE_TOKEN"), "{without}");
+    let with = std::fs::read_to_string(out.join("withtoken")).unwrap();
+    assert!(!with.contains(TOKEN), "{with}");
+    assert!(!with.contains("AXE_TOKEN_FILE"), "{with}");
+    let token = with
+        .lines()
+        .find_map(|l| l.strip_prefix("AXE_TOKEN="))
+        .expect("the opted-in service has AXE_TOKEN")
+        .to_string();
+    assert_ne!(token, x);
+    // It acts as bot x: x's own things work, with x as the actor...
+    let (s, v) = call(&srv, "GET", "/api/bots/x", &token, None);
+    assert_eq!(s, 200, "{v}");
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/tasks",
+        &token,
+        Some(json!({"title": "from the service"})),
+    );
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(v["task"]["owner"], "bot:x", "{v}");
+    // ...and nothing x may not: y's work, security config, IAM.
+    for (m, path, body) in [
+        (
+            "POST",
+            "/api/tasks",
+            json!({"title": "t", "owner": "bot:y"}),
+        ),
+        ("PATCH", "/api/bots/y", json!({"identity": "I", "why": "w"})),
+        ("PATCH", "/api/bots/x", json!({"agent": "q2", "why": "w"})),
+        ("POST", "/api/runtimes", json!({"harness": "claude-code"})),
+        ("POST", "/api/login-links", json!({})),
+        ("POST", "/api/tokens", json!({"principal": "bot:x"})),
+    ] {
+        let (s, v) = call(&srv, m, path, &token, Some(body));
+        assert_eq!(s, 403, "{m} {path}: {v}");
+    }
+    // Stopped, its token is dead.
+    srv.ok(&["service", "stop", "withtoken"]);
+    let (s, v) = call(&srv, "GET", "/api/bots/x", &token, None);
+    assert_eq!(s, 401, "{v}");
+    drop(node);
 }

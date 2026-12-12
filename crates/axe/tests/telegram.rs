@@ -2852,6 +2852,7 @@ fn owner_commands_are_handled_without_waking_the_bot() {
             restart: "always".into(),
             schedule: None,
             tunnel: None,
+            api_token: false,
         };
         axe::service::put(
             &mut conn,

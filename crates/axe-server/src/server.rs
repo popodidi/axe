@@ -2101,6 +2101,12 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         observe(r.status);
         return Ok(write_response(w, &r, None)?);
     }
+    // Security config: a bot's executable settings and channels, and forms
+    // beyond its own bot, are the human's.
+    if let Some(r) = access::security_gate(st, req) {
+        observe(r.status);
+        return Ok(write_response(w, &r, None)?);
+    }
     let _bound = access::bind(req.auth(st).expect());
     if let Some(r) = protocol_gate(st.min_protocol, req) {
         observe(r.status);
@@ -4959,6 +4965,21 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
                 tunnels.as_ref(),
             )?;
             ok(200, &views(all))
+        }
+        // An opted-in service's API token, minted as the node starts it
+        // (`service::mint_token`). Not journaled: a resend mints a fresh
+        // one and revokes the one a lost reply carried.
+        ("POST", ["api", "dispatcher", "service-token"]) => {
+            #[derive(Deserialize)]
+            struct Mint {
+                id: String,
+                generation: String,
+                service: String,
+            }
+            let b: Mint = req.json()?;
+            let token = service::mint_token(&mut st.conn(), &b.id, &b.generation, &b.service)
+                .map_err(|e| HttpError(409, format!("{e:#}")))?;
+            ok(200, &json!({ "token": token }))
         }
         ("POST", ["api", "dispatcher", "service-notice"]) => {
             let n: service::Notice = req.json()?;

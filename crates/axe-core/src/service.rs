@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS services (
  restart TEXT NOT NULL CHECK (restart IN ('always','on-failure','never')),
  enabled INTEGER NOT NULL, status TEXT NOT NULL DEFAULT '{}',
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, schedule TEXT, tunnel INTEGER, tunnel_id TEXT,
- labels TEXT NOT NULL DEFAULT '[]'
+ labels TEXT NOT NULL DEFAULT '[]', api_token INTEGER NOT NULL DEFAULT 0
 );";
 
 /// v23: `services.schedule`, the [`Schedule`] as JSON, NULL for a
@@ -67,6 +67,23 @@ pub fn migrate(tx: &rusqlite::Transaction) -> Result<()> {
         if !has {
             tx.execute_batch(&format!("ALTER TABLE services ADD COLUMN {col} {ty}"))?;
         }
+    }
+    Ok(())
+}
+
+/// v44: `services.api_token`, whether the service takes an API token scoped
+/// to its owner bot ([`NewService::api_token`]). Additive (default off), so a
+/// database lowered to 43 still opens with that binary (which gives no
+/// service a token). After [`migrate_owner`], whose v33 rebuild copies the
+/// columns it names.
+pub fn migrate_api_token(tx: &rusqlite::Transaction) -> Result<()> {
+    let has: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('services') WHERE name='api_token')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        tx.execute_batch("ALTER TABLE services ADD COLUMN api_token INTEGER NOT NULL DEFAULT 0")?;
     }
     Ok(())
 }
@@ -261,6 +278,15 @@ pub struct NewService {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub tunnel: Option<u16>,
+    /// Opt-in API access: the node gives the process `AXE_TOKEN`, a token
+    /// that acts as its owner bot (only a bot's service takes one), minted
+    /// at each start and revoked when the service stops, is removed, opts
+    /// out or changes owner. Off: no API token at all (store doc
+    /// harvis/docs/decisions/axe-principal-isolation.md §3.5). Not sent
+    /// when off, so a node from before it still reads the service.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub api_token: bool,
 }
 
 fn on_failure() -> String {
@@ -558,7 +584,7 @@ pub const STALE_SECONDS: i64 = 60;
 const SELECT: &str = "SELECT b.name, (SELECT json_extract(e.body,'$.from') FROM bot_events e
  WHERE e.bot_id=b.id AND e.kind='rename' ORDER BY e.id LIMIT 1), s.name, s.command, s.cwd, s.env, s.restart,
  s.enabled, s.status, s.created_at, s.updated_at, s.schedule, s.tunnel,
- s.tunnel_id, s.labels, s.owner, s.id FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name";
+ s.tunnel_id, s.labels, s.owner, s.id, s.api_token FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
     let json_col = |i: usize, raw: String| -> rusqlite::Result<Value> {
@@ -587,6 +613,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
             restart: r.get(6)?,
             schedule,
             tunnel: r.get(12)?,
+            api_token: r.get(17)?,
         },
         enabled: r.get(7)?,
         status: serde_json::from_value(status).unwrap_or_default(),
@@ -798,6 +825,12 @@ pub fn declare(
         (None, None) => d.default_owner.clone().unwrap_or_else(|| "human".into()),
     };
     let (b, owner) = resolve_owner(&tx, &owner)?;
+    if new.api_token && b.is_none() {
+        bail!(
+            "service {name}: --api-token is for a bot's service (its token acts as the bot); {} is no bot",
+            owner.as_deref().unwrap_or("nobody")
+        );
+    }
     let old_owner = old.as_ref().map(Service::owner);
     let moved = old_owner.as_ref().is_some_and(|o| *o != owner);
     // Giving a service to another principal is the owner's call: a bot or
@@ -848,13 +881,20 @@ pub fn declare(
         .map(serde_json::to_string)
         .transpose()?;
     tx.execute(
-        "INSERT INTO services (owner, name, command, cwd, env, restart, enabled, created_at, updated_at, schedule, tunnel)
-         VALUES (?1,?2,?3,?4,?5,?6,1,?7,?7,?8,?9)
+        "INSERT INTO services (owner, name, command, cwd, env, restart, enabled, created_at, updated_at, schedule, tunnel, api_token)
+         VALUES (?1,?2,?3,?4,?5,?6,1,?7,?7,?8,?9,?10)
          ON CONFLICT(name) DO UPDATE SET owner=excluded.owner,
            command=excluded.command, cwd=excluded.cwd, env=excluded.env, restart=excluded.restart,
-           updated_at=excluded.updated_at, schedule=excluded.schedule, tunnel=excluded.tunnel",
-        params![owner, name, new.command, new.cwd, env, new.restart, now, schedule, new.tunnel],
+           updated_at=excluded.updated_at, schedule=excluded.schedule, tunnel=excluded.tunnel,
+           api_token=excluded.api_token",
+        params![owner, name, new.command, new.cwd, env, new.restart, now, schedule, new.tunnel, new.api_token],
     )?;
+    // A token outlives no definition (opt-in) and no owner: the node
+    // restarts the service for either and mints a fresh one. A label
+    // change restarts nothing and keeps it.
+    if old.as_ref().is_some_and(|o| o.spec != new || moved) {
+        crate::iam::revoke_service(&tx, name, remote_now())?;
+    }
     if let Some(b) = &b {
         if old.is_none() || moved {
             crate::subscription::default_service(&tx, actor, b.id, name)?;
@@ -864,7 +904,7 @@ pub fn declare(
     let body =
         json!({"service":name,"action":action,"owner":owner,"command":new.command,"cwd":new.cwd,
         "env":new.env.keys().collect::<Vec<_>>(),"restart":new.restart,
-        "schedule":new.schedule,"tunnel":new.tunnel})
+        "schedule":new.schedule,"tunnel":new.tunnel,"api_token":new.api_token})
         .to_string();
     if let Some(b) = &b {
         bot::event(&tx, b.id, actor, "service", &body)?;
@@ -1019,6 +1059,9 @@ pub(crate) fn set_enabled_in(
         "UPDATE services SET enabled=?2, updated_at=?3 WHERE name=?1",
         params![name, enabled, db::now()],
     )?;
+    if !enabled {
+        crate::iam::revoke_service(tx, name, remote_now())?;
+    }
     if let Some(bot_id) = bot_id {
         let action = if enabled { "start" } else { "stop" };
         bot::event(
@@ -1044,6 +1087,7 @@ pub fn remove(conn: &mut Connection, actor: &Actor, name: &str) -> Result<Servic
         crate::tunnel::close_in_tx(&tx, actor, t, "service removed")?;
     }
     tx.execute("DELETE FROM services WHERE id=?1", [id])?;
+    crate::iam::revoke_service(&tx, name, remote_now())?;
     if let Some(bot_id) = bot_id {
         bot::event(
             &tx,
@@ -1055,6 +1099,49 @@ pub fn remove(conn: &mut Connection, actor: &Actor, name: &str) -> Result<Servic
     }
     tx.commit()?;
     Ok(s)
+}
+
+fn remote_now() -> i64 {
+    crate::remote::epoch()
+}
+
+/// The API token of service `name` for node `dispatcher` (generation
+/// `generation`, the registered one) to start it with
+/// ([`NewService::api_token`]): it acts as the service's owner bot, with
+/// that bot's permissions and nothing more. Refused unless the service is
+/// on, opted in and a bot's (not archived). Each mint revokes the
+/// service's earlier token, so one start leaves one live token.
+pub fn mint_token(
+    conn: &mut Connection,
+    dispatcher: &str,
+    generation: &str,
+    name: &str,
+) -> Result<String> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let current: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM dispatcher WHERE id=?1 AND generation=?2)",
+        params![dispatcher, generation],
+        |r| r.get(0),
+    )?;
+    if !current {
+        bail!("stale dispatcher ownership");
+    }
+    let s = get(&tx, name)?;
+    if !s.spec.api_token {
+        bail!("service {name} takes no API token (axe service set {name} --api-token opts in)");
+    }
+    if !s.enabled {
+        bail!("service {name} is stopped");
+    }
+    if s.bot.is_empty() {
+        bail!("service {name} is no bot's: only a bot's service takes an API token");
+    }
+    if bot::get(&tx, &s.bot)?.archived {
+        bail!("bot {} is archived", s.bot);
+    }
+    let secret = crate::iam::mint_service(&tx, name, &format!("bot:{}", s.bot), remote_now())?;
+    tx.commit()?;
+    Ok(secret)
 }
 
 /// The node `dispatcher` (generation `generation`, the registered one)
@@ -1297,6 +1384,7 @@ mod tests {
                 restart: "on-failure".into(),
                 schedule: None,
                 tunnel: None,
+                api_token: false,
             },
             enabled,
             status,
@@ -1413,6 +1501,7 @@ mod tests {
             restart: "never".into(),
             schedule: sched("0 9 * * 1-5"),
             tunnel: None,
+            api_token: false,
         };
         n.validate().unwrap();
         n.restart = "always".into();
