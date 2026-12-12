@@ -1188,6 +1188,137 @@ fn hostile_app_cookies_are_stripped_and_sessions_stay_isolated() {
     assert_eq!(r.status, 401);
 }
 
+/// A public tunnel (`axe tunnel add --public`): a browser with no portal
+/// session reaches the app at once, with no hand-off and no axe cookie
+/// set; the reserved `/__axe*` paths answer 404 and never reach the app;
+/// the portal's `/tunnel/auth` mints no code for it; no axe cookie (a
+/// planted portal session included) reaches its app; its access log says
+/// `public`. A private tunnel beside it still wants the sign-in.
+#[test]
+fn public_tunnels_need_no_sign_in_and_never_touch_axe_auth() {
+    let rig = rig(&format!("domain = \"{PORTAL}\""), "");
+    let hits = Arc::new(AtomicU64::new(0));
+    let private = rig.tunnel(cookie_app(Arc::clone(&hits), false));
+    let n = rig.task();
+    let out = rig
+        .srv
+        .cli(&[
+            "tunnel",
+            "add",
+            &cookie_app(Arc::clone(&hits), true).to_string(),
+            "--public",
+        ])
+        .env("AXE_TASK", &n)
+        .env_remove("AXE_BOT")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let public = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    let (pid, vid) = (id_of(&public), id_of(&private));
+
+    // Anyone: the private tunnel asks for the sign-in, as before.
+    let mut anon = Browser::new(rig.addr());
+    let r = anon.fetch(&format!("{private}echo"));
+    assert_eq!(r.status, 401, "{r:?}");
+    let r = anon.request("GET", &private, NAVIGATE, b"");
+    assert_eq!(r.status, 302);
+    assert!(r
+        .header("location")
+        .unwrap()
+        .starts_with(&format!("http://{PORTAL}/tunnel/auth?tunnel={vid}&")));
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "a private app was reached");
+
+    // The public one: the app's page at once, its axe cookies stripped.
+    let (url, page, hops) = anon.navigate(&public);
+    assert_eq!((page.status, hops.len()), (200, 0), "{url} {page:?}");
+    assert_eq!(page.text(), "<html>hostile</html>");
+    assert!(
+        page.all("set-cookie")
+            .iter()
+            .all(|c| !c.to_ascii_lowercase().contains("axe")),
+        "{page:?}"
+    );
+    assert!(
+        anon.jar
+            .iter()
+            .all(|c| !c.name.to_ascii_lowercase().contains("axe")),
+        "{:?}",
+        anon.jar
+    );
+    let r = anon.fetch(&format!("{public}echo"));
+    assert_eq!(r.status, 200, "{r:?}");
+    assert!(!r.text().contains("axe"), "{}", r.text());
+
+    // The reserved paths: 404 from axe, no cookie, the app not reached.
+    let before = hits.load(Ordering::SeqCst);
+    for target in [
+        "__axe_tunnel_auth?code=x&next=/",
+        "__axe_tunnel_auth",
+        "__axe_tunnel_auth/x",
+        "__axe_other",
+    ] {
+        let r = anon.request("GET", &format!("{public}{target}"), NAVIGATE, b"");
+        assert_eq!(r.status, 404, "{target}: {r:?}");
+        assert!(r.header("set-cookie").is_none(), "{target}: {r:?}");
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), before, "the app was reached");
+
+    // The portal hand-off sends a browser straight there, with no code,
+    // signed in or not.
+    let mut owner = rig.browser();
+    for b in [&mut anon, &mut owner] {
+        let r = b.request(
+            "GET",
+            &format!("http://{PORTAL}/tunnel/auth?tunnel={pid}&next=/a"),
+            NAVIGATE,
+            b"",
+        );
+        assert_eq!(r.status, 302, "{r:?}");
+        assert_eq!(
+            r.header("location").unwrap(),
+            format!("http://t-{pid}.{PORTAL}/a")
+        );
+    }
+    // A signed-in owner's portal session (and a planted one) never reach it.
+    owner.script_sets("axe_read", "planted", PORTAL);
+    owner.script_sets("pref", "dark", PORTAL);
+    let r = owner.fetch(&format!("{public}echo"));
+    assert_eq!(r.text(), "cookie: pref=dark");
+    let (_, page, _) = owner.navigate(&private);
+    assert_eq!(page.status, 200, "the owner opens the private one");
+
+    // Visibility in show and list; who in the access log.
+    let t = rig.show(&pid);
+    assert_eq!(t["visibility"], "public");
+    assert_eq!(rig.show(&vid)["visibility"], "private");
+    let whos: std::collections::BTreeSet<_> = t["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["who"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(whos, ["public".to_string()].into());
+    assert!(rig.show(&vid)["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["who"] == "owner"));
+    let list: serde_json::Value =
+        serde_json::from_str(&rig.srv.ok(&["tunnel", "list", "--json"])).unwrap();
+    let vis = |id: &str| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == id)
+            .unwrap()["visibility"]
+            .clone()
+    };
+    assert_eq!((vis(&pid), vis(&vid)), ("public".into(), "private".into()));
+    let text = rig.srv.ok(&["tunnel", "show", &pid]);
+    assert!(text.contains("visibility: public"), "{text}");
+    assert!(text.contains("\tpublic\t"), "{text}");
+}
+
 // ---------------------------------------------------------------------------
 // Telegram-only installs.
 

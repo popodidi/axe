@@ -80,7 +80,7 @@ fn migrates_v33_subscription_keys_and_feed_rows_to_typed_targets() {
     drop(c);
 
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 45);
+    assert_eq!(user_version(&c), 46);
     let want: Vec<(i64, &str, &str, &str)> = vec![
         (1, "all", "*", "[\"escalated\"]"),
         (1, "task", "42", "[\"done\"]"),
@@ -140,7 +140,7 @@ fn migrates_v33_subscription_keys_and_feed_rows_to_typed_targets() {
     c.pragma_update(None, "user_version", 33).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();
-    assert_eq!(user_version(&c), 45);
+    assert_eq!(user_version(&c), 46);
     assert_eq!(typed(&c), before);
 }
 
@@ -248,6 +248,7 @@ fn failing_service(c: &mut Connection, owner: &str, labels: &[&str]) {
         schedule: None,
         tunnel: None,
         api_token: false,
+        tunnel_public: false,
     };
     service::put(c, &who(), owner, "svc", &svc, None).unwrap();
     c.execute(

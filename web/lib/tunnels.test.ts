@@ -25,6 +25,7 @@ function tunnel(p: Partial<TunnelView> = {}): TunnelView {
     node: "vm",
     target: "http://127.0.0.1:5173",
     host_header: "target",
+    visibility: "private",
     expires_at: at(3 * 3600),
     created_by: "bot:ops",
     created_at: at(-60),

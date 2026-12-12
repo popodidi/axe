@@ -83,6 +83,13 @@ stopped, and closed for good with `axe service rm` or a `set` without
 address as `AXE_TUNNEL_URL` (such as `https://t-<id>.<domain>/`); `axe service set`,
 `start` and `list` print it too.
 
+`--public` (with `--tunnel`) makes the tunnel public: anyone with the
+address reaches it, with no axe sign-in (see [public
+tunnels](tunnel.md#public-tunnels)). Each `set` declares it again, so a `set`
+without `--public` makes it private. Changing it gives the service a new
+tunnel, with a new address, and closes the old one; `axe service list`
+marks the tunnel `public`.
+
 `--tunnel` is refused on a scheduled service (`--cron`), and on a server
 with tunnels off (no `[server] domain`, or `[tunnels] enabled = false`, such
 as a Telegram-only install): "tunnels are not enabled on this server".
@@ -94,6 +101,7 @@ axe service set uptime --bot ops --command 'while true; do curl -fsS https://exa
 axe service list --bot ops
 axe service log uptime
 axe service set board --bot ops --command 'python3 -m http.server 8000' --tunnel 8000
+axe service set demo --bot ops --command 'python3 -m http.server 8001' --tunnel 8001 --public
 axe service set backup --owner human --command './backup.sh' --cron "0 3 * * *" --cwd data
 ```
 

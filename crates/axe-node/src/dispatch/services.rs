@@ -1006,6 +1006,7 @@ mod tests {
                 schedule: None,
                 tunnel: None,
                 api_token: false,
+                tunnel_public: false,
             },
             enabled: true,
             status: Status::default(),

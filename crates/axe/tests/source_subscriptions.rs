@@ -52,6 +52,7 @@ fn rig() -> (tempfile::TempDir, Connection) {
         schedule: None,
         tunnel: None,
         api_token: false,
+        tunnel_public: false,
     };
     service::put(&mut c, &who(), "b", "s", &svc, None).unwrap();
     (dir, c)

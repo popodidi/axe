@@ -196,8 +196,9 @@ node dials back for each tunnelled connection at
 `GET /api/tunnels/<id>` adds `requests`, the tunnel's latest access log lines
 (`?limit=`, 20 by default); `GET /api/tunnels` adds `access` (the last day's
 request count and latest request) to each, and both add `service` for a
-service's tunnel. A service with `--tunnel` carries `tunnel`, `tunnel_id` and,
-while tunnels are on, `tunnel_url`.
+service's tunnel. Each tunnel has `visibility` (`private` or `public`;
+`POST /api/tunnels` takes it, default `private`). A service with `--tunnel` carries `tunnel`, `tunnel_id` and,
+while tunnels are on, `tunnel_url`, and `tunnel_public: true` when public.
 
 `GET /api/chat/ws?topic=changes` is a WebSocket on the portal with the same
 access as `GET /api/stream` (and, from a browser, an `Origin` of the portal

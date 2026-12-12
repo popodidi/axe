@@ -16,6 +16,7 @@ function tunnels(): Record<string, unknown>[] {
     name: null,
     node: "vm-1",
     host_header: "target",
+    visibility: "private",
     created_by: "bot:ops-bot",
     created_at: iso(-3600),
     closed_at: null,
@@ -48,6 +49,7 @@ function tunnels(): Record<string, unknown>[] {
       name: "preview",
       owner: "task:12",
       created_by: "agent",
+      visibility: "public",
       target: "http://devbox.lan:8080",
       node: "9bdededb-e942-4ba2-9821-1e0082f2832b",
       url: "http://t-zz11yy22xx.axe.lan/",
@@ -186,11 +188,14 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(reqs).toContainText("averaged per 30 min");
     await use.screenshot({ path: info.outputPath(`tunnels-requests-${theme}-${width}.png`) });
     const list = page.getByRole("region", { name: "Tunnels" });
-    await expect(list).toContainText("3 open");
+    await expect(list).toContainText("3 open · 1 public, the rest owner sign-in");
     await expect(list.locator("tbody tr")).toHaveCount(3);
     await expect(list).not.toContainText("old");
     const preview = list.locator("#tunnel-zz11yy22xx");
     await expect(preview).toContainText("task #12");
+    // A public tunnel is marked in its row; the private ones are not.
+    await expect(preview.getByText("public", { exact: true })).toBeVisible();
+    await expect(list.locator("#tunnel-k3x9q2m7pa")).not.toContainText("public");
     await expect(preview).toContainText("3 requests · last 50m ago");
     await expect(list.locator("#tunnel-k3x9q2m7pa")).toContainText("bot ops-bot");
     await expect(list.locator("#tunnel-k3x9q2m7pa")).toContainText("with service");
@@ -213,6 +218,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(pane.getByRole("heading", { name: "preview" })).toBeVisible();
     await expect(pane).toContainText("task #12");
     await expect(pane).toContainText("devbox.lan:8080");
+    await expect(pane).toContainText("public: anyone with the address, no sign-in");
     await expect(pane.getByRole("link", { name: "t-zz11yy22xx.axe.lan" })).toHaveAttribute(
       "href",
       "http://t-zz11yy22xx.axe.lan/",

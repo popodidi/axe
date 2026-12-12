@@ -220,10 +220,17 @@ struct Access {
 }
 
 impl Access {
-    fn new(st: &Arc<State>, id: &str, r: &Request, client: std::net::IpAddr) -> Access {
+    fn new(st: &Arc<State>, t: &tunnel::Tunnel, r: &Request, client: std::net::IpAddr) -> Access {
+        // Who got in: the owner through the portal hand-off, or anyone on
+        // a public tunnel.
+        let who = if t.is_public() {
+            tunnel::PUBLIC
+        } else {
+            "owner"
+        };
         Access {
             st: Arc::clone(st),
-            id: id.to_string(),
+            id: t.id.clone(),
             line: Some(tunnel::Request {
                 at: tunnel::at(crate::remote::epoch()),
                 method: r.method.clone(),
@@ -232,7 +239,7 @@ impl Access {
                 bytes_in: 0,
                 bytes_out: 0,
                 duration_ms: 0,
-                who: "owner".into(),
+                who: who.into(),
                 client_ip: client.to_string(),
                 websocket: false,
             }),
@@ -786,7 +793,7 @@ async fn forward(
         .get::<Peer>()
         .and_then(|p| p.0.peer_addr().ok());
     let client = tunnel_client(peer, &r.raw_headers);
-    let mut access = Access::new(&st, &t.id, &r, client);
+    let mut access = Access::new(&st, &t, &r, client);
     macro_rules! fail {
         ($status:expr, $msg:expr) => {{
             let status: u16 = $status;

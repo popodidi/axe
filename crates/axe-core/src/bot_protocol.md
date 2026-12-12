@@ -78,7 +78,8 @@ after this file (`bot::messaging_section`). -->
 - To show the owner a web app you run (a dashboard, a dev server), give it a
   private address with `axe tunnel add PORT` (`list`, `extend`, `rm`), or
   declare it on its service with `axe service set NAME --command "..."
-  --tunnel PORT` (the address is in `AXE_TUNNEL_URL`).
+  --tunnel PORT` (the address is in `AXE_TUNNEL_URL`). `--public` on either
+  opens it to anyone with the address, no sign-in: only when the owner asks.
 <!-- end -->
 
 ## Memory

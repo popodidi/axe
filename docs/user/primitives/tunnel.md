@@ -1,12 +1,14 @@
 ---
 title: "Tunnel"
-description: "A bot's or task's local web app, opened to you on its own private host."
+description: "A bot's or task's local web app, opened to you on its own host: private (your sign-in) or public."
 ---
 
 A tunnel gives a web app running on the node (a dev server, a dashboard, a
-preview) its own address, `t-<id>.<domain>`, that only you open: the browser
-signs in through the portal first. It belongs to a task or a bot, closes
-when its task is done, and expires after 24 hours unless extended.
+preview) its own address, `t-<id>.<domain>`. A tunnel is private by
+default: only you open it, after the browser signs in through the portal.
+A public one (`--public`) opens for anyone with the address, with no axe
+sign-in. It belongs to a task or a bot, closes when its task is done, and
+expires after 24 hours unless extended.
 
 Pages, form posts, downloads and uploads of any size, server-sent events and
 WebSockets (a Vite dev server's hot reload, for one) all pass through.
@@ -34,9 +36,9 @@ digits (never a `-`).
 
 | Command | What it does |
 |---|---|
-| `axe tunnel add PORT` | Open a tunnel to `127.0.0.1:PORT` on the node and print its address (`HOST:PORT` for another host; `--name`, `--ttl 8h`, `--task N`) |
-| `axe tunnel list` | Open tunnels (`--all` adds closed and expired ones) |
-| `axe tunnel show ID` | One tunnel: owner, target, expiry, its events (add, extend, close, expire, with who did it), bytes in and out, and its recent requests |
+| `axe tunnel add PORT` | Open a tunnel to `127.0.0.1:PORT` on the node and print its address (`HOST:PORT` for another host; `--name`, `--ttl 8h`, `--task N`, `--public`) |
+| `axe tunnel list` | Open tunnels, each `private` or `public` (`--all` adds closed and expired ones) |
+| `axe tunnel show ID` | One tunnel: visibility, owner, target, expiry, its events (add, extend, close, expire, with who did it), bytes in and out, and its recent requests |
 | `axe tunnel extend ID --ttl 3d` | Keep it open for that long from now |
 | `axe tunnel rm ID` | Close it now |
 
@@ -51,7 +53,7 @@ which dev servers accept); `--host-header preserve` passes the tunnel's host
 instead.
 
 A [service](service.md) declares its own tunnel with `axe service set NAME
---command CMD --tunnel PORT`: named `<bot>-<service>` (or after the service
+--command CMD --tunnel PORT` (add `--public` for a public one): named `<bot>-<service>` (or after the service
 when no bot owns it), open while the service is on, with the same id (and
 address) across restarts, given to the service as `AXE_TUNNEL_URL`. A bot's
 counts toward the bot's open tunnels.
@@ -91,6 +93,7 @@ like every tunnel route).
 
 ```sh
 axe tunnel add 5173 --name vite --ttl 8h
+axe tunnel add 8080 --name demo --ttl 2h --public
 axe tunnel add 3000 --host-header preserve
 axe tunnel list
 axe tunnel show k3x9q2m7ab
@@ -139,7 +142,8 @@ is not listening answers `502`.
 
 Each request, or each WebSocket for its whole life, leaves one line: time,
 method, path (never the query string), status, bytes in and out, duration,
-who (`owner`: the portal sign-in) and the browser's address. `axe tunnel show`
+who (`owner`: the portal sign-in; `public`: anyone, on a public tunnel) and
+the browser's address. A public tunnel's `add` event says `public`. `axe tunnel show`
 prints the latest 20 and the tunnel's total bytes; `--json` has them all as
 fields. `/metrics` counts tunnel requests under the route `/tunnel`, with
 `axe_tunnel_connections` (in flight) and `axe_tunnel_bytes_total`.
@@ -157,11 +161,30 @@ tunnel's host, never another site). The cookie is host-only, `HttpOnly`,
 tunnel. Requests that are not a page load (fetch, XHR, WebSocket) without the
 cookie get `401`, so open the tunnel's address in the browser first.
 
+## Public tunnels
+
+`axe tunnel add PORT --public` (or `axe service set ... --tunnel PORT
+--public`) opens a tunnel that anyone with its address reaches, with no
+sign-in: for a demo or a webhook receiver you mean to share. It keeps the
+same limits (TTL, closing with its task, the per-owner and server caps,
+body size, timeouts) and is marked `public` in `axe tunnel list`, `show`,
+the portal and the access log. axe's sign-in stays out of it: its reserved
+paths (`/__axe*`) answer `404` and never reach the app, no axe cookie is set
+on its host, the portal's `/tunnel/auth` sends a browser straight to it with
+no code, and axe's cookies are stripped both ways as on any tunnel. A
+tunnel's visibility is fixed for its life; a service whose `--public`
+changes gets a new tunnel, with a new address, so an address shared while
+private never turns public. The code is `tunnel_site` in
+`crates/axe-server/src/server.rs`.
+
 ## Security notes
 
-- **Only you, while it is open.** Each tunnel is open to whoever signs in to
-  the portal, and to a browser holding its cookie, until the tunnel closes or
-  expires. There are no share links. The app behind it is the bot's own: it
+- **Only you, while it is open, unless public.** Each private tunnel is open
+  to whoever signs in to the portal, and to a browser holding its cookie,
+  until the tunnel closes or expires. There are no share links: a public
+  tunnel is the way to share, and then anyone with the address, not only
+  the people you sent it to, reaches the app, so keep public tunnels
+  short-lived and the app free of anything private. The app behind it is the bot's own: it
   sees what you do on it, so keep lifetimes short and close tunnels you no
   longer need.
 - **Every tunnel is its own site, but not its own cookie jar.** Each tunnel

@@ -4635,7 +4635,8 @@ fn navigation(req: &Request) -> bool {
     }
 }
 
-/// `t-<id>{sep}D`: an open tunnel's own site. Without a valid tunnel
+/// `t-<id>{sep}D`: an open tunnel's own site. A public tunnel goes to its
+/// app with no sign-in (its reserved `/__axe*` paths answer 404). Without a valid tunnel
 /// cookie a navigation goes to the portal's hand-off (`/tunnel/auth`) and
 /// anything else gets 401; the reserved `/__axe_tunnel_auth` redeems the
 /// portal's one-time code for the cookie. With the cookie: the open tunnel,
@@ -4666,6 +4667,22 @@ fn tunnel_site(
         )?;
         return Ok(None);
     };
+    // A public tunnel: no sign-in, so its app gets every request but the
+    // reserved `/__axe*` paths, which answer 404 here (never forwarded, and
+    // no axe cookie is ever minted on its host; `tunnel_wire` strips any
+    // `axe*` cookie both ways, as for a private one).
+    if t.is_public() {
+        if req.path.first().is_some_and(|p| p.starts_with("__axe")) {
+            observe(404);
+            write_response(
+                w,
+                &error(404, "a public tunnel has no sign-in: open its address"),
+                None,
+            )?;
+            return Ok(None);
+        }
+        return Ok(Some(t));
+    }
     let (name, secure) = tunnel_cookie_name(h);
     if req.path == ["__axe_tunnel_auth"] {
         if req.method != "GET" {
@@ -4761,10 +4778,14 @@ fn tunnel_auth_route(st: &State, req: &Request) -> (u16, String) {
     let now = remote::epoch();
     let id = req.query("tunnel").unwrap_or("");
     let open = tunnel::open(&st.conn(), id, now).ok().flatten();
-    if open.is_none() {
+    let Some(open) = open else {
         return (404, String::new());
-    }
+    };
     let next = crate::login::next_or_root(req.query("next"));
+    // A public tunnel needs no sign-in: straight to it, with no code.
+    if open.is_public() {
+        return (302, format!("Location: {}{next}\r\n", h.tunnel_url(id)));
+    }
     if !authorized(st, req) && session(st, req).is_none() {
         let back = format!(
             "/tunnel/auth?tunnel={id}&next={}",

@@ -263,7 +263,7 @@ export function TunnelList({
         !state.error && <Skeleton label="Loading tunnels…" lines={4} />
       ) : (
         <Panel aria-label="Tunnels">
-          <PanelHead label="Tunnels" meta={`${all.length} open · owner sign-in`} />
+          <PanelHead label="Tunnels" meta={signInMeta(all)} />
           {!rows.length ? (
             <ListEmpty total={all.length} noun="tunnels" empty="No open tunnels" onClear={onClearFilters} />
           ) : (
@@ -291,6 +291,7 @@ export function TunnelList({
                       <button type="button" className={styles.rowButton}>
                         {label(t)}
                       </button>
+                      {t.visibility === "public" && <PublicBadge />}
                       {t.service && (
                         <div className={styles.sub}>service {serviceName(t)}</div>
                       )}
@@ -315,6 +316,24 @@ export function TunnelList({
       )}
     </div>
   );
+}
+
+// A public tunnel needs no sign-in: anyone with its address reaches the app.
+function PublicBadge() {
+  return (
+    <span title="Public: anyone with the address reaches the app, no sign-in">
+      <StateBadge tone="warn">public</StateBadge>
+    </span>
+  );
+}
+
+const visibilityText = (t: TunnelView) =>
+  t.visibility === "public" ? "public: anyone with the address, no sign-in" : "private: owner sign-in";
+
+// The list's sign-in note: how many are public, if any.
+function signInMeta(all: TunnelView[]) {
+  const pub = all.filter((t) => t.visibility === "public").length;
+  return `${all.length} open · ${pub ? `${pub} public, the rest owner sign-in` : "owner sign-in"}`;
 }
 
 const time = (at?: string | null) => (at ? new Date(at).toLocaleString() : "—");
@@ -373,7 +392,14 @@ export function TunnelPane({
       id="tunnel-detail"
       label="Tunnel detail"
       kind="Tunnel"
-      badge={t && <StateBadge tone={t.state === "open" ? "ok" : "neutral"}>{t.state}</StateBadge>}
+      badge={
+        t && (
+          <>
+            <StateBadge tone={t.state === "open" ? "ok" : "neutral"}>{t.state}</StateBadge>
+            {t.visibility === "public" && <PublicBadge />}
+          </>
+        )
+      }
       title={t ? label(t) : id}
       onClose={onClose}
     >
@@ -410,6 +436,7 @@ function tunnelFacts(t: TunnelView, now: number): (Fact | false)[] {
       wide: true,
       mono: true,
     },
+    { label: "Visibility", value: visibilityText(t) },
     { label: "Owner", value: ownerText(t.owner) },
     !!t.service && { label: "Service", value: serviceName(t) },
     { label: "Target", value: targetText(t), mono: true },

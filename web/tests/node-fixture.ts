@@ -185,6 +185,7 @@ export function tunnelList(now: number) {
     url: `http://t-${id}.axe.lan/`,
     node: "vm-1",
     host_header: "target",
+    visibility: "private",
     created_by: "bot:ops-bot",
     created_at: iso(now - 3600),
     closed_at: state === "open" ? null : iso(now - 60),
