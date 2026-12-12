@@ -31,6 +31,19 @@
 //! - Test 7 (opt-in service token): a service gets no API token unless it
 //!   opts in (`--api-token`); then its token acts as its owner bot only,
 //!   and dies when the service stops.
+//!
+//! Rollout step 5, node binding (§3.3; task 3318):
+//!
+//! - Test 1: node b cannot claim or start x's task (by id or as the
+//!   oldest), x's routine task (its `pre_check`), wake or service, through
+//!   `ready` or a direct claim; a real node runs only its bound work.
+//! - Test 2 (part): a node key naming another dispatcher is refused on
+//!   every node route and the WebSocket link; a run token is no node
+//!   credential, and run tokens record their node.
+//! - Test 8 (part): once a node is enrolled with a key, the legacy token
+//!   and an unbound node key no longer speak for it.
+//! - `[server] node_binding = "audit"` refuses nothing and records
+//!   `would_deny`.
 mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
