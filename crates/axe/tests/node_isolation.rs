@@ -1174,3 +1174,534 @@ fn an_opted_in_service_gets_a_token_scoped_to_its_bot() {
     assert_eq!(s, 401, "{v}");
     drop(node);
 }
+
+// Rollout step 5, node binding (§3.3; task 3318). Two nodes, `a` (bot x)
+// and `b` (bot y); the dispatcher lease is still a singleton (step 6), so
+// node b speaks through the node routes directly.
+
+/// A server with `[server] node_binding = mode`.
+fn start_bound(dir: &Path, mode: &str) -> Server {
+    let config = dir.join("config.toml");
+    std::fs::write(&config, format!("[server]\nnode_binding = {mode:?}\n")).unwrap();
+    Server::start_with(dir, &config, Some(TOKEN), &[], &[])
+}
+
+/// The owner mints a key for node `node` (`POST /api/tokens` with `node`).
+fn node_key(srv: &Server, node: &str) -> String {
+    let (s, v) = call(
+        srv,
+        "POST",
+        "/api/tokens",
+        TOKEN,
+        Some(json!({"node": node, "label": format!("node {node}")})),
+    );
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(v["token"]["principal"], format!("node:{node}"), "{v}");
+    assert_eq!(v["token"]["node"], format!("node:{node}"), "{v}");
+    v["secret"].as_str().unwrap().to_string()
+}
+
+/// A node operation naming dispatcher `id`.
+fn op(id: &str, generation: &str, name: &str, body: Value) -> Value {
+    json!({"dispatcher": id, "generation": generation,
+        "operation_id": uuid::Uuid::new_v4().to_string(), "op": name, "body": body,
+        "sent_at": axe::remote::epoch()})
+}
+
+/// Bots x (on node a) and y (on node b), set by the owner's CLI; a task of
+/// each, a human task, a routine task of x (its `pre_check` would run on
+/// claim), a queued wake for each bot and a service of each, x's opted in
+/// to a token. Returns (x's task, y's task, human task, x's routine task).
+fn bound_work(srv: &Server) -> (i64, i64, i64, i64) {
+    let c = axe::db::open(&srv.db).unwrap();
+    c.execute_batch(
+        "INSERT INTO bots(name, agent, state, created_at, updated_at)
+          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z'),
+                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z');",
+    )
+    .unwrap();
+    for (bot, node) in [("x", "a"), ("y", "node:b")] {
+        srv.ok(&["bot", "set", bot, "--node", node, "--why", "test"]);
+    }
+    let shown = srv.ok(&["bot", "show", "x"]);
+    assert!(shown.contains("node: node:a"), "{shown}");
+    let add = |title: &str, owner: &str| -> i64 {
+        let (s, v) = call(
+            srv,
+            "POST",
+            "/api/tasks",
+            TOKEN,
+            Some(json!({"title": title, "owner": owner})),
+        );
+        assert_eq!(s, 201, "{v}");
+        v["id"].as_i64().unwrap()
+    };
+    let xt = add("x's", "bot:x");
+    let yt = add("y's", "bot:y");
+    let ht = add("human's", "human");
+    let (s, v) = call(
+        srv,
+        "POST",
+        "/api/routines",
+        TOKEN,
+        Some(
+            json!({"template": {"name": "rx", "cron": "0 0 1 1 *", "title": "t",
+            "detail": "Outcome: x", "pre_check": "true", "owner": "bot:x"}}),
+        ),
+    );
+    assert_eq!(s, 200, "{v}");
+    srv.ok(&["routine", "trigger", &v["id"].to_string(), "--key", "k"]);
+    let rt = srv
+        .get("/api/tasks?state=pending")
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "t")
+        .expect("the routine's task")["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(srv.get(&format!("/api/tasks/{rt}"))["owner"], "bot:x");
+    for bot in ["x", "y"] {
+        let (s, v) = call(
+            srv,
+            "POST",
+            &format!("/api/bots/{bot}/wakes"),
+            TOKEN,
+            Some(json!({"now": true, "note": "go"})),
+        );
+        assert_eq!(s, 201, "{v}");
+    }
+    for (name, owner) in [("xs", "bot:x"), ("ys", "bot:y")] {
+        srv.ok(&[
+            "service",
+            "set",
+            name,
+            "--owner",
+            owner,
+            "--command",
+            "sleep 30",
+            "--restart",
+            "never",
+            "--api-token",
+        ]);
+    }
+    (xt, yt, ht, rt)
+}
+
+/// The `iam_events` rows of `kind`: (target, why).
+fn iam_rows(srv: &Server, kind: &str) -> Vec<(String, String)> {
+    let c = axe::db::open(&srv.db).unwrap();
+    let mut q = c
+        .prepare("SELECT target, why FROM iam_events WHERE kind=?1 ORDER BY id")
+        .unwrap();
+    q.query_map([kind], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// Test 1: node b's key cannot claim or start x's task (by id or as the
+/// oldest), its routine task (whose `pre_check` runs on claim), its wake
+/// or its service, through `ready` or a direct claim; y's and the human's
+/// work it does run. Refusals leave `deny` rows.
+#[test]
+fn a_node_runs_only_work_bound_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start_bound(dir.path(), "enforce");
+    let (xt, yt, ht, rt) = bound_work(&srv);
+    let b = node_key(&srv, "b");
+    let (s, reg) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/register",
+        &b,
+        Some(json!({"id": "b", "generation": ""})),
+    );
+    assert_eq!(s, 200, "{reg}");
+    let g = reg["generation"].as_str().unwrap().to_string();
+    let send = |name: &str, body: Value| {
+        call(
+            &srv,
+            "POST",
+            "/api/dispatcher/operation",
+            &b,
+            Some(op("b", &g, name, body)),
+        )
+    };
+    // `ready` lists y's and the human's heads, never x's.
+    let (s, ready) = send("ready", json!({}));
+    assert_eq!(s, 200, "{ready}");
+    let ids: Vec<i64> = ready
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_i64().unwrap())
+        .collect();
+    assert!(ids.contains(&yt) && ids.contains(&ht), "{ready}");
+    assert!(!ids.contains(&xt) && !ids.contains(&rt), "{ready}");
+    // A direct claim of x's task or its routine task takes nothing.
+    for t in [xt, rt] {
+        let (s, v) = send(
+            "claim",
+            json!({"task": t, "claim": format!("dispatch:x{t}")}),
+        );
+        assert_eq!((s, &v), (200, &json!("None")), "task {t}");
+        assert_eq!(srv.get(&format!("/api/tasks/{t}"))["state"], "pending");
+    }
+    // Oldest-first claims take y's and the human's, then nothing.
+    let mut claimed = Vec::new();
+    for n in 0..4 {
+        let (s, v) = send("claim", json!({"claim": format!("dispatch:o{n}")}));
+        assert_eq!(s, 200, "{v}");
+        if let Some(t) = v["Claimed"]["id"].as_i64() {
+            claimed.push(t);
+        }
+    }
+    claimed.sort();
+    assert_eq!(claimed, {
+        let mut want = vec![yt, ht];
+        want.sort();
+        want
+    });
+    assert_eq!(srv.get(&format!("/api/tasks/{xt}"))["state"], "pending");
+    assert_eq!(srv.get(&format!("/api/tasks/{rt}"))["state"], "pending");
+    // Wakes: y is ready for b, x is not, and a direct bot claim of x fails.
+    let (_, ready) = send("bot_ready", json!({}));
+    assert_eq!(ready, json!(["y"]), "{ready}");
+    let (s, v) = send("bot_claim", json!({"bot": "x", "claim": "bot:x1"}));
+    assert_eq!((s, &v), (200, &Value::Null), "{v}");
+    assert_eq!(srv.get("/api/bots/x")["queued"], 1);
+    let (s, v) = send("bot_claim", json!({"bot": "y", "claim": "bot:y1"}));
+    assert_eq!(s, 200, "{v}");
+    let run = v["run"].as_i64().expect("y's run");
+    // Its run token records node b.
+    let (s, v) = send("run_token", json!({"run": run}));
+    assert_eq!(s, 200, "{v}");
+    let toks = srv.get("/api/tokens?kind=run");
+    let tok = toks["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["run_id"] == run)
+        .expect("y's run token");
+    assert_eq!(tok["node"], "node:b", "{tok}");
+    // Services: b is handed y's, not x's, and cannot mint x's token.
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/services",
+        &b,
+        Some(json!({"id": "b", "generation": g, "statuses": {}})),
+    );
+    assert_eq!(s, 200, "{v}");
+    let names: Vec<&str> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["ys"], "{v}");
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/service-token",
+        &b,
+        Some(json!({"id": "b", "generation": g, "service": "xs"})),
+    );
+    assert_eq!(s, 409, "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("runs on node:a"),
+        "{v}"
+    );
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/service-token",
+        &b,
+        Some(json!({"id": "b", "generation": g, "service": "ys"})),
+    );
+    assert_eq!(s, 200, "{v}");
+    // A node key's direct `POST /api/claim` takes only its node's work too.
+    srv.ok(&["task", "add", "--title", "x's second", "--owner", "bot:x"]);
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/claim",
+        &b,
+        Some(json!({"by": "dispatch:direct"})),
+    );
+    assert_eq!((s, &v["task"]), (200, &Value::Null), "{v}");
+    let denied: Vec<String> = iam_rows(&srv, "deny").into_iter().map(|(t, _)| t).collect();
+    for t in [
+        format!("task:{xt}"),
+        format!("task:{rt}"),
+        "bot:x".into(),
+        "service:xs".into(),
+    ] {
+        assert!(denied.contains(&t), "{t} not in {denied:?}");
+    }
+}
+
+/// Test 2 (part) and test 8 (part): a node key naming another dispatcher
+/// is refused on every node route and the WebSocket link; y's run token
+/// is no node credential; once node b is enrolled, the legacy token and a
+/// key not bound to it no longer speak for it. A bot cannot move itself.
+#[test]
+fn a_node_key_speaks_only_for_its_node() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start_bound(dir.path(), "enforce");
+    let c = axe::db::open(&srv.db).unwrap();
+    c.execute_batch(
+        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
+          VALUES('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:b');
+         INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
+          VALUES(1,'q','fresh','c','d','g','2026-12-12T00:00:00Z');",
+    )
+    .unwrap();
+    let y = axe::iam::mint_run(&c, 1, None, axe::remote::epoch()).unwrap();
+    let a = node_key(&srv, "a");
+    let b = node_key(&srv, "b");
+    let (s, reg) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/register",
+        &b,
+        Some(json!({"id": "b", "generation": ""})),
+    );
+    assert_eq!(s, 200, "{reg}");
+    let g = reg["generation"].as_str().unwrap().to_string();
+    let id_body = json!({"id": "b", "generation": g, "statuses": {}, "service": "s",
+        "runs": [], "note": "n", "admission": {}});
+    let routes = [
+        "register",
+        "recovery",
+        "reconcile",
+        "log-catalog",
+        "admission",
+        "adopt-logs",
+        "services",
+        "service-token",
+    ];
+    for route in routes {
+        let (s, v) = call(
+            &srv,
+            "POST",
+            &format!("/api/dispatcher/{route}"),
+            &a,
+            Some(id_body.clone()),
+        );
+        assert_eq!(s, 403, "{route}: {v}");
+        assert!(
+            v["error"]
+                .as_str()
+                .unwrap()
+                .contains("speaks for node:a, not node:b"),
+            "{v}"
+        );
+    }
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/operation",
+        &a,
+        Some(op("b", &g, "ready", json!({}))),
+    );
+    assert_eq!(s, 403, "{v}");
+    let (s, v) = call(
+        &srv,
+        "GET",
+        &format!("/api/dispatcher/connect?id=b&generation={g}"),
+        &a,
+        None,
+    );
+    assert_eq!(s, 403, "{v}");
+    // y's run token (whatever node it ran on) is no node credential.
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/operation",
+        &y,
+        Some(op("b", &g, "ready", json!({}))),
+    );
+    assert_eq!(s, 403, "{v}");
+    // Node b cannot mint a token for a bot run it does not hold.
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/operation",
+        &b,
+        Some(op("b", &g, "run_token", json!({"run": 1}))),
+    );
+    assert_ne!(s, 200, "{v}");
+    // Test 8 (part): b is enrolled, so the legacy token and an unbound node
+    // key no longer speak for it.
+    let (_, unbound) = axe::iam::mint(
+        &c,
+        &axe::iam::NewToken {
+            principal: "node:default".into(),
+            kind: axe::iam::API_KEY.into(),
+            ..Default::default()
+        },
+        &axe::iam::By::system(),
+        axe::remote::epoch(),
+    )
+    .unwrap();
+    for (who, bearer) in [("legacy", TOKEN), ("unbound", unbound.as_str())] {
+        let (s, v) = call(
+            &srv,
+            "POST",
+            "/api/dispatcher/operation",
+            bearer,
+            Some(op("b", &g, "ready", json!({}))),
+        );
+        assert_eq!(s, 403, "{who}: {v}");
+        assert!(
+            v["error"].as_str().unwrap().contains("enrolled"),
+            "{who}: {v}"
+        );
+    }
+    // Its own key still works.
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/operation",
+        &b,
+        Some(op("b", &g, "ready", json!({}))),
+    );
+    assert_eq!(s, 200, "{v}");
+    // Only the human binds a bot to a node.
+    let (s, v) = call(
+        &srv,
+        "PATCH",
+        "/api/bots/y",
+        &y,
+        Some(json!({"node": "a", "why": "move"})),
+    );
+    assert_eq!(s, 403, "{v}");
+    let (s, v) = call(
+        &srv,
+        "PATCH",
+        "/api/bots/y",
+        TOKEN,
+        Some(json!({"node": "a", "why": "move"})),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["node"], "node:a", "{v}");
+    assert!(iam_rows(&srv, "deny").len() >= routes.len() + 4);
+}
+
+/// Audit mode (the default, and the revert): nothing is refused; each
+/// mismatch leaves a `would_deny` row.
+#[test]
+fn node_binding_audit_records_would_deny_and_refuses_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start_bound(dir.path(), "audit");
+    let (xt, _, _, _) = bound_work(&srv);
+    let a = node_key(&srv, "a");
+    let b = node_key(&srv, "b");
+    let (s, reg) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/register",
+        &b,
+        Some(json!({"id": "b", "generation": ""})),
+    );
+    assert_eq!(s, 200, "{reg}");
+    let g = reg["generation"].as_str().unwrap().to_string();
+    let (_, ready) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/operation",
+        &b,
+        Some(op("b", &g, "ready", json!({}))),
+    );
+    assert!(
+        ready.as_array().unwrap().iter().any(|r| r["id"] == xt),
+        "{ready}"
+    );
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/operation",
+        &b,
+        Some(op(
+            "b",
+            &g,
+            "claim",
+            json!({"task": xt, "claim": "dispatch:x"}),
+        )),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["Claimed"]["id"], xt, "{v}");
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/operation",
+        &a,
+        Some(op("b", &g, "bot_ready", json!({}))),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert!(iam_rows(&srv, "deny").is_empty());
+    let would: Vec<(String, String)> = iam_rows(&srv, "would_deny");
+    assert!(
+        would.iter().any(|(t, _)| *t == format!("task:{xt}")),
+        "{would:?}"
+    );
+    assert!(
+        would
+            .iter()
+            .any(|(t, w)| t == "node:b" && w.contains("speaks for node:a")),
+        "{would:?}"
+    );
+}
+
+/// A real node under `enforce`: it runs the work of a bot bound to it and
+/// the human's, never that of a bot bound to another node.
+#[test]
+fn a_real_node_claims_its_bound_work_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let script = base.join("agent.sh");
+    std::fs::write(&script, "exit 0\n").unwrap();
+    let cfg = node_config(&base, &script);
+    let text = std::fs::read_to_string(&cfg).unwrap();
+    // `[server]` goes first: the node config's tables follow it.
+    std::fs::write(
+        &cfg,
+        format!("{text}\n[server]\nnode_binding = \"enforce\"\n"),
+    )
+    .unwrap();
+    let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
+    let c = axe::db::open(&srv.db).unwrap();
+    c.execute_batch(
+        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
+          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:nowhere'),
+                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:elsewhere');",
+    )
+    .unwrap();
+    srv.ok(&["task", "add", "--title", "x's", "--owner", "bot:x"]);
+    srv.ok(&["task", "add", "--title", "y's", "--owner", "bot:y"]);
+    let env = node_env(&srv);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let _node = srv.dispatcher(&[], &env);
+    wait("the node to register", 30, || {
+        srv.get("/api/dispatcher")["owner"].is_array()
+    });
+    let id = srv.get("/api/dispatcher")["owner"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
+    srv.ok(&["task", "add", "--title", "human's"]);
+    srv.ok(&["bot", "set", "x", "--node", &id, "--why", "it runs here"]);
+    let started = |t: i64| {
+        let ev: Vec<Value> =
+            serde_json::from_value(srv.get(&format!("/api/tasks/{t}/events"))).unwrap();
+        ev.iter().any(|e| e["kind"] == "run_start")
+    };
+    wait("x's and the human's tasks to run", 60, || {
+        started(1) && started(3)
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!started(2), "y's task ran on a node it is not bound to");
+    assert_eq!(srv.get("/api/tasks/2")["state"], "pending");
+}

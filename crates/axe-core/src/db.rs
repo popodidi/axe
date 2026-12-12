@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 44;
+const SCHEMA_VERSION: i64 = 45;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -482,9 +482,12 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     crate::goal::migrate_owner(tx)?;
     // v43, also before the v35 rebuild: `bot::SCHEMA` declares the column.
     migrate_bot_glossary(tx)?;
+    // v45, also before the v35 rebuild.
+    crate::node_bind::migrate_bots(tx)?;
     migrate_drop_project(tx)?;
     migrate_task_owners(tx)?;
     tx.execute_batch(crate::iam::SCHEMA)?;
+    crate::node_bind::migrate_tokens(tx)?;
     crate::iam::seed(tx)?;
     crate::bot_context::migrate(tx)?;
     crate::messaging::migrate(tx)?;

@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS bots (
  failures INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  repos TEXT, retro TEXT, backup TEXT, labels TEXT NOT NULL DEFAULT '[]',
  max_concurrent_runs INTEGER NOT NULL DEFAULT 3, notes_rev INTEGER NOT NULL DEFAULT 0,
- home_context TEXT, glossary TEXT NOT NULL DEFAULT ''
+ home_context TEXT, glossary TEXT NOT NULL DEFAULT '',
+ node TEXT NOT NULL DEFAULT 'node:default'
 );
 CREATE TABLE IF NOT EXISTS bot_messages (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -397,6 +398,12 @@ pub struct Bot {
     /// Derived: when it was archived, while it is.
     #[serde(default)]
     pub archived_at: Option<String>,
+    /// The node it runs on (`bots.node`, `node_bind.rs`): `node:<id>`, or
+    /// `node:default` (any node). Only the human sets it. `None` from
+    /// servers before v45.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub node: Option<String>,
 }
 
 fn default_max_runs() -> i64 {
@@ -435,6 +442,7 @@ impl Bot {
             conduct: r.get("conduct")?,
             notes: r.get("notes")?,
             glossary: r.get("glossary")?,
+            node: Some(r.get("node")?),
             heartbeat_seconds: r.get("heartbeat_seconds")?,
             nudge_after_seconds: r.get("nudge_after_seconds")?,
             attention: state == "paused" && failures >= FAILURES_PAUSE,
@@ -956,6 +964,10 @@ pub struct Edit {
     /// Sets its home context ([`Bot::home_context`]); `none` clears it.
     #[serde(default)]
     pub home_context: Option<String>,
+    /// Binds it to a node ([`Bot::node`]): `default`, a node id or
+    /// `node:<id>`. The human's alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 /// A change to a bot's rotation settings ([`Rotation`]); `None` keeps the
@@ -1153,6 +1165,27 @@ pub fn edit(
             &format!("why: {why}\n{}", diff(field, old, new)),
         )?;
         changed = true;
+    }
+    if let Some(new) = e.node.as_deref() {
+        if !matches!(actor.name.as_str(), "human" | "owner") {
+            return Err(crate::db::Forbidden(format!(
+                "a bot's node is the owner's to set, not {}'s",
+                actor.name
+            ))
+            .into());
+        }
+        let new = crate::node_bind::parse(new)?;
+        if let Some(old) = crate::node_bind::set_bot(&tx, &b.name, &new)? {
+            event(
+                &tx,
+                b.id,
+                actor,
+                "node",
+                &json!({"why": why, "from": old, "to": new, "change": format!("{old} -> {new}")})
+                    .to_string(),
+            )?;
+            changed = true;
+        }
     }
     if let Some(new) = e
         .max_concurrent_runs
