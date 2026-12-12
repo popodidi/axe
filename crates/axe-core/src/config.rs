@@ -240,11 +240,17 @@ pub struct Experimental {
     /// `axe mono`). Off: `/api/chats*` answer 404, new bots get no direct
     /// chat and bot runs get no `axe_chat` protocol.
     pub axe_chat: bool,
+    /// Voice correction (`voice.rs`): the node corrects each voice input's
+    /// transcript in a one-off run on the bot's own runtime, with the
+    /// harness's built-in model and the bot's glossary (also
+    /// `AXE_EXPERIMENTAL_VOICE_FIX=1` or `--experimental-voice-fix` on
+    /// `axe node` / `axe mono`). Off: the raw transcript, as before.
+    pub voice_fix: bool,
 }
 
 impl Experimental {
     fn is_off(&self) -> bool {
-        !self.axe_chat
+        !self.axe_chat && !self.voice_fix
     }
 }
 

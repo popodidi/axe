@@ -210,14 +210,20 @@ max_body_bytes = 67108864
 # node: allow = ["devbox.lan:3000", "10.0.0.0/24"]
 ```
 
-`[experimental]` (server): features off until you turn them on.
-`axe_chat` (`false`) serves [axe_chat](../guides/axe-chat.md), axe's own
-chat channel; also `axe server --experimental-chat` or
-`AXE_EXPERIMENTAL_CHAT=1`.
+`[experimental]`: features off until you turn them on.
+`axe_chat` (`false`, server) serves [axe_chat](../guides/axe-chat.md), axe's
+own chat channel; also `axe server --experimental-chat` or
+`AXE_EXPERIMENTAL_CHAT=1`. `voice_fix` (`false`, node) corrects each voice
+note's transcript in a short run on the bot's own runtime before the bot
+sees it ([Voice notes](../primitives/bot.md#voice-notes)); also
+`axe node --experimental-voice-fix`, `axe mono --experimental-voice-fix` or
+`AXE_EXPERIMENTAL_VOICE_FIX=1`. It is read when the node starts: restart the
+node to turn it on or off.
 
 ```toml
 [experimental]
 axe_chat = true
+voice_fix = true
 ```
 
 `[node]` (node): whether the node replaces itself with its server's build

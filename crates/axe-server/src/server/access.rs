@@ -549,6 +549,8 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "bots", _, "access"] => "iam.admin",
         ["api", "bots", _, "wakes"] if !read => "bot.reach",
         ["api", "bots", _, "tg", ..] => "bot.self",
+        // A voice input's audio, as a Telegram file is.
+        ["api", "bots", _, "wakes", _, "voice"] => "bot.self",
         ["api", "bots", ..] | ["api", "bot-runs" | "bot-wakes", ..] | ["api", "channels"]
             if read =>
         {

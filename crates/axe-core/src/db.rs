@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 42;
+const SCHEMA_VERSION: i64 = 43;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -449,7 +449,7 @@ pub fn default_path() -> Result<PathBuf> {
 /// schedules and subscriptions, and each bot's stored session moved into a
 /// context (`bot_context::migrate`); v41 the `axe_chat` tables
 /// (`messaging::migrate`); v42 `goals.owner`, backfilled
-/// (`goal::migrate_owner`).
+/// (`goal::migrate_owner`); v43 `bots.glossary` ([`migrate_bot_glossary`]).
 /// The base schemas declare the v35 tables, the v37 indexes and the v38
 /// columns, so a fresh database skips every rebuild.
 fn migrate_chain(tx: &Transaction) -> Result<()> {
@@ -478,12 +478,27 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     crate::bot_context::add_columns(tx)?;
     // Before the v35 rebuild, which copies the current `goals` columns.
     crate::goal::migrate_owner(tx)?;
+    // v43, also before the v35 rebuild: `bot::SCHEMA` declares the column.
+    migrate_bot_glossary(tx)?;
     migrate_drop_project(tx)?;
     migrate_task_owners(tx)?;
     tx.execute_batch(crate::iam::SCHEMA)?;
     crate::iam::seed(tx)?;
     crate::bot_context::migrate(tx)?;
     crate::messaging::migrate(tx)?;
+    Ok(())
+}
+
+/// v43: `bots.glossary`, a bot's voice glossary (`voice.rs`). Additive.
+fn migrate_bot_glossary(tx: &Transaction) -> Result<()> {
+    let has: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bots') WHERE name='glossary')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        tx.execute_batch("ALTER TABLE bots ADD COLUMN glossary TEXT NOT NULL DEFAULT ''")?;
+    }
     Ok(())
 }
 
@@ -616,7 +631,9 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// `bot_wakes.chat_message_ref` (`messaging::migrate`), so a v41 database
 /// lowered to 40 still opens with that binary. v42 only adds
 /// `goals.owner` (default `human`, backfilled once: `goal::migrate_owner`),
-/// so a v42 database lowered to 41 still opens with that binary.
+/// so a v42 database lowered to 41 still opens with that binary. v43 only
+/// adds `bots.glossary` (default empty), so a v43 database lowered to 42
+/// still opens with that binary.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;

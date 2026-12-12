@@ -28,6 +28,8 @@ export type Bot = BotSummary & {
   id: number;
   identity: string;
   conduct: string;
+  /** The voice glossary (task 3329); absent from older servers. */
+  glossary?: string;
   notes: string;
   nudge_after_seconds: number;
   session_agent: string | null;

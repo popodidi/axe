@@ -8,7 +8,7 @@
 use axe_core::{
     activity, admission, blob, board, bot, client, config, db, doc, failure, harness, harness_cli,
     log_format, node_metrics, provider, remote, repo, routine, rule, runtime, runtime_config,
-    sealed, service, trace, transcribe, usage, version,
+    sealed, service, trace, transcribe, usage, version, voice,
 };
 
 pub mod agent_proc;
@@ -20,5 +20,6 @@ pub mod run_workspace;
 pub mod self_upgrade;
 pub mod task_inbox;
 pub mod tunnel;
+pub mod voice_fix;
 pub mod workspace;
 pub mod worktree;

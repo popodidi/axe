@@ -9,11 +9,11 @@ pub use axe_core::{
     harness, harness_cli, housekeeping, iam, label, log_format, messaging, metrics, node_metrics,
     node_watch, owner_views, provider, refs, remote, repo, retention, routine, rule, run_meta,
     runtime, runtime_config, runtime_views, schedule, sealed, service, subscription, task_policy,
-    trace, transcribe, tunnel, tunnel_wire, url, usage, version,
+    trace, transcribe, tunnel, tunnel_wire, url, usage, version, voice,
 };
 pub use axe_node::{
     agent_proc, context, dispatch, node_link, run_log, run_workspace, self_upgrade, task_inbox,
-    workspace, worktree,
+    voice_fix, workspace, worktree,
 };
 pub use axe_server::web;
 pub use axe_server::{login, server};

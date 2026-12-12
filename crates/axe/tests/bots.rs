@@ -476,7 +476,17 @@ fn hooks_leave_untranscribed_voice_messages_for_the_next_run() {
         .filter_map(|w| w.message.as_ref().map(|m| m.id))
         .collect();
     assert_eq!(ids, [voice]);
-    assert_eq!(axe::dispatch::voice_wakes(&next), [voice]);
+    let voices = axe::dispatch::voice_wakes(&next);
+    assert_eq!(voices.len(), 1);
+    assert_eq!(voices[0].message, voice);
+    assert!(voices[0].telegram);
+    assert_eq!(
+        Some(voices[0].wake),
+        next.wakes
+            .iter()
+            .find(|w| w.message.as_ref().is_some_and(|m| m.id == voice))
+            .map(|w| w.id)
+    );
 
     // With a transcript (a voice message transcribed earlier) a hook takes it.
     let (later, _) = record_msg(&mut conn, "b", &message(3, "voice", ""), T0 + 40).unwrap();

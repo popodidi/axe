@@ -43,6 +43,7 @@ export function BotSettings({
     <>
       <TelegramCard base={base} bot={bot.name} revision={revision} now={now} />
       <RuntimeCard key={bot.name} base={base} bot={bot} onOpenRuntimes={onOpenRuntimes} />
+      <GlossaryCard key={`glossary ${bot.name}`} base={base} bot={bot} />
       <ArchiveCard key={`archive ${bot.name}`} base={base} bot={bot} />
     </>
   );
@@ -616,6 +617,73 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
           </Button>
           {dirty && (
             <Button variant="ghost" onClick={() => setAgent(bot.agent)}>
+              Revert
+            </Button>
+          )}
+        </div>
+        <Status note={note} />
+      </form>
+    </Panel>
+  );
+}
+
+/**
+ * The bot's voice glossary over `PATCH /api/bots/<name>` (task 3329): terms
+ * and names its voice inputs are corrected with when the node runs the
+ * experimental voice correction. Stored on the bot, so it survives runtime
+ * swaps, new sessions and renames; empty clears it.
+ */
+function GlossaryCard({ base, bot }: { base: string; bot: Bot }) {
+  const stored = bot.glossary ?? "";
+  const [text, setText] = useState(stored);
+  const [saved, setSaved] = useState(stored);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  const dirty = text !== saved;
+  return (
+    <Panel aria-label="Voice glossary" className={styles.card}>
+      <PanelHead label="Voice glossary" />
+      <form
+        className={styles.form}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!dirty) return;
+          setBusy(true);
+          setNote(null);
+          try {
+            await portalWrite(base, "PATCH", `/api/bots/${enc(bot.name)}`, {
+              glossary: text,
+              why: "edited in the portal",
+            });
+            setSaved(text);
+            setNote({ text: text.trim() ? "Saved the glossary." : "Cleared the glossary." });
+          } catch (err) {
+            setNote({ text: errorText(err), error: true });
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label className={styles.field}>
+          <span>Terms and names</span>
+          <textarea
+            className={styles.text}
+            rows={4}
+            placeholder="DeepSeek, SQLite, Docker"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+        </label>
+        <p className={styles.note}>
+          Voice notes are corrected with these words when the node runs the experimental voice correction. Kept
+          across runtime changes and renames.
+        </p>
+        <div className={styles.actions}>
+          <Button type="submit" variant="primary" disabled={busy || !dirty}>
+            Save
+          </Button>
+          {dirty && (
+            <Button variant="ghost" onClick={() => setText(saved)}>
               Revert
             </Button>
           )}

@@ -54,6 +54,13 @@ export type Run = { id: number, task_id: number, agent: string, mode: string, se
 
 export type Bot = { id: number, name: string, agent: string, identity: string, conduct: string, notes: string, 
 /**
+ * Terms and names its voice inputs are corrected with (`voice.rs`,
+ * `[experimental] voice_fix`); stored on the bot row (v43), so it
+ * survives runtime swaps, new sessions, renames and channels. Empty
+ * from servers before v43.
+ */
+glossary: string, 
+/**
  * Retired and unused. Still served because older CLIs and dispatchers
  * require the field when they parse a bot.
  */

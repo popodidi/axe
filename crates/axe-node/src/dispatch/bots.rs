@@ -40,39 +40,59 @@ pub(super) struct BotRun {
     model: Option<String>,
 }
 
-/// A claimed bot run waiting for its voice messages' transcripts
-/// (`transcribe.rs`) before it spawns. A worker thread fetches each voice
-/// file through the API and transcribes it; the node loop spawns the run
-/// once all are back ([`Dispatcher::poll_preparing`]).
+/// A claimed bot run waiting for its voice inputs' transcripts
+/// (`transcribe.rs`, `voice.rs`) before it spawns. A worker thread fetches
+/// each wake's audio through the API, transcribes it and, with
+/// `[experimental] voice_fix` on, corrects it on the bot's runtime; the
+/// node loop spawns the run once all are back
+/// ([`Dispatcher::poll_preparing`]).
 pub(super) struct Preparing {
     claimed: Claimed,
     pick: Option<Pick>,
     config: RuntimeConfig,
-    done: mpsc::Receiver<Vec<(i64, Transcript)>>,
+    done: mpsc::Receiver<Vec<(VoiceIn, Transcript)>>,
 }
 
-/// Voice messages queued for live bot runs, transcribed on arrival in
+/// Voice inputs queued for live bot runs, transcribed on arrival in
 /// parallel with the run, so its hooks can deliver them like text (task
 /// 2710); [`Dispatcher::poll_queued_voices`] stores the results.
 pub(super) struct VoiceWorker {
     done: mpsc::Receiver<Vec<(bot::QueuedVoice, Transcript)>>,
 }
 
-/// The voice messages among `c`'s wakes still without a transcript.
-pub fn voice_wakes(c: &Claimed) -> Vec<i64> {
+/// A voice input of a claimed run, whatever its channel: its wake, its
+/// source message (a Telegram or chat message id) and, for the correction,
+/// the messages before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceIn {
+    pub wake: i64,
+    pub message: i64,
+    /// A Telegram voice note: an older server serves it at `tg/file` only.
+    pub telegram: bool,
+    pub context: Vec<String>,
+}
+
+/// The voice inputs among `c`'s wakes still without a transcript, on any
+/// channel (`voice::needs_transcript`).
+pub fn voice_wakes(c: &Claimed) -> Vec<VoiceIn> {
     c.wakes
         .iter()
-        .filter_map(|w| w.message.as_ref())
-        .filter(|m| transcribe::needs_transcript(&m.kind, &m.flags))
-        .map(|m| m.id)
+        .filter_map(|w| Some((w.id, w.message.as_ref()?)))
+        .filter(|(_, m)| crate::voice::needs_transcript(m))
+        .map(|(wake, m)| VoiceIn {
+            wake,
+            message: m.id,
+            telegram: m.chat.is_none(),
+            context: Vec::new(),
+        })
         .collect()
 }
 
 /// Puts `results` on `c`'s wake messages, as stored on the server.
-pub fn apply_transcripts(c: &mut Claimed, results: &[(i64, Transcript)]) {
+pub fn apply_transcripts(c: &mut Claimed, results: &[(VoiceIn, Transcript)]) {
     for w in &mut c.wakes {
         let Some(m) = &mut w.message else { continue };
-        if let Some((_, t)) = results.iter().find(|(id, _)| *id == m.id) {
+        if let Some((_, t)) = results.iter().find(|(v, _)| v.wake == w.id) {
             if !m.flags.is_object() {
                 m.flags = json!({});
             }
@@ -81,27 +101,87 @@ pub fn apply_transcripts(c: &mut Claimed, results: &[(i64, Transcript)]) {
     }
 }
 
-/// Fetches and transcribes voice messages `msgs` of bot `bot` (the worker
-/// thread's job): every message gets a transcript, failures included.
+/// The audio of voice input `v` of bot `bot`: by wake, whatever its
+/// channel (`GET /api/bots/<bot>/wakes/<wake>/voice`); a Telegram voice note
+/// from a server before that route by its message (`tg/file`).
+fn fetch_voice(client: &crate::client::Client, bot: &str, v: &VoiceIn) -> Result<Vec<u8>> {
+    match client.get_file(&format!("/api/bots/{bot}/wakes/{}/voice", v.wake)) {
+        Ok((_, bytes)) => Ok(bytes),
+        Err(e) if !v.telegram => Err(e),
+        Err(_) => Ok(client
+            .get_file(&format!("/api/bots/{bot}/tg/file/{}", v.message))?
+            .1),
+    }
+}
+
+/// Fetches, transcribes and (with `fixer`) corrects voice inputs `voices`
+/// of bot `bot` (the worker thread's job): every input gets a transcript,
+/// failures included.
 pub fn transcribe_voices(
     client: &crate::client::Client,
     engine: &dyn transcribe::Engine,
     bot: &str,
-    msgs: &[i64],
-) -> Vec<(i64, Transcript)> {
-    msgs.iter()
-        .map(|&id| {
-            let t = match client.get_file(&format!("/api/bots/{bot}/tg/file/{id}")) {
-                Ok((_, bytes)) => transcribe::transcribe(engine, &bytes),
+    voices: &[VoiceIn],
+    fixer: Option<&crate::voice_fix::Fixer>,
+) -> Vec<(VoiceIn, Transcript)> {
+    voices
+        .iter()
+        .map(|v| {
+            let mut t = match fetch_voice(client, bot, v) {
+                Ok(bytes) => transcribe::transcribe(engine, &bytes),
                 Err(e) => Transcript {
                     error: Some(format!("could not fetch the voice file: {e:#}")),
                     engine: engine.name(),
                     ..Default::default()
                 },
             };
-            (id, t)
+            if let Some(f) = fixer {
+                f.fix(&mut t, &v.context);
+            }
+            (v.clone(), t)
         })
         .collect()
+}
+
+/// A transcript for every input of `voices` when the speech model has no
+/// cache folder.
+fn no_cache<T: Clone>(voices: &[T]) -> Vec<(T, Transcript)> {
+    voices
+        .iter()
+        .map(|v| {
+            (
+                v.clone(),
+                Transcript {
+                    error: Some("no cache folder for the speech model".into()),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect()
+}
+
+/// One log line for transcript `t`.
+fn voice_log(t: &Transcript) -> String {
+    let mut s = match (&t.text, &t.error) {
+        (Some(text), _) => format!(
+            "{} chars, {:.1}s audio, {} ms, peak {} MB",
+            text.chars().count(),
+            t.audio_secs.unwrap_or_default(),
+            t.ms,
+            t.peak_rss_mb.map_or("?".into(), |m| m.to_string()),
+        ),
+        (None, e) => format!("transcription failed: {}", e.as_deref().unwrap_or("-")),
+    };
+    if let Some(c) = &t.correction {
+        s.push_str(&match &c.error {
+            None => format!(
+                "; corrected by {} {} on {} in {} ms",
+                c.model, c.effort, c.runtime, c.ms
+            ),
+            Some(e) => format!("; correction failed on {} ({e}): raw kept", c.runtime),
+        });
+    }
+    s
 }
 
 /// The tools a bot's Antigravity agent may use. An agent file without
@@ -279,14 +359,38 @@ impl Dispatcher {
         Ok((config, pick))
     }
 
-    /// Starts transcribing claimed run `c`'s voice messages `msgs` on a
+    /// The voice correction of a bot on runtime `agent` with `glossary`,
+    /// when `[experimental] voice_fix` is on and the runtime is known.
+    fn voice_fixer(&self, agent: &str, glossary: &str) -> Option<crate::voice_fix::Fixer> {
+        if !self.cfg.experimental.voice_fix {
+            return None;
+        }
+        let runtime = self.runtimes.resolve(agent)?.clone();
+        let program = self.cfg.agents.get(&runtime.agent)?.cmd.first()?.clone();
+        Some(crate::voice_fix::Fixer {
+            runtime,
+            program,
+            glossary: glossary.to_string(),
+            timeout: crate::voice::FIX_TIMEOUT,
+        })
+    }
+
+    /// The messages before voice wake `wake` of bot run `run`, for its
+    /// correction; none from a server without them.
+    fn voice_context(&self, run: i64, wake: i64) -> Vec<String> {
+        self.store
+            .request("bot_voice_context", json!({"run":run,"wake":wake}))
+            .unwrap_or_default()
+    }
+
+    /// Starts transcribing claimed run `c`'s voice inputs `voices` on a
     /// worker thread; [`Dispatcher::poll_preparing`] spawns the run after.
     fn prepare_bot(
         &mut self,
         c: Claimed,
         pick: Option<Pick>,
         config: RuntimeConfig,
-        msgs: Vec<i64>,
+        mut voices: Vec<VoiceIn>,
     ) {
         let (tx, rx) = mpsc::channel();
         // A failing download must not hold the reply for the node's whole
@@ -298,28 +402,34 @@ impl Dispatcher {
             .retrying(std::time::Duration::from_secs(15));
         let bot = c.bot.name.clone();
         let cache = self.stt_dir.clone();
+        // The correction runs on the runtime this run was picked for (the
+        // primary, or the backup while the primary is unhealthy).
+        let agent = pick
+            .as_ref()
+            .map_or(c.bot.agent.as_str(), |p| p.agent.as_str());
+        let fixer = self.voice_fixer(agent, &c.bot.glossary);
+        if fixer.is_some() {
+            for v in &mut voices {
+                v.context = self.voice_context(c.run, v.wake);
+            }
+        }
         axe_core::info!(
-            "axe node: bot {bot} run {}: transcribing voice message(s) {msgs:?}",
-            c.run
+            "axe node: bot {bot} run {}: transcribing voice message(s) of wake(s) {:?}{}",
+            c.run,
+            voices.iter().map(|v| v.wake).collect::<Vec<_>>(),
+            if fixer.is_some() {
+                ", then correcting"
+            } else {
+                ""
+            }
         );
         std::thread::spawn(move || {
             let results = match cache {
                 Some(dir) => {
                     let engine = transcribe::SenseVoice::new(dir);
-                    transcribe_voices(&client, &engine, &bot, &msgs)
+                    transcribe_voices(&client, &engine, &bot, &voices, fixer.as_ref())
                 }
-                None => msgs
-                    .iter()
-                    .map(|&id| {
-                        (
-                            id,
-                            Transcript {
-                                error: Some("no cache folder for the speech model".into()),
-                                ..Default::default()
-                            },
-                        )
-                    })
-                    .collect(),
+                None => no_cache(&voices),
             };
             let _ = tx.send(results);
         });
@@ -331,11 +441,12 @@ impl Dispatcher {
         });
     }
 
-    /// Transcribes the voice messages queued for this node's live bot runs
-    /// while they work (one worker at a time, the same engine as before a
-    /// spawn), and stores each transcript when it is back; a hook then takes
-    /// the message mid-run. A bot with `transcribe_voice` off is skipped; a
-    /// message a new run claims first is transcribed again before its spawn.
+    /// Transcribes the voice inputs queued for this node's live bot runs
+    /// while they work (one worker at a time, the same engine and
+    /// correction as before a spawn), and stores each transcript when it is
+    /// back; a hook then takes the message mid-run. A bot with
+    /// `transcribe_voice` off is skipped; a message a new run claims first
+    /// is transcribed again before its spawn.
     pub(super) fn poll_queued_voices(&mut self) -> Result<()> {
         if let Some(w) = &self.queued_voices {
             let results = match w.done.try_recv() {
@@ -346,24 +457,16 @@ impl Dispatcher {
             self.queued_voices = None;
             for (v, t) in &results {
                 axe_core::warn!(
-                    "axe node: bot {} voice #{} (queued for run {}): {}",
+                    "axe node: bot {} voice wake {} #{} (queued for run {}): {}",
                     v.bot,
+                    v.wake,
                     v.message,
                     v.run,
-                    match (&t.text, &t.error) {
-                        (Some(text), _) => format!(
-                            "{} chars, {:.1}s audio, {} ms",
-                            text.chars().count(),
-                            t.audio_secs.unwrap_or_default(),
-                            t.ms
-                        ),
-                        (None, e) =>
-                            format!("transcription failed: {}", e.as_deref().unwrap_or("-")),
-                    }
+                    voice_log(t)
                 );
                 if let Err(e) = self.store.request::<serde_json::Value>(
                     "bot_transcript",
-                    json!({"run":v.run,"message":v.message,"transcript":t}),
+                    json!({"run":v.run,"wake":v.wake,"message":v.message,"transcript":t}),
                 ) {
                     axe_core::warn!(
                         "axe node: bot {} voice #{}: store transcript: {e:#}",
@@ -395,23 +498,43 @@ impl Dispatcher {
             "axe node: transcribing voice message(s) {:?} queued for live bot runs",
             voices.iter().map(|v| v.message).collect::<Vec<_>>()
         );
+        // Each on its live run's runtime, with its bot's glossary.
+        let jobs: Vec<(bot::QueuedVoice, VoiceIn, Option<crate::voice_fix::Fixer>)> = voices
+            .into_iter()
+            .map(|v| {
+                let fixer = self
+                    .bots
+                    .iter()
+                    .find(|r| r.run_id == v.run)
+                    .and_then(|r| self.voice_fixer(&r.agent, &v.glossary));
+                let input = VoiceIn {
+                    wake: v.wake,
+                    message: v.message,
+                    // A server before wake-keyed voice has Telegram ones only.
+                    telegram: true,
+                    context: if fixer.is_some() && v.wake > 0 {
+                        self.voice_context(v.run, v.wake)
+                    } else {
+                        Vec::new()
+                    },
+                };
+                (v, input, fixer)
+            })
+            .collect();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let results = voices
+            let results = jobs
                 .into_iter()
-                .map(|v| {
+                .map(|(v, input, fixer)| {
                     let t = match &cache {
                         Some(dir) => {
                             let engine = transcribe::SenseVoice::new(dir.clone());
-                            transcribe_voices(&client, &engine, &v.bot, &[v.message])
+                            transcribe_voices(&client, &engine, &v.bot, &[input], fixer.as_ref())
                                 .pop()
                                 .map(|(_, t)| t)
                                 .unwrap_or_default()
                         }
-                        None => Transcript {
-                            error: Some("no cache folder for the speech model".into()),
-                            ..Default::default()
-                        },
+                        None => no_cache(&[()]).pop().map(|(_, t)| t).unwrap_or_default(),
                     };
                     (v, t)
                 })
@@ -435,9 +558,9 @@ impl Dispatcher {
                 }
                 Err(mpsc::TryRecvError::Disconnected) => voice_wakes(&self.preparing[i].claimed)
                     .into_iter()
-                    .map(|id| {
+                    .map(|v| {
                         (
-                            id,
+                            v,
                             Transcript {
                                 error: Some("the transcription worker stopped".into()),
                                 ..Default::default()
@@ -452,30 +575,28 @@ impl Dispatcher {
                 config,
                 ..
             } = self.preparing.swap_remove(i);
-            for (msg, t) in &results {
-                match (&t.text, &t.error) {
-                    (Some(text), _) => axe_core::info!(
-                        "axe node: bot {} voice #{msg}: {} chars, {:.1}s audio, {} ms, peak {} MB",
-                        claimed.bot.name,
-                        text.chars().count(),
-                        t.audio_secs.unwrap_or_default(),
-                        t.ms,
-                        t.peak_rss_mb.map_or("?".into(), |m| m.to_string()),
-                    ),
-                    (None, e) => axe_core::warn!(
-                        "axe node: bot {} voice #{msg}: transcription failed: {}",
-                        claimed.bot.name,
-                        e.as_deref().unwrap_or("-")
-                    ),
+            for (v, t) in &results {
+                let line = format!(
+                    "axe node: bot {} voice wake {} #{}: {}",
+                    claimed.bot.name,
+                    v.wake,
+                    v.message,
+                    voice_log(t)
+                );
+                if t.text.is_some() {
+                    axe_core::info!("{line}");
+                } else {
+                    axe_core::warn!("{line}");
                 }
                 // Best effort: the prompt carries it either way.
                 if let Err(e) = self.store.request::<serde_json::Value>(
                     "bot_transcript",
-                    json!({"run":claimed.run,"message":msg,"transcript":t}),
+                    json!({"run":claimed.run,"wake":v.wake,"message":v.message,"transcript":t}),
                 ) {
                     axe_core::warn!(
-                        "axe node: bot {} voice #{msg}: store transcript: {e:#}",
-                        claimed.bot.name
+                        "axe node: bot {} voice #{}: store transcript: {e:#}",
+                        claimed.bot.name,
+                        v.message
                     );
                 }
             }
