@@ -36,8 +36,8 @@ use super::{
     access, error, error_response, parse_target, write_response, Request, State, IO_TIMEOUT,
 };
 
-/// Connected node: (node id, connection id, job sender).
-pub(super) type Relay = std::sync::Mutex<Option<(String, String, mpsc::Sender<Job>)>>;
+/// Connected nodes by node id: (connection id, job sender).
+pub(super) type Relay = std::sync::Mutex<HashMap<String, (String, mpsc::Sender<Job>)>>;
 
 /// A query relayed to the node and what to do with its reply.
 pub(super) struct Job {
@@ -53,21 +53,100 @@ pub(super) enum Refused {
     Busy,
 }
 
-/// Queues `query` for the connected node if `node` accepts its id; `reply`
-/// gets the node's answer (never called when the link ends first).
+/// The ids of the connected nodes, sorted.
+pub(super) fn connected(st: &State) -> Vec<String> {
+    let mut ids: Vec<String> = st
+        .relay
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keys()
+        .cloned()
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// Whether node `id` is connected.
+pub(super) fn is_connected(st: &State, id: &str) -> bool {
+    st.relay
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(id)
+}
+
+thread_local! {
+    /// The node a request names (`?node=`, `--node` on the CLI) for the
+    /// node-wide jobs it relays ([`target`]); see [`with_target`].
+    static TARGET: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with node-wide jobs (runtimes, admission) and reports going to
+/// node `node` (`None`: the default, [`target`]).
+pub(super) fn with_target<T>(node: Option<String>, f: impl FnOnce() -> T) -> T {
+    let before = TARGET.with(|t| t.replace(node));
+    let out = f();
+    TARGET.with(|t| *t.borrow_mut() = before);
+    out
+}
+
+/// The node a request named ([`with_target`]), as a dispatcher id.
+pub(super) fn named() -> Option<String> {
+    TARGET.with(|t| t.borrow().clone())
+}
+
+/// The node a node-wide job goes to: the one the request names, else the
+/// only connected node, else the primary ([`primary`]).
+pub(super) fn target(st: &State) -> Option<String> {
+    if let Some(n) = named() {
+        return Some(n);
+    }
+    let ids = connected(st);
+    if ids.len() <= 1 {
+        return ids.into_iter().next();
+    }
+    primary(st, &ids)
+}
+
+/// Of the node ids `among`, the one enrolled first and active (the
+/// original node of a single-node install), else the first.
+pub(super) fn primary(st: &State, among: &[String]) -> Option<String> {
+    let enrolled =
+        super::reading(|| axe_core::node_bind::list(&st.conn(), false)).unwrap_or_default();
+    enrolled
+        .iter()
+        .filter(|n| n.state == "active")
+        .map(|n| &n.name)
+        .chain(enrolled.iter().map(|n| &n.name))
+        .find(|n| among.contains(n))
+        .cloned()
+        .or_else(|| among.first().cloned())
+}
+
+/// The node work bound to `node` (`node:<id>`, or `node:default`) goes to:
+/// that node, or for `node:default` the [`target`].
+pub(super) fn for_work(st: &State, node: &str) -> Option<String> {
+    match axe_core::node_bind::dispatcher_of(node) {
+        Some(id) => Some(id.to_string()),
+        None if node == axe_core::node_bind::UNBOUND => None,
+        None => target(st),
+    }
+}
+
+/// Queues `query` for connected node `node`; `reply` gets the node's
+/// answer (never called when the link ends first).
 pub(super) fn submit(
     st: &State,
-    node: impl FnOnce(&str) -> bool,
+    node: Option<&str>,
     query: serde_json::Value,
     reply: impl FnOnce(serde_json::Value) + Send + 'static,
 ) -> std::result::Result<(), Refused> {
+    let node = node.ok_or(Refused::Unavailable)?;
     let sender = st
         .relay
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .filter(|(id, _, _)| node(id))
-        .map(|(_, _, s)| s.clone())
+        .get(node)
+        .map(|(_, s)| s.clone())
         .ok_or(Refused::Unavailable)?;
     sender
         .try_send(Job {
@@ -75,6 +154,14 @@ pub(super) fn submit(
             reply: Box::new(reply),
         })
         .map_err(|_| Refused::Busy)
+}
+
+/// Drops node `id`'s link (`axe node rm`): its relay ends at once.
+pub(super) fn kick(st: &State, id: &str) {
+    st.relay
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(id);
 }
 
 /// Jobs queued for a lockstep node beyond the one in flight.
@@ -95,8 +182,8 @@ fn relay_ids(st: &State, id: &str) -> bool {
     st.node
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .is_some_and(|n| n["id"] == id && n["relay_ids"] == true)
+        .get(id)
+        .is_some_and(|n| n["relay_ids"] == true)
 }
 
 /// Whether `req` is the node's link: its path on the portal (other hosts
@@ -245,9 +332,9 @@ fn handshake(st: &State, req: &Request) -> Result<Link> {
     })
 }
 
-/// The link: takes the relay (registration already fenced ownership, so a
-/// new connection replaces one whose peer died before its heartbeat
-/// noticed), then relays jobs and heartbeats, lockstep or multiplexed,
+/// The link: takes its node's relay slot (registration already fenced
+/// ownership, so a new connection replaces one whose peer died before its
+/// heartbeat noticed), then relays jobs and heartbeats, lockstep or multiplexed,
 /// until the server stops, a newer connection replaces this one, or the
 /// node fails to answer.
 async fn run<S>(
@@ -262,19 +349,18 @@ where
     let mux = relay_ids(st, &link.id);
     let (sender, receiver) = mpsc::channel::<Job>(if mux { MUX_QUEUE } else { QUEUE });
     let connection = uuid::Uuid::new_v4().to_string();
-    *st.relay.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some((link.id.clone(), connection.clone(), sender));
+    st.relay
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(link.id.clone(), (connection.clone(), sender));
     let result = if mux {
         multiplexed(st, ws, link, receiver, stop).await
     } else {
         lockstep(st, ws, link, receiver, stop).await
     };
     let mut relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
-    if relay
-        .as_ref()
-        .is_some_and(|(i, c, _)| i == &link.id && c == &connection)
-    {
-        *relay = None;
+    if relay.get(&link.id).is_some_and(|(c, _)| c == &connection) {
+        relay.remove(&link.id);
     }
     result
 }

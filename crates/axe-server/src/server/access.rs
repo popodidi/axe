@@ -530,6 +530,10 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "version"] | ["api", "session" | "session-end"] => "meta.read",
         ["api", "login-links"] => "login_link.create",
         ["api", "tokens", ..] | ["api", "iam", ..] => "iam.admin",
+        // Node lifecycle is the human's (store doc
+        // harvis/docs/decisions/axe-principal-isolation.md §3.6).
+        ["api", "nodes", ..] if read => "stats.read",
+        ["api", "nodes", ..] => "iam.admin",
         ["api", "dispatcher"] => "stats.read",
         ["api", "dispatcher", "admission" | "services" | "log-catalog" | "upgrade" | "runtime-alert"
         | "service-notice" | "adopt-logs"] => "dispatcher.report",
@@ -681,7 +685,7 @@ pub fn route_class(method: &str, path: &[&str]) -> Option<Class> {
         // secrets, bot creation (`iam::BOT_PERMS` holds none of their
         // permissions; forms take only the caller's own bot or task,
         // [`security_gate`]).
-        ["api", "login-links" | "tokens" | "iam" | "dispatcher" | "admission", ..]
+        ["api", "login-links" | "tokens" | "iam" | "dispatcher" | "admission" | "nodes", ..]
         | ["api", "runtimes" | "runtime-config" | "rules" | "routing" | "repos", ..]
         | ["api", "labels" | "setup" | "owner" | "usage" | "forms", ..]
         | ["api", "backup" | "session-end" | "bots" | "channels"]
@@ -1335,6 +1339,10 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
                 .map(|l| l.trim().to_string())
                 .filter(|l| !l.is_empty());
             let role = b.role.filter(|r| r != iam::ROLE_OWNER);
+            // A key for a node enrolls it (as `axe node add` does).
+            if let Some(n) = node.as_deref().and_then(node_bind::dispatcher_of) {
+                node_bind::enroll(&st.conn(), n).map_err(|e| HttpError(409, format!("{e:#}")))?;
+            }
             let new = iam::NewToken {
                 principal: node.clone().unwrap_or_else(|| iam::OWNER.into()),
                 kind: iam::API_KEY.into(),
@@ -1604,6 +1612,7 @@ mod tests {
             include_str!("channel_api.rs"),
             include_str!("chat_api.rs"),
             include_str!("ingress.rs"),
+            include_str!("nodes_api.rs"),
         ];
         let flat: String = sources
             .join("\n")
@@ -1761,6 +1770,20 @@ mod tests {
             Some(Class::Collaboration)
         );
         assert_eq!(route_class("POST", &["api", "bots"]), Some(Class::Security));
+        // Node lifecycle is the human's (§3.6); reading it is not.
+        for (m, p) in [
+            ("POST", &["api", "nodes"][..]),
+            ("POST", &["api", "nodes", "a", "drain"]),
+            ("POST", &["api", "nodes", "a", "rotate-key"]),
+            ("DELETE", &["api", "nodes", "a"]),
+        ] {
+            assert_eq!(route_class(m, p), Some(Class::Security), "{m} {p:?}");
+            assert_eq!(route_perm(m, p).unwrap().0, "iam.admin", "{m} {p:?}");
+        }
+        assert_eq!(
+            route_perm("GET", &["api", "nodes"]).unwrap().0,
+            "stats.read"
+        );
     }
 
     #[test]

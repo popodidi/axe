@@ -3,7 +3,11 @@
 //! runs on its owner bot's node, and a node's API key names the node it is
 //! (`tokens.node`). Node ids are principals: `node:<dispatcher id>`, or
 //! [`DEFAULT`] for work any node runs (human-owned work, and bots no one
-//! has bound yet). Step 6 adds the `nodes` table and multi-node routing.
+//! has bound yet).
+//!
+//! Step 6 (§3.6) adds the `nodes` table: the enrolled nodes and their
+//! lifecycle (`active`, `draining`, `removed`), apart from the transient
+//! `dispatcher` lease rows (one per connected node, keyed by its id).
 
 use anyhow::{bail, Result};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -13,6 +17,25 @@ use crate::iam;
 
 /// The node work goes to when it names none: any node runs it.
 pub const DEFAULT: &str = iam::NODE_DEFAULT;
+
+/// The node of a bot no node runs: one whose node was force-removed
+/// (`axe node rm --force`). Nothing claims its work until the human binds
+/// it again (`axe bot set --node`).
+pub const UNBOUND: &str = "node:none";
+
+/// Node lifecycle states (`nodes.state`).
+pub const STATES: [&str; 3] = ["active", "draining", "removed"];
+
+/// The `nodes` table (v47): enrolled nodes by id (`name`, the dispatcher id
+/// its key speaks for, without `node:`).
+pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS nodes (
+ name TEXT PRIMARY KEY,
+ state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','draining','removed')),
+ created_at TEXT NOT NULL,
+ last_seen_at TEXT
+);
+";
 
 /// The node principal of dispatcher `id`.
 pub fn of_dispatcher(id: &str) -> String {
@@ -24,6 +47,9 @@ pub fn of_dispatcher(id: &str) -> String {
 pub fn parse(node: &str) -> Result<String> {
     let node = node.trim();
     let id = node.strip_prefix("node:").unwrap_or(node);
+    if id == "none" {
+        bail!("node:none is no node: name default or a node id");
+    }
     if id.is_empty()
         || id.len() > 100
         || !id
@@ -37,7 +63,15 @@ pub fn parse(node: &str) -> Result<String> {
 
 /// Whether work bound to `work` may run on node `caller`.
 pub fn runs_on(work: &str, caller: &str) -> bool {
-    work == DEFAULT || work == caller
+    work != UNBOUND && (work == DEFAULT || work == caller)
+}
+
+/// The dispatcher id of node principal `node` (`node:<id>`); `None` for
+/// [`DEFAULT`] and [`UNBOUND`], which name no one node.
+pub fn dispatcher_of(node: &str) -> Option<&str> {
+    (node != DEFAULT && node != UNBOUND)
+        .then(|| node.strip_prefix("node:"))
+        .flatten()
 }
 
 /// What a node operation is checked against: the caller's node and whether
@@ -95,6 +129,15 @@ impl Scope {
     /// a list records nothing, the claim that follows does.
     pub fn lists(&self, work: &str) -> bool {
         !self.enforce || runs_on(work, &self.node)
+    }
+
+    /// Whether the caller's node takes new work: not while it drains or
+    /// after it was removed (`axe node drain`, `axe node rm`).
+    pub fn claims(&self, conn: &Connection) -> Result<bool> {
+        let Some(id) = dispatcher_of(&self.node) else {
+            return Ok(true);
+        };
+        Ok(state(conn, id)?.is_none_or(|s| s == "active"))
     }
 }
 
@@ -161,6 +204,9 @@ pub fn bind_token(tx: &Transaction, run: i64, task: bool, node: &str) -> Result<
 /// task only among those bound to it. In audit mode the pick is unchanged
 /// (the claim records a mismatch).
 pub fn pick(tx: &Transaction, scope: &Scope, pick: Pick) -> Result<Option<Pick>> {
+    if !scope.claims(tx)? {
+        return Ok(None);
+    }
     if !scope.enforce {
         return Ok(Some(pick));
     }
@@ -259,5 +305,437 @@ pub fn migrate_tokens(tx: &Transaction) -> Result<()> {
     tx.execute_batch(
         "CREATE INDEX IF NOT EXISTS tokens_node ON tokens(node) WHERE node IS NOT NULL",
     )?;
+    Ok(())
+}
+
+/// An enrolled node as `axe node list` and `show` print it (`GET
+/// /api/nodes`): its lifecycle state, when it was last seen (its lease's
+/// last heartbeat, else its last register) and what is bound to it. The
+/// server adds what it knows only in memory (`connected`, `build`).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct Node {
+    /// The node id (`node:<name>` is its principal).
+    pub name: String,
+    pub state: String,
+    pub created_at: String,
+    #[serde(default)]
+    pub last_seen_at: Option<String>,
+    /// Its lease (`dispatcher` row) is live: it heartbeated in the last 60 s.
+    #[serde(default)]
+    pub leased: bool,
+    /// Bots bound to it, not archived.
+    #[serde(default)]
+    pub bots: Vec<String>,
+    /// Archived bots still bound to it.
+    #[serde(default)]
+    pub archived_bots: Vec<String>,
+    /// Task runs and bot runs it holds open.
+    #[serde(default)]
+    pub live_runs: i64,
+    #[serde(default)]
+    pub live_bot_runs: i64,
+    /// Services it runs: its bots'.
+    #[serde(default)]
+    pub services: Vec<String>,
+    /// Open tunnels bound to it.
+    #[serde(default)]
+    pub tunnels: i64,
+    /// Live API keys bound to it.
+    #[serde(default)]
+    pub keys: i64,
+}
+
+/// Node `name`'s lifecycle state; `None` for a node never enrolled.
+pub fn state(conn: &Connection, name: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT state FROM nodes WHERE name=?1", [name], |r| {
+            r.get(0)
+        })
+        .optional()?)
+}
+
+/// A node name as `axe node add` takes it: a node id or `node:<id>`, not
+/// `default` or `none`. Returns the bare id.
+pub fn name(node: &str) -> Result<String> {
+    let p = parse(node)?;
+    if p == DEFAULT {
+        bail!("default is no node of its own: name the node");
+    }
+    Ok(p["node:".len()..].to_string())
+}
+
+fn ts(epoch: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(epoch)
+        .ok()
+        .and_then(|t| {
+            t.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
+/// Every node ever enrolled (`removed` ones with `all`), oldest first.
+pub fn list(conn: &Connection, all: bool) -> Result<Vec<Node>> {
+    let names: Vec<String> = conn
+        .prepare("SELECT name FROM nodes WHERE ?1 OR state!='removed' ORDER BY created_at, name")?
+        .query_map([all], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let bots = crate::bot::list(conn)?;
+    let mut out = Vec::with_capacity(names.len());
+    for n in names {
+        out.push(view(conn, &n, &bots)?);
+    }
+    Ok(out)
+}
+
+/// Node `name` ([`list`]'s row), or an error naming it.
+pub fn get(conn: &Connection, name: &str) -> Result<Node> {
+    if state(conn, name)?.is_none() {
+        bail!("node {name} not found");
+    }
+    view(conn, name, &crate::bot::list(conn)?)
+}
+
+fn view(conn: &Connection, name: &str, bots: &[crate::bot::Bot]) -> Result<Node> {
+    let (state, created_at, seen): (String, String, Option<String>) = conn.query_row(
+        "SELECT state, created_at, last_seen_at FROM nodes WHERE name=?1",
+        [name],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let now = crate::remote::epoch();
+    let lease: Option<i64> = conn
+        .query_row("SELECT expires FROM dispatcher WHERE id=?1", [name], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    // The lease runs 60 s from the last heartbeat (`remote::heartbeat`).
+    let last_seen_at = match lease {
+        Some(e) => Some(ts(e - 60)).max(seen),
+        None => seen,
+    };
+    let principal = of_dispatcher(name);
+    let mut bound = Vec::new();
+    let mut archived = Vec::new();
+    for b in bots
+        .iter()
+        .filter(|b| b.node.as_deref() == Some(&principal))
+    {
+        if b.archived {
+            archived.push(b.name.clone());
+        } else {
+            bound.push(b.name.clone());
+        }
+    }
+    let services: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT s.name FROM services s JOIN bots b ON s.owner = 'bot:' || b.name
+              WHERE b.node=?1 ORDER BY s.name",
+        )?;
+        let rows = stmt.query_map([&principal], |r| r.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let count = |sql: &str, v: &str| -> Result<i64> { Ok(conn.query_row(sql, [v], |r| r.get(0))?) };
+    Ok(Node {
+        name: name.to_string(),
+        state,
+        created_at,
+        last_seen_at,
+        leased: lease.is_some_and(|e| e > now),
+        bots: bound,
+        archived_bots: archived,
+        live_runs: count(
+            "SELECT COUNT(*) FROM runs r JOIN dispatch_runs d ON d.run_id=r.id
+              WHERE r.ended_at IS NULL AND d.dispatcher=?1",
+            name,
+        )?,
+        live_bot_runs: count(
+            "SELECT COUNT(*) FROM bot_runs WHERE ended_at IS NULL AND dispatcher=?1",
+            name,
+        )?,
+        services,
+        tunnels: count(
+            "SELECT COUNT(*) FROM tunnels WHERE state='open' AND node=?1",
+            name,
+        )?,
+        keys: conn.query_row(
+            "SELECT COUNT(*) FROM tokens WHERE node=?1 AND kind='api_key' AND revoked_at IS NULL
+              AND (expires_at IS NULL OR expires_at > ?2)",
+            params![principal, now],
+            |r| r.get(0),
+        )?,
+    })
+}
+
+/// Node `id` registered: enrolls a node first seen (one started before
+/// `axe node add`, or by the legacy token) as `active` and stamps when it
+/// was seen. Refused for a removed node: its id is retired until `axe
+/// node add` enrolls it again.
+pub fn registered(tx: &Transaction, id: &str) -> Result<()> {
+    if state(tx, id)?.as_deref() == Some("removed") {
+        bail!("node {id} was removed (axe node rm); `axe node add {id}` enrolls it again");
+    }
+    tx.execute(
+        "INSERT INTO nodes(name, state, created_at, last_seen_at) VALUES(?1, 'active', ?2, ?2)
+         ON CONFLICT(name) DO UPDATE SET last_seen_at=?2",
+        params![id, crate::db::now()],
+    )?;
+    Ok(())
+}
+
+/// Enrolls node `name` as `active` unless it is enrolled already (a key
+/// minted for it with `POST /api/tokens`). Refused for a removed node.
+pub fn enroll(conn: &Connection, name: &str) -> Result<()> {
+    if state(conn, name)?.as_deref() == Some("removed") {
+        bail!("node {name} was removed; `axe node add {name}` enrolls it again");
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO nodes(name, state, created_at) VALUES(?1, 'active', ?2)",
+        params![name, crate::db::now()],
+    )?;
+    Ok(())
+}
+
+/// Enrolls node `name` (`axe node add`): a new or removed node becomes
+/// `active`; an enrolled one is refused (its key: `axe node rotate-key`).
+/// The caller mints its key ([`mint_key`]).
+pub fn add(tx: &Transaction, name: &str) -> Result<()> {
+    match state(tx, name)?.as_deref() {
+        None => {
+            tx.execute(
+                "INSERT INTO nodes(name, state, created_at) VALUES(?1, 'active', ?2)",
+                params![name, crate::db::now()],
+            )?;
+        }
+        Some("removed") => {
+            tx.execute("UPDATE nodes SET state='active' WHERE name=?1", [name])?;
+        }
+        Some(s) => bail!(
+            "node {name} is already enrolled ({s}); `axe node rotate-key {name}` gives it a new key"
+        ),
+    }
+    Ok(())
+}
+
+/// The label of a key `axe node add` and `rotate-key` mint.
+pub const KEY_LABEL: &str = "node key";
+
+/// Mints an API key for node `name` (`node:<name>`, `roles/node.default`,
+/// bound to it: `tokens.node`). Returns its secret, shown once.
+pub fn mint_key(tx: &Transaction, name: &str, by: &iam::By, now: i64) -> Result<(i64, String)> {
+    let principal = of_dispatcher(name);
+    let (t, secret) = iam::mint(
+        tx,
+        &iam::NewToken {
+            principal: principal.clone(),
+            kind: iam::API_KEY.into(),
+            label: Some(KEY_LABEL.into()),
+            node: Some(principal),
+            ..Default::default()
+        },
+        by,
+        now,
+    )?;
+    Ok((t.id, secret))
+}
+
+/// Node `name`'s live keys but `keep`: (id, expires_at).
+pub fn keys(conn: &Connection, name: &str, now: i64) -> Result<Vec<i64>> {
+    Ok(conn
+        .prepare(
+            "SELECT id FROM tokens WHERE node=?1 AND kind='api_key' AND revoked_at IS NULL
+              AND (expires_at IS NULL OR expires_at > ?2) ORDER BY id",
+        )?
+        .query_map(params![of_dispatcher(name), now], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// `axe node rotate-key`: a new key for node `name`; its older keys expire
+/// `grace` seconds from `now` (revoked at once with 0), so the node keeps
+/// working until it restarts with the new one. Returns the new key's id and
+/// secret and the old keys' ids.
+pub fn rotate_key(
+    tx: &Transaction,
+    name: &str,
+    grace: i64,
+    by: &iam::By,
+    now: i64,
+) -> Result<(i64, String, Vec<i64>)> {
+    match state(tx, name)?.as_deref() {
+        None => bail!("node {name} not found"),
+        Some("removed") => bail!("node {name} was removed; `axe node add {name}` enrolls it again"),
+        Some(_) => {}
+    }
+    let old = keys(tx, name, now)?;
+    let (id, secret) = mint_key(tx, name, by, now)?;
+    for k in &old {
+        if grace <= 0 {
+            iam::revoke(tx, *k, by, Some("node key rotated"), now)?;
+        } else {
+            tx.execute(
+                "UPDATE tokens SET expires_at=?2 WHERE id=?1
+                  AND (expires_at IS NULL OR expires_at > ?2)",
+                params![k, now + grace],
+            )?;
+            iam::record(
+                tx,
+                by,
+                "token_expire",
+                &format!("token:{k}"),
+                &serde_json::json!({"node": of_dispatcher(name), "grace_seconds": grace}),
+                Some("node key rotated"),
+                now,
+            )?;
+        }
+    }
+    Ok((id, secret, old))
+}
+
+/// `axe node drain` (`draining`) and `undrain` (`active`): a draining node
+/// claims no new task or wake; its live runs finish.
+pub fn set_state(tx: &Transaction, name: &str, to: &str) -> Result<String> {
+    let Some(from) = state(tx, name)? else {
+        bail!("node {name} not found");
+    };
+    if from == "removed" {
+        bail!("node {name} was removed; `axe node add {name}` enrolls it again");
+    }
+    if !matches!(to, "active" | "draining") {
+        bail!("a node is drained or made active here, not {to}");
+    }
+    tx.execute("UPDATE nodes SET state=?2 WHERE name=?1", params![name, to])?;
+    Ok(from)
+}
+
+/// Whether bot `bot` may move to node `to` (`axe bot set --node`):
+/// [`DEFAULT`], or an enrolled `active` node.
+pub fn check_target(conn: &Connection, to: &str) -> Result<()> {
+    let Some(id) = dispatcher_of(to) else {
+        return Ok(());
+    };
+    match state(conn, id)?.as_deref() {
+        Some("active") => Ok(()),
+        Some(s) => bail!("node {id} is {s}: a bot moves only to an active node"),
+        None => bail!(
+            "no node {id}: enroll it first (axe node add {id}) or name one from axe node list"
+        ),
+    }
+}
+
+/// Why node `name` cannot be removed cleanly: bots still bound to it (not
+/// archived) or runs and claims it holds open. `None`: it can.
+pub fn remove_blockers(conn: &Connection, name: &str) -> Result<Option<String>> {
+    let n = get(conn, name)?;
+    if !n.bots.is_empty() {
+        return Ok(Some(format!(
+            "bots still live on node {name}: {}; move them (`axe bot set <bot> --node <other>`) or archive them first, or pass --force",
+            n.bots.join(", ")
+        )));
+    }
+    if crate::remote::unresolved(conn, name)? {
+        return Ok(Some(format!(
+            "node {name} holds open runs or claims; `axe node reconcile {name} --note \"...\"` resolves them first, or pass --force"
+        )));
+    }
+    Ok(None)
+}
+
+/// What [`remove`] did.
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Removed {
+    pub name: String,
+    pub revoked_keys: Vec<i64>,
+    pub closed_tunnels: usize,
+    /// Bots paused and unbound (`--force`).
+    pub paused_bots: Vec<String>,
+    /// Archived bots unbound.
+    pub unbound_bots: Vec<String>,
+    pub reconciled: bool,
+}
+
+/// `axe node rm`: revokes node `name`'s keys, closes its tunnels, clears
+/// its lease and marks it `removed`; archived bots bound to it are
+/// unbound ([`UNBOUND`]). Refused while [`remove_blockers`] finds any,
+/// unless `force` (a dead or compromised host): its open runs are
+/// reconciled (tasks escalated, `runtime`), and every bot bound to it is
+/// paused, unbound and loses its session.
+pub fn remove(
+    conn: &mut Connection,
+    name: &str,
+    force: bool,
+    note: &str,
+    by: &iam::By,
+) -> Result<Removed> {
+    let now = crate::remote::epoch();
+    if state(conn, name)?.as_deref() == Some("removed") {
+        bail!("node {name} is already removed");
+    }
+    if !force {
+        if let Some(why) = remove_blockers(conn, name)? {
+            bail!("{why}");
+        }
+    }
+    let actor = crate::db::Actor::new(&by.actor);
+    let mut out = Removed {
+        name: name.to_string(),
+        ..Default::default()
+    };
+    if force && crate::remote::unresolved(conn, name)? {
+        crate::remote::reconcile_node(conn, name, &format!("node {name} force-removed: {note}"))?;
+        out.reconciled = true;
+    }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let principal = of_dispatcher(name);
+    let bound: Vec<(String, bool)> = crate::bot::list(&tx)?
+        .into_iter()
+        .filter(|b| b.node.as_deref() == Some(&principal))
+        .map(|b| (b.name, b.archived))
+        .collect();
+    for (bot, archived) in bound {
+        let why = format!("node {name} removed: {note}");
+        crate::bot::unbind(&tx, &actor, &bot, !archived, &why)?;
+        if archived {
+            out.unbound_bots.push(bot);
+        } else {
+            out.paused_bots.push(bot);
+        }
+    }
+    for k in keys(&tx, name, now)? {
+        iam::revoke(&tx, k, by, Some(&format!("node {name} removed")), now)?;
+        out.revoked_keys.push(k);
+    }
+    out.closed_tunnels =
+        crate::tunnel::close_on_node(&tx, &actor, name, &format!("node {name} removed"))?;
+    tx.execute("DELETE FROM dispatcher WHERE id=?1", [name])?;
+    tx.execute("UPDATE nodes SET state='removed' WHERE name=?1", [name])?;
+    tx.commit()?;
+    Ok(out)
+}
+
+/// v47: the `nodes` table, seeded with every node the database knows: the
+/// lease holder, and each node a bot or key is bound to (all `active`).
+pub fn migrate_nodes(tx: &Transaction) -> Result<()> {
+    tx.execute_batch(SCHEMA)?;
+    let now = crate::db::now();
+    tx.execute(
+        "INSERT OR IGNORE INTO nodes(name, state, created_at) SELECT id, 'active', ?1 FROM dispatcher",
+        [&now],
+    )?;
+    for sql in [
+        "SELECT DISTINCT node FROM bots",
+        "SELECT DISTINCT node FROM tokens WHERE node IS NOT NULL",
+    ] {
+        let found: Vec<String> = tx
+            .prepare(sql)?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for n in found {
+            if let Some(id) = dispatcher_of(&n) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO nodes(name, state, created_at) VALUES(?1, 'active', ?2)",
+                    params![id, now],
+                )?;
+            }
+        }
+    }
     Ok(())
 }

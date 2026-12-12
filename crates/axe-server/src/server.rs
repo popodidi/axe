@@ -46,6 +46,7 @@ mod chat_api;
 mod chat_hub;
 mod ingress;
 mod node_link;
+mod nodes_api;
 mod tunnel_proxy;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
@@ -151,8 +152,8 @@ struct State {
     /// `[server] max_connections`: connections held at once.
     max_connections: usize,
     relay: node_link::Relay,
-    /// The node's last admission report and when it arrived.
-    admission: Mutex<Option<(serde_json::Value, Instant)>>,
+    /// Each node's last admission report and when it arrived, by node id.
+    admission: Mutex<HashMap<String, (serde_json::Value, Instant)>>,
     /// The current pause episode of task admission, if any.
     pause: Mutex<Option<PauseEpisode>>,
     /// The Telegram gateway; its channels come from the database.
@@ -181,9 +182,9 @@ struct State {
     /// The oldest node or CLI protocol level served (`version::MIN_PROTOCOL`;
     /// `$AXE_MIN_PROTOCOL` overrides it for rehearsals and tests).
     min_protocol: u32,
-    /// What the node said of itself on its last `register`: id, protocol
-    /// level, build and when (`GET /api/node`).
-    node: Mutex<Option<serde_json::Value>>,
+    /// What each node said of itself on its last `register`, by node id:
+    /// id, protocol level, build and when (`GET /api/node`, `/api/nodes`).
+    node: Mutex<HashMap<String, serde_json::Value>>,
     /// The node's last reported self-upgrade step (`POST
     /// /api/dispatcher/upgrade`), until it reports another or registers on
     /// the target build.
@@ -508,7 +509,7 @@ fn setup_view(st: &State) -> Result<crate::setup::Setup> {
     let admission = st.admission();
     let report_age = admission["report_age_seconds"].as_u64();
     let fresh = report_age.is_some_and(|a| a <= crate::admission::REPORT_STALE.as_secs());
-    let connected = st.relay.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    let connected = !node_link::connected(st).is_empty();
     let (ever, bots, channels) = {
         let conn = st.conn();
         let ever = crate::remote::lease(&conn)?.is_some();
@@ -682,9 +683,42 @@ impl State {
         Links::new(self.hosts.as_ref())
     }
 
+    /// The admission report of the node a request names (`?node=`), else
+    /// of the only node that reported, else of the primary one
+    /// (`node_link::primary`).
     fn admission(&self) -> serde_json::Value {
+        let node = self.report_node();
         let report = self.admission.lock().unwrap_or_else(|e| e.into_inner());
-        admission::reported(report.as_ref())
+        admission::reported(node.and_then(|n| report.get(&n)))
+    }
+
+    /// The node whose admission report and registration views show
+    /// ([`State::admission`]).
+    fn report_node(&self) -> Option<String> {
+        if let Some(n) = node_link::named() {
+            return Some(n);
+        }
+        let mut ids: Vec<String> = self
+            .admission
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        if ids.is_empty() {
+            ids = self
+                .node
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .keys()
+                .cloned()
+                .collect();
+        }
+        ids.sort();
+        if ids.len() <= 1 {
+            return ids.pop();
+        }
+        node_link::primary(self, &ids)
     }
 }
 
@@ -798,8 +832,8 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         stop: Arc::clone(&stop),
         connections: AtomicUsize::new(0),
         max_connections: cfg.server.max_connections,
-        relay: Mutex::new(None),
-        admission: Mutex::new(None),
+        relay: Mutex::default(),
+        admission: Mutex::default(),
         pause: Mutex::new(None),
         telegram: Some(Arc::new(Gateway::new(
             &channel_api::api_base(),
@@ -819,7 +853,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         tunnel_slots: tunnel_proxy::Slots::default(),
         tunnel_log: tunnel_proxy::AccessLog::default(),
         min_protocol: min_protocol()?,
-        node: Mutex::new(None),
+        node: Mutex::default(),
         upgrade: Mutex::new(None),
         watch: Mutex::new(crate::node_watch::Watch::default()),
     });
@@ -3283,6 +3317,30 @@ fn task_id(s: &str) -> Result<i64> {
 
 fn route(st: &State, req: &Request) -> Result<Response> {
     let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
+    // Node-wide jobs and reports (runtimes, admission, the node's own
+    // views) go to the node `?node=` names (`--node`), else the default.
+    let node = match path.as_slice() {
+        ["api", "runtimes" | "runtime-config" | "admission" | "node" | "setup", ..] => req
+            .query("node")
+            .filter(|n| !n.is_empty())
+            .map(node_bind::name)
+            .transpose()
+            .map_err(|e| HttpError(400, format!("{e:#}")))?,
+        _ => None,
+    };
+    node_link::with_target(node, || route_in(st, req, &path))
+}
+
+fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
+    let path = path.to_vec();
+    if matches!(
+        path.as_slice(),
+        ["api", "nodes", ..] | ["api", "node", "identity"]
+    ) {
+        if let Some(r) = nodes_api::route(st, req, &path)? {
+            return Ok(r);
+        }
+    }
     if let Some(r) = service_route(st, req, &path)? {
         return Ok(r);
     }
@@ -3424,7 +3482,12 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         ("DELETE", ["api", "repos", name]) => ok(200, &crate::repo::remove(&st.conn(), name)?),
         ("GET", ["healthz"]) => ok(200, &json!({ "ok": true })),
         ("GET", ["api", "version"]) => ok(200, &version::version_at(st.min_protocol)),
-        ("GET", ["api", "node"]) => ok(200, &*st.node.lock().unwrap_or_else(|e| e.into_inner())),
+        // The node a request names (`?node=`), else the only or primary one.
+        ("GET", ["api", "node"]) => {
+            let id = st.report_node();
+            let nodes = st.node.lock().unwrap_or_else(|e| e.into_inner());
+            ok(200, &id.and_then(|i| nodes.get(&i).cloned()))
+        }
         ("POST", ["api", "login-links"]) => {
             #[derive(Deserialize)]
             struct B {
@@ -3817,10 +3880,12 @@ fn route(st: &State, req: &Request) -> Result<Response> {
             ok(200, &json!({"unresolved":unresolved}))
         }
         ("GET", ["api", "dispatcher"]) => {
-            let owner = remote::lease(&st.conn())?;
+            let leases = remote::leases(&st.conn())?;
+            let connected = node_link::connected(st);
             ok(
                 200,
-                &json!({"owner":owner,"connected":st.relay.lock().unwrap().is_some()}),
+                &json!({"owner": leases.first(), "connected": !connected.is_empty(),
+                    "leases": leases, "connected_nodes": connected}),
             )
         }
         ("POST", ["api", "dispatcher", "log-catalog"]) => {
@@ -3859,11 +3924,12 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                 remote::field(&b, "generation")?,
             )?;
             let runtimes_changed = {
+                let id = remote::field(&b, "id")?.to_string();
                 let mut a = st.admission.lock().unwrap_or_else(|e| e.into_inner());
                 let changed = a
-                    .as_ref()
+                    .get(&id)
                     .is_none_or(|(old, _)| old["runtimes"] != b["admission"]["runtimes"]);
-                *a = Some((b["admission"].clone(), Instant::now()));
+                a.insert(id, (b["admission"].clone(), Instant::now()));
                 changed
             };
             // The report itself is `node` (`write_topics`); runtime cards
@@ -3942,15 +4008,19 @@ fn route(st: &State, req: &Request) -> Result<Response> {
                     .unwrap_or(0)
                     .into()
             });
-            *st.node.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({
-                "id": b["id"],
-                "protocol": protocol,
-                "build": b["build"],
-                "auto_upgrade": b["auto_upgrade"],
-                // It echoes relay request ids: its link is multiplexed.
-                "relay_ids": b["relay_ids"] == true,
-                "registered_at": db::now(),
-            }));
+            let id = remote::field(&b, "id")?.to_string();
+            st.node.lock().unwrap_or_else(|e| e.into_inner()).insert(
+                id,
+                json!({
+                    "id": b["id"],
+                    "protocol": protocol,
+                    "build": b["build"],
+                    "auto_upgrade": b["auto_upgrade"],
+                    // It echoes relay request ids: its link is multiplexed.
+                    "relay_ids": b["relay_ids"] == true,
+                    "registered_at": db::now(),
+                }),
+            );
             // On the build it was upgrading to: that upgrade is over.
             let mut up = st.upgrade.lock().unwrap_or_else(|e| e.into_inner());
             if up.as_ref().is_some_and(|u| {
@@ -4461,14 +4531,9 @@ fn relay_log(
 /// dispatcher answers `{"unavailable", "retryable": true}`.
 fn relay(st: &State, owner: Option<String>, query: serde_json::Value) -> serde_json::Value {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let queued = node_link::submit(
-        st,
-        |id| Some(id) == owner.as_deref(),
-        query,
-        move |v| {
-            let _ = tx.try_send(v);
-        },
-    );
+    let queued = node_link::submit(st, owner.as_deref(), query, move |v| {
+        let _ = tx.try_send(v);
+    });
     match queued {
         Err(node_link::Refused::Unavailable) => {
             return json!({"unavailable":"Node unavailable","retryable":true})
@@ -4559,13 +4624,17 @@ fn tunnel_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Respo
         }
         ("POST", ["api", "tunnels"]) => {
             let b: Add = req.json()?;
-            // The node that binds the target: the one connected now.
-            let node = st
-                .relay
-                .lock()
-                .unwrap()
-                .as_ref()
-                .map(|(id, _, _)| id.clone());
+            // The node that binds the target: its owner's (a bot's, or a
+            // task's owner's), else the one a human's work goes to.
+            let owner = b.tunnel.owner.as_str();
+            let work = {
+                let conn = st.conn();
+                match owner.strip_prefix("task:").map(str::parse::<i64>) {
+                    Some(Ok(t)) => crate::node_bind::task_node(&conn, t)?,
+                    _ => crate::node_bind::owner_node(&conn, Some(owner))?,
+                }
+            };
+            let node = node_link::for_work(st, &work);
             let t = tunnel::add(
                 &mut st.conn(),
                 &b.who.actor(),
@@ -4845,12 +4914,7 @@ fn service_tunnels(st: &State) -> Option<crate::service::Tunnels> {
             per_owner: st.cfg.tunnels.max_per_owner,
             open: st.cfg.tunnels.max_open,
         },
-        node: st
-            .relay
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|(id, _, _)| id.clone()),
+        node: node_link::target(st),
     })
 }
 
@@ -5294,6 +5358,9 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
         /// Leave the bot owner-only: no `group:local_bots` reach binding.
         #[serde(default)]
         owner_only: bool,
+        /// The node it lives on from birth (`axe bot add --node`).
+        #[serde(default)]
+        node: Option<String>,
         #[serde(flatten)]
         who: Who,
     }
@@ -5612,7 +5679,8 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
                     .unwrap_or(crate::harness::DEFAULT_AGENT),
             )?;
             let actor = writer(st, req, b.who);
-            let mut created = bot::create(&mut st.conn(), &actor, &b.bot, now)?;
+            let node = b.node.as_deref().unwrap_or(node_bind::DEFAULT);
+            let mut created = bot::create_on(&mut st.conn(), &actor, &b.bot, node, now)?;
             // Bots reach each other by default (store doc
             // harvis/docs/decisions/axe-principal-isolation.md §3.1): a
             // per-bot binding, so `--owner-only` or a later `axe bot access
@@ -6109,9 +6177,9 @@ fn tg_route(st: &State, req: &Request, name: &str, action: &str) -> Result<Respo
     }
 }
 
-/// Sends one job to the connected dispatcher (`dispatcher`: only when it is
-/// that one) and waits up to `timeout` for its answer. `Err` means no
-/// dispatcher answered.
+/// Sends one job to node `dispatcher` (`None`: the node a request names,
+/// else the only or primary one, `node_link::target`) and waits up to
+/// `timeout` for its answer. `Err` means no node answered.
 fn relay_job(
     st: &State,
     query: serde_json::Value,
@@ -6119,14 +6187,13 @@ fn relay_job(
     timeout: Duration,
 ) -> std::result::Result<serde_json::Value, String> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    node_link::submit(
-        st,
-        |id| dispatcher.is_none_or(|d| d == id),
-        query,
-        move |v| {
-            let _ = tx.try_send(v);
-        },
-    )
+    let node = match dispatcher {
+        Some(d) => Some(d.to_string()),
+        None => node_link::target(st),
+    };
+    node_link::submit(st, node.as_deref(), query, move |v| {
+        let _ = tx.try_send(v);
+    })
     .map_err(|e| match e {
         node_link::Refused::Unavailable => "the node is not connected".to_string(),
         node_link::Refused::Busy => "the node is busy".to_string(),
@@ -6191,23 +6258,36 @@ const GOAL_IDLE_EVERY: Duration = Duration::from_secs(60);
 /// snapshot. They take the shared DB connection, so they run here and not on
 /// the accept loop: a slow commit must never delay `accept()` (and with it
 /// `/healthz`, which needs no DB).
-/// What the server knows of its node now (`node_watch::Seen`): the last
-/// report this process received, else the lease's last heartbeat (a node
-/// silent since before a server restart).
+/// What the server knows of its primary node now (`node_watch::Seen`,
+/// `State::report_node`): the last report this process received, else the
+/// lease's last heartbeat (a node silent since before a server restart).
 fn node_seen(st: &State, now: u64) -> crate::node_watch::Seen {
-    let in_memory = st
-        .admission
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|(_, at)| now.saturating_sub(at.elapsed().as_secs()));
+    let id = st.report_node();
+    let in_memory = id.as_ref().and_then(|i| {
+        st.admission
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(i)
+            .map(|(_, at)| now.saturating_sub(at.elapsed().as_secs()))
+    });
     let last_report = in_memory.or_else(|| {
-        let lease = remote::lease(&st.conn()).ok().flatten();
+        let leases = remote::leases(&st.conn()).unwrap_or_default();
+        let lease = match &id {
+            Some(i) => leases.into_iter().find(|(l, _)| l == i),
+            None => leases.into_iter().next(),
+        };
         // The lease runs 60 s from the node's last heartbeat (`remote::heartbeat`).
         lease.map(|(_, expires)| (expires.max(60) - 60) as u64)
     });
-    let node = st.node.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let node = node.unwrap_or_default();
+    let node = id
+        .and_then(|i| {
+            st.node
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&i)
+                .cloned()
+        })
+        .unwrap_or_default();
     crate::node_watch::Seen {
         last_report,
         protocol: node["protocol"].as_u64().map(|p| p as u32),
@@ -6515,7 +6595,17 @@ fn sign_form(st: &State, req: &crate::sealed::Request, now: i64) -> Result<form:
     req.validate()
         .map_err(|e| HttpError(400, format!("{e:#}")))?;
     let job = json!({"kind": "form_sign", "request": req});
-    let v = relay_job(st, job, None, FORM_RELAY_TIMEOUT)
+    // Signed (and later delivered) by the node its target lives on.
+    let node = {
+        use crate::sealed::Target;
+        let conn = st.conn();
+        match &req.target {
+            Target::Task { task } => node_link::for_work(st, &node_bind::task_node(&conn, *task)?),
+            Target::Bot { bot } => node_link::for_work(st, &node_bind::bot_node(&conn, bot)?),
+            _ => node_link::target(st),
+        }
+    };
+    let v = relay_job(st, job, node.as_deref(), FORM_RELAY_TIMEOUT)
         .map_err(|e| HttpError(503, format!("cannot sign the form: {e}")))?;
     if let Some(e) = v["error"].as_str() {
         return Err(HttpError(400, format!("the node refused the form: {e}")).into());

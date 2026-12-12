@@ -681,6 +681,21 @@ pub fn close_owned(tx: &Transaction, actor: &Actor, owner: &str, why: &str) -> R
     Ok(open.len())
 }
 
+/// Closes every open tunnel bound to node `node` (a dispatcher id), inside
+/// the caller's transaction (`axe node rm`). Returns how many closed.
+pub fn close_on_node(tx: &Transaction, actor: &Actor, node: &str, why: &str) -> Result<usize> {
+    let open: Vec<Tunnel> = {
+        let mut stmt = tx.prepare("SELECT * FROM tunnels WHERE node=?1 AND state='open'")?;
+        let rows = stmt.query_map([node], Tunnel::from_row)?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let now = crate::remote::epoch();
+    for t in &open {
+        close_in(tx, actor, t, now, Some(why))?;
+    }
+    Ok(open.len())
+}
+
 fn expire_in(tx: &Transaction, now: i64) -> Result<usize> {
     let due: Vec<(String, String)> = {
         let mut stmt =

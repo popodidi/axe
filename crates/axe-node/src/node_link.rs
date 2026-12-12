@@ -115,15 +115,41 @@ impl Store {
         lock.try_lock_exclusive()
             .context("another node uses this journal")?;
         let path = dir.join("journal.json");
+        // A node key names its node (`axe node add`): the node is that id.
+        let bound = key_node(&client);
         let mut journal: Journal = if path.exists() {
             serde_json::from_slice(&std::fs::read(&path)?)?
         } else {
             Journal {
-                id: uuid::Uuid::new_v4().to_string(),
+                id: bound
+                    .clone()
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
                 generation: String::new(),
                 ..Default::default()
             }
         };
+        if let Some(id) = bound.filter(|id| *id != journal.id) {
+            let open = journal.pending.is_some()
+                || journal
+                    .logs
+                    .values()
+                    .chain(journal.bot_logs.values())
+                    .any(|l| !l.finished);
+            if open {
+                bail!(
+                    "this node's key speaks for node {id}, but its journal ({}) is node {} with open runs; \
+                     finish them with the old key (or reconcile: {RECONCILE}) before switching keys",
+                    path.display(),
+                    journal.id
+                );
+            }
+            axe_core::info!(
+                "axe node: this key speaks for node {id}; was {}",
+                journal.id
+            );
+            journal.id = id;
+            journal.generation.clear();
+        }
         if let Some(note) = reconcile {
             if note.trim().is_empty() {
                 bail!("reconciliation requires an audit note");
@@ -544,6 +570,21 @@ impl Store {
             .recv_timeout(Duration::from_secs(30))?
             .map_err(anyhow::Error::msg)
     }
+}
+
+/// The node id (without `node:`) the client's key speaks for (`GET
+/// /api/node/identity`, a key from `axe node add`); `None` for the legacy
+/// token, an unbound key, or a server before node lifecycle.
+fn key_node(client: &Client) -> Option<String> {
+    let v: Value = client
+        .clone()
+        .fail_fast(Duration::from_secs(5))
+        .get("/api/node/identity", &[])
+        .ok()?;
+    v["node"]
+        .as_str()
+        .and_then(axe_core::node_bind::dispatcher_of)
+        .map(String::from)
 }
 
 #[cfg(test)]

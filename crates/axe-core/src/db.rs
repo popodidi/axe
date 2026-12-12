@@ -13,12 +13,11 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 46;
+const SCHEMA_VERSION: i64 = 47;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
- singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL,
- generation TEXT NOT NULL, expires INTEGER NOT NULL
+ id TEXT PRIMARY KEY, generation TEXT NOT NULL, expires INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS dispatch_ops (
  id TEXT PRIMARY KEY, dispatcher TEXT NOT NULL, request TEXT NOT NULL, response TEXT NOT NULL
@@ -453,7 +452,10 @@ pub fn default_path() -> Result<PathBuf> {
 /// v44 `services.api_token` (`service::migrate_api_token`); v45
 /// `bots.node` and `tokens.node` (`node_bind`); v46
 /// `tunnels.visibility` and `services.tunnel_public` (`tunnel::migrate`,
-/// `service::migrate_tunnel_public`).
+/// `service::migrate_tunnel_public`); v47 the `nodes` table
+/// (`node_bind::migrate_nodes`) and `dispatcher` keyed by node id, one lease
+/// per node (a one-way rebuild: a v46 binary takes one lease row only, so
+/// going back means restoring the backup).
 /// The base schemas declare the v35 tables, the v37 indexes and the v38
 /// columns, so a fresh database skips every rebuild.
 fn migrate_chain(tx: &Transaction) -> Result<()> {
@@ -495,6 +497,11 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     crate::iam::seed(tx)?;
     crate::bot_context::migrate(tx)?;
     crate::messaging::migrate(tx)?;
+    // v47: multi-node (store doc harvis/docs/decisions/axe-principal-isolation.md §3.3).
+    if has_column(tx, "dispatcher", "singleton")? {
+        rebuild(tx, SCHEMA, "dispatcher")?;
+    }
+    crate::node_bind::migrate_nodes(tx)?;
     Ok(())
 }
 
@@ -2663,10 +2670,12 @@ pub fn set_run_activity(conn: &Connection, id: i64, activity: &str) -> Result<()
 }
 
 /// Ends runs left open by a previous node process.
-pub fn end_open_runs(conn: &Connection) -> Result<usize> {
+/// Ends the open task runs of node `id` and those no node owns.
+pub fn end_node_runs(conn: &Connection, id: &str) -> Result<usize> {
     Ok(conn.execute(
-        "UPDATE runs SET ended_at = ?1 WHERE ended_at IS NULL",
-        [now()],
+        "UPDATE runs SET ended_at = ?1 WHERE ended_at IS NULL AND id NOT IN
+           (SELECT run_id FROM dispatch_runs WHERE dispatcher != ?2)",
+        params![now(), id],
     )?)
 }
 

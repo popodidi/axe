@@ -27,6 +27,9 @@ pub struct Client {
     token: Option<String>,
     /// Retry budget for [`retryable`] errors; zero means a single attempt.
     retry: Duration,
+    /// The node node-wide requests (runtimes, admission) target: `?node=`
+    /// on each request ([`Client::with_node`]).
+    node: Option<String>,
 }
 
 /// `$AXE_RETRY_SECS`, else [`DEFAULT_RETRY_SECS`]; `0` disables retries.
@@ -56,7 +59,15 @@ impl Client {
             session: env_nonempty("AXE_SESSION"),
             token: None,
             retry: Duration::ZERO,
+            node: None,
         }
+    }
+
+    /// Sends `?node=<node>` with every request: node-wide routes
+    /// (runtimes, admission) act on that node (`--node`).
+    pub fn with_node(mut self, node: Option<String>) -> Client {
+        self.node = node.filter(|n| !n.trim().is_empty());
+        self
     }
 
     /// Retries transient errors ([`retryable`]) with backoff for up to
@@ -167,6 +178,9 @@ impl Client {
         let start = Instant::now();
         let r = self.attempts(true, |id| {
             let mut req = self.agent.request(method, &format!("{}{path}", self.base));
+            if let Some(n) = &self.node {
+                req = req.query("node", n);
+            }
             if let Some(t) = timeout {
                 req = req.timeout(t);
             }
@@ -189,6 +203,9 @@ impl Client {
         let start = Instant::now();
         let r = self.attempts(false, |_| {
             let mut req = self.agent.get(&format!("{}{path}", self.base));
+            if let Some(n) = &self.node {
+                req = req.query("node", n);
+            }
             for (k, v) in query {
                 req = req.query(k, v);
             }

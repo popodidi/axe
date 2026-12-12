@@ -535,13 +535,7 @@ async fn tunnel_open(st: &Arc<State>, t: &tunnel::Tunnel) -> Result<Up, (u16, St
         st,
         stream: stream.clone(),
     };
-    let node = t.node.clone().or_else(|| {
-        st.relay
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .map(|(id, _, _)| id.clone())
-    });
+    let node = t.node.clone().or_else(|| node_link::target(st));
     let query = json!({
         "kind": "tunnel_open",
         "stream": stream,
@@ -552,7 +546,7 @@ async fn tunnel_open(st: &Arc<State>, t: &tunnel::Tunnel) -> Result<Up, (u16, St
     let waited = Instant::now();
     let answer = loop {
         let (tx, rx) = oneshot::channel();
-        let queued = node_link::submit(st, |id| Some(id) == node.as_deref(), query.clone(), {
+        let queued = node_link::submit(st, node.as_deref(), query.clone(), {
             move |v| {
                 let _ = tx.send(v);
             }

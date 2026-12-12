@@ -44,6 +44,26 @@
 //!   and an unbound node key no longer speak for it.
 //! - `[server] node_binding = "enforce"` is the default; `"audit"` refuses
 //!   nothing and records `would_deny`.
+//!
+//! Rollout step 6, multi-node and node lifecycle (§3.3, §3.6; task 3319),
+//! with two real nodes, `a` (bot x) and `b` (bot y), against one server:
+//!
+//! - Tests 1 and 4 end to end: each node starts only the processes of its
+//!   own bot's tasks and wakes (and the human's), and both hold a lease at
+//!   once. Test 2: b's key naming a is refused on the node routes and the
+//!   WebSocket link.
+//! - Node lifecycle (§3.6): `axe node add|list|show|drain|undrain|
+//!   rotate-key|reconcile|rm`; a drained node claims nothing new; a bot
+//!   moved with `axe bot set --node` loses its sessions and tunnels, is
+//!   told by a wake, and runs only on its new node; `rm` is refused while
+//!   bots live on a node, `rm --force` pauses and unbinds them. All of it
+//!   is the human's (403 for a bot).
+//! - Test 9: a body `actor` is ignored on authenticated requests.
+//! - Test 10, model-based: random operations by the human, x, y, node a
+//!   and node b; after every step, every claim a node got is of work bound
+//!   to it, and every work row a bot changed is its own.
+//! - Test 11 is `access.rs`'s route coverage tests (`/api/nodes` is
+//!   security-class).
 mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -1189,8 +1209,8 @@ fn an_opted_in_service_gets_a_token_scoped_to_its_bot() {
 }
 
 // Rollout step 5, node binding (§3.3; task 3318). Two nodes, `a` (bot x)
-// and `b` (bot y); the dispatcher lease is still a singleton (step 6), so
-// node b speaks through the node routes directly.
+// and `b` (bot y); node b speaks through the node routes directly. Step 6
+// (below) runs both as real nodes.
 
 /// A server with `[server] node_binding = mode`.
 fn start_bound(dir: &Path, mode: &str) -> Server {
@@ -1234,6 +1254,7 @@ fn bound_work(srv: &Server) -> (i64, i64, i64, i64) {
     )
     .unwrap();
     for (bot, node) in [("x", "a"), ("y", "node:b")] {
+        srv.ok(&["node", "add", node, "--json"]);
         srv.ok(&["bot", "set", bot, "--node", node, "--why", "test"]);
     }
     let shown = srv.ok(&["bot", "show", "x"]);
@@ -1591,12 +1612,21 @@ fn a_node_key_speaks_only_for_its_node() {
         Some(json!({"node": "a", "why": "move"})),
     );
     assert_eq!(s, 403, "{v}");
+    // y runs: the human's move stops its run (step 6, `--stop`).
     let (s, v) = call(
         &srv,
         "PATCH",
         "/api/bots/y",
         TOKEN,
         Some(json!({"node": "a", "why": "move"})),
+    );
+    assert_eq!(s, 400, "{v}");
+    let (s, v) = call(
+        &srv,
+        "PATCH",
+        "/api/bots/y",
+        TOKEN,
+        Some(json!({"node": "a", "stop": true, "why": "move"})),
     );
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["node"], "node:a", "{v}");
@@ -1711,4 +1741,817 @@ fn a_real_node_claims_its_bound_work_only() {
     std::thread::sleep(Duration::from_secs(3));
     assert!(!started(2), "y's task ran on a node it is not bound to");
     assert_eq!(srv.get("/api/tasks/2")["state"], "pending");
+}
+
+// Rollout step 6, multi-node and node lifecycle (§3.3, §3.6; task 3319).
+
+/// `axe node add <name>`: the new node's key secret.
+fn enroll(srv: &Server, name: &str) -> String {
+    let v: Value = serde_json::from_str(&srv.ok(&["node", "add", name, "--json"])).unwrap();
+    assert_eq!(v["node"]["name"], name, "{v}");
+    assert_eq!(v["node"]["state"], "active", "{v}");
+    v["secret"].as_str().unwrap().to_string()
+}
+
+/// An API key acting as `principal` (a bot's, as its run token would).
+fn key_for(srv: &Server, principal: &str) -> String {
+    let c = axe::db::open(&srv.db).unwrap();
+    axe::iam::mint(
+        &c,
+        &axe::iam::NewToken {
+            principal: principal.into(),
+            kind: axe::iam::API_KEY.into(),
+            ..Default::default()
+        },
+        &axe::iam::By::system(),
+        axe::remote::epoch(),
+    )
+    .unwrap()
+    .1
+}
+
+/// The config of node `name` under `base`: its own workspace and logs (its
+/// journal), a task agent and a bot agent that each log one line per
+/// process to `base/procs.log` with the node's `NODE_TAG`.
+fn two_node_config(base: &Path, name: &str) -> std::path::PathBuf {
+    let dir = base.join(name);
+    std::fs::create_dir_all(dir.join("home")).unwrap();
+    let log = base.join("procs.log");
+    let task = base.join("task.sh");
+    let bot = base.join("bot.sh");
+    std::fs::write(
+        &task,
+        format!("echo \"$NODE_TAG task=$AXE_TASK\" >> {}\n", log.display()),
+    )
+    .unwrap();
+    std::fs::write(
+        &bot,
+        format!("echo \"$NODE_TAG bot=$AXE_BOT\" >> {}\n", log.display()),
+    )
+    .unwrap();
+    let cfg = dir.join("config.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            r#"workspace_root={ws:?}
+log_dir={logs:?}
+poll_seconds=1
+[defaults]
+agents=["fixture"]
+[agents.fixture]
+harness = "codex"
+cmd=["sh",{task:?}]
+[agents.botrun]
+cmd=["sh",{bot:?},"{{prompt}}"]
+bot_args=["--bot"]
+"#,
+            ws = dir.join("ws").to_str().unwrap(),
+            logs = dir.join("logs").to_str().unwrap(),
+            task = task.to_str().unwrap(),
+            bot = bot.to_str().unwrap(),
+        ),
+    )
+    .unwrap();
+    common::test_runtimes(&cfg);
+    cfg
+}
+
+/// Starts real node `name` with its own config and key.
+fn start_node(srv: &Server, base: &Path, name: &str, key: &str) -> common::Worker {
+    let cfg = two_node_config(base, name);
+    let home = base.join(name).join("home");
+    srv.dispatcher(
+        &[],
+        &[
+            ("AXE_CONFIG", cfg.to_str().unwrap()),
+            ("AXE_TOKEN", key),
+            ("HOME", home.to_str().unwrap()),
+            ("NODE_TAG", name),
+        ],
+    )
+}
+
+/// The lines of `procs.log`: (node, "task=<id>" | "bot=<name>").
+fn procs(base: &Path) -> Vec<(String, String)> {
+    std::fs::read_to_string(base.join("procs.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (n, w) = l.split_once(' ')?;
+            Some((n.to_string(), w.trim().to_string()))
+        })
+        .collect()
+}
+
+/// A bot spec for `axe bot add` running the test's bot agent.
+fn bot_spec(base: &Path, name: &str) -> std::path::PathBuf {
+    let spec = base.join(format!("{name}.json"));
+    std::fs::write(
+        &spec,
+        json!({"name": name, "agent": "botrun", "identity": "I", "conduct": "C",
+            "notes": "", "heartbeat": null, "nudge_after": null})
+        .to_string(),
+    )
+    .unwrap();
+    spec
+}
+
+/// The node list (`axe node list --json`), by name.
+fn nodes(srv: &Server, all: bool) -> std::collections::BTreeMap<String, Value> {
+    let mut args = vec!["node", "list", "--json"];
+    if all {
+        args.push("--all");
+    }
+    let v: Value = serde_json::from_str(&srv.ok(&args)).unwrap();
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|n| (n["name"].as_str().unwrap().to_string(), n.clone()))
+        .collect()
+}
+
+/// Two real nodes against one server: each holds its own lease and starts
+/// only the processes of its own bot's tasks and wakes (and the human's);
+/// b's key never speaks for a. Then the lifecycle on live nodes: a drained
+/// node claims nothing new until undrained; y moved to a is told by a wake,
+/// loses its session and runs only on a; b, left with no bots, is rotated
+/// and removed, and its old key stops working.
+#[test]
+fn two_real_nodes_run_only_their_bots_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let cfg = two_node_config(&base, "server");
+    let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
+    let ka = enroll(&srv, "a");
+    let kb = enroll(&srv, "b");
+    // Bound from birth: their first wakes run only on their nodes.
+    let x = bot_spec(&base, "x");
+    let y = bot_spec(&base, "y");
+    srv.ok(&["bot", "add", "--file", x.to_str().unwrap(), "--node", "a"]);
+    srv.ok(&["bot", "add", "--file", y.to_str().unwrap(), "--node", "b"]);
+    srv.ok(&["task", "add", "--title", "x's", "--owner", "bot:x"]);
+    srv.ok(&["task", "add", "--title", "y's", "--owner", "bot:y"]);
+    srv.ok(&["task", "add", "--title", "human's"]);
+    let _a = start_node(&srv, &base, "a", &ka);
+    let mut nb = start_node(&srv, &base, "b", &kb);
+    wait("both nodes to connect", 60, || {
+        let n = nodes(&srv, false);
+        n["a"]["connected"] == true && n["b"]["connected"] == true
+    });
+    let leases = srv.get("/api/dispatcher")["leases"].clone();
+    assert_eq!(leases.as_array().unwrap().len(), 2, "{leases}");
+    let ran = |what: &str| procs(&base).into_iter().any(|(_, w)| w == what);
+    wait("every task and first wake to run", 90, || {
+        ["task=1", "task=2", "task=3", "bot=x", "bot=y"]
+            .iter()
+            .all(|w| ran(w))
+    });
+    for (node, what) in procs(&base) {
+        match what.as_str() {
+            "task=1" | "bot=x" => assert_eq!(node, "a", "{what} ran on {node}"),
+            "task=2" | "bot=y" => assert_eq!(node, "b", "{what} ran on {node}"),
+            _ => {}
+        }
+    }
+    // Test 2: b's key never speaks for a, on an operation or the link.
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/register",
+        &kb,
+        Some(json!({"id": "a", "generation": ""})),
+    );
+    assert_eq!(s, 403, "{v}");
+    let (s, v) = call(
+        &srv,
+        "GET",
+        "/api/dispatcher/connect?id=a&generation=g",
+        &kb,
+        None,
+    );
+    assert_eq!(s, 403, "{v}");
+    // Drained, b claims nothing new; undrained, it runs y's next task.
+    srv.ok(&["node", "drain", "b"]);
+    assert_eq!(nodes(&srv, false)["b"]["state"], "draining");
+    srv.ok(&["task", "add", "--title", "y's second", "--owner", "bot:y"]);
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!ran("task=4"), "a draining node claimed a task");
+    assert_eq!(srv.get("/api/tasks/4")["state"], "pending");
+    srv.ok(&["node", "undrain", "b"]);
+    wait("y's second task to run on b", 60, || ran("task=4"));
+    assert!(procs(&base).contains(&("b".into(), "task=4".into())));
+    // Moving y to a: it is told by a wake, and runs only on a from now on.
+    wait("y to have no live run", 30, || {
+        srv.get("/api/bots/y")["live_run"].is_null()
+    });
+    let before = procs(&base).len();
+    srv.ok(&["bot", "set", "y", "--node", "a", "--why", "b retires"]);
+    let shown = srv.ok(&["bot", "show", "y"]);
+    assert!(shown.contains("node: node:a"), "{shown}");
+    wait("y's moved wake to run on a", 60, || {
+        procs(&base)[before..].contains(&("a".into(), "bot=y".into()))
+    });
+    let events: Value = srv.get("/api/bots/y/events");
+    let moved = events.to_string();
+    assert!(
+        moved.contains("You moved from node node:b to node node:a"),
+        "{moved}"
+    );
+    srv.ok(&["task", "add", "--title", "y's third", "--owner", "bot:y"]);
+    wait("y's third task to run", 60, || ran("task=5"));
+    assert!(procs(&base).contains(&("a".into(), "task=5".into())));
+    // b holds no bot now: rotated (old key dead at once), then removed.
+    let shown = srv.ok(&["node", "show", "b"]);
+    assert!(shown.contains("b\tactive\tconnected"), "{shown}");
+    let rotated: Value =
+        serde_json::from_str(&srv.ok(&["node", "rotate-key", "b", "--grace", "0", "--json"]))
+            .unwrap();
+    let kb2 = rotated["secret"].as_str().unwrap().to_string();
+    let (s, _) = call(&srv, "GET", "/api/node/identity", &kb, None);
+    assert_eq!(s, 401);
+    let (s, v) = call(&srv, "GET", "/api/node/identity", &kb2, None);
+    assert_eq!((s, &v["node"]), (200, &json!("node:b")), "{v}");
+    nb.0.kill().ok();
+    nb.0.wait().ok();
+    let out = srv.ok(&["node", "rm", "b", "--note", "retired"]);
+    assert!(out.contains("node b removed"), "{out}");
+    let all = nodes(&srv, true);
+    assert_eq!(all["b"]["state"], "removed");
+    assert!(!nodes(&srv, false).contains_key("b"));
+    let (s, _) = call(&srv, "GET", "/api/node/identity", &kb2, None);
+    assert_eq!(s, 401, "a removed node's key is revoked");
+    // Node a still runs the human's work.
+    srv.ok(&["task", "add", "--title", "human's second"]);
+    wait("the human's second task to run on a", 60, || ran("task=6"));
+}
+
+/// Node lifecycle without live nodes: what each command refuses and what
+/// it changes, the human's alone; a bot move stops runs only with --stop
+/// and a run ending on the node a bot left keeps no session; `rm --force`
+/// pauses and unbinds the node's bots and reconciles its runs.
+#[test]
+fn node_lifecycle_is_the_humans_and_keeps_bots_put() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start_bound(dir.path(), "enforce");
+    let c = axe::db::open(&srv.db).unwrap();
+    let ka = enroll(&srv, "a");
+    enroll(&srv, "b");
+    let out = srv.run(&["node", "add", "a"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("already enrolled"));
+    for bad in ["default", "none", "node:none", "a b"] {
+        let out = srv.run(&["node", "add", bad]);
+        assert!(!out.status.success(), "{bad}");
+    }
+    c.execute_batch(
+        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
+          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:a'),
+                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:b');",
+    )
+    .unwrap();
+    // Node a registers with its key and opens a run of x.
+    let (s, reg) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/register",
+        &ka,
+        Some(json!({"id": "a", "generation": ""})),
+    );
+    assert_eq!(s, 200, "{reg}");
+    let g = reg["generation"].as_str().unwrap().to_string();
+    let send = |name: &str, body: Value| {
+        call(
+            &srv,
+            "POST",
+            "/api/dispatcher/operation",
+            &ka,
+            Some(op("a", &g, name, body)),
+        )
+    };
+    srv.ok(&["bot", "wake", "x", "--now", "--note", "go"]);
+    let (s, v) = send("bot_claim", json!({"bot": "x", "claim": "bot:x1"}));
+    assert_eq!(s, 200, "{v}");
+    let run = v["run"].as_i64().expect("x's run");
+    let (s, v) = send(
+        "bot_started",
+        json!({"run": run, "mode": "fresh", "session_id": "sess-a", "log": "l", "event": {}}),
+    );
+    assert_eq!(s, 200, "{v}");
+    // Every lifecycle write is the human's; a bot reads the list.
+    let xk = key_for(&srv, "bot:x");
+    for (m, path, body) in [
+        ("POST", "/api/nodes", json!({"name": "c"})),
+        ("POST", "/api/nodes/b/drain", json!({})),
+        ("POST", "/api/nodes/b/undrain", json!({})),
+        ("POST", "/api/nodes/b/rotate-key", json!({})),
+        ("POST", "/api/nodes/b/reconcile", json!({"note": "n"})),
+        ("DELETE", "/api/nodes/b", json!({"force": true})),
+        (
+            "PATCH",
+            "/api/bots/x",
+            json!({"node": "b", "stop": true, "why": "w"}),
+        ),
+    ] {
+        let (s, v) = call(&srv, m, path, &xk, Some(body));
+        assert_eq!(s, 403, "{m} {path}: {v}");
+    }
+    let (s, v) = call(&srv, "GET", "/api/nodes", &xk, None);
+    assert_eq!(s, 200, "{v}");
+    // A move to a node that is not active is refused; so is one while the
+    // bot runs, unless --stop.
+    srv.ok(&["node", "drain", "b"]);
+    let out = srv.run(&["bot", "set", "x", "--node", "b", "--why", "w"]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("is draining"),
+        "{out:?}"
+    );
+    let out = srv.run(&["bot", "set", "x", "--node", "nowhere", "--why", "w"]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("no node nowhere"),
+        "{out:?}"
+    );
+    srv.ok(&["node", "undrain", "b"]);
+    let out = srv.run(&["bot", "set", "x", "--node", "b", "--why", "w"]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("has a live run"),
+        "{out:?}"
+    );
+    srv.ok(&[
+        "bot",
+        "set",
+        "x",
+        "--node",
+        "b",
+        "--stop",
+        "--why",
+        "a retires",
+    ]);
+    let stop: i64 = c
+        .query_row(
+            "SELECT stop_requested FROM bot_runs WHERE id=?1",
+            [run],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stop, 1);
+    // The stopped run ends on a, which x left: x keeps no session from it.
+    let (s, v) = send(
+        "bot_finish",
+        json!({"run": run, "code": 0, "reason": "stop", "session_id": "sess-a"}),
+    );
+    assert_eq!(s, 200, "{v}");
+    let sessions: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM bot_contexts c JOIN bots b ON b.id=c.bot_id
+              WHERE b.name='x' AND c.session_id IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(sessions, 0);
+    let wakes = srv.get("/api/bots/x/wakes?undelivered=1").to_string();
+    assert!(
+        wakes.contains("You moved from node node:a to node node:b"),
+        "{wakes}"
+    );
+    // A node's state shows in list and show.
+    let n = nodes(&srv, false);
+    assert_eq!(n["b"]["bots"], json!(["x", "y"]), "{n:?}");
+    assert_eq!(n["a"]["bots"], json!([]), "{n:?}");
+    assert_eq!(n["a"]["leased"], true);
+    // `rm` is refused while bots live on b; `rm a` while a holds a run.
+    let out = srv.run(&["node", "rm", "b"]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("bots still live on node b: x, y"),
+        "{out:?}"
+    );
+    srv.ok(&["bot", "wake", "x", "--now", "--note", "again"]);
+    c.execute("UPDATE bots SET node='node:a' WHERE name='x'", [])
+        .unwrap();
+    let (_, v) = send("bot_claim", json!({"bot": "x", "claim": "bot:x2"}));
+    let run2 = v["run"].as_i64().expect("x's second run");
+    c.execute("UPDATE bots SET node='node:b' WHERE name='x'", [])
+        .unwrap();
+    let out = srv.run(&["node", "rm", "a"]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("holds open runs"),
+        "{out:?}"
+    );
+    // A live node is not reconciled from outside.
+    let out = srv.run(&["node", "reconcile", "a", "--note", "dead"]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("is live"),
+        "{out:?}"
+    );
+    c.execute("UPDATE dispatcher SET expires=0 WHERE id='a'", [])
+        .unwrap();
+    srv.ok(&["node", "reconcile", "a", "--note", "host died"]);
+    let ended: Option<String> = c
+        .query_row("SELECT ended_at FROM bot_runs WHERE id=?1", [run2], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(ended.is_some());
+    srv.ok(&["node", "rm", "a", "--note", "gone"]);
+    let (s, _) = call(&srv, "GET", "/api/node/identity", &ka, None);
+    assert_eq!(s, 401, "a removed node's key is revoked");
+    // A removed node cannot register again until re-enrolled.
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/register",
+        TOKEN,
+        Some(json!({"id": "a", "generation": ""})),
+    );
+    assert_ne!(s, 200, "{v}");
+    // --force: b's bots are paused, unbound and lose their sessions.
+    let out = srv.ok(&["node", "rm", "b", "--force", "--note", "compromised"]);
+    assert!(out.contains("paused and unbound bots"), "{out}");
+    for bot in ["x", "y"] {
+        let b = srv.get(&format!("/api/bots/{bot}"));
+        assert_eq!(b["node"], "node:none", "{b}");
+        assert_eq!(b["state"], "paused", "{b}");
+    }
+    let n = nodes(&srv, true);
+    assert_eq!(n["b"]["state"], "removed");
+    // An unbound bot runs nowhere until the human binds it again.
+    let kc = enroll(&srv, "c");
+    srv.ok(&["bot", "set", "x", "--node", "c", "--why", "rebind"]);
+    srv.ok(&["bot", "resume", "x"]);
+    let (s, reg) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/register",
+        &kc,
+        Some(json!({"id": "c", "generation": ""})),
+    );
+    assert_eq!(s, 200, "{reg}");
+    let gc = reg["generation"].as_str().unwrap().to_string();
+    let (_, ready) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/operation",
+        &kc,
+        Some(op("c", &gc, "bot_ready", json!({}))),
+    );
+    assert_eq!(ready, json!(["x"]), "{ready}");
+    let rows: Vec<String> = iam_rows(&srv, "node_rm")
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect();
+    assert_eq!(rows, ["node:a", "node:b"]);
+}
+
+/// Test 9: on an authenticated request the recorded actor is the
+/// credential's principal: a body `actor` naming someone else is refused
+/// (stricter than ignoring it) and never recorded.
+#[test]
+fn a_body_actor_is_ignored_on_authenticated_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start_bound(dir.path(), "enforce");
+    let c = axe::db::open(&srv.db).unwrap();
+    c.execute_batch(
+        "INSERT INTO bots(name, agent, state, created_at, updated_at)
+          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z');",
+    )
+    .unwrap();
+    let xk = key_for(&srv, "bot:x");
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/tasks",
+        &xk,
+        Some(json!({"title": "t", "actor": "human"})),
+    );
+    assert_eq!(s, 400, "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("does not match"),
+        "{v}"
+    );
+    let (s, v) = call(&srv, "POST", "/api/tasks", &xk, Some(json!({"title": "t"})));
+    assert_eq!(s, 201, "{v}");
+    let id = v["id"].as_i64().unwrap();
+    for actor in [json!("owner"), json!("bot:x")] {
+        let (s, v) = call(
+            &srv,
+            "POST",
+            &format!("/api/tasks/{id}/notes"),
+            &xk,
+            Some(json!({"body": "n", "actor": actor})),
+        );
+        assert_eq!(s < 300, actor == "bot:x", "{v}");
+    }
+    let actors: Vec<String> = c
+        .prepare("SELECT DISTINCT actor FROM events WHERE task_id=?1")
+        .unwrap()
+        .query_map([id], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(actors, ["bot:x"]);
+}
+
+/// A tiny deterministic generator for the model-based test.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// Test 10 (model-based, in the style of `chat_mbt.rs`): random sequences
+/// of operations by the human (add tasks, wake and move bots, drain and
+/// undrain nodes), bots x and y (create tasks for anyone, change, note on
+/// and abort any task) and nodes a and b (list, claim and finish tasks and
+/// wakes). After every step: every task or wake a node claimed belongs to
+/// work bound to that node (its owner bot's node, or default), never while
+/// it drains; every bot write went through only on its own work. At the
+/// end, every task event by a bot is on that bot's task. `AXE_MBT_CASES`
+/// sets the number of sequences (default 6).
+#[test]
+fn model_based_nodes_run_only_their_work_and_bots_change_only_theirs() {
+    let cases: u64 = std::env::var("AXE_MBT_CASES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(6);
+    for case in 0..cases {
+        model_case(0x9e37_79b9_7f4a_7c15 ^ (case + 1).wrapping_mul(0x2545_f491_4f6c_dd1d));
+    }
+}
+
+fn model_case(seed: u64) {
+    const BOTS: [&str; 2] = ["x", "y"];
+    const NODES: [&str; 2] = ["a", "b"];
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start_bound(dir.path(), "enforce");
+    let c = axe::db::open(&srv.db).unwrap();
+    let mut rng = Rng(seed);
+    let keys: Vec<String> = NODES.iter().map(|n| enroll(&srv, n)).collect();
+    c.execute_batch(
+        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
+          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:a'),
+                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:b');",
+    )
+    .unwrap();
+    let bot_keys: Vec<String> = BOTS
+        .iter()
+        .map(|b| key_for(&srv, &format!("bot:{b}")))
+        .collect();
+    let mut gens = Vec::new();
+    for (n, k) in NODES.iter().zip(&keys) {
+        let (s, reg) = call(
+            &srv,
+            "POST",
+            "/api/dispatcher/register",
+            k,
+            Some(json!({"id": n, "generation": ""})),
+        );
+        assert_eq!(s, 200, "{reg}");
+        gens.push(reg["generation"].as_str().unwrap().to_string());
+    }
+    // The model: each bot's node, each node's state, each task's owner.
+    let mut bot_node = ["node:a".to_string(), "node:b".to_string()];
+    let mut draining = [false, false];
+    let mut owners: Vec<(i64, String)> = Vec::new();
+    let mut claims: Vec<(usize, i64, String)> = Vec::new();
+    let mut bot_runs: Vec<(usize, i64)> = Vec::new();
+    let node_of_owner = |owner: &str, bot_node: &[String; 2]| -> String {
+        match BOTS.iter().position(|b| owner == format!("bot:{b}")) {
+            Some(i) => bot_node[i].clone(),
+            None => "node:default".into(),
+        }
+    };
+    let runs_on =
+        |work: &str, n: usize| work == "node:default" || work == format!("node:{}", NODES[n]);
+    let log = |step: usize, what: &str| format!("seed {seed:#x} step {step}: {what}");
+    for step in 0..40 {
+        let n = rng.below(2);
+        let send = |name: &str, body: Value| {
+            call(
+                &srv,
+                "POST",
+                "/api/dispatcher/operation",
+                &keys[n],
+                Some(op(NODES[n], &gens[n], name, body)),
+            )
+        };
+        match rng.below(12) {
+            0 | 1 => {
+                let owner = ["bot:x", "bot:y", "human"][rng.below(3)];
+                let (s, v) = call(
+                    &srv,
+                    "POST",
+                    "/api/tasks",
+                    TOKEN,
+                    Some(json!({"title": format!("t{step}"), "owner": owner})),
+                );
+                assert_eq!(s, 201, "{}", log(step, &v.to_string()));
+                owners.push((v["id"].as_i64().unwrap(), owner.to_string()));
+            }
+            2 => {
+                let b = rng.below(2);
+                srv.ok(&["bot", "wake", BOTS[b], "--now", "--note", "go"]);
+            }
+            3 => {
+                // The human moves a bot to a node or default (stopping its runs).
+                let b = rng.below(2);
+                let to = ["a", "b", "default"][rng.below(3)];
+                let (s, v) = call(
+                    &srv,
+                    "PATCH",
+                    &format!("/api/bots/{}", BOTS[b]),
+                    TOKEN,
+                    Some(json!({"node": to, "stop": true, "why": "mbt"})),
+                );
+                let target = if to == "default" {
+                    0
+                } else {
+                    NODES.iter().position(|x| *x == to).unwrap() + 1
+                };
+                let active =
+                    target == 0 || !draining[target - 1] || bot_node[b] == format!("node:{to}");
+                assert_eq!(s == 200, active, "{}", log(step, &v.to_string()));
+                if active {
+                    bot_node[b] = format!("node:{to}");
+                }
+            }
+            4 => {
+                let m = rng.below(2);
+                let verb = if draining[m] { "undrain" } else { "drain" };
+                srv.ok(&["node", verb, NODES[m]]);
+                draining[m] = !draining[m];
+            }
+            5 | 6 => {
+                // A bot writes: a task for anyone, or a change to any task.
+                let b = rng.below(2);
+                let me = format!("bot:{}", BOTS[b]);
+                if owners.is_empty() || rng.below(2) == 0 {
+                    let owner = ["bot:x", "bot:y"][rng.below(2)];
+                    let (s, v) = call(
+                        &srv,
+                        "POST",
+                        "/api/tasks",
+                        &bot_keys[b],
+                        Some(json!({"title": format!("b{step}"), "owner": owner})),
+                    );
+                    assert_eq!(s == 201, owner == me, "{}", log(step, &v.to_string()));
+                    if s == 201 {
+                        owners.push((v["id"].as_i64().unwrap(), owner.to_string()));
+                    }
+                } else {
+                    let (id, owner) = owners[rng.below(owners.len())].clone();
+                    let (m, path, body) = match rng.below(3) {
+                        0 => (
+                            "POST",
+                            format!("/api/tasks/{id}/notes"),
+                            json!({"body": "n"}),
+                        ),
+                        1 => (
+                            "PATCH",
+                            format!("/api/tasks/{id}"),
+                            json!({"title": "renamed"}),
+                        ),
+                        _ => (
+                            "POST",
+                            format!("/api/tasks/{id}/artifacts"),
+                            json!({"value": "https://x"}),
+                        ),
+                    };
+                    let (s, v) = call(&srv, m, &path, &bot_keys[b], Some(body));
+                    if owner != me {
+                        assert_eq!(s, 403, "{}", log(step, &format!("{m} {path}: {v}")));
+                    } else {
+                        assert_ne!(s, 403, "{}", log(step, &format!("{m} {path}: {v}")));
+                    }
+                }
+            }
+            7 => {
+                let (s, ready) = send("ready", json!({}));
+                assert_eq!(s, 200, "{}", log(step, &ready.to_string()));
+                for r in ready.as_array().unwrap() {
+                    assert!(!draining[n], "{}", log(step, "a draining node listed work"));
+                    let owner = r["owner"].as_str().unwrap_or("human");
+                    let work = node_of_owner(owner, &bot_node);
+                    assert!(
+                        runs_on(&work, n),
+                        "{}",
+                        log(step, &format!("{} listed {r}", NODES[n]))
+                    );
+                }
+            }
+            8 | 9 => {
+                let claim = format!("dispatch:m{step}");
+                let body = match owners.get(rng.below(owners.len().max(1))) {
+                    Some((id, _)) if rng.below(2) == 0 => json!({"task": id, "claim": claim}),
+                    _ => json!({"claim": claim}),
+                };
+                let (s, v) = send("claim", body);
+                assert_eq!(s, 200, "{}", log(step, &v.to_string()));
+                if let Some(id) = v["Claimed"]["id"].as_i64() {
+                    let owner = owners
+                        .iter()
+                        .find(|(t, _)| *t == id)
+                        .map(|(_, o)| o.clone())
+                        .unwrap();
+                    let work = node_of_owner(&owner, &bot_node);
+                    assert!(
+                        runs_on(&work, n) && !draining[n],
+                        "{}",
+                        log(
+                            step,
+                            &format!("{} claimed task {id} of {owner} ({work})", NODES[n])
+                        )
+                    );
+                    claims.push((n, id, claim));
+                }
+            }
+            10 => {
+                let (_, ready) = send("bot_ready", json!({}));
+                for name in ready.as_array().unwrap() {
+                    let b = BOTS.iter().position(|x| name == x).unwrap();
+                    assert!(
+                        runs_on(&bot_node[b], n) && !draining[n],
+                        "{}",
+                        log(step, &format!("{} listed bot {name}", NODES[n]))
+                    );
+                }
+                let b = rng.below(2);
+                let (s, v) = send(
+                    "bot_claim",
+                    json!({"bot": BOTS[b], "claim": format!("bot:m{step}")}),
+                );
+                assert_eq!(s, 200, "{}", log(step, &v.to_string()));
+                if let Some(run) = v["run"].as_i64() {
+                    assert!(
+                        runs_on(&bot_node[b], n) && !draining[n],
+                        "{}",
+                        log(
+                            step,
+                            &format!("{} ran bot {} on {}", NODES[n], BOTS[b], bot_node[b])
+                        )
+                    );
+                    bot_runs.push((n, run));
+                }
+            }
+            _ => {
+                // A node finishes what it holds: a task claim goes back,
+                // a bot run ends.
+                if let Some((m, id, claim)) = claims.pop() {
+                    let (s, v) = call(
+                        &srv,
+                        "POST",
+                        "/api/dispatcher/operation",
+                        &keys[m],
+                        Some(op(
+                            NODES[m],
+                            &gens[m],
+                            "release",
+                            json!({"task": id, "claim": claim, "wait": 1, "note": "n"}),
+                        )),
+                    );
+                    assert_eq!(s, 200, "{}", log(step, &v.to_string()));
+                }
+                if let Some((m, run)) = bot_runs.pop() {
+                    let (s, v) = call(
+                        &srv,
+                        "POST",
+                        "/api/dispatcher/operation",
+                        &keys[m],
+                        Some(op(
+                            NODES[m],
+                            &gens[m],
+                            "bot_finish",
+                            json!({"run": run, "code": 0, "reason": "exit"}),
+                        )),
+                    );
+                    assert_eq!(s, 200, "{}", log(step, &v.to_string()));
+                }
+            }
+        }
+    }
+    // Every task event a bot wrote is on its own task.
+    let rows: Vec<(String, Option<String>)> = c
+        .prepare(
+            "SELECT e.actor, t.owner FROM events e JOIN tasks t ON t.id=e.task_id
+              WHERE e.actor LIKE 'bot:%'",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    for (actor, owner) in rows {
+        assert_eq!(
+            Some(actor.clone()),
+            owner,
+            "seed {seed:#x}: {actor} wrote on {owner:?}'s task"
+        );
+    }
 }

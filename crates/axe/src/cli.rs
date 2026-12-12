@@ -219,9 +219,13 @@ enum Cmd {
     /// Run this machine's axe node: claim work, supervise agents and services
     ///
     /// The node (formerly the dispatcher) is the server's worker on one
-    /// machine. `axe dispatch` is a working alias.
-    #[command(visible_alias = "dispatch")]
+    /// machine. `axe dispatch` is a working alias. With a verb, manage the
+    /// enrolled nodes instead (the owner's): `axe node add|list|show|drain|
+    /// undrain|rotate-key|reconcile|rm`
+    #[command(visible_alias = "dispatch", args_conflicts_with_subcommands = true)]
     Node {
+        #[command(subcommand)]
+        command: Option<NodeCmd>,
         #[arg(long)]
         once: bool,
         /// After stopping prior workers, resolve their interrupted runs with this
@@ -269,6 +273,9 @@ enum Cmd {
     Admission {
         #[command(subcommand)]
         command: AdmissionCmd,
+        /// The node (default: the only one, else the first enrolled; `axe node list`)
+        #[arg(long, global = true)]
+        node: Option<String>,
     },
     /// The node's runtimes: state, limit, last failure and quota
     ///
@@ -277,6 +284,9 @@ enum Cmd {
     Runtimes {
         #[command(subcommand)]
         command: RuntimesCmd,
+        /// The node (default: the only one, else the first enrolled; `axe node list`)
+        #[arg(long, global = true)]
+        node: Option<String>,
     },
     /// Sealed forms: ask the owner for secrets, codes or files
     ///
@@ -1747,6 +1757,253 @@ fn run_access(c: &Client, command: AccessCmd) -> Result<()> {
                     println!("{line}{note}\n  axe bot access allow {to} {from}");
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// `axe node <verb>`: the enrolled nodes (store doc
+/// harvis/docs/decisions/axe-principal-isolation.md §3.6). The owner's.
+#[derive(Subcommand, Clone)]
+enum NodeCmd {
+    /// Enroll a node: mints its key (shown once) and prints how to start it.
+    /// Existing bots stay where they are; bind one with `axe bot add|set
+    /// --node <name>`
+    Add {
+        /// Its id: letters, digits, `-`, `_`, `.` (its principal is node:<name>)
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Enrolled nodes: state, connection, last seen, bound bots, live runs,
+    /// services and tunnels
+    List {
+        /// Also removed nodes
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// One node in full
+    Show {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Stop the node claiming new tasks and wakes; its live runs finish.
+    /// Its bots do not move: their work waits until it is undrained or
+    /// they are moved
+    Drain { name: String },
+    /// Let a drained node claim again
+    Undrain { name: String },
+    /// Mint a new key for the node (shown once); its old keys keep working
+    /// for --grace (default 1h, 0: revoked now) so it can restart on the new one
+    RotateKey {
+        name: String,
+        /// How long the old keys keep working, e.g. 10m (0: revoke now)
+        #[arg(long)]
+        grace: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resolve what a dead node left open: its claimed tasks are escalated
+    /// (runtime), its runs and bot runs end. Refused while it is live
+    Reconcile {
+        name: String,
+        /// Why, for the audit log
+        #[arg(long)]
+        note: String,
+    },
+    /// Remove the node: revokes its keys, ends its link, closes its tunnels.
+    /// Refused while bots live on it (move or archive them first) or it
+    /// holds open runs (`axe node reconcile`). --force (a dead or
+    /// compromised host) reconciles its runs and pauses and unbinds its bots
+    Rm {
+        name: String,
+        #[arg(long)]
+        force: bool,
+        /// Why, for the audit log and the owner alert
+        #[arg(long)]
+        note: Option<String>,
+    },
+}
+
+/// One node as `axe node list` prints it.
+fn node_line(n: &Value) -> String {
+    let s = |k: &str| n[k].as_str().unwrap_or("-").to_string();
+    let bots: Vec<&str> = n["bots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    format!(
+        "{}\t{}\t{}\tlast seen {}\tbots {}\truns {}+{}\tservices {}\ttunnels {}",
+        s("name"),
+        s("state"),
+        if n["connected"] == true {
+            "connected"
+        } else {
+            "offline"
+        },
+        s("last_seen_at"),
+        if bots.is_empty() {
+            "-".to_string()
+        } else {
+            bots.join(",")
+        },
+        n["live_runs"].as_i64().unwrap_or(0),
+        n["live_bot_runs"].as_i64().unwrap_or(0),
+        n["services"].as_array().map_or(0, Vec::len),
+        n["tunnels"].as_i64().unwrap_or(0),
+    )
+}
+
+/// How to start node `name` with its new key `secret` against `server`.
+fn node_start_hint(name: &str, server: Option<&str>, secret: &str) -> String {
+    let server = server
+        .map(String::from)
+        .or_else(|| std::env::var("AXE_SERVER").ok())
+        .unwrap_or_else(|| crate::client::DEFAULT_SERVER.into());
+    format!(
+        "key for node {name} (shown once; keep it only on that host):\n{secret}\n\n\
+         On the node's host, save it 0600 and start the node with it:\n  \
+         install -m 600 /dev/stdin ~/.config/axe/node.token   # paste the key, then Ctrl-D\n  \
+         AXE_SERVER={server} AXE_TOKEN_FILE=~/.config/axe/node.token axe node"
+    )
+}
+
+fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
+    // Node names are ids (`node_bind::parse`): nothing to escape.
+    let path = |name: &str| format!("/api/nodes/{name}");
+    match command {
+        NodeCmd::Add { name, json } => {
+            let v: Value = c.send("POST", "/api/nodes", json!({"name": name}))?;
+            if json {
+                return print_json(&v);
+            }
+            let id = v["node"]["name"].as_str().unwrap_or(&name).to_string();
+            println!(
+                "{}",
+                node_start_hint(
+                    &id,
+                    v["server"].as_str(),
+                    v["secret"].as_str().unwrap_or("")
+                )
+            );
+        }
+        NodeCmd::List { all, json } => {
+            let q: &[(&str, &str)] = if all { &[("all", "1")] } else { &[] };
+            let v: Value = c.get("/api/nodes", q)?;
+            if json {
+                return print_json(&v);
+            }
+            for n in v.as_array().into_iter().flatten() {
+                println!("{}", node_line(n));
+            }
+        }
+        NodeCmd::Show { name, json } => {
+            let v: Value = c.get(&path(&name), &[])?;
+            if json {
+                return print_json(&v);
+            }
+            println!("{}", node_line(&v));
+            for k in [
+                "principal",
+                "created_at",
+                "registered_at",
+                "protocol",
+                "build",
+                "keys",
+                "leased",
+            ] {
+                if !v[k].is_null() {
+                    let val = match &v[k] {
+                        Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    println!("{k}: {val}");
+                }
+            }
+            for k in ["bots", "archived_bots", "services"] {
+                let items: Vec<&str> = v[k]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                if !items.is_empty() {
+                    println!("{k}: {}", items.join(", "));
+                }
+            }
+        }
+        NodeCmd::Drain { ref name } | NodeCmd::Undrain { ref name } => {
+            let action = if matches!(command, NodeCmd::Drain { .. }) {
+                "drain"
+            } else {
+                "undrain"
+            };
+            let name = name.clone();
+            let v: Value = c.send("POST", &format!("{}/{action}", path(&name)), json!({}))?;
+            println!("{}", node_line(&v));
+        }
+        NodeCmd::RotateKey { name, grace, json } => {
+            let grace = match grace.as_deref().map(str::trim) {
+                Some("0") => Some(0),
+                Some(g) => Some(crate::bot::parse_duration(g)?),
+                None => None,
+            };
+            let v: Value = c.send(
+                "POST",
+                &format!("{}/rotate-key", path(&name)),
+                json!({"grace_seconds": grace}),
+            )?;
+            if json {
+                return print_json(&v);
+            }
+            println!(
+                "{}",
+                node_start_hint(
+                    &name,
+                    v["server"].as_str(),
+                    v["secret"].as_str().unwrap_or("")
+                )
+            );
+            println!(
+                "\nold keys {} stop working in {} s",
+                v["old_tokens"],
+                v["grace_seconds"].as_i64().unwrap_or(0)
+            );
+        }
+        NodeCmd::Reconcile { name, note } => {
+            let v: Value = c.send(
+                "POST",
+                &format!("{}/reconcile", path(&name)),
+                json!({"note": note}),
+            )?;
+            println!("{}", node_line(&v));
+        }
+        NodeCmd::Rm { name, force, note } => {
+            let v: Value = c.send(
+                "DELETE",
+                &path(&name),
+                json!({"force": force, "note": note}),
+            )?;
+            println!(
+                "node {name} removed: revoked keys {}, closed {} tunnel(s){}{}",
+                v["revoked_keys"],
+                v["closed_tunnels"].as_i64().unwrap_or(0),
+                v["paused_bots"]
+                    .as_array()
+                    .filter(|a| !a.is_empty())
+                    .map(|a| format!(", paused and unbound bots {}", Value::Array(a.clone())))
+                    .unwrap_or_default(),
+                if v["reconciled"] == true {
+                    ", reconciled its open runs"
+                } else {
+                    ""
+                },
+            );
         }
     }
     Ok(())
@@ -3265,6 +3522,9 @@ enum BotCmd {
         /// `axe bot access allow` opens it later)
         #[arg(long)]
         owner_only: bool,
+        /// The node it lives on from birth (an enrolled node; `axe node list`)
+        #[arg(long)]
+        node: Option<String>,
     },
     /// Every bot with its state (archived bots only with --all)
     List {
@@ -3373,10 +3633,15 @@ enum BotCmd {
         /// (`telegram:<chat_id>`; `none` clears it)
         #[arg(long)]
         home_context: Option<String>,
-        /// The node it runs on (`default`, a node id or `node:<id>`; the
-        /// owner's alone)
+        /// Move it to a node (`default`, an active node id or `node:<id>`;
+        /// the owner's alone). Its sessions reset, its tunnels close, its
+        /// services follow, and a wake tells it it moved. Refused while it
+        /// runs unless --stop
         #[arg(long)]
         node: Option<String>,
+        /// With --node: stop its live runs to move it
+        #[arg(long, requires = "node")]
+        stop: bool,
         #[arg(long)]
         why: String,
     },
@@ -6069,14 +6334,24 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             file,
             label,
             owner_only,
+            node,
         } => {
             let mut b: crate::bot::NewBot = folded_file(file)?;
             b.labels.extend(label.iter().cloned());
             let bot: Bot = c.send(
                 "POST",
                 "/api/bots",
-                json!({ "bot": b, "owner_only": owner_only }),
+                json!({ "bot": b, "owner_only": owner_only, "node": node }),
             )?;
+            // A server before node lifecycle ignores `node`.
+            if let Some(n) = node {
+                if bot.node.as_deref() != Some(&axe_core::node_bind::parse(n)?) {
+                    anyhow::bail!(
+                        "the server did not bind bot {} to {n}; it predates `bot add --node`",
+                        bot.name
+                    );
+                }
+            }
             println!("{}", bot.name);
         }
         BotCmd::List {
@@ -6223,6 +6498,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             max_concurrent_runs,
             home_context,
             node,
+            stop,
             why,
         } => {
             let read = |f: &Option<PathBuf>| f.as_ref().map(read_file).transpose();
@@ -6275,7 +6551,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                     "retro":retro_edit,"owner_ref":owner_ref,"rotation":rotation_edit,
                     "agent":agent,"backup":backup,"why":why,
                     "max_concurrent_runs":max_concurrent_runs,"home_context":home_context,
-                    "node":node}),
+                    "node":node,"stop":stop}),
             )?;
             // A server from before contexts ignores the fields.
             if max_concurrent_runs.is_some_and(|n| n != b.max_concurrent_runs) {
@@ -7050,7 +7326,9 @@ pub fn run() -> Result<()> {
     crate::skill::auto_refresh();
     // Long-running commands never reach the hint.
     let check = match cli.cmd {
-        Cmd::Server { .. } | Cmd::Node { .. } | Cmd::Mono { .. } => crate::upgrade::Check::Off,
+        Cmd::Server { .. } | Cmd::Node { command: None, .. } | Cmd::Mono { .. } => {
+            crate::upgrade::Check::Off
+        }
         _ => crate::upgrade::Check::start(),
     };
     let result = run_cmd(&cli);
@@ -7565,6 +7843,11 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             }
         }
         Cmd::Node {
+            command: Some(command),
+            ..
+        } => run_node_cmd(&client(), command.clone())?,
+        Cmd::Node {
+            command: None,
             once,
             reconcile_note,
             experimental_voice_fix,
@@ -7682,15 +7965,19 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         }
         Cmd::Admission {
             command: AdmissionCmd::Show { json },
+            node,
         } => {
-            let a: Value = client().get("/api/admission", &[])?;
+            let a: Value = client()
+                .with_node(node.clone())
+                .get("/api/admission", &[])?;
             if *json {
                 print_json(&a)?;
             } else {
                 print!("{}", format_admission(&a));
             }
         }
-        Cmd::Admission { command } => {
+        Cmd::Admission { command, node } => {
+            let client = || client().with_node(node.clone());
             let want = match command {
                 AdmissionCmd::Show { .. } => unreachable!("handled above"),
                 AdmissionCmd::Hold {
@@ -7751,98 +8038,107 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
         }
-        Cmd::Runtimes { command } => match command {
-            RuntimesCmd::List { json } => {
-                let v: Value = client().get("/api/runtimes", &[])?;
-                if *json {
-                    print_json(&v)?;
-                } else {
-                    println!("{}", crate::runtime_views::render(&v));
+        Cmd::Runtimes { command, node } => {
+            let client = || client().with_node(node.clone());
+            match command {
+                RuntimesCmd::List { json } => {
+                    let v: Value = client().get("/api/runtimes", &[])?;
+                    if *json {
+                        print_json(&v)?;
+                    } else {
+                        println!("{}", crate::runtime_views::render(&v));
+                    }
                 }
-            }
-            RuntimesCmd::Add { harness, bot, json } => {
-                let v: Value = client().send(
-                    "POST",
-                    "/api/runtimes",
-                    json!({"harness": harness, "bot": bot}),
-                )?;
-                if *json {
-                    print_json(&v)?;
-                } else {
-                    let name = v["runtime"].as_str().unwrap_or("?");
-                    println!("runtime {name} ({harness}) added; log it in: axe runtimes login {name} --method <m> --bot <b>");
-                    if let Some(b) = v["primary_of"].as_str() {
-                        println!("it is the primary of {b}");
+                RuntimesCmd::Add { harness, bot, json } => {
+                    let v: Value = client().send(
+                        "POST",
+                        "/api/runtimes",
+                        json!({"harness": harness, "bot": bot}),
+                    )?;
+                    if *json {
+                        print_json(&v)?;
+                    } else {
+                        let name = v["runtime"].as_str().unwrap_or("?");
+                        println!("runtime {name} ({harness}) added; log it in: axe runtimes login {name} --method <m> --bot <b>");
+                        if let Some(b) = v["primary_of"].as_str() {
+                            println!("it is the primary of {b}");
+                        }
+                    }
+                }
+                RuntimesCmd::Login {
+                    runtime,
+                    method,
+                    provider,
+                    bot,
+                } => {
+                    let mut body = json!({"method": method, "bot": bot});
+                    if let Some(p) = provider {
+                        body["provider"] = json!(p);
+                    }
+                    let v: Value =
+                        client().send("POST", &format!("/api/runtimes/{runtime}/login"), body)?;
+                    println!("{}", v["text"].as_str().unwrap_or_default());
+                }
+                RuntimesCmd::Install { target } => {
+                    let v: Value = client().send(
+                        "POST",
+                        &format!("/api/runtimes/{target}/install"),
+                        json!({}),
+                    )?;
+                    let h = v["harness"].as_str().unwrap_or_default().to_string();
+                    println!(
+                        "installing {h} {} on the node…",
+                        v["version"].as_str().unwrap_or_default()
+                    );
+                    let since = v["at"].as_i64().unwrap_or(0);
+                    if !wait_clis(&client(), &[h], since)? {
+                        std::process::exit(1);
+                    }
+                }
+                RuntimesCmd::Retry { runtime } => {
+                    let v: Value = client().send(
+                        "POST",
+                        &format!("/api/runtimes/{runtime}/retry"),
+                        json!({}),
+                    )?;
+                    println!("{}", v["note"].as_str().unwrap_or_default());
+                    let woken = v["woken"].as_array().map_or(0, Vec::len);
+                    println!("woke {woken} held task(s)");
+                }
+                RuntimesCmd::Upgrade { runtime } => {
+                    let v: Value = client().send(
+                        "POST",
+                        "/api/runtimes/upgrade",
+                        json!({"runtime": runtime}),
+                    )?;
+                    let mut ok = true;
+                    if let Some(refused) = v["refused"].as_object() {
+                        for (h, why) in refused {
+                            println!("{h}: not upgraded: {}", why.as_str().unwrap_or_default());
+                            ok = false;
+                        }
+                    }
+                    let hs: Vec<String> = v["harnesses"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|h| h.as_str().map(String::from))
+                        .collect();
+                    let since = v["at"].as_i64().unwrap_or(0);
+                    if !(wait_clis(&client(), &hs, since)? && ok) {
+                        std::process::exit(1);
+                    }
+                }
+                RuntimesCmd::Rm { runtime } => {
+                    let v: Value =
+                        client().send("DELETE", &format!("/api/runtimes/{runtime}"), json!({}))?;
+                    match v["note"].as_str().filter(|n| !n.is_empty()) {
+                        Some(n) => println!("runtime {runtime} removed: {n}"),
+                        None => println!("runtime {runtime} removed"),
                     }
                 }
             }
-            RuntimesCmd::Login {
-                runtime,
-                method,
-                provider,
-                bot,
-            } => {
-                let mut body = json!({"method": method, "bot": bot});
-                if let Some(p) = provider {
-                    body["provider"] = json!(p);
-                }
-                let v: Value =
-                    client().send("POST", &format!("/api/runtimes/{runtime}/login"), body)?;
-                println!("{}", v["text"].as_str().unwrap_or_default());
-            }
-            RuntimesCmd::Install { target } => {
-                let v: Value = client().send(
-                    "POST",
-                    &format!("/api/runtimes/{target}/install"),
-                    json!({}),
-                )?;
-                let h = v["harness"].as_str().unwrap_or_default().to_string();
-                println!(
-                    "installing {h} {} on the node…",
-                    v["version"].as_str().unwrap_or_default()
-                );
-                let since = v["at"].as_i64().unwrap_or(0);
-                if !wait_clis(&client(), &[h], since)? {
-                    std::process::exit(1);
-                }
-            }
-            RuntimesCmd::Retry { runtime } => {
-                let v: Value =
-                    client().send("POST", &format!("/api/runtimes/{runtime}/retry"), json!({}))?;
-                println!("{}", v["note"].as_str().unwrap_or_default());
-                let woken = v["woken"].as_array().map_or(0, Vec::len);
-                println!("woke {woken} held task(s)");
-            }
-            RuntimesCmd::Upgrade { runtime } => {
-                let v: Value =
-                    client().send("POST", "/api/runtimes/upgrade", json!({"runtime": runtime}))?;
-                let mut ok = true;
-                if let Some(refused) = v["refused"].as_object() {
-                    for (h, why) in refused {
-                        println!("{h}: not upgraded: {}", why.as_str().unwrap_or_default());
-                        ok = false;
-                    }
-                }
-                let hs: Vec<String> = v["harnesses"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|h| h.as_str().map(String::from))
-                    .collect();
-                let since = v["at"].as_i64().unwrap_or(0);
-                if !(wait_clis(&client(), &hs, since)? && ok) {
-                    std::process::exit(1);
-                }
-            }
-            RuntimesCmd::Rm { runtime } => {
-                let v: Value =
-                    client().send("DELETE", &format!("/api/runtimes/{runtime}"), json!({}))?;
-                match v["note"].as_str().filter(|n| !n.is_empty()) {
-                    Some(n) => println!("runtime {runtime} removed: {n}"),
-                    None => println!("runtime {runtime} removed"),
-                }
-            }
-        },
+        }
         Cmd::Usage { command } => run_usage(&client(), command)?,
         Cmd::Skill { .. } | Cmd::Upgrade { .. } => unreachable!("handled in run"),
         Cmd::Stats {

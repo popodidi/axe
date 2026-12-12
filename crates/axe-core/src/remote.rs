@@ -28,6 +28,8 @@ fn number(v: &Value, k: &str) -> Result<i64> {
 
 /// Reconnection retains its generation; expired ownership is not transferable
 /// while claims or runs are unresolved. An explicit operator reconciliation is required.
+/// Each node holds its own lease (`dispatcher` row by id, v47): another
+/// node's lease never blocks this one.
 pub fn register(conn: &Connection, v: &Value) -> Result<Value> {
     let id = field(v, "id")?;
     let requested = field(v, "generation")?;
@@ -38,29 +40,28 @@ pub fn register(conn: &Connection, v: &Value) -> Result<Value> {
         requested
     };
     let tx = conn.unchecked_transaction()?;
-    let old: Option<(String, String, i64)> = tx
+    crate::node_bind::registered(&tx, id)?;
+    let old: Option<(String, i64)> = tx
         .query_row(
-            "SELECT id,generation,expires FROM dispatcher WHERE singleton=1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            "SELECT generation,expires FROM dispatcher WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    if let Some((old_id, old_generation, expires)) = old {
-        if old_id == id && requested.is_empty() {
+    if let Some((old_generation, expires)) = old {
+        if requested.is_empty() {
+            tx.commit()?;
             return Ok(json!({"generation":old_generation}));
         }
-        if old_id != id || old_generation != generation {
-            let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE ended_at IS NULL) OR EXISTS(SELECT 1 FROM tasks WHERE state='in_progress' AND claimed_by LIKE 'dispatch:%') OR EXISTS(SELECT 1 FROM bot_runs WHERE ended_at IS NULL)",[],|r|r.get(0))?;
-            if expires > epoch() || active {
-                bail!("dispatcher ownership is active or unresolved; reconcile before replacement");
-            }
+        if old_generation != generation && (expires > epoch() || unresolved(&tx, id)?) {
+            bail!("dispatcher ownership is active or unresolved; reconcile before replacement");
         }
     }
     let unresolved:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE ended_at IS NULL AND id NOT IN (SELECT run_id FROM dispatch_runs)) OR EXISTS(SELECT 1 FROM tasks WHERE state='in_progress' AND claimed_by LIKE 'dispatch:%' AND claimed_by NOT IN (SELECT claim FROM dispatch_claims))",[],|r|r.get(0))?;
     if unresolved {
         bail!("unowned dispatcher runs or claims require explicit reconciliation");
     }
-    tx.execute("INSERT INTO dispatcher VALUES(1,?1,?2,?3) ON CONFLICT(singleton) DO UPDATE SET id=?1,generation=?2,expires=?3",params![id,generation,epoch()+60])?;
+    tx.execute("INSERT INTO dispatcher(id,generation,expires) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET generation=?2,expires=?3",params![id,generation,epoch()+60])?;
     tx.commit()?;
     Ok(json!({"generation":generation}))
 }
@@ -80,15 +81,18 @@ pub fn unresolved(conn: &Connection, id: &str) -> Result<bool> {
     Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM runs r JOIN dispatch_runs d ON r.id=d.run_id WHERE r.ended_at IS NULL AND d.dispatcher=?1) OR EXISTS(SELECT 1 FROM tasks t JOIN dispatch_claims c ON t.claimed_by=c.claim WHERE t.state='in_progress' AND c.dispatcher=?1) OR EXISTS(SELECT 1 FROM bot_runs WHERE ended_at IS NULL AND dispatcher=?1)",[id],|r|r.get(0))?)
 }
 
-/// The node holding the dispatcher lease and when it expires.
-pub fn lease(conn: &Connection) -> Result<Option<(String, i64)>> {
+/// The nodes holding a dispatcher lease and when each expires, the
+/// latest heartbeat first.
+pub fn leases(conn: &Connection) -> Result<Vec<(String, i64)>> {
     Ok(conn
-        .query_row(
-            "SELECT id,expires FROM dispatcher WHERE singleton=1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?)
+        .prepare("SELECT id,expires FROM dispatcher ORDER BY expires DESC, id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The node whose lease was renewed last, and when it expires.
+pub fn lease(conn: &Connection) -> Result<Option<(String, i64)>> {
+    Ok(leases(conn)?.into_iter().next())
 }
 
 /// Node `id` (at `generation`) adopts the logs of finished runs `runs`.
@@ -369,6 +373,9 @@ pub fn operation_as(
         Ok(run)
     };
     let result = match op {
+        // A draining (or removed) node takes no new work (`axe node drain`).
+        "bot_ready" | "ready" if !scope.claims(&tx)? => json!([]),
+        "bot_claim" if !scope.claims(&tx)? => Value::Null,
         "bot_ready" => {
             let mut ready = Vec::new();
             for name in crate::bot::ready_ms(&tx, epoch_ms())? {
@@ -793,23 +800,40 @@ pub fn reconcile(conn: &Connection, v: &Value) -> Result<Value> {
     if note.trim().is_empty() {
         bail!("audit note required");
     }
-    let tx = conn.unchecked_transaction()?;
-    let owner: Option<(String, String)> = tx
-        .query_row(
-            "SELECT id,generation FROM dispatcher WHERE singleton=1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+    let owner: Option<String> = conn
+        .query_row("SELECT generation FROM dispatcher WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
         .optional()?;
-    if owner
-        .as_ref()
-        .is_some_and(|(i, g)| i != id || g != generation)
-    {
+    if owner.as_ref().is_some_and(|g| g != generation) {
         bail!("cannot reconcile another node");
     }
+    reconcile_node(conn, id, note)?;
+    Ok(json!({"ok":true}))
+}
+
+/// Resolves what node `id` left open: its claimed tasks are escalated
+/// (`runtime`, with `note`), its runs and bot runs end, and its lease goes.
+/// Claims and runs no node owns are resolved too (they block every
+/// register). Another node's runs are untouched.
+pub fn reconcile_node(conn: &Connection, id: &str, note: &str) -> Result<()> {
+    if note.trim().is_empty() {
+        bail!("audit note required");
+    }
+    let tx = conn.unchecked_transaction()?;
     let actor = Actor::new("ops");
     let claims = db::in_progress_claims(&tx, "dispatch:")?;
     for (task, claim) in claims {
+        let owner: Option<String> = tx
+            .query_row(
+                "SELECT dispatcher FROM dispatch_claims WHERE claim=?1",
+                [&claim],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if owner.as_deref().is_some_and(|o| o != id) {
+            continue;
+        }
         db::apply_changes(
             &tx,
             &actor,
@@ -823,7 +847,7 @@ pub fn reconcile(conn: &Connection, v: &Value) -> Result<Value> {
             Some(&claim),
         )?;
     }
-    db::end_open_runs(&tx)?;
+    db::end_node_runs(&tx, id)?;
     crate::bot::reconcile(&tx, id, note)?;
     tx.execute(
         "UPDATE dispatch_runs SET phase='finished' WHERE dispatcher=?1 AND phase!='aborted'",
@@ -831,5 +855,5 @@ pub fn reconcile(conn: &Connection, v: &Value) -> Result<Value> {
     )?;
     tx.execute("DELETE FROM dispatcher WHERE id=?1", [id])?;
     tx.commit()?;
-    Ok(json!({"ok":true}))
+    Ok(())
 }

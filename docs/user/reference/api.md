@@ -165,8 +165,9 @@ routine's `pre_check` (run at claim) follows its task. A run token records
 the node that asked for it (`node` on `GET /api/tokens?kind=run`).
 
 A node key is an API key bound to one node: the owner mints it with
-`POST /api/tokens` `{"node": "<id>"}` (principal `node:<id>`,
-`roles/node.default`, `tokens.node`). It speaks only for its own node: a
+`axe node add <id>` ([Nodes](#nodes)) or `POST /api/tokens`
+`{"node": "<id>"}` (principal `node:<id>`, `roles/node.default`,
+`tokens.node`); either enrolls the node. It speaks only for its own node: a
 node route naming another dispatcher id (the WebSocket link's `id`, an
 operation's `dispatcher`, the other `/api/dispatcher/*` routes' `id`) is
 refused. Once a node has such a key it is enrolled, and the instance
@@ -178,6 +179,37 @@ the request names (`node_bind.rs` in `crates/axe-core/src`).
 refuses it (a claim takes nothing, a node route answers 403) and records an
 `iam_events` `deny` row; `"audit"` (the way back) lets it through and
 records `would_deny`.
+
+### Nodes
+
+One server runs any number of nodes at once, each with its own lease
+(`dispatcher` row by node id) and WebSocket link; relayed work goes to the
+node it is bound to: a run's log to the node that ran it, a tunnel to its
+owner's node, a sealed form to its target bot's or task's node. Node-wide
+commands take `--node` (`axe runtimes … --node ID`, `axe admission …
+--node ID`; `?node=` on `/api/runtimes`, `/api/admission`, `/api/node`);
+without it they go to the only connected node, else the first enrolled one.
+The enrolled nodes are a table of their own (`nodes`: `active`, `draining`
+or `removed`); every change is the owner's (`iam.admin`, 403 for a bot),
+reading it is `stats.read` (`nodes_api.rs` in `crates/axe-server/src/server`,
+`node_bind.rs`):
+
+| Command | API | What it does |
+|---|---|---|
+| `axe node add ID` | `POST /api/nodes` | Enrolls node `ID` and mints its key (shown once) with how to start it. Started with that key (`AXE_TOKEN` or `AXE_TOKEN_FILE`), the node takes `ID` as its id (`GET /api/node/identity`). Existing bots stay where they are |
+| `axe node list` / `axe node show ID` | `GET /api/nodes`, `/api/nodes/<id>` | State, connected, last seen, build, bound bots, live runs, services, open tunnels and live keys (`--all`: removed nodes too) |
+| `axe node drain ID` / `axe node undrain ID` | `POST /api/nodes/<id>/drain`, `/undrain` | A draining node claims no new task or wake; its live runs finish. Its bots do not move |
+| `axe node rotate-key ID --grace 10m` | `POST /api/nodes/<id>/rotate-key` | A new key (shown once); the old ones work for the grace (default 1 h; `0` revokes them now) |
+| `axe node reconcile ID --note …` | `POST /api/nodes/<id>/reconcile` | For a dead node: its claimed tasks are escalated (`runtime`), its runs and bot runs end. Refused while its lease is held |
+| `axe node rm ID --note …` | `DELETE /api/nodes/<id>` | Revokes its keys, ends its link, closes its tunnels, drops its lease; archived bots on it are unbound. Refused while a bot (not archived) lives on it or it holds open runs. `--force` (a dead or compromised host) reconciles its runs, pauses and unbinds its bots (`node:none`, no node runs them) and alerts the owner |
+
+A bot never moves by itself: it waits on a drained or offline node. The
+owner moves it with `axe bot set NAME --node ID --why …` (to an active node,
+or `default`; refused while it runs unless `--stop`), or binds a new one with
+`axe bot add --file F --node ID`. A move resets its sessions (a run still
+ending on the old node keeps none), closes its tunnels, has the old node
+stop its services and the new one start them, and queues a wake that tells
+the bot it moved with a fresh session and workspace.
 
 With `[experimental] axe_chat` on, `/api/chats` and its sub-routes serve
 [axe_chat](../guides/axe-chat.md) (`chat.member`: each call is checked

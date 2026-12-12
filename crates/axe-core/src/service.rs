@@ -986,8 +986,9 @@ pub struct Tunnels {
     /// at every node report while the service is on.
     pub ttl: i64,
     pub caps: crate::tunnel::Caps,
-    /// The node connected now, which binds a new tunnel until the node
-    /// running the service reports.
+    /// The default node (the only or primary one connected), which binds a
+    /// new tunnel of a service no bot's node binds until the node running
+    /// it reports.
     pub node: Option<String>,
 }
 
@@ -1019,11 +1020,18 @@ fn sync_tunnel(
             } else {
                 (format!("bot:{}", s.bot), format!("{}-{}", s.bot, s.name))
             };
+            // The node reporting it, else its bot's node, else the default.
+            let bound = if s.bot.is_empty() {
+                None
+            } else {
+                let n = crate::node_bind::bot_node(tx, &s.bot)?;
+                crate::node_bind::dispatcher_of(&n).map(String::from)
+            };
             let held = crate::tunnel::Held {
                 owner: &owner,
                 name: &name,
                 port,
-                node: node.or(t.node.as_deref()),
+                node: node.or(bound.as_deref()).or(t.node.as_deref()),
                 ttl: t.ttl,
                 caps: t.caps,
                 visibility: if s.spec.tunnel_public {

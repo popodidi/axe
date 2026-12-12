@@ -706,6 +706,20 @@ fn refuse_heartbeat(heartbeat: Option<&String>) -> Result<()> {
 
 /// Creates an active bot with a `wake` due now ("bot created").
 pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Result<Bot> {
+    create_on(conn, actor, b, crate::node_bind::DEFAULT, now)
+}
+
+/// [`create`] bound to node `node` from birth (`axe bot add --node`; the
+/// human's): its first wake runs only there.
+pub fn create_on(
+    conn: &mut Connection,
+    actor: &Actor,
+    b: &NewBot,
+    node: &str,
+    now: i64,
+) -> Result<Bot> {
+    let node = crate::node_bind::parse(node)?;
+    crate::node_bind::check_target(conn, &node)?;
     refuse_heartbeat(b.heartbeat.as_ref())?;
     check_name(&b.name)?;
     check_cap("identity", &b.identity, IDENTITY_CAP)?;
@@ -735,8 +749,8 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
     let at = ts(now);
     tx.execute(
         "INSERT INTO bots (name, agent, identity, conduct, notes,
-           nudge_after_seconds, state, created_at, updated_at, labels)
-         VALUES (?1,?2,?3,?4,?5,?6,'active',?7,?7,?8)",
+           nudge_after_seconds, state, created_at, updated_at, labels, node)
+         VALUES (?1,?2,?3,?4,?5,?6,'active',?7,?7,?8,?9)",
         params![
             b.name,
             agent,
@@ -745,7 +759,8 @@ pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Res
             b.notes,
             nudge,
             at,
-            serde_json::to_string(&labels)?
+            serde_json::to_string(&labels)?,
+            node
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -975,6 +990,107 @@ pub struct Edit {
     /// `node:<id>`. The human's alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
+    /// With [`Edit::node`]: stop its live runs to move it (else a move is
+    /// refused while it runs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop: bool,
+}
+
+/// What follows bot `b`'s move from node `from` to `to` (store doc
+/// harvis/docs/decisions/axe-principal-isolation.md §3.6): its sessions
+/// reset (harness session files stay on the old node), its open tunnels
+/// close (their targets were on the old node), and a wake tells it it moved
+/// with a fresh session and workspace (unless it never ran). Its services follow its node: the
+/// old node stops them, the new one starts them.
+fn moved(tx: &Transaction, actor: &Actor, b: &Bot, from: &str, to: &str, why: &str) -> Result<()> {
+    reset_sessions(tx, b.id)?;
+    crate::tunnel::close_owned(
+        tx,
+        actor,
+        &format!("bot:{}", b.name),
+        &format!("bot {} moved {from} -> {to}", b.name),
+    )?;
+    // A bot that never ran has nothing on the old node to be told about.
+    let ran: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_runs WHERE bot_id=?1)",
+        [b.id],
+        |r| r.get(0),
+    )?;
+    if b.archived || !ran {
+        return Ok(());
+    }
+    let now = crate::remote::epoch();
+    let ctx = crate::bot_context::ensure(tx, b.id, crate::bot_context::BACKGROUND)?;
+    let note = format!(
+        "You moved from node {from} to node {to} ({why}). This run starts a fresh session \
+         in a fresh workspace built on {to}: files only on the old node (uncommitted work, \
+         local state, harness sessions) are not here. Your services restart on {to}; \
+         tunnels you had are closed (add them again if you still need them)."
+    );
+    let id = insert_wake_in(
+        tx,
+        b.id,
+        ctx,
+        "wake",
+        &format!("wake:node-move:{}", uuid::Uuid::new_v4()),
+        None,
+        &note,
+        &ts(now),
+        &ts(now),
+        actor,
+    )?;
+    event(
+        tx,
+        b.id,
+        actor,
+        "wake",
+        &json!({"wake": id, "due_at": ts(now), "note": note, "context": crate::bot_context::BACKGROUND})
+            .to_string(),
+    )
+}
+
+/// Clears every stored session of bot `bot_id` (its own and its contexts').
+fn reset_sessions(tx: &Transaction, bot_id: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE bot_contexts SET session_agent=NULL, session_id=NULL, resume_count=0, failures=0
+          WHERE bot_id=?1",
+        [bot_id],
+    )?;
+    tx.execute(
+        "UPDATE bots SET session_agent=NULL, session_id=NULL, resume_count=0, failures=0,
+           updated_at=?2 WHERE id=?1",
+        params![bot_id, ts(crate::remote::epoch())],
+    )?;
+    Ok(())
+}
+
+/// Bot `name`'s node was removed (`axe node rm`): it is bound to no node
+/// ([`crate::node_bind::UNBOUND`]) and loses its sessions; with `pause`
+/// (a live bot, `--force`) it is paused too, until the human binds it
+/// again (`axe bot set --node`, then `axe bot resume`).
+pub fn unbind(tx: &Transaction, actor: &Actor, name: &str, pause: bool, why: &str) -> Result<()> {
+    let b = get(tx, name)?;
+    let Some(old) = crate::node_bind::set_bot(tx, name, crate::node_bind::UNBOUND)? else {
+        return Ok(());
+    };
+    reset_sessions(tx, b.id)?;
+    event(
+        tx,
+        b.id,
+        actor,
+        "node",
+        &json!({"why": why, "from": old, "to": crate::node_bind::UNBOUND,
+            "change": format!("{old} -> {}", crate::node_bind::UNBOUND)})
+        .to_string(),
+    )?;
+    if pause && b.state != "paused" {
+        tx.execute(
+            "UPDATE bots SET state='paused', updated_at=?1 WHERE id=?2",
+            params![ts(crate::remote::epoch()), b.id],
+        )?;
+        event(tx, b.id, actor, "pause", why)?;
+    }
+    Ok(())
 }
 
 /// Glossary `old` (one term per line) with each of `add` appended unless a
@@ -1230,6 +1346,24 @@ pub fn edit(
             .into());
         }
         let new = crate::node_bind::parse(new)?;
+        if new != crate::node_bind::bot_node(&tx, &b.name)? {
+            crate::node_bind::check_target(&tx, &new)?;
+            let live: Vec<i64> = tx
+                .prepare(
+                    "SELECT id FROM bot_runs WHERE bot_id=?1 AND ended_at IS NULL ORDER BY id",
+                )?
+                .query_map([b.id], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            if let Some(run) = live.first().filter(|_| !e.stop) {
+                bail!(
+                    "bot {} has a live run ({run}): stop it first, or pass --stop to stop it and move",
+                    b.name
+                );
+            }
+            for run in &live {
+                tx.execute("UPDATE bot_runs SET stop_requested=1 WHERE id=?1", [run])?;
+            }
+        }
         if let Some(old) = crate::node_bind::set_bot(&tx, &b.name, &new)? {
             event(
                 &tx,
@@ -1239,6 +1373,7 @@ pub fn edit(
                 &json!({"why": why, "from": old, "to": new, "change": format!("{old} -> {new}")})
                     .to_string(),
             )?;
+            moved(&tx, actor, &b, &old, &new, why)?;
             changed = true;
         }
     }
@@ -2805,7 +2940,18 @@ pub fn finish(
     let ok = reason == "exit" && code == Some(0);
     let interrupted = matches!(reason, "stop" | "pause" | "dispatcher_stopped");
     let outage = reason == "api_error";
+    // A run that ends on a node the bot moved away from keeps no session:
+    // its harness files stay on that node (`moved`).
+    let left: bool = conn.query_row(
+        "SELECT b.node NOT IN (?2, 'node:' || r.dispatcher) FROM bot_runs r
+          JOIN bots b ON b.id=r.bot_id WHERE r.id=?1",
+        params![run, crate::node_bind::DEFAULT],
+        |r| r.get(0),
+    )?;
     let save = || -> Result<()> {
+        if left {
+            return Ok(());
+        }
         if let (Some(sid), Some(ctx)) = (&session_id, ctx) {
             let resumes = if mode == "resume" {
                 "resume_count+1"

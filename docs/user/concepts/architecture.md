@@ -16,8 +16,9 @@ Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-node/sr
 is the server's
 worker on one machine. Wire names keep `dispatcher` (the event actor,
 `/api/dispatcher/*`, `dispatch:` claims, `dispatcher.key`) so an older
-server or node keeps working with a newer one. One node at a time holds a
-server-issued lease; its operations go through a journaled, replayable endpoint so a retry after an
+server or node keeps working with a newer one. Each node holds its own
+server-issued lease (any number at once, [Nodes](../reference/api.md#nodes));
+its operations go through a journaled, replayable endpoint so a retry after an
 outage is applied once (`remote.rs`). Replies are kept for replay for 1 h
 (activity updates, safe to apply twice, are not kept); a resend the node sent
 more than 50 min earlier with no kept reply gets 409 and the node must

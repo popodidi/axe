@@ -38,6 +38,12 @@ the bearer token when one exists (`~/.config/axe/token`, `$AXE_TOKEN` or
 `$AXE_SERVER` pointing at the server. A browser signs in once with a link
 from `axe web login-link`.
 
+More nodes, on this machine or others, each get a key of their own:
+`axe node add laptop` prints it once with the command that starts that
+node; `axe node list` shows each node, and `axe bot add --file F --node
+laptop` (or `axe bot set NAME --node laptop --why …`) puts a bot's work
+there ([Nodes](../reference/api.md#nodes)).
+
 On one machine `axe mono` also takes the other addresses:
 `axe mono --auth` requires a sign-in on loopback (it writes the token if
 missing and prints a one-time sign-in link), and
