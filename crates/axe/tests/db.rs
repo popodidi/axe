@@ -1775,7 +1775,8 @@ fn v45_binds_bots_to_the_lease_node_in_place() {
         "INSERT INTO bots (name, agent, state, created_at, updated_at)
           VALUES ('a','claude','active','x','x'), ('b','claude','active','x','x');
          INSERT INTO dispatcher VALUES (1, 'n1', 'g', 0);
-         ALTER TABLE bots DROP COLUMN node; ALTER TABLE tokens DROP COLUMN node;
+         DROP INDEX tokens_node; ALTER TABLE bots DROP COLUMN node;
+         ALTER TABLE tokens DROP COLUMN node;
          PRAGMA user_version=44;",
     )
     .unwrap();
