@@ -174,10 +174,10 @@ token, an open server and a node key bound to no node no longer speak for
 it (owner keys still do). Without a node key the node is the dispatcher id
 the request names (`node_bind.rs` in `crates/axe-core/src`).
 
-`[server] node_binding` sets what a mismatch does: `"audit"` (the default
-for now, and the way back) lets it through and records an `iam_events`
-`would_deny` row; `"enforce"` refuses it (a claim takes nothing, a node
-route answers 403) and records `deny`.
+`[server] node_binding` sets what a mismatch does: `"enforce"` (default)
+refuses it (a claim takes nothing, a node route answers 403) and records an
+`iam_events` `deny` row; `"audit"` (the way back) lets it through and
+records `would_deny`.
 
 With `[experimental] axe_chat` on, `/api/chats` and its sub-routes serve
 [axe_chat](../guides/axe-chat.md) (`chat.member`: each call is checked

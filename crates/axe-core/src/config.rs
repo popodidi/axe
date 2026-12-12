@@ -1334,9 +1334,9 @@ pub struct ServerConfig {
     /// Node binding (store doc
     /// harvis/docs/decisions/axe-principal-isolation.md §3.3): a node runs
     /// only work bound to it (its bots', `bots.node`), and a node key
-    /// (`tokens.node`) speaks only for its own node. `audit` (default
-    /// until hlab's audit is clean; the revert) refuses nothing and records
-    /// an `iam_events` `would_deny` row; `enforce` refuses (`deny`).
+    /// (`tokens.node`) speaks only for its own node. `enforce` (default)
+    /// refuses a mismatch (`deny`); `audit` (the revert) refuses nothing and
+    /// records an `iam_events` `would_deny` row.
     #[serde(default)]
     pub node_binding: NodeBinding,
 }
@@ -1345,8 +1345,8 @@ pub struct ServerConfig {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeBinding {
-    #[default]
     Audit,
+    #[default]
     Enforce,
 }
 
