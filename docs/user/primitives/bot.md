@@ -22,7 +22,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 
 | Command | What it does |
 |---|---|
-| `axe bot add --file bot.json [--owner-only]` | Create a bot (the owner only; a bot gets 403): `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label). Other local bots may wake and message it (a `local_bots` binding on it) unless `--owner-only` |
+| `axe bot add --file bot.json` (`--owner-only`) | Create a bot (the owner only; a bot gets 403): `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label). Other local bots may wake and message it (a `local_bots` binding on it) unless `--owner-only` |
 | `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later; `--context KEY` or `--tg [CHAT_ID]` for a context, default `background`, or the calling run's own context inside a run of the bot) |
 | `axe bot contexts NAME` | Its contexts: session, live run, queued wakes and last run of each |
 | `axe tg send --reply-to ID 'text'` / `axe chat send 'text'` | Talk on Telegram (`axe bot tg` is a deprecated alias for one release) or in [axe_chat](../guides/axe-chat.md); inside a run both default to the run's own chat; `--ref task:3089` adds a [typed ref](../guides/axe-chat.md#refs) (a link line on Telegram) |
