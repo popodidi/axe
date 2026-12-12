@@ -1394,6 +1394,14 @@ impl Gateway {
             .with_context(|| format!("telegram is not connected for bot {name}"))
     }
 
+    /// Whether axe bot `name` has a running channel allowlisted for the
+    /// owner's private chat, so an [`Gateway::owner_alert`] from it reaches
+    /// the owner there.
+    pub fn reaches_owner(&self, name: &str) -> bool {
+        let owner = self.owner();
+        owner != 0 && self.bot(name).is_ok_and(|b| b.chats().contains(&owner))
+    }
+
     /// The axe bots the gateway talks for (paired channels).
     pub fn names(&self) -> Vec<String> {
         let mut n: Vec<String> = self

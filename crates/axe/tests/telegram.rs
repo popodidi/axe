@@ -8229,3 +8229,102 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
     wait_for("card wake", 5, || card_wakes() == 1);
     assert!(woke.elapsed() < Duration::from_secs(10));
 }
+
+/// A refused cross-bot call alerts the owner in the caller's chat (task
+/// 3301): `aux` waking `cos` is told by `aux`; a caller whose channel does
+/// not reach the owner's private chat (`grp`) and a non-bot principal fall
+/// back to the refusing bot. The `security_drop` stays on the target.
+#[test]
+fn a_cross_bot_refusal_alerts_the_owner_in_the_callers_chat() {
+    let rig = Rig::new();
+    rig.add_bot("aux");
+    rig.add_bot("grp");
+    let c = rig.db();
+    let now = axe::remote::epoch();
+    let run_token = |name: &str| -> String {
+        let bot: i64 = c
+            .query_row("SELECT id FROM bots WHERE name=?1", [name], |r| r.get(0))
+            .unwrap();
+        c.execute(
+            "INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
+             VALUES(?1,'x','fresh','c','d','g','2026-12-12T00:00:00Z')",
+            [bot],
+        )
+        .unwrap();
+        axe::iam::mint_run(&c, c.last_insert_rowid(), None, now).unwrap()
+    };
+    let (_, owner_ops) = axe::iam::mint(
+        &c,
+        &axe::iam::NewToken {
+            principal: "owner".into(),
+            kind: "api_key".into(),
+            role_override: Some("roles/ops.login_minter".into()),
+            ..Default::default()
+        },
+        &axe::iam::By::system(),
+        now,
+    )
+    .unwrap();
+    let wake_cos = |bearer: &str| {
+        let r = ureq::post(&format!("{}/api/bots/cos/wakes", rig.srv().url))
+            .set("Authorization", &format!("Bearer {bearer}"))
+            .send_json(json!({"now": true, "note": "hello"}));
+        assert!(matches!(r, Err(ureq::Error::Status(403, _))), "{r:?}");
+    };
+    // The alert for `who`: the token of the bot that sent it, and its chat.
+    let alert = |who: &str| -> (String, Value) {
+        let want = format!("axe: {who} was refused on bot cos: {who} lacks bot.reach");
+        let mut found = None;
+        wait_for(&format!("the alert for {who}"), 20, || {
+            found = rig.stub.calls("sendMessage").into_iter().find(|c| {
+                c.params["text"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with(&want))
+            });
+            found.is_some()
+        });
+        let c = found.unwrap();
+        (c.token, c.params["chat_id"].clone())
+    };
+
+    wake_cos(&run_token("aux"));
+    assert_eq!(alert("bot:aux"), (AUX_TOKEN.to_string(), json!(OWNER)));
+    wake_cos(&run_token("grp"));
+    assert_eq!(alert("bot:grp"), (TG_TOKEN.to_string(), json!(OWNER)));
+    wake_cos(&owner_ops);
+    assert_eq!(alert("owner"), (TG_TOKEN.to_string(), json!(OWNER)));
+    let text = rig
+        .stub
+        .calls("sendMessage")
+        .into_iter()
+        .find_map(|c| {
+            let t = c.params["text"].as_str()?.to_string();
+            t.contains("bot:aux was refused").then_some(t)
+        })
+        .unwrap();
+    assert!(
+        text.ends_with("To allow it: axe bot access allow cos bot:aux"),
+        "{text}"
+    );
+
+    // The audit stays with the refusing bot.
+    let drops: Vec<Value> = rig
+        .events("security_drop")
+        .iter()
+        .map(|b| serde_json::from_str(b).unwrap())
+        .collect();
+    let who: Vec<&str> = drops
+        .iter()
+        .filter_map(|d| d["principal"].as_str())
+        .collect();
+    assert_eq!(who, ["bot:aux", "bot:grp", "owner"], "{drops:?}");
+    let on_cos: i64 = c
+        .query_row(
+            "SELECT count(*) FROM bot_events e JOIN bots b ON b.id = e.bot_id
+             WHERE b.name = 'cos' AND e.kind = 'security_drop'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(on_cos, 3);
+}

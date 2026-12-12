@@ -55,7 +55,11 @@ task, with that bot's bindings. Only that bot's own run token takes its inbox (`
 hooks). A refused call on another bot is a 403 whose body adds
 `missing_perm` and `blocked_by` (`bot:<name>`), writes a metadata-only
 `security_drop` event on that bot and alerts the owner (at most every 10
-minutes per caller and bot). A bot or task run citing an owner decision
+minutes per caller and bot) in the calling bot's Telegram chat, where the
+call came from, with the `axe bot access allow` that fixes it; when the
+caller is not a bot or its channel does not reach the owner's private chat,
+the alert comes from the refusing bot (`alert_bot` in
+`crates/axe-server/src/server/access.rs`). A bot or task run citing an owner decision
 (`owner_ref`, or a task approval's `note`) must cite an inbound message
 from the owner by id (`msg #873`), checked server-side.
 

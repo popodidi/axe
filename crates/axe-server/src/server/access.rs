@@ -358,7 +358,8 @@ const DROP_ALERT_SECS: u64 = 600;
 
 /// The 403 for `d`. A refused call on another bot also writes a
 /// metadata-only `security_drop` on that bot (who, what permission, which
-/// route: no body) and alerts the owner, rate-limited per caller and bot.
+/// route: no body) and alerts the owner, rate-limited per caller and bot:
+/// in the calling bot's chat ([`alert_bot`]), where the call came from.
 pub(super) fn denied(st: &State, req: &Request, d: &Denial) -> Response {
     if let Some(bot) = d.target_bot() {
         let route = crate::metrics::route(&req.path);
@@ -370,12 +371,13 @@ pub(super) fn denied(st: &State, req: &Request, d: &Denial) -> Response {
         }
         if drop_alert_due(&d.principal, bot) {
             let perm = d.perm.unwrap_or("bot.reach");
+            let p = &d.principal;
             let text = format!(
-                "axe: refused {} on bot {bot}: {} lacks {perm} ({} {route}). {bot} is owner-only. \
-                 To allow it: axe bot access allow {bot} {}",
-                d.principal, d.principal, req.method, d.principal
+                "axe: {p} was refused on bot {bot}: {p} lacks {perm} ({} {route}). \
+                 {bot} is owner-only. To allow it: axe bot access allow {bot} {p}",
+                req.method
             );
-            let told = super::owner_alert(st, bot, &text);
+            let told = super::owner_alert(st, alert_bot(st, p, bot), &text);
             axe_core::info!("axe server: security_drop alert: {text} ({told})");
         }
     }
@@ -383,6 +385,16 @@ pub(super) fn denied(st: &State, req: &Request, d: &Denial) -> Response {
         status: 403,
         body: serde_json::to_vec(&d.body()).unwrap_or_default(),
     }
+}
+
+/// The bot whose chat tells the owner that `principal` was refused on
+/// `target`: the caller when it is a bot whose Telegram channel reaches the
+/// owner's private chat, else the target as before.
+fn alert_bot<'a>(st: &State, principal: &'a str, target: &'a str) -> &'a str {
+    principal
+        .strip_prefix("bot:")
+        .filter(|c| st.telegram.as_ref().is_some_and(|gw| gw.reaches_owner(c)))
+        .unwrap_or(target)
 }
 
 /// Whether a refused (caller, bot) pair may alert the owner now.
