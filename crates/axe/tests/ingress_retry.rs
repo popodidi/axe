@@ -48,6 +48,20 @@ fn ingress_outage_retains_and_replays_the_same_durable_operation() {
     .with_token("fixture");
     let journal_path = cfg.log_dir().join(".dispatcher/journal.json");
     let server = std::thread::spawn(move || {
+        // `GET /api/node/identity`: a server before node lifecycle.
+        let (mut socket, _) = listener.accept().unwrap();
+        {
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 2 {
+                line.clear();
+            }
+        }
+        response(
+            &mut socket,
+            404,
+            r#"{"error":"no route for GET /api/node/identity"}"#,
+        );
         let (mut socket, _) = listener.accept().unwrap();
         request(&mut socket);
         response(&mut socket, 200, r#"{"unresolved":false}"#);

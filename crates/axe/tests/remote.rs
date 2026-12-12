@@ -126,7 +126,10 @@ fn operations_are_atomic_replayable_and_fenced() {
     let mut stale = q.clone();
     stale["generation"] = json!("stale");
     assert!(remote::operation(&c, &stale).is_err());
-    assert!(remote::register(&c, &json!({"id":"two","generation":""})).is_err());
+    // Another node registers beside it (multi-node, v47); this node's own
+    // live lease is never taken over by a new generation.
+    assert!(remote::register(&c, &json!({"id":"two","generation":""})).is_ok());
+    assert!(remote::register(&c, &json!({"id":"one","generation":"other"})).is_err());
 }
 
 #[test]
@@ -192,7 +195,12 @@ fn expired_lease_does_not_requeue_or_allow_replacement_of_live_work() {
     let r = remote::register(&c, &json!({"id":"a","generation":""})).unwrap();
     remote::operation(&c,&json!({"dispatcher":"a","generation":r["generation"],"operation_id":"q","op":"claim","body":{"claim":"dispatch:c"}})).unwrap();
     c.execute("UPDATE dispatcher SET expires=0", []).unwrap();
-    assert!(remote::register(&c, &json!({"id":"b","generation":""})).is_err());
+    // Its expired lease is not replaced while its claim is unresolved; another
+    // node registers beside it but never takes the claimed task.
+    assert!(remote::register(&c, &json!({"id":"a","generation":"new"})).is_err());
+    let b = remote::register(&c, &json!({"id":"b","generation":""})).unwrap();
+    let claim = remote::operation(&c,&json!({"dispatcher":"b","generation":b["generation"],"operation_id":"qb","op":"claim","body":{"claim":"dispatch:b"}})).unwrap();
+    assert_eq!(claim, json!("None"));
     assert_eq!(db::get_task(&c, 1).unwrap().state, "in_progress");
     remote::reconcile(
         &c,
@@ -200,7 +208,7 @@ fn expired_lease_does_not_requeue_or_allow_replacement_of_live_work() {
     )
     .unwrap();
     assert_eq!(db::get_task(&c, 1).unwrap().state, "escalated");
-    assert!(remote::register(&c, &json!({"id":"b","generation":""})).is_ok());
+    assert!(remote::register(&c, &json!({"id":"a","generation":"new"})).is_ok());
 }
 
 #[test]
