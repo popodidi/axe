@@ -5152,6 +5152,9 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
     #[derive(Deserialize)]
     struct Create {
         bot: bot::NewBot,
+        /// Leave the bot owner-only: no `group:local_bots` reach binding.
+        #[serde(default)]
+        owner_only: bool,
         #[serde(flatten)]
         who: Who,
     }
@@ -5471,6 +5474,13 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             )?;
             let actor = writer(st, req, b.who);
             let mut created = bot::create(&mut st.conn(), &actor, &b.bot, now)?;
+            // Bots reach each other by default (store doc
+            // harvis/docs/decisions/axe-principal-isolation.md §3.1): a
+            // per-bot binding, so `--owner-only` or a later `axe bot access
+            // deny <bot> local_bots` still locks one bot down.
+            if !b.owner_only {
+                access::open_to_local_bots(st, req, &created.name, now)?;
+            }
             // With axe_chat on, every new bot starts with a direct chat with
             // the owner, its home context (§9).
             if st.cfg.experimental.axe_chat {

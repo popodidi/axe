@@ -105,8 +105,8 @@ pub const PERMS: &[&str] = &[
 /// P1, but the IAM, node and owner-identity routes, login links (an owner
 /// link is an owner session) and backups (the whole database). `bot.self`
 /// reaches only the bot's own resources ([`effective_perm`]): no
-/// `bot.reach` or `bot.control` on any other bot, so every bot is
-/// owner-only until the owner binds more. Store doc
+/// `bot.reach` or `bot.control` on any other bot: reach comes from a
+/// binding on each bot (`bot add` grants [`LOCAL_BOTS`] one). Store doc
 /// harvis/docs/decisions/axe-principal-isolation.md §3.5.
 const BOT_PERMS: &[&str] = &[
     "meta.read",

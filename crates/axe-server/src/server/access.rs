@@ -691,6 +691,25 @@ fn caller(st: &State, req: &Request) -> iam::Ctx {
     }
 }
 
+/// Lets every local bot reach (wake, message) the new bot `name`: the
+/// `group:local_bots` `bot.reach` binding on `bot:<name>` that `bot add`
+/// adds unless asked for an owner-only bot. No owner notice: the owner is
+/// the one adding the bot.
+pub(super) fn open_to_local_bots(st: &State, req: &Request, name: &str, now: i64) -> Result<()> {
+    iam::grant(
+        &st.conn(),
+        &caller(st, req),
+        &super::request_by(st, req),
+        iam::LOCAL_BOTS,
+        false,
+        "bot.reach",
+        &format!("bot:{name}"),
+        Some("bot add: local bots reach it by default"),
+        now,
+    )?;
+    Ok(())
+}
+
 /// A binding change's body: a role or a single permission for `principal`
 /// on `resource` (default `*`).
 #[derive(Deserialize)]

@@ -296,9 +296,9 @@ enum Cmd {
     ///
     /// The owner's. A binding gives a principal (bot:<name>, agent for task
     /// runs, node:<id>, group:local_bots) a built-in role or one permission
-    /// on `*` or on one bot (bot:<name>). Every bot is owner-only until the
-    /// owner binds more: `axe bot access allow` is the shortcut for
-    /// bot.reach. Each change is audited and the owner told
+    /// on `*` or on one bot (bot:<name>). `axe bot add` binds local_bots
+    /// bot.reach on the new bot unless --owner-only; `axe bot access` is
+    /// the shortcut for bot.reach. Each change is audited and the owner told
     Iam {
         #[command(subcommand)]
         command: IamCmd,
@@ -3216,13 +3216,18 @@ impl ContextArgs {
 enum BotCmd {
     /// Create a bot from JSON: name, agent (default claude), identity,
     /// conduct, notes, nudge_after (default 10m), labels (what it works on:
-    /// its runs get the docs attached to each)
+    /// its runs get the docs attached to each). Other local bots may reach
+    /// (wake, message) it unless --owner-only
     Add {
         #[arg(long)]
         file: PathBuf,
         /// Labels after the file's (repeat or comma-separate)
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
+        /// Only the owner reaches the new bot (no `local_bots` binding;
+        /// `axe bot access allow` opens it later)
+        #[arg(long)]
+        owner_only: bool,
     },
     /// Every bot with its state (archived bots only with --all)
     List {
@@ -3596,8 +3601,8 @@ enum BotCmd {
         #[command(subcommand)]
         command: NotesCmd,
     },
-    /// Who may reach a bot: every bot is owner-only until the owner allows
-    /// more (IAM bot.reach bindings, `axe iam`)
+    /// Who may reach a bot: local bots by default (`bot add`), only the
+    /// owner after `deny <bot> local_bots` (IAM bot.reach bindings, `axe iam`)
     Access {
         #[command(subcommand)]
         command: AccessCmd,
@@ -5934,10 +5939,18 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
     use crate::bot::{Bot, Event, Inbox, Wake};
     use crate::subscription::Subscription;
     match command {
-        BotCmd::Add { file, label } => {
+        BotCmd::Add {
+            file,
+            label,
+            owner_only,
+        } => {
             let mut b: crate::bot::NewBot = folded_file(file)?;
             b.labels.extend(label.iter().cloned());
-            let bot: Bot = c.send("POST", "/api/bots", json!({ "bot": b }))?;
+            let bot: Bot = c.send(
+                "POST",
+                "/api/bots",
+                json!({ "bot": b, "owner_only": owner_only }),
+            )?;
             println!("{}", bot.name);
         }
         BotCmd::List {
