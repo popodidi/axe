@@ -89,9 +89,9 @@ pub fn migrate_api_token(tx: &rusqlite::Transaction) -> Result<()> {
     Ok(())
 }
 
-/// v45: `services.tunnel_public`, whether the service's tunnel is public
+/// v46: `services.tunnel_public`, whether the service's tunnel is public
 /// ([`NewService::tunnel_public`]). Additive (default off: private), so a
-/// database lowered to 44 still opens with that binary (which keeps every
+/// database lowered to 45 still opens with that binary (which keeps every
 /// service tunnel private). After [`migrate_owner`], as
 /// [`migrate_api_token`].
 pub fn migrate_tunnel_public(tx: &rusqlite::Transaction) -> Result<()> {
@@ -1153,6 +1153,7 @@ pub fn mint_token(
     dispatcher: &str,
     generation: &str,
     name: &str,
+    scope: &crate::node_bind::Scope,
 ) -> Result<String> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current: bool = tx.query_row(
@@ -1176,6 +1177,11 @@ pub fn mint_token(
     if bot::get(&tx, &s.bot)?.archived {
         bail!("bot {} is archived", s.bot);
     }
+    let node = crate::node_bind::bot_node(&tx, &s.bot)?;
+    if !scope.allows(&tx, &node, &format!("service:{name}"), "service_token")? {
+        tx.commit()?;
+        bail!("service {name} runs on {node}, not {}", scope.node);
+    }
     let secret = crate::iam::mint_service(&tx, name, &format!("bot:{}", s.bot), remote_now())?;
     tx.commit()?;
     Ok(secret)
@@ -1185,6 +1191,23 @@ pub fn mint_token(
 /// reports the services it runs, keyed by name (`<bot>/<name>` from a node
 /// before service owners); returns every declaration, which it then runs.
 /// Reports for services no longer declared are ignored.
+/// The services of `all` the node of `scope` runs: those bound to it (their
+/// owner bot's node, `node_bind.rs`). With `enforce` off, all of them.
+pub fn on_node(
+    conn: &Connection,
+    all: Vec<Service>,
+    scope: &crate::node_bind::Scope,
+) -> Result<Vec<Service>> {
+    let mut kept = Vec::with_capacity(all.len());
+    for s in all {
+        let owner = (!s.bot.is_empty()).then(|| format!("bot:{}", s.bot));
+        if scope.lists(&crate::node_bind::owner_node(conn, owner.as_deref())?) {
+            kept.push(s);
+        }
+    }
+    Ok(kept)
+}
+
 pub fn report(
     conn: &mut Connection,
     dispatcher: &str,

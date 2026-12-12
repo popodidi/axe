@@ -35,9 +35,9 @@ CREATE TABLE IF NOT EXISTS tunnel_events (
 CREATE INDEX IF NOT EXISTS tunnel_events_by_tunnel ON tunnel_events(tunnel_id, id);";
 
 /// v29: the access log (one row per tunnelled request or WebSocket) and
-/// each tunnel's byte meter. v45: `tunnels.visibility` ([`VISIBILITIES`],
-/// default `private`). Additive, as [`SCHEMA`]: a v44 binary ignores the
-/// column, so a database lowered to 44 opens with it (and gates every
+/// each tunnel's byte meter. v46: `tunnels.visibility` ([`VISIBILITIES`],
+/// default `private`). Additive, as [`SCHEMA`]: a v45 binary ignores the
+/// column, so a database lowered to 45 opens with it (and gates every
 /// tunnel, a public one too, behind the sign-in).
 pub fn migrate(tx: &Transaction) -> Result<()> {
     tx.execute_batch(

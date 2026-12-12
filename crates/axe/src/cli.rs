@@ -97,8 +97,9 @@ enum Cmd {
     ///
     /// NAME defaults to $AXE_BOT
     Bot {
+        // Boxed: `bot set` takes many flags.
         #[command(subcommand)]
-        command: BotCmd,
+        command: Box<BotCmd>,
     },
     /// axe_chat, axe's own chat channel (experimental): talk with bots
     ///
@@ -3372,6 +3373,10 @@ enum BotCmd {
         /// (`telegram:<chat_id>`; `none` clears it)
         #[arg(long)]
         home_context: Option<String>,
+        /// The node it runs on (`default`, a node id or `node:<id>`; the
+        /// owner's alone)
+        #[arg(long)]
+        node: Option<String>,
         #[arg(long)]
         why: String,
     },
@@ -5865,7 +5870,7 @@ fn format_bot(b: &crate::bot::Bot) -> String {
         b.state.clone()
     };
     format!(
-        "name: {}\nlabels: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nnotes_rev: {}\nsession: {}\nlive_run: {}\nlive_runs: {} (max {})\nhome_context: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}\n\n# Glossary (voice correction)\n\n{}",
+        "name: {}\nlabels: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nnotes_rev: {}\nsession: {}\nlive_run: {}\nlive_runs: {} (max {})\nhome_context: {}\nnode: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}\n\n# Glossary (voice correction)\n\n{}",
         b.name,
         if b.labels.is_empty() {
             "-".into()
@@ -5893,6 +5898,7 @@ fn format_bot(b: &crate::bot::Bot) -> String {
         b.live_runs,
         b.max_concurrent_runs,
         b.home_context.as_deref().unwrap_or("-"),
+        b.node.as_deref().unwrap_or("-"),
         b.next_wake.as_deref().unwrap_or("-"),
         b.queued,
         b.last_run_end.as_deref().unwrap_or("-"),
@@ -6216,6 +6222,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             notes_rev,
             max_concurrent_runs,
             home_context,
+            node,
             why,
         } => {
             let read = |f: &Option<PathBuf>| f.as_ref().map(read_file).transpose();
@@ -6243,6 +6250,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 let other = agent.is_some()
                     || max_concurrent_runs.is_some()
                     || home_context.is_some()
+                    || node.is_some()
                     || backup.is_some()
                     || identity_file.is_some()
                     || conduct_file.is_some()
@@ -6266,7 +6274,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                     "add_labels":label,"remove_labels":unlabel,
                     "retro":retro_edit,"owner_ref":owner_ref,"rotation":rotation_edit,
                     "agent":agent,"backup":backup,"why":why,
-                    "max_concurrent_runs":max_concurrent_runs,"home_context":home_context}),
+                    "max_concurrent_runs":max_concurrent_runs,"home_context":home_context,
+                    "node":node}),
             )?;
             // A server from before contexts ignores the fields.
             if max_concurrent_runs.is_some_and(|n| n != b.max_concurrent_runs) {

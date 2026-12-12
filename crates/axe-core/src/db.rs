@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 45;
+const SCHEMA_VERSION: i64 = 46;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -451,6 +451,7 @@ pub fn default_path() -> Result<PathBuf> {
 /// (`messaging::migrate`); v42 `goals.owner`, backfilled
 /// (`goal::migrate_owner`); v43 `bots.glossary` ([`migrate_bot_glossary`]);
 /// v44 `services.api_token` (`service::migrate_api_token`); v45
+/// `bots.node` and `tokens.node` (`node_bind`); v46
 /// `tunnels.visibility` and `services.tunnel_public` (`tunnel::migrate`,
 /// `service::migrate_tunnel_public`).
 /// The base schemas declare the v35 tables, the v37 indexes and the v38
@@ -485,9 +486,12 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     crate::goal::migrate_owner(tx)?;
     // v43, also before the v35 rebuild: `bot::SCHEMA` declares the column.
     migrate_bot_glossary(tx)?;
+    // v45, also before the v35 rebuild.
+    crate::node_bind::migrate_bots(tx)?;
     migrate_drop_project(tx)?;
     migrate_task_owners(tx)?;
     tx.execute_batch(crate::iam::SCHEMA)?;
+    crate::node_bind::migrate_tokens(tx)?;
     crate::iam::seed(tx)?;
     crate::bot_context::migrate(tx)?;
     crate::messaging::migrate(tx)?;
@@ -640,8 +644,8 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// adds `bots.glossary` (default empty), so a v43 database lowered to 42
 /// still opens with that binary. v44 only adds `services.api_token`
 /// (default off), so a v44 database lowered to 43 still opens with that
-/// binary. v45 only adds `tunnels.visibility` (default `private`) and
-/// `services.tunnel_public` (default off), so a v45 database lowered to 44
+/// binary. v46 only adds `tunnels.visibility` (default `private`) and
+/// `services.tunnel_public` (default off), so a v46 database lowered to 45
 /// still opens with that binary (which treats every tunnel as private).
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {

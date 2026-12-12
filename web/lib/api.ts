@@ -158,7 +158,13 @@ archived: boolean,
 /**
  * Derived: when it was archived, while it is.
  */
-archived_at: string | null, };
+archived_at: string | null, 
+/**
+ * The node it runs on (`bots.node`, `node_bind.rs`): `node:<id>`, or
+ * `node:default` (any node). Only the human sets it. `None` from
+ * servers before v45.
+ */
+node?: string, };
 
 export type RetroConfig = { 
 /**
@@ -724,7 +730,12 @@ bytes_out: number, };
 
 export type TunnelStatsTunnel = { id: string, name: string | null, requests: Array<number>, bytes_in: Array<number>, bytes_out: Array<number>, };
 
-export type ApiToken = { id: number, principal: string, kind: string, label: string | null, role_override: string | null, run_id: number | null, context_id: string | null, expires_at: string | null, last_used_at: string | null, revoked_at: string | null, created_at: string, };
+export type ApiToken = { id: number, principal: string, kind: string, label: string | null, role_override: string | null, run_id: number | null, context_id: string | null, expires_at: string | null, last_used_at: string | null, revoked_at: string | null, created_at: string, 
+/**
+ * The node a node key speaks for and a run token's run runs on
+ * (`node:<id>`, `node_bind.rs`); none for any other token.
+ */
+node?: string, };
 
 export type Chat = { id: number, title: string, 
 /**

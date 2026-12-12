@@ -27,6 +27,7 @@ use crate::form;
 use crate::goal;
 use crate::hosts::{HostKind, Hosts, Links};
 use crate::iam;
+use crate::node_bind;
 use crate::node_metrics;
 use crate::remote;
 use crate::routine;
@@ -2107,6 +2108,11 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         observe(r.status);
         return Ok(write_response(w, &r, None)?);
     }
+    // Node identity: a node key speaks only for its own node (or audits it).
+    if let Some(r) = access::node_gate(st, req) {
+        observe(r.status);
+        return Ok(write_response(w, &r, None)?);
+    }
     let _bound = access::bind(req.auth(st).expect());
     if let Some(r) = protocol_gate(st.min_protocol, req) {
         observe(r.status);
@@ -3969,8 +3975,9 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         ("POST", ["api", "dispatcher", "operation"]) => {
             let start = Instant::now();
             let v = req.json::<serde_json::Value>()?;
+            let scope = access::node_scope(st, req, remote::field(&v, "dispatcher")?)?;
             let (result, used) =
-                crate::metrics::with_thread_cpu(|| remote::operation(&st.conn(), &v));
+                crate::metrics::with_thread_cpu(|| remote::operation_as(&st.conn(), &v, &scope));
             let op = v["op"].as_str().unwrap_or("");
             st.metrics.observe_op(op, start, used);
             ok(200, &result?)
@@ -4386,7 +4393,13 @@ fn route(st: &State, req: &Request) -> Result<Response> {
         }
         ("POST", ["api", "claim"]) => {
             let b: ClaimBody = req.json()?;
-            let claimed = db::claim(&mut st.conn(), &b.who.actor(), &b.by, None)?;
+            // A node's credential takes only work bound to its node.
+            let claimed = if access::node_caller(req, st) {
+                let scope = access::node_scope(st, req, "default")?;
+                node_bind::claim(&mut st.conn(), &b.who.actor(), &b.by, &scope)?
+            } else {
+                db::claim(&mut st.conn(), &b.who.actor(), &b.by, None)?
+            };
             let task = match claimed {
                 Claim::Claimed(t) => Some(t),
                 _ => None,
@@ -4978,6 +4991,7 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
         ("POST", ["api", "dispatcher", "services"]) => {
             let b: Report = req.json()?;
             let tunnels = service_tunnels(st);
+            let scope = access::node_scope(st, req, &b.id)?;
             let all = service::report(
                 &mut st.conn(),
                 &b.id,
@@ -4985,6 +4999,8 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
                 &b.statuses,
                 tunnels.as_ref(),
             )?;
+            // Only the services bound to the node (their owner bot's).
+            let all = service::on_node(&st.conn(), all, &scope)?;
             ok(200, &views(all))
         }
         // An opted-in service's API token, minted as the node starts it
@@ -4998,8 +5014,10 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
                 service: String,
             }
             let b: Mint = req.json()?;
-            let token = service::mint_token(&mut st.conn(), &b.id, &b.generation, &b.service)
-                .map_err(|e| HttpError(409, format!("{e:#}")))?;
+            let scope = access::node_scope(st, req, &b.id)?;
+            let token =
+                service::mint_token(&mut st.conn(), &b.id, &b.generation, &b.service, &scope)
+                    .map_err(|e| HttpError(409, format!("{e:#}")))?;
             ok(200, &json!({ "token": token }))
         }
         ("POST", ["api", "dispatcher", "service-notice"]) => {

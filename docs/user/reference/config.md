@@ -150,6 +150,16 @@ records an `iam_events` `would_deny` row instead (the way back).
 owned_work = "enforce"   # "audit" records only
 ```
 
+`[server] node_binding` is how the server treats a node that claims work
+bound to another node or names a node its key does not speak for
+([node binding](api.md#node-binding)): `"audit"` (default) lets it through
+and records an `iam_events` `would_deny` row; `"enforce"` refuses it.
+
+```toml
+[server]
+node_binding = "enforce"   # "audit" records only
+```
+
 `[server] no_auth = true` is `axe server --no-auth`: no bearer-token or
 sign-in check on the API and portal, reads and writes alike. Leave it off on
 any server others can reach; on a non-loopback listen address the server

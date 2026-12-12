@@ -1331,6 +1331,23 @@ pub struct ServerConfig {
     /// through and records an `iam_events` `would_deny` row.
     #[serde(default)]
     pub owned_work: OwnedWork,
+    /// Node binding (store doc
+    /// harvis/docs/decisions/axe-principal-isolation.md §3.3): a node runs
+    /// only work bound to it (its bots', `bots.node`), and a node key
+    /// (`tokens.node`) speaks only for its own node. `audit` (default
+    /// until hlab's audit is clean; the revert) refuses nothing and records
+    /// an `iam_events` `would_deny` row; `enforce` refuses (`deny`).
+    #[serde(default)]
+    pub node_binding: NodeBinding,
+}
+
+/// `[server] node_binding`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeBinding {
+    #[default]
+    Audit,
+    Enforce,
 }
 
 /// `[server] owned_work`.
@@ -1370,6 +1387,7 @@ impl Default for ServerConfig {
             workers: None,
             max_connections: default_max_connections(),
             owned_work: OwnedWork::default(),
+            node_binding: NodeBinding::default(),
         }
     }
 }

@@ -120,8 +120,8 @@ reads (`GET /api/runtimes`, `/api/admission`, `/api/rules`, `/api/routing`,
 On top of the route table (`security_denial` in
 `crates/axe-server/src/server/access.rs`), a bot or task run may not:
 
-- change a bot's runtime, backup runtime, repos or labels (`agent`,
-  `backup`, `repos`, `add_labels`, `remove_labels` on `PATCH
+- change a bot's runtime, backup runtime, repos, labels or node (`agent`,
+  `backup`, `repos`, `add_labels`, `remove_labels`, `node` on `PATCH
   /api/bots/<name>`), its own included; its identity, conduct, notes,
   glossary, rotation and other settings stay its own to change;
 - change a bot's channels (`/api/bots/<name>/channels/...`);
@@ -150,6 +150,34 @@ cannot write as the owner or another bot. The instance token file
 (`~/.config/axe/token`) still signs in as the owner with the actor the
 request names, for one more release; give each device its own API key
 instead. `axe mono` gives its node a key of its own (`node:default`).
+
+### Node binding
+
+Each bot lives on one node: `bots.node` (`node:<id>`, the node's
+dispatcher id; `node:default` means any node), shown by `axe bot show`
+and set by the owner alone (`axe bot set NAME --node ID --why …`, `"node"`
+on `PATCH /api/bots/<name>`). A task runs on its owner bot's node; a
+human-owned task, and a bot bound to `node:default`, on any node. A node's
+`ready`, `bot_ready`, `claim` and `bot_claim` operations, `POST /api/claim`
+with a node key, the services it is handed (`POST /api/dispatcher/services`)
+and the service tokens it may mint cover only work bound to it, so a
+routine's `pre_check` (run at claim) follows its task. A run token records
+the node that asked for it (`node` on `GET /api/tokens?kind=run`).
+
+A node key is an API key bound to one node: the owner mints it with
+`POST /api/tokens` `{"node": "<id>"}` (principal `node:<id>`,
+`roles/node.default`, `tokens.node`). It speaks only for its own node: a
+node route naming another dispatcher id (the WebSocket link's `id`, an
+operation's `dispatcher`, the other `/api/dispatcher/*` routes' `id`) is
+refused. Once a node has such a key it is enrolled, and the instance
+token, an open server and a node key bound to no node no longer speak for
+it (owner keys still do). Without a node key the node is the dispatcher id
+the request names (`node_bind.rs` in `crates/axe-core/src`).
+
+`[server] node_binding` sets what a mismatch does: `"audit"` (the default
+for now, and the way back) lets it through and records an `iam_events`
+`would_deny` row; `"enforce"` refuses it (a claim takes nothing, a node
+route answers 403) and records `deny`.
 
 With `[experimental] axe_chat` on, `/api/chats` and its sub-routes serve
 [axe_chat](../guides/axe-chat.md) (`chat.member`: each call is checked
