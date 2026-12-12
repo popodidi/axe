@@ -13,18 +13,20 @@
   --accent-blue-bg: #203149;
   --accent-purple-bg: #30283f;
   --accent-amber-bg: #3b301f;
-  /* Chart series (stats-charts.module.css f and t classes): eight hues in a fixed order
-     that keeps adjacent pairs apart under color-vision deficiency (dataviz
-     validate_palette.js, dark surface #1b1b1b), then two greys: muted for "No
-     owner"/"none" buckets, stronger for "Other". */
-  --series-0: #338ced;
-  --series-1: #e76624;
-  --series-2: #00a888;
-  --series-3: #d28e05;
-  --series-4: #e24d8b;
-  --series-5: #0aac23;
-  --series-6: #9887ef;
-  --series-7: #eb6263;
+  /* Chart series (stats-charts.module.css f and t classes): the four accents
+     (teal, blue, purple, amber) first, then soft rose, coral, sky and green,
+     stepped in lightness so each stays apart from the accents and from each
+     other under color-vision deficiency (dataviz validate_palette.js on
+     #1b1b1b and #ffffff); then two greys: muted for "No owner"/"none"
+     buckets, stronger for "Other". */
+  --series-0: #67d4ba;
+  --series-1: #8bb8ff;
+  --series-2: #c4a4f5;
+  --series-3: #edbf79;
+  --series-4: #a25290;
+  --series-5: #b55d29;
+  --series-6: #2f8bcd;
+  --series-7: #5c9f6e;
   --series-none: #6e6e6e;
   --series-other: #cfcfcf;
 }
@@ -38,14 +40,14 @@
   --accent-blue-bg: #e9f0fc;
   --accent-purple-bg: #f1ebfa;
   --accent-amber-bg: #fcf2df;
-  --series-0: #257de0;
-  --series-1: #f47230;
-  --series-2: #00b894;
-  --series-3: #f2a600;
-  --series-4: #ee7fac;
-  --series-5: #008a17;
-  --series-6: #6a4ce2;
-  --series-7: #ec4647;
+  --series-0: #147762;
+  --series-1: #315fba;
+  --series-2: #7950af;
+  --series-3: #95600c;
+  --series-4: #c46aac;
+  --series-5: #d8773d;
+  --series-6: #179cdd;
+  --series-7: #5ca373;
   --series-none: #858585;
   --series-other: #4d4d4d;
 }
