@@ -1320,9 +1320,9 @@ pub struct ServerConfig {
     pub max_connections: usize,
     /// Owned work (store doc harvis/docs/decisions/axe-principal-isolation.md
     /// §3.2): what happens when a bot or task run changes work another
-    /// principal owns (a task, goal, routine, service or tunnel). `audit`
-    /// lets it through and records an `iam_events` `would_deny` row;
-    /// `enforce` refuses it (403).
+    /// principal owns (a task, goal, routine, service or tunnel).
+    /// `enforce` (default) refuses it (403); `audit` (the revert) lets it
+    /// through and records an `iam_events` `would_deny` row.
     #[serde(default)]
     pub owned_work: OwnedWork,
 }
@@ -1331,8 +1331,8 @@ pub struct ServerConfig {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OwnedWork {
-    #[default]
     Audit,
+    #[default]
     Enforce,
 }
 

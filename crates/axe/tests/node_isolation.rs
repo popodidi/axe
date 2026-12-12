@@ -17,8 +17,8 @@
 //! - Test 3: bot y cannot create work owned by bot x, nor edit, note on,
 //!   abort, approve or take over x's task, goal, routine (`pre_check`
 //!   included), service (its command) or tunnel. Refusals name how to ask
-//!   x in chat. With `[server] owned_work = "audit"` the same calls go
-//!   through and leave `would_deny` rows.
+//!   x in chat (the default, `[server] owned_work = "enforce"`). With
+//!   `"audit"` the same calls go through and leave `would_deny` rows.
 //! - Test 4: y asks x in chat; x's run creates the task: its owner and its
 //!   actor are x.
 mod common;
@@ -576,7 +576,8 @@ fn ys_attempts(xt: i64, rx: i64, yt: i64) -> Vec<(&'static str, String, Value)> 
 #[test]
 fn a_bot_changes_only_its_own_work() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = start_owned(dir.path(), "enforce", "");
+    // The default config: enforced.
+    let srv = Server::start(dir.path());
     let (c, x, y, agent) = principals(&srv);
     let (xt, rx, yt) = xs_work(&srv, &c, &x, &y);
     for (method, path, body) in ys_attempts(xt, rx, yt) {
@@ -717,12 +718,12 @@ fn a_bot_changes_only_its_own_work() {
     assert!(denied >= 25, "{denied}");
 }
 
-/// Audit mode (the default, rollout step 3's first phase): the same calls
-/// go through and each leaves a `would_deny` row naming the owner.
+/// Audit mode (rollout step 3's first phase, now the revert): the same
+/// calls go through and each leaves a `would_deny` row naming the owner.
 #[test]
 fn audit_mode_records_would_deny_and_refuses_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = Server::start(dir.path());
+    let srv = start_owned(dir.path(), "audit", "");
     let (c, x, y, _agent) = principals(&srv);
     let (xt, _rx, _yt) = xs_work(&srv, &c, &x, &y);
     let (s, v) = call(
