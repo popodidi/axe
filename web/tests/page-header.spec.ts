@@ -16,13 +16,13 @@ for (const width of [1440, 390]) {
     await page.goto("/tasks?server=http://axe.test");
     const nav = page.locator("#app-views > button");
     await expect(nav.first()).toHaveText(/^Bots/);
-    for (const name of [...lists, "Settings"]) {
+    for (const name of [...lists, "Access", "Settings"]) {
       await openView(page, name);
       const header = page.getByRole("region", { name: "View header" });
       await expect(header).toHaveCount(1);
       await expect(header.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
       await expect(header.locator("p").first()).not.toBeEmpty();
-      if (name !== "Settings" && name !== "Store")
+      if (!["Access", "Settings", "Store"].includes(name))
         await expect(header.getByRole("searchbox")).toBeVisible();
       // The header starts the pane: nothing above it but the pane's padding.
       const top = await header.evaluate((h) => {

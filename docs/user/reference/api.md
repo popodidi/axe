@@ -26,7 +26,7 @@ file. Expose it only on a trusted network: reads include full agent logs. Bodies
 
 Every secret but one is a row in the `tokens` table, stored as its SHA-256
 (`crates/axe-core/src/iam.rs`): CLI API keys (`axe token create`, or
-**Settings > API Keys & Sessions** in the portal), browser sessions, one-time
+**Access > API Keys & Sessions** in the portal), browser sessions, one-time
 login links and each agent run's own token. `axe token list`, `axe token
 revoke <id>` and `GET/POST/DELETE /api/tokens` manage them (the owner only;
 a new key's secret is in the reply once). The one secret outside the
@@ -47,6 +47,13 @@ backup`, `axe bot add` and `axe task approve` from a bot or task run are
 403. A missing permission is 403. A login link may carry a
 narrower role (`axe web login-link --role roles/ops.login_minter`), and so
 does the session it opens.
+
+The portal's **Access** view (`/access`, keyboard `g i`; the owner's)
+shows these bindings read only, one row per binding: the principal, its
+role or permission and the resource it applies to (`GET /api/iam/bindings`), above **API Keys &
+Sessions**, whose Role column is the role each credential acts with: its
+narrower role if it has one, else its principal's own (`web/lib/iam.ts`
+`tokenRole`).
 
 ### Bot access
 

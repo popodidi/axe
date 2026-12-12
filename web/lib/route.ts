@@ -14,7 +14,7 @@ import { costFilters } from "./cost";
 // parameter is dropped (`routeUrl`), and switching views starts the target
 // view clean (`navigate`).
 // Bots first: the owner's main touch point (owner #8758, task 3127).
-export const views = ["bots", "tasks", "routines", "services", "tunnels", "goals", "store", "stats", "settings"];
+export const views = ["bots", "tasks", "routines", "services", "tunnels", "goals", "store", "stats", "access", "settings"];
 /** Stats' inner tabs (`section`, the `/stats/<tab>` path segment); the first,
  * the task delivery report, is the default and has no segment. */
 export const statsTabs = ["delivery", "cost", "attention", "node"];
@@ -31,6 +31,9 @@ export const movedViews: Record<string, { view: string; section: string }> = {
   attention: { view: "stats", section: "attention" },
   node: { view: "stats", section: "node" },
 };
+// Former sections now in another view (task 3354: API keys and sessions
+// moved from Settings to Access): `/settings?section=keys` lands there.
+const movedSections: Record<string, Record<string, string>> = { settings: { keys: "access" } };
 /** `p` with a moved view (`view=runtimes`) as the view and section it moved to. */
 function unmove(p: URLSearchParams): URLSearchParams {
   const moved = movedViews[p.get("view") || ""];
@@ -76,6 +79,8 @@ export const viewParams: Record<string, string[]> = {
   "stats/node": [...scroll, "section", "range"],
   // `section` scrolls to one of its sections (`runtimes`, `start`).
   settings: [...scroll, "section"],
+  // `section` scrolls to `iam` or `keys`.
+  access: [...scroll, "section"],
 };
 type Loc = { pathname: string; search: string };
 const here = (): Loc =>
@@ -111,6 +116,8 @@ export function routeParams(loc: Loc = here()): URLSearchParams {
     const param = pathParams[first];
     if (param && item) p.set(param, item);
   } else p.set("view", viewOf(p));
+  const to = movedSections[p.get("view")!]?.[p.get("section") || ""];
+  if (to) p.set("view", to);
   return p;
 }
 /** The URL (path and query) for state `p`, as `routeParams` reads it, with

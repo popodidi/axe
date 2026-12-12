@@ -23,7 +23,7 @@ pub fn built() -> bool {
 /// `web/lib/route.ts`), and former views old links still open (`runtimes`,
 /// `cost`, `attention`, `node`): each is the dashboard page, which reads the
 /// view from the path.
-const VIEWS: [&str; 13] = [
+const VIEWS: [&str; 14] = [
     "tasks",
     "routines",
     "services",
@@ -37,6 +37,7 @@ const VIEWS: [&str; 13] = [
     "node",
     "runtimes",
     "settings",
+    "access",
 ];
 
 /// The embedded file for a request path: the file itself, then `<path>.html`

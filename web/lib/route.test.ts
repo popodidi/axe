@@ -36,6 +36,11 @@ describe("route", () => {
     expect(canonical(at("/"))).toBe("/tasks?state=active");
     expect(canonical(at("/bots?bot=cos"))).toBe("/bots/cos");
   });
+  it("lands Settings' former API keys section on Access (task 3354)", () => {
+    expect(canonical(at("/settings?section=keys"))).toBe("/access?section=keys");
+    expect(canonical(at("/access?section=iam"))).toBeNull();
+    expect(canonical(at("/settings?section=owner"))).toBeNull();
+  });
   it("lands the former Runtimes view on its Settings section (task 3031)", () => {
     expect(canonical(at("/runtimes"))).toBe("/settings?section=runtimes");
     expect(canonical(at("/runtimes?server=http://x"))).toBe("/settings?server=http%3A%2F%2Fx&section=runtimes");

@@ -26,7 +26,7 @@ test("Stats has Delivery, Cost, Attention and Node tabs, each with its own URL",
   const nav = page.getByRole("navigation", { name: "Views" });
   // Cost, Attention and Node are no longer views of their own.
   await expect(nav.getByRole("button")).toHaveText(
-    ["Bots", "Tasks", "Routines", "Services", "Goals", "Store", "Stats", "Settings"].map((v) => new RegExp(`^${v}`)),
+    ["Bots", "Tasks", "Routines", "Services", "Goals", "Store", "Stats", "Access", "Settings"].map((v) => new RegExp(`^${v}`)),
   );
   await openView(page, "Stats");
   await expect(page).toHaveURL(/\/stats\?/);
@@ -153,7 +153,7 @@ for (const width of [390, 320])
     await menu.click();
     await expect(menu).toHaveAttribute("aria-expanded", "true");
     await expect(nav).toBeVisible();
-    await expect(nav.getByRole("button")).toHaveCount(8);
+    await expect(nav.getByRole("button")).toHaveCount(9);
     await expect(nav.getByRole("button", { name: "Stats", exact: true })).toHaveAttribute("aria-current", "page");
     for (const b of await nav.getByRole("button").all()) await expect(b).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: info.outputPath(`phone-open-${width}.png`) });

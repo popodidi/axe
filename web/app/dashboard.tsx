@@ -53,6 +53,7 @@ import {
 } from "../components/dashboard/routines";
 import { Node } from "../components/dashboard/node";
 import { PageHeader } from "../components/dashboard/page-header";
+import { Access } from "../components/dashboard/access";
 import { Settings } from "../components/dashboard/settings";
 import { SettingsHint, SetupPrompt } from "../components/dashboard/start-panel";
 import {
@@ -114,7 +115,7 @@ const host = (base: string) => {
     return base;
   }
 };
-const labels = ["Bots", "Tasks", "Routines", "Services", "Tunnels", "Goals", "Store", "Stats", "Settings"];
+const labels = ["Bots", "Tasks", "Routines", "Services", "Tunnels", "Goals", "Store", "Stats", "Access", "Settings"];
 // Each list view's title section (components/dashboard/page-header.tsx):
 // one line on what it lists, above its search and filters.
 const ledes: Record<string, string> = {
@@ -129,7 +130,7 @@ const ledes: Record<string, string> = {
 // the former Cost, Attention and Node views (task 3033).
 const statsLabels = ["Delivery", "Cost", "Attention", "Node"];
 // Views (and Stats tabs) that never read the full task list.
-const tasklessViews = ["store", "settings", "tunnels"];
+const tasklessViews = ["store", "access", "settings", "tunnels"];
 const tasklessTabs = ["cost", "attention", "node"];
 // The current view's name: its label, or a Stats tab's past the first.
 function viewLabel(p: URLSearchParams) {
@@ -146,7 +147,7 @@ function setTabTitle(label: string, item: string | null) {
 // "g c", "g a" and "g d" (the former Cost, Attention and Node views) open
 // their Stats tab, and "g u" (the former Runtimes view) Settings' Runtimes
 // section.
-const keys = ["b", "t", "r", "n", "l", "o", "e", "s", "p"];
+const keys = ["b", "t", "r", "n", "l", "o", "e", "s", "i", "p"];
 // The list views whose selected item opens in the item pane, by the URL
 // parameter that names it; the list row id is `<param>-<key>`.
 const itemParams: Record<string, string> = {
@@ -611,6 +612,7 @@ export default function Dashboard() {
           a: "attention",
           d: "node",
           u: "runtimes",
+          i: "access",
           p: "settings",
           r: "routines",
           n: "services",
@@ -942,7 +944,7 @@ export default function Dashboard() {
                 onDismiss={seeHint}
               />
             )}
-            {view !== "stats" && view !== "store" && view !== "settings" && (
+            {view !== "stats" && view !== "store" && view !== "settings" && view !== "access" && (
             <PageHeader title={labels[views.indexOf(view)]} lede={ledes[view]} className={styles.pageHeader}>
             <div className={styles.filters}>
               <Search
@@ -1125,6 +1127,8 @@ export default function Dashboard() {
               <Attention base={base} params={p} onRange={(patch) => update(patch)} />
             ) : statsSection === "node" ? (
               <Node base={base} params={p} onRange={(patch) => update(patch)} />
+            ) : view === "access" ? (
+              <Access base={base} revision={revision} section={p.get("section")} />
             ) : view === "settings" ? (
               <Settings
                 base={base}

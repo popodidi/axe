@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import type { ApiToken } from "../../lib/api";
+import { tokenRole, type Binding } from "../../lib/iam";
 import { useLive } from "../../lib/live-load";
 import { localDateTime } from "../../lib/local-time";
 import { errorText, portalWrite } from "../../lib/portal-write";
@@ -27,13 +28,23 @@ async function copy(text: string) {
 }
 
 /**
- * Settings → API Keys & Sessions (store doc
- * harvis/docs/decisions/axe-chat-channel.md §3.1, task 3275): the owner's
- * live CLI API keys and browser sessions with when each was last used, a
- * new CLI key whose secret is shown once, and one-click revoke. The same
- * as `axe token list|create|revoke` (`GET/POST/DELETE /api/tokens`).
+ * Access → API Keys & Sessions (store doc
+ * harvis/docs/decisions/axe-chat-channel.md §3.1, task 3275; in Settings
+ * until task 3354): the live CLI API keys and browser sessions with when
+ * each was last used and the role it acts with (`bindings`: the Access
+ * view's, null until loaded), a new CLI key whose secret is shown once, and
+ * one-click revoke. The same as `axe token list|create|revoke`
+ * (`GET/POST/DELETE /api/tokens`).
  */
-export function ApiKeys({ base, revision }: { base: string; revision: number }) {
+export function ApiKeys({
+  base,
+  revision,
+  bindings,
+}: {
+  base: string;
+  revision: number;
+  bindings: Binding[] | null;
+}) {
   const [tick, setTick] = useState(0);
   const live = useLive<Listing>(
     async (signal) => {
@@ -73,7 +84,7 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
   const revoke = (t: ApiToken) =>
     act(async () => {
       setRevoking(null);
-      await portalWrite(base, "DELETE", `/api/tokens/${t.id}`, { why: "revoked in Settings" });
+      await portalWrite(base, "DELETE", `/api/tokens/${t.id}`, { why: "revoked in Access" });
       return t.id === live.value?.current
         ? "Revoked this browser's session: its next request signs it out."
         : `Revoked ${kindName(t.kind).toLowerCase()} ${t.label ?? t.id}.`;
@@ -82,7 +93,7 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
   return (
     <Panel aria-label="API Keys & Sessions" className={styles.card}>
       <div>
-        <h2 id="settings-keys" tabIndex={-1}>
+        <h2 id="access-keys" tabIndex={-1}>
           API Keys &amp; Sessions
         </h2>
         <p className={stats.lede}>
@@ -154,7 +165,7 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
                     {mine && " (this browser)"}
                   </Td>
                   <Td>{t.principal}</Td>
-                  <Td>{t.role_override ?? "roles/owner"}</Td>
+                  <Td>{tokenRole(t, bindings)}</Td>
                   <Td>{when(t.created_at)}</Td>
                   <Td>{when(t.last_used_at)}</Td>
                   <Td>{t.expires_at ? when(t.expires_at) : "never"}</Td>
