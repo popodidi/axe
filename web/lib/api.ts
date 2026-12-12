@@ -382,7 +382,13 @@ use?: Array<string>,
  */
 context?: string, };
 
-export type Goal = { id: number, name: string, state: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
+export type Goal = { id: number, name: string, state: string, 
+/**
+ * Who owns it (`bot:<name>` or `human`): only the owner or the human
+ * changes its intent, state and budget; linked bots record progress.
+ * Empty from servers before v42.
+ */
+owner?: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
 /**
  * What the goal is about (`goals.labels`, in order). Empty from servers
  * that predate goal labels.
@@ -441,7 +447,13 @@ export type GoalDetail = { tasks: Array<GoalTask>, trajectory: Array<GoalEvent>,
 /**
  * The next goal-tagged wake ([`next_wake`]).
  */
-next_wake: string | null, id: number, name: string, state: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
+next_wake: string | null, id: number, name: string, state: string, 
+/**
+ * Who owns it (`bot:<name>` or `human`): only the owner or the human
+ * changes its intent, state and budget; linked bots record progress.
+ * Empty from servers before v42.
+ */
+owner?: string, intent: string, deadline: string | null, budget_cost_week: number | null, budget_attention_week: number | null, created_at: string, updated_at: string, 
 /**
  * What the goal is about (`goals.labels`, in order). Empty from servers
  * that predate goal labels.

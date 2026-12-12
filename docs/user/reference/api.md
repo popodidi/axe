@@ -84,6 +84,30 @@ owner one notice. `axe bot access audit-wakes --days 30`
 (`GET /api/iam/audit-wakes`) lists the cross-bot wakes of the last days with
 the `allow` that would keep each working, for the owner to pick.
 
+### Owned work
+
+Every write route has a class (`route_class` in
+`crates/axe-server/src/server/access.rs`; a unit test fails for a route
+without one): collaboration (docs, store, blobs, chats, asks, waking a
+bot), work, or security (credentials, nodes, routing, a bot's channels,
+bot creation). A bot or task run credential changes only its own work
+(`work_denial`): a task, goal, routine, service or tunnel whose owner is
+itself (a task run: its task's owner), or another bot's with `bot.control`
+on `bot:<name>`. Creating work for another owner (a task, goal or routine
+`owner`, a service under `/api/bots/<other>/services`, a tunnel for
+`bot:<other>` or `task:<N>`), moving one's own to it, and every write on
+another's (task notes, artifacts, edits, waits, escalations, aborts;
+goal edits and state; routine template or `pre_check`, trigger, pause;
+service command, start, stop, removal; tunnel extend, close) is refused
+with 403 `{"error", "missing_perm": "bot.control", "owner",
+"blocked_by"}`; the error names how to ask the owner bot in chat. A goal's
+other linked bots still record progress, and a bot joins or leaves a goal
+itself. A new service with no owner gets the calling bot's (a task run's
+task owner). `[server] owned_work = "audit"` (the default in this
+release) lets these calls through and appends an `iam_events` row of kind
+`would_deny` (target, owner, route) instead; `"enforce"` refuses them and
+records `deny`. Owner, node and ops credentials are not checked.
+
 The node mints a token for each run it starts (`AXE_TOKEN` in the agent's
 environment, in place of the node's own) and the token dies when the run
 finishes. When the server cannot mint it, the run does not start: the node

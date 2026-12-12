@@ -140,6 +140,16 @@ node_alerts = true          # false: no owner messages about the node
 node_silent_seconds = 600   # first silence alert after this long
 ```
 
+`[server] owned_work` is how the server treats a bot or task run that
+changes another principal's work ([owned work](api.md#owned-work)):
+`"audit"` (default) lets it through and records an `iam_events`
+`would_deny` row; `"enforce"` refuses it (403).
+
+```toml
+[server]
+owned_work = "enforce"   # "audit" records only
+```
+
 `[server] no_auth = true` is `axe server --no-auth`: no bearer-token or
 sign-in check on the API and portal, reads and writes alike. Leave it off on
 any server others can reach; on a non-loopback listen address the server

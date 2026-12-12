@@ -4060,8 +4060,9 @@ enum AskCmd {
 #[derive(Subcommand)]
 enum GoalCmd {
     /// Propose a goal from JSON: name, intent, deadline,
-    /// budget_cost_week, budget_attention_week, bots, labels. The proposing
-    /// bot ($AXE_BOT) is attached
+    /// budget_cost_week, budget_attention_week, bots, labels, owner. The
+    /// proposing bot ($AXE_BOT) is attached and owns it (a bot proposes
+    /// only its own goals); else the first of `bots`, else `human`
     Add {
         #[arg(long)]
         file: PathBuf,
@@ -4226,6 +4227,9 @@ fn format_goal_line(g: &crate::goal::Goal) -> String {
             g.bots.join(",")
         }
     ));
+    if !g.owner.is_empty() {
+        s.push_str(&format!("  owner={}", g.owner));
+    }
     if let Some(d) = &g.deadline {
         s.push_str(&format!("  deadline={d}"));
     }

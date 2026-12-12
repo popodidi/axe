@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 41;
+const SCHEMA_VERSION: i64 = 42;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -447,7 +447,9 @@ pub fn default_path() -> Result<PathBuf> {
 /// v39 the IAM tables, with the `owner` and `ops` principals (`iam::SCHEMA`,
 /// `iam::seed`); v40 the bot contexts, their columns on bots, wakes, runs,
 /// schedules and subscriptions, and each bot's stored session moved into a
-/// context (`bot_context::migrate`).
+/// context (`bot_context::migrate`); v41 the `axe_chat` tables
+/// (`messaging::migrate`); v42 `goals.owner`, backfilled
+/// (`goal::migrate_owner`).
 /// The base schemas declare the v35 tables, the v37 indexes and the v38
 /// columns, so a fresh database skips every rebuild.
 fn migrate_chain(tx: &Transaction) -> Result<()> {
@@ -474,6 +476,8 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     crate::service::migrate_owner(tx)?;
     crate::bot::migrate_targets(tx)?;
     crate::bot_context::add_columns(tx)?;
+    // Before the v35 rebuild, which copies the current `goals` columns.
+    crate::goal::migrate_owner(tx)?;
     migrate_drop_project(tx)?;
     migrate_task_owners(tx)?;
     tx.execute_batch(crate::iam::SCHEMA)?;
@@ -610,7 +614,9 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// bot had at the upgrade); upgraded again, its new wakes and runs join
 /// contexts in place. v41 only adds the `axe_chat` tables and the nullable
 /// `bot_wakes.chat_message_ref` (`messaging::migrate`), so a v41 database
-/// lowered to 40 still opens with that binary.
+/// lowered to 40 still opens with that binary. v42 only adds
+/// `goals.owner` (default `human`, backfilled once: `goal::migrate_owner`),
+/// so a v42 database lowered to 41 still opens with that binary.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
