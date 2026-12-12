@@ -102,14 +102,14 @@ pub const PERMS: &[&str] = &[
 ];
 
 /// The bot role: what bots and task runs did with the shared token before
-/// P1, but the IAM, node and owner-identity routes. `bot.self` reaches only
-/// the bot's own resources ([`effective_perm`]): no `bot.reach` or
-/// `bot.control` on any other bot, so every bot is owner-only until the
-/// owner binds more. `login_link.create` stays until bots stop sending the
-/// owner sign-in links themselves (`axe web login-link --tg`).
+/// P1, but the IAM, node and owner-identity routes, login links (an owner
+/// link is an owner session) and backups (the whole database). `bot.self`
+/// reaches only the bot's own resources ([`effective_perm`]): no
+/// `bot.reach` or `bot.control` on any other bot, so every bot is
+/// owner-only until the owner binds more. Store doc
+/// harvis/docs/decisions/axe-principal-isolation.md §3.5.
 const BOT_PERMS: &[&str] = &[
     "meta.read",
-    "login_link.create",
     "task.rw",
     "doc.rw",
     "blob.rw",
@@ -130,7 +130,6 @@ const BOT_PERMS: &[&str] = &[
     "setup.rw",
     "stats.read",
     "usage.rw",
-    "backup",
 ];
 
 /// The node role: its own routes and the reads (and doc writes) its run
@@ -589,7 +588,7 @@ pub fn cited_ids(text: &str) -> Vec<i64> {
 }
 
 /// Checks an owner decision a bot or task run cites (`--owner-ref "msg
-/// #873"`, an approval's note): it names at least one message id, and every
+/// #873"`): it names at least one message id, and every
 /// one is an inbound message from the owner (their verified Telegram user,
 /// `owner_identities`). Returns the ids.
 pub fn verify_owner_cite(conn: &Connection, text: &str) -> Result<Vec<i64>> {

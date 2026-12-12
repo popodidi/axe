@@ -103,9 +103,11 @@ impl Dispatcher {
         let tmp = crate::run_workspace::scratch_dir(&cwd)?;
         env.extend(crate::run_workspace::scratch_env(&tmp));
         let argv = ["sh".to_string(), "-c".to_string(), cmd.to_string()];
-        let child = agent_proc::command(&argv, &cwd, &["AXE_WORKTREE"], &env, log)?
-            .spawn()
-            .context("spawn sh for the pre-check")?;
+        let mut command = agent_proc::command(&argv, &cwd, &["AXE_WORKTREE"], &env, log)?;
+        // No API access as the node: the node's `AXE_TOKEN*` never reaches
+        // a pre-check (store doc harvis/docs/decisions/axe-principal-isolation.md §3.5).
+        super::strip_node_token(&mut command);
+        let child = command.spawn().context("spawn sh for the pre-check")?;
         self.pre_checks.push(PreCheck {
             task_id: task.id,
             owner: task.owner_key(),

@@ -800,6 +800,18 @@ pub fn declare(
     let (b, owner) = resolve_owner(&tx, &owner)?;
     let old_owner = old.as_ref().map(Service::owner);
     let moved = old_owner.as_ref().is_some_and(|o| *o != owner);
+    // Giving a service to another principal is the owner's call: a bot or
+    // run never takes over (or gives away) a service (store doc
+    // harvis/docs/decisions/axe-principal-isolation.md §3.5).
+    if moved && actor.is_machine() {
+        return Err(db::Forbidden(format!(
+            "{} may not move service {name} from {} to {}: only the owner changes a service's owner",
+            actor.name,
+            old_owner.flatten().unwrap_or_else(|| "nobody".into()),
+            owner.clone().unwrap_or_else(|| "nobody".into())
+        ))
+        .into());
+    }
     if old.is_none() || moved {
         match &b {
             Some(b) => {

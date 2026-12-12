@@ -78,18 +78,20 @@ fn an_approved_owner_escalation_is_one_intervention() {
 
 #[test]
 fn a_bot_approval_still_counts_as_the_owners_intervention() {
+    // An approval a bot recorded on the owner's message before approvals
+    // became human-only (task 3314): history still counts it.
     let (_d, mut c) = open();
     let id = add(&mut c, &[], None);
     escalate(&mut c, "agent", id, BOT_NOTE, Some("decision"));
-    db::approve(
-        &mut c,
-        &who("bot:axe-os"),
-        id,
-        "abc",
-        "main",
-        Some("owner msg #1"),
+    assert!(db::approve(&mut c, &who("bot:axe-os"), id, "abc", "main", None).is_err());
+    c.execute(
+        "INSERT INTO events(task_id, at, actor, kind, body)
+         VALUES(?1, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'bot:axe-os', 'approval',
+                'sha=abc scope=main by=bot:axe-os\nowner msg #1')",
+        [id],
     )
     .unwrap();
+    state(&mut c, "bot:axe-os", id, "pending");
     assert_eq!(stats(&c, None)["overall"]["interventions"], 1);
 }
 

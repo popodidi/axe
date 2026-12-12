@@ -882,6 +882,21 @@ impl Actor {
             session: None,
         }
     }
+
+    /// Whether this actor is not the human: a bot, a task run (`agent`),
+    /// the node, a service or a pre-check. The owner-only decisions
+    /// (approvals, taking over another principal's service) refuse them.
+    pub fn is_machine(&self) -> bool {
+        let n = self.name.as_str();
+        matches!(n, "agent" | "dispatcher" | "pre-check")
+            || ["bot:", "node:", "service:"]
+                .iter()
+                .any(|p| n.starts_with(p))
+            || self
+                .session
+                .as_deref()
+                .is_some_and(|s| s.starts_with("dispatch:"))
+    }
 }
 
 /// SQL for a `tasks` row with no unfinished prerequisite. Dependency waits are never
@@ -2288,6 +2303,16 @@ pub fn approve(
             .is_some_and(|s| s.starts_with("dispatch:"))
     {
         return Err(Forbidden("the node and dispatched agents cannot approve".into()).into());
+    }
+    // Approvals are human-only: a bot never approves or relays one, with
+    // or without an owner citation (store doc
+    // harvis/docs/decisions/axe-principal-isolation.md §3.5).
+    if actor.name.starts_with("bot:") {
+        return Err(Forbidden(format!(
+            "{} cannot approve: approvals are the owner's own (axe task approve from the owner's CLI)",
+            actor.name
+        ))
+        .into());
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(s) = &actor.session {

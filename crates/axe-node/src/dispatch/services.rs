@@ -48,7 +48,9 @@ use crate::config::Services as Cfg;
 use crate::service::{Notice, Service, Status};
 
 /// Variables a service never inherits from the node: they belong to
-/// task and bot runs.
+/// task and bot runs. The node's own credentials (`AXE_TOKEN*`) go too
+/// (`strip_node_token`): a service gets no API access of its own (store
+/// doc harvis/docs/decisions/axe-principal-isolation.md §3.5).
 const ENV_REMOVE: [&str; 6] = [
     "AXE_TASK",
     "AXE_TUNNEL_URL",
@@ -883,6 +885,7 @@ fn spawn(
     for k in ENV_REMOVE {
         cmd.env_remove(k);
     }
+    super::strip_node_token(&mut cmd);
     cmd.env("AXE_SERVICE", &svc.name);
     if svc.bot.is_empty() {
         cmd.env_remove("AXE_BOT")

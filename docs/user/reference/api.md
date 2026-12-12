@@ -38,8 +38,12 @@ Each request is a principal: `owner`, `ops`, `bot:<name>`, `agent` (a task
 run) or `node:<id>`. A route needs one permission (`route_perm` in
 `crates/axe-server/src/server/access.rs`), which the principal's role grants:
 `roles/owner` (everything), `roles/ops.login_minter`, `roles/bot.default`
-(everything but IAM, the node's routes and the owner identity) or
-`roles/node.default`. A missing permission is 403. A login link may carry a
+(everything but IAM, the node's routes, the owner identity, login links and
+backups) or `roles/node.default`. Creating a bot (`POST /api/bots`) and
+approving a task (`POST /api/tasks/<id>/approve`) need `iam.admin`: the
+owner's credential alone, so `axe web login-link` (also `--tg`), `axe
+backup`, `axe bot add` and `axe task approve` from a bot or task run are
+403. A missing permission is 403. A login link may carry a
 narrower role (`axe web login-link --role roles/ops.login_minter`), and so
 does the session it opens.
 
@@ -60,8 +64,9 @@ call came from, with the `axe bot access allow` that fixes it; when the
 caller is not a bot or its channel does not reach the owner's private chat,
 the alert comes from the refusing bot (`alert_bot` in
 `crates/axe-server/src/server/access.rs`). A bot or task run citing an owner decision
-(`owner_ref`, or a task approval's `note`) must cite an inbound message
-from the owner by id (`msg #873`), checked server-side.
+(`owner_ref`) must cite an inbound message from the owner by id
+(`msg #873`), checked server-side. Approvals are human-only: no bot or run
+approves a task or relays an approval, with or without a citation.
 
 The owner opens a bot with IAM bindings: `axe bot access allow <bot>
 bot:<other>` (or `local_bots`, every local bot; `agent`, task runs) grants
@@ -77,7 +82,9 @@ the `allow` that would keep each working, for the owner to pick.
 
 The node mints a token for each run it starts (`AXE_TOKEN` in the agent's
 environment, in place of the node's own) and the token dies when the run
-finishes. A write made with a `tokens` credential takes its actor from the
+finishes. When the server cannot mint it, the run does not start: the node
+never hands a run its own token. Services and routine `pre_check` commands
+get no `AXE_TOKEN*` variable from the node at all. A write made with a `tokens` credential takes its actor from the
 principal: a body `actor` that names someone else is refused (400), so a bot
 cannot write as the owner or another bot. The instance token file
 (`~/.config/axe/token`) still signs in as the owner with the actor the

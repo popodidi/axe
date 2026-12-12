@@ -13,7 +13,8 @@ latest missed occurrence is created.
 - Recurring work: a weekly dependency review, a daily report, a nightly
   data check.
 - Work that usually has nothing to do: a `pre_check` shell command runs
-  first, and exit 0 marks the task done with no agent run.
+  first, and exit 0 marks the task done with no agent run. It gets no
+  `AXE_TOKEN*` variable from the node.
 
 For something a bot should do itself on a schedule (look at its board,
 check in with you), use a bot schedule instead; for a process rather than a
