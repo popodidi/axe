@@ -1,6 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ApiToken } from "../../lib/api";
+import { copyText, selectText } from "../../lib/clipboard";
 import { tokenRole, type Binding } from "../../lib/iam";
 import { useLive } from "../../lib/live-load";
 import { localDateTime } from "../../lib/local-time";
@@ -17,15 +18,6 @@ export const shownKinds = ["api_key", "session"];
 
 const kindName = (k: string) => (k === "api_key" ? "API key" : k === "session" ? "Browser session" : k);
 const when = (t: string | null) => (t ? localDateTime(Date.parse(t)) : "–");
-
-async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Access → API Keys & Sessions (store doc
@@ -56,7 +48,16 @@ export function ApiKeys({
   );
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
-  const [secret, setSecret] = useState<{ id: number; value: string } | null>(null);
+  const [secret, setSecret] = useState<{ id: number; value: string; uncopied?: boolean } | null>(null);
+  const secretText = useRef<HTMLElement>(null);
+  // Copy works on plain http too (lib/clipboard.ts); when nothing could
+  // copy, the key is selected for Ctrl/Cmd+C (owner #9352).
+  const copy = async (text: string) => {
+    const ok = await copyText(text);
+    setSecret((s) => s && { ...s, uncopied: !ok });
+    if (!ok) selectText(secretText.current);
+    return ok;
+  };
   const [revoking, setRevoking] = useState<number | null>(null);
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const act = async (f: () => Promise<string | null>) => {
@@ -128,10 +129,17 @@ export function ApiKeys({
             <code>~/.config/axe/token</code>.
           </p>
           <div className={styles.actions}>
-            <code data-secret>{secret.value}</code>
+            <code ref={secretText} data-secret>
+              {secret.value}
+            </code>
             <CopyButton text={secret.value} label="Copy the new API key" onCopy={copy} />
             <Button onClick={() => setSecret(null)}>Done</Button>
           </div>
+          {secret.uncopied && (
+            <p role="status" className={styles.note}>
+              Select and copy: this browser blocked copying, so the key is selected. Press Ctrl+C (⌘C on a Mac).
+            </p>
+          )}
         </div>
       )}
       {live.error && !live.value ? (

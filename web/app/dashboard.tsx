@@ -54,6 +54,7 @@ import {
 import { Node } from "../components/dashboard/node";
 import { PageHeader } from "../components/dashboard/page-header";
 import { Access } from "../components/dashboard/access";
+import { copyText } from "../lib/clipboard";
 import { Settings } from "../components/dashboard/settings";
 import { SettingsHint, SetupPrompt } from "../components/dashboard/start-panel";
 import {
@@ -691,28 +692,16 @@ export default function Dashboard() {
   useEffect(() => () => clearTimeout(announce.current), []);
   async function copy(text: string) {
     clearTimeout(announce.current);
-    try {
-      if (navigator.clipboard && window.isSecureContext)
-        await navigator.clipboard.writeText(text);
-      else {
-        const el = document.createElement("textarea");
-        el.value = text;
-        document.body.appendChild(el);
-        el.select();
-        const ok = document.execCommand("copy");
-        el.remove();
-        if (!ok) throw Error("Copy unavailable");
-      }
+    if (await copyText(text)) {
       setCopied({ text: "Copied", failed: false });
       announce.current = setTimeout(
         () => setCopied({ text: "", failed: false }),
         1500,
       );
       return true;
-    } catch {
-      setCopied({ text: "Copy failed; select the text", failed: true });
-      return false;
     }
+    setCopied({ text: "Copy failed; select the text", failed: true });
+    return false;
   }
   const activeDetail = detail?.task.id === Number(shown) ? detail : null;
   const detailHeading = useRef<HTMLHeadingElement>(null);

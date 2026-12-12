@@ -45,7 +45,7 @@ export function Access({ base, revision, section }: { base: string; revision: nu
             Permissions
           </h2>
           <p className={stats.lede}>
-            {live.value
+            {rows.length
               ? `${rows.length} ${rows.length === 1 ? "binding" : "bindings"} across ${principals} ${principals === 1 ? "principal" : "principals"}. A role or permission applies to the resource beside it; * is everything.`
               : "Each principal's roles and permissions, and the resource each applies to."}
           </p>
