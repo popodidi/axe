@@ -224,6 +224,10 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
     let f = d.join("b.json");
     std::fs::write(&f, json!({"name": "b"}).to_string()).unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
+    // The owner's direct chat with each bot (no bot gets one by itself).
+    for b in ["a", "b"] {
+        srv.ok(&["chat", "new", "--with", b]);
+    }
     srv.ok(&["task", "add", "--title", "Ship refs", "--owner", "bot:a"]);
     let f = d.join("grow.json");
     std::fs::write(
@@ -277,7 +281,7 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
         axe::remote::epoch(),
     )
     .unwrap();
-    // Each bot got its direct chat with the owner; a's carries a file.
+    // Each bot's direct chat with the owner; a's carries a file.
     let chat_of = |bot: &str| -> i64 {
         conn.query_row(
             "SELECT chat_id FROM chat_members WHERE principal=?1",
