@@ -2168,7 +2168,8 @@ impl Gateway {
 
     /// A press on a `/cost` reply's button ([`COST_BUTTON`]): the reply is
     /// edited in place to that breakdown, or back to the daily bars, with
-    /// no bot wake. False when the message is not a `/cost` reply.
+    /// no bot wake; Done ([`DONE_BUTTON`]) removes the keyboard. False when
+    /// the message is not a `/cost` reply.
     fn cost_press(
         &self,
         b: &TgBot,
@@ -2178,14 +2179,21 @@ impl Gateway {
         data: &str,
         query: Option<&str>,
     ) -> Result<bool> {
-        let Some(split) = data.strip_prefix(COST_BUTTON) else {
+        let split = data.strip_prefix(COST_BUTTON);
+        if split.is_none() && data != DONE_BUTTON {
             return Ok(false);
-        };
+        }
         let Some(m) = store.message_at(&b.name(), chat, tg_msg)? else {
             return Ok(false);
         };
         let Some(bot) = m.flags["cost"].as_str() else {
             return Ok(false);
+        };
+        // Done, as on a `/runtimes` screen: the keyboard goes, nothing is sent.
+        let Some(split) = split else {
+            self.clear_buttons(b, chat, tg_msg);
+            self.toast_quiet(b, query);
+            return Ok(true);
         };
         let arg = match split {
             "" => bot.to_string(),
@@ -4586,8 +4594,8 @@ fn keyboard(buttons: &[(String, String)], rows: &[usize]) -> Value {
 
 /// The keyboard under a `/cost` reply for `arg` (`owner_views::cost_arg`):
 /// one row with ‹ Total (when a breakdown is shown) and a button per other
-/// breakdown ([`owner_views::cost_buttons`]). No web button (owner msg
-/// #5756).
+/// breakdown ([`owner_views::cost_buttons`]), then Done on its own row, as
+/// on `/runtimes` (owner msg #9364). No web button (owner msg #5756).
 fn cost_keyboard(arg: &str) -> Value {
     let split = crate::owner_views::cost_arg(arg).ok().and_then(|(_, s)| s);
     let mut row = Vec::new();
@@ -4597,7 +4605,8 @@ fn cost_keyboard(arg: &str) -> Value {
     for (key, label) in crate::owner_views::cost_buttons(arg) {
         row.push(json!({"text": label, "callback_data": format!("{COST_BUTTON}{key}")}));
     }
-    json!({ "inline_keyboard": [row] })
+    let done = json!({"text": "Done", "callback_data": DONE_BUTTON});
+    json!({ "inline_keyboard": [row, [done]] })
 }
 
 fn button_label(flags: &Value, data: &str) -> String {

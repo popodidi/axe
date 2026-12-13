@@ -135,10 +135,11 @@ bot's Telegram `/cost` (last 7 days) total every bot run and task run. Their
 split by bot counts each run once, under one bot: a bot's own runs plus the
 runs of tasks it owns (`--owner bot:<name>`), everything else under `no bot`
 (`usage::owner_bot`). Telegram `/cost` is short: one headline line (total,
-runs, how many have unknown usage) and a bar per day. Its Bot, Label, Model
-and Runtime buttons edit the reply in place to that one breakdown (the top 5
-and the rest as one "others" line; Label, whose rows overlap, only counts
-the rest), and ‹ Total goes back; the server answers
+and how many runs have unknown usage) and a bar per day, with no run
+counts. Its Bot, Label, Model and Runtime buttons edit the reply in place to
+that one breakdown (the top 5 and the rest as one "others" line; Label,
+whose rows overlap, only counts the rest), ‹ Total goes back, and Done (on
+every screen) removes the buttons and sends nothing; the server answers
 the presses, with no bot wake. It has no web link or button. Runs with
 unknown usage are counted, never shown as $0.
 `/cost <bot>` is that bot's own runs only, with the same buttons but Bot.

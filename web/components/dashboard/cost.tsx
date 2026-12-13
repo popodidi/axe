@@ -87,7 +87,6 @@ function Breakdown({ group, stats }: { group: CostGroup; stats: CostStats }) {
             <Th>Group</Th>
             <Th numeric>Est. cost</Th>
             <Th numeric>Share</Th>
-            <Th numeric>Runs</Th>
             <Th numeric>Unknown</Th>
           </tr>
         </thead>
@@ -97,7 +96,6 @@ function Breakdown({ group, stats }: { group: CostGroup; stats: CostStats }) {
               <Td primary>{r.key}</Td>
               <Td numeric>{usd(r.cost)}</Td>
               <Td numeric>{share(r.cost, stats.total.cost)}</Td>
-              <Td numeric>{r.runs}</Td>
               <Td numeric>{r.unknown_runs}</Td>
             </tr>
           ))}

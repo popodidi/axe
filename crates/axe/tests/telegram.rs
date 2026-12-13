@@ -7200,10 +7200,12 @@ fn no_portal_links_without_a_domain() {
 
 /// `/cost` replies with the total and daily bars and a button per
 /// breakdown; a press edits that reply in place to the breakdown (with
-/// ‹ Total back), answered by the server with no bot wake. No web button
-/// or link (owner msg #5756).
+/// ‹ Total back), answered by the server with no bot wake. Every screen
+/// has Done on its own row, which takes the keyboard away in place and
+/// sends nothing (owner msg #9364). No run counts (owner msg #9367), no
+/// web button or link (owner msg #5756).
 #[test]
-fn cost_buttons_edit_the_reply_in_place_with_no_web_button() {
+fn cost_buttons_edit_the_reply_in_place_and_done_clears_them() {
     let cb = |label: &str, data: &str| json!({"text": label, "callback_data": data});
     let (bot, label, model, runtime, total) = (
         cb("Bot", "cost:owner"),
@@ -7212,6 +7214,15 @@ fn cost_buttons_edit_the_reply_in_place_with_no_web_button() {
         cb("Runtime", "cost:agent"),
         cb("‹ Total", "cost:"),
     );
+    let done = json!([cb("Done", "rtdone")]);
+    let cleared = |rig: &Rig, tg: i64| -> usize {
+        rig.stub
+            .calls("editMessageReplyMarkup")
+            .into_iter()
+            .filter(|c| c.params["message_id"] == tg)
+            .inspect(|c| assert_eq!(c.params["reply_markup"], json!({"inline_keyboard": []})))
+            .count()
+    };
     let last_out = |rig: &Rig| -> i64 {
         rig.db()
             .query_row(
@@ -7227,37 +7238,41 @@ fn cost_buttons_edit_the_reply_in_place_with_no_web_button() {
     rig.stub.push(text_msg(500, 600, OWNER, OWNER, "/cost"));
     wait_for("/cost reply", 20, || rig.sent_to(OWNER).len() == 1);
     let sent = rig.sent_to(OWNER).remove(0);
-    assert_eq!(
-        sent["text"],
-        "<b>axe cost, last 7 days: $0.00</b> · no runs"
-    );
+    assert_eq!(sent["text"], "<b>axe cost, last 7 days: $0.00</b>");
     assert!(
         !sent["text"].as_str().unwrap().contains("<a href"),
         "{sent}"
     );
     assert_eq!(
         sent["reply_markup"]["inline_keyboard"],
-        json!([[bot, label, model, runtime]])
+        json!([[bot, label, model, runtime], done])
     );
     let tg = last_out(&rig);
+    // Done on the overview.
+    rig.stub.push(press(501, tg, "rtdone"));
+    wait_for("overview done", 20, || cleared(&rig, tg) == 1);
     let edits = |rig: &Rig| rig.stub.calls("editMessageText").len();
     let presses = [
-        ("cost:label", json!([[total, bot, model, runtime]])),
-        ("cost:owner", json!([[total, label, model, runtime]])),
-        ("cost:model", json!([[total, bot, label, runtime]])),
-        ("cost:agent", json!([[total, bot, label, model]])),
-        ("cost:", json!([[bot, label, model, runtime]])),
+        ("cost:label", json!([[total, bot, model, runtime], done])),
+        ("cost:owner", json!([[total, label, model, runtime], done])),
+        ("cost:model", json!([[total, bot, label, runtime], done])),
+        ("cost:agent", json!([[total, bot, label, model], done])),
+        ("cost:", json!([[bot, label, model, runtime], done])),
     ];
     for (i, (data, kb)) in presses.iter().enumerate() {
-        rig.stub.push(press(501 + i as i64, tg, data));
+        rig.stub.push(press(510 + 2 * i as i64, tg, data));
         wait_for(data, 20, || edits(&rig) == i + 1);
         let e = last_edit(&rig, tg).unwrap();
         assert_eq!(e["reply_markup"]["inline_keyboard"], *kb, "{data}: {e}");
         assert_eq!(e["parse_mode"], "HTML");
-        assert_eq!(e["text"], "<b>axe cost, last 7 days: $0.00</b> · no runs");
+        assert_eq!(e["text"], "<b>axe cost, last 7 days: $0.00</b>");
+        // Done on this screen: the keyboard goes, the text stays.
+        rig.stub.push(press(511 + 2 * i as i64, tg, "rtdone"));
+        wait_for("done", 20, || cleared(&rig, tg) == i + 2);
+        assert_eq!(edits(&rig), i + 1, "Done edits no text");
     }
     wait_for("answers", 20, || {
-        rig.stub.calls("answerCallbackQuery").len() == presses.len()
+        rig.stub.calls("answerCallbackQuery").len() == 2 * presses.len() + 1
     });
     // Answered quietly; no toast, no wake, no inbound press.
     for a in rig.stub.calls("answerCallbackQuery") {
@@ -7283,8 +7298,8 @@ fn cost_buttons_edit_the_reply_in_place_with_no_web_button() {
     let e = last_edit(&rig, tg).unwrap();
     assert_eq!(
         e["text"],
-        "<b>axe cost, last 7 days: $0.00</b> · 1 run, 1 unknown cost\n\
-         <b>By runtime</b>\n<code>claude  ?  1 run, 1 unknown</code>"
+        "<b>axe cost, last 7 days: $0.00</b> · 1 unknown cost\n\
+         <b>By runtime</b>\n<code>claude  ?  1 unknown</code>"
     );
 
     // `/cost BOT` has no Bot breakdown, and no web button either.
@@ -7294,15 +7309,19 @@ fn cost_buttons_edit_the_reply_in_place_with_no_web_button() {
     let sent = rig.sent_to(OWNER).remove(0);
     assert_eq!(
         sent["reply_markup"]["inline_keyboard"],
-        json!([[label, model, runtime]])
+        json!([[label, model, runtime], done])
     );
     let tg = last_out(&rig);
     rig.stub.push(press(501, tg, "cost:model"));
     wait_for("model breakdown", 20, || edits(&rig) == 1);
     assert_eq!(
         last_edit(&rig, tg).unwrap()["reply_markup"]["inline_keyboard"],
-        json!([[total, label, runtime]])
+        json!([[total, label, runtime], done])
     );
+    rig.stub.push(press(502, tg, "rtdone"));
+    wait_for("bot view done", 20, || cleared(&rig, tg) == 1);
+    assert_eq!(rig.sent_to(OWNER).len(), 1, "Done sends nothing");
+    assert!(rig.message_wakes().is_empty());
 }
 
 #[test]

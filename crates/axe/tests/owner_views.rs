@@ -98,7 +98,7 @@ fn cost_sums_the_bots_runs_over_the_last_seven_days() {
     // Midday UTC, so the runs below stay on the days they are meant for.
     let now = now().div_euclid(DAY) * DAY + DAY / 2;
     let empty = owner_views::cost(&c, "a", now).unwrap();
-    assert_eq!(empty, "<b>bot a cost, last 7 days: $0.00</b> · no runs");
+    assert_eq!(empty, "<b>bot a cost, last 7 days: $0.00</b>");
 
     let today = now.div_euclid(DAY) * DAY;
     bot_run(&c, 1, 1, now - 60, Some(1.25));
@@ -121,20 +121,11 @@ fn cost_sums_the_bots_runs_over_the_last_seven_days() {
     // A bar per day, newest first, scaled to the costliest day: today's
     // $1.25 fills it, yesterday's $0.50 is 4 of 10 cells, a day without
     // spend is empty.
-    let mut want = "<b>bot a cost, last 7 days: $1.75</b> · 3 runs, 1 unknown cost".to_string();
-    want.push_str(&format!(
-        "\n<code>{} ▓▓▓▓▓▓▓▓▓▓  $1.25  2 runs</code>",
-        day(0)
-    ));
-    want.push_str(&format!(
-        "\n<code>{} ▓▓▓▓░░░░░░  $0.50  1 run</code>",
-        day(1)
-    ));
+    let mut want = "<b>bot a cost, last 7 days: $1.75</b> · 1 unknown cost".to_string();
+    want.push_str(&format!("\n<code>{} ▓▓▓▓▓▓▓▓▓▓  $1.25</code>", day(0)));
+    want.push_str(&format!("\n<code>{} ▓▓▓▓░░░░░░  $0.50</code>", day(1)));
     for n in 2..COST_DAYS {
-        want.push_str(&format!(
-            "\n<code>{} ░░░░░░░░░░  $0.00  0 runs</code>",
-            day(n)
-        ));
+        want.push_str(&format!("\n<code>{} ░░░░░░░░░░  $0.00</code>", day(n)));
     }
     assert_eq!(out, want);
     // The same figure the Cost view shows for that bot and range.
@@ -163,10 +154,7 @@ fn cost_bars_align_amounts_and_stay_empty_without_spend() {
     let out = owner_views::cost(&c, "a", now).unwrap();
     let bars: Vec<&str> = out.lines().filter(|l| l.starts_with("<code>")).collect();
     assert_eq!(bars.len(), COST_DAYS as usize, "{out}");
-    assert!(
-        bars[0].ends_with(" ░░░░░░░░░░  $0.00  1 run</code>"),
-        "{out}"
-    );
+    assert!(bars[0].ends_with(" ░░░░░░░░░░  $0.00</code>"), "{out}");
     assert!(bars.iter().all(|b| !b.contains('▓')), "{out}");
 
     // Amounts right-aligned to the widest; the costliest day fills its bar.
@@ -174,20 +162,11 @@ fn cost_bars_align_amounts_and_stay_empty_without_spend() {
     bot_run(&c, 3, 1, today - DAY + 60, Some(3.0));
     let out = owner_views::cost(&c, "a", now).unwrap();
     let bars: Vec<&str> = out.lines().filter(|l| l.starts_with("<code>")).collect();
+    assert!(bars[0].ends_with(" ░░░░░░░░░░   $0.00</code>"), "{out}");
+    assert!(bars[1].ends_with(" ▓▓▓░░░░░░░   $3.00</code>"), "{out}");
+    assert!(bars[2].ends_with(" ▓▓▓▓▓▓▓▓▓▓  $12.00</code>"), "{out}");
     assert!(
-        bars[0].ends_with(" ░░░░░░░░░░   $0.00  1 run</code>"),
-        "{out}"
-    );
-    assert!(
-        bars[1].ends_with(" ▓▓▓░░░░░░░   $3.00  1 run</code>"),
-        "{out}"
-    );
-    assert!(
-        bars[2].ends_with(" ▓▓▓▓▓▓▓▓▓▓  $12.00  1 run</code>"),
-        "{out}"
-    );
-    assert!(
-        out.starts_with("<b>bot a cost, last 7 days: $15.00</b> · 3 runs, 1 unknown cost\n"),
+        out.starts_with("<b>bot a cost, last 7 days: $15.00</b> · 1 unknown cost\n"),
         "{out}"
     );
 }
@@ -719,7 +698,7 @@ fn cost_without_a_bot_is_the_whole_install_split_by_owner_bot() {
     let (_d, mut c) = setup();
     let now = now().div_euclid(DAY) * DAY + DAY / 2;
     let empty = owner_views::cost(&c, "", now).unwrap();
-    assert_eq!(empty, "<b>axe cost, last 7 days: $0.00</b> · no runs");
+    assert_eq!(empty, "<b>axe cost, last 7 days: $0.00</b>");
 
     // Bot a's own run, a run of a task bot a owns, a run of a task nobody
     // owns (unknown usage), and bot b's run.
@@ -741,7 +720,7 @@ fn cost_without_a_bot_is_the_whole_install_split_by_owner_bot() {
 
     // The default: the one-line headline and the daily bars, no splits.
     let out = owner_views::cost(&c, "", now).unwrap();
-    let head = "<b>axe cost, last 7 days: $7.50</b> · 5 runs, 1 unknown cost";
+    let head = "<b>axe cost, last 7 days: $7.50</b> · 1 unknown cost";
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], head);
     assert_eq!(lines.len(), 1 + COST_DAYS as usize, "{out}");
@@ -765,9 +744,9 @@ fn cost_without_a_bot_is_the_whole_install_split_by_owner_bot() {
     assert_eq!(
         section("owner", "By bot (its runs and the tasks it owns)"),
         [
-            "<code>b       $4.00  1 run</code>",
-            "<code>a       $3.00  2 runs</code>",
-            "<code>no bot  $0.50  2 runs, 1 unknown</code>",
+            "<code>b       $4.00</code>",
+            "<code>a       $3.00</code>",
+            "<code>no bot  $0.50  1 unknown</code>",
         ]
     );
     // By label: each task run under its task's labels (the project counts).
@@ -776,41 +755,38 @@ fn cost_without_a_bot_is_the_whole_install_split_by_owner_bot() {
             "label",
             "By label (a task counts under each of its labels: rows overlap)"
         ),
-        [
-            "<code>p  $3.00  2 runs</code>",
-            "<code>q  $4.50  3 runs, 1 unknown</code>",
-        ]
-        .iter()
-        .rev()
-        .map(|s| s.to_string())
-        .collect::<Vec<_>>()
+        ["<code>p  $3.00</code>", "<code>q  $4.50  1 unknown</code>",]
+            .iter()
+            .rev()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
     );
     // Unknown usage is a count, never $0.
     assert_eq!(
         section("model", "By model"),
         [
-            "<code>m        $7.50  4 runs</code>",
-            "<code>unknown      ?  1 run, 1 unknown</code>"
+            "<code>m        $7.50</code>",
+            "<code>unknown      ?  1 unknown</code>"
         ]
     );
     assert_eq!(
         section("agent", "By runtime"),
         [
-            "<code>claude  $6.00  2 runs</code>",
-            "<code>codex   $1.50  3 runs, 1 unknown</code>",
+            "<code>claude  $6.00</code>",
+            "<code>codex   $1.50  1 unknown</code>",
         ]
     );
     // The single-bot view has the same short shape: bot a's own runs;
     // its breakdowns are its own runs too, but never by bot.
     let one = owner_views::cost(&c, "a", now).unwrap();
     assert!(
-        one.starts_with("<b>bot a cost, last 7 days: $2.00</b> · 1 run\n<code>"),
+        one.starts_with("<b>bot a cost, last 7 days: $2.00</b>\n<code>"),
         "{one}"
     );
     assert!(!one.contains("By "), "{one}");
     assert_eq!(
         owner_views::cost(&c, "by=model a", now).unwrap(),
-        "<b>bot a cost, last 7 days: $2.00</b> · 1 run\n<b>By model</b>\n<code>m  $2.00  1 run</code>"
+        "<b>bot a cost, last 7 days: $2.00</b>\n<b>By model</b>\n<code>m  $2.00</code>"
     );
     assert!(owner_views::cost(&c, "a by=owner", now).is_err());
     assert!(owner_views::cost(&c, "by=nope", now).is_err());
@@ -844,20 +820,20 @@ fn cost_breakdown_folds_past_the_top_five_into_others() {
     };
     let six = rows(6, "owner");
     assert_eq!(six.len(), 6, "{six:?}");
-    assert_eq!(six[5], "<code>p5   $5.00  1 run</code>");
+    assert_eq!(six[5], "<code>p5   $5.00</code>");
     let eight = rows(8, "owner");
     assert_eq!(
         eight[4..],
         [
-            "<code>p4         $6.00  1 run</code>",
-            "<code>3 others  $12.00  3 runs</code>",
+            "<code>p4         $6.00</code>",
+            "<code>3 others  $12.00</code>",
         ]
     );
     assert_eq!(eight.len(), 6);
     let labels = rows(8, "label");
     assert_eq!(
         labels[4..],
-        ["<code>p4   $6.00  1 run</code>", "<code>+3 more</code>"]
+        ["<code>p4   $6.00</code>", "<code>+3 more</code>"]
     );
 }
 
