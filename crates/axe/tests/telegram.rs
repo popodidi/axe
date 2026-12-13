@@ -7103,7 +7103,7 @@ fn read_only_views_reply_without_waking_the_bot() {
     let sent = rig.sent_to(OWNER);
     let text = |i: usize| sent[i]["text"].as_str().unwrap().to_string();
     assert!(
-        text(0) == "<b>axe cost, last 7 days: $0.00</b> · no runs",
+        text(0) == "<b>axe cost, last 7 days: $0.00</b>",
         "{}",
         text(0)
     );
