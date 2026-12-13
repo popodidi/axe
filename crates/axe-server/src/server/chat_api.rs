@@ -1,6 +1,7 @@
 //! The `axe_chat` REST API (store doc harvis/docs/decisions/axe-chat-channel.md
 //! §7.4): `/api/chats`, `/api/chats/{id}`, `/api/chats/{id}/messages`,
-//! `/api/chats/{id}/read` and `/api/chats/{id}/members`. Served only with
+//! `/api/chats/{id}/read`, `/api/chats/{id}/members` and `/api/chats/pair`
+//! (the caller's chat with one bot, created on first use). Served only with
 //! `[experimental] axe_chat = true`; off, every one answers 404 as an
 //! unknown route would. Storage and every check are `messaging.rs`; this
 //! module maps the credential to a chat principal and the body to an action.
@@ -87,6 +88,12 @@ struct ReadBody {
     seq: i64,
 }
 
+/// `POST /api/chats/pair`: the caller's chat with bot `with`.
+#[derive(Deserialize)]
+struct PairBody {
+    with: String,
+}
+
 #[derive(Deserialize)]
 struct MemberBody {
     member: String,
@@ -123,6 +130,14 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
             ok(
                 201,
                 &messaging::create(&mut st.conn(), &sink, &who, &n, now)?,
+            )
+        }
+        ("POST", ["api", "chats", "pair"]) => {
+            let (b, actor): (PairBody, _) = body(req)?;
+            let who = principal(st, req, actor.as_deref())?;
+            ok(
+                200,
+                &messaging::pair(&mut st.conn(), &sink, &who, &b.with, now)?,
             )
         }
         ("GET", ["api", "chats", c]) => {

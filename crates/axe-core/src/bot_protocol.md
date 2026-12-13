@@ -8,8 +8,9 @@ nest) are kept only when every named fact holds for the bot (`!FACT`: when
 it does not; `bot::protocol`): `control_plane` (the server has a portal domain),
 `telegram` (the bot has an active Telegram channel), `tg_here` (it has, and
 the run answers on Telegram rather than in an `axe_chat` chat), `retro`
-(retro on and Telegram), `tunnels` and `voice_fix` (the node runs
-`[experimental] voice_fix`). The `axe_chat` block is synthesized per run
+(retro on and Telegram), `tunnels`, `voice_fix` (the node runs
+`[experimental] voice_fix`) and `axe_chat` (the server runs `[experimental]
+axe_chat`). The `axe_chat` block is synthesized per run
 after this file (`bot::messaging_section`). -->
 
 ## Runs and wakes
@@ -196,7 +197,12 @@ after this file (`bot::messaging_section`). -->
 - You change only your own work: the tasks, goals, routines, services and
   tunnels you own (and, in a task run, its task's owner's). To get another
   bot's work done or changed (a new task, a note, a state change), ask that
+<!-- if !axe_chat -->
   bot (`axe bot wake <bot> "<request>"`, or a chat you share); it decides
+<!-- end -->
+<!-- if axe_chat -->
+  bot in chat (`axe chat send <bot> '<request>'`); it decides
+<!-- end -->
   and changes its own work. Never file work `--owner bot:<other>` or note on
   another bot's task: the server refuses it. Work the owner holds is the
   owner's: ask.

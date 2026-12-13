@@ -538,7 +538,6 @@ fn setup_view(st: &State) -> Result<crate::setup::Setup> {
             .into_iter()
             .map(|c| (c.bot, c.state, c.username, c.last_error))
             .collect(),
-        axe_chat: st.cfg.experimental.axe_chat,
     };
     Ok(crate::setup::readiness(&inputs, st.setup.list()))
 }
@@ -2104,7 +2103,16 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         return Ok(w.flush()?);
     }
     let read = req.method == "GET";
-    match gate(st, req) {
+    let gated = gate(st, req);
+    // With axe_chat on, a wake naming another bot is refused with the
+    // chat hint, before (and instead of) any permission denial.
+    if !matches!(gated, access::Gate::Unauthorized) {
+        if let Some(r) = access::wake_gate(st, req) {
+            observe(r.status);
+            return Ok(write_response(w, &r, None)?);
+        }
+    }
+    match gated {
         access::Gate::Ok => {}
         access::Gate::Forbidden(d) => {
             observe(403);
@@ -5684,19 +5692,13 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             )?;
             let actor = writer(st, req, b.who);
             let node = b.node.as_deref().unwrap_or(node_bind::DEFAULT);
-            let mut created = bot::create_on(&mut st.conn(), &actor, &b.bot, node, now)?;
+            let created = bot::create_on(&mut st.conn(), &actor, &b.bot, node, now)?;
             // Bots reach each other by default (store doc
             // harvis/docs/decisions/axe-principal-isolation.md §3.1): a
             // per-bot binding, so `--owner-only` or a later `axe bot access
             // deny <bot> local_bots` still locks one bot down.
             if !b.owner_only {
                 access::open_to_local_bots(st, req, &created.name, now)?;
-            }
-            // With axe_chat on, every new bot starts with a direct chat with
-            // the owner, its home context (§9).
-            if st.cfg.experimental.axe_chat {
-                crate::messaging::seed_direct(&mut st.conn(), &st.chat_sink(), &created.name, now)?;
-                created = bot::get(&st.conn(), &created.name)?;
             }
             ok(201, &created)
         }

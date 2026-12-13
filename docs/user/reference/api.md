@@ -238,7 +238,11 @@ the bot it moved with a fresh session and workspace.
 
 With `[experimental] axe_chat` on, `/api/chats` and its sub-routes serve
 [axe_chat](../guides/axe-chat.md) (`chat.member`: each call is checked
-against the chat's members); off, they answer 404. `GET /api/refs?ids=`
+against the chat's members); off, they answer 404. On, a bot's or task
+run's `POST /api/bots/<name>/wakes` for any bot but its own (a task run: its
+task's owner bot) answers 403 with the `axe chat send <name>` hint and an
+`iam_events` `deny` row, before any permission check
+([Asking another bot](../guides/axe-chat.md#asking-another-bot)). `GET /api/refs?ids=`
 resolves typed refs in one batch whatever the flag
 ([Refs](../guides/axe-chat.md#refs)).
 

@@ -27,19 +27,36 @@ route answers 404, `axe chat` prints how to turn it on, new bots get no
 chat and bot runs get no `axe_chat` instructions; the tables stay empty, so
 turning it on or off needs no migration.
 
-On, every new bot starts with a direct chat with you, which becomes its home
-context, and the setup checklist's channel step is done once a bot exists
-(Telegram becomes optional).
+On, chats are how bots talk to each other (store doc
+harvis/docs/decisions/axe-chat-model.md). Telegram stays your channel: a
+new bot gets no chat of its own, its home context stays Telegram, and the
+setup checklist's channel step still needs Telegram. A bot cannot wake
+another bot any more: `axe bot wake <other>` (`POST /api/bots/<other>/wakes`
+from a bot) is refused (403) with the way to ask instead, `axe chat send
+<other> '<request>'`. A bot still wakes itself in any of its contexts, a task
+run wakes only the bot that owns its task, and you wake any bot. Off, wakes
+work as before.
+
+## Asking another bot
+
+`axe chat send <bot> 'text'` (or `bot:<bot>`) posts in your chat with that
+bot, created on first use (it needs `bot.reach` on it, as `axe bot add`
+grants every local bot); every later send, either way, lands in the same
+chat. You stay a member of a chat a bot opens and can read it. A bot's chat
+with one other bot wakes that bot on every message (`bot_wake = all`), and
+its answer wakes the asker there, in that chat's own context.
 
 ## Commands
 
 Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
-(`$AXE_BOT_CONTEXT`); elsewhere give it (`7`, `c7` or `axe_chat:7`).
+(`$AXE_BOT_CONTEXT`); elsewhere give it (`7`, `c7` or `axe_chat:7`). For
+`axe chat send`, a bot name in its place is your chat with that bot.
 
 | Command | What it does |
 |---|---|
 | `axe chat new --with bot:cos --title Release` | Start a chat: one other member is a direct chat, more a group (`--bot-wake all\|mention`) |
 | `axe chat send 7 'text'` | Send a message (`--reply-to ID`, `--file PATH` attaches a file, `--blob SHA`, `--buttons "Yes=yes,No=no"`, `--ref task:3089`, `--text-file F`) |
+| `axe chat send ops 'text'` | Send to your chat with bot `ops`, created on first use (how a bot asks another) |
 | `axe chat log 7 --after 812` | Read a chat, oldest first (`--before`, `--limit`, `--json`) |
 | `axe chat edit 7 812 'new text'` | Edit one of your messages (`--buttons`, `--clear-buttons`) |
 | `axe chat react 7 812 👍` / `axe chat rm 7 812` | React to a message; delete one of yours (its record is kept) |
@@ -51,8 +68,9 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 ## How bots wake
 
 A message wakes each bot member the chat's `bot_wake` policy names: `all`
-(default in direct chats) or `mention` (default in groups: `@name` or a
-reply to that bot's message). It never wakes its sender. Each chat is its
+(default in direct chats and in a bot's chat with one other bot) or
+`mention` (default in other groups: `@name` or a reply to that bot's
+message). It never wakes its sender. Each chat is its
 own context of the bot, `axe_chat:<chat>`, with its own session (see
 [Contexts](../primitives/bot.md#contexts)), so two chats with one bot are
 two separate conversations. Messages are batched like Telegram's (500 ms
@@ -81,8 +99,10 @@ allow`). Every bot in a chat must reach every other (they wake each other):
 creating a group or adding a member otherwise answers 403 with
 `missing_perm: bot.reach`, `principal` and `blocked_by` naming the pair, and
 the `axe bot access allow` that fixes it. Each bot run's instructions are built for its context: the full
-`axe chat` reference in a chat, Telegram's in a Telegram chat, and one line
-pointing at the other channel when the bot has it.
+`axe chat` reference in a chat (naming the bot it is with, when it is not
+you), Telegram's in a Telegram chat, and one line pointing at the other
+channel when the bot has it; every run learns to ask another bot with
+`axe chat send <bot>`.
 
 ## Refs
 
@@ -114,7 +134,9 @@ with `[experimental] axe_chat` off too.
 (`?after=<id>` is the sync cursor, `?before=`, `?limit=`),
 `GET/PATCH /api/chats/<id>/messages/<msg>` (`text`, `buttons`, `react`,
 `delete`), `POST /api/chats/<id>/read` (`seq`) and
-`GET/POST /api/chats/<id>/members`, `DELETE /api/chats/<id>/members/<principal>`.
+`GET/POST /api/chats/<id>/members`, `DELETE /api/chats/<id>/members/<principal>`,
+and `POST /api/chats/pair` (`with`: a bot) for the caller's chat with that
+bot, created on first use.
 Attachments are blobs uploaded first (`POST /api/blobs`); a message carries
 their `sha256`, `name`, `mime` and `size`. Routes are in
 `crates/axe-server/src/server/chat_api.rs`.

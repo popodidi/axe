@@ -711,10 +711,19 @@ pub fn create(
     all.push(who.to_string());
     check_mutual(&tx, &all)?;
     let kind = if others.len() == 1 { DIRECT } else { GROUP };
-    let wake = n
-        .bot_wake
-        .clone()
-        .unwrap_or_else(|| default_wake(kind).into());
+    // A bot's chat with one other bot is a group only because the owner is
+    // added to read it; it wakes the other bot on every message, as a
+    // direct chat would (store doc harvis/docs/decisions/axe-chat-model.md
+    // §4.6: `mention` would drop the ask).
+    let bots = all.iter().filter(|p| bot_name(p).is_some()).count();
+    let pair = !is_owner(who) && bots == 2 && all.len() == 3;
+    let wake = n.bot_wake.clone().unwrap_or_else(|| {
+        if pair {
+            WAKE_ALL.into()
+        } else {
+            default_wake(kind).into()
+        }
+    });
     check_wake(&wake)?;
     let title = n.title.clone().unwrap_or_else(|| {
         others
@@ -742,55 +751,60 @@ pub fn create(
     Ok(c)
 }
 
+/// The chat of `who` and bot `with` alone (the owner may read along): the
+/// oldest unarchived one, created on first use ([`create`]; a bot's pair
+/// chat wakes the other bot on every message). How a bot asks another:
+/// `axe chat send <bot>` (store doc harvis/docs/decisions/axe-chat-model.md
+/// §3, change 3). Creating it needs `bot.reach` on `with`.
+pub fn pair(
+    conn: &mut Connection,
+    sink: &dyn EventSink,
+    who: &str,
+    with: &str,
+    now: i64,
+) -> Result<Chat> {
+    let peer = member_principal(with);
+    if bot_name(&peer).is_none() {
+        bail!("{with:?} is not a bot: give a bot name (or bot:<name>)");
+    }
+    if peer == who {
+        bail!("that is you: a chat needs another bot");
+    }
+    crate::bot::get(conn, bot_name(&peer).unwrap_or_default())?;
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT c.id FROM chats c
+             JOIN chat_members a ON a.chat_id=c.id AND a.principal=?1 AND a.left_at IS NULL
+             JOIN chat_members b ON b.chat_id=c.id AND b.principal=?2 AND b.left_at IS NULL
+             WHERE c.archived_at IS NULL AND NOT EXISTS (
+               SELECT 1 FROM chat_members m WHERE m.chat_id=c.id AND m.left_at IS NULL
+                 AND m.principal NOT IN (?1, ?2, 'owner'))
+             ORDER BY c.id LIMIT 1",
+            params![who, peer],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match existing {
+        Some(id) => get(conn, who, id),
+        None => create(
+            conn,
+            sink,
+            who,
+            &NewChat {
+                title: None,
+                with: vec![peer],
+                bot_wake: None,
+            },
+            now,
+        ),
+    }
+}
+
 fn check_title(t: &str) -> Result<()> {
     if t.chars().count() > 200 || t.contains('\n') {
         bail!("title: one line, at most 200 characters");
     }
     Ok(())
-}
-
-/// Bot `name`'s first direct chat with the owner, created when it has none
-/// (bot creation with `axe_chat` on, §9); it becomes the bot's home context
-/// when it has none yet. Returns the chat id.
-pub fn seed_direct(
-    conn: &mut Connection,
-    sink: &dyn EventSink,
-    name: &str,
-    now: i64,
-) -> Result<i64> {
-    let principal = format!("bot:{name}");
-    let existing: Option<i64> = conn
-        .query_row(
-            "SELECT c.id FROM chats c
-             JOIN chat_members a ON a.chat_id=c.id AND a.principal=?1 AND a.left_at IS NULL
-             JOIN chat_members o ON o.chat_id=c.id AND o.principal='owner' AND o.left_at IS NULL
-             WHERE c.kind='direct' AND c.archived_at IS NULL ORDER BY c.id LIMIT 1",
-            [&principal],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let id = match existing {
-        Some(id) => id,
-        None => {
-            create(
-                conn,
-                sink,
-                iam::OWNER,
-                &NewChat {
-                    title: Some(name.to_string()),
-                    with: vec![principal],
-                    bot_wake: None,
-                },
-                now,
-            )?
-            .id
-        }
-    };
-    conn.execute(
-        "UPDATE bots SET home_context=?2 WHERE name=?1 AND home_context IS NULL",
-        params![name, context_key(id)],
-    )?;
-    Ok(id)
 }
 
 /// The chats `who` sees (the owner: all), newest activity first; `bot`
@@ -1613,6 +1627,17 @@ pub fn title(conn: &Connection, chat: i64) -> Result<Option<String>> {
     Ok(conn
         .query_row("SELECT title FROM chats WHERE id=?1", [chat], |r| r.get(0))
         .optional()?)
+}
+
+/// The other bots in chat `chat` (`bot:<name>`, active members but `me`).
+pub fn other_bots(conn: &Connection, chat: i64, me: &str) -> Result<Vec<String>> {
+    Ok(conn
+        .prepare(
+            "SELECT principal FROM chat_members WHERE chat_id=?1 AND left_at IS NULL
+             AND principal LIKE 'bot:%' AND principal != ?2 ORDER BY principal",
+        )?
+        .query_map(params![chat, me], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// After a bot rename: its memberships and messages follow it.

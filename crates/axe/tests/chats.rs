@@ -583,7 +583,7 @@ fn the_protocol_is_synthesized_per_context() {
     const TG: &str = "## Talking to the owner (Telegram)";
     const CHAT: &str = "## Talking to the owner (axe_chat)";
     const TO_TG: &str = "Other channel available: telegram (paired).";
-    const TO_CHAT: &str = "Other channel available: axe_chat.";
+    const TO_CHAT: &str = "Other channel available: axe_chat, for talk between bots";
     // Off: identical with or without a context, Telegram as before.
     let before = system(&facts(false, true, None));
     for ctx in [None, Some("telegram:42"), Some("background")] {
@@ -657,6 +657,16 @@ fn add_bot(srv: &Server, dir: &Path, name: &str) -> Value {
     add_bot_with(srv, dir, name, &[])
 }
 
+/// The owner's direct chat with bot `name` (`axe chat new`): its id. No
+/// bot gets one by itself (store doc harvis/docs/decisions/axe-chat-model.md
+/// §4.1, W2).
+fn owner_chat(srv: &Server, name: &str) -> i64 {
+    let made = srv.ok(&["chat", "new", "--with", name, "--title", name, "--json"]);
+    serde_json::from_str::<Value>(&made).unwrap()["id"]
+        .as_i64()
+        .unwrap()
+}
+
 /// `axe bot add` for `name` with `extra` arguments (`--owner-only`).
 fn add_bot_with(srv: &Server, dir: &Path, name: &str, extra: &[&str]) -> Value {
     let f = dir.join(format!("{name}.json"));
@@ -684,6 +694,7 @@ fn with_the_flag_off_nothing_changes() {
         ("POST", "/api/chats/1/read"),
         ("GET", "/api/chats/1/members"),
         ("POST", "/api/chats/1/members"),
+        ("POST", "/api/chats/pair"),
     ] {
         assert_eq!(status(&srv, m, p), 404, "{m} {p}");
     }
@@ -735,16 +746,15 @@ fn with_the_flag_off_nothing_changes() {
     assert_eq!(reg["server"]["axe_chat"], false, "{reg}");
 }
 
-/// Flag on: a new bot gets a direct chat with the owner as its home
-/// context, setup counts it as the channel, and `axe chat` works end to end
-/// through the API (new, send, log, edit, react, rm, file, show, members,
-/// set, archive, list).
+/// Flag on: a new bot gets no chat and no home context, setup still wants
+/// Telegram, and `axe chat` works end to end through the API (new, send,
+/// log, edit, react, rm, file, show, members, set, archive, list).
 #[test]
 fn with_the_flag_on_axe_chat_works_through_the_cli() {
     let dir = tempfile::tempdir().unwrap();
     let srv = start(dir.path(), CHAT_CONFIG);
     let b = add_bot(&srv, dir.path(), "b");
-    assert_eq!(b["home_context"], "axe_chat:1", "{b}");
+    assert!(b["home_context"].is_null(), "{b}");
     add_bot(&srv, dir.path(), "c");
     let setup = srv.get("/api/setup");
     let channel = setup["steps"]
@@ -754,7 +764,10 @@ fn with_the_flag_on_axe_chat_works_through_the_cli() {
         .find(|s| s["id"] == "channel")
         .unwrap()
         .clone();
-    assert_eq!(channel["state"], "done", "{channel}");
+    assert_eq!(channel["state"], "todo", "{channel}");
+    assert_eq!(srv.ok(&["chat", "list"]), "");
+    owner_chat(&srv, "b");
+    owner_chat(&srv, "c");
     let list = srv.ok(&["chat", "list"]);
     assert_eq!(list.lines().count(), 2, "{list}");
     assert!(list.contains("bot:b") && list.contains("direct"), "{list}");
@@ -977,11 +990,11 @@ fn two_axe_chat_threads_and_a_telegram_chat_run_at_once() {
     let f = dir.path().join("bot.json");
     std::fs::write(&f, json!({"name":"b","agent":"claude-1"}).to_string()).unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
+    let one = owner_chat(&srv, "b");
     let made = srv.ok(&["chat", "new", "--with", "b", "--title", "Release", "--json"]);
     let two: i64 = serde_json::from_str::<Value>(&made).unwrap()["id"]
         .as_i64()
         .unwrap();
-    let one = 1;
     {
         let mut conn = Connection::open(&srv.db).unwrap();
         conn.busy_timeout(Duration::from_secs(5)).unwrap();
@@ -1113,7 +1126,10 @@ fn two_axe_chat_threads_and_a_telegram_chat_run_at_once() {
     );
     let st = sys("telegram:42");
     assert!(st.contains("## Talking to the owner (Telegram)"), "{st}");
-    assert!(st.contains("Other channel available: axe_chat."), "{st}");
+    assert!(
+        st.contains("Other channel available: axe_chat, for talk"),
+        "{st}"
+    );
     assert!(!st.contains("## Talking to the owner (axe_chat)"), "{st}");
     // Three contexts, all idle again.
     let contexts: Value = srv.get("/api/bots/b/contexts");
@@ -1496,7 +1512,7 @@ fn the_chat_socket_catches_up_streams_and_resyncs() {
     let dir = tempfile::tempdir().unwrap();
     let srv = start(dir.path(), CHAT_CONFIG);
     add_bot(&srv, dir.path(), "a");
-    let chat = 1;
+    let chat = owner_chat(&srv, "a");
     let ids: Vec<i64> = (0..5)
         .map(|i| {
             say(&srv, chat, "owner", &format!("m{i}"), None)["id"]
@@ -1628,6 +1644,7 @@ fn bots_are_rate_limited_and_retries_are_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let srv = start(dir.path(), CHAT_CONFIG);
     add_bot(&srv, dir.path(), "a");
+    assert_eq!(owner_chat(&srv, "a"), 1);
     let body = json!({"actor": "bot:a", "text": "same", "idempotency_key": "k1"});
     let (s1, m1) = send(&srv, "POST", "/api/chats/1/messages", body.clone());
     let (s2, m2) = send(&srv, "POST", "/api/chats/1/messages", body);
@@ -1650,4 +1667,233 @@ fn bots_are_rate_limited_and_retries_are_idempotent() {
     }
     // The owner is never limited.
     say(&srv, 1, "owner", "still fine", None);
+}
+
+/// A request with `bearer` (and a JSON body for writes): status and body.
+fn call(srv: &Server, method: &str, path: &str, bearer: &str, body: Value) -> (u16, Value) {
+    let r = ureq::request(method, &format!("{}{path}", srv.url))
+        .set("Authorization", &format!("Bearer {bearer}"))
+        .send_json(body);
+    match r {
+        Ok(r) => (r.status(), r.into_json().unwrap_or(Value::Null)),
+        Err(ureq::Error::Status(c, r)) => (c, r.into_json().unwrap_or(Value::Null)),
+        Err(e) => panic!("{method} {path}: {e}"),
+    }
+}
+
+/// A live run of bot `name` and its run token.
+fn run_token(c: &Connection, name: &str) -> String {
+    let id: i64 = c
+        .query_row("SELECT id FROM bots WHERE name=?1", [name], |r| r.get(0))
+        .unwrap();
+    c.execute(
+        "INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
+         VALUES(?1,'x','fresh','c','d','g','2026-12-13T00:00:00Z')",
+        [id],
+    )
+    .unwrap();
+    axe::iam::mint_run(c, c.last_insert_rowid(), None, axe::remote::epoch()).unwrap()
+}
+
+/// `axe chat send` as bot `name` with its run token: stdout.
+fn send_as(srv: &Server, name: &str, token: &str, args: &[&str]) -> String {
+    let mut all = vec!["chat", "send"];
+    all.extend_from_slice(args);
+    let o = srv
+        .cli(&all)
+        .env("AXE_TOKEN", token)
+        .env("AXE_ACTOR", format!("bot:{name}"))
+        .env("AXE_BOT", name)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{all:?}: {o:?}");
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+/// Chat model step 1 (store doc harvis/docs/decisions/axe-chat-model.md
+/// §3 changes 1-4, §4.1 W1-W3), flag on: a new bot gets no seeded chat
+/// and setup still wants Telegram; a bot (or a task run of another bot)
+/// waking another bot is refused with the `axe chat send` hint and queues
+/// nothing, whatever its bindings; self-wakes, a task run waking its owner
+/// bot and the owner's wakes still work; `axe chat send <bot>` creates the
+/// pair chat once (the owner stays a member), wakes the asked bot in it on
+/// every message and the answer comes back to the asker there.
+#[test]
+fn with_the_flag_on_bots_ask_each_other_in_chat_and_never_wake_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), CHAT_CONFIG);
+    let a = add_bot(&srv, dir.path(), "a");
+    add_bot(&srv, dir.path(), "b");
+    // W2: no owner chat seeded as home; W3: a bot alone is no channel.
+    assert!(a["home_context"].is_null(), "{a}");
+    let c = Connection::open(&srv.db).unwrap();
+    let chats = || -> i64 {
+        c.query_row("SELECT COUNT(*) FROM chats", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(chats(), 0);
+    let setup = srv.get("/api/setup");
+    let channel = setup["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "channel")
+        .unwrap()
+        .clone();
+    assert_eq!(channel["state"], "todo", "{channel}");
+    c.execute("DELETE FROM bot_wakes", []).unwrap();
+    let wakes = |name: &str| -> i64 {
+        c.query_row(
+            "SELECT COUNT(*) FROM bot_wakes w JOIN bots b ON b.id=w.bot_id
+             WHERE b.name=?1 AND w.kind='wake'",
+            [name],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let ta = run_token(&c, "a");
+    let tb = run_token(&c, "b");
+    let wake = json!({"now": true, "note": "please"});
+
+    // b may reach a (`bot add` opened it to local bots), yet may not wake it.
+    let (s, v) = call(&srv, "POST", "/api/bots/a/wakes", &tb, wake.clone());
+    assert_eq!(s, 403, "{v}");
+    let err = v["error"].as_str().unwrap();
+    assert!(
+        err.contains("bots cannot wake other bots") && err.contains("axe chat send a"),
+        "{v}"
+    );
+    assert_eq!(wakes("a"), 0);
+    // So with no binding at all: the same hint, not a permission denial.
+    srv.ok(&["bot", "access", "deny", "a", "local_bots"]);
+    let (s, v) = call(&srv, "POST", "/api/bots/a/wakes", &tb, wake.clone());
+    assert_eq!(s, 403, "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("axe chat send a"),
+        "{v}"
+    );
+    assert!(v.get("missing_perm").is_none(), "{v}");
+    srv.ok(&["bot", "access", "allow", "a", "local_bots"]);
+    // The CLI says the same; the legacy token naming bot:b too.
+    let o = srv
+        .cli(&["bot", "wake", "a", "--now", "--note", "x"])
+        .env("AXE_TOKEN", &tb)
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("axe chat send a"), "{err}");
+    let body = json!({"now": true, "note": "x", "actor": "bot:b"});
+    assert_eq!(call(&srv, "POST", "/api/bots/a/wakes", TOKEN, body).0, 403);
+    // Self-wakes and the owner's wakes are as before.
+    assert_eq!(
+        call(&srv, "POST", "/api/bots/b/wakes", &tb, wake.clone()).0,
+        201
+    );
+    assert_eq!(
+        call(&srv, "POST", "/api/bots/a/wakes", TOKEN, wake.clone()).0,
+        201
+    );
+    srv.ok(&["bot", "wake", "a", "--now", "--note", "owner"]);
+    assert_eq!(wakes("a"), 2);
+    // A task run wakes its task's owner bot, no other.
+    srv.ok(&["task", "add", "--title", "for b", "--owner", "bot:b"]);
+    c.execute(
+        "INSERT INTO runs(task_id, agent, mode, claim, started_at, log_path)
+         VALUES(1,'x','fresh','c','2026-12-13T00:00:00Z','/dev/null')",
+        [],
+    )
+    .unwrap();
+    let tt = axe::iam::mint_run(&c, c.last_insert_rowid(), Some(1), axe::remote::epoch()).unwrap();
+    assert_eq!(
+        call(&srv, "POST", "/api/bots/b/wakes", &tt, wake.clone()).0,
+        201
+    );
+    let (s, v) = call(&srv, "POST", "/api/bots/a/wakes", &tt, wake.clone());
+    assert_eq!(s, 403, "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("a task run wakes only the bot that owns"),
+        "{v}"
+    );
+    assert_eq!(wakes("a"), 2);
+    let denies: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM iam_events WHERE kind='deny' AND target='bot:a'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(denies, 5);
+
+    // b asks a in chat: the pair chat is made on first use, the owner stays
+    // a member, and a is woken there.
+    c.execute("DELETE FROM bot_wakes", []).unwrap();
+    let sent = send_as(&srv, "b", &tb, &["a", "status of the release?"]);
+    assert!(sent.starts_with("sent #"), "{sent}");
+    assert_eq!(chats(), 1);
+    let chat: Value = serde_json::from_str(&srv.ok(&["chat", "show", "1", "--json"])).unwrap();
+    let mut members: Vec<&str> = chat["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["principal"].as_str().unwrap())
+        .collect();
+    members.sort_unstable();
+    assert_eq!(members, ["bot:a", "bot:b", "owner"], "{chat}");
+    assert_eq!(chat["policy"]["bot_wake"], "all", "{chat}");
+    assert_eq!(queued(&c, "a"), [("axe_chat:1".to_string(), 1)]);
+    // Asking again, and a's answer by name, stay in that one chat.
+    send_as(&srv, "b", &tb, &["bot:a", "and the deploy?"]);
+    send_as(&srv, "a", &ta, &["b", "both green"]);
+    assert_eq!(chats(), 1);
+    assert_eq!(queued(&c, "a"), [("axe_chat:1".to_string(), 2)]);
+    assert_eq!(queued(&c, "b"), [("axe_chat:1".to_string(), 1)]);
+    // A bot cannot open a chat with itself or with nobody.
+    let (s, _) = call(&srv, "POST", "/api/chats/pair", &tb, json!({"with": "b"}));
+    assert_eq!(s, 400);
+    let (s, _) = call(
+        &srv,
+        "POST",
+        "/api/chats/pair",
+        &tb,
+        json!({"with": "nope"}),
+    );
+    assert_ne!(s, 200);
+}
+
+/// W4: with `axe_chat` on, a run in a chat with another bot is told who
+/// the chat is with and how to ask a bot; no run is taught `axe bot wake
+/// <bot>`. Off, the protocol keeps today's line.
+#[test]
+fn the_protocol_teaches_chat_send_for_other_bots() {
+    let ask = "`axe chat send <bot> 'request'`";
+    let s = system(
+        &facts(true, true, None)
+            .in_context(Some("axe_chat:9"), Some("a, b"))
+            .with_chat_bots(&["bot:b".to_string()]),
+    );
+    assert!(s.contains("## Talking to bot:b (axe_chat)"), "{s}");
+    assert!(
+        s.contains("This chat is with bot:b, not the owner (the owner may read it)"),
+        "{s}"
+    );
+    assert!(s.contains(ask), "{s}");
+    assert!(!s.contains("## Talking to the owner (axe_chat)"), "{s}");
+    for ctx in ["telegram:42", "background", "axe_chat:9"] {
+        let s = system(&facts(true, true, None).in_context(Some(ctx), None));
+        assert!(s.contains(ask), "{ctx}: {s}");
+        assert!(
+            s.contains("`axe chat send <bot> '<request>'`"),
+            "{ctx}: {s}"
+        );
+        assert!(!s.contains("axe bot wake <bot>"), "{ctx}: {s}");
+    }
+    let s = system(&facts(true, true, None).in_context(Some("axe_chat:9"), None));
+    assert!(s.contains("This chat is with the owner."), "{s}");
+    let off = system(&facts(false, true, None));
+    assert!(off.contains("`axe bot wake <bot> \"<request>\"`"), "{off}");
+    assert!(!off.contains("axe chat"), "{off}");
 }

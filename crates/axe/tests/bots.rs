@@ -248,6 +248,7 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
         retro: false,
         context: None,
         chat_title: None,
+        chat_bots: Vec::new(),
         home_context: None,
         voice_fix: false,
     };

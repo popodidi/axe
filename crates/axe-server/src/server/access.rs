@@ -1281,6 +1281,123 @@ pub(super) fn security_gate(st: &State, req: &Request) -> Option<Response> {
     })
 }
 
+/// Who queues a wake, as far as the cross-bot rule cares ([`wake_gate`]).
+/// A task run is its task's owner bot's work (`iam::acts_as`).
+#[derive(Debug, PartialEq, Eq)]
+enum Waker {
+    /// The owner, the node or an operator: wakes any bot.
+    Anyone,
+    /// A bot (`bot:<name>`).
+    Bot(String),
+    /// A task run of a task this bot owns (`bot:<name>`).
+    Task(String),
+    /// A task run whose task no bot owns.
+    Agent,
+}
+
+/// The [`Waker`] of a wake request: a `tokens` credential's principal (a
+/// task run as its task's owner bot, `iam::acts_as`); on an open server or
+/// with the legacy token, the body's self-declared actor (a task run's
+/// session names its task); a browser session is the owner.
+fn waker(conn: &rusqlite::Connection, cred: &Cred, body: &serde_json::Value) -> Result<Waker> {
+    use rusqlite::OptionalExtension as _;
+    let principal = match cred {
+        Cred::Token { t, .. } => {
+            if t.principal == iam::AGENT {
+                return Ok(match iam::acts_as(conn, &t.ctx())? {
+                    Some(bot) => Waker::Task(bot),
+                    None => Waker::Agent,
+                });
+            }
+            t.principal.clone()
+        }
+        Cred::Open | Cred::Legacy => body["actor"].as_str().unwrap_or_default().to_string(),
+        Cred::Ops | Cred::None => return Ok(Waker::Anyone),
+    };
+    if principal.starts_with("bot:") {
+        return Ok(Waker::Bot(principal));
+    }
+    if principal != iam::AGENT {
+        return Ok(Waker::Anyone);
+    }
+    let session = body["session"].as_str().filter(|s| !s.is_empty());
+    let owner: Option<String> = match session {
+        Some(s) => conn
+            .query_row(
+                "SELECT t.owner FROM runs r JOIN tasks t ON t.id = r.task_id
+                 WHERE r.session_id = ?1 ORDER BY r.id DESC LIMIT 1",
+                [s],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten(),
+        None => None,
+    };
+    Ok(match owner.filter(|o| o.starts_with("bot:")) {
+        Some(bot) => Waker::Task(bot),
+        None => Waker::Agent,
+    })
+}
+
+/// Why `waker` may not wake bot `target` with `axe_chat` on (store doc
+/// harvis/docs/decisions/axe-chat-model.md §3, changes 1 and 4): a bot
+/// wakes only itself, a task run only its task's owner bot; bots ask each
+/// other in chat. `None`: allowed.
+fn wake_refusal(waker: &Waker, target: &str) -> Option<String> {
+    let ask = format!("ask it in chat: `axe chat send {target} '<request>'`");
+    match waker {
+        Waker::Anyone => None,
+        Waker::Bot(me) | Waker::Task(me) if me.strip_prefix("bot:") == Some(target) => None,
+        Waker::Bot(me) => Some(format!(
+            "{me} may not wake bot {target}: bots cannot wake other bots; {ask} \
+             (`axe bot wake` schedules only your own follow-ups)"
+        )),
+        Waker::Task(owner) => Some(format!(
+            "this task run may not wake bot {target}: a task run wakes only the bot that owns \
+             its task ({owner}); {ask}"
+        )),
+        Waker::Agent => Some(format!(
+            "this task run may not wake bot {target}: a task run wakes only the bot that owns \
+             its task, and no bot owns this one; {ask}"
+        )),
+    }
+}
+
+/// With `[experimental] axe_chat` on, refuses a wake naming another bot
+/// ([`wake_refusal`]): a plain 403 with the `axe chat send` hint, recorded
+/// as an `iam_events` `deny` and logged, with no owner alert. It runs before
+/// the route's permission check, so a caller without `bot.reach` learns the
+/// same thing. Off, wakes are as before.
+pub(super) fn wake_gate(st: &State, req: &Request) -> Option<Response> {
+    if !st.cfg.experimental.axe_chat || req.method != "POST" {
+        return None;
+    }
+    let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
+    let ["api", "bots", target, "wakes"] = path.as_slice() else {
+        return None;
+    };
+    let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+    let cred = &req.auth(st).cred;
+    let why = match super::reading(|| waker(&st.conn(), cred, &body)) {
+        Ok(w) => wake_refusal(&w, target)?,
+        Err(e) => format!("checking who wakes bot {target}: {e:#}"),
+    };
+    axe_core::info!("axe server: wake refused: {why}");
+    let by = req.auth(st).by();
+    let detail = json!({"method": req.method, "path": format!("/{}", req.path.join("/")),
+        "class": "cross_bot_wake"});
+    let now = crate::remote::epoch();
+    let target = format!("bot:{target}");
+    if let Err(e) = iam::record(&st.conn(), &by, "deny", &target, &detail, Some(&why), now) {
+        axe_core::warn!("axe server: wake deny: {e:#}");
+    }
+    let body = json!({"error": why, "blocked_by": target});
+    Some(Response {
+        status: 403,
+        body: serde_json::to_vec(&body).unwrap_or_default(),
+    })
+}
+
 /// The dispatcher id a node route names: the WebSocket link's `id`, an
 /// operation's `dispatcher`, the other node routes' `id`. `None`: not a
 /// node route, or one that names no node.

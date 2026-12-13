@@ -678,6 +678,7 @@ impl Dispatcher {
         // The messaging protocol is the run's context's (§6.2).
         let facts = bot::Facts::new(&server, b, c.telegram)
             .in_context(c.context.as_deref(), c.chat_title.as_deref())
+            .with_chat_bots(&c.chat_bots)
             .with_voice_fix(self.cfg.experimental.voice_fix);
         let system = bot::system_prompt(b, &facts, &crate::context::bot_prompt_parts(&attached))
             + &crate::context::prompt_section(&attached);

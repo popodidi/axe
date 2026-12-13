@@ -5036,9 +5036,10 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
 
 #[derive(Subcommand)]
 enum ChatCmd {
-    /// Send a message: `send [CHAT] TEXT` (CHAT defaults to the run's chat)
+    /// Send a message: `send [CHAT|BOT] TEXT` (default: the run's chat; a
+    /// bot name: your chat with that bot, created on first use)
     Send {
-        /// [CHAT] TEXT; with --text-file or only attachments, just [CHAT]
+        /// [CHAT|BOT] TEXT; with --text-file or only attachments, just [CHAT|BOT]
         #[arg(num_args = 0..=2)]
         args: Vec<String>,
         /// Message id to reply to
@@ -8682,7 +8683,16 @@ fn run_chat_inner(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                 && args.len() == 1
                 && context_chat().is_none();
             let need = usize::from(text_file.is_none() && !only_files);
-            let (chat, rest) = chat_and_rest(args, need)?;
+            // A first value that is no chat id names a bot: the caller's
+            // chat with it (`/api/chats/pair`, created on first use).
+            let (chat, rest) = match args.split_first() {
+                Some((first, rest)) if args.len() > need && chat_id(first).is_err() => {
+                    let v: Value = c.send("POST", "/api/chats/pair", json!({"with": first}))?;
+                    let id = v["id"].as_i64().context("the server sent no chat id")?;
+                    (id, rest.to_vec())
+                }
+                _ => chat_and_rest(args, need)?,
+            };
             let text = match text_file {
                 Some(f) => read_file(f)?,
                 None => rest.first().cloned().unwrap_or_default(),

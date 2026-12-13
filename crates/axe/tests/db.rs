@@ -1565,7 +1565,19 @@ fn migrates_v40_to_v41_axe_chat_and_reopens_after_downgrade() {
         .unwrap();
     assert_eq!(body, "keep me");
     let sink = axe::messaging::NoopSink;
-    let chat = axe::messaging::seed_direct(&mut c, &sink, "cos", 1_800_000_000).unwrap();
+    let chat = axe::messaging::create(
+        &mut c,
+        &sink,
+        "owner",
+        &axe::messaging::NewChat {
+            title: None,
+            with: vec!["cos".into()],
+            bot_wake: None,
+        },
+        1_800_000_000,
+    )
+    .unwrap()
+    .id;
     c.pragma_update(None, "user_version", 40).unwrap();
     drop(c);
     let c = db::open(&path).unwrap();

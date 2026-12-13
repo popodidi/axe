@@ -69,10 +69,6 @@ pub struct Inputs {
     pub bots: Vec<String>,
     /// Channels as `(bot, state, username, last_error)`.
     pub channels: Vec<(String, String, Option<String>, Option<String>)>,
-    /// `[experimental] axe_chat` is on: every bot has `axe_chat`, so the
-    /// channel step is done once a bot exists and Telegram is optional
-    /// (store doc harvis/docs/decisions/axe-chat-channel.md §9).
-    pub axe_chat: bool,
 }
 
 fn step(id: &str, state: &str, detail: String) -> Step {
@@ -214,12 +210,6 @@ pub fn readiness(inputs: &Inputs, dismissed: Vec<String>) -> Setup {
     } else if of(crate::channels::ACTIVE).next().is_some() {
         let names: Vec<String> = of(crate::channels::ACTIVE).map(at).collect();
         step("channel", DONE, names.join(", "))
-    } else if inputs.axe_chat && !inputs.bots.is_empty() {
-        step(
-            "channel",
-            DONE,
-            "axe_chat (Telegram optional: connect it to a bot)".into(),
-        )
     } else if inputs.bots.is_empty() {
         Step {
             needs: strs(&["bot"]),
@@ -480,20 +470,18 @@ mod tests {
         assert_eq!(state(&readiness(&i, vec![]), "runtime"), DONE);
     }
 
-    /// `[experimental] axe_chat`: a bot is a channel (its direct chat), so
-    /// the step is done once one exists; off, it stays as before.
+    /// A bot alone is no channel, `axe_chat` or not: Telegram stays the
+    /// owner's channel (store doc harvis/docs/decisions/axe-chat-model.md
+    /// §4.1, W3).
     #[test]
-    fn axe_chat_makes_the_channel_step_done_once_a_bot_exists() {
+    fn a_bot_without_telegram_leaves_the_channel_step_to_do() {
         let mut i = Inputs {
             node: online(),
             runtimes: vec![json!({"name":"claude-1","state":"ok","healthy":true})],
-            axe_chat: true,
             ..Inputs::default()
         };
         assert_eq!(state(&readiness(&i, vec![]), "channel"), BLOCKED);
         i.bots = vec!["cos".into()];
-        assert_eq!(state(&readiness(&i, vec![]), "channel"), DONE);
-        i.axe_chat = false;
         assert_eq!(state(&readiness(&i, vec![]), "channel"), TODO);
     }
 
@@ -507,7 +495,6 @@ mod tests {
                 ch("active", None),
                 ch("error", Some("token missing: replace token")),
             ],
-            axe_chat: false,
         };
         let s = readiness(&i, vec![]);
         assert_eq!(state(&s, "channel"), ATTENTION);
