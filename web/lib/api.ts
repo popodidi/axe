@@ -397,7 +397,8 @@ context?: string, };
 
 export type Goal = { id: number, name: string, state: string, 
 /**
- * Who owns it (`bot:<name>` or `human`): only the owner or the human
+ * Who owns it (`bot:<name>`; `human` on goals from before task 3390):
+ * only the owner or the human
  * changes its intent, state and budget; linked bots record progress.
  * Empty from servers before v42.
  */
@@ -462,7 +463,8 @@ export type GoalDetail = { tasks: Array<GoalTask>, trajectory: Array<GoalEvent>,
  */
 next_wake: string | null, id: number, name: string, state: string, 
 /**
- * Who owns it (`bot:<name>` or `human`): only the owner or the human
+ * Who owns it (`bot:<name>`; `human` on goals from before task 3390):
+ * only the owner or the human
  * changes its intent, state and budget; linked bots record progress.
  * Empty from servers before v42.
  */
@@ -534,7 +536,7 @@ labels?: Array<string>,
 command: string, 
 /**
  * Where it runs: absolute, or relative to its default folder (the
- * owning bot's run folder, else `<run_root>/service-<name>/`).
+ * owning bot's run folder).
  */
 cwd?: string, env?: { [key in string]: string }, 
 /**

@@ -85,7 +85,7 @@ test("the checklist is in Settings, and the hint shows on a fresh install until 
   await expect(hint(page)).toHaveCount(0);
   // A step's link goes to where it is set up: the runtime, in Settings.
   await openView(page, "Settings");
-  await panel.locator("[data-goal=tasks]").getByRole("button", { name: "Set up" }).click();
+  await panel.locator("[data-goal=tasks] [data-step=runtime]").getByRole("button", { name: "Set up" }).click();
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
   await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
   // A goal's link goes to where it starts.

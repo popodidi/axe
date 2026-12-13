@@ -831,7 +831,7 @@ pub(crate) fn declare_in(
     let old = find(tx, name)?;
     let mine = match &d.caller_bot {
         Some(b) => Some(b.clone()),
-        None => db::caller_bot(&tx, actor)?,
+        None => db::caller_bot(tx, actor)?,
     };
     let owner = match (&d.owner, &old) {
         (Some(o), _) => o.clone(),
@@ -854,10 +854,10 @@ pub(crate) fn declare_in(
                 ),
             }
         }
-        (None, None) => db::work_owner(&tx, actor, mine.as_deref())?,
+        (None, None) => db::work_owner(tx, actor, mine.as_deref())?,
     };
-    db::check_work_owner(&tx, &owner)?;
-    let b = bot::get(&tx, owner.trim_start_matches("bot:"))?;
+    db::check_work_owner(tx, &owner)?;
+    let b = bot::get(tx, owner.trim_start_matches("bot:"))?;
     let owner = Some(format!("bot:{}", b.name));
     let old_owner = old.as_ref().map(Service::owner);
     let moved = old_owner.as_ref().is_some_and(|o| *o != owner);
@@ -906,10 +906,10 @@ pub(crate) fn declare_in(
     // restarts the service for either and mints a fresh one. A label
     // change restarts nothing and keeps it.
     if old.as_ref().is_some_and(|o| o.spec != new || moved) {
-        crate::iam::revoke_service(&tx, name, remote_now())?;
+        crate::iam::revoke_service(tx, name, remote_now())?;
     }
     if old.is_none() || moved {
-        crate::subscription::default_service(&tx, actor, b.id, name)?;
+        crate::subscription::default_service(tx, actor, b.id, name)?;
     }
     let action = if old.is_some() { "update" } else { "add" };
     let body =
@@ -918,12 +918,12 @@ pub(crate) fn declare_in(
         "schedule":new.schedule,"tunnel":new.tunnel,"api_token":new.api_token,
         "tunnel_public":new.tunnel_public})
         .to_string();
-    bot::event(&tx, b.id, actor, "service", &body)?;
+    bot::event(tx, b.id, actor, "service", &body)?;
     // The bot it was taken from hears of it too.
     if let Some(prev) = old.as_ref().filter(|o| moved && !o.bot.is_empty()) {
-        let pb = bot::get(&tx, &prev.bot)?;
+        let pb = bot::get(tx, &prev.bot)?;
         let body = json!({"service":name,"action":"owner","owner":owner}).to_string();
-        bot::event(&tx, pb.id, actor, "service", &body)?;
+        bot::event(tx, pb.id, actor, "service", &body)?;
     }
     let old_labels = old.as_ref().map(|o| o.labels.clone()).unwrap_or_default();
     let labels = bot::relabel(&old_labels, &d.label, &d.unlabel)?;
@@ -933,14 +933,14 @@ pub(crate) fn declare_in(
             params![name, serde_json::to_string(&labels)?],
         )?;
         bot::event(
-            &tx,
+            tx,
             b.id,
             actor,
             "labels",
             &json!({"service":name,"change":bot::list_change(&old_labels, &labels)}).to_string(),
         )?;
     }
-    let s = find(&tx, name)?.expect("service just written");
+    let s = find(tx, name)?.expect("service just written");
     sync_tunnel(tx, actor, &s, tunnels, None)?;
     Ok(find(tx, name)?.expect("service just written"))
 }
