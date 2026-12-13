@@ -87,7 +87,7 @@ pub struct Scope {
 }
 
 impl Scope {
-    /// The scope of a caller with no bound key (the legacy token, tests):
+    /// The scope of a caller with no bound key (an open server, the owner, tests):
     /// the node its body names, audited only.
     pub fn unbound(dispatcher: &str) -> Scope {
         Scope {
@@ -176,8 +176,8 @@ pub fn key_node(conn: &Connection, token: i64) -> Result<Option<String>> {
 }
 
 /// Whether node `node` is enrolled: a live API key is bound to it, so only
-/// that key speaks for it (the legacy token and an open server no longer
-/// may, test 8 of the store doc's §5).
+/// that key speaks for it (an open server no longer may, test 8 of the
+/// store doc's §5).
 pub fn enrolled(conn: &Connection, node: &str, now: i64) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM tokens WHERE node=?1 AND kind='api_key'
@@ -467,7 +467,7 @@ fn view(conn: &Connection, name: &str, bots: &[crate::bot::Bot]) -> Result<Node>
 }
 
 /// Node `id` registered: enrolls a node first seen (one started before
-/// `axe node add`, or by the legacy token) as `active` and stamps when it
+/// `axe node add`, or on an open server) as `active` and stamps when it
 /// was seen. Refused for a removed node: its id is retired until `axe
 /// node add` enrolls it again.
 pub fn registered(tx: &Transaction, id: &str) -> Result<()> {

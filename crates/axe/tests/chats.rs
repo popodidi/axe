@@ -783,6 +783,7 @@ fn with_the_flag_on_axe_chat_works_through_the_cli() {
     let as_b = |args: &[&str]| {
         let o = srv
             .cli(args)
+            .env("AXE_TOKEN", common::key_for(&srv.db, "bot:b"))
             .env("AXE_ACTOR", "bot:b")
             .env("AXE_BOT", "b")
             .env("AXE_BOT_CONTEXT", format!("axe_chat:{gid}"))
@@ -828,6 +829,7 @@ fn with_the_flag_on_axe_chat_works_through_the_cli() {
     // b may not edit the owner's message; the owner may delete b's.
     let o = srv
         .cli(&["chat", "edit", &gid, &first.to_string(), "x"])
+        .env("AXE_TOKEN", common::key_for(&srv.db, "bot:b"))
         .env("AXE_ACTOR", "bot:b")
         .output()
         .unwrap();
@@ -852,6 +854,7 @@ fn with_the_flag_on_axe_chat_works_through_the_cli() {
     // A bot sees only its own chats.
     let o = srv
         .cli(&["chat", "list", "--json"])
+        .env("AXE_TOKEN", common::key_for(&srv.db, "bot:c"))
         .env("AXE_ACTOR", "bot:c")
         .output()
         .unwrap();
@@ -1142,8 +1145,13 @@ fn chat_socket(srv: &Server, query: &str) -> Result<Ws, (u16, String)> {
     let mut req = format!("ws://{host}/api/chat/ws?{query}")
         .into_client_request()
         .unwrap();
+    let who = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("as="))
+        .map(|a| a.replace("%3A", ":"));
+    let bearer = bearer_for(srv, who.as_deref());
     req.headers_mut()
-        .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
+        .insert("authorization", format!("Bearer {bearer}").parse().unwrap());
     match tungstenite::client(req, s) {
         Ok((ws, _)) => Ok(ws),
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => Err((
@@ -1204,9 +1212,19 @@ fn catch_up(ws: &mut Ws) -> (Vec<i64>, i64) {
 }
 
 /// POSTs `body` to `path` with the server's token: status and JSON body.
+/// The credential that writes as `actor`: the owner's key, else that
+/// principal's own (no credential takes a self-declared actor).
+fn bearer_for(srv: &Server, actor: Option<&str>) -> String {
+    match actor {
+        Some(a) if a.starts_with("bot:") || a == "agent" => common::key_for(&srv.db, a),
+        _ => TOKEN.to_string(),
+    }
+}
+
 fn send(srv: &Server, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let bearer = bearer_for(srv, body["actor"].as_str());
     let r = ureq::request(method, &format!("{}{path}", srv.url))
-        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .set("Authorization", &format!("Bearer {bearer}"))
         .send_json(body);
     match r {
         Ok(r) => (r.status(), r.into_json().unwrap_or(Value::Null)),
@@ -1321,6 +1339,7 @@ impl TapMkdir for std::path::PathBuf {
 /// message that woke it (`flags.woke`) with a reply to it, until `stop`.
 fn echo_bot(
     url: String,
+    key: String,
     chat: i64,
     name: &'static str,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1335,7 +1354,7 @@ fn echo_bot(
             .into_client_request()
             .unwrap();
         req.headers_mut()
-            .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
+            .insert("authorization", format!("Bearer {key}").parse().unwrap());
         let (mut ws, _) = tungstenite::client(req, s).unwrap();
         let me = format!("bot:{name}");
         let mut replies = 0;
@@ -1356,7 +1375,7 @@ fn echo_bot(
             // A new text each time (letters, not digits): no repetition.
             let text = format!("{name} heard {} {}", m["sender"], "z".repeat(n % 40 + 1));
             let r = ureq::post(&format!("{url}/api/chats/{chat}/messages"))
-                .set("Authorization", &format!("Bearer {TOKEN}"))
+                .set("Authorization", &format!("Bearer {key}"))
                 .send_json(json!({"actor": me, "text": text, "reply_to": m["id"]}));
             match r {
                 Ok(_) => replies += 1,
@@ -1408,7 +1427,10 @@ fn echo_bots_stop_at_the_guard_and_the_owner_still_gets_replies() {
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let bots: Vec<_> = ["a", "b"]
         .into_iter()
-        .map(|n| echo_bot(srv.url.clone(), gid, n, stop.clone()))
+        .map(|n| {
+            let key = common::key_for(&srv.db, &format!("bot:{n}"));
+            echo_bot(srv.url.clone(), key, gid, n, stop.clone())
+        })
         .collect();
     // The bots' sockets are up once a message reaches them: wait for the
     // subscriptions on the metric.
@@ -1637,7 +1659,10 @@ fn bots_are_rate_limited_and_retries_are_idempotent() {
         say(&srv, 1, "bot:a", &format!("n{i}"), None);
     }
     let r = ureq::post(&format!("{}/api/chats/1/messages", srv.url))
-        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .set(
+            "Authorization",
+            &format!("Bearer {}", bearer_for(&srv, Some("bot:a"))),
+        )
         .send_json(json!({"actor": "bot:a", "text": "one more"}));
     match r {
         Err(ureq::Error::Status(429, r)) => {

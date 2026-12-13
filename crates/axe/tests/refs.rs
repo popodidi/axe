@@ -389,11 +389,15 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
     }
 
     // Bot b may not see a's chat; it sees its own.
+    let b_key = common::key_for(&srv.db, "bot:b");
     let as_b = |ids: &str| -> Vec<Value> {
-        srv.get(&format!("/api/refs?ids={ids}&as=bot:b"))["refs"]
-            .as_array()
+        let v: Value = ureq::get(&format!("{}/api/refs?ids={ids}", srv.url))
+            .set("Authorization", &format!("Bearer {b_key}"))
+            .call()
             .unwrap()
-            .clone()
+            .into_json()
+            .unwrap();
+        v["refs"].as_array().unwrap().clone()
     };
     let l = as_b(&format!("chat:{ca},chat:{cb}"));
     assert_eq!(l[0]["found"], false, "{l:?}");

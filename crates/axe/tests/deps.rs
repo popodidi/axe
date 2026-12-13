@@ -616,7 +616,7 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     let b = id(srv.ok(&["task", "add", "--project", "fern", "--title", "B"]));
     let c = id(srv.ok(&[
         "--actor",
-        "ops",
+        "owner",
         "task",
         "add",
         "--project",
@@ -762,7 +762,7 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     let t = srv.get(&format!("/api/tasks/{c}"));
     assert_eq!(t["state"].as_str(), Some("blocked"));
     // No --owner: the creator follows it up.
-    assert_eq!(t["owner"], "human");
+    assert_eq!(t["owner"], "owner");
     assert_eq!(t["waiting_on"], serde_json::json!([]));
     // Only D is ready: the hold on C is never claimed.
     assert_eq!(id(srv.ok(&["task", "claim", "--by", "w4"])), d);
@@ -775,7 +775,7 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     // Explicitly resolve the hold; C is claimed exactly once.
     srv.ok(&[
         "--actor",
-        "ops",
+        "owner",
         "task",
         "set",
         &c.to_string(),
@@ -809,7 +809,7 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     // Edge edits through the CLI are audited; removal is idempotent.
     srv.ok(&[
         "--actor",
-        "ops",
+        "owner",
         "task",
         "deps",
         &d.to_string(),
@@ -828,12 +828,12 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     assert!(v["deps"]["blocked_by"].as_array().unwrap().is_empty());
     let log = srv.ok(&["task", "log", &d.to_string()]);
     assert!(
-        log.contains(&format!("ops dep_remove {a}: blocked_by #{a}")),
+        log.contains(&format!("owner dep_remove {a}: blocked_by #{a}")),
         "{log}"
     );
     let log = srv.ok(&["task", "log", &a.to_string()]);
     assert!(
-        log.contains(&format!("ops dep_add {c}: blocks #{c}")),
+        log.contains(&format!("owner dep_add {c}: blocks #{c}")),
         "{log}"
     );
     assert!(

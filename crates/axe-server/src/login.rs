@@ -116,7 +116,7 @@ button{{font:inherit;margin-top:.5rem;padding:.4rem 1rem}}.note{{color:#a33}}</s
 (it runs <code>axe web login-link</code>) and open it in this browser.</p>
 <form method="post" action="/login">
 <input type="hidden" name="next" value="{next}">
-<label for="token">Or sign in with the server token</label>
+<label for="token">Or sign in with an owner API key</label>
 <input id="token" name="token" type="password" autocomplete="off" required>
 <button type="submit">Sign in</button>
 </form>

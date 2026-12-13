@@ -349,12 +349,18 @@ fn upgrading_backfills_tasks_without_an_owner() {
 fn the_server_defaults_the_owner_and_refuses_to_clear_it() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
+    // A bot writes with its own key: no credential takes a self-declared actor.
     let post = |body: Value| -> Value {
-        let mut r = ureq::post(&format!("{}/api/tasks", srv.url));
-        if let Some(t) = srv.token() {
-            r = r.set("Authorization", &format!("Bearer {t}"));
-        }
-        r.send_json(body).unwrap().into_json().unwrap()
+        let bearer = match body["actor"].as_str() {
+            Some(a) if a.starts_with("bot:") => common::key_for(&srv.db, a),
+            _ => srv.token().unwrap(),
+        };
+        ureq::post(&format!("{}/api/tasks", srv.url))
+            .set("Authorization", &format!("Bearer {bearer}"))
+            .send_json(body)
+            .unwrap()
+            .into_json()
+            .unwrap()
     };
     let bot = post(json!({"title": "b", "actor": "bot:ops", "session": "s1"}));
     assert_eq!(bot["task"]["owner"], "bot:ops");
@@ -375,8 +381,7 @@ fn the_server_defaults_the_owner_and_refuses_to_clear_it() {
         "{out:?}"
     );
     let out = srv
-        .cli(&["task", "add", "--title", "from bot"])
-        .env("AXE_ACTOR", "bot:cos")
+        .cli_as("bot:cos", &["task", "add", "--title", "from bot"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");

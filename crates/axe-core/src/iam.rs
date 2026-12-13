@@ -790,8 +790,8 @@ pub struct NewToken {
     pub node: Option<String>,
 }
 
-/// Who did an IAM change: the credential (a token id; none for the legacy
-/// instance token, the ops file or the server itself) and its actor name.
+/// Who did an IAM change: the credential (a token id; none for an open
+/// server, the ops file or the server itself) and its actor name.
 #[derive(Debug, Clone)]
 pub struct By {
     pub token_id: Option<i64>,

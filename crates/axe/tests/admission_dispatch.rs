@@ -157,7 +157,8 @@ fn connect_draining(
     common::test_runtimes(&config);
     let srv = Server::start_with(env.dir.path(), &config, Some(TOKEN), &[], &[]);
     let stop = Arc::new(AtomicBool::new(false));
-    let client = axe::client::Client::at(srv.url.clone(), "dispatcher".into()).with_token(TOKEN);
+    let client =
+        axe::client::Client::at(srv.url.clone(), "dispatcher".into()).with_token(srv.node_key());
     let store = Store::open_with(&cfg, client, Arc::clone(&stop), None).unwrap();
     store.start_control(&cfg).unwrap();
     let draining = Arc::clone(&store.draining);

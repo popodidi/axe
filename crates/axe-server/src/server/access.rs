@@ -4,18 +4,18 @@
 //! AuthN: a bearer secret is the boot `ops` token (the file at
 //! `$AXE_OPS_TOKEN_FILE`, else `ops.token` beside the database, made on
 //! first start), else a `tokens` row (an API key or a run token,
-//! `iam::resolve`), else the legacy instance token (`st.token`: the owner,
-//! with the self-declared `actor` of before, for one release). A browser
-//! sends its session cookie instead (`session` in server.rs).
+//! `iam::resolve`). A browser sends its session cookie instead (`session`
+//! in server.rs). The legacy instance token (`Cred::Legacy`, the server's
+//! `AXE_TOKEN_FILE`) is gone (store doc
+//! harvis/docs/decisions/axe-principal-isolation.md §7 step 9).
 //!
 //! AuthZ: every route needs one permission ([`route_perm`]), checked with
-//! `iam::check` against the principal's bindings. The legacy token and an
-//! open server (no token on loopback, `--no-auth`) pass everything, as
-//! before.
+//! `iam::check` against the principal's bindings. Only an open server
+//! (`--no-auth`, `[server] no_auth`) passes everything.
 //!
-//! Actors: a `tokens` credential names its principal, so a write's body
-//! `actor` must match it (400 otherwise) and an omitted one is filled in
-//! ([`Expect`]).
+//! Actors: a credential names its principal, so a write's body `actor`
+//! never chooses who is recorded: it must match the principal (400
+//! otherwise) and an omitted one is filled in ([`Expect`]).
 use std::cell::RefCell;
 
 use anyhow::Result;
@@ -29,10 +29,8 @@ use crate::node_bind;
 /// What the bearer header proves.
 #[derive(Debug, Clone)]
 pub(super) enum Cred {
-    /// No auth to pass: no instance token (loopback) or `--no-auth`.
+    /// No auth to pass: `--no-auth` (`[server] no_auth`).
     Open,
-    /// The legacy instance token: the owner, actor self-declared.
-    Legacy,
     /// The boot ops token: `login_link.create` only.
     Ops,
     /// A `tokens` row (an API key or a run token). `enforce` is false on an
@@ -145,8 +143,8 @@ pub(super) fn bind(expect: Option<Expect>) -> Bound {
 }
 
 /// The actor a write records: the body's, under the bound credential's
-/// rule ([`bind`]); with none bound (the legacy token, an open server, a
-/// portal session), the body's or `human`.
+/// rule ([`bind`]); with none bound (an open server, a portal session),
+/// the body's or `human`.
 pub(super) fn actor_name(given: Option<String>) -> String {
     EXPECT.with(|e| match &*e.borrow() {
         Some(x) => x.actor(given),
@@ -205,8 +203,8 @@ pub(super) fn cite_mismatch(st: &State, auth: &Auth, req: &Request) -> Option<St
 }
 
 /// Whether a credential may take bot `bot`'s inbox (`inbox --take`, the
-/// hooks): only that bot's own live run token, for its own run. The legacy
-/// token and an open server take as before.
+/// hooks): only that bot's own live run token, for its own run. An open
+/// server takes as before.
 pub(super) fn take_ok(auth: &Auth, bot: &str, run: Option<i64>) -> Result<(), String> {
     let Cred::Token { t, enforce: true } = &auth.cred else {
         return Ok(());
@@ -239,7 +237,7 @@ fn bearer(req: &Request) -> Option<&str> {
 /// Resolves the bearer secret ([`Cred`]); a token's use is recorded at
 /// most every [`iam::TOUCH_SECS`].
 pub(super) fn resolve(st: &State, req: &Request) -> Auth {
-    let open = st.auth_token().is_none();
+    let open = st.no_auth;
     let given = bearer(req);
     let token = given.and_then(|secret| resolve_token(st, secret));
     let cred = match (given, token) {
@@ -260,69 +258,9 @@ pub(super) fn resolve(st: &State, req: &Request) -> Auth {
         {
             Cred::Ops
         }
-        (Some(s), None) if st.token.as_deref().is_some_and(|t| iam::same_secret(s, t)) => {
-            note_legacy(st, req);
-            Cred::Legacy
-        }
         _ => Cred::None,
     };
     Auth { cred }
-}
-
-/// Legacy token uses by (method, route label, forwarded-for): when one was
-/// last recorded and how many came since.
-pub(super) type LegacyUses = std::sync::Mutex<std::collections::HashMap<String, (i64, u64)>>;
-
-/// Records a use of the legacy instance token (`Cred::Legacy`) as an
-/// `iam_events` `legacy_use` row, at most every [`iam::TOUCH_SECS`] per
-/// method, route and client address (`uses`: the requests it stands for),
-/// so the migration off it (store doc
-/// harvis/docs/decisions/axe-principal-isolation.md §7 step 7) can show
-/// that nothing uses it any more.
-fn note_legacy(st: &State, req: &Request) {
-    // The metrics label, else the path's first three segments (the label
-    // set does not name every route: `/api/tokens`, `/api/node/link`).
-    let route = match crate::metrics::route(&req.path) {
-        "unknown" => format!(
-            "/{}",
-            req.path
-                .iter()
-                .take(3)
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join("/")
-        ),
-        known => known.to_string(),
-    };
-    let from = req
-        .headers
-        .get("x-forwarded-for")
-        .or_else(|| req.headers.get("x-real-ip"))
-        .map(String::as_str)
-        .unwrap_or("");
-    let key = format!("{} {route} {from}", req.method);
-    let now = crate::remote::epoch();
-    let uses = {
-        let mut seen = st.legacy_uses.lock().unwrap_or_else(|e| e.into_inner());
-        let e = seen.entry(key).or_insert((i64::MIN, 0));
-        e.1 += 1;
-        if now.saturating_sub(e.0) < iam::TOUCH_SECS {
-            return;
-        }
-        let uses = e.1;
-        *e = (now, 0);
-        uses
-    };
-    let by = iam::By {
-        token_id: None,
-        actor: iam::OWNER.into(),
-    };
-    let detail = json!({"method": req.method, "route": route, "from": from, "uses": uses});
-    // The writer even inside `reading`: auth resolves lazily, on any route.
-    let (conn, _) = st.db.write();
-    if let Err(e) = iam::record(&conn, &by, "legacy_use", &route, &detail, None, now) {
-        axe_core::warn!("axe server: recording a legacy token use: {e:#}");
-    }
 }
 
 /// The live `tokens` row `secret` names, its use recorded.
@@ -592,7 +530,7 @@ fn wake_bot(conn: &rusqlite::Connection, id: &str) -> Result<Option<String>> {
 /// the route it calls.
 pub(super) fn bearer_gate(st: &State, req: &Request) -> Gate {
     match &req.auth(st).cred {
-        Cred::Open | Cred::Legacy => Gate::Ok,
+        Cred::Open => Gate::Ok,
         Cred::Token { enforce: false, .. } => Gate::Ok,
         Cred::Ops => {
             let ctx = iam::Ctx {
@@ -1321,7 +1259,6 @@ fn node_identity_denial(
             }
             "a key not bound to it"
         }
-        Cred::Legacy => "the legacy instance token",
         Cred::Open => "an open server",
         Cred::Ops | Cred::None => return Ok(None),
     };
@@ -1496,8 +1433,7 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
 }
 
 /// Who a request is, for an IAM write: its credential's principal (a
-/// portal session's, or the owner's for the legacy token and an open
-/// server).
+/// portal session's, or the owner's on an open server).
 fn caller(st: &State, req: &Request) -> iam::Ctx {
     match &req.auth(st).cred {
         Cred::Token { t, .. } => t.ctx(),
@@ -1513,7 +1449,7 @@ fn caller(st: &State, req: &Request) -> iam::Ctx {
                 ..iam::Ctx::default()
             },
         },
-        Cred::Open | Cred::Legacy => iam::Ctx {
+        Cred::Open => iam::Ctx {
             principal: iam::OWNER.into(),
             ..iam::Ctx::default()
         },

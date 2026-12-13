@@ -57,7 +57,8 @@ key_file = "{key}"
     let cfg = Config::parse(&text).unwrap();
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
     let stop = Arc::new(AtomicBool::new(false));
-    let client = axe::client::Client::at(srv.url.clone(), "dispatcher".into()).with_token(TOKEN);
+    let client =
+        axe::client::Client::at(srv.url.clone(), "dispatcher".into()).with_token(srv.node_key());
     let node = Store::open_with(&cfg, client, Arc::clone(&stop), None).unwrap();
     node.start_control(&cfg).unwrap();
     Rig {

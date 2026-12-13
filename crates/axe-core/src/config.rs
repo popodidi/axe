@@ -1521,7 +1521,8 @@ pub fn default_path() -> Result<PathBuf> {
         .context("cannot determine home directory")
 }
 
-/// Bearer token file: `$AXE_TOKEN_FILE`, default `~/.config/axe/token`.
+/// The CLI's and node's bearer token file (an API key): `$AXE_TOKEN_FILE`,
+/// default `~/.config/axe/token`. The server reads none.
 pub fn token_path() -> Result<PathBuf> {
     if let Some(p) = std::env::var_os("AXE_TOKEN_FILE").filter(|p| !p.is_empty()) {
         return Ok(PathBuf::from(p));

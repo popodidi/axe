@@ -373,7 +373,9 @@ impl Client {
                 let ingress_unavailable = code == 404 && server_error.is_none();
                 let msg = server_error.unwrap_or_else(|| format!("HTTP {code}"));
                 if code == 401 {
-                    bail!("{msg}: set AXE_TOKEN or AXE_TOKEN_FILE to the server token");
+                    bail!(
+                        "{msg}: set AXE_TOKEN or AXE_TOKEN_FILE to an API key (`axe token create`, or `axe web login-link` and the portal's Access page)"
+                    );
                 }
                 Err(ClientError {
                     code: Some(code),

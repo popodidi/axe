@@ -20,8 +20,8 @@ pub(super) fn is_chat_path(path: &[&str]) -> bool {
 
 /// The chat principal of the request (§3.1): a token's own principal (a
 /// task run acts as its task's owner bot, and needs one); the owner for a
-/// session, the legacy token or an open server, where a write's body actor
-/// (or a read's `as`) names a bot as before P1.
+/// session; on an open server a write's body actor (or a read's `as`) names
+/// a bot as before P1.
 pub(super) fn principal(st: &State, req: &Request, actor: Option<&str>) -> Result<String> {
     let given = actor
         .map(str::to_string)
@@ -44,7 +44,7 @@ pub(super) fn principal(st: &State, req: &Request, actor: Option<&str>) -> Resul
         }
         Cred::Ops => Err(HttpError(403, "the ops token may not use axe_chat".into()).into()),
         Cred::None => Ok(iam::OWNER.into()),
-        Cred::Open | Cred::Legacy => Ok(messaging::principal_of(&access::actor_name(given))),
+        Cred::Open => Ok(messaging::principal_of(&access::actor_name(given))),
     }
 }
 

@@ -40,8 +40,8 @@
 //! - Test 2 (part): a node key naming another dispatcher is refused on
 //!   every node route and the WebSocket link; a run token is no node
 //!   credential, and run tokens record their node.
-//! - Test 8 (part): once a node is enrolled with a key, the legacy token
-//!   and an unbound node key no longer speak for it.
+//! - Test 8 (part): once a node is enrolled with a key, an unbound node
+//!   key no longer speaks for it (the legacy token is gone: iam.rs).
 //! - `[server] node_binding = "enforce"` is the default; `"audit"` refuses
 //!   nothing and records `would_deny`.
 //!
@@ -198,7 +198,8 @@ fn approvals_are_human_only() {
             assert_eq!(s, 403, "{who} {note:?}: {v}");
         }
     }
-    // The legacy token naming a bot actor is refused by the store as well.
+    // The owner's key naming a bot actor is refused: a body actor never
+    // chooses who acts (test 9).
     let out = srv
         .cli(&["task", "approve", "1", "--sha", "abc", "--scope", "x"])
         .env("AXE_ACTOR", "bot:y")
@@ -207,7 +208,7 @@ fn approvals_are_human_only() {
         .unwrap();
     assert!(!out.status.success(), "{out:?}");
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("approvals are the owner's own"),
+        String::from_utf8_lossy(&out.stderr).contains("does not match"),
         "{out:?}"
     );
     // A note saying the owner approved changes nothing (the task run's
@@ -320,8 +321,8 @@ cmd=["sh",{script:?}]
 /// `AXE_TOKEN*` variable.
 fn node_env(srv: &Server) -> Vec<(&'static str, String)> {
     vec![
-        ("AXE_TOKEN", TOKEN.to_string()),
-        ("AXE_TOKEN_FILE", srv.token_file.display().to_string()),
+        ("AXE_TOKEN", srv.node_key().to_string()),
+        ("AXE_TOKEN_FILE", srv.node_token_file.display().to_string()),
         ("AXE_OPS_TOKEN_FILE", "/nonexistent/ops.token".to_string()),
         ("AXE_TOKEN_SPARE", "spare".to_string()),
         ("AXE_ACTOR", "dispatcher".to_string()),
@@ -1478,8 +1479,8 @@ fn a_node_runs_only_work_bound_to_it() {
 
 /// Test 2 (part) and test 8 (part): a node key naming another dispatcher
 /// is refused on every node route and the WebSocket link; y's run token
-/// is no node credential; once node b is enrolled, the legacy token and a
-/// key not bound to it no longer speak for it. A bot cannot move itself.
+/// is no node credential; once node b is enrolled, a key not bound to it
+/// no longer speaks for it. A bot cannot move itself.
 #[test]
 fn a_node_key_speaks_only_for_its_node() {
     let dir = tempfile::tempdir().unwrap();
@@ -1567,8 +1568,8 @@ fn a_node_key_speaks_only_for_its_node() {
         Some(op("b", &g, "run_token", json!({"run": 1}))),
     );
     assert_ne!(s, 200, "{v}");
-    // Test 8 (part): b is enrolled, so the legacy token and an unbound node
-    // key no longer speak for it.
+    // Test 8 (part): b is enrolled, so an unbound node key no longer speaks
+    // for it.
     let (_, unbound) = axe::iam::mint(
         &c,
         &axe::iam::NewToken {
@@ -1580,20 +1581,18 @@ fn a_node_key_speaks_only_for_its_node() {
         axe::remote::epoch(),
     )
     .unwrap();
-    for (who, bearer) in [("legacy", TOKEN), ("unbound", unbound.as_str())] {
-        let (s, v) = call(
-            &srv,
-            "POST",
-            "/api/dispatcher/operation",
-            bearer,
-            Some(op("b", &g, "ready", json!({}))),
-        );
-        assert_eq!(s, 403, "{who}: {v}");
-        assert!(
-            v["error"].as_str().unwrap().contains("enrolled"),
-            "{who}: {v}"
-        );
-    }
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/operation",
+        &unbound,
+        Some(op("b", &g, "ready", json!({}))),
+    );
+    assert_eq!(s, 403, "unbound: {v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("enrolled"),
+        "unbound: {v}"
+    );
     // Its own key still works.
     let (s, v) = call(
         &srv,

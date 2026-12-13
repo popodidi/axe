@@ -33,7 +33,7 @@ COPY --from=build /src/target/release/axe /usr/local/bin/axe
 ARG GIT_COMMIT
 RUN test -n "$GIT_COMMIT" && echo "$GIT_COMMIT" > /etc/axe-revision
 USER 10000:10000
-ENV AXE_DB=/data/axe.db AXE_CONFIG=/data/config.toml AXE_TOKEN_FILE=/auth/token
+ENV AXE_DB=/data/axe.db AXE_CONFIG=/data/config.toml
 EXPOSE 8790
 ENTRYPOINT ["axe"]
 CMD ["server", "--listen", "0.0.0.0:8790"]

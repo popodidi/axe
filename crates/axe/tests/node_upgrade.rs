@@ -302,13 +302,10 @@ impl Node {
         let exe = dir.join("bin/axe");
         std::fs::copy(BIN, &exe).unwrap();
         let log = dir.join("node.log");
-        let token = s.token_file.to_str().unwrap().to_string();
         let mut c = s.node_cmd(
             &exe,
             &[],
             &[
-                ("AXE_TOKEN_FILE", &token),
-                ("AXE_ACTOR", "agent"),
                 ("AXE_RELEASE_API", releases),
                 ("AXE_IMAGE_REGISTRY", releases),
             ],

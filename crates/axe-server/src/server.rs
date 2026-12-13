@@ -20,7 +20,7 @@ use crate::admission;
 use crate::blob;
 use crate::bot;
 use crate::channel;
-use crate::config::{self, Config};
+use crate::config::Config;
 use crate::db::{self, Actor, Changes, Claim, Filter, NewTask, RunFilter};
 use crate::doc;
 use crate::form;
@@ -64,7 +64,6 @@ pub struct Options {
     pub listen: String,
     pub config_path: PathBuf,
     pub db_path: PathBuf,
-    pub token_path: PathBuf,
     /// `--no-auth`: no bearer or session check on the API and portal
     /// (`[server] no_auth` turns it on too).
     pub no_auth: bool,
@@ -135,17 +134,12 @@ struct State {
     /// The database: one writer and a few read-only connections
     /// ([`db::Db`]); [`State::conn`] picks one.
     db: db::Db,
-    /// The legacy instance token: the owner, with self-declared actors, for
-    /// one release (store doc harvis/docs/decisions/axe-chat-channel.md §3.1).
-    token: Option<String>,
-    /// When each kind of legacy token use was last recorded, and the uses
-    /// since ([`access::note_legacy`]).
-    legacy_uses: access::LegacyUses,
     /// The boot ops token (`$AXE_OPS_TOKEN_FILE`, else `ops.token` beside
     /// the database): it can only mint login links (`access.rs`).
     ops_token: Option<String>,
-    /// No auth (`--no-auth`, `[server] no_auth`): every request may, as with
-    /// no token; the token is kept only to strip it from tunnel requests.
+    /// No auth (`--no-auth`, `[server] no_auth`): every request may. Else
+    /// every request needs a credential (a `tokens` row, the ops token or a
+    /// browser session): there is no instance token any more.
     no_auth: bool,
     /// The change signal: event streams and the Telegram board loops wait
     /// on it.
@@ -675,11 +669,6 @@ impl State {
         chat_hub::HubSink(Arc::clone(&self.changes.hub))
     }
 
-    /// The token requests must carry: none without one or with no auth.
-    fn auth_token(&self) -> Option<&str> {
-        self.token.as_deref().filter(|_| !self.no_auth)
-    }
-
     /// Every external link this server hands out ([`Links`]): none
     /// without `[server] domain`.
     fn links(&self) -> Links<'_> {
@@ -729,7 +718,6 @@ impl State {
 /// (or, with `once`, until the single pass and its sessions finish).
 pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> {
     crate::metrics::limit_malloc_arenas();
-    let token = config::read_token(&opts.token_path)?;
     let addrs: Vec<SocketAddr> = opts
         .listen
         .to_socket_addrs()
@@ -740,13 +728,6 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     }
     let no_auth = opts.no_auth || cfg.server.no_auth;
     let loopback = addrs.iter().all(|a| a.ip().is_loopback());
-    if token.is_none() && !loopback && !no_auth {
-        bail!(
-            "refusing to listen on non-loopback {} without a token; create {} (0600, e.g. `openssl rand -hex 32`)",
-            opts.listen,
-            opts.token_path.display()
-        );
-    }
     let mut api_conn = db::open(&opts.db_path)?;
     // A failed conversion is retried at the next start; it never blocks this one.
     match crate::board::convert(&mut api_conn, crate::remote::epoch()) {
@@ -776,13 +757,6 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         "axe server: ops token (login links only) at {}",
         ops_path.display()
     );
-    if token.is_some() && !no_auth {
-        axe_core::info!(
-            "axe server: the instance token ({}) signs in as the owner with self-declared actors \
-             for one more release; give each device its own key (`axe token create --label <device>`)",
-            opts.token_path.display()
-        );
-    }
     let listener =
         TcpListener::bind(&addrs[..]).with_context(|| format!("bind {}", opts.listen))?;
     let local = listener.local_addr()?;
@@ -808,11 +782,6 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         axe_core::info!(
             "axe server: no auth (--no-auth or [server] no_auth): every request may read and write"
         );
-    } else if token.is_none() {
-        axe_core::info!(
-            "axe server: no token at {}; writes are unauthenticated (loopback only)",
-            opts.token_path.display()
-        );
     }
 
     let forms_path = opts
@@ -828,8 +797,6 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         config_path: opts.config_path,
         db_path: opts.db_path,
         db,
-        token,
-        legacy_uses: Mutex::default(),
         ops_token,
         no_auth,
         changes: Signal::default(),
@@ -1377,12 +1344,12 @@ fn session_cookie(
     Ok((session_set_cookie(st, &secret), exp))
 }
 
-/// The owner a bearer credential signs a browser in as, with its role: the
-/// legacy token, an open server or an owner API key. Run, node and ops
-/// credentials never get a browser session.
+/// The owner a bearer credential signs a browser in as, with its role: an
+/// open server or an owner API key. Run, node and ops credentials never get
+/// a browser session.
 fn bearer_owner(st: &State, req: &Request) -> Option<Option<String>> {
     match &req.auth(st).cred {
-        access::Cred::Open | access::Cred::Legacy => Some(None),
+        access::Cred::Open => Some(None),
         access::Cred::Token { t, .. } if t.principal == iam::OWNER => Some(t.role_override.clone()),
         _ => None,
     }
@@ -1423,7 +1390,7 @@ fn session_route(st: &State, req: &Request) -> (Response, Option<String>) {
     let ending = req.path[1] == "session-end";
     match (req.method.as_str(), ending) {
         // With no auth to pass, the browser reads as if signed in.
-        ("GET", false) if st.auth_token().is_none() => {
+        ("GET", false) if st.no_auth => {
             (reply(200, json!({"read": true, "expires_at": null})), None)
         }
         ("GET", false) => match session(st, req) {
@@ -1532,10 +1499,10 @@ fn authorized(st: &State, req: &Request) -> bool {
 }
 
 /// Whether a request's bearer is a credential, before its body is read
-/// (the body size limit): the instance token (or none needed), or a live
+/// (the body size limit): none needed (an open server), or a live
 /// `tokens` secret.
 fn bearer_credential(st: &State, headers: &HashMap<String, String>) -> bool {
-    if bearer_ok(headers, st.auth_token()) {
+    if st.no_auth {
         return true;
     }
     headers
@@ -1724,14 +1691,14 @@ fn login_route(st: &State, req: &Request) -> (u16, String, String) {
             // A used link in a browser that is signed in already goes on.
             Some(_) if session(st, req).is_some() => go(None),
             Some(_) => refused("This sign-in link was already used or has expired."),
-            None if session(st, req).is_some() || st.auth_token().is_none() => go(None),
+            None if session(st, req).is_some() || st.no_auth => go(None),
             None => (200, crate::login::page("", &next), String::new()),
         },
         "POST" => {
-            // The instance token, or an owner API key.
+            // An owner API key (anything on an open server).
             let given = field("token").unwrap_or_default();
             let given = given.trim();
-            let role = if token_ok(given, st.auth_token()) {
+            let role = if st.no_auth {
                 Some(None)
             } else {
                 access::resolve_token(st, given)
@@ -1808,33 +1775,6 @@ fn form_page(
         }
     }
     Ok(w.flush()?)
-}
-
-/// The request carries the server token (always true without a token).
-fn bearer_ok(headers: &HashMap<String, String>, token: Option<&str>) -> bool {
-    let Some(token) = token else {
-        return true;
-    };
-    let given = headers
-        .get("authorization")
-        .and_then(|h| h.strip_prefix("Bearer "))
-        .map(str::trim)
-        .unwrap_or("");
-    token_ok(given, Some(token))
-}
-
-/// `given` is the server token (always true without a token).
-fn token_ok(given: &str, token: Option<&str>) -> bool {
-    let Some(token) = token else {
-        return true;
-    };
-    // Constant-time comparison.
-    given.len() == token.len()
-        && given
-            .bytes()
-            .zip(token.bytes())
-            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-            == 0
 }
 
 /// Where [`serve`] writes a response: its head and small bodies as
@@ -4270,7 +4210,7 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 &json!({
                     "config_path": st.config_path.display().to_string(),
                     "db_path": st.db_path.display().to_string(),
-                    "auth": st.auth_token().is_some(),
+                    "auth": !st.no_auth,
                     "config": config,
                 }),
             )

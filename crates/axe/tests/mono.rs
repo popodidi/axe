@@ -230,7 +230,8 @@ fn server_no_auth_flag_and_config_key_skip_the_token() {
         std::fs::write(&token, format!("{TOKEN}\n")).unwrap();
         let mut a = vec!["--listen", "127.0.0.1:0"];
         a.extend(&args);
-        let mut child = server_cmd(&d.path().join("t.db"), &cfg, &token, &a)
+        let db = d.path().join("t.db");
+        let mut child = server_cmd(&db, &cfg, &token, &a)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -243,6 +244,8 @@ fn server_no_auth_flag_and_config_key_skip_the_token() {
             .trim()
             .strip_prefix("axe server listening on ")
             .unwrap();
+        // The token file is no credential: TOKEN is the owner's API key.
+        common::seed_keys(&db, Some(TOKEN));
         let open = !args.is_empty() || !config.is_empty();
         let want = if open { Ok(201) } else { Err(401) };
         assert_eq!(add_task(url, None), want, "{args:?} {config:?}");

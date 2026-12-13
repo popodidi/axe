@@ -16,10 +16,11 @@ bots and their channels, the owner reset, and the setup dismissals
 the server's own pages (`Origin` must match), recorded as the owner.
 `GET /api/setup` is the progressive-setup checklist
 ([What to set up next](../guides/progressive-setup.md)). A browser gets one from `axe web login-link` (a one-time code,
-`crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), the token
-on `/login`, or `POST /api/session` with the token; `POST /api/session-end`
-clears it (and revokes the session). Signing in on a page's login screen returns to that page. The server refuses a non-loopback listen address without a token
-file. Expose it only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
+`crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), an owner API key
+on `/login`, or `POST /api/session` with one; `POST /api/session-end`
+clears it (and revokes the session). Signing in on a page's login screen returns to that page. Unless it runs with `--no-auth`,
+every request but `/healthz`, `/metrics` and signed links needs a credential
+below, on any listen address. Expose it only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
 `{"error": "..."}`, and `X-Axe-Request-Id` makes a write retry-safe.
 
 ## Credentials and permissions
@@ -33,6 +34,12 @@ a new key's secret is in the reply once). The one secret outside the
 database is the boot ops token: the file at `$AXE_OPS_TOKEN_FILE`, else
 `ops.token` (0600) beside the database, made on the first start. It can only
 mint login links (`POST /api/login-links`) and gets 403 everywhere else.
+There is no instance token: the server ignores `AXE_TOKEN_FILE` (it warns
+when it is set). On a fresh server the owner's first credential comes from
+the ops token: `AXE_TOKEN_FILE=<ops.token> axe web login-link` prints a
+sign-in link, and the portal's **Access > API Keys & Sessions** creates an
+API key for the CLI (`~/.config/axe/token`, or `$AXE_TOKEN`). `axe mono
+--auth` writes one there itself.
 
 Each request is a principal: `owner`, `ops`, `bot:<name>`, `agent` (a task
 run) or `node:<id>`. A route needs one permission (`route_perm` in
@@ -163,15 +170,12 @@ that bot's permissions and nothing more; each start revokes the last one,
 and stopping, removing, opting out or moving the service revokes it. When
 it cannot be minted, the service does not start. A write made with a `tokens` credential takes its actor from the
 principal: a body `actor` that names someone else is refused (400), so a bot
-cannot write as the owner or another bot. The instance token file
-(`~/.config/axe/token`) still signs in as the owner with the actor the
-request names, for one more release; give each device its own API key
-instead (`axe token create --label <device>`; a node: `axe node add`, or
-`axe node rotate-key <id>` for one already enrolled). Each use of the
-instance token leaves an `iam_events` row of kind `legacy_use` (at most one
-a minute per method, route and `X-Forwarded-For` client, with the `uses` it
-stands for), so `SELECT * FROM iam_events WHERE kind='legacy_use'` on a
-backup shows whatever still calls with it. `axe mono` gives its node a key of its own (`node:default`).
+cannot write as the owner or another bot: the actor recorded is always the
+credential's principal (the owner's `human` or `owner`, a node's
+`dispatcher`, `housekeeper` or `ops`). Each device has its own API key
+(`axe token create --label <device>`; a node: `axe node add`, or `axe node
+rotate-key <id>` for one already enrolled). Only a server started with
+`--no-auth` takes a body actor as sent. `axe mono` gives its node a key of its own (`node:default`).
 
 ### Node binding
 
