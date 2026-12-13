@@ -27,7 +27,7 @@ the exact rules. Every noun takes the same verbs where they apply (`add`,
 - [Levels](levels/index.md): the mental model for how you work with agents,
   from Level 0 (skill) to Level 2 (autonomy).
 - [Primitives](primitives/index.md): what axe gives you to get there: task,
-  routine, goal, bot, service and store.
+  routine, goal, bot, service, tunnel and store.
 - [How it works](concepts/architecture.md), [Guides](guides/working-locally.md)
   and [Reference](reference/config.md): internals, how-tos and every setting.
 

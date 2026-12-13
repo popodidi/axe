@@ -16,14 +16,14 @@ Only the latest release receives security fixes.
 
 ## Threat model in brief
 
-- `axe server` refuses to listen on a non-loopback address without a bearer
-  token. With a token, every request needs it or a browser read session
-  (`allowed` in `crates/axe-server/src/server.rs`); only `/healthz`, `/metrics`
-  and signed `/b/` links are open. A session (one-time `axe web login-link`
-  codes or the token on `/login`) only reads and lasts 30 days; it is an
-  HMAC cookie, revoked only by replacing the blob link key. Plain HTTP
-  carries the cookie and token in the clear, so keep the server on a
-  trusted network.
+- Unless started with `--no-auth`, every `axe server` request needs a
+  credential (an API key, a run token, the ops token for login links) or a
+  browser session (`allowed` in `crates/axe-server/src/server.rs`), on any
+  listen address; only `/healthz`, `/metrics` and signed `/b/` links are
+  open. There is no shared instance token. A session (one-time `axe web
+  login-link` codes or an owner API key on `/login`) lasts 30 days and is
+  revoked with `axe token revoke`. Plain HTTP carries the cookie and keys in
+  the clear, so keep the server on a trusted network.
 - The node runs coding agents with the permissions you configure in
   `[agents]` (the built-in Claude Code command bypasses its permission
   prompts). Treat every task spec as code that will run on the node

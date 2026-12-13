@@ -130,5 +130,5 @@ re-exec ([Install](../getting-started/install.md#node-self-upgrade)).
 **Agent environment.** Sessions get `AXE_ACTOR=agent`, `AXE_SESSION`,
 `AXE_TASK`, `AXE_SERVER`, `AXE_WORKTREE`, `TMPDIR` (`TMP`, `TEMP`: the
 run's own temp folder, [Run workspaces](run-workspaces.md)) and OpenTelemetry
-resource attributes tagging the task, its labels, agent and run (`[otel]`). The token
-reaches them through the inherited token file, not the environment.
+resource attributes tagging the task, its labels, agent and run (`[otel]`). Each run
+gets its own token as `AXE_TOKEN`; the node's own key never reaches it.

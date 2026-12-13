@@ -26,14 +26,8 @@ workspace's lower layers: `axe-core` (primitives, storage, actions),
 HTTP server); `axe-os` itself is the CLI. `axe server` serves the dashboard
 built from `web/` at `/` when `web/out` exists at build time (build `web/`
 first, see [web/README.md](../../../web/README.md); without it `/` says the
-portal is not built), each view at its own path
-(`/tasks`, `/tasks/12`, `/bots/<name>`, `/goals/<name>`, `/stats/cost`; an
-older `/?view=...`, `/?task=12` or `/?bot=<name>` link moves to its path, and
-a view's URL keeps only its own query parameters). Stats has four tabs,
-Delivery, Cost, Attention and Node, each at its own path (`/stats`,
-`/stats/cost`, `/stats/attention`, `/stats/node`); the former `/cost`,
-`/attention` and `/node` views' links open their tab. On a phone the views
-are one menu under a button naming the current view. The Cargo feature `ts`
+portal is not built), each view at its own path (`web/lib/route.ts`, which
+also moves older links). The Cargo feature `ts`
 (`crates/axe/Cargo.toml`) generates the dashboard's TypeScript API types.
 
 Releases (`.github/workflows/release.yml`) publish a server image, Linux
@@ -41,7 +35,8 @@ x86_64 and macOS arm64 binary tarballs and the `skills/axe` tarball from a
 `vX.Y.Z` tag, with sha256 sums; verify with `gh release download <tag> -R popodidi/axe && sha256sum -c
 SHA256SUMS`, or without a GitHub login `curl -LO
 https://github.com/popodidi/axe/releases/download/<tag>/<asset>`. Other
-platforms install from source with `--tag <tag>`.
+platforms install from source with `--tag <tag>`. Each release's notes open
+with its "What's new" section from [CHANGELOG.md](../../../CHANGELOG.md).
 
 Builds of `main` are not releases. Each `main` commit's build is the image
 `ghcr.io/popodidi/axe:sha-<commit>` (Linux x86_64, newest 30 commits kept),
@@ -86,7 +81,7 @@ export AXE_UPDATE_CHECK=0
 
 A CLI older than its server's `min_protocol` (the oldest protocol level the
 server still serves, `GET /api/version`) gets HTTP 426 for any work, prints
-`axe: server needs protocol >= M; run: axe upgrade` and exits 2.
+`axe: server needs protocol >= M; run: axe upgrade (this axe speaks N)` and exits 2.
 
 ## Node self-upgrade
 

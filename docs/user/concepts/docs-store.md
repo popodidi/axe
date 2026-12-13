@@ -21,7 +21,7 @@ what a scope has. A write may name the version it edits (`--base`, or
 `--new` for a new doc) and is refused with a conflict if the doc moved since.
 `axe doc rm <path>` removes a doc, or a folder with everything under it, as
 one more commit (a tombstone): `list` and the dashboard Store stop showing it,
-while `log` and `get --version` keep its history. It refuses a path a scope
+while `log` and `show --version` keep its history. It refuses a path a scope
 still attaches unless `--detach`, which detaches it from every scope in the
 same commit, and always refuses a path inside an attached folder.
 A doc's share link is its full page, `<portal>/d/<path>`
@@ -45,13 +45,9 @@ GitHub alert blockquotes (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
 `[!WARNING]`, `[!CAUTION]` on the quote's first line) draw as callout boxes
 (`web/lib/markdown-callouts.ts`, after sanitizing). Math typesets with KaTeX
 (`web/components/ui/math-formula.tsx`, loaded with its CSS and fonts only on
-a doc that has math, `trust: false`): `$$...$$` inline or on its own lines,
-` ```math ` fences, and `$...$` inline on one line when the opening `$`
-follows no letter or digit and is followed by no space, digit or closing
-punctuation, and the closing `$` follows a non-space and is followed by no
-letter or digit (`web/lib/markdown-math.ts`). So dollar amounts in prose
-(`$19 base and $29 pro`) stay text; write `\$` for a literal dollar inside
-math and `$$2^n$$` for a formula that starts with a digit. A formula that
+a doc that has math, `trust: false`): `$$...$$`, ` ```math ` fences and a guarded inline
+`$...$` that leaves dollar amounts in prose as text (rules in
+`web/lib/markdown-math.ts`); write `\$` for a literal dollar inside math. A formula that
 does not parse shows its source with an error line.
 A stored blob embeds by its sha256 as an image reference,
 `![Demo clip](blob:<sha256>)` (`axe blob add` prints the sha), so the doc

@@ -9,10 +9,8 @@ Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-node/sr
 the machine it runs on, the folder a run of that task or bot gets, through
 the node's own builder (`run_workspace.rs`, `Mode::Local`): the same
 `AGENTS.md`, `skills/`, `docs/index.md`, skill links and `repos/<r>`
-worktrees of this machine's clones (`[repos.<name>] path`, else
-`<workspace_root>/<name>`, cloned on first use from the repo's clone URL:
-`[repos.<name>] url`, else the server's repo registry, so a machine with no
-`[repos]` entries works for any repo registered with `axe repo set`). The
+worktrees of this machine's clones (resolved and cloned on first use as in
+[Run workspaces](../concepts/run-workspaces.md)). The
 default folder is `~/axe/task-<id>` or `~/axe/bot-<name>`. It claims nothing
 and records no run, and refuses an `in_progress` task: hold it first. A
 missing task branch starts from `origin` when a run pushed it; worktrees are

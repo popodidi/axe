@@ -3265,7 +3265,8 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
     let fail = |args: &[&str], actor: Option<&str>| {
         let mut c = srv.cli(args);
         if let Some(a) = actor {
-            c.env("AXE_ACTOR", a);
+            c.env("AXE_ACTOR", a)
+                .env("AXE_TOKEN", common::key_for(&srv.db, a));
         }
         let out = c.output().unwrap();
         assert!(!out.status.success(), "{args:?}: {out:?}");
@@ -3291,7 +3292,10 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
         "--owner-ref",
         "msg #9",
     ]);
-    c.env("AXE_ACTOR", "bot:c");
+    // The bot itself, citing a real owner message (owner_ref is checked).
+    common::owner_message(&srv.db, 9);
+    c.env("AXE_TOKEN", common::key_for(&srv.db, "bot:b"))
+        .env("AXE_ACTOR", "bot:b");
     let out = c.output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -3346,7 +3350,7 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
     let attached = srv.ok(&["doc", "list", "--scope", "owner:bot:b2"]);
     assert!(attached.contains("bots/b.md"), "{attached}");
     let log = srv.ok(&["bot", "log", "b2", "--limit", "5"]);
-    assert!(log.contains("bot:c rename"), "{log}");
+    assert!(log.contains("bot:b rename"), "{log}");
     assert!(
         log.contains(r#""owner_ref":"msg #9""#) && log.contains(r#""from":"b""#),
         "{log}"
@@ -3614,6 +3618,7 @@ fn bot_retro_is_set_shown_validated_and_logged_and_a_bot_needs_an_owner_ref() {
         args.extend_from_slice(extra);
         rig.srv
             .cli(&args)
+            .env("AXE_TOKEN", common::key_for(&rig.srv.db, "bot:b"))
             .env("AXE_ACTOR", "bot:b")
             .output()
             .unwrap()
@@ -3623,6 +3628,7 @@ fn bot_retro_is_set_shown_validated_and_logged_and_a_bot_needs_an_owner_ref() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("needs --owner-ref"), "{err}");
     assert_eq!(rig.bot()["retro"]["on"], true);
+    common::owner_message(&rig.srv.db, 873);
     let out = as_bot(&["--owner-ref", "msg #873"]);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(rig.bot()["retro"]["on"], false);
@@ -3635,6 +3641,7 @@ fn bot_retro_is_set_shown_validated_and_logged_and_a_bot_needs_an_owner_ref() {
     let out = rig
         .srv
         .cli(&["bot", "set", "b", "--nudge-after", "20m", "--why", "slow"])
+        .env("AXE_TOKEN", common::key_for(&rig.srv.db, "bot:b"))
         .env("AXE_ACTOR", "bot:b")
         .output()
         .unwrap();

@@ -67,15 +67,7 @@ resume_cmd=["sh",{script:?},"--resume","{{session_id}}","{{prompt}}"]
 
 fn start(s: &Server, dir: &Path, n: usize) -> Worker {
     let bin = common::BIN;
-    let token = s.token_file.to_str().unwrap().to_string();
-    let d = s.dispatcher(
-        &[],
-        &[
-            ("AXE_BIN", bin),
-            ("AXE_TOKEN_FILE", &token),
-            ("AXE_ACTOR", "agent"),
-        ],
-    );
+    let d = s.dispatcher(&[], &[("AXE_BIN", bin)]);
     for i in 1..=n {
         let started = dir.join(format!("started-{i}"));
         wait(|| started.exists());

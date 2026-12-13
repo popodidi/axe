@@ -1066,14 +1066,10 @@ fn cli_recommends_one_or_many() {
     let bad = srv.run(&["ask", "rec", &format!("t{}.1", ids[0]), "maybe"]);
     assert!(!bad.status.success());
     // A bot may recommend only for its own asks.
-    let other = srv.run(&[
-        "--actor",
+    let other = srv.run_as(
         "bot:x",
-        "ask",
-        "rec",
-        &format!("t{}.1", ids[0]),
-        "needed",
-    ]);
+        &["ask", "rec", &format!("t{}.1", ids[0]), "needed"],
+    );
     assert!(!other.status.success());
     assert!(String::from_utf8_lossy(&other.stderr).contains("not bot x"));
 

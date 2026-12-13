@@ -2,8 +2,10 @@
 //! harvis/docs/decisions/axe-chat-channel.md §3, phase P1, task 3275): a real
 //! server, node and CLI. A run's own token: its actor, no node routes, dead
 //! after the run. The boot ops token: login links only. Role-scoped login
-//! links and their sessions, API keys and their revocation, the legacy
-//! instance token's self-declared actor, and attribution without auth.
+//! links and their sessions, API keys and their revocation, no instance
+//! token and no self-declared actor (step 9 of
+//! harvis/docs/decisions/axe-principal-isolation.md, task 3322), and
+//! attribution without auth.
 mod common;
 use common::{Server, BIN, TOKEN};
 use serde_json::{json, Value};
@@ -338,87 +340,82 @@ fn role_scoped_links_and_revocable_sessions() {
     );
 }
 
-/// Every use of the legacy instance token leaves an `iam_events`
-/// `legacy_use` row (at most one a minute per method, route and client
-/// address, counting the uses it stands for), so the migration off it can
-/// show none are left; API keys leave none.
+/// §5 test 8 of store doc harvis/docs/decisions/axe-principal-isolation.md
+/// (step 9, task 3322): the legacy instance token and an open server are
+/// refused. A server given a token file (`AXE_TOKEN_FILE`, as the old
+/// image set) ignores it and says so: that secret is no credential, and
+/// with no credential nothing but the probes is open, on loopback too.
 #[test]
-fn legacy_token_uses_are_audited() {
+fn the_legacy_token_and_an_open_server_are_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = Server::start(dir.path());
-    let out = srv.run(&["token", "create", "--label", "laptop", "--json"]);
-    assert!(out.status.success(), "{out:?}");
-    let key = serde_json::from_slice::<Value>(&out.stdout).unwrap()["secret"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let rows = |srv: &Server| -> Vec<(String, String, Value)> {
-        let c = rusqlite::Connection::open(&srv.db).unwrap();
-        let mut q = c
-            .prepare(
-                "SELECT actor, target, detail FROM iam_events WHERE kind='legacy_use' ORDER BY id",
-            )
-            .unwrap();
-        q.query_map([], |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                serde_json::from_str(&r.get::<_, String>(2)?).unwrap(),
-            ))
-        })
-        .unwrap()
-        .map(Result::unwrap)
-        .collect()
+    let cfg = dir.path().join("config.toml");
+    std::fs::write(&cfg, "").unwrap();
+    let legacy = "legacy-instance-token-0123456789abcdef";
+    let srv = Server::start_with(dir.path(), &cfg, Some(legacy), &[], &[]);
+    assert_eq!(srv.token().as_deref(), Some(legacy));
+    let none = |m: &str, p: &str| -> u16 {
+        let r = ureq::request(m, &format!("{}{p}", srv.url));
+        let r = match m {
+            "GET" => r.call(),
+            _ => r.send_json(json!({"title": "anon"})),
+        };
+        match r {
+            Ok(r) => r.status(),
+            Err(ureq::Error::Status(c, _)) => c,
+            Err(e) => panic!("{e}"),
+        }
     };
-    let before = rows(&srv).len();
-    for _ in 0..3 {
-        assert_eq!(call(&srv, "GET", "/api/version", &key, None).0, 200);
+    for (m, p) in [
+        ("GET", "/api/tasks"),
+        ("POST", "/api/tasks"),
+        ("GET", "/api/tokens"),
+        ("POST", "/api/login-links"),
+        ("POST", "/api/dispatcher/register"),
+    ] {
+        let body = (m != "GET").then(|| json!({"title": "legacy", "actor": "bot:cos"}));
+        let (status, v) = call(&srv, m, p, legacy, body);
+        assert_eq!(status, 401, "legacy token, {m} {p}: {v}");
+        assert_eq!(none(m, p), 401, "no credential, {m} {p}");
     }
-    assert_eq!(
-        rows(&srv).len(),
-        before,
-        "an API key is not the legacy token"
-    );
-    for _ in 0..3 {
-        let r = ureq::get(&format!("{}/api/version", srv.url))
-            .set("Authorization", &format!("Bearer {TOKEN}"))
-            .set("X-Forwarded-For", "192.0.2.7")
-            .call()
-            .unwrap();
-        assert_eq!(r.status(), 200);
-    }
-    let after = rows(&srv);
-    let mine: Vec<_> = after[before..]
-        .iter()
-        .filter(|(_, _, d)| d["from"] == "192.0.2.7")
-        .collect();
-    assert_eq!(mine.len(), 1, "throttled to one row a minute: {after:?}");
-    let (actor, target, detail) = mine[0];
-    assert_eq!(actor, "owner");
-    assert_eq!(target, "/api/version");
-    assert_eq!(detail["method"], "GET");
-    assert_eq!(detail["uses"], 1);
-    // A route the metrics labels do not name keeps its path.
-    let r = ureq::get(&format!("{}/api/tokens", srv.url))
-        .set("Authorization", &format!("Bearer {TOKEN}"))
-        .set("X-Forwarded-For", "192.0.2.8")
-        .call()
-        .unwrap();
-    assert_eq!(r.status(), 200);
+    // The CLI with the old token file says what to use instead.
+    let out = srv.run(&["task", "list"]);
+    assert!(!out.status.success(), "{out:?}");
     assert!(
-        rows(&srv)
-            .iter()
-            .any(|(_, t, d)| t == "/api/tokens" && d["from"] == "192.0.2.8"),
-        "{:?}",
-        rows(&srv)
+        String::from_utf8_lossy(&out.stderr).contains("API key"),
+        "{out:?}"
+    );
+    // The probes stay open; a signed-out browser gets the sign-in page.
+    assert_eq!(none("GET", "/healthz"), 200);
+    let form =
+        ureq::post(&format!("{}/login", srv.url)).send_form(&[("token", legacy), ("next", "/")]);
+    assert!(
+        matches!(form, Err(ureq::Error::Status(401, _))),
+        "the legacy token signs no browser in: {form:?}"
+    );
+    // A real key works, and nothing was written as the legacy token.
+    common::seed_keys(&srv.db, Some(TOKEN));
+    let out = cli_as(&srv, TOKEN, None, &["task", "add", "--title", "by key"]);
+    assert!(out.status.success(), "{out:?}");
+    let c = rusqlite::Connection::open(&srv.db).unwrap();
+    let tasks: i64 = c
+        .query_row("SELECT count(*) FROM tasks", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(tasks, 1);
+    drop(c);
+    let out = srv.wait_stop();
+    assert!(
+        out.contains("AXE_TOKEN_FILE is ignored"),
+        "the server says the token file is ignored: {out}"
     );
 }
 
-/// An API key is the owner, strictly: `human` and `owner` are its actors,
-/// any other is refused (400), and a revoked key is out. The legacy instance
-/// token keeps the self-declared actor of before, for one release.
+/// §5 test 9: a body `actor` is always ignored on authenticated requests:
+/// the recorded actor is the credential's principal. An owner API key
+/// writes as the owner (`human`/`owner`) and naming anyone else is refused
+/// (400), so is a node key naming the owner; the ops token's actor is
+/// always `ops`. A revoked key is out.
 #[test]
-fn api_keys_are_strict_and_the_instance_token_is_legacy() {
+fn a_body_actor_never_chooses_the_recorded_actor() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     let out = srv.run(&["token", "create", "--label", "laptop", "--json"]);
@@ -436,6 +433,23 @@ fn api_keys_are_strict_and_the_instance_token_is_legacy() {
             .status
             .success()
     );
+    let node = srv.node_key();
+    for (bearer, actor) in [
+        (key.as_str(), "bot:cos"),
+        (key.as_str(), "dispatcher"),
+        (TOKEN, "bot:cos"),
+        (node, "human"),
+        (node, "bot:cos"),
+    ] {
+        let (s, v) = call(
+            &srv,
+            "POST",
+            "/api/tasks/1/notes",
+            bearer,
+            Some(json!({"body": "spoof", "actor": actor})),
+        );
+        assert!(matches!(s, 400 | 403), "{actor}: {s} {v}");
+    }
     let spoof = cli_as(
         &srv,
         &key,
@@ -447,21 +461,36 @@ fn api_keys_are_strict_and_the_instance_token_is_legacy() {
         String::from_utf8_lossy(&spoof.stderr).contains("does not match"),
         "{spoof:?}"
     );
-    // The instance token: as before, the actor is what the request says.
-    assert!(cli_as(
-        &srv,
-        TOKEN,
-        Some("bot:cos"),
-        &["task", "note", "1", "legacy"]
-    )
-    .status
-    .success());
     let actors: Vec<String> = events(&srv, 1)
         .iter()
-        .filter(|e| e["kind"] == "note")
         .map(|e| e["actor"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(actors, ["owner", "bot:cos"]);
+    assert!(
+        actors.iter().all(|a| a == "human" || a == "owner"),
+        "only the owner's own actors: {actors:?}"
+    );
+    // The ops token: whatever the body says, `ops` is recorded.
+    let ops = std::fs::read_to_string(dir.path().join("ops.token"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/login-links",
+        &ops,
+        Some(json!({"actor": "human"})),
+    );
+    assert_eq!(s, 201, "{v}");
+    let c = rusqlite::Connection::open(&srv.db).unwrap();
+    let minted_by: Vec<String> = c
+        .prepare("SELECT actor FROM iam_events WHERE kind='login_mint'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(minted_by, ["ops"]);
     let list = srv.ok(&["token", "list"]);
     assert!(
         list.contains("laptop") && list.contains("api_key"),
@@ -472,6 +501,52 @@ fn api_keys_are_strict_and_the_instance_token_is_legacy() {
     assert!(!out.status.success(), "{out:?}");
     assert!(!srv.ok(&["token", "list"]).contains("laptop"));
     assert!(srv.ok(&["token", "list", "--all"]).contains("revoked"));
+}
+
+/// The owner's first credential on a fresh server (no instance token): the
+/// ops token mints a login link, its session creates an owner API key from
+/// the portal (as `scripts/owner_key.py` does), and that key is the owner.
+#[test]
+fn the_ops_token_bootstraps_the_first_owner_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("config.toml");
+    std::fs::write(&cfg, "").unwrap();
+    let srv = Server::start_with(dir.path(), &cfg, None, &[], &[]);
+    let ops = std::fs::read_to_string(dir.path().join("ops.token"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let out = cli_as(&srv, &ops, None, &["web", "login-link", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let link: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let cookie = sign_in(&srv, link["path"].as_str().unwrap());
+    let created: Value = ureq::post(&format!("{}/api/tokens", srv.url))
+        .set("Cookie", &cookie)
+        .set("Origin", &srv.url)
+        .send_json(json!({"label": "first"}))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let key = created["secret"].as_str().unwrap();
+    assert_eq!(created["token"]["principal"], "owner", "{created}");
+    let out = cli_as(&srv, key, None, &["task", "add", "--title", "first"]);
+    assert!(out.status.success(), "{out:?}");
+    let (s, ev) = call(&srv, "GET", "/api/tasks/1/events", key, None);
+    assert_eq!(s, 200, "{ev}");
+    assert_eq!(ev[0]["actor"], "human", "{ev}");
+    // The same, scripted (the release smoke checks).
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/owner_key.py");
+    let out = std::process::Command::new("python3")
+        .arg(&script)
+        .arg(&srv.url)
+        .arg(dir.path().join("ops.token"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let scripted = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    assert!(axe::iam::looks_like_token(&scripted), "{scripted}");
+    assert_eq!(call(&srv, "GET", "/api/tokens", &scripted, None).0, 200);
 }
 
 /// With no auth (`--no-auth`), a bot run's token still names the bot: a

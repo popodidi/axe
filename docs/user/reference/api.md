@@ -16,10 +16,11 @@ bots and their channels, the owner reset, and the setup dismissals
 the server's own pages (`Origin` must match), recorded as the owner.
 `GET /api/setup` is the progressive-setup checklist
 ([What to set up next](../guides/progressive-setup.md)). A browser gets one from `axe web login-link` (a one-time code,
-`crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), the token
-on `/login`, or `POST /api/session` with the token; `POST /api/session-end`
-clears it (and revokes the session). Signing in on a page's login screen returns to that page. The server refuses a non-loopback listen address without a token
-file. Expose it only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
+`crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), an owner API key
+on `/login`, or `POST /api/session` with one; `POST /api/session-end`
+clears it (and revokes the session). Signing in on a page's login screen returns to that page. Unless it runs with `--no-auth`,
+every request but `/healthz`, `/metrics` and signed links needs a credential
+below, on any listen address. Expose it only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
 `{"error": "..."}`, and `X-Axe-Request-Id` makes a write retry-safe.
 
 ## Credentials and permissions
@@ -33,6 +34,12 @@ a new key's secret is in the reply once). The one secret outside the
 database is the boot ops token: the file at `$AXE_OPS_TOKEN_FILE`, else
 `ops.token` (0600) beside the database, made on the first start. It can only
 mint login links (`POST /api/login-links`) and gets 403 everywhere else.
+There is no instance token: the server ignores `AXE_TOKEN_FILE` (it warns
+when it is set). On a fresh server the owner's first credential comes from
+the ops token: `AXE_TOKEN_FILE=<ops.token> axe web login-link` prints a
+sign-in link, and the portal's **Access > API Keys & Sessions** creates an
+API key for the CLI (`~/.config/axe/token`, or `$AXE_TOKEN`). `axe mono
+--auth` writes one there itself.
 
 Each request is a principal: `owner`, `ops`, `bot:<name>`, `agent` (a task
 run) or `node:<id>`. A route needs one permission (`route_perm` in
@@ -163,15 +170,12 @@ that bot's permissions and nothing more; each start revokes the last one,
 and stopping, removing, opting out or moving the service revokes it. When
 it cannot be minted, the service does not start. A write made with a `tokens` credential takes its actor from the
 principal: a body `actor` that names someone else is refused (400), so a bot
-cannot write as the owner or another bot. The instance token file
-(`~/.config/axe/token`) still signs in as the owner with the actor the
-request names, for one more release; give each device its own API key
-instead (`axe token create --label <device>`; a node: `axe node add`, or
-`axe node rotate-key <id>` for one already enrolled). Each use of the
-instance token leaves an `iam_events` row of kind `legacy_use` (at most one
-a minute per method, route and `X-Forwarded-For` client, with the `uses` it
-stands for), so `SELECT * FROM iam_events WHERE kind='legacy_use'` on a
-backup shows whatever still calls with it. `axe mono` gives its node a key of its own (`node:default`).
+cannot write as the owner or another bot: the actor recorded is always the
+credential's principal (the owner's `human` or `owner`, a node's
+`dispatcher`, `housekeeper` or `ops`). Each device has its own API key
+(`axe token create --label <device>`; a node: `axe node add`, or `axe node
+rotate-key <id>` for one already enrolled). Only a server started with
+`--no-auth` takes a body actor as sent. `axe mono` gives its node a key of its own (`node:default`).
 
 ### Node binding
 
@@ -192,9 +196,9 @@ A node key is an API key bound to one node: the owner mints it with
 `tokens.node`); either enrolls the node. It speaks only for its own node: a
 node route naming another dispatcher id (the WebSocket link's `id`, an
 operation's `dispatcher`, the other `/api/dispatcher/*` routes' `id`) is
-refused. Once a node has such a key it is enrolled, and the instance
-token, an open server and a node key bound to no node no longer speak for
-it (owner keys still do). Without a node key the node is the dispatcher id
+refused. Once a node has such a key it is enrolled, and an open server
+and a node key bound to no node no longer speak for it (owner keys still
+do; `node_bind::enrolled`). Without a node key the node is the dispatcher id
 the request names (`node_bind.rs` in `crates/axe-core/src`).
 
 `[server] node_binding` sets what a mismatch does: `"enforce"` (default)
@@ -294,7 +298,7 @@ the step holds until the next one, or until the node registers with
 
 Below `min_protocol` a request gets HTTP 426
 `{"code": "upgrade_required", "error": "server needs protocol >= M, this client is N: run axe upgrade", "min_protocol": M, "protocol": P, "client_protocol": N, "build": {...}}`,
-and `axe` prints `server needs protocol >= M; run: axe upgrade` and exits 2;
+and `axe` prints `server needs protocol >= M; run: axe upgrade (this axe speaks N)` and exits 2;
 the node pauses instead of exiting ([Install](../getting-started/install.md#node-self-upgrade)). Exempt, so an old node finishes what it runs:
 `/api/version`, the node's register, admission (heartbeat), log catalog and
 adoption, recovery, reconcile, self-upgrade reports, control socket and tunnel dials, and the run

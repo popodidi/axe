@@ -13,8 +13,8 @@ outcomes, not activity.
   autonomy it grants), a deadline and weekly budgets for cost and your
   attention. You activate it; only you change intent, deadline or budget.
 - The bots on the goal decide what to try next. Each try is ordinary work:
-  [tasks](../primitives/task.md), [routines](../primitives/routine.md) and
-  scheduled [bot](../primitives/bot.md) wakes labelled with the goal.
+  [tasks](../primitives/task.md) linked to the goal and scheduled
+  [bot](../primitives/bot.md) wakes labelled with it.
 - Every hypothesis, test and verdict is appended to the goal's trajectory,
   so you read what was learned, not a log of activity.
 - The goal's line on the bot's board shows spend against its budget.

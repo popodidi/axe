@@ -23,7 +23,7 @@ once, and the run's `run_start` event lists it in `repos_cloned`
 machine's config sets one, else the server's repo registry
 (`worktree::clone_url`, `repo.rs`): `axe repo set <name> <url>
 [--default-branch B]`, `axe repo list`, `axe repo show <name>`, `axe repo rm
-<name>` (writes need the token; a URL with embedded credentials or a leading
+<name>` (writes need the owner's credential; a URL with embedded credentials or a leading
 `-` is refused, as in config). `path` stays local. A missing clone with no URL
 stops the run with that reason, pointing at `axe repo set`; when the registry
 cannot be read, the reason says so.
@@ -34,7 +34,8 @@ exists, and housekeeping removes it by task id once the task is done;
 nothing creates one any more. A bot runs in
 `<run_root>/bot-<name>` the same way, with its repo list
 (`axe bot set <name> --repo <r>`, `--no-repos` clears it), on branch
-`bot-<name>--work`. A bot run
+`<branch_prefix>bot-<name>--work` (`<name>` is its first name, so a rename
+keeps both: `run_workspace.rs` `bot_dir`). A bot run
 fetches nothing before it starts (a new worktree is fetched once, when it is
 created); the run folder's `AGENTS.md` shows how long ago each repo was synced
 (`repos/axe: synced 2h ago`), and the bot protocol has the bot run `axe repo

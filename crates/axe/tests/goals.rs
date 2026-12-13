@@ -504,7 +504,9 @@ fn cli_drives_goals_through_the_api() {
     .unwrap();
     let as_bot = |args: &[&str]| {
         let mut c = srv.cli(args);
-        c.env("AXE_ACTOR", "bot:a").env("AXE_BOT", "a");
+        c.env("AXE_TOKEN", common::key_for(&srv.db, "bot:a"))
+            .env("AXE_ACTOR", "bot:a")
+            .env("AXE_BOT", "a");
         c.output().unwrap()
     };
     let gf = goal_file.to_str().unwrap();
@@ -514,6 +516,8 @@ fn cli_drives_goals_through_the_api() {
         String::from_utf8_lossy(&out.stderr).contains("--owner-ref"),
         "{out:?}"
     );
+    common::owner_message(&srv.db, 1);
+    common::owner_message(&srv.db, 2);
     let out = as_bot(&["goal", "add", "--file", gf, "--owner-ref", "msg #1"]);
     assert!(out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("g  proposed  labels=p  bots=a,b"));

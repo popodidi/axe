@@ -8,7 +8,76 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_axe");
-pub const TOKEN: &str = "test-token-0123456789abcdef";
+/// The owner's API key in every test server's database ([`seed_keys`]):
+/// the server has no instance token (store doc
+/// harvis/docs/decisions/axe-principal-isolation.md §7 step 9).
+pub const TOKEN: &str = "axe_k_test-owner-key-0123456789abcdefghijklmnopqr";
+/// The node's own API key (`node:default`, as `axe mono` gives its node).
+pub const NODE_TOKEN: &str = "axe_k_test-node-key--0123456789abcdefghijklmnopqr";
+
+/// Adds `secret` as a live API key of `principal` to the database at `db`
+/// (a running server's: SQLite takes the second writer), unless it is
+/// there already.
+pub fn seed_key(db: &Path, principal: &str, secret: &str) {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    conn.busy_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    axe_core::iam::ensure_principal(&conn, principal, now).unwrap();
+    conn.execute(
+        "INSERT INTO tokens(principal_id, kind, label, hash, created_at)
+         SELECT ?1, 'api_key', 'test', ?2, ?3
+          WHERE NOT EXISTS (SELECT 1 FROM tokens WHERE hash=?2)",
+        rusqlite::params![principal, axe_core::iam::hash(secret), now],
+    )
+    .unwrap();
+}
+
+/// A live API key of `principal` (`bot:<name>`, `agent`, `owner`) in the
+/// server's database at `db`, the same secret every call: what a bot or a
+/// task run writes with now that no credential takes a self-declared actor
+/// (store doc harvis/docs/decisions/axe-principal-isolation.md §5 test 9).
+pub fn key_for(db: &Path, principal: &str) -> String {
+    let name: String = principal
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let mut secret = format!("axe_k_as-{name}-");
+    secret.truncate(30);
+    while secret.len() < 49 {
+        secret.push('x');
+    }
+    seed_key(db, principal, &secret);
+    secret
+}
+
+/// Message `id`: an inbound Telegram message from the (verified) owner, on
+/// the first bot's chat, so a bot's `--owner-ref "msg #<id>"` cites a real
+/// owner decision (`iam::verify_owner_cite`).
+pub fn owner_message(db: &Path, id: i64) {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    conn.busy_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    conn.execute_batch(&format!(
+        "INSERT OR IGNORE INTO owner_identities(kind, external_user_id, verified_at)
+          VALUES('telegram','42','2026-12-11T00:00:00Z');
+         INSERT INTO bot_messages(id, bot_id, direction, chat_id, message_id, from_id, kind, text, at)
+          VALUES({id}, (SELECT min(id) FROM bots), 'in', 42, {id}, 42, 'text', 'go ahead',
+                 '2026-12-11T00:00:00Z');"
+    ))
+    .unwrap();
+}
+
+/// The owner's key `token` (when it has an API key's shape) in a started
+/// server's database.
+pub fn seed_keys(db: &Path, token: Option<&str>) {
+    if let Some(t) = token.filter(|t| axe_core::iam::looks_like_token(t)) {
+        seed_key(db, axe_core::iam::OWNER, t);
+    }
+}
 
 pub struct Server {
     pub url: String,
@@ -16,6 +85,8 @@ pub struct Server {
     pub db: PathBuf,
     pub config: PathBuf,
     pub token_file: PathBuf,
+    /// The node's key file ([`NODE_TOKEN`]), for [`Server::node_cmd`].
+    pub node_token_file: PathBuf,
 }
 
 /// Base server command with an isolated db, config, and token file.
@@ -74,12 +145,16 @@ impl Server {
             .strip_prefix("axe server listening on ")
             .unwrap_or_else(|| panic!("unexpected server output {line:?}"))
             .to_string();
+        seed_keys(&db, token);
+        let node_token_file = dir.join("node.token");
+        std::fs::write(&node_token_file, format!("{NODE_TOKEN}\n")).unwrap();
         Server {
             url,
             child,
             db,
             config: config.to_path_buf(),
             token_file,
+            node_token_file,
         }
     }
 
@@ -100,6 +175,7 @@ impl Server {
     /// with stdout and stderr left to the caller.
     pub fn node_cmd(&self, bin: &Path, args: &[&str], env: &[(&str, &str)]) -> Command {
         test_runtimes(&self.config);
+        self.node_key();
         let mut c = self.cli(&["dispatch"]);
         c = {
             let mut n = Command::new(bin);
@@ -114,6 +190,7 @@ impl Server {
         };
         c.args(args)
             .env("AXE_CONFIG", &self.config)
+            .env("AXE_TOKEN_FILE", &self.node_token_file)
             .env("AXE_DB", "/nonexistent/forbidden.sqlite")
             .env("AXE_BIN", BIN)
             // The node's own CLI installs stay in the test's folder (task 2735).
@@ -168,6 +245,34 @@ impl Server {
         c
     }
 
+    /// The CLI as `principal` (`bot:<name>`, `agent`), with its own API
+    /// key ([`key_for`]).
+    pub fn cli_as(&self, principal: &str, args: &[&str]) -> Command {
+        let mut c = self.cli(args);
+        c.env("AXE_TOKEN", key_for(&self.db, principal))
+            .env("AXE_ACTOR", principal);
+        c
+    }
+
+    /// [`Server::cli_as`], asserting success; its stdout.
+    pub fn ok_as(&self, principal: &str, args: &[&str]) -> String {
+        let out = self.cli_as(principal, args).output().unwrap();
+        assert!(out.status.success(), "{principal} {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// [`Server::cli_as`]'s output.
+    pub fn run_as(&self, principal: &str, args: &[&str]) -> Output {
+        self.cli_as(principal, args).output().unwrap()
+    }
+
+    /// The node's own key ([`NODE_TOKEN`], `node:default`), added to the
+    /// database on first use, as `axe mono` gives its node one.
+    pub fn node_key(&self) -> &'static str {
+        seed_key(&self.db, axe_core::iam::NODE_DEFAULT, NODE_TOKEN);
+        NODE_TOKEN
+    }
+
     pub fn run(&self, args: &[&str]) -> Output {
         self.cli(args).output().unwrap()
     }
@@ -197,6 +302,19 @@ impl Server {
 
     pub fn get(&self, path: &str) -> serde_json::Value {
         self.request(path).call().unwrap().into_json().unwrap()
+    }
+
+    /// Stops the server (SIGTERM) and returns its stdout and stderr.
+    pub fn wait_stop(self) -> String {
+        unsafe {
+            libc::kill(self.child.id() as i32, libc::SIGTERM);
+        }
+        let out = self.wait();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
     }
 
     /// Waits for a `--once` server to exit and returns its output.

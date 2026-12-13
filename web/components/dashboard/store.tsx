@@ -184,7 +184,7 @@ export function Store({
           <Panel aria-label="Store">
             <StoreUnlock
               base={base}
-              reason="Blobs and docs are private reads. Unlock the store with the server's token to browse them."
+              reason="Blobs and docs are private reads. Unlock the store with an owner API key to browse them."
             />
           </Panel>
         )}
