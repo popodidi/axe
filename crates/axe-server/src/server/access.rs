@@ -1234,9 +1234,9 @@ enum Waker {
 }
 
 /// The [`Waker`] of a wake request: a `tokens` credential's principal (a
-/// task run as its task's owner bot, `iam::acts_as`); on an open server or
-/// with the legacy token, the body's self-declared actor (a task run's
-/// session names its task); a browser session is the owner.
+/// task run as its task's owner bot, `iam::acts_as`); on an open server
+/// (`--no-auth`), the body's self-declared actor (a task run's session
+/// names its task); a browser session is the owner.
 fn waker(conn: &rusqlite::Connection, cred: &Cred, body: &serde_json::Value) -> Result<Waker> {
     use rusqlite::OptionalExtension as _;
     let principal = match cred {
@@ -1249,7 +1249,7 @@ fn waker(conn: &rusqlite::Connection, cred: &Cred, body: &serde_json::Value) -> 
             }
             t.principal.clone()
         }
-        Cred::Open | Cred::Legacy => body["actor"].as_str().unwrap_or_default().to_string(),
+        Cred::Open => body["actor"].as_str().unwrap_or_default().to_string(),
         Cred::Ops | Cred::None => return Ok(Waker::Anyone),
     };
     if principal.starts_with("bot:") {

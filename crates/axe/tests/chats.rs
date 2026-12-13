@@ -1799,7 +1799,7 @@ fn with_the_flag_on_bots_ask_each_other_in_chat_and_never_wake_each_other() {
     );
     assert!(v.get("missing_perm").is_none(), "{v}");
     srv.ok(&["bot", "access", "allow", "a", "local_bots"]);
-    // The CLI says the same; the legacy token naming bot:b too.
+    // The CLI says the same.
     let o = srv
         .cli(&["bot", "wake", "a", "--now", "--note", "x"])
         .env("AXE_TOKEN", &tb)
@@ -1808,8 +1808,6 @@ fn with_the_flag_on_bots_ask_each_other_in_chat_and_never_wake_each_other() {
     assert!(!o.status.success());
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("axe chat send a"), "{err}");
-    let body = json!({"now": true, "note": "x", "actor": "bot:b"});
-    assert_eq!(call(&srv, "POST", "/api/bots/a/wakes", TOKEN, body).0, 403);
     // Self-wakes and the owner's wakes are as before.
     assert_eq!(
         call(&srv, "POST", "/api/bots/b/wakes", &tb, wake.clone()).0,
@@ -1851,7 +1849,7 @@ fn with_the_flag_on_bots_ask_each_other_in_chat_and_never_wake_each_other() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(denies, 5);
+    assert_eq!(denies, 4);
 
     // b asks a in chat: the pair chat is made on first use, the owner stays
     // a member, and a is woken there.
