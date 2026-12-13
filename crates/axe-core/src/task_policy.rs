@@ -152,13 +152,23 @@ pub fn finish(tx: &Transaction, actor: &Actor, run: i64, b: &Value) -> Result<Va
                     .is_some_and(|v| v["api_error"].is_object())
             })
             .count() as i64;
-        let wait = retry_wait(&b["api_error"], streak, now_unix());
+        let (not_before, retry_note) = if b["api_error"]["class"] == crate::failure::QUOTA_EXHAUSTED
+            && b["quota_fallback"] == true
+        {
+            (
+                None,
+                "ready for dispatch on another healthy runtime".to_string(),
+            )
+        } else {
+            let wait = retry_wait(&b["api_error"], streak, now_unix());
+            (Some(format!("+{wait}s")), format!("retrying in {wait}s"))
+        };
         let changes = Changes {
             state: Some("pending".into()),
-            not_before: Some(format!("+{wait}s")),
+            not_before,
             note: Some(format!(
                 "run {run} ended on a model API error ({}); not counted against the \
-                 run budget; retrying in the same session in {wait}s \
+                 run budget; {retry_note} \
                  (API failure run {streak} in a row)",
                 crate::failure::note(&b["api_error"])
             )),

@@ -358,6 +358,75 @@ fn a_bot_session_from_before_runtimes_still_resumes() {
 }
 
 #[test]
+fn quota_retry_uses_only_a_healthy_configured_alternative() {
+    for (uses, pinned, codex_state, retry) in [
+        (true, false, "", true),
+        (false, false, "", false),
+        (true, true, "", false),
+        (true, false, LIMITED, false),
+    ] {
+        let rig = Rig::new(&[("claude-1", CLAUDE, ""), ("codex-1", CODEX, codex_state)]);
+        rig.set_rule(if uses {
+            &["claude-code", "codex:gpt-5:high"]
+        } else {
+            &["claude-code"]
+        });
+        let id = if pinned {
+            rig.srv
+                .ok(&[
+                    "task",
+                    "add",
+                    "--owner",
+                    common::OWNER,
+                    "--title",
+                    "t",
+                    "--agent",
+                    "claude",
+                ])
+                .trim()
+                .parse()
+                .unwrap()
+        } else {
+            rig.add()
+        };
+        let log = rig.out().join("quota.jsonl");
+        let quota = std::fs::read_to_string(fixture("claude-usage-limit.jsonl")).unwrap();
+        std::fs::write(&log, quota.replace("1793340000", "4000000000")).unwrap();
+        std::fs::write(rig.out().join("fail"), log.display().to_string()).unwrap();
+        rig.dispatch();
+        let task = rig.task(id);
+        assert_eq!((task.state.as_str(), task.runs), ("pending", 0));
+        assert_eq!(rig.state("claude-1")["until"], 4000000000i64);
+        assert_eq!(task.not_before.is_none(), retry, "{task:?}");
+        std::fs::remove_file(rig.out().join("fail")).unwrap();
+        rig.dispatch();
+        rig.dispatch();
+        let starts = rig.starts(id);
+        assert_eq!(starts.len(), if retry { 2 } else { 1 });
+        assert_eq!(rig.calls().len(), starts.len());
+        assert_eq!(starts[0]["runtime"], "claude-1");
+        assert!(starts[0]["session_id"].is_string());
+        assert_eq!(rig.state("claude-1")["state"], "limited");
+        let task = rig.task(id);
+        if retry {
+            assert_eq!((task.state.as_str(), task.runs), ("done", 1));
+            assert_eq!(starts[1]["worktree"], starts[0]["worktree"]);
+            assert_eq!(starts[1]["runtime"], "codex-1");
+            assert_eq!(starts[1]["mode"], "fresh");
+            assert!(starts[1]["session_id"].is_null());
+            assert_eq!(starts[1]["use"], "codex:gpt-5:high");
+            let args = starts[1]["cmd"].as_array().unwrap();
+            assert!(args
+                .windows(4)
+                .any(|args| args == ["-m", "gpt-5", "-c", "model_reasoning_effort=\"high\""]));
+        } else {
+            assert_eq!((task.state.as_str(), task.runs), ("pending", 0));
+            assert!(task.not_before.unwrap().starts_with("2096-"));
+        }
+    }
+}
+
+#[test]
 fn failure_classes_mark_the_runtime_and_card_once() {
     let rig = Rig::new(&[("claude-1", CLAUDE, ""), ("codex-1", CODEX, "")]);
     rig.set_rule(&["claude-code"]);
