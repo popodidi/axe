@@ -737,6 +737,30 @@ export type ApiToken = { id: number, principal: string, kind: string, label: str
  */
 node?: string, };
 
+export type KeyPerm = { perm: string, resource: string, };
+
+export type KeyAccess = { token: number, 
+/**
+ * `owner` (the owner, no override: everything), `principal` (its
+ * principal's grants, no override) or `narrowed` (an override role).
+ */
+mode: string, principal: string, 
+/**
+ * The override role, for `narrowed`.
+ */
+role: string | null, 
+/**
+ * Every permission it holds, in [`PERMS`] order: on `*`, then on
+ * each bot where it holds one it lacks on `*` (`bot.self` on `*`
+ * reaches only its own bot, [`effective_perm`]).
+ */
+perms: Array<KeyPerm>, 
+/**
+ * What its principal holds that the override takes away (empty unless
+ * `narrowed`).
+ */
+removed: Array<KeyPerm>, };
+
 export type Chat = { id: number, title: string, 
 /**
  * `direct` or `group`.

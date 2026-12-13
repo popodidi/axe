@@ -1,0 +1,71 @@
+/* Access → API Keys & Sessions: the Access column's disclosure and a
+   key's effective permissions (task 3371). */
+.disclosure {
+  cursor: pointer;
+  min-height: var(--control-min-height);
+  padding-inline: var(--space-half);
+  white-space: nowrap;
+}
+
+.detail {
+  display: grid;
+  gap: var(--space-snug);
+  padding: var(--space-1) 0;
+  white-space: normal;
+}
+
+.groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) + var(--space-5)), 1fr));
+  gap: var(--space-snug);
+}
+
+.group {
+  display: grid;
+  align-content: start;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.group h3 {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-medium);
+}
+
+.group[data-removed] h3 {
+  color: var(--status-danger);
+}
+
+.resource {
+  display: grid;
+  gap: var(--space-quarter);
+}
+
+.on {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.perms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-half);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.perms code {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  padding: 0 var(--space-half);
+  border: var(--border-subtle);
+  border-radius: var(--radius-xs);
+}
+
+.group[data-removed] .perms code {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}

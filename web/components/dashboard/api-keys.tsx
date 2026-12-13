@@ -1,8 +1,8 @@
 "use client";
-import { useRef, useState } from "react";
-import type { ApiToken } from "../../lib/api";
+import { Fragment, useId, useRef, useState } from "react";
+import type { ApiToken, KeyAccess } from "../../lib/api";
 import { copyText, selectText } from "../../lib/clipboard";
-import { tokenRole, type Binding } from "../../lib/iam";
+import { accessLabel, byResource, kindOf } from "../../lib/iam";
 import { useLive } from "../../lib/live-load";
 import { localDateTime } from "../../lib/local-time";
 import { errorText, portalWrite } from "../../lib/portal-write";
@@ -10,8 +10,13 @@ import { getJson } from "../../lib/store";
 import { Alert, Button, CopyButton, EmptyState, Input, Panel, Skeleton, Table, Td, Th } from "../ui";
 import stats from "./stats.module.css";
 import styles from "./bot-settings.module.css";
+import keys from "./api-keys.module.css";
 
-type Listing = { tokens: ApiToken[]; current: number | null };
+type Listing = {
+  tokens: ApiToken[];
+  current: number | null;
+  access: KeyAccess[];
+};
 
 /** The kinds this card manages: CLI API keys and browser sessions. */
 export const shownKinds = ["api_key", "session"];
@@ -23,25 +28,24 @@ const when = (t: string | null) => (t ? localDateTime(Date.parse(t)) : "–");
  * Access → API Keys & Sessions (store doc
  * harvis/docs/decisions/axe-chat-channel.md §3.1, task 3275; in Settings
  * until task 3354): the live CLI API keys and browser sessions with when
- * each was last used and the role it acts with (`bindings`: the Access
- * view's, null until loaded), a new CLI key whose secret is shown once, and
- * one-click revoke. The same as `axe token list|create|revoke`
- * (`GET/POST/DELETE /api/tokens`).
+ * each was last used and its effective access (task 3371: the server's
+ * `access`, `iam::key_access`; a row opens to the permissions it keeps and,
+ * when narrowed, those its override removes), a new CLI key whose secret is
+ * shown once, and one-click revoke. The same as `axe token
+ * list|create|revoke` (`GET/POST/DELETE /api/tokens`).
  */
-export function ApiKeys({
-  base,
-  revision,
-  bindings,
-}: {
-  base: string;
-  revision: number;
-  bindings: Binding[] | null;
-}) {
+export function ApiKeys({ base, revision }: { base: string; revision: number }) {
   const [tick, setTick] = useState(0);
   const live = useLive<Listing>(
     async (signal) => {
-      const v = await getJson<Partial<Listing>>(`${base}/api/tokens`, { signal });
-      return { tokens: Array.isArray(v.tokens) ? v.tokens : [], current: v.current ?? null };
+      const v = await getJson<Partial<Listing>>(`${base}/api/tokens`, {
+        signal,
+      });
+      return {
+        tokens: Array.isArray(v.tokens) ? v.tokens : [],
+        current: v.current ?? null,
+        access: Array.isArray(v.access) ? v.access : [],
+      };
     },
     base,
     revision + tick,
@@ -59,6 +63,14 @@ export function ApiKeys({
     return ok;
   };
   const [revoking, setRevoking] = useState<number | null>(null);
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const ids = useId();
+  const toggle = (id: number) =>
+    setOpen((s) => {
+      const n = new Set(s);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const act = async (f: () => Promise<string | null>) => {
     setBusy(true);
@@ -125,8 +137,8 @@ export function ApiKeys({
       {secret && (
         <div className={styles.form} role="group" aria-label="New API key secret">
           <p className={styles.note}>
-            Copy this key now: it is shown once. Use it as <code>AXE_TOKEN</code> or in{" "}
-            <code>~/.config/axe/token</code>.
+            Copy this key now: it is shown once. Use it as <code>AXE_TOKEN</code> or in <code>~/.config/axe/token</code>
+            .
           </p>
           <div className={styles.actions}>
             <code ref={secretText} data-secret>
@@ -155,7 +167,7 @@ export function ApiKeys({
               <Th>Kind</Th>
               <Th>Label</Th>
               <Th>Principal</Th>
-              <Th>Role</Th>
+              <Th>Access</Th>
               <Th>Created</Th>
               <Th>Last used</Th>
               <Th>Expires</Th>
@@ -165,40 +177,127 @@ export function ApiKeys({
           <tbody>
             {rows.map((t) => {
               const mine = t.id === live.value?.current;
+              const access = live.value?.access.find((a) => a.token === t.id);
+              const shown = !!access && open.has(t.id);
+              const detail = `${ids}-access-${t.id}`;
               return (
-                <tr key={t.id} data-token={t.id} data-kind={t.kind}>
-                  <Td primary>{kindName(t.kind)}</Td>
-                  <Td>
-                    {t.label ?? "–"}
-                    {mine && " (this browser)"}
-                  </Td>
-                  <Td>{t.principal}</Td>
-                  <Td>{tokenRole(t, bindings)}</Td>
-                  <Td>{when(t.created_at)}</Td>
-                  <Td>{when(t.last_used_at)}</Td>
-                  <Td>{t.expires_at ? when(t.expires_at) : "never"}</Td>
-                  <Td>
-                    {revoking === t.id ? (
-                      <span className={styles.actions} role="group" aria-label={`Revoke ${t.label ?? t.id}?`}>
-                        <Button onClick={() => setRevoking(null)}>Keep</Button>
-                        <Button variant="primary" disabled={busy} onClick={() => void revoke(t)}>
-                          {mine ? "Revoke and sign out" : "Revoke"}
+                <Fragment key={t.id}>
+                  <tr data-token={t.id} data-kind={t.kind}>
+                    <Td primary>{kindName(t.kind)}</Td>
+                    <Td>
+                      {t.label ?? "–"}
+                      {mine && " (this browser)"}
+                    </Td>
+                    <Td>{t.principal}</Td>
+                    <Td data-access={access?.mode}>
+                      {access ? (
+                        <Button
+                          variant="ghost"
+                          className={keys.disclosure}
+                          aria-expanded={shown}
+                          aria-controls={shown ? detail : undefined}
+                          title="Show its effective permissions"
+                          onClick={() => toggle(t.id)}
+                        >
+                          <span aria-hidden="true">{shown ? "⌄" : "›"}</span> {accessLabel(t, access)}
                         </Button>
-                      </span>
-                    ) : (
-                      <Button disabled={busy} onClick={() => setRevoking(t.id)}>
-                        Revoke…
-                      </Button>
-                    )}
-                  </Td>
-                </tr>
+                      ) : (
+                        accessLabel(t)
+                      )}
+                    </Td>
+                    <Td>{when(t.created_at)}</Td>
+                    <Td>{when(t.last_used_at)}</Td>
+                    <Td>{t.expires_at ? when(t.expires_at) : "never"}</Td>
+                    <Td>
+                      {revoking === t.id ? (
+                        <span className={styles.actions} role="group" aria-label={`Revoke ${t.label ?? t.id}?`}>
+                          <Button onClick={() => setRevoking(null)}>Keep</Button>
+                          <Button variant="primary" disabled={busy} onClick={() => void revoke(t)}>
+                            {mine ? "Revoke and sign out" : "Revoke"}
+                          </Button>
+                        </span>
+                      ) : (
+                        <Button disabled={busy} onClick={() => setRevoking(t.id)}>
+                          Revoke…
+                        </Button>
+                      )}
+                    </Td>
+                  </tr>
+                  {shown && (
+                    <tr data-access-detail={t.id}>
+                      <td colSpan={8}>
+                        <AccessDetail id={detail} access={access} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               );
             })}
           </tbody>
         </Table>
       )}
       {note &&
-        (note.error ? <Alert>{note.text}</Alert> : <p role="status" className={styles.note}>{note.text}</p>)}
+        (note.error ? (
+          <Alert>{note.text}</Alert>
+        ) : (
+          <p role="status" className={styles.note}>
+            {note.text}
+          </p>
+        ))}
     </Panel>
+  );
+}
+
+/** Grouped permissions: `On <resource>` and its permissions as codes. */
+function PermList({ label, perms, removed }: { label: string; perms: KeyAccess["perms"]; removed?: boolean }) {
+  const groups = byResource(perms);
+  return (
+    <section className={keys.group} aria-label={label} data-removed={removed || undefined}>
+      <h3>
+        {label} ({perms.length})
+      </h3>
+      {groups.length === 0 ? (
+        <p className={styles.note}>None.</p>
+      ) : (
+        groups.map((g) => (
+          <div key={g.resource} className={keys.resource}>
+            <span className={keys.on}>On {g.resource === "*" ? "everything (*)" : g.resource}</span>
+            <ul className={keys.perms}>
+              {g.perms.map((p) => (
+                <li key={p}>
+                  <code>{p}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      )}
+    </section>
+  );
+}
+
+/** A key's effective access, as the server computes it (`iam::check`'s
+ * rule): what it keeps and, when an override narrows it, what the override
+ * removes versus its principal. */
+function AccessDetail({ id, access }: { id: string; access: KeyAccess }) {
+  return (
+    <div id={id} className={keys.detail}>
+      <p className={styles.note}>
+        {access.mode === "owner"
+          ? "The owner with no narrower role: every permission on everything."
+          : access.mode === "narrowed"
+            ? `Acts as ${access.principal}, narrowed by ${access.role}: it keeps only what both allow, never more than ${access.principal} holds.`
+            : `Acts as ${access.principal} with that principal's bindings, unchanged.`}
+        {kindOf(access.principal) === "bot" &&
+          access.perms.some((p) => p.perm === "bot.self" && p.resource === "*") &&
+          " Its bot.self on everything reaches only its own bot."}
+      </p>
+      <div className={keys.groups}>
+        <PermList label={access.mode === "narrowed" ? "Keeps" : "Permissions"} perms={access.perms} />
+        {access.mode === "narrowed" && (
+          <PermList label={`Removed versus ${access.principal}`} perms={access.removed} removed />
+        )}
+      </div>
+    </div>
   );
 }

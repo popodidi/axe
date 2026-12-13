@@ -51,9 +51,15 @@ does the session it opens.
 The portal's **Access** view (`/access`, keyboard `g i`; the owner's)
 shows these bindings read only, one row per binding: the principal, its
 role or permission and the resource it applies to (`GET /api/iam/bindings`), above **API Keys &
-Sessions**, whose Role column is the role each credential acts with: its
-narrower role if it has one, else its principal's own (`web/lib/iam.ts`
-`tokenRole`).
+Sessions**, whose Access column is each credential's effective access:
+"Full owner" (the owner with no narrower role), "As <principal>" (its
+principal's bindings, unchanged) or "Narrowed: <role>" (a narrower role
+that keeps only what both its principal and the role allow, never more).
+Opening a row lists the permissions it holds on everything and on each bot,
+and for a narrowed one what the role removes versus its principal. The
+server computes them with the same rule as each request's check
+(`key_access` in `crates/axe-core/src/iam.rs`; the `access` list in `GET
+/api/tokens`).
 
 ### Bot access
 

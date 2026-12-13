@@ -1368,7 +1368,17 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
                 Cred::Token { t, .. } => Some(t.id),
                 _ => super::session_token(st, req).map(|t| t.id),
             };
-            ok(200, &json!({"tokens": list, "current": current}))
+            // Each token's effective access (task 3371), as `iam::check` decides.
+            let conn = st.conn();
+            let access = list
+                .iter()
+                .map(|t| iam::key_access(&conn, t))
+                .collect::<Result<Vec<_>>>()?;
+            drop(conn);
+            ok(
+                200,
+                &json!({"tokens": list, "current": current, "access": access}),
+            )
         }
         ("POST", ["api", "tokens"]) => {
             #[derive(Deserialize)]
