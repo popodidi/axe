@@ -341,10 +341,10 @@ fn attention_counts_escalations_and_approvals_not_goal_setup() {
     assert_eq!(budget(&c, "g").attention_spent, 1, "1 episode");
 
     escalate(&mut c, linked);
-    db::approve(&mut c, &human(), linked, "abc", "main", None).unwrap();
+    db::approve(&mut c, &human(), linked, "abc", "main", None, None).unwrap();
     let unlinked = task(&mut c, None).unwrap();
     escalate(&mut c, unlinked);
-    db::approve(&mut c, &human(), unlinked, "abc", "main", None).unwrap();
+    db::approve(&mut c, &human(), unlinked, "abc", "main", None, None).unwrap();
     assert_eq!(
         budget(&c, "g").attention_spent,
         3,
@@ -372,17 +372,17 @@ fn attention_counts_needed_and_unrated_asks_not_wasted_ones() {
     // Episode 1: escalated and approved (2 units); episode 2: escalated (1);
     // episode 3: escalated and approved (2). An approval outside an episode (1).
     escalate(&mut c, linked);
-    db::approve(&mut c, &human(), linked, "abc", "main", None).unwrap();
+    db::approve(&mut c, &human(), linked, "abc", "main", None, None).unwrap();
     escalate(&mut c, linked);
     pending(&mut c, linked);
     escalate(&mut c, linked);
-    db::approve(&mut c, &human(), linked, "abc", "main", None).unwrap();
+    db::approve(&mut c, &human(), linked, "abc", "main", None, None).unwrap();
     let blocked = Changes {
         state: Some("blocked".into()),
         ..Default::default()
     };
     db::set_task(&mut c, &human(), linked, &blocked).unwrap();
-    db::approve(&mut c, &human(), linked, "abc", "main", None).unwrap();
+    db::approve(&mut c, &human(), linked, "abc", "main", None, None).unwrap();
     assert_eq!(budget(&c, "g").attention_spent, 6, "all unrated count");
 
     let owner = Actor::new("owner");

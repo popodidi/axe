@@ -2394,6 +2394,11 @@ fn single_word(name: &str, v: &str) -> Result<()> {
 /// the approved sha and scope; approval only records the owner's decision. The
 /// dispatcher, dispatched agents, and any session belonging to an open run are
 /// refused with [`Forbidden`]; this is a guardrail, not a security boundary.
+///
+/// A bot approves with `approval_ref`, the owner message or press it acts on,
+/// recorded as given (`ref=<ref>`) and not verified: approval is an intent
+/// record, and who may change the task is the server's owned-work gate (store
+/// doc harvis/docs/decisions/axe-channel-approvals.md).
 pub fn approve(
     conn: &mut Connection,
     actor: &Actor,
@@ -2401,6 +2406,7 @@ pub fn approve(
     sha: &str,
     scope: &str,
     note: Option<&str>,
+    approval_ref: Option<&str>,
 ) -> Result<()> {
     if matches!(actor.name.as_str(), "agent" | "dispatcher")
         || actor
@@ -2410,15 +2416,16 @@ pub fn approve(
     {
         return Err(Forbidden("the node and dispatched agents cannot approve".into()).into());
     }
-    // Approvals are human-only: a bot never approves or relays one, with
-    // or without an owner citation (store doc
-    // harvis/docs/decisions/axe-principal-isolation.md §3.5).
-    if actor.name.starts_with("bot:") {
+    let approval_ref = approval_ref.map(str::trim).filter(|r| !r.is_empty());
+    if actor.name.starts_with("bot:") && approval_ref.is_none() {
         return Err(Forbidden(format!(
-            "{} cannot approve: approvals are the owner's own (axe task approve from the owner's CLI)",
+            "{} approves only with --approval-ref <the owner message or press id it acts on>",
             actor.name
         ))
         .into());
+    }
+    if approval_ref.is_some_and(|r| r.contains(['\n', '\r'])) {
+        bail!("approval ref must be one line");
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(s) = &actor.session {
@@ -2445,6 +2452,10 @@ pub fn approve(
         );
     }
     let mut body = format!("sha={sha} scope={scope} by={}", actor.name);
+    if let Some(r) = approval_ref {
+        body.push_str(" ref=");
+        body.push_str(r);
+    }
     if let Some(n) = note.filter(|n| !n.is_empty()) {
         body.push('\n');
         body.push_str(n);

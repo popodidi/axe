@@ -106,7 +106,7 @@ usage error lists what the command takes.
 | Read a task | `axe task show <id>`, `axe task log <id>` (`--full` for whole event bodies) |
 | Done | `axe task done <id> --note "<what holds now>"` |
 | Needs a human | `axe task escalate <id> --blocked ... --resolver ... --resume ... --class decision\|capability\|coordination\|runtime` |
-| A human approves shipping | `axe task approve <id> --sha <head> --scope <target>` (resumes the task) |
+| The owner approves shipping | `axe task approve <id> --sha <head> --scope <target>` (resumes the task); a bot, on the owner's Approve press or message for a task it owns, adds `--approval-ref <press or message id>` (required for a bot, recorded as given) |
 | Blocker resolved | `axe task set <id> --state pending --note "<what changed>"` |
 | Needs another task first | `axe task wait <id> --on <ids> --note "<why>"` |
 | Timed wait | `axe task wait <id> --for 15m\|--until <time> --note "<what to check>"` (sized as above) |
@@ -131,8 +131,9 @@ authorization); `capability` means the worker lacked tooling, context,
 instructions or verification; `coordination` means scheduling, ordering or
 recovery failed; `runtime` means axe or the infrastructure failed.
 
-Node task sessions and bots cannot approve a task: only the owner's
-credential can.
+Node task sessions and the node cannot approve a task. A bot approves only
+a task it may change (the owned-work gate), with `--approval-ref` naming the
+owner's press or message; the ref is recorded, not verified.
 
 Bots are a separate primitive with their own commands under `axe bot`
 (and `axe bot tg` for the Telegram gateway); see `axe bot --help` and

@@ -6,7 +6,7 @@
 //! bindings; `axe bot access allow a bot:b` is audited and unlocks B -> A at
 //! once, as does granting B more. A task run acts as the bot that owns its
 //! task; only a bot's own run token takes its inbox; a cited owner decision
-//! must cite the owner's message, and no bot approves a task.
+//! must cite the owner's message, and a bot approves only its own work.
 mod common;
 use common::{Server, TOKEN};
 use serde_json::{json, Value};
@@ -406,8 +406,8 @@ fn bot_add_opens_a_bot_to_local_bots_unless_owner_only() {
 }
 
 /// An owner decision a bot cites (`owner_ref`) must cite an inbound message
-/// from the owner, checked by the server. Approvals take no citation: a bot
-/// never approves.
+/// from the owner, checked by the server. An approval's ref is not checked;
+/// a bot approves only work it may change.
 #[test]
 fn a_cited_owner_decision_must_be_the_owners() {
     let dir = tempfile::tempdir().unwrap();
@@ -437,8 +437,8 @@ fn a_cited_owner_decision_must_be_the_owners() {
     }
     let (s, v) = rename("msg #873");
     assert_ne!(s, 403, "{v}");
-    // An approval is never a bot's, even citing the owner
-    // (`node_isolation.rs` covers approvals in full).
+    // Not on the owner's own task, even with a ref (the owned-work gate;
+    // `node_isolation.rs` covers approvals in full).
     srv.ok(&["task", "add", "--owner", common::OWNER, "--title", "t"]);
     srv.ok(&["task", "set", "1", "--state", "escalated"]);
     let (s, v) = call(
@@ -446,7 +446,7 @@ fn a_cited_owner_decision_must_be_the_owners() {
         "POST",
         "/api/tasks/1/approve",
         &b,
-        Some(json!({"sha": "abc", "scope": "x", "note": "owner msg #873"})),
+        Some(json!({"sha": "abc", "scope": "x", "approval_ref": "owner msg #873"})),
     );
     assert_eq!(s, 403, "{v}");
 }

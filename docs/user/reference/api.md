@@ -47,11 +47,14 @@ run) or `node:<id>`. A route needs one permission (`route_perm` in
 `roles/owner` (everything), `roles/ops.login_minter`, `roles/bot.default`
 (shared content and its own work; no IAM, node routes, owner identity,
 login links, backups or other [security config](#security-config)) or
-`roles/node.default`. Creating a bot (`POST /api/bots`) and
-approving a task (`POST /api/tasks/<id>/approve`) need `iam.admin`: the
-owner's credential alone, so `axe web login-link` (also `--tg`), `axe
-backup`, `axe bot add` and `axe task approve` from a bot or task run are
-403. A missing permission is 403. A login link may carry a
+`roles/node.default`. Creating a bot (`POST /api/bots`) needs
+`iam.admin`: the owner's credential alone, so `axe web login-link` (also
+`--tg`), `axe backup` and `axe bot add` from a bot or task run are 403.
+Approving a task (`POST /api/tasks/<id>/approve`) is a task write
+(`task.rw`) under the owned-work gate: a bot approves a task it may change,
+with `approval_ref` (`axe task approve --approval-ref`), the owner message
+or press it acts on, recorded as given in the approval event (`by=<actor>
+ref=<ref>`) and not verified; a task run and the node are refused (403). A missing permission is 403. A login link may carry a
 narrower role (`axe web login-link --role roles/ops.login_minter`), and so
 does the session it opens.
 
@@ -94,8 +97,8 @@ caller is not a bot or its channel does not reach the owner's private chat,
 the alert comes from the refusing bot (`alert_bot` in
 `crates/axe-server/src/server/access.rs`). A bot or task run citing an owner decision
 (`owner_ref`) must cite an inbound message from the owner by id
-(`msg #873`), checked server-side. Approvals are human-only: no bot or run
-approves a task or relays an approval, with or without a citation.
+(`msg #873`), checked server-side. An approval's `approval_ref` is not
+such a citation: it is recorded, not checked.
 
 The owner opens a bot with IAM bindings: `axe bot access allow <bot>
 bot:<other>` (or `local_bots`, every local bot; `agent`, task runs) grants

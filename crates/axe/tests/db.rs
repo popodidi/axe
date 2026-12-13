@@ -474,7 +474,7 @@ fn approve_records_approval_and_resumes() {
     let mut t = new_task();
     t.state = "blocked";
     let id = common::add_task(&mut conn, &a, &t).unwrap();
-    db::approve(&mut conn, &a, id, "abc123", "prod", Some("ship it")).unwrap();
+    db::approve(&mut conn, &a, id, "abc123", "prod", Some("ship it"), None).unwrap();
     let ev = db::events(&conn, id).unwrap();
     let tail: Vec<_> = ev[2..]
         .iter()
@@ -504,7 +504,7 @@ fn approve_records_approval_and_resumes() {
     // Escalated tasks are approved the same way; without a note the body is just the key=value line.
     t.state = "escalated";
     let id2 = common::add_task(&mut conn, &a, &t).unwrap();
-    db::approve(&mut conn, &a, id2, "def", "prod", None).unwrap();
+    db::approve(&mut conn, &a, id2, "def", "prod", None, None).unwrap();
     let ev = db::events(&conn, id2).unwrap();
     assert_eq!(ev[2].body.as_deref(), Some("sha=def scope=prod by=ops"));
 }
@@ -523,7 +523,7 @@ fn approve_validation_errors_change_nothing() {
         let mut t = new_task();
         t.state = state;
         let id = common::add_task(&mut conn, &a, &t).unwrap();
-        let err = db::approve(&mut conn, &a, id, "s", "x", None).unwrap_err();
+        let err = db::approve(&mut conn, &a, id, "s", "x", None, None).unwrap_err();
         assert!(
             err.to_string().contains("only blocked or escalated tasks"),
             "{err}"
@@ -537,10 +537,10 @@ fn approve_validation_errors_change_nothing() {
         ("s", ""),
         ("s", " \t"),
     ] {
-        let err = db::approve(&mut conn, &a, ops, sha, scope, None).unwrap_err();
+        let err = db::approve(&mut conn, &a, ops, sha, scope, None, None).unwrap_err();
         assert!(err.to_string().contains("single word"), "{err}");
     }
-    assert!(db::approve(&mut conn, &a, 99, "s", "x", None).is_err());
+    assert!(db::approve(&mut conn, &a, 99, "s", "x", None, None).is_err());
     assert_eq!(kinds(&conn, ops), ["created", "owner"]);
     for id in others {
         assert_eq!(kinds(&conn, id), ["created", "owner"]);
@@ -569,7 +569,7 @@ fn approve_refuses_open_dispatcher_sessions() {
             name: name.into(),
             session: s.map(String::from),
         };
-        let err = db::approve(&mut conn, &agent, id, "s", "x", None).unwrap_err();
+        let err = db::approve(&mut conn, &agent, id, "s", "x", None, None).unwrap_err();
         assert!(err.downcast_ref::<db::Forbidden>().is_some(), "{err}");
     }
     assert_eq!(kinds(&conn, id), ["created", "owner"]);
@@ -579,7 +579,7 @@ fn approve_refuses_open_dispatcher_sessions() {
         name: "ops".into(),
         session: Some("sess-1".into()),
     };
-    db::approve(&mut conn, &ended, id, "s", "x", None).unwrap();
+    db::approve(&mut conn, &ended, id, "s", "x", None, None).unwrap();
     assert_eq!(db::get_task(&conn, id).unwrap().state, "pending");
 }
 

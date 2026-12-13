@@ -179,8 +179,8 @@ pub(super) fn actor_mismatch(auth: &Auth, req: &Request) -> Option<String> {
 /// decision but does not cite one of the owner's messages: the error (403).
 /// Covers every body `owner_ref` (bot and label renames, goal and bot
 /// edits). The cited ids must be inbound messages from the owner
-/// (`iam::verify_owner_cite`), checked here, server-side. Approvals take no
-/// citation: only the owner's credential approves (`route_perm`).
+/// (`iam::verify_owner_cite`), checked here, server-side. An approval's
+/// `approval_ref` is not a citation: recorded as given, never checked.
 pub(super) fn cite_mismatch(st: &State, auth: &Auth, req: &Request) -> Option<String> {
     let Cred::Token { t, enforce: true } = &auth.cred else {
         return None;
@@ -589,9 +589,10 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
             "stats.read"
         }
         ["api", "admission", ..] => "admission.manage",
-        // Approvals and bot creation are the human's alone (store doc
-        // harvis/docs/decisions/axe-principal-isolation.md §3.5).
-        ["api", "tasks", _, "approve"] => "iam.admin",
+        // Bot creation is the human's alone (store doc
+        // harvis/docs/decisions/axe-principal-isolation.md §3.5). An
+        // approval is a task write like any other: the owned-work gate
+        // decides (harvis/docs/decisions/axe-channel-approvals.md).
         ["api", "bots"] if !read => "iam.admin",
         ["api", "tasks", ..] | ["api", "claim"] | ["api", "runs", ..] | ["api", "sessions", ..] => {
             "task.rw"

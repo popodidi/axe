@@ -416,6 +416,7 @@ fn pending_in_progress_and_approval_cannot_bypass_prerequisites() {
         "abc123",
         "pr-merge",
         None,
+        None,
     )
     .unwrap();
     let t = get(&conn, approved);

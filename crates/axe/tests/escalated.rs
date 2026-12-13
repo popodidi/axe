@@ -64,14 +64,23 @@ fn escalation_survives_dependencies_restart_and_budget_reset() {
         session: Some("dispatch:x".into()),
     };
     for actor in [Actor::new("agent"), Actor::new("dispatcher"), dispatched] {
-        assert!(db::approve(&mut c, &actor, hold, "abc", "pr-merge", None).is_err());
+        assert!(db::approve(&mut c, &actor, hold, "abc", "pr-merge", None, None).is_err());
     }
-    assert!(db::approve(&mut c, &Actor::new("ops"), hold, "", "pr-merge", None).is_err());
+    assert!(db::approve(&mut c, &Actor::new("ops"), hold, "", "pr-merge", None, None).is_err());
     assert!(db::events(&c, hold)
         .unwrap()
         .iter()
         .all(|e| e.kind != "approval"));
-    db::approve(&mut c, &Actor::new("ops"), hold, "abc", "pr-merge", None).unwrap();
+    db::approve(
+        &mut c,
+        &Actor::new("ops"),
+        hold,
+        "abc",
+        "pr-merge",
+        None,
+        None,
+    )
+    .unwrap();
     let t = db::get_task(&c, hold).unwrap();
     assert_eq!(
         (t.state.as_str(), t.status.as_str()),

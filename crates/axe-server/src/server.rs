@@ -3257,6 +3257,7 @@ struct ApproveBody {
     sha: String,
     scope: String,
     note: Option<String>,
+    approval_ref: Option<String>,
     #[serde(flatten)]
     who: Who,
 }
@@ -4407,6 +4408,11 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         }
         ("POST", ["api", "tasks", id, "approve"]) => {
             let id = task_id(id)?;
+            // Who may change the task is the owned-work gate's; the node
+            // only runs work and never approves it.
+            if access::node_caller(req, st) {
+                return Err(HttpError(403, "the node cannot approve a task".into()).into());
+            }
             let b: ApproveBody = req.json()?;
             let mut conn = st.conn();
             db::approve(
@@ -4416,6 +4422,7 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 &b.sha,
                 &b.scope,
                 b.note.as_deref(),
+                b.approval_ref.as_deref(),
             )?;
             ok(200, &json!({ "task": db::get_task(&conn, id)? }))
         }

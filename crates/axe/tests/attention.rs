@@ -130,7 +130,7 @@ fn counts_each_owner_interaction_kind_and_asks_by_rating() {
     // message before approvals became human-only (no approval counted) and
     // rated could_decide; one with no bot, unrated.
     let ta = escalated(&mut c, Some("bot:a"));
-    db::approve(&mut c, &human(), ta, "abc", "main", None).unwrap();
+    db::approve(&mut c, &human(), ta, "abc", "main", None, None).unwrap();
     let tb = escalated(&mut c, Some("bot:b"));
     c.execute(
         "INSERT INTO events(task_id, at, actor, kind, body)

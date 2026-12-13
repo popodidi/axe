@@ -40,5 +40,6 @@ never marked `done` to release its dependents. Code: `db.rs`.
 
 The actor on each event is `--actor`, else `$AXE_ACTOR`, else `human`, with
 `$AXE_SESSION` alongside. `axe task approve` records an owner decision and resumes
-a held task. Only the owner's credential approves: bots and node task
-sessions are refused (403), whatever owner message they cite.
+a held task. A bot approves a task it may change only with
+`--approval-ref <owner press or message id>`, recorded as given (not
+verified); node task sessions and the node are refused (403).

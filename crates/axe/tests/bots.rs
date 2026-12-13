@@ -1757,7 +1757,7 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
 }
 
 #[test]
-fn bot_actors_and_task_agents_cannot_approve() {
+fn a_bot_approves_only_with_a_ref_and_task_agents_never() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let human = Actor::new("human");
@@ -1779,23 +1779,60 @@ fn bot_actors_and_task_agents_cannot_approve() {
         name: "bot:ivy-cos".into(),
         session: Some("bot-session-uuid".into()),
     };
-    // Approvals are human-only (store doc
-    // harvis/docs/decisions/axe-principal-isolation.md §3.5), citation or not.
-    for note in [None, Some("owner msg #812")] {
-        let e = db::approve(&mut conn, &bot_actor, id, "abc", "merge", note).unwrap_err();
+    // A bot approves with the ref it acts on (store doc
+    // harvis/docs/decisions/axe-channel-approvals.md); a note is no ref.
+    for (note, r) in [
+        (None, None),
+        (Some("owner msg #812"), None),
+        (None, Some("  ")),
+    ] {
+        let e = db::approve(&mut conn, &bot_actor, id, "abc", "merge", note, r).unwrap_err();
         assert!(e.downcast_ref::<db::Forbidden>().is_some(), "{e}");
     }
+    let e = db::approve(
+        &mut conn,
+        &bot_actor,
+        id,
+        "abc",
+        "merge",
+        None,
+        Some("a\nb"),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("one line"), "{e}");
     let ev = db::events(&conn, id).unwrap();
     assert!(!ev.iter().any(|e| e.kind == "approval"));
-    db::approve(&mut conn, &human, id, "abc", "merge", None).unwrap();
+    // Recorded as given, not verified.
+    db::approve(
+        &mut conn,
+        &bot_actor,
+        id,
+        "abc",
+        "merge",
+        None,
+        Some("press #9509"),
+    )
+    .unwrap();
+    let ev = db::events(&conn, id).unwrap();
+    let a = ev.iter().find(|e| e.kind == "approval").unwrap();
+    assert_eq!(a.actor, "bot:ivy-cos");
+    assert_eq!(
+        a.body.as_deref(),
+        Some("sha=abc scope=merge by=bot:ivy-cos ref=press #9509")
+    );
+    assert_eq!(db::get_task(&conn, id).unwrap().state, "pending");
+    // The owner's needs no ref.
+    let id = task(&mut conn);
+    db::approve(&mut conn, &human, id, "abc", "merge", None, None).unwrap();
 
-    // Regression guard: task agents and live task-run sessions are refused.
+    // Regression guard: task agents and live task-run sessions are refused,
+    // ref or not.
     let id = task(&mut conn);
     let agent = Actor {
         name: "agent".into(),
         session: Some("s".into()),
     };
-    assert!(db::approve(&mut conn, &agent, id, "abc", "merge", None).is_err());
+    assert!(db::approve(&mut conn, &agent, id, "abc", "merge", None, Some("msg #1")).is_err());
     let run = db::insert_run(
         &conn,
         &db::NewRun {
@@ -1812,8 +1849,18 @@ fn bot_actors_and_task_agents_cannot_approve() {
         name: "bot:ivy-cos".into(),
         session: Some("live-task-session".into()),
     };
-    let e = db::approve(&mut conn, &impostor, id, "abc", "merge", None).unwrap_err();
+    let e = db::approve(
+        &mut conn,
+        &impostor,
+        id,
+        "abc",
+        "merge",
+        None,
+        Some("msg #1"),
+    )
+    .unwrap_err();
     assert!(e.downcast_ref::<db::Forbidden>().is_some(), "{e}");
+    assert!(e.to_string().contains("running node session"), "{e}");
     db::end_run(&conn, run, Some(0), None).unwrap();
 }
 

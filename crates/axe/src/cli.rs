@@ -616,6 +616,10 @@ pub(crate) enum TaskCmd {
         scope: String,
         #[arg(long)]
         note: Option<String>,
+        /// The owner message or press this approval acts on (required for a
+        /// bot; recorded as given, not verified)
+        #[arg(long)]
+        approval_ref: Option<String>,
     },
     /// Escalate for ops/owner with a block note; the task's session resumes later
     Escalate {
@@ -8486,11 +8490,12 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             sha,
             scope,
             note,
+            approval_ref,
         } => {
             let _: Value = client().send(
                 "POST",
                 &format!("/api/tasks/{id}/approve"),
-                json!({ "sha": sha, "scope": scope, "note": note }),
+                json!({ "sha": sha, "scope": scope, "note": note, "approval_ref": approval_ref }),
             )?;
         }
         TaskCmd::Claim { by } => {
@@ -9053,6 +9058,16 @@ mod tests {
         &["artifact", "7", "https://example.invalid/pr/1"],
         &[
             "approve", "7", "--sha", "abc", "--scope", "prod", "--note", "ok",
+        ],
+        &[
+            "approve",
+            "7",
+            "--sha",
+            "abc",
+            "--scope",
+            "prod",
+            "--approval-ref",
+            "owner msg #9511",
         ],
         &[
             "escalate",
