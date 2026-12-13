@@ -73,6 +73,7 @@ pub const PERMS: &[&str] = &[
     "meta.read",
     "login_link.create",
     "iam.admin",
+    "node.manage",
     "dispatcher.claim",
     "dispatcher.report",
     "task.rw",
@@ -379,8 +380,9 @@ pub fn ungrant(
 }
 
 /// Whether `principal` may hold a binding: a bot, task runs (`agent`), a
-/// node or [`LOCAL_BOTS`]. The owner holds everything already, and `ops`
-/// stays a login minter.
+/// node, [`LOCAL_BOTS`] or [`OPS`] (an orchestrator's credential, e.g.
+/// `node.manage` to enroll nodes without `iam.admin`). The owner holds
+/// everything already.
 pub fn bindable(principal: &str) -> Result<()> {
     let named = |p: &str| {
         !p.is_empty()
@@ -390,11 +392,12 @@ pub fn bindable(principal: &str) -> Result<()> {
     };
     let ok = principal == AGENT
         || principal == LOCAL_BOTS
+        || principal == OPS
         || principal.strip_prefix("bot:").is_some_and(named)
         || principal.strip_prefix("node:").is_some_and(named);
     if !ok {
         bail!(
-            "a binding's principal is bot:<name>, agent, node:<id> or {LOCAL_BOTS}, not {principal:?}"
+            "a binding's principal is bot:<name>, agent, node:<id>, ops or {LOCAL_BOTS}, not {principal:?}"
         );
     }
     Ok(())
@@ -1186,6 +1189,7 @@ mod tests {
         // harvis/docs/decisions/axe-principal-isolation.md §3.5).
         for p in [
             "login_link.create",
+            "node.manage",
             "backup",
             "runtime.manage",
             "admission.manage",
@@ -1318,17 +1322,28 @@ mod tests {
     }
 
     #[test]
-    fn bindings_name_bots_task_runs_nodes_or_the_group() {
+    fn bindings_name_bots_task_runs_nodes_ops_or_the_group() {
         let conn = db();
         let owner = Ctx {
             principal: OWNER.into(),
             ..Ctx::default()
         };
         let by = By::system();
-        for p in ["bot:a", AGENT, "node:x", LOCAL_BOTS] {
+        for p in ["bot:a", AGENT, "node:x", OPS, LOCAL_BOTS] {
             assert!(grant(&conn, &owner, &by, p, false, "bot.reach", "bot:b", None, 1).unwrap());
         }
-        for p in [OWNER, OPS, "human", "bot:", "bot:a b", "group:other"] {
+        // An orchestrator's ops gets `node.manage` alone, not `iam.admin`.
+        let ops = Ctx {
+            principal: OPS.into(),
+            ..Ctx::default()
+        };
+        assert!(!check(&conn, &ops, "node.manage", "*").unwrap());
+        assert!(grant(&conn, &owner, &by, OPS, false, "node.manage", "*", None, 1).unwrap());
+        assert!(check(&conn, &ops, "node.manage", "*").unwrap());
+        assert!(check(&conn, &ops, "login_link.create", "*").unwrap());
+        assert!(!check(&conn, &ops, "iam.admin", "*").unwrap());
+        assert!(!check(&conn, &ops, "backup", "*").unwrap());
+        for p in [OWNER, "human", "bot:", "bot:a b", "group:other"] {
             assert!(
                 grant(&conn, &owner, &by, p, false, "bot.reach", "bot:b", None, 1).is_err(),
                 "{p}"
@@ -1350,7 +1365,7 @@ mod tests {
             .into_iter()
             .map(|b| b.principal)
             .collect();
-        assert_eq!(reach, [OWNER, "bot:a", AGENT, "node:x", LOCAL_BOTS]);
+        assert_eq!(reach, [OWNER, "bot:a", AGENT, "node:x", OPS, LOCAL_BOTS]);
     }
 
     #[test]

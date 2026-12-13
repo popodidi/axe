@@ -202,9 +202,12 @@ commands take `--node` (`axe runtimes … --node ID`, `axe admission …
 --node ID`; `?node=` on `/api/runtimes`, `/api/admission`, `/api/node`);
 without it they go to the only connected node, else the first enrolled one.
 The enrolled nodes are a table of their own (`nodes`: `active`, `draining`
-or `removed`); every change is the owner's (`iam.admin`, 403 for a bot),
-reading it is `stats.read` (`nodes_api.rs` in `crates/axe-server/src/server`,
-`node_bind.rs`):
+or `removed`); every change needs `node.manage` (the owner's; 403 for a bot
+or a node), reading it is `stats.read` (`nodes_api.rs` in
+`crates/axe-server/src/server`, `node_bind.rs`). An orchestrator that
+enrolls nodes gets `node.manage` alone, not `iam.admin`:
+`axe iam grant ops --perm node.manage` lets the ops credential add, drain,
+re-key, reconcile and remove nodes and nothing else of IAM:
 
 | Command | API | What it does |
 |---|---|---|

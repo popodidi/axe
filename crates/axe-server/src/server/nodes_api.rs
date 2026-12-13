@@ -1,7 +1,7 @@
 //! Node lifecycle (store doc harvis/docs/decisions/axe-principal-isolation.md
-//! §3.6, rollout step 6): `/api/nodes` lists the enrolled nodes and, for
-//! the human alone (`iam.admin`, `access::route_perm`), enrolls, drains,
-//! re-keys, reconciles and removes them. Storage and checks are
+//! §3.6, rollout step 6): `/api/nodes` lists the enrolled nodes and, with
+//! `node.manage` (the owner's, or a binding's: `access::route_perm`),
+//! enrolls, drains, re-keys, reconciles and removes them. Storage and checks are
 //! `node_bind.rs`; this module adds what only the server knows (which node
 //! is connected, what it said at register) and ends a removed node's link.
 //! `GET /api/node/identity` tells a node which node its key speaks for.

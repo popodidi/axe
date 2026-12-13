@@ -2202,6 +2202,90 @@ fn node_lifecycle_is_the_humans_and_keeps_bots_put() {
     assert_eq!(rows, ["node:a", "node:b"]);
 }
 
+/// Node lifecycle is its own permission (`node.manage`): a principal bound
+/// to it alone (an orchestrator's `ops`) enrolls, drains, re-keys and
+/// removes nodes and still gets 403 on everything of `iam.admin`; bots and
+/// nodes get 403 on every lifecycle write; the owner keeps it all (`*`).
+#[test]
+fn node_manage_alone_runs_the_node_lifecycle_and_nothing_of_iam() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start_bound(dir.path(), "enforce");
+    let ka = enroll(&srv, "a");
+    let ops = key_for(&srv, "ops");
+    let bot = key_for(&srv, "bot:x");
+    let lifecycle = |name: &str| {
+        [
+            ("POST", "/api/nodes".to_string(), json!({"name": name})),
+            ("POST", format!("/api/nodes/{name}/drain"), json!({})),
+            ("POST", format!("/api/nodes/{name}/undrain"), json!({})),
+            ("POST", format!("/api/nodes/{name}/rotate-key"), json!({})),
+            ("DELETE", format!("/api/nodes/{name}"), json!({})),
+        ]
+    };
+    // Without the binding, ops (`roles/ops.login_minter`) may not; bots
+    // and nodes never may.
+    for (who, token) in [("ops", &ops), ("bot:x", &bot), ("node:a", &ka)] {
+        for (m, path, body) in lifecycle("b") {
+            let (s, v) = call(&srv, m, &path, token, Some(body));
+            assert_eq!(s, 403, "{who} {m} {path}: {v}");
+            assert_eq!(v["missing_perm"], "node.manage", "{who} {m} {path}: {v}");
+        }
+    }
+    srv.ok(&[
+        "iam",
+        "grant",
+        "ops",
+        "--perm",
+        "node.manage",
+        "--why",
+        "orchestrator",
+    ]);
+    for (m, path, body) in lifecycle("b") {
+        let (s, v) = call(&srv, m, &path, &ops, Some(body));
+        assert!((200..300).contains(&s), "ops {m} {path}: {s} {v}");
+    }
+    let all = nodes(&srv, true);
+    assert_eq!(all["b"]["state"], "removed", "{all:?}");
+    // The binding grants nothing else of IAM.
+    for (m, path, body) in [
+        ("GET", "/api/tokens", None),
+        ("POST", "/api/tokens", Some(json!({"principal": "owner"}))),
+        ("GET", "/api/iam/bindings", None),
+        (
+            "POST",
+            "/api/iam/bindings",
+            Some(json!({"principal": "ops", "perm": "iam.admin", "resource": "*"})),
+        ),
+        (
+            "POST",
+            "/api/backup",
+            Some(json!({"path": dir.path().join("b.db")})),
+        ),
+        (
+            "POST",
+            "/api/bots",
+            Some(json!({"bot": {"name": "z", "agent": "q", "identity": "I", "conduct": "C"}})),
+        ),
+        ("POST", "/api/tasks/1/approve", Some(json!({}))),
+    ] {
+        let (s, v) = call(&srv, m, path, &ops, body);
+        assert_eq!(s, 403, "ops {m} {path}: {v}");
+    }
+    assert!(!dir.path().join("b.db").exists());
+    // Bots and nodes stay refused with no binding of their own.
+    for (who, token) in [("bot:x", &bot), ("node:a", &ka)] {
+        for (m, path, body) in lifecycle("c") {
+            let (s, v) = call(&srv, m, &path, token, Some(body));
+            assert_eq!(s, 403, "{who} {m} {path}: {v}");
+        }
+    }
+    // The owner keeps the whole lifecycle through `*`.
+    for (m, path, body) in lifecycle("c") {
+        let (s, v) = call(&srv, m, &path, TOKEN, Some(body));
+        assert!((200..300).contains(&s), "owner {m} {path}: {s} {v}");
+    }
+}
+
 /// Test 9: on an authenticated request the recorded actor is the
 /// credential's principal: a body `actor` naming someone else is refused
 /// (stricter than ignoring it) and never recorded.

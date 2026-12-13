@@ -588,9 +588,10 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "login-links"] => "login_link.create",
         ["api", "tokens", ..] | ["api", "iam", ..] => "iam.admin",
         // Node lifecycle is the human's (store doc
-        // harvis/docs/decisions/axe-principal-isolation.md §3.6).
+        // harvis/docs/decisions/axe-principal-isolation.md §3.6): its own
+        // permission, so an orchestrator may hold it without `iam.admin`.
         ["api", "nodes", ..] if read => "stats.read",
-        ["api", "nodes", ..] => "iam.admin",
+        ["api", "nodes", ..] => "node.manage",
         ["api", "dispatcher"] => "stats.read",
         ["api", "dispatcher", "admission" | "services" | "log-catalog" | "upgrade" | "runtime-alert"
         | "service-notice" | "adopt-logs"] => "dispatcher.report",
@@ -1835,7 +1836,7 @@ mod tests {
             ("DELETE", &["api", "nodes", "a"]),
         ] {
             assert_eq!(route_class(m, p), Some(Class::Security), "{m} {p:?}");
-            assert_eq!(route_perm(m, p).unwrap().0, "iam.admin", "{m} {p:?}");
+            assert_eq!(route_perm(m, p).unwrap().0, "node.manage", "{m} {p:?}");
         }
         assert_eq!(
             route_perm("GET", &["api", "nodes"]).unwrap().0,
