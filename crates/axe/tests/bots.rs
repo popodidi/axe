@@ -3290,7 +3290,7 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
         "--owner-ref",
         "msg #9",
     ]);
-    c.env("AXE_ACTOR", "bot:c");
+    c.env("AXE_TOKEN", common::key_for(&srv.db, "bot:c"));
     let out = c.output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -3613,7 +3613,7 @@ fn bot_retro_is_set_shown_validated_and_logged_and_a_bot_needs_an_owner_ref() {
         args.extend_from_slice(extra);
         rig.srv
             .cli(&args)
-            .env("AXE_ACTOR", "bot:b")
+            .env("AXE_TOKEN", common::key_for(&rig.srv.db, "bot:b"))
             .output()
             .unwrap()
     };
@@ -3634,7 +3634,7 @@ fn bot_retro_is_set_shown_validated_and_logged_and_a_bot_needs_an_owner_ref() {
     let out = rig
         .srv
         .cli(&["bot", "set", "b", "--nudge-after", "20m", "--why", "slow"])
-        .env("AXE_ACTOR", "bot:b")
+        .env("AXE_TOKEN", common::key_for(&rig.srv.db, "bot:b"))
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");

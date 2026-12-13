@@ -489,20 +489,22 @@ pub struct Forward<'a> {
     /// `http` or `https`, as the browser reached the tunnel.
     pub proto: &'a str,
     pub client: IpAddr,
-    /// The server's token: an `Authorization: Bearer` with it is dropped.
+    /// The server's ops token: an `Authorization: Bearer` with it, or with
+    /// any axe credential (`iam::looks_like_token`), is dropped.
     pub token: Option<&'a str>,
 }
 
 fn bearer_is(value: &str, token: Option<&str>) -> bool {
-    let Some(token) = token.filter(|t| !t.is_empty()) else {
-        return false;
-    };
     let v = value.trim();
-    v.len() > 7 && v[..7].eq_ignore_ascii_case("bearer ") && v[7..].trim() == token
+    if v.len() <= 7 || !v[..7].eq_ignore_ascii_case("bearer ") {
+        return false;
+    }
+    let given = v[7..].trim();
+    crate::iam::looks_like_token(given) || token.is_some_and(|t| !t.is_empty() && given == t)
 }
 
 /// The request head the app gets (R8): `Host` per `host_header`, no axe
-/// cookies or server-token `Authorization`, no hop-by-hop headers or
+/// cookies or axe-credential `Authorization`, no hop-by-hop headers or
 /// client-sent `X-Forwarded-*`/`Forwarded`, ours instead, and `Connection:
 /// close`, or `Connection: Upgrade` with the `Upgrade` kept.
 pub fn request_head(f: &Forward) -> String {
@@ -685,6 +687,10 @@ mod tests {
         assert!(out.contains("Forwarded: for=\"[::1]\";"), "{out}");
         // A lower-case scheme and padded token are still the server token.
         let headers = h(&[("Host", "t"), ("Authorization", "bearer  srv-token ")]);
+        assert!(!request_head(&forward(&headers, false)).contains("Authorization"));
+        // An axe API key or run token never reaches the app either.
+        let key = format!("Bearer axe_k_{}", "A".repeat(43));
+        let headers = h(&[("Host", "t"), ("Authorization", key.as_str())]);
         assert!(!request_head(&forward(&headers, false)).contains("Authorization"));
     }
 

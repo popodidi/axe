@@ -444,7 +444,7 @@ async fn dial_back(st: Arc<State>, mut req: http::Request<Incoming>, id: String)
             cpu,
         )
     };
-    // The node's credential (the instance token or a token whose role may
+    // The node's credential (a node key or another token whose role may
     // claim), checked as for any API call: a token lookup reads the
     // database, so on the blocking pool.
     let r = Request {
@@ -857,7 +857,7 @@ async fn forward(
         preserve_host: t.host_header == "preserve",
         proto: st.hosts.as_ref().map_or("http", |h| h.scheme()),
         client,
-        token: st.token.as_deref(),
+        token: st.ops_token.as_deref(),
     });
     let (up_r, mut up_w) = tokio::io::split(up);
     if within(&act, up_w.write_all(head.as_bytes())).await.is_err() {

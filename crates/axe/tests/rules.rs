@@ -352,7 +352,7 @@ fn edits_are_logged_with_their_actor() {
         "--use",
         "claude-code:sonnet:medium",
         "--actor",
-        "bot:ops",
+        "owner",
     ]);
     let id: i64 = out
         .strip_prefix("rule ")
@@ -383,7 +383,7 @@ fn edits_are_logged_with_their_actor() {
             )
         })
         .collect();
-    assert_eq!(got, [("removed", "human", id), ("added", "bot:ops", id)]);
+    assert_eq!(got, [("removed", "human", id), ("added", "owner", id)]);
     assert_eq!(log[0]["body"]["use"][0]["model"], "sonnet");
     let text = s.ok(&["rule", "log"]);
     assert!(text.contains(&format!("removed rule {id}")), "{text}");

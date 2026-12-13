@@ -252,17 +252,22 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
         "mono: the co-located node's own key, minted on this host's database",
     ),
     (
-        "write_new_token",
+        "ensure_owner_key",
+        "let conn = db::open(db_path)?;",
+        "mono --auth: mints this host's owner key in its own database",
+    ),
+    (
+        "write_token_file",
         "use std::os::unix::fs::OpenOptionsExt as _;",
         "mono --auth: this host's token file",
     ),
     (
-        "write_new_token",
+        "write_token_file",
         "std::fs::create_dir_all(dir).with_context(|| format!(\"create {}\", dir.display()))?;",
         "mono --auth: this host's token file",
     ),
     (
-        "write_new_token",
+        "write_token_file",
         "let mut f = std::fs::OpenOptions::new()",
         "mono --auth: this host's token file",
     ),

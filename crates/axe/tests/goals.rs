@@ -504,7 +504,7 @@ fn cli_drives_goals_through_the_api() {
     .unwrap();
     let as_bot = |args: &[&str]| {
         let mut c = srv.cli(args);
-        c.env("AXE_ACTOR", "bot:a").env("AXE_BOT", "a");
+        c.env("AXE_TOKEN", common::key_for(&srv.db, "bot:a")).env("AXE_BOT", "a");
         c.output().unwrap()
     };
     let gf = goal_file.to_str().unwrap();

@@ -164,7 +164,9 @@ node_binding = "enforce"   # "audit" records only
 `[server] no_auth = true` is `axe server --no-auth`: no bearer-token or
 sign-in check on the API and portal, reads and writes alike. Leave it off on
 any server others can reach; on a non-loopback listen address the server
-prints a loud warning. `axe mono` (server and node in one process) is
+prints a loud warning. Without it every request needs a credential (an API
+key, a run token, the ops token or a browser session), on loopback too:
+there is no instance token file. `axe mono` (server and node in one process) is
 no-auth by default on a loopback address and requires auth elsewhere;
 `axe mono --auth` and `--no-auth` override that (`--auth` also wins over
 `no_auth`).
@@ -269,7 +271,8 @@ no runtime, tasks and bot wakes wait ([Runtimes](../concepts/runtimes.md)).
 | What | Default | Override |
 |---|---|---|
 | Database (server) | `~/.local/share/axe/axe.db` | `$AXE_DB` |
-| Bearer token | `~/.config/axe/token` | `$AXE_TOKEN_FILE`; clients also take `$AXE_TOKEN` |
+| API key (CLI and node; the server reads none) | `~/.config/axe/token` | `$AXE_TOKEN_FILE`; clients also take `$AXE_TOKEN` |
+| Ops token (server; login links only) | `ops.token` beside the database | `$AXE_OPS_TOKEN_FILE` |
 | Server address (clients) | `http://127.0.0.1:8790` | `$AXE_SERVER` |
 | Listen address | `127.0.0.1:8790` | `axe server --listen`, `axe mono --listen` |
 | Admission hold (node host) | `~/.local/state/axe/admission-hold.json` | `$AXE_ADMISSION_HOLD` |

@@ -71,11 +71,7 @@ bot_args = []
     }
 
     fn dispatcher(&self) -> Worker {
-        let token = self.srv.token_file.to_str().unwrap().to_string();
-        self.srv.dispatcher(
-            &[],
-            &[("AXE_TOKEN_FILE", &token), ("AXE_ACTOR", "dispatcher")],
-        )
+        self.srv.dispatcher(&[], &[("AXE_ACTOR", "dispatcher")])
     }
 
     fn service(&self) -> Value {

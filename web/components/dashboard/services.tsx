@@ -348,7 +348,7 @@ function ServiceLogs({ base, s }: { base: string; s: Service }) {
       ) : !session.read ? (
         <StoreUnlock
           base={base}
-          reason="A service's log is its program's own output, a private read. Unlock with the server's token to read it."
+          reason="A service's log is its program's own output, a private read. Unlock with an owner API key to read it."
         />
       ) : error ? (
         <Alert>Unable to load logs: {error}. Retrying automatically.</Alert>

@@ -33,10 +33,20 @@ axe node      # starts one agent session per ready task
 ```
 
 `axe mono` is the same two in one process. The split form always requires
-the bearer token when one exists (`~/.config/axe/token`, `$AXE_TOKEN` or
-`$AXE_TOKEN_FILE`); a node or CLI on another machine needs it, and
-`$AXE_SERVER` pointing at the server. A browser signs in once with a link
-from `axe web login-link`.
+a sign-in, even on loopback (`axe server --no-auth` turns it off). Its first
+credential is the ops token beside the database: sign a browser in with it,
+then create the CLI's API key on the portal's **Access** page and save it
+0600 as `~/.config/axe/token` (or pass it as `$AXE_TOKEN`; `$AXE_TOKEN_FILE`
+names another file):
+
+```sh
+AXE_TOKEN_FILE=~/.local/share/axe/ops.token axe web login-link   # open the link, then Access > API Keys
+axe token list   # with the key saved: the CLI signs in as the owner
+```
+
+A browser signs in later with a link from `axe web login-link`; a CLI on
+another machine gets its own key (`axe token create --label <device>`) and
+`$AXE_SERVER` pointing at the server.
 
 More nodes, on this machine or others, each get a key of their own:
 `axe node add laptop` prints it once with the command that starts that
@@ -45,10 +55,10 @@ laptop` (or `axe bot set NAME --node laptop --why …`) puts a bot's work
 there ([Nodes](../reference/api.md#nodes)).
 
 On one machine `axe mono` also takes the other addresses:
-`axe mono --auth` requires a sign-in on loopback (it writes the token if
-missing and prints a one-time sign-in link), and
-`axe mono --listen 0.0.0.0:8790` requires the token or a sign-in unless you
-pass `--no-auth`, which prints a loud warning.
+`axe mono --auth` requires a sign-in on loopback (it writes an owner API key
+to `~/.config/axe/token` if that file holds no live one, and prints a
+one-time sign-in link), and `axe mono --listen 0.0.0.0:8790` requires an API
+key or a sign-in unless you pass `--no-auth`, which prints a loud warning.
 
 ## 3. Run a first task, without a model
 

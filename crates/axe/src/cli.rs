@@ -7460,14 +7460,18 @@ fn run_mono(
     let open = mono_no_auth(loopback, no_auth, auth, cfg.server.no_auth);
     // `--auth` wins over `[server] no_auth`.
     cfg.server.no_auth = open && cfg.server.no_auth;
-    let token_path = config::token_path()?;
-    if !open && config::read_token(&token_path)?.is_none() {
-        write_new_token(&token_path)?;
-        println!("axe mono: wrote a new token to {}", token_path.display());
-    }
     let db_path = db::default_path()?;
     if let Some(dir) = db_path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    }
+    if !open {
+        let token_path = config::token_path()?;
+        if ensure_owner_key(&db_path, &token_path)? {
+            println!(
+                "axe mono: wrote a new owner API key to {}",
+                token_path.display()
+            );
+        }
     }
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
@@ -7478,7 +7482,6 @@ fn run_mono(
         listen: listen.to_string(),
         config_path,
         db_path,
-        token_path,
         no_auth: open,
         ready: Some(ready_tx),
         localhost_domain: loopback,
@@ -7608,17 +7611,42 @@ fn mono_url(addr: std::net::SocketAddr) -> String {
 }
 
 /// A random 64-hex-digit token in a new 0600 file.
-fn write_new_token(path: &std::path::Path) -> Result<()> {
+/// `axe mono --auth`: the CLI's token file (`token_path`) holds a live
+/// owner API key of the database at `db_path`, minted (label `mono`) and
+/// written when it does not. Returns whether it wrote one. The server has
+/// no instance token: the owner signs in with a `tokens` row like anyone.
+fn ensure_owner_key(db_path: &std::path::Path, token_path: &std::path::Path) -> Result<bool> {
+    let conn = db::open(db_path)?;
+    let now = axe_core::remote::epoch();
+    if let Some(secret) = config::read_token(token_path)? {
+        let live = axe_core::iam::resolve(&conn, &secret, now)?;
+        if live.is_some_and(|t| {
+            t.kind == axe_core::iam::API_KEY && t.principal == axe_core::iam::OWNER
+        }) {
+            return Ok(false);
+        }
+    }
+    let (_, secret) = axe_core::iam::mint(
+        &conn,
+        &axe_core::iam::NewToken {
+            principal: axe_core::iam::OWNER.into(),
+            kind: axe_core::iam::API_KEY.into(),
+            label: Some("mono".into()),
+            ..Default::default()
+        },
+        &axe_core::iam::By::system(),
+        now,
+    )?;
+    write_token_file(token_path, &secret)?;
+    Ok(true)
+}
+
+fn write_token_file(path: &std::path::Path, token: &str) -> Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     }
-    let token = format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    );
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -7805,6 +7833,16 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             cfg.experimental.axe_chat |= *experimental_chat;
             axe_core::log::init(&cfg.log, "server")?;
             config::deprecated::warn(&cfg, "axe server");
+            if std::env::var_os("AXE_TOKEN_FILE").is_some_and(|p| !p.is_empty())
+                && !*no_auth
+                && !cfg.server.no_auth
+            {
+                axe_core::warn!(
+                    "axe server: AXE_TOKEN_FILE is ignored: the server has no instance token any \
+                     more; sign in with an API key (`axe token create`) or a login link \
+                     (`axe web login-link` with the ops token beside the database)"
+                );
+            }
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -7813,7 +7851,6 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     listen: listen.clone(),
                     config_path,
                     db_path: db::default_path()?,
-                    token_path: config::token_path()?,
                     no_auth: *no_auth,
                     ready: None,
                     localhost_domain: false,
