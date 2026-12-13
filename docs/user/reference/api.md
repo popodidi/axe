@@ -69,10 +69,14 @@ and everything else `bot.control` (`effective_perm` in
 `crates/axe-core/src/iam.rs`); a task run acts as the bot that owns its
 task, with that bot's bindings. Only that bot's own run token takes its inbox (`inbox --take`, the
 hooks). A refused call on another bot is a 403 whose body adds
-`missing_perm` and `blocked_by` (`bot:<name>`), writes a metadata-only
+`missing_perm`, `blocked_by` (`bot:<name>`) and that bot's reach `policy`;
+its text suggests `axe bot access allow` only for a missing `bot.reach` on
+an `owner_only` or `allowlist` bot, and says control stays with the owner
+for a missing `bot.control` (`Denial::hint` in
+`crates/axe-server/src/server/access.rs`). It writes a metadata-only
 `security_drop` event on that bot and alerts the owner (at most every 10
 minutes per caller and bot) in the calling bot's Telegram chat, where the
-call came from, with the `axe bot access allow` that fixes it; when the
+call came from, with the `axe bot access allow` that fixes it when one does; when the
 caller is not a bot or its channel does not reach the owner's private chat,
 the alert comes from the refusing bot (`alert_bot` in
 `crates/axe-server/src/server/access.rs`). A bot or task run citing an owner decision

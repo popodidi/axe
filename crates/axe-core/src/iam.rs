@@ -516,6 +516,22 @@ pub fn reach_of(conn: &Connection, bot: &str) -> Result<Vec<Binding>> {
         .collect())
 }
 
+/// Bot `bot`'s reach policy, from [`reach_of`]: `local_bots` (every local
+/// bot may reach it), `allowlist` (some principals besides the owner) or
+/// `owner_only`.
+pub fn reach_policy(conn: &Connection, bot: &str) -> Result<&'static str> {
+    let reach = reach_of(conn, bot)?;
+    let open = reach.iter().any(|b| b.principal == LOCAL_BOTS);
+    let others = reach
+        .iter()
+        .any(|b| b.principal != OWNER && b.principal != LOCAL_BOTS);
+    Ok(match (open, others) {
+        (true, _) => "local_bots",
+        (false, true) => "allowlist",
+        (false, false) => "owner_only",
+    })
+}
+
 /// A cross-bot wake link seen in `bot_wakes` ([`audit_wakes`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WakeLink {

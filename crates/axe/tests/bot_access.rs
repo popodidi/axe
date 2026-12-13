@@ -371,16 +371,33 @@ fn bot_add_opens_a_bot_to_local_bots_unless_owner_only() {
     assert_eq!(s, 403, "{v}");
     assert_eq!(v["missing_perm"], "bot.reach", "{v}");
     assert_eq!(v["policy"], "owner_only", "{v}");
-    // Reach is not control: the open bot's Telegram stays its own.
-    let (s, v) = call(
-        &srv,
-        "POST",
-        "/api/bots/open/tg/send",
-        &t,
-        Some(json!({"text": "hi"})),
+    // A reach denial on an owner-only bot names the `allow` that opens it.
+    let err = v["error"].as_str().unwrap();
+    assert!(err.contains("bot:shut is owner-only"), "{err}");
+    assert!(
+        err.contains("`axe bot access allow shut bot:caller`"),
+        "{err}"
     );
-    assert_eq!(s, 403, "{v}");
-    assert_eq!(v["missing_perm"], "bot.control", "{v}");
+    // Reach is not control: the open bot's Telegram and inbox stay its own,
+    // and the 403 says so without the owner-only/allow hint (task 3372):
+    // `allow` grants only reach.
+    for (method, path, body) in [
+        ("POST", "/api/bots/open/tg/send", json!({"text": "hi"})),
+        ("POST", "/api/bots/open/inbox", json!({"take": false})),
+    ] {
+        let (s, v) = call(&srv, method, path, &t, Some(body));
+        assert_eq!(s, 403, "{path}: {v}");
+        assert_eq!(v["missing_perm"], "bot.control", "{path}: {v}");
+        assert_eq!(v["policy"], "local_bots", "{path}: {v}");
+        let err = v["error"].as_str().unwrap();
+        assert!(
+            err.starts_with("bot:caller lacks bot.control on bot:open"),
+            "{err}"
+        );
+        assert!(err.contains("stays with the owner"), "{err}");
+        assert!(!err.contains("owner-only"), "{err}");
+        assert!(!err.contains("access allow"), "{err}");
+    }
 
     srv.ok(&["bot", "access", "deny", "open", "local_bots"]);
     assert_eq!(srv.get("/api/bots/open/access")["policy"], "owner_only");

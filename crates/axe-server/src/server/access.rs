@@ -368,6 +368,8 @@ pub(super) struct Denial {
     pub perm: Option<&'static str>,
     /// The resource whose policy refused it (`bot:<name>`, `*`).
     pub resource: Option<String>,
+    /// That bot's reach policy ([`iam::reach_policy`]), for a bot resource.
+    pub policy: Option<&'static str>,
 }
 
 impl Denial {
@@ -377,6 +379,33 @@ impl Denial {
             principal: principal.to_string(),
             perm: None,
             resource: None,
+            policy: None,
+        }
+    }
+
+    /// What would let the caller in, after the denial's facts: for missing
+    /// `bot.reach` on an `owner_only`/`allowlist` bot, the owner's `axe bot
+    /// access allow`; for missing `bot.control`, that control of another bot
+    /// stays with the owner whatever its reach policy (`access allow` grants
+    /// only reach); else nothing.
+    fn hint(&self, caller: &str) -> Option<String> {
+        let bot = self.resource.as_deref()?.strip_prefix("bot:")?;
+        let policy = self.policy?;
+        match self.perm? {
+            "bot.reach" if policy == "owner_only" || policy == "allowlist" => Some(format!(
+                "bot:{bot} is {} to other principals (the owner can run `axe bot access allow {bot} {caller}`)",
+                if policy == "owner_only" {
+                    "owner-only"
+                } else {
+                    "allowlist-only"
+                }
+            )),
+            "bot.control" => Some(format!(
+                "control of another bot (its inbox, notes, board, schedules, subscriptions, \
+                 Telegram) stays with the owner whatever its reach policy (bot:{bot} is \
+                 {policy}), unless the owner grants bot.control on it"
+            )),
+            _ => None,
         }
     }
 
@@ -389,8 +418,8 @@ impl Denial {
         }
         if let Some(r) = &self.resource {
             v["blocked_by"] = json!(r);
-            if r.starts_with("bot:") {
-                v["policy"] = json!("owner_only");
+            if let Some(p) = self.policy {
+                v["policy"] = json!(p);
             }
         }
         v
@@ -424,9 +453,23 @@ pub(super) fn denied(st: &State, req: &Request, d: &Denial) -> Response {
         if drop_alert_due(&d.principal, bot) {
             let perm = d.perm.unwrap_or("bot.reach");
             let p = &d.principal;
+            let tail = match (perm, d.policy) {
+                ("bot.reach", Some(pol @ ("owner_only" | "allowlist"))) => format!(
+                    " {bot} is {}. To allow it: axe bot access allow {bot} {p}",
+                    if pol == "owner_only" {
+                        "owner-only"
+                    } else {
+                        "allowlist-only"
+                    }
+                ),
+                ("bot.control", _) => {
+                    " Control of another bot stays with the owner whatever its reach policy."
+                        .to_string()
+                }
+                _ => String::new(),
+            };
             let text = format!(
-                "axe: {p} was refused on bot {bot}: {p} lacks {perm} ({} {route}). \
-                 {bot} is owner-only. To allow it: axe bot access allow {bot} {p}",
+                "axe: {p} was refused on bot {bot}: {p} lacks {perm} ({} {route}).{tail}",
                 req.method
             );
             let told = super::owner_alert(st, alert_bot(st, p, bot), &text);
@@ -483,7 +526,8 @@ pub(super) fn permits(st: &State, ctx: &iam::Ctx, method: &str, path: &[String])
             ))
         };
     };
-    let checked = super::reading(|| -> Result<(bool, String, Option<String>)> {
+    type Checked = (bool, String, Option<String>, Option<&'static str>);
+    let checked = super::reading(|| -> Result<Checked> {
         let conn = st.conn();
         let resource = match resource.strip_prefix("wake:") {
             Some(id) => {
@@ -492,24 +536,20 @@ pub(super) fn permits(st: &State, ctx: &iam::Ctx, method: &str, path: &[String])
             None => resource,
         };
         let own = iam::acts_as(&conn, ctx)?;
-        Ok((iam::check(&conn, ctx, perm, &resource)?, resource, own))
+        let ok = iam::check(&conn, ctx, perm, &resource)?;
+        let policy = match resource.strip_prefix("bot:") {
+            Some(bot) if !ok => Some(iam::reach_policy(&conn, bot)?),
+            _ => None,
+        };
+        Ok((ok, resource, own, policy))
     });
     match checked {
         Ok((true, ..)) => Gate::Ok,
-        Ok((false, resource, own)) => {
+        Ok((false, resource, own, policy)) => {
             let need = iam::effective_perm(own.as_deref(), perm, &resource);
-            let policy = if resource.starts_with("bot:") && need != "bot.self" {
-                format!(
-                    "; {resource} is owner-only to other principals (the owner can run `axe bot access allow {} {}`)",
-                    &resource[4..],
-                    own.as_deref().unwrap_or(&ctx.principal)
-                )
-            } else {
-                String::new()
-            };
-            Gate::Forbidden(Denial {
+            let mut d = Denial {
                 why: format!(
-                    "{} lacks {need} on {resource}{}{policy}",
+                    "{} lacks {need} on {resource}{}",
                     ctx.principal,
                     ctx.role_override
                         .as_deref()
@@ -519,7 +559,12 @@ pub(super) fn permits(st: &State, ctx: &iam::Ctx, method: &str, path: &[String])
                 principal: ctx.principal.clone(),
                 perm: Some(need),
                 resource: Some(resource),
-            })
+                policy,
+            };
+            if let Some(h) = d.hint(own.as_deref().unwrap_or(&ctx.principal)) {
+                d.why = format!("{}; {h}", d.why);
+            }
+            Gate::Forbidden(d)
         }
         Err(e) => Gate::Forbidden(Denial::plain(
             &ctx.principal,
@@ -1614,15 +1659,7 @@ pub(super) fn iam_route(st: &State, req: &Request, path: &[&str]) -> Result<Opti
         ("GET", ["api", "bots", name, "access"]) => {
             axe_core::bot::get(&st.conn(), name)?;
             let reach = iam::reach_of(&st.conn(), name)?;
-            let open = reach.iter().any(|b| b.principal == iam::LOCAL_BOTS);
-            let others = reach
-                .iter()
-                .any(|b| b.principal != iam::OWNER && b.principal != iam::LOCAL_BOTS);
-            let policy = match (open, others) {
-                (true, _) => "local_bots",
-                (false, true) => "allowlist",
-                (false, false) => "owner_only",
-            };
+            let policy = iam::reach_policy(&st.conn(), name)?;
             ok(200, &json!({"bot": name, "policy": policy, "reach": reach}))
         }
         ("POST" | "DELETE", ["api", "bots", name, "access"]) => {
