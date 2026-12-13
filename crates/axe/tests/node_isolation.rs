@@ -1581,20 +1581,18 @@ fn a_node_key_speaks_only_for_its_node() {
         axe::remote::epoch(),
     )
     .unwrap();
-    for (who, bearer) in [("unbound", unbound.as_str())] {
-        let (s, v) = call(
-            &srv,
-            "POST",
-            "/api/dispatcher/operation",
-            bearer,
-            Some(op("b", &g, "ready", json!({}))),
-        );
-        assert_eq!(s, 403, "{who}: {v}");
-        assert!(
-            v["error"].as_str().unwrap().contains("enrolled"),
-            "{who}: {v}"
-        );
-    }
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/dispatcher/operation",
+        &unbound,
+        Some(op("b", &g, "ready", json!({}))),
+    );
+    assert_eq!(s, 403, "unbound: {v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("enrolled"),
+        "unbound: {v}"
+    );
     // Its own key still works.
     let (s, v) = call(
         &srv,

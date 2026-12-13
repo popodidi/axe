@@ -4475,18 +4475,12 @@ fn the_retro_card_accepts_a_pages_recs_in_one_tap() {
         escalate(&rig, id);
     }
     // The asking bot recommends for two of its three asks.
-    rig.srv().ok(&[
-        "--actor",
+    rig.srv().ok_as(
         "bot:cos",
-        "ask",
-        "rec",
-        "t1.1",
-        "decide",
-        "--why",
-        "reversible",
-    ]);
+        &["ask", "rec", "t1.1", "decide", "--why", "reversible"],
+    );
     rig.srv()
-        .ok(&["--actor", "bot:cos", "ask", "rec", "t2.1", "needed"]);
+        .ok_as("bot:cos", &["ask", "rec", "t2.1", "needed"]);
     let out = rig.srv().ok(&["ask", "retro", "--bot", "cos"]);
     assert!(out.starts_with("sent #"), "{out}");
     let sent = rig.stub.calls("sendMessage").pop().unwrap();

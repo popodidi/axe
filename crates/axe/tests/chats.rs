@@ -784,6 +784,7 @@ fn with_the_flag_on_axe_chat_works_through_the_cli() {
         let o = srv
             .cli(args)
             .env("AXE_TOKEN", common::key_for(&srv.db, "bot:b"))
+            .env("AXE_ACTOR", "bot:b")
             .env("AXE_BOT", "b")
             .env("AXE_BOT_CONTEXT", format!("axe_chat:{gid}"))
             .output()
@@ -829,6 +830,7 @@ fn with_the_flag_on_axe_chat_works_through_the_cli() {
     let o = srv
         .cli(&["chat", "edit", &gid, &first.to_string(), "x"])
         .env("AXE_TOKEN", common::key_for(&srv.db, "bot:b"))
+        .env("AXE_ACTOR", "bot:b")
         .output()
         .unwrap();
     assert!(!o.status.success());
@@ -853,6 +855,7 @@ fn with_the_flag_on_axe_chat_works_through_the_cli() {
     let o = srv
         .cli(&["chat", "list", "--json"])
         .env("AXE_TOKEN", common::key_for(&srv.db, "bot:c"))
+        .env("AXE_ACTOR", "bot:c")
         .output()
         .unwrap();
     let theirs: Value = serde_json::from_slice(&o.stdout).unwrap();
@@ -1656,7 +1659,10 @@ fn bots_are_rate_limited_and_retries_are_idempotent() {
         say(&srv, 1, "bot:a", &format!("n{i}"), None);
     }
     let r = ureq::post(&format!("{}/api/chats/1/messages", srv.url))
-        .set("Authorization", &format!("Bearer {}", bearer_for(&srv, Some("bot:a"))))
+        .set(
+            "Authorization",
+            &format!("Bearer {}", bearer_for(&srv, Some("bot:a"))),
+        )
         .send_json(json!({"actor": "bot:a", "text": "one more"}));
     match r {
         Err(ureq::Error::Status(429, r)) => {

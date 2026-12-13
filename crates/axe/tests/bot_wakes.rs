@@ -262,15 +262,10 @@ bot_args = ["--system", "{{system_prompt_file}}", "--settings", "{{settings_file
         .unwrap();
         srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
     }
-    let out = srv.ok_as("bot:b", &[
-        "bot",
-        "wake",
-        "b",
-        "--in",
-        "2h",
-        "--note",
-        "test wake",
-    ]);
+    let out = srv.ok_as(
+        "bot:b",
+        &["bot", "wake", "b", "--in", "2h", "--note", "test wake"],
+    );
     let id = out.split_whitespace().nth(1).unwrap().to_string();
     let inbox = srv.ok(&["bot", "inbox", "b"]);
     assert!(inbox.contains(&format!("- wake {id} [due ")), "{inbox}");
@@ -279,11 +274,12 @@ bot_args = ["--system", "{{system_prompt_file}}", "--settings", "{{settings_file
     let out = srv.run_as("bot:other", &["bot", "wake", "rm", &id]);
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("belongs to bot b"), "{err}");
+    assert!(err.contains("bot.control on bot:b"), "{err}");
 
-    let out = srv.ok_as("bot:b", &[
-        "bot", "wake", "set", &id, "--note", "moved", "--in", "3h",
-    ]);
+    let out = srv.ok_as(
+        "bot:b",
+        &["bot", "wake", "set", &id, "--note", "moved", "--in", "3h"],
+    );
     assert!(out.starts_with(&format!("wake {id} due ")), "{out}");
     assert!(srv.ok(&["bot", "inbox", "b"]).contains("moved"));
 

@@ -11,7 +11,15 @@ Usage: python3 owner_key.py <server url> <ops token file>
 import http.cookiejar
 import json
 import sys
+import urllib.error
 import urllib.request
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Keep the sign-in's 303 (its cookie is all we need, not the page)."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 
 def main() -> None:
@@ -19,7 +27,7 @@ def main() -> None:
     with open(ops_file) as f:
         ops = f.read().strip()
     jar = http.cookiejar.CookieJar()
-    web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    web = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NoRedirect)
 
     def post(path: str, body: dict, headers: dict) -> dict:
         req = urllib.request.Request(
@@ -33,7 +41,13 @@ def main() -> None:
 
     link = post("/api/login-links", {}, {"Authorization": f"Bearer {ops}"})
     # Redeeming the one-time code sets the session cookie (a 303 to `/`).
-    web.open(base + link["path"]).close()
+    try:
+        web.open(base + link["path"]).close()
+    except urllib.error.HTTPError as e:
+        if e.code != 303:
+            raise
+    if not len(jar):
+        raise SystemExit("the login link set no session cookie")
     key = post("/api/tokens", {"label": "ci"}, {"Origin": base})
     print(key["secret"])
 

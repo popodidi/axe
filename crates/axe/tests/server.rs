@@ -78,7 +78,7 @@ fn cli_commands_match_pre_server_behavior() {
     let mut reference = db::open(&dir.path().join("ref.db")).unwrap();
     let human = Actor::new("human");
     let agent = Actor {
-        name: "agent".into(),
+        name: "owner".into(),
         session: Some("s1".into()),
     };
     let ops = Actor::new("owner");
@@ -140,7 +140,7 @@ fn cli_commands_match_pre_server_behavior() {
         .cli(&[
             "task", "set", "1", "--state", "blocked", "--note", "waiting",
         ])
-        .env("AXE_TOKEN", common::key_for(&srv.db, "agent"))
+        .env("AXE_ACTOR", "owner")
         .env("AXE_SESSION", "s1")
         .output()
         .unwrap();
@@ -290,7 +290,7 @@ fn cli_commands_match_pre_server_behavior() {
     let held = &events[3];
     assert_eq!(
         (held.actor.as_str(), held.session.as_deref()),
-        ("agent", Some("s1"))
+        ("owner", Some("s1"))
     );
 
     // Errors surface like before: non-zero exit and the server's message.
@@ -498,12 +498,12 @@ fn non_loopback_listen_needs_no_token_file_and_refuses_anonymous_requests() {
     let port = line.trim().rsplit(':').next().unwrap().to_string();
     let url = format!("http://127.0.0.1:{port}");
     let anon = ureq::get(&format!("{url}/api/tasks")).call();
-    assert!(
-        matches!(anon, Err(ureq::Error::Status(401, _))),
-        "{anon:?}"
-    );
+    assert!(matches!(anon, Err(ureq::Error::Status(401, _))), "{anon:?}");
     assert_eq!(
-        ureq::get(&format!("{url}/healthz")).call().unwrap().status(),
+        ureq::get(&format!("{url}/healthz"))
+            .call()
+            .unwrap()
+            .status(),
         200
     );
     common::seed_keys(&db, Some(TOKEN));
@@ -569,7 +569,9 @@ fn read_api_overview_sessions_cors_and_stream() {
         "task", "add", "--label", "q", "--title", "c", "--state", "blocked",
     ]);
     srv.ok(&["task", "add", "--label", "q", "--title", "d"]);
-    srv.ok_as("agent", &[
+    srv.ok(&[
+        "--actor",
+        "owner",
         "task",
         "set",
         "4",
@@ -593,7 +595,7 @@ fn read_api_overview_sessions_cors_and_stream() {
         .collect();
     assert_eq!(ops, [(3, "blocked"), (4, "blocked")]);
     let d = &ov["ops_queue"][1];
-    assert_eq!(d["blocked_by"], "agent");
+    assert_eq!(d["blocked_by"], "owner");
     assert_eq!(
         d["blocker"],
         "blocked: PR head moved\nresolver: ops\nresume: re-verify"
@@ -776,7 +778,10 @@ fn approve_endpoint_resumes_held_tasks_and_refuses_dispatched_sessions() {
     let ev: Vec<db::Event> = json_of(&srv.ok(&["task", "log", "1", "--json"]));
     let kinds: Vec<&str> = ev.iter().map(|e| e.kind.as_str()).collect();
     assert_eq!(kinds, ["created", "owner", "labels", "approval", "state"]);
-    assert_eq!(ev[3].body.as_deref(), Some("sha=abc scope=prod by=owner\ngo"));
+    assert_eq!(
+        ev[3].body.as_deref(),
+        Some("sha=abc scope=prod by=owner\ngo")
+    );
 
     // An escalated task is approved through the CLI.
     srv.ok(&["task", "approve", "2", "--sha", "abc", "--scope", "prod"]);
@@ -822,6 +827,7 @@ fn approve_endpoint_resumes_held_tasks_and_refuses_dispatched_sessions() {
     let cli = srv
         .cli(&["task", "approve", "3", "--sha", "abc", "--scope", "prod"])
         .env("AXE_TOKEN", common::key_for(&srv.db, "agent"))
+        .env("AXE_ACTOR", "agent")
         .output()
         .unwrap();
     assert!(!cli.status.success());
@@ -1048,7 +1054,7 @@ fn reset_runs_api_and_cli_preserve_continuity_and_reopen_budget() {
         db::claim(&mut conn, &actor, "manual", Some(1)).unwrap(),
         Claim::Claimed(_)
     ));
-    patch(true, serde_json::json!({"reset_runs": true, "note": "API reset", "actor": "api-ops", "session": "api-session"})).unwrap();
+    patch(true, serde_json::json!({"reset_runs": true, "note": "API reset", "actor": "owner", "session": "api-session"})).unwrap();
     assert_eq!(db::get_task(&conn, id).unwrap().runs, 0);
     let reset = db::events(&conn, id)
         .unwrap()
@@ -1056,7 +1062,7 @@ fn reset_runs_api_and_cli_preserve_continuity_and_reopen_budget() {
         .rev()
         .find(|e| e.kind == "runs")
         .unwrap();
-    assert_eq!(reset.actor, "api-ops");
+    assert_eq!(reset.actor, "owner");
     assert_eq!(reset.session.as_deref(), Some("api-session"));
     assert!(srv.ok(&["task", "set", "--help"]).contains("--reset-runs"));
 }
