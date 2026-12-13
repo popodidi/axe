@@ -201,7 +201,9 @@ pub fn cost(conn: &Connection, arg: &str, now: i64) -> Result<String> {
 /// count, owner msg #9367), the top [`COST_ROWS`] and an `others` line summing the rest (a
 /// non-`additive` one, whose rows overlap, only counts them). A key whose
 /// runs all have unknown usage shows `?` for its amount; one with some
-/// shows how many runs are unknown.
+/// shows how many runs are unknown. A model used only inside runs counted
+/// under a costlier one (`sub_runs`, such as Haiku sub-calls) shows its
+/// amount and `sub-calls`.
 fn breakdown(rows: &Value, title: &str, additive: bool) -> String {
     let mut rows: Vec<&Value> = rows
         .as_array()
@@ -209,23 +211,32 @@ fn breakdown(rows: &Value, title: &str, additive: bool) -> String {
         .unwrap_or_default();
     let num = |r: &Value, k: &str| r[k].as_i64().unwrap_or(0);
     let cost = |r: &Value| r["cost"].as_f64().unwrap_or(0.0);
+    // Known usage: runs counted here, or runs counted under another model.
+    let known = |r: &Value| num(r, "known_runs") + num(r, "sub_runs");
     rows.sort_by(|a, b| {
-        (num(b, "known_runs") > 0)
-            .cmp(&(num(a, "known_runs") > 0))
+        (known(b) > 0)
+            .cmp(&(known(a) > 0))
             .then(cost(b).total_cmp(&cost(a)))
             .then(num(b, "runs").cmp(&num(a, "runs")))
     });
-    // (key, cost, runs, known runs, unknown runs)
-    let mut lines: Vec<(String, f64, i64, i64, i64)> = rows
+    struct Line {
+        key: String,
+        cost: f64,
+        /// Runs with known usage (counted here or under another model),
+        /// runs with unknown usage.
+        known: i64,
+        unknown: i64,
+        /// Only sub-calls: no run counts under this model.
+        sub: bool,
+    }
+    let mut lines: Vec<Line> = rows
         .iter()
-        .map(|r| {
-            (
-                cap(r["key"].as_str().unwrap_or("?"), 18),
-                cost(r),
-                num(r, "runs"),
-                num(r, "known_runs"),
-                num(r, "unknown_runs"),
-            )
+        .map(|r| Line {
+            key: cap(r["key"].as_str().unwrap_or("?"), 18),
+            cost: cost(r),
+            known: known(r),
+            unknown: num(r, "unknown_runs"),
+            sub: num(r, "runs") == 0 && num(r, "sub_runs") > 0,
         })
         .collect();
     let mut more = 0;
@@ -235,25 +246,44 @@ fn breakdown(rows: &Value, title: &str, additive: bool) -> String {
     if lines.len() > COST_ROWS + 1 {
         let rest = lines.split_off(COST_ROWS);
         let n = rest.len();
-        lines.push(
-            rest.into_iter()
-                .fold((format!("{n} others"), 0.0, 0, 0, 0), |a, l| {
-                    (a.0, a.1 + l.1, a.2 + l.2, a.3 + l.3, a.4 + l.4)
-                }),
-        );
+        let start = Line {
+            key: format!("{n} others"),
+            cost: 0.0,
+            known: 0,
+            unknown: 0,
+            sub: false,
+        };
+        lines.push(rest.into_iter().fold(start, |a, l| Line {
+            cost: a.cost + l.cost,
+            known: a.known + l.known,
+            unknown: a.unknown + l.unknown,
+            ..a
+        }));
     }
     let amounts: Vec<String> = lines
         .iter()
-        .map(|l| if l.3 == 0 { "?".to_string() } else { usd(l.1) })
+        .map(|l| {
+            if l.known == 0 {
+                "?".to_string()
+            } else {
+                usd(l.cost)
+            }
+        })
         .collect();
-    let kw = lines.iter().map(|l| l.0.chars().count()).max().unwrap_or(0);
+    let kw = lines
+        .iter()
+        .map(|l| l.key.chars().count())
+        .max()
+        .unwrap_or(0);
     let aw = amounts.iter().map(|a| a.chars().count()).max().unwrap_or(0);
     let mut s = format!("\n<b>{}</b>", escape(title));
     for (l, amount) in lines.iter().zip(&amounts) {
-        let (key, unknown) = (&l.0, l.4);
-        let mut line = format!("{key:<kw$}  {amount:>aw$}");
-        if unknown > 0 {
-            line.push_str(&format!("  {unknown} unknown"));
+        let mut line = format!("{:<kw$}  {amount:>aw$}", l.key);
+        if l.unknown > 0 {
+            line.push_str(&format!("  {} unknown", l.unknown));
+        }
+        if l.sub {
+            line.push_str("  sub-calls");
         }
         s.push_str(&format!("\n<code>{}</code>", escape(&line)));
     }

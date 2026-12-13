@@ -177,6 +177,11 @@ fn multi_model_runs_keep_a_delta_per_model() {
         opus["runs"], 2,
         "a run counts once, for its costliest model"
     );
+    assert!(opus.get("sub_runs").is_none(), "{opus}");
+    // Haiku's cost comes from a run counted under opus: a sub-call run.
+    let haiku = models.iter().find(|m| m["key"] == "haiku").unwrap();
+    assert_eq!(haiku["runs"], 0);
+    assert_eq!(haiku["sub_runs"], 1);
 }
 
 #[test]

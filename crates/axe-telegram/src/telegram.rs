@@ -89,6 +89,10 @@ const THINKING_BACKOFF: Duration = Duration::from_secs(5);
 /// The status line's word while an owner message waits for the bot's live
 /// run to take it (a hook, or the next run).
 pub const QUEUED_WORD: &str = "Queued for the bot…";
+/// The status line's word while the node drains for a restart or upgrade
+/// and the owner's message waits for it ([`Axe::node_restarting`]): no
+/// run takes it until the node is back, so no thinking word.
+pub const RESTART_WORD: &str = "Queued: node restarting…";
 /// The status line's word for one [`WORD_CHANGE`] once a hook of the live
 /// run took the owner's message ([`read_word`]).
 pub const READ_WORD: &str = "Read";
@@ -3843,8 +3847,9 @@ impl Line {
 /// message is deleted once the bot answers, the owner writes again (the next
 /// line starts below) or, after [`READ_DONE`], once the run ended without
 /// answering; it pauses after a 429 (its `retry_after` or
-/// [`THINKING_BACKOFF`]): real sends share the chat's budget. True while a
-/// spinner turns.
+/// [`THINKING_BACKOFF`]): real sends share the chat's budget. While the
+/// node drains for a restart, a message no live run holds shows
+/// [`RESTART_WORD`], with or without a run. True while a spinner turns.
 fn thinking_pass(
     b: &TgBot,
     store: &dyn Axe,
@@ -3865,6 +3870,7 @@ fn thinking_pass(
         }
         keep
     });
+    let restarting = !waiting.is_empty() && store.node_restarting();
     let activity = if b.thinking_activity && !waiting.is_empty() && !live.is_empty() {
         let runs = store.bot_runs(&b.name(), true, 1).unwrap_or_default();
         runs.into_iter()
@@ -3894,7 +3900,13 @@ fn thinking_pass(
             l.read_at = Some(Instant::now());
         }
         let is_live = live.contains(&key);
-        if is_live {
+        // The node is draining for a restart: a message no live run holds
+        // waits for it to come back, and says so.
+        let held = restarting && (untaken || !is_live);
+        if held {
+            l.done = false;
+            l.delete_at = None;
+        } else if is_live {
             l.seen_live = true;
         } else if l.seen_live && !untaken {
             // The run that took it ended without a reply: after a message,
@@ -3929,7 +3941,9 @@ fn thinking_pass(
             l.word_at = Instant::now();
         }
         let read;
-        let word = if reading {
+        let word = if held {
+            RESTART_WORD
+        } else if reading {
             read = read_word(store, &b.name(), w.msg);
             read.as_str()
         } else if state == Some(MessageWake::Queued) {

@@ -1239,12 +1239,21 @@ struct Bucket {
     runs: i64,
     known_runs: i64,
     unknown_runs: i64,
+    /// A `model` row only: runs that also used this model but count under
+    /// a costlier one (`runs` partitions them), such as a harness's Haiku
+    /// sub-calls. Its cost is real, so the row is never "no runs".
+    #[serde(skip_serializing_if = "is_zero")]
+    sub_runs: i64,
     cost: f64,
     input: i64,
     output: i64,
     thinking: i64,
     cache_read: i64,
     cache_write: i64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 impl Bucket {
@@ -2066,6 +2075,8 @@ pub fn cost_stats(
             let b = by_model.entry(model.clone()).or_default();
             if Some(i) == main {
                 b.count(known);
+            } else {
+                b.sub_runs += 1;
             }
             b.spend(d);
         }

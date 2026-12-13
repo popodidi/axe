@@ -231,6 +231,9 @@ impl crate::core::Axe for State {
     fn runtimes(&self) -> serde_json::Value {
         runtimes_view(self)
     }
+    fn node_restarting(&self) -> bool {
+        self.admission()["draining"] == true
+    }
     fn form_submit(&self, sealed: &str) -> Result<form::Form> {
         let f = self.forms.submit(sealed, remote::epoch())?;
         Ok(deliver_form(self, &f.spec.form).unwrap_or(f))

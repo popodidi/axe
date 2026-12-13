@@ -5183,9 +5183,10 @@ enum TgCmd {
         /// --buttons); it closes when the task leaves escalated
         #[arg(long, requires = "buttons")]
         task: Option<i64>,
-        /// Read the text from a file
+        /// Read the text from a file (sent as is)
         #[arg(long, conflicts_with = "text")]
         file: Option<PathBuf>,
+        /// The text; `\n` in it is a line break (`\\n` a literal `\n`)
         #[arg(required_unless_present = "file")]
         text: Option<String>,
     },
@@ -5209,6 +5210,7 @@ enum TgCmd {
     #[command(visible_alias = "edit")]
     Set {
         msg: i64,
+        /// The new text; `\n` in it is a line break (`\\n` a literal `\n`)
         #[arg(required_unless_present_any = ["buttons", "clear_buttons"])]
         text: Option<String>,
         #[arg(long, requires = "text")]
@@ -5767,6 +5769,17 @@ fn context_tg_chat(bot: &str) -> Option<i64> {
         .ok()
 }
 
+/// Message text given as an argument, with each `\n` escape a line break:
+/// agents write multi-line text that way inside single quotes, where the
+/// shell keeps it literal (seen on pilots, 12-04). `\\n` stays a literal
+/// `\n`; text from `--file` is never changed.
+fn line_breaks(text: &str) -> String {
+    text.split("\\\\n")
+        .map(|part| part.replace("\\n", "\n"))
+        .collect::<Vec<_>>()
+        .join("\\n")
+}
+
 fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
     use crate::channel::StoredMessage;
     let base = format!("/api/bots/{bot}/tg");
@@ -5797,7 +5810,7 @@ fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
         } => {
             let text = match file {
                 Some(f) => read_file(f)?,
-                None => text.clone().unwrap_or_default(),
+                None => line_breaks(text.as_deref().unwrap_or_default()),
             };
             let (buttons, rows) = parse_buttons(buttons.as_deref().unwrap_or(""))?;
             let chat = here(chat, reply_to);
@@ -5861,6 +5874,7 @@ fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
                 (None, true) => (Some(Vec::new()), Vec::new()),
                 (None, false) => (None, Vec::new()),
             };
+            let text = text.as_deref().map(line_breaks);
             let v: Value = c.send(
                 "POST",
                 &format!("{base}/edit"),

@@ -141,7 +141,11 @@ that one breakdown (the top 5 and the rest as one "others" line; Label,
 whose rows overlap, only counts the rest), ‹ Total goes back, and Done (on
 every screen) removes the buttons and sends nothing; the server answers
 the presses, with no bot wake. It has no web link or button. Runs with
-unknown usage are counted, never shown as $0.
+unknown usage are counted, never shown as $0. In the model split a run
+counts under the model that cost the most in it; a model whose cost comes
+only from runs counted under another (Claude Code's Haiku sub-calls) shows
+its amount marked `sub-calls` (the Cost tab: `(sub-calls)`), and its row in
+`GET /api/stats/cost` has `runs: 0` and `sub_runs`, the runs that used it.
 `/cost <bot>` is that bot's own runs only, with the same buttons but Bot.
 `GET /api/views/cost?arg=...` renders the same text; `by=owner|label|model|agent`
 in `arg` picks a breakdown.

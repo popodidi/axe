@@ -797,6 +797,37 @@ fn cost_without_a_bot_is_the_whole_install_split_by_owner_bot() {
     assert!(owner_views::cost(&c, "nope", now).is_err());
 }
 
+/// A model used only inside runs that count under a costlier one (Haiku
+/// sub-calls of a Claude run) shows its amount, labelled `sub-calls`, never
+/// `?` (unknown) or a bare row with no runs.
+#[test]
+fn cost_by_model_labels_sub_call_models() {
+    let (_d, c) = setup();
+    let now = now().div_euclid(DAY) * DAY + DAY / 2;
+    bot_run(&c, 1, 1, now - 60, Some(1.0));
+    c.execute(
+        "INSERT INTO bot_runs (id, bot_id, agent, mode, session_id, claim, dispatcher, generation,
+           started_at, ended_at, log_path)
+         VALUES (2, 1, 'claude', 'resume', 'b', 'c', 'd', 'g', ?1, ?1, 'x')",
+        params![ts(now - 60)],
+    )
+    .unwrap();
+    let mut two = known("b2".into(), 2.0);
+    two.models.insert(
+        "haiku".into(),
+        Totals {
+            cost: 0.1,
+            ..Default::default()
+        },
+    );
+    usage::record(&c, "bot", 2, &two, "test").unwrap();
+    assert_eq!(
+        owner_views::cost(&c, "by=model", now).unwrap(),
+        "<b>axe cost, last 7 days: $3.10</b>\n<b>By model</b>\n\
+         <code>m      $3.00</code>\n<code>haiku  $0.10  sub-calls</code>"
+    );
+}
+
 /// A breakdown shows the top five keys and folds the rest into one
 /// `others` line; six keys all show. A label breakdown, whose rows overlap,
 /// only counts the rest.

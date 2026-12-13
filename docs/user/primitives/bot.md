@@ -25,7 +25,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot add cos` / `axe bot add --file bot.json` (`--owner-only`) | Create a bot (the owner only; a bot gets 403); the first one, suggested `cos` (chief of staff), owns the work you make from a shell (`--owner bot:cos`). The JSON takes `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label). Other local bots may wake and message it (a `local_bots` binding on it) unless `--owner-only` |
 | `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later; `--context KEY` or `--tg [CHAT_ID]` for a context, default `background`, or the calling run's own context inside a run of the bot). With `axe_chat` on, a bot wakes only itself and a task run only its task's owner bot: a bot asks another with `axe chat send NAME 'text'` |
 | `axe bot contexts NAME` | Its contexts: session, live run, queued wakes and last run of each |
-| `axe tg send --reply-to ID 'text'` / `axe chat send 'text'` | Talk on Telegram (`axe bot tg` is a deprecated alias for one release) or in [axe_chat](../guides/axe-chat.md); inside a run both default to the run's own chat; `--ref task:3089` adds a [typed ref](../guides/axe-chat.md#refs) (a link line on Telegram) |
+| `axe tg send --reply-to ID 'text'` / `axe chat send 'text'` | Talk on Telegram (`axe bot tg` is a deprecated alias for one release) or in [axe_chat](../guides/axe-chat.md); inside a run both default to the run's own chat; `--ref task:3089` adds a [typed ref](../guides/axe-chat.md#refs) (a link line on Telegram); in `axe tg send` and `axe tg set` text given as an argument, `\n` is a line break (`\\n` a literal `\n`), and `--file` text is sent as is |
 | `axe bot inbox NAME` / `axe bot wake rm ID` / `axe bot wake set ID --in 4h` | List its queued wakes, cancel one, change one's time or `--note` |
 | `axe bot inbox --take --hook pre-tool --format codex` | Run by a live run's hooks, never by hand: `--hook pre-tool`, `post-tool` or `stop`, `--format claude` (default), `codex`, `agy` (Antigravity) or `text` (the message alone, for the OpenCode plugin and the Pi extension); delivers new owner messages mid-run (see below) |
 | `axe bot schedule add SCHEDULE --bot NAME --cron … --objective … --why …` | A recurring wake |
@@ -191,7 +191,10 @@ spinner before the word ("⠋ Thinking…", a frame every second; it stops
 turning if Telegram rate-limits the chat). A message sent while a run is
 live goes through at once, and the line says "Queued for
 the bot…" until the run takes it at its next step, then `Read: "<first 40
-characters>"` for one word cycle; it starts no extra run. Each new owner
+characters>"` for one word cycle; it starts no extra run. While the node
+drains for a restart or upgrade, a message no live run holds makes the line
+say "Queued: node restarting…" instead (also with no run live), until a
+run takes it once the node is back. Each new owner
 message moves the line below it. The line is deleted when the bot answers;
 if the run ends without sending a message there (for example it only
 edited a card), its last frame is "Read, no reply needed" for about 10
