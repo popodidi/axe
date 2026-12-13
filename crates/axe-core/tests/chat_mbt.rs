@@ -257,6 +257,7 @@ impl Rig {
                 text: text.into(),
                 reply_to,
                 idempotency_key: key,
+                client: "headless_cli".into(),
                 ..Post::default()
             },
             self.now_ms,

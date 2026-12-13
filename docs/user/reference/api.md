@@ -247,7 +247,10 @@ against the chat's members); off, they answer 404. On, a bot's or task
 run's `POST /api/bots/<name>/wakes` for any bot but its own (a task run: its
 task's owner bot) answers 403 with the `axe chat send <name>` hint and an
 `iam_events` `deny` row, before any permission check
-([Asking another bot](../guides/axe-chat.md#asking-another-bot)). `GET /api/refs?ids=`
+([Asking another bot](../guides/axe-chat.md#asking-another-bot)). `POST /api/chats/<id>/messages`
+requires `client`, the sending interface (`headless_cli`, `telegram`,
+`axe_desktop_app`, ...): missing or empty, it answers 400
+([Client](../guides/axe-chat.md#client)). `GET /api/refs?ids=`
 resolves typed refs in one batch whatever the flag
 ([Refs](../guides/axe-chat.md#refs)).
 

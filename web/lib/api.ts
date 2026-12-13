@@ -216,7 +216,14 @@ sender?: string,
  * A chat message's typed refs (`task:3089`, `doc:PATH`; `refs`), named
  * on its wake line; none for Telegram.
  */
-refs?: Array<string>, };
+refs?: Array<string>, 
+/**
+ * The client interface that sent it, shown as `via <client>` on its
+ * wake line: a chat message's `client` (`headless_cli`, ...), a
+ * channel message's channel (`telegram`); none on chat rows from before
+ * v48 and from servers before it.
+ */
+client?: string, };
 
 export type Wake = { id: number, kind: string, body: string, due_at: string, created_at: string, actor: string, run_id: number | null, delivered_via: string | null, redelivered: boolean, message: Message | null, 
 /**
@@ -807,7 +814,13 @@ export type ChatMessage = {
 /**
  * Global and monotonic: the sync cursor (`after=`).
  */
-id: number, chat_id: number, sender: string, kind: string, text: string, refs: unknown, attachments: unknown, reply_to: number | null, edit_of: number | null, cause: number | null, hops: number, flags: unknown, at: string, };
+id: number, chat_id: number, sender: string, kind: string, text: string, refs: unknown, attachments: unknown, reply_to: number | null, edit_of: number | null, cause: number | null, hops: number, flags: unknown, at: string, 
+/**
+ * The client interface that sent it (`headless_cli`, `telegram`,
+ * `axe_desktop_app`, ...; [`Post::client`]); empty on rows from before
+ * v48.
+ */
+client: string, };
 
 export type ServerVersion = { 
 /**

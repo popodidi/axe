@@ -2195,6 +2195,7 @@ Claude"
                 mime: Some("audio/ogg".into()),
                 size: None,
             }],
+            client: "headless_cli".into(),
             ..Default::default()
         },
         1_800_000_000_000,

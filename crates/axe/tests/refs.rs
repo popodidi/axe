@@ -73,6 +73,7 @@ fn messages_store_typed_refs_and_wake_lines_name_them() {
         &Post {
             text,
             refs: vec!["goal:grow".into(), "task:3089".into()],
+            client: "headless_cli".into(),
             ..Post::default()
         },
         T0 * 1000,
@@ -120,6 +121,7 @@ fn messages_store_typed_refs_and_wake_lines_name_them() {
         &Post {
             text: "x".into(),
             refs: vec!["task:abc".into()],
+            client: "headless_cli".into(),
             ..Post::default()
         },
         T0 * 1000 + 1,
@@ -168,6 +170,7 @@ fn messages_store_typed_refs_and_wake_lines_name_them() {
         ch.id,
         &Post {
             text: "plain #3".into(),
+            client: "headless_cli".into(),
             ..Post::default()
         },
         T0 * 1000 + 10,
@@ -300,7 +303,7 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
     let (ca, cb) = (chat_of("a"), chat_of("b"));
     let r = ureq::post(&format!("{}/api/chats/{ca}/messages", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"text": "the shot, task:1",
+        .send_json(json!({"text": "the shot, task:1", "client": "test_api",
             "attachments": [{"sha256": sha, "name": "shot.png", "size": 15}]}))
         .unwrap();
     let posted: Value = r.into_json().unwrap();

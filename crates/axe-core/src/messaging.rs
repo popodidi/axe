@@ -351,6 +351,11 @@ pub struct ChatMessage {
     #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub flags: Value,
     pub at: String,
+    /// The client interface that sent it (`headless_cli`, `telegram`,
+    /// `axe_desktop_app`, ...; [`Post::client`]); empty on rows from before
+    /// v48.
+    #[serde(default)]
+    pub client: String,
 }
 
 /// A new chat (`POST /api/chats`).
@@ -412,6 +417,40 @@ pub struct Post {
     /// same chat returns the first message instead of posting again.
     #[serde(default)]
     pub idempotency_key: Option<String>,
+    /// Required: the client interface sending it, an open lowercase
+    /// identifier (`headless_cli` from `axe chat send`, `telegram`,
+    /// `axe_desktop_app`, ...). Wake lines and `axe chat log` show it as
+    /// `via <client>` so a bot can tell which channel reaches the sender.
+    #[serde(default)]
+    pub client: String,
+}
+
+/// The error of a post without a [`Post::client`].
+pub const MISSING_CLIENT: &str = "missing required field \"client\": identify the sending \
+     client interface (e.g. \"headless_cli\", \"telegram\", \"axe_desktop_app\")";
+
+/// Longest client identifier.
+pub const CLIENT_CAP: usize = 64;
+
+/// `client` trimmed and lowercased: a non-empty identifier of ASCII letters,
+/// digits, `_` and `-`. Open by design: any new client works without a
+/// server change.
+pub fn client_of(client: &str) -> Result<String> {
+    let c = client.trim().to_ascii_lowercase();
+    if c.is_empty() {
+        bail!("{MISSING_CLIENT}");
+    }
+    if c.len() > CLIENT_CAP
+        || !c
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+    {
+        bail!(
+            "client {client:?}: use a lowercase identifier of letters, digits, _ or - \
+             (at most {CLIENT_CAP} bytes), e.g. \"headless_cli\""
+        );
+    }
+    Ok(c)
 }
 
 /// A change to a message (`PATCH /api/chats/{id}/messages/{msg}`).
@@ -479,9 +518,14 @@ fn has_column(tx: &Transaction, table: &str, col: &str) -> Result<bool> {
 
 /// v41: the chat tables and `bot_wakes.chat_message_ref`. Additive: a v41
 /// database lowered to 40 still opens with that binary (it never reads
-/// them). Idempotent.
+/// them). v48: `chat_messages.client` (default empty, store doc
+/// harvis/docs/decisions/axe-bot-owned-primitives.md §3), also additive.
+/// Idempotent.
 pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
     tx.execute_batch(SCHEMA)?;
+    if !has_column(tx, "chat_messages", "client")? {
+        tx.execute_batch("ALTER TABLE chat_messages ADD COLUMN client TEXT NOT NULL DEFAULT ''")?;
+    }
     if !has_column(tx, "bot_wakes", "chat_message_ref")? {
         tx.execute_batch(
             "ALTER TABLE bot_wakes ADD COLUMN chat_message_ref INTEGER REFERENCES chat_messages(id)",
@@ -964,7 +1008,7 @@ pub fn remove_member(
 }
 
 const MSG_COLS: &str = "m.id, m.chat_id, m.sender, m.kind, m.text, m.refs, m.attachments,
-  m.reply_to, m.edit_of, m.cause, m.hops, m.flags, m.at";
+  m.reply_to, m.edit_of, m.cause, m.hops, m.flags, m.at, m.client";
 
 fn message_row(r: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
     let parse = |s: String, empty: Value| serde_json::from_str(&s).unwrap_or(empty);
@@ -982,6 +1026,7 @@ fn message_row(r: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
         hops: r.get(10)?,
         flags: parse(r.get(11)?, json!({})),
         at: r.get(12)?,
+        client: r.get(13)?,
     })
 }
 
@@ -1059,6 +1104,7 @@ pub fn post(
     if c.archived_at.is_some() {
         bail!("chat {chat} is archived: unarchive it to post");
     }
+    let client = client_of(&p.client)?;
     if let Some(k) = &p.idempotency_key {
         if k.is_empty() || k.len() > IDEMPOTENCY_KEY_CAP {
             bail!("idempotency_key: 1 to {IDEMPOTENCY_KEY_CAP} bytes");
@@ -1157,8 +1203,8 @@ pub fn post(
     }
     tx.execute(
         "INSERT INTO chat_messages (chat_id, sender, kind, text, refs, attachments, reply_to,
-           cause, hops, flags, at)
-         VALUES (?1,?2,'text',?3,?4,?5,?6,?7,?8,?9,?10)",
+           cause, hops, flags, at, client)
+         VALUES (?1,?2,'text',?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         params![
             chat,
             who,
@@ -1169,7 +1215,8 @@ pub fn post(
             cause,
             hops,
             flags.to_string(),
-            ts_ms(now_ms)
+            ts_ms(now_ms),
+            client
         ],
     )?;
     let id = tx.last_insert_rowid();

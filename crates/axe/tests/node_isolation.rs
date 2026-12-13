@@ -870,7 +870,7 @@ fn chat_delegation_makes_the_asked_bots_own_work() {
         "POST",
         &format!("/api/chats/{}/messages", chat["id"]),
         &y,
-        Some(json!({"text": "x, please fix the build"})),
+        Some(json!({"text": "x, please fix the build", "client": "test_api"})),
     );
     assert_eq!(s, 201, "{m}");
     assert_eq!(m["sender"], "bot:y", "{m}");

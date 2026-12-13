@@ -155,6 +155,7 @@ fn one_wake_keyed_voice_path_serves_telegram_and_axe_chat() {
             &Post {
                 text: text.into(),
                 attachments: serde_json::from_value(attachments).unwrap(),
+                client: "headless_cli".into(),
                 ..Post::default()
             },
             at * 1000,
@@ -267,6 +268,7 @@ fn chat_audio_queued_mid_run_is_held_then_transcribed_like_telegram_voice() {
             &Post {
                 text: "hi".into(),
                 attachments: serde_json::from_value(attachments).unwrap(),
+                client: "headless_cli".into(),
                 ..Post::default()
             },
             at * 1000,

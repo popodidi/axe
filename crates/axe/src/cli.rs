@@ -8654,6 +8654,10 @@ fn chat_line(c: &Value) -> String {
     )
 }
 
+/// The `client` `axe chat send` stamps on every message: a shell, which
+/// cannot receive a reply itself.
+const HEADLESS_CLI: &str = "headless_cli";
+
 fn chat_message_line(m: &Value) -> String {
     let mut line = format!(
         "#{} {} {}",
@@ -8661,6 +8665,10 @@ fn chat_message_line(m: &Value) -> String {
         m["at"].as_str().unwrap_or(""),
         m["sender"].as_str().unwrap_or("")
     );
+    // The client that sent it; empty only on rows from before schema v48.
+    if let Some(c) = m["client"].as_str().filter(|c| !c.is_empty()) {
+        line.push_str(&format!(" via {c}"));
+    }
     if let Some(r) = m["reply_to"].as_i64() {
         line.push_str(&format!(" re #{r}"));
     }
@@ -8767,7 +8775,8 @@ fn run_chat_inner(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                 "POST",
                 &format!("{}/messages", base(chat)),
                 json!({"text": text, "reply_to": reply_to, "refs": refs,
-                    "attachments": attachments, "buttons": buttons, "idempotency_key": key}),
+                    "attachments": attachments, "buttons": buttons, "idempotency_key": key,
+                    "client": HEADLESS_CLI}),
             )?;
             if *json {
                 return print_json(&v);

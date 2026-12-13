@@ -2346,6 +2346,13 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub refs: Vec<String>,
+    /// The client interface that sent it, shown as `via <client>` on its
+    /// wake line: a chat message's `client` (`headless_cli`, ...), a
+    /// channel message's channel (`telegram`); none on chat rows from before
+    /// v48 and from servers before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub client: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2380,7 +2387,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
            w.redelivered, m.id, m.kind, m.text, m.reply_to, m.edit_of, m.attachments, m.flags, m.at,
            t.text, w.uses, c.context_key,
            cm.id, cm.kind, cm.text, cm.reply_to, cm.edit_of, cm.attachments, cm.flags, cm.at,
-           ct.text, cm.chat_id, cm.sender, cm.refs
+           ct.text, cm.chat_id, cm.sender, cm.refs, m.channel, cm.client
          FROM bot_wakes w LEFT JOIN bot_messages m ON m.id=w.message_ref
            LEFT JOIN bot_messages t ON t.id=m.reply_to AND t.bot_id=m.bot_id
            LEFT JOIN bot_contexts c ON c.id=w.context_id
@@ -2419,6 +2426,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
                     chat: None,
                     sender: None,
                     refs: Vec::new(),
+                    client: r.get::<_, Option<String>>(32)?.filter(|c| !c.is_empty()),
                 }),
                 None => match chat_msg {
                     Some(id) => Some(Message {
@@ -2437,6 +2445,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
                             .iter()
                             .map(ToString::to_string)
                             .collect(),
+                        client: r.get::<_, Option<String>>(33)?.filter(|c| !c.is_empty()),
                     }),
                     None => None,
                 },
@@ -3494,7 +3503,13 @@ pub fn wake_line(w: &Wake) -> String {
     let Some(m) = &w.message else {
         return format!("[wake by {} {}] {}", w.actor, clock(&w.created_at), w.body);
     };
-    let at_msg = clock(&m.at);
+    // `via <client>` before the time: which interface sent it, so the bot
+    // can judge which channel reaches the sender (store doc
+    // harvis/docs/decisions/axe-bot-owned-primitives.md §3).
+    let at_msg = match m.client.as_deref().filter(|c| !c.is_empty()) {
+        Some(c) => format!("via {c} {}", clock(&m.at)),
+        None => clock(&m.at),
+    };
     let forwarded = m.flags.get("forwarded").and_then(Value::as_bool) == Some(true);
     let mut text = m.text.clone();
     // A voice input's transcript (any channel), marked so the bot knows it
@@ -4567,4 +4582,59 @@ CREATE INDEX IF NOT EXISTS bot_feed_ride ON bot_feed(bot_id, mode, run_id);
 CREATE INDEX IF NOT EXISTS bot_feed_run ON bot_feed(run_id);",
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod wake_line_tests {
+    use super::*;
+
+    fn wake(client: Option<&str>, chat: Option<i64>) -> Wake {
+        Wake {
+            id: 1,
+            kind: "message".into(),
+            body: String::new(),
+            due_at: "2026-12-13T15:40:00Z".into(),
+            created_at: "2026-12-13T15:40:00Z".into(),
+            actor: "owner".into(),
+            run_id: None,
+            delivered_via: None,
+            redelivered: false,
+            message: Some(Message {
+                id: 812,
+                kind: "text".into(),
+                text: "check the deploy status".into(),
+                reply_to: None,
+                reply_text: None,
+                edit_of: None,
+                attachments: json!([]),
+                flags: json!({}),
+                at: "2026-12-13T15:40:00Z".into(),
+                chat,
+                sender: chat.map(|_| "owner".into()),
+                refs: Vec::new(),
+                client: client.map(Into::into),
+            }),
+            uses: None,
+            context: None,
+        }
+    }
+
+    /// The header names the client (store doc
+    /// harvis/docs/decisions/axe-bot-owned-primitives.md §3); a pre-v48 row
+    /// without one keeps the old header.
+    #[test]
+    fn a_wake_line_names_its_client() {
+        assert_eq!(
+            wake_line(&wake(Some("headless_cli"), Some(7))),
+            "[message #812 via headless_cli 15:40Z] check the deploy status"
+        );
+        assert_eq!(
+            wake_line(&wake(Some("telegram"), None)),
+            "[message #812 via telegram 15:40Z] check the deploy status"
+        );
+        assert_eq!(
+            wake_line(&wake(None, Some(7))),
+            "[message #812 15:40Z] check the deploy status"
+        );
+    }
 }

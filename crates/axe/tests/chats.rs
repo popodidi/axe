@@ -73,6 +73,7 @@ fn post(c: &mut Connection, who: &str, chat: i64, text: &str, at_ms: i64) -> i64
         chat,
         &Post {
             text: text.into(),
+            client: "headless_cli".into(),
             ..Post::default()
         },
         at_ms,
@@ -180,6 +181,7 @@ fn messages_wake_bot_members_by_the_chat_policy_in_their_own_context() {
         &Post {
             text: "answer".into(),
             reply_to: Some(asked),
+            client: "headless_cli".into(),
             ..Post::default()
         },
         T0 * 1000,
@@ -194,6 +196,7 @@ fn messages_wake_bot_members_by_the_chat_policy_in_their_own_context() {
         &Post {
             text: "re".into(),
             reply_to: Some(from_b.id),
+            client: "headless_cli".into(),
             ..Post::default()
         },
         T0 * 1000,
@@ -225,6 +228,7 @@ fn messages_wake_bot_members_by_the_chat_policy_in_their_own_context() {
                 group.id,
                 &Post {
                     text: format!("ping {i}"),
+                    client: "headless_cli".into(),
                     ..Post::default()
                 },
                 T0 * 1000,
@@ -250,6 +254,7 @@ fn messages_wake_bot_members_by_the_chat_policy_in_their_own_context() {
         group.id,
         &Post {
             text: "stop".into(),
+            client: "headless_cli".into(),
             ..Post::default()
         },
         T0 * 1000,
@@ -322,6 +327,7 @@ fn members_only_and_events_after_commit() {
         ch.id,
         &Post {
             text: "hello".into(),
+            client: "headless_cli".into(),
             ..Post::default()
         },
         T0 * 1000,
@@ -414,6 +420,7 @@ fn members_only_and_events_after_commit() {
         ch.id,
         &Post {
             text: "late".into(),
+            client: "headless_cli".into(),
             ..Post::default()
         },
         T0 * 1000
@@ -486,7 +493,17 @@ fn two_chats_and_telegram_are_three_contexts_of_one_brain() {
     assert_eq!(r1.chat_title.as_deref(), Some("a"));
     assert_eq!(r1.wakes[0].message.as_ref().unwrap().chat, Some(one.id));
     let p1 = bot::render_prompt(&r1, false);
-    assert!(p1.contains(&format!("[message #{m1} ")), "{p1}");
+    // Each wake line names its client: the chat message's, Telegram's
+    // channel.
+    assert!(
+        p1.contains(&format!("[message #{m1} via headless_cli ")),
+        "{p1}"
+    );
+    let p3 = bot::render_prompt(&r3, false);
+    assert!(
+        p3.contains("via telegram ") && p3.contains("] on telegram"),
+        "{p3}"
+    );
     assert!(p1.contains("`axe chat log --limit 20`"), "{p1}");
     // Each run's other-contexts line names the two other live runs.
     let others = r3.other_contexts.clone().unwrap();
@@ -832,9 +849,10 @@ fn with_the_flag_on_axe_chat_works_through_the_cli() {
     ]);
     assert_eq!(std::fs::read_to_string(got.trim()).unwrap(), "all green\n");
     let log = srv.ok(&["chat", "log", &gid]);
-    assert!(log.contains("owner: @b status?"), "{log}");
+    // `axe chat send` stamps `headless_cli`; the log shows it.
+    assert!(log.contains("owner via headless_cli: @b status?"), "{log}");
     assert!(
-        log.contains("bot:b re #") && log.contains("[files: report.txt]"),
+        log.contains("bot:b via headless_cli re #") && log.contains("[files: report.txt]"),
         "{log}"
     );
     assert!(log.contains("(edited): green (edited)"), "{log}");
@@ -1091,7 +1109,10 @@ fn two_axe_chat_threads_and_a_telegram_chat_run_at_once() {
     // Replies landed in their own chats, from the bot.
     for (chat, k) in [(one, &k1), (two, &k2)] {
         let log = srv.ok(&["chat", "log", &chat.to_string()]);
-        assert!(log.contains(&format!("bot:b: reply from {k}")), "{log}");
+        assert!(
+            log.contains(&format!("bot:b via headless_cli: reply from {k}")),
+            "{log}"
+        );
         let other = if chat == one { &k2 } else { &k1 };
         assert!(!log.contains(&format!("reply from {other}")), "{log}");
     }
@@ -1254,7 +1275,7 @@ fn say(srv: &Server, chat: i64, who: &str, text: &str, reply_to: Option<i64>) ->
         srv,
         "POST",
         &format!("/api/chats/{chat}/messages"),
-        json!({"actor": who, "text": text, "reply_to": reply_to}),
+        json!({"actor": who, "text": text, "reply_to": reply_to, "client": "test_api"}),
     );
     assert_eq!(s, 201, "{who}: {v}");
     v
@@ -1392,7 +1413,9 @@ fn echo_bot(
             let text = format!("{name} heard {} {}", m["sender"], "z".repeat(n % 40 + 1));
             let r = ureq::post(&format!("{url}/api/chats/{chat}/messages"))
                 .set("Authorization", &format!("Bearer {key}"))
-                .send_json(json!({"actor": me, "text": text, "reply_to": m["id"]}));
+                .send_json(
+                    json!({"actor": me, "text": text, "reply_to": m["id"], "client": "test_api"}),
+                );
             match r {
                 Ok(_) => replies += 1,
                 Err(ureq::Error::Status(429, _)) => {}
@@ -1667,11 +1690,47 @@ fn bots_are_rate_limited_and_retries_are_idempotent() {
     let srv = start(dir.path(), CHAT_CONFIG);
     add_bot(&srv, dir.path(), "a");
     assert_eq!(owner_chat(&srv, "a"), 1);
-    let body = json!({"actor": "bot:a", "text": "same", "idempotency_key": "k1"});
+    let body =
+        json!({"actor": "bot:a", "text": "same", "idempotency_key": "k1", "client": "test_api"});
     let (s1, m1) = send(&srv, "POST", "/api/chats/1/messages", body.clone());
     let (s2, m2) = send(&srv, "POST", "/api/chats/1/messages", body);
     assert_eq!((s1, s2), (201, 201));
     assert_eq!(m1["id"], m2["id"]);
+    assert_eq!(m1["client"], "test_api", "{m1}");
+    // `client` is required: missing or blank is a verbose 400; it is stored
+    // trimmed and lowercased; a non-identifier is refused.
+    for body in [
+        json!({"actor": "bot:a", "text": "no client"}),
+        json!({"actor": "bot:a", "text": "blank client", "client": "  "}),
+    ] {
+        let (s, v) = send(&srv, "POST", "/api/chats/1/messages", body);
+        assert_eq!(s, 400, "{v}");
+        assert_eq!(v["error"], chat::MISSING_CLIENT, "{v}");
+        assert!(
+            v["error"].as_str().unwrap().contains(
+                r#"missing required field "client": identify the sending client interface (e.g. "headless_cli", "telegram", "axe_desktop_app")"#
+            ),
+            "{v}"
+        );
+    }
+    let (s, v) = send(
+        &srv,
+        "POST",
+        "/api/chats/1/messages",
+        json!({"text": "desk", "client": " Axe_Desktop_App "}),
+    );
+    assert_eq!(
+        (s, v["client"].as_str()),
+        (201, Some("axe_desktop_app")),
+        "{v}"
+    );
+    let (s, v) = send(
+        &srv,
+        "POST",
+        "/api/chats/1/messages",
+        json!({"text": "bad", "client": "my client!"}),
+    );
+    assert_eq!(s, 400, "{v}");
     for i in 1..chat::BOT_RATE_PER_MINUTE {
         say(&srv, 1, "bot:a", &format!("n{i}"), None);
     }
@@ -1680,7 +1739,7 @@ fn bots_are_rate_limited_and_retries_are_idempotent() {
             "Authorization",
             &format!("Bearer {}", bearer_for(&srv, Some("bot:a"))),
         )
-        .send_json(json!({"actor": "bot:a", "text": "one more"}));
+        .send_json(json!({"actor": "bot:a", "text": "one more", "client": "test_api"}));
     match r {
         Err(ureq::Error::Status(429, r)) => {
             let after: i64 = r.header("Retry-After").unwrap().parse().unwrap();

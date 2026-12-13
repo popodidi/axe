@@ -65,6 +65,16 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 | `axe chat members 7 add bot:ops` / `axe chat members 7 rm bot:ops` | Change members (a direct chat that grows becomes a group) |
 | `axe chat set 7 --title Ops --bot-wake all` / `axe chat archive 7` | Rename, change who wakes, archive (`--undo` unarchives; history is kept) |
 
+## Client
+
+Every message names the client interface that sent it, an open lowercase
+identifier: `axe chat send` stamps `headless_cli`; other API callers must
+send their own `client` (`telegram`, `axe_desktop_app`, ...), or the post
+answers 400. `axe chat log` and a bot's wake lines show it as `via <client>`
+(`[message #812 via headless_cli 15:40] ...`; Telegram messages read
+`via telegram`), and one protocol line tells the bot to use it to pick the
+channel that reaches the sender. Nothing routes on it: the bot decides.
+
 ## How bots wake
 
 A message wakes each bot member the chat's `bot_wake` policy names: `all`

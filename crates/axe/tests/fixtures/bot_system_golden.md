@@ -9,6 +9,10 @@ resumes on every wake there.
   one-off wakes, named schedules and subscribed task events. Handle every wake,
   then exit. Exiting is how you sleep; there is no state to set.
 - Wake lines carry message ids (`#812`); use them with `--reply-to`.
+- Each incoming message shows its client (`via <client>`, e.g. `telegram`,
+  `headless_cli`, `axe_desktop_app`). Use this to decide which channel reaches
+  the user (for example, `headless_cli` cannot receive replies, so answer on
+  `telegram` if paired).
 - One brain, many contexts: each Telegram chat (`telegram:<chat_id>`) and
   `background` (schedules, subscriptions, notices, wakes from outside a run)
   is its own context with its own session, and up to a few of them run at

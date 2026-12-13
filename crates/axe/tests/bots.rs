@@ -580,18 +580,18 @@ fn replies_render_their_target_and_a_snippet_of_it() {
     assert_eq!(
         line(reply_id),
         format!(
-            "- [message #{reply_id} re #{card_id} 08:00Z] (replying to: \"Everyone transcribes on the server: voice notes go through t…\") yes, do that"
+            "- [message #{reply_id} re #{card_id} via telegram 08:00Z] (replying to: \"Everyone transcribes on the server: voice notes go through t…\") yes, do that"
         ),
         "{prompt}"
     );
     assert_eq!(
         line(orphan_id),
-        format!("- [message #{orphan_id} re #9999 08:00Z] and this one"),
+        format!("- [message #{orphan_id} re #9999 via telegram 08:00Z] and this one"),
         "{prompt}"
     );
     assert_eq!(
         line(plain_id),
-        format!("- [message #{plain_id} 08:00Z] unrelated"),
+        format!("- [message #{plain_id} via telegram 08:00Z] unrelated"),
         "{prompt}"
     );
 }
