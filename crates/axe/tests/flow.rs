@@ -1,3 +1,4 @@
+mod common;
 use axe::db::{self, Actor, Changes, NewTask};
 use axe::flow::{self, Query};
 use rusqlite::{params, Connection};
@@ -25,7 +26,7 @@ fn add(c: &mut Connection, deps: &[i64], workload: Option<&str>) -> i64 {
         labels: vec!["axe-os".into()],
         ..Default::default()
     };
-    db::add_task_full(c, &who("bot:axe-os"), &t, deps, workload, None, &f).unwrap()
+    common::add_task_full(c, &who("bot:axe-os"), &t, deps, workload, None, &f).unwrap()
 }
 fn state(c: &mut Connection, actor: &str, id: i64, s: &str) {
     let ch = Changes {

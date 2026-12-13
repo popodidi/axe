@@ -432,7 +432,16 @@ fn load_portal_and_tunnels_to_the_connection_cap() {
     jar.navigate(&addr, link);
     let hosts: Vec<String> = (0..TUNNELS)
         .map(|_| {
-            let out = srv.ok(&["task", "add", "--project", "p", "--title", "owns a tunnel"]);
+            let out = srv.ok(&[
+                "task",
+                "add",
+                "--owner",
+                common::OWNER,
+                "--project",
+                "p",
+                "--title",
+                "owns a tunnel",
+            ]);
             let n = out
                 .split_whitespace()
                 .find_map(|w| w.trim_start_matches('#').parse::<i64>().ok())
@@ -440,7 +449,7 @@ fn load_portal_and_tunnels_to_the_connection_cap() {
                 .to_string();
             srv.ok(&["task", "set", &n, "--state", "blocked"]);
             let out = srv
-                .cli(&["tunnel", "add", &port.to_string()])
+                .cli(&["tunnel", "add", "--owner", common::OWNER, &port.to_string()])
                 .env("AXE_TASK", &n)
                 .env_remove("AXE_BOT")
                 .output()
@@ -1264,7 +1273,16 @@ fn load_tunnel_burst() {
         .find(|w| w.starts_with("http"))
         .unwrap();
     jar.navigate(&addr, link);
-    let out = srv.ok(&["task", "add", "--project", "p", "--title", "owns a tunnel"]);
+    let out = srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "owns a tunnel",
+    ]);
     let n = out
         .split_whitespace()
         .find_map(|w| w.trim_start_matches('#').parse::<i64>().ok())
@@ -1272,7 +1290,7 @@ fn load_tunnel_burst() {
         .to_string();
     srv.ok(&["task", "set", &n, "--state", "blocked"]);
     let out = srv
-        .cli(&["tunnel", "add", &port.to_string()])
+        .cli(&["tunnel", "add", "--owner", common::OWNER, &port.to_string()])
         .env("AXE_TASK", &n)
         .env_remove("AXE_BOT")
         .output()

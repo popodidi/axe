@@ -678,11 +678,29 @@ fn refs_and_resolve_use_links_and_link_maps() {
     let link = srv.ok(&["blob", "link", &new, "--name", "shot one.png"]);
     let link = link.trim();
     let t1 = srv
-        .ok(&["task", "add", "--project", "p", "--title", "a"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "p",
+            "--title",
+            "a",
+        ])
         .trim()
         .to_string();
     let t2 = srv
-        .ok(&["task", "add", "--project", "p", "--title", "b"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "p",
+            "--title",
+            "b",
+        ])
         .trim()
         .to_string();
     srv.ok(&["task", "artifact", &t1, link]);
@@ -762,7 +780,16 @@ fn refs_and_resolve_use_links_and_link_maps() {
     // and a doc write both show at once.
     let lone_url = "http://files.lan/run/x/lone.txt";
     let t3 = srv
-        .ok(&["task", "add", "--project", "p", "--title", "c"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "p",
+            "--title",
+            "c",
+        ])
         .trim()
         .to_string();
     srv.ok(&["task", "artifact", &t3, lone_url]);

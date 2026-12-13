@@ -97,7 +97,7 @@ harness = "codex"
 
     fn add(&self) -> i64 {
         self.srv
-            .ok(&["task", "add", "--title", "t"])
+            .ok(&["task", "add", "--owner", common::OWNER, "--title", "t"])
             .trim()
             .parse()
             .unwrap()
@@ -583,6 +583,8 @@ fn a_never_checked_codex_runtime_runs_only_after_its_login_probe_passes() {
         .ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "p",
             "--title",

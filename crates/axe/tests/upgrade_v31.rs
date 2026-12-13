@@ -176,10 +176,21 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
     assert!(runs[0].get("project").is_none());
 
     // New tasks: labels only; `--project` is an alias of `--label`.
-    let id = srv.ok(&["task", "add", "--title", "fresh", "--label", "truenorth"]);
+    let id = srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "fresh",
+        "--label",
+        "truenorth",
+    ]);
     let legacy = srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "trading",
         "--title",

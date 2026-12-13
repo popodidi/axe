@@ -111,7 +111,7 @@ fn principals(srv: &Server) -> (rusqlite::Connection, String, String, String) {
           VALUES(873, 2, 'in', 42, 1, 42, 'text', 'approve it', '2026-12-12T00:00:00Z');",
     )
     .unwrap();
-    srv.ok(&["task", "add", "--title", "worked"]);
+    srv.ok(&["task", "add", "--owner", common::OWNER, "--title", "worked"]);
     let run = axe::db::insert_run(
         &c,
         &axe::db::NewRun {
@@ -351,7 +351,14 @@ fn a_run_without_its_own_token_does_not_start() {
          BEGIN SELECT RAISE(ABORT, 'run tokens are refused in this test'); END;",
     )
     .unwrap();
-    srv.ok(&["task", "add", "--title", "no token"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "no token",
+    ]);
     let env = node_env(&srv);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let node = srv.dispatcher(&[], &env);
@@ -421,9 +428,15 @@ fn services_and_pre_checks_get_no_node_token() {
         .to_string(),
     )
     .unwrap();
-    let r: Value =
-        serde_json::from_str(&srv.ok(&["routine", "add", "--file", routine.to_str().unwrap()]))
-            .unwrap();
+    let r: Value = serde_json::from_str(&srv.ok(&[
+        "routine",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        routine.to_str().unwrap(),
+    ]))
+    .unwrap();
     srv.ok(&["routine", "trigger", &r["id"].to_string(), "--key", "k"]);
     let env = node_env(&srv);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -1727,7 +1740,14 @@ fn a_real_node_claims_its_bound_work_only() {
         .as_str()
         .unwrap()
         .to_string();
-    srv.ok(&["task", "add", "--title", "human's"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "human's",
+    ]);
     srv.ok(&["bot", "set", "x", "--node", &id, "--why", "it runs here"]);
     let started = |t: i64| {
         let ev: Vec<Value> =
@@ -1890,7 +1910,14 @@ fn two_real_nodes_run_only_their_bots_work() {
     srv.ok(&["bot", "add", "--file", y.to_str().unwrap(), "--node", "b"]);
     srv.ok(&["task", "add", "--title", "x's", "--owner", "bot:x"]);
     srv.ok(&["task", "add", "--title", "y's", "--owner", "bot:y"]);
-    srv.ok(&["task", "add", "--title", "human's"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "human's",
+    ]);
     let _a = start_node(&srv, &base, "a", &ka);
     let mut nb = start_node(&srv, &base, "b", &kb);
     wait("both nodes to connect", 60, || {
@@ -1980,7 +2007,14 @@ fn two_real_nodes_run_only_their_bots_work() {
     let (s, _) = call(&srv, "GET", "/api/node/identity", &kb2, None);
     assert_eq!(s, 401, "a removed node's key is revoked");
     // Node a still runs the human's work.
-    srv.ok(&["task", "add", "--title", "human's second"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "human's second",
+    ]);
     wait("the human's second task to run on a", 60, || ran("task=6"));
 }
 

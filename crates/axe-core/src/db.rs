@@ -1120,9 +1120,8 @@ pub(crate) fn legacy_owner(conn: &Connection, actor: &Actor) -> Result<String> {
         return Ok(b);
     }
     let name = actor.name.as_str();
-    let person = !NOT_A_PERSON.contains(&name)
-        && !name.contains(':')
-        && validate_owner(name).is_ok();
+    let person =
+        !NOT_A_PERSON.contains(&name) && !name.contains(':') && validate_owner(name).is_ok();
     Ok(if person { name.into() } else { "human".into() })
 }
 
@@ -3006,6 +3005,42 @@ pub fn overview(conn: &Connection) -> Result<Overview> {
     })
 }
 
+/// Test helper: creates bot `name` when it does not exist, so work can
+/// name it as its owner (`bot:<name>`).
+#[cfg(test)]
+pub(crate) fn test_bot(c: &mut Connection, name: &str) -> String {
+    if crate::bot::id_of(c, name).unwrap().is_none() {
+        let b: crate::bot::NewBot =
+            serde_json::from_value(serde_json::json!({ "name": name })).unwrap();
+        crate::bot::create(c, &Actor::new("human"), &b, 0).unwrap();
+    }
+    format!("bot:{name}")
+}
+
+/// Test helper: a pending task owned by bot `ops` ([`test_bot`]).
+#[cfg(test)]
+pub(crate) fn test_task(c: &mut Connection, actor: &Actor, title: &str) -> i64 {
+    let owner = test_bot(c, "ops");
+    add_task_full(
+        c,
+        actor,
+        &NewTask {
+            agent: None,
+            title,
+            detail: "",
+            state: "pending",
+        },
+        &[],
+        None,
+        None,
+        &Fields {
+            owner: Some(owner),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3052,17 +3087,7 @@ mod tests {
     }
 
     fn add(c: &mut Connection) -> i64 {
-        add_task(
-            c,
-            &Actor::new("human"),
-            &NewTask {
-                agent: None,
-                title: "t",
-                detail: "",
-                state: "pending",
-            },
-        )
-        .unwrap()
+        test_task(c, &Actor::new("human"), "t")
     }
 
     fn hold(c: &mut Connection, id: i64, note: &str) {

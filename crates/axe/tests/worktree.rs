@@ -85,7 +85,7 @@ session = "none"
 
     fn add(&self) -> i64 {
         let mut conn = db::open(&self.base().join("t.db")).unwrap();
-        db::add_task(
+        common::add_task(
             &mut conn,
             &Actor::new("human"),
             &NewTask {

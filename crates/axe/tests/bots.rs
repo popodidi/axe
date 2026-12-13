@@ -1762,7 +1762,7 @@ fn bot_actors_and_task_agents_cannot_approve() {
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let human = Actor::new("human");
     let task = |conn: &mut rusqlite::Connection| {
-        db::add_task(
+        common::add_task(
             conn,
             &human,
             &NewTask {
@@ -2069,6 +2069,8 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
     let id = rig.srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--label",
         "a",
         "--title",
@@ -2382,6 +2384,8 @@ fn follow_cli_owned_wake_watch_and_unwatch() {
     let id = rig.srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "z",
         "--title",
@@ -2442,7 +2446,7 @@ fn activity_is_metadata_only_and_scoped_to_the_bot() {
     };
     record_msg(&mut conn, "b", &out, T0 + 30).unwrap();
     let add = |conn: &mut rusqlite::Connection, actor: &str, label: &str| {
-        db::add_task_full(
+        common::add_task_full(
             conn,
             &Actor::new(actor),
             &NewTask {
@@ -2968,6 +2972,8 @@ fn bot_and_task_without_repos_run_in_run_folders_with_no_project_checkout() {
     rig.srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "a",
         "--title",
@@ -3218,6 +3224,8 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
         let mut args = vec![
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "a",
             "--title",
@@ -3257,7 +3265,14 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
         r#"{"name":"g","project":"a","intent":"i","bots":["b"]}"#,
     )
     .unwrap();
-    srv.ok(&["goal", "add", "--file", goal.to_str().unwrap()]);
+    srv.ok(&[
+        "goal",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        goal.to_str().unwrap(),
+    ]);
     srv.ok(&["rule", "add", "--match", "bot=b", "--use", "claude-code"]);
     let before = rig.bot();
 
@@ -3808,13 +3823,13 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
             "service",
             "set",
             name,
-            "--bot",
-            "b",
+            "--owner",
+            "bot:b",
             "--command",
             "sleep 60",
         ]);
     }
-    rig.srv.ok(&["service", "stop", "down", "--bot", "b"]);
+    rig.srv.ok(&["service", "stop", "down"]);
     let enabled = |table: &str| -> Vec<(String, bool)> {
         rig.db()
             .prepare(&format!("SELECT name, enabled FROM {table} ORDER BY name"))
@@ -3862,7 +3877,7 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
         &["bot", "archive", "b"][..],
         &["bot", "resume", "b"],
         &["bot", "wake", "b", "--now", "--note", "x"],
-        &["service", "start", "up", "--bot", "b"],
+        &["service", "start", "up"],
     ] {
         let out = rig.srv.run(args);
         assert!(!out.status.success(), "{args:?}");

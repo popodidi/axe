@@ -235,7 +235,14 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
         json!({"name": "grow", "intent": "Reach ten users.", "bots": ["a"]}).to_string(),
     )
     .unwrap();
-    srv.ok(&["goal", "add", "--file", f.to_str().unwrap()]);
+    srv.ok(&[
+        "goal",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        f.to_str().unwrap(),
+    ]);
     let doc = d.join("doc.md");
     std::fs::write(
         &doc,
@@ -260,8 +267,8 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
         "service",
         "set",
         "feed",
-        "--bot",
-        "a",
+        "--owner",
+        "bot:a",
         "--command",
         "sleep 60",
     ]);

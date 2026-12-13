@@ -97,8 +97,8 @@ bot_args = []
             "service",
             "set",
             "s",
-            "--bot",
-            "b",
+            "--owner",
+            "bot:b",
             "--command",
             command,
             "--restart",
@@ -129,8 +129,8 @@ fn cli_declares_lists_starts_stops_and_removes_services() {
         "service",
         "set",
         "s",
-        "--bot",
-        "b",
+        "--owner",
+        "bot:b",
         "--command",
         "sleep 30",
         "--env",
@@ -152,17 +152,25 @@ fn cli_declares_lists_starts_stops_and_removes_services() {
         (&list[0]["cwd"], &list[0]["restart"], &list[0]["enabled"]),
         (&json!("sub"), &json!("on-failure"), &json!(true))
     );
-    let out = s.ok(&["service", "stop", "s", "--bot", "b"]);
+    let out = s.ok(&["service", "stop", "s"]);
     assert!(
         out.contains(": stopped") || out.contains("turned off"),
         "{out}"
     );
     assert_eq!(r.service()["enabled"], false);
-    s.ok(&["service", "start", "s", "--bot", "b"]);
+    s.ok(&["service", "start", "s"]);
     assert_eq!(r.service()["enabled"], true);
     // Replacing keeps the switch and records an update.
-    s.ok(&["service", "stop", "s", "--bot", "b"]);
-    s.ok(&["service", "set", "s", "--bot", "b", "--command", "sleep 60"]);
+    s.ok(&["service", "stop", "s"]);
+    s.ok(&[
+        "service",
+        "set",
+        "s",
+        "--owner",
+        "bot:b",
+        "--command",
+        "sleep 60",
+    ]);
     assert_eq!(
         (&r.service()["command"], &r.service()["enabled"]),
         (&json!("sleep 60"), &json!(false))
@@ -172,14 +180,22 @@ fn cli_declares_lists_starts_stops_and_removes_services() {
         .contains("s (long-running): "));
     // Invalid declarations are refused.
     for args in [
-        &["service", "set", "bad/name", "--bot", "b", "--command", "x"][..],
-        &["service", "set", "t", "--bot", "b", "--command", " "],
+        &[
+            "service",
+            "set",
+            "bad/name",
+            "--owner",
+            "bot:b",
+            "--command",
+            "x",
+        ][..],
+        &["service", "set", "t", "--owner", "bot:b", "--command", " "],
         &[
             "service",
             "set",
             "t",
-            "--bot",
-            "b",
+            "--owner",
+            "bot:b",
             "--command",
             "x",
             "--env",
@@ -189,8 +205,8 @@ fn cli_declares_lists_starts_stops_and_removes_services() {
             "service",
             "set",
             "t",
-            "--bot",
-            "b",
+            "--owner",
+            "bot:b",
             "--command",
             "x",
             "--env",
@@ -200,21 +216,29 @@ fn cli_declares_lists_starts_stops_and_removes_services() {
             "service",
             "set",
             "t",
-            "--bot",
-            "b",
+            "--owner",
+            "bot:b",
             "--command",
             "x",
             "--restart",
             "sometimes",
         ],
-        &["service", "set", "t", "--bot", "nobody", "--command", "x"],
+        &[
+            "service",
+            "set",
+            "t",
+            "--owner",
+            "bot:nobody",
+            "--command",
+            "x",
+        ],
     ] {
         assert!(!s.run(args).status.success(), "{args:?}");
     }
     // The server checks a declaration; the CLI shows its 400.
     for (args, want) in [
         (
-            &["service", "set", "t", "--bot", "b", "--command", " "][..],
+            &["service", "set", "t", "--owner", "bot:b", "--command", " "][..],
             "command must be a non-empty shell command",
         ),
         (
@@ -222,8 +246,8 @@ fn cli_declares_lists_starts_stops_and_removes_services() {
                 "service",
                 "set",
                 "t",
-                "--bot",
-                "b",
+                "--owner",
+                "bot:b",
                 "--command",
                 "x",
                 "--env",
@@ -236,8 +260,8 @@ fn cli_declares_lists_starts_stops_and_removes_services() {
                 "service",
                 "set",
                 "t",
-                "--bot",
-                "b",
+                "--owner",
+                "bot:b",
                 "--command",
                 "x",
                 "--cron",
@@ -274,15 +298,10 @@ fn cli_declares_lists_starts_stops_and_removes_services() {
     for a in ["add", "stop", "start", "update"] {
         assert!(actions.contains(&a), "{a}: {actions:?}");
     }
+    assert!(s.ok(&["service", "rm", "s"]).contains("removed"));
+    assert!(!s.run(&["service", "rm", "s"]).status.success());
     assert!(s
-        .ok(&["service", "rm", "s", "--bot", "b"])
-        .contains("removed"));
-    assert!(!s
-        .run(&["service", "rm", "s", "--bot", "b"])
-        .status
-        .success());
-    assert!(s
-        .ok(&["service", "list", "--bot", "b"])
+        .ok(&["service", "list", "--owner", "bot:b"])
         .starts_with("no services"));
 }
 
@@ -444,8 +463,8 @@ fn a_scheduled_service_catches_up_once_reports_its_run_and_a_node_restart_replay
             "service",
             "set",
             "s",
-            "--bot",
-            "b",
+            "--owner",
+            "bot:b",
             "--command",
             &cmd,
             "--cron",
@@ -460,8 +479,8 @@ fn a_scheduled_service_catches_up_once_reports_its_run_and_a_node_restart_replay
         "service",
         "set",
         "s",
-        "--bot",
-        "b",
+        "--owner",
+        "bot:b",
         "--command",
         &cmd,
         "--cron",
@@ -495,7 +514,7 @@ fn a_scheduled_service_catches_up_once_reports_its_run_and_a_node_restart_replay
             .ends_with("-01-01T00:00:00Z"),
         "{st}"
     );
-    let logs = r.srv.ok(&["service", "log", "s", "--bot", "b", "-n", "5"]);
+    let logs = r.srv.ok(&["service", "log", "s", "-n", "5"]);
     assert!(
         logs.contains("ran-s") && logs.contains("exit 3 ---"),
         "{logs}"
@@ -506,7 +525,7 @@ fn a_scheduled_service_catches_up_once_reports_its_run_and_a_node_restart_replay
             && show.contains("ago: exit 3, next run in "),
         "{show}"
     );
-    let list = r.srv.ok(&["service", "list", "--bot", "b"]);
+    let list = r.srv.ok(&["service", "list", "--owner", "bot:b"]);
     assert!(list.contains("s (scheduled 0 0 1 1 * UTC): "), "{list}");
     // The failed run reaches the owning bot (subscribed to failures).
     let failed = || {
@@ -549,7 +568,7 @@ fn services_start_with_the_dispatcher_stop_with_sigterm_and_start_again() {
     let st = r.service()["status"].clone();
     assert_eq!(st["pid"].as_u64().unwrap().to_string(), lines(&starts)[0]);
     assert!(st["dispatcher"].is_string() && st["started_at"].is_string());
-    let logs = r.srv.ok(&["service", "log", "s", "--bot", "b", "-n", "5"]);
+    let logs = r.srv.ok(&["service", "log", "s", "-n", "5"]);
     assert!(logs.contains("started-s"), "{logs}");
     // `axe bot show` lists the bot's services with kind, state and uptime.
     let show = r.srv.ok(&["bot", "show", "b"]);
@@ -579,7 +598,7 @@ fn services_start_with_the_dispatcher_stop_with_sigterm_and_start_again() {
     wait_for("service restart", 20, || lines(&starts).len() == 2);
     wait_for("running state", 10, || r.state() == "running");
     // Stopped by its bot: it stays stopped.
-    r.srv.ok(&["service", "stop", "s", "--bot", "b"]);
+    r.srv.ok(&["service", "stop", "s"]);
     wait_for("stopped", 10, || r.state() == "stopped");
     assert_eq!(lines(&terms).len(), 2);
     signal(&d, libc::SIGTERM);
@@ -1051,13 +1070,29 @@ fn cli_runs_services_no_bot_owns_by_name_with_unique_names_and_filters() {
         "0 0 1 1 *",
     ]);
     // A bot's own, as before.
-    let out = as_bot(&["service", "set", "mine", "--command", "sleep 30"]);
+    let out = as_bot(&[
+        "service",
+        "set",
+        "--owner",
+        common::OWNER,
+        "mine",
+        "--command",
+        "sleep 30",
+    ]);
     assert!(out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("\towner bot:b"));
 
     // Unique names: the bot cannot change the human's service by accident,
     // nor declare a second `solo`.
-    let out = as_bot(&["service", "set", "solo", "--command", "true"]);
+    let out = as_bot(&[
+        "service",
+        "set",
+        "--owner",
+        common::OWNER,
+        "solo",
+        "--command",
+        "true",
+    ]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
         !out.status.success() && err.contains("service solo is human's"),
@@ -1074,9 +1109,7 @@ fn cli_runs_services_no_bot_owns_by_name_with_unique_names_and_filters() {
     ]);
     assert!(!put.status.success());
     // The bot's own route refuses a service it does not own.
-    assert!(!as_bot(&["service", "stop", "solo", "--bot", "b"])
-        .status
-        .success());
+    assert!(!as_bot(&["service", "stop", "solo"]).status.success());
 
     // Filters.
     let names = |args: &[&str]| -> Vec<String> {
@@ -1098,7 +1131,7 @@ fn cli_runs_services_no_bot_owns_by_name_with_unique_names_and_filters() {
         ["nightly"]
     );
     assert_eq!(
-        names(&["service", "list", "--json", "--bot", "b"]),
+        names(&["service", "list", "--json", "--owner", "bot:b"]),
         ["mine"]
     );
     assert_eq!(
@@ -1165,8 +1198,8 @@ fn cli_runs_services_no_bot_owns_by_name_with_unique_names_and_filters() {
         "solo",
         "--command",
         "sleep 30",
-        "--bot",
-        "b",
+        "--owner",
+        "bot:b",
     ]);
     assert_eq!(s.get("/api/services/solo")["bot"], "b");
     assert!(s

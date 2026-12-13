@@ -670,7 +670,7 @@ fn finish_records_usage_and_a_bad_payload_never_fails_the_run() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = db::open(&dir.path().join("db")).unwrap();
     for _ in 0..2 {
-        db::add_task(
+        common::add_task(
             &mut c,
             &db::Actor::new("human"),
             &db::NewTask {

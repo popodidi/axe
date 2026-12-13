@@ -1,6 +1,7 @@
 //! The read-only owner commands `/cost`, `/goals`, `/services`, `/routines`,
 //! `/status` and `/node` (`owner_views`): the 7-day cost of one bot, its
 //! goals, services, routines and schedules.
+mod common;
 use axe::bot::{self, ts, NewBot};
 use axe::db::{self, Actor, Changes, NewTask};
 use axe::owner_views::{self, COST_DAYS};
@@ -52,7 +53,7 @@ fn add(c: &mut Connection, label: &str, title: &str, detail: &str) -> i64 {
         labels: vec![label.into()],
         ..Default::default()
     };
-    db::add_task_full(c, &human(), &t, &[], None, None, &f).unwrap()
+    common::add_task_full(c, &human(), &t, &[], None, None, &f).unwrap()
 }
 
 fn set(c: &mut Connection, id: i64, ch: Changes) {
@@ -197,11 +198,11 @@ fn goals_lists_the_bots_open_goals_with_budget_bars() {
         ..Default::default()
     };
     let me = Actor::new("bot:a");
-    axe::goal::propose(&mut c, &me, &g("grow", Some(50.0)), None, now()).unwrap();
-    axe::goal::propose(&mut c, &me, &g("done-one", None), None, now()).unwrap();
+    common::propose_goal(&mut c, &me, &g("grow", Some(50.0)), None, now()).unwrap();
+    common::propose_goal(&mut c, &me, &g("done-one", None), None, now()).unwrap();
     axe::goal::change(&mut c, &human(), "done-one", "drop", "no", None).unwrap();
     // Another bot's goal is not listed.
-    axe::goal::propose(
+    common::propose_goal(
         &mut c,
         &Actor::new("bot:b"),
         &g("theirs", None),
@@ -329,7 +330,7 @@ fn routine(c: &mut Connection, name: &str, owner: &str, now: i64) -> i64 {
         "title": "t", "detail": "d", "owner": owner,
     }))
     .unwrap();
-    axe::routine::save(c, &human(), None, &t, now).unwrap()
+    common::save_routine(c, &human(), None, &t, now).unwrap()
 }
 
 #[test]

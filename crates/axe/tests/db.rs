@@ -1,3 +1,4 @@
+mod common;
 use axe::db::{self, Actor, Changes, Claim, NewTask};
 
 fn new_task() -> NewTask<'static> {
@@ -25,7 +26,7 @@ fn mutations_write_expected_events() {
         name: "agent".into(),
         session: Some("s1".into()),
     };
-    let id = db::add_task(&mut conn, &actor, &new_task()).unwrap();
+    let id = common::add_task(&mut conn, &actor, &new_task()).unwrap();
     assert_eq!(kinds(&conn, id), ["created", "owner"]);
     assert_eq!(
         db::events(&conn, id).unwrap()[0].body.as_deref(),
@@ -77,7 +78,7 @@ fn detail_edit_stores_unified_diff() {
     let a = Actor::new("ops");
     let mut t = new_task();
     t.detail = "## Outcome\nold line\n## Verify\nrun tests\n";
-    let id = db::add_task(&mut conn, &a, &t).unwrap();
+    let id = common::add_task(&mut conn, &a, &t).unwrap();
     let c = Changes {
         title: Some("t2".into()),
         detail: Some("## Outcome\nnew line\n## Verify\nrun tests\n".into()),
@@ -124,8 +125,8 @@ fn invalid_state_rejected() {
     let a = Actor::new("human");
     let mut weird = new_task();
     weird.state = "weird";
-    assert!(db::add_task(&mut conn, &a, &weird).is_err());
-    let id = db::add_task(&mut conn, &a, &new_task()).unwrap();
+    assert!(common::add_task(&mut conn, &a, &weird).is_err());
+    let id = common::add_task(&mut conn, &a, &new_task()).unwrap();
     let bad_state = Changes {
         state: Some("weird".into()),
         ..Default::default()
@@ -139,7 +140,7 @@ fn leaving_in_progress_clears_claim() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let a = Actor::new("human");
-    let id = db::add_task(&mut conn, &a, &new_task()).unwrap();
+    let id = common::add_task(&mut conn, &a, &new_task()).unwrap();
     let Claim::Claimed(t) = db::claim(&mut conn, &a, "me", None).unwrap() else {
         panic!("expected claim");
     };
@@ -160,7 +161,7 @@ fn max_runs_guard_escalates() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let a = Actor::new("dispatcher");
-    let id = db::add_task(&mut conn, &a, &new_task()).unwrap();
+    let id = common::add_task(&mut conn, &a, &new_task()).unwrap();
     for _ in 0..2 {
         assert!(matches!(
             db::claim(&mut conn, &a, "x", Some(2)).unwrap(),
@@ -387,7 +388,7 @@ fn migrates_v8_to_one_session_per_task() {
     assert_eq!(fk, 0);
 
     // The migrated schema accepts new rows and reopens as a no-op.
-    db::add_task(&mut conn, &Actor::new("human"), &new_task()).unwrap();
+    common::add_task(&mut conn, &Actor::new("human"), &new_task()).unwrap();
     db::save_session(
         &conn,
         3,
@@ -421,7 +422,7 @@ fn schemas_older_than_v8_are_refused() {
 fn session_is_one_row_per_task() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
-    let id = db::add_task(&mut conn, &Actor::new("human"), &new_task()).unwrap();
+    let id = common::add_task(&mut conn, &Actor::new("human"), &new_task()).unwrap();
     assert!(db::session(&conn, id).unwrap().is_none());
     for (sid, n) in [("a", 0), ("a", 1), ("b", 0)] {
         db::save_session(
@@ -472,7 +473,7 @@ fn approve_records_approval_and_resumes() {
     };
     let mut t = new_task();
     t.state = "blocked";
-    let id = db::add_task(&mut conn, &a, &t).unwrap();
+    let id = common::add_task(&mut conn, &a, &t).unwrap();
     db::approve(&mut conn, &a, id, "abc123", "prod", Some("ship it")).unwrap();
     let ev = db::events(&conn, id).unwrap();
     let tail: Vec<_> = ev[2..]
@@ -502,7 +503,7 @@ fn approve_records_approval_and_resumes() {
 
     // Escalated tasks are approved the same way; without a note the body is just the key=value line.
     t.state = "escalated";
-    let id2 = db::add_task(&mut conn, &a, &t).unwrap();
+    let id2 = common::add_task(&mut conn, &a, &t).unwrap();
     db::approve(&mut conn, &a, id2, "def", "prod", None).unwrap();
     let ev = db::events(&conn, id2).unwrap();
     assert_eq!(ev[2].body.as_deref(), Some("sha=def scope=prod by=ops"));
@@ -515,13 +516,13 @@ fn approve_validation_errors_change_nothing() {
     let a = Actor::new("human");
     let mut t = new_task();
     t.state = "blocked";
-    let ops = db::add_task(&mut conn, &a, &t).unwrap();
+    let ops = common::add_task(&mut conn, &a, &t).unwrap();
     // Only held tasks: not pending, in-progress or done work.
     let mut others = Vec::new();
     for state in ["pending", "in_progress", "done"] {
         let mut t = new_task();
         t.state = state;
-        let id = db::add_task(&mut conn, &a, &t).unwrap();
+        let id = common::add_task(&mut conn, &a, &t).unwrap();
         let err = db::approve(&mut conn, &a, id, "s", "x", None).unwrap_err();
         assert!(
             err.to_string().contains("only blocked or escalated tasks"),
@@ -554,7 +555,7 @@ fn approve_refuses_open_dispatcher_sessions() {
     let a = Actor::new("human");
     let mut t = new_task();
     t.state = "blocked";
-    let id = db::add_task(&mut conn, &a, &t).unwrap();
+    let id = common::add_task(&mut conn, &a, &t).unwrap();
     let run = open_run(&conn, id, "sess-1", "dispatch:c1");
     // Dispatched agents, the node, and any session of an open run.
     for (name, s) in [
@@ -587,7 +588,7 @@ fn migrates_v10_agent_column_and_retains_it_after_compatibility_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v10.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
+    let id = common::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch("ALTER TABLE tasks DROP COLUMN agent; PRAGMA user_version=10;")
         .unwrap();
     let before: String = c
@@ -617,7 +618,7 @@ fn migrates_v23_to_v24_node_metrics_tables_and_keeps_samples_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v23.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
+    let id = common::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch("DROP TABLE node_samples; DROP TABLE node_rollups; PRAGMA user_version=23;")
         .unwrap();
     drop(c);
@@ -644,7 +645,7 @@ fn migrates_v12_to_v14_subscription_tables_and_keeps_rows_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v12.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
+    let id = common::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch("DROP TABLE bot_feed; DROP TABLE bot_subscriptions; PRAGMA user_version=12;")
         .unwrap();
     drop(c);
@@ -666,7 +667,7 @@ fn migrates_v11_to_v12_bot_tables_and_retains_them_after_compatibility_downgrade
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v11.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
+    let id = common::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch(
         "DROP TABLE bot_feed; DROP TABLE bot_subscriptions; DROP TABLE bot_events; DROP TABLE bot_wakes; DROP TABLE bot_runs; DROP TABLE bot_messages;
          DROP TABLE bots; PRAGMA user_version=11;",
@@ -711,7 +712,7 @@ fn migrates_v16_task_fields_and_keeps_them_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v16.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
+    let id = common::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch(
         "ALTER TABLE tasks DROP COLUMN owner; ALTER TABLE tasks DROP COLUMN repos;
          ALTER TABLE tasks DROP COLUMN labels; PRAGMA user_version=16;",
@@ -851,7 +852,7 @@ fn migrates_v20_to_the_repo_registry_and_keeps_it_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v20.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
+    let id = common::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     // A v20 database: everything but the repos table.
     c.execute_batch("DROP TABLE repos; PRAGMA user_version=20;")
         .unwrap();
@@ -956,7 +957,7 @@ fn retention_sessions_split_resumable_from_known() {
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let human = Actor::new("human");
     let task = |conn: &mut rusqlite::Connection, session: &str| {
-        let id = db::add_task(conn, &human, &new_task()).unwrap();
+        let id = common::add_task(conn, &human, &new_task()).unwrap();
         let s = db::Session {
             agent: "claude".into(),
             session_id: session.into(),
@@ -1052,7 +1053,7 @@ fn migrates_v26_to_v27_use_columns_and_keeps_them_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v26.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
+    let id = common::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch(
         "ALTER TABLE bot_schedules DROP COLUMN uses; ALTER TABLE bot_wakes DROP COLUMN uses;
          PRAGMA user_version=26;",
@@ -1084,7 +1085,7 @@ fn migrates_v27_to_v28_tunnel_tables_and_keeps_them_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v27.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
+    let id = common::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     c.execute_batch("DROP TABLE tunnel_events; DROP TABLE tunnels; PRAGMA user_version=27;")
         .unwrap();
     drop(c);
@@ -1120,7 +1121,7 @@ fn migrates_v28_to_v29_tunnel_access_log_and_keeps_it_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v28.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
+    let id = common::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     let t = axe::tunnel::add(
         &mut c,
         &Actor::new("test"),
@@ -1311,7 +1312,7 @@ fn ready_heads_are_fair_by_owner_and_claims_take_that_task() {
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let a = Actor::new("human");
     let add = |conn: &mut rusqlite::Connection, _first: &str, owner: Option<&str>| {
-        let id = db::add_task(conn, &a, &new_task()).unwrap();
+        let id = common::add_task(conn, &a, &new_task()).unwrap();
         conn.execute(
             "UPDATE tasks SET owner=?1, labels='[\"x\",\"p\"]' WHERE id=?2",
             rusqlite::params![owner, id],
@@ -1366,7 +1367,7 @@ fn migrates_v36_to_v37_kind_indexes_and_reopens_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v36.db");
     let mut c = db::open(&path).unwrap();
-    let id = db::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
+    let id = common::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
     let indexes = |c: &rusqlite::Connection| -> Vec<String> {
         c.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE '%_kind'")
             .unwrap()
@@ -1471,7 +1472,7 @@ fn migrates_v38_to_v39_iam_and_reopens_after_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v38.db");
     let mut c = db::open(&path).unwrap();
-    let t = db::add_task(
+    let t = common::add_task(
         &mut c,
         &Actor::new("human"),
         &NewTask {
@@ -1679,7 +1680,7 @@ fn a_new_goal_has_an_owner() {
     .unwrap();
     let propose = |c: &mut rusqlite::Connection, actor: &str, g: serde_json::Value| {
         let g: axe::goal::NewGoal = serde_json::from_value(g).unwrap();
-        axe::goal::propose(c, &db::Actor::new(actor), &g, Some("msg #1"), 0)
+        common::propose_goal(c, &db::Actor::new(actor), &g, Some("msg #1"), 0)
             .unwrap()
             .owner
     };

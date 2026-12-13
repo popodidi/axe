@@ -71,8 +71,26 @@ fn pids(dir: &std::path::Path, task: &str) -> Vec<i32> {
 fn remote_abort_kills_only_selected_tree_and_is_retry_safe() {
     let dir = tempfile::tempdir().unwrap();
     let s = setup(dir.path());
-    s.ok(&["task", "add", "--project", "p", "--title", "target"]);
-    s.ok(&["task", "add", "--project", "p", "--title", "unrelated"]);
+    s.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "target",
+    ]);
+    s.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "unrelated",
+    ]);
     let _d = s.dispatcher(&[], &[("PID_DIR", dir.path().to_str().unwrap())]);
     wait(|| dir.path().join("1").exists() && dir.path().join("2").exists());
     let target = pids(dir.path(), "1");
@@ -127,7 +145,16 @@ fn remote_abort_kills_only_selected_tree_and_is_retry_safe() {
 fn disconnected_request_is_durable_and_never_claims_confirmation() {
     let dir = tempfile::tempdir().unwrap();
     let s = setup(dir.path());
-    s.ok(&["task", "add", "--project", "p", "--title", "target"]);
+    s.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "target",
+    ]);
     let mut d = s.dispatcher(&[], &[("PID_DIR", dir.path().to_str().unwrap())]);
     wait(|| dir.path().join("1").exists());
     let target = pids(dir.path(), "1");
@@ -162,7 +189,16 @@ fn missing_nonrunning_and_stale_targets_are_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let s = Server::start(dir.path());
     assert!(!s.run(&["task", "abort", "999"]).status.success());
-    s.ok(&["task", "add", "--project", "p", "--title", "not running"]);
+    s.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "not running",
+    ]);
     assert!(!s.run(&["task", "abort", "1"]).status.success());
     assert!(!s
         .run(&["task", "abort", "1", "--run", "999"])
@@ -212,7 +248,7 @@ fn stale_generation_abort_is_not_delivered() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("db")).unwrap();
     let actor = db::Actor::new("human");
-    db::add_task(
+    common::add_task(
         &mut conn,
         &actor,
         &db::NewTask {

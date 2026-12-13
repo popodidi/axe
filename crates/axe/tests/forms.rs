@@ -110,6 +110,8 @@ fn a_sealed_reply_reaches_only_the_requesting_task() {
         .ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "a",
             "--title",
@@ -126,6 +128,8 @@ fn a_sealed_reply_reaches_only_the_requesting_task() {
     srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "a",
         "--title",
@@ -287,6 +291,8 @@ fn the_instance_serves_the_form_page() {
     let task = srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "a",
         "--title",
@@ -350,6 +356,8 @@ fn an_open_form_survives_a_server_restart() {
         .ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "a",
             "--title",

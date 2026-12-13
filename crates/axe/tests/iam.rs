@@ -111,7 +111,14 @@ cmd=["sh",{script:?}]
     )
     .unwrap();
     let srv = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
-    srv.ok(&["task", "add", "--title", "run tokens"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "run tokens",
+    ]);
     let _node = srv.dispatcher(&[], &[]);
     let token_file = out.join("token");
     wait("the run's token", || token_file.exists());
@@ -188,7 +195,7 @@ fn the_ops_token_only_mints_login_links() {
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    srv.ok(&["task", "add", "--title", "t"]);
+    srv.ok(&["task", "add", "--owner", common::OWNER, "--title", "t"]);
     for (m, p) in [
         ("GET", "/api/tasks"),
         ("GET", "/api/tasks/1"),
@@ -235,7 +242,7 @@ fn the_ops_token_only_mints_login_links() {
 fn role_scoped_links_and_revocable_sessions() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--title", "t"]);
+    srv.ok(&["task", "add", "--owner", common::OWNER, "--title", "t"]);
     let mint = |role: Option<&str>| -> String {
         let (s, v) = call(
             &srv,
@@ -394,7 +401,12 @@ fn the_legacy_token_and_an_open_server_are_refused() {
     );
     // A real key works, and nothing was written as the legacy token.
     common::seed_keys(&srv.db, Some(TOKEN));
-    let out = cli_as(&srv, TOKEN, None, &["task", "add", "--title", "by key"]);
+    let out = cli_as(
+        &srv,
+        TOKEN,
+        None,
+        &["task", "add", "--owner", common::OWNER, "--title", "by key"],
+    );
     assert!(out.status.success(), "{out:?}");
     let c = rusqlite::Connection::open(&srv.db).unwrap();
     let tasks: i64 = c
@@ -423,11 +435,14 @@ fn a_body_actor_never_chooses_the_recorded_actor() {
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let key = v["secret"].as_str().unwrap().to_string();
     let id = v["token"]["id"].as_i64().unwrap();
-    assert!(
-        cli_as(&srv, &key, None, &["task", "add", "--title", "by key"])
-            .status
-            .success()
-    );
+    assert!(cli_as(
+        &srv,
+        &key,
+        None,
+        &["task", "add", "--owner", common::OWNER, "--title", "by key"]
+    )
+    .status
+    .success());
     assert!(
         cli_as(&srv, &key, Some("owner"), &["task", "note", "1", "ok"])
             .status
@@ -529,7 +544,12 @@ fn the_ops_token_bootstraps_the_first_owner_key() {
         .unwrap();
     let key = created["secret"].as_str().unwrap();
     assert_eq!(created["token"]["principal"], "owner", "{created}");
-    let out = cli_as(&srv, key, None, &["task", "add", "--title", "first"]);
+    let out = cli_as(
+        &srv,
+        key,
+        None,
+        &["task", "add", "--owner", common::OWNER, "--title", "first"],
+    );
     assert!(out.status.success(), "{out:?}");
     let (s, ev) = call(&srv, "GET", "/api/tasks/1/events", key, None);
     assert_eq!(s, 200, "{ev}");

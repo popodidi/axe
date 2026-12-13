@@ -839,7 +839,9 @@ pub(super) fn work_denial(
     };
     // Work made for (or moved to) another principal: the new owner's call.
     let give = |owner: Option<String>, what: &str| -> Result<Option<NotYours>> {
-        let Some(o) = owner.filter(|o| o != "none") else {
+        // Not a bot (`human`, `none`, a bare name): no one's work, so the
+        // write's own owner check refuses it with what to pass instead.
+        let Some(o) = owner.filter(|o| o.starts_with("bot:")) else {
             return Ok(None);
         };
         Ok((!may(&o)?).then(|| {

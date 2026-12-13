@@ -65,7 +65,7 @@ key_file = "{key}"
 }
 
 fn add(conn: &mut rusqlite::Connection, state: &str, deps: &[i64]) -> i64 {
-    db::add_task_with_deps(
+    common::add_task_with_deps(
         conn,
         &Actor::new("human"),
         &NewTask {
@@ -464,7 +464,16 @@ fn server_reports_live_readings_and_show_explains_resource_wait() {
     // The node samples this guest and reports to the server.
     let _dispatcher = s.dispatcher(&[], &[]);
     let id = s
-        .ok(&["task", "add", "--project", "a", "--title", "waits"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "a",
+            "--title",
+            "waits",
+        ])
         .trim()
         .to_string();
     let a = wait_sampled(&s);
@@ -507,6 +516,8 @@ fn server_reports_live_readings_and_show_explains_resource_wait() {
         .ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "a",
             "--title",
@@ -533,7 +544,16 @@ fn admission_is_unknown_until_a_dispatcher_reports_and_ungated_without_resources
     std::fs::write(&cfg, &text[..text.find("[resources]").unwrap()]).unwrap();
     let s = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
     let id = s
-        .ok(&["task", "add", "--project", "a", "--title", "t"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "a",
+            "--title",
+            "t",
+        ])
         .trim()
         .to_string();
     // No node has reported: unknown, never claimed healthy.
@@ -1160,7 +1180,16 @@ fn admission_hold_and_release_cli_round_trip() {
         serde_json::from_str(&s.ok(&["admission", "show", "--json"])).unwrap();
     assert_eq!(json["hold"]["reason"], "quiet window");
     let id = s
-        .ok(&["task", "add", "--project", "a", "--title", "held"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "a",
+            "--title",
+            "held",
+        ])
         .trim()
         .to_string();
     std::thread::sleep(Duration::from_millis(2500));

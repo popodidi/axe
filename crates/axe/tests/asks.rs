@@ -49,7 +49,7 @@ fn task(c: &mut Connection, label: &str, title: &str, owner: Option<&str>) -> i6
         labels: vec![label.into()],
         ..Default::default()
     };
-    let id = db::add_task_full(c, &Actor::new("human"), &t, &[], None, None, &f).unwrap();
+    let id = common::add_task_full(c, &Actor::new("human"), &t, &[], None, None, &f).unwrap();
     if let Some(o) = owner {
         let ch = Changes {
             owner: Some(o.into()),
@@ -725,6 +725,8 @@ fn cli_lists_rates_and_reports_asks() {
     let out = srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "p",
         "--title",
@@ -1017,6 +1019,8 @@ fn cli_recommends_one_or_many() {
         let out = srv.ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "p",
             "--title",

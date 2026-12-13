@@ -83,9 +83,18 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
 
     // Goals.
     write(r#"{"name":"g1","project":"p","labels":["x"]}"#);
-    srv.ok(&["goal", "add", "--file", f, "--label", "y"]);
+    srv.ok(&[
+        "goal",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        f,
+        "--label",
+        "y",
+    ]);
     write(r#"{"name":"g2","project":"p","bots":["gamma"]}"#);
-    srv.ok(&["goal", "add", "--file", f]);
+    srv.ok(&["goal", "add", "--owner", common::OWNER, "--file", f]);
     let goals = |args: &[&str]| {
         let mut a = vec!["goal", "list", "--json"];
         a.extend_from_slice(args);
@@ -107,7 +116,16 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
 
     // Tasks: repeated --label is AND; `--project` is an alias of `--label`.
     let add = |title: &str, extra: &[&str]| {
-        let mut a = vec!["task", "add", "--project", "p", "--title", title];
+        let mut a = vec![
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "p",
+            "--title",
+            title,
+        ];
         a.extend_from_slice(extra);
         srv.ok(&a).trim().to_string()
     };
@@ -154,7 +172,7 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
         write(&format!(
             r#"{{"name":"{name}","project":"p","cron":"0 0 1 1 *","title":"t","detail":"d"{extra}}}"#
         ));
-        srv.ok(&["routine", "add", "--file", f]);
+        srv.ok(&["routine", "add", "--owner", common::OWNER, "--file", f]);
     };
     routine(
         "r1",
@@ -180,6 +198,8 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
         let mut a = vec![
             "service",
             "set",
+            "--owner",
+            common::OWNER,
             name,
             "--command",
             "sleep 60",
@@ -231,7 +251,7 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
     set("alpha", "s1", &["--unlabel", "b"]);
     assert_eq!(services(&["--all", "--label", "b"]), ["beta/s3"]);
     assert!(srv
-        .ok(&["service", "list", "--bot", "beta"])
+        .ok(&["service", "list", "--owner", "bot:beta"])
         .contains("\tlabels a,b"));
     // Services no bot owns have their own owners: none here.
     assert!(srv
@@ -271,15 +291,15 @@ fn label_rename_moves_the_label_in_bot_goal_and_service_labels() {
     std::fs::write(&file, r#"{"name":"alpha","project":"p","labels":["x"]}"#).unwrap();
     srv.ok(&["bot", "add", "--file", f]);
     std::fs::write(&file, r#"{"name":"g","project":"p"}"#).unwrap();
-    srv.ok(&["goal", "add", "--file", f]);
+    srv.ok(&["goal", "add", "--owner", common::OWNER, "--file", f]);
     srv.ok(&[
         "service",
         "set",
         "s",
         "--command",
         "sleep 60",
-        "--bot",
-        "alpha",
+        "--owner",
+        "bot:alpha",
         "--label",
         "p",
     ]);

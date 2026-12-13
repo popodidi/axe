@@ -86,9 +86,16 @@ impl Rig {
 
     /// A task that owns tunnels; blocked, so the node never runs it.
     fn task(&self) -> String {
-        let out = self
-            .srv
-            .ok(&["task", "add", "--project", "p", "--title", "owns tunnels"]);
+        let out = self.srv.ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "p",
+            "--title",
+            "owns tunnels",
+        ]);
         let n = out
             .split_whitespace()
             .find_map(|w| w.trim_start_matches('#').parse::<i64>().ok())
@@ -103,7 +110,7 @@ impl Rig {
         let n = self.task();
         let out = self
             .srv
-            .cli(&["tunnel", "add", &port.to_string()])
+            .cli(&["tunnel", "add", "--owner", common::OWNER, &port.to_string()])
             .env("AXE_TASK", &n)
             .env_remove("AXE_BOT")
             .output()
@@ -1205,6 +1212,8 @@ fn public_tunnels_need_no_sign_in_and_never_touch_axe_auth() {
         .cli(&[
             "tunnel",
             "add",
+            "--owner",
+            common::OWNER,
             &cookie_app(Arc::clone(&hits), true).to_string(),
             "--public",
         ])
@@ -1385,7 +1394,7 @@ fn telegram_only_and_disabled_servers_serve_no_tunnels() {
         let n = rig.task();
         let out = rig
             .srv
-            .cli(&["tunnel", "add", &port.to_string()])
+            .cli(&["tunnel", "add", "--owner", common::OWNER, &port.to_string()])
             .env("AXE_TASK", &n)
             .output()
             .unwrap();

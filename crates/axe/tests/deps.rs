@@ -27,7 +27,7 @@ fn add_as(conn: &mut Connection, label: &str, state: &str, deps: &[i64]) -> i64 
         labels: vec![label.into()],
         ..Default::default()
     };
-    db::add_task_full(conn, &Actor::new("ops"), &task(state), deps, None, None, &f).unwrap()
+    common::add_task_full(conn, &Actor::new("ops"), &task(state), deps, None, None, &f).unwrap()
 }
 
 fn set_state(conn: &mut Connection, id: i64, state: &str) {
@@ -90,7 +90,7 @@ fn create_with_deps_is_atomic_and_dedups() {
     // One invalid prerequisite rolls back the task and every edge.
     let tasks = count(&conn, "SELECT COUNT(*) FROM tasks");
     let edges = count(&conn, "SELECT COUNT(*) FROM deps");
-    let e = err(db::add_task_with_deps(
+    let e = err(common::add_task_with_deps(
         &mut conn,
         &Actor::new("ops"),
         &task("pending"),
@@ -101,7 +101,7 @@ fn create_with_deps_is_atomic_and_dedups() {
     assert_eq!(count(&conn, "SELECT COUNT(*) FROM deps"), edges);
 
     // Creating in_progress with an unfinished prerequisite is refused.
-    let e = err(db::add_task_with_deps(
+    let e = err(common::add_task_with_deps(
         &mut conn,
         &Actor::new("ops"),
         &task("in_progress"),
@@ -612,13 +612,33 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     let srv = Server::start(dir.path());
     let id = |out: String| out.trim().parse::<i64>().unwrap();
     // Several tasks created together; C waits on A and B and also has a manual hold.
-    let a = id(srv.ok(&["task", "add", "--project", "orchid", "--title", "A"]));
-    let b = id(srv.ok(&["task", "add", "--project", "fern", "--title", "B"]));
+    let a = id(srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "orchid",
+        "--title",
+        "A",
+    ]));
+    let b = id(srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "fern",
+        "--title",
+        "B",
+    ]));
     let c = id(srv.ok(&[
         "--actor",
         "owner",
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "orchid",
         "--title",
@@ -637,6 +657,8 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     let d = id(srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "fern",
         "--title",

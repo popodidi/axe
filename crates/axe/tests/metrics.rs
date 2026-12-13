@@ -393,7 +393,16 @@ fn summed_request_cpu_stays_within_process_cpu() {
     }
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--title", "load", "--state", "blocked"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "load",
+        "--state",
+        "blocked",
+    ]);
     for _ in 0..100 {
         srv.get("/api/tasks/1");
         srv.get("/api/tasks");

@@ -2908,14 +2908,10 @@ enum ServiceCmd {
         json: bool,
     },
     /// Turn a service on: the node starts it
-    Start {
-        name: String,
-    },
+    Start { name: String },
     /// Turn a service off: the node stops it (SIGTERM, then SIGKILL
     /// after the grace period); it stays declared
-    Stop {
-        name: String,
-    },
+    Stop { name: String },
     /// The tail of a service's log, read from the node running it
     Log {
         name: String,
@@ -2924,9 +2920,7 @@ enum ServiceCmd {
         lines: u64,
     },
     /// Remove a service; the node stops it
-    Rm {
-        name: String,
-    },
+    Rm { name: String },
 }
 
 /// A scheduled run's timeout (`90s`, `10m`, `2h`, as `bot::parse_duration`);
@@ -7014,10 +7008,7 @@ fn print_archive(action: &str, r: &crate::bot_archive::Change) {
             println!("  live run    {run} killed");
         }
         if let Some(to) = &r.transfer_to {
-            println!(
-                "  transferred {} -> {to}",
-                r.transferred.describe()
-            );
+            println!("  transferred {} -> {to}", r.transferred.describe());
         }
         println!("  wakes       {} cancelled", r.wakes);
         println!("  schedules   paused: {}", list(&r.schedules));

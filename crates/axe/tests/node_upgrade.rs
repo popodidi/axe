@@ -376,7 +376,16 @@ fn kinds(s: &Server, id: i64, kind: &str) -> usize {
 }
 
 fn add(s: &Server, title: &str) {
-    s.ok(&["task", "add", "--label", "p", "--title", title]);
+    s.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "p",
+        "--title",
+        title,
+    ]);
 }
 
 /// Adds a task past a raised `min_protocol` (the test's own CLI is below it).

@@ -224,10 +224,7 @@ fn transfer(
         service::declare_in(tx, actor, name, &s.spec, &d, tunnels)?;
     }
     for id in &work.tunnels {
-        tx.execute(
-            "UPDATE tunnels SET owner=?2 WHERE id=?1",
-            params![id, to],
-        )?;
+        tx.execute("UPDATE tunnels SET owner=?2 WHERE id=?1", params![id, to])?;
     }
     Ok(())
 }

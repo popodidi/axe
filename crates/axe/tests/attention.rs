@@ -67,7 +67,7 @@ fn escalated(c: &mut Connection, owner: Option<&str>) -> i64 {
         detail: "",
         state: "pending",
     };
-    let id = db::add_task(c, &human(), &t).unwrap();
+    let id = common::add_task(c, &human(), &t).unwrap();
     let ch = Changes {
         owner: owner.map(Into::into),
         ..Default::default()
@@ -217,7 +217,7 @@ fn lists_active_goals_with_an_attention_budget() {
             labels: vec!["p".into()],
             ..Default::default()
         };
-        goal::propose(&mut c, &human(), &g, None, now()).unwrap();
+        common::propose_goal(&mut c, &human(), &g, None, now()).unwrap();
         goal::change(&mut c, &human(), name, "activate", "go", None).unwrap();
     }
     let t = now();
@@ -246,7 +246,7 @@ fn run(c: &mut Connection, bot: Option<&str>, owner: Option<&str>, at: i64) {
         detail: "",
         state: "pending",
     };
-    let id = db::add_task(c, &human(), &t).unwrap();
+    let id = common::add_task(c, &human(), &t).unwrap();
     if owner.is_some() {
         let ch = Changes {
             owner: owner.map(Into::into),
@@ -373,7 +373,16 @@ fn heatmap_buckets_by_local_day_and_hour() {
 fn api_serves_the_aggregate_and_checks_its_parameters() {
     let dir = tempfile::tempdir().unwrap();
     let srv = common::Server::start(dir.path());
-    srv.ok(&["task", "add", "--project", "p", "--title", "t"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "t",
+    ]);
     let v = srv.get(&format!(
         "/api/stats/attention?since=7d&until={}&step_days=1&tz=Asia/Taipei",
         ts(now() + 60)

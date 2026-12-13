@@ -3,6 +3,7 @@
 //! hearing tasks, routines and services that carry the label, and escalated
 //! task cards routed by owner, then subscriptions, never by a bot's home
 //! project. Fan-out stamps real time, so tests claim at `epoch() + offset`.
+mod common;
 use std::collections::BTreeMap;
 
 use axe::board;
@@ -204,7 +205,7 @@ fn task(c: &mut Connection, first: &str, labels: &[&str]) -> i64 {
             .collect(),
         ..Default::default()
     };
-    db::add_task_full(c, &who(), &t, &[], None, None, &f).unwrap()
+    common::add_task_full(c, &who(), &t, &[], None, None, &f).unwrap()
 }
 
 fn escalate(c: &mut Connection, id: i64) {
@@ -319,9 +320,9 @@ fn a_label_subscription_hears_tasks_routines_and_services_carrying_it() {
     let plain = task(&mut c, "other", &[]);
     escalate(&mut c, labelled);
     escalate(&mut c, plain);
-    let r = routine::save(&mut c, &who(), None, &template(&["x"]), epoch()).unwrap();
+    let r = common::save_routine(&mut c, &who(), None, &template(&["x"]), epoch()).unwrap();
     let fired = routine::trigger(&mut c, &who(), r, "k1").unwrap();
-    let quiet = routine::save(&mut c, &who(), None, &template(&[]), epoch()).unwrap();
+    let quiet = common::save_routine(&mut c, &who(), None, &template(&[]), epoch()).unwrap();
     routine::trigger(&mut c, &who(), quiet, "k1").unwrap();
     failing_service(&mut c, "svcowner", &["x"]);
 

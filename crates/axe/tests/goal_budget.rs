@@ -47,7 +47,7 @@ fn setup() -> (tempfile::TempDir, Connection) {
             labels: vec!["p".into()],
             ..Default::default()
         };
-        goal::propose(&mut c, &human(), &new, None, now()).unwrap();
+        common::propose_goal(&mut c, &human(), &new, None, now()).unwrap();
         goal::change(&mut c, &human(), g, "activate", "go", None).unwrap();
     }
     (dir, c)
@@ -60,7 +60,7 @@ fn task(c: &mut Connection, goal: Option<&str>) -> anyhow::Result<i64> {
         detail: "",
         state: "pending",
     };
-    db::add_linked_task(c, &human(), &t, &[], None, goal)
+    common::add_linked_task(c, &human(), &t, &[], None, goal)
 }
 
 fn set_goal(c: &mut Connection, id: i64, goal: &str) -> anyhow::Result<()> {
@@ -456,11 +456,20 @@ fn cli_shows_spend_and_reports_the_gate() {
         r#"{"name":"g","project":"p","budget_cost_week":1}"#,
     )
     .unwrap();
-    srv.ok(&["goal", "add", "--file", goal_file.to_str().unwrap()]);
+    srv.ok(&[
+        "goal",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        goal_file.to_str().unwrap(),
+    ]);
     srv.ok(&["goal", "activate", "g", "--why", "go"]);
     let id = srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "p",
         "--title",
@@ -489,6 +498,8 @@ fn cli_shows_spend_and_reports_the_gate() {
     let out = srv.run(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "p",
         "--title",
@@ -511,6 +522,8 @@ fn cli_shows_spend_and_reports_the_gate() {
     srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "p",
         "--title",
@@ -532,8 +545,26 @@ fn cli_shows_spend_and_reports_the_gate() {
 fn stats_origin_splits_routine_tasks_from_normal_tasks() {
     let dir = tempfile::tempdir().unwrap();
     let srv = common::Server::start(dir.path());
-    let normal = srv.ok(&["task", "add", "--project", "p", "--title", "n"]);
-    let routine = srv.ok(&["task", "add", "--project", "p", "--title", "r"]);
+    let normal = srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "n",
+    ]);
+    let routine = srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "r",
+    ]);
     {
         let c = Connection::open(dir.path().join("t.db")).unwrap();
         c.execute(

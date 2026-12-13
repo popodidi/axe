@@ -47,6 +47,8 @@ fn init_writes_a_starter_config_whose_stub_agent_finishes_a_first_task() {
     let id = s.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "demo",
         "--title",

@@ -58,7 +58,16 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
 
     // A task without the fields: a run workspace with no repos, and its
     // creator as owner. `--project` is an alias of `--label`.
-    let b = srv.ok(&["task", "add", "--project", "p", "--title", "b"]);
+    let b = srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "b",
+    ]);
     let t = show(&srv, &b);
     assert_eq!(
         (t["owner"].clone(), t["repos"].clone()),
@@ -270,7 +279,16 @@ path = "{two}"
         setup(&srv);
         let mut ids = Vec::new();
         for args in tasks {
-            let mut a = vec!["task", "add", "--title", "t", "--detail", "Outcome: x"];
+            let mut a = vec![
+                "task",
+                "add",
+                "--owner",
+                common::OWNER,
+                "--title",
+                "t",
+                "--detail",
+                "Outcome: x",
+            ];
             a.extend_from_slice(args);
             ids.push(srv.ok(&a).trim().to_string());
         }

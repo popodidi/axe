@@ -4,7 +4,7 @@ use axe::db::{self, Actor, Changes, Claim, NewTask};
 use common::Server;
 
 fn add(conn: &mut rusqlite::Connection, label: &str) -> i64 {
-    db::add_task_full(
+    common::add_task_full(
         conn,
         &Actor::new("ops"),
         &NewTask {
@@ -176,6 +176,8 @@ fn cli_verbs_enforce_the_worker_protocol() {
         .ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "orchid",
             "--title",
@@ -189,6 +191,8 @@ fn cli_verbs_enforce_the_worker_protocol() {
         .ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "orchid",
             "--title",

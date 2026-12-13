@@ -439,7 +439,7 @@ fn a_cited_owner_decision_must_be_the_owners() {
     assert_ne!(s, 403, "{v}");
     // An approval is never a bot's, even citing the owner
     // (`node_isolation.rs` covers approvals in full).
-    srv.ok(&["task", "add", "--title", "t"]);
+    srv.ok(&["task", "add", "--owner", common::OWNER, "--title", "t"]);
     srv.ok(&["task", "set", "1", "--state", "escalated"]);
     let (s, v) = call(
         &srv,

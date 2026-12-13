@@ -2,7 +2,7 @@ mod common;
 use axe::db::{self, Actor, Changes, Claim, NewTask};
 
 fn add(c: &mut rusqlite::Connection, state: &str, deps: &[i64]) -> i64 {
-    db::add_task_with_deps(
+    common::add_task_with_deps(
         c,
         &Actor::new("ops"),
         &NewTask {
@@ -98,6 +98,8 @@ fn cli_api_filters_attention_and_resume() {
         s.ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "p",
             "--title",
@@ -109,6 +111,8 @@ fn cli_api_filters_attention_and_resume() {
     s.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "p",
         "--title",

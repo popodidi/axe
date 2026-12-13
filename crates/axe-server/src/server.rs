@@ -528,7 +528,11 @@ fn setup_view(st: &State) -> Result<crate::setup::Setup> {
             .as_array()
             .cloned()
             .unwrap_or_default(),
-        bots: bots.into_iter().filter(|b| !b.archived).map(|b| b.name).collect(),
+        bots: bots
+            .into_iter()
+            .filter(|b| !b.archived)
+            .map(|b| b.name)
+            .collect(),
         channels: channels
             .into_iter()
             .map(|c| (c.bot, c.state, c.username, c.last_error))

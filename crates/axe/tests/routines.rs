@@ -34,7 +34,7 @@ fn coalesce_restart_pause_edit_archive_and_snapshots() {
     let a = Actor::new("test");
     let now = at("2026-01-01T00:00:00Z");
     let mut t = template();
-    let id = routine::save(&mut c, &a, None, &t, now).unwrap();
+    let id = common::save_routine(&mut c, &a, None, &t, now).unwrap();
     assert_eq!(routine::get(&c, id).unwrap().next_at, now + 60);
     assert_eq!(routine::tick(&mut c, now).unwrap(), 0);
     assert_eq!(routine::tick(&mut c, now + 601).unwrap(), 1);
@@ -60,7 +60,7 @@ fn coalesce_restart_pause_edit_archive_and_snapshots() {
     routine::change(&mut c, &a, id, "resume", now + 1200).unwrap();
     assert_eq!(routine::get(&c, id).unwrap().next_at, now + 1260);
     t.title = "Edited future task".into();
-    routine::save(&mut c, &a, Some(id), &t, now + 1201).unwrap();
+    common::save_routine(&mut c, &a, Some(id), &t, now + 1201).unwrap();
     assert_eq!(routine::get(&c, id).unwrap().next_at, now + 1260);
     assert_eq!(db::get_task(&c, task).unwrap().title, "Record acceptance");
     assert_eq!(
@@ -68,7 +68,7 @@ fn coalesce_restart_pause_edit_archive_and_snapshots() {
         "Record acceptance"
     );
     t.cron = "0 * * * *".into();
-    routine::save(&mut c, &a, Some(id), &t, now + 1202).unwrap();
+    common::save_routine(&mut c, &a, Some(id), &t, now + 1202).unwrap();
     assert_eq!(routine::get(&c, id).unwrap().next_at, now + 3600);
     routine::change(&mut c, &a, id, "archive", now + 1203).unwrap();
     assert_eq!(routine::tick(&mut c, now + 7200).unwrap(), 0);
@@ -84,7 +84,7 @@ fn atomic_failure_and_concurrent_ticks() {
     let path = d.path().join("db");
     let mut c = db::open(&path).unwrap();
     let a = Actor::new("test");
-    let id = routine::save(&mut c, &a, None, &template(), 0).unwrap();
+    let id = common::save_routine(&mut c, &a, None, &template(), 0).unwrap();
     c.execute_batch("CREATE TRIGGER fail_occurrence BEFORE INSERT ON routine_occurrences BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
     assert!(routine::tick(&mut c, 60).is_err());
     assert_eq!(
@@ -220,8 +220,15 @@ fn authenticated_api_and_cli() {
     let no =
         ureq::post(&format!("{}/api/routines", s.url)).send_json(json!({"template":template()}));
     assert!(no.unwrap_err().to_string().contains("401"));
-    let r: Value =
-        serde_json::from_str(&s.ok(&["routine", "add", "--file", file.to_str().unwrap()])).unwrap();
+    let r: Value = serde_json::from_str(&s.ok(&[
+        "routine",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        file.to_str().unwrap(),
+    ]))
+    .unwrap();
     let id = r["id"].to_string();
     let r: Value =
         serde_json::from_str(&s.ok(&["routine", "trigger", &id, "--key", "acceptance"])).unwrap();
@@ -240,7 +247,7 @@ fn template_sets_owner_repos_and_labels() {
     let mut c = db::open(&d.path().join("db")).unwrap();
     let a = Actor::new("test");
     // An existing template without the fields stores and creates as before.
-    let plain = routine::save(&mut c, &a, None, &template(), 0).unwrap();
+    let plain = common::save_routine(&mut c, &a, None, &template(), 0).unwrap();
     let stored: String = c
         .query_row("SELECT config FROM routines WHERE id=?1", [plain], |r| {
             r.get(0)
@@ -264,7 +271,7 @@ fn template_sets_owner_repos_and_labels() {
     t.repos = Some(vec!["axe".into(), "web".into(), "axe".into()]);
     t.labels = vec!["infra".into(), "nightly".into()];
     t.workload = Some("ops".into());
-    let id = routine::save(&mut c, &a, None, &t, 0).unwrap();
+    let id = common::save_routine(&mut c, &a, None, &t, 0).unwrap();
     for task in [routine::trigger(&mut c, &a, id, "k").unwrap(), {
         routine::tick(&mut c, 120).unwrap();
         routine::history(&c, id, i64::MAX).unwrap()[0]["task_id"]
@@ -288,7 +295,7 @@ fn template_sets_owner_repos_and_labels() {
     }
     // repos: [] is a run workspace with no repos, as `axe task add --no-repos`.
     t.repos = Some(vec![]);
-    routine::save(&mut c, &a, Some(id), &t, 0).unwrap();
+    common::save_routine(&mut c, &a, Some(id), &t, 0).unwrap();
     let task = routine::trigger(&mut c, &a, id, "empty").unwrap();
     assert_eq!(db::get_task(&c, task).unwrap().repos, Some(vec![]));
     // Invalid fields are rejected at save, as `axe task add` rejects them.
@@ -318,7 +325,7 @@ fn template_sets_owner_repos_and_labels() {
             ..template()
         },
     ] {
-        assert!(routine::save(&mut c, &a, None, &bad, 0).is_err());
+        assert!(common::save_routine(&mut c, &a, None, &bad, 0).is_err());
     }
     // The JSON shape `axe routine add --file` reads.
     let parsed: Template = serde_json::from_value(json!({
@@ -367,10 +374,10 @@ fn profile_fields_are_validated_and_read_from_the_occurrence_snapshot() {
             ..template()
         },
     ] {
-        assert!(routine::save(&mut c, &a, None, &bad, 0).is_err());
+        assert!(common::save_routine(&mut c, &a, None, &bad, 0).is_err());
     }
     // No profile field: no profile.
-    let plain = routine::save(&mut c, &a, None, &template(), 0).unwrap();
+    let plain = common::save_routine(&mut c, &a, None, &template(), 0).unwrap();
     let task = routine::trigger(&mut c, &a, plain, "k").unwrap();
     assert_eq!(routine::profile(&c, task).unwrap(), None);
     let t = Template {
@@ -380,7 +387,7 @@ fn profile_fields_are_validated_and_read_from_the_occurrence_snapshot() {
         skills: Some(vec!["axe".into()]),
         ..template()
     };
-    let id = routine::save(&mut c, &a, None, &t, 0).unwrap();
+    let id = common::save_routine(&mut c, &a, None, &t, 0).unwrap();
     let task = routine::trigger(&mut c, &a, id, "k").unwrap();
     let want = routine::Profile {
         routine: id,
@@ -395,10 +402,10 @@ fn profile_fields_are_validated_and_read_from_the_occurrence_snapshot() {
         model: Some("other".into()),
         ..t.clone()
     };
-    routine::save(&mut c, &a, Some(id), &edited, 0).unwrap();
+    common::save_routine(&mut c, &a, Some(id), &edited, 0).unwrap();
     assert_eq!(routine::profile(&c, task).unwrap(), Some(want));
     // A task no routine created has none.
-    let other = db::add_task(
+    let other = common::add_task(
         &mut c,
         &a,
         &db::NewTask {

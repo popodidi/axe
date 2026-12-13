@@ -693,7 +693,9 @@ pub fn list_filtered(conn: &Connection, f: &Filter) -> Result<Vec<Service>> {
     let bot = match f.owner.as_deref() {
         Some(o) => match o.strip_prefix("bot:") {
             Some(b) => Some(b),
-            None => bail!("invalid owner filter {o:?}: services are owned by bots, pass --owner bot:<name>"),
+            None => bail!(
+                "invalid owner filter {o:?}: services are owned by bots, pass --owner bot:<name>"
+            ),
         },
         None => None,
     };
@@ -935,8 +937,7 @@ pub(crate) fn declare_in(
             b.id,
             actor,
             "labels",
-            &json!({"service":name,"change":bot::list_change(&old_labels, &labels)})
-                .to_string(),
+            &json!({"service":name,"change":bot::list_change(&old_labels, &labels)}).to_string(),
         )?;
     }
     let s = find(&tx, name)?.expect("service just written");

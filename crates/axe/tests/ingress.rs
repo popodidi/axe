@@ -253,7 +253,16 @@ fn a_slow_core_call_does_not_stall_other_clients() {
         "[server]\nworkers = 1\n[defaults]\nagents = [\"run\"]\n[agents.run]\nharness = \"codex\"\ncmd = [\"true\"]\n",
     );
     let _node = srv.dispatcher(&[], &[]);
-    srv.ok(&["task", "add", "--title", "asks", "--state", "blocked"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "asks",
+        "--state",
+        "blocked",
+    ]);
     let deadline = Instant::now() + Duration::from_secs(30);
     let form = loop {
         let out = srv.run(&[
@@ -510,7 +519,16 @@ fn event_streams_hold_no_thread_and_free_their_slot_on_close() {
     assert!(open_connections(&srv) >= N as u64);
 
     // A change reaches every stream.
-    srv.ok(&["task", "add", "--title", "seen", "--state", "blocked"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "seen",
+        "--state",
+        "blocked",
+    ]);
     for s in held.iter_mut() {
         let mut got = Vec::new();
         let mut buf = [0u8; 256];
@@ -651,7 +669,16 @@ fn chat_websockets_fan_out_changes_hold_no_thread_and_free_their_slot() {
     assert_eq!(metric(&srv, "axe_chat_topics"), 1);
 
     // A change reaches every socket.
-    srv.ok(&["task", "add", "--title", "seen", "--state", "blocked"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "seen",
+        "--state",
+        "blocked",
+    ]);
     for ws in held.iter_mut() {
         assert!(chat_seq(ws) > first);
     }

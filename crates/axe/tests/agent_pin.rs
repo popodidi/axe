@@ -41,6 +41,8 @@ fn cli_pin_overrides_the_rule_and_resume_keeps_stored_agent() {
     let id = s.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "project",
         "--title",
@@ -77,7 +79,16 @@ fn cli_pin_overrides_the_rule_and_resume_keeps_stored_agent() {
     assert_eq!(runs[0]["mode"], "fresh");
     assert_eq!(runs[1]["agent"], "other");
     assert_eq!(runs[1]["mode"], "resume");
-    let unpinned = s.ok(&["task", "add", "--project", "project", "--title", "normal"]);
+    let unpinned = s.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "project",
+        "--title",
+        "normal",
+    ]);
     assert!(s.dispatcher(&["--once"], &[]).wait().status.success());
     assert_eq!(
         s.get(&format!("/api/runs?task={}", unpinned.trim()))[0]["agent"],
@@ -93,6 +104,8 @@ fn unknown_pin_is_rejected_and_removed_agent_escalates_without_fallback() {
     let out = s.run(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "project",
         "--title",
@@ -106,6 +119,8 @@ fn unknown_pin_is_rejected_and_removed_agent_escalates_without_fallback() {
     let id = s.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "project",
         "--title",
@@ -136,13 +151,27 @@ fn routine_pin_is_validated_saved_and_copied_for_scheduled_and_manual_tasks() {
     let mut t = json!({"name":"pin", "project":"project", "title":"pin", "detail":"test", "cron":"0 0 1 1 *", "agent":"absent"});
     std::fs::write(&file, t.to_string()).unwrap();
     assert!(!s
-        .run(&["routine", "add", "--file", file.to_str().unwrap()])
+        .run(&[
+            "routine",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--file",
+            file.to_str().unwrap()
+        ])
         .status
         .success());
     t["agent"] = json!("pinned");
     std::fs::write(&file, t.to_string()).unwrap();
-    let r: Value =
-        serde_json::from_str(&s.ok(&["routine", "add", "--file", file.to_str().unwrap()])).unwrap();
+    let r: Value = serde_json::from_str(&s.ok(&[
+        "routine",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        file.to_str().unwrap(),
+    ]))
+    .unwrap();
     let id = r["id"].to_string();
     assert_eq!(s.get(&format!("/api/routines/{id}"))["agent"], "pinned");
     let manual: Value =
@@ -175,6 +204,8 @@ fn agent_added_to_the_config_after_server_start_is_accepted_without_restart() {
         s.run(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "project",
             "--title",

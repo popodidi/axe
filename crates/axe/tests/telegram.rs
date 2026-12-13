@@ -3883,8 +3883,16 @@ fn a_changed_board_is_reposted_at_its_cadence() {
     };
     // Unchanged since it was posted: no repost, however old.
     two_days_ago(&rig, pin);
-    rig.srv()
-        .ok(&["task", "add", "--project", "other", "--title", "Nudge"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "other",
+        "--title",
+        "Nudge",
+    ]);
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(board_pin(&rig).unwrap().0, pin);
     // Changed: a new pin, and the old one unpinned and pointed at it.
@@ -3995,8 +4003,14 @@ fn active_goals_are_lines_on_the_board() {
     make_board(&rig);
     let f = rig.dir.path().join("grow.json");
     std::fs::write(&f, json!({"name":"grow","project":"p","bots":["cos"],"intent":"Reach ten users.","budget_cost_week":10}).to_string()).unwrap();
-    rig.srv()
-        .ok(&["goal", "add", "--file", f.to_str().unwrap()]);
+    rig.srv().ok(&[
+        "goal",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        f.to_str().unwrap(),
+    ]);
     std::thread::sleep(Duration::from_secs(1));
     assert!(
         !board_pin(&rig).unwrap().2.contains("grow"),
@@ -4074,8 +4088,16 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
     make_board(&rig);
 
     // An escalation wakes the bot to post its card, once, across a restart.
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Pick a colour"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "Pick a colour",
+    ]);
     escalate(&rig, "1");
     let card_wakes = |rig: &Rig| -> Vec<(String, String)> {
         rig.db()
@@ -4156,8 +4178,16 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
 
     // Another escalation gets its wake, and no server card follows however
     // long the bot takes.
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Rotate the key"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "Rotate the key",
+    ]);
     escalate(&rig, "2");
     wait_for("second card wake", 20, || card_wakes(&rig).len() == 2);
     let (_, note) = card_wakes(&rig).remove(1);
@@ -4173,8 +4203,16 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
         )
         .unwrap();
     // A change through the API runs a pass now (else the 60 s resync does).
-    rig.srv()
-        .ok(&["task", "add", "--project", "other", "--title", "Nudge"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "other",
+        "--title",
+        "Nudge",
+    ]);
     std::thread::sleep(Duration::from_secs(2));
     rig.restart();
     std::thread::sleep(Duration::from_secs(2));
@@ -4254,8 +4292,16 @@ fn an_escalated_task_gets_its_card_only_from_its_owner_bot() {
             [],
         )
         .unwrap();
-    rig.srv()
-        .ok(&["task", "add", "--project", "other", "--title", "Nudge"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "other",
+        "--title",
+        "Nudge",
+    ]);
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(fallbacks(AUX_TOKEN, 1), 0, "no card in aux's chat");
     assert_eq!(fallbacks(TG_TOKEN, 1), 0, "no card in cos's chat");
@@ -4263,8 +4309,16 @@ fn an_escalated_task_gets_its_card_only_from_its_owner_bot() {
     assert!(card_wakes("cos").is_empty());
 
     // No bot owner: the project's bot (cos, active; aux is paused) alone.
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Nobody's"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "Nobody's",
+    ]);
     escalate(&rig, "3");
     wait_for("project bot card wake", 20, || card_wakes("cos").len() == 1);
     std::thread::sleep(Duration::from_secs(2));
@@ -4648,8 +4702,16 @@ fn each_bot_retro_holds_only_its_own_asks_paged() {
         "--owner",
         "bot:cos",
     ]);
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "nobody 14"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "nobody 14",
+    ]);
     for i in 1..=14 {
         escalate(&rig, &i.to_string());
     }
@@ -7146,11 +7208,25 @@ fn no_portal_links_without_a_domain() {
         json!({"name":"grow","project":"p","bots":["cos"],"intent":"Reach ten users."}).to_string(),
     )
     .unwrap();
-    rig.srv()
-        .ok(&["goal", "add", "--file", f.to_str().unwrap()]);
+    rig.srv().ok(&[
+        "goal",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        f.to_str().unwrap(),
+    ]);
     rig.srv().ok(&["goal", "activate", "grow", "--why", "go"]);
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Deploy"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "Deploy",
+    ]);
     board_ok(&rig, &["add", "Deploy", "--ref", "task:1"]);
     board_ok(&rig, &["add", "Spec", "--ref", "doc:a/b.md"]);
     let (_, _, pin, _) = wait_board(&rig, "goal and items on the pin", |t| {
@@ -8421,10 +8497,26 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
     rig.srv().ok(&["bot", "subscribe", "cos", "--why", "test"]);
     // A board pin gives cos a home chat, so it asks for escalation cards.
     make_board(&rig);
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Running"]);
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Pick a colour"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "Running",
+    ]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "Pick a colour",
+    ]);
     // A node with a live run of task 1, to write its activity lines.
     let post = |path: &str, body: Value| -> Value {
         ureq::post(&format!("{}{path}", rig.srv().url))
