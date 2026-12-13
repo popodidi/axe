@@ -206,7 +206,7 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
         "download to a local file",
     ),
     (
-        "run_chat_inner",
+        "run_chat",
         "std::fs::create_dir_all(&dir).with_context(|| format!(\"create {}\", dir.display()))?;",
         "download an attachment to a local folder",
     ),
@@ -232,7 +232,7 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
     ),
     (
         "run_cmd",
-        "let mut cfg = Config::load(&config_path)?;",
+        "let cfg = Config::load(&config_path)?;",
         "server",
     ),
     ("run_cmd", "let cfg = Config::load(&cfg_path)?;", "config"),
