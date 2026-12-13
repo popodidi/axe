@@ -30,7 +30,7 @@ step by step.
   - The sealed form page is served by your own axe on HTTPS (`[forms] page`). (#418)
   - `axe tg` replaces `axe bot tg` (the old name works for one release); `axe tg send --ref task:N` adds links. (#429, #433)
   - A task stopped by a used-up quota retries on a healthy alternative runtime. (#461)
-  - Bots route their own work: a bot adds and removes its own selection rules (`axe rule add --match owner=bot:<itself> [--match label=…] --use …`, on runtimes that exist and are enabled); `axe rule list|explain` and the Routing view show each rule's owner, and you can remove any rule. (#PR)
+  - Bots route their own work: a bot adds and removes its own selection rules (`axe rule add --match owner=bot:<itself> [--match label=…] --use …`, on runtimes that exist and are enabled); `axe rule list|explain` and the Routing view show each rule's owner, and you can remove any rule. (#467)
   - Opt-in: voice-note correction and a self-learning voice glossary (`[experimental] voice_fix`). (#440, #443)
   - Experimental (`[experimental] axe_chat`, off by default): bots talk in chat. `axe chat send <bot> '…'` asks another bot; `axe chat list` and `axe chat log` show every chat, live over a WebSocket. (#428, #429, #431, #433, #457, #460)
 
