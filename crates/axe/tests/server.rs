@@ -347,7 +347,7 @@ fn writes_and_reads_require_the_token() {
     let before_tasks = srv.get("/api/tasks?all=1");
     let before_events = srv.get("/api/tasks/1/events");
 
-    let add = r#"{"project":"p","title":"evil"}"#;
+    let add = r#"{"project":"p","title":"evil","owner":"bot:fixture"}"#;
     let wrong = Some("Bearer not-the-token");
     let url = |p: &str| format!("{}{p}", srv.url);
     for auth in [None, wrong, Some(TOKEN)] {
@@ -1789,6 +1789,7 @@ fn signing_in_returns_to_the_page_that_asked() {
 fn healthz_answers_while_the_db_is_busy() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
+    common::seed_owner_bot(&srv.db, common::OWNER);
     let other = rusqlite::Connection::open(&srv.db).unwrap();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
     let add_url = format!("{}/api/tasks", srv.url);
@@ -1796,7 +1797,7 @@ fn healthz_answers_while_the_db_is_busy() {
         post(
             &add_url,
             Some(&format!("Bearer {TOKEN}")),
-            r#"{"project":"p","title":"t"}"#,
+            r#"{"project":"p","title":"t","owner":"bot:fixture"}"#,
         )
     });
     // Let the write take the connection and the housekeeping tick queue on it.

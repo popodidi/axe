@@ -105,15 +105,27 @@ impl Mono {
 }
 
 fn add_task(url: &str, token: Option<&str>) -> Result<u16, u16> {
-    let mut r = ureq::post(&format!("{url}/api/tasks"));
-    if let Some(t) = token {
-        r = r.set("Authorization", &format!("Bearer {t}"));
+    let post = |path: &str, body: serde_json::Value| {
+        let mut r = ureq::post(&format!("{url}{path}"));
+        if let Some(t) = token {
+            r = r.set("Authorization", &format!("Bearer {t}"));
+        }
+        match r.send_json(body) {
+            Ok(resp) => Ok(resp.status()),
+            Err(ureq::Error::Status(code, _)) => Err(code),
+            Err(e) => panic!("{e}"),
+        }
+    };
+    // The first bot comes before any work: it owns the task (task 3390).
+    match post("/api/bots", serde_json::json!({"bot": {"name": "cos"}})) {
+        Err(401) => return Err(401),
+        Ok(_) | Err(400 | 409) => {}
+        other => panic!("bot add: {other:?}"),
     }
-    match r.send_json(serde_json::json!({"project": "demo", "title": "from mono test"})) {
-        Ok(resp) => Ok(resp.status()),
-        Err(ureq::Error::Status(code, _)) => Err(code),
-        Err(e) => panic!("{e}"),
-    }
+    post(
+        "/api/tasks",
+        serde_json::json!({"project": "demo", "title": "from mono test", "owner": "bot:cos"}),
+    )
 }
 
 #[test]

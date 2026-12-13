@@ -79,7 +79,8 @@ fn a_kept_alive_connection_serves_request_after_request() {
         assert!(!head.contains("Connection: close"), "{head}");
     }
     // A write on the same connection, then a read of what it wrote.
-    let body = json!({"title":"kept","detail":"","labels":[]}).to_string();
+    common::seed_owner_bot(&srv.db, common::OWNER);
+    let body = json!({"title":"kept","detail":"","labels":[],"owner":common::OWNER}).to_string();
     write!(
         w,
         "POST /api/tasks HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
@@ -332,12 +333,13 @@ fn a_slow_core_call_does_not_stall_other_clients() {
 fn a_client_that_hangs_up_leaves_the_whole_write() {
     let dir = tempfile::tempdir().unwrap();
     let srv = start(dir.path(), "");
+    common::seed_owner_bot(&srv.db, "bot:bob");
     let body = json!({
         "title": "gone",
         "detail": "the client left",
         "labels": ["a", "b"],
         "repos": [],
-        "owner": "bob",
+        "owner": "bot:bob",
     })
     .to_string();
     let mut c = TcpStream::connect(addr(&srv)).unwrap();
@@ -364,7 +366,7 @@ fn a_client_that_hangs_up_leaves_the_whole_write() {
     assert_eq!(t["title"], "gone");
     assert_eq!(t["detail"], "the client left");
     assert_eq!(t["labels"], json!(["a", "b"]));
-    assert_eq!(t["owner"], "bob");
+    assert_eq!(t["owner"], "bot:bob");
     let events = srv.get(&format!("/api/tasks/{id}/events"));
     assert!(!events.as_array().unwrap().is_empty(), "{events}");
 }

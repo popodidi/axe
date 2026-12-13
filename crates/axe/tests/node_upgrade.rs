@@ -390,10 +390,11 @@ fn add(s: &Server, title: &str) {
 
 /// Adds a task past a raised `min_protocol` (the test's own CLI is below it).
 fn add_raw(s: &Server, title: &str) {
+    common::seed_owner_bot(&s.db, common::OWNER);
     let r = ureq::post(&format!("{}/api/tasks", s.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
         .set(axe::version::PROTOCOL_HEADER, "999")
-        .send_json(serde_json::json!({"title": title, "labels": ["p"], "actor": "human"}));
+        .send_json(serde_json::json!({"title": title, "labels": ["p"], "actor": "human", "owner": common::OWNER}));
     assert!(r.is_ok(), "{r:?}");
 }
 

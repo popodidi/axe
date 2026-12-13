@@ -94,9 +94,7 @@ impl Rig {
     /// `axe tunnel add` for a new task; returns the tunnel id.
     fn tunnel(&self, args: &[&str]) -> String {
         let n = self.task();
-        let mut c = self
-            .srv
-            .cli(&[&["tunnel", "add", "--owner", common::OWNER, "--json"], args].concat());
+        let mut c = self.srv.cli(&[&["tunnel", "add", "--json"], args].concat());
         c.env("AXE_TASK", &n).env_remove("AXE_BOT");
         let out = c.output().unwrap();
         assert!(out.status.success(), "{args:?}: {out:?}");
@@ -826,9 +824,7 @@ fn owners_and_the_server_cap_open_tunnels() {
     let rig = rig("max_per_owner = 1\nmax_open = 2");
     let n = rig.task();
     let add = |task: &str| {
-        let mut c = rig
-            .srv
-            .cli(&["tunnel", "add", "--owner", common::OWNER, "3000"]);
+        let mut c = rig.srv.cli(&["tunnel", "add", "3000"]);
         c.env("AXE_TASK", task).env_remove("AXE_BOT");
         c.output().unwrap()
     };

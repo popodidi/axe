@@ -322,7 +322,7 @@ fn rename_refusals_change_nothing() {
     exec(
         &c,
         "INSERT INTO bot_runs (bot_id, agent, mode, claim, dispatcher, generation, started_at)
-         VALUES (1, 'a', 'fresh', 'c', 'd', 'g', ?1)",
+         VALUES ((SELECT id FROM bots WHERE name='b'), 'a', 'fresh', 'c', 'd', 'g', ?1)",
         [NOW],
     );
     let e = label::rename(&mut c, &human, &req("old", "new", false), Some(&store)).unwrap_err();

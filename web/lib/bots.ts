@@ -163,7 +163,6 @@ export function archiveSummary(action: "archive" | "unarchive", c: ArchiveChange
     if (c.live_run) parts.push(`live run #${c.live_run} stopped`);
     if (c.wakes) parts.push(`${c.wakes} queued wake${c.wakes === 1 ? "" : "s"} cancelled`);
     if (c.schedules.length) parts.push(`schedules paused: ${list(c.schedules)}`);
-    if (c.services.length) parts.push(`services stopped: ${list(c.services)}`);
     if (c.telegram) parts.push("Telegram disabled");
     return `Archived${parts.length ? ": " + parts.join("; ") : ""}.`;
   }

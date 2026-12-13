@@ -3,8 +3,8 @@
 //! [`archive`] turns off everything that makes a bot act or show, in one
 //! transaction: it pauses the bot (the node kills a live run, `bot::control`,
 //! and no wake starts a run), cancels its queued wakes, pauses its enabled
-//! schedules, stops its enabled services and disables its live Telegram
-//! channel (token, chats and routing stay stored; the server stops the
+//! schedules and disables its live Telegram channel (it owns no services by
+//! then: they are open work, below) (token, chats and routing stay stored; the server stops the
 //! poller). The `archive` event records exactly what it turned off, and the
 //! bot reads as archived while that is its latest `archive`/`unarchive`
 //! event ([`crate::bot::Bot::archived`]), so archiving needs no column.
@@ -51,7 +51,8 @@ pub struct Change {
     /// Schedules paused (archive) or resumed (unarchive).
     #[serde(default)]
     pub schedules: Vec<String>,
-    /// Services stopped (archive) or started (unarchive).
+    /// Services started (unarchive) that an archive from before task 3390
+    /// stopped; an archive now refuses a bot with services.
     #[serde(default)]
     pub services: Vec<String>,
     /// The Telegram channel's state before it was disabled (archive), or
@@ -300,12 +301,6 @@ pub fn archive(
         "UPDATE bot_schedules SET enabled=0, updated_at=?1 WHERE bot_id=?2 AND enabled=1",
         params![now, b.id],
     )?;
-    for s in service::list(&tx, Some(&b.name))? {
-        if s.enabled {
-            service::set_enabled_in(&tx, actor, &s.name, false, tunnels)?;
-            c.services.push(s.name);
-        }
-    }
     if let Some(ch) = channels::for_bot(&tx, &b.name, TELEGRAM)? {
         if ch.state == ACTIVE || ch.state == PAIRING {
             channels::set_state(&tx, ch.id, DISABLED, None)?;

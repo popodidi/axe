@@ -666,8 +666,15 @@ fn migrates_v12_to_v14_subscription_tables_and_keeps_rows_after_downgrade() {
 fn migrates_v11_to_v12_bot_tables_and_retains_them_after_compatibility_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v11.db");
-    let mut c = db::open(&path).unwrap();
-    let id = common::add_task(&mut c, &Actor::new("test"), &new_task()).unwrap();
+    let c = db::open(&path).unwrap();
+    // A row as a v11 server wrote it (no bot to own it then).
+    c.execute(
+        "INSERT INTO tasks(title, detail, state, created_at, updated_at, owner, labels)
+          VALUES('t','','pending','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','human','[]')",
+        [],
+    )
+    .unwrap();
+    let id = c.last_insert_rowid();
     c.execute_batch(
         "DROP TABLE bot_feed; DROP TABLE bot_subscriptions; DROP TABLE bot_events; DROP TABLE bot_wakes; DROP TABLE bot_runs; DROP TABLE bot_messages;
          DROP TABLE bots; PRAGMA user_version=11;",
@@ -730,6 +737,7 @@ fn migrates_v16_task_fields_and_keeps_them_after_downgrade() {
         (t.owner.as_deref(), t.repos, t.labels),
         (Some("test"), None, vec![])
     );
+    common::ensure_bot(&mut c, "b");
     db::set_task(
         &mut c,
         &Actor::new("test"),
@@ -1666,8 +1674,8 @@ fn migrates_v41_to_v42_goal_owners_and_reopens_after_downgrade() {
     assert_eq!(owners(&c), again);
 }
 
-/// A new goal's owner: the proposing bot, else the first attached bot,
-/// else `human`; or the one named.
+/// A new goal's owner: the proposing bot, or the active bot named; from
+/// anyone else it is required (task 3390), attached bots or not.
 #[test]
 fn a_new_goal_has_an_owner() {
     let dir = tempfile::tempdir().unwrap();
@@ -1680,23 +1688,25 @@ fn a_new_goal_has_an_owner() {
     .unwrap();
     let propose = |c: &mut rusqlite::Connection, actor: &str, g: serde_json::Value| {
         let g: axe::goal::NewGoal = serde_json::from_value(g).unwrap();
-        common::propose_goal(c, &db::Actor::new(actor), &g, Some("msg #1"), 0)
-            .unwrap()
-            .owner
+        axe::goal::propose(c, &db::Actor::new(actor), &g, Some("msg #1"), 0).map(|g| g.owner)
     };
     use serde_json::json;
-    assert_eq!(propose(&mut c, "bot:cos", json!({"name": "a"})), "bot:cos");
     assert_eq!(
-        propose(
-            &mut c,
-            "human",
-            json!({"name": "b", "bots": ["ops", "cos"]})
-        ),
-        "bot:ops"
+        propose(&mut c, "bot:cos", json!({"name": "a"})).unwrap(),
+        "bot:cos"
     );
-    assert_eq!(propose(&mut c, "human", json!({"name": "c"})), "human");
+    for g in [
+        json!({"name": "b", "bots": ["ops", "cos"]}),
+        json!({"name": "c"}),
+    ] {
+        let err = propose(&mut c, "human", g).unwrap_err();
+        assert!(
+            format!("{err:#}").starts_with("missing required --owner bot:<name>"),
+            "{err:#}"
+        );
+    }
     assert_eq!(
-        propose(&mut c, "human", json!({"name": "d", "owner": "bot:cos"})),
+        propose(&mut c, "human", json!({"name": "d", "owner": "bot:cos"})).unwrap(),
         "bot:cos"
     );
 }

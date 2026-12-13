@@ -246,7 +246,8 @@ fn template_sets_owner_repos_and_labels() {
     let d = tempfile::tempdir().unwrap();
     let mut c = db::open(&d.path().join("db")).unwrap();
     let a = Actor::new("test");
-    // An existing template without the fields stores and creates as before.
+    // A template without the fields stores its owner bot, explicitly, and
+    // no repos or labels.
     let plain = common::save_routine(&mut c, &a, None, &template(), 0).unwrap();
     let stored: String = c
         .query_row("SELECT config FROM routines WHERE id=?1", [plain], |r| {
@@ -254,15 +255,16 @@ fn template_sets_owner_repos_and_labels() {
         })
         .unwrap();
     let stored: Value = serde_json::from_str(&stored).unwrap();
-    for k in ["owner", "repos", "labels"] {
+    assert_eq!(stored["owner"], common::OWNER);
+    for k in ["repos", "labels"] {
         assert!(stored.get(k).is_none(), "{k} stored for a plain template");
     }
-    // Its tasks' owner is the routine's creator (every task has one).
+    // Its tasks' owner is the routine's (every task has one).
     let task = routine::trigger(&mut c, &a, plain, "k").unwrap();
     let task = db::get_task(&c, task).unwrap();
     assert_eq!(
         (task.owner.as_deref(), task.repos, task.labels),
-        (Some("test"), None, vec![])
+        (Some(common::OWNER), None, vec![])
     );
     // A template with the fields creates tasks carrying them, with the same
     // events `axe task add` writes.

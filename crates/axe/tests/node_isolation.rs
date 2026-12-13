@@ -111,7 +111,14 @@ fn principals(srv: &Server) -> (rusqlite::Connection, String, String, String) {
           VALUES(873, 2, 'in', 42, 1, 42, 'text', 'approve it', '2026-12-12T00:00:00Z');",
     )
     .unwrap();
-    srv.ok(&["task", "add", "--owner", common::OWNER, "--title", "worked"]);
+    // Task 1 is no bot's: a row from before every task had one (task
+    // 3390), so its run acts as nobody.
+    c.execute(
+        "INSERT INTO tasks(title, detail, state, created_at, updated_at, owner, labels)
+          VALUES('worked','','pending','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','human','[]')",
+        [],
+    )
+    .unwrap();
     let run = axe::db::insert_run(
         &c,
         &axe::db::NewRun {
@@ -414,7 +421,7 @@ fn services_and_pre_checks_get_no_node_token() {
         "set",
         "envdump",
         "--owner",
-        "human",
+        common::OWNER,
         "--command",
         &format!("{}; sleep 30", dump("service")),
         "--restart",
@@ -1156,7 +1163,7 @@ fn an_opted_in_service_gets_a_token_scoped_to_its_bot() {
     }
     assert_eq!(srv.get("/api/services/withtoken")["api_token"], true);
     assert_eq!(srv.get("/api/services/without")["bot"], "x");
-    // A service no bot owns cannot opt in.
+    // No service is without a bot to act as.
     let o = srv.run(&[
         "service",
         "set",
@@ -1169,7 +1176,7 @@ fn an_opted_in_service_gets_a_token_scoped_to_its_bot() {
     ]);
     assert!(!o.status.success(), "{o:?}");
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.contains("bot's service"), "{err}");
+    assert!(err.contains("invalid owner \"human\""), "{err}");
     let env = node_env(&srv);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let node = srv.dispatcher(&[], &env);
@@ -1286,7 +1293,10 @@ fn bound_work(srv: &Server) -> (i64, i64, i64, i64) {
     };
     let xt = add("x's", "bot:x");
     let yt = add("y's", "bot:y");
-    let ht = add("human's", "human");
+    // A bot on `node:default` (the paused fixture bot): any node runs it,
+    // as the human's work did before every task had a bot (task 3390).
+    common::seed_owner_bot(&srv.db, common::OWNER);
+    let ht = add("human's", common::OWNER);
     let (s, v) = call(
         srv,
         "POST",
@@ -2448,6 +2458,7 @@ fn model_case(seed: u64) {
     let runs_on =
         |work: &str, n: usize| work == "node:default" || work == format!("node:{}", NODES[n]);
     let log = |step: usize, what: &str| format!("seed {seed:#x} step {step}: {what}");
+    common::seed_owner_bot(&srv.db, common::OWNER);
     for step in 0..40 {
         let n = rng.below(2);
         let send = |name: &str, body: Value| {
@@ -2461,7 +2472,8 @@ fn model_case(seed: u64) {
         };
         match rng.below(12) {
             0 | 1 => {
-                let owner = ["bot:x", "bot:y", "human"][rng.below(3)];
+                // `bot:fixture` lives on `node:default`: any node runs its work.
+                let owner = ["bot:x", "bot:y", common::OWNER][rng.below(3)];
                 let (s, v) = call(
                     &srv,
                     "POST",

@@ -233,7 +233,8 @@ fn cli_declares_lists_starts_stops_and_removes_services() {
             "x",
         ],
     ] {
-        assert!(!s.run(args).status.success(), "{args:?}");
+        let out = s.cli_strict(args).output().unwrap();
+        assert!(!out.status.success(), "{args:?}");
     }
     // The server checks a declaration; the CLI shows its 400.
     for (args, want) in [
@@ -985,8 +986,7 @@ fn migrates_v32_bot_services_to_owners_and_globally_unique_names() {
     let subs = axe::subscription::list(&c, "ops").unwrap();
     assert_eq!(subs[0].service.as_deref(), Some("feed-3"));
 
-    // Names are unique: another bot cannot take one; a service no bot owns
-    // is a row with no bot.
+    // Names are unique: another bot cannot take one.
     let new: axe::service::NewService =
         serde_json::from_value(json!({"command":"sleep 1"})).unwrap();
     let a = db::Actor::new("human");
@@ -994,8 +994,11 @@ fn migrates_v32_bot_services_to_owners_and_globally_unique_names() {
         owner: Some(owner.into()),
         ..Default::default()
     };
-    let s = axe::service::declare(&mut c, &a, "solo", &new, &d("human"), None).unwrap();
-    assert_eq!((s.bot.as_str(), s.owner().as_deref()), ("", Some("human")));
+    let s = axe::service::declare(&mut c, &a, "solo", &new, &d("bot:ops"), None).unwrap();
+    assert_eq!(
+        (s.bot.as_str(), s.owner().as_deref()),
+        ("ops", Some("bot:ops"))
+    );
     assert!(c
         .execute(
             "INSERT INTO services (owner, name, command, restart, enabled, created_at, updated_at)
@@ -1019,19 +1022,19 @@ fn migrates_v32_bot_services_to_owners_and_globally_unique_names() {
     assert!(!cols.contains(&"bot_id".to_string()), "{cols:?}");
     assert_eq!(
         axe::service::get(&c, "solo").unwrap().owner().as_deref(),
-        Some("human")
+        Some("bot:ops")
     );
 }
 
-/// A service no bot owns: `axe service set` without a bot gives it to
-/// `human`; it runs in `<run_root>/service-<name>/` with no bot env, and is
-/// shown, listed, stopped, started, logged and removed by name alone. A
-/// scheduled one with no owner runs its catch-up there too. Names are unique
-/// on the server: a bot's declaration does not change another owner's
-/// service, `--owner` moves it; `--owner`, `--label` and `--kind` filter the
-/// list.
+/// Services of two bots by name: a shell names the owner (`--owner
+/// bot:c`); each runs in its bot's run folder and is shown, listed, stopped,
+/// started, logged and removed by name alone; a scheduled one runs its
+/// catch-up there too. Names are unique on the server: a bot's declaration
+/// does not change another owner's service, `--owner` moves it; `--owner`,
+/// `--label` and `--kind` filter the list, and an owner that is no bot is
+/// refused.
 #[test]
-fn cli_runs_services_no_bot_owns_by_name_with_unique_names_and_filters() {
+fn cli_runs_services_of_bots_by_name_with_unique_names_and_filters() {
     let r = Rig::new("");
     let s = &r.srv;
     let human = |args: &[&str]| -> String {
@@ -1039,11 +1042,28 @@ fn cli_runs_services_no_bot_owns_by_name_with_unique_names_and_filters() {
         assert!(out.status.success(), "{args:?}: {out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
-    let as_bot = |args: &[&str]| s.cli(args).env("AXE_BOT", "b").output().unwrap();
+    let as_bot = |args: &[&str]| {
+        s.cli_as("bot:b", args)
+            .env("AXE_BOT", "b")
+            .output()
+            .unwrap()
+    };
+    // From a shell, the owner is required.
+    let out = s
+        .cli(&["service", "set", "solo", "--command", "true"])
+        .env_remove("AXE_BOT")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("missing required --owner bot:<name>"),
+        "{out:?}"
+    );
     let out = human(&[
         "service",
         "set",
         "solo",
+        "--owner",
+        "bot:c",
         "--command",
         "echo \"[$AXE_BOT] $AXE_ACTOR $PWD\"; sleep 30",
         "--restart",
@@ -1051,64 +1071,51 @@ fn cli_runs_services_no_bot_owns_by_name_with_unique_names_and_filters() {
         "--label",
         "web",
     ]);
-    assert!(out.contains("\towner human"), "{out}");
+    assert!(out.contains("\towner bot:c"), "{out}");
     let show = human(&["service", "show", "solo"]);
-    assert!(show.contains("owner\thuman\n"), "{show}");
-    assert!(show.contains("cwd\t<run_root>/service-solo/\n"), "{show}");
+    assert!(show.contains("owner\tbot:c\n"), "{show}");
+    assert!(show.contains("cwd\t<run_root>/bot-c/\n"), "{show}");
     let v = s.get("/api/services/solo");
-    assert_eq!((&v["owner"], &v["bot"]), (&json!("human"), &json!("")));
-    // A scheduled service with no owner at all.
+    assert_eq!(v["bot"], "c");
+    // A scheduled one.
     human(&[
         "service",
         "set",
         "nightly",
         "--owner",
-        "none",
+        "bot:c",
         "--command",
         "echo \"ran-n $PWD\"",
         "--cron",
         "0 0 1 1 *",
     ]);
-    // A bot's own, as before.
-    let out = as_bot(&[
-        "service",
-        "set",
-        "--owner",
-        common::OWNER,
-        "mine",
-        "--command",
-        "sleep 30",
-    ]);
+    // A bot's own, from the bot.
+    let out = as_bot(&["service", "set", "mine", "--command", "sleep 30"]);
     assert!(out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("\towner bot:b"));
 
-    // Unique names: the bot cannot change the human's service by accident,
+    // Unique names: the bot cannot change another's service by accident,
     // nor declare a second `solo`.
-    let out = as_bot(&[
-        "service",
-        "set",
-        "--owner",
-        common::OWNER,
-        "solo",
-        "--command",
-        "true",
-    ]);
+    let out = as_bot(&["service", "set", "solo", "--command", "true"]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        !out.status.success() && err.contains("service solo is human's"),
+        !out.status.success() && err.contains("service solo is bot:c's"),
         "{err}"
     );
-    let put = s.run(&[
-        "service",
-        "set",
-        "mine",
-        "--command",
-        "x",
-        "--owner",
-        "bot:nobody",
-    ]);
+    let put = s
+        .cli_strict(&[
+            "service",
+            "set",
+            "mine",
+            "--command",
+            "x",
+            "--owner",
+            "bot:nobody",
+        ])
+        .output()
+        .unwrap();
     assert!(!put.status.success());
-    // The bot's own route refuses a service it does not own.
+    // The bot may not stop a service it does not own.
     assert!(!as_bot(&["service", "stop", "solo"]).status.success());
 
     // Filters.
@@ -1123,17 +1130,24 @@ fn cli_runs_services_no_bot_owns_by_name_with_unique_names_and_filters() {
         ["mine", "nightly", "solo"]
     );
     assert_eq!(
-        names(&["service", "list", "--json", "--owner", "human"]),
-        ["solo"]
-    );
-    assert_eq!(
-        names(&["service", "list", "--json", "--owner", "none"]),
-        ["nightly"]
+        names(&["service", "list", "--json", "--owner", "bot:c"]),
+        ["nightly", "solo"]
     );
     assert_eq!(
         names(&["service", "list", "--json", "--owner", "bot:b"]),
         ["mine"]
     );
+    for o in ["none", "human"] {
+        let out = s
+            .cli(&["service", "list", "--owner", o])
+            .env_remove("AXE_BOT")
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("services are owned by bots"),
+            "{out:?}"
+        );
+    }
     assert_eq!(
         names(&["service", "list", "--json", "--kind", "cron"]),
         ["nightly"]
@@ -1152,7 +1166,7 @@ fn cli_runs_services_no_bot_owns_by_name_with_unique_names_and_filters() {
     let out = as_bot(&["service", "list", "--all"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("solo ("));
 
-    // The node runs them: each in its own folder.
+    // The node runs them: each in its bot's run folder.
     let c = rusqlite::Connection::open(&r.srv.db).unwrap();
     c.busy_timeout(Duration::from_secs(5)).unwrap();
     c.execute(
@@ -1170,18 +1184,15 @@ fn cli_runs_services_no_bot_owns_by_name_with_unique_names_and_filters() {
     };
     wait_for("solo running", 20, || state("solo") == "running");
     wait_for("solo log", 10, || {
-        human(&["service", "log", "solo", "-n", "5"]).contains("[] service:solo ")
+        human(&["service", "log", "solo", "-n", "5"]).contains("[c] bot:c ")
     });
     let log = human(&["service", "log", "solo", "-n", "5"]);
-    assert!(log.trim_end().ends_with("/service-solo"), "{log}");
+    assert!(log.trim_end().ends_with("/bot-c"), "{log}");
     wait_for("nightly catch-up", 20, || {
         s.get("/api/services/nightly")["status"]["finished_at"].is_string()
     });
     let log = human(&["service", "log", "nightly", "-n", "5"]);
-    assert!(
-        log.contains("ran-n ") && log.contains("/service-nightly"),
-        "{log}"
-    );
+    assert!(log.contains("ran-n ") && log.contains("/bot-c"), "{log}");
     let logs = r.path("logs").join("services");
     assert!(logs.join("solo.log").is_file() && logs.join("nightly.log").is_file());
 
@@ -1191,7 +1202,7 @@ fn cli_runs_services_no_bot_owns_by_name_with_unique_names_and_filters() {
     human(&["service", "start", "solo"]);
     wait_for("solo running again", 20, || state("solo") == "running");
 
-    // --owner moves it to the bot: the bot now hears of its failures.
+    // --owner moves it to bot b: b now hears of its failures.
     human(&[
         "service",
         "set",

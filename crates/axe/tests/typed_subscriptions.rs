@@ -450,11 +450,14 @@ fn escalated_cards_route_by_owner_then_subscriptions_not_home_project() {
             .collect()
     };
 
-    // In home's project, unlabelled, no owner: nobody's card.
+    // Cards of tasks no bot owns (history from before task 3390) follow
+    // subscriptions. In home's project, unlabelled: nobody's card.
     let orphan = task(&mut c, "p", &[]);
+    common::legacy_unowned(&c, orphan);
     escalate(&mut c, orphan);
     // Labelled x: lab follows it.
     let labelled = task(&mut c, "p", &["x"]);
+    common::legacy_unowned(&c, labelled);
     escalate(&mut c, labelled);
     // Owned by bot:own and labelled x: only its owner.
     let owned = task(&mut c, "p", &["x"]);
@@ -466,6 +469,7 @@ fn escalated_cards_route_by_owner_then_subscriptions_not_home_project() {
     escalate(&mut c, owned);
     // Watched by eye.
     let watched = task(&mut c, "q", &[]);
+    common::legacy_unowned(&c, watched);
     let w = Change {
         task: Some(watched),
         ..Change::default()

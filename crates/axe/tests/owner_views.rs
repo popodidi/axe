@@ -714,6 +714,8 @@ fn cost_without_a_bot_is_the_whole_install_split_by_owner_bot() {
         },
     );
     let unowned = add(&mut c, "q", "unowned", "");
+    // No bot's: a row from before every task had one (task 3390).
+    common::legacy_unowned(&c, unowned);
     task_run(&c, 1, owned, "p", now - 60, Some(1.0));
     task_run(&c, 2, unowned, "q", now - 60, None);
     task_run(&c, 3, unowned, "q", now - 60, Some(0.5));
@@ -806,6 +808,7 @@ fn cost_breakdown_folds_past_the_top_five_into_others() {
         for i in 0..n {
             let p = format!("p{i}");
             let task = add(&mut c, &p, "t", "");
+            common::ensure_bot(&mut c, &p);
             set(
                 &mut c,
                 task,

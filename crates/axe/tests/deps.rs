@@ -762,7 +762,7 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
         ),
         (
             "/api/tasks".to_string(),
-            r#"{"project":"p","title":"x","blocked_by":[999]}"#.to_string(),
+            r#"{"project":"p","title":"x","owner":"bot:fixture","blocked_by":[999]}"#.to_string(),
             "does not exist",
         ),
     ] {
@@ -783,8 +783,8 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     // Every prerequisite done: the manual hold remains and still needs ops.
     let t = srv.get(&format!("/api/tasks/{c}"));
     assert_eq!(t["state"].as_str(), Some("blocked"));
-    // No --owner: the creator follows it up.
-    assert_eq!(t["owner"], "owner");
+    // The bot named follows it up.
+    assert_eq!(t["owner"], common::OWNER);
     assert_eq!(t["waiting_on"], serde_json::json!([]));
     // Only D is ready: the hold on C is never claimed.
     assert_eq!(id(srv.ok(&["task", "claim", "--by", "w4"])), d);

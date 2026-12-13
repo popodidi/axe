@@ -428,6 +428,7 @@ fn protocol_states_the_triage_rules() {
 const FOLLOW: i64 = sub::FOLLOW_BATCH_SECONDS;
 
 fn own(c: &mut Connection, id: i64, owner: &str) {
+    common::ensure_paused_bot(c, owner);
     let ch = Changes {
         owner: Some(owner.into()),
         ..Default::default()

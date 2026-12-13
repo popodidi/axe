@@ -7012,7 +7012,6 @@ fn print_archive(action: &str, r: &crate::bot_archive::Change) {
         }
         println!("  wakes       {} cancelled", r.wakes);
         println!("  schedules   paused: {}", list(&r.schedules));
-        println!("  services    stopped: {}", list(&r.services));
         println!(
             "  telegram    {}",
             r.telegram

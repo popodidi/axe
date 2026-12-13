@@ -212,7 +212,9 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
         got,
         [
             ("cos".to_string(), s(&["truenorth"])),
-            ("ops".to_string(), s(&["axe-os"]))
+            ("ops".to_string(), s(&["axe-os"])),
+            // The tests' owner of the new tasks above (task 3390).
+            ("fixture".to_string(), vec![])
         ]
     );
     let cos = json_of(&srv.ok(&["bot", "show", "cos", "--json"]));

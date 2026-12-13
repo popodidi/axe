@@ -77,8 +77,8 @@ error: cannot archive bot:foo: owns 2 open tasks (#3162, #3201) and 1 service (s
 same step (each item gets an owner event; services restart in the new bot's
 run folder). Then it kills the live run, cancels its queued wakes, pauses the bot (no wake
 starts a run), pauses its enabled schedules and disables its Telegram channel (the token, chats and routing stay stored).
-While archived, `resume`, `wake`, `service start` and turning its channel back
-on are refused with a pointer to `unarchive`.
+While archived, `resume`, `wake` and turning its channel back on are
+refused with a pointer to `unarchive`.
 
 An archived bot is hidden from `axe bot list` (which says how many are
 hidden; `--all` shows them as `archived`), the portal's Bots view (its

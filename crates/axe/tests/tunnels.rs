@@ -167,7 +167,7 @@ fn tunnel_verbs_and_lifecycle() {
     // No owner: refused before reaching the server.
     let out = add(&srv, &["3000"], &[]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("needs an owner"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("missing required --owner bot:<name>"));
 
     let n = task(&srv);
     let url = add_ok(&srv, &["5173", "--name", "vite"], &[("AXE_TASK", &n)]);
@@ -219,7 +219,8 @@ fn tunnel_verbs_and_lifecycle() {
         .to_string();
     let out = add(&srv, &["3000"], &[("AXE_BOT", "nobody")]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("bot nobody not found"));
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("owner \"bot:nobody\" not found (or archived)"));
     let bot = dir.path().join("bot.json");
     std::fs::write(
         &bot,

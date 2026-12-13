@@ -56,8 +56,8 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         "{text}"
     );
 
-    // A task without the fields: a run workspace with no repos, and its
-    // creator as owner. `--project` is an alias of `--label`.
+    // A task without repos: a run workspace with no repos. `--project` is
+    // an alias of `--label`.
     let b = srv.ok(&[
         "task",
         "add",
@@ -71,7 +71,7 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
     let t = show(&srv, &b);
     assert_eq!(
         (t["owner"].clone(), t["repos"].clone()),
-        (json!("human"), Value::Null)
+        (json!(common::OWNER), Value::Null)
     );
     assert_eq!(t["labels"], json!(["p"]));
     assert!(t.get("project").is_none());
@@ -84,7 +84,7 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         "set",
         a.trim(),
         "--owner",
-        "human",
+        common::OWNER,
         "--no-repos",
         "--label",
         "z",
@@ -92,7 +92,7 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         "x",
     ]);
     let t = show(&srv, &a);
-    assert_eq!(t["owner"], "human");
+    assert_eq!(t["owner"], common::OWNER);
     assert_eq!(t["repos"], json!([]));
     assert_eq!(t["labels"], json!(["y", "z"]));
     srv.ok(&["task", "set", b.trim(), "--owner", "alice", "--repo", "one"]);
@@ -279,16 +279,10 @@ path = "{two}"
         setup(&srv);
         let mut ids = Vec::new();
         for args in tasks {
-            let mut a = vec![
-                "task",
-                "add",
-                "--owner",
-                common::OWNER,
-                "--title",
-                "t",
-                "--detail",
-                "Outcome: x",
-            ];
+            let mut a = vec!["task", "add", "--title", "t", "--detail", "Outcome: x"];
+            if !args.contains(&"--owner") {
+                a.extend(["--owner", common::OWNER]);
+            }
             a.extend_from_slice(args);
             ids.push(srv.ok(&a).trim().to_string());
         }

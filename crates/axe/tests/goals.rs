@@ -510,7 +510,7 @@ fn cli_drives_goals_through_the_api() {
         c.output().unwrap()
     };
     let gf = goal_file.to_str().unwrap();
-    let out = as_bot(&["goal", "add", "--owner", common::OWNER, "--file", gf]);
+    let out = as_bot(&["goal", "add", "--file", gf]);
     assert!(!out.status.success());
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("--owner-ref"),

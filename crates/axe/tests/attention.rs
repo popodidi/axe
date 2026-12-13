@@ -74,6 +74,10 @@ fn escalated(c: &mut Connection, owner: Option<&str>) -> i64 {
     };
     if owner.is_some() {
         db::set_task(c, &human(), id, &ch).unwrap();
+    } else {
+        // No bot's: a row from before every task had one (task 3390).
+        c.execute("UPDATE tasks SET owner='human' WHERE id=?1", [id])
+            .unwrap();
     }
     let ch = Changes {
         state: Some("escalated".into()),
@@ -253,6 +257,9 @@ fn run(c: &mut Connection, bot: Option<&str>, owner: Option<&str>, at: i64) {
             ..Default::default()
         };
         db::set_task(c, &human(), id, &ch).unwrap();
+    } else {
+        c.execute("UPDATE tasks SET owner='human' WHERE id=?1", [id])
+            .unwrap();
     }
     c.execute(
         "INSERT INTO runs (task_id, agent, mode, claim, started_at, log_path)

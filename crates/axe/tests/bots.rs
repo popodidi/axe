@@ -3221,11 +3221,11 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
     srv.ok(&["bot", "wake", "b", "--in", "1h", "--note", "LATER"]);
     srv.ok(&["bot", "subscribe", "b", "--why", "w"]);
     let add = |title: &str, owner: Option<&str>| {
-        let mut args = vec![
+        let args = vec![
             "task",
             "add",
             "--owner",
-            common::OWNER,
+            owner.unwrap_or(common::OWNER),
             "--project",
             "a",
             "--title",
@@ -3233,9 +3233,6 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
             "--detail",
             "x",
         ];
-        if let Some(o) = owner {
-            args.extend(["--owner", o]);
-        }
         let out = srv.ok(&args);
         out.split_whitespace()
             .find_map(|w| w.trim_start_matches('#').parse::<i64>().ok())
@@ -3791,8 +3788,9 @@ fn record_msg_ms(
 }
 
 /// `axe bot archive` (task 3032): kills the live run, cancels queued wakes,
-/// pauses the bot and its enabled schedules, stops its enabled services,
-/// refuses resume and new wakes, and hides it from `bot list`.
+/// pauses the bot and its enabled schedules, refuses resume and new wakes,
+/// and hides it from `bot list` (a bot with services is refused: see
+/// `bot_owned_work.rs`).
 /// `unarchive` turns back on only what archive turned off and drops the
 /// wakes queued while archived; an owner-paused bot stays paused.
 #[test]
@@ -3818,18 +3816,6 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
         ]);
     }
     sched(&["pause", "off", "--why", "t"]);
-    for name in ["up", "down"] {
-        rig.srv.ok(&[
-            "service",
-            "set",
-            name,
-            "--owner",
-            "bot:b",
-            "--command",
-            "sleep 60",
-        ]);
-    }
-    rig.srv.ok(&["service", "stop", "down"]);
     let enabled = |table: &str| -> Vec<(String, bool)> {
         rig.db()
             .prepare(&format!("SELECT name, enabled FROM {table} ORDER BY name"))
@@ -3840,7 +3826,6 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
             .unwrap()
     };
     let on_off = |on: bool, off: bool| vec![("off".to_string(), off), ("on".to_string(), on)];
-    let up_down = |up: bool, down: bool| vec![("down".to_string(), down), ("up".to_string(), up)];
 
     let _d = rig.dispatcher(false, "wait");
     wait_for("live run", 20, || {
@@ -3855,7 +3840,6 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
         "live run    1 killed",
         "wakes       1 cancelled",
         "schedules   paused: on",
-        "services    stopped: up",
     ] {
         assert!(out.contains(line), "{line}: {out}");
     }
@@ -3867,17 +3851,15 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
     );
     assert!(b["archived_at"].is_string(), "{b}");
     assert_eq!(enabled("bot_schedules"), on_off(false, false));
-    assert_eq!(enabled("services"), up_down(false, false));
     // A killed run's prompt wake does not come back as a run; nothing runs.
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(rig.runs().len(), 1, "an archived bot does not run");
 
-    // Refused while archived: archive again, resume, a wake, a service start.
+    // Refused while archived: archive again, resume, a wake.
     for args in [
         &["bot", "archive", "b"][..],
         &["bot", "resume", "b"],
         &["bot", "wake", "b", "--now", "--note", "x"],
-        &["service", "start", "up"],
     ] {
         let out = rig.srv.run(args);
         assert!(!out.status.success(), "{args:?}");
@@ -3920,7 +3902,6 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
         "state       active",
         "wakes       ",
         "schedules   resumed: on",
-        "services    started: up",
     ] {
         assert!(out.contains(line), "{line}: {out}");
     }
@@ -3930,7 +3911,6 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
         (&json!("active"), &json!(false))
     );
     assert_eq!(enabled("bot_schedules"), on_off(true, false));
-    assert_eq!(enabled("services"), up_down(true, false));
     assert!(
         rig.wakes().iter().all(|w| w["run_id"].is_number()),
         "{:?}",

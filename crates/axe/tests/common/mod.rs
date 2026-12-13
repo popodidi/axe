@@ -19,25 +19,31 @@ pub const NODE_TOKEN: &str = "axe_k_test-node-key--0123456789abcdefghijklmnopqr"
 /// item is owned by an active bot (task 3390), and a shell names it. Made on
 /// first use, paused ([`ensure_owner_bot`]): it owns work but never runs,
 /// so bot counts, slots and wakes stay the test's own.
-pub const OWNER: &str = "bot:o";
+pub const OWNER: &str = "bot:fixture";
 
 /// Creates [`OWNER`], paused, on `c` unless it exists; returns its name.
 pub fn ensure_owner_bot(c: &mut rusqlite::Connection) -> String {
-    let name = OWNER.trim_start_matches("bot:");
+    ensure_paused_bot(c, OWNER)
+}
+
+/// Creates bot `owner` (`bot:<name>`), paused, on `c` unless it exists: a
+/// fixture's owner that no test step made, owning work without running.
+pub fn ensure_paused_bot(c: &mut rusqlite::Connection, owner: &str) -> String {
+    let name = owner.trim_start_matches("bot:");
     if axe_core::bot::id_of(c, name).unwrap().is_none() {
         ensure_bot(c, name);
         c.execute("UPDATE bots SET state='paused' WHERE name=?1", [name])
             .unwrap();
     }
-    OWNER.to_string()
+    owner.to_string()
 }
 
-/// [`ensure_owner_bot`] in the database at `db` (a running server's).
-pub fn seed_owner_bot(db: &Path) {
+/// [`ensure_paused_bot`] in the database at `db` (a running server's).
+pub fn seed_owner_bot(db: &Path, owner: &str) {
     let mut conn = rusqlite::Connection::open(db).unwrap();
     conn.busy_timeout(std::time::Duration::from_secs(10))
         .unwrap();
-    ensure_owner_bot(&mut conn);
+    ensure_paused_bot(&mut conn, owner);
 }
 
 /// Creates bot `name` in the database at `db` (a running server's, as
@@ -83,10 +89,22 @@ pub fn add_task_full(
     f: &axe_core::db::Fields,
 ) -> anyhow::Result<i64> {
     let mut f = f.clone();
-    if f.owner.is_none() {
-        f.owner = owner_for(c, actor);
+    match &f.owner {
+        None => f.owner = owner_for(c, actor),
+        Some(o) if o.starts_with("bot:") && o.len() > 4 => {
+            ensure_paused_bot(c, o);
+        }
+        Some(_) => {}
     }
     axe_core::db::add_task_full(c, actor, t, blocked_by, workload, goal, &f)
+}
+
+/// Makes task `id` a row from before every task had a bot (task 3390):
+/// owned by `human`, which no write accepts any more. For tests of how
+/// such history is still read (asks, cards, attention).
+pub fn legacy_unowned(c: &rusqlite::Connection, id: i64) {
+    c.execute("UPDATE tasks SET owner='human' WHERE id=?1", [id])
+        .unwrap();
 }
 
 /// `db::add_task` with [`add_task_full`]'s owner.
@@ -149,6 +167,13 @@ pub fn save_routine(
     now: i64,
 ) -> anyhow::Result<i64> {
     let mut t = t.clone();
+    if let Some(o) = t
+        .owner
+        .as_deref()
+        .filter(|o| o.starts_with("bot:") && o.len() > 4)
+    {
+        ensure_paused_bot(c, o);
+    }
     let kept = match id {
         Some(id) => axe_core::routine::get(c, id)
             .ok()
@@ -377,10 +402,20 @@ impl Server {
     }
 
     /// CLI command pointed at this server; writes authenticate via the token file.
+    /// The bot a fixture's `--owner bot:<name>` names is made first
+    /// ([`seed_owner_bot`]); [`Server::cli_strict`] makes none.
     pub fn cli(&self, args: &[&str]) -> Command {
-        if args.contains(&OWNER) {
-            seed_owner_bot(&self.db);
+        for w in args.windows(2) {
+            if w[0] == "--owner" && w[1].starts_with("bot:") && w[1].len() > 4 {
+                seed_owner_bot(&self.db, w[1]);
+            }
         }
+        self.cli_strict(args)
+    }
+
+    /// [`Server::cli`] without making the bots its `--owner` names: for
+    /// tests of the owner checks themselves.
+    pub fn cli_strict(&self, args: &[&str]) -> Command {
         let mut c = Command::new(BIN);
         c.args(args)
             .env("AXE_SERVER", &self.url)

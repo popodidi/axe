@@ -448,7 +448,7 @@ fn the_server_asserts_the_owner_and_refuses_to_clear_it() {
         }
     };
     let (code, bot) = post(json!({"title": "b", "actor": "bot:ops", "session": "s1"}));
-    assert_eq!(code, 200, "{bot}");
+    assert_eq!(code, 201, "{bot}");
     let bot: Value = serde_json::from_str(&bot).unwrap();
     assert_eq!(bot["task"]["owner"], "bot:ops");
     for body in [
@@ -461,14 +461,24 @@ fn the_server_asserts_the_owner_and_refuses_to_clear_it() {
             text.contains("missing required --owner bot:<name>"),
             "{text}"
         );
-        assert!(text.contains("active bots: o, ops, cos"), "{text}");
+        assert!(text.contains("active bots: ops, cos"), "{text}");
     }
     let (code, text) = post(json!({"title": "h", "owner": "human"}));
     assert_eq!(code, 400, "{text}");
-    assert!(text.contains("invalid owner \"human\""), "{text}");
+    let err: Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        err["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("invalid owner \"human\": work must be owned by an active bot"),
+        "{text}"
+    );
 
     // The CLI: --owner from a shell, and no way to clear it.
-    let out = srv.run(&["task", "add", "--title", "cli"]);
+    let out = srv
+        .cli_strict(&["task", "add", "--title", "cli"])
+        .output()
+        .unwrap();
     assert!(!out.status.success());
     let id = srv.ok(&["task", "add", "--title", "cli", "--owner", "bot:ops"]);
     let id = id.trim();

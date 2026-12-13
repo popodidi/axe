@@ -21,7 +21,7 @@ fn start() -> (tempfile::TempDir, Server) {
 
 /// The CLI as a plain shell: no task, no bot.
 fn shell(srv: &Server, args: &[&str]) -> Output {
-    srv.cli(args)
+    srv.cli_strict(args)
         .env_remove("AXE_TASK")
         .env_remove("AXE_BOT")
         .output()

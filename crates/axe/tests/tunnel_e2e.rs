@@ -110,7 +110,7 @@ impl Rig {
         let n = self.task();
         let out = self
             .srv
-            .cli(&["tunnel", "add", "--owner", common::OWNER, &port.to_string()])
+            .cli(&["tunnel", "add", &port.to_string()])
             .env("AXE_TASK", &n)
             .env_remove("AXE_BOT")
             .output()
@@ -1212,8 +1212,6 @@ fn public_tunnels_need_no_sign_in_and_never_touch_axe_auth() {
         .cli(&[
             "tunnel",
             "add",
-            "--owner",
-            common::OWNER,
             &cookie_app(Arc::clone(&hits), true).to_string(),
             "--public",
         ])
@@ -1394,7 +1392,7 @@ fn telegram_only_and_disabled_servers_serve_no_tunnels() {
         let n = rig.task();
         let out = rig
             .srv
-            .cli(&["tunnel", "add", "--owner", common::OWNER, &port.to_string()])
+            .cli(&["tunnel", "add", &port.to_string()])
             .env("AXE_TASK", &n)
             .output()
             .unwrap();
