@@ -111,7 +111,8 @@ pub struct Goal {
     pub id: i64,
     pub name: String,
     pub state: String,
-    /// Who owns it (`bot:<name>` or `human`): only the owner or the human
+    /// Who owns it (`bot:<name>`; `human` on goals from before task 3390):
+    /// only the owner or the human
     /// changes its intent, state and budget; linked bots record progress.
     /// Empty from servers before v42.
     #[serde(default)]
@@ -515,9 +516,9 @@ pub struct NewGoal {
     /// What the goal is about ([`Goal::labels`]), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
-    /// Its owner ([`Goal::owner`]); omitted: the proposing bot (a task
-    /// run's: its task's owner bot), else the first of `bots`, else
-    /// `human`. A bot proposes only its own goals (the server refuses one
+    /// Its owner ([`Goal::owner`]): an active bot, `bot:<name>`; omitted:
+    /// the proposing bot (a task run's: its task's owner bot), required
+    /// from anyone else ([`crate::db::work_owner`]). A bot proposes only its own goals (the server refuses one
     /// for another owner).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
@@ -559,22 +560,8 @@ pub fn propose(
     if exists {
         bail!("goal {} already exists", g.name);
     }
-    let goal_owner = match g.owner.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
-        Some(o) => {
-            crate::db::validate_owner(o)?;
-            if let Some(b) = o.strip_prefix("bot:") {
-                bot::get(&tx, b)?;
-            }
-            o.to_string()
-        }
-        None => {
-            let own = crate::db::default_task_owner(&tx, actor)?;
-            match bots.first() {
-                Some(b) if !own.starts_with("bot:") => format!("bot:{b}"),
-                _ => own,
-            }
-        }
-    };
+    let given = g.owner.as_deref().map(str::trim).filter(|o| !o.is_empty());
+    let goal_owner = crate::db::work_owner(&tx, actor, given)?;
     let at = ts(now);
     tx.execute(
         "INSERT INTO goals (name, state, intent, deadline, budget_cost_week,

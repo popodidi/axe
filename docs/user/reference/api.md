@@ -182,8 +182,9 @@ rotate-key <id>` for one already enrolled). Only a server started with
 Each bot lives on one node: `bots.node` (`node:<id>`, the node's
 dispatcher id; `node:default` means any node), shown by `axe bot show`
 and set by the owner alone (`axe bot set NAME --node ID --why …`, `"node"`
-on `PATCH /api/bots/<name>`). A task runs on its owner bot's node; a
-human-owned task, and a bot bound to `node:default`, on any node. A node's
+on `PATCH /api/bots/<name>`). A task runs on its owner bot's node, a bot
+bound to `node:default` on any node; work no bot owns (history from before
+every task had a bot) runs nowhere. A node's
 `ready`, `bot_ready`, `claim` and `bot_claim` operations, `POST /api/claim`
 with a node key, the services it is handed (`POST /api/dispatcher/services`)
 and the service tokens it may mint cover only work bound to it, so a

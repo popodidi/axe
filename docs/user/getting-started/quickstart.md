@@ -66,11 +66,20 @@ Skills go in the same way (`axe doc set skills/<name> <dir>`). See
 
 ## 5. Run coding tasks
 
-Queue a task now: it shows on the portal's **Tasks** board and waits for a
-runtime.
+Every task, routine and service is owned by a [bot](../primitives/bot.md),
+which follows it up. Create the first one, `cos` (chief of staff), before any
+work: in the portal, **Bots** → **New bot**, or:
 
 ```sh
-axe task add --label demo --title "Write hello.md with one line about axe"   # prints the task id
+axe bot add cos
+```
+
+Then queue a task: it shows on the portal's **Tasks** board and waits for a
+runtime. From a shell, name its owner (a bot's own runs default to their
+bot):
+
+```sh
+axe task add --owner bot:cos --label demo --title "Write hello.md with one line about axe"   # prints the task id
 ```
 
 A runtime is a coding-agent CLI and its login, kept in the node's registry
@@ -92,7 +101,7 @@ More logins of one tool, and the other tools, are added the same way
 [Runtimes](../concepts/runtimes.md)).
 
 To work on a Git repo, register it first: `axe repo set <name> <url>`, then
-`axe task add --repo <name> …`.
+`axe task add --owner bot:cos --repo <name> …`.
 
 ## 6. An agent that works on its own
 
@@ -125,11 +134,12 @@ axe bot channel telegram connect ops   # asks for the token, prints the pairing 
 ## 7. Run a service
 
 The node keeps a command running, or runs it on a schedule, with no runtime
-needed. A service owned by a bot runs in the bot's folder and wakes the bot
-on failures; one you own (the default outside a bot) runs in its own folder. Its state and log are in the portal's **Services**:
+needed. It is owned by a bot (`--owner bot:<name>`, required from a shell),
+runs in the bot's folder and wakes the bot on failures. Its state and log are
+in the portal's **Services**:
 
 ```sh
-axe service set uptime --bot ops --command 'curl -fsS https://example.com >/dev/null && echo ok' --cron "*/5 * * * *"
+axe service set uptime --owner bot:ops --command 'curl -fsS https://example.com >/dev/null && echo ok' --cron "*/5 * * * *"
 axe service list
 axe service log uptime
 ```

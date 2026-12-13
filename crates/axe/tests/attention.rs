@@ -409,7 +409,7 @@ fn archived_bots_leave_who_and_the_filter() {
     let t = now();
     inbound(&mut c, "a", 1, "text", OWNER, t - DAY);
     inbound(&mut c, "b", 2, "text", OWNER, t - DAY);
-    axe::bot_archive::archive(&mut c, &human(), "b", None).unwrap();
+    axe::bot_archive::archive(&mut c, &human(), "b", None, None).unwrap();
     let s = attention::stats(&c, &query(t - 7 * DAY, t + 60)).unwrap();
     assert_eq!(s.total.interactions, 2);
     assert_eq!(s.bots.keys().collect::<Vec<_>>(), ["a"]);

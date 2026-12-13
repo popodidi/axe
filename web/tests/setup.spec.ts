@@ -18,9 +18,7 @@ async function mockSetup(page: Page) {
   const steps = (): Step[] => st.done ? ["node", "runtime", "bot", "channel"].map((id) => ({ id, state: "done", detail: id === "channel" ? "tn-cos (@tn_cos_bot), axe-os (@axe_os_bot), rake-quant (@rake_quant_bot)" : undefined })) : [
     { id: "node", state: "done", detail: "node online" },
     st.runtime,
-    st.runtime.state === "done"
-      ? { id: "bot", state: "todo", unlocks: ["agent that works on its own"] }
-      : { id: "bot", state: "blocked", needs: ["runtime"], unlocks: ["agent that works on its own"] },
+    { id: "bot", state: "todo", unlocks: ["tasks, routines and services (each owned by a bot)", "agent that works on its own"], detail: "create the first bot: `axe bot add cos` (cos, chief of staff, is the suggested name)" },
     { id: "channel", state: "blocked", needs: ["bot"], unlocks: ["chat from Telegram"] },
   ];
   const cors = {
@@ -66,7 +64,10 @@ test("the checklist is in Settings, and the hint shows on a fresh install until 
   await expect(panel.locator("[data-goal=docs]")).toHaveAttribute("data-ready", "true");
   await expect(panel.locator("[data-goal=tasks]")).toHaveAttribute("data-ready", "false");
   await expect(panel.locator("[data-goal=tasks] [data-step=runtime]")).toContainText("Connect a runtime: to do");
-  await expect(panel.locator("[data-goal=agent] [data-step=bot]")).toContainText("after connect a runtime");
+  // Work is owned by a bot: the bot step comes first and needs nothing.
+  await expect(panel.locator("[data-goal=tasks] [data-step]").first()).toHaveAttribute("data-step", "bot");
+  await expect(panel.locator("[data-goal=agent] [data-step=bot]")).toContainText("Create a bot (cos suggested): to do");
+  await expect(panel.locator("[data-goal=service] [data-step=bot]")).toContainText("axe bot add cos");
   await expect(panel.locator("[data-goal=agent] [data-step=channel]")).toHaveAttribute("data-state", "blocked");
   await expect(panel.locator("[data-goal=service] [data-step=node]")).toContainText("Node online: done");
   await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeVisible();

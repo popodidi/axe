@@ -971,7 +971,6 @@ pub(super) fn work_denial(
                     Some(b) => Some(format!("bot:{b}")),
                     None => field(body, "owner"),
                 }
-                .or_else(|| field(body, "default_owner"))
                 .or_else(|| me.clone());
                 give(owner, &format!("create service {name}"))?
             }

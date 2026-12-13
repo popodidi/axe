@@ -736,8 +736,10 @@ function ArchiveCard({ base, bot }: { base: string; bot: Bot }) {
       ) : confirm ? (
         <div className={styles.actions} role="group" aria-label={`Archive ${bot.name}?`}>
           <span className={styles.note}>
-            Stops its live run, cancels queued wakes, pauses it and its schedules, stops its services and its Telegram
-            channel, and hides it from lists. Nothing is deleted; Unarchive turns it back on.
+            Stops its live run, cancels queued wakes, pauses it and its schedules and its Telegram channel, and hides it
+            from lists. Nothing is deleted; Unarchive turns it back on. Refused while it owns open work (tasks, goals,
+            routines, services, tunnels): give that to another bot first with{" "}
+            <code>axe bot archive {bot.name} --transfer-to bot:&lt;other&gt;</code>.
           </span>
           <Button onClick={() => setConfirm(false)}>Keep</Button>
           <Button variant="primary" disabled={busy} onClick={() => void run("archive")}>

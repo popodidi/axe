@@ -573,7 +573,7 @@ impl<T> Default for Shared<T> {
 /// v36: every task has an owner (task 3143). A task stored with none gets
 /// the owner it would get today from its `created` event: its routine's
 /// (`routine=N` in the event body, `routine::owner`), else
-/// [`default_task_owner`] of the event's actor and session; a task with no
+/// [`legacy_owner`] of the event's actor and session; a task with no
 /// `created` event gets `human`. In id order, so a task created by another
 /// task's session takes that task's backfilled owner. Each change is an
 /// `owner` event by `migrate`, written without the event fan-out (no bot
@@ -606,7 +606,7 @@ fn migrate_task_owners(tx: &Transaction) -> Result<usize> {
                     .and_then(|n| crate::routine::get(tx, n).ok());
                 match routine {
                     Some(r) => crate::routine::owner(tx, &r)?,
-                    None => default_task_owner(tx, &Actor { name, session })?,
+                    None => legacy_owner(tx, &Actor { name, session })?,
                 }
             }
         };
@@ -1094,11 +1094,10 @@ pub fn validate_name(kind: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Actors that are not a person and own nothing by themselves: the node's
-/// task sessions (`agent`, resolved through their session), its scheduler,
-/// pre-checks, forms and migrations, and the v8-era agent personas (`ops`,
-/// `builder`, `verifier`, `delivery`). A task they create with no routine or
-/// creating task to take an owner from is the person's: `human`.
+/// Actors that are not a person and own nothing by themselves (the v36
+/// owner backfill, [`legacy_owner`]): the node's task sessions (`agent`,
+/// resolved through their session), its scheduler, pre-checks, forms and
+/// migrations, and the v8-era agent personas.
 const NOT_A_PERSON: [&str; 10] = [
     "agent",
     "scheduler",
@@ -1112,20 +1111,34 @@ const NOT_A_PERSON: [&str; 10] = [
     "delivery",
 ];
 
-/// The owner a new task gets when none is given (task 3143). A routine's
-/// tasks take the routine's (`routine::owner`); otherwise, in order: `bot:<name>`
-/// when a bot creates it; the owner of the creating task when a node task
-/// session (`agent`) creates it, found by the session's run; else the actor
-/// itself for a person, and `human` for anything that is not one
-/// ([`NOT_A_PERSON`], `service:<name>`, an invalid name).
-pub fn default_task_owner(conn: &Connection, actor: &Actor) -> Result<String> {
+/// The owner a task stored before v36 (or a routine saved without one)
+/// reads as, from whoever created it: their bot, the creating task's
+/// owner, the person, else `human`. History only: every new work item is
+/// owned by an active bot ([`work_owner`]).
+pub(crate) fn legacy_owner(conn: &Connection, actor: &Actor) -> Result<String> {
+    if let Some(b) = caller_bot(conn, actor)? {
+        return Ok(b);
+    }
+    let name = actor.name.as_str();
+    let person = !NOT_A_PERSON.contains(&name)
+        && !name.contains(':')
+        && validate_owner(name).is_ok();
+    Ok(if person { name.into() } else { "human".into() })
+}
+
+/// The bot a caller acts as for work it creates (store doc
+/// harvis/docs/decisions/axe-bot-owned-primitives.md §1): `bot:<name>` for
+/// a bot; for a node task session (`agent`), the bot that owns the task its
+/// session runs; for a service process (`service:<name>`), the bot that owns
+/// the service. `None` for anyone else (a person, a shell, CI).
+pub fn caller_bot(conn: &Connection, actor: &Actor) -> Result<Option<String>> {
     let name = actor.name.as_str();
     if name.starts_with("bot:") && validate_owner(name).is_ok() {
-        return Ok(name.to_string());
+        return Ok(Some(name.to_string()));
     }
-    if name == "agent" {
-        if let Some(s) = &actor.session {
-            let owner: Option<String> = conn
+    let owner: Option<String> = if name == "agent" {
+        match &actor.session {
+            Some(s) => conn
                 .query_row(
                     "SELECT t.owner FROM runs r JOIN tasks t ON t.id = r.task_id
                      WHERE r.session_id = ?1 OR r.claim = ?1 ORDER BY r.id DESC LIMIT 1",
@@ -1133,27 +1146,87 @@ pub fn default_task_owner(conn: &Connection, actor: &Actor) -> Result<String> {
                     |r| r.get(0),
                 )
                 .optional()?
-                .flatten()
-                .filter(|o: &String| !o.is_empty());
-            if let Some(o) = owner {
-                return Ok(o);
-            }
+                .flatten(),
+            None => None,
         }
-    }
-    let person =
-        !NOT_A_PERSON.contains(&name) && !name.contains(':') && validate_owner(name).is_ok();
-    Ok(if person { name.into() } else { "human".into() })
+    } else if let Some(svc) = name.strip_prefix("service:") {
+        conn.query_row("SELECT owner FROM services WHERE name=?1", [svc], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .flatten()
+    } else {
+        None
+    };
+    Ok(owner.filter(|o| o.starts_with("bot:")))
 }
 
-/// Checks an owner: non-empty, no whitespace, at most 128 characters; `none`
-/// is reserved for clearing it (services; a task's owner cannot be cleared).
+/// The names of the bots that may own work: every bot not archived.
+pub fn active_bots(conn: &Connection) -> Result<Vec<String>> {
+    Ok(crate::bot::list(conn)?
+        .into_iter()
+        .filter(|b| !b.archived)
+        .map(|b| b.name)
+        .collect())
+}
+
+/// `active bots: a, b`, or how to create the first one.
+fn active_bots_hint(conn: &Connection) -> Result<String> {
+    let bots = active_bots(conn)?;
+    Ok(if bots.is_empty() {
+        "no bots exist yet; create one first with 'axe bot add cos'".into()
+    } else {
+        format!("active bots: {}", bots.join(", "))
+    })
+}
+
+/// Asserts a work owner (task, goal, routine, service, tunnel): exactly
+/// `bot:<name>` of an existing bot that is not archived. Nothing is coerced:
+/// `cos`, `human` and `none` are refused with what to pass instead.
+pub fn check_work_owner(conn: &Connection, owner: &str) -> Result<()> {
+    let Some(name) = owner.strip_prefix("bot:") else {
+        bail!(
+            "invalid owner {owner:?}: work must be owned by an active bot in the form bot:<name> (e.g. bot:cos); \"human\" and \"none\" are not valid work owners"
+        );
+    };
+    let active = !name.is_empty()
+        && crate::bot::id_of(conn, name)?.is_some()
+        && !crate::bot::get(conn, name)?.archived;
+    if !active {
+        bail!(
+            "owner {owner:?} not found (or archived); {}",
+            active_bots_hint(conn)?
+        );
+    }
+    Ok(())
+}
+
+/// The owner of a new work item: `given`, checked ([`check_work_owner`]);
+/// else the caller's own bot ([`caller_bot`]); a caller with no bot (a
+/// person, a shell, CI) must name one: no default is guessed.
+pub fn work_owner(conn: &Connection, actor: &Actor, given: Option<&str>) -> Result<String> {
+    let owner = match given {
+        Some(o) => o.to_string(),
+        None => match caller_bot(conn, actor)? {
+            Some(b) => b,
+            None => bail!(
+                "missing required --owner bot:<name>: non-bot callers must name an owning bot; {}",
+                active_bots_hint(conn)?
+            ),
+        },
+    };
+    check_work_owner(conn, &owner)?;
+    Ok(owner)
+}
+
+/// Checks an owner's syntax for a filter or rule match: non-empty, no
+/// whitespace, at most 128 characters. Writes use [`check_work_owner`].
 pub fn validate_owner(owner: &str) -> Result<()> {
     if owner.is_empty()
         || owner.len() > 128
-        || owner == "none"
         || owner.chars().any(|c| c.is_whitespace() || c.is_control())
     {
-        bail!("invalid owner {owner:?}: a non-empty name without spaces (\"none\" clears it)");
+        bail!("invalid owner {owner:?}: a non-empty name without spaces");
     }
     Ok(())
 }
@@ -1480,9 +1553,6 @@ pub fn add_task_full(
     if let Some(w) = workload {
         validate_workload(w)?;
     }
-    if let Some(o) = &f.owner {
-        validate_owner(o)?;
-    }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let id = add_task_in(&tx, actor, t, blocked_by, workload, goal, f, None, &|_| {
         Ok(())
@@ -1582,14 +1652,8 @@ pub fn add_task_in(
     if let Some(w) = workload {
         validate_workload(w)?;
     }
-    // Every task has an owner (task 3143): unset, it defaults from the actor.
-    let owner = match &f.owner {
-        Some(o) => {
-            validate_owner(o)?;
-            o.clone()
-        }
-        None => default_task_owner(tx, actor)?,
-    };
+    // Every task is owned by an active bot: given, else the caller's own.
+    let owner = work_owner(tx, actor, f.owner.as_deref())?;
     let repos = f.repos.as_deref().map(|r| names("repo", r)).transpose()?;
     let labels = names("label", &f.labels)?;
     let ts = now();
@@ -2077,10 +2141,7 @@ pub fn apply_changes(
         changed |= set_uses(tx, actor, id, u)?;
     }
     if let Some(o) = &c.owner {
-        if o.is_empty() || o == "none" {
-            bail!("a task's owner is required: give a bot (bot:<name>) or a person, it cannot be cleared");
-        }
-        validate_owner(o)?;
+        check_work_owner(tx, o)?;
         if Some(o.as_str()) != task.owner.as_deref() {
             tx.execute("UPDATE tasks SET owner = ?1 WHERE id = ?2", params![o, id])?;
             write_event(tx, actor, id, "owner", task.owner.as_deref(), Some(o), None)?;

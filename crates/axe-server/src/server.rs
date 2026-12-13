@@ -507,12 +507,13 @@ fn setup_view(st: &State) -> Result<crate::setup::Setup> {
     let report_age = admission["report_age_seconds"].as_u64();
     let fresh = report_age.is_some_and(|a| a <= crate::admission::REPORT_STALE.as_secs());
     let connected = !node_link::connected(st).is_empty();
-    let (ever, bots, channels) = {
+    let (ever, bots, channels, unowned) = {
         let conn = st.conn();
         let ever = crate::remote::lease(&conn)?.is_some();
         let bots = crate::bot::list(&conn)?;
         let channels = crate::channels::list(&conn)?;
-        (ever, bots, channels)
+        let unowned = crate::setup::unowned_work(&conn)?;
+        (ever, bots, channels, unowned)
     };
     // Online once it has reported (its runtimes come with the report); a
     // node that connected and has not reported yet is still starting.
@@ -527,11 +528,12 @@ fn setup_view(st: &State) -> Result<crate::setup::Setup> {
             .as_array()
             .cloned()
             .unwrap_or_default(),
-        bots: bots.into_iter().map(|b| b.name).collect(),
+        bots: bots.into_iter().filter(|b| !b.archived).map(|b| b.name).collect(),
         channels: channels
             .into_iter()
             .map(|c| (c.bot, c.state, c.username, c.last_error))
             .collect(),
+        unowned,
     };
     Ok(crate::setup::readiness(&inputs, st.setup.list()))
 }
@@ -4577,7 +4579,7 @@ fn tunnel_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Respo
         ("POST", ["api", "tunnels"]) => {
             let b: Add = req.json()?;
             // The node that binds the target: its owner's (a bot's, or a
-            // task's owner's), else the one a human's work goes to.
+            // task's owner bot's).
             let owner = b.tunnel.owner.as_str();
             let work = {
                 let conn = st.conn();
@@ -4891,12 +4893,9 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
     #[derive(Deserialize)]
     struct Put {
         service: service::NewService,
-        /// `bot:<name>`, a person or `none` (`service set --owner/--bot`).
+        /// `bot:<name>` (`service set --owner`).
         #[serde(default)]
         owner: Option<String>,
-        /// A new service's owner when `owner` is not set (`bot:$AXE_BOT`).
-        #[serde(default)]
-        default_owner: Option<String>,
         /// Labels to add and to remove (`service set --label/--unlabel`).
         #[serde(default)]
         label: Vec<String>,
@@ -4925,10 +4924,10 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
         // A bot's route declares the bot's own: never another's.
         let d = service::Declare {
             owner: if bot.is_some() { None } else { b.owner },
-            // Unnamed: a bot's or task run's own (owned work), else `human`.
-            default_owner: bot
+            // Unnamed: a bot's or task run's own (owned work); anyone
+            // else names one.
+            caller_bot: bot
                 .map(|b| format!("bot:{b}"))
-                .or(b.default_owner)
                 .or_else(|| access::own_work_owner(st, req)),
             label: b.label,
             unlabel: b.unlabel,
@@ -5724,14 +5723,31 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             ok(200, &bot_renamed(st, &actor, renamed, moved))
         }
         ("POST", ["api", "bots", name, action @ ("archive" | "unarchive")]) => {
-            let who: Who = req.json()?;
+            #[derive(Deserialize)]
+            struct Archive {
+                /// `bot:<other>`: who takes the bot's open work (archive).
+                #[serde(default)]
+                transfer_to: Option<String>,
+                #[serde(flatten)]
+                who: Who,
+            }
+            let b: Archive = req.json()?;
             let tunnels = service_tunnels(st);
-            let f = if *action == "archive" {
-                crate::bot_archive::archive
+            let actor = b.who.actor();
+            let change = if *action == "archive" {
+                crate::bot_archive::archive(
+                    &mut st.conn(),
+                    &actor,
+                    name,
+                    b.transfer_to.as_deref(),
+                    tunnels.as_ref(),
+                )?
             } else {
-                crate::bot_archive::unarchive
+                if b.transfer_to.is_some() {
+                    return Err(HttpError(400, "transfer_to is for archive only".into()).into());
+                }
+                crate::bot_archive::unarchive(&mut st.conn(), &actor, name, tunnels.as_ref())?
             };
-            let change = f(&mut st.conn(), &who.actor(), name, tunnels.as_ref())?;
             channel_api::bot_archived(st, &change.bot);
             crate::core::Axe::changed(st);
             ok(200, &change)

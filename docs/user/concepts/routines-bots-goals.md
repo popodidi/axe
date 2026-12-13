@@ -39,12 +39,12 @@ code gains no branches for them.
   Design: [docs/design/bots.md](../../../docs/design/bots.md).
 - **Services** (`axe service`, `service.rs`, `dispatch/services.rs`) are
   long-running processes the node runs: a name unique on the server, an
-  owner (`bot:<name>`, a person such as `human`, or none; `bot:$AXE_BOT`
-  from a bot, else `human`), shell command, cwd (default the owning bot's run
-  folder, else `<run_root>/service-<name>/`; a relative `--cwd` is inside
-  it), env and restart policy (`always`, `on-failure`, `never`).
-  `axe service set <name> --command <cmd> [--owner O | --bot B] [--cwd D]
-  [--env K=V] [--restart P] [--tunnel PORT]`, `list [--owner O] [--kind
+  owner (an active bot, `bot:<name>`; `bot:$AXE_BOT` from a bot, required
+  from a shell), shell command, cwd (default the owning bot's run folder; a
+  relative `--cwd` is inside it), env and restart policy (`always`,
+  `on-failure`, `never`).
+  `axe service set <name> --command <cmd> [--owner bot:<name>] [--cwd D]
+  [--env K=V] [--restart P] [--tunnel PORT]`, `list [--owner bot:<name>] [--kind
   daemon|cron] [--label L]`, `show`, `start`, `stop`, `log [-n N]` and `rm`,
   each by name. The server stores the
   declarations; a long-running `axe node` always runs every enabled one as its own

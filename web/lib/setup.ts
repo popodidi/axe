@@ -7,7 +7,8 @@ import { getJson } from "./store";
 import { useLive } from "./live-load";
 import { portalWrite } from "./portal-write";
 
-export type StepId = "node" | "runtime" | "bot" | "channel";
+// `owners`: after an upgrade, open work no bot owns (server-listed commands).
+export type StepId = "node" | "runtime" | "bot" | "channel" | "owners";
 export type StepState = "done" | "todo" | "blocked" | "attention";
 
 export type SetupStep = {
@@ -24,8 +25,9 @@ export type Setup = { steps: SetupStep[]; dismissed: string[] };
 export const stepLabel: Record<StepId, string> = {
   node: "Node online",
   runtime: "Connect a runtime",
-  bot: "Create a bot",
+  bot: "Create a bot (cos suggested)",
   channel: "Connect Telegram",
+  owners: "Give work a bot",
 };
 
 /** A goal of the start panel: what the owner came for, and the steps it needs. */
@@ -40,18 +42,26 @@ export type Goal = {
   action: string;
 };
 
+// Work (tasks, routines, services) is owned by a bot, so the bot step comes
+// first wherever work is made (store doc axe-bot-owned-primitives.md §1).
 export const goals: Goal[] = [
   { id: "docs", title: "Keep docs and notes for agents", steps: [], view: "store", action: "Open the store" },
-  { id: "tasks", title: "Run coding tasks", steps: ["runtime"], view: "tasks", action: "Open tasks" },
+  { id: "tasks", title: "Run coding tasks", steps: ["bot", "runtime"], view: "tasks", action: "Open tasks" },
   {
     id: "agent",
     title: "Have an agent that works on its own and reports to me",
-    steps: ["runtime", "bot", "channel"],
+    steps: ["bot", "runtime", "channel"],
     optional: ["channel"],
     view: "bots",
     action: "Open bots",
   },
-  { id: "service", title: "Run a service or a scheduled job", steps: ["node"], view: "services", action: "Open services" },
+  {
+    id: "service",
+    title: "Run a service or a scheduled job",
+    steps: ["bot", "node"],
+    view: "services",
+    action: "Open services",
+  },
 ];
 
 /** Where each step is acted on. */
@@ -61,6 +71,7 @@ export const stepView: Record<StepId, string> = {
   runtime: "runtimes",
   bot: "bots",
   channel: "bots",
+  owners: "tasks",
 };
 
 export function step(s: Setup | null | undefined, id: StepId): SetupStep | undefined {

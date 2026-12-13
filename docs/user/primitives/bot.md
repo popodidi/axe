@@ -22,7 +22,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 
 | Command | What it does |
 |---|---|
-| `axe bot add --file bot.json` (`--owner-only`) | Create a bot (the owner only; a bot gets 403): `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label). Other local bots may wake and message it (a `local_bots` binding on it) unless `--owner-only` |
+| `axe bot add cos` / `axe bot add --file bot.json` (`--owner-only`) | Create a bot (the owner only; a bot gets 403); the first one, suggested `cos` (chief of staff), owns the work you make from a shell (`--owner bot:cos`). The JSON takes `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label). Other local bots may wake and message it (a `local_bots` binding on it) unless `--owner-only` |
 | `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later; `--context KEY` or `--tg [CHAT_ID]` for a context, default `background`, or the calling run's own context inside a run of the bot). With `axe_chat` on, a bot wakes only itself and a task run only its task's owner bot: a bot asks another with `axe chat send NAME 'text'` |
 | `axe bot contexts NAME` | Its contexts: session, live run, queued wakes and last run of each |
 | `axe tg send --reply-to ID 'text'` / `axe chat send 'text'` | Talk on Telegram (`axe bot tg` is a deprecated alias for one release) or in [axe_chat](../guides/axe-chat.md); inside a run both default to the run's own chat; `--ref task:3089` adds a [typed ref](../guides/axe-chat.md#refs) (a link line on Telegram) |
@@ -44,7 +44,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot reset NAME` | Operator only: clear its agent sessions so the next runs start fresh |
 | `axe bot set NAME --node ID --why …` | Move it to a node (`default`: any node); its tasks, wakes and services run only there. Its sessions reset, its tunnels close and a wake tells it it moved; refused while it runs unless `--stop`. `axe bot add --file F --node ID` binds a new bot from birth. The owner's alone ([Nodes](../reference/api.md#nodes)) |
 | `axe bot set NAME --max-concurrent-runs 2 --home-context telegram:42 --why …` | How many contexts may run at once (default 3), and the chat a background run messages you in |
-| `axe bot archive NAME` / `axe bot unarchive NAME` | Retire a bot you no longer use, keeping all its data (runs, messages, notes, board, declarations); also *Archive* in the portal's bot Settings. See [Archiving a bot](#archiving-a-bot) |
+| `axe bot archive NAME` (`--transfer-to bot:OTHER`) / `axe bot unarchive NAME` | Retire a bot you no longer use, keeping all its data (runs, messages, notes, board, declarations); also *Archive* in the portal's bot Settings. See [Archiving a bot](#archiving-a-bot) |
 | `axe bot access show NAME` / `axe bot access allow NAME bot:OTHER --why …` / `axe bot access deny NAME bot:OTHER` | Who may wake or message it: `local_bots` (every local bot, the `bot add` default), an allowlist of bots, or `owner_only` (`--owner-only`, or `deny NAME local_bots`); `agent` lets task runs in. See [Bot access](../reference/api.md#bot-access) |
 | `axe bot access audit-wakes --days 30` | The cross-bot wakes of the last 30 days, each with the `allow` that would keep it working |
 | `axe bot list --all` | Include archived bots (hidden by default) |
@@ -64,10 +64,19 @@ Rules: `crates/axe-core/src/task_refs.rs`.
 
 ## Archiving a bot
 
-`axe bot archive NAME` retires a bot without deleting anything. In one step
-it kills the live run, cancels its queued wakes, pauses the bot (no wake
-starts a run), pauses its enabled schedules, stops its enabled services and
-disables its Telegram channel (the token, chats and routing stay stored).
+`axe bot archive NAME` retires a bot without deleting anything. Work is
+always owned by an active bot, so it is refused while the bot owns open work
+(tasks not done, goals not done or dropped, routines not archived, services,
+open tunnels), listing it:
+
+```text
+error: cannot archive bot:foo: owns 2 open tasks (#3162, #3201) and 1 service (sync); pass --transfer-to bot:<other> to reassign them
+```
+
+`--transfer-to bot:OTHER` gives all of it to that active bot first, in the
+same step (each item gets an owner event; services restart in the new bot's
+run folder). Then it kills the live run, cancels its queued wakes, pauses the bot (no wake
+starts a run), pauses its enabled schedules and disables its Telegram channel (the token, chats and routing stay stored).
 While archived, `resume`, `wake`, `service start` and turning its channel back
 on are refused with a pointer to `unarchive`.
 

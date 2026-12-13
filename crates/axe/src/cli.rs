@@ -27,15 +27,6 @@ pub struct Cli {
     cmd: Cmd,
 }
 
-/// `task add/set --owner`: a task's owner is required, so `none` (which
-/// clears other owners) and an empty value are refused.
-fn task_owner(s: &str) -> Result<String, String> {
-    if s.is_empty() || s == "none" {
-        return Err("a task's owner is required: give bot:<name> or a person".into());
-    }
-    Ok(s.to_string())
-}
-
 fn state_parser() -> PossibleValuesParser {
     PossibleValuesParser::new(db::STATES)
 }
@@ -485,11 +476,10 @@ pub(crate) enum TaskCmd {
         /// task stays pending but is not claimed until every prerequisite is done
         #[arg(long, value_delimiter = ',')]
         blocked_by: Vec<i64>,
-        /// Who follows the task up: a bot (bot:<name>) or a person. Required
-        /// on every task; omitted, it defaults to the creator: the routine's
-        /// owner, bot:$AXE_BOT in a bot, the owner of $AXE_TASK in a task
-        /// session, else the actor (human)
-        #[arg(long, value_parser = task_owner)]
+        /// The bot that owns the task, bot:<name> (an active bot). Omitted:
+        /// bot:$AXE_BOT in a bot, the owning bot of $AXE_TASK in a task
+        /// session; required from anywhere else
+        #[arg(long)]
         owner: Option<String>,
         /// Repos to work in (repeat or comma-separate): the run workspace gets
         /// one worktree per repo. Omitted: a run workspace with no repos
@@ -573,9 +563,8 @@ pub(crate) enum TaskCmd {
         /// Link the task to a goal (by name), or "none" to unlink; latest wins
         #[arg(long)]
         goal: Option<String>,
-        /// New owner: a bot (bot:<name>) or a person. Every task has one, so
-        /// it cannot be cleared
-        #[arg(long, value_parser = task_owner)]
+        /// New owner: bot:<name> of an active bot (it cannot be cleared)
+        #[arg(long)]
         owner: Option<String>,
         /// Replace the repo list (repeat or comma-separate)
         #[arg(long, value_delimiter = ',', conflicts_with = "no_repos")]
@@ -2825,10 +2814,10 @@ enum ServiceCmd {
     /// server. Env values are stored on the server in plain text: keep
     /// secrets in sealed forms ($AXE_SECRETS_DIR).
     ///
-    /// Its owner is bot:$AXE_BOT from a bot, else human; --owner or --bot
-    /// sets it (a declared service keeps its owner otherwise). A bot's
-    /// service runs in the bot's run folder and wakes the bot on failures; a
-    /// service no bot owns runs in <run_root>/service-<name>/.
+    /// Its owner is an active bot: --owner bot:<name>, else bot:$AXE_BOT
+    /// from a bot (a declared service keeps its owner otherwise); from
+    /// anywhere else --owner is required. It runs in its bot's run folder
+    /// and wakes the bot on failures.
     ///
     /// With --cron it is a scheduled service instead: the node runs it at
     /// each cron time (one run at a time; a run time while the last run is
@@ -2843,8 +2832,7 @@ enum ServiceCmd {
         #[arg(long)]
         command: String,
         /// Working directory: absolute, or relative to the service's folder
-        /// (the default: its bot's run folder, else
-        /// <run_root>/service-<name>/)
+        /// (the default: its bot's run folder)
         #[arg(long)]
         cwd: Option<String>,
         /// An environment variable, KEY=VALUE (repeat)
@@ -2889,22 +2877,17 @@ enum ServiceCmd {
         /// Remove labels (repeat or comma-separate)
         #[arg(long, value_delimiter = ',')]
         unlabel: Vec<String>,
-        /// Its owner: bot:<name>, a person (human) or none
-        #[arg(long, conflicts_with = "bot")]
-        owner: Option<String>,
-        /// Owned by this bot (as --owner bot:<name>)
+        /// Its owner: bot:<name> of an active bot [default: bot:$AXE_BOT;
+        /// required elsewhere for a new service]
         #[arg(long)]
-        bot: Option<String>,
+        owner: Option<String>,
     },
     /// Services with their state: a bot's own from a bot ($AXE_BOT), else
     /// every one; --all lists every one, the filters narrow it
     List {
-        /// Only this owner's services: bot:<name>, a person (human) or none
-        #[arg(long, conflicts_with = "bot")]
-        owner: Option<String>,
-        /// Only this bot's services (as --owner bot:<name>)
+        /// Only this owner's services: bot:<name>
         #[arg(long)]
-        bot: Option<String>,
+        owner: Option<String>,
         /// Only those with this label; repeat or comma-separate for those
         /// with every one
         #[arg(long, value_delimiter = ',')]
@@ -2927,24 +2910,15 @@ enum ServiceCmd {
     /// Turn a service on: the node starts it
     Start {
         name: String,
-        /// Refuse unless this bot owns it
-        #[arg(long, hide = true)]
-        bot: Option<String>,
     },
     /// Turn a service off: the node stops it (SIGTERM, then SIGKILL
     /// after the grace period); it stays declared
     Stop {
         name: String,
-        /// Refuse unless this bot owns it
-        #[arg(long, hide = true)]
-        bot: Option<String>,
     },
     /// The tail of a service's log, read from the node running it
     Log {
         name: String,
-        /// Refuse unless this bot owns it
-        #[arg(long, hide = true)]
-        bot: Option<String>,
         /// Lines to show (1-2000)
         #[arg(short = 'n', long, default_value_t = 100)]
         lines: u64,
@@ -2952,9 +2926,6 @@ enum ServiceCmd {
     /// Remove a service; the node stops it
     Rm {
         name: String,
-        /// Refuse unless this bot owns it
-        #[arg(long, hide = true)]
-        bot: Option<String>,
     },
 }
 
@@ -2991,13 +2962,10 @@ fn format_service(s: &crate::service::Service) -> String {
 
 fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
     use crate::service::{NewService, Service};
-    // By name; with --bot, through the bot's route, which refuses another's.
-    let path = |bot: &Option<String>, name: &str| -> Result<String> {
+    // By name: names are unique on the server.
+    let path = |name: &str| -> Result<String> {
         db::validate_name("service", name)?;
-        Ok(match bot {
-            Some(b) => format!("/api/bots/{b}/services/{name}"),
-            None => format!("/api/services/{name}"),
-        })
+        Ok(format!("/api/services/{name}"))
     };
     match command {
         ServiceCmd::Set {
@@ -3016,7 +2984,6 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             label,
             unlabel,
             owner,
-            bot,
         } => {
             let schedule = cron.map(|cron| crate::service::Schedule {
                 cron,
@@ -3045,13 +3012,10 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 api_token,
                 tunnel_public: public,
             };
-            let owner = owner.or(bot.map(|b| format!("bot:{b}")));
-            let default_owner = env_bot().map(|b| format!("bot:{b}"));
             let s: Service = c.send(
                 "PUT",
-                &path(&None, &name)?,
-                json!({"service": new, "owner": owner, "default_owner": default_owner,
-                    "label": label, "unlabel": unlabel}),
+                &path(&name)?,
+                json!({"service": new, "owner": owner, "label": label, "unlabel": unlabel}),
             )?;
             if label.iter().any(|l| !s.labels.contains(l))
                 || unlabel
@@ -3064,15 +3028,12 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
         }
         ServiceCmd::List {
             owner,
-            bot,
             label,
             kind,
             all,
             json,
         } => {
-            let owner = owner
-                .or(bot.map(|b| format!("bot:{b}")))
-                .or_else(|| env_bot().filter(|_| !all).map(|b| format!("bot:{b}")));
+            let owner = owner.or_else(|| env_bot().filter(|_| !all).map(|b| format!("bot:{b}")));
             let labels = label.join(",");
             let mut q: Vec<(&str, &str)> = Vec::new();
             if !labels.is_empty() {
@@ -3096,7 +3057,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             }
         }
         ServiceCmd::Show { name, json } => {
-            let s: Service = c.get(&path(&None, &name)?, &[])?;
+            let s: Service = c.get(&path(&name)?, &[])?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&s)?);
                 return Ok(());
@@ -3104,11 +3065,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             println!("{}", s.summary(crate::remote::epoch()));
             println!("owner\t{}", s.owner().unwrap_or_else(|| "none".into()));
             println!("command\t{}", s.spec.command);
-            let folder = if s.bot.is_empty() {
-                format!("<run_root>/service-{}/", s.name)
-            } else {
-                format!("<run_root>/bot-{}/", s.home)
-            };
+            let folder = format!("<run_root>/bot-{}/", s.home);
             match &s.spec.cwd {
                 Some(d) if d.starts_with('/') => println!("cwd\t{d}"),
                 Some(d) => println!("cwd\t{folder}{d}"),
@@ -3122,17 +3079,17 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 println!("labels\t{}", s.labels.join(","));
             }
         }
-        ServiceCmd::Start { name, bot } => {
-            let s: Service = c.send("POST", &format!("{}/start", path(&bot, &name)?), json!({}))?;
+        ServiceCmd::Start { name } => {
+            let s: Service = c.send("POST", &format!("{}/start", path(&name)?), json!({}))?;
             println!("{}", format_service(&s));
         }
-        ServiceCmd::Stop { name, bot } => {
-            let s: Service = c.send("POST", &format!("{}/stop", path(&bot, &name)?), json!({}))?;
+        ServiceCmd::Stop { name } => {
+            let s: Service = c.send("POST", &format!("{}/stop", path(&name)?), json!({}))?;
             println!("{}", format_service(&s));
         }
-        ServiceCmd::Log { name, bot, lines } => {
+        ServiceCmd::Log { name, lines } => {
             let v: Value = c.get(
-                &format!("{}/logs", path(&bot, &name)?),
+                &format!("{}/logs", path(&name)?),
                 &[("lines", &lines.to_string())],
             )?;
             match v["text"].as_str() {
@@ -3143,8 +3100,8 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 ),
             }
         }
-        ServiceCmd::Rm { name, bot } => {
-            let s: Service = c.send("DELETE", &path(&bot, &name)?, json!({}))?;
+        ServiceCmd::Rm { name } => {
+            let s: Service = c.send("DELETE", &path(&name)?, json!({}))?;
             println!("service {} removed", s.name);
         }
     }
@@ -3167,9 +3124,13 @@ enum TunnelCmd {
         #[arg(long, value_parser = parse_tunnel_ttl)]
         ttl: Option<i64>,
         /// The task that owns it (closes with it) [default: $AXE_TASK, else
-        /// the bot $AXE_BOT]
+        /// the bot $AXE_BOT, else --owner]
         #[arg(long, env = "AXE_TASK")]
         task: Option<i64>,
+        /// The owning bot, bot:<name> (an active bot); required from a
+        /// caller with no task and no bot
+        #[arg(long)]
+        owner: Option<String>,
         /// The Host header the app sees: `target` (its own host:port, what
         /// dev servers expect) or `preserve` (the tunnel's host)
         #[arg(long, value_parser = ["target", "preserve"])]
@@ -3260,16 +3221,17 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
             name,
             ttl,
             task,
+            owner,
             host_header,
             public,
             json,
         } => {
-            let bot = std::env::var("AXE_BOT").ok().filter(|b| !b.is_empty());
-            let owner = match (task, bot) {
-                (Some(n), _) => format!("task:{n}"),
-                (None, Some(b)) => format!("bot:{b}"),
-                (None, None) => anyhow::bail!(
-                    "a tunnel needs an owner: run it from a task ($AXE_TASK) or a bot ($AXE_BOT), or pass --task N"
+            let owner = match (owner, task, env_bot()) {
+                (Some(o), _, _) => o,
+                (None, Some(n), _) => format!("task:{n}"),
+                (None, None, Some(b)) => format!("bot:{b}"),
+                (None, None, None) => anyhow::bail!(
+                    "missing required --owner bot:<name>: a tunnel opened outside a task ($AXE_TASK) or a bot ($AXE_BOT) must name its owning bot (or --task N); `axe bot list` shows the active bots"
                 ),
             };
             let new = crate::tunnel::NewTunnel {
@@ -3373,7 +3335,7 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
 enum RoutineCmd {
     /// Every routine with its schedule and state
     List {
-        /// Only routines whose tasks have this owner (bot:<name> or a person)
+        /// Only routines whose tasks have this owner (bot:<name>)
         #[arg(long)]
         owner: Option<String>,
         /// Only routines whose tasks have this label; repeat or
@@ -3388,8 +3350,10 @@ enum RoutineCmd {
     Show { id: i64 },
     /// Create a routine from a complete JSON template. Fields: name, cron,
     /// timezone (default UTC), title, detail, and optionally
-    /// agent, workload, owner, repos and labels. owner, repos and labels set
-    /// each created task as `axe task add --owner/--repo/--label` do: repos omitted
+    /// agent, workload, owner, repos and labels. owner (bot:<name>, an active
+    /// bot; omitted: bot:$AXE_BOT in a bot, the owning bot of $AXE_TASK in a
+    /// task session, required from anywhere else), repos and labels set each
+    /// created task as `axe task add --owner/--repo/--label` do: repos omitted
     /// or [] is a run workspace with no repos. Cost
     /// controls: pre_check (a shell command run before the first agent run;
     /// exit 0 marks the task done with no agent), model and effort (over the
@@ -3401,9 +3365,12 @@ enum RoutineCmd {
         /// The template's use list (over the file's), as `axe task add --use`
         #[arg(long = "use", value_name = "HARNESS[:MODEL[:EFFORT]]", help = use_help())]
         uses: Vec<String>,
+        /// The owning bot, bot:<name> (over the file's owner)
+        #[arg(long)]
+        owner: Option<String>,
     },
     /// Replace a routine's template with a complete JSON template (the
-    /// fields `routine add` takes)
+    /// fields `routine add` takes); without an owner it keeps its own
     Set {
         id: i64,
         #[arg(long)]
@@ -3411,6 +3378,9 @@ enum RoutineCmd {
         /// The template's use list (over the file's), as `axe task add --use`
         #[arg(long = "use", value_name = "HARNESS[:MODEL[:EFFORT]]", help = use_help())]
         uses: Vec<String>,
+        /// The owning bot, bot:<name> (over the file's owner)
+        #[arg(long)]
+        owner: Option<String>,
     },
     /// Stop creating tasks until resumed
     Pause { id: i64 },
@@ -3508,13 +3478,18 @@ impl ContextArgs {
 
 #[derive(Subcommand)]
 enum BotCmd {
-    /// Create a bot from JSON: name, agent (default claude), identity,
-    /// conduct, notes, nudge_after (default 10m), labels (what it works on:
-    /// its runs get the docs attached to each). Other local bots may reach
-    /// (wake, message) it unless --owner-only
+    /// Create a bot by NAME with the defaults (`axe bot add cos`: the first
+    /// bot, which owns your tasks, routines and services), or from JSON:
+    /// name, agent (default claude), identity, conduct, notes, nudge_after
+    /// (default 10m), labels (what it works on: its runs get the docs
+    /// attached to each). Other local bots may reach (wake, message) it
+    /// unless --owner-only
     Add {
+        /// The new bot's name (instead of --file)
+        #[arg(required_unless_present = "file", conflicts_with = "file")]
+        name: Option<String>,
         #[arg(long)]
-        file: PathBuf,
+        file: Option<PathBuf>,
         /// Labels after the file's (repeat or comma-separate)
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
@@ -3766,9 +3741,18 @@ enum BotCmd {
         json: bool,
     },
     /// Retire a bot, keeping all its data: kill its live run, cancel its
-    /// queued wakes, pause it and its schedules, stop its services and its
-    /// Telegram channel, and hide it from lists (`bot list --all` shows it)
-    Archive { name: String },
+    /// queued wakes, pause it and its schedules, stop its Telegram channel,
+    /// and hide it from lists (`bot list --all` shows it). Refused while it
+    /// owns open work (open tasks and goals, routines, services, open
+    /// tunnels): the error lists it; --transfer-to gives it all to another
+    /// bot first
+    Archive {
+        name: String,
+        /// Give the bot's open work to this active bot (bot:<name>) in the
+        /// same step, then archive
+        #[arg(long, value_name = "bot:<name>")]
+        transfer_to: Option<String>,
+    },
     /// Undo `bot archive`: turn back on what archiving turned off
     Unarchive { name: String },
     /// Create or change a label subscription (defaults on creation: wake on
@@ -4405,10 +4389,14 @@ enum GoalCmd {
     /// Propose a goal from JSON: name, intent, deadline,
     /// budget_cost_week, budget_attention_week, bots, labels, owner. The
     /// proposing bot ($AXE_BOT) is attached and owns it (a bot proposes
-    /// only its own goals); else the first of `bots`, else `human`
+    /// only its own goals); from anywhere else --owner (or the file's
+    /// owner) bot:<name> is required
     Add {
         #[arg(long)]
         file: PathBuf,
+        /// The owning bot, bot:<name> (over the file's owner)
+        #[arg(long)]
+        owner: Option<String>,
         /// Owner decision this rests on, needed to attach another bot
         #[arg(long)]
         owner_ref: Option<String>,
@@ -4813,11 +4801,15 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
     match command {
         GoalCmd::Add {
             file,
+            owner,
             owner_ref,
             label,
         } => {
             let mut goal: crate::goal::NewGoal = folded_file(file)?;
             goal.labels.extend(label.iter().cloned());
+            if let Some(o) = owner {
+                goal.owner = Some(o.clone());
+            }
             let g: Goal = c.send(
                 "POST",
                 "/api/goals",
@@ -6332,12 +6324,17 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
     use crate::subscription::Subscription;
     match command {
         BotCmd::Add {
+            name,
             file,
             label,
             owner_only,
             node,
         } => {
-            let mut b: crate::bot::NewBot = folded_file(file)?;
+            let mut b: crate::bot::NewBot = match (name, file) {
+                (Some(n), _) => serde_json::from_value(json!({ "name": n }))?,
+                (None, Some(f)) => folded_file(f)?,
+                (None, None) => anyhow::bail!("give a NAME or --file"),
+            };
             b.labels.extend(label.iter().cloned());
             let bot: Bot = c.send(
                 "POST",
@@ -6983,15 +6980,18 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 println!("{}", format_context(x));
             }
         }
-        BotCmd::Archive { name } | BotCmd::Unarchive { name } => {
-            let action = if matches!(command, BotCmd::Archive { .. }) {
-                "archive"
-            } else {
-                "unarchive"
-            };
+        BotCmd::Archive { name, transfer_to } => {
+            let r: crate::bot_archive::Change = c.send(
+                "POST",
+                &format!("/api/bots/{name}/archive"),
+                json!({"transfer_to": transfer_to}),
+            )?;
+            print_archive("archive", &r);
+        }
+        BotCmd::Unarchive { name } => {
             let r: crate::bot_archive::Change =
-                c.send("POST", &format!("/api/bots/{name}/{action}"), json!({}))?;
-            print_archive(action, &r);
+                c.send("POST", &format!("/api/bots/{name}/unarchive"), json!({}))?;
+            print_archive("unarchive", &r);
         }
     }
     Ok(())
@@ -7012,6 +7012,12 @@ fn print_archive(action: &str, r: &crate::bot_archive::Change) {
         println!("  state       {} -> paused", r.state);
         if let Some(run) = r.live_run {
             println!("  live run    {run} killed");
+        }
+        if let Some(to) = &r.transfer_to {
+            println!(
+                "  transferred {} -> {to}",
+                r.transferred.describe()
+            );
         }
         println!("  wakes       {} cancelled", r.wakes);
         println!("  schedules   paused: {}", list(&r.schedules));
@@ -7565,8 +7571,9 @@ fn setup_text(s: axe_core::setup::Setup) -> String {
     let mut out = axe_core::setup::render(&s);
     if s.steps.iter().any(|st| st.state != axe_core::setup::DONE) {
         out.push_str(
-            "Set up from the portal's Runtimes and Bots views, or `axe runtimes add`, \
-             `axe bot add` and `axe bot channel telegram connect`.\n",
+            "Set up from the portal's Bots and Runtimes views, or `axe bot add cos` (the first \
+             bot owns your tasks, routines and services: pass --owner bot:cos from a shell), \
+             `axe runtimes add` and `axe bot channel telegram connect`.\n",
         );
     }
     out
@@ -7784,12 +7791,18 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     c.get("/api/routines", &q)?
                 }
                 RoutineCmd::Show { id } => c.get(&format!("/api/routines/{id}"), &[])?,
-                RoutineCmd::Add { file, uses } | RoutineCmd::Set { file, uses, .. } => {
+                RoutineCmd::Add { file, uses, owner }
+                | RoutineCmd::Set {
+                    file, uses, owner, ..
+                } => {
                     let mut template = crate::routine::parse_template(serde_json::from_slice(
                         &std::fs::read(file)?,
                     )?)?;
                     if let Some(u) = use_arg(uses, false)? {
                         template.uses = Some(u);
+                    }
+                    if let Some(o) = owner {
+                        template.owner = Some(o.clone());
                     }
                     let (method, path) = match command {
                         RoutineCmd::Set { id, .. } => ("PUT", format!("/api/routines/{id}")),

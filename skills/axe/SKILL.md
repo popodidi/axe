@@ -37,6 +37,7 @@ config it needs), then report what is ready:
 mkdir -p ~/.config/axe ~/.local/state/axe
 [ -e ~/.config/axe/config.toml ] || printf '[log]\noutput = "file"\n' > ~/.config/axe/config.toml
 nohup axe mono > ~/.local/state/axe/mono.out 2>&1 &   # portal http://127.0.0.1:8790; log ~/.local/state/axe/log/mono.log
+axe bot add cos   # the first bot (chief of staff): every task, routine and service is owned by one
 axe setup     # node, runtime, bot, Telegram: done or to do, and what each unlocks
 ```
 
@@ -45,10 +46,10 @@ steps per goal. Docs (`axe doc set`) and the task board work at once. Tasks
 run once a runtime is ready (`axe setup` shows "claude-1 ready"): the user
 adds one from the portal's **Runtimes** view or with `axe runtimes add
 claude-code` and logs it in; a CLI already logged in on the machine is not
-picked up by itself. With none, queue a first task anyway (label `demo`, no repo) and tell the
-user it waits for one. Otherwise follow it to done and show its
-`axe task log`. Leave bots and Telegram to the user (portal **Bots** →
-**New bot**, its **Settings** tab pairs Telegram). Tell the user `axe mono`
+picked up by itself. With none, queue a first task anyway (`--owner bot:cos`,
+label `demo`, no repo) and tell the user it waits for one. Otherwise follow it
+to done and show its `axe task log`. Leave more bots and Telegram to the user
+(portal **Bots** → **New bot**, its **Settings** tab pairs Telegram). Tell the user `axe mono`
 stops with this machine's session; running it as a service is their call.
 
 ## States
@@ -101,7 +102,7 @@ usage error lists what the command takes.
 | Situation | Command |
 |---|---|
 | Queue a spec | `axe task add --title "<imperative>" --detail-file <spec>` (`--label <l>` for what it is about, `--blocked-by <ids>` for prerequisites, `--agent <name>` to pick an agent) |
-| Owner, repos, labels | `axe task add`/`axe task set` with `--owner <bot:name\|person>` (required: omitted, the creator: the routine's owner, `bot:$AXE_BOT`, the owner of `$AXE_TASK`, else the person; it cannot be cleared; a bot or task run makes and changes only its own work: for another bot's, ask that bot in chat), `--repo <r>` (repeat; omitted or `--no-repos`: none), `--label <l>` (`--unlabel` on set; also on `bot add/set`, `goal add/set`, `service set`); `axe task list --label <l> --owner <o> --repo <r>` (repeat `--label` = all of them; the same filters on `bot`, `goal`, `routine` and `service list`) |
+| Owner, repos, labels | `axe task add`/`axe task set` with `--owner bot:<name>` (an active bot; omitted: the routine's owner, `bot:$AXE_BOT`, the owning bot of `$AXE_TASK`; from a shell it is required, and `human`, `none` or a bare name are refused; it cannot be cleared; a bot or task run makes and changes only its own work: for another bot's, ask that bot in chat), `--repo <r>` (repeat; omitted or `--no-repos`: none), `--label <l>` (`--unlabel` on set; also on `bot add/set`, `goal add/set`, `service set`); `axe task list --label <l> --owner <o> --repo <r>` (repeat `--label` = all of them; the same filters on `bot`, `goal`, `routine` and `service list`) |
 | Read a task | `axe task show <id>`, `axe task log <id>` (`--full` for whole event bodies) |
 | Done | `axe task done <id> --note "<what holds now>"` |
 | Needs a human | `axe task escalate <id> --blocked ... --resolver ... --resume ... --class decision\|capability\|coordination\|runtime` |
@@ -114,7 +115,7 @@ usage error lists what the command takes.
 | Human attention queue | `axe task list --state escalated` |
 | Owner ratings of asks (escalations, cards) | `axe ask list`, `axe ask stats`, `axe ask rate`, `axe ask rec`, `axe ask accept`, `axe ask retro`: [references/asks.md](references/asks.md) |
 | Where a repo is cloned from | `axe repo list`; `axe repo set <name> <url> [--default-branch B]` (no credentials in the URL; each host clones with its own Git credentials); `axe repo show <name>`; `axe repo rm <name>` (set and rm are the owner's: a bot or task run gets 403). A machine's `[repos.<name>] url` wins over the registry. `axe repo sync <name>` fetches and fast-forwards the run folder's `repos/<name>` (refused, unchanged, with local changes or commits); bot runs are not fetched at start |
-| A long-running program (never a detached process) | `axe service set <name> --command "<cmd>" [--cwd D] [--env K=V] [--restart always\|on-failure\|never] [--owner bot:<name>\|human\|none] [--bot B]` (names are unique on the server; owner `bot:$AXE_BOT` from a bot, else `human`; `--bot B` is `--owner bot:B`); `axe service list [--owner O] [--kind daemon\|cron] [--label L] [--all] [--json]`, `show`, `start`, `stop`, `log <name> [-n N]`, `rm`, each by name. The node runs a bot's in the bot's run folder (any other in `<run_root>/service-<name>/`), restarts it with backoff, wakes the bot on a crash loop (then alerts the owner) and before a restart ("Services stop in N s"), and starts it again when it is back. Env is stored in plain text: secrets go in sealed forms. A service has no API token unless `--api-token` (a bot's service): then `AXE_TOKEN` acting as its owner bot only |
+| A long-running program (never a detached process) | `axe service set <name> --command "<cmd>" [--cwd D] [--env K=V] [--restart always\|on-failure\|never] [--owner bot:<name>]` (names are unique on the server; owner `bot:$AXE_BOT` from a bot, required elsewhere); `axe service list [--owner bot:<name>] [--kind daemon\|cron] [--label L] [--all] [--json]`, `show`, `start`, `stop`, `log <name> [-n N]`, `rm`, each by name. The node runs it in its bot's run folder, restarts it with backoff, wakes the bot on a crash loop (then alerts the owner) and before a restart ("Services stop in N s"), and starts it again when it is back. Env is stored in plain text: secrets go in sealed forms. A service has no API token unless `--api-token` (a bot's service): then `AXE_TOKEN` acting as its owner bot only |
 | A command a bot runs on a schedule on the node (crontab, not a task) | `axe service set <name> --command "<cmd>" --cron "<5 fields>" [--timezone TZ] [--timeout 10m] [--no-catch-up]`: one run per cron time (skipped while the last still runs), killed past its timeout; a timeout or non-zero exit is a `failed` event; missed runs are not replayed beyond one catch-up at node start. `list`/`show` give last run, exit and next run |
 | Which harness, model and effort runs work | `axe rule list`; `axe rule add --match <key>=<value> --use <harness>[:<model>[:<effort>]]` (keys workload, repo, goal, label, bot, owner; `--default` matches all; repeat `--use` for fallbacks; `--priority` breaks ties); `axe rule rm <id>`; `axe rule log` (rules, runtimes and admission are the owner's to change: a bot or task run reads them but gets 403 on `rule add/rm`, `runtimes add/login/install/upgrade/retry/rm` and `admission hold/release`). For one item, the same `--use` on `axe task add/set`, `axe routine add/set`, `axe bot wake` (and `wake set`), `axe bot schedule add/set` (`--no-use` clears): its entries go first, the matching rule's follow as fallbacks; `axe rule explain --task <id>\|--bot <name>` shows the source |
 | A secret, code or file from the owner (a sealed form is preferred over chat or prompt; if the owner pastes one in chat, follow the bot protocol's "Owner secrets") | `axe form ask --bot <sender> --purpose "<what for>" --field <name>:<secret\|text\|code\|choice=A\|B\|file>[:required][:env=VAR][:prefix=TEXT][:len=MIN..MAX][:chars=digits\|nospace] --wait` (declare a format for tokens and ids so the page catches bad pastes): the owner gets a Telegram button from `--bot` (required; a bot that can write to the owner's private chat, e.g. your own `$AXE_BOT` or the task owner's bot); values land as 0600 files in `$AXE_SECRETS_DIR/<name>` (`env=VAR` also on later runs). Read them only in commands (`"$(cat "$AXE_SECRETS_DIR/token")"`), never print them. `--git <host>` stores a git credential the node's clones use (the owner's: a bot or task run asks only for its own bot's or task's secrets, from its own bot). `axe form show\|wait <form>`. To test forms (post-deploy or CI checks), never prompt the owner: `axe form ask --no-telegram ...` (no `--bot`), then open the printed link in a browser or `axe form submit` a sealed reply |
@@ -147,9 +148,11 @@ failures. To rename a bot
 and keep everything it has: `axe bot rename OLD NEW --why "..." --owner-ref
 "msg #N"` (an owner decision; refused while it runs). The old name stays
 reserved, and the Telegram bot keeps talking for it without a config change.
-To retire a bot and keep all its data: `axe bot archive NAME` (kills its
-live run, cancels queued wakes, pauses it, its schedules, services and
-Telegram channel, and hides it from `axe bot list`; `--all` shows it);
+To retire a bot and keep all its data: `axe bot archive NAME` (refused while
+it owns open work, which the error lists; `--transfer-to bot:OTHER` gives it
+all to another bot first; kills its live run, cancels queued wakes, pauses
+it, its schedules and Telegram channel, and hides it from `axe bot list`;
+`--all` shows it);
 `axe bot unarchive NAME` turns back on only what archiving turned off.
 To rename a label everywhere (tasks, bots, goals, services, routines,
 subscriptions, rules, and the `OLD/` docs and `label:OLD` attachments at

@@ -5,7 +5,7 @@ const fresh: Setup = {
   steps: [
     { id: "node", state: "done", detail: "node online" },
     { id: "runtime", state: "todo", unlocks: ["run tasks"], detail: "connect Claude or Codex" },
-    { id: "bot", state: "blocked", needs: ["runtime"] },
+    { id: "bot", state: "todo", detail: "create the first bot: `axe bot add cos`" },
     { id: "channel", state: "blocked", needs: ["bot"] },
   ],
   dismissed: [],
@@ -19,7 +19,9 @@ describe("progressive setup", () => {
 
   it("marks goals ready from the steps they need", () => {
     expect(goalReady(fresh, goal("docs"))).toBe(true);
-    expect(goalReady(fresh, goal("service"))).toBe(true);
+    // Work is owned by a bot: every goal that makes work needs one first.
+    expect(goals.filter((g) => g.steps.length).every((g) => g.steps[0] === "bot")).toBe(true);
+    expect(goalReady(fresh, goal("service"))).toBe(false);
     expect(goalReady(fresh, goal("tasks"))).toBe(false);
     const withBot: Setup = {
       ...fresh,

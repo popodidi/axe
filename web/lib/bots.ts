@@ -151,12 +151,15 @@ export type ArchiveChange = {
   schedules: string[];
   services: string[];
   telegram?: string;
+  /** The bot its open work went to (`axe bot archive --transfer-to`). */
+  transfer_to?: string;
 };
 /** One line on what an archive or unarchive did, for the settings card. */
 export function archiveSummary(action: "archive" | "unarchive", c: ArchiveChange) {
   const parts: string[] = [];
   const list = (l: string[]) => l.join(", ");
   if (action === "archive") {
+    if (c.transfer_to) parts.push(`open work given to ${c.transfer_to}`);
     if (c.live_run) parts.push(`live run #${c.live_run} stopped`);
     if (c.wakes) parts.push(`${c.wakes} queued wake${c.wakes === 1 ? "" : "s"} cancelled`);
     if (c.schedules.length) parts.push(`schedules paused: ${list(c.schedules)}`);

@@ -1,6 +1,6 @@
 ---
 title: "Service"
-description: "A long-running or scheduled process the node keeps running, owned by a bot, a person or nobody."
+description: "A long-running or scheduled process the node keeps running, owned by a bot."
 ---
 
 A service is a process the node keeps running: a name, an owner, a shell
@@ -12,12 +12,11 @@ scheduled service instead: the node runs it at each cron time, one run at a
 time.
 
 Service names are unique on the server, so every command takes just the
-name. The owner works as a task's: a [bot](bot.md) (`bot:<name>`), a person
-(`human`) or none. A bot's service runs in the bot's run folder with the
-bot's variables and sealed values, and the bot hears of its failures; any
-other service runs in its own folder, `<run_root>/service-<name>/`. A
-relative `--cwd` is inside that folder; an absolute one is used as is. Each
-service logs to `<log_dir>/services/<name>.log` on the node.
+name. The owner works as a task's: an active [bot](bot.md), `bot:<name>`. A
+service runs in its bot's run folder with the bot's variables and sealed
+values, and the bot hears of its failures. A relative `--cwd` is inside that
+folder; an absolute one is used as is. Each service logs to
+`<log_dir>/services/<name>.log` on the node.
 
 ## When to use it
 
@@ -35,19 +34,20 @@ text.
 | Command | What it does |
 |---|---|
 | `axe service set NAME --command CMD` | Declare (or replace) a service (`--cwd`, `--env K=V`, `--restart always\|on-failure\|never`) |
-| `axe service set NAME --command CMD --owner human` / `--bot B` | Set its owner: `bot:<name>`, a person, or `none`; `--bot B` is `--owner bot:B` |
+| `axe service set NAME --command CMD --owner bot:ops` | Set its owner, an active bot (required from a shell for a new service) |
 | `axe service set NAME --command CMD --cron "*/5 * * * *"` | A scheduled service (`--timezone`, `--timeout`, `--no-catch-up`) |
 | `axe service set NAME --command CMD --tunnel PORT` | A long-running service with a [tunnel](tunnel.md) to `127.0.0.1:PORT`, its address in `AXE_TUNNEL_URL` |
 | `axe service set NAME --command CMD --api-token` | A bot's service that calls the axe API: it gets its own `AXE_TOKEN`, acting as its owner bot |
 | `axe service list` | Each service's state, restarts, uptime or last run, and owner |
-| `axe service list --owner human --kind cron --label web` | Only one owner's (`--bot B`), one kind (`daemon` or `cron`), or those with every label |
+| `axe service list --owner bot:ops --kind cron --label web` | Only one bot's, one kind (`daemon` or `cron`), or those with every label |
 | `axe service set NAME --command CMD --label web` | Label a service (`--unlabel` removes; a redeclare keeps them) |
 | `axe service show NAME` | One service: state, owner, command, working directory, labels |
 | `axe service log NAME` | The tail of its log, read from the node running it |
 | `axe service stop NAME` / `start NAME` / `rm NAME` | Turn it off or on, or delete it |
 
-A new service's owner is `bot:$AXE_BOT` when a bot declares it, else
-`human`; a redeclare keeps the owner unless `--owner` or `--bot` changes it.
+A new service's owner is `bot:$AXE_BOT` when a bot declares it; from
+anywhere else `--owner bot:<name>` is required (`human`, `none` and a bare
+name are refused). A redeclare keeps the owner unless `--owner` changes it.
 A bot cannot redeclare another owner's service by accident: `set` refuses
 unless `--owner` moves it, and only the owner moves a service to another
 owner (a bot or task run gets 403, for another's service or its own).
@@ -97,12 +97,12 @@ as a Telegram-only install): "tunnels are not enabled on this server".
 ## Example
 
 ```sh
-axe service set uptime --bot ops --command 'while true; do curl -fsS https://example.com/health >/dev/null || echo down; sleep 60; done' --restart always
-axe service list --bot ops
+axe service set uptime --owner bot:ops --command 'while true; do curl -fsS https://example.com/health >/dev/null || echo down; sleep 60; done' --restart always
+axe service list --owner bot:ops
 axe service log uptime
-axe service set board --bot ops --command 'python3 -m http.server 8000' --tunnel 8000
-axe service set demo --bot ops --command 'python3 -m http.server 8001' --tunnel 8001 --public
-axe service set backup --owner human --command './backup.sh' --cron "0 3 * * *" --cwd data
+axe service set board --owner bot:ops --command 'python3 -m http.server 8000' --tunnel 8000
+axe service set demo --owner bot:ops --command 'python3 -m http.server 8001' --tunnel 8001 --public
+axe service set backup --owner bot:ops --command './backup.sh' --cron "0 3 * * *" --cwd data
 ```
 
 More: [Routines, bots and goals](../concepts/routines-bots-goals.md) (the
