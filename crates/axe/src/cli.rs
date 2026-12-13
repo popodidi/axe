@@ -2539,7 +2539,10 @@ fn run_form(c: &Client, command: FormCmd) -> Result<()> {
 #[derive(Subcommand, Clone)]
 enum RuleCmd {
     /// Add a rule, e.g. `--match workload=prod-bug --use claude-code:opus:high
-    /// --use codex::high`, or `--default --use claude-code`
+    /// --use codex::high`, or `--default --use claude-code`. From a bot (or
+    /// its task run) the rule is the bot's own: its match must include
+    /// `owner=bot:<itself>` (plus label, workload or repo), and each `--use`
+    /// needs a runtime that exists and is enabled
     Add {
         /// KEY=VALUE, repeatable; keys: workload, repo, goal, label, bot (a
         /// bot's runs), owner
@@ -2568,7 +2571,7 @@ enum RuleCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Remove a rule
+    /// Remove a rule (a bot: only its own; the owner: any)
     Rm { id: i64 },
     /// The runtime config a task or bot resolves to (default -> label
     /// rule -> bot -> use layer -> task pin), before runtime health
@@ -2645,7 +2648,9 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
                 if let Some(u) = &layers.uses {
                     println!("  use layer: {}", u.key());
                 }
-                let rule = layers.rule.as_ref().map_or("no rule".into(), |r| r.key());
+                let rule = layers.rule.as_ref().map_or("no rule".into(), |r| {
+                    format!("{} owned by {}", r.key(), r.owner_name())
+                });
                 println!("  rule: {rule}");
                 println!("  use: {}", uses.join(", "));
                 if let Some(r) = cfg["runtime"].as_str() {
@@ -2691,15 +2696,16 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
     Ok(())
 }
 
-/// `#<id> priority <p> match <match> use <a>, <b>`.
+/// `#<id> priority <p> match <match> use <a>, <b> owner <owner|bot:x>`.
 fn format_rule(r: &crate::rule::Rule) -> String {
     let uses: Vec<String> = r.uses.iter().map(ToString::to_string).collect();
     format!(
-        "#{} priority {} match {} use {}",
+        "#{} priority {} match {} use {} owner {}",
         r.id,
         r.priority,
         r.matcher,
-        uses.join(", ")
+        uses.join(", "),
+        r.owner_name()
     )
 }
 

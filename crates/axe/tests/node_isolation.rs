@@ -25,7 +25,7 @@
 //! Rollout step 4, security config (§3.5; task 3317):
 //!
 //! - Test 5: a bot or task run credential gets 403 on runtimes, admission,
-//!   rules and routing, the repo registry, setup, tokens, its own or another
+//!   rules beyond its own work (task 3422), the repo registry, setup, tokens, its own or another
 //!   bot's runtime, repos, labels and channels, and forms beyond its own bot
 //!   or task (it still reads that config and edits its own identity).
 //! - Test 7 (opt-in service token): a service gets no API token unless it
@@ -1000,12 +1000,12 @@ fn bots_and_task_runs_cannot_change_security_config() {
         ("DELETE", "/api/runtimes/claude-1", json!({})),
         ("POST", "/api/admission/hold", json!({"for": "10m"})),
         ("DELETE", "/api/admission/hold", json!({})),
+        // A rule for anything but its own work (task 3422: bot_rules.rs).
         (
             "POST",
             "/api/rules",
-            json!({"match": {"label": "a"}, "use": ["codex"]}),
+            json!({"rule": {"match": {"label": "a"}, "use": [{"harness": "codex"}]}}),
         ),
-        ("POST", "/api/rules/1/remove", json!({})),
         (
             "PUT",
             "/api/repos/axe",

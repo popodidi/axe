@@ -4,6 +4,13 @@
 //! the most specific matching rule wins, then the higher priority, then the
 //! newer rule; the node walks its `use` list for the first harness it can
 //! run (`dispatch.rs`). Every edit is a row in `rule_events`.
+//!
+//! A rule has an owner (`rules.owner`): none is the human owner's (every
+//! rule from before v49, and any the owner adds); `bot:<name>` is a rule a
+//! bot added for its own work ([`check_bot_rule`]). A bot adds and removes
+//! only its own; the owner removes any. Ownership changes nothing in
+//! selection: a bot rule competes with the owner's by specificity, then
+//! priority, then age, like any other.
 use crate::db::{self, Actor};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
@@ -17,12 +24,58 @@ use std::str::FromStr;
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS rules (
  id INTEGER PRIMARY KEY, matcher TEXT NOT NULL, uses TEXT NOT NULL,
- priority INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+ priority INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, owner TEXT
 );
 CREATE TABLE IF NOT EXISTS rule_events (
  id INTEGER PRIMARY KEY, rule_id INTEGER, at TEXT NOT NULL, actor TEXT NOT NULL,
  session TEXT, kind TEXT NOT NULL, body TEXT NOT NULL
 );";
+
+/// v49: `rules.owner` (nullable: every existing rule stays the human
+/// owner's), so a v49 database lowered to 48 still opens with that binary
+/// (which inserts no owner: its rules are the owner's).
+pub(crate) fn migrate_owner(tx: &Transaction) -> Result<()> {
+    let has: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('rules') WHERE name='owner')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        tx.execute_batch("ALTER TABLE rules ADD COLUMN owner TEXT")?;
+    }
+    Ok(())
+}
+
+/// The match keys a bot's own rule may set besides `owner=bot:<itself>`.
+pub const BOT_RULE_KEYS: [&str; 3] = ["label", "workload", "repo"];
+
+/// Why bot `owner` (`bot:<name>`) may not hold rule `r`: its match must
+/// name `owner=<owner>` and may add only [`BOT_RULE_KEYS`] (so a bot rule
+/// never reaches another principal's work, a bot's own runs, or every
+/// task as the default rule does). `None`: it may.
+pub fn check_bot_rule(owner: &str, r: &NewRule) -> Option<String> {
+    let m = &r.matcher;
+    if m.owner.as_deref() != Some(owner) {
+        return Some(format!(
+            "a bot's rule must match its own work: add --match owner={owner} (got match {})",
+            m
+        ));
+    }
+    let other: Vec<&str> = m
+        .keys()
+        .iter()
+        .filter(|(k, v)| v.is_some() && *k != "owner" && !BOT_RULE_KEYS.contains(k))
+        .map(|(k, _)| *k)
+        .collect();
+    if !other.is_empty() {
+        return Some(format!(
+            "a bot's rule matches owner={owner} plus only {}: not {}",
+            BOT_RULE_KEYS.join(", "),
+            other.join(", ")
+        ));
+    }
+    None
+}
 
 /// What a rule matches. Every set key must hold; none set is the default rule.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -381,12 +434,21 @@ pub struct Rule {
     pub uses: Vec<Use>,
     pub priority: i64,
     pub created_at: String,
+    /// The bot whose rule it is (`bot:<name>`); none: the human owner's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 impl Rule {
     /// Names the rule on runs and in notes: `rule:<id> (<match>)`.
     pub fn key(&self) -> String {
         format!("rule:{} ({})", self.id, self.matcher)
+    }
+
+    /// Whose rule it is, as `axe rule list` shows it: `bot:<name>`, or
+    /// `owner`.
+    pub fn owner_name(&self) -> &str {
+        self.owner.as_deref().unwrap_or("owner")
     }
 }
 
@@ -424,13 +486,14 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Rule> {
         uses: parse(2, r.get(2)?)?,
         priority: r.get(3)?,
         created_at: r.get(4)?,
+        owner: r.get(5)?,
     })
 }
 
 /// Rules in the order they win: most specific first, then priority, then newest.
 pub fn list(conn: &Connection) -> Result<Vec<Rule>> {
     let mut rules: Vec<Rule> = conn
-        .prepare("SELECT id, matcher, uses, priority, created_at FROM rules")?
+        .prepare("SELECT id, matcher, uses, priority, created_at, owner FROM rules")?
         .query_map([], row)?
         .collect::<rusqlite::Result<_>>()?;
     rules.sort_by_key(|r| std::cmp::Reverse((r.matcher.specificity(), r.priority, r.id)));
@@ -439,7 +502,7 @@ pub fn list(conn: &Connection) -> Result<Vec<Rule>> {
 
 pub fn get(conn: &Connection, id: i64) -> Result<Rule> {
     conn.query_row(
-        "SELECT id, matcher, uses, priority, created_at FROM rules WHERE id=?1",
+        "SELECT id, matcher, uses, priority, created_at, owner FROM rules WHERE id=?1",
         [id],
         row,
     )
@@ -468,19 +531,41 @@ pub(crate) fn audit(
     Ok(())
 }
 
-fn insert(conn: &Connection, actor: &Actor, r: &NewRule, kind: &str) -> Result<i64> {
+fn insert(
+    conn: &Connection,
+    actor: &Actor,
+    r: &NewRule,
+    owner: Option<&str>,
+    kind: &str,
+) -> Result<i64> {
     let r = &r.checked()?;
+    if let Some(o) = owner {
+        if !o.starts_with("bot:") {
+            return Err(db::Forbidden(format!(
+                "rule owner {o:?}: a rule is the owner's or a bot's (bot:<name>)"
+            ))
+            .into());
+        }
+        if let Some(why) = check_bot_rule(o, r) {
+            return Err(db::Forbidden(why).into());
+        }
+    }
     conn.execute(
-        "INSERT INTO rules(matcher,uses,priority,created_at) VALUES (?1,?2,?3,?4)",
+        "INSERT INTO rules(matcher,uses,priority,created_at,owner) VALUES (?1,?2,?3,?4,?5)",
         params![
             serde_json::to_string(&r.matcher)?,
             serde_json::to_string(&r.uses)?,
             r.priority,
-            db::now()
+            db::now(),
+            owner
         ],
     )?;
     let id = conn.last_insert_rowid();
-    audit(conn, Some(id), actor, kind, &serde_json::to_value(r)?)?;
+    let mut body = serde_json::to_value(r)?;
+    if let Some(o) = owner {
+        body["owner"] = json!(o);
+    }
+    audit(conn, Some(id), actor, kind, &body)?;
     Ok(id)
 }
 
@@ -493,6 +578,11 @@ pub(crate) fn rename_bot(tx: &Transaction, actor: &Actor, old: &str, new: &str) 
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let (old_owner, new_owner) = (format!("bot:{old}"), format!("bot:{new}"));
+    // Whose rule it is moves with the bot (its match, below, too).
+    tx.execute(
+        "UPDATE rules SET owner=?2 WHERE owner=?1",
+        params![old_owner, new_owner],
+    )?;
     let mut n = 0;
     for (id, matcher) in rows {
         let Ok(mut m) = serde_json::from_str::<Match>(&matcher) else {
@@ -526,10 +616,21 @@ pub(crate) fn rename_bot(tx: &Transaction, actor: &Actor, old: &str, new: &str) 
     Ok(n)
 }
 
-/// Adds a rule and logs an `added` event.
+/// Adds the owner's rule and logs an `added` event.
 pub fn add(conn: &mut Connection, actor: &Actor, r: &NewRule) -> Result<Rule> {
+    add_owned(conn, actor, r, None)
+}
+
+/// Adds a rule owned by `owner` (`bot:<name>`, which must pass
+/// [`check_bot_rule`]; `None`: the owner's) and logs an `added` event.
+pub fn add_owned(
+    conn: &mut Connection,
+    actor: &Actor,
+    r: &NewRule,
+    owner: Option<&str>,
+) -> Result<Rule> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let id = insert(&tx, actor, r, "added")?;
+    let id = insert(&tx, actor, r, owner, "added")?;
     let rule = get(&tx, id)?;
     tx.commit()?;
     Ok(rule)
@@ -537,8 +638,28 @@ pub fn add(conn: &mut Connection, actor: &Actor, r: &NewRule) -> Result<Rule> {
 
 /// Removes a rule and logs a `removed` event holding what it was.
 pub fn remove(conn: &mut Connection, actor: &Actor, id: i64) -> Result<Rule> {
+    remove_owned(conn, actor, id, None)
+}
+
+/// [`remove`] by bot `by` (`bot:<name>`): only a rule it owns. `None`: the
+/// owner, who removes any rule.
+pub fn remove_owned(
+    conn: &mut Connection,
+    actor: &Actor,
+    id: i64,
+    by: Option<&str>,
+) -> Result<Rule> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let old = get(&tx, id)?;
+    if let Some(by) = by {
+        if old.owner.as_deref() != Some(by) {
+            return Err(db::Forbidden(format!(
+                "{by} may not remove rule {id}: it is {}'s (a bot removes only its own rules)",
+                old.owner_name()
+            ))
+            .into());
+        }
+    }
     tx.execute("DELETE FROM rules WHERE id=?1", [id])?;
     audit(
         &tx,
@@ -596,7 +717,7 @@ pub fn import(conn: &Connection, actor: &Actor, rules: &[NewRule], source: &str)
     let mut ids = Vec::new();
     if !present {
         for r in rules {
-            ids.push(insert(conn, actor, r, "imported")?);
+            ids.push(insert(conn, actor, r, None, "imported")?);
         }
     }
     let body = json!({
@@ -655,6 +776,7 @@ mod tests {
             uses: uses.iter().map(|u| u.parse().unwrap()).collect(),
             priority,
             created_at: String::new(),
+            owner: None,
         }
     }
 

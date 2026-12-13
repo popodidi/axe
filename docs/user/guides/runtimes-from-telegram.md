@@ -81,12 +81,15 @@ beside them.
 **Routing, view only.** *Routing →* shows, in one read-only message, what
 each bot runs on (primary → backup, the model and effort of its `bot=` rule,
 and live: on its backup or waiting), what tasks run on per label (the
-default rule and each `label=` rule, as their ordered `use` lists; other
-rules are counted), and what would wait if a working runtime ran out
+default rule and each `label=` rule, as their ordered `use` lists; the
+rules bots added for their own work, each with its owner (`#7 bot:axe-os
+label=writing,owner=bot:axe-os · ...`); other rules are counted), and what would wait if a working runtime ran out
 (`routing::Routing`, `runtime_views::routing_text`). Its buttons are *←
 Runtimes* and *Done*. To change routing, tell the bot in free text ("give tn-cos Codex
-1 as backup"): it runs `axe bot set` or `axe rule add` / `axe rule rm` and
-replies with the result (the bot protocol's "Routing (free text)",
+1 as backup"): for its own work it adds or removes its own rule (`axe rule
+add --match owner=bot:<itself> ...`); anything else it maps to the
+`axe bot set` or `axe rule add` / `axe rule rm` calls the owner runs, and
+replies with them (the bot protocol's "Routing (free text)",
 `crates/axe-core/src/bot_protocol.md`). Older `/runtimes` messages' Primary
 and Backup buttons only answer that they are retired.
 

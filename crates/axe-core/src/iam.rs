@@ -106,8 +106,9 @@ pub const PERMS: &[&str] = &[
 /// config (store doc harvis/docs/decisions/axe-principal-isolation.md §2,
 /// §3.5): the IAM, node and owner-identity routes, login links (an owner
 /// link is an owner session), backups (the whole database), runtimes,
-/// admission, rules and routing, the repo registry and setup are the
-/// human's; bots read them (`stats.read`). `bot.self` reaches only the
+/// admission, the repo registry and setup are the human's; bots read them
+/// (`stats.read`). `rule.rw` reaches only a bot's own rules: the server's
+/// owned-work gate refuses any other (task 3422). `bot.self` reaches only the
 /// bot's own resources ([`effective_perm`]): no `bot.reach` or
 /// `bot.control` on any other bot: reach comes from a binding on each bot
 /// (`bot add` grants [`LOCAL_BOTS`] one).
@@ -122,6 +123,7 @@ const BOT_PERMS: &[&str] = &[
     "service.manage",
     "goal.rw",
     "routine.rw",
+    "rule.rw",
     "form.rw",
     "ask.rw",
     "tunnel.rw",
@@ -1315,14 +1317,14 @@ mod tests {
         }
         assert!(!BOT_PERMS.iter().any(|p| p.starts_with("dispatcher.")));
         // Security config is the human's (store doc
-        // harvis/docs/decisions/axe-principal-isolation.md §3.5).
+        // harvis/docs/decisions/axe-principal-isolation.md §3.5); a bot's
+        // `rule.rw` is for its own rules only (the owned-work gate).
         for p in [
             "login_link.create",
             "node.manage",
             "backup",
             "runtime.manage",
             "admission.manage",
-            "rule.rw",
             "repo.rw",
             "setup.rw",
             "owner.identity",

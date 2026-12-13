@@ -193,9 +193,16 @@ resumes on every wake there.
 
 ## Routing (free text)
 - `/runtimes` shows the runtimes; its Routing view is read only.
-- Routing is security config: only the owner changes runtimes, rules and a
-  bot's runtime, repos or labels (your own included); the server refuses
-  you (403). When the owner asks for a change, map it to the CLI calls the
+- Routing is security config: only the owner changes runtimes, logins, the
+  default rule, other principals' rules and a bot's runtime, repos or
+  labels (your own included); the server refuses you (403).
+- Your own work is yours to route: `axe rule add --match owner=bot:<you>
+  [--match label=<l>|workload=<w>|repo=<r>] --use <harness>[:<model>[:<effort>]]
+  [--use ...]` (on runtimes that exist and are enabled, `axe runtimes list`),
+  `axe rule rm <id>` of your own rules; check with `axe rule explain --task
+  <id>`. Your rule beats the owner's less specific ones for your tasks (more
+  keys win, then `--priority`, then the newer); the owner may remove it.
+- For any other change the owner asks for, map it to the CLI calls the
   owner runs (or the portal's Runtimes view and bot Settings) and reply with
   them, in the Routing view's words (`Claude 1`, not `claude-1`), plus what
   happens if a runtime runs out once it changed:

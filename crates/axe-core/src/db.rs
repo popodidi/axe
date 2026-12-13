@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 48;
+const SCHEMA_VERSION: i64 = 49;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -502,6 +502,8 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
         rebuild(tx, SCHEMA, "dispatcher")?;
     }
     crate::node_bind::migrate_nodes(tx)?;
+    // v49: rule owners (additive).
+    crate::rule::migrate_owner(tx)?;
     Ok(())
 }
 
@@ -656,7 +658,8 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// still opens with that binary (which treats every tunnel as private).
 /// v48 only adds `chat_messages.client` (default empty,
 /// `messaging::migrate`), so a v48 database lowered to 47 still opens with
-/// that binary.
+/// that binary. v49 only adds the nullable `rules.owner`
+/// (`rule::migrate_owner`), so a v49 database lowered to 48 does too.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;

@@ -121,7 +121,10 @@ bot), work, or security (credentials, nodes, routing, a bot's channels,
 bot creation). A bot or task run credential changes only its own work
 (`work_denial`): a task, goal, routine, service or tunnel whose owner is
 itself (a task run: its task's owner), or another bot's with `bot.control`
-on `bot:<name>`. Creating work for another owner (a task, goal or routine
+on `bot:<name>`. Selection rules are owned work too: a rule's `owner` is
+`bot:<name>` or absent (the human owner's); a bot adds one only for its own
+work (match `owner=bot:<itself>` plus `label`, `workload` or `repo`, on
+runtimes the node reports enabled) and removes only its own. Creating work for another owner (a task, goal or routine
 `owner`, a service under `/api/bots/<other>/services`, a tunnel for
 `bot:<other>` or `task:<N>`), moving one's own to it, and every write on
 another's (task notes, artifacts, edits, waits, escalations, aborts;
@@ -139,9 +142,11 @@ records an `iam_events` row of kind `deny` (target, owner, route);
 
 Security config is the human's: a bot or task run credential reads it but
 gets 403 on every change. `roles/bot.default` holds no `runtime.manage`,
-`admission.manage`, `rule.rw`, `repo.rw` or `setup.rw`, so `axe runtimes
-add|login|install|upgrade|rm`, `axe admission hold|release`, `axe rule
-add|rm`, `axe repo set|rm` and the setup dismissals are refused; their
+`admission.manage`, `repo.rw` or `setup.rw`, so `axe runtimes
+add|login|install|upgrade|rm`, `axe admission hold|release`, `axe repo
+set|rm` and the setup dismissals are refused. It holds `rule.rw` for its
+own rules only: `POST /api/rules` and `/api/rules/<id>/remove` are owned
+work (below), and `axe rule add|rm` of any other rule is refused; their
 reads (`GET /api/runtimes`, `/api/admission`, `/api/rules`, `/api/routing`,
 `/api/runtime-config`, `/api/repos`, `/api/setup`) need only `stats.read`.
 On top of the route table (`security_denial` in

@@ -675,6 +675,11 @@ pub enum Work<'a> {
     },
     Tunnel(&'a str),
     NewTunnel,
+    /// A selection rule by id (`rules.owner`: a bot's, or the human's).
+    Rule(&'a str),
+    /// A new selection rule: a bot adds only one for its own work
+    /// (`rule::check_bot_rule`).
+    NewRule,
     /// A bot's own configuration, notes, board, schedules, subscriptions
     /// and wakes: [`route_perm`]'s `bot:<name>` resource is its owner check
     /// (`bot.self`, which on another bot needs `bot.control`).
@@ -702,6 +707,8 @@ pub fn work_of<'a>(method: &str, path: &[&'a str]) -> Option<Work<'a>> {
         },
         ["api", "tunnels"] => Work::NewTunnel,
         ["api", "tunnels", id, ..] => Work::Tunnel(id),
+        ["api", "rules"] => Work::NewRule,
+        ["api", "rules", id, "remove"] => Work::Rule(id),
         ["api", "bots", _, "access" | "channels" | "wakes", ..] => return None,
         ["api", "bots", _, ..] | ["api", "bot-wakes", ..] | ["api", "bot-runs", ..] => Work::Bot,
         _ => return None,
@@ -982,6 +989,45 @@ pub(super) fn work_denial(
             Some(o) => give(tunnel_owner(conn, &o)?, "open a tunnel")?,
             None => None,
         },
+        Work::NewRule => {
+            // Only a rule for the caller's own work; the runtimes it uses
+            // are checked where the node's report is (server.rs).
+            let Some(o) = me.filter(|m| m.starts_with("bot:")) else {
+                return Ok(Some(NotYours {
+                    owner: "human".into(),
+                    target: "rules".into(),
+                    why: format!(
+                        "{who} may not add a rule: it acts for no bot, and every other rule \
+                         is the owner's; {}",
+                        ask_hint("the owner")
+                    ),
+                }));
+            };
+            let rule = body
+                .get("rule")
+                .cloned()
+                .and_then(|r| serde_json::from_value::<axe_core::rule::NewRule>(r).ok());
+            rule.and_then(|r| axe_core::rule::check_bot_rule(&o, &r))
+                .map(|why| NotYours {
+                    owner: "human".into(),
+                    target: "rules".into(),
+                    why: format!(
+                        "{who} may not add this rule: {why}; a rule of any other shape \
+                         (the default, bot=, goal=, another owner) is the owner's: ask the owner"
+                    ),
+                })
+        }
+        Work::Rule(id) => {
+            let Ok(n) = id.parse::<i64>() else {
+                return Ok(None);
+            };
+            let Ok(r) = axe_core::rule::get(conn, n) else {
+                return Ok(None);
+            };
+            let owner = r.owner.unwrap_or_else(|| "human".into());
+            (!may(&owner)?)
+                .then(|| refuse(owner, format!("rule {n}"), format!("{action} rule {n}")))
+        }
         Work::Tunnel(id) => {
             let Ok(t) = axe_core::tunnel::get(conn, id) else {
                 return Ok(None);

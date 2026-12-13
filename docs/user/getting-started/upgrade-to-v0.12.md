@@ -23,7 +23,7 @@ user that runs axe.
 
 | Change | Who must act |
 |---|---|
-| Schema v38 becomes v48, in place, one way: v0.11.0 refuses the upgraded database (`database schema 48 is newer than supported 38`) | Everyone: back up first |
+| Schema v38 becomes v49, in place, one way: v0.11.0 refuses the upgraded database (`database schema 49 is newer than supported 38`) | Everyone: back up first |
 | No instance token: the server ignores `~/.config/axe/token` and `$AXE_TOKEN_FILE`. Its first credential is the ops token (`ops.token` beside the database), which can only mint login links | Every `axe server` + `axe node` install |
 | The CLI needs an owner API key, each node its own node key; a node refuses to run on the owner key | Same |
 | `--owner bot:<name>` is required from a shell on `axe task add`, `axe routine add`, `axe service set`, `axe goal add` and `axe tunnel add`; the `--bot` flag of `axe service set` is gone | Scripts and habits that create work |

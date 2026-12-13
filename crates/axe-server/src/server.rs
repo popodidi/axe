@@ -610,6 +610,57 @@ fn with_spend(st: &State, view: &mut serde_json::Value) {
     }
 }
 
+/// Whether bot `owner`'s rule may use `rule`'s entries: each needs a
+/// runtime in the node's last report that serves it (its harness, and the
+/// provider login a `provider/model` entry names), is no pending add and is
+/// not disabled. Runtimes and their logins stay the owner's: a bot routes
+/// its work only onto what exists (task 3422). 403 otherwise.
+fn bot_rule_runtimes_ok(st: &State, owner: &str, rule: &crate::rule::NewRule) -> Result<()> {
+    let view = crate::runtime::view(&st.admission());
+    let list = view["runtimes"].as_array().cloned().unwrap_or_default();
+    let usable = |r: &serde_json::Value| r["pending"] != true && r["state"] != "disabled";
+    for u in &rule.uses {
+        let fits = |r: &serde_json::Value| {
+            let providers: Vec<&str> = r["providers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p["id"].as_str())
+                .collect();
+            u.fits(r["harness"].as_str().unwrap_or_default(), &providers)
+        };
+        if list.iter().any(|r| fits(r) && usable(r)) {
+            continue;
+        }
+        let why = match list.iter().find(|r| fits(r)) {
+            Some(r) => format!(
+                "runtime {} for {u} is {}",
+                r["name"].as_str().unwrap_or("?"),
+                if r["pending"] == true {
+                    "still being added"
+                } else {
+                    "disabled"
+                }
+            ),
+            None if view["report_age_seconds"].is_null() => format!(
+                "no node has reported its runtimes since the server started, so no runtime \
+                 is known for {u}"
+            ),
+            None => format!("no runtime of the node serves {u}"),
+        };
+        return Err(HttpError(
+            403,
+            format!(
+                "{owner} may not add this rule: {why}; a bot's rule uses only runtimes that \
+                 exist and are enabled (`axe runtimes list`), and adding or enabling one is \
+                 the owner's: ask the owner"
+            ),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// A bot may run on `name`: a runtime the node reports, or an `[agents.*]`
 /// entry the server config can check ([`Config::validate_bot_agent`]). The
 /// server never reads the node's registry files: without a node report it
@@ -3424,12 +3475,22 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 who: Who,
             }
             let b: Add = req.json()?;
-            let rule = crate::rule::add(&mut st.conn(), &b.who.actor(), &b.rule)?;
+            // A bot's (or its task run's) rule is its own: for its own
+            // work, on runtimes the node already runs (owned-work gate,
+            // `access::work_denial`; `rule::check_bot_rule` again in core).
+            let owner = access::own_work_owner(st, req);
+            if let Some(o) = &owner {
+                bot_rule_runtimes_ok(st, o, &b.rule.checked()?)?;
+            }
+            let rule =
+                crate::rule::add_owned(&mut st.conn(), &b.who.actor(), &b.rule, owner.as_deref())?;
             ok(200, &rule)
         }
         ("POST", ["api", "rules", id, "remove"]) => {
             let b: Who = req.json()?;
-            let rule = crate::rule::remove(&mut st.conn(), &b.actor(), task_id(id)?)?;
+            let by = access::own_work_owner(st, req);
+            let rule =
+                crate::rule::remove_owned(&mut st.conn(), &b.actor(), task_id(id)?, by.as_deref())?;
             ok(200, &rule)
         }
         ("GET", ["api", "repos"]) => ok(200, &crate::repo::list(&st.conn())?),

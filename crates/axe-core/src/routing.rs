@@ -192,6 +192,18 @@ pub struct TaskRoute {
     pub uses: Vec<Use>,
 }
 
+/// A rule a bot owns (`rules.owner`), for its own work: shown with its
+/// owner, read only.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BotRule {
+    pub id: i64,
+    /// `bot:<name>`.
+    pub owner: String,
+    /// Its match as `axe rule list` writes it (`owner=bot:x,label=writing`).
+    pub matcher: String,
+    pub uses: Vec<Use>,
+}
+
 /// What [`Routing::build`] reads, ready for the screens.
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct Routing {
@@ -200,8 +212,10 @@ pub struct Routing {
     pub bots: Vec<BotRoute>,
     /// The default route first, then one per label.
     pub tasks: Vec<TaskRoute>,
-    /// Rules of any other shape (repo, workload, goal, owner, several
-    /// keys): counted, not shown.
+    /// Rules bots added for their own work, most specific first.
+    pub bot_rules: Vec<BotRule>,
+    /// The owner's rules of any other shape (repo, workload, goal, owner,
+    /// several keys): counted, not shown.
     pub other_rules: usize,
     /// The node manages its runtimes (runtimes can be added and removed).
     pub managed: bool,
@@ -276,9 +290,14 @@ impl Routing {
                 .filter(|r| keep(r))
                 .max_by_key(|r| (r.priority, r.id))
         };
-        let only_label = |r: &Rule| r.matcher.specificity() == 1 && r.matcher.label.is_some();
-        let only_bot = |r: &Rule| r.matcher.specificity() == 1 && r.matcher.bot.is_some();
-        let default = |r: &Rule| r.matcher.specificity() == 0;
+        // A bot's rule always names `owner=` (`rule::check_bot_rule`), so
+        // these shapes are the owner's; bot rules are listed on their own.
+        let ours = |r: &Rule| r.owner.is_none();
+        let only_label =
+            |r: &Rule| ours(r) && r.matcher.specificity() == 1 && r.matcher.label.is_some();
+        let only_bot =
+            |r: &Rule| ours(r) && r.matcher.specificity() == 1 && r.matcher.bot.is_some();
+        let default = |r: &Rule| ours(r) && r.matcher.specificity() == 0;
         let mut tasks = vec![TaskRoute {
             label: None,
             uses: winner(&default).map_or_else(
@@ -311,8 +330,19 @@ impl Routing {
         }
         let other_rules = rules
             .iter()
-            .filter(|r| !default(r) && !only_label(r) && !only_bot(r))
+            .filter(|r| ours(r) && !default(r) && !only_label(r) && !only_bot(r))
             .count();
+        let bot_rules = rules
+            .iter()
+            .filter_map(|r| {
+                Some(BotRule {
+                    id: r.id,
+                    owner: r.owner.clone()?,
+                    matcher: r.matcher.to_string(),
+                    uses: r.uses.clone(),
+                })
+            })
+            .collect();
         let bots = bots
             .iter()
             .map(|b| BotRoute {
@@ -334,6 +364,7 @@ impl Routing {
             accounts,
             bots,
             tasks,
+            bot_rules,
             other_rules,
             managed: view["managed"] == true,
             not_installed: view["not_installed"]
@@ -526,6 +557,7 @@ mod tests {
             uses: uses.split(' ').map(|u| u.parse().unwrap()).collect(),
             priority: 0,
             created_at: String::new(),
+            owner: None,
         }
     }
 
@@ -582,6 +614,34 @@ mod tests {
         // No rule at all: tasks run on the default harness.
         let r = Routing::build(&view(&[]), &[], &[]);
         assert_eq!(r.tasks[0].uses[0].harness, "claude-code");
+    }
+
+    /// A bot's own rule (task 3422) is listed with its owner, apart from
+    /// the owner's routes and the count of other shapes.
+    #[test]
+    fn bot_rules_are_listed_with_their_owner() {
+        let mut mine = rule(
+            7,
+            &["owner=bot:axe-os", "label=writing"],
+            "antigravity:gemini-4-neon-medium claude-code",
+        );
+        mine.owner = Some("bot:axe-os".into());
+        let rules = [rule(1, &[], "claude-code"), mine];
+        let r = Routing::build(&view(&[("claude-1", "claude", "ok")]), &[], &rules);
+        assert_eq!(r.other_rules, 0);
+        assert_eq!(r.tasks.len(), 1);
+        assert_eq!(r.bot_rules.len(), 1);
+        assert_eq!(r.bot_rules[0].owner, "bot:axe-os");
+        assert_eq!(r.bot_rules[0].matcher, "label=writing,owner=bot:axe-os");
+        let text = crate::runtime_views::routing_text(
+            &r,
+            None,
+            &crate::runtime_views::Clock::new("UTC", 0),
+        );
+        assert!(
+            text.contains("#7 bot:axe-os   label=writing,owner=bot:axe-os · Antigravity"),
+            "{text}"
+        );
     }
 
     #[test]
