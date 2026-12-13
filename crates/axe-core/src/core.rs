@@ -81,6 +81,12 @@ pub trait Axe: Send + Sync + 'static {
     fn runtimes(&self) -> Value {
         Value::Null
     }
+    /// Whether the node is draining for a restart or upgrade, by its last
+    /// admission report (kept until the restarted node reports); never
+    /// outside a server.
+    fn node_restarting(&self) -> bool {
+        false
+    }
     /// Takes a channel's sealed form reply and delivers it to the node
     /// (`form.rs`); returns the form after the attempt.
     fn form_submit(&self, _sealed: &str) -> Result<crate::form::Form> {

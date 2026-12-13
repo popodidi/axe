@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use axe::bot::{self, NewMessage};
 use axe::db;
-use axe::telegram::{QUEUED_WORD, READ_DONE, SPINNER, THINKING_WORDS};
+use axe::telegram::{QUEUED_WORD, READ_DONE, RESTART_WORD, SPINNER, THINKING_WORDS};
 use common::{Server, Worker, TOKEN};
 use serde_json::{json, Value};
 
@@ -1047,6 +1047,35 @@ fn tg_send_refs_fall_back_to_links() {
     assert_eq!(text, format!("See these\n\n{}", all.join("\n")));
 }
 
+/// A `\n` escape in argument text is a line break (agents write it inside
+/// single quotes, where the shell keeps it literal); `\\n` stays a literal
+/// `\n`, in a send and an edit, and `--file` text is sent as is.
+#[test]
+fn escaped_newlines_in_argument_text_are_line_breaks() {
+    let rig = Rig::new();
+    rig.tg_ok(&[
+        "send",
+        "--chat",
+        &OWNER.to_string(),
+        r"Done:\n- one\n- two, see C:\\new",
+    ]);
+    rig.tg_ok(&["set", "1", r"Edited\nnow"]);
+    let file = rig.dir.path().join("reply.md");
+    std::fs::write(&file, r"keep \n as typed").unwrap();
+    rig.tg_ok(&[
+        "send",
+        "--chat",
+        &OWNER.to_string(),
+        "--file",
+        file.to_str().unwrap(),
+    ]);
+    let sent = rig.sent_to(OWNER);
+    assert_eq!(sent[0]["text"], "Done:\n- one\n- two, see C:\\new");
+    assert_eq!(sent[1]["text"], r"keep \n as typed");
+    let edit = rig.stub.calls("editMessageText").pop().unwrap();
+    assert_eq!(edit.params["text"], "Edited\nnow");
+}
+
 #[test]
 fn presses_on_html_and_unknown_messages_mark_the_selection() {
     let rig = Rig::new();
@@ -1155,7 +1184,9 @@ fn is_status(p: &Value) -> bool {
         .unwrap_or(first);
     p["disable_notification"] == true
         && p["parse_mode"] == "HTML"
-        && (THINKING_WORDS.contains(&word) || word == QUEUED_WORD || word.starts_with("Read"))
+        && (THINKING_WORDS.contains(&word)
+            || [QUEUED_WORD, RESTART_WORD].contains(&word)
+            || word.starts_with("Read"))
 }
 
 /// The status line's messages so far: the Telegram id of each one sent.
@@ -1223,6 +1254,52 @@ fn assert_no_drafts(rig: &Rig) {
 /// Ends `run` (exit 0).
 fn end_run(conn: &rusqlite::Connection, run: i64) {
     bot::finish(conn, run, Some(0), "exit", None, None, axe::remote::epoch()).unwrap();
+}
+
+/// While the node drains for a restart, an owner message no run holds says
+/// so on the status line (not a thinking word, axe-os msg #7939): with no
+/// run, and as a follow-up to a live run; a run that takes it thinks again.
+#[test]
+fn thinking_line_says_the_node_is_restarting_while_it_drains() {
+    let rig = Rig::new();
+    let g = post(
+        &rig,
+        "/api/dispatcher/register",
+        json!({"id":"d1","generation":""}),
+    );
+    let g = g["generation"].as_str().unwrap().to_string();
+    let report = |draining: bool| {
+        post(
+            &rig,
+            "/api/dispatcher/admission",
+            json!({"id":"d1","generation":g,"admission":{"draining":draining}}),
+        )
+    };
+    report(true);
+    rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
+    rig.stub.wait_confirmed(30);
+    wait_for("restarting", 20, || lines(&rig) == [RESTART_WORD]);
+    // The node is back and a run takes the message: the usual words.
+    report(false);
+    let (conn, run) = start_run(&rig);
+    wait_for("thinking", 20, || {
+        lines(&rig)
+            .last()
+            .is_some_and(|l| THINKING_WORDS.contains(&l.as_str()))
+    });
+    // A follow-up while that run is live and the node drains again.
+    report(true);
+    rig.stub.push(text_msg(31, 51, OWNER, OWNER, "and this"));
+    rig.stub.wait_confirmed(31);
+    wait_for("restarting again", 20, || {
+        lines(&rig).last().map(String::as_str) == Some(RESTART_WORD)
+    });
+    assert!(
+        !lines(&rig).contains(&QUEUED_WORD.to_string()),
+        "{:?}",
+        lines(&rig)
+    );
+    end_run(&conn, run);
 }
 
 /// Task 2974: an owner message sent while a run is live reaches the gateway

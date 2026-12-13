@@ -47,7 +47,12 @@ step by step.
 
 ### Fixes
 
-- `axe backup` works on a busy server and reports errors (#417); Telegram `/cost` has Done on every screen (#450); chart colors are back to the soft teal theme (#437).
+- **Smaller fixes.**
+  - `axe backup` works on a busy server and reports errors. (#417)
+  - Telegram `/cost` has Done on every screen; a model used only inside runs (Claude Code's Haiku sub-calls) shows its amount marked `sub-calls` instead of `?`. (#450, #464)
+  - `axe tg send` and `axe tg set` turn a literal `\n` in their text argument into a line break. (#464)
+  - While the node drains for a restart or upgrade, the Telegram status line says "Queued: node restarting…". (#464)
+  - Chart colors are back to the soft teal theme. (#437)
 
 ## v0.11.0
 

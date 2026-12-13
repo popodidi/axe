@@ -7,6 +7,9 @@ export type CostRow = {
   runs: number;
   known_runs: number;
   unknown_runs: number;
+  /** A model row only: runs that also used this model but count under a
+   * costlier one (Haiku sub-calls of a Claude run); absent when none. */
+  sub_runs?: number;
   cost: number;
   input: number;
   output: number;
@@ -218,6 +221,11 @@ export function orderRows(rows: CostRow[], order?: CostGroup["order"]) {
     );
   return out.sort((a, b) => b.cost - a.cost || a.key.localeCompare(b.key));
 }
+
+/** A breakdown row's label: a model with cost only from runs counted under
+ * another model is marked as sub-calls, not read as a model with no runs. */
+export const rowLabel = (r: CostRow) =>
+  r.runs === 0 && (r.sub_runs ?? 0) > 0 ? `${r.key} (sub-calls)` : r.key;
 
 export const usd = (n: number) =>
   n > 0 && n < 0.01 ? "<$0.01" : `$${n.toFixed(2)}`;
