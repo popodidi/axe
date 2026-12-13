@@ -196,9 +196,9 @@ A node key is an API key bound to one node: the owner mints it with
 `tokens.node`); either enrolls the node. It speaks only for its own node: a
 node route naming another dispatcher id (the WebSocket link's `id`, an
 operation's `dispatcher`, the other `/api/dispatcher/*` routes' `id`) is
-refused. Once a node has such a key it is enrolled, and the instance
-token, an open server and a node key bound to no node no longer speak for
-it (owner keys still do). Without a node key the node is the dispatcher id
+refused. Once a node has such a key it is enrolled, and an open server
+and a node key bound to no node no longer speak for it (owner keys still
+do; `node_bind::enrolled`). Without a node key the node is the dispatcher id
 the request names (`node_bind.rs` in `crates/axe-core/src`).
 
 `[server] node_binding` sets what a mismatch does: `"enforce"` (default)
