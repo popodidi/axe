@@ -4,6 +4,7 @@
   "pages": [
     "quickstart",
     "install",
-    "split-server-and-node"
+    "split-server-and-node",
+    "upgrade-to-v0.12"
   ]
 }
