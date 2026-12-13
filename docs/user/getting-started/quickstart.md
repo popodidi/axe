@@ -75,7 +75,7 @@ axe task add --label demo --title "Write hello.md with one line about axe"   # p
 
 A runtime is a coding-agent CLI and its login, kept in the node's registry
 (`~/.config/axe/runtimes`). Until you add one, tasks wait. In the portal:
-**Runtimes** → pick the tool (Claude, Codex, Antigravity, OpenCode or Pi)
+**Settings** → **Runtimes** → pick the tool (Claude, Codex, Antigravity, OpenCode or Pi)
 → **Add** → its login; or from the terminal, `axe runtimes add
 claude-code`. The node installs a missing CLI first. Once the login passes,
 the waiting task starts in its own session, in its own folder

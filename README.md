@@ -44,41 +44,8 @@ the server.
 
 ## Install
 
-[`install.sh`](install.sh) (the
-release asset `https://github.com/popodidi/axe/releases/latest/download/install.sh`,
-which that URL redirects to) installs the Linux x86_64 or macOS arm64 release
-binary to `~/.local/bin` after checking it against the release's
-`SHA256SUMS`, then runs `axe skill install`; its header lists the settings
-(`AXE_VERSION`, `AXE_INSTALL_DIR`). Other platforms, or a build from source:
-
-```sh
-cargo install --locked --git https://github.com/popodidi/axe axe-os   # binary `axe`
-```
-
-The crate is `axe-os`; the binary and the library are `axe`. It sits on the
-workspace's lower layers: `axe-core` (primitives, storage, actions),
-`axe-telegram` (the gateway), `axe-node` (the node) and `axe-server` (the
-HTTP server); `axe-os` itself is the CLI. `axe server` serves the dashboard
-built from `web/` at `/` when `web/out` exists at build time (build `web/`
-first, see [web/README.md](web/README.md); without it `/` says the portal is
-not built). The Cargo feature `ts` (`crates/axe/Cargo.toml`) generates the
-dashboard's TypeScript API types.
-
-Releases (`.github/workflows/release.yml`) publish a server image, Linux
-x86_64 and macOS arm64 binary tarballs and the `skills/axe` tarball from a
-`vX.Y.Z` tag, with sha256 sums; verify with `gh release download <tag> -R popodidi/axe && sha256sum -c
-SHA256SUMS`, or without a GitHub login `curl -LO
-https://github.com/popodidi/axe/releases/download/<tag>/<asset>`. Other
-platforms install from source with `--tag <tag>`. Each release's notes open
-with its "What's new" section from [CHANGELOG.md](CHANGELOG.md).
-
-This README describes `main`, and releases can lag it: a release may lack
-commands or flags named here (`axe <command> --help` is authoritative for the
-binary you run). `axe --version` names the commit after the version (`axe
-0.4.0 (56305982f192)`) when the build knew it (`crates/axe-core/build.rs`), so a
-`main` build is distinct from the release it follows.
-
-Upgrades and keeping the agent skill current: [Install](docs/user/getting-started/install.md#keeping-axe-and-its-skill-current).
+Other platforms, a build from source, release verification, `main` builds
+and upgrades: [Install](docs/user/getting-started/install.md).
 
 ## Docs
 

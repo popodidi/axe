@@ -284,10 +284,10 @@ read-only slice of the dashboard for when the owner has no web access
 (`owner_views.rs`): the whole install's spend over the Cost view's last 7 days
 (a headline and daily bars; buttons edit the reply in place to one
 breakdown: by bot, its own runs plus runs of the tasks it owns with the rest
-under `no bot`, or by project, model or runtime, top 5 plus "others";
+under `no bot`, or by label (rows overlap), model or runtime, top 5 plus "others";
 `/cost <bot>`: that bot's own runs only; owner msg #5744, task 2230), its
 goals as their pins show them, its services, and the routines it owns, each
-one message linking to the web page (`/cost` has no web link or button,
+one message linking to the web page (`/cost` has no web link,
 owner msg #5756). `/status` is a phone-sized summary: a
 bold headline with the bot's state and live run, wakes and the last run as a
 Taipei clock plus how far off, then its services and schedules, cron in words
@@ -297,7 +297,7 @@ commands. `/node` is the node's latest sample, the same for every bot
 (`owner_views::node`): only the machine (CPU, memory and disk as
 budget-style bars, runs by kind, one versions line; no quote block). Which bot runs and its services
 and schedules stay in that bot's `/status`, so the two never repeat.
-`/web` replies in the owner's private chat with a one-time web login link, only with the channel option `web_links` on (off by default, for Telegram-only installs; `Gateway::web_reply` in `telegram.rs`, the option in `channels.rs`). The same option gates every other portal link Telegram shows (view links, board goal and task links, a form's task): `Gateway::start_channel` drops the public URL when it is off.
+`/web` replies in the owner's private chat with a one-time web login link, only when `[server] domain` is set (`Gateway::web_reply` in `telegram.rs`); the same gates every other portal link Telegram shows.
 A status line next to `typing` is the only waking/working UX (task 2528,
 store doc `harvis/research/20261203-telegram-rich-entities.md`; always on
 since task 2587, owner msg #7108: the `thinking_status` flag and the 👀 ack

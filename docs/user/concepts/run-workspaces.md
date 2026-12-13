@@ -34,7 +34,8 @@ exists, and housekeeping removes it by task id once the task is done;
 nothing creates one any more. A bot runs in
 `<run_root>/bot-<name>` the same way, with its repo list
 (`axe bot set <name> --repo <r>`, `--no-repos` clears it), on branch
-`bot-<name>--work`. A bot run
+`<branch_prefix>bot-<name>--work` (`<name>` is its first name, so a rename
+keeps both: `run_workspace.rs` `bot_dir`). A bot run
 fetches nothing before it starts (a new worktree is fetched once, when it is
 created); the run folder's `AGENTS.md` shows how long ago each repo was synced
 (`repos/axe: synced 2h ago`), and the bot protocol has the bot run `axe repo

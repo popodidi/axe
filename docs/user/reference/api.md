@@ -290,7 +290,7 @@ the step holds until the next one, or until the node registers with
 
 Below `min_protocol` a request gets HTTP 426
 `{"code": "upgrade_required", "error": "server needs protocol >= M, this client is N: run axe upgrade", "min_protocol": M, "protocol": P, "client_protocol": N, "build": {...}}`,
-and `axe` prints `server needs protocol >= M; run: axe upgrade` and exits 2;
+and `axe` prints `server needs protocol >= M; run: axe upgrade (this axe speaks N)` and exits 2;
 the node pauses instead of exiting ([Install](../getting-started/install.md#node-self-upgrade)). Exempt, so an old node finishes what it runs:
 `/api/version`, the node's register, admission (heartbeat), log catalog and
 adoption, recovery, reconcile, self-upgrade reports, control socket and tunnel dials, and the run

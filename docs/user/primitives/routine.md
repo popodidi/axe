@@ -33,10 +33,7 @@ task, a scheduled [service](service.md).
 | `axe routine pause ID` / `resume ID` / `rm ID` | Stop or retire it |
 | `axe routine tasks ID` | The tasks it created |
 
-Template fields are in `axe routine add --help`: `name`, `cron`,
-`timezone`, `title`, `detail`, and optionally `agent`, `owner`, `repos`,
-`labels`, `pre_check`, `model`, `effort`, `skills` and `use` (a list of
-`HARNESS[:MODEL[:EFFORT]]` entries, as `axe rule add --use`).
+Template fields are in `axe routine add --help`.
 
 ## Example
 
