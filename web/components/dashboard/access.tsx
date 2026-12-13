@@ -87,7 +87,7 @@ export function Access({ base, revision, section }: { base: string; revision: nu
           </Table>
         )}
       </Panel>
-      <ApiKeys base={base} revision={revision} bindings={live.value} />
+      <ApiKeys base={base} revision={revision} />
     </div>
   );
 }

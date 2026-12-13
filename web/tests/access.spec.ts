@@ -4,8 +4,9 @@ import { openView } from "./nav";
 
 // Access (task 3354): the IAM bindings, read only, and API Keys & Sessions
 // (task 3275, store doc harvis/docs/decisions/axe-chat-channel.md §3.1;
-// moved from Settings): the live CLI keys and browser sessions with the role
-// each acts with, a new key shown once, and revoke. Synthetic fixtures only.
+// moved from Settings): the live CLI keys and browser sessions with the
+// effective access of each (task 3371), a new key shown once, and revoke.
+// Synthetic fixtures only.
 type Token = {
   id: number;
   principal: string;
@@ -47,7 +48,9 @@ const bindings: Binding[] = [
 
 const SECRET = "axe_k_SYNTHETIC-not-a-real-key-0123456789abcdefghij";
 
-test("Access lists bindings and keys with their roles, creates a key shown once and revokes one", async ({ page }, info) => {
+test("Access lists bindings and keys with their roles, creates a key shown once and revokes one", async ({
+  page,
+}, info) => {
   const tokens: Token[] = [
     {
       id: 7,
@@ -140,11 +143,14 @@ test("Access lists bindings and keys with their roles, creates a key shown once 
   await expect(card.locator("[data-token='7']")).toContainText("Browser session");
   await expect(card.locator("[data-token='7']")).toContainText("(this browser)");
   await expect(card.locator("[data-token='3']")).toContainText("node:default");
-  // Each key shows the role it acts with (owner #9350), not owner by default.
+  // Each key shows its access (task 3371); with no `access` from the server
+  // (an older one) the token's own principal and override decide.
   const role = (id: number) => card.locator(`[data-token='${id}'] td`).nth(3);
-  await expect(role(7)).toHaveText("roles/owner");
-  await expect(role(3)).toHaveText("roles/node.default");
-  await expect(role(5)).toHaveText("roles/bot.default");
+  await expect(card.getByRole("columnheader", { name: "Access" })).toBeVisible();
+  await expect(card.getByRole("columnheader", { name: "Role" })).toHaveCount(0);
+  await expect(role(7)).toHaveText("Full owner");
+  await expect(role(3)).toHaveText("As node:default");
+  await expect(role(5)).toHaveText("As bot:rake-quant");
   // Permissions: one row per binding, owner first, read only.
   const iam = page.getByRole("region", { name: "Permissions" });
   await expect(iam.locator("tbody tr")).toHaveCount(5);
@@ -184,7 +190,10 @@ test("Access lists bindings and keys with their roles, creates a key shown once 
 test("Settings no longer holds API keys; Access sits beside it in the nav", async ({ page }, info) => {
   await mockDesk(page);
   await page.route(/^http:\/\/axe\.test\/api\/(tokens|iam\/bindings)/, (route) =>
-    route.fulfill({ json: { tokens: [], current: null, bindings: [] }, headers: { "Access-Control-Allow-Origin": "*" } }),
+    route.fulfill({
+      json: { tokens: [], current: null, bindings: [] },
+      headers: { "Access-Control-Allow-Origin": "*" },
+    }),
   );
   await page.goto("/tasks?server=http://axe.test");
   await openView(page, "Settings");
@@ -196,3 +205,156 @@ test("Settings no longer holds API keys; Access sits beside it in the nav", asyn
   await expect(page.getByRole("region", { name: "API Keys & Sessions" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Permissions" }).getByText("No bindings yet.")).toBeVisible();
 });
+
+// Every permission (crates/axe-core/src/iam.rs `PERMS`), as the server lists
+// the owner's.
+const PERMS = [
+  "meta.read",
+  "login_link.create",
+  "iam.admin",
+  "node.manage",
+  "dispatcher.claim",
+  "dispatcher.report",
+  "task.rw",
+  "doc.rw",
+  "blob.rw",
+  "bot.read",
+  "bot.self",
+  "bot.reach",
+  "bot.control",
+  "chat.member",
+  "service.manage",
+  "runtime.manage",
+  "goal.rw",
+  "routine.rw",
+  "rule.rw",
+  "repo.rw",
+  "form.rw",
+  "ask.rw",
+  "tunnel.rw",
+  "admission.manage",
+  "label.rename",
+  "setup.rw",
+  "owner.identity",
+  "stats.read",
+  "usage.rw",
+  "backup",
+];
+const NODE = [
+  "meta.read",
+  "dispatcher.claim",
+  "dispatcher.report",
+  "task.rw",
+  "doc.rw",
+  "repo.rw",
+  "bot.read",
+  "bot.self",
+  "bot.control",
+  "stats.read",
+];
+const on = (perms: string[], resource = "*") => perms.map((perm) => ({ perm, resource }));
+const tok = (id: number, principal: string, kind: string, label: string, role_override: string | null): Token => ({
+  id,
+  principal,
+  kind,
+  label,
+  role_override,
+  run_id: null,
+  context_id: null,
+  expires_at: kind === "session" ? "2027-01-10T10:00:00Z" : null,
+  last_used_at: "2026-12-13T02:00:00Z",
+  revoked_at: null,
+  created_at: "2026-12-12T09:00:00Z",
+});
+const narrowedKeeps = ["meta.read", "login_link.create"];
+const keyAccess = [
+  { token: 7, mode: "owner", principal: "owner", role: null, perms: on(PERMS), removed: [] },
+  {
+    token: 11,
+    mode: "narrowed",
+    principal: "owner",
+    role: "roles/ops.login_minter",
+    perms: on(narrowedKeeps),
+    removed: on(PERMS.filter((p) => !narrowedKeeps.includes(p))),
+  },
+  { token: 3, mode: "principal", principal: "node:default", role: null, perms: on(NODE), removed: [] },
+  {
+    token: 5,
+    mode: "principal",
+    principal: "bot:rake-quant",
+    role: null,
+    perms: [...on(["meta.read", "task.rw", "bot.self", "rule.rw"]), ...on(["bot.reach"], "bot:cos")],
+    removed: [],
+  },
+];
+
+for (const theme of ["dark", "light"] as const) {
+  test(`Access column names each key's effective access and a row opens to what it keeps and loses (${theme})`, async ({
+    page,
+  }, info) => {
+    await mockDesk(page);
+    if (theme === "light") await page.addInitScript(() => localStorage.setItem("axe-theme", "light"));
+    const headers = { "Access-Control-Allow-Origin": "*" };
+    const writes: string[] = [];
+    await page.route(/^http:\/\/axe\.test\/api\/(tokens|iam\/bindings)/, (route) => {
+      if (route.request().method() !== "GET") writes.push(route.request().url());
+      return route.fulfill({
+        headers,
+        json: {
+          bindings,
+          current: 7,
+          tokens: [
+            tok(7, "owner", "session", "login link 6", null),
+            tok(11, "owner", "session", "login link 9 (ops)", "roles/ops.login_minter"),
+            tok(3, "node:default", "api_key", "co-located node", null),
+            tok(5, "bot:rake-quant", "api_key", "rake service", null),
+          ],
+          access: keyAccess,
+        },
+      });
+    });
+    await page.goto("/access?server=http://axe.test&section=keys");
+    const card = page.getByRole("region", { name: "API Keys & Sessions" });
+    const cell = (id: number) => card.locator(`[data-token='${id}'] td`).nth(3);
+    await expect(cell(7)).toHaveText(/Full owner/);
+    await expect(cell(11)).toHaveText(/Narrowed: roles\/ops\.login_minter/);
+    await expect(cell(3)).toHaveText(/As node:default/);
+    await expect(cell(5)).toHaveText(/As bot:rake-quant/);
+    await expect(card.locator("[data-access-detail]")).toHaveCount(0);
+    // The narrowed session: what it keeps, and what the override removes
+    // versus its principal.
+    const open = (id: number) => cell(id).getByRole("button");
+    await open(11).click();
+    await expect(open(11)).toHaveAttribute("aria-expanded", "true");
+    const narrowed = card.locator("[data-access-detail='11']");
+    await expect(narrowed).toContainText("Acts as owner, narrowed by roles/ops.login_minter");
+    const keeps = narrowed.getByRole("region", { name: "Keeps" });
+    await expect(keeps.locator("code")).toHaveText(narrowedKeeps);
+    await expect(keeps.getByRole("heading")).toHaveText("Keeps (2)");
+    const removed = narrowed.getByRole("region", { name: "Removed versus owner" });
+    await expect(removed.getByRole("heading")).toHaveText(`Removed versus owner (${PERMS.length - 2})`);
+    await expect(removed.locator("code", { hasText: "iam.admin" })).toBeVisible();
+    await expect(removed.locator("code", { hasText: /^meta\.read$/ })).toHaveCount(0);
+    // A bot key: its own grants, a bot-scoped one grouped under its bot; no
+    // "removed" list without an override.
+    await open(5).click();
+    const bot = card.locator("[data-access-detail='5']");
+    await expect(bot.getByRole("region", { name: "Permissions" }).locator("code")).toHaveCount(5);
+    await expect(bot).toContainText("On bot:cos");
+    await expect(bot.getByRole("region", { name: /Removed/ })).toHaveCount(0);
+    await open(7).click();
+    await expect(card.locator("[data-access-detail='7'] code")).toHaveCount(PERMS.length);
+    // Read only: opening rows writes nothing and offers no CLI hints.
+    for (const id of [7, 11, 5]) await expect(card.locator(`[data-access-detail='${id}']`)).not.toContainText("axe ");
+    await expect(card.locator("[data-access-detail] button")).toHaveCount(0);
+    await expect(bot).toContainText("Its bot.self on everything reaches only its own bot.");
+    await expect(narrowed).not.toContainText("bot.self on everything");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.mouse.move(0, 0);
+    await page.screenshot({ path: info.outputPath(`access-keys-${theme}.png`), fullPage: true });
+    await open(7).click();
+    await expect(card.locator("[data-access-detail='7']")).toHaveCount(0);
+    await expect(open(7)).toHaveAttribute("aria-expanded", "false");
+    expect(writes).toEqual([]);
+  });
+}

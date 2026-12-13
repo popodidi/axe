@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kindOf, sortBindings, tokenRole, type Binding } from "./iam";
+import { accessLabel, byResource, kindOf, sortBindings, type Binding } from "./iam";
 
 const b = (id: number, principal: string, grant: string, resource = "*", grant_kind = "role"): Binding => ({
   id,
@@ -21,21 +21,49 @@ describe("iam", () => {
     expect(kindOf("alice")).toBe("human");
   });
 
-  it("shows the role a token acts with, not owner by default (owner #9350)", () => {
-    const list = [b(1, "owner", "roles/owner"), b(2, "bot:rake-quant", "roles/bot.default"), b(3, "bot:rake-quant", "rule.rw", "*", "perm")];
-    expect(tokenRole({ principal: "owner", role_override: null }, list)).toBe("roles/owner");
-    expect(tokenRole({ principal: "bot:rake-quant", role_override: null }, list)).toBe("roles/bot.default");
-    expect(tokenRole({ principal: "owner", role_override: "roles/ops.login_minter" }, list)).toBe(
-      "roles/ops.login_minter",
+  it("names a key's access: full owner, as its principal, or narrowed (task 3371)", () => {
+    expect(
+      accessLabel({ principal: "owner", role_override: null }, { mode: "owner", role: null, principal: "owner" }),
+    ).toBe("Full owner");
+    expect(
+      accessLabel(
+        { principal: "node:default", role_override: null },
+        { mode: "principal", role: null, principal: "node:default" },
+      ),
+    ).toBe("As node:default");
+    const narrowed = { mode: "narrowed", role: "roles/ops.login_minter", principal: "owner" };
+    expect(accessLabel({ principal: "owner", role_override: "roles/ops.login_minter" }, narrowed)).toBe(
+      "Narrowed: roles/ops.login_minter",
     );
-    // No binding listed (or bindings not loaded): the kind's starting role.
-    expect(tokenRole({ principal: "node:default", role_override: null }, list)).toBe("roles/node.default");
-    expect(tokenRole({ principal: "bot:x", role_override: null }, null)).toBe("roles/bot.default");
-    expect(tokenRole({ principal: "peer:y", role_override: null }, null)).toBe("–");
+    // An older server sends no access: the token's own fields decide.
+    expect(accessLabel({ principal: "owner", role_override: null })).toBe("Full owner");
+    expect(accessLabel({ principal: "bot:x", role_override: null })).toBe("As bot:x");
+    expect(accessLabel({ principal: "owner", role_override: "roles/ops.login_minter" })).toBe(
+      "Narrowed: roles/ops.login_minter",
+    );
+  });
+
+  it("groups permissions by resource, everything first", () => {
+    const g = byResource([
+      { perm: "meta.read", resource: "*" },
+      { perm: "bot.reach", resource: "bot:z" },
+      { perm: "bot.reach", resource: "bot:cos" },
+      { perm: "task.rw", resource: "*" },
+    ]);
+    expect(g).toEqual([
+      { resource: "*", perms: ["meta.read", "task.rw"] },
+      { resource: "bot:cos", perms: ["bot.reach"] },
+      { resource: "bot:z", perms: ["bot.reach"] },
+    ]);
   });
 
   it("sorts the owner first, then by kind and id", () => {
-    const list = [b(5, "node:default", "roles/node.default"), b(4, "bot:b", "x"), b(3, "bot:a", "y"), b(1, "owner", "roles/owner")];
+    const list = [
+      b(5, "node:default", "roles/node.default"),
+      b(4, "bot:b", "x"),
+      b(3, "bot:a", "y"),
+      b(1, "owner", "roles/owner"),
+    ];
     expect(sortBindings(list).map((x) => x.principal)).toEqual(["owner", "bot:a", "bot:b", "node:default"]);
   });
 });

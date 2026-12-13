@@ -441,23 +441,136 @@ pub fn check(conn: &Connection, ctx: &Ctx, perm: &str, resource: &str) -> Result
     } else {
         None
     };
-    let perm = effective_perm(own.as_deref(), perm, resource);
-    if let Some(role) = &ctx.role_override {
+    let held = held(conn, ctx, own.as_deref())?;
+    Ok(permits(
+        &held,
+        own.as_deref(),
+        ctx.role_override.as_deref(),
+        perm,
+        resource,
+    ))
+}
+
+/// The grants `ctx` holds: its principal's and, for a task run, those of
+/// the bot it acts as (`own`): a task run is that bot's work.
+fn held(conn: &Connection, ctx: &Ctx, own: Option<&str>) -> Result<Vec<Grant>> {
+    let mut held = grants(conn, &ctx.principal)?;
+    if let Some(o) = own.filter(|o| *o != ctx.principal) {
+        held.extend(grants(conn, o)?);
+    }
+    Ok(held)
+}
+
+/// [`check`] on grants already read: `held` give `perm` on `resource` and
+/// an override role (`role_override`), if any, has it too.
+fn permits(
+    held: &[Grant],
+    own: Option<&str>,
+    role_override: Option<&str>,
+    perm: &str,
+    resource: &str,
+) -> bool {
+    let perm = effective_perm(own, perm, resource);
+    if let Some(role) = role_override {
         let narrowed = [Grant {
             role: true,
-            name: role.clone(),
+            name: role.into(),
             resource: "*".into(),
         }];
         if !allows(&narrowed, perm, resource) {
-            return Ok(false);
+            return false;
         }
     }
-    // A task run holds its owner bot's bindings too: it is that bot's work.
-    let mut held = grants(conn, &ctx.principal)?;
-    if let Some(o) = own.as_deref().filter(|o| *o != ctx.principal) {
-        held.extend(grants(conn, o)?);
+    allows(held, perm, resource)
+}
+
+/// One permission a key holds on a resource (`*` or `bot:<name>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct KeyPerm {
+    pub perm: String,
+    pub resource: String,
+}
+
+/// What a token may really do (task 3371): its principal's grants,
+/// narrowed (never widened) by its role override, as [`check`] decides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct KeyAccess {
+    pub token: i64,
+    /// `owner` (the owner, no override: everything), `principal` (its
+    /// principal's grants, no override) or `narrowed` (an override role).
+    pub mode: String,
+    pub principal: String,
+    /// The override role, for `narrowed`.
+    pub role: Option<String>,
+    /// Every permission it holds, in [`PERMS`] order: on `*`, then on
+    /// each bot where it holds one it lacks on `*` (`bot.self` on `*`
+    /// reaches only its own bot, [`effective_perm`]).
+    pub perms: Vec<KeyPerm>,
+    /// What its principal holds that the override takes away (empty unless
+    /// `narrowed`).
+    pub removed: Vec<KeyPerm>,
+}
+
+/// The effective access of token `t` ([`KeyAccess`]): each permission in
+/// [`PERMS`] on `*` and on every bot its grants name, through the same
+/// [`permits`] [`check`] uses.
+pub fn key_access(conn: &Connection, t: &Token) -> Result<KeyAccess> {
+    let ctx = Ctx {
+        principal: t.principal.clone(),
+        role_override: t.role_override.clone(),
+        task: None,
+    };
+    let own = acts_as(conn, &ctx)?;
+    let held = held(conn, &ctx, own.as_deref())?;
+    let mut resources: Vec<String> = vec!["*".into()];
+    for r in own
+        .iter()
+        .cloned()
+        .chain(held.iter().map(|g| g.resource.clone()))
+    {
+        if !resources.contains(&r) {
+            resources.push(r);
+        }
     }
-    Ok(allows(&held, perm, resource))
+    resources[1..].sort();
+    let list = |role: Option<&str>| {
+        let mut out = Vec::new();
+        for perm in PERMS {
+            for r in &resources {
+                let on_all = r != "*" && permits(&held, own.as_deref(), role, perm, "*");
+                if !on_all && permits(&held, own.as_deref(), role, perm, r) {
+                    out.push(KeyPerm {
+                        perm: (*perm).into(),
+                        resource: r.clone(),
+                    });
+                }
+            }
+        }
+        out
+    };
+    let perms = list(ctx.role_override.as_deref());
+    let removed = match &ctx.role_override {
+        Some(_) => list(None)
+            .into_iter()
+            .filter(|p| !perms.contains(p))
+            .collect(),
+        None => Vec::new(),
+    };
+    let mode = match (&ctx.role_override, t.principal.as_str()) {
+        (Some(_), _) => "narrowed",
+        (None, OWNER) => "owner",
+        (None, _) => "principal",
+    };
+    Ok(KeyAccess {
+        token: t.id,
+        mode: mode.into(),
+        principal: t.principal.clone(),
+        role: ctx.role_override,
+        perms,
+        removed,
+    })
 }
 
 /// One `iam_bindings` row as the API shows it.
@@ -1224,6 +1337,110 @@ mod tests {
             task: None,
         };
         assert!(!check(&conn, &narrowed, "iam.admin", "*").unwrap());
+    }
+
+    /// [`key_access`] lists exactly what [`check`] allows: each perm on
+    /// `*`, and on a bot only where `*` does not already allow it.
+    fn assert_matches_check(conn: &Connection, t: &Token, bots: &[&str]) -> KeyAccess {
+        let a = key_access(conn, t).unwrap();
+        let ctx = Ctx {
+            principal: t.principal.clone(),
+            role_override: t.role_override.clone(),
+            task: None,
+        };
+        let has = |p: &str, r: &str| a.perms.iter().any(|k| k.perm == p && k.resource == r);
+        for p in PERMS {
+            let all = check(conn, &ctx, p, "*").unwrap();
+            assert_eq!(has(p, "*"), all, "{} {p} on *", t.principal);
+            for b in bots {
+                let on = check(conn, &ctx, p, b).unwrap();
+                assert_eq!(has(p, b), on && !all, "{} {p} on {b}", t.principal);
+            }
+        }
+        a
+    }
+
+    fn token(conn: &Connection, principal: &str, role: Option<&str>) -> Token {
+        mint(
+            conn,
+            &NewToken {
+                principal: principal.into(),
+                kind: API_KEY.into(),
+                role_override: role.map(str::to_string),
+                ..Default::default()
+            },
+            &By::system(),
+            1_000,
+        )
+        .unwrap()
+        .0
+    }
+
+    #[test]
+    fn key_access_is_what_check_allows() {
+        let conn = db();
+        let now = 1_000;
+        for p in ["bot:cos", "bot:ops2", "node:hlab"] {
+            ensure_principal(&conn, p, now).unwrap();
+        }
+        let owner = Ctx {
+            principal: OWNER.into(),
+            ..Default::default()
+        };
+        grant(
+            &conn,
+            &owner,
+            &By::system(),
+            "bot:cos",
+            false,
+            "bot.reach",
+            "bot:ops2",
+            None,
+            now,
+        )
+        .unwrap();
+        let bots = ["bot:cos", "bot:ops2", "bot:other"];
+
+        let a = assert_matches_check(&conn, &token(&conn, OWNER, None), &bots);
+        assert_eq!((a.mode.as_str(), a.perms.len()), ("owner", PERMS.len()));
+        assert!(a.removed.is_empty());
+
+        let a = assert_matches_check(&conn, &token(&conn, "bot:cos", None), &bots);
+        assert_eq!(a.mode, "principal");
+        assert!(a
+            .perms
+            .iter()
+            .any(|k| k.perm == "bot.reach" && k.resource == "bot:ops2"));
+        assert!(!a.perms.iter().any(|k| k.perm == "iam.admin"));
+
+        let a = assert_matches_check(&conn, &token(&conn, "node:hlab", None), &bots);
+        assert_eq!(a.mode, "principal");
+        assert!(a
+            .perms
+            .iter()
+            .any(|k| k.perm == "dispatcher.claim" && k.resource == "*"));
+
+        let mut session = token(&conn, OWNER, Some(ROLE_OPS));
+        session.kind = SESSION.into();
+        let a = assert_matches_check(&conn, &session, &bots);
+        assert_eq!(a.mode, "narrowed");
+        assert_eq!(a.role.as_deref(), Some(ROLE_OPS));
+        let kept: Vec<&str> = a.perms.iter().map(|k| k.perm.as_str()).collect();
+        assert_eq!(kept, ["meta.read", "login_link.create"]);
+        // What the override removes: the rest of the owner's.
+        assert_eq!(a.removed.len(), PERMS.len() - 2);
+        assert!(a
+            .removed
+            .iter()
+            .all(|k| k.resource == "*" && !kept.contains(&k.perm.as_str())));
+        // Narrowing a bot's key keeps only what both allow.
+        let a = assert_matches_check(&conn, &token(&conn, "bot:cos", Some(ROLE_OPS)), &bots);
+        let kept: Vec<&str> = a.perms.iter().map(|k| k.perm.as_str()).collect();
+        assert_eq!(kept, ["meta.read"]);
+        assert!(a
+            .removed
+            .iter()
+            .any(|k| k.perm == "bot.reach" && k.resource == "bot:ops2"));
     }
 
     #[test]

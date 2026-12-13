@@ -1,3 +1,5 @@
+import type { KeyAccess, KeyPerm } from "./api";
+
 // IAM bindings as `GET /api/iam/bindings` lists them
 // (crates/axe-core/src/iam.rs `Binding`), for the Access view.
 
@@ -21,14 +23,6 @@ export function kindOf(principal: string): string {
   return "human";
 }
 
-/** The role a new principal of each kind gets on `*` (iam.rs `default_role`). */
-const defaultRoles: Record<string, string> = {
-  owner: "roles/owner",
-  ops: "roles/ops.login_minter",
-  bot: "roles/bot.default",
-  node: "roles/node.default",
-};
-
 /** Principals in reading order: the owner, people and groups, then bots,
  * nodes and the rest, each kind by id. */
 const kindOrder = ["owner", "human", "ops", "group", "bot", "node", "peer"];
@@ -40,18 +34,31 @@ export function sortBindings(list: Binding[]): Binding[] {
 }
 
 /**
- * The role a token acts with (owner #9350): its override if it has one,
- * else its principal's own role bindings on `*`, else the role its kind
- * starts with (`bindings` null: not loaded). Display only.
+ * The Access column's text for a key (task 3371, owner #9387): "Full owner"
+ * (the owner, no override), "Narrowed: <role>" (an override role narrows its
+ * principal) or "As <principal>". `access` is the server's `KeyAccess`;
+ * without it (an older server) the token's own fields decide.
  */
-export function tokenRole(
+export function accessLabel(
   t: { principal: string; role_override: string | null },
-  bindings: Binding[] | null,
+  access?: Pick<KeyAccess, "mode" | "role" | "principal">,
 ): string {
-  if (t.role_override) return t.role_override;
-  const own = (bindings ?? [])
-    .filter((b) => b.principal === t.principal && b.grant_kind === "role" && b.resource === "*")
-    .map((b) => b.grant);
-  if (own.length) return own.join(", ");
-  return defaultRoles[kindOf(t.principal)] ?? "–";
+  const mode = access?.mode ?? (t.role_override ? "narrowed" : t.principal === "owner" ? "owner" : "principal");
+  if (mode === "owner") return "Full owner";
+  if (mode === "narrowed") return `Narrowed: ${access?.role ?? t.role_override}`;
+  return `As ${access?.principal ?? t.principal}`;
+}
+
+/** Permissions grouped by resource, `*` first, each group in the server's
+ * order. */
+export function byResource(perms: KeyPerm[]): { resource: string; perms: string[] }[] {
+  const groups: { resource: string; perms: string[] }[] = [];
+  for (const p of perms) {
+    let g = groups.find((x) => x.resource === p.resource);
+    if (!g) groups.push((g = { resource: p.resource, perms: [] }));
+    g.perms.push(p.perm);
+  }
+  return groups.sort((a, b) =>
+    a.resource === "*" ? -1 : b.resource === "*" ? 1 : a.resource.localeCompare(b.resource),
+  );
 }

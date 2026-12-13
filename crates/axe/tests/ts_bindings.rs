@@ -52,6 +52,8 @@ fn bindings() -> String {
         tunnel::StatsPoint::decl(&cfg),
         tunnel::StatsTunnel::decl(&cfg),
         iam::Token::decl(&cfg),
+        iam::KeyPerm::decl(&cfg),
+        iam::KeyAccess::decl(&cfg),
         messaging::Chat::decl(&cfg),
         messaging::Member::decl(&cfg),
         messaging::Policy::decl(&cfg),
