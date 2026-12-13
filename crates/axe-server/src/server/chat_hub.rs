@@ -17,8 +17,7 @@
 //!   `{"seq":N}` on every committed change (the event stream's counter),
 //!   first the current one.
 //! - `?chat=<id>&after=<msg_id>` (`axe_chat` P5, store doc
-//!   harvis/docs/decisions/axe-chat-channel.md §7.3; 404 unless
-//!   `[experimental] axe_chat = true`): a member of chat `<id>` (or the
+//!   harvis/docs/decisions/axe-chat-channel.md §7.3): a member of chat `<id>` (or the
 //!   owner) gets `{"type":"message",...}` for each message after
 //!   `<msg_id>` (none: from now on), then `{"type":"ready","last":N}`, then
 //!   live frames: new messages, edits and deletes, read cursors, context
@@ -343,16 +342,11 @@ enum Topic {
 
 /// The client's credential, protocol level, `Origin`, topic and handshake
 /// headers, in that order: its topic and `Sec-WebSocket-Accept`. A chat
-/// topic needs `[experimental] axe_chat` (else 404, as an unknown route),
-/// is gated as the chat's REST routes (`chat.member`) and needs a chat
+/// topic is gated as the chat's REST routes (`chat.member`) and needs a chat
 /// principal (the owner, or a bot); membership is checked when it starts.
 fn check(st: &State, req: &Request) -> std::result::Result<(Topic, String), super::Response> {
     let chat = match req.query("chat") {
         None => None,
-        Some(_) if !st.cfg.experimental.axe_chat => return Err(error(
-            404,
-            "axe_chat is experimental and off on this server: set [experimental] axe_chat = true",
-        )),
         Some(c) => match c.trim_start_matches('#').parse::<i64>() {
             Ok(id) => Some(id),
             Err(_) => return Err(error(404, &format!("chat {c:?} not found"))),

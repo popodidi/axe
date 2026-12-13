@@ -1,9 +1,7 @@
 //! The `axe_chat` REST API (store doc harvis/docs/decisions/axe-chat-channel.md
 //! §7.4): `/api/chats`, `/api/chats/{id}`, `/api/chats/{id}/messages`,
 //! `/api/chats/{id}/read`, `/api/chats/{id}/members` and `/api/chats/pair`
-//! (the caller's chat with one bot, created on first use). Served only with
-//! `[experimental] axe_chat = true`; off, every one answers 404 as an
-//! unknown route would. Storage and every check are `messaging.rs`; this
+//! (the caller's chat with one bot, created on first use). Storage and every check are `messaging.rs`; this
 //! module maps the credential to a chat principal and the body to an action.
 use anyhow::Result;
 use serde::Deserialize;
@@ -103,15 +101,6 @@ struct MemberBody {
 pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
     if !is_chat_path(path) {
         return Ok(None);
-    }
-    if !st.cfg.experimental.axe_chat {
-        return Err(HttpError(
-            404,
-            "axe_chat is experimental and off on this server: set [experimental] axe_chat = true \
-             (or AXE_EXPERIMENTAL_CHAT=1 / --experimental-chat) and restart it"
-                .into(),
-        )
-        .into());
     }
     let now = crate::remote::epoch();
     let sink = st.chat_sink();

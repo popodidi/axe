@@ -16,9 +16,6 @@
 //! [`ChannelSink`], the outbound seam a channel adapter (`axe-telegram`)
 //! implements. `axe_chat` needs no channel sink: the stored row is the
 //! delivery.
-//!
-//! The server serves all of it only with `[experimental] axe_chat = true`;
-//! with the flag off the tables stay empty.
 use std::sync::Mutex;
 
 use anyhow::{bail, Context as _, Result};
