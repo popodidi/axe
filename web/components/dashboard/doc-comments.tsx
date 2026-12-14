@@ -546,6 +546,11 @@ function posOf(nodes: Text[], container: Node, offset: number): [number, number]
 
 type Pill = { top: number; left: number; anchor: CommentAnchor };
 
+// The pill and composer keep this far (px) from the viewport's sides; a
+// touch pill sits this far below the selection's end, past its drag handle.
+const EDGE = 8;
+const HANDLE = 22;
+
 const HIGHLIGHT = "doc-comment";
 const HIGHLIGHT_ACTIVE = "doc-comment-active";
 
@@ -569,11 +574,13 @@ function InlineLayer({
   const [error, setError] = useState("");
   const ranges = useRef<Map<number, Range>>(new Map());
   // The pill and composer sit at page coordinates (set on the element: no
-  // inline style literals).
+  // inline style literals), kept 8px inside the viewport at their own width.
   const at = (p: Pill | null) => (el: HTMLElement | null) => {
     if (el && p) {
+      const min = window.scrollX + EDGE;
+      const max = window.scrollX + window.innerWidth - el.offsetWidth - EDGE;
       el.style.top = `${p.top}px`;
-      el.style.left = `${p.left}px`;
+      el.style.left = `${Math.max(min, Math.min(p.left, max))}px`;
     }
   };
 
@@ -639,6 +646,11 @@ function InlineLayer({
   useEffect(() => {
     const el = root.current;
     if (!el) return;
+    // The last pointer's type ("mouse", "touch", "pen"); none yet on a
+    // selection made without one.
+    let pointer = "";
+    let dragging = false;
+    let rest: ReturnType<typeof setTimeout> | undefined;
     const selected = () => {
       const s = document.getSelection();
       if (!s || s.isCollapsed || !s.rangeCount) return setPill(null);
@@ -659,14 +671,40 @@ function InlineLayer({
         ...q,
         section: h ? { id: h.el.id, text: h.el.textContent ?? "" } : undefined,
       };
+      // A mouse selection takes the pill under its start; a touch one under
+      // its end handle, clear of the native menu above the selection.
+      const rects = r.getClientRects();
+      const end = rects[rects.length - 1] ?? r.getBoundingClientRect();
       const rect = r.getBoundingClientRect();
-      setPill({
-        top: rect.bottom + window.scrollY + 6,
-        left: Math.min(rect.left + window.scrollX, window.scrollX + window.innerWidth - 360),
-        anchor,
-      });
+      const touch = pointer ? pointer !== "mouse" : matchMedia("(pointer: coarse)").matches;
+      setPill(
+        touch
+          ? { top: end.bottom + window.scrollY + HANDLE, left: end.right + window.scrollX - HANDLE, anchor }
+          : { top: rect.bottom + window.scrollY + 6, left: rect.left + window.scrollX, anchor },
+      );
     };
     const up = () => setTimeout(selected, 0);
+    // Touch selection (long-press, drag handles) fires no mouseup or keyup:
+    // follow the selection itself once it rests inside the doc, unless a
+    // mouse is dragging it (its mouseup places the pill). A selection that
+    // ends is left to mouseup/keyup/touchend, so a tap on the pill that
+    // clears the native selection first still reaches the pill.
+    const change = () => {
+      clearTimeout(rest);
+      if (dragging) return;
+      rest = setTimeout(() => {
+        const s = document.getSelection();
+        if (!s || s.isCollapsed || !s.rangeCount) return;
+        if (el.contains(s.getRangeAt(0).commonAncestorContainer)) selected();
+      }, 250);
+    };
+    const down = (e: PointerEvent) => {
+      pointer = e.pointerType;
+      dragging = e.pointerType === "mouse";
+    };
+    const release = () => {
+      dragging = false;
+    };
     const click = (e: MouseEvent) => {
       const s = document.getSelection();
       if (s && !s.isCollapsed) return;
@@ -686,11 +724,22 @@ function InlineLayer({
     };
     el.addEventListener("mouseup", up);
     el.addEventListener("keyup", up);
+    el.addEventListener("touchend", up);
     el.addEventListener("click", click);
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("pointerup", release, true);
+    document.addEventListener("selectionchange", change);
+    // A selection made while this layer (re)mounted is offered too.
+    change();
     return () => {
+      clearTimeout(rest);
       el.removeEventListener("mouseup", up);
       el.removeEventListener("keyup", up);
+      el.removeEventListener("touchend", up);
       el.removeEventListener("click", click);
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("pointerup", release, true);
+      document.removeEventListener("selectionchange", change);
     };
   }, [root, onOpen]);
 

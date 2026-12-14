@@ -274,6 +274,25 @@
   box-shadow: var(--shadow-overlay);
 }
 
+/* On a touch screen: 44px tap targets, and 16px input text so iOS does not
+   zoom the page when the composer takes focus. */
+@media (pointer: coarse) {
+  .pill {
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    padding: 0 var(--space-2);
+    font-size: var(--text-body);
+  }
+
+  .popover .input {
+    font-size: var(--text-h3);
+  }
+
+  .popover .actions > button {
+    min-height: var(--control-height-touch);
+  }
+}
+
 /* Ask a bot. */
 .ask {
   display: grid;

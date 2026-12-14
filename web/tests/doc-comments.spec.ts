@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Route } from "@playwright/test";
+import { test, expect, devices, type Page, type Route } from "@playwright/test";
 
 // Doc comments on the doc page (components/dashboard/doc-comments.tsx; store
 // doc harvis/docs/decisions/axe-doc-comments.md option A): a Markdown
@@ -216,5 +216,57 @@ test.describe("on a phone", () => {
     const box = await drawer.boundingBox();
     expect(Math.round(box!.width)).toBe(390);
     await expect(drawer).toContainText("No open comments.");
+  });
+});
+
+// A phone's touch selection (long-press, drag handles) fires no mouseup or
+// keyup: the pill follows the selection itself, sits inside the viewport
+// below the selection's end (the native menu sits above it) and is a 44px
+// tap target. The iPhone profile runs in the configured browser (WebKit with
+// `--browser=webkit`).
+const { defaultBrowserType: _, ...iPhone } = devices["iPhone 13"];
+test.describe("on a touch phone", () => {
+  test.use(iPhone);
+  test("a touch selection takes a comment", async ({ page }) => {
+    const srv = await mock(page, "notes/rollout.md", MD);
+    await page.goto("/d/notes/rollout.md?server=http://axe.test");
+    await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+    // Select without any mouse or key event, as a long-press does.
+    const end = await page.evaluate((t) => {
+      const walker = document.createTreeWalker(document.querySelector("article")!, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const i = (n as Text).data.indexOf(t);
+        if (i < 0) continue;
+        const r = document.createRange();
+        r.setStart(n, i);
+        r.setEnd(n, i + t.length);
+        getSelection()!.removeAllRanges();
+        getSelection()!.addRange(r);
+        const rects = r.getClientRects();
+        return rects[rects.length - 1].bottom;
+      }
+      throw new Error(`no ${t}`);
+    }, "ship the first cut on Monday");
+    const pill = page.getByRole("button", { name: "Comment", exact: true });
+    await expect(pill).toBeVisible();
+    const vw = page.viewportSize()!;
+    const box = (await pill.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(8);
+    expect(box.x + box.width).toBeLessThanOrEqual(vw.width - 8);
+    expect(box.y).toBeGreaterThan(end);
+    expect(box.y + box.height).toBeLessThanOrEqual(vw.height);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    await pill.tap();
+    const form = page.getByRole("form", { name: "New comment" });
+    await expect(form.locator("blockquote")).toHaveText("ship the first cut on Monday");
+    const fbox = (await form.boundingBox())!;
+    expect(fbox.x).toBeGreaterThanOrEqual(8);
+    expect(fbox.x + fbox.width).toBeLessThanOrEqual(vw.width - 8);
+    await form.getByRole("textbox", { name: "Comment" }).fill("Which Monday?");
+    await form.getByRole("button", { name: "Comment" }).tap();
+    await expect(page.getByRole("complementary", { name: "Comments" }).locator("[data-comment='1']")).toContainText(
+      "Which Monday?",
+    );
+    expect(srv.comments[0].anchor).toMatchObject({ quote: "ship the first cut on Monday" });
   });
 });
