@@ -97,6 +97,12 @@ data says so in text. Timestamps are honest: nothing is labelled fresh before
 a successful response. Empty, no matches, disconnected, permission and error
 states stay distinct, and an error offers a retry rather than an invented
 success. Logs follow the tail only while the user is at it.
+A control whose press waits on the server (a portal write, a login, an
+unlock, a page of older history) is busy until the reply: `Button`'s `busy`
+from `@axe-os/ui` (spinner over the label, `aria-busy`, inert, its name
+kept), with the other controls of its group disabled meanwhile; a checkbox
+toggle shows the same ring (`Spinner`) beside its label. The reply returns
+it to normal with the usual note or error.
 
 ## Boundaries
 

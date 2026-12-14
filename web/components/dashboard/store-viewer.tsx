@@ -94,7 +94,7 @@ export function StoreUnlock({ base, reason }: { base: string; reason: string }) 
           value={token}
           onChange={(e) => setToken(e.target.value)}
         />
-        <Button type="submit" variant="primary" disabled={busy || !token.trim()}>
+        <Button type="submit" variant="primary" busy={busy} disabled={!busy && !token.trim()}>
           Unlock
         </Button>
       </div>

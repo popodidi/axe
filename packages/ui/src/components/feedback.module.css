@@ -73,3 +73,27 @@
   border-color: var(--live);
   background: var(--live);
 }
+
+/* Spinner: the busy Button's ring (button.module.css), inline in text. */
+.spinner {
+  display: inline-block;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  vertical-align: middle;
+  border-radius: 50%;
+  border: 1px solid currentcolor;
+  border-right-color: transparent;
+  animation: spin calc(var(--duration-layout) * 3) linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}

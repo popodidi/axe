@@ -120,14 +120,16 @@
   text-decoration-thickness: var(--space-quarter);
 }
 
-/* Loading keeps the label's box (stable width) under a spinner. */
+/* Loading keeps the label's box (stable width) under a spinner. The label
+   turns transparent rather than hidden, so the button keeps its accessible
+   name while busy (visibility: hidden drops it from the accessibility tree). */
 .button[data-busy] {
   position: relative;
   cursor: progress;
 }
 
 .button[data-busy] > .label {
-  visibility: hidden;
+  color: transparent;
 }
 
 .button[data-busy]::after {
