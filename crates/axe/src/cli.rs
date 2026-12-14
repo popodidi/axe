@@ -7994,9 +7994,15 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     .with_context(|| format!("write {}", rt.display()))?;
                 println!("wrote {}", rt.display());
             }
+            // Each line runs as printed from a shell (tests/init.rs): the
+            // split server signs nobody in on loopback without `--no-auth`,
+            // and a shell's task needs an owning bot.
             println!("first task, with the stub agent (no model):");
-            println!("  axe server &");
-            println!("  axe task add --label demo --title \"first task\" --agent stub");
+            println!("  axe server --no-auth &");
+            println!("  axe bot add cos");
+            println!(
+                "  axe task add --owner bot:cos --label demo --title \"first task\" --agent stub"
+            );
             println!("  axe node --once");
             println!("  axe task list --all");
         }
