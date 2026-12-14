@@ -372,7 +372,7 @@ fn two_contexts_of_one_bot_run_at_once_without_cross_talk() {
         "{wakes}"
     );
     assert!(
-        ids(&tg_wakes).len() >= 1 && ids(&bg_wakes).len() >= 1,
+        !ids(&tg_wakes).is_empty() && !ids(&bg_wakes).is_empty(),
         "{wakes}"
     );
     // While both run, one wake per context: each run's hook takes only its own.
