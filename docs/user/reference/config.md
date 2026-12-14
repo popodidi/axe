@@ -272,7 +272,7 @@ no runtime, tasks and bot wakes wait ([Runtimes](../concepts/runtimes.md)).
 |---|---|---|
 | Database (server) | `~/.local/share/axe/axe.db` | `$AXE_DB` |
 | API key (CLI and node; the server reads none) | `~/.config/axe/token` | `$AXE_TOKEN_FILE`; clients also take `$AXE_TOKEN` |
-| Ops token (server; login links only) | `ops.token` beside the database | `$AXE_OPS_TOKEN_FILE` |
+| Ops token (server; login links, plus what is bound to `ops`) | `ops.token` beside the database | `$AXE_OPS_TOKEN_FILE` |
 | Server address (clients) | `http://127.0.0.1:8790` | `$AXE_SERVER` |
 | Listen address | `127.0.0.1:8790` | `axe server --listen`, `axe mono --listen` |
 | Admission hold (node host) | `~/.local/state/axe/admission-hold.json` | `$AXE_ADMISSION_HOLD` |

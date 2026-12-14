@@ -135,7 +135,8 @@ struct State {
     /// ([`db::Db`]); [`State::conn`] picks one.
     db: db::Db,
     /// The boot ops token (`$AXE_OPS_TOKEN_FILE`, else `ops.token` beside
-    /// the database): it can only mint login links (`access.rs`).
+    /// the database): the `ops` principal's bindings, login links unless the
+    /// owner binds more (`access.rs` `ops_ctx`).
     ops_token: Option<String>,
     /// No auth (`--no-auth`, `[server] no_auth`): every request may. Else
     /// every request needs a credential (a `tokens` row, the ops token or a
