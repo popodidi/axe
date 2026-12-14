@@ -37,6 +37,8 @@ import { tocEntries } from "../../lib/doc-toc";
 import { scrollBehavior } from "../../lib/motion";
 import {
   Button,
+  Dialog,
+  DialogClose,
   CodeBlock,
   Tag,
   TocFold,
@@ -113,12 +115,6 @@ export function RunLog({
     stopped: boolean;
   }>({ lines: [], busy: false, finished: false, failures: 0, stopped: false });
   const older = useRef<() => void>(() => {});
-  const closeButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    closeButton.current?.focus();
-    return () => previous?.focus();
-  }, []);
   useLayoutEffect(() => {
     const el = pane.current;
     if (!el) return;
@@ -320,40 +316,17 @@ export function RunLog({
           ? "Ended · exit unknown"
           : `Failed · exit ${run.exit_code}`;
   return (
-    <section
+    // The shared modal Dialog (@axe-os/ui) as a full-height viewer: focus
+    // trap, Esc and Close return focus to what opened it.
+    <Dialog
+      open
+      frame
+      onOpenChange={(open) => !open && onClose()}
+      title="Run log"
       className={styles.viewer}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Run log"
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          onClose();
-        }
-        if (e.key === "Tab") {
-          const controls = Array.from(
-            e.currentTarget.querySelectorAll<HTMLElement>(
-              'button:not(:disabled), summary, a[href], [tabindex="0"]',
-            ),
-          );
-          const visible = controls.filter((el) => el.getClientRects().length);
-          const first = visible[0],
-            last = visible.at(-1);
-          if (e.shiftKey && document.activeElement === first) {
-            e.preventDefault();
-            last?.focus();
-          }
-          if (!e.shiftKey && document.activeElement === last) {
-            e.preventDefault();
-            first?.focus();
-          }
-        }
-      }}
     >
       <header className={styles.header}>
-        <Button size="sm" ref={closeButton} onClick={onClose}>
-          Back to dashboard
-        </Button>
+        <DialogClose>Back to dashboard</DialogClose>
         <h2>
           Run #{id}
           {run &&
@@ -542,7 +515,7 @@ export function RunLog({
           />
         </aside>
       </div>
-    </section>
+    </Dialog>
   );
 }
 

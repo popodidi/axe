@@ -58,3 +58,8 @@
   border-radius: var(--radius-sm);
   overflow-wrap: anywhere;
 }
+
+/* A hover/focus readout never blocks the pointer over its anchor. */
+.readout {
+  pointer-events: none;
+}

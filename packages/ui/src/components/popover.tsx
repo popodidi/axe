@@ -3,6 +3,7 @@ import { Popover as BasePopover } from "@base-ui/react/popover";
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
 import type { ReactElement, ReactNode } from "react";
 import { cx } from "./cx";
+import { layer } from "./dialog";
 import styles from "./popover.module.css";
 
 type Side = "top" | "bottom" | "left" | "right";
@@ -42,7 +43,44 @@ export function Popover({
       />
       <BasePopover.Portal>
         <BasePopover.Positioner className={styles.positioner} side={side} sideOffset={4}>
-          <BasePopover.Popup className={cx(styles.float, styles.popover, className)}>
+          <BasePopover.Popup className={cx(styles.float, styles.popover, className)} {...layer}>
+            {title && <BasePopover.Title className={styles.title}>{title}</BasePopover.Title>}
+            {children}
+          </BasePopover.Popup>
+        </BasePopover.Positioner>
+      </BasePopover.Portal>
+    </BasePopover.Root>
+  );
+}
+
+/**
+ * A readout Popover anchored to an element the caller tracks (a chart
+ * point on hover or keyboard focus): it never takes focus, so arrow keys
+ * keep moving through the points; Esc or an outside press calls `onClose`.
+ */
+export function AnchoredPopover({
+  anchor,
+  title,
+  children,
+  onClose,
+  side = "top",
+}: {
+  anchor: Element | null;
+  title?: ReactNode;
+  children: ReactNode;
+  onClose: () => void;
+  side?: Side;
+}) {
+  return (
+    <BasePopover.Root open={!!anchor} onOpenChange={(open) => !open && onClose()}>
+      <BasePopover.Portal>
+        <BasePopover.Positioner className={styles.positioner} anchor={anchor} side={side} sideOffset={4}>
+          <BasePopover.Popup
+            className={cx(styles.float, styles.popover, styles.readout)}
+            initialFocus={false}
+            finalFocus={false}
+            {...layer}
+          >
             {title && <BasePopover.Title className={styles.title}>{title}</BasePopover.Title>}
             {children}
           </BasePopover.Popup>

@@ -16,7 +16,20 @@ import {
 import { getJson } from "../../lib/store";
 import { portalWrite } from "../../lib/portal-write";
 import { age } from "../../lib/node";
-import { Alert, Button, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th } from "../ui";
+import {
+  Alert,
+  AlertDialog,
+  Button,
+  EmptyState,
+  Panel,
+  PanelHead,
+  Select,
+  Skeleton,
+  Table,
+  Td,
+  Th,
+  useToast,
+} from "../ui";
 import { BudgetBar } from "./budget-bar";
 import stats from "./stats.module.css";
 import styles from "./runtimes.module.css";
@@ -253,7 +266,14 @@ export function Runtimes({
   inline?: boolean;
 }) {
   const { state, reload } = useRuntimes(base);
-  const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
+  // Outcomes go to the app-wide toast stack (errors assertively).
+  const toast = useToast();
+  const setNote = useCallback(
+    (n: { text: string; error?: boolean } | null) => {
+      if (n) toast.show(n.error ? "error" : "success", n.text);
+    },
+    [toast],
+  );
   const [busy, setBusy] = useState<string | null>(null);
   const [login, setLogin] = useState<Login | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -262,7 +282,6 @@ export function Runtimes({
   const rows = v ? managedRows(v) : [];
   const act = async (key: string, run: () => Promise<string>) => {
     setBusy(key);
-    setNote(null);
     try {
       setNote({ text: await run() });
     } catch (e) {
@@ -284,7 +303,6 @@ export function Runtimes({
   const startLogin = async (r: RuntimeReport, m: RuntimeLogin) => {
     const others = !!m.provider && (r.logins ?? []).length > 0;
     setLogin({ runtime: r, busy: true, others });
-    setNote(null);
     try {
       const started = await write<WebLogin>(base, "POST", `/api/runtimes/${r.name}/login`, {
         method: m.method,
@@ -382,7 +400,6 @@ export function Runtimes({
         {addButtons}
       </Panel>
       )}
-      {note && (note.error ? <Alert>{note.text}</Alert> : <p role="status" className={styles.note}>{note.text}</p>)}
       {login && (
         <LoginPanel
           key={`${login.runtime.name}:${login.started?.form?.form ?? login.started?.device?.url ?? ""}`}
@@ -438,26 +455,6 @@ export function Runtimes({
                   <Td className={styles.error}>{row.error ?? "–"}</Td>
                   <Td numeric>{row.running}</Td>
                   <Td>
-                    {removing === r.name ? (
-                      <span className={styles.actions} role="group" aria-label={`Remove ${row.name}?`}>
-                        <Button onClick={() => setRemoving(null)}>Keep</Button>
-                        <Button
-                          variant="primary"
-                          disabled={!!busy}
-                          onClick={() => {
-                            setRemoving(null);
-                            if (login?.runtime.name === r.name) setLogin(null);
-                            void act(`rm:${r.name}`, async () => {
-                              const x = await write<{ note: string }>(base, "DELETE", `/api/runtimes/${r.name}`);
-                              const why = x.note ? ` ${x.note[0].toUpperCase()}${x.note.slice(1)}.` : "";
-                              return `Removed ${r.name}.${why}`;
-                            });
-                          }}
-                        >
-                          Remove {row.name}
-                        </Button>
-                      </span>
-                    ) : (
                       <span className={styles.actions}>
                         {row.actions.install && (
                           <Button
@@ -513,7 +510,6 @@ export function Runtimes({
                           </Button>
                         )}
                       </span>
-                    )}
                   </Td>
                 </tr>
               ))}
@@ -521,6 +517,25 @@ export function Runtimes({
           </Table>
         )}
       </Panel>
+      <AlertDialog
+        open={!!removing}
+        onOpenChange={(open) => !open && setRemoving(null)}
+        title={`Remove ${removing ? display(removing) : ""}?`}
+        description="Deletes its stored credentials on the node; a session that ran on it starts fresh elsewhere. The node refuses while it has live runs."
+        cancelLabel="Keep"
+        confirmLabel={`Remove ${removing ? display(removing) : ""}`}
+        onConfirm={async () => {
+          const name = removing!;
+          if (login?.runtime.name === name) setLogin(null);
+          try {
+            const x = await write<{ note: string }>(base, "DELETE", `/api/runtimes/${name}`);
+            const why = x.note ? ` ${x.note[0].toUpperCase()}${x.note.slice(1)}.` : "";
+            setNote({ text: `Removed ${name}.${why}` });
+          } finally {
+            reload();
+          }
+        }}
+      />
     </div>
   );
 }

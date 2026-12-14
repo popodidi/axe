@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { cx } from "./cx";
+import { Tooltip } from "./popover";
 import styles from "./badge.module.css";
 // Neutral tag for labels, agents, and event kinds.
 export function Tag({
@@ -17,21 +18,23 @@ export function Tag({
     </span>
   );
 }
-// A list cell's text on one line with an ellipsis; the full text is the
-// tooltip (owners in list rows).
+// A list cell's text on one line with an ellipsis; the full text is a
+// Tooltip (owners in list rows).
 export function OneLine({
   children,
   className,
   ...props
 }: ComponentProps<"span"> & { children: string }) {
   return (
-    <span title={children} {...props} className={cx(styles.oneLine, className)}>
-      {children}
-    </span>
+    <Tooltip content={children}>
+      <span {...props} className={cx(styles.oneLine, className)}>
+        {children}
+      </span>
+    </Tooltip>
   );
 }
 // Labels as compact one-line chips: the first `max`, then "+N" for the
-// rest; the full list is the tooltip. "-" when there are none.
+// rest; the full list is a Tooltip. "-" when there are none.
 export function LabelChips({
   labels,
   max = 2,
@@ -44,22 +47,23 @@ export function LabelChips({
   if (!labels.length) return <span className={styles.tag}>-</span>;
   const rest = labels.length - max;
   return (
-    <span
-      className={cx(styles.chips, className)}
-      title={labels.join(", ")}
-      aria-label={`Labels: ${labels.join(", ")}`}
-    >
-      {labels.slice(0, max).map((l) => (
-        <span key={l} aria-hidden="true" className={cx(styles.badge, styles.chip)}>
-          {l}
-        </span>
-      ))}
-      {rest > 0 && (
-        <span aria-hidden="true" className={cx(styles.badge, styles.more)}>
-          +{rest}
-        </span>
-      )}
-    </span>
+    <Tooltip content={labels.join(", ")}>
+      <span
+        className={cx(styles.chips, className)}
+        aria-label={`Labels: ${labels.join(", ")}`}
+      >
+        {labels.slice(0, max).map((l) => (
+          <span key={l} aria-hidden="true" className={cx(styles.badge, styles.chip)}>
+            {l}
+          </span>
+        ))}
+        {rest > 0 && (
+          <span aria-hidden="true" className={cx(styles.badge, styles.more)}>
+            +{rest}
+          </span>
+        )}
+      </span>
+    </Tooltip>
   );
 }
 // Task-state symbols. Decorative: the

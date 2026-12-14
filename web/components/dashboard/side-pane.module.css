@@ -58,6 +58,16 @@
   margin-left: auto;
 }
 
+/* Pane actions (an ActionMenu) sit at the end, just before Close. */
+.actions {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.actions + .close {
+  margin-left: 0;
+}
+
 .title {
   font-size: var(--text-h2);
   line-height: var(--lh-h2);

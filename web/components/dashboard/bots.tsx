@@ -222,7 +222,7 @@ export function BotList({
                 {showArchived ? "Hide archived" : `Archived (${archived})`}
               </Button>
             )}
-            {!adding && <Button onClick={() => setAdding(true)}>New bot</Button>}
+            <Button onClick={() => setAdding(true)}>New bot</Button>
           </PanelHead>
           {botHold(admission) && (
             <Alert>New bot runs held at the resource floor: {botHold(admission)}</Alert>

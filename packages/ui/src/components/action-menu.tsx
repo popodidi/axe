@@ -3,6 +3,7 @@ import { Menu } from "@base-ui/react/menu";
 import type { ReactElement, ReactNode } from "react";
 import { Button } from "./button";
 import { cx } from "./cx";
+import { layer } from "./dialog";
 import floating from "./popover.module.css";
 import styles from "./action-menu.module.css";
 
@@ -61,7 +62,7 @@ export function ActionMenu({
       />
       <Menu.Portal>
         <Menu.Positioner className={floating.positioner} align={align} sideOffset={4}>
-          <Menu.Popup className={cx(floating.float, styles.menu, className)}>
+          <Menu.Popup className={cx(floating.float, styles.menu, className)} {...layer}>
             {items.map((item, i) =>
               item === "separator" ? (
                 <Menu.Separator key={i} className={styles.separator} />

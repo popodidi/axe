@@ -21,6 +21,30 @@ type Shared = {
   className?: string;
 };
 
+/**
+ * Marks an open modal or menu layer, so app-level keyboard handlers can step
+ * aside while one is open (Esc closes the topmost layer only): see
+ * `layerOpen()`.
+ */
+export const layer = { "data-axe-layer": "" } as const;
+
+/** Whether a dialog, alert dialog, popover or menu is open on the page. */
+export function layerOpen(doc: Document = document) {
+  return !!doc.querySelector("[data-axe-layer]");
+}
+
+/** The close control for a `frame` Dialog (Esc, focus return as any close). */
+export function DialogClose({ label = "Close", children }: { label?: string; children?: ReactNode }) {
+  return (
+    <BaseDialog.Close
+      aria-label={children ? undefined : label}
+      render={<Button variant={children ? "secondary" : "ghost"} icon={!children} />}
+    >
+      {children ?? <CloseIcon />}
+    </BaseDialog.Close>
+  );
+}
+
 function CloseIcon() {
   return (
     <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.icon}>
@@ -44,9 +68,19 @@ export function Dialog({
   footer,
   busy = false,
   wide = false,
+  frame = false,
   initialFocus,
   className,
-}: Shared & { footer?: ReactNode; wide?: boolean }) {
+}: Shared & {
+  footer?: ReactNode;
+  wide?: boolean;
+  /**
+   * A full-height wide viewer (the run log) that lays out its own header and
+   * body: `children` fill the popup, `title` (a string) is its accessible
+   * name, and the consumer renders its own close control (a `DialogClose`).
+   */
+  frame?: boolean;
+}) {
   return (
     <BaseDialog.Root
       open={open}
@@ -59,10 +93,16 @@ export function Dialog({
         <BaseDialog.Backdrop className={styles.backdrop} />
         <BaseDialog.Viewport className={styles.viewport}>
           <BaseDialog.Popup
-            className={cx(styles.dialog, wide && styles.wide, className)}
+            className={cx(styles.dialog, wide && styles.wide, frame && styles.frame, className)}
             initialFocus={initialFocus}
             aria-busy={busy || undefined}
+            aria-label={frame && typeof title === "string" ? title : undefined}
+            {...layer}
           >
+            {frame ? (
+              children
+            ) : (
+              <>
             <header className={styles.head}>
               <BaseDialog.Title className={styles.title}>{title}</BaseDialog.Title>
               {description && (
@@ -81,6 +121,8 @@ export function Dialog({
             </BaseDialog.Close>
             {children !== undefined && <div className={styles.body}>{children}</div>}
             {footer && <footer className={styles.footer}>{footer}</footer>}
+              </>
+            )}
           </BaseDialog.Popup>
         </BaseDialog.Viewport>
       </BaseDialog.Portal>
@@ -133,6 +175,7 @@ export function AlertDialog({
             className={cx(styles.dialog, className)}
             initialFocus={initialFocus}
             aria-busy={busy || undefined}
+            {...layer}
           >
             <header className={styles.head}>
               <BaseAlertDialog.Title className={styles.title}>{title}</BaseAlertDialog.Title>

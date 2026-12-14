@@ -14,7 +14,7 @@ import {
 } from "../../lib/channels";
 import { archiveSummary, type ArchiveChange, type Bot } from "../../lib/bots";
 import type { RuntimesView } from "../../lib/runtimes";
-import { Alert, Button, Input, Panel, PanelHead, QrCode, Select } from "../ui";
+import { Alert, AlertDialog, Button, Input, Panel, PanelHead, QrCode, Select, useToast } from "../ui";
 import { StateBadge } from "./side-pane";
 import styles from "./bot-settings.module.css";
 
@@ -696,26 +696,29 @@ function GlossaryCard({ base, bot }: { base: string; bot: Bot }) {
 
 /**
  * Archive or unarchive the bot (task 3032, owner msg #8432): a reversible
- * retire that keeps all its data. Archiving asks first; unarchiving does not.
+ * retire that keeps all its data. Archiving asks first in an AlertDialog
+ * (a refusal stays in the dialog); unarchiving does not. The outcome is a
+ * toast.
  */
 function ArchiveCard({ base, bot }: { base: string; bot: Bot }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<Note>(null);
+  const toast = useToast();
   // The write's outcome shows at once, until the next read of the bot
   // moves off the value it had before the write.
   const [done, setDone] = useState<{ from: boolean; to: boolean } | null>(null);
   const archived = done && done.from === !!bot.archived ? done.to : !!bot.archived;
-  const run = async (action: "archive" | "unarchive") => {
-    setConfirm(false);
+  const write = async (action: "archive" | "unarchive") => {
+    const c = await portalWrite<ArchiveChange>(base, "POST", `/api/bots/${enc(bot.name)}/${action}`);
+    toast.success(archiveSummary(action, c));
+    setDone({ from: !!bot.archived, to: action === "archive" });
+  };
+  const unarchive = async () => {
     setBusy(true);
-    setNote(null);
     try {
-      const c = await portalWrite<ArchiveChange>(base, "POST", `/api/bots/${enc(bot.name)}/${action}`);
-      setNote({ text: archiveSummary(action, c) });
-      setDone({ from: !!bot.archived, to: action === "archive" });
+      await write("unarchive");
     } catch (e) {
-      setNote({ text: errorText(e), error: true });
+      toast.error(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -729,32 +732,35 @@ function ArchiveCard({ base, bot }: { base: string; bot: Bot }) {
             Archived{bot.archived && bot.archived_at ? ` since ${bot.archived_at.slice(0, 10)}` : ""}: no runs, schedules, services or
             Telegram, and hidden from lists. Unarchiving turns back on only what archiving turned off.
           </span>
-          <Button disabled={busy} onClick={() => void run("unarchive")}>
+          <Button busy={busy} onClick={() => void unarchive()}>
             Unarchive
-          </Button>
-        </div>
-      ) : confirm ? (
-        <div className={styles.actions} role="group" aria-label={`Archive ${bot.name}?`}>
-          <span className={styles.note}>
-            Stops its live run, cancels queued wakes, pauses it and its schedules and its Telegram channel, and hides it
-            from lists. Nothing is deleted; Unarchive turns it back on. Refused while it owns open work (tasks, goals,
-            routines, services, tunnels): give that to another bot first with{" "}
-            <code>axe bot archive {bot.name} --transfer-to bot:&lt;other&gt;</code>.
-          </span>
-          <Button onClick={() => setConfirm(false)}>Keep</Button>
-          <Button variant="primary" disabled={busy} onClick={() => void run("archive")}>
-            Archive {bot.name}
           </Button>
         </div>
       ) : (
         <div className={styles.actions}>
           <span className={styles.note}>Retire a bot you no longer use. Its data stays and it can be unarchived.</span>
-          <Button variant="ghost" disabled={busy} onClick={() => setConfirm(true)}>
+          <Button variant="ghost" onClick={() => setConfirm(true)}>
             Archive…
           </Button>
         </div>
       )}
-      <Status note={note} />
+      <AlertDialog
+        open={confirm}
+        onOpenChange={setConfirm}
+        title={`Archive ${bot.name}?`}
+        description={
+          <>
+            Stops its live run, cancels queued wakes, pauses it and its schedules and its Telegram channel, and hides it
+            from lists. Nothing is deleted; Unarchive turns it back on. Refused while it owns open work (tasks, goals,
+            routines, services, tunnels): give that to another bot first with{" "}
+            <code>axe bot archive {bot.name} --transfer-to bot:&lt;other&gt;</code>.
+          </>
+        }
+        cancelLabel="Keep"
+        confirmLabel={`Archive ${bot.name}`}
+        errorText={errorText}
+        onConfirm={() => write("archive")}
+      />
     </Panel>
   );
 }

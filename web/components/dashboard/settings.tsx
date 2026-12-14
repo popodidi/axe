@@ -6,7 +6,7 @@ import { errorText, portalWrite } from "../../lib/portal-write";
 import type { Identity } from "../../lib/channels";
 import { localDateTime } from "../../lib/local-time";
 import type { Setup } from "../../lib/setup";
-import { Alert, Button, EmptyState, Panel, Skeleton } from "../ui";
+import { Alert, AlertDialog, Button, EmptyState, Panel, Skeleton, useToast } from "../ui";
 import { PageHeader } from "./page-header";
 import { Runtimes } from "./runtimes";
 import { Checklist } from "./start-panel";
@@ -18,7 +18,8 @@ import styles from "./bot-settings.module.css";
  * node's runtimes (task 3031, owner #8431: both moved here from their own
  * places) and the instance owner (API keys and sessions moved to Access,
  * task 3354). One owner per axe (D3c): the first
- * Telegram pairing sets it; Reset owner lets the next pairing set a new one.
+ * Telegram pairing sets it; Reset owner (confirmed in an AlertDialog, the
+ * outcome a toast) lets the next pairing set a new one.
  * Each bot's channel is in its Settings tab. `section` (`?section=`) scrolls
  * to one section and focuses its heading.
  */
@@ -49,20 +50,13 @@ export function Settings({
     revision + tick,
   );
   const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
+  const toast = useToast();
   const owner = live.value?.find((i) => i.kind === "telegram");
   const reset = async () => {
-    setConfirm(false);
-    setBusy(true);
-    setNote(null);
     try {
       await portalWrite(base, "DELETE", "/api/owner/identities/telegram");
-      setNote({ text: "Owner reset. The next Telegram pairing sets the new owner." });
-    } catch (e) {
-      setNote({ text: errorText(e), error: true });
+      toast.success("Owner reset. The next Telegram pairing sets the new owner.");
     } finally {
-      setBusy(false);
       setTick((n) => n + 1);
     }
   };
@@ -121,27 +115,21 @@ export function Settings({
                 <dd>{localDateTime(Date.parse(owner.verified_at))}</dd>
               </div>
             </dl>
-            {confirm ? (
-              <div className={styles.actions} role="group" aria-label="Reset owner?">
-                <span className={styles.note}>
-                  Bots stop taking this account&apos;s messages as the owner&apos;s until someone pairs again.
-                </span>
-                <Button onClick={() => setConfirm(false)}>Keep</Button>
-                <Button variant="primary" disabled={busy} onClick={reset}>
-                  Reset owner
-                </Button>
-              </div>
-            ) : (
-              <div className={styles.actions}>
-                <Button disabled={busy} onClick={() => setConfirm(true)}>
-                  Reset owner…
-                </Button>
-              </div>
-            )}
+            <div className={styles.actions}>
+              <Button onClick={() => setConfirm(true)}>Reset owner…</Button>
+            </div>
           </>
         )}
-        {note &&
-          (note.error ? <Alert>{note.text}</Alert> : <p role="status" className={styles.note}>{note.text}</p>)}
+        <AlertDialog
+          open={confirm}
+          onOpenChange={setConfirm}
+          title="Reset owner?"
+          description="Bots stop taking this account's messages as the owner's until someone pairs again."
+          cancelLabel="Keep"
+          confirmLabel="Reset owner"
+          errorText={errorText}
+          onConfirm={reset}
+        />
       </Panel>
     </div>
   );

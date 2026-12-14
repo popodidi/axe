@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Inter } from "next/font/google";
 import "./globals.css";
+import { ToastProvider, TooltipProvider } from "@axe-os/ui";
 import { themeScript } from "../lib/theme-script";
 import { layoutScript } from "../lib/layout-script";
 // Axe OS type: next/font downloads Inter at build time and serves it from
@@ -25,7 +26,12 @@ export default function Layout({ children }: { children: ReactNode }) {
         {/* Applies saved nav and detail-pane sizes before first paint. */}
         <script dangerouslySetInnerHTML={{ __html: layoutScript }} />
       </head>
-      <body>{children}</body>
+      <body>
+        {/* One toast stack and one tooltip delay for every view. */}
+        <ToastProvider>
+          <TooltipProvider>{children}</TooltipProvider>
+        </ToastProvider>
+      </body>
     </html>
   );
 }

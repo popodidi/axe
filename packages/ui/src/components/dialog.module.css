@@ -56,6 +56,18 @@
   width: min(100%, calc(var(--space-8) * 7));
 }
 
+/* A full-height viewer (the run log): the consumer lays out the inside. */
+.frame {
+  width: min(100%, calc(var(--space-8) * 18));
+  height: calc(100dvh - var(--space-5));
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
 .head {
   display: grid;
   gap: var(--space-half);
@@ -115,6 +127,11 @@
   .dialog {
     width: 100%;
     padding: var(--space-2);
+  }
+
+  .frame {
+    height: calc(100dvh - var(--space-2));
+    padding: 0;
   }
 
   .footer {

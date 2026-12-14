@@ -3,7 +3,7 @@ import { clusterPoints, clusterRadius, majority } from "../../lib/scatter-cluste
 import { localDate, timeZone } from "../../lib/local-time";
 import { seriesSlots, type SeriesSlot } from "../../lib/series";
 import type { TrendPoint } from "../../lib/stats";
-import { cx } from "../ui";
+import { AnchoredPopover, PopoverRow, cx } from "../ui";
 import styles from "./stats-charts.module.css";
 // Report charts. Exact values are always available as text (bar totals, a
 // screen-reader data list, dot labels); color only separates groups, and a
@@ -38,7 +38,9 @@ const niceMax = (n: number) => {
 };
 /**
  * Vertical bar chart: x buckets, y values stacked by group. A bucket's `gap`
- * says why its figure is incomplete and shades its column.
+ * says why its figure is incomplete and shades its column. Hovering a bucket,
+ * or focusing it (one tab stop; arrow keys, Home and End move), opens a
+ * Popover with its total and each group's figure.
  */
 export function BarChart({
   title,
@@ -71,6 +73,17 @@ export function BarChart({
   const n = buckets.length;
   const H = 100;
   const gap = n > 30 ? 0.15 : 0.25;
+  const [active, setActive] = useState<{ i: number; el: Element } | null>(null);
+  const [cursor, setCursor] = useState(0);
+  const hits = useRef<(HTMLButtonElement | null)[]>([]);
+  const shown = active && buckets[active.i];
+  const move = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    const j =
+      e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -2;
+    if (j === -2) return;
+    e.preventDefault();
+    hits.current[Math.max(0, Math.min(n - 1, j))]?.focus();
+  };
   return (
     <figure className={styles.chart} aria-label={title}>
       <figcaption className={styles.head}>
@@ -117,9 +130,7 @@ export function BarChart({
                   width={1}
                   height={H}
                   className={styles.gap}
-                >
-                  <title>{`${b.label}: ${b.gap}`}</title>
-                </rect>
+                />
               ) : null,
             )}
             {buckets.map((b, i) => {
@@ -135,13 +146,34 @@ export function BarChart({
                     width={1 - gap}
                     height={h}
                     className={fill[g]}
-                  >
-                    <title>{`${b.label} · ${groups[g]}: ${format(c)}`}</title>
-                  </rect>
+                  />
                 ) : null;
               });
             })}
           </svg>
+          <div className={styles.hits} role="group" aria-label={`${title}, by ${subtitle}`}>
+            {buckets.map((b, i) => (
+              <button
+                key={b.label}
+                ref={(el) => {
+                  hits.current[i] = el;
+                }}
+                type="button"
+                className={styles.hit}
+                tabIndex={i === cursor ? 0 : -1}
+                data-active={active?.i === i || undefined}
+                aria-label={`${b.label}: ${format(totals[i])} total${groups.length > 1 ? ", " + groups.map((g, k) => `${g} ${format(b.counts[k])}`).join(", ") : ""}${b.gap ? `. ${b.gap}` : ""}`}
+                onMouseEnter={(e) => setActive({ i, el: e.currentTarget })}
+                onMouseLeave={() => setActive(null)}
+                onFocus={(e) => {
+                  setCursor(i);
+                  setActive({ i, el: e.currentTarget });
+                }}
+                onBlur={() => setActive(null)}
+                onKeyDown={(e) => move(e, i)}
+              />
+            ))}
+          </div>
           <div className={styles.xLabels} aria-hidden="true">
             {buckets.map((b, i) => (
               <span key={b.label}>{i % labelEvery === 0 ? b.label : ""}</span>
@@ -149,6 +181,28 @@ export function BarChart({
           </div>
         </div>
       </div>
+      {shown && (
+        <AnchoredPopover anchor={active.el} title={`${shown.label} · ${format(totals[active.i])}`} onClose={() => setActive(null)}>
+          {groups.length > 1 &&
+            groups.map((g, k) =>
+              shown.counts[k] ? (
+                <PopoverRow
+                  key={g}
+                  label={
+                    <>
+                      <svg aria-hidden="true" viewBox="0 0 10 10" className={styles.swatch}>
+                        <rect width="10" height="10" rx="2" className={fill[k]} />
+                      </svg>{" "}
+                      {g}
+                    </>
+                  }
+                  value={format(shown.counts[k])}
+                />
+              ) : null,
+            )}
+          {shown.gap && <p className={styles.popNote}>{shown.gap}</p>}
+        </AnchoredPopover>
+      )}
       {note && <p className={styles.note}>{note}</p>}
       <ul className={styles.data}>
         {buckets.map((b) => (
