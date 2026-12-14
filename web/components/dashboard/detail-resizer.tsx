@@ -20,17 +20,21 @@ const px = (v: string) => (/^[\d.]+px$/.test(v) ? parseFloat(v) : NaN);
 // A separator beside the pane it sizes: `side="next"` sizes the following
 // sibling (the separator sits on its left edge), `side="prev"` the preceding
 // one (on its right edge). CSS clamps the pane too, so viewport changes never
-// push it off-screen.
+// push it off-screen. In a grid, the room is the free space plus what the
+// `data-pane-flex` children give up down to their min-width. `quiet` draws
+// no line on hover or drag (only the cursor and the focus line show it).
 export function PaneResizer({
   controls,
   label,
   pane,
   side = "next",
+  quiet = false,
 }: {
   controls: string;
   label: string;
   pane: Pane;
   side?: "next" | "prev";
+  quiet?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; width: number } | null>(null);
@@ -61,7 +65,8 @@ export function PaneResizer({
           : child.getBoundingClientRect().width;
     }
     const cssMax = px(cs.maxWidth);
-    const room = parent.clientWidth - others;
+    const pcs = getComputedStyle(parent);
+    const room = pcs.display === "grid" ? gridRoom(parent, el) : parent.clientWidth - others;
     const max = Math.max(min, Number.isFinite(cssMax) ? Math.min(cssMax, room) : room);
     const next = {
       now: Math.round(el.getBoundingClientRect().width),
@@ -142,6 +147,7 @@ export function PaneResizer({
       title="Drag or use arrow keys to resize; double-click to reset"
       className={styles.resizer}
       data-side={side}
+      data-quiet={quiet || undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
@@ -153,6 +159,17 @@ export function PaneResizer({
       }}
     />
   );
+}
+function gridRoom(parent: HTMLElement, el: HTMLElement) {
+  const pcs = getComputedStyle(parent);
+  const tracks = pcs.gridTemplateColumns.split(/\s+/).map(parseFloat).filter(Number.isFinite);
+  const gap = parseFloat(pcs.columnGap) || 0;
+  const inner = parent.clientWidth - parseFloat(pcs.paddingLeft) - parseFloat(pcs.paddingRight);
+  let room =
+    inner - tracks.reduce((a, b) => a + b, 0) - gap * Math.max(0, tracks.length - 1) + el.getBoundingClientRect().width;
+  for (const child of Array.from(parent.querySelectorAll<HTMLElement>(":scope > [data-pane-flex]")))
+    room += Math.max(0, child.getBoundingClientRect().width - (px(getComputedStyle(child).minWidth) || 0));
+  return room;
 }
 export const DetailResizer = ({ controls }: { controls: string }) => (
   <PaneResizer controls={controls} label="Resize detail pane" pane="detail" />

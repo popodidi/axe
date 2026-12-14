@@ -741,3 +741,101 @@ for (const [width, height] of [
     expect(rings).toBeGreaterThan(3);
   });
 }
+
+// The doc-level box's Comment and Cancel stay in view on a phone (owner msg
+// #9830): at the drawer's foot with the doc scrolled to its end, and above
+// the on-screen keyboard, which shrinks only the visual viewport (a stand-in
+// visualViewport plays the keyboard: Chromium has none).
+test.describe("the doc-level box on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test("Comment and Cancel stay in view, with and without the keyboard", async ({ page }) => {
+    await page.addInitScript(() => {
+      const vv = Object.assign(new EventTarget(), {
+        width: innerWidth,
+        height: innerHeight,
+        offsetTop: 0,
+        offsetLeft: 0,
+        pageTop: 0,
+        pageLeft: 0,
+        scale: 1,
+      });
+      Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
+    });
+    await mock(page, "notes/long.md", MD + "\n" + "A long paragraph about the plan.\n\n".repeat(60));
+    await page.goto("/d/notes/long.md?server=http://axe.test");
+    await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const pane = await openPane(page);
+    const box = pane.getByRole("textbox", { name: "Comment on this doc" });
+    await box.click();
+    await box.fill("Add a diagram.");
+    const buttons = [
+      pane.getByRole("button", { name: "Cancel" }),
+      pane.getByRole("button", { name: "Comment", exact: true }),
+    ];
+    for (const b of [box, ...buttons]) await expect(b).toBeInViewport({ ratio: 1 });
+    // The keyboard takes the lower 340px; the page under it scrolled 40px.
+    const keyboard = { height: 844 - 340, offsetTop: 40 };
+    await page.evaluate((k) => {
+      Object.assign(window.visualViewport!, k);
+      window.visualViewport!.dispatchEvent(new Event("resize"));
+    }, keyboard);
+    for (const b of [box, ...buttons]) {
+      const r = (await b.boundingBox())!;
+      expect(r.y).toBeGreaterThanOrEqual(keyboard.offsetTop);
+      expect(r.y + r.height).toBeLessThanOrEqual(keyboard.offsetTop + keyboard.height);
+    }
+    await buttons[1].click();
+    await expect(pane.locator("[data-comment='1']")).toContainText("Add a diagram.");
+  });
+});
+
+// The metadata rail is resizable from its left edge (owner msg #9833): an
+// unmarked separator (no line on hover), drag or arrow keys, clamped, the
+// width remembered; phones keep their layout.
+test("the doc metadata rail resizes from its left edge and keeps its width", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mock(page, "notes/long.md", MD + "\n" + "A long paragraph about the plan.\n\n".repeat(60));
+  await page.goto("/d/notes/long.md?server=http://axe.test");
+  await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+  const rail = page.getByRole("complementary", { name: "Doc metadata" });
+  const sep = page.getByRole("separator", { name: "Resize doc panel" });
+  const width = async () => Math.round((await rail.boundingBox())!.width);
+  const start = await width();
+  expect(start).toBe(240);
+  // Unmarked: hovering shows only the col-resize cursor.
+  await sep.hover();
+  expect(await sep.evaluate((e) => getComputedStyle(e).cursor)).toBe("col-resize");
+  expect(await sep.evaluate((e) => getComputedStyle(e, "::after").backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  // Drag 120px to the left.
+  const s = (await sep.boundingBox())!;
+  await page.mouse.move(s.x + s.width / 2, s.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(s.x + s.width / 2 - 60, s.y + 100);
+  await page.mouse.move(s.x + s.width / 2 - 120, s.y + 100);
+  await page.mouse.up();
+  expect(await width()).toBe(start + 120);
+  // Keys: ArrowRight narrows by 16px; Home and End clamp.
+  await sep.focus();
+  await page.keyboard.press("ArrowRight");
+  expect(await width()).toBe(start + 104);
+  await page.keyboard.press("Home");
+  expect(await width()).toBe(208);
+  await page.keyboard.press("End");
+  const widest = await width();
+  expect(widest).toBeLessThanOrEqual(600);
+  await expect(sep).toHaveAttribute("aria-valuenow", String(widest));
+  // The body keeps its minimum and nothing overflows the window.
+  const article = (await page.locator("article:has(h2#plan)").boundingBox())!;
+  expect(article.width).toBeGreaterThanOrEqual(480);
+  expect(article.x + article.width).toBeLessThanOrEqual((await rail.boundingBox())!.x);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
+  // Remembered on the next visit.
+  await page.keyboard.press("ArrowRight");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+  expect(await width()).toBe(widest - 16);
+  // No separator without the side rails.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(sep).toBeHidden();
+});

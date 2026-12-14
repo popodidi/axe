@@ -19,6 +19,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -302,6 +303,26 @@ function Drawer({
     };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
+  }, []);
+  // On a phone the on-screen keyboard shrinks only the visual viewport: a
+  // fixed full-height drawer keeps its foot (the box, Comment and Cancel)
+  // under the keyboard, out of reach by scrolling (owner msg #9830). The
+  // drawer follows the visual viewport instead.
+  useLayoutEffect(() => {
+    const vv = window.visualViewport;
+    const el = ref.current;
+    if (!vv || !el) return;
+    const fit = () => {
+      el.style.setProperty("--drawer-top", `${vv.offsetTop}px`);
+      el.style.setProperty("--drawer-height", `${vv.height}px`);
+    };
+    fit();
+    vv.addEventListener("resize", fit);
+    vv.addEventListener("scroll", fit);
+    return () => {
+      vv.removeEventListener("resize", fit);
+      vv.removeEventListener("scroll", fit);
+    };
   }, []);
   return (
     <aside

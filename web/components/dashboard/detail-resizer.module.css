@@ -35,6 +35,11 @@
   background: var(--border-control-color);
 }
 
+.resizer[data-quiet]:hover::after,
+.resizer[data-quiet][data-dragging="true"]::after {
+  background: transparent;
+}
+
 .resizer:focus-visible {
   outline: none;
 }
