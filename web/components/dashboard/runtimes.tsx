@@ -276,7 +276,9 @@ export function Runtimes({
   );
   const [busy, setBusy] = useState<string | null>(null);
   const [login, setLogin] = useState<Login | null>(null);
+  // The runtime the remove dialog names; kept while the dialog closes.
   const [removing, setRemoving] = useState<string | null>(null);
+  const [removeOpen, setRemoveOpen] = useState(false);
   const [added, setAdded] = useState<string | null>(null);
   const v = state?.data;
   const rows = v ? managedRows(v) : [];
@@ -505,7 +507,10 @@ export function Runtimes({
                           </Button>
                         )}
                         {row.actions.remove && (
-                          <Button variant="ghost" disabled={!!busy} onClick={() => setRemoving(r.name)}>
+                          <Button variant="ghost" disabled={!!busy} onClick={() => {
+                              setRemoving(r.name);
+                              setRemoveOpen(true);
+                            }}>
                             Remove…
                           </Button>
                         )}
@@ -518,8 +523,8 @@ export function Runtimes({
         )}
       </Panel>
       <AlertDialog
-        open={!!removing}
-        onOpenChange={(open) => !open && setRemoving(null)}
+        open={removeOpen}
+        onOpenChange={setRemoveOpen}
         title={`Remove ${removing ? display(removing) : ""}?`}
         description="Deletes its stored credentials on the node; a session that ran on it starts fresh elsewhere. The node refuses while it has live runs."
         cancelLabel="Keep"

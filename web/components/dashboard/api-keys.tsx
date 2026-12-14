@@ -79,7 +79,9 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
     if (!ok) selectText(secretText.current);
     return ok;
   };
-  const [revoking, setRevoking] = useState<number | null>(null);
+  // The key the revoke dialog names; kept while the dialog closes.
+  const [revoking, setRevoking] = useState<ApiToken | null>(null);
+  const [revokeOpen, setRevokeOpen] = useState(false);
   const [open, setOpen] = useState<Set<number>>(new Set());
   const ids = useId();
   const toggle = (id: number) =>
@@ -119,7 +121,7 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
       setTick((n) => n + 1);
     }
   };
-  const target = live.value?.tokens.find((t) => t.id === revoking) ?? null;
+  const target = revoking;
   const rows = (live.value?.tokens ?? []).filter((t) => shownKinds.includes(t.kind));
   return (
     <Panel aria-label="API Keys & Sessions" className={styles.card}>
@@ -264,7 +266,14 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
                     <Td>{when(t.last_used_at)}</Td>
                     <Td>{t.expires_at ? when(t.expires_at) : "never"}</Td>
                     <Td>
-                      <Button onClick={() => setRevoking(t.id)}>Revoke…</Button>
+                      <Button
+                        onClick={() => {
+                          setRevoking(t);
+                          setRevokeOpen(true);
+                        }}
+                      >
+                        Revoke…
+                      </Button>
                     </Td>
                   </tr>
                   {shown && (
@@ -281,8 +290,8 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
         </Table>
       )}
       <AlertDialog
-        open={!!target}
-        onOpenChange={(o) => !o && setRevoking(null)}
+        open={revokeOpen}
+        onOpenChange={setRevokeOpen}
         title={target ? `Revoke ${target.label ?? target.id}?` : ""}
         description={
           target?.id === live.value?.current

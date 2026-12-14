@@ -57,6 +57,7 @@ export function Popover({
  * A readout Popover anchored to an element the caller tracks (a chart
  * point on hover or keyboard focus): it never takes focus, so arrow keys
  * keep moving through the points; Esc or an outside press calls `onClose`.
+ * Not a layer (`layerOpen()`): a hover readout never holds the keyboard.
  */
 export function AnchoredPopover({
   anchor,
@@ -79,7 +80,6 @@ export function AnchoredPopover({
             className={cx(styles.float, styles.popover, styles.readout)}
             initialFocus={false}
             finalFocus={false}
-            {...layer}
           >
             {title && <BasePopover.Title className={styles.title}>{title}</BasePopover.Title>}
             {children}
