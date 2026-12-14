@@ -2021,7 +2021,8 @@ enum TokenCmd {
         /// What it is for, e.g. the device that holds it
         #[arg(long)]
         label: Option<String>,
-        /// A narrower built-in role than roles/owner
+        /// A narrower built-in role than roles/owner, e.g.
+        /// roles/stats.reader (read-only stats for an exporter)
         #[arg(long)]
         role: Option<String>,
         /// How long it works, e.g. 30d or 12h (default: until revoked)

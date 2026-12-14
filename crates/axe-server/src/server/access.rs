@@ -2029,6 +2029,41 @@ mod tests {
         );
     }
 
+    /// The stats role (task 3449) reaches only reads: no route it may
+    /// call changes anything but its own sign-in session.
+    #[test]
+    fn the_stats_role_reaches_only_reads() {
+        let stats = iam::role_perms(iam::ROLE_STATS).unwrap();
+        let mut reached = 0;
+        for (m, p) in route_arms() {
+            let p: Vec<&str> = p.iter().map(String::as_str).collect();
+            let Some((perm, _)) = route_perm(&m, &p) else {
+                continue;
+            };
+            if !stats.contains(&perm) {
+                continue;
+            }
+            assert!(
+                m == "GET" || matches!(p.as_slice(), ["api", "session" | "session-end"]),
+                "the stats role may call {m} /{}",
+                p.join("/")
+            );
+            if p.starts_with(&["api", "stats"]) {
+                reached += 1;
+            }
+        }
+        assert!(reached > 0, "no /api/stats route found");
+        for (m, p) in [
+            ("GET", &["api", "tasks"][..]),
+            ("GET", &["api", "docs", "x"][..]),
+            ("GET", &["api", "tokens"][..]),
+            ("GET", &["api", "backup"][..]),
+        ] {
+            let (perm, _) = route_perm(m, p).unwrap();
+            assert!(!stats.contains(&perm), "the stats role reads {m} {p:?}");
+        }
+    }
+
     #[test]
     fn the_actor_rule_follows_the_principal() {
         let owner = Expect::of("owner");

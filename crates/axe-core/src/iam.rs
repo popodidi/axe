@@ -56,6 +56,9 @@ pub const ROLE_OWNER: &str = "roles/owner";
 pub const ROLE_OPS: &str = "roles/ops.login_minter";
 pub const ROLE_BOT: &str = "roles/bot.default";
 pub const ROLE_NODE: &str = "roles/node.default";
+/// A read-only key for exporters and dashboards (task 3449): only for a
+/// token's narrower role (`axe token create --role roles/stats.reader`).
+pub const ROLE_STATS: &str = "roles/stats.reader";
 
 /// Token kinds.
 pub const API_KEY: &str = "api_key";
@@ -148,12 +151,13 @@ const NODE_PERMS: &[&str] = &[
     "stats.read",
 ];
 
-/// The four built-in roles and their permissions (`*`: every one).
+/// The built-in roles and their permissions (`*`: every one).
 pub const ROLES: &[(&str, &[&str])] = &[
     (ROLE_OWNER, &["*"]),
     (ROLE_OPS, &["meta.read", "login_link.create"]),
     (ROLE_BOT, BOT_PERMS),
     (ROLE_NODE, NODE_PERMS),
+    (ROLE_STATS, &["meta.read", "stats.read"]),
 ];
 
 /// A role's permissions; `None` for no such role.
@@ -1312,7 +1316,8 @@ mod tests {
         }
         let ops = role_perms(ROLE_OPS).unwrap();
         assert_eq!(ops, ["meta.read", "login_link.create"]);
-        for r in [ROLE_BOT, ROLE_NODE, ROLE_OPS] {
+        assert_eq!(role_perms(ROLE_STATS).unwrap(), ["meta.read", "stats.read"]);
+        for r in [ROLE_BOT, ROLE_NODE, ROLE_OPS, ROLE_STATS] {
             assert!(!role_perms(r).unwrap().contains(&"iam.admin"), "{r}");
         }
         assert!(!BOT_PERMS.iter().any(|p| p.starts_with("dispatcher.")));
@@ -1451,6 +1456,12 @@ mod tests {
             .removed
             .iter()
             .all(|k| k.resource == "*" && !kept.contains(&k.perm.as_str())));
+        // A stats key: the owner narrowed to reads of stats and meta.
+        let a = assert_matches_check(&conn, &token(&conn, OWNER, Some(ROLE_STATS)), &bots);
+        assert_eq!(a.mode, "narrowed");
+        let kept: Vec<&str> = a.perms.iter().map(|k| k.perm.as_str()).collect();
+        assert_eq!(kept, ["meta.read", "stats.read"]);
+        assert_eq!(a.removed.len(), PERMS.len() - 2);
         // Narrowing a bot's key keeps only what both allow.
         let a = assert_matches_check(&conn, &token(&conn, "bot:cos", Some(ROLE_OPS)), &bots);
         let kept: Vec<&str> = a.perms.iter().map(|k| k.perm.as_str()).collect();

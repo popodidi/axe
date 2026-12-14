@@ -56,7 +56,11 @@ with `approval_ref` (`axe task approve --approval-ref`), the owner message
 or press it acts on, recorded as given in the approval event (`by=<actor>
 ref=<ref>`) and not verified; a task run and the node are refused (403). A missing permission is 403. A login link may carry a
 narrower role (`axe web login-link --role roles/ops.login_minter`), and so
-does the session it opens.
+does the session it opens. An API key may too: `roles/stats.reader`
+(`meta.read` and `stats.read`: the `GET` stats, overview, node and config
+reads, no tasks, docs, chats or writes) is for exporters and dashboards,
+e.g. `axe token create --role roles/stats.reader --label grafana` and
+`GET /api/stats/cost?since=30d`.
 
 The portal's **Access** view (`/access`, keyboard `g i`; the owner's)
 shows these bindings read only, one row per binding: the principal, its

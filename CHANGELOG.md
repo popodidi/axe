@@ -14,7 +14,7 @@ step by step.
 
 - **Every piece of work belongs to a bot.** Tasks, routines, services, goals and tunnels are owned by an active bot. Create your first bot (`axe bot add cos`), then name it from a shell: `axe task add --owner bot:cos …`; a bot's own runs default to itself. `axe setup` lists older work no bot owns, with the command that fixes each item. (#459)
 - **API keys, an Access page, and bots kept away from owner actions.**
-  - Each key, browser session and run has its own token: `axe token list|create|revoke`. The server no longer has an instance token. (#421, #448, #455)
+  - Each key, browser session and run has its own token: `axe token list|create|revoke`. The server no longer has an instance token. `axe token create --role roles/stats.reader` makes a read-only stats key for an exporter or dashboard. (#421, #448, #455)
   - The portal's new **Access** page lists the permission bindings and each key's real access. (#449, #453)
   - Bots cannot mint login links, back up, create bots, change runtimes or security settings, or touch another bot's work unless you grant it (`axe iam`, `axe bot access`). A refusal says why and what to grant, and the alert comes from the calling bot's chat. (#423, #425, #434, #435, #436, #438, #439, #442, #454)
   - When you press Approve in Telegram, your bot records the approval with `--approval-ref`. (#462)
