@@ -14,6 +14,7 @@ with `axe web login-link`.
 ## Create a bot
 
 On **Bots**, press **New bot** (`components/dashboard/new-bot.tsx`): a
+dialog (Esc or **Cancel** closes it) for a
 name (lowercase letters, digits and `-`) and a runtime, and optionally a
 label and an identity. The runtime list is the node's runtimes, the first
 ready one chosen; with none ready, the runtime step is inside the dialog:
@@ -43,6 +44,10 @@ and opens on its **Settings** tab.
   - *Error*: the reason and its one fix: **Replace token** for an
     unreadable, missing or revoked token, **Take over the webhook**, or
     **Retry** (for another poller on the same token, once it is stopped).
+- **Archive**: **Archive…** asks in a dialog first (Esc or **Keep** backs
+  out; a refusal, such as open work the bot still owns, shows in the
+  dialog); **Unarchive** needs no confirm. The outcome shows as a
+  notification.
 - **Runtime**: the bot's runtime, saved with `PATCH /api/bots/{name}`
   (changing it starts a fresh session; refused while a run is live). Labels,
   identity and conduct show on the bot page and change through the CLI or
@@ -57,8 +62,8 @@ not active (`GET /api/bots` `telegram`).
 
 **Settings** (`components/dashboard/settings.tsx`) shows the install's
 owner: the Telegram account the first pairing set, and **Reset owner…**
-(`DELETE /api/owner/identities/telegram`, confirmed), after which the next
-pairing sets a new owner.
+(`DELETE /api/owner/identities/telegram`, confirmed in a dialog, the outcome
+a notification), after which the next pairing sets a new owner.
 
 ## Portal writes
 

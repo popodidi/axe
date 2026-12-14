@@ -38,7 +38,7 @@ There is no instance token: the server ignores `AXE_TOKEN_FILE` (it warns
 when it is set). On a fresh server the owner's first credential comes from
 the ops token: `AXE_TOKEN_FILE=<ops.token> axe web login-link` prints a
 sign-in link, and the portal's **Access > API Keys & Sessions** creates an
-API key for the CLI (`~/.config/axe/token`, or `$AXE_TOKEN`). `axe mono
+API key for the CLI (**Create API key…**: a dialog that shows the key once) (`~/.config/axe/token`, or `$AXE_TOKEN`). `axe mono
 --auth` writes one there itself.
 
 Each request is a principal: `owner`, `ops`, `bot:<name>`, `agent` (a task

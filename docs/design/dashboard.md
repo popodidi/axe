@@ -6,11 +6,12 @@ browser tests are the reference for exact values and geometry.
 
 | What | Where |
 |---|---|
-| Colour, spacing, type and motion tokens (both themes) | `web/app/styles/brand-tokens.css`, `app-tokens.css` |
-| Accents for state and data | `web/app/styles/accent-tokens.css` |
-| Breakpoints | `web/app/styles/breakpoints.module.css` |
-| Enforcement | `npm run lint`: stylelint and `web/lint/` reject literal colours and off-token lengths outside the token files |
-| Rendered contract | `web/tests/quiet.spec.ts` (focus, motion, interruption), `density.spec.ts` (compact geometry), `status-colors.spec.ts` |
+| Colour, spacing, type and motion tokens (both themes) | `packages/ui/src/styles/brand-tokens.css`, `app-tokens.css` (the shared `@axe-os/ui` package) |
+| Accents for state and data | `packages/ui/src/styles/accent-tokens.css` |
+| Breakpoints | `packages/ui/src/styles/breakpoints.module.css` |
+| Primitives (buttons, fields, tables, dialogs, popovers, tooltips, menus, toasts) | `packages/ui/src/components/`, re-exported with the portal's own from `web/components/ui/index.ts` |
+| Enforcement | `npm run lint` (repository root): the shared stylelint config (`packages/ui/lint/`) rejects literal colours and off-token lengths outside the token files |
+| Rendered contract | `web/tests/quiet.spec.ts` (focus, motion, interruption), `density.spec.ts` (compact geometry), `status-colors.spec.ts`, `overlays.spec.ts` (dialog focus, Esc layering, toasts, column stability) |
 
 ## Visual language
 
@@ -36,7 +37,7 @@ the detail pane. Row actions (Watch, View log) sit inline in an existing
 row. List rows stay one line (owner #8779): an Owner cell shows only the
 owner, ellipsized with the full value as its tooltip, and labels are their
 own Labels column of one-line chips, the first two then "+N"
-(`LabelChips`, `OneLine` in `web/components/ui/badge.tsx`); at phone width
+(`LabelChips`, `OneLine` in `packages/ui/src/components/badge.tsx`); at phone width
 both columns hide. Owner, Label and the Delivery report's Task type
 filters are multi-selects (`Select multiple`, values comma-joined in the
 URL; an item passes with any chosen value). Every Group by or Stack by
@@ -77,6 +78,17 @@ its width per browser.
 - Dragging a resizer follows the pointer with no easing.
 - With reduced motion, every workflow completes with no translation, scaling
   or width tweening.
+- Layers stack sticky headers < popovers, menus and tooltips < dialogs <
+  toasts. A modal (New bot, a new API key, the run page) traps focus and
+  returns it to what opened it; a consequential write (archive, revoke,
+  remove a runtime, reset the owner) asks in an alert dialog whose confirm
+  is the danger button, so no row or cell changes shape. Esc closes only the
+  topmost layer: a menu, then its dialog, then the pane under it.
+- Outcomes of writes and copies are toasts (at most 3; bottom right, top on a
+  phone), errors announced assertively; an error that needs a retry stays in
+  its dialog. Ellipsized values show their full text in a tooltip; chart bars
+  and a routine's schedule open a popover with their figures and next runs.
+  The pane's `...` menu holds only copy and open items.
 
 ## Loading, refresh and errors
 

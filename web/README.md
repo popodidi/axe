@@ -73,7 +73,7 @@ regenerate it from the repository root with
 | Stats, bot stats, cost and goal calculations | `lib/stats.ts`, `lib/bot-stats.ts`, `lib/cost.ts`, `lib/goals.ts` |
 | Store view, store previews and the read session | `components/dashboard/store.tsx`, `store-viewer.tsx`, `lib/store.ts` |
 | A doc's full page (`/d/<path>`): metadata and contents rails | `app/d/page.tsx`, `lib/doc-link.ts`, `components/dashboard/doc-page.tsx`, `lib/doc-toc.ts` |
-| Theme and tokens | `app/styles/`, `lib/theme-script.ts` |
+| Theme and tokens | `@axe-os/ui` styles (`packages/ui/src/styles/`), `lib/theme-script.ts` |
 
 The URL is the state, so a link reproduces what you see: each view has its
 own path and its selected item is a path segment (`/tasks`, `/tasks/12`,

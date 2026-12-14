@@ -38,7 +38,10 @@ harness reports one, last error and live runs, and offers the actions Telegram's
   --provider`.
 - *Check* when it is out of credit, *Retry* when it is limited or degraded
   (see [Runtimes](../concepts/runtimes.md), Retrying).
-- *Remove…*, confirmed; the node refuses a runtime with live runs.
+- *Remove…*, confirmed in a dialog; the node refuses a runtime with live runs.
+
+Each action's outcome shows as a notification (bottom right, at the top on
+a phone) for 4 seconds, longer while the pointer or focus is on it.
 
 **Quota** (`QuotaCell`, `lib/runtimes.ts` `quotaBar`; the Node view's
 Runtimes table shows the same cell) is the Goals page's budget bar
