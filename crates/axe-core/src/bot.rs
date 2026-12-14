@@ -2499,11 +2499,23 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
 
 /// Wakes of a bot, newest due first is not useful for agents: ordered by due time.
 pub fn wakes(conn: &Connection, name: &str, undelivered: bool, limit: i64) -> Result<Vec<Wake>> {
+    wakes_in(conn, name, undelivered, None, limit)
+}
+
+/// [`wakes`] of context `context` only (a context key; `None`: every
+/// context).
+pub fn wakes_in(
+    conn: &Connection,
+    name: &str,
+    undelivered: bool,
+    context: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Wake>> {
     let b = get(conn, name)?;
     let mut all = wakes_where(
         conn,
-        "w.bot_id=?1 AND (NOT ?2 OR w.run_id IS NULL)",
-        params![b.id, undelivered],
+        "w.bot_id=?1 AND (NOT ?2 OR w.run_id IS NULL) AND (?3 IS NULL OR c.context_key=?3)",
+        params![b.id, undelivered, context],
     )?;
     let skip = all.len().saturating_sub(limit.max(0) as usize);
     Ok(all.split_off(skip))
@@ -4350,11 +4362,20 @@ pub struct BotRun {
     pub last_activity_at: Option<String>,
     pub live: bool,
     pub dispatcher: String,
+    /// The context it ran in (`bot_context`); none from servers before
+    /// contexts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub context: Option<String>,
 }
 
 const RUN_COLS: &str = "r.id, b.name, r.agent, r.mode, r.session_id, r.claim, r.started_at,
  r.ended_at, r.exit_code, r.stop_reason, r.log_path, r.current_activity, r.last_activity_at,
- r.dispatcher";
+ r.dispatcher, c.context_key";
+
+/// The tables [`RUN_COLS`] reads.
+const RUN_FROM: &str = "bot_runs r JOIN bots b ON b.id=r.bot_id
+ LEFT JOIN bot_contexts c ON c.id=r.context_id";
 
 fn run_row(r: &Row) -> rusqlite::Result<BotRun> {
     let ended_at: Option<String> = r.get(7)?;
@@ -4374,24 +4395,38 @@ fn run_row(r: &Row) -> rusqlite::Result<BotRun> {
         current_activity: r.get(11)?,
         last_activity_at: r.get(12)?,
         dispatcher: r.get(13)?,
+        context: r.get(14)?,
     })
 }
 
 /// Bot runs, newest first.
 pub fn runs(conn: &Connection, bot: Option<&str>, live: bool, limit: i64) -> Result<Vec<BotRun>> {
+    runs_in(conn, bot, live, None, limit)
+}
+
+/// Bot runs of context `context` (a context key; `None`: every context),
+/// newest first.
+pub fn runs_in(
+    conn: &Connection,
+    bot: Option<&str>,
+    live: bool,
+    context: Option<&str>,
+    limit: i64,
+) -> Result<Vec<BotRun>> {
     Ok(conn
         .prepare(&format!(
-            "SELECT {RUN_COLS} FROM bot_runs r JOIN bots b ON b.id=r.bot_id
+            "SELECT {RUN_COLS} FROM {RUN_FROM}
              WHERE (?1 IS NULL OR b.name=?1) AND (NOT ?2 OR r.ended_at IS NULL)
+               AND (?4 IS NULL OR c.context_key=?4)
              ORDER BY r.id DESC LIMIT ?3"
         ))?
-        .query_map(params![bot, live, limit], run_row)?
+        .query_map(params![bot, live, limit, context], run_row)?
         .collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn get_run(conn: &Connection, id: i64) -> Result<BotRun> {
     conn.query_row(
-        &format!("SELECT {RUN_COLS} FROM bot_runs r JOIN bots b ON b.id=r.bot_id WHERE r.id=?1"),
+        &format!("SELECT {RUN_COLS} FROM {RUN_FROM} WHERE r.id=?1"),
         [id],
         run_row,
     )

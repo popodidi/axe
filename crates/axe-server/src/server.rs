@@ -5397,15 +5397,23 @@ fn owner_alert(st: &State, bot: &str, text: &str) -> serde_json::Value {
     }
 }
 
+/// The `client` the portal's own wakes name (`web/lib/doc-comments.ts`).
+const PORTAL_CLIENT: &str = "axe_control_plane";
+
 /// Public wake view: message text, attachments and owner wake notes (from
-/// the retired Telegram `/wake`) need the token.
+/// the retired Telegram `/wake`) need the token. Kept: an owner wake made in
+/// the portal (`client` `axe_control_plane`, e.g. a doc comment's Ask a
+/// bot, which the portal shows anyway) and a button press's data (the
+/// callback the bot put on its own button, not the owner's words).
 fn redact(mut wakes: Vec<bot::Wake>) -> Vec<bot::Wake> {
     for w in &mut wakes {
-        if w.actor == "owner" {
+        if w.actor == "owner" && w.client.as_deref() != Some(PORTAL_CLIENT) {
             w.body = String::new();
         }
         if let Some(m) = &mut w.message {
-            m.text = String::new();
+            if m.kind != "button" {
+                m.text = String::new();
+            }
             m.attachments = json!([]);
             // A voice message's transcript is its text.
             if let Some(f) = m.flags.as_object_mut() {
@@ -5897,10 +5905,11 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
         }
         ("GET", ["api", "bots", name, "wakes"]) => ok(
             200,
-            &redact(bot::wakes(
+            &redact(bot::wakes_in(
                 &st.conn(),
                 name,
                 req.flag("undelivered"),
+                req.query("context").filter(|c| !c.is_empty()),
                 limit(req, DEFAULT_RUNS_LIMIT)?,
             )?),
         ),
@@ -5914,10 +5923,11 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
         ),
         ("GET", ["api", "bot-runs"]) => ok(
             200,
-            &bot::runs(
+            &bot::runs_in(
                 &st.conn(),
                 req.query("bot"),
                 req.flag("live"),
+                req.query("context").filter(|c| !c.is_empty()),
                 limit(req, DEFAULT_RUNS_LIMIT)?,
             )?,
         ),
@@ -7519,5 +7529,40 @@ mod tests {
         ] {
             assert_eq!(byte_range(h, size), want, "{h:?} of {size}");
         }
+    }
+
+    /// The portal's wake view keeps message text, files and Telegram owner
+    /// notes out, but not the portal's own wakes or a press's button data.
+    #[test]
+    fn redact_keeps_portal_wakes_and_button_data_only() {
+        let wake = |kind: &str, actor: &str, client: Option<&str>, msg: Option<(&str, &str)>| {
+            serde_json::from_value::<crate::bot::Wake>(serde_json::json!({
+                "id": 1, "kind": kind, "body": "note", "due_at": "", "created_at": "",
+                "actor": actor, "run_id": null, "delivered_via": null, "redelivered": false,
+                "client": client,
+                "message": msg.map(|(k, t)| serde_json::json!({
+                    "id": 2, "kind": k, "text": t, "reply_to": null, "reply_text": null,
+                    "edit_of": null, "attachments": [{"name": "a.jpg"}],
+                    "flags": {"transcript": "secret"}, "at": "",
+                })),
+            }))
+            .unwrap()
+        };
+        let out = super::redact(vec![
+            wake("wake", "owner", None, None),
+            wake("wake", "owner", Some("axe_control_plane"), None),
+            wake("wake", "bot:x", None, None),
+            wake("message", "owner", None, Some(("voice", "hello"))),
+            wake("button", "owner", None, Some(("button", "t1_a"))),
+        ]);
+        let bodies: Vec<&str> = out.iter().map(|w| w.body.as_str()).collect();
+        assert_eq!(bodies, ["", "note", "note", "", ""]);
+        let m = out[3].message.as_ref().unwrap();
+        assert_eq!(m.text, "");
+        assert_eq!(m.attachments, serde_json::json!([]));
+        assert!(m.flags.get("transcript").is_none());
+        let b = out[4].message.as_ref().unwrap();
+        assert_eq!(b.text, "t1_a");
+        assert_eq!(b.attachments, serde_json::json!([]));
     }
 }

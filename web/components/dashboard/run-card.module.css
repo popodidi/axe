@@ -45,6 +45,12 @@
   white-space: nowrap;
   color: var(--text-secondary);
 }
+.chip {
+  margin-right: var(--space-half);
+  padding: 0 var(--space-half);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+}
 .seen {
   font-size: var(--text-caption);
   color: var(--text-tertiary);

@@ -67,8 +67,9 @@ export const viewParams: Record<string, string[]> = {
   services: [...stacked, "service", "q", "owner", "label", "sstate"],
   // `range` is its requests chart's.
   tunnels: [...scroll, "tunnel", "q", "owner", "range"],
-  // `tab` is also the bot pane's tab; `days` its activity range.
-  bots: [...stacked, "bot", "botrun", "days", "q", "label"],
+  // `tab` is also the bot pane's tab; `days` its activity range; `context`
+  // its Wakes and Runs filter.
+  bots: [...stacked, "bot", "botrun", "days", "context", "q", "label"],
   goals: [...stacked, "goal", "q", "owner", "label", "goalstate"],
   store: [...stacked, "kind", "q", "blob", "doc"],
   // Stats' tabs each own theirs (`stats/<tab>`); switching tabs starts the

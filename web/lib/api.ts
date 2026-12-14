@@ -243,7 +243,31 @@ context?: string,
  */
 client?: string, };
 
-export type BotRun = { id: number, bot: string, agent: string, mode: string, session_id: string | null, claim: string, started_at: string, ended_at: string | null, exit_code: number | null, stop_reason: string | null, log_path: string, current_activity: string | null, last_activity_at: string | null, live: boolean, dispatcher: string, };
+export type BotRun = { id: number, bot: string, agent: string, mode: string, session_id: string | null, claim: string, started_at: string, ended_at: string | null, exit_code: number | null, stop_reason: string | null, log_path: string, current_activity: string | null, last_activity_at: string | null, live: boolean, dispatcher: string, 
+/**
+ * The context it ran in (`bot_context`); none from servers before
+ * contexts.
+ */
+context?: string, };
+
+export type BotContext = { id: number, context_key: string, channel: string, tg_chat_id: number | null, session_agent: string | null, session_id: string | null, resume_count: number, live_run: number | null, failures: number, last_run_at: string | null, 
+/**
+ * Derived: undelivered wakes.
+ */
+queued: number, 
+/**
+ * Derived: earliest undelivered wake.
+ */
+next_wake: string | null, 
+/**
+ * The bot's home context (`bots.home_context`).
+ */
+home: boolean, created_at: string, 
+/**
+ * Derived: its name for people ([`label`]), e.g. `Owner Telegram chat`,
+ * `Background`, `Bot chat with hlab-admin`.
+ */
+label: string, };
 
 export type BotEvent = { id: number, at: string, actor: string, session: string | null, kind: string, body: string, };
 
