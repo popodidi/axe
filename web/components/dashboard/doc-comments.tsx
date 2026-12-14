@@ -1021,7 +1021,7 @@ function AskBot({
       onOpenChange={onOpenChange}
       busy={busy}
       title="Ask a bot"
-      description="One wake in the bot's background with this note. It answers in the threads and where it reaches you."
+      description="One wake in the bot's background with this note. It reports where you get notified and replies in each thread in one short line."
       footer={
         sent ? (
           <Button variant="primary" onClick={() => onOpenChange(false)}>

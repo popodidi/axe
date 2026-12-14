@@ -206,8 +206,8 @@ export function askNote(path: string, open: number[], link?: string): string {
   let out =
     `Please handle the open comments on doc ${path} (${open.length} open: ${ids}).\n` +
     `Read them: axe doc comment list ${path}\n` +
-    `Answer each: axe doc comment reply <id> --body "..."; revise the doc with axe doc set if needed; ` +
-    `close it: axe doc comment resolve <id> --note "..."`;
+    `Put the content in the doc (axe doc set); reply in one short line (done / changed in section X): ` +
+    `axe doc comment reply <id> --body "..." or resolve <id> --note "..."; acks and results go where I get notified (Telegram if paired), not the threads.`;
   if (link) out += `\nPage: ${link}`;
   return out;
 }

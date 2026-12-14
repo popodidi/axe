@@ -87,8 +87,9 @@ describe("Ask a bot", () => {
     expect(askNote("notes/a.md", [1, 2], "http://axe/d/notes/a.md")).toBe(
       "Please handle the open comments on doc notes/a.md (2 open: #1, #2).\n" +
         "Read them: axe doc comment list notes/a.md\n" +
-        'Answer each: axe doc comment reply <id> --body "..."; revise the doc with axe doc set if needed; ' +
-        'close it: axe doc comment resolve <id> --note "..."\n' +
+        "Put the content in the doc (axe doc set); reply in one short line (done / changed in section X): " +
+        'axe doc comment reply <id> --body "..." or resolve <id> --note "...";' +
+        " acks and results go where I get notified (Telegram if paired), not the threads.\n" +
         "Page: http://axe/d/notes/a.md",
     );
     expect(askNote("x.md", [], "")).not.toContain("Page:");
