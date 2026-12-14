@@ -20,16 +20,32 @@ type Env = Record<string, string | undefined>;
 const env = (): Env =>
   (globalThis as { process?: { env: Env } }).process?.env ?? {};
 
-export type MbtConfig = { cases: number; seed: number; path?: string; replay?: string; reportDir?: string };
+export type MbtConfig = {
+  cases: number;
+  seed: number;
+  /** The suite's pinned default seed and cases ran (no AXE_MBT_SEED or
+   * AXE_MBT_CASES): a bounded deterministic run, as on pull requests. */
+  pinned?: boolean;
+  path?: string;
+  replay?: string;
+  reportDir?: string;
+};
 
-/** The run's cases and seed: from the environment, else a fresh seed. */
-export function mbtConfig(defaults: { cases?: number } = {}): MbtConfig {
+/**
+ * The run's cases and seed: from the environment, else the suite's defaults.
+ * A suite that passes `seed` is pinned by default (axe-mbt.md rollout:
+ * bounded deterministic suites on pull requests, broader randomized runs on
+ * schedule via AXE_MBT_SEED/AXE_MBT_CASES); without one, a fresh seed.
+ */
+export function mbtConfig(defaults: { cases?: number; seed?: number } = {}): MbtConfig {
   const e = env();
   const cases = Number(e.AXE_MBT_CASES) || defaults.cases || 100;
-  const seed = e.AXE_MBT_SEED ? Number(e.AXE_MBT_SEED) : (Date.now() ^ (Math.random() * 0x7fffffff)) | 0;
+  const fresh = (Date.now() ^ (Math.random() * 0x7fffffff)) | 0;
+  const seed = e.AXE_MBT_SEED ? Number(e.AXE_MBT_SEED) : (defaults.seed ?? fresh);
   return {
     cases,
     seed,
+    pinned: !e.AXE_MBT_SEED && !e.AXE_MBT_CASES && defaults.seed !== undefined,
     path: e.AXE_MBT_PATH || undefined,
     replay: e.AXE_MBT_REPLAY || undefined,
     reportDir: e.AXE_MBT_REPORT || undefined,

@@ -98,7 +98,9 @@ Refreshes keep existing content, selection and scroll; stale or disconnected
 data says so in text. Timestamps are honest: nothing is labelled fresh before
 a successful response. Empty, no matches, disconnected, permission and error
 states stay distinct, and an error offers a retry rather than an invented
-success. Logs follow the tail only while the user is at it.
+success. Logs follow the tail only while the user is at it. A live stream
+that drops (a server restart behind a proxy) is reopened, and on reconnect
+every view reloads once, so no change made in the gap is missed.
 
 ## Boundaries
 
