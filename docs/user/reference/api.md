@@ -149,8 +149,8 @@ gets 403 on every change. `roles/bot.default` holds no `runtime.manage`,
 `admission.manage`, `repo.rw` or `setup.rw`, so `axe runtimes
 add|login|install|upgrade|rm`, `axe admission hold|release`, `axe repo
 set|rm` and the setup dismissals are refused. It holds `rule.rw` for its
-own rules only: `POST /api/rules` and `/api/rules/<id>/remove` are owned
-work (below), and `axe rule add|rm` of any other rule is refused; their
+own rules only: `POST /api/rules` and `/api/rules/<id>/remove` are [owned
+work](#owned-work), and `axe rule add|rm` of any other rule is refused; their
 reads (`GET /api/runtimes`, `/api/admission`, `/api/rules`, `/api/routing`,
 `/api/runtime-config`, `/api/repos`, `/api/setup`) need only `stats.read`.
 On top of the route table (`security_denial` in
@@ -266,8 +266,8 @@ requires `client`, the sending interface (`headless_cli`, `telegram`,
 resolves typed refs in one batch whatever the flag
 ([Refs](../guides/axe-chat.md#refs)).
 
-The route table is `route`, `service_route`, `tunnel_route`, `bot_route`, `goal_route`, `doc_route` and `blob_api` in
-`crates/axe-server/src/server.rs`; node operations are in `remote.rs`. Response
+The route table starts at `route` in `crates/axe-server/src/server.rs`
+(with the route files in `crates/axe-server/src/server/`); node operations are in `remote.rs`. Response
 shapes are the serialized Rust types, exported to `web/lib/api.ts`. There is
 no version prefix. A tunnel's host (`t-<id>{host_sep}D`) is `tunnel_site`
 and `crates/axe-server/src/server/tunnel_proxy.rs` (classified per request,

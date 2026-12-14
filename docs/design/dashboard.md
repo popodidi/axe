@@ -89,18 +89,15 @@ success. Logs follow the tail only while the user is at it.
 ## Boundaries
 
 The portal is read-only (owner, task 2094) except the control plane: no
-other button changes state, and it shows no CLI command hints. The Runtimes
+other button changes state. The Runtimes
 view manages the node's runtimes without Telegram (add, install, log in,
 check, retry, remove; store doc
 `harvis/docs/decisions/axe-channels-and-cloud-login.md` §3.3, task 2993);
 the Bots view creates bots and a bot's Settings tab edits its basics and
 manages its Telegram channel, and Settings resets the owner (§3.4.1,
 §3.4.8, task 2995).
-Progressive setup (§3.6, task 2996) adds no wizard: a start panel by goal
-on the first visit (its dismissal is the one write), reopened from the nav,
-and prompts where something is missing (a pending task or a routine with
-no ready runtime, New bot's inline runtime step, a bot with no channel),
-all from `GET /api/setup`.
+Progressive setup (§3.6, task 2996) adds no wizard: see
+[What to set up next](../user/guides/progressive-setup.md).
 The browser keeps no token: a read session may make only the control-plane
 owner writes on the server's allowlist, from the server's own pages
 (`portal_write` and `same_origin` in `crates/axe-server/src/server.rs`);

@@ -88,7 +88,8 @@ another bot following the task first.
 
 `axe bot unarchive NAME` turns back on only what archiving turned off and
 is still off: the bot is active again only if it was active before, and only
-the schedules, services and channel that archive stopped come back. Wakes
+the schedules and channel that archive stopped come back (and the services
+an archive from an earlier release stopped). Wakes
 queued while it was archived (task events of its subscriptions) are dropped,
 so it does not wake on a backlog. Both steps are `archive` / `unarchive`
 events in `axe bot log`. There is no hard delete.

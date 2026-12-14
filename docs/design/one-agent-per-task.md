@@ -19,8 +19,8 @@ returns to `pending`.
 
 ## What changed
 
-- axe has no `owner` or persona: no `handoff`, no `--owner`, no persona-keyed
-  admission (one task pool), one session per task (schema v9). Node
+- axe has no persona: no `handoff`, no persona-keyed admission (one task
+  pool), one session per task (schema v9). Node
   sessions start as plain sessions in the task's run workspace with a one-line prompt;
   no system prompt or persona files.
 - The task protocol lives in the deployment's agent instructions (for example
@@ -31,8 +31,8 @@ returns to `pending`.
 - Independent review for risky work is the human approval gate
   (`approval: owner` in the spec, then `axe task approve`). Node task sessions
   cannot approve. A bot session (actor `bot:<name>`, see [Bots](bots.md)) may
-  approve on an explicit owner message, citing its id in the note; that counts
-  as the owner's approval. A session may run a review subagent of its own.
+  approve on an explicit owner message, citing it with `--approval-ref`; that
+  counts as the owner's approval. A session may run a review subagent of its own.
 - Stepping in means resuming the task's agent session with the command the
   dashboard shows; axe has no attach feature.
 - No backward compatibility was kept for the persona model: its config keys

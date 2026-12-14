@@ -24,7 +24,7 @@ needs:
 | Goal | Needs |
 |---|---|
 | Keep docs and notes for agents | nothing: `axe doc set` |
-| Run coding tasks | a runtime: Claude Code installed and logged in |
+| Run coding tasks | a bot and a runtime: Claude Code installed and logged in |
 | An agent that works on its own and reports on Telegram | a runtime, a bot (**New bot**), a BotFather token and a one-tap pairing |
 | Run a service or a scheduled job | a bot to own it |
 

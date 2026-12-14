@@ -44,9 +44,11 @@ and opens on its **Settings** tab.
     unreadable, missing or revoked token, **Take over the webhook**, or
     **Retry** (for another poller on the same token, once it is stopped).
 - **Runtime**: the bot's runtime, saved with `PATCH /api/bots/{name}`
-  (changing it starts a fresh session; refused while a run is live). The
-  portal edits no other basic: labels, identity and conduct show on the
-  bot page and change through the CLI or API.
+  (changing it starts a fresh session; refused while a run is live). Labels,
+  identity and conduct show on the bot page and change through the CLI or
+  API.
+- **Voice glossary** and **Archive** (see
+  [Archiving a bot](../primitives/bot.md#archiving-a-bot)).
 
 The bots list shows each bot's Telegram `@handle`, with its state when it is
 not active (`GET /api/bots` `telegram`).
@@ -63,7 +65,6 @@ pairing sets a new owner.
 Each action is a portal write: the read session's cookie, from the
 server's own pages only (`portal_write` and `same_origin` in
 `crates/axe-server/src/server.rs`), recorded as the owner. A write from
-another site, or with no `Origin`, gets 401. The routes are
-`POST /api/bots`, `PATCH /api/bots/{name}` with only `agent` (and `why`;
-any other field gets 401), the channel routes in
-[Telegram](telegram.md#api) and the owner reset.
+another site, or with no `Origin`, gets 401. The allowed routes are the
+list in `portal_write`; a `PATCH /api/bots/{name}` may carry only `agent`
+(and `why`, `runtime_only_edit`).

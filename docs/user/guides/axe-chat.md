@@ -71,7 +71,7 @@ Every message names the client interface that sent it, an open lowercase
 identifier: `axe chat send` stamps `headless_cli`; other API callers must
 send their own `client` (`telegram`, `axe_desktop_app`, ...), or the post
 answers 400. `axe chat log` and a bot's wake lines show it as `via <client>`
-(`[message #812 via headless_cli 15:40] ...`; Telegram messages read
+(`[message #812 via headless_cli 15:40Z] ...`; Telegram messages read
 `via telegram`), and one protocol line tells the bot to use it to pick the
 channel that reaches the sender. Nothing routes on it: the bot decides.
 

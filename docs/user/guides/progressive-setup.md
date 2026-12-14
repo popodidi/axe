@@ -3,17 +3,18 @@ title: "What to set up next"
 description: "The setup checklist (node, runtime, bot, Telegram), its Get started section in the portal's Settings and the prompts where something is missing. No wizard: set up only what your goal needs."
 ---
 
-Much of axe works on a fresh `axe mono` with nothing set up: the store,
-the task board, goals, services and scheduled services. More unlocks step
-by step, and only the steps you need (store doc
+The store works on a fresh `axe mono` with nothing set up; tasks, routines
+and services each need a bot to own them. More unlocks step by step, and
+only the steps you need (store doc
 `harvis/docs/decisions/axe-channels-and-cloud-login.md` §3.6):
 
 | Step | Unlocks | Set up in |
 |---|---|---|
 | Node | services, and running anything | `axe mono` (or `axe node`) |
 | Runtime | running tasks, routines' tasks, bots | **Settings** → **Runtimes** ([Runtimes from the portal](runtimes-from-the-portal.md)) |
-| Bot | an agent that works on its own | **Bots** → **New bot** ([Bots and Telegram from the portal](bots-from-the-portal.md)) |
+| Bot | tasks, routines and services (each owned by a bot), an agent that works on its own | **Bots** → **New bot** ([Bots and Telegram from the portal](bots-from-the-portal.md)) |
 | Telegram | chatting with a bot from your phone (optional) | the bot's **Settings** tab |
+| Give work a bot | shown only while open work has no bot owner (from an earlier release) | `--owner bot:<name>` on each item |
 
 There is no wizard and no pre-made bot: a task queued before any runtime
 is ready waits for one, and a bot works through the portal and the CLI
@@ -39,7 +40,7 @@ and `axe setup` prints it any time (`axe setup --json` for the API's JSON):
 axe setup
 # [x] Node               done: node online
 # [ ] Connect a runtime  todo: claude CLI not installed; unlocks run tasks, routines, bots
-# [-] Create a bot       blocked (needs runtime); unlocks agent that works on its own
+# [ ] Create a bot       todo: create the first bot: `axe bot add cos` (cos, chief of staff, is the suggested name); unlocks tasks, routines and services (each owned by a bot), agent that works on its own
 # [-] Connect Telegram   blocked (needs bot); unlocks chat from Telegram
 ```
 
@@ -53,10 +54,12 @@ what you want axe for (`web/components/dashboard/start-panel.tsx`). Each
 goal lists only the steps it needs, with live checkmarks:
 
 - *Keep docs and notes for agents*: nothing to set up; open the store.
-- *Run coding tasks*: a runtime.
-- *Have an agent that works on its own and reports to me*: a runtime, a
-  bot, and Telegram if you want it.
-- *Run a service or a scheduled job*: nothing beyond the node.
+- *Run coding tasks*: a bot and a runtime.
+- *Have an agent that works on its own and reports to me*: a bot, a
+  runtime, and Telegram if you want it.
+- *Run a service or a scheduled job*: a bot and the node.
+
+The goals are `goals` in `web/lib/setup.ts`.
 
 On first onboarding, while a step is still open, every view shows one quiet
 line pointing to Settings. Opening Settings, or hiding the line, ends it for

@@ -41,8 +41,8 @@ A goal moves `proposed` -> `active` <-> `paused` -> `done`, and any open goal
 can be dropped. Activation and edits to intent, deadline or budget are owner
 decisions, as is attaching or detaching a bot other than the actor itself.
 An owner decision by a non-human actor must cite the owner's instruction
-(`--owner-ref`). The reference is stored, not verified: the same model as bot
-approvals, a guardrail rather than a security boundary.
+(`--owner-ref`); the server checks that the cited ids are the owner's
+inbound messages (`access::cite_mismatch`).
 
 Tasks link to a goal through a task event (latest wins), not a task column,
 and wakes and schedules carry a `[goal NAME]` label in their body, so neither
@@ -55,8 +55,8 @@ rewrites them in one transaction: the task `goal` events and every
 cost and attention history follow the goal. The id, bots, schedules, pins and
 goal events stay; one `rename` event records the old name. Names stay unique
 across all states, so reusing a dropped goal's name means renaming the dropped
-goal first. Dispatch rules that match a goal by name are config and must be
-edited by hand.
+goal first. Selection rules matching `goal=NAME` (`axe rule`) are not rewritten
+and must be edited by hand.
 
 ## Budget
 
@@ -86,5 +86,5 @@ prompt cache stays stable when an intent changes.
 
 ## Deferred
 
-Cross-goal portfolio allocation, server-checked owner references, and
+Cross-goal portfolio allocation and
 attributing chat attention to a goal.

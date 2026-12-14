@@ -31,7 +31,7 @@ the workflow: axe has no pipelines.
 | `axe task list --label web --label ops --owner bot:ops --repo axe` | Only tasks with every label (repeat `--label`), that owner and that repo |
 | `axe task note ID TEXT` / `axe task artifact ID URL` | Record evidence |
 | `axe task escalate ID --blocked … --resolver … --resume … --class …` | Hold for a human, with a block note |
-| `axe task approve ID` | Your decision: resume a held task |
+| `axe task approve ID --sha SHA --scope SCOPE` | Your decision: resume a held task |
 | `axe task wait ID --for 15m --note …` / `--on IDS` | Wait for a time or other tasks, then resume on its own |
 | `axe task deps ID` | Show or edit prerequisites |
 | `axe task set ID --use codex:gpt-5:high` / `--no-use` | Pick the harness, model and effort of its runs (repeat `--use` for fallbacks; the matching rule's entries follow); `axe rule explain --task ID` shows it |
@@ -66,7 +66,7 @@ aborting or moving another bot's task, and changing another bot's goal,
 routine (its `pre_check` included), service or tunnel are refused (403)
 with the way to get it done: ask that bot in chat
 ([`axe chat send ops`](../guides/axe-chat.md#asking-another-bot), or
-`axe bot wake ops "..."` with `axe_chat` off), and it
+`axe bot wake ops --now --note "..."` with `axe_chat` off), and it
 changes its own work. You can let one bot control another's work with a binding
 (`axe iam grant bot:cos --perm bot.control --on bot:ops`). `[server]
 owned_work` is `enforce` by default; `audit` only records them
@@ -84,7 +84,7 @@ README has a "Development" section with the build and test commands.
 ## Verify
 - The commands in it run on a fresh clone.
 SPEC
-axe task add --label web --repo web --title "Document the dev loop" --detail-file spec.md
+axe task add --owner bot:ops --label web --repo web --title "Document the dev loop" --detail-file spec.md
 axe node --once
 axe task log 1
 ```

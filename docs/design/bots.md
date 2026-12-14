@@ -32,7 +32,7 @@ routines. Nothing in code or in the dashboard is specific to one kind of bot.
   activity parsing, the node operation journal, the log relay,
   worktrees). There is no plugin framework.
 - CLI verbs must not be confusable between tasks and bots (`axe bot ...`,
-  `axe bot tg ...`).
+  `axe tg ...`).
 
 ## Concepts
 
@@ -85,7 +85,7 @@ folder would lose the session the rename is meant to keep.
 | Owner preferences and standing rules | The conduct's "Owner preferences" section | They must apply on every run. The bot records one the moment the owner states it, citing the message |
 | Wakes | User prompt of each run | The only content that is new on each wake |
 | Notes: working state (commitments, follow-ups, lessons) | CLI (`axe bot show --notes`) | They change often; in the system prompt every edit would break the cache, and resending them would bloat context. A fresh session reads them first |
-| History | CLI (`axe bot log`, `axe bot tg log`) and the run logs | Retrieval on demand; nothing is distilled |
+| History | CLI (`axe bot log`, `axe tg log`) and the run logs | Retrieval on demand; nothing is distilled |
 
 The agent needs a way to take the system prompt and the inbox hooks: bot
 arguments, resolved with the rest of a run's config
@@ -191,8 +191,9 @@ history moves to a per-bot store doc, `bots/<home>/notes-archive.md`
 - **Model-API failures.** A run that an exhausted quota, an invalid login or
   an unavailable provider ended is not a failure: the bot keeps its session
   and failure count, and its wakes wait out a growing backoff before the next
-  run. Task runs get the same treatment without spending run budget; a quota
-  waits for its reported reset. Claude Code and Codex logs are classified;
+  run. Task runs get the same treatment without spending run budget; a quota-hit
+  task moves to a healthy alternative when one is allowed, else waits
+  ([Architecture](../user/concepts/architecture.md)). Claude Code and Codex logs are classified;
   anything else counts as a failure (`crates/axe-core/src/failure.rs`).
 
 Task-event subscriptions (2026-11-08) exist so escalations are not silent
@@ -208,8 +209,7 @@ A watch is a `bot_subscriptions` row with target `task <id>`
 `routine <id>` (or `*`), wake events only:
 a service's from the change between two node reports
 (`service::events`), a routine's from the tasks it creates (`fired`) and their
-escalation (`failed`). A new service, and a new routine owned by a bot,
-subscribe the owning bot to failures only; removal or archival drops the rows.
+escalation (`failed`). A new service or routine subscribes the owning bot to failures only; removal or archival drops the rows.
 Typed targets (2026-12-09, schema v34, design
 `harvis/docs/decisions/axe-project-model.md`) replaced the overloaded
 `project` key: a row's `(target_kind, target_id)` is `label <l>`, `all *`,
@@ -217,8 +217,7 @@ Typed targets (2026-12-09, schema v34, design
 tasks, routines and services carrying the label (since v35 projects are
 labels; `axe label rename` renames one); a label or all row hears service and
 routine events its wake list names. An escalated task's card goes to its
-owner bot, else to every bot following it by label, all or watch, else to
-the owner directly; a bot's home project no longer routes it.
+owner bot; a bot's home project no longer routes it.
 
 ### Voice input
 
@@ -260,8 +259,8 @@ queued per chat. Agents call the server, never Telegram.
 
 Only the owner controls a bot:
 
-1. **Token isolation.** Each bot has its own Telegram bot. Tokens live only in
-   files the server reads, never on the node host or in agent
+1. **Token isolation.** Each bot has its own Telegram bot. Tokens are sealed in
+   the server's database, never on the node host or in agent
    environments.
 2. **Sender filter before anything is stored.** An update is accepted only
    from the configured owner's user id, not from a bot, an anonymous admin, a
@@ -377,17 +376,15 @@ is its home chat: the server asks for task cards only when it has one. The old c
 retired in one cutover (schema v26, 2026-11-28): the server unpinned them and
 each old inbox chat became a view.
 
-## Capabilities: set by conduct, not by hard limits
+## Capabilities
 
-A bot session has the same capabilities as a normal session in its project:
-it can edit through worktrees and PRs, create tasks and routines, resume holds
-and run `axe task approve`. Its focus comes from its conduct. A bot approval made
-on an explicit owner message, with the message id in the note, counts as the
-owner's; the residual risk of an injected instruction is resisted by conduct
-alone and kept auditable by that note. A server-checked owner reference is
-deferred. Hard limits stay only where they protect the Telegram channel
-itself: the sender filter, the outbound allowlist and the token staying on the
-server.
+A bot works through worktrees and PRs, creates tasks and routines and resumes
+holds, focused by its conduct. The server limits it to its own work and its
+role (`BOT_PERMS` in `crates/axe-core/src/iam.rs`, the owned-work gate in
+`crates/axe-server/src/server/access.rs`; [API](../user/reference/api.md#owned-work)).
+A bot approval passes `--approval-ref`, the owner message or press it acts on
+(recorded, not verified); an `owner_ref` is checked against the owner's
+inbound messages (`access::cite_mismatch`).
 
 **Responsiveness.** A bot runs one wake at a time, so a long run delays every
 new message. The protocol's Responsiveness section
@@ -397,6 +394,5 @@ latency and run duration per bot so blocking shows up.
 
 ## Deferred
 
-Telegram approval buttons as an approval path, a server-checked owner
-reference, the local Bot API server, codex bots and mid-run hooks, confirmed
-remote abort for bot runs.
+Telegram approval buttons as an approval path, the local Bot API server,
+confirmed remote abort for bot runs.

@@ -67,7 +67,8 @@ the whole loop before any model is involved. Each task runs in its own
 folder, `~/workspace/.runs/task-<id>`, created by the node.
 
 ```sh
-axe task add --label demo --title "first task" --agent stub   # prints the task id
+axe bot add cos   # the first bot: every task is owned by one
+axe task add --owner bot:cos --label demo --title "first task" --agent stub   # prints the task id
 axe task list --all  # within a few seconds: 1  demo  done  1  first task
 axe task log 1       # created, claimed, the stub's note, done
 ```
