@@ -235,7 +235,13 @@ use?: Array<string>,
  * The context it runs in (`bot_context`); none from servers before
  * contexts.
  */
-context?: string, };
+context?: string, 
+/**
+ * The client interface an operator wake came from
+ * (`axe_control_plane`, ...; [`WakeRequest::client`]); none when it
+ * named none.
+ */
+client?: string, };
 
 export type BotRun = { id: number, bot: string, agent: string, mode: string, session_id: string | null, claim: string, started_at: string, ended_at: string | null, exit_code: number | null, stop_reason: string | null, log_path: string, current_activity: string | null, last_activity_at: string | null, live: boolean, dispatcher: string, };
 

@@ -22,6 +22,7 @@ import {
   type StoreDoc,
 } from "../../lib/store";
 import { Alert, cx, Skeleton, TocFold, TocRail, useHeadings, useScrollSpy } from "../ui";
+import { DocComments } from "./doc-comments";
 import { DocFile, type HtmlToc } from "./doc-file";
 import {
   DocDiffView,
@@ -110,6 +111,25 @@ export function DocPage({
   const markdown = !diff && files.some((f) =>
     isMarkdown(f.path || doc.path, f.content, single ? doc.content_type : undefined),
   );
+  const fileSections = files.map((f, i) => (
+        <section key={f.path} aria-label={f.path || doc.path} className={styles.file}>
+          {f.path && <h2 className={styles.fileName}>{f.path}</h2>}
+          <DocFile
+            path={f.path || doc.path}
+            content={f.content}
+            contentType={single ? doc.content_type : undefined}
+            onHtmlToc={single ? setHtmlToc : undefined}
+            markdown={(text) => (
+              <MarkdownFile
+                text={split ? split.body : text}
+                frontmatter={!split}
+                prefix={single ? "" : `f${i}-`}
+                base={base}
+              />
+            )}
+          />
+        </section>
+      ));
   // The rail's header: the file name, its folder above it.
   const cut = doc.path.lastIndexOf("/") + 1;
   const [dir, name] = [doc.path.slice(0, cut), doc.path.slice(cut)];
@@ -201,25 +221,22 @@ export function DocPage({
       ) : (
         <>
       {old && <OldVersionNotice version={old} href={href} />}
-      {files.map((f, i) => (
-        <section key={f.path} aria-label={f.path || doc.path} className={styles.file}>
-          {f.path && <h2 className={styles.fileName}>{f.path}</h2>}
-          <DocFile
-            path={f.path || doc.path}
-            content={f.content}
-            contentType={single ? doc.content_type : undefined}
-            onHtmlToc={single ? setHtmlToc : undefined}
-            markdown={(text) => (
-              <MarkdownFile
-                text={split ? split.body : text}
-                frontmatter={!split}
-                prefix={single ? "" : `f${i}-`}
-                base={base}
-              />
-            )}
-          />
-        </section>
-      ))}
+      {single ? (
+        // A single doc takes comments (doc-comments.tsx): inline on
+        // Markdown, below it on any kind.
+        <DocComments
+          base={base}
+          path={doc.path}
+          version={doc.version}
+          markdown={markdown}
+          latestAuthor={versions?.[0]?.author}
+          pageUrl={typeof location === "undefined" ? "" : location.origin + location.pathname}
+        >
+          {fileSections}
+        </DocComments>
+      ) : (
+        fileSections
+      )}
         </>
       )}
     </DocLayout>
