@@ -204,10 +204,11 @@ export function AlertDialog({
               </div>
             )}
             <footer className={styles.footer}>
-              <Button disabled={busy} onClick={() => change(false)}>
+              <Button size="md" disabled={busy} onClick={() => change(false)}>
                 {cancelLabel}
               </Button>
               <Button
+                size="md"
                 variant={danger ? "danger" : "primary"}
                 busy={busy}
                 disabled={confirmDisabled}

@@ -77,10 +77,10 @@ export function NewBot({
       wide={!!choices && !ready}
       footer={
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <Button size="md" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" form={formId} variant="primary" busy={busy} disabled={!canCreate && !busy}>
+          <Button size="md" type="submit" form={formId} variant="primary" busy={busy} disabled={!canCreate && !busy}>
             Create bot
           </Button>
         </>

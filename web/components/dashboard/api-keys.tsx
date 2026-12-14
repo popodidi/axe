@@ -154,15 +154,15 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
         busy={busy}
         footer={
           secret ? (
-            <Button variant="primary" onClick={closeMint}>
+            <Button size="md" variant="primary" onClick={closeMint}>
               Done
             </Button>
           ) : (
             <>
-              <Button onClick={closeMint} disabled={busy}>
+              <Button size="md" onClick={closeMint} disabled={busy}>
                 Cancel
               </Button>
-              <Button type="submit" form={`${ids}-mint`} variant="primary" busy={busy}>
+              <Button size="md" type="submit" form={`${ids}-mint`} variant="primary" busy={busy}>
                 Create API key
               </Button>
             </>
