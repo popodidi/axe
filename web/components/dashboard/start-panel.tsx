@@ -1,85 +1,147 @@
 "use client";
+import { useState } from "react";
 import {
-  goalReady,
-  goals,
-  step,
+  checklistSteps,
+  nextStep,
+  stepAction,
+  stepDetail,
   stepLabel,
   stepView,
+  unlocksText,
   type Setup,
   type SetupStep,
 } from "../../lib/setup";
-import { Alert, Button } from "../ui";
+import { Alert, Button, StatusIcon, Tag } from "../ui";
 import styles from "./start-panel.module.css";
 
-const marks: Record<SetupStep["state"], string> = { done: "✓", todo: "○", blocked: "–", attention: "!" };
+/** A step state as the shared state symbol (Quiet: done and to-do neutral,
+ * attention in danger). */
+const icon: Record<SetupStep["state"], string> = {
+  done: "done",
+  todo: "pending",
+  blocked: "blocked",
+  attention: "escalated",
+};
+const stateWord: Record<SetupStep["state"], string> = {
+  done: "Done",
+  todo: "To do",
+  blocked: "Waiting",
+  attention: "Needs attention",
+};
 
-/** One step's line: its mark, its name and its state in words. */
-function StepLine({ s, optional, onOpen }: { s: SetupStep; optional: boolean; onOpen: (view: string) => void }) {
-  const state =
-    s.state === "done"
-      ? "done"
-      : s.state === "blocked"
-        ? `after ${(s.needs ?? []).map((n) => stepLabel[n].toLowerCase()).join(", ")}`
-        : s.state === "attention"
-          ? "needs attention"
-          : optional
-            ? "optional"
-            : "to do";
+/** One step's row: its symbol, its name and a few words; the next step
+ * also says what it unlocks and carries the one primary action. */
+function StepRow({
+  s,
+  next,
+  onAct,
+}: {
+  s: SetupStep;
+  next: boolean;
+  onAct: (s: SetupStep) => void;
+}) {
+  const detail = stepDetail(s);
+  const unlocks = next ? unlocksText(s) : null;
+  const open = s.state === "todo" || s.state === "attention";
   return (
-    <li className={styles.step} data-step={s.id} data-state={s.state}>
-      <span aria-hidden className={styles.mark}>
-        {marks[s.state]}
+    <li className={styles.step} data-step={s.id} data-state={s.state} data-next={next || undefined}>
+      <span className={styles.mark} data-state={s.state}>
+        <StatusIcon state={icon[s.state]} />
       </span>
-      <span>
-        {stepLabel[s.id]}: {state}
-        {s.detail && s.state !== "blocked" ? ` (${s.detail})` : ""}
+      <span className={styles.text}>
+        <span className={styles.name}>
+          {stepLabel[s.id]}
+          <span className={styles.srOnly}>: {stateWord[s.state]}</span>
+          {next && <Tag className={styles.nextTag}>Next step</Tag>}
+        </span>
+        {detail && <span className={styles.detail}>{detail}</span>}
+        {unlocks && <span className={styles.unlocks}>{unlocks}</span>}
       </span>
-      {(s.state === "todo" || s.state === "attention") && (
-        <Button variant="link" onClick={() => onOpen(stepView[s.id])}>
-          {s.state === "attention" ? "Fix" : "Set up"}
-        </Button>
+      {open && (
+        <span className={styles.act}>
+          {next ? (
+            <Button variant="primary" onClick={() => onAct(s)}>
+              {s.state === "attention" && s.id === "runtime" ? "Fix runtime" : stepAction[s.id]}
+            </Button>
+          ) : (
+            <Button variant="link" onClick={() => onAct(s)}>
+              {s.state === "attention" ? "Fix" : "Set up"}
+            </Button>
+          )}
+        </span>
       )}
     </li>
   );
 }
 
 /**
- * The get-started checklist (design §3.6 item 3, task 2996): choose by goal,
- * not by component. Each goal lists only the steps it needs, with live
- * checkmarks from `/api/setup`. A section of Settings (task 3031, owner
- * #8431); the dashboard only hints at it on first onboarding
- * (`SettingsHint`). No wizard: every goal is a link, nothing must be done in
- * order.
+ * Get started (task 3495, store doc axe-settings-ux.md option A; before:
+ * goals, task 2996): the setup steps once each, a thin progress bar, one
+ * next step with what it unlocks and its action, and a one-line summary
+ * once every step is done (Show details opens the list again). No wizard:
+ * any open step can be done first. `onAddRuntime` opens the Add runtime
+ * dialog (the runtime step's action); the other steps open their view.
  */
-export function Checklist({ setup, onOpen }: { setup: Setup; onOpen: (view: string) => void }) {
+export function Checklist({
+  setup,
+  onOpen,
+  onAddRuntime,
+}: {
+  setup: Setup;
+  onOpen: (view: string) => void;
+  onAddRuntime: () => void;
+}) {
+  const [shown, setShown] = useState(false);
+  const steps = checklistSteps(setup);
+  const done = steps.filter((x) => x.state === "done").length;
+  const all = done === steps.length;
+  const next = nextStep(setup);
+  const act = (s: SetupStep) =>
+    s.id === "runtime" && s.state === "todo" ? onAddRuntime() : onOpen(stepView[s.id]);
   return (
-    <ul className={styles.goals}>
-      {goals.map((g) => {
-        const ready = goalReady(setup, g);
-        return (
-          <li key={g.id} className={styles.goal} data-goal={g.id} data-ready={ready}>
-            <span className={styles.goalTitle}>{g.title}</span>
-            {g.steps.length === 0 ? (
-              <span className={styles.steps}>Nothing to set up.</span>
-            ) : (
-              <ul className={styles.steps}>
-                {g.steps.map((id) => {
-                  const s = step(setup, id);
-                  return s ? (
-                    <StepLine key={id} s={s} optional={!!g.optional?.includes(id)} onOpen={onOpen} />
-                  ) : null;
-                })}
-              </ul>
-            )}
-            <span>
-              <Button variant="link" onClick={() => onOpen(g.view)}>
-                {g.action}
-              </Button>
-            </span>
-          </li>
-        );
-      })}
-    </ul>
+    <div className={styles.checklist} data-complete={all || undefined}>
+      <div className={styles.head}>
+        <h2 id="settings-start" tabIndex={-1} className={styles.title}>
+          Get started
+        </h2>
+        <span className={styles.count} data-testid="setup-count">
+          {all ? `All ${steps.length} steps ready` : `${done} of ${steps.length} done`}
+        </span>
+        {all && (
+          <Button variant="ghost" aria-expanded={shown} aria-controls="setup-steps" onClick={() => setShown((v) => !v)}>
+            {shown ? "Hide details" : "Show details"}
+          </Button>
+        )}
+      </div>
+      <div
+        className={styles.bar}
+        role="progressbar"
+        aria-label="Setup progress"
+        aria-valuemin={0}
+        aria-valuemax={steps.length}
+        aria-valuenow={done}
+        aria-valuetext={`${done} of ${steps.length} steps done`}
+      >
+        {/* SVG geometry, not an inline style (as BudgetBar). */}
+        <svg aria-hidden="true" viewBox="0 0 100 1" preserveAspectRatio="none" className={styles.track}>
+          <rect className={styles.fill} width={steps.length ? (done / steps.length) * 100 : 0} height="1" />
+        </svg>
+      </div>
+      {(!all || shown) && (
+        <>
+          {!all && (
+            <p className={styles.lede}>
+              The store and docs work now. Each step adds more; do them in any order.
+            </p>
+          )}
+          <ol className={styles.steps} id="setup-steps">
+            {steps.map((s) => (
+              <StepRow key={s.id} s={s} next={next?.id === s.id} onAct={act} />
+            ))}
+          </ol>
+        </>
+      )}
+    </div>
   );
 }
 

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { getJson } from "./store";
 import { useLive } from "./live-load";
 import { portalWrite } from "./portal-write";
+import { display } from "./runtimes";
 
 // `owners`: after an upgrade, open work no bot owns (server-listed commands).
 export type StepId = "node" | "runtime" | "bot" | "channel" | "owners";
@@ -25,44 +26,15 @@ export type Setup = { steps: SetupStep[]; dismissed: string[] };
 export const stepLabel: Record<StepId, string> = {
   node: "Node online",
   runtime: "Connect a runtime",
-  bot: "Create a bot (cos suggested)",
+  bot: "Create a bot",
   channel: "Connect Telegram",
   owners: "Give work a bot",
 };
 
-/** A goal of the start panel: what the owner came for, and the steps it needs. */
-export type Goal = {
-  id: string;
-  title: string;
-  steps: StepId[];
-  /** The steps that are nice to have, not needed. */
-  optional?: StepId[];
-  /** Where to go first: a view of the portal. */
-  view: string;
-  action: string;
-};
-
-// Work (tasks, routines, services) is owned by a bot, so the bot step comes
-// first wherever work is made (store doc axe-bot-owned-primitives.md §1).
-export const goals: Goal[] = [
-  { id: "docs", title: "Keep docs and notes for agents", steps: [], view: "store", action: "Open the store" },
-  { id: "tasks", title: "Run coding tasks", steps: ["bot", "runtime"], view: "tasks", action: "Open tasks" },
-  {
-    id: "agent",
-    title: "Have an agent that works on its own and reports to me",
-    steps: ["bot", "runtime", "channel"],
-    optional: ["channel"],
-    view: "bots",
-    action: "Open bots",
-  },
-  {
-    id: "service",
-    title: "Run a service or a scheduled job",
-    steps: ["bot", "node"],
-    view: "services",
-    action: "Open services",
-  },
-];
+/** The checklist's order: work is owned by a bot, so the bot step comes
+ * before the runtime (store doc axe-bot-owned-primitives.md §1). `owners`
+ * only shows when the server lists it. */
+export const stepOrder: StepId[] = ["node", "bot", "runtime", "channel", "owners"];
 
 /** Where each step is acted on. */
 export const stepView: Record<StepId, string> = {
@@ -74,13 +46,76 @@ export const stepView: Record<StepId, string> = {
   owners: "tasks",
 };
 
+/** The step's action as its button says it. */
+export const stepAction: Record<StepId, string> = {
+  node: "Open Node",
+  runtime: "Add runtime",
+  bot: "Create a bot",
+  channel: "Open bots",
+  owners: "Open tasks",
+};
+
 export function step(s: Setup | null | undefined, id: StepId): SetupStep | undefined {
   return s?.steps.find((x) => x.id === id);
 }
 
-/** Whether the goal's needed steps are all done. */
-export function goalReady(s: Setup, g: Goal): boolean {
-  return g.steps.filter((id) => !g.optional?.includes(id)).every((id) => step(s, id)?.state === "done");
+/** The checklist's steps in order (`stepOrder`), as the server reports them. */
+export function checklistSteps(s: Setup): SetupStep[] {
+  return stepOrder.map((id) => step(s, id)).filter((x): x is SetupStep => !!x);
+}
+
+/** The one step to do next: the first that needs attention, else the first
+ * still to do; null when nothing can be done now. */
+export function nextStep(s: Setup): SetupStep | null {
+  const steps = checklistSteps(s);
+  return steps.find((x) => x.state === "attention") ?? steps.find((x) => x.state === "todo") ?? null;
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const names = (d: string) => d.split(", ").filter(Boolean).length;
+const sentence = (d: string) => (d ? d[0].toUpperCase() + d.slice(1) : d);
+
+/**
+ * A step's line for people (owner pref #5412, task 3495): the server's
+ * `detail` is also the terminal's `axe setup` text, with commands to run
+ * and every name; the portal says the same in a few words, with no CLI
+ * hint. Empty when the label says it all.
+ */
+export function stepDetail(s: SetupStep): string {
+  const d = (s.detail ?? "").trim();
+  if (s.state === "blocked")
+    return `After ${(s.needs ?? []).map((n) => stepLabel[n].toLowerCase()).join(" and ")}`;
+  switch (s.id) {
+    case "node":
+      if (s.state === "done") return "";
+      if (d.includes("starting")) return "Starting: waiting for its first report";
+      if (s.state === "todo") return "No node has connected yet. The node runs on the machine that does the work.";
+      return sentence(d);
+    case "bot":
+      if (s.state === "done") return count(names(d), "bot", "bots");
+      return "Suggested first bot: cos, a chief of staff";
+    case "runtime":
+      if (s.state === "done") return `${count(names(d.replace(/ ready$/, "")), "runtime", "runtimes")} ready`;
+      // `claude-1 needs login`: the runtime as people read it.
+      return sentence(d.replace(/^([a-z]+-\d+)\b/, (n) => display(n)));
+    case "channel":
+      if (s.state === "done") return `${count(names(d), "bot", "bots")} connected`;
+      if (/optional\)?$/.test(d) && !d.includes(":")) return "Optional";
+      return sentence(d);
+    case "owners": {
+      const n = /^(\d+)/.exec(d)?.[1];
+      return n ? `${count(Number(n), "open work item has", "open work items have")} no bot owner` : "Some open work has no bot owner";
+    }
+  }
+  return sentence(d);
+}
+
+/** What a step unlocks, as one caption: `Unlocks run tasks, routines and bots`. */
+export function unlocksText(s: SetupStep): string | null {
+  const u = s.unlocks ?? [];
+  if (!u.length) return null;
+  const list = u.length === 1 ? u[0] : `${u.slice(0, -1).join(", ")} and ${u[u.length - 1]}`;
+  return `Unlocks ${list}`;
 }
 
 /** No runtime can take a run now: tasks and routine runs wait. `null` when unknown. */
