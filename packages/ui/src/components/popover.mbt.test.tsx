@@ -11,12 +11,12 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
-import { COMMAND, eventually, finish, mount, settle, timeoutFor } from "../test/dom";
+import { COMMAND, eventually, finish, mount, settle, timeoutFor, SEED } from "../test/dom";
 import { layerOpen } from "./dialog";
 import { AnchoredPopover, Popover, PopoverRow, Tooltip, TooltipProvider } from "./popover";
 
 type User = ReturnType<typeof mount>["user"];
-const config = mbtConfig();
+const config = mbtConfig({ seed: SEED });
 
 // ---- Popover ------------------------------------------------------------
 
@@ -115,6 +115,9 @@ describe("Popover model", () => {
 
 // ---- Tooltip ------------------------------------------------------------
 
+// Hover waits real time for the 400ms delay: a fifth of the cases, 40 or more.
+const tooltipCases = Math.max(40, Math.ceil(config.cases / 5));
+
 /** `closedAt`: when it last closed; within 400ms a hover opens it at once
  * (the provider's warm window: moving between tooltips skips the delay). */
 type TModel = { open: boolean; focused: boolean; hovered: boolean; closedAt: number };
@@ -196,9 +199,8 @@ const tcmds = [
 
 describe("Tooltip model", () => {
   it(
-    `matches the model over ${Math.ceil(config.cases / 5)} seeded sequences (seed ${config.seed})`,
+    `matches the model over ${tooltipCases} seeded sequences (seed ${config.seed})`,
     async () => {
-      // Hover waits real time for the 400ms delay: a fifth of the cases.
       await runMbt(
         fc.asyncProperty(mbtCommands(config, tcmds, { maxCommands: 8 }), async (seq) => {
           tcov.sequence();
@@ -217,7 +219,7 @@ describe("Tooltip model", () => {
           await fc.asyncModelRun(() => ({ model: m, real: user }), seq);
           await settle();
         }),
-        { ...config, cases: Math.ceil(config.cases / 5) },
+        { ...config, cases: tooltipCases },
         COMMAND,
       );
       finish(tcov, config);

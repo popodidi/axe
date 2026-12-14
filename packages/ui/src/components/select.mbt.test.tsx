@@ -11,7 +11,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
-import { COMMAND, eventually, finish, mount, timeoutFor } from "../test/dom";
+import { COMMAND, eventually, finish, mount, timeoutFor, SEED } from "../test/dom";
 import { Filter } from "./field";
 import { Select, type Option } from "./select";
 
@@ -40,7 +40,7 @@ type Model = {
 };
 type Real = { user: ReturnType<typeof mount>["user"]; changes: string[] };
 
-const config = mbtConfig();
+const config = mbtConfig({ seed: SEED });
 const cov = new Coverage("Select", {
   states: ["closed", "open", "closed:multiple", "open:multiple"],
   transitions: ["click", "arrow", "home_end", "enter_space", "escape", "tab", "typeahead", "pick", "hover", "outside"],

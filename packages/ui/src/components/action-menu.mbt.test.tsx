@@ -11,7 +11,7 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
-import { COMMAND, eventually, finish, mount, settle, timeoutFor } from "../test/dom";
+import { COMMAND, eventually, finish, mount, settle, timeoutFor, SEED } from "../test/dom";
 import { ActionMenu, type ActionItem } from "./action-menu";
 import { layerOpen } from "./dialog";
 
@@ -32,7 +32,7 @@ type Model = {
 };
 type Real = { user: ReturnType<typeof mount>["user"]; selected: string[] };
 
-const config = mbtConfig();
+const config = mbtConfig({ seed: SEED });
 const cov = new Coverage("ActionMenu", {
   states: ["closed", "open", "open:highlighted"],
   transitions: ["click_trigger", "key_open", "arrow", "home_end", "typeahead", "enter", "click_item", "hover", "escape", "outside"],

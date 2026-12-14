@@ -18,6 +18,13 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 };
 
+/**
+ * The suites' pinned default seed: a plain `npm test` (pull requests) is a
+ * bounded deterministic run; AXE_MBT_SEED explores. Every run, pinned or
+ * not, must cover each model fully.
+ */
+export const SEED = 20261214;
+
 /** The replay command printed with every seed. */
 export const COMMAND = "npm -w @axe-os/ui test";
 

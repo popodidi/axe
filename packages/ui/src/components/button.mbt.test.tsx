@@ -13,7 +13,7 @@ import { act, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
-import { COMMAND, finish, mount, timeoutFor } from "../test/dom";
+import { COMMAND, finish, mount, timeoutFor, SEED } from "../test/dom";
 import { LabelChips, OneLine, StatusIcon, StatusPill, Tag } from "./badge";
 import { Button, type ButtonProps } from "./button";
 import styles from "./button.module.css";
@@ -29,7 +29,7 @@ type Props = { variant: Variant; size: "md" | "sm"; icon: boolean; busy: boolean
 type Model = Props & { clicks: number };
 type Real = { user: ReturnType<typeof mount>["user"]; set: (p: Partial<Props>) => void; clicks: () => number };
 
-const config = mbtConfig();
+const config = mbtConfig({ seed: SEED });
 const cov = new Coverage("Button", {
   states: ["default", "busy", "disabled", "busy+disabled"],
   transitions: ["click", "busy", "disabled", "variant", "size", "icon"],

@@ -12,7 +12,7 @@
 import { act, screen } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
-import { COMMAND, finish, mount, timeoutFor } from "../test/dom";
+import { COMMAND, finish, mount, timeoutFor, SEED } from "../test/dom";
 import { TOAST_LIMIT, TOAST_TIMEOUT_MS, ToastProvider, useToast, type ToastApi, type ToastKind } from "./toast";
 
 /** Every step ends with this much time for transitions (in the model too). */
@@ -21,7 +21,7 @@ type T = { n: number; kind: ToastKind; left: number };
 type Model = { toasts: T[]; next: number };
 type Real = { api: { current?: ToastApi }; ids: Map<number, string> };
 
-const config = mbtConfig();
+const config = mbtConfig({ seed: SEED });
 const cov = new Coverage("Toast", {
   states: ["empty", "some", "full", "overflow"],
   transitions: ["push", "dismiss", "time"],

@@ -12,7 +12,7 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
-import { COMMAND, deferred, eventually, finish, mount, settle, timeoutFor } from "../test/dom";
+import { COMMAND, deferred, eventually, finish, mount, settle, timeoutFor, SEED } from "../test/dom";
 import { ActionMenu } from "./action-menu";
 import { AlertDialog, Dialog, DialogClose, layerOpen } from "./dialog";
 import styles from "./dialog.module.css";
@@ -39,7 +39,7 @@ type DModel = {
 };
 type DReal = { user: User; set: { busy: (b: boolean) => void }; closed: () => number };
 
-const config = mbtConfig();
+const config = mbtConfig({ seed: SEED });
 const dcov = new Coverage("Dialog", {
   states: ["closed", "open", "busy", "menu", "closed:frame", "open:frame", "busy:frame", "menu:frame"],
   transitions: ["open", "escape", "close_button", "outside", "footer", "tab", "shift_tab", "busy", "menu_open", "menu_escape"],

@@ -40,8 +40,9 @@ component after every step and shrinking any failure to a minimal sequence.
 | `tests/overlays.mbt.spec.ts` (Playwright, `npm -w @axe-os/ui run test:browser`) | What needs a real browser, on a Vite-served lab page (`tests/lab`): layer order at each layer's center (toast > dialog > popover > sticky, popovers and menus inside a dialog above it), focus trap and return, collision flip, no sideways scroll, opaque overlays, reduced motion, the phone dialog dock, stable widths, toast hover pause and assertive errors |
 
 Model-based tests read `AXE_MBT_CASES` (generated sequences; default 100
-for Vitest, 20 for the browser suite), `AXE_MBT_SEED` (replay a run; the
-seed is always printed), `AXE_MBT_PATH` with `AXE_MBT_REPLAY` (replay one
+for Vitest, 20 for the browser suite), `AXE_MBT_SEED` (replay or explore;
+without it a suite runs its pinned seed, so a plain run is deterministic;
+the seed is always printed), `AXE_MBT_PATH` with `AXE_MBT_REPLAY` (replay one
 shrunk failure: the run's path and the commands' own) and `AXE_MBT_REPORT`
 (a directory for each model's coverage report, `<model>.json` and
 `<model>.md`: states, transitions, guards, invariants, faults, sequences and

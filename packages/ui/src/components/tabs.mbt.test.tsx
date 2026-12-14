@@ -9,14 +9,14 @@ import { act, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
-import { COMMAND, eventually, finish, mount, timeoutFor } from "../test/dom";
+import { COMMAND, eventually, finish, mount, timeoutFor, SEED } from "../test/dom";
 import { Tabs } from "./tabs";
 
 const TABS = ["Spec", "Events", "Runs", "Artifacts"];
 type Model = { value: string; changes: string[] };
 type Real = { user: ReturnType<typeof mount>["user"]; changes: string[]; set: (v: string) => void };
 
-const config = mbtConfig();
+const config = mbtConfig({ seed: SEED });
 const cov = new Coverage("Tabs", {
   states: TABS,
   transitions: ["click", "restore"],

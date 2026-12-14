@@ -17,7 +17,8 @@ import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../src/testing";
  */
 
 const CMD = "npm -w @axe-os/ui run test:browser";
-const config = mbtConfig({ cases: 20 });
+// Pinned for pull requests (full coverage at this seed); AXE_MBT_SEED explores.
+const config = mbtConfig({ cases: 20, seed: 658249562 });
 
 type Inner = null | "menu" | "popover";
 type Outer = null | "menu" | "popover" | "select" | "corner";

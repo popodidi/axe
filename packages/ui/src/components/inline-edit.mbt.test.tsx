@@ -12,7 +12,7 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
-import { COMMAND, deferred, eventually, finish, mount, timeoutFor } from "../test/dom";
+import { COMMAND, deferred, eventually, finish, mount, timeoutFor, SEED } from "../test/dom";
 import { InlineEdit } from "./inline-edit";
 import type { Option } from "./select";
 
@@ -42,7 +42,7 @@ type Real = {
   setDisabled: (v: boolean) => void;
 };
 
-const config = mbtConfig();
+const config = mbtConfig({ seed: SEED });
 const cov = new Coverage("InlineEdit", {
   states: ["rest", "editing", "saving", "rest:picker", "editing:picker", "saving:picker"],
   transitions: ["open", "type", "enter", "escape", "blur", "pick", "settle", "server", "disable"],

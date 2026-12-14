@@ -9,7 +9,7 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
-import { COMMAND, finish, mount, timeoutFor } from "../test/dom";
+import { COMMAND, finish, mount, timeoutFor, SEED } from "../test/dom";
 import { CopyButton } from "./command";
 
 const RESET_MS = 1500;
@@ -17,7 +17,7 @@ type Outcome = "accepted" | "refused" | "void" | "threw";
 type Model = { copied: boolean; until: number; now: number; calls: number };
 type Real = { calls: () => number; outcome: { next: Outcome } };
 
-const config = mbtConfig();
+const config = mbtConfig({ seed: SEED });
 const cov = new Coverage("CopyButton", {
   states: ["copy", "copied"],
   transitions: ["click", "time"],

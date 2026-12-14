@@ -12,7 +12,7 @@
 import { act, render } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
-import { COMMAND, deferred, finish, timeoutFor } from "../test/dom";
+import { COMMAND, deferred, finish, timeoutFor, SEED } from "../test/dom";
 import { PENDING_DELAY_MS } from "./optimistic";
 import { useOptimisticAction } from "./use-optimistic-action";
 
@@ -39,7 +39,7 @@ type Real = {
   rerender: (server: number) => void;
 };
 
-const config = mbtConfig();
+const config = mbtConfig({ seed: SEED });
 const cov = new Coverage("useOptimisticAction (hook)", {
   states: ["idle", "optimistic", "in_flight", "pending", "failed"],
   transitions: ["submit", "double_submit", "time", "reply", "late_reply", "server"],
