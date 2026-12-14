@@ -47,8 +47,9 @@ and opens on its **Settings** tab.
   (changing it starts a fresh session; refused while a run is live). Labels,
   identity and conduct show on the bot page and change through the CLI or
   API.
-- **Voice glossary** and **Archive** (see
-  [Archiving a bot](../primitives/bot.md#archiving-a-bot)).
+- **Voice glossary**: the bot's glossary, saved with `PATCH /api/bots/{name}`
+  (empty clears it).
+- **Archive** (see [Archiving a bot](../primitives/bot.md#archiving-a-bot)).
 
 The bots list shows each bot's Telegram `@handle`, with its state when it is
 not active (`GET /api/bots` `telegram`).
@@ -66,5 +67,5 @@ Each action is a portal write: the read session's cookie, from the
 server's own pages only (`portal_write` and `same_origin` in
 `crates/axe-server/src/server.rs`), recorded as the owner. A write from
 another site, or with no `Origin`, gets 401. The allowed routes are the
-list in `portal_write`; a `PATCH /api/bots/{name}` may carry only `agent`
-(and `why`, `runtime_only_edit`).
+list in `portal_write`; a `PATCH /api/bots/{name}` may carry only `agent` or
+only `glossary` (and `why`, `portal_bot_edit`).

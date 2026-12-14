@@ -21,6 +21,10 @@ axe init      # writes ~/.config/axe/config.toml with a `stub` agent (no model) 
 axe config    # validates it and prints the resolved config, built-in `claude` agent included
 ```
 
+`axe init` also prints a quick first task to paste into one shell: the
+server with `--no-auth` (no sign-in, loopback only), a first bot, the task
+and one node pass. Sections 2 and 3 do the same with a sign-in.
+
 Every key is in [Configuration](../reference/config.md).
 
 ## 2. Start the server and the node
