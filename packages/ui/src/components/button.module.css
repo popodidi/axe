@@ -45,6 +45,21 @@
   background: var(--surface-3);
 }
 
+.danger {
+  background: var(--action-danger-bg);
+  color: var(--action-danger-fg);
+}
+
+/* No new hue for hover: the danger fill darkens a step. */
+.danger:hover:not(:disabled) {
+  filter: brightness(0.9);
+}
+
+.primary:disabled,
+.danger:disabled {
+  background: var(--surface-3);
+}
+
 .ghost {
   background: transparent;
   color: var(--text-secondary);
@@ -103,4 +118,37 @@
 
 .link:hover:not(:disabled) {
   text-decoration-thickness: var(--space-quarter);
+}
+
+/* Loading keeps the label's box (stable width) under a spinner. */
+.button[data-busy] {
+  position: relative;
+  cursor: progress;
+}
+
+.button[data-busy] > .label {
+  visibility: hidden;
+}
+
+.button[data-busy]::after {
+  content: "";
+  position: absolute;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  border-radius: 50%;
+  border: 1px solid currentcolor;
+  border-right-color: transparent;
+  animation: spin calc(var(--duration-layout) * 3) linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button[data-busy]::after {
+    animation: none;
+  }
 }

@@ -1,4 +1,4 @@
-@value bp-list-narrow, bp-list-medium from "../../app/styles/breakpoints.module.css";
+@value bp-list-narrow, bp-list-medium from "@axe-os/ui/styles/breakpoints.module.css";
 
 /* Bots: a list like Routines; a bot opens in the side pane with tabs. */
 .stack {

@@ -104,6 +104,7 @@
   --focus-ring: 2px solid var(--focus-color);
   --focus-offset: 2px;
   --shadow-overlay: 0 8px 32px #00000040;
+  --shadow-popover: 0 4px 16px #00000033;
   --backdrop: #00000066;
 
   --duration-instant: 0ms;
@@ -155,6 +156,7 @@
   --status-success-bg: #edf4ef;
   --status-info-bg: #edf1f7;
   --shadow-overlay: 0 8px 32px #00000014;
+  --shadow-popover: 0 4px 16px #00000012;
   --backdrop: #00000033;
 }
 

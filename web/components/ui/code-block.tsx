@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { cx } from "./cx";
+import { cx } from "@axe-os/ui";
 import styles from "./code-block.module.css";
 export function CodeBlock({ className, ...props }: ComponentProps<"pre">) {
   return <pre className={cx(styles.code, className)} {...props} />;

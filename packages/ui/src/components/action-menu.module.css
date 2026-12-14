@@ -1,0 +1,43 @@
+.menu {
+  min-width: calc(var(--space-8) + var(--space-5));
+  padding: var(--space-half);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-compact) var(--space-cozy);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  color: var(--text-primary);
+  cursor: default;
+  outline: 0;
+}
+
+/* Keyboard and pointer highlight are one state inside a menu. */
+.item[data-highlighted] {
+  background: var(--surface-hover);
+}
+
+.item[data-disabled] {
+  color: var(--text-disabled);
+}
+
+.item[data-danger] {
+  color: var(--status-danger);
+}
+
+.separator {
+  height: 1px;
+  margin: var(--space-half) calc(var(--space-half) * -1);
+  background: var(--border-color);
+}
+
+.icon {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: currentcolor;
+}

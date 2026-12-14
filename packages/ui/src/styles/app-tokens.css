@@ -87,9 +87,17 @@
   --row-hover-bg: var(--surface-hover);
   --row-selected-bg: var(--surface-selected);
 
-  /* Layers */
+  /* Layers, lowest first: sticky headers < popovers (menus, selects,
+     tooltips) < dialogs < toasts, so a toast stays readable over a dialog */
   --z-sticky: 1;
-  --z-toast: 10;
+  --z-popover: 20;
+  --z-dialog: 30;
+  --z-toast: 40;
+
+  /* Destructive confirm button: the Quiet danger role with the action
+     foreground (#181818 dark, #ffffff light) */
+  --action-danger-bg: var(--status-danger);
+  --action-danger-fg: var(--action-fg);
 
   /* Motion: shared Quiet timing tokens; reduced motion zeroes them */
   --transition-hover: var(--duration-fast) var(--ease-standard);
@@ -97,6 +105,7 @@
   --transition-disclosure: var(--duration-disclosure) var(--ease-standard);
   --transition-layout: var(--duration-layout) var(--ease-layout);
   --skeleton-delay: 150ms;
+  --motion-toast: var(--duration-feedback);
 
   /* Task states: restrained tinted labels (accent-tokens.css); escalated
      keeps the Quiet danger role. Symbol and text always carry the meaning. */

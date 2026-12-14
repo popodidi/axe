@@ -1,4 +1,4 @@
-@value bp-phone from "../../app/styles/breakpoints.module.css";
+@value bp-phone from "../styles/breakpoints.module.css";
 
 /* Styled select: caption above a bordered trigger, opaque floating menu. */
 .field {

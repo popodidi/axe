@@ -1,4 +1,4 @@
-@value bp-phone from "../../app/styles/breakpoints.module.css";
+@value bp-phone from "@axe-os/ui/styles/breakpoints.module.css";
 
 /* One-page report: header card with the filters, then figures and charts. */
 .desk {

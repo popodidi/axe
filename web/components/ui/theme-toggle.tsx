@@ -3,7 +3,7 @@
 // footer and the doc page, both on the saved choice in lib/theme.ts, so a
 // switch on either page applies to both.
 import { useTheme } from "../../lib/theme";
-import { Button } from "./button";
+import { Button } from "@axe-os/ui";
 import styles from "./theme-toggle.module.css";
 
 export function ThemeToggle({ className }: { className?: string }) {

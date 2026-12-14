@@ -3,10 +3,10 @@ import stylelint from "stylelint";
 import { describe, expect, it } from "vitest";
 import config from "../stylelint.config.mjs";
 const feature = fileURLToPath(
-  new URL("../components/dashboard/probe.module.css", import.meta.url),
+  new URL("../src/components/probe.module.css", import.meta.url),
 );
 const breakpoints = fileURLToPath(
-  new URL("../app/styles/breakpoints.module.css", import.meta.url),
+  new URL("../src/styles/breakpoints.module.css", import.meta.url),
 );
 async function errors(code: string, codeFilename = feature) {
   const { results } = await stylelint.lint({ code, config, codeFilename });
@@ -65,7 +65,7 @@ describe("design-system style lint", () => {
   it("allows breakpoint tokens in feature queries", async () => {
     expect(
       await errors(
-        '@value bp-phone from "../../app/styles/breakpoints.module.css";\n@media bp-phone { .a { padding: var(--space-1); } }',
+        '@value bp-phone from "../styles/breakpoints.module.css";\n@media bp-phone { .a { padding: var(--space-1); } }',
       ),
     ).toEqual([]);
   });

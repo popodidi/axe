@@ -1,6 +1,6 @@
-@value bp-run-details from "../../app/styles/breakpoints.module.css";
-@value bp-phone from "../../app/styles/breakpoints.module.css";
-@value bp-prompt-toc from "../../app/styles/breakpoints.module.css";
+@value bp-run-details from "@axe-os/ui/styles/breakpoints.module.css";
+@value bp-phone from "@axe-os/ui/styles/breakpoints.module.css";
+@value bp-prompt-toc from "@axe-os/ui/styles/breakpoints.module.css";
 
 /* The run page: an opaque dialog over the dashboard. A toolbar, then the
    trace and, beside it, the run's details rail (like the doc page's

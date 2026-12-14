@@ -1,0 +1,72 @@
+/* InlineEdit: resting text and the editor share one control height, so
+   switching never moves the line. */
+.rest {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-half);
+  min-height: var(--control-height-default);
+  max-width: 100%;
+  padding: 0 var(--space-1);
+  margin-left: calc(var(--space-1) * -1);
+  font: inherit;
+  font-size: var(--text-control);
+  line-height: var(--lh-label);
+  color: var(--text-primary);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: text;
+  transition: background-color var(--transition-hover);
+}
+
+.rest:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.rest:disabled {
+  cursor: default;
+}
+
+.rest[data-saving] {
+  color: var(--text-secondary);
+}
+
+.text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.text[data-empty] {
+  color: var(--text-tertiary);
+}
+
+.pen {
+  flex-shrink: 0;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  color: var(--text-tertiary);
+  visibility: hidden;
+}
+
+.rest:hover:not(:disabled) .pen,
+.rest:focus-visible .pen {
+  visibility: visible;
+}
+
+.edit {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: var(--control-height-default);
+}
+
+.input {
+  min-width: calc(var(--space-8) + var(--space-5));
+}

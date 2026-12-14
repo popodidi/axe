@@ -3,7 +3,7 @@
 // (lib/markdown-callouts.ts marks the blockquote).
 import type { ReactNode } from "react";
 import type { CalloutType } from "../../lib/markdown-callouts";
-import { cx } from "./cx";
+import { cx } from "@axe-os/ui";
 import styles from "./callout.module.css";
 
 const LABEL: Record<CalloutType, string> = {

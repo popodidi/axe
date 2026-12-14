@@ -1,4 +1,4 @@
-@value bp-doc-rails from "../../app/styles/breakpoints.module.css";
+@value bp-doc-rails from "@axe-os/ui/styles/breakpoints.module.css";
 
 /* The doc page (app/d). Narrow: one column, the contents folded first,
    then the metadata above the body. Wide: the contents rail (224px, the

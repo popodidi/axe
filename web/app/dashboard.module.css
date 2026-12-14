@@ -1,4 +1,4 @@
-@value bp-phone, bp-wide, bp-list-narrow, bp-stack from "./styles/breakpoints.module.css";
+@value bp-phone, bp-wide, bp-list-narrow, bp-stack from "@axe-os/ui/styles/breakpoints.module.css";
 
 .app {
   height: 100dvh;

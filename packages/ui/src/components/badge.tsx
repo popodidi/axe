@@ -1,9 +1,3 @@
-import {
-  taskStatus,
-  taskStatusLabel,
-  taskStatusTitle,
-  type Task,
-} from "../../lib/model";
 import type { ComponentProps, ReactNode } from "react";
 import { cx } from "./cx";
 import styles from "./badge.module.css";
@@ -97,20 +91,25 @@ export function StatusIcon({ state }: { state: string }) {
     </svg>
   );
 }
+// A state label with its symbol (task states: pending, in_progress, blocked,
+// waiting, escalated, done); unknown states render as a neutral tag.
 export function StatusPill({
-  task,
+  state,
+  title,
+  children,
 }: {
-  task: Pick<Task, "state" | "status" | "waiting_on" | "not_before">;
+  state: string;
+  title?: string;
+  children: ReactNode;
 }) {
-  const state = taskStatus(task);
   return (
     <span
       className={cx(styles.badge, styles.status, styles[state] || styles.tag)}
       data-state={state}
-      title={taskStatusTitle(task)}
+      title={title}
     >
       <StatusIcon state={state} />
-      <span>{taskStatusLabel(task)}</span>
+      <span>{children}</span>
     </span>
   );
 }
