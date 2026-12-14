@@ -117,14 +117,17 @@ pub fn label(conn: &Connection, bot: &str, key: &str) -> Result<String> {
         .iter()
         .filter_map(|p| p.strip_prefix("bot:"))
         .collect();
-    // A chat with one other member is named for it (a pair chat's title is
-    // just that bot's name); a group by its title.
+    // A chat with one other bot is that bot's chat, the owner in it or not
+    // (a pair chat's title is just that bot's name, and the owner is added to
+    // bot chats); with only the owner, the owner's; else a group, by title.
     let title: Option<String> = conn
         .query_row("SELECT title FROM chats WHERE id=?1", [chat], |r| r.get(0))
         .optional()?
         .filter(|t: &String| !t.trim().is_empty());
     Ok(match (bots.as_slice(), others.len(), title) {
-        ([b], 1, _) => format!("Bot chat with {b}"),
+        ([b], n, _) if n == 1 || (n == 2 && others.iter().any(|o| o == crate::iam::OWNER)) => {
+            format!("Bot chat with {b}")
+        }
         ([], 1, _) if others[0] == crate::iam::OWNER => "Owner chat".into(),
         (_, _, Some(t)) => t,
         ([], 0, None) => format!("Chat {chat}"),
