@@ -1268,9 +1268,9 @@ fn portal_write(req: &Request) -> bool {
 /// (`agent`) or the voice `glossary`, and nothing else but its `why`.
 fn portal_bot_edit(body: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(body).is_ok_and(|m| {
-        ["agent", "glossary"].iter().any(|field| {
-            m.contains_key(*field) && m.keys().all(|k| k == field || k == "why")
-        })
+        ["agent", "glossary"]
+            .iter()
+            .any(|field| m.contains_key(*field) && m.keys().all(|k| k == field || k == "why"))
     })
 }
 
@@ -7128,7 +7128,9 @@ mod tests {
         };
         assert!(edit(r#"{"agent":"codex-1","why":"edited in the portal"}"#));
         assert!(edit(r#"{"agent":"codex-1"}"#));
-        assert!(edit(r#"{"glossary":"DeepSeek","why":"edited in the portal"}"#));
+        assert!(edit(
+            r#"{"glossary":"DeepSeek","why":"edited in the portal"}"#
+        ));
         assert!(edit(r#"{"glossary":""}"#));
         for body in [
             r#"{"glossary":"x","agent":"codex-1","why":"w"}"#,
