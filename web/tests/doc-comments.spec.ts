@@ -124,6 +124,18 @@ async function select(page: Page, text: string) {
   }, text);
 }
 
+// The Comments pane: the rail's Comments tab with the side rails, else the
+// drawer the top bar button opens.
+async function openPane(page: Page) {
+  const tab = page.getByRole("tab", { name: /^Comments/ });
+  if (await tab.isVisible()) {
+    await tab.click();
+    return page.getByRole("region", { name: "Comments" });
+  }
+  await page.getByRole("button", { name: /^Comments/ }).click();
+  return page.getByRole("complementary", { name: "Comments" });
+}
+
 // The viewport point at the middle of `text` in the doc body.
 async function textBox(page: Page, text: string) {
   return page.evaluate((t) => {
@@ -141,8 +153,9 @@ async function textBox(page: Page, text: string) {
   }, text);
 }
 
-// Without the side rails (narrower than 1280px) comments use the drawer and
-// the discussion below the doc; with them, the metadata rail's Comments tab.
+// Without the side rails (narrower than 1280px) comments use the drawer;
+// with them, the metadata rail's Comments tab. Either holds the doc-level
+// comments and their composer: nothing sits below the doc (owner #9813).
 const NARROW = { width: 1024, height: 900 };
 
 test("a Markdown selection takes a comment; the drawer threads it", async ({ page }) => {
@@ -198,17 +211,18 @@ test("a Markdown selection takes a comment; the drawer threads it", async ({ pag
   await expect(page.getByRole("button", { name: /^Comments/ })).toBeFocused();
 });
 
-test("other docs take comments below them only", async ({ page }) => {
+test("other docs take doc-level comments only, in the Comments pane", async ({ page }) => {
   await page.setViewportSize(NARROW);
   const srv = await mock(page, "notes/plain.txt", "Plain words about the plan.\n");
   await page.goto("/d/notes/plain.txt?server=http://axe.test");
   await expect(page.getByText("Plain words about the plan.")).toBeVisible();
   await select(page, "Plain words");
   await expect(page.getByRole("button", { name: "Comment", exact: true })).toHaveCount(0);
-  const discussion = page.getByRole("region", { name: "Discussion" });
+  await expect(page.getByRole("region", { name: "Discussion" })).toHaveCount(0);
+  const discussion = await openPane(page);
   await discussion.getByRole("textbox", { name: "Comment on this doc" }).click();
   await discussion.getByRole("textbox", { name: "Comment on this doc" }).fill("Needs a date.");
-  await discussion.getByRole("button", { name: "Comment" }).click();
+  await discussion.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(discussion).toContainText("Needs a date.");
   expect(srv.comments[0]).toMatchObject({ kind: "general", anchor: {} });
 });
@@ -217,11 +231,11 @@ test("Ask a bot shows its target, lets the owner change it, and sends one wake",
   await page.setViewportSize(NARROW);
   const srv = await mock(page, "notes/rollout.md", MD);
   await page.goto("/d/notes/rollout.md?server=http://axe.test");
-  const discussion = page.getByRole("region", { name: "Discussion" });
+  const discussion = await openPane(page);
   await expect(discussion.getByRole("button", { name: "Ask a bot" })).toHaveCount(0);
   await discussion.getByRole("textbox", { name: "Comment on this doc" }).click();
   await discussion.getByRole("textbox", { name: "Comment on this doc" }).fill("Add a diagram.");
-  await discussion.getByRole("button", { name: "Comment" }).click();
+  await discussion.getByRole("button", { name: "Comment", exact: true }).click();
   await discussion.getByRole("button", { name: "Ask a bot" }).click();
   const dialog = page.getByRole("dialog", { name: "Ask a bot" });
   // Suggested: the bot that wrote the latest version, visible and named on
@@ -250,10 +264,10 @@ test("Ask a bot names no bot when no bot wrote the doc", async ({ page }) => {
   await page.setViewportSize(NARROW);
   await mock(page, "notes/rollout.md", MD, "owner");
   await page.goto("/d/notes/rollout.md?server=http://axe.test");
-  const discussion = page.getByRole("region", { name: "Discussion" });
+  const discussion = await openPane(page);
   await discussion.getByRole("textbox", { name: "Comment on this doc" }).click();
   await discussion.getByRole("textbox", { name: "Comment on this doc" }).fill("x");
-  await discussion.getByRole("button", { name: "Comment" }).click();
+  await discussion.getByRole("button", { name: "Comment", exact: true }).click();
   await discussion.getByRole("button", { name: "Ask a bot" }).click();
   const dialog = page.getByRole("dialog", { name: "Ask a bot" });
   await expect(dialog.getByRole("button", { name: "Pick a bot" })).toBeDisabled();
@@ -331,11 +345,11 @@ test("the author deletes a comment or a reply after a confirm; another principal
   await page.setViewportSize(NARROW);
   const srv = await mock(page, "notes/plain.txt", "Plain words about the plan.\n");
   await page.goto("/d/notes/plain.txt?server=http://axe.test");
-  const discussion = page.getByRole("region", { name: "Discussion" });
+  const discussion = await openPane(page);
   const box = discussion.getByRole("textbox", { name: "Comment on this doc" });
   for (const text of ["Needs a date.", "Typo in line 1."]) {
     await box.fill(text);
-    await discussion.getByRole("button", { name: "Comment" }).click();
+    await discussion.getByRole("button", { name: "Comment", exact: true }).click();
     await expect(discussion).toContainText(text);
     await expect(box).toHaveValue("");
   }
@@ -454,9 +468,13 @@ test.describe("on a 390x844 touch phone", () => {
   test("the general comment box neither zooms nor moves the page", async ({ page }) => {
     await mock(page, "notes/long.md", MD + "\n" + "A long paragraph about the plan.\n\n".repeat(40));
     await page.goto("/d/notes/long.md?server=http://axe.test");
-    const box = page.getByRole("region", { name: "Discussion" }).getByRole("textbox", { name: "Comment on this doc" });
-    // In the middle of the screen (or as near as the page's end lets it).
-    await box.evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + scrollY - innerHeight / 2));
+    await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 600));
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(600);
+    await page.getByRole("button", { name: /^Comments/ }).tap();
+    const box = page
+      .getByRole("complementary", { name: "Comments" })
+      .getByRole("textbox", { name: "Comment on this doc" });
     await expect(box).toBeInViewport();
     const size = await box.evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
     expect(size).toBeGreaterThanOrEqual(16);
@@ -510,7 +528,7 @@ test("with the side rails, comments are the metadata rail's Comments tab", async
   const switcher = page.getByRole("tablist", { name: "Doc panel" });
   await expect(switcher.getByRole("tab", { name: "Info" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByLabel("Doc details")).toBeVisible();
-  // No top bar button and no discussion below the doc here.
+  // No top bar button and nothing below the doc here.
   await expect(page.getByRole("button", { name: /^Comments/ })).toBeHidden();
   await expect(page.getByRole("region", { name: "Discussion" })).toBeHidden();
   const article = page.locator("article:has(h2#plan)");
@@ -528,7 +546,7 @@ test("with the side rails, comments are the metadata rail's Comments tab", async
   await expect(switcher.getByRole("tab", { name: "Comments 1" })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Comments" })).toHaveCount(0);
   expect((await article.boundingBox())!.width).toBe(width);
-  // The doc's discussion: its composer at the panel's foot.
+  // A doc-level comment: the composer at the panel's foot.
   await panel.getByRole("textbox", { name: "Comment on this doc" }).fill("Add a diagram.");
   await panel.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(panel.locator("[data-comment='2']")).toContainText("Add a diagram.");
@@ -546,3 +564,87 @@ test("with the side rails, comments are the metadata rail's Comments tab", async
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500);
   await expect(switcher).toBeInViewport();
 });
+
+// Closing the drawer keeps the reader's place (owner msg #9811: it jumped
+// to the top), with its close button and with Esc.
+test.describe("closing the drawer on a phone", () => {
+  test.use({ ...iPhone, viewport: { width: 390, height: 844 } });
+  test("keeps the scroll position", async ({ page }) => {
+    await mock(page, "notes/long.md", "A long paragraph about the plan.\n\n".repeat(30) + MD + "A long paragraph about the plan.\n\n".repeat(30));
+    await page.goto("/d/notes/long.md?server=http://axe.test");
+    await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 1500));
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(1500);
+    const drawer = page.getByRole("complementary", { name: "Comments" });
+    for (const how of ["button", "escape"]) {
+      await page.getByRole("button", { name: /^Comments/ }).tap();
+      await expect(drawer).toBeVisible();
+      if (how === "button") await drawer.getByRole("button", { name: "Close comments" }).tap();
+      else await page.keyboard.press("Escape");
+      await expect(drawer).toHaveCount(0);
+      await page.waitForTimeout(200);
+      expect(await page.evaluate(() => scrollY)).toBe(1500);
+    }
+  });
+});
+
+// A comment's text is the quote's compact size, and its actions are small
+// quiet text, not underlined body-size links (owner msg #9809).
+test("thread text and actions use the compact scale", async ({ page }) => {
+  await page.setViewportSize(NARROW);
+  await mock(page, "notes/rollout.md", MD);
+  await page.goto("/d/notes/rollout.md?server=http://axe.test");
+  await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+  await select(page, "first cut on Monday");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
+  const form = page.getByRole("form", { name: "New comment" });
+  await form.getByRole("textbox", { name: "Comment" }).fill("Why Monday?");
+  await form.getByRole("button", { name: "Comment" }).click();
+  await expect(form).toHaveCount(0);
+  await page.getByRole("button", { name: /^Comments/ }).click();
+  const thread = page.getByRole("complementary", { name: "Comments" }).locator("[data-comment='1']");
+  const size = (l: ReturnType<typeof page.locator>) => l.evaluate((e) => getComputedStyle(e).fontSize);
+  expect(await size(thread.getByText("Why Monday?"))).toBe(await size(thread.locator("blockquote")));
+  for (const name of ["Reply", "Resolve", "Delete"]) {
+    const b = thread.getByRole("button", { name, exact: true });
+    expect(await size(b)).toBe(await size(thread.locator("blockquote")));
+    expect(await b.evaluate((e) => getComputedStyle(e).textDecorationLine)).toBe("none");
+  }
+});
+
+// Existing doc-level comments stay in view after the move (owner #9813):
+// they show in the Comments pane on a phone and with the side rails, with
+// their actions, and nothing sits below the doc.
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+]) {
+  test(`an existing doc-level comment shows in the Comments pane (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const srv = await mock(page, "notes/plain.txt", "Plain words about the plan.\n");
+    srv.comments.push({
+      id: 9,
+      path: "notes/plain.txt",
+      version: V,
+      kind: "general",
+      anchor: {},
+      body: "Already here.",
+      author: "bot:writer",
+      created_at: "2026-12-14T09:30:00Z",
+      state: "open",
+      updated_at: "2026-12-14T09:30:00Z",
+      replies: [],
+      placement: { status: "anchored", version: V },
+    });
+    await page.goto("/d/notes/plain.txt?server=http://axe.test");
+    await expect(page.getByText("Plain words about the plan.")).toBeVisible();
+    await expect(page.getByText("Already here.")).toBeHidden();
+    const pane = await openPane(page);
+    const thread = pane.locator("[data-comment='9']");
+    await expect(thread).toContainText("Already here.");
+    await expect(thread.getByRole("button", { name: "Reply" })).toBeVisible();
+    await expect(thread.getByRole("button", { name: "Resolve" })).toBeVisible();
+    await expect(pane.getByRole("button", { name: "Ask a bot" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Discussion" })).toHaveCount(0);
+  });
+}

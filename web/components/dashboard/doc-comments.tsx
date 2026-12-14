@@ -1,21 +1,21 @@
 "use client";
 // Doc comments on a doc's page (store doc
-// harvis/docs/decisions/axe-doc-comments.md, option A, rev 2.2). With the
-// side rails (a wide window, `bp-doc-rails`) the metadata rail switches
-// between Info and Comments (`rail`): the threads by state and the doc's
-// discussion with its composer, beside the doc, which keeps its width.
-// Narrower, a quiet "Comments N" button in the page's sticky top bar (beside
-// the theme toggle, `navSlot`) opens a non-modal review drawer (Open,
-// Resolved, All) and the doc's discussion sits below it;
-// on a Markdown doc a text selection offers a Comment pill and a small
-// composer, and commented text is marked with a CSS highlight (nothing is
-// added to the rendered Markdown); every doc kind has a discussion below it
-// for comments on the whole doc. Posting never opens the drawer: the
-// highlight and the count are the confirmation (task 3500); only the button
-// or a tap on marked text opens it. A comment or a reply is deleted after a
-// confirm (its author or the owner; the server decides). Ask a bot opens a
-// prefilled note and a bot picker that always shows the target; sending is
-// one background wake (lib/doc-comments.ts `askBot`).
+// harvis/docs/decisions/axe-doc-comments.md, option A, rev 2.2). Every
+// comment lives in one Comments pane: the threads by state (Open, Resolved,
+// All; doc-level ones too) and, at its foot, the box for a comment on the
+// whole doc (owner msg #9813: nothing below the doc). With the side rails (a
+// wide window, `bp-doc-rails`) the pane is the metadata rail's Comments tab
+// (`rail`, an Info | Comments switch) beside the doc, which keeps its width;
+// narrower, a quiet "Comments N" button in the page's sticky top bar
+// (beside the theme toggle, `navSlot`) opens it as a non-modal drawer. On a
+// Markdown doc a text selection offers a Comment pill and a small composer,
+// and commented text is marked with a CSS highlight (nothing is added to the
+// rendered Markdown). Posting never opens the drawer: the highlight and the
+// count are the confirmation (task 3500); only the button or a tap on marked
+// text opens it. A comment or a reply is deleted after a confirm (its author
+// or the owner; the server decides). Ask a bot opens a prefilled note and a
+// bot picker that always shows the target; sending is one background wake
+// (lib/doc-comments.ts `askBot`).
 import {
   useCallback,
   useEffect,
@@ -144,7 +144,6 @@ export function DocComments({
 
   const comments = list?.comments ?? [];
   const open = openCount(comments);
-  const general = comments.filter((c) => c.kind === "general");
   // Wide: the rail switches to Comments; narrow: the drawer opens.
   const show = (id: number | null) => {
     setActive(id);
@@ -168,9 +167,11 @@ export function DocComments({
       onSelect={() => setActive(c.id)}
     />
   );
+  // Focus goes back to the button without scrolling: it sits in the sticky
+  // top bar, and a plain focus() scrolled the page to it (owner msg #9811).
   const close = () => {
     setDrawer(false);
-    trigger.current?.focus();
+    trigger.current?.focus({ preventScroll: true });
   };
 
   const button = (
@@ -240,15 +241,6 @@ export function DocComments({
           }}
         />
       )}
-      <Discussion
-        comments={general}
-        open={open}
-        onAsk={ask}
-        onAdd={addGeneral}
-        thread={(c) => (
-          <Thread key={c.id} base={base} c={c} onChange={update} onRemoved={removed} />
-        )}
-      />
       {drawer && (
         <Drawer
           comments={comments}
@@ -257,6 +249,7 @@ export function DocComments({
           onActive={setActive}
           onClose={close}
           onAsk={ask}
+          onAdd={addGeneral}
           thread={thread}
         />
       )}
@@ -283,6 +276,7 @@ function Drawer({
   onActive,
   onClose,
   onAsk,
+  onAdd,
   thread,
 }: {
   comments: DocComment[];
@@ -291,6 +285,7 @@ function Drawer({
   onActive: (id: number | null) => void;
   onClose: () => void;
   onAsk: () => void;
+  onAdd: (text: string) => Promise<void>;
   thread: (c: DocComment) => ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
@@ -332,6 +327,9 @@ function Drawer({
         </Button>
       </header>
       <ThreadList comments={comments} active={active} onActive={onActive} thread={thread} />
+      <div className={styles.drawerFoot}>
+        <Composer onAdd={onAdd} />
+      </div>
     </aside>
   );
 }
@@ -488,19 +486,19 @@ function Thread({
         </form>
       ) : (
         <div className={styles.actions}>
-          <Button variant="link" onClick={() => setReply("")}>
+          <Button variant="link" className={styles.act} onClick={() => setReply("")}>
             Reply
           </Button>
           {c.state === "resolved" ? (
-            <Button variant="link" busy={busy} onClick={() => act("reopen")}>
+            <Button variant="link" className={styles.act} busy={busy} onClick={() => act("reopen")}>
               Reopen
             </Button>
           ) : (
-            <Button variant="link" busy={busy} onClick={() => act("resolve")}>
+            <Button variant="link" className={styles.act} busy={busy} onClick={() => act("resolve")}>
               Resolve
             </Button>
           )}
-          <Button variant="link" className={styles.delete} onClick={() => setDeleting({})}>
+          <Button variant="link" className={cx(styles.act, styles.delete)} onClick={() => setDeleting({})}>
             Delete
           </Button>
         </div>
@@ -557,7 +555,12 @@ function Entry({
         </span>
         <span className={styles.time}>{fullDate(at)}</span>
         {onDelete && (
-          <Button variant="link" className={styles.delete} aria-label="Delete reply" onClick={onDelete}>
+          <Button
+            variant="link"
+            className={cx(styles.act, styles.delete)}
+            aria-label="Delete reply"
+            onClick={onDelete}
+          >
             Delete
           </Button>
         )}
@@ -567,46 +570,10 @@ function Entry({
   );
 }
 
-// --- the discussion below the doc ---
+// --- the box for a comment on the whole doc ---
 
-function Discussion({
-  comments,
-  open,
-  onAsk,
-  onAdd,
-  thread,
-}: {
-  comments: DocComment[];
-  open: number;
-  onAsk: () => void;
-  onAdd: (text: string) => Promise<void>;
-  thread: (c: DocComment) => ReactNode;
-}) {
-  const shown = comments.filter((c) => c.state !== "resolved");
-  const resolved = comments.length - shown.length;
-  return (
-    <section className={styles.discussion} aria-label="Discussion" data-comment-ui>
-      <div className={styles.discussionHead}>
-        <p className={styles.label}>Discussion</p>
-        {open > 0 && (
-          <Button variant="secondary" onClick={onAsk}>
-            Ask a bot
-          </Button>
-        )}
-      </div>
-      {shown.map(thread)}
-      {resolved > 0 && (
-        <p className={styles.system}>
-          {resolved} resolved comment{resolved === 1 ? "" : "s"} in Comments
-        </p>
-      )}
-      <Composer onAdd={onAdd} />
-    </section>
-  );
-}
-
-// The box for a comment on the whole doc (below the doc, or at the foot of
-// the rail's Comments panel). It is always there, so a tap focuses it where
+// At the foot of the Comments pane (the rail's tab or the drawer). It is
+// always there, so a tap focuses it where
 // it is (no button swapped for a form, which moved the page on a phone);
 // its actions show while it is in use.
 function Composer({ onAdd }: { onAdd: (text: string) => Promise<void> }) {
