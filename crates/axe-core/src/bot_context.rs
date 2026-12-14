@@ -78,6 +78,57 @@ pub struct BotContext {
     #[serde(default)]
     pub home: bool,
     pub created_at: String,
+    /// Derived: its name for people ([`label`]), e.g. `Owner Telegram chat`,
+    /// `Background`, `Bot chat with hlab-admin`.
+    #[serde(default)]
+    pub label: String,
+}
+
+/// Context `key` of bot `bot` (its name) named for people: `Background`,
+/// `Owner Telegram chat` (a private chat: only the owner may write one,
+/// docs/design/bots.md), `Telegram group <id>`, and for an `axe_chat` chat
+/// its title, else `Bot chat with <bot>` / `Owner chat` from its other
+/// members.
+pub fn label(conn: &Connection, bot: &str, key: &str) -> Result<String> {
+    if key == BACKGROUND {
+        return Ok("Background".into());
+    }
+    if let Some(id) = key.strip_prefix(TELEGRAM_PREFIX) {
+        return Ok(match id.parse::<i64>() {
+            Ok(n) if n > 0 => "Owner Telegram chat".into(),
+            _ => format!("Telegram group {id}"),
+        });
+    }
+    let Some(chat) = key
+        .strip_prefix(AXE_CHAT_PREFIX)
+        .and_then(|c| c.parse::<i64>().ok())
+    else {
+        return Ok(key.to_string());
+    };
+    let title: Option<String> = conn
+        .query_row("SELECT title FROM chats WHERE id=?1", [chat], |r| r.get(0))
+        .optional()?;
+    if let Some(t) = title.filter(|t| !t.trim().is_empty()) {
+        return Ok(t);
+    }
+    let me = format!("bot:{bot}");
+    let others: Vec<String> = conn
+        .prepare(
+            "SELECT principal FROM chat_members WHERE chat_id=?1 AND principal<>?2
+             AND role<>'observer' ORDER BY joined_at, principal",
+        )?
+        .query_map(params![chat, me], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let bots: Vec<&str> = others
+        .iter()
+        .filter_map(|p| p.strip_prefix("bot:"))
+        .collect();
+    Ok(match (bots.as_slice(), others.len()) {
+        ([b], 1) => format!("Bot chat with {b}"),
+        ([], 1) if others[0] == crate::iam::OWNER => "Owner chat".into(),
+        ([], 0) => format!("Chat {chat}"),
+        _ => format!("Group chat with {}", others.join(", ")),
+    })
 }
 
 /// `key`'s channel and Telegram chat id. Keys are `background`,
@@ -213,11 +264,13 @@ pub fn list(conn: &Connection, name: &str) -> Result<Vec<BotContext>> {
                 queued: r.get(11)?,
                 next_wake: r.get(12)?,
                 home: false,
+                label: String::new(),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
     for c in &mut rows {
         c.home = b.home_context.as_deref() == Some(c.context_key.as_str());
+        c.label = label(conn, &b.name, &c.context_key)?;
     }
     rows.sort_by_key(|c| !c.home);
     Ok(rows)

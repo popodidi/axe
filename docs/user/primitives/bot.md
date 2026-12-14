@@ -121,6 +121,15 @@ conflicts. A bot upgraded from before contexts keeps its session in the
 context of the Telegram chat its owner wrote in last (its home context),
 else `background`. See `crates/axe-core/src/bot_context.rs`.
 
+Every run and every wake belongs to exactly one context.
+`GET /api/bots/<name>/contexts` lists them, each with a `label` for people
+(`Owner Telegram chat`, `Background`, `Bot chat with <bot>`, `Telegram
+group <id>`, an `axe_chat` chat's title). Bot runs (`GET /api/bot-runs`) and
+wakes (`GET /api/bots/<name>/wakes`) carry their `context` key, and
+`?context=<key>` returns one context's only. The portal's bot page filters
+its Runs and Wakes tabs this way
+([Bots from the portal](../guides/bots-from-the-portal.md#a-bots-wakes-and-runs-tabs)).
+
 ## Notes and fresh sessions
 
 A bot's notes are its working memory: open threads and judgment, capped at

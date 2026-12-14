@@ -6,7 +6,8 @@
 use std::path::PathBuf;
 
 use axe::{
-    ask, board, bot, db, goal, iam, messaging, node_metrics, schedule, service, tunnel, version,
+    ask, board, bot, bot_context, db, goal, iam, messaging, node_metrics, schedule, service,
+    tunnel, version,
 };
 use ts_rs::{Config, TS};
 
@@ -25,6 +26,7 @@ fn bindings() -> String {
         bot::Message::decl(&cfg),
         bot::Wake::decl(&cfg),
         bot::BotRun::decl(&cfg),
+        bot_context::BotContext::decl(&cfg),
         bot::Event::decl(&cfg),
         bot::MessageMeta::decl(&cfg),
         bot::TaskAction::decl(&cfg),

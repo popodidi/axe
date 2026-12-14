@@ -1,6 +1,6 @@
 ---
 title: "Bots and Telegram from the portal"
-description: "Create a bot, edit its basics and connect its Telegram channel in the web portal: token, pairing link and QR, then live."
+description: "Create a bot, edit its basics, connect its Telegram channel and read its wakes and runs by context in the web portal."
 ---
 
 Paths in `web/` unless noted.
@@ -57,6 +57,23 @@ and opens on its **Settings** tab.
 
 The bots list shows each bot's Telegram `@handle`, with its state when it is
 not active (`GET /api/bots` `telegram`).
+
+## A bot's Wakes and Runs tabs
+
+`components/dashboard/bots.tsx`, read-only. A **Context** filter (All
+contexts, then each of the bot's [contexts](../primitives/bot.md#contexts)
+by name: *Owner Telegram chat*, *Background*, *Bot chat with hlab-admin*) is kept
+in the URL (`?context=<key>`) and filters on the server, so a quiet context
+is not cut short by the read limit. Each wake and each run shows its context.
+
+A wake row shows its kind, due time, context, sender and delivery, then a
+one-line summary that wraps (three lines, then **Show more**):
+`lib/wake-summary.ts`. Message text, files and the owner's Telegram notes
+stay out of the portal (the server redacts them), so those rows are
+summarised from metadata: *Photo from the owner · message #12*, *Pressed
+button t12_a on message #15*, *Text message from hlab-admin · chat 1*, *Note
+from the owner (its text stays in Telegram)*. A wake sent from the portal
+(a doc comment's **Ask a bot**) shows its note.
 
 ## Settings → Owner
 

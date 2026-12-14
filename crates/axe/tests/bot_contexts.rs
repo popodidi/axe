@@ -326,6 +326,55 @@ fn two_contexts_of_one_bot_run_at_once_without_cross_talk() {
         .collect();
     assert!(live.contains(&("background".into(), bg_run)), "{live:?}");
     assert!(live.contains(&("telegram:42".into(), tg_run)), "{live:?}");
+    // Each context has a name for people, and runs and wakes filter by it:
+    // every one is in exactly one context.
+    let label = |k: &str| {
+        contexts
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["context_key"] == k)
+            .unwrap()["label"]
+            .clone()
+    };
+    assert_eq!(label("background"), "Background");
+    assert_eq!(label("telegram:42"), "Owner Telegram chat");
+    let ids = |v: &Value| -> Vec<i64> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_i64().unwrap())
+            .collect()
+    };
+    let all: Value = srv.get("/api/bot-runs?bot=b");
+    let tg: Value = srv.get("/api/bot-runs?bot=b&context=telegram:42");
+    let bg: Value = srv.get("/api/bot-runs?bot=b&context=background");
+    assert_eq!(ids(&tg), [tg_run], "{tg}");
+    assert_eq!(ids(&bg), [bg_run], "{bg}");
+    assert_eq!(tg[0]["context"], "telegram:42");
+    assert_eq!(ids(&all).len(), 2, "{all}");
+    let wakes: Value = srv.get("/api/bots/b/wakes");
+    let tg_wakes: Value = srv.get("/api/bots/b/wakes?context=telegram:42");
+    let bg_wakes: Value = srv.get("/api/bots/b/wakes?context=background");
+    assert!(tg_wakes
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|w| w["context"] == "telegram:42"));
+    assert!(bg_wakes
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|w| w["context"] == "background"));
+    assert_eq!(
+        ids(&tg_wakes).len() + ids(&bg_wakes).len(),
+        ids(&wakes).len(),
+        "{wakes}"
+    );
+    assert!(
+        !ids(&tg_wakes).is_empty() && !ids(&bg_wakes).is_empty(),
+        "{wakes}"
+    );
     // While both run, one wake per context: each run's hook takes only its own.
     srv.ok(&["bot", "wake", "b", "--now", "--note", "bg-late"]);
     srv.ok(&[
@@ -539,4 +588,41 @@ fn a_real_database_copy_migrates_into_contexts() {
     c.pragma_update(None, "user_version", 39).unwrap();
     drop(c);
     assert_eq!(count(&db::open(&path).unwrap()), n);
+}
+
+/// Contexts are named for people from their key and, for an `axe_chat`
+/// chat, its title or its other members.
+#[test]
+fn contexts_are_named_for_people() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = axe::db::open(&dir.path().join("axe.db")).unwrap();
+    let chat = |id: i64, title: &str, members: &[&str]| {
+        c.execute(
+            "INSERT INTO chats (id, title, kind, created_by, created_at, updated_at)
+             VALUES (?1, ?2, 'direct', 'owner', '', '')",
+            rusqlite::params![id, title],
+        )
+        .unwrap();
+        for m in members {
+            c.execute(
+                "INSERT INTO chat_members (chat_id, principal, role, joined_at)
+                 VALUES (?1, ?2, 'member', '')",
+                rusqlite::params![id, m],
+            )
+            .unwrap();
+        }
+    };
+    chat(1, "", &["bot:a", "bot:hlab-admin"]);
+    chat(2, "", &["bot:a", "owner"]);
+    chat(3, "Release crew", &["bot:a", "bot:b", "owner"]);
+    chat(4, "", &["bot:a", "bot:b", "owner"]);
+    let label = |k: &str| axe::bot_context::label(&c, "a", k).unwrap();
+    assert_eq!(label("background"), "Background");
+    assert_eq!(label("telegram:401"), "Owner Telegram chat");
+    assert_eq!(label("telegram:-100"), "Telegram group -100");
+    assert_eq!(label("axe_chat:1"), "Bot chat with hlab-admin");
+    assert_eq!(label("axe_chat:2"), "Owner chat");
+    assert_eq!(label("axe_chat:3"), "Release crew");
+    assert_eq!(label("axe_chat:4"), "Group chat with bot:b, owner");
+    assert_eq!(label("axe_chat:9"), "Chat 9");
 }

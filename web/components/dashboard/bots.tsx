@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLive } from "../../lib/live-load";
 import Markdown from "../../app/markdown";
 import {
@@ -31,6 +31,7 @@ import {
   type Activity,
   type Admission,
   type Bot,
+  type BotContext,
   type BotEvent,
   type BotRun,
   type BotSchedule,
@@ -56,6 +57,13 @@ import { BotSettings } from "./bot-settings";
 import { NewBot } from "./new-bot";
 import { badgeText, stateLabel, type ChannelBadge } from "../../lib/channels";
 import { SetupPrompt } from "./start-panel";
+import {
+  ALL_CONTEXTS,
+  contextName,
+  contextOptions,
+  wakeKind,
+  wakeSummary,
+} from "../../lib/wake-summary";
 import styles from "./bots.module.css";
 // Generic bot monitoring. Read-only
 // and metadata-only: wakes arrive redacted, activity carries no message text.
@@ -359,6 +367,10 @@ type Detail = {
   schedules: BotSchedule[];
   /** Null from a server without the board. */
   board: Board | null;
+  /** Empty from a server without contexts. */
+  contexts: BotContext[];
+  /** The context `wakes` and `runs` were read for (empty: all). */
+  filtered: string;
 };
 // One bot in the side pane: facts, then its tabs (board, profile,
 // wakes, runs, events, stats).
@@ -387,27 +399,35 @@ export function BotPane({
   const tab = botTabs.includes(params.get("tab") || "")
     ? params.get("tab")!
     : "board";
+  // The context filter is the Wakes and Runs tabs' (`?context=<key>`); the
+  // server filters, so a quiet context is not cut off by the read limit.
+  const context = params.get("context") || ALL_CONTEXTS;
+  const filtered = tab === "wakes" || tab === "runs" ? context : ALL_CONTEXTS;
   const live = useLive<Detail>(
     async (signal) => {
       const path = `${base}/api/bots/${encodeURIComponent(name)}`;
       const n = BOT_READ_LIMIT;
-      const [bot, wakes, events, runs, activity, schedules, board] = await Promise.all([
+      const only = filtered ? `&context=${encodeURIComponent(filtered)}` : "";
+      const [bot, wakes, events, runs, activity, schedules, board, contexts] = await Promise.all([
         get<Bot>(path, signal),
-        get<Wake[]>(`${path}/wakes?limit=${n}`, signal),
+        get<Wake[]>(`${path}/wakes?limit=${n}${only}`, signal),
         get<BotEvent[]>(`${path}/events?limit=${n}`, signal),
-        get<BotRun[]>(`${base}/api/bot-runs?bot=${encodeURIComponent(name)}&limit=${n}`, signal),
+        get<BotRun[]>(`${base}/api/bot-runs?bot=${encodeURIComponent(name)}&limit=${n}${only}`, signal),
         get<Activity>(`${path}/activity?limit=${n}`, signal),
         get<BotSchedule[]>(`${path}/schedules`, signal),
         get<Board>(`${path}/board`, signal).catch(() => null),
+        get<BotContext[]>(`${path}/contexts`, signal).catch(() => []),
       ]);
-      return { bot, wakes, events, runs, activity, schedules, board };
+      return { bot, wakes, events, runs, activity, schedules, board, contexts, filtered };
     },
-    `${base} ${name}`,
+    `${base} ${name} ${filtered}`,
     revision,
   );
   const detail = live.value;
   const error = live.error;
   const d = detail?.bot.name === name ? detail : null;
+  // Lists read for another filter are not shown as this one's.
+  const stale = d !== null && d.filtered !== filtered;
   return (
     <ItemPane
       id="bot-detail"
@@ -452,15 +472,37 @@ export function BotPane({
             value={tab}
             onChange={(t) => onChange({ tab: t })}
           />
+          {(tab === "wakes" || tab === "runs") && (
+            <div className={styles.filters}>
+              <Filter
+                label="Context"
+                aria-label="Context"
+                value={context}
+                onChange={(v) => onChange({ context: v || null })}
+                options={contextOptions(d.contexts, [
+                  ...(tab === "wakes" ? d.wakes : d.runs),
+                  { context: context || undefined },
+                ])}
+              />
+            </div>
+          )}
           {tab === "board" ? (
             <BoardTab board={d.board} now={now} />
+          ) : (tab === "wakes" || tab === "runs") && stale ? (
+            <Skeleton label={`Loading ${tab}…`} lines={4} />
           ) : tab === "wakes" ? (
-            <Wakes wakes={d.wakes} />
+            <Wakes
+              wakes={d.wakes}
+              contexts={d.contexts}
+              empty={context ? `No wakes in ${contextName(context, d.contexts)}` : "No wakes"}
+            />
           ) : tab === "runs" ? (
             <RunList
               taskContext
               titles={new Map()}
               runs={d.runs.map((r) => asRun(r))}
+              chips={new Map(d.runs.map((r) => [r.id, contextName(r.context, d.contexts)]))}
+              empty={context ? `No runs in ${contextName(context, d.contexts)}` : undefined}
               now={now}
               onOpen={() => {}}
               onWatch={onWatch}
@@ -654,55 +696,79 @@ export function BoardTab({ board, now }: { board: Board | null; now: number }) {
     </>
   );
 }
-function Wakes({ wakes }: { wakes: Wake[] }) {
-  if (!wakes.length) return <EmptyState>No wakes</EmptyState>;
+function Wakes({
+  wakes,
+  contexts,
+  empty,
+}: {
+  wakes: Wake[];
+  contexts: BotContext[];
+  empty: string;
+}) {
+  if (!wakes.length) return <EmptyState>{empty}</EmptyState>;
   return (
     <Panel aria-label="Wakes">
       <PanelHead
         label="Wakes"
         meta={`Newest due first · latest ${BOT_READ_LIMIT} · message text is not shown`}
       />
-      <Table>
-        <thead>
-          <tr>
-            <Th>Kind</Th>
-            <Th>Due</Th>
-            <Th className={styles.optional}>From</Th>
-            <Th>Delivered</Th>
-            <Th>Via</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {wakes
-            .slice()
-            .reverse()
-            .map((w) => (
-              <tr key={w.id} id={"wake-" + w.id}>
-                <Td>
-                  <Tag mono>{w.kind}</Tag>
-                  {w.kind === "wake" && w.body && (
-                    <div className={`${styles.sub} ${styles.activity}`} title={w.body}>
-                      {w.body}
-                    </div>
-                  )}
-                  {w.message && (
-                    <div className={styles.sub}>
-                      message #{w.message.id} · {w.message.kind}
-                    </div>
-                  )}
-                </Td>
-                <Td mono>{when(w.due_at)}</Td>
-                <Td className={styles.optional}>{w.actor}</Td>
-                <Td>
-                  {w.run_id ? `Run #${w.run_id}` : "Queued"}
-                  {w.redelivered && <div className={styles.sub}>redelivered</div>}
-                </Td>
-                <Td>{w.delivered_via ?? "—"}</Td>
-              </tr>
-            ))}
-        </tbody>
-      </Table>
+      <ol className={styles.wakes}>
+        {wakes
+          .slice()
+          .reverse()
+          .map((w) => (
+            <WakeRow key={w.id} wake={w} contexts={contexts} />
+          ))}
+      </ol>
     </Panel>
+  );
+}
+// One wake: kind, due time, context and delivery on top, then its summary,
+// wrapped and clamped to three lines with Show more when it is longer.
+function WakeRow({ wake: w, contexts }: { wake: Wake; contexts: BotContext[] }) {
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  const text = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const el = text.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    // Measured while clamped; an open row keeps its Show less.
+    const ro = new ResizeObserver(() => {
+      if (el.dataset.open !== "true") setLong(el.scrollHeight > el.clientHeight + 1);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const from = w.actor.replace(/^bot:/, "");
+  return (
+    <li className={styles.wake} id={"wake-" + w.id} data-kind={w.kind}>
+      <div className={styles.wakeHead}>
+        <Tag mono>{wakeKind(w)}</Tag>
+        <time className={styles.mono} dateTime={w.due_at}>
+          {when(w.due_at)}
+        </time>
+        <Tag className={styles.contextChip}>{contextName(w.context, contexts)}</Tag>
+        <span>from {from}</span>
+        <span>
+          {w.run_id ? `Run #${w.run_id}` : "Queued"}
+          {w.delivered_via && ` · ${w.delivered_via}`}
+          {w.redelivered && " · redelivered"}
+        </span>
+      </div>
+      <p ref={text} className={styles.wakeText} data-open={open}>
+        {wakeSummary(w)}
+      </p>
+      {(long || open) && (
+        <Button
+          variant="link"
+          className={styles.wakeMore}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Show less" : "Show more"}
+        </Button>
+      )}
+    </li>
   );
 }
 function Events({ events }: { events: BotEvent[] }) {

@@ -17,6 +17,8 @@ export function RunList({
   onOpen,
   onWatch,
   taskContext = false,
+  chips,
+  empty = "No runs",
 }: {
   runs: Run[];
   titles: Map<number, string>;
@@ -25,8 +27,11 @@ export function RunList({
   onOpen: (taskId: number) => void;
   onWatch: (runId: number) => void;
   taskContext?: boolean;
+  /** A chip per run id (a bot run's context). */
+  chips?: Map<number, string>;
+  empty?: string;
 }) {
-  if (!runs.length) return <EmptyState>No runs</EmptyState>;
+  if (!runs.length) return <EmptyState>{empty}</EmptyState>;
   return (
     <div className={styles.list}>
       {runs.map((r) => (
@@ -39,6 +44,7 @@ export function RunList({
           onOpen={onOpen}
           onWatch={onWatch}
           taskContext={taskContext}
+          chip={chips?.get(r.id)}
         />
       ))}
     </div>
@@ -52,6 +58,7 @@ function RunCard({
   onOpen,
   onWatch,
   taskContext,
+  chip,
 }: {
   run: Run;
   title?: string;
@@ -60,6 +67,7 @@ function RunCard({
   onOpen: (taskId: number) => void;
   onWatch: (runId: number) => void;
   taskContext: boolean;
+  chip?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
@@ -101,7 +109,10 @@ function RunCard({
         <Button onClick={() => onWatch(r.id)}>
           {r.ended_at ? "View log" : "Watch"}
         </Button>
-        <span className={styles.activityText}>{activity}</span>
+        <span className={styles.activityText}>
+          {chip && <Tag className={styles.chip}>{chip}</Tag>}
+          {activity}
+        </span>
         <span className={styles.seen}>
           {r.last_activity_at
             ? "seen " +
