@@ -83,7 +83,9 @@ const wakeShort = (b: Pick<BotSummary, "next_wake" | "wake_hold">) => {
   return h.until ? `Held until ${shortWhen(h.until)}` : "Held";
 };
 const compact = (ms: number) =>
-  ms < 3600000
+  ms < 60000
+    ? `${Math.round(ms / 1000)}s`
+    : ms < 3600000
     ? `${Math.round(ms / 60000)}m`
     : ms < 86400000
       ? `${Math.round(ms / 3600000)}h`
@@ -834,7 +836,7 @@ function BotStats({
         <Panel>
           <TrendChart
             title="Runtime over time"
-            subtitle={`Mean ±1 SD per ${r.weekly ? "week" : "day"} · log scale from 1 min`}
+            subtitle={`Mean ±1 SD per ${r.weekly ? "week" : "day"} · log scale`}
             groups={["Runtime"]}
             series={[r.trend]}
             weekly={r.weekly}

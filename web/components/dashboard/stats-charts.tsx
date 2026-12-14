@@ -222,6 +222,10 @@ const durationTicks = [
   MIN, 10 * MIN, 60 * MIN, 360 * MIN, 1440 * MIN, 10080 * MIN, 43200 * MIN,
   129600 * MIN,
 ];
+// Trend charts autoscale their log axis: the floor is the tick at or below the
+// lowest band edge (or mean, when SD clips the band at 0) and the ceiling the
+// tick above the highest, so sub-minute data stays readable.
+const trendTicks = [1000, 10000, ...durationTicks];
 export type Point = {
   id: number;
   label: string;
@@ -422,7 +426,7 @@ export function Scatter({
 const day = (n: number) => localDate(n).slice(5);
 /**
  * Mean per completion bucket with a shaded +/-1 SD band (lower bound clipped
- * at 0, or at one minute on a log axis). Empty buckets are gaps: no marker,
+ * at 0, or at the autoscaled floor on a log axis). Empty buckets are gaps: no marker,
  * no band, and only a faint dashed bridge between known means. When split,
  * every group draws its mean line but only the highlighted group (legend
  * button, hover or keyboard focus) draws its band, so bands never overlap.
@@ -494,16 +498,29 @@ export function TrendChart({
     R = 12;
   const highs = series.flat().flatMap((p) => (p.high === null ? [] : [p.high]));
   const known = highs.length > 0;
-  const t = (v: number) => (log ? Math.log10(Math.max(v, MIN)) : v);
   const top = Math.max(0, ...highs);
+  const bottom = Math.min(
+    Infinity,
+    ...series.flat().flatMap((p) =>
+      p.mean === null ? [] : [p.low! > 0 ? p.low! : p.mean],
+    ),
+  );
+  const floorTick = !known
+    ? MIN
+    : (trendTicks.findLast((d) => d <= bottom) ?? trendTicks[0]);
+  const ceilTick = Math.max(
+    trendTicks.find((d) => d >= top * 1.1) ?? trendTicks.at(-1)!,
+    trendTicks[trendTicks.indexOf(floorTick) + 1] ?? floorTick,
+  );
+  const t = (v: number) => (log ? Math.log10(Math.max(v, floorTick)) : v);
   const hi = log
-    ? t(durationTicks.find((d) => d >= top * 1.1) ?? durationTicks.at(-1)!)
+    ? t(ceilTick)
     : top <= 5
       ? Math.max(1, Math.ceil(top))
       : niceMax(top);
-  const lo = log ? t(MIN) : 0;
+  const lo = log ? t(floorTick) : 0;
   const ticks = log
-    ? durationTicks.filter((d) => t(d) <= hi + 1e-9)
+    ? trendTicks.filter((d) => d >= floorTick && d <= ceilTick)
     : [0, hi / 2, hi];
   const step = (W - L - R) / Math.max(1, nb);
   const x = (i: number) => L + (i + 0.5) * step;

@@ -52,7 +52,9 @@ import styles from "./stats.module.css";
 const value = (n: number | null, unit: string) =>
   n === null ? "Unknown" : unit === "duration" ? formatDuration(n) : String(n);
 const compact = (ms: number) =>
-  ms < 3600000
+  ms < 60000
+    ? `${Math.round(ms / 1000)}s`
+    : ms < 3600000
     ? `${Math.round(ms / 60000)}m`
     : ms < 86400000
       ? `${Math.round(ms / 3600000)}h`
@@ -527,7 +529,7 @@ export function Stats({
                       <TrendChart
                         key={split}
                         title={trendCopy[m.key].title}
-                        subtitle={`Mean ±1 SD per ${trendRange!.weekly ? "week" : "day"}${duration ? " · log scale from 1 min" : ""}`}
+                        subtitle={`Mean ±1 SD per ${trendRange!.weekly ? "week" : "day"}${duration ? " · log scale" : ""}`}
                         groups={trendGroups.labels}
                         slots={trendSlots}
                         series={trend![m.key]}
