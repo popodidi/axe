@@ -20,7 +20,7 @@ step by step.
   - When you press Approve in Telegram, your bot records the approval with `--approval-ref`. (#462)
 - **One bot, many conversations, more than one machine.**
   - Each Telegram chat has its own session, and up to 3 run at once (`axe bot set --max-concurrent-runs`). `/cancel` stops only that chat's run. (#427)
-  - `axe node add laptop` enrolls a node and prints its key; `axe bot set NAME --node laptop` moves a bot there. Drain, re-key and remove nodes with `axe node drain|rotate-key|rm`. (#444, #446, #447, #451)
+  - `axe node add laptop` enrolls a node and prints its key; `axe bot set NAME --node laptop` moves a bot there. Drain, re-key and remove nodes with `axe node drain|rotate-key|rm`; `axe iam grant ops --perm node.manage` lets the ops token do it for an orchestrator. (#444, #446, #447, #451, #472)
   - `axe tunnel add PORT --public` opens a tunnel that needs no sign-in. (#445)
 
 ### Changes
