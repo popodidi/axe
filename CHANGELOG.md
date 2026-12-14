@@ -31,6 +31,7 @@ step by step.
   - `axe tg` replaces `axe bot tg` (the old name works for one release); `axe tg send --ref task:N` adds links. (#429, #433)
   - A task stopped by a used-up quota retries on a healthy alternative runtime. (#461)
   - Bots route their own work: a bot adds and removes its own selection rules (`axe rule add --match owner=bot:<itself> [--match label=…] --use …`, on runtimes that exist and are enabled); `axe rule list|explain` and the Routing view show each rule's owner, and you can remove any rule. (#467)
+  - Doc comments: select text on a Markdown doc's page to comment on it, or comment on any doc below it; a review drawer lists the threads. **Ask a bot** sends the open comments to a bot you pick, as one background wake. CLI: `axe doc comment list|show|add|reply|resolve|reopen|ask`. Based on CliffLin's #466. (#474)
   - Opt-in: voice-note correction and a self-learning voice glossary (`[experimental] voice_fix`). (#440, #443)
   - The portal's confirms, New bot, new API keys and the run page open as dialogs (Esc closes only the topmost layer); outcomes and copies show as notifications; long owners and labels show tooltips; chart bars and routine schedules open popovers with their figures and next runs. (#471)
   - Experimental (`[experimental] axe_chat`, off by default): bots talk in chat. `axe chat send <bot> '…'` asks another bot; `axe chat list` and `axe chat log` show every chat, live over a WebSocket. (#428, #429, #431, #433, #457, #460)
@@ -38,7 +39,7 @@ step by step.
 ### Breaking & upgrade notes
 
 - **Upgrade steps** ([Upgrade to v0.12](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.12.md)):
-  - Back up first (`axe backup`, and keep `channel.key`). Schema v38 becomes v49 in place, one way: v0.11.0 refuses the upgraded database, so going back means restoring that backup. Rehearse on a copy of it first.
+  - Back up first (`axe backup`, and keep `channel.key`). Schema v38 becomes v50 in place, one way: v0.11.0 refuses the upgraded database, so going back means restoring that backup. Rehearse on a copy of it first.
   - No instance token: the server ignores `~/.config/axe/token` and `AXE_TOKEN_FILE`, and the old token gets 401. Sign in with the ops token (`AXE_TOKEN_FILE=<db dir>/ops.token axe web login-link`), create an owner API key on **Access** and save it as `~/.config/axe/token`. Give each node its own key (`axe node rotate-key <id>`) and start it with `AXE_TOKEN_FILE` set to it. `axe mono` is not affected.
   - Upgrade the server and its nodes together: a v0.11.0 node does not work with this server.
 - **Behaviour changes:**

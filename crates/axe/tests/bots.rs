@@ -2007,6 +2007,7 @@ fn pre_tool_hook_denies_the_batch_with_an_owner_message_once() {
         goal: None,
         uses: None,
         context: Some("telegram:42".into()),
+        client: None,
     };
     bot::request_wake(&mut conn, &human, "b", &wake, T0 + 6).unwrap();
     assert_eq!(take(&mut conn, "pre-tool", T0 + 6).1, None);
@@ -2097,6 +2098,7 @@ fn hook_context_is_capped() {
         message: None,
         uses: None,
         context: None,
+        client: None,
     };
     let inbox = bot::Inbox {
         wakes: vec![w],

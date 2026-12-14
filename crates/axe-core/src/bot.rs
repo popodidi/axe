@@ -1670,6 +1670,11 @@ pub struct WakeRequest {
     /// (`$AXE_BOT_CONTEXT`).
     #[serde(default)]
     pub context: Option<String>,
+    /// The client interface sending it, an open lowercase identifier as a
+    /// chat message's (`messaging::client_of`): the portal's Ask a bot
+    /// sends `axe_control_plane`. None: the wake line names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
 }
 
 /// Parses `w` and schedules its wake ([`add_wake`]); returns its id and due
@@ -1700,7 +1705,11 @@ pub fn request_wake(
         Some(g) => crate::goal::label(&g.name, &w.note),
         None => w.note.clone(),
     };
-    add_wake_in(
+    let client = match w.client.as_deref() {
+        Some(c) => Some(crate::messaging::client_of(c)?),
+        None => None,
+    };
+    add_wake_from(
         conn,
         actor,
         name,
@@ -1709,6 +1718,7 @@ pub fn request_wake(
         w.key.as_deref(),
         w.uses.as_deref(),
         w.context.as_deref(),
+        client.as_deref(),
         now,
     )
 }
@@ -1787,6 +1797,23 @@ pub fn add_wake_in(
     context: Option<&str>,
     now: i64,
 ) -> Result<(i64, String)> {
+    add_wake_from(conn, actor, name, due, note, key, uses, context, None, now)
+}
+
+/// [`add_wake_in`] from client interface `client` (checked by the caller).
+#[allow(clippy::too_many_arguments)]
+fn add_wake_from(
+    conn: &mut Connection,
+    actor: &Actor,
+    name: &str,
+    due: i64,
+    note: &str,
+    key: Option<&str>,
+    uses: Option<&[String]>,
+    context: Option<&str>,
+    client: Option<&str>,
+    now: i64,
+) -> Result<(i64, String)> {
     if note.trim().is_empty() {
         bail!("--note must not be empty");
     }
@@ -1829,6 +1856,10 @@ pub fn add_wake_in(
     let mut body = json!({"wake":id,"due_at":ts(due),"note":note,"context":context});
     if let Some(u) = &uses {
         body["use"] = serde_json::from_str(u)?;
+    }
+    if let Some(c) = client {
+        tx.execute("UPDATE bot_wakes SET client=?2 WHERE id=?1", params![id, c])?;
+        body["client"] = json!(c);
     }
     event(&tx, b.id, actor, "wake", &body.to_string())?;
     tx.commit()?;
@@ -2379,6 +2410,12 @@ pub struct Wake {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub context: Option<String>,
+    /// The client interface an operator wake came from
+    /// (`axe_control_plane`, ...; [`WakeRequest::client`]); none when it
+    /// named none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub client: Option<String>,
 }
 
 fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Result<Vec<Wake>> {
@@ -2387,7 +2424,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
            w.redelivered, m.id, m.kind, m.text, m.reply_to, m.edit_of, m.attachments, m.flags, m.at,
            t.text, w.uses, c.context_key,
            cm.id, cm.kind, cm.text, cm.reply_to, cm.edit_of, cm.attachments, cm.flags, cm.at,
-           ct.text, cm.chat_id, cm.sender, cm.refs, m.channel, cm.client
+           ct.text, cm.chat_id, cm.sender, cm.refs, m.channel, cm.client, w.client
          FROM bot_wakes w LEFT JOIN bot_messages m ON m.id=w.message_ref
            LEFT JOIN bot_messages t ON t.id=m.reply_to AND t.bot_id=m.bot_id
            LEFT JOIN bot_contexts c ON c.id=w.context_id
@@ -2454,6 +2491,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
                 .get::<_, Option<String>>(18)?
                 .and_then(|u| serde_json::from_str(&u).ok()),
             context: r.get(19)?,
+            client: r.get::<_, Option<String>>(34)?.filter(|c| !c.is_empty()),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -3501,7 +3539,18 @@ fn reply_snippet(text: Option<&str>) -> String {
 /// One wake as a prompt line (without the leading `- `).
 pub fn wake_line(w: &Wake) -> String {
     let Some(m) = &w.message else {
-        return format!("[wake by {} {}] {}", w.actor, clock(&w.created_at), w.body);
+        // An operator wake names its client (`via axe_control_plane`) as a
+        // message does.
+        let via = match w.client.as_deref().filter(|c| !c.is_empty()) {
+            Some(c) => format!("via {c} "),
+            None => String::new(),
+        };
+        return format!(
+            "[wake by {} {via}{}] {}",
+            w.actor,
+            clock(&w.created_at),
+            w.body
+        );
     };
     // `via <client>` before the time: which interface sent it, so the bot
     // can judge which channel reaches the sender (store doc
@@ -4479,6 +4528,20 @@ pub fn activity(conn: &Connection, name: &str, limit: i64) -> Result<Activity> {
 /// labels snapshot is its project. Runs after `service::migrate_owner`, so
 /// services have their final names. Idempotent: tables already typed are left
 /// alone.
+/// v50: `bot_wakes.client`, the client interface an operator wake came
+/// from (`axe_control_plane` for the portal's Ask a bot). Additive.
+pub(crate) fn migrate_wake_client(tx: &rusqlite::Transaction) -> Result<()> {
+    let has: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bot_wakes') WHERE name='client')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        tx.execute_batch("ALTER TABLE bot_wakes ADD COLUMN client TEXT NOT NULL DEFAULT ''")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn migrate_targets(tx: &rusqlite::Transaction) -> Result<()> {
     use crate::subscription::{ALL, ROUTINE_PREFIX, SERVICE_PREFIX, WATCH_PREFIX};
     let typed: bool = tx.query_row(
@@ -4616,6 +4679,7 @@ mod wake_line_tests {
             }),
             uses: None,
             context: None,
+            client: None,
         }
     }
 
@@ -4635,6 +4699,22 @@ mod wake_line_tests {
         assert_eq!(
             wake_line(&wake(None, Some(7))),
             "[message #812 15:40Z] check the deploy status"
+        );
+        // An operator wake (the portal's Ask a bot) names its client too.
+        let op = |client: Option<&str>| Wake {
+            kind: "wake".into(),
+            body: "handle the doc comments".into(),
+            message: None,
+            client: client.map(Into::into),
+            ..wake(None, None)
+        };
+        assert_eq!(
+            wake_line(&op(Some("axe_control_plane"))),
+            "[wake by owner via axe_control_plane 15:40Z] handle the doc comments"
+        );
+        assert_eq!(
+            wake_line(&op(None)),
+            "[wake by owner 15:40Z] handle the doc comments"
         );
     }
 }

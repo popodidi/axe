@@ -23,6 +23,7 @@ use crate::channel;
 use crate::config::Config;
 use crate::db::{self, Actor, Changes, Claim, Filter, NewTask, RunFilter};
 use crate::doc;
+use crate::doc_comment;
 use crate::form;
 use crate::goal;
 use crate::hosts::{HostKind, Hosts, Links};
@@ -1223,7 +1224,9 @@ fn store_read(req: &Request) -> bool {
 /// in, check, retry, remove, and the sealed reply to a login form; task
 /// 2993), bot creation and edits, each bot's channels (connect, change,
 /// re-pair, disconnect), the owner identity reset (task 2995) and the
-/// setup dismissals (the start panel, task 2996). A bot edit may change
+/// setup dismissals (the start panel, task 2996), and from a doc page its
+/// comments (create, reply, resolve, reopen; never a doc write) and Ask a
+/// bot's wake (task 3489). A bot edit may change
 /// only its runtime (task 3046, owner msg #8490) or, alone, its voice
 /// glossary (the Voice glossary card, task 3463): labels, identity and
 /// conduct change with the token. API keys and sessions are minted and
@@ -1252,6 +1255,9 @@ fn portal_write(req: &Request) -> bool {
                 | ["api", "bots", _, "channels", _, "pair"]
                 | ["api", "setup", "dismissals"]
                 | ["api", "tokens"]
+                | ["api", "docs", "comments"]
+                | ["api", "docs", "comments", _, "reply" | "resolve" | "reopen"]
+                | ["api", "bots", _, "wakes"]
         ) | ("PATCH", ["api", "bots", _, "channels", _])
             | ("PUT", ["api", "bots", _, "channels", _])
             | (
@@ -2910,6 +2916,9 @@ fn doc_url(st: &State, mut v: serde_json::Value, path: &str) -> serde_json::Valu
 
 /// `/api/docs` routes (the token was checked: doc reads are private too).
 fn doc_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
+    if path.get(2) == Some(&"comments") {
+        return doc_comment_route(st, req, path);
+    }
     let docs = &st.docs;
     let need = |k: &str| {
         req.query(k)
@@ -2955,6 +2964,9 @@ fn doc_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             };
             let actor = b.who.actor().name;
             let w = docs.put(&b.path, &body, b.base.as_deref(), &actor, &b.message)?;
+            if w.changed {
+                reconcile_comments(st, &w.path);
+            }
             ok(
                 if w.changed { 201 } else { 200 },
                 &doc_url(st, serde_json::to_value(&w)?, &w.path),
@@ -2991,6 +3003,183 @@ fn doc_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             ok(200, &docs.remove(&b.path, b.detach, &actor)?)
         }
         _ => Err(HttpError(404, "no such doc route".into()).into()),
+    }
+}
+
+/// A Markdown doc's text at `version` (default current) for placing
+/// comments, with the version it is. `None`: not Markdown (its comments are
+/// general and need no text), a folder, or a removed doc (when no version
+/// is asked for: its comments still list, unplaced).
+fn comment_text(
+    st: &State,
+    path: &str,
+    version: Option<&str>,
+) -> Result<Option<(String, doc_comment::DocText)>> {
+    let got = match st.docs.get(path, version) {
+        Ok(g) => g,
+        Err(_) if version.is_none() => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    Ok(got.content.map(|c| {
+        let text = if doc_comment::is_markdown(path) {
+            doc_comment::doc_text(&c)
+        } else {
+            doc_comment::DocText::default()
+        };
+        (got.version.clone(), text)
+    }))
+}
+
+/// After a doc write: comments whose anchor is gone become stale (and open
+/// again when it returns). A failure is logged; it never fails the write.
+fn reconcile_comments(st: &State, path: &str) {
+    if !doc_comment::is_markdown(path) {
+        return;
+    }
+    let r = comment_text(st, path, None).and_then(|t| match t {
+        Some((v, text)) => doc_comment::reconcile(&st.conn(), path, &v, &text).map(|_| ()),
+        None => Ok(()),
+    });
+    if let Err(e) = r {
+        axe_core::warn!("axe server: doc comments of {path}: {e:#}");
+    }
+}
+
+/// The principal a comment write or a portal wake records: the owner for
+/// a portal session (no credential, a session cookie), else the body's
+/// actor under the request's credential ([`Who::actor`]).
+fn author(st: &State, req: &Request, who: Who) -> Actor {
+    if matches!(req.auth(st).cred, access::Cred::None) && session(st, req).is_some() {
+        Actor::new(iam::OWNER)
+    } else {
+        who.actor()
+    }
+}
+
+/// `/api/docs/comments` routes (store doc
+/// harvis/docs/decisions/axe-doc-comments.md): list a doc's comments, each
+/// placed in the version asked for (default current), show one, create one
+/// (line and section on Markdown only), reply, resolve and reopen. The doc
+/// permission covers them all (`doc.rw`); each entry records its author.
+/// Reads never write.
+fn doc_comment_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
+    #[derive(Deserialize)]
+    struct Note {
+        #[serde(default)]
+        body: Option<String>,
+        #[serde(default)]
+        note: Option<String>,
+        #[serde(flatten)]
+        who: Who,
+    }
+    let id_of = |s: &str| -> Result<i64> {
+        s.parse()
+            .map_err(|_| HttpError(400, format!("invalid comment id {s:?}")).into())
+    };
+    let place = |c: &mut doc_comment::Comment, at: &Option<(String, doc_comment::DocText)>| {
+        if let Some((v, text)) = at {
+            let mut p = doc_comment::locate(c.kind, &c.anchor, text);
+            p.version = v.clone();
+            c.placement = Some(p);
+        }
+    };
+    match (req.method.as_str(), path) {
+        ("GET", ["api", "docs", "comments"]) => {
+            let doc_path = req
+                .query("path")
+                .ok_or_else(|| anyhow::Error::from(HttpError(400, "path is required".into())))?;
+            let doc_path = doc::check_path(doc_path)?;
+            let filter = doc_comment::Filter::parse(req.query("state").unwrap_or("all"))?;
+            let version = req.query("version").filter(|v| !v.is_empty());
+            let at = comment_text(st, &doc_path, version)?;
+            let mut list = doc_comment::list(&st.conn(), &doc_path, filter)?;
+            list.iter_mut().for_each(|c| place(c, &at));
+            // An older version asked for: each comment's place in the
+            // latest too, for the old page's links to it.
+            let mut latest = None;
+            if version.is_some() {
+                let now = comment_text(st, &doc_path, None)?;
+                if let (Some((v, text)), Some((shown, _))) = (&now, &at) {
+                    if v != shown {
+                        for c in &mut list {
+                            let mut p = doc_comment::locate(c.kind, &c.anchor, text);
+                            p.version = v.clone();
+                            c.latest = Some(p);
+                        }
+                        latest = Some(v.clone());
+                    }
+                }
+            }
+            ok(
+                200,
+                &json!({
+                    "path": doc_path,
+                    "version": at.as_ref().map(|(v, _)| v.clone()),
+                    "latest": latest,
+                    "comments": list,
+                }),
+            )
+        }
+        ("GET", ["api", "docs", "comments", id]) => {
+            let mut c = doc_comment::get(&st.conn(), id_of(id)?)?;
+            let at = comment_text(st, &c.path, None)?;
+            place(&mut c, &at);
+            ok(200, &c)
+        }
+        ("POST", ["api", "docs", "comments"]) => {
+            #[derive(Deserialize)]
+            struct Create {
+                path: String,
+                /// The version the comment is left on (default current).
+                version: Option<String>,
+                kind: doc_comment::Kind,
+                #[serde(default)]
+                anchor: doc_comment::Anchor,
+                body: String,
+                #[serde(flatten)]
+                who: Who,
+            }
+            let b: Create = req.json()?;
+            let actor = author(st, req, b.who);
+            let doc_path = doc::check_path(&b.path)?;
+            let got = st.docs.get(&doc_path, b.version.as_deref())?;
+            if got.kind != "doc" {
+                return Err(
+                    HttpError(400, "comments are on a single doc, not a folder".into()).into(),
+                );
+            }
+            let new = doc_comment::New {
+                path: doc_path,
+                version: got.version,
+                kind: b.kind,
+                anchor: b.anchor,
+                body: b.body,
+            };
+            let mut c = doc_comment::create(&st.conn(), &actor, &new)?;
+            let at = comment_text(st, &c.path, None)?;
+            place(&mut c, &at);
+            ok(201, &c)
+        }
+        ("POST", ["api", "docs", "comments", id, verb @ ("reply" | "resolve" | "reopen")]) => {
+            let id = id_of(id)?;
+            let b: Note = req.json()?;
+            let text = b.body.or(b.note);
+            let actor = author(st, req, b.who);
+            let mut c = {
+                let conn = st.conn();
+                match *verb {
+                    "reply" => {
+                        doc_comment::reply(&conn, &actor, id, text.as_deref().unwrap_or(""))?
+                    }
+                    "resolve" => doc_comment::resolve(&conn, &actor, id, text.as_deref())?,
+                    _ => doc_comment::reopen(&conn, &actor, id, text.as_deref())?,
+                }
+            };
+            let at = comment_text(st, &c.path, None)?;
+            place(&mut c, &at);
+            ok(200, &c)
+        }
+        _ => Err(HttpError(404, "no such doc comment route".into()).into()),
     }
 }
 
@@ -5759,8 +5948,9 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
         }
         ("POST", ["api", "bots", name, "wakes"]) => {
             let b: WakeBody = req.json()?;
-            let (id, due_at) =
-                bot::request_wake(&mut st.conn(), &b.who.actor(), name, &b.wake, now)?;
+            // A portal session (the doc page's Ask a bot) wakes as the owner.
+            let actor = author(st, req, b.who);
+            let (id, due_at) = bot::request_wake(&mut st.conn(), &actor, name, &b.wake, now)?;
             ok(201, &json!({"wake":id,"due_at":due_at}))
         }
         ("POST", ["api", "bots", name, "inbox"]) => {
@@ -7092,6 +7282,12 @@ mod tests {
             // its role checked after (`gate`).
             ("POST", "/api/tokens"),
             ("DELETE", "/api/tokens/7"),
+            // Doc comments and Ask a bot from the doc page (task 3489).
+            ("POST", "/api/docs/comments"),
+            ("POST", "/api/docs/comments/7/reply"),
+            ("POST", "/api/docs/comments/7/resolve"),
+            ("POST", "/api/docs/comments/7/reopen"),
+            ("POST", "/api/bots/cos/wakes"),
         ] {
             assert!(portal_write(&req(m, p)), "{m} {p}");
         }
@@ -7107,7 +7303,7 @@ mod tests {
             ("DELETE", "/api/bots/cos"),
             ("POST", "/api/bots/cos/rename"),
             ("POST", "/api/bots/cos/pause"),
-            ("POST", "/api/bots/cos/wakes"),
+            ("PATCH", "/api/bot-wakes/3"),
             ("PUT", "/api/bots/cos/notes"),
             ("POST", "/api/bots/cos/tg/send"),
             ("POST", "/api/bots/cos/channels/telegram"),
@@ -7117,6 +7313,11 @@ mod tests {
             ("DELETE", "/api/setup/dismissals"),
             ("DELETE", "/api/tokens"),
             ("PATCH", "/api/tokens/7"),
+            // A doc page comments; it never writes the doc.
+            ("POST", "/api/docs"),
+            ("POST", "/api/docs/rm"),
+            ("POST", "/api/docs/attach"),
+            ("POST", "/api/docs/comments/7/delete"),
         ] {
             assert!(!portal_write(&req(m, p)), "{m} {p}");
         }
