@@ -47,14 +47,13 @@ and opens on its **Settings** tab.
 - **Archive**: **Archive…** asks in a dialog first (Esc or **Keep** backs
   out; a refusal, such as open work the bot still owns, shows in the
   dialog); **Unarchive** needs no confirm. The outcome shows as a
-  notification.
+  notification. See [Archiving a bot](../primitives/bot.md#archiving-a-bot).
 - **Runtime**: the bot's runtime, saved with `PATCH /api/bots/{name}`
   (changing it starts a fresh session; refused while a run is live). Labels,
   identity and conduct show on the bot page and change through the CLI or
   API.
 - **Voice glossary**: the bot's glossary, saved with `PATCH /api/bots/{name}`
   (empty clears it).
-- **Archive** (see [Archiving a bot](../primitives/bot.md#archiving-a-bot)).
 
 The bots list shows each bot's Telegram `@handle`, with its state when it is
 not active (`GET /api/bots` `telegram`).
