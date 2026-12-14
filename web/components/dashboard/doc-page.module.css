@@ -4,13 +4,19 @@
    then the metadata above the body. Wide: the contents rail (224px, the
    same collapsed or pinned open, so the body never moves), body up to
    1080px, metadata rail 240px, the rails sticky while the window scrolls. */
+/* The page draws to the screen's edges (app/d/layout.tsx viewport-fit
+   cover): its padding adds the safe-area insets, so nothing at the bottom
+   sits behind a phone browser's toolbar. */
 .page {
   position: relative;
   padding: var(--pane-padding);
+  padding-right: calc(var(--space-2) + env(safe-area-inset-right, 0px));
+  padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
+  padding-left: calc(var(--space-2) + env(safe-area-inset-left, 0px));
 }
-/* The Axe OS wordmark (back to the portal) at the top left and the theme
-   toggle at the top right, both staying put while the window scrolls, like
-   the rails. Narrow, their own sticky row above the doc, on the page
+/* The Axe OS wordmark (back to the portal) at the top left and, at the top
+   right, a single doc's Comments button beside the theme toggle, all
+   staying put while the window scrolls, like the rails. Narrow, their own sticky row above the doc, on the page
    background so the doc scrolls under it; wide, fixed in the window's
    corners, out of the flow, with both rails keeping their tops clear of
    them (above the rails, which can reach the corners). */
@@ -24,6 +30,14 @@
   margin: calc(var(--space-snug) * -1) 0 var(--space-1);
   padding-top: var(--space-snug);
   background: var(--bg);
+}
+.barEnd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-half);
+}
+.slot {
+  display: contents;
 }
 .home {
   font-size: var(--text-h3);

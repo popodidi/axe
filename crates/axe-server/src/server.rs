@@ -1225,7 +1225,7 @@ fn store_read(req: &Request) -> bool {
 /// 2993), bot creation and edits, each bot's channels (connect, change,
 /// re-pair, disconnect), the owner identity reset (task 2995) and the
 /// setup dismissals (the start panel, task 2996), and from a doc page its
-/// comments (create, reply, resolve, reopen; never a doc write) and Ask a
+/// comments (create, reply, resolve, reopen, remove; never a doc write) and Ask a
 /// bot's wake (task 3489). A bot edit may change
 /// only its runtime (task 3046, owner msg #8490) or, alone, its voice
 /// glossary (the Voice glossary card, task 3463): labels, identity and
@@ -1256,7 +1256,13 @@ fn portal_write(req: &Request) -> bool {
                 | ["api", "setup", "dismissals"]
                 | ["api", "tokens"]
                 | ["api", "docs", "comments"]
-                | ["api", "docs", "comments", _, "reply" | "resolve" | "reopen"]
+                | [
+                    "api",
+                    "docs",
+                    "comments",
+                    _,
+                    "reply" | "resolve" | "reopen" | "rm"
+                ]
                 | ["api", "bots", _, "wakes"]
         ) | ("PATCH", ["api", "bots", _, "channels", _])
             | ("PUT", ["api", "bots", _, "channels", _])
@@ -3059,9 +3065,10 @@ fn author(st: &State, req: &Request, who: Who) -> Actor {
 /// `/api/docs/comments` routes (store doc
 /// harvis/docs/decisions/axe-doc-comments.md): list a doc's comments, each
 /// placed in the version asked for (default current), show one, create one
-/// (line and section on Markdown only), reply, resolve and reopen. The doc
-/// permission covers them all (`doc.rw`); each entry records its author.
-/// Reads never write.
+/// (line and section on Markdown only), reply, resolve, reopen and remove
+/// (`rm`: a comment with its thread, or one reply). The doc permission
+/// covers them all (`doc.rw`); each entry records its author, and only its
+/// author or the owner removes it. Reads never write.
 fn doc_comment_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
     #[derive(Deserialize)]
     struct Note {
@@ -3179,8 +3186,71 @@ fn doc_comment_route(st: &State, req: &Request, path: &[&str]) -> Result<Respons
             place(&mut c, &at);
             ok(200, &c)
         }
+        ("POST", ["api", "docs", "comments", id, "rm"]) => {
+            #[derive(Deserialize)]
+            struct Rm {
+                /// Remove only this reply of the thread.
+                reply: Option<i64>,
+                #[serde(flatten)]
+                who: Who,
+            }
+            let id = id_of(id)?;
+            let b: Rm = req.json()?;
+            let actor = author(st, req, b.who);
+            let owner = comment_owner(st, req);
+            let conn = st.conn();
+            let c = doc_comment::get(&conn, id)?;
+            let deny = |what: &str| -> anyhow::Error {
+                HttpError(
+                    403,
+                    format!(
+                        "{} may not remove {what}: only its author or the owner",
+                        actor.name
+                    ),
+                )
+                .into()
+            };
+            match b.reply {
+                Some(r) => {
+                    let entry = c.replies.iter().find(|x| x.id == r);
+                    if !owner && entry.is_some_and(|x| x.author != actor.name) {
+                        return Err(deny(&format!("reply {r} of doc comment {id}")));
+                    }
+                    let mut c = doc_comment::remove_reply(&conn, id, r)?;
+                    drop(conn);
+                    let at = comment_text(st, &c.path, None)?;
+                    place(&mut c, &at);
+                    ok(200, &c)
+                }
+                None => {
+                    // The thread goes with its root: an author who is not
+                    // the owner removes only a thread nobody else wrote in.
+                    if !owner
+                        && (c.author != actor.name
+                            || c.replies.iter().any(|x| {
+                                x.author != actor.name
+                                    && !matches!(x.kind.as_str(), "stale" | "unstale")
+                            }))
+                    {
+                        return Err(deny(&format!("doc comment {id}")));
+                    }
+                    let c = doc_comment::remove(&conn, id)?;
+                    ok(
+                        200,
+                        &json!({"removed": c.id, "path": c.path, "replies": c.replies.len()}),
+                    )
+                }
+            }
+        }
         _ => Err(HttpError(404, "no such doc comment route".into()).into()),
     }
+}
+
+/// Whether a comment removal is the owner's: a portal session, an owner
+/// API key, or an open server (which lets everything through).
+fn comment_owner(st: &State, req: &Request) -> bool {
+    bearer_owner(st, req).is_some()
+        || (matches!(req.auth(st).cred, access::Cred::None) && session(st, req).is_some())
 }
 
 /// Actor fields every write carries.
@@ -7287,6 +7357,8 @@ mod tests {
             ("POST", "/api/docs/comments/7/reply"),
             ("POST", "/api/docs/comments/7/resolve"),
             ("POST", "/api/docs/comments/7/reopen"),
+            // Remove a comment or a reply (task 3500, owner msg #9771).
+            ("POST", "/api/docs/comments/7/rm"),
             ("POST", "/api/bots/cos/wakes"),
         ] {
             assert!(portal_write(&req(m, p)), "{m} {p}");

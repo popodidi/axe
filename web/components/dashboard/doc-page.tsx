@@ -48,11 +48,14 @@ export function DocPage({
   path,
   view = {},
   href,
+  navSlot,
 }: {
   base: string;
   path: string;
   view?: DocView;
   href: DocHref;
+  // The page's top bar slot for the Comments button (app/d).
+  navSlot?: HTMLElement | null;
 }) {
   const session = useStoreSession(base);
   const [doc, setDoc] = useState<DocBody | null>(null);
@@ -231,6 +234,7 @@ export function DocPage({
           markdown={markdown}
           latestAuthor={versions?.[0]?.author}
           pageUrl={typeof location === "undefined" ? "" : location.origin + location.pathname}
+          navSlot={navSlot}
         >
           {fileSections}
         </DocComments>

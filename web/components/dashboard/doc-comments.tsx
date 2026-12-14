@@ -1,11 +1,15 @@
 "use client";
 // Doc comments on a doc's page (store doc
 // harvis/docs/decisions/axe-doc-comments.md, option A): a quiet
-// "Comments N" button over the doc opens a non-modal review drawer (Open,
-// Resolved, All); on a Markdown doc a text selection offers a Comment pill
-// and a small composer, and commented text is marked with a CSS highlight
-// (nothing is added to the rendered Markdown); every doc kind has a
-// discussion below it for comments on the whole doc. Ask a bot opens a
+// "Comments N" button in the page's sticky top bar (beside the theme
+// toggle, `navSlot`) opens a non-modal review drawer (Open, Resolved, All);
+// on a Markdown doc a text selection offers a Comment pill and a small
+// composer, and commented text is marked with a CSS highlight (nothing is
+// added to the rendered Markdown); every doc kind has a discussion below it
+// for comments on the whole doc. Posting never opens the drawer: the
+// highlight and the count are the confirmation (task 3500); only the button
+// or a tap on marked text opens it. A comment or a reply is deleted after a
+// confirm (its author or the owner; the server decides). Ask a bot opens a
 // prefilled note and a bot picker that always shows the target; sending is
 // one background wake (lib/doc-comments.ts `askBot`).
 import {
@@ -18,7 +22,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { Button, Dialog, Select, Tabs, cx } from "@axe-os/ui";
+import { AlertDialog, Button, Dialog, Select, Tabs, cx } from "@axe-os/ui";
 import {
   COMMENT_TABS,
   addComment,
@@ -35,6 +39,7 @@ import {
   openCount,
   placementNote,
   quoteAt,
+  removeComment,
   sectionSpan,
   suggestedBot,
   type CommentAnchor,
@@ -56,6 +61,7 @@ export function DocComments({
   markdown,
   latestAuthor,
   pageUrl,
+  navSlot,
   children,
 }: {
   base: string;
@@ -67,6 +73,9 @@ export function DocComments({
   // Who wrote the doc's latest version: Ask a bot's suggestion.
   latestAuthor?: string;
   pageUrl: string;
+  // The page's top bar slot the Comments button renders into (app/d); the
+  // button sits over the doc without one.
+  navSlot?: HTMLElement | null;
   children: ReactNode;
 }) {
   const [list, setList] = useState<CommentList | null>(null);
@@ -110,6 +119,12 @@ export function DocComments({
     );
   }, []);
 
+  // One comment deleted with its thread: out of the list.
+  const removed = useCallback((id: number) => {
+    setList((l) => (l ? { ...l, comments: l.comments.filter((x) => x.id !== id) } : l));
+    setActive((a) => (a === id ? null : a));
+  }, []);
+
   const comments = list?.comments ?? [];
   const open = openCount(comments);
   const general = comments.filter((c) => c.kind === "general");
@@ -122,20 +137,27 @@ export function DocComments({
     trigger.current?.focus();
   };
 
+  const button = (
+    <Button
+      ref={trigger}
+      variant="ghost"
+      aria-expanded={drawer}
+      aria-controls="doc-comments-drawer"
+      data-comment-ui
+      onClick={() => (drawer ? close() : show(null))}
+    >
+      Comments{open > 0 && <span className={styles.count}>{open}</span>}
+    </Button>
+  );
   return (
     <>
-      <div className={styles.bar} data-comment-ui>
-        {error && <span className={styles.error}>Comments unavailable: {error}</span>}
-        <Button
-          ref={trigger}
-          variant="ghost"
-          aria-expanded={drawer}
-          aria-controls="doc-comments-drawer"
-          onClick={() => (drawer ? close() : show(null))}
-        >
-          Comments{open > 0 && <span className={styles.count}>{open}</span>}
-        </Button>
-      </div>
+      {navSlot ? createPortal(button, navSlot) : null}
+      {(error || !navSlot) && (
+        <div className={styles.bar} data-comment-ui>
+          {error && <span className={styles.error}>Comments unavailable: {error}</span>}
+          {!navSlot && button}
+        </div>
+      )}
       <div ref={body} className={styles.body}>
         {children}
       </div>
@@ -146,9 +168,9 @@ export function DocComments({
           active={active}
           onOpen={show}
           onCreate={async (anchor, text) => {
-            const c = await addComment(base, path, version, "line", anchor, text);
-            update(c);
-            show(c.id);
+            // The new highlight and the count confirm it; the drawer stays
+            // closed (owner msg #9773).
+            update(await addComment(base, path, version, "line", anchor, text));
           }}
         />
       )}
@@ -157,7 +179,9 @@ export function DocComments({
         open={open}
         onAsk={ask}
         onAdd={async (text) => update(await addComment(base, path, version, "general", {}, text))}
-        thread={(c) => <Thread key={c.id} base={base} c={c} onChange={update} />}
+        thread={(c) => (
+          <Thread key={c.id} base={base} c={c} onChange={update} onRemoved={removed} />
+        )}
       />
       {drawer && (
         <Drawer
@@ -172,6 +196,7 @@ export function DocComments({
               key={c.id}
               base={base}
               c={c}
+              onRemoved={removed}
               onChange={(next) => {
                 update(next);
                 // A resolved thread leaves the Open tab; no thread is active.
@@ -295,16 +320,22 @@ function Thread({
   base,
   c,
   onChange,
+  onRemoved,
   active = false,
   onSelect,
 }: {
   base: string;
   c: DocComment;
   onChange: (c: DocComment) => void;
+  // The comment was deleted with its thread.
+  onRemoved: (id: number) => void;
   active?: boolean;
   onSelect?: () => void;
 }) {
   const [reply, setReply] = useState<string | null>(null);
+  // What the delete confirm is for: the whole comment, or one reply.
+  const [deleting, setDeleting] = useState<{ reply?: number } | null>(null);
+  const replies = c.replies.filter((r) => r.kind === "reply").length;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const act = async (verb: "reply" | "resolve" | "reopen", text = "") => {
@@ -337,7 +368,13 @@ function Thread({
       <Entry author={c.author} at={c.created_at} body={c.body} />
       {c.replies.map((r) =>
         r.kind === "reply" ? (
-          <Entry key={r.id} author={r.author} at={r.created_at} body={r.body} />
+          <Entry
+            key={r.id}
+            author={r.author}
+            at={r.created_at}
+            body={r.body}
+            onDelete={() => setDeleting({ reply: r.id })}
+          />
         ) : (
           <p key={r.id} className={styles.system}>
             {authorLabel(r.author)} {VERBS[r.kind] ?? r.kind}
@@ -391,9 +428,32 @@ function Thread({
               Resolve
             </Button>
           )}
+          <Button variant="link" className={styles.delete} onClick={() => setDeleting({})}>
+            Delete
+          </Button>
         </div>
       )}
       {error && <p className={styles.error}>{error}</p>}
+      <AlertDialog
+        open={deleting !== null}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        title={deleting?.reply ? "Delete this reply?" : "Delete this comment?"}
+        description={
+          deleting?.reply
+            ? "The reply is removed from the thread. This cannot be undone."
+            : replies > 0
+              ? `The comment goes with its thread (${replies} repl${replies === 1 ? "y" : "ies"}). This cannot be undone.`
+              : "The comment is removed. This cannot be undone."
+        }
+        confirmLabel="Delete"
+        errorText={errorText}
+        onConfirm={async () => {
+          const r = deleting?.reply;
+          const out = await removeComment(base, c.id, r);
+          if (r === undefined) onRemoved(c.id);
+          else onChange(out as DocComment);
+        }}
+      />
     </article>
   );
 }
@@ -405,7 +465,18 @@ const VERBS: Record<string, string> = {
   unstale: "found it again",
 };
 
-function Entry({ author, at, body }: { author: string; at: string; body: string }) {
+function Entry({
+  author,
+  at,
+  body,
+  onDelete,
+}: {
+  author: string;
+  at: string;
+  body: string;
+  // A reply's own Delete (the comment's is in its actions).
+  onDelete?: () => void;
+}) {
   return (
     <div className={styles.entry}>
       <p className={styles.byline}>
@@ -413,6 +484,11 @@ function Entry({ author, at, body }: { author: string; at: string; body: string 
           {authorLabel(author)}
         </span>
         <span className={styles.time}>{fullDate(at)}</span>
+        {onDelete && (
+          <Button variant="link" className={styles.delete} aria-label="Delete reply" onClick={onDelete}>
+            Delete
+          </Button>
+        )}
       </p>
       <p className={styles.text}>{body}</p>
     </div>
@@ -434,11 +510,21 @@ function Discussion({
   onAdd: (text: string) => Promise<void>;
   thread: (c: DocComment) => ReactNode;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  // The box is always there, so a tap focuses it where it is (no button
+  // swapped for a form, which moved the page on a phone); its actions show
+  // while it is in use.
+  const [draft, setDraft] = useState("");
+  const [focused, setFocused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const box = useRef<HTMLTextAreaElement>(null);
   const shown = comments.filter((c) => c.state !== "resolved");
   const resolved = comments.length - shown.length;
+  const cancel = () => {
+    setDraft("");
+    setError("");
+    box.current?.blur();
+  };
   return (
     <section className={styles.discussion} aria-label="Discussion" data-comment-ui>
       <div className={styles.discussionHead}>
@@ -455,52 +541,57 @@ function Discussion({
           {resolved} resolved comment{resolved === 1 ? "" : "s"} in Comments
         </p>
       )}
-      {draft === null ? (
-        <button type="button" className={styles.trigger} onClick={() => setDraft("")}>
-          Add a comment on this doc…
-        </button>
-      ) : (
-        <form
-          className={styles.composer}
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!draft.trim()) return;
-            setBusy(true);
-            setError("");
-            try {
-              await onAdd(draft);
-              setDraft(null);
-            } catch (err) {
-              setError(errorText(err));
-            } finally {
-              setBusy(false);
-            }
+      <form
+        className={styles.composer}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!draft.trim()) return;
+          setBusy(true);
+          setError("");
+          try {
+            await onAdd(draft);
+            setDraft("");
+            box.current?.blur();
+          } catch (err) {
+            setError(errorText(err));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <textarea
+          ref={box}
+          className={cx(styles.input, styles.general)}
+          aria-label="Comment on this doc"
+          placeholder="Add a comment on this doc…"
+          value={draft}
+          rows={focused || draft ? 3 : 1}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
+            if (e.key === "Escape") cancel();
           }}
-        >
-          <textarea
-            className={styles.input}
-            aria-label="Comment on this doc"
-            placeholder="Add a comment on this doc…"
-            value={draft}
-            autoFocus
-            rows={3}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
-              if (e.key === "Escape") setDraft(null);
-            }}
-          />
+        />
+        {(focused || draft.trim() !== "" || busy) && (
           <div className={styles.actions}>
-            <Button variant="ghost" onClick={() => setDraft(null)}>
+            <Button variant="ghost" onMouseDown={(e) => e.preventDefault()} onClick={cancel}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" busy={busy} disabled={!draft.trim()}>
+            <Button
+              type="submit"
+              variant="primary"
+              busy={busy}
+              disabled={!draft.trim()}
+              onMouseDown={(e) => e.preventDefault()}
+            >
               Comment
             </Button>
           </div>
-          {error && <p className={styles.error}>{error}</p>}
-        </form>
-      )}
+        )}
+        {error && <p className={styles.error}>{error}</p>}
+      </form>
     </section>
   );
 }

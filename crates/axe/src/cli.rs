@@ -818,7 +818,7 @@ enum DocCmd {
         json: bool,
     },
     /// Comments on a doc (its page's threads): list, show, add, reply,
-    /// resolve, reopen, or ask a bot to handle the open ones
+    /// resolve, reopen, remove, or ask a bot to handle the open ones
     Comment {
         #[command(subcommand)]
         command: DocCommentCmd,
@@ -895,6 +895,16 @@ enum DocCommentCmd {
         id: i64,
         #[arg(long)]
         note: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a comment with its whole thread, or one reply (--reply).
+    /// Only its author or the owner may
+    Rm {
+        id: i64,
+        /// Remove only this reply of the thread (its id: `show --json`)
+        #[arg(long)]
+        reply: Option<i64>,
         #[arg(long)]
         json: bool,
     },
@@ -1085,6 +1095,28 @@ fn run_doc_comment(c: &Client, command: &DocCommentCmd) -> Result<()> {
                 )?,
                 *json,
             )
+        }
+        DocCommentCmd::Rm { id, reply, json } => {
+            let v: Value = c.send(
+                "POST",
+                &format!("/api/docs/comments/{id}/rm"),
+                json!({"reply": reply}),
+            )?;
+            if *json {
+                return print_json(&v);
+            }
+            match reply {
+                Some(r) => println!("removed reply {r} of comment #{id}"),
+                None => {
+                    let n = v["replies"].as_u64().unwrap_or(0);
+                    println!(
+                        "removed comment #{id} on {} with its thread ({n} entr{})",
+                        v["path"].as_str().unwrap_or(""),
+                        if n == 1 { "y" } else { "ies" }
+                    );
+                }
+            }
+            return Ok(());
         }
         DocCommentCmd::Ask {
             path,

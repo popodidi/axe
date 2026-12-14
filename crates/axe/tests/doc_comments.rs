@@ -543,3 +543,121 @@ fn an_old_version_lists_where_each_comment_is_now() {
     assert_eq!(g["latest"]["status"], "stale");
     assert_eq!(by_id(&old, &done["id"])["state"], "resolved");
 }
+
+#[test]
+fn only_the_author_or_the_owner_removes_a_comment() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let p = "notes/rm.md";
+    write(&srv, p, V1, "bot:ops");
+    let add = |actor: &str, body: &str| {
+        let (s, c) = post(
+            &srv,
+            "/api/docs/comments",
+            json!({"path": p, "kind": "general", "body": body, "actor": actor}),
+        );
+        assert_eq!(s, 201, "{c}");
+        c["id"].as_i64().unwrap()
+    };
+    let rm = |actor: &str, id: i64, reply: Option<i64>| {
+        post(
+            &srv,
+            &format!("/api/docs/comments/{id}/rm"),
+            json!({"actor": actor, "reply": reply}),
+        )
+    };
+    let ids = |srv: &Server| -> Vec<i64> {
+        comments(srv, p, "&state=all")["comments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_i64().unwrap())
+            .collect()
+    };
+
+    // Another principal may not remove a bot's comment; its author may.
+    let mine = add("bot:ops", "Typo.");
+    let (s, e) = rm("agent", mine, None);
+    assert_eq!(s, 403, "{e}");
+    assert!(
+        e["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("only its author or the owner"),
+        "{e}"
+    );
+    assert!(ids(&srv).contains(&mine));
+    let (s, v) = rm("bot:ops", mine, None);
+    assert_eq!((s, &v["removed"]), (200, &json!(mine)), "{v}");
+    assert!(!ids(&srv).contains(&mine));
+    let (s, _) = rm("bot:ops", mine, None);
+    assert_eq!(s, 404);
+
+    // A reply: its author or the owner removes it, nobody else; a state
+    // change is not a reply.
+    let root = add("bot:ops", "Root.");
+    let (_, c) = post(
+        &srv,
+        &format!("/api/docs/comments/{root}/reply"),
+        json!({"actor": "agent", "body": "From the run."}),
+    );
+    let by_run = c["replies"][0]["id"].as_i64().unwrap();
+    let (s, _) = rm("bot:ops", root, Some(by_run));
+    assert_eq!(s, 403, "the root's author is not the reply's");
+    let (s, c) = rm("agent", root, Some(by_run));
+    assert_eq!(s, 200, "{c}");
+    assert_eq!(c["replies"].as_array().unwrap().len(), 0);
+    let (_, c) = post(
+        &srv,
+        &format!("/api/docs/comments/{root}/reply"),
+        json!({"body": "From the owner."}),
+    );
+    let by_owner = c["replies"][0]["id"].as_i64().unwrap();
+    // A thread someone else wrote in stays while its non-owner author
+    // tries to remove it; the owner removes it whole.
+    let (s, e) = rm("bot:ops", root, None);
+    assert_eq!(s, 403, "{e}");
+    let (_, c) = post(
+        &srv,
+        &format!("/api/docs/comments/{root}/resolve"),
+        json!({"note": "ok"}),
+    );
+    let resolve = c["replies"][1]["id"].as_i64().unwrap();
+    let (s, e) = rm("human", root, Some(resolve));
+    assert_eq!(s, 400, "{e}");
+    let (s, c) = rm("human", root, Some(by_owner));
+    assert_eq!(s, 200, "{c}");
+    let (s, v) = rm("human", root, None);
+    assert_eq!((s, &v["replies"]), (200, &json!(1)), "{v}");
+    assert!(!ids(&srv).contains(&root));
+
+    // The owner removes anyone's comment.
+    let other = add("bot:ops", "Another.");
+    let (s, _) = rm("human", other, None);
+    assert_eq!(s, 200);
+
+    // The CLI: `axe doc comment rm`, the reply alone with --reply.
+    let id = add("human", "CLI root.");
+    let (_, c) = post(
+        &srv,
+        &format!("/api/docs/comments/{id}/reply"),
+        json!({"body": "CLI reply."}),
+    );
+    let reply = c["replies"][0]["id"].as_i64().unwrap().to_string();
+    let id = id.to_string();
+    let bad = srv.run_as("bot:ops", &["doc", "comment", "rm", &id]);
+    assert!(!bad.status.success());
+    let out = srv.ok(&["doc", "comment", "rm", &id, "--reply", &reply]);
+    assert_eq!(
+        out.trim(),
+        format!("removed reply {reply} of comment #{id}")
+    );
+    let out = srv.ok(&["doc", "comment", "rm", &id]);
+    assert!(
+        out.starts_with(&format!(
+            "removed comment #{id} on {p} with its thread (0 entries)"
+        )),
+        "{out}"
+    );
+    assert!(ids(&srv).is_empty());
+}

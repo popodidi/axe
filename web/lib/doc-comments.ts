@@ -257,6 +257,14 @@ export function commentAction(
   );
 }
 
+// Removes comment `id` with its whole thread, or only its reply `reply`
+// (its author or the owner; the portal session is the owner).
+export function removeComment(base: string, id: number, reply?: number) {
+  return post<DocComment | { removed: number }>(`${base}/api/docs/comments/${id}/rm`, {
+    reply,
+  });
+}
+
 // Ask a bot: one background wake from the portal (`via axe_control_plane`).
 export function askBot(base: string, bot: string, note: string) {
   return post<{ wake: number; due_at: string }>(

@@ -3,7 +3,10 @@
 //! (store doc harvis/docs/decisions/axe-doc-comments.md, rev 2). Based on
 //! CliffLin's popodidi/axe#466.
 //!
-//! A comment is tied to the doc version it was left on and is never deleted.
+//! A comment is tied to the doc version it was left on. Removing one
+//! ([`remove`]) removes its whole thread; a reply can be removed alone
+//! ([`remove_reply`]). Who may remove is the server's call (the author or
+//! the owner).
 //! Line and section comments are on Markdown docs only ([`is_markdown`]);
 //! every other doc takes general comments, shown below it. When a newer
 //! version is shown, each comment is relocated in it ([`locate`]): a line
@@ -452,6 +455,43 @@ fn set_state(
         "reopen"
     };
     add_entry(conn, id, kind, &actor.name, note.unwrap_or(""))?;
+    get(conn, id)
+}
+
+/// Removes comment `id` with its whole thread and returns it as it was.
+/// A thread goes with its root rather than leaving a tombstone: nothing
+/// else points at a comment, so nothing is left dangling.
+pub fn remove(conn: &Connection, id: i64) -> Result<Comment> {
+    let c = get(conn, id)?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM doc_comment_replies WHERE comment_id = ?1",
+        [id],
+    )?;
+    tx.execute("DELETE FROM doc_comments WHERE id = ?1", [id])?;
+    tx.commit()?;
+    Ok(c)
+}
+
+/// Removes reply `reply` from comment `id`'s thread and returns the
+/// comment. Only a reply goes: a state change (resolve, reopen, outdated)
+/// stays in the thread.
+pub fn remove_reply(conn: &Connection, id: i64, reply: i64) -> Result<Comment> {
+    let c = get(conn, id)?;
+    match c.replies.iter().find(|r| r.id == reply) {
+        None => bail!("reply {reply} of doc comment {id} not found"),
+        Some(r) if r.kind != "reply" => {
+            bail!(
+                "entry {reply} of doc comment {id} is a {}, not a reply",
+                r.kind
+            )
+        }
+        Some(_) => {}
+    }
+    conn.execute(
+        "DELETE FROM doc_comment_replies WHERE id = ?1 AND comment_id = ?2",
+        params![reply, id],
+    )?;
     get(conn, id)
 }
 
@@ -941,6 +981,54 @@ mod tests {
         .unwrap();
         assert_eq!(g.path, "r/report.html");
         assert!(is_markdown("a/B.MD") && is_markdown("x.markdown") && !is_markdown("x.txt"));
+    }
+
+    #[test]
+    fn remove_takes_the_thread_and_reply_removal_keeps_state_changes() {
+        let c = conn();
+        let owner = Actor::new("owner");
+        let bot = Actor::new("bot:ops");
+        let new = New {
+            path: "notes/a.md".into(),
+            version: "v1".into(),
+            kind: Kind::General,
+            anchor: Anchor::default(),
+            body: "Root".into(),
+        };
+        let root = create(&c, &bot, &new).unwrap();
+        let keep = create(&c, &bot, &new).unwrap();
+        reply(&c, &owner, root.id, "First").unwrap();
+        let r = reply(&c, &bot, root.id, "Second").unwrap();
+        let resolved = resolve(&c, &owner, root.id, Some("done")).unwrap();
+        let second = r.replies[1].id;
+        let note = resolved.replies[2].id;
+        // A reply goes alone; a state change is not a reply.
+        let after = remove_reply(&c, root.id, second).unwrap();
+        assert_eq!(after.replies.len(), 2);
+        assert!(after.replies.iter().all(|x| x.id != second));
+        let e = remove_reply(&c, root.id, note).unwrap_err().to_string();
+        assert!(e.contains("not a reply"), "{e}");
+        let e = remove_reply(&c, keep.id, after.replies[0].id)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("not found"), "{e}");
+        // The root goes with its whole thread; other comments stay.
+        let gone = remove(&c, root.id).unwrap();
+        assert_eq!(gone.body, "Root");
+        assert!(get(&c, root.id).is_err());
+        let left: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM doc_comment_replies WHERE comment_id = ?1",
+                [root.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+        assert_eq!(list(&c, "notes/a.md", Filter::All).unwrap().len(), 1);
+        assert!(remove(&c, root.id)
+            .unwrap_err()
+            .to_string()
+            .contains("not found"));
     }
 
     #[test]

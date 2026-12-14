@@ -4,7 +4,8 @@
    harvis/docs/decisions/axe-doc-comments.md option A), Harvis Quiet:
    monochrome, hairlines instead of boxes, no accent chrome. */
 
-/* The quiet "Comments N" row over the doc. */
+/* Without the page's top bar slot: the quiet "Comments N" row over the
+   doc; with it, only an error shows here. */
 .bar {
   display: flex;
   align-items: center;
@@ -50,6 +51,7 @@
   bottom: 0;
   z-index: var(--z-popover);
   display: grid;
+  height: 100dvh;
   grid-template-rows: auto auto minmax(0, 1fr);
   width: min(calc(var(--space-8) * 3 + var(--space-4)), 100vw);
   background: var(--surface-overlay);
@@ -92,7 +94,7 @@
 .threads {
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 var(--space-2) var(--space-3);
+  padding: 0 var(--space-2) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
 }
 .empty {
   margin: var(--space-3) 0;
@@ -219,25 +221,21 @@
   font-weight: var(--weight-medium);
   color: var(--text-tertiary);
 }
-.trigger {
-  justify-self: stretch;
-  padding: var(--space-1);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: transparent;
+/* The box for a comment on the whole doc: one line until it is in use. */
+.general {
+  resize: none;
+}
+.composer:focus-within .general {
+  resize: vertical;
+}
+/* Delete: a quiet link, a reply's at the end of its byline. */
+.delete {
   color: var(--text-tertiary);
-  font: inherit;
-  font-size: var(--text-body);
-  line-height: var(--lh-body);
-  text-align: left;
-  cursor: text;
 }
-.trigger:hover {
-  background: var(--surface-hover);
-}
-.trigger:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
+.byline .delete {
+  margin-left: auto;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
 }
 
 /* Selection: a small monochrome pill, then a compact composer under the
@@ -274,8 +272,13 @@
   box-shadow: var(--shadow-overlay);
 }
 
-/* On a touch screen: 44px tap targets, and 16px input text so iOS does not
-   zoom the page when the composer takes focus. */
+/* On a touch screen or a phone: 44px tap targets, and 16px input text in
+   every comment box so iOS does not zoom the page when one takes focus. */
+@media bp-phone {
+  .input {
+    font-size: var(--text-h3);
+  }
+}
 @media (pointer: coarse) {
   .pill {
     min-width: var(--control-height-touch);
@@ -284,7 +287,7 @@
     font-size: var(--text-body);
   }
 
-  .popover .input {
+  .input {
     font-size: var(--text-h3);
   }
 

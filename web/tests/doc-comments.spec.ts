@@ -4,7 +4,9 @@ import { test, expect, devices, type Page, type Route } from "@playwright/test";
 // doc harvis/docs/decisions/axe-doc-comments.md option A): a Markdown
 // selection takes an inline comment, every doc takes bottom comments, the
 // review drawer lists threads by state, and Ask a bot sends one wake to a
-// bot the owner sees and may change. A small in-memory server stands in for
+// bot the owner sees and may change. Posting never opens the drawer; a
+// comment or a reply is deleted after a confirm; the Comments button sits in
+// the page's sticky top bar. A small in-memory server stands in for
 // /api/docs/comments and /api/bots/<bot>/wakes.
 
 const cors = {
@@ -18,6 +20,9 @@ type Comment = Record<string, unknown> & { id: number; state: string; replies: R
 
 async function mock(page: Page, path: string, content: string, latestAuthor = "bot:writer") {
   const comments: Comment[] = [];
+  // Who the server takes the caller for (the portal session is the owner);
+  // removal is its author's or the owner's, as the real server's rule.
+  const who = { principal: "owner" };
   const wakes: { bot: string; body: Record<string, unknown> }[] = [];
   let next = 1;
   await page.route("http://axe.test/**", async (route: Route) => {
@@ -47,7 +52,7 @@ async function mock(page: Page, path: string, content: string, latestAuthor = "b
         kind: b.kind,
         anchor: b.anchor || {},
         body: b.body,
-        author: "owner",
+        author: who.principal,
         created_at: "2026-12-14T10:00:00Z",
         state: "open",
         updated_at: "2026-12-14T10:00:00Z",
@@ -57,6 +62,24 @@ async function mock(page: Page, path: string, content: string, latestAuthor = "b
       comments.push(c);
       return json(c, 201);
     }
+    const rm = p.match(/^\/api\/docs\/comments\/(\d+)\/rm$/);
+    if (rm && req.method() === "POST") {
+      const i = comments.findIndex((x) => x.id === Number(rm[1]));
+      const reply = body().reply as number | undefined;
+      const c = comments[i];
+      const entry = reply === undefined ? c : c.replies.find((r) => r.id === reply)!;
+      if (who.principal !== "owner" && entry.author !== who.principal)
+        return json(
+          { error: `${who.principal} may not remove doc comment ${c.id}: only its author or the owner` },
+          403,
+        );
+      if (reply === undefined) {
+        comments.splice(i, 1);
+        return json({ removed: c.id, path, replies: c.replies.length });
+      }
+      c.replies = c.replies.filter((r) => r.id !== reply);
+      return json(c);
+    }
     const m = p.match(/^\/api\/docs\/comments\/(\d+)\/(reply|resolve|reopen)$/);
     if (m) {
       const c = comments.find((x) => x.id === Number(m[1]))!;
@@ -65,7 +88,7 @@ async function mock(page: Page, path: string, content: string, latestAuthor = "b
       c.replies.push({
         id: next++,
         kind: m[2],
-        author: "owner",
+        author: who.principal,
         body: b.body || b.note || "",
         created_at: "2026-12-14T10:05:00Z",
       });
@@ -78,7 +101,7 @@ async function mock(page: Page, path: string, content: string, latestAuthor = "b
     }
     return route.fallback();
   });
-  return { comments, wakes };
+  return { comments, wakes, who };
 }
 
 // Selects `text` in the doc body with the mouse-up a reader makes.
@@ -101,6 +124,23 @@ async function select(page: Page, text: string) {
   }, text);
 }
 
+// The viewport point at the middle of `text` in the doc body.
+async function textBox(page: Page, text: string) {
+  return page.evaluate((t) => {
+    const walker = document.createTreeWalker(document.querySelector("article")!, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const i = (n as Text).data.indexOf(t);
+      if (i < 0) continue;
+      const r = document.createRange();
+      r.setStart(n, i);
+      r.setEnd(n, i + t.length);
+      const b = r.getBoundingClientRect();
+      return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    }
+    throw new Error(`no ${t}`);
+  }, text);
+}
+
 test("a Markdown selection takes a comment; the drawer threads it", async ({ page }) => {
   const srv = await mock(page, "notes/rollout.md", MD);
   await page.goto("/d/notes/rollout.md?server=http://axe.test");
@@ -111,16 +151,17 @@ test("a Markdown selection takes a comment; the drawer threads it", async ({ pag
   await expect(form.locator("blockquote")).toHaveText("first cut on Monday");
   await form.getByRole("textbox", { name: "Comment" }).fill("Why Monday?");
   await form.getByRole("button", { name: "Comment" }).click();
-  // Saved with its quote, context and section, and opened in the drawer.
+  // Saved with its quote, context and section. The drawer stays closed: the
+  // count and the highlight are the confirmation (owner msg #9773).
+  await expect(form).toHaveCount(0);
   expect(srv.comments[0].anchor).toMatchObject({
     quote: "first cut on Monday",
     prefix: expect.stringContaining("We ship the"),
     section: { id: "plan", text: "Plan" },
   });
-  const drawer = page.getByRole("complementary", { name: "Comments" });
-  await expect(drawer).toBeVisible();
-  await expect(drawer.locator("[data-comment='1']")).toContainText("Why Monday?");
   await expect(page.getByRole("button", { name: /^Comments\s*1$/ })).toBeVisible();
+  const drawer = page.getByRole("complementary", { name: "Comments" });
+  await expect(drawer).toHaveCount(0);
   // The quote is marked with a CSS highlight, the Markdown unchanged.
   await expect
     .poll(() =>
@@ -131,6 +172,11 @@ test("a Markdown selection takes a comment; the drawer threads it", async ({ pag
     )
     .toBe(1);
   await expect(page.locator("article mark")).toHaveCount(0);
+  // A click on the marked text opens its thread in the drawer.
+  const at = await textBox(page, "first cut on Monday");
+  await page.mouse.click(at.x, at.y);
+  await expect(drawer).toBeVisible();
+  await expect(drawer.locator("[data-comment='1']")).toContainText("Why Monday?");
   // Reply, then resolve: it leaves Open for Resolved.
   const thread = drawer.locator("[data-comment='1']");
   await thread.getByRole("button", { name: "Reply" }).click();
@@ -154,7 +200,7 @@ test("other docs take comments below them only", async ({ page }) => {
   await select(page, "Plain words");
   await expect(page.getByRole("button", { name: "Comment", exact: true })).toHaveCount(0);
   const discussion = page.getByRole("region", { name: "Discussion" });
-  await discussion.getByRole("button", { name: "Add a comment on this doc…" }).click();
+  await discussion.getByRole("textbox", { name: "Comment on this doc" }).click();
   await discussion.getByRole("textbox", { name: "Comment on this doc" }).fill("Needs a date.");
   await discussion.getByRole("button", { name: "Comment" }).click();
   await expect(discussion).toContainText("Needs a date.");
@@ -166,7 +212,7 @@ test("Ask a bot shows its target, lets the owner change it, and sends one wake",
   await page.goto("/d/notes/rollout.md?server=http://axe.test");
   const discussion = page.getByRole("region", { name: "Discussion" });
   await expect(discussion.getByRole("button", { name: "Ask a bot" })).toHaveCount(0);
-  await discussion.getByRole("button", { name: "Add a comment on this doc…" }).click();
+  await discussion.getByRole("textbox", { name: "Comment on this doc" }).click();
   await discussion.getByRole("textbox", { name: "Comment on this doc" }).fill("Add a diagram.");
   await discussion.getByRole("button", { name: "Comment" }).click();
   await discussion.getByRole("button", { name: "Ask a bot" }).click();
@@ -197,7 +243,7 @@ test("Ask a bot names no bot when no bot wrote the doc", async ({ page }) => {
   await mock(page, "notes/rollout.md", MD, "owner");
   await page.goto("/d/notes/rollout.md?server=http://axe.test");
   const discussion = page.getByRole("region", { name: "Discussion" });
-  await discussion.getByRole("button", { name: "Add a comment on this doc…" }).click();
+  await discussion.getByRole("textbox", { name: "Comment on this doc" }).click();
   await discussion.getByRole("textbox", { name: "Comment on this doc" }).fill("x");
   await discussion.getByRole("button", { name: "Comment" }).click();
   await discussion.getByRole("button", { name: "Ask a bot" }).click();
@@ -264,9 +310,155 @@ test.describe("on a touch phone", () => {
     expect(fbox.x + fbox.width).toBeLessThanOrEqual(vw.width - 8);
     await form.getByRole("textbox", { name: "Comment" }).fill("Which Monday?");
     await form.getByRole("button", { name: "Comment" }).tap();
-    await expect(page.getByRole("complementary", { name: "Comments" }).locator("[data-comment='1']")).toContainText(
-      "Which Monday?",
-    );
+    // Saved; the full-screen drawer does not open over the doc.
+    await expect(page.getByRole("button", { name: /^Comments\s*1$/ })).toBeVisible();
+    await expect(form).toHaveCount(0);
+    await expect(page.getByRole("complementary", { name: "Comments" })).toHaveCount(0);
     expect(srv.comments[0].anchor).toMatchObject({ quote: "ship the first cut on Monday" });
+    expect(srv.comments[0].body).toBe("Which Monday?");
+  });
+});
+
+test("the author deletes a comment or a reply after a confirm; another principal cannot", async ({ page }) => {
+  const srv = await mock(page, "notes/plain.txt", "Plain words about the plan.\n");
+  await page.goto("/d/notes/plain.txt?server=http://axe.test");
+  const discussion = page.getByRole("region", { name: "Discussion" });
+  const box = discussion.getByRole("textbox", { name: "Comment on this doc" });
+  for (const text of ["Needs a date.", "Typo in line 1."]) {
+    await box.fill(text);
+    await discussion.getByRole("button", { name: "Comment" }).click();
+    await expect(discussion).toContainText(text);
+    await expect(box).toHaveValue("");
+  }
+  const first = discussion.locator("[data-comment='1']");
+  await first.getByRole("button", { name: "Reply" }).click();
+  await first.getByRole("textbox", { name: "Reply" }).fill("Monday.");
+  await first.getByRole("button", { name: "Reply" }).click();
+  await expect(first).toContainText("Monday.");
+  // A reply alone, after its confirm.
+  await first.getByRole("button", { name: "Delete reply" }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Delete this reply?" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Delete" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(first).not.toContainText("Monday.");
+  expect(srv.comments[0].replies).toEqual([]);
+  // Cancel keeps the comment; Delete removes it.
+  await first.getByRole("button", { name: "Delete", exact: true }).click();
+  const del = page.getByRole("alertdialog", { name: "Delete this comment?" });
+  await del.getByRole("button", { name: "Cancel" }).click();
+  await expect(first).toBeVisible();
+  await first.getByRole("button", { name: "Delete", exact: true }).click();
+  await del.getByRole("button", { name: "Delete" }).click();
+  await expect(first).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Comments\s*1$/ })).toBeVisible();
+  expect(srv.comments.map((c) => c.id)).toEqual([2]);
+  // Taken for another principal (not its author, not the owner), the
+  // server refuses: the confirm shows why and the comment stays.
+  srv.who.principal = "bot:other";
+  const second = discussion.locator("[data-comment='2']");
+  await second.getByRole("button", { name: "Delete", exact: true }).click();
+  await del.getByRole("button", { name: "Delete" }).click();
+  await expect(del.getByRole("alert")).toContainText("only its author or the owner");
+  await del.getByRole("button", { name: "Cancel" }).click();
+  await expect(second).toBeVisible();
+  expect(srv.comments.map((c) => c.id)).toEqual([2]);
+});
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+]) {
+  test(`the Comments button stays in the sticky top bar while the doc scrolls (${width}px)`, async ({ page }) => {
+    await mock(page, "notes/long.md", MD + "\n" + "A long paragraph about the plan.\n\n".repeat(80));
+    await page.setViewportSize({ width, height });
+    await page.goto("/d/notes/long.md?server=http://axe.test");
+    const bar = page.locator("[data-doc-bar]");
+    const button = bar.getByRole("button", { name: /^Comments/ });
+    await expect(button).toBeVisible();
+    // Beside the theme toggle, and nowhere else on the page.
+    await expect(page.getByRole("button", { name: /^Comments/ })).toHaveCount(1);
+    const toggle = (await bar.getByRole("button", { name: /theme/i }).boundingBox())!;
+    const before = (await button.boundingBox())!;
+    expect(Math.abs(before.y + before.height / 2 - (toggle.y + toggle.height / 2))).toBeLessThan(2);
+    expect(before.x).toBeLessThan(toggle.x);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500);
+    const after = (await button.boundingBox())!;
+    expect(Math.round(after.y)).toBe(Math.round(before.y));
+    await expect(button).toBeInViewport();
+    await button.click();
+    await expect(page.getByRole("complementary", { name: "Comments" })).toBeVisible();
+  });
+}
+
+test("a doc page with no single doc has no Comments button", async ({ page }) => {
+  await page.route("http://axe.test/**", (route) => {
+    const p = new URL(route.request().url()).pathname;
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    if (p === "/api/session")
+      return route.fulfill({ json: { read: true, expires_at: "2099-01-01T00:00:00Z" }, headers: cors });
+    if (p === "/api/docs/file")
+      return route.fulfill({
+        json: { path: "kit", version: V, kind: "folder", files: [{ path: "a.md", content: "# A\n" }] },
+        headers: cors,
+      });
+    return route.fulfill({ json: [], headers: cors });
+  });
+  await page.goto("/d/kit?server=http://axe.test");
+  await expect(page.getByRole("heading", { name: "A", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Comments/ })).toHaveCount(0);
+});
+
+// A short HTML doc: its frame takes the document's height, no dead space
+// below it (owner msg #9774).
+test("an HTML doc's frame fits its content", async ({ page }) => {
+  const html = "<!doctype html><html><body><h1>Q4 report</h1><p>Ship the catalog by Q4.</p></body></html>";
+  await mock(page, "notes/report.html", html);
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/d/notes/report.html?server=http://axe.test");
+    const frame = page.locator("iframe[title='Rendered notes/report.html']");
+    await expect(page.frameLocator("iframe[title='Rendered notes/report.html']").getByRole("heading")).toHaveText(
+      "Q4 report",
+    );
+    const inner = () =>
+      page
+        .frameLocator("iframe[title='Rendered notes/report.html']")
+        .locator("html")
+        .evaluate((e) => Math.ceil(e.getBoundingClientRect().height));
+    await expect.poll(async () => Math.abs((await frame.boundingBox())!.height - (await inner()))).toBeLessThan(4);
+    expect((await frame.boundingBox())!.height).toBeLessThan(height / 2);
+    // The doc's own scripts never run: only the page's height report.
+    expect(await frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
+  }
+});
+
+// The general comment box on an iPhone-sized touch screen (WebKit with
+// `--browser=webkit`): 16px text, so iOS does not zoom, and a tap focuses
+// it where it is, without moving the page.
+test.describe("on a 390x844 touch phone", () => {
+  test.use({ ...iPhone, viewport: { width: 390, height: 844 } });
+  test("the general comment box neither zooms nor moves the page", async ({ page }) => {
+    await mock(page, "notes/long.md", MD + "\n" + "A long paragraph about the plan.\n\n".repeat(40));
+    await page.goto("/d/notes/long.md?server=http://axe.test");
+    const box = page.getByRole("region", { name: "Discussion" }).getByRole("textbox", { name: "Comment on this doc" });
+    // In the middle of the screen (or as near as the page's end lets it).
+    await box.evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + scrollY - innerHeight / 2));
+    await expect(box).toBeInViewport();
+    const size = await box.evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+    expect(size).toBeGreaterThanOrEqual(16);
+    const y = await page.evaluate(() => scrollY);
+    await box.tap();
+    await expect(box).toBeFocused();
+    await page.waitForTimeout(300);
+    expect(Math.abs((await page.evaluate(() => scrollY)) - y)).toBeLessThanOrEqual(1);
+    await expect(box).toBeInViewport();
+    // The page keeps the bottom clear of a phone's toolbar: the last of it
+    // is above the safe-area inset, and the doc page sets viewport-fit.
+    expect(await page.locator("meta[name='viewport']").getAttribute("content")).toContain("viewport-fit=cover");
   });
 });
