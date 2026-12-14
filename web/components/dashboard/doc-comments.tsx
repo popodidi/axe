@@ -376,7 +376,7 @@ function ThreadList({
           shown.map(thread)
         ) : (
           <p className={styles.empty}>
-            {tab === "Resolved" ? "No resolved comments." : "No open comments."}
+            {tab === "Resolved" ? "No resolved comments." : tab === "Open" ? "No open comments." : "No comments."}
           </p>
         )}
       </div>

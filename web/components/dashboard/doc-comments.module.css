@@ -188,7 +188,7 @@
   width: 100%;
   box-sizing: border-box;
   padding: var(--space-1);
-  border: 1px solid var(--border-subtle);
+  border: var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   color: var(--text-primary);

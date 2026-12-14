@@ -648,3 +648,96 @@ for (const [width, height] of [
     await expect(page.getByRole("region", { name: "Discussion" })).toHaveCount(0);
   });
 }
+
+// A focused comment box's ring is never clipped (owner msg #9828): the ring
+// (outline offset + width) sits inside every clipping ancestor (a scroller
+// or a clip-path, e.g. the metadata rail) and the viewport. The empty text
+// names the chosen filter.
+async function ringClip(box: ReturnType<Page["locator"]>) {
+  return box.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const ring = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth);
+    const r = el.getBoundingClientRect();
+    const out = { left: r.left - ring, right: r.right + ring, top: r.top - ring, bottom: r.bottom + ring };
+    const bad: string[] = [];
+    if (s.outlineStyle === "none" || !(ring > 0)) bad.push(`no ring (${s.outline})`);
+    const check = (name: string, c: { left: number; right: number; top: number; bottom: number }) => {
+      for (const side of ["left", "top"] as const)
+        if (out[side] < c[side] - 0.5) bad.push(`${name} ${side} ${out[side]} < ${c[side]}`);
+      for (const side of ["right", "bottom"] as const)
+        if (out[side] > c[side] + 0.5) bad.push(`${name} ${side} ${out[side]} > ${c[side]}`);
+    };
+    check("viewport", { left: 0, top: 0, right: innerWidth, bottom: innerHeight });
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      const scrolls = cs.overflowX !== "visible" || cs.overflowY !== "visible";
+      if (!scrolls && cs.clipPath === "none") continue;
+      const b = a.getBoundingClientRect();
+      const left = b.left + a.clientLeft;
+      const top = b.top + a.clientTop;
+      // A clip-path inset() clips the border box; a scroller, its padding box.
+      const c = scrolls
+        ? { left, top, right: left + a.clientWidth, bottom: top + a.clientHeight }
+        : { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+      if (!scrolls) {
+        const m = /inset\(([^)]*)\)/.exec(cs.clipPath);
+        const [t = 0, rt = t, bt = t, l = rt] = (m?.[1].split(/\s+/) ?? []).map((v) => parseFloat(v) || 0);
+        c.top += t;
+        c.right -= rt;
+        c.bottom -= bt;
+        c.left += l;
+      }
+      check(`${a.tagName.toLowerCase()}.${String(a.className).split(" ")[0]}`, c);
+    }
+    return bad;
+  });
+}
+
+for (const [width, height] of [
+  [1440, 900],
+  [1024, 900],
+  [390, 844],
+]) {
+  test(`the focused comment box shows its whole ring; the empty text names the filter (${width}px)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await mock(page, "notes/long.md", MD + "\n" + "A long paragraph about the plan.\n\n".repeat(60));
+    await page.goto("/d/notes/long.md?server=http://axe.test");
+    await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+    const pane = await openPane(page);
+    const states = pane.getByRole("tablist", { name: "Comment states" });
+    for (const [tab, text] of [
+      ["All", "No comments."],
+      ["Resolved", "No resolved comments."],
+      ["Open", "No open comments."],
+    ]) {
+      await states.getByRole("tab", { name: tab }).click();
+      await expect(pane.getByText(/^No .*comments\.$/)).toHaveText(text);
+    }
+    const box = pane.getByRole("textbox", { name: "Comment on this doc" });
+    await box.focus();
+    await expect(box).toBeFocused();
+    expect(await ringClip(box)).toEqual([]);
+    // A reply box in a thread, with the doc scrolled (the rail is sticky).
+    await box.fill("Add a diagram.");
+    await pane.getByRole("button", { name: "Comment", exact: true }).click();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await pane.locator("[data-comment='1']").getByRole("button", { name: "Reply" }).click();
+    const reply = pane.getByRole("textbox", { name: "Reply" });
+    await expect(reply).toBeFocused();
+    expect(await ringClip(reply)).toEqual([]);
+    await reply.press("Escape");
+    // Every other focusable control in the pane (tabs, buttons), focused
+    // from the keyboard so each shows its ring.
+    await page.keyboard.press("Shift");
+    let rings = 0;
+    for (const el of await pane.locator("button:visible, [role=tab]:visible").all()) {
+      await el.focus();
+      if (!(await el.evaluate((e) => e.matches(":focus-visible")))) continue;
+      rings++;
+      expect(await ringClip(el), await el.evaluate((e) => e.outerHTML.slice(0, 80))).toEqual([]);
+    }
+    expect(rings).toBeGreaterThan(3);
+  });
+}
