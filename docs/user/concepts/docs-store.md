@@ -69,9 +69,14 @@ and press **Comment** for a comment on that text; any doc, Markdown or not,
 takes comments on the whole doc in the discussion below it (an HTML doc
 takes no inline comments, so nothing is added to its sandboxed frame).
 Posting leaves you where you are: the marked text and the count are the
-confirmation. The **Comments** button in the page's top bar (beside the
-theme toggle, staying put as you scroll) or a tap on marked text opens a
-review drawer with Open, Resolved and All tabs. A comment keeps the version
+confirmation. In a wide window the right rail switches between **Info**
+(the doc's details) and **Comments**: the threads by state (Open, Resolved,
+All) and, at the foot, the box for comments on the whole doc, beside the doc
+rather than over it. Narrower (a phone), the **Comments** button in the
+page's top bar (beside the theme toggle, staying put as you scroll) opens
+them in a drawer, and the whole-doc discussion sits below the doc. Pressing
+**Comment** on a selection or clicking marked text switches the rail to
+that thread (on a phone, marked text opens the drawer). A comment keeps the version
 it was left on; on a newer version it is placed again: its quote found (even moved) stays
 where it is now; a quote gone while its section's heading is still there
 sits on that section, marked "original text changed"; a section gone makes

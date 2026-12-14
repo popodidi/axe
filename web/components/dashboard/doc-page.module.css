@@ -63,6 +63,16 @@
   align-content: start;
   min-width: 0;
 }
+.info {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+/* A single doc's Info | Comments switch (doc-comments.tsx): only with the
+   side rails; narrower, comments use the drawer and the metadata shows. */
+.railSlot {
+  display: none;
+}
 .head {
   display: grid;
   gap: var(--space-half);
@@ -232,6 +242,14 @@
   .meta {
     grid-column: 3;
     grid-row: 1;
+  }
+  .railSlot {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .meta[data-rail-tab="comments"] .info {
+    display: none;
   }
   .layout .tocFold {
     display: none;

@@ -1,4 +1,4 @@
-@value bp-phone from "@axe-os/ui/styles/breakpoints.module.css";
+@value bp-phone, bp-doc-rails from "@axe-os/ui/styles/breakpoints.module.css";
 
 /* Doc comments (doc-comments.tsx; store doc
    harvis/docs/decisions/axe-doc-comments.md option A), Harvis Quiet:
@@ -324,5 +324,31 @@
   from {
     transform: translateX(var(--motion-distance));
     opacity: 0;
+  }
+}
+
+/* With the side rails (doc-page.tsx): the metadata rail's Info | Comments
+   switch and its Comments panel replace the drawer, the top bar button and
+   the discussion below the doc. */
+.railTabs {
+  justify-self: start;
+}
+.panel {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.panel .tabs,
+.panel .threads {
+  overflow: visible;
+  padding: 0;
+}
+.panelAsk {
+  justify-self: start;
+}
+@media bp-doc-rails {
+  .navButton,
+  .discussion {
+    display: none;
   }
 }
