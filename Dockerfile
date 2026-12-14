@@ -2,12 +2,16 @@
 # Built and published by .github/workflows/release.yml on a `v*` tag; the
 # release binary tarball is copied out of this image, so both are one build.
 
+# The root npm workspace: the shared UI package (packages/ui) and the portal.
 FROM node:24-bookworm-slim AS web
-WORKDIR /src/web
-COPY web/package.json web/package-lock.json ./
+WORKDIR /src
+COPY package.json package-lock.json ./
+COPY packages/ui/package.json packages/ui/
+COPY web/package.json web/
 RUN npm ci --no-audit --no-fund
-COPY web/ ./
-RUN npm run build
+COPY packages/ ./packages/
+COPY web/ ./web/
+RUN npm -w web run build
 
 FROM rust:1.90-bookworm AS build
 ARG CARGO_BUILD_JOBS=1

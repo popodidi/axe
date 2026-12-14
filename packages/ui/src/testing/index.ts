@@ -130,7 +130,7 @@ export class Coverage {
     };
   }
 
-  json(config: MbtConfig) {
+  json(config: MbtConfig, command?: string) {
     return {
       model: this.name,
       seed: config.seed,
@@ -144,12 +144,12 @@ export class Coverage {
       invariants: Object.fromEntries(this.invariants),
       faults: Object.fromEntries(this.faults),
       missing: this.missing(),
-      replay: replayCommand(config),
+      replay: replayCommand(config, undefined, command),
     };
   }
 
-  markdown(config: MbtConfig) {
-    const j = this.json(config);
+  markdown(config: MbtConfig, command?: string) {
+    const j = this.json(config, command);
     const pct = (seen: number, all: number) => (all ? `${seen}/${all}` : `${seen}`);
     const e = this.expected;
     const m = j.missing;
@@ -182,18 +182,19 @@ export class Coverage {
   }
 
   /** Write <name>.json and <name>.md to AXE_MBT_REPORT, if set. */
-  write(config: MbtConfig) {
+  write(config: MbtConfig, command?: string) {
     if (!config.reportDir) return;
     mkdirSync(config.reportDir, { recursive: true });
     const file = this.name.replace(/[^a-z0-9_-]+/gi, "-");
-    writeFileSync(join(config.reportDir, `${file}.json`), JSON.stringify(this.json(config), null, 2));
-    writeFileSync(join(config.reportDir, `${file}.md`), this.markdown(config));
+    writeFileSync(join(config.reportDir, `${file}.json`), JSON.stringify(this.json(config, command), null, 2));
+    writeFileSync(join(config.reportDir, `${file}.md`), this.markdown(config, command));
   }
 }
 
-export function replayCommand(config: MbtConfig, path?: string) {
+/** The command that replays this run (with `path`: one shrunk case). */
+export function replayCommand(config: MbtConfig, path?: string, command = "npm test") {
   const p = path ?? config.path;
-  return `AXE_MBT_SEED=${config.seed} AXE_MBT_CASES=${config.cases}${p ? ` AXE_MBT_PATH=${p}` : ""} npm test`;
+  return `AXE_MBT_SEED=${config.seed} AXE_MBT_CASES=${config.cases}${p ? ` AXE_MBT_PATH=${p}` : ""} ${command}`;
 }
 
 /**
@@ -203,6 +204,7 @@ export function replayCommand(config: MbtConfig, path?: string) {
 export function runMbt<T>(
   property: fc.IProperty<T> | fc.IAsyncProperty<T>,
   config: MbtConfig,
+  command?: string,
 ): Promise<void> | void {
   const params: fc.Parameters<T> = {
     seed: config.seed,
@@ -212,7 +214,7 @@ export function runMbt<T>(
   };
   const fail = (details: fc.RunDetails<T>) => {
     if (!details.failed) return;
-    const replay = replayCommand(config, details.counterexamplePath ?? undefined);
+    const replay = replayCommand(config, details.counterexamplePath ?? undefined, command);
     throw new Error(`${fc.defaultReportMessage(details) ?? "MBT failed"}\nReplay: ${replay}`);
   };
   const out = fc.check(property as fc.IProperty<T>, params) as fc.RunDetails<T> | Promise<fc.RunDetails<T>>;

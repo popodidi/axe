@@ -313,3 +313,7 @@ export async function choose(trigger: Locator, value: string) {
     await expect(multi).toHaveCount(0);
   }
 }
+/** A toast in the app-wide stack (@axe-os/ui ToastProvider) with `text`. */
+export function notice(page: Page, text: string | RegExp): Locator {
+  return page.getByRole("region", { name: "Notifications" }).getByText(text);
+}

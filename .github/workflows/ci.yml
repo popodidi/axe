@@ -3,8 +3,8 @@ name: ci
 # Pull requests run the fast checks: fmt, clippy and tests without the built
 # dashboard (tests/embed_ui.rs checks `/` says the portal is not built), which include tests/doc_commands.rs: every `axe ...` command in README.md
 # and docs/user/ parses against the CLI), the TS types test, the docs link
-# check, the form page's unit tests, and the web job when the dashboard
-# changed (scripts/ci_scope.py).
+# check, the form page's unit tests, and the web job when the dashboard or
+# the shared UI package (packages/ui) changed (scripts/ci_scope.py).
 # release.yml calls this workflow with `full: true` on a v* tag (and on a
 # release-dry-run/* branch push): that builds the dashboard (web/out) before
 # the Rust checks, so they run on the embedded dashboard as releases ship it,
@@ -54,7 +54,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: package-lock.json
       # Dependency build cache in the GitHub Actions cache. A pull request
       # restores its own earlier run's cache (or main's); only pull request
       # runs save, since a tag or dry-run branch cache is never read again.
@@ -66,7 +66,7 @@ jobs:
       # built without web/out does not re-embed when it appears.
       - name: Build the dashboard for embedding
         if: inputs.full
-        run: cd web && npm ci && npm run build
+        run: npm ci && npm -w web run build
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -145,10 +145,11 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: package-lock.json
+      # The root npm workspace: packages/ui (@axe-os/ui) and web.
       - name: Lint, typecheck, unit tests and build
         if: inputs.full || steps.scope.outputs.ui == 'true'
-        run: cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run build
+        run: npm ci && npm run lint && npm run typecheck && npm test && npm -w web run build
       - name: Browser tests
         if: inputs.full || steps.scope.outputs.ui == 'true'
         run: cd web && npx playwright install chromium && npm run test:browser -- --workers=1

@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { bots as fixtureBots, mockBots } from "./bots-fixture";
-import { choose } from "./fixtures";
+import { choose, notice } from "./fixtures";
 import { openView } from "./nav";
 
 // Bot creation and the Telegram channel in the portal (task 2995, design
@@ -167,7 +167,7 @@ for (const [theme, width] of [
 
     // New bot: name, an optional label, runtime (the ready one by default).
     await list.getByRole("button", { name: "New bot" }).click();
-    const dialog = page.getByRole("region", { name: "New bot" });
+    const dialog = page.getByRole("dialog", { name: "New bot" });
     await expect(dialog.getByRole("alert")).toHaveCount(0);
     await dialog.getByLabel("Name").fill("Bad_Name");
     await expect(dialog).toContainText("Lowercase letters");
@@ -309,7 +309,11 @@ for (const [theme, width] of [
     await expect(ownerPanel).toContainText("111");
     await page.screenshot({ path: info.outputPath(`settings-owner-${theme}-${width}.png`), fullPage: true });
     await ownerPanel.getByRole("button", { name: "Reset owner…" }).click();
-    await ownerPanel.getByRole("button", { name: "Reset owner", exact: true }).click();
+    const reset = page.getByRole("alertdialog", { name: "Reset owner?" });
+    await expect(reset).toContainText("until someone pairs again");
+    await page.screenshot({ path: info.outputPath(`settings-owner-reset-${theme}-${width}.png`) });
+    await reset.getByRole("button", { name: "Reset owner", exact: true }).click();
+    await expect(notice(page, "Owner reset. The next Telegram pairing sets the new owner.")).toBeVisible();
     await expect(ownerPanel).toContainText("No owner yet");
     expect(calls.at(-1)).toMatchObject({ method: "DELETE", path: "/api/owner/identities/telegram" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -320,7 +324,7 @@ test("new bot with no runtime ready has the runtime step inline", async ({ page 
   await mockSettings(page, { runtimesReady: false });
   await page.goto("/bots?server=http://axe.test");
   await page.getByRole("region", { name: "Bots", exact: true }).getByRole("button", { name: "New bot" }).click();
-  const dialog = page.getByRole("region", { name: "New bot" });
+  const dialog = page.getByRole("dialog", { name: "New bot" });
   await expect(dialog.getByRole("alert")).toContainText("No runtime is ready yet");
   // A not-ready runtime can still be chosen; the bot waits for its login.
   await choose(dialog.getByLabel("Runtime", { exact: true }), "codex-1");

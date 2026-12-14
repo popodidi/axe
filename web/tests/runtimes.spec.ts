@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
-import { choose, mockDesk } from "./fixtures";
+import { choose, mockDesk, notice } from "./fixtures";
 import { openView } from "./nav";
 
 // The Runtimes section of Settings (task 2993; its own view until task
@@ -169,7 +169,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     const adder = page.getByRole("group", { name: "Add runtime" });
     await choose(adder.getByLabel("Tool to add"), "codex");
     await adder.getByRole("button", { name: "Add Codex" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Added codex-2" })).toBeVisible();
+    await expect(notice(page, "Added codex-2")).toBeVisible();
     await expect(row("Codex 2")).toBeVisible();
     const fresh = page.getByRole("region", { name: "Log in codex-2" });
     await expect(fresh.getByRole("button", { name: "Device code" })).toBeVisible();
@@ -177,7 +177,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(fresh).toContainText("Codex 2 is added once this login passes. Cancel removes it.");
     await fresh.getByRole("button", { name: "Cancel" }).click();
     await expect(fresh).toHaveCount(0);
-    await expect(page.getByRole("status").filter({ hasText: "Cancelled: Codex 2 was not added." })).toBeVisible();
+    await expect(notice(page, "Cancelled: Codex 2 was not added.")).toBeVisible();
     await expect(row("Codex 2")).toHaveCount(0);
 
     // Its form opened, then Cancel: the same.
@@ -201,7 +201,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await reply.fill(`sealed.v1.${FORM}.QUJDRA`);
     await panel.getByRole("button", { name: "Send to node" }).click();
     await expect(panel).toHaveCount(0);
-    await expect(page.getByRole("status").filter({ hasText: "Sent to the node (delivered)" })).toBeVisible();
+    await expect(notice(page, "Sent to the node (delivered)")).toBeVisible();
     await expect(row("Codex 1")).toContainText("working");
 
     // A device login: the link and the code, no form.
@@ -216,12 +216,22 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
 
     // Retry, then Remove (confirmed).
     await row("Claude 2").getByRole("button", { name: "Retry" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "runtime claude-2 retried; woke 1 held task(s)." })).toBeVisible();
-    await row("Claude 2").getByRole("button", { name: "Remove…" }).click();
-    await row("Claude 2").getByRole("button", { name: "Keep" }).click();
-    await row("Claude 2").getByRole("button", { name: "Remove…" }).click();
-    await row("Claude 2").getByRole("button", { name: "Remove Claude 2" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Removed claude-2." })).toBeVisible();
+    await expect(notice(page, "runtime claude-2 retried; woke 1 held task(s).")).toBeVisible();
+    // Remove… asks in an AlertDialog; the row's cell never changes width.
+    // (A handle: the page behind a modal is aria-hidden to role queries.)
+    const removeButton = row("Claude 2").getByRole("button", { name: "Remove…" });
+    const cell = (await removeButton.locator("xpath=ancestor::td").elementHandle())!;
+    const cellWidth = (await cell.boundingBox())!.width;
+    await removeButton.click();
+    const confirm = page.getByRole("alertdialog", { name: "Remove Claude 2?" });
+    await expect(confirm).toBeVisible();
+    expect((await cell.boundingBox())!.width).toBe(cellWidth);
+    await confirm.getByRole("button", { name: "Keep" }).click();
+    await expect(confirm).toBeHidden();
+    await expect(removeButton).toBeFocused();
+    await removeButton.click();
+    await confirm.getByRole("button", { name: "Remove Claude 2" }).click();
+    await expect(notice(page, "Removed claude-2.")).toBeVisible();
     await expect(row("Claude 2")).toHaveCount(0);
 
     expect(calls.map((c) => `${c.method} ${c.path} ${JSON.stringify(c.body)}`)).toEqual([

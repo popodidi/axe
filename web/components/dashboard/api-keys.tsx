@@ -105,11 +105,8 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
       setTick((n) => n + 1);
     }
   };
-  const closeMint = () => {
-    setMinting(false);
-    setSecret(null);
-    setMintError(null);
-  };
+  const closeMint = () => setMinting(false);
+  const mintButton = useRef<HTMLButtonElement>(null);
   const revoke = async (t: ApiToken) => {
     try {
       await portalWrite(base, "DELETE", `/api/tokens/${t.id}`, { why: "revoked in Access" });
@@ -136,13 +133,18 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
         </p>
       </div>
       <div className={styles.actions}>
-        <Button variant="primary" onClick={() => setMinting(true)}>
+        <Button ref={mintButton} variant="primary" onClick={() => setMinting(true)}>
           Create API key…
         </Button>
       </div>
       <Dialog
         open={minting}
         onOpenChange={(o) => !o && closeMint()}
+        finalFocus={mintButton}
+        onClosed={() => {
+          setSecret(null);
+          setMintError(null);
+        }}
         title={secret ? "Copy your new API key" : "New API key"}
         description={
           secret

@@ -128,7 +128,9 @@ export function Tooltip({
       <BaseTooltip.Trigger render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner className={styles.positioner} side={side} sideOffset={4}>
-          <BaseTooltip.Popup className={cx(styles.float, styles.tooltip)}>{content}</BaseTooltip.Popup>
+          <BaseTooltip.Popup className={cx(styles.float, styles.tooltip)} role="tooltip">
+            {content}
+          </BaseTooltip.Popup>
         </BaseTooltip.Positioner>
       </BaseTooltip.Portal>
     </BaseTooltip.Root>

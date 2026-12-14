@@ -15,28 +15,32 @@ Design intent: [docs/design/dashboard.md](../docs/design/dashboard.md).
 
 ## Development and checks
 
-Node 24. The CI commands (`.github/workflows/ci.yml`, `web` job):
+Node 24. The portal is one workspace of the repository's root npm
+workspace, beside the shared UI package `@axe-os/ui`
+([packages/ui](../packages/ui/README.md): Quiet tokens, primitives, the style
+lint and MBT helpers); one `package-lock.json` at the root. The CI commands
+(`.github/workflows/ci.yml`, `web` job), from the repository root:
 
 ```sh
-npm ci && npm run lint && npm run typecheck && npm test && npm run build
-npx playwright install chromium && npm run test:browser -- --workers=1
+npm ci && npm run lint && npm run typecheck && npm test && npm -w web run build
+cd web && npx playwright install chromium && npm run test:browser -- --workers=1
 ```
 
-`npm run dev` for development. Browser tests run the production build
+`npm run dev` (in `web/`) for development. Browser tests run the production build
 through `npm start` (`server.mjs`) against read-only API fixtures in
 `tests/`; set `PLAYWRIGHT_PORT` when the default port is taken. Public
 screenshots use synthetic fixtures only.
 
 ## Embedded in the server
 
-`npm run build` writes a static export to `web/out`. Building the crate after
+`npm -w web run build` writes a static export to `web/out`. Building the crate after
 it embeds it (`crates/axe-server/src/web.rs`) and `axe server` serves it at
 `/`; a build without `web/out` answers `/` with "axe portal not built". A
 binary built before `web/out` existed does not re-embed on its own: touch
 `crates/axe-server/src/web.rs` (or `cargo clean -p axe-server`) first.
 
 ```sh
-(cd web && npm ci && npm run build)
+npm ci && npm -w web run build
 cargo build --release
 ```
 

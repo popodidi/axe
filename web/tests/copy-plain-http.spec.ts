@@ -37,9 +37,11 @@ async function newKey(page: Page, baseURL: string) {
   await page.goto(`http://axe-plain.test:${port}/access?server=http://axe.test&section=keys`);
   expect(await page.evaluate(() => [window.isSecureContext, "clipboard" in navigator])).toEqual([false, false]);
   const card = page.getByRole("region", { name: "API Keys & Sessions" });
-  await card.getByRole("textbox", { name: "Label for the new key" }).fill("laptop");
-  await card.getByRole("button", { name: "Create API key" }).click();
-  return card.getByRole("group", { name: "New API key secret" });
+  await card.getByRole("button", { name: "Create API key…" }).click();
+  const dialog = page.getByRole("dialog", { name: "New API key" });
+  await dialog.getByRole("textbox", { name: "Label for the new key" }).fill("laptop");
+  await dialog.getByRole("button", { name: "Create API key", exact: true }).click();
+  return page.getByRole("dialog").getByRole("group", { name: "New API key secret" });
 }
 
 test("Copy works on a plain-http origin", async ({ page, baseURL }) => {

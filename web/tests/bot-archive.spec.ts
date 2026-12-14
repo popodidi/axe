@@ -1,5 +1,6 @@
 import { test, expect, type Route } from "@playwright/test";
 import { bot as fixtureBot, bots as fixtureBots, mockBots } from "./bots-fixture";
+import { notice } from "./fixtures";
 
 // Archive and unarchive a bot in the portal (task 3032, owner msg #8432):
 // the Settings tab's Archive card asks first, the Bots list hides archived
@@ -63,23 +64,30 @@ test("archive a bot, the Archived toggle, unarchive", async ({ page }, info) => 
   await panel.getByRole("button", { name: "Hide archived" }).click();
   await expect(panel.locator("#bot-old-trial")).toHaveCount(0);
 
-  // Archive ops-bot from its Settings tab: a confirm step first.
+  // Archive ops-bot from its Settings tab: an AlertDialog asks first.
   await panel.locator("#bot-ops-bot").click();
   const pane = page.locator("#bot-detail");
   await pane.getByRole("tab", { name: /settings/i }).click();
   const card = pane.getByRole("region", { name: "Archive" });
-  await card.getByRole("button", { name: "Archive…" }).click();
-  const ask = card.getByRole("group", { name: "Archive ops-bot?" });
+  const archive = card.getByRole("button", { name: "Archive…" });
+  await archive.click();
+  const ask = page.getByRole("alertdialog", { name: "Archive ops-bot?" });
   await expect(ask).toContainText("Nothing is deleted");
-  await card.screenshot({ path: info.outputPath("archive-confirm.png") });
+  await page.screenshot({ path: info.outputPath("archive-confirm.png") });
+  // Esc closes only the dialog: the bot pane under it stays, and focus
+  // returns to Archive….
+  await page.keyboard.press("Escape");
+  await expect(ask).toBeHidden();
+  await expect(pane).toBeVisible();
+  await expect(archive).toBeFocused();
   // Keep backs out with no write.
+  await archive.click();
   await ask.getByRole("button", { name: "Keep" }).click();
   expect(writes).toEqual([]);
-  await card.getByRole("button", { name: "Archive…" }).click();
-  await card.getByRole("button", { name: "Archive ops-bot" }).click();
-  await expect(card.getByRole("status")).toContainText(
-    "Archived: live run #31 stopped; 2 queued wakes cancelled; schedules paused: digest; Telegram disabled.",
-  );
+  await archive.click();
+  await ask.getByRole("button", { name: "Archive ops-bot" }).click();
+  await expect(ask).toBeHidden();
+  await expect(notice(page, "Archived: live run #31 stopped; 2 queued wakes cancelled; schedules paused: digest; Telegram disabled.")).toBeVisible();
   await expect(card.getByRole("button", { name: "Unarchive" })).toBeVisible();
   await card.screenshot({ path: info.outputPath("archive-done.png") });
   // The list catches up on its next read: ops-bot leaves it, the count is 2.
@@ -88,7 +96,7 @@ test("archive a bot, the Archived toggle, unarchive", async ({ page }, info) => 
 
   // Unarchive needs no confirm.
   await card.getByRole("button", { name: "Unarchive" }).click();
-  await expect(card.getByRole("status")).toContainText("Unarchived: active again; schedules resumed: digest; Telegram back on.");
+  await expect(notice(page, "Unarchived: active again; schedules resumed: digest; Telegram back on.")).toBeVisible();
   await expect(card.getByRole("button", { name: "Archive…" })).toBeVisible();
   await expect(panel.locator("#bot-ops-bot")).toBeVisible({ timeout: 15000 });
   expect(writes).toEqual(["archive ops-bot", "unarchive ops-bot"]);

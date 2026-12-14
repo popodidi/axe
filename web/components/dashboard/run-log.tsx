@@ -82,11 +82,13 @@ export function RunLog({
 }) {
   // Undefined until mounted: the stylesheet decides where the details rail
   // starts open (wide windows); after that the toggle owns it.
+  // Measured when the rail first mounts: the Dialog portal mounts after
+  // this component's own first layout effect.
   const [details, setDetails] = useState<boolean>();
-  const detailsRail = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const shown = !!detailsRail.current?.getClientRects().length;
-    setDetails(shown);
+  const detailsRail = useRef<HTMLElement | null>(null);
+  const railRef = useCallback((el: HTMLElement | null) => {
+    if (el && !detailsRail.current) setDetails(!!el.getClientRects().length);
+    detailsRail.current = el;
   }, []);
   const [meta, setMeta] = useState<RunMeta>();
   const [metaError, setMetaError] = useState("");
@@ -499,7 +501,7 @@ export function RunLog({
           pane="run"
         />
         <aside
-          ref={detailsRail}
+          ref={railRef}
           id="run-details"
           className={styles.details}
           aria-label="Run details"

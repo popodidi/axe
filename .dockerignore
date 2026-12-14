@@ -6,8 +6,14 @@
 !skills/
 !skills/axe/
 !skills/axe/**
+!package.json
+!package-lock.json
+!packages/
+!packages/**
 !web/
 !web/**
+packages/*/node_modules
+packages/*/test-results
 web/node_modules
 web/.next
 web/out

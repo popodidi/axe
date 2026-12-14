@@ -18,6 +18,9 @@ type Shared = {
   busy?: boolean;
   /** Focused when the dialog opens (default: the first focusable element). */
   initialFocus?: RefObject<HTMLElement | null>;
+  /** Focused when it closes (default: the element that opened it). Pass the
+   * opener when the dialog's content changes while open. */
+  finalFocus?: RefObject<HTMLElement | null>;
   className?: string;
 };
 
@@ -70,9 +73,14 @@ export function Dialog({
   wide = false,
   frame = false,
   initialFocus,
+  finalFocus,
+  onClosed,
   className,
 }: Shared & {
   footer?: ReactNode;
+  /** After the close transition: reset content here, not on close, so a
+   * closing dialog never flashes (or focuses) its next content. */
+  onClosed?: () => void;
   wide?: boolean;
   /**
    * A full-height wide viewer (the run log) that lays out its own header and
@@ -88,6 +96,7 @@ export function Dialog({
         if (!next && busy) return;
         onOpenChange(next);
       }}
+      onOpenChangeComplete={(next) => !next && onClosed?.()}
     >
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className={styles.backdrop} />
@@ -95,6 +104,7 @@ export function Dialog({
           <BaseDialog.Popup
             className={cx(styles.dialog, wide && styles.wide, frame && styles.frame, className)}
             initialFocus={initialFocus}
+            finalFocus={finalFocus}
             aria-busy={busy || undefined}
             aria-label={frame && typeof title === "string" ? title : undefined}
             {...layer}
@@ -150,6 +160,7 @@ export function AlertDialog({
   danger = true,
   errorText = (e) => (e instanceof Error ? e.message : String(e)),
   initialFocus,
+  finalFocus,
   className,
 }: Omit<Shared, "busy"> & {
   confirmLabel: string;
@@ -174,6 +185,7 @@ export function AlertDialog({
           <BaseAlertDialog.Popup
             className={cx(styles.dialog, className)}
             initialFocus={initialFocus}
+            finalFocus={finalFocus}
             aria-busy={busy || undefined}
             {...layer}
           >

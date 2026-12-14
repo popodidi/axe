@@ -151,7 +151,7 @@ export function BarChart({
               });
             })}
           </svg>
-          <div className={styles.hits} role="group" aria-label={`${title}, by ${subtitle}`}>
+          <div className={styles.hits} role="group" aria-label={`${title}: one point per bar`}>
             {buckets.map((b, i) => (
               <button
                 key={b.label}
