@@ -15,7 +15,7 @@ import {
 } from "../../lib/runtimes";
 import { StatusPill } from "@axe-os/ui";
 import { getJson } from "../../lib/store";
-import { portalWrite } from "../../lib/portal-write";
+import { errorText, portalWrite } from "../../lib/portal-write";
 import { age } from "../../lib/node";
 import {
   Alert,
@@ -312,8 +312,8 @@ function pillState(r: RuntimeReport, state: string): string {
 type Stage = { stage: "pick" } | { stage: "login"; name: string };
 
 /** What the Runtimes section offers to its page: open the Add runtime dialog
- * (Get started's runtime step). */
-export type RuntimesControls = { add: () => void };
+ * (Get started's runtime step); false when this node adds none here. */
+export type RuntimesControls = { add: () => boolean };
 
 /**
  * The node's runtimes and their management (design §3.3, task 2993): add a
@@ -425,7 +425,11 @@ export function Runtimes({
     openDialog({ stage: "pick" }, from);
   };
   useImperativeHandle(controls, () => ({
-    add: () => openAdd(document.activeElement instanceof HTMLElement ? document.activeElement : null),
+    add: () => {
+      if (!canAdd) return false;
+      openAdd(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      return true;
+    },
   }));
   const chosen = choices.find((c) => c.value === harness);
   const addChosen = async () => {
@@ -438,7 +442,7 @@ export function Runtimes({
       setStage({ stage: "login", name: r.runtime });
       reload();
     } catch (e) {
-      setAddError(String(e));
+      setAddError(errorText(e));
     } finally {
       setAdding(false);
     }

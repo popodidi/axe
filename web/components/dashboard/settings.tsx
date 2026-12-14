@@ -76,7 +76,7 @@ export function Settings({
       />
       <section aria-label="Get started" className={page.section}>
         {setup.value ? (
-          <Checklist setup={setup.value} onOpen={onOpen} onAddRuntime={() => runtimes.current?.add()} />
+          <Checklist setup={setup.value} onOpen={onOpen} onAddRuntime={() => runtimes.current?.add() || onOpen("runtimes")} />
         ) : (
           <>
             <h2 id="settings-start" tabIndex={-1} className={page.title}>
