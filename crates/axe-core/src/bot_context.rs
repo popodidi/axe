@@ -87,8 +87,8 @@ pub struct BotContext {
 /// Context `key` of bot `bot` (its name) named for people: `Background`,
 /// `Owner Telegram chat` (a private chat: only the owner may write one,
 /// docs/design/bots.md), `Telegram group <id>`, and for an `axe_chat` chat
-/// its title, else `Bot chat with <bot>` / `Owner chat` from its other
-/// members.
+/// `Bot chat with <bot>` / `Owner chat` from its one other member, else its
+/// title, else its members.
 pub fn label(conn: &Connection, bot: &str, key: &str) -> Result<String> {
     if key == BACKGROUND {
         return Ok("Background".into());
@@ -105,12 +105,6 @@ pub fn label(conn: &Connection, bot: &str, key: &str) -> Result<String> {
     else {
         return Ok(key.to_string());
     };
-    let title: Option<String> = conn
-        .query_row("SELECT title FROM chats WHERE id=?1", [chat], |r| r.get(0))
-        .optional()?;
-    if let Some(t) = title.filter(|t| !t.trim().is_empty()) {
-        return Ok(t);
-    }
     let me = format!("bot:{bot}");
     let others: Vec<String> = conn
         .prepare(
@@ -123,11 +117,18 @@ pub fn label(conn: &Connection, bot: &str, key: &str) -> Result<String> {
         .iter()
         .filter_map(|p| p.strip_prefix("bot:"))
         .collect();
-    Ok(match (bots.as_slice(), others.len()) {
-        ([b], 1) => format!("Bot chat with {b}"),
-        ([], 1) if others[0] == crate::iam::OWNER => "Owner chat".into(),
-        ([], 0) => format!("Chat {chat}"),
-        _ => format!("Group chat with {}", others.join(", ")),
+    // A chat with one other member is named for it (a pair chat's title is
+    // just that bot's name); a group by its title.
+    let title: Option<String> = conn
+        .query_row("SELECT title FROM chats WHERE id=?1", [chat], |r| r.get(0))
+        .optional()?
+        .filter(|t: &String| !t.trim().is_empty());
+    Ok(match (bots.as_slice(), others.len(), title) {
+        ([b], 1, _) => format!("Bot chat with {b}"),
+        ([], 1, _) if others[0] == crate::iam::OWNER => "Owner chat".into(),
+        (_, _, Some(t)) => t,
+        ([], 0, None) => format!("Chat {chat}"),
+        (_, _, None) => format!("Group chat with {}", others.join(", ")),
     })
 }
 

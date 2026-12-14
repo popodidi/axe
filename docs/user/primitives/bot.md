@@ -124,7 +124,7 @@ else `background`. See `crates/axe-core/src/bot_context.rs`.
 Every run and every wake belongs to exactly one context.
 `GET /api/bots/<name>/contexts` lists them, each with a `label` for people
 (`Owner Telegram chat`, `Background`, `Bot chat with <bot>`, `Telegram
-group <id>`, an `axe_chat` chat's title). Bot runs (`GET /api/bot-runs`) and
+group <id>`, a group chat's title). Bot runs (`GET /api/bot-runs`) and
 wakes (`GET /api/bots/<name>/wakes`) carry their `context` key, and
 `?context=<key>` returns one context's only. The portal's bot page filters
 its Runs and Wakes tabs this way

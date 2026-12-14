@@ -616,6 +616,7 @@ fn contexts_are_named_for_people() {
     chat(2, "", &["bot:a", "owner"]);
     chat(3, "Release crew", &["bot:a", "bot:b", "owner"]);
     chat(4, "", &["bot:a", "bot:b", "owner"]);
+    chat(5, "hlab-admin", &["bot:a", "bot:hlab-admin"]);
     let label = |k: &str| axe::bot_context::label(&c, "a", k).unwrap();
     assert_eq!(label("background"), "Background");
     assert_eq!(label("telegram:401"), "Owner Telegram chat");
@@ -624,5 +625,6 @@ fn contexts_are_named_for_people() {
     assert_eq!(label("axe_chat:2"), "Owner chat");
     assert_eq!(label("axe_chat:3"), "Release crew");
     assert_eq!(label("axe_chat:4"), "Group chat with bot:b, owner");
+    assert_eq!(label("axe_chat:5"), "Bot chat with hlab-admin");
     assert_eq!(label("axe_chat:9"), "Chat 9");
 }
