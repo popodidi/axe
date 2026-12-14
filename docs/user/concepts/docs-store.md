@@ -67,23 +67,29 @@ the database only.
 harvis/docs/decisions/axe-doc-comments.md). On a Markdown doc select text
 and press **Comment** for a comment on that text; any doc, Markdown or not,
 takes comments on the whole doc in the discussion below it (an HTML doc
-takes no inline comments, so nothing is added to its sandboxed frame). The
-header's **Comments** button opens a review drawer with Open, Resolved and
-All tabs. A comment keeps the version it was left on and is never deleted;
-on a newer version it is placed again: its quote found (even moved) stays
+takes no inline comments, so nothing is added to its sandboxed frame).
+Posting leaves you where you are: the marked text and the count are the
+confirmation. The **Comments** button in the page's top bar (beside the
+theme toggle, staying put as you scroll) or a tap on marked text opens a
+review drawer with Open, Resolved and All tabs. A comment keeps the version
+it was left on; on a newer version it is placed again: its quote found (even moved) stays
 where it is now; a quote gone while its section's heading is still there
 sits on that section, marked "original text changed"; a section gone makes
 it stale (the write marks it `stale`, shown as Outdated). An older page
 links each comment to its place in the latest version. General comments
 never go stale. Commenting is a doc write: whoever may write docs may add,
 reply, resolve and reopen, and each comment and reply records its author
-(`owner`, `bot:<name>`, `agent`). From the CLI:
+(`owner`, `bot:<name>`, `agent`). **Delete** (after a confirm) is its
+author's or the owner's: a comment goes with its whole thread, a reply
+alone; a thread someone else wrote in is the owner's to delete. From the
+CLI:
 `axe doc comment list <path>` (unresolved by default; `--state open|resolved|stale|all`,
 `--version`, `--json`), `axe doc comment show <id>`,
 `axe doc comment add <path> --body <text>` (the whole doc; `--quote <text>`
 for a quote, `--section <heading>` for a section; Markdown only),
 `axe doc comment reply <id> --body <text>` (or `--file`),
-`axe doc comment resolve <id> --note <text>` and `axe doc comment reopen <id>`.
+`axe doc comment resolve <id> --note <text>`, `axe doc comment reopen <id>`
+and `axe doc comment rm <id>` (`--reply <reply id>` for one reply).
 **Ask a bot** hands the open comments to a bot as one wake in its
 background: on the page it opens a note prefilled with the doc and its open
 comments and a bot picker that always shows the bot it goes to; edit

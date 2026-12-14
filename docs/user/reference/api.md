@@ -14,7 +14,7 @@ control-plane writes in `portal_write` (board presses, runtime management,
 bots and their channels, the owner reset, the setup dismissals
 `POST /api/setup/dismissals` and `DELETE /api/setup/dismissals/<id>`, and from
 a doc page its comments, `POST /api/docs/comments` and
-`/api/docs/comments/<id>/reply`, `/resolve`, `/reopen`, and Ask a bot's
+`/api/docs/comments/<id>/reply`, `/resolve`, `/reopen`, `/rm`, and Ask a bot's
 `POST /api/bots/<name>/wakes`), from
 the server's own pages (`Origin` must match), recorded as the owner.
 A wake body may name its `client`, the interface it came from as on a chat

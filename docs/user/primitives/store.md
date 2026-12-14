@@ -30,6 +30,7 @@ The store is what the server keeps besides work items. It has two parts:
 | `axe doc show PATH` / `list` / `log` / `diff` | Read it, list, see history |
 | `axe doc show PATH --link` | Its share link: the full page `<web>/d/PATH` (`axe doc set` prints it too) |
 | `axe doc comment list PATH` / `show` / `add` / `reply` / `resolve` / `reopen` | Comment threads on a doc (inline on Markdown, whole-doc on any) |
+| `axe doc comment rm ID` (`--reply REPLY`: one reply) | Delete a comment with its thread, or one reply (its author or the owner) |
 | `axe doc comment ask PATH --bot NAME` | Hand the open comments to a bot (one background wake) |
 | `axe context explain TASK` | What a run gets, and why each doc was included or skipped |
 | `axe workspace TASK_OR_BOT` | Build that run folder on your machine; `axe workspace sync` writes edits back |
