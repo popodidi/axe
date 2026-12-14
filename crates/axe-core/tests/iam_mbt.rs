@@ -41,7 +41,12 @@ const GRANTEES: [&str; 4] = ["bot:a", "bot:b", "agent", "group:local_bots"];
 /// What a binding grants on a bot.
 const BOT_GRANTS: [&str; 2] = ["bot.reach", "bot.control"];
 const RESOURCES: [&str; 3] = ["*", "bot:a", "bot:b"];
-const ROLES: [Option<&str>; 3] = [None, Some(iam::ROLE_OPS), Some(iam::ROLE_BOT)];
+const ROLES: [Option<&str>; 4] = [
+    None,
+    Some(iam::ROLE_OPS),
+    Some(iam::ROLE_BOT),
+    Some(iam::ROLE_STATS),
+];
 
 #[derive(Debug, Clone)]
 enum Action {
