@@ -120,6 +120,8 @@ the count confirm it); **Delete** (author or owner) asks first (task 3500).
 **Ask a bot** opens a prefilled note and a bot picker that always shows
 the target; sending is one background wake `via axe_control_plane`
 (`web/components/dashboard/doc-comments.tsx`, `web/lib/doc-comments.ts`).
+The bot answers there in one short line per thread and reports on the
+owner's notified channel (task 3519).
 An HTML doc's frame gets nothing added but the page's nonce-pinned height
 report (it fits a short doc): its comments are doc-level ones.
 Progressive setup (§3.6, task 2996) adds no wizard: see
