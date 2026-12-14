@@ -14,6 +14,6 @@
     "allowJs": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "lint/**/*.ts", "lint/**/*.mjs", "*.mjs", "*.ts"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "lint/**/*.ts", "lint/**/*.mjs", "tests/**/*.ts", "tests/**/*.tsx", "*.mjs", "*.ts"],
   "exclude": ["node_modules"]
 }

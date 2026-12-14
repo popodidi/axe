@@ -1,9 +1,9 @@
 "use client";
 import { Popover as BasePopover } from "@base-ui/react/popover";
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
-import type { ReactElement, ReactNode } from "react";
+import { useContext, type ReactElement, type ReactNode } from "react";
 import { cx } from "./cx";
-import { layer } from "./dialog";
+import { layer, LayerHost } from "./dialog";
 import styles from "./popover.module.css";
 
 type Side = "top" | "bottom" | "left" | "right";
@@ -33,6 +33,7 @@ export function Popover({
   nativeButton?: boolean;
   className?: string;
 }) {
+  const host = useContext(LayerHost) ?? undefined;
   return (
     <BasePopover.Root>
       <BasePopover.Trigger
@@ -41,7 +42,7 @@ export function Popover({
         openOnHover={openOnHover}
         delay={openOnHover ? 400 : undefined}
       />
-      <BasePopover.Portal>
+      <BasePopover.Portal container={host}>
         <BasePopover.Positioner className={styles.positioner} side={side} sideOffset={4}>
           <BasePopover.Popup className={cx(styles.float, styles.popover, className)} {...layer}>
             {title && <BasePopover.Title className={styles.title}>{title}</BasePopover.Title>}
@@ -72,9 +73,10 @@ export function AnchoredPopover({
   onClose: () => void;
   side?: Side;
 }) {
+  const host = useContext(LayerHost) ?? undefined;
   return (
     <BasePopover.Root open={!!anchor} onOpenChange={(open) => !open && onClose()}>
-      <BasePopover.Portal>
+      <BasePopover.Portal container={host}>
         <BasePopover.Positioner className={styles.positioner} anchor={anchor} side={side} sideOffset={4}>
           <BasePopover.Popup
             className={cx(styles.float, styles.popover, styles.readout)}
@@ -123,10 +125,11 @@ export function Tooltip({
   children: ReactElement;
   side?: Side;
 }) {
+  const host = useContext(LayerHost) ?? undefined;
   return (
     <BaseTooltip.Root>
       <BaseTooltip.Trigger render={children} />
-      <BaseTooltip.Portal>
+      <BaseTooltip.Portal container={host}>
         <BaseTooltip.Positioner className={styles.positioner} side={side} sideOffset={4}>
           <BaseTooltip.Popup className={cx(styles.float, styles.tooltip)} role="tooltip">
             {content}

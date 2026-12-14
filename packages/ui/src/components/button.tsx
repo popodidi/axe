@@ -10,8 +10,9 @@ export type ButtonProps = ComponentProps<"button"> & {
   size?: "md" | "sm";
   // Small icon-only control: optional .98 press feedback (brand guide).
   icon?: boolean;
-  // Loading: the label stays (invisible) under a spinner, so the width never
-  // changes; the button is inert and aria-busy while it lasts.
+  // Loading: the label stays (transparent, still its accessible name) under a
+  // spinner, so the width never changes; the button is inert and aria-busy
+  // while it lasts.
   busy?: boolean;
 };
 export function Button({

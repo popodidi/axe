@@ -8,7 +8,8 @@ import styles from "./inline-edit.module.css";
 /**
  * Click-to-edit value (plan §4.1). At rest it is text with a hover pencil; a
  * click (or Enter/Space on focus) turns it into an Input, or a Select when
- * `options` is given. Enter commits, Esc cancels, blur commits when dirty;
+ * `options` is given (focused; picking another value commits, Esc or focus
+ * leaving cancels). Enter commits, Esc cancels, blur commits when dirty;
  * the line height never changes. `onCommit` may be async: while it runs the
  * text shows the new value dimmed; a thrown error restores the old value and
  * reopens the editor with the typed text (the caller reports the error).
@@ -35,10 +36,13 @@ export function InlineEdit({
   const [draft, setDraft] = useState(value);
   const [saving, setSaving] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const picker = useRef<HTMLSpanElement>(null);
   const rest = useRef<HTMLButtonElement>(null);
   const done = useRef(false);
   useEffect(() => {
-    if (editing) input.current?.select();
+    if (!editing) return;
+    if (input.current) input.current.select();
+    else picker.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
   }, [editing]);
   const open = () => {
     if (disabled || saving !== null) return;
@@ -66,9 +70,28 @@ export function InlineEdit({
       setSaving(null);
     }
   };
+  // The picker cancels like the text field: Esc (once its menu is closed;
+  // an open menu handles Esc itself) and focus leaving it.
+  const cancel = (refocus: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    close(refocus);
+  };
   if (editing && options)
     return (
-      <span className={cx(styles.edit, className)}>
+      <span
+        ref={picker}
+        className={cx(styles.edit, className)}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || e.defaultPrevented) return;
+          e.preventDefault();
+          e.stopPropagation();
+          cancel(true);
+        }}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) cancel(false);
+        }}
+      >
         <Select
           ariaLabel={label}
           value={draft}
@@ -95,16 +118,12 @@ export function InlineEdit({
             } else if (e.key === "Escape") {
               e.preventDefault();
               e.stopPropagation();
-              done.current = true;
-              close(true);
+              cancel(true);
             }
           }}
           onBlur={() => {
             if (draft !== value) void commit(draft, false);
-            else if (!done.current) {
-              done.current = true;
-              close(false);
-            }
+            else cancel(false);
           }}
         />
       </span>

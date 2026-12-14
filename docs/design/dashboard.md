@@ -12,6 +12,7 @@ browser tests are the reference for exact values and geometry.
 | Primitives (buttons, fields, tables, dialogs, popovers, tooltips, menus, toasts) | `packages/ui/src/components/`, re-exported with the portal's own from `web/components/ui/index.ts` |
 | Enforcement | `npm run lint` (repository root): the shared stylelint config (`packages/ui/lint/`) rejects literal colours and off-token lengths outside the token files |
 | Rendered contract | `web/tests/quiet.spec.ts` (focus, motion, interruption), `density.spec.ts` (compact geometry), `status-colors.spec.ts`, `overlays.spec.ts` (dialog focus, Esc layering, toasts, column stability) |
+| Behavioural models | `packages/ui/src/**/*.mbt.test.tsx` (every shared primitive's states and branches, seeded) and `packages/ui/tests/overlays.mbt.spec.ts` (layers in a real browser); `web/tests/portal.mbt.spec.ts` (the portal against a faulty mocked server). `AXE_MBT_CASES` and `AXE_MBT_SEED` size and replay a run (`packages/ui/README.md`) |
 
 ## Visual language
 
@@ -79,7 +80,8 @@ its width per browser.
 - With reduced motion, every workflow completes with no translation, scaling
   or width tweening.
 - Layers stack sticky headers < popovers, menus and tooltips < dialogs <
-  toasts. A modal (New bot, a new API key, the run page) traps focus and
+  toasts; a popover, tooltip or menu opened inside a dialog stacks above it,
+  in the dialog's layer. A modal (New bot, a new API key, the run page) traps focus and
   returns it to what opened it; a consequential write (archive, revoke,
   remove a runtime, reset the owner) asks in an alert dialog whose confirm
   is the danger button, so no row or cell changes shape. Esc closes only the

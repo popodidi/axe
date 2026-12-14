@@ -1,9 +1,9 @@
 "use client";
 import { Menu } from "@base-ui/react/menu";
-import type { ReactElement, ReactNode } from "react";
+import { useContext, type ReactElement, type ReactNode } from "react";
 import { Button } from "./button";
 import { cx } from "./cx";
-import { layer } from "./dialog";
+import { layer, LayerHost } from "./dialog";
 import floating from "./popover.module.css";
 import styles from "./action-menu.module.css";
 
@@ -48,6 +48,7 @@ export function ActionMenu({
   align?: "start" | "center" | "end";
   className?: string;
 }) {
+  const host = useContext(LayerHost) ?? undefined;
   return (
     <Menu.Root>
       <Menu.Trigger
@@ -60,7 +61,7 @@ export function ActionMenu({
           )
         }
       />
-      <Menu.Portal>
+      <Menu.Portal container={host}>
         <Menu.Positioner className={floating.positioner} align={align} sideOffset={4}>
           <Menu.Popup className={cx(floating.float, styles.menu, className)} {...layer}>
             {items.map((item, i) =>

@@ -27,5 +27,11 @@ export default defineConfig([
       ],
     },
   },
+  {
+    // Model-based test harnesses hand the test a bridge object (setters,
+    // call logs) through props, which they fill in during render.
+    files: ["src/**/*.mbt.test.tsx"],
+    rules: { "react-hooks/immutability": "off" },
+  },
   globalIgnores(["test-results/**"]),
 ]);
