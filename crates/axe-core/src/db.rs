@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 49;
+const SCHEMA_VERSION: i64 = 50;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -504,6 +504,10 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     crate::node_bind::migrate_nodes(tx)?;
     // v49: rule owners (additive).
     crate::rule::migrate_owner(tx)?;
+    // v50: doc comments and the wake client (additive; store doc
+    // harvis/docs/decisions/axe-doc-comments.md).
+    crate::doc_comment::migrate(tx)?;
+    crate::bot::migrate_wake_client(tx)?;
     Ok(())
 }
 
@@ -659,7 +663,10 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// v48 only adds `chat_messages.client` (default empty,
 /// `messaging::migrate`), so a v48 database lowered to 47 still opens with
 /// that binary. v49 only adds the nullable `rules.owner`
-/// (`rule::migrate_owner`), so a v49 database lowered to 48 does too.
+/// (`rule::migrate_owner`), so a v49 database lowered to 48 does too. v50
+/// only adds the doc comment tables (`doc_comment::migrate`) and
+/// `bot_wakes.client` (default empty), so a v50 database lowered to 49 does
+/// too.
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;

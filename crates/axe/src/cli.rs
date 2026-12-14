@@ -817,6 +817,336 @@ enum DocCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Comments on a doc (its page's threads): list, show, add, reply,
+    /// resolve, reopen, or ask a bot to handle the open ones
+    Comment {
+        #[command(subcommand)]
+        command: DocCommentCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum DocCommentCmd {
+    /// A doc's comments: each with its anchor, the version it was left on,
+    /// where it sits in the version shown (default current) and its thread
+    List {
+        path: String,
+        /// open, resolved, stale, unresolved (open and stale) or all
+        #[arg(long, default_value = "unresolved")]
+        state: String,
+        /// Place the comments in this version (default: current)
+        #[arg(long)]
+        version: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// One comment with its anchor, placement and thread
+    Show {
+        id: i64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Comment on a doc: on the whole doc (default), on quoted text
+    /// (--quote), or on a section (--section alone). Quote and section
+    /// comments are on Markdown docs only
+    Add {
+        path: String,
+        /// Comment text
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+        body: Option<String>,
+        /// Read the text from a file (`-`: stdin)
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// The text the comment is on, as it reads on the page
+        #[arg(long)]
+        quote: Option<String>,
+        /// The heading of the section it is on (with --quote: the section
+        /// to look in)
+        #[arg(long)]
+        section: Option<String>,
+        /// The version it is left on (default: current)
+        #[arg(long)]
+        version: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Reply in a comment's thread
+    Reply {
+        id: i64,
+        /// Reply text
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+        body: Option<String>,
+        /// Read the reply from a file (`-`: stdin)
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resolve a comment (open or stale), with an optional note in its thread
+    Resolve {
+        id: i64,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Open a resolved comment again
+    Reopen {
+        id: i64,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask a bot to handle a doc's open comments: one wake in its
+    /// background with a note naming them (the portal's Ask a bot)
+    Ask {
+        path: String,
+        /// The bot to ask (required: `axe bot list` shows them)
+        #[arg(long)]
+        bot: Option<String>,
+        /// Extra words for the bot, before the list of comments
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Text from `--body` or `--file` (`-`: stdin).
+fn body_or_file(body: &Option<String>, file: &Option<PathBuf>) -> Result<String> {
+    Ok(match (body, file) {
+        (Some(b), _) => b.clone(),
+        (None, Some(p)) if p.as_os_str() == "-" => {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).context("read stdin")?;
+            s
+        }
+        (None, Some(p)) => {
+            std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?
+        }
+        (None, None) => anyhow::bail!("give --body or --file"),
+    })
+}
+
+/// One doc comment for a reader that acts on it: id, state, kind, author,
+/// the version it was left on, its anchor (section, quote with context),
+/// where it sits now, its body and its thread (each entry's author).
+fn print_doc_comment(cm: &Value) {
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let one = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let path = s(&cm["path"]);
+    println!(
+        "#{}  {}  {}  by {}  {}  (left on version {})",
+        cm["id"],
+        s(&cm["state"]),
+        s(&cm["kind"]),
+        s(&cm["author"]),
+        s(&cm["created_at"]),
+        short(&cm["version"])
+    );
+    let a = &cm["anchor"];
+    let section = |v: &Value| format!("\"{}\"", s(&v["text"]));
+    match cm["kind"].as_str() {
+        Some("line") => {
+            if a["section"].is_object() {
+                println!("  section: {}", section(&a["section"]));
+            }
+            println!("  quote:   \"{}\"", one(&s(&a["quote"])));
+        }
+        Some("section") => println!("  section: {}", section(&a["section"])),
+        _ => println!("  general: the whole doc"),
+    }
+    let p = &cm["placement"];
+    if p.is_object() && cm["kind"] != "general" {
+        let now = short(&p["version"]);
+        let left = s(&cm["version"]);
+        let line = match p["status"].as_str() {
+            Some("anchored") => format!("now:     found in version {now}"),
+            Some("changed") => format!(
+                "now:     original text changed; on section {} in version {now} (old text: axe doc show {path} --version {})",
+                section(&p["section"]),
+                &left[..left.len().min(12)]
+            ),
+            _ => format!(
+                "now:     outdated: its anchor is gone in version {now} (left on: axe doc show {path} --version {})",
+                &left[..left.len().min(12)]
+            ),
+        };
+        println!("  {line}");
+    }
+    for l in s(&cm["body"]).lines() {
+        println!("  > {l}");
+    }
+    for r in cm["replies"].as_array().into_iter().flatten() {
+        let what = match r["kind"].as_str().unwrap_or("") {
+            "reply" => "replied",
+            "resolve" => "resolved",
+            "reopen" => "reopened",
+            "stale" => "marked it outdated",
+            "unstale" => "found it again",
+            k => k,
+        };
+        println!("  - {} {what} {}", s(&r["author"]), s(&r["created_at"]));
+        for l in s(&r["body"]).lines() {
+            println!("      {l}");
+        }
+    }
+}
+
+fn run_doc_comment(c: &Client, command: &DocCommentCmd) -> Result<()> {
+    let (v, json): (Value, bool) = match command {
+        DocCommentCmd::List {
+            path,
+            state,
+            version,
+            json,
+        } => {
+            let mut q = vec![("path", path.as_str()), ("state", state.as_str())];
+            if let Some(v) = version {
+                q.push(("version", v.as_str()));
+            }
+            let v: Value = c.get_private("/api/docs/comments", &q)?;
+            if *json {
+                return print_json(&v);
+            }
+            let list = v["comments"].as_array().cloned().unwrap_or_default();
+            println!(
+                "{} comment{} on {path} ({state}; placed in version {})",
+                list.len(),
+                if list.len() == 1 { "" } else { "s" },
+                match short(&v["version"]) {
+                    "" => "-",
+                    s => s,
+                }
+            );
+            for cm in &list {
+                println!();
+                print_doc_comment(cm);
+            }
+            return Ok(());
+        }
+        DocCommentCmd::Show { id, json } => (
+            c.get_private(&format!("/api/docs/comments/{id}"), &[])?,
+            *json,
+        ),
+        DocCommentCmd::Add {
+            path,
+            body,
+            file,
+            quote,
+            section,
+            version,
+            json,
+        } => {
+            let text = body_or_file(body, file)?;
+            let heading = section.as_ref().map(|t| {
+                json!({"id": crate::doc_comment::slugify(&crate::doc_comment::key(t)), "text": t})
+            });
+            let (kind, anchor) = match (quote, heading) {
+                (Some(q), h) => ("line", json!({"quote": q, "section": h})),
+                (None, Some(h)) => ("section", json!({"section": h})),
+                (None, None) => ("general", json!({})),
+            };
+            (
+                c.send(
+                    "POST",
+                    "/api/docs/comments",
+                    json!({"path": path, "version": version, "kind": kind, "anchor": anchor,
+                        "body": text}),
+                )?,
+                *json,
+            )
+        }
+        DocCommentCmd::Reply {
+            id,
+            body,
+            file,
+            json,
+        } => (
+            c.send(
+                "POST",
+                &format!("/api/docs/comments/{id}/reply"),
+                json!({"body": body_or_file(body, file)?}),
+            )?,
+            *json,
+        ),
+        DocCommentCmd::Resolve { id, note, json } | DocCommentCmd::Reopen { id, note, json } => {
+            let verb = if matches!(command, DocCommentCmd::Resolve { .. }) {
+                "resolve"
+            } else {
+                "reopen"
+            };
+            (
+                c.send(
+                    "POST",
+                    &format!("/api/docs/comments/{id}/{verb}"),
+                    json!({"note": note}),
+                )?,
+                *json,
+            )
+        }
+        DocCommentCmd::Ask {
+            path,
+            bot,
+            note,
+            json,
+        } => {
+            // Explicit over implicit (owner msg #9747): no default bot.
+            let Some(bot) = bot.as_deref().map(str::trim).filter(|b| !b.is_empty()) else {
+                anyhow::bail!(
+                    "--bot is required: name the bot to hand the comments to (`axe bot list` shows them)"
+                );
+            };
+            let bot = bot.strip_prefix("bot:").unwrap_or(bot);
+            let list: Value = c.get_private(
+                "/api/docs/comments",
+                &[("path", path.as_str()), ("state", "unresolved")],
+            )?;
+            let open: Vec<i64> = list["comments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c["id"].as_i64())
+                .collect();
+            if open.is_empty() {
+                anyhow::bail!("{path} has no open comments to hand to a bot");
+            }
+            let link = c
+                .get_private::<Value>("/api/docs/file", &[("path", path.as_str())])
+                .ok()
+                .and_then(|d| d["url"].as_str().map(str::to_string));
+            let mut text = crate::doc_comment::ask_note(path, &open, link.as_deref());
+            if let Some(n) = note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                text = format!("{n}\n\n{text}");
+            }
+            let v: Value = c
+                .send(
+                    "POST",
+                    &format!("/api/bots/{bot}/wakes"),
+                    json!({"now": true, "note": text, "client": "headless_cli"}),
+                )
+                .with_context(|| format!("ask bot {bot} (`axe bot list` shows the bots)"))?;
+            if *json {
+                return print_json(
+                    &json!({"bot": bot, "wake": v["wake"], "due_at": v["due_at"],
+                    "comments": open, "note": text}),
+                );
+            }
+            println!(
+                "asked {bot} to handle {} open comment{} on {path} (wake {})",
+                open.len(),
+                if open.len() == 1 { "" } else { "s" },
+                v["wake"]
+            );
+            return Ok(());
+        }
+    };
+    if json {
+        return print_json(&v);
+    }
+    print_doc_comment(&v);
+    Ok(())
 }
 
 /// Files of a folder write: every non-hidden file under `dir`.
@@ -1027,6 +1357,7 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
                 v["scope"].as_str().unwrap_or("")
             );
         }
+        DocCmd::Comment { command } => run_doc_comment(c, command)?,
         DocCmd::Rm { path, detach, json } => {
             let v: Value = c.send(
                 "POST",

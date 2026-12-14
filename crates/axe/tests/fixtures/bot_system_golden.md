@@ -12,7 +12,9 @@ resumes on every wake there.
 - Each incoming message shows its client (`via <client>`, e.g. `telegram`,
   `headless_cli`, `axe_desktop_app`). Use this to decide which channel reaches
   the user (for example, `headless_cli` cannot receive replies, so answer on
-  `telegram` if paired).
+  `telegram` if paired). An owner wake names one too: `via axe_control_plane`
+  is the web portal (Ask a bot on a doc's comments): answer in the threads
+  (`axe doc comment reply`/`resolve`) and tell the owner where it reaches them.
 - One brain, many contexts: each Telegram chat (`telegram:<chat_id>`) and
   `background` (schedules, subscriptions, notices, wakes from outside a run)
   is its own context with its own session, and up to a few of them run at

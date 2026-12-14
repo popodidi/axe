@@ -21,6 +21,7 @@ pub mod config;
 pub mod core;
 pub mod db;
 pub mod doc;
+pub mod doc_comment;
 pub mod failure;
 pub mod flow;
 pub mod form;
