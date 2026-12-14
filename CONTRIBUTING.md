@@ -16,6 +16,8 @@ Run the checks documented in:
 - [AGENTS.md](AGENTS.md) — rule for updating [docs/user/](docs/user/index.md) in the same PR when CLI verbs, flags, config keys or behaviour change
 - [.github/workflows/ci.yml](.github/workflows/ci.yml) — the CI jobs that gate merges
 
+CI runs on fork pull requests after maintainer approval for first-time contributors.
+
 ## Commit style
 
 Use `<type>: <summary>` (for example, `feat: ...`, `fix: ...`, `docs: ...`). Pull requests are squash merged into `main`.

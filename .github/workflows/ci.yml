@@ -37,8 +37,6 @@ env:
 
 jobs:
   rust:
-    # Same-repository branches only: fork pull requests get no CI.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -91,8 +89,6 @@ jobs:
           scripts/test_install.sh target/debug/axe
 
   docs:
-    # Same-repository branches only: fork pull requests get no CI.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -109,8 +105,6 @@ jobs:
         run: python3 scripts/release_notes.py
 
   form-page:
-    # Same-repository branches only: fork pull requests get no CI.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -126,8 +120,6 @@ jobs:
         run: node crates/axe-server/form/test/unit.mjs
 
   web:
-    # Same-repository branches only: fork pull requests get no CI.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
