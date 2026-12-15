@@ -17,7 +17,7 @@
   },
   "scripts": {
     "lint": "eslint . && stylelint \"**/*.css\"",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.shipped.json",
     "test": "vitest run",
     "test:browser": "playwright test"
   },

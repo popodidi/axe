@@ -240,8 +240,9 @@ export class HttpMock {
     }
     const req: MockRequest = { id: ++this.nextId, method, url, path: url.pathname, body, at: this.now };
     const i = this.plans.findIndex((p) => matches(p.match, method, url.pathname));
-    const outcome = i >= 0 ? this.plans[i].outcome : {};
-    if (i >= 0 && !this.plans[i].sticky) this.plans.splice(i, 1);
+    const plan = i >= 0 ? this.plans[i] : undefined;
+    const outcome = plan?.outcome ?? {};
+    if (plan && !plan.sticky) this.plans.splice(i, 1);
     const fault = outcome.fault ?? "ok";
     const latency = outcome.latency ?? this.latency;
     this.log.push(`${req.id} ${method} ${url.pathname} ${fault}`);
@@ -300,9 +301,9 @@ export class HttpMock {
   /** Sends every reply due by now, in due order (ties: arrival order). */
   async flush() {
     for (;;) {
-      const due = this.held.filter((h) => h.due <= this.now).sort((a, b) => a.due - b.due || a.req.id - b.req.id);
-      if (!due.length) return;
-      await due[0].release();
+      const [next] = this.held.filter((h) => h.due <= this.now).sort((a, b) => a.due - b.due || a.req.id - b.req.id);
+      if (!next) return;
+      await next.release();
     }
   }
 
@@ -666,8 +667,9 @@ export function interleave<T>(lists: readonly (readonly T[])[], picks: readonly 
   let i = 0;
   while (queues.length) {
     const q = (picks[i++] ?? 0) % queues.length;
-    out.push(queues[q].shift()!);
-    if (!queues[q].length) queues.splice(q, 1);
+    const queue = queues[q]!;
+    out.push(queue.shift()!);
+    if (!queue.length) queues.splice(q, 1);
   }
   return out;
 }
