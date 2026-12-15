@@ -65,7 +65,9 @@ closes ("with service" for a service's tunnel), its requests over the last
 day with the latest one, and its bytes. Selecting one opens it beside the
 list (`/tunnels/<id>`) with its address, owner, target, host header, who
 opened it and when, and its recent access log, newest first (method and
-path, status, bytes, time, client). The bot page's Profile tab has the same
+path, status, bytes, time, client; hover or focus a time for the full
+date). Its menu copies the tunnel's address, a link to it, or its id; a
+public tunnel's badge says who can reach it. The bot page's Profile tab has the same
 list for that bot's own tunnels. With none open they say so; on a server
 with tunnels off the view is not in the navigation, a `/tunnels` link opens
 the Tasks view, and the bot page has no Tunnels section.

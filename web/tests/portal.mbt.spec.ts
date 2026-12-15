@@ -132,6 +132,8 @@ const cov = new Coverage("portal", {
     "focus_returns_to_opener",
     "column_stable_on_confirm",
     "error_stays_in_dialog",
+    "error_text_readable",
+    "input_kept_on_failure",
     "success_toast",
     "busy_dialog_ignores_esc",
     "live_task_converges",
@@ -543,13 +545,22 @@ async function toastsTimeOut({ page, srv }: Real) {
   await expect(page.getByRole("region", { name: "Notifications" }).locator("[data-kind]")).toHaveCount(0);
 }
 
-/** What a failed write says, by fault. */
+/** What a failed write says, by fault (web/lib/portal-write.ts `failure`). */
 const failText = (f: HttpFault): RegExp =>
-  HTTP_STATUS[f] && f !== "malformed"
-    ? new RegExp(`HTTP ${HTTP_STATUS[f]}`)
-    : f === "malformed"
-      ? /SyntaxError|JSON/
-      : /Failed to fetch/;
+  f === "malformed"
+    ? /reply could not be read\. Reload/
+    : f === "network" || f === "timeout"
+      ? /Could not reach the server\. Check the connection/
+      : new RegExp(`HTTP ${HTTP_STATUS[f]}`);
+/** What a person should never read in an error: a JS exception or parser's words. */
+const RAW_ERROR = /TypeError|SyntaxError|Failed to fetch|Unexpected token|JSON|^Error:/;
+
+/** A failed write's text names the cause and the next step, never a raw error. */
+async function readableError(el: Locator, fault: HttpFault) {
+  await expect(el).toContainText(failText(fault));
+  expect(await el.textContent()).not.toMatch(RAW_ERROR);
+  cov.invariant("error_text_readable");
+}
 
 /**
  * Sends the planned write and runs it out: a late reply is held while the
@@ -603,7 +614,14 @@ class Confirm extends Step {
     if (this.fault !== "ok") {
       const alert = dialog.getByRole("alert");
       await expect(alert).toBeVisible();
-      await expect(alert).toContainText(failText(this.fault));
+      await readableError(alert, this.fault);
+      // What the user typed survives the failure, ready to retry.
+      if (m.overlay === "mint") {
+        await expect(dialog.getByRole("textbox", { name: "Label for the new key" })).toHaveValue(
+          `device ${m.minted + 1}`,
+        );
+        cov.invariant("input_kept_on_failure");
+      }
       // Nothing changed on the server, and the confirm can be pressed again.
       await expect(confirm).toBeEnabled();
       m.failed = true;
@@ -687,10 +705,10 @@ class Unarchive extends Step {
       if (m.streamUp) catchUp(m);
     } else {
       const error = page.getByRole("region", { name: "Notifications" }).locator('[data-kind="error"]').first();
-      await expect(error).toBeVisible({ timeout: 5000 });
-      await expect(error).toContainText(failText(this.fault));
-      await toastsTimeOut(r);
+      await expect(error).toBeVisible();
+      await readableError(error, this.fault);
       await expect(button).toBeEnabled();
+      await toastsTimeOut(r);
     }
     cov.fault(this.fault, true);
   }

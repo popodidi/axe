@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
+  attentionBreakdown,
   attentionMeter,
+  costBreakdown,
   costMeter,
   deadline,
   isIdle,
@@ -57,6 +59,25 @@ describe("goal meters", () => {
       share: 1,
       over: true,
     });
+  });
+});
+describe("goal meter tooltips", () => {
+  it("spells out spend, share and sources", () => {
+    const g = goal({
+      budget_cost_week: 5,
+      budget_attention_week: 4,
+      budget: { ...budget(1.2, 3), cost_tasks: 0.8, cost_bots: { cos: 0.4 } },
+    });
+    expect(costBreakdown(g)).toBe("$1.20 of $5.00 over the last 7 days (24%). By source: tasks $0.80, bot cos $0.40.");
+    expect(attentionBreakdown(g)).toBe(
+      "3 of 4 owner escalations and approvals on linked tasks over the last 7 days (75%).",
+    );
+  });
+  it("says when a limit is reached and when there is none", () => {
+    const g = goal({ budget_cost_week: 2, budget: budget(3, 1) });
+    expect(costBreakdown(g)).toMatch(/^\$3\.00 of \$2\.00 .* \(150%\); linking more tasks waits until the owner raises it\./);
+    expect(attentionBreakdown(g)).toBe("1 owner escalations and approvals on linked tasks over the last 7 days, no limit.");
+    expect(costBreakdown(goal())).toBe("$0.00 over the last 7 days, no limit.");
   });
 });
 describe("goal lists", () => {

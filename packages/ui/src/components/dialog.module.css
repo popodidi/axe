@@ -102,7 +102,8 @@
   color: var(--text-tertiary);
 }
 
-.close[aria-disabled="true"] {
+.close[aria-disabled="true"],
+.frameClose[aria-disabled="true"] {
   color: var(--text-disabled);
   background: transparent;
   cursor: default;
@@ -156,4 +157,13 @@
     width: 100%;
     min-height: var(--control-height-touch);
   }
+}
+
+/* An AlertDialog confirm the caller turned off: aria-disabled (focusable,
+   refuses the press), styled as a native disabled button. */
+.footer [aria-disabled="true"] {
+  color: var(--text-disabled);
+  background: var(--surface-3);
+  filter: none;
+  cursor: not-allowed;
 }

@@ -78,3 +78,8 @@ td.wrap {
 .loading {
   opacity: 0.6;
 }
+
+/* The public badge's Tooltip trigger: inline, focusable for keyboard users. */
+.badge {
+  display: inline-flex;
+}

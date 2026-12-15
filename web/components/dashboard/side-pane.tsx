@@ -66,6 +66,7 @@ export function ItemPane({
   kind,
   badge,
   title,
+  actions,
   onClose,
   children,
 }: {
@@ -74,12 +75,14 @@ export function ItemPane({
   kind: ReactNode;
   badge?: ReactNode;
   title: ReactNode;
+  /** The pane's copy-only menu (copy-actions.tsx). */
+  actions?: ReactNode;
   onClose: () => void;
   children: ReactNode;
 }) {
   return (
     <section id={id} data-item-pane="" className={styles.pane} aria-label={label}>
-      <PaneHeader kind={kind} badge={badge} title={title} onClose={onClose} />
+      <PaneHeader kind={kind} badge={badge} title={title} actions={actions} onClose={onClose} />
       <div className={styles.body}>{children}</div>
     </section>
   );

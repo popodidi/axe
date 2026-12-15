@@ -7,7 +7,7 @@
  * typeahead with its 700ms prefix window, Tab and outside presses), single
  * and multiple.
  */
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
@@ -37,13 +37,16 @@ type Model = {
    * nothing, so it does not re-activate (`hover` is a bare pointermove and
    * leaves that pointer where it was). */
   pointer: number | null;
+  /** Keyboard focus is on the trigger: a click or a pick puts it there and
+   * the open list never takes it; Tab moves it on. Keys need it. */
+  focused: boolean;
 };
 type Real = { user: ReturnType<typeof mount>["user"]; changes: string[] };
 
 const config = mbtConfig({ seed: SEED });
 const cov = new Coverage("Select", {
   states: ["closed", "open", "closed:multiple", "open:multiple"],
-  transitions: ["click", "arrow", "home_end", "enter_space", "escape", "tab", "typeahead", "pick", "hover", "outside"],
+  transitions: ["click", "arrow", "home_end", "enter_space", "escape", "tab", "focus", "typeahead", "pick", "hover", "outside"],
   guards: [
     "keys:open",
     "commit:value_changed",
@@ -52,7 +55,7 @@ const cov = new Coverage("Select", {
     "typeahead:match",
     "typeahead:prefix_extends",
   ],
-  invariants: ["expanded", "listbox_iff_open", "active_descendant", "committed_value", "selected_options", "on_change_calls", "trigger_text"],
+  invariants: ["expanded", "listbox_iff_open", "active_descendant", "committed_value", "selected_options", "on_change_calls", "trigger_text", "focus_on_trigger"],
 });
 
 const chosen = (m: Model) => (m.multiple ? m.value.split(",").filter(Boolean) : [m.value]);
@@ -112,15 +115,19 @@ function check(m: Model, r: Real) {
   const text = m.multiple && c.length > 1 ? `${sel.label} +${c.length - 1}` : sel.label;
   expect(t.textContent).toBe(text);
   cov.invariant("trigger_text");
+  if (m.focused) {
+    expect(document.activeElement).toBe(t);
+    cov.invariant("focus_on_trigger");
+  }
 }
 
 type Cmd = fc.AsyncCommand<Model, Real>;
+// No step puts focus back on the trigger behind the model's back: a focus
+// loss (the list or a pick taking it) fails `focus_on_trigger`.
 const step = (name: string, run: (m: Model, r: Real) => Promise<void>, when: (m: Readonly<Model>) => boolean = () => true): Cmd => ({
   check: when,
   async run(m, r) {
     const from = stateOf(m);
-    if (name !== "tab" && name !== "outside" && name !== "pick" && name !== "hover" && document.activeElement !== trigger())
-      trigger().focus();
     await run(m, r);
     if (!m.open || name === "click" || name === "outside") m.pointer = null;
     cov.transition(from, name, stateOf(m));
@@ -129,61 +136,71 @@ const step = (name: string, run: (m: Model, r: Real) => Promise<void>, when: (m:
   toString: () => name,
 });
 
+/** A key step: only with focus on the trigger (keys go where focus is). */
+const keyed = (c: Cmd): Cmd => ({ ...c, check: (m) => m.focused && c.check(m) });
 const key = (k: string) => (k === " " ? "[Space]" : `{${k}}`);
 const cmds = [
   fc.constant(null).map(() => {
     const c = step("click", async (m, r) => {
       if (m.open) m.open = false;
       else reveal(m);
+      m.focused = true;
       await r.user.click(trigger());
     });
     return c;
   }),
   fc.constantFrom("ArrowDown", "ArrowUp").map((k) => ({
-    ...step("arrow", async (m, r) => {
+    ...keyed(step("arrow", async (m, r) => {
       const d = k === "ArrowDown" ? 1 : -1;
       cov.guard("keys:open", m.open);
       if (m.open) m.active = (m.active + d + N) % N;
       else reveal(m, current(m) + d);
       await r.user.keyboard(key(k));
-    }),
+    })),
     toString: () => k,
   })),
   fc.constantFrom("Home", "End").map((k) => ({
-    ...step("home_end", async (m, r) => {
+    ...keyed(step("home_end", async (m, r) => {
       if (!m.open) reveal(m);
       else m.active = k === "Home" ? 0 : N - 1;
       await r.user.keyboard(key(k));
-    }),
+    })),
     toString: () => k,
   })),
   fc.constantFrom("Enter", " ").map((k) => ({
-    ...step("enter_space", async (m, r) => {
+    ...keyed(step("enter_space", async (m, r) => {
       if (!m.open) reveal(m);
       else commit(m, m.active);
       await r.user.keyboard(key(k));
-    }),
+    })),
     toString: () => (k === " " ? "Space" : k),
   })),
   fc.constant(
-    step("escape", async (m, r) => {
+    keyed(step("escape", async (m, r) => {
       cov.guard("escape:open", m.open);
       m.open = false;
       await r.user.keyboard("{Escape}");
-    }),
+    })),
   ),
   fc.constant(
+    keyed(step("tab", async (m, r) => {
+      Object.assign(m, { open: false, focused: false });
+      await r.user.tab();
+    })),
+  ),
+  // Focus comes back to the trigger (Shift+Tab, a screen reader).
+  fc.constant(
     step(
-      "tab",
-      async (m, r) => {
-        m.open = false;
-        trigger().focus();
-        await r.user.tab();
+      "focus",
+      async (m) => {
+        m.focused = true;
+        act(() => trigger().focus());
       },
+      (m) => !m.focused,
     ),
   ),
   fc.record({ ch: fc.constantFrom("a", "l", "p", "b", "g", "d", "x"), gap: fc.constantFrom(100, 800) }).map(({ ch, gap }) => ({
-    ...step("typeahead", async (m, r) => {
+    ...keyed(step("typeahead", async (m, r) => {
       m.now += gap;
       vi.setSystemTime(m.now);
       const extends_ = m.now - m.lastKey <= 700;
@@ -194,7 +211,7 @@ const cmds = [
       cov.guard("typeahead:match", found >= 0);
       if (found >= 0) reveal(m, found);
       await r.user.keyboard(ch);
-    }),
+    })),
     toString: () => `type(${ch}, +${gap}ms)`,
   })),
   fc.nat({ max: N - 1 }).map((i) => ({
@@ -205,6 +222,8 @@ const cmds = [
         if (m.pointer !== i) m.active = i;
         m.pointer = i;
         commit(m, i);
+        // A pick leaves focus on the trigger.
+        m.focused = true;
         await r.user.click(screen.getAllByRole("option")[i]);
       },
       (m) => m.open,
@@ -267,7 +286,7 @@ describe("Select model", () => {
             const now = 1_000_000;
             vi.setSystemTime(now);
             const { user } = mount(<Harness multiple={multiple} filter={filter} start={start} changes={changes} />);
-            const m: Model = { multiple, open: false, active: 0, value: start, changes: [], prefix: "", lastKey: 0, now, pointer: null };
+            const m: Model = { multiple, open: false, active: 0, value: start, changes: [], prefix: "", lastKey: 0, now, pointer: null, focused: false };
             cov.state(stateOf(m));
             check(m, { user, changes });
             await fc.asyncModelRun(() => ({ model: m, real: { user, changes } }), seq);

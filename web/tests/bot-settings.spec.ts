@@ -197,7 +197,7 @@ for (const [theme, width] of [
     await expect(card.getByRole("button", { name: "Connect" })).toBeDisabled();
     await tokenField.fill("123456:wrong");
     await card.getByRole("button", { name: "Connect" }).click();
-    await expect(card.getByRole("alert")).toContainText("invalid token");
+    await expect(card.getByRole("alert")).toHaveText("Invalid token: Telegram says Unauthorized (HTTP 400).");
     await tokenField.fill(TOKEN);
     await card.getByRole("button", { name: "Connect" }).click();
 

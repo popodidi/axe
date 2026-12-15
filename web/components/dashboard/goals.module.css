@@ -133,3 +133,12 @@
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
 }
+
+/* Tooltip triggers: the Idle badge and a budget bar keep their own layout. */
+.idle {
+  display: inline-flex;
+}
+
+.meter {
+  display: block;
+}

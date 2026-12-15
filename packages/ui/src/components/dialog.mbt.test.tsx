@@ -8,7 +8,7 @@
  * The models predict open/closed/busy/error, focus inside while open and
  * back on the opener after a close, layerOpen(), and every write call.
  */
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
@@ -66,11 +66,10 @@ async function dcheck(m: DModel, r: DReal) {
         dcov.invariant("focus_inside");
       }
       expect(!!screen.queryByRole("menu")).toBe(m.menu);
-      if (!m.frame) {
-        const x = screen.getAllByRole("button", { name: "Close" }).find((b) => b.closest('[role="dialog"]'))!;
-        expect(x.getAttribute("aria-disabled")).toBe(m.busy ? "true" : null);
-        dcov.invariant("close_disabled_when_busy");
-      }
+      // The plain dialog's X and a frame's own DialogClose alike.
+      const x = screen.getAllByRole("button", { name: "Close" }).find((b) => b.closest('[role="dialog"]'))!;
+      expect(x.getAttribute("aria-disabled")).toBe(m.busy ? "true" : null);
+      dcov.invariant("close_disabled_when_busy");
     } else if (m.returned) {
       expect(document.activeElement).toBe(opener("Rename…"));
       dcov.invariant("focus_returns");
@@ -229,14 +228,15 @@ describe("Dialog model", () => {
 
 // ---- AlertDialog --------------------------------------------------------
 
-type AModel = { open: boolean; busy: boolean; error: boolean; disabled: boolean; calls: number; returned: boolean };
+/** `pressed`: as Dialog's, after a refused outside press (jsdom moves focus to the page). */
+type AModel = { open: boolean; busy: boolean; error: boolean; disabled: boolean; calls: number; returned: boolean; pressed: boolean };
 type AReal = { user: User; calls: () => number; settle: (ok: boolean) => void; setDisabled: (d: boolean) => void };
 
 const acov = new Coverage("AlertDialog", {
   states: ["closed", "open", "busy", "error"],
   transitions: ["open", "confirm", "settle", "cancel", "escape", "outside", "confirm_disabled"],
   guards: ["confirm:allowed", "dismiss:not_busy"],
-  invariants: ["open_iff_model", "role_alertdialog", "error_alert", "cancel_disabled_when_busy", "confirm_busy", "confirm_disabled", "write_calls", "focus_returns", "layer_open"],
+  invariants: ["open_iff_model", "role_alertdialog", "error_alert", "cancel_disabled_when_busy", "confirm_busy", "confirm_disabled", "write_calls", "focus_inside", "focus_returns", "layer_open"],
   faults: ["write_error"],
 });
 const astate = (m: AModel) => (!m.open ? "closed" : m.busy ? "busy" : m.error ? "error" : "open");
@@ -261,8 +261,15 @@ async function acheck(m: AModel, r: AReal) {
       acov.invariant("cancel_disabled_when_busy");
       expect(confirm.getAttribute("aria-busy")).toBe(m.busy ? "true" : null);
       acov.invariant("confirm_busy");
-      expect(confirm.disabled).toBe(m.disabled);
+      expect(confirm.getAttribute("aria-disabled")).toBe(m.disabled ? "true" : null);
       acov.invariant("confirm_disabled");
+      // Steps click and press keys as a user does (focus follows), and
+      // nothing puts focus back: a write going busy, failing or a disabled
+      // confirm must not drop focus out of the dialog.
+      if (!m.pressed) {
+        expect(inside('[role="alertdialog"]')).toBe(true);
+        acov.invariant("focus_inside");
+      }
     } else if (m.returned) {
       expect(document.activeElement).toBe(opener("Revoke…"));
       acov.invariant("focus_returns");
@@ -289,16 +296,18 @@ const adismiss = (m: AModel) => {
 const acmds = [
   fc.constant(
     acmd("open", (m) => !m.open, async (m, r) => {
-      Object.assign(m, { open: true, returned: false });
+      Object.assign(m, { open: true, returned: false, pressed: false });
       await r.user.click(opener("Revoke…"));
     }),
   ),
   fc.constant(
-    acmd("confirm", (m) => m.open, async (m) => {
+    acmd("confirm", (m) => m.open, async (m, r) => {
       const allowed = !m.busy && !m.disabled;
       acov.guard("confirm:allowed", allowed);
       if (allowed) Object.assign(m, { busy: true, error: false, calls: m.calls + 1 });
-      fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+      // A press on the confirm focuses it (aria-disabled: focus, no write).
+      m.pressed = false;
+      await r.user.click(screen.getByRole("button", { name: "Revoke" }));
     }),
   ),
   fc.boolean().map((ok) => ({
@@ -312,21 +321,22 @@ const acmds = [
     toString: () => `settle(${ok ? "ok" : "error"})`,
   })),
   fc.constant(
-    acmd("cancel", (m) => m.open, async (m) => {
+    acmd("cancel", (m) => m.open, async (m, r) => {
+      if (!m.busy) m.pressed = false;
       adismiss(m);
-      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await r.user.click(screen.getByRole("button", { name: "Cancel" }));
     }),
   ),
   fc.constant(
     acmd("escape", (m) => m.open, async (m, r) => {
       adismiss(m);
-      if (!inside('[role="alertdialog"]')) act(() => screen.getByRole("button", { name: "Cancel" }).focus());
       await r.user.keyboard("{Escape}");
     }),
   ),
   fc.constant(
     // An alert dialog never closes on an outside press.
-    acmd("outside", (m) => m.open, async (_m, r) => {
+    acmd("outside", (m) => m.open, async (m, r) => {
+      m.pressed = true;
       await r.user.click(backdrop()!);
     }),
   ),
@@ -381,7 +391,7 @@ describe("AlertDialog model", () => {
             settle: (ok) => real.settle!(ok),
             setDisabled: (d) => real.setDisabled!(d),
           };
-          const m: AModel = { open: false, busy: false, error: false, disabled: false, calls: 0, returned: false };
+          const m: AModel = { open: false, busy: false, error: false, disabled: false, calls: 0, returned: false, pressed: false };
           acov.state(astate(m));
           await fc.asyncModelRun(() => ({ model: m, real: r }), seq);
           await settle();

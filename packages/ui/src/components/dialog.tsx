@@ -1,7 +1,7 @@
 "use client";
 import { AlertDialog as BaseAlertDialog } from "@base-ui/react/alert-dialog";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
-import { createContext, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useState, type ReactNode, type RefObject } from "react";
 import { Button } from "./button";
 import { cx } from "./cx";
 import { Alert } from "./feedback";
@@ -44,11 +44,21 @@ export function layerOpen(doc: Document = document) {
   return !!doc.querySelector("[data-axe-layer]");
 }
 
-/** The close control for a `frame` Dialog (Esc, focus return as any close). */
+/** Whether the enclosing Dialog is busy: its `DialogClose` marks itself unavailable. */
+const DialogBusy = createContext(false);
+
+/**
+ * The close control for a `frame` Dialog (Esc, focus return as any close).
+ * While the dialog is busy it is aria-disabled (still focusable, so focus
+ * stays inside) and dimmed, as the plain dialog's X; the dialog refuses the close.
+ */
 export function DialogClose({ label = "Close", children }: { label?: string; children?: ReactNode }) {
+  const busy = useContext(DialogBusy);
   return (
     <BaseDialog.Close
       aria-label={children ? undefined : label}
+      aria-disabled={busy || undefined}
+      className={styles.frameClose}
       render={<Button variant={children ? "secondary" : "ghost"} icon={!children} />}
     >
       {children ?? <CloseIcon />}
@@ -120,7 +130,7 @@ export function Dialog({
             {...layer}
           >
             {frame ? (
-              children
+              <DialogBusy.Provider value={busy}>{children}</DialogBusy.Provider>
             ) : (
               <>
             <header className={styles.head}>
@@ -226,8 +236,11 @@ export function AlertDialog({
                 size="md"
                 variant={danger ? "danger" : "primary"}
                 busy={busy}
-                disabled={confirmDisabled}
+                // aria-disabled, not disabled: a confirm the caller turns off
+                // while it holds focus (mid-write) keeps focus in the dialog.
+                aria-disabled={confirmDisabled || undefined}
                 onClick={async () => {
+                  if (confirmDisabled) return;
                   setBusy(true);
                   setError(null);
                   try {

@@ -129,3 +129,52 @@ test("service logs need the read session; Routines and Services link", async ({ 
   await page.getByRole("button", { name: "Services", exact: true }).last().click();
   await expect(page).toHaveURL(/\/services(\/|\?|$)/);
 });
+
+// Task 3559: what is wrong comes first in the pane, the pane copies with a
+// toast, the list's command has its full text in a Tooltip, and a failed
+// load says why in plain words (no "TypeError: Failed to fetch").
+for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
+  test(`service trouble, copies and readable errors ${theme} ${width}`, async ({ page, context }, info) => {
+    test.setTimeout(60_000);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.setViewportSize({ width, height: 1000 });
+    await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
+    await mockServices(page, true);
+    await page.goto("/?server=http://axe.test&view=services&service=trader%2Fhedger");
+    const detail = page.getByRole("region", { name: "Service detail" });
+    const alert = detail.getByRole("alert").first();
+    await expect(alert).toContainText(/^In a crash loop since .*: the node keeps restarting it with backoff/);
+    await expect(detail.getByText("Crash loop since", { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath(`service-crash-loop-${theme}-${width}.png`), fullPage: true });
+    // The copy-only menu: link, name, command; each copy toasts.
+    await detail.getByRole("button", { name: "Service actions" }).click();
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem")).toHaveText(["Copy link", "Copy name", "Copy command"]);
+    await page.screenshot({ path: info.outputPath(`service-menu-${theme}-${width}.png`) });
+    await menu.getByRole("menuitem", { name: "Copy command" }).click();
+    await expect(page.getByRole("region", { name: "Notifications" }).getByText("Copied")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("./hedge");
+    await detail.getByRole("button", { name: "Service actions" }).click();
+    await page.getByRole("menuitem", { name: "Copy link" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+      /^http:\/\/127\.0\.0\.1:\d+\/services\/hedger\?server=http%3A%2F%2Faxe\.test$/,
+    );
+    if (width > 760) {
+      // The command, one line under the name, in full in a Tooltip.
+      const vm = page.getByRole("region", { name: "Node hlab-vm" });
+      await vm.getByText("python feed.py --live", { exact: true }).hover();
+      await expect(page.getByRole("tooltip")).toHaveText("python feed.py --live");
+      await page.mouse.move(0, 0);
+    }
+    // The server goes away: the list stays, and the alert reads plainly.
+    await page.goto("/?server=http://axe.test&view=services");
+    await expect(page.getByRole("button", { name: "feed", exact: true })).toBeVisible();
+    await page.route("http://axe.test/api/services", (route) => route.abort("connectionrefused"));
+    await expect(page.getByRole("alert").filter({ hasText: "Unable to load services" })).toHaveText(
+      "Unable to load services. Could not reach the server; showing the last list and retrying automatically.",
+      { timeout: 12000 },
+    );
+    await expect(page.getByRole("button", { name: "feed", exact: true })).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`services-unreachable-${theme}-${width}.png`), fullPage: true });
+  });
+}

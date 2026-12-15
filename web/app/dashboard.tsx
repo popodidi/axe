@@ -33,11 +33,11 @@ import {
   ThemeToggle,
   Wordmark,
   cx,
-  useToast,
   layerOpen,
   ActionMenu,
 } from "../components/ui";
 import { ArtifactTable } from "../components/dashboard/artifact-table";
+import { useCopy } from "../components/dashboard/copy-actions";
 import {
   Store,
   StoreItem,
@@ -57,7 +57,6 @@ import {
 import { Node } from "../components/dashboard/node";
 import { PageHeader } from "../components/dashboard/page-header";
 import { Access } from "../components/dashboard/access";
-import { copyText } from "../lib/clipboard";
 import { Settings } from "../components/dashboard/settings";
 import { SettingsHint, SetupPrompt } from "../components/dashboard/start-panel";
 import {
@@ -730,17 +729,8 @@ export default function Dashboard() {
     window.addEventListener("keydown", fn);
     return () => window.removeEventListener("keydown", fn);
   }, [rows, focus, view, itemParam, update, closeTask, closeItem, closeStoreItem, closeCluster]);
-  // The app-wide toast stack (@axe-os/ui): "Copied" politely, a failure
-  // assertively; the button stays "Copy" on failure.
-  const toast = useToast();
-  async function copy(text: string) {
-    if (await copyText(text)) {
-      toast.success("Copied");
-      return true;
-    }
-    toast.error("Copy failed; select the text");
-    return false;
-  }
+  // Copies toast on the app-wide stack (copy-actions.tsx).
+  const copy = useCopy();
   const activeDetail = detail?.task.id === Number(shown) ? detail : null;
   const detailHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {

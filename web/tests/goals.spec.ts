@@ -247,3 +247,43 @@ test("an idle goal shows Idle in the list", async ({ page }) => {
   await expect(list.locator("#goal-faster-ci")).toContainText("Idle");
   await expect(list.locator("#goal-weekly-digest")).not.toContainText("Idle");
 });
+
+// Task 3559: a budget bar spells itself out in a Tooltip, Idle says since
+// when, the pane copies with a toast, and a failed read says why plainly.
+for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
+  test(`goal tooltips, copies and readable errors ${theme} ${width}`, async ({ page, context }, info) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.setViewportSize({ width, height: 1000 });
+    await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
+    const idle = { ...goals[0], idle_since: new Date(Date.now() - 2 * 86400000).toISOString() };
+    await mockGoals(page, [idle, ...goals.slice(1)]);
+    await page.goto(base + "&view=goals");
+    const list = page.getByRole("region", { name: "Goals", exact: true });
+    const ci = list.locator("#goal-faster-ci");
+    await ci.getByRole("meter", { name: "faster-ci cost this week" }).hover();
+    await expect(page.getByRole("tooltip")).toHaveText(
+      "$7.50 of $20.00 over the last 7 days (38%). By source: tasks $5.25, bot ops-bot $2.25.",
+    );
+    await page.screenshot({ path: info.outputPath(`goals-budget-tip-${theme}-${width}.png`) });
+    await page.mouse.move(0, 0);
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await ci.getByText("Idle", { exact: true }).hover();
+    await expect(page.getByRole("tooltip")).toContainText("No open task, goal wake or goal schedule since");
+    await page.mouse.move(0, 0);
+    // The pane's copy-only menu.
+    await ci.getByRole("button", { name: "faster-ci" }).click();
+    const pane = page.getByRole("region", { name: "Goal detail" });
+    await pane.getByRole("button", { name: "Goal actions" }).click();
+    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy link", "Copy name"]);
+    await page.screenshot({ path: info.outputPath(`goal-menu-${theme}-${width}.png`) });
+    await page.getByRole("menuitem", { name: "Copy link" }).click();
+    await expect(page.getByRole("region", { name: "Notifications" }).getByText("Copied")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/goals\/faster-ci\?server=http%3A%2F%2Faxe\.test$/);
+    // A goal the server does not have: the server's words and the code, no "HTTP 404" alone.
+    await page.goto(base + "&view=goals&goal=gone");
+    await expect(page.getByRole("region", { name: "Goal detail" }).getByRole("alert")).toHaveText(
+      "Unable to load the goal. Goal gone not found (HTTP 404); retrying on the next change.",
+    );
+    await page.screenshot({ path: info.outputPath(`goal-missing-${theme}-${width}.png`), fullPage: true });
+  });
+}

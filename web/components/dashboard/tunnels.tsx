@@ -5,7 +5,9 @@
 // with its access log in the item pane; the bot page shows the bot's own.
 // Hidden when the server has tunnels off (a Telegram-only install).
 import { useEffect, useState } from "react";
-import { Alert, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th, cx } from "../ui";
+import { Alert, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th, Tooltip, cx } from "../ui";
+import { readError } from "../../lib/portal-write";
+import { CopyMenu, itemLink } from "./copy-actions";
 import { formatBytes, getJson } from "../../lib/store";
 import { NODE_RANGES, nodeRangeOptions, type NodeRange } from "../../lib/node";
 import {
@@ -61,7 +63,7 @@ export function useTunnels(base: string, poll = true): TunnelsState {
       } catch (e) {
         if (!c.signal.aborted)
           setState((s) =>
-            isOff(e) ? { rows: null, off: true, error: "", at: Date.now() } : { ...s, error: String(e) },
+            isOff(e) ? { rows: null, off: true, error: "", at: Date.now() } : { ...s, error: readError(e) },
           );
       } finally {
         busy = false;
@@ -90,7 +92,7 @@ export function Tunnels({ base, owner, now }: { base: string; owner: string; now
       <PanelHead label="Tunnels" meta={rows ? `${rows.length} open · owner sign-in` : undefined} />
       {state.error && (
         <Alert>
-          Unable to load tunnels: {state.error}. {rows ? "Showing the last list; retrying" : "Retrying"}{" "}
+          Unable to load tunnels. {state.error}; {rows ? "showing the last list and retrying" : "retrying"}{" "}
           automatically.
         </Alert>
       )}
@@ -151,7 +153,7 @@ export function useTunnelStats(base: string, range: NodeRange) {
         .catch((e) => {
           if (c.signal.aborted) return;
           if (isOff(e)) setState({ range, off: true });
-          else setState((s) => ({ range, data: s?.data, error: String(e) }));
+          else setState((s) => ({ range, data: s?.data, error: readError(e) }));
         });
     void load();
     const timer = setInterval(load, STATS_REFRESH_MS);
@@ -200,12 +202,12 @@ function Requests({
         />
       </PanelHead>
       {state?.error && !s ? (
-        <Alert>Could not load tunnel requests: {state.error}</Alert>
+        <Alert>Unable to load tunnel requests. {state.error}; retrying automatically.</Alert>
       ) : !s ? (
         <Skeleton label="Loading tunnel requests…" lines={3} />
       ) : (
         <div className={cx(styles.chart, loading && styles.loading)} aria-busy={loading}>
-          {state?.error && <Alert>Could not refresh: {state.error}</Alert>}
+          {state?.error && <Alert>Unable to refresh the chart. {state.error}; showing the last one and retrying.</Alert>}
           <TimeChart
             title="Requests"
             subtitle={`All tunnels, averaged per ${stepText(s.step_seconds)}${series.length > 1 ? "; stacked by tunnel" : ""}. A WebSocket counts once, when it starts.${note ? ` ${note}` : ""}`}
@@ -255,7 +257,7 @@ export function TunnelList({
       <Requests base={base} range={tunnelRange(params)} onRange={onRange} />
       {state.error && (
         <Alert>
-          Unable to load tunnels: {state.error}. {rows ? "Showing the last list; retrying" : "Retrying"}{" "}
+          Unable to load tunnels. {state.error}; {rows ? "showing the last list and retrying" : "retrying"}{" "}
           automatically.
         </Alert>
       )}
@@ -319,11 +321,14 @@ export function TunnelList({
 }
 
 // A public tunnel needs no sign-in: anyone with its address reaches the app.
+// The badge says so in a Tooltip (keyboard focus too), never in `title`.
 function PublicBadge() {
   return (
-    <span title="Public: anyone with the address reaches the app, no sign-in">
-      <StateBadge tone="warn">public</StateBadge>
-    </span>
+    <Tooltip content="Public: anyone with the address reaches the app, no sign-in">
+      <span className={styles.badge} tabIndex={0}>
+        <StateBadge tone="warn">public</StateBadge>
+      </span>
+    </Tooltip>
   );
 }
 
@@ -372,7 +377,7 @@ export function TunnelPane({
           setError(null);
         }
       } catch (e) {
-        if (!c.signal.aborted) setError({ text: String(e), missing: isOff(e) });
+        if (!c.signal.aborted) setError({ text: readError(e), missing: isOff(e) });
       } finally {
         busy = false;
       }
@@ -401,19 +406,31 @@ export function TunnelPane({
         )
       }
       title={t ? label(t) : id}
+      actions={
+        t && (
+          <CopyMenu
+            label="Tunnel actions"
+            items={[
+              ...(t.state === "open" ? [{ label: "Copy address", text: () => t.url }] : []),
+              { label: "Copy link", text: () => itemLink("tunnels", "tunnel", t.id) },
+              { label: "Copy ID", text: () => t.id },
+            ]}
+          />
+        )
+      }
       onClose={onClose}
     >
       {error?.missing && !detail ? (
-        <Alert>Tunnel {id} not found</Alert>
+        <Alert>No tunnel {id} on this server. It may have closed and been cleaned up; pick one from the list.</Alert>
       ) : !t ? (
         error ? (
-          <Alert>Unable to load the tunnel: {error.text}. Retrying automatically.</Alert>
+          <Alert>Unable to load the tunnel. {error.text}; retrying automatically.</Alert>
         ) : (
           <Skeleton label="Loading tunnel…" lines={4} />
         )
       ) : (
         <>
-          {error && <Alert>Unable to refresh the tunnel: {error.text}. Retrying automatically.</Alert>}
+          {error && <Alert>Unable to refresh the tunnel. {error.text}; showing the last details and retrying.</Alert>}
           <Facts items={tunnelFacts(t, secs)} />
           <AccessLog detail={detail} now={secs} />
         </>
@@ -482,8 +499,14 @@ function AccessLog({ detail, now }: { detail: TunnelDetail | null; now: number }
               const at = Date.parse(r.at);
               return (
                 <tr key={i}>
-                  <Td data-label="When" title={time(r.at)}>
-                    {Number.isFinite(at) ? ago(now - Math.floor(at / 1000)) : r.at}
+                  <Td data-label="When">
+                    {Number.isFinite(at) ? (
+                      <Tooltip content={time(r.at)}>
+                        <time dateTime={r.at}>{ago(now - Math.floor(at / 1000))}</time>
+                      </Tooltip>
+                    ) : (
+                      r.at
+                    )}
                   </Td>
                   <Td data-label="Request" mono className={styles.wrap}>
                     {requestText(r)}

@@ -131,13 +131,13 @@ const stateOf = (m: Model) => {
 };
 const doneText = (key: Key, v: boolean) =>
   key === "ops" ? (v ? "Now the ops bot." : "No longer the ops bot.") : `Activity line ${v ? "on" : "off"}.`;
-/** What a failed write's note says, by fault. */
+/** What a failed write's note says, by fault (web/lib/portal-write.ts `failure`). */
 const errorNote = (f: HttpFault): RegExp =>
   f === "malformed"
-    ? /SyntaxError|JSON/
+    ? /^The server's reply could not be read\. Reload/
     : f === "network" || f === "timeout"
-      ? /Failed to fetch/
-      : new RegExp(`^HTTP ${HTTP_STATUS[f]}: ${f.replace("_", " ")}$`);
+      ? /^Could not reach the server\. Check the connection/
+      : new RegExp(`HTTP ${HTTP_STATUS[f]}`);
 
 /** The card read the server: it shows it. */
 function read(m: Model) {

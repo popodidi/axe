@@ -163,7 +163,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     expect(reads.every((r) => r.startsWith("GET "))).toBe(true);
   });
 
-  test(`Tunnels view ${theme} ${width}`, async ({ page }, info) => {
+  test(`Tunnels view ${theme} ${width}`, async ({ page, context }, info) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 1000 });
     await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
@@ -237,11 +237,34 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
       const box = (await cell.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(paneBox.x + paneBox.width + 1);
     }
-    // Read-only: the pane's only button closes it; no CLI hints.
-    await expect(pane.getByRole("button")).toHaveCount(1);
+    // Read-only: the pane's buttons are its copy-only menu and Close; no CLI hints.
+    await expect(pane.getByRole("button")).toHaveText([/^$/, /^Close/]);
+    await expect(pane.getByRole("button", { name: "Tunnel actions" })).toBeVisible();
     await expect(pane).not.toContainText("axe tunnel");
     await noOverflow(page);
     await page.screenshot({ path: info.outputPath(`tunnels-pane-${theme}-${width}.png`) });
+    // Task 3559: copies with a toast (address, link, ID); the public badge
+    // and an access time explain themselves in a Tooltip, keyboard too.
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await pane.getByRole("button", { name: "Tunnel actions" }).click();
+    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy address", "Copy link", "Copy ID"]);
+    await page.screenshot({ path: info.outputPath(`tunnels-menu-${theme}-${width}.png`) });
+    await page.getByRole("menuitem", { name: "Copy address" }).click();
+    await expect(page.getByRole("region", { name: "Notifications" }).getByText("Copied")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("http://t-zz11yy22xx.axe.lan/");
+    // Keyboard: Shift+Tab from the menu button lands on the badge.
+    await pane.getByRole("button", { name: "Tunnel actions" }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(pane.getByText("public", { exact: true }).locator("xpath=..")).toBeFocused();
+    await expect(page.getByRole("tooltip")).toHaveText("Public: anyone with the address reaches the app, no sign-in");
+    await page.screenshot({ path: info.outputPath(`tunnels-public-tip-${theme}-${width}.png`) });
+    await pane.getByRole("heading", { name: "preview" }).focus();
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    if (width > 640) {
+      await log.locator("tbody tr").first().locator("time").hover();
+      await expect(page.getByRole("tooltip")).toContainText(/\d{4}/);
+      await page.mouse.move(0, 0);
+    }
     expect(reads.every((r) => r.startsWith("GET "))).toBe(true);
     // Closing returns to the list.
     await page.keyboard.press("Escape");
