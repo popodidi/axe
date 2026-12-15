@@ -627,7 +627,7 @@ fn migrate_task_owners(tx: &Transaction) -> Result<usize> {
 }
 
 /// Page cache of every connection [`open`] makes, in KiB (as negative
-/// `cache_size`).
+/// `cache_size`). The server sizes its own with [`open_cached`].
 const PAGE_CACHE_KIB: i64 = -64 * 1024;
 
 /// Opens the database: creates a fresh v37 schema, or migrates v8-v36 to
@@ -668,6 +668,12 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// `bot_wakes.client` (default empty), so a v50 database lowered to 49 does
 /// too.
 pub fn open(path: &Path) -> Result<Connection> {
+    open_cached(path, PAGE_CACHE_KIB)
+}
+
+/// [`open`] with a page cache of `cache_kib` (as SQLite's `cache_size`:
+/// negative is KiB, positive pages).
+pub fn open_cached(path: &Path, cache_kib: i64) -> Result<Connection> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     }
@@ -679,7 +685,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     // reads its pages again through syscalls. The server's reads touch tens
     // of MB (events, bot_events, tasks), so a bigger cache halves their CPU
     // (task 3138). Pages are allocated as used: small databases pay nothing.
-    conn.pragma_update(None, "cache_size", PAGE_CACHE_KIB)?;
+    conn.pragma_update(None, "cache_size", cache_kib)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version == SCHEMA_VERSION {
         return Ok(conn);
@@ -749,8 +755,8 @@ pub fn open(path: &Path) -> Result<Connection> {
 /// Read-only connections a [`Db`] keeps beside its writer.
 pub const READERS: usize = 4;
 
-/// Page cache of each [`Db`] reader, in KiB (as negative `cache_size`):
-/// half the writer's, so four readers add at most 128 MiB.
+/// Page cache of each [`Db::open`] reader, in KiB (as negative
+/// `cache_size`): half the writer's, so four readers add at most 128 MiB.
 const READER_PAGE_CACHE_KIB: i64 = -32 * 1024;
 
 /// The server's database, split for WAL (store doc
@@ -769,15 +775,22 @@ impl Db {
     /// [`open`]s (and migrates) the database at `path` as the writer, then
     /// opens `readers` read-only connections to it.
     pub fn open(path: &Path, readers: usize) -> Result<Db> {
-        Db::with_writer(open(path)?, path, readers)
+        Db::with_writer(open(path)?, path, readers, READER_PAGE_CACHE_KIB)
     }
 
-    /// A [`Db`] whose writer is `writer`, an [`open`]ed connection to `path`.
-    pub fn with_writer(mut writer: Connection, path: &Path, readers: usize) -> Result<Db> {
+    /// A [`Db`] whose writer is `writer`, an [`open`]ed connection to `path`,
+    /// and whose readers each get a page cache of `reader_cache_kib` (as
+    /// SQLite's `cache_size`).
+    pub fn with_writer(
+        mut writer: Connection,
+        path: &Path,
+        readers: usize,
+        reader_cache_kib: i64,
+    ) -> Result<Db> {
         writer.pragma_update(None, "synchronous", "NORMAL")?;
         writer.set_transaction_behavior(TransactionBehavior::Immediate);
         let readers = (0..readers)
-            .map(|_| open_reader(path).map(Mutex::new))
+            .map(|_| open_reader(path, reader_cache_kib).map(Mutex::new))
             .collect::<Result<_>>()?;
         Ok(Db {
             writer: Mutex::new(writer),
@@ -820,7 +833,7 @@ impl Db {
 
 /// One of a [`Db`]'s read-only connections: it refuses any write
 /// ([`is_read_only_error`]).
-fn open_reader(path: &Path) -> Result<Connection> {
+fn open_reader(path: &Path, cache_kib: i64) -> Result<Connection> {
     use rusqlite::OpenFlags;
     let conn = Connection::open_with_flags(
         path,
@@ -829,7 +842,7 @@ fn open_reader(path: &Path) -> Result<Connection> {
     .with_context(|| format!("open {} read-only", path.display()))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.pragma_update(None, "query_only", "ON")?;
-    conn.pragma_update(None, "cache_size", READER_PAGE_CACHE_KIB)?;
+    conn.pragma_update(None, "cache_size", cache_kib)?;
     Ok(conn)
 }
 
@@ -3108,6 +3121,33 @@ mod tests {
         }
         drop((writer, readers));
         assert!(!is_read_only_error(&anyhow::anyhow!("other")));
+    }
+
+    /// `[server] db_cache_mib` reaches SQLite: the writer gets it, each
+    /// reader half (task 3548).
+    #[test]
+    fn db_page_caches_follow_the_server_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let (writer_kib, reader_kib) = crate::config::ServerConfig::default().db_cache_kib();
+        assert_eq!((writer_kib, reader_kib), (-16 * 1024, -8 * 1024));
+        let cfg = crate::config::Config::parse("[server]\ndb_cache_mib = 4\n").unwrap();
+        assert_eq!(cfg.server.db_cache_kib(), (-4 * 1024, -2 * 1024));
+        assert!(crate::config::Config::parse("[server]\ndb_cache_mib = 0\n").is_err());
+        let db = Db::with_writer(
+            open_cached(&path, writer_kib).unwrap(),
+            &path,
+            READERS,
+            reader_kib,
+        )
+        .unwrap();
+        let cache =
+            |c: &Connection| -> i64 { c.query_row("PRAGMA cache_size", [], |r| r.get(0)).unwrap() };
+        assert_eq!(cache(&db.write().0), writer_kib);
+        let readers: Vec<_> = (0..READERS).map(|_| db.read()).collect();
+        for (conn, _) in &readers {
+            assert_eq!(cache(conn), reader_kib);
+        }
     }
 
     fn add(c: &mut Connection) -> i64 {

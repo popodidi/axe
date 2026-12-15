@@ -25,7 +25,7 @@ step by step.
 
 ### Changes
 
-- **Faster, lighter server.** The server runs on tokio: browsers keep their connections, reads never wait on writes, and slow downloads no longer tie up a thread. New `[server] max_connections` and `workers` settings. (#419, #420, #422, #424, #426, #430, #432)
+- **Faster, lighter server.** The server runs on tokio: browsers keep their connections, reads never wait on writes, and slow downloads no longer tie up a thread. New `[server] max_connections` and `workers` settings; `[server] db_cache_mib` sizes the database caches, now 48 MiB in all instead of 192 MiB. (#419, #420, #422, #424, #426, #430, #432, #485)
 - **More changes.**
   - The sealed form page is served by your own axe on HTTPS (`[forms] page`). (#418)
   - `axe tg` replaces `axe bot tg` (the old name works for one release); `axe tg send --ref task:N` adds links. (#429, #433)
