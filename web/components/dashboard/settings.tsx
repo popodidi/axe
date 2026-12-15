@@ -1,17 +1,17 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLive } from "../../lib/live-load";
 import { getJson } from "../../lib/store";
 import { errorText, portalWrite } from "../../lib/portal-write";
 import type { Identity } from "../../lib/channels";
 import { localDateTime } from "../../lib/local-time";
 import type { Setup } from "../../lib/setup";
-import { Alert, AlertDialog, Button, EmptyState, Panel, Skeleton, useToast } from "../ui";
+import { Alert, AlertDialog, Button, EmptyState, Skeleton, useToast } from "../ui";
 import { PageHeader } from "./page-header";
-import { Runtimes } from "./runtimes";
+import { Runtimes, type RuntimesControls } from "./runtimes";
 import { Checklist } from "./start-panel";
-import stats from "./stats.module.css";
 import styles from "./bot-settings.module.css";
+import page from "./settings.module.css";
 
 /**
  * Settings (design §3.4.8, task 2995): the get-started checklist, the
@@ -21,7 +21,9 @@ import styles from "./bot-settings.module.css";
  * Telegram pairing sets it; Reset owner (confirmed in an AlertDialog, the
  * outcome a toast) lets the next pairing set a new one.
  * Each bot's channel is in its Settings tab. `section` (`?section=`) scrolls
- * to one section and focuses its heading.
+ * to one section and focuses its heading. Quiet sections on the canvas, a
+ * hairline between them, no cards (task 3495); Get started's runtime step
+ * opens the Runtimes section's Add runtime dialog.
  */
 export function Settings({
   base,
@@ -51,6 +53,7 @@ export function Settings({
   );
   const [confirm, setConfirm] = useState(false);
   const toast = useToast();
+  const runtimes = useRef<RuntimesControls>(null);
   const owner = live.value?.find((i) => i.kind === "telegram");
   const reset = async () => {
     try {
@@ -61,7 +64,7 @@ export function Settings({
     }
   };
   return (
-    <div className={stats.desk}>
+    <div className={page.page}>
       <PageHeader
         title="Settings"
         lede={
@@ -71,24 +74,27 @@ export function Settings({
           </>
         }
       />
-      <Panel aria-label="Get started" className={styles.card}>
-        <div>
-          <h2 id="settings-start" tabIndex={-1}>
-            Get started
-          </h2>
-          <p className={stats.lede}>What do you want axe for? Each goal needs only its own steps.</p>
-        </div>
+      <section aria-label="Get started" className={page.section}>
         {setup.value ? (
-          <Checklist setup={setup.value} onOpen={onOpen} />
-        ) : setup.error ? (
-          <Alert>Could not load the checklist: {setup.error}</Alert>
+          <Checklist setup={setup.value} onOpen={onOpen} onAddRuntime={() => runtimes.current?.add() || onOpen("runtimes")} />
         ) : (
-          <Skeleton label="Loading the checklist…" lines={3} />
+          <>
+            <h2 id="settings-start" tabIndex={-1} className={page.title}>
+              Get started
+            </h2>
+            {setup.error ? (
+              <Alert>Could not load the checklist: {setup.error}</Alert>
+            ) : (
+              <Skeleton label="Loading the checklist…" lines={3} />
+            )}
+          </>
         )}
-      </Panel>
-      <Runtimes base={base} />
-      <Panel aria-label="Owner" className={styles.card}>
-        <h2 id="settings-owner" tabIndex={-1}>
+      </section>
+      <div className={page.section}>
+        <Runtimes base={base} controls={runtimes} />
+      </div>
+      <section aria-label="Owner" className={page.section}>
+        <h2 id="settings-owner" tabIndex={-1} className={page.title}>
           Owner
         </h2>
         {live.error && !live.value ? (
@@ -116,7 +122,9 @@ export function Settings({
               </div>
             </dl>
             <div className={styles.actions}>
-              <Button onClick={() => setConfirm(true)}>Reset owner…</Button>
+              <Button variant="ghost" onClick={() => setConfirm(true)}>
+                Reset owner…
+              </Button>
             </div>
           </>
         )}
@@ -130,7 +138,7 @@ export function Settings({
           errorText={errorText}
           onConfirm={reset}
         />
-      </Panel>
+      </section>
     </div>
   );
 }

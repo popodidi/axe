@@ -16,7 +16,10 @@ const createdAt = (id: number) =>
 const runCount = (id: number) => 1 + (((k(id) * 5) % 7) % 4);
 export async function statsTrendsFixture(
   page: Page,
-  { missingRuns = false }: { missingRuns?: boolean } = {},
+  {
+    missingRuns = false,
+    subMinute = false,
+  }: { missingRuns?: boolean; subMinute?: boolean } = {},
 ) {
   await page.clock.setFixedTime(new Date(now));
   await mockDesk(page, [
@@ -40,7 +43,9 @@ export async function statsTrendsFixture(
       agent: k(id) % 2 ? "claude" : "codex",
       started_at: new Date(createdAt(id) + r * 600000).toISOString(),
       ended_at: new Date(
-        createdAt(id) + r * 600000 + (2 + ((k(id) * 11) % 19) * 2) * 60000,
+        createdAt(id) +
+          r * 600000 +
+          (2 + ((k(id) * 11) % 19) * 2) * (subMinute ? 1000 : 60000),
       ).toISOString(),
     })),
   );

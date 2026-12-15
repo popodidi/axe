@@ -1,0 +1,359 @@
+@value bp-phone, bp-doc-rails from "@axe-os/ui/styles/breakpoints.module.css";
+
+/* Doc comments (doc-comments.tsx; store doc
+   harvis/docs/decisions/axe-doc-comments.md option A), Harvis Quiet:
+   monochrome, hairlines instead of boxes, no accent chrome. */
+
+/* Without the page's top bar slot: the quiet "Comments N" row over the
+   doc; with it, only an error shows here. */
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  min-height: var(--control-min-height);
+}
+.count {
+  margin-left: var(--space-half);
+  padding: 0 var(--space-half);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
+}
+.body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* Commented text: a neutral wash with a hairline underline; the active
+   thread's text a stronger underline. CSS highlights, so the rendered
+   Markdown is never changed. */
+.body ::highlight(doc-comment) {
+  background-color: var(--surface-2);
+  text-decoration: underline 1px var(--border-control-color);
+  text-underline-offset: 0.2em;
+}
+.body ::highlight(doc-comment-active) {
+  background-color: var(--surface-selected);
+  text-decoration: underline 1px var(--text-primary);
+  text-underline-offset: 0.2em;
+}
+
+/* The review drawer: non-modal, on the right, over the page, the height
+   of the visual viewport (above a phone's keyboard; doc-comments.tsx). */
+.drawer {
+  position: fixed;
+  top: var(--drawer-top, 0);
+  right: 0;
+  z-index: var(--z-popover);
+  display: grid;
+  height: var(--drawer-height, 100dvh);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  width: min(calc(var(--space-8) * 3 + var(--space-4)), 100vw);
+  background: var(--surface-overlay);
+  border-left: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-overlay);
+}
+@media bp-phone {
+  .drawer {
+    width: 100vw;
+    border-left: 0;
+  }
+}
+.drawerHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-snug) var(--space-2);
+}
+.drawerTitle {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-semibold);
+}
+.drawerTitle:focus {
+  outline: none;
+}
+.icon {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.tabs {
+  padding: 0 var(--space-2);
+}
+.threads {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--space-2) var(--space-2);
+}
+/* The drawer's foot: the box for a comment on the whole doc, clear of a
+   phone's toolbar and home indicator. */
+.drawerFoot {
+  padding: var(--space-1) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border-subtle);
+}
+.empty {
+  margin: var(--space-3) 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+/* A thread: borderless, split from the next by a hairline. */
+.thread {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-snug) var(--space-1);
+  margin: 0 calc(var(--space-1) * -1);
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+.thread.active {
+  background: var(--surface-selected);
+}
+.thread[data-state="resolved"] .text {
+  color: var(--text-secondary);
+}
+.quote {
+  margin: 0;
+  padding-left: var(--space-1);
+  border-left: 1px solid var(--border-control-color);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.note,
+.system {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.entry {
+  display: grid;
+  gap: var(--space-quarter);
+}
+.byline {
+  display: flex;
+  gap: var(--space-1);
+  align-items: baseline;
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.author {
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+.time {
+  color: var(--text-tertiary);
+}
+/* A comment's text: the compact scale of the quote above it (owner msg
+   #9809), not the doc's body size. */
+.text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+.thread .actions {
+  justify-content: flex-start;
+}
+.composer {
+  display: grid;
+  gap: var(--space-1);
+}
+.input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-1);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  resize: vertical;
+}
+.input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+.error {
+  margin: 0;
+  color: var(--status-danger);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+/* The box for a comment on the whole doc: one line until it is in use. */
+.general {
+  resize: none;
+}
+.composer:focus-within .general {
+  resize: vertical;
+}
+/* A thread's actions (Reply, Resolve, Reopen, Delete): small quiet text,
+   no underline until hovered (owner msg #9809); Delete the quietest, a
+   reply's at the end of its byline. */
+.actions .act,
+.byline .act {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  text-decoration: none;
+}
+.actions .act:hover,
+.byline .act:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+.actions .delete,
+.byline .delete {
+  color: var(--text-tertiary);
+}
+.byline .delete {
+  margin-left: auto;
+}
+
+/* Selection: a small monochrome pill, then a compact composer under the
+   selection, never the prose's full width. */
+.pill {
+  position: absolute;
+  z-index: var(--z-popover);
+  padding: var(--space-half) var(--space-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--action-bg);
+  color: var(--action-fg);
+  box-shadow: var(--shadow-popover);
+  font: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.pill:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+.popover {
+  position: absolute;
+  z-index: var(--z-popover);
+  display: grid;
+  gap: var(--space-1);
+  width: min(calc(var(--space-8) * 3 - var(--space-2)), calc(100vw - var(--space-3)));
+  padding: var(--space-snug);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-overlay);
+}
+
+/* On a touch screen or a phone: 44px tap targets, and 16px input text in
+   every comment box so iOS does not zoom the page when one takes focus. */
+@media bp-phone {
+  .input {
+    font-size: var(--text-h3);
+  }
+}
+@media (pointer: coarse) {
+  .pill {
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    padding: 0 var(--space-2);
+    font-size: var(--text-body);
+  }
+
+  .input {
+    font-size: var(--text-h3);
+  }
+
+  .popover .actions > button {
+    min-height: var(--control-height-touch);
+  }
+}
+
+/* Ask a bot. */
+.label {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+.ask {
+  display: grid;
+  gap: var(--space-snug);
+}
+.field {
+  display: grid;
+  gap: var(--space-half);
+}
+.hint {
+  margin: calc(var(--space-1) * -1) 0 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.sent {
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .drawer {
+    animation: slide-in var(--duration-layout) var(--ease-layout);
+  }
+}
+@keyframes slide-in {
+  from {
+    transform: translateX(var(--motion-distance));
+    opacity: 0;
+  }
+}
+
+/* With the side rails (doc-page.tsx): the metadata rail's Info | Comments
+   switch and its Comments panel replace the drawer and the top bar button. */
+.railTabs {
+  justify-self: start;
+}
+.panel {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.panel .tabs,
+.panel .threads {
+  overflow: visible;
+  padding: 0;
+}
+.panelAsk {
+  justify-self: start;
+}
+@media bp-doc-rails {
+  .navButton {
+    display: none;
+  }
+}

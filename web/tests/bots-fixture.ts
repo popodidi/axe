@@ -3,6 +3,7 @@ import { mockDesk } from "./fixtures";
 import type {
   Activity,
   Bot,
+  BotContext,
   BotEvent,
   BotRun,
   BotSchedule,
@@ -138,12 +139,20 @@ const run = (
   live: !end,
   ...extra,
 });
+const tg = { context: "telegram:111" };
+const bg = { context: "background" };
 export const botRuns: BotRun[] = [
-  run(31, ago(0, 0, 0), null),
-  run(30, ago(1, 9), ago(1, 9, 4)),
-  run(29, ago(1, 8), ago(1, 8, 10), { stop_reason: "stop", exit_code: null }),
-  run(28, ago(2, 10), ago(2, 10, 2), { stop_reason: "exit", exit_code: 1 }),
-  run(27, ago(3, 7), ago(3, 7, 6), { mode: "fresh" }),
+  run(31, ago(0, 0, 0), null, tg),
+  run(30, ago(1, 9), ago(1, 9, 4), tg),
+  run(29, ago(1, 8), ago(1, 8, 10), { stop_reason: "stop", exit_code: null, ...tg }),
+  run(28, ago(2, 10), ago(2, 10, 2), { stop_reason: "exit", exit_code: 1, ...bg }),
+  run(27, ago(3, 7), ago(3, 7, 6), { mode: "fresh", ...bg }),
+];
+/** ops-bot's contexts (`GET /api/bots/<name>/contexts`), home first. */
+export const contexts: BotContext[] = [
+  { context_key: "telegram:111", channel: "telegram", label: "Owner Telegram chat", home: true },
+  { context_key: "background", channel: "background", label: "Background", home: false },
+  { context_key: "axe_chat:1", channel: "axe_chat", label: "Bot chat with watch-bot", home: false },
 ];
 const wake = (id: number, kind: string, created: string, extra: Partial<Wake> = {}): Wake => ({
   id,
@@ -181,19 +190,26 @@ export const schedules: BotSchedule[] = [
   },
 ];
 export const wakes: Wake[] = [
-  wake(1, "wake", ago(3, 7), { body: "bot created", actor: "human", run_id: 27, delivered_via: "prompt" }),
+  wake(1, "wake", ago(3, 7), { body: "bot created", actor: "human", run_id: 27, delivered_via: "prompt", ...bg }),
   wake(2, "message", ago(1, 8, 1), {
     run_id: 29,
     delivered_via: "prompt",
-    message: { id: 11, kind: "text", at: ago(1, 8, 1) },
+    message: { id: 11, kind: "text", at: ago(1, 8, 1), text: "" },
+    ...tg,
   }),
   wake(3, "message", ago(1, 8, 5), {
     run_id: 30,
     delivered_via: "prompt",
-    message: { id: 12, kind: "photo", at: ago(1, 8, 5) },
+    message: { id: 12, kind: "photo", at: ago(1, 8, 5), text: "" },
+    ...tg,
   }),
-  wake(4, "button", ago(1, 9, 2), { run_id: 30, delivered_via: "hook" }),
-  wake(5, "wake", ago(-1, 9), { body: "check PR #12 CI", actor: "bot:ops-bot" }),
+  wake(4, "button", ago(1, 9, 2), {
+    run_id: 30,
+    delivered_via: "hook",
+    message: { id: 16, kind: "button", at: ago(1, 9, 2), text: "t12_a", reply_to: 15 },
+    ...tg,
+  }),
+  wake(5, "wake", ago(-1, 9), { body: "check PR #12 CI", actor: "bot:ops-bot", ...bg }),
 ];
 export const events: BotEvent[] = [
   { id: 1, at: ago(3, 6), actor: "human", session: null, kind: "created", body: "" },
@@ -269,10 +285,14 @@ export async function mockBots(page: Page) {
       }
       const live = url.searchParams.has("live");
       const forBot = url.searchParams.get("bot");
+      const ctx = url.searchParams.get("context");
       return route.fulfill(
         json(
           botRuns.filter(
-            (r) => (!live || !r.ended_at) && (!forBot || r.bot === forBot),
+            (r) =>
+              (!live || !r.ended_at) &&
+              (!forBot || r.bot === forBot) &&
+              (!ctx || r.context === ctx),
           ),
         ),
       );
@@ -283,7 +303,10 @@ export async function mockBots(page: Page) {
     const own = b.name === "ops-bot";
     if (path[2] === "board") return route.fulfill(json(own ? board : { ...board, bot: b.name, sections: [], decide: 0, views: [] }));
     if (path[2] === "schedules") return route.fulfill(json(own ? schedules : []));
-    if (path[2] === "wakes") return route.fulfill(json(own ? wakes : []));
+    const ctx = url.searchParams.get("context");
+    if (path[2] === "wakes")
+      return route.fulfill(json(own ? wakes.filter((w) => !ctx || w.context === ctx) : []));
+    if (path[2] === "contexts") return route.fulfill(json(own ? contexts : []));
     if (path[2] === "events") return route.fulfill(json(own ? events : []));
     if (path[2] === "activity")
       return route.fulfill(json(own ? activity : { messages: [], task_actions: [] }));

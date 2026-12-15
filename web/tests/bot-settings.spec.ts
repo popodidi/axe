@@ -333,7 +333,7 @@ test("new bot with no runtime ready has the runtime step inline", async ({ page 
   // add and log-in actions as Settings → Runtimes.
   const step = dialog.getByRole("region", { name: "Connect a runtime" });
   await expect(step.getByRole("button", { name: /^Add Claude/ })).toBeVisible();
-  await expect(step.locator("[data-runtime=codex-1]")).toContainText("needs login");
+  await expect(step.locator("[data-runtime=codex-1]:visible")).toContainText("needs login");
   await step.getByRole("button", { name: "Open Runtimes" }).click();
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
   await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();

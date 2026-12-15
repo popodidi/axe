@@ -1,12 +1,14 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
-import { choose, mockDesk, notice } from "./fixtures";
+import { mockDesk, notice } from "./fixtures";
 import { openView } from "./nav";
 
 // The Runtimes section of Settings (task 2993; its own view until task
 // 3031): the node's runtimes with state and last
-// error, and their management as portal writes: Add, Log in through the web
+// error, and their management as portal writes: Add (a dialog since task
+// 3495: pick the tool, then sign in), Log in through the web
 // (`"via": "web"`: a sealed form link whose reply is pasted back, or a
-// device link and code), Retry and Remove. Synthetic fixtures only.
+// device link and code), Retry and Remove. A table on desktop, cards on a
+// phone. Synthetic fixtures only.
 const FORM = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const PAGE = "https://popodidi.github.io/axe/form/";
 
@@ -50,7 +52,8 @@ const added = (name: string, harness: string): Rt => ({
   login_providers: harness === "opencode" || harness === "pi" ? tableProviders : harness === "claude-code" ? claudeProviders : [],
 });
 
-async function mockRuntimes(page: Page) {
+async function mockRuntimes(page: Page, opts: { failAdds?: number } = {}) {
+  let failAdds = opts.failAdds ?? 0;
   const calls: { method: string; path: string; body: unknown }[] = [];
   const list: Rt[] = [
     { name: "claude-1", harness: "claude-code", state: "ok", healthy: true, in_use: 1, meter: "window", quota: { window: "seven_day", utilization: 0.47, resets_at: Math.floor(Date.now() / 1000) + 86400 }, logins: claudeLogins, login_providers: claudeProviders },
@@ -82,6 +85,10 @@ async function mockRuntimes(page: Page) {
       return reply(route, { managed: true, stale: false, report_age_seconds: 3, runtimes: list, not_installed: ["pi"], harnesses: HARNESSES, key: { fingerprint: "SHA256:ab12cd34" } });
     const body = req.postData() ? JSON.parse(req.postData()!) : null;
     calls.push({ method: req.method(), path: path + url.search, body });
+    if (path === "/api/runtimes" && failAdds > 0) {
+      failAdds -= 1;
+      return reply(route, { error: "no node is online to add it" }, 503);
+    }
     if (path === "/api/runtimes") {
       const harness = body.harness as string;
       const prefix = harness === "claude-code" ? "claude" : harness;
@@ -137,6 +144,31 @@ async function mockRuntimes(page: Page) {
   return calls;
 }
 
+/** The section, its runtimes (table rows or phone cards, whichever shows)
+ * and the Add runtime dialog. */
+function settings(page: Page) {
+  // CSS, not a role: while a dialog is open the page behind it is
+  // aria-hidden, and its rows still update.
+  const section = page.locator('section[aria-label="Runtimes"]');
+  return {
+    section,
+    row: (name: string) => section.locator("[data-runtime]:visible").filter({ hasText: name }),
+    rows: () => section.locator("[data-runtime]:visible"),
+    addButton: section.getByRole("button", { name: "Add runtime" }),
+    // The modal, not a toast (toasts are non-modal dialogs too).
+    dialog: page.locator('[role="dialog"][data-axe-layer]'),
+  };
+}
+
+/** Opens Add runtime, picks `tool` and adds it. */
+async function addRuntime(page: Page, tool: string) {
+  const { addButton, dialog } = settings(page);
+  await addButton.click();
+  await expect(dialog).toHaveAccessibleName("Add runtime");
+  await dialog.getByRole("radio", { name: new RegExp(`^${tool}`) }).check();
+  await dialog.getByRole("button", { name: `Add ${tool}` }).click();
+}
+
 for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
   test(`runtimes view ${theme} ${width}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 1000 });
@@ -148,79 +180,97 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(page).toHaveURL(/\/settings(\/|\?|$)/);
     await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeVisible();
     await expect(page.getByText("SHA256:ab12cd34")).toBeVisible();
-    const table = page.getByRole("region", { name: "Runtimes", exact: true });
-    const row = (name: string) => table.getByRole("row").filter({ hasText: name });
-    await expect(table.getByRole("row")).toHaveCount(4);
+    const { section, row, rows, addButton, dialog } = settings(page);
+    // One section: no second Runtimes heading or panel.
+    await expect(page.getByRole("region", { name: "Runtimes scope" })).toHaveCount(0);
+    await expect(section.getByRole("heading", { name: "Runtimes" })).toHaveCount(1);
+    await expect(rows()).toHaveCount(3);
+    // A table on desktop, cards on a phone.
+    await expect(section.getByRole("table")).toBeVisible({ visible: width > 760 });
+    await expect(section.getByRole("list", { name: "Runtime cards" })).toBeVisible({ visible: width <= 760 });
     await expect(row("Claude 1")).toContainText("working");
     // Its usage quota where the harness reports one (task 3127), drawn as
     // the Goals page's budget bar with its window and reset (task 3153).
-    await expect(table.getByRole("columnheader", { name: "Quota" })).toBeVisible();
+    if (width > 760) await expect(section.getByRole("columnheader", { name: "Quota" })).toBeVisible();
     await expect(row("Claude 1")).toContainText(/Week 47% used\s*resets in (23h 59m|1d) · /);
     await expect(row("Claude 1").getByRole("meter", { name: "Claude 1 quota, Week" })).toHaveAttribute("aria-valuenow", "47");
     await expect(row("Claude 2").getByRole("meter")).toHaveCount(0);
     await expect(row("Claude 2")).toContainText(/failing until/);
     await expect(row("Claude 2")).toContainText("overloaded");
+    // The state is the shared state pill: broken in danger, working done.
+    await expect(row("Claude 2").locator("[data-state]")).toHaveAttribute("data-state", "escalated");
+    await expect(row("Claude 1").locator("[data-state]")).toHaveAttribute("data-state", "done");
     await expect(row("Codex 1")).toContainText("waiting for its first login");
     await expect(row("Claude 1").getByRole("button", { name: "Re-login" })).toBeVisible();
     await expect(row("Claude 1").getByRole("button", { name: "Retry" })).toHaveCount(0);
+    // No CLI hint or config key anywhere on the page (owner pref #5412).
+    await expect(page.locator("main")).not.toContainText(/\[runtimes\]|\[agents|axe runtimes|axe node/);
     await page.screenshot({ path: info.outputPath(`runtimes-${theme}-${width}.png`), fullPage: true });
 
-    // Add Codex: its login opens once the node reports it.
-    const adder = page.getByRole("group", { name: "Add runtime" });
-    await choose(adder.getByLabel("Tool to add"), "codex");
-    await adder.getByRole("button", { name: "Add Codex" }).click();
-    await expect(notice(page, "Added codex-2")).toBeVisible();
+    // Add Codex: the dialog's second stage signs it in.
+    await addRuntime(page, "Codex");
+    await expect(dialog).toHaveAccessibleName("Sign in to Codex 2");
     await expect(row("Codex 2")).toBeVisible();
-    const fresh = page.getByRole("region", { name: "Log in codex-2" });
-    await expect(fresh.getByRole("button", { name: "Device code" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Device code" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Device code" })).toBeFocused();
     // Aborting the add leaves no runtime behind (task 3017).
-    await expect(fresh).toContainText("Codex 2 is added once this login passes. Cancel removes it.");
-    await fresh.getByRole("button", { name: "Cancel" }).click();
-    await expect(fresh).toHaveCount(0);
+    await expect(dialog).toContainText("Codex 2 is added once this sign-in passes. Cancel add removes it.");
+    await page.screenshot({ path: info.outputPath(`runtimes-signin-${theme}-${width}.png`) });
+    await dialog.getByRole("button", { name: "Cancel add" }).click();
+    await expect(dialog).toHaveCount(0);
     await expect(notice(page, "Cancelled: Codex 2 was not added.")).toBeVisible();
     await expect(row("Codex 2")).toHaveCount(0);
+    // Focus returns to the button that opened the dialog.
+    await expect(addButton).toBeFocused();
 
-    // Its form opened, then Cancel: the same.
-    await adder.getByRole("button", { name: "Add Codex" }).click();
-    const again = page.getByRole("region", { name: "Log in codex-2" });
-    await again.getByRole("button", { name: "Paste API key" }).click();
-    await expect(again.getByRole("link", { name: "sealed form" })).toBeVisible();
-    await again.getByRole("button", { name: "Cancel" }).click();
+    // Its form opened, then Esc: the same.
+    await addRuntime(page, "Codex");
+    await dialog.getByRole("button", { name: "Paste API key" }).click();
+    await expect(dialog.getByRole("link", { name: "sealed form" })).toBeVisible();
+    await expect(dialog.getByLabel("Sealed reply")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
     await expect(row("Codex 2")).toHaveCount(0);
 
     // Log in Codex 1 with an API key through the sealed form.
     await row("Codex 1").getByRole("button", { name: "Log in" }).click();
-    const panel = page.getByRole("region", { name: "Log in codex-1" });
-    await panel.getByRole("button", { name: "Paste API key" }).click();
-    await expect(panel.getByRole("link", { name: "sealed form" })).toHaveAttribute("href", `${PAGE}#f=spec.sig`);
-    await panel.screenshot({ path: info.outputPath(`runtimes-login-${theme}-${width}.png`) });
-    const reply = panel.getByLabel("Sealed reply");
+    await expect(dialog).toHaveAccessibleName("Sign in to Codex 1");
+    await dialog.getByRole("button", { name: "Paste API key" }).click();
+    await expect(dialog.getByRole("link", { name: "sealed form" })).toHaveAttribute("href", `${PAGE}#f=spec.sig`);
+    const reply = dialog.getByLabel("Sealed reply");
+    // Nothing pasted: nothing to send.
+    await expect(dialog.getByRole("button", { name: "Send to node" })).toBeDisabled();
     await reply.fill("sk-not-sealed");
-    await panel.getByRole("button", { name: "Send to node" }).click();
-    await expect(panel.getByRole("alert")).toContainText("Paste the whole reply");
+    await dialog.getByRole("button", { name: "Send to node" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Paste the whole reply");
+    await expect(reply).toHaveAttribute("aria-invalid", "true");
+    await expect(reply).toHaveAccessibleDescription(/Paste the whole reply/);
+    await dialog.screenshot({ path: info.outputPath(`runtimes-login-${theme}-${width}.png`) });
     await reply.fill(`sealed.v1.${FORM}.QUJDRA`);
-    await panel.getByRole("button", { name: "Send to node" }).click();
-    await expect(panel).toHaveCount(0);
+    await expect(reply).not.toHaveAttribute("aria-invalid", "true");
+    await dialog.getByRole("button", { name: "Send to node" }).click();
+    await expect(dialog).toHaveCount(0);
     await expect(notice(page, "Sent to the node (delivered)")).toBeVisible();
     await expect(row("Codex 1")).toContainText("working");
 
     // A device login: the link and the code, no form.
     await row("Codex 1").getByRole("button", { name: "Re-login" }).click();
-    await page.getByRole("region", { name: "Log in codex-1" }).getByRole("button", { name: "Device code" }).click();
-    const device = page.getByRole("region", { name: "Log in codex-1" });
-    await expect(device.getByRole("link", { name: "https://auth.openai.com/codex/device" })).toBeVisible();
-    await expect(device).toContainText("WXYZ-12AB3");
-    // Logged in: Close, not Cancel.
-    await expect(device.getByRole("button", { name: "Cancel" })).toHaveCount(0);
-    await device.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Device code" }).click();
+    await expect(dialog.getByRole("link", { name: "https://auth.openai.com/codex/device" })).toBeVisible();
+    await expect(dialog).toContainText("WXYZ-12AB3");
+    // Logged in: Done, not Cancel add.
+    await expect(dialog.getByRole("button", { name: "Cancel add" })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row("Codex 1").getByRole("button", { name: "Re-login" })).toBeFocused();
 
     // Retry, then Remove (confirmed).
     await row("Claude 2").getByRole("button", { name: "Retry" }).click();
     await expect(notice(page, "runtime claude-2 retried; woke 1 held task(s).")).toBeVisible();
-    // Remove… asks in an AlertDialog; the row's cell never changes width.
+    // Remove… asks in an AlertDialog; the row never changes width.
     // (A handle: the page behind a modal is aria-hidden to role queries.)
     const removeButton = row("Claude 2").getByRole("button", { name: "Remove…" });
-    const cell = (await removeButton.locator("xpath=ancestor::td").elementHandle())!;
+    const cell = (await removeButton.locator("xpath=ancestor::*[@data-runtime][1]").elementHandle())!;
     const cellWidth = (await cell.boundingBox())!.width;
     await removeButton.click();
     const confirm = page.getByRole("alertdialog", { name: "Remove Claude 2?" });
@@ -233,6 +283,8 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await confirm.getByRole("button", { name: "Remove Claude 2" }).click();
     await expect(notice(page, "Removed claude-2.")).toBeVisible();
     await expect(row("Claude 2")).toHaveCount(0);
+    // No runtime has an error now: no Last error column.
+    await expect(section.getByRole("columnheader", { name: "Last error" })).toHaveCount(0);
 
     expect(calls.map((c) => `${c.method} ${c.path} ${JSON.stringify(c.body)}`)).toEqual([
       'POST /api/runtimes {"harness":"codex"}',
@@ -251,7 +303,49 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
   });
 }
 
-// Every harness the server lists is in the add control (task 3015), and a
+// The dialog's first stage (task 3495): a tool is required, focus starts on
+// the choices, a failed add stays open with the choice kept and an inline
+// error, and Retry adds it.
+for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
+  test(`runtimes add dialog validates and retries ${theme} ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
+    await mockDesk(page);
+    const calls = await mockRuntimes(page, { failAdds: 1 });
+    await page.goto("/settings?server=http://axe.test");
+    const { addButton, dialog, row } = settings(page);
+    await addButton.click();
+    await expect(dialog).toHaveAccessibleName("Add runtime");
+    await expect(dialog.getByRole("radio").first()).toBeFocused();
+    await expect(dialog.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
+    await page.screenshot({ path: info.outputPath(`runtimes-add-dialog-${theme}-${width}.png`), animations: "disabled" });
+    // Arrow keys move through the tools (native radios).
+    await page.keyboard.press("ArrowDown");
+    await expect(dialog.getByRole("radio", { name: /^Codex/ })).toBeChecked();
+    await dialog.getByRole("radio", { name: /^OpenCode/ }).check();
+    await dialog.getByRole("button", { name: "Add OpenCode" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Could not add OpenCode");
+    await expect(dialog.getByRole("radio", { name: /^OpenCode/ })).toBeChecked();
+    await page.screenshot({ path: info.outputPath(`runtimes-add-error-${theme}-${width}.png`), animations: "disabled" });
+    await dialog.getByRole("button", { name: "Retry add OpenCode" }).click();
+    await expect(dialog).toHaveAccessibleName("Sign in to Opencode 1");
+    await expect(row("Opencode 1")).toContainText("waiting for its first login");
+    // Cancel at sign-in removes it; at the first stage nothing was written.
+    await dialog.getByRole("button", { name: "Cancel add" }).click();
+    await expect(row("Opencode 1")).toHaveCount(0);
+    await addButton.click();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(addButton).toBeFocused();
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+      "POST /api/runtimes",
+      "POST /api/runtimes",
+      "DELETE /api/runtimes/opencode-1?pending=1",
+    ]);
+  });
+}
+
+// Every harness the server lists is in the dialog (task 3015), and a
 // per-provider harness (OpenCode) adds and logs in with a provider's key;
 // Antigravity signs in with Google; Claude offers other providers.
 for (const width of [1440, 390]) {
@@ -261,59 +355,53 @@ for (const width of [1440, 390]) {
     const calls = await mockRuntimes(page);
     await page.goto("/?server=http://axe.test");
     await openView(page, "Settings");
-    const table = page.getByRole("region", { name: "Runtimes", exact: true });
-    const row = (name: string) => table.getByRole("row").filter({ hasText: name });
-    const adder = page.getByRole("group", { name: "Add runtime" });
-    const picker = adder.getByLabel("Tool to add");
-    await picker.click();
-    const options = page.locator('[role="listbox"] [role="option"]');
-    await expect(options).toHaveText(["Claude", "Codex", "Antigravity", "OpenCode", "Pi (installs the CLI)"]);
+    const { row, addButton, dialog } = settings(page);
+    await addButton.click();
+    await expect(dialog.getByRole("radiogroup", { name: "Tool" }).locator("label")).toHaveText([
+      /^Claude\s*CLI ready$/,
+      /^Codex\s*CLI ready$/,
+      /^Antigravity\s*CLI ready$/,
+      /^OpenCode\s*CLI ready$/,
+      /^Pi\s*Installs its CLI first$/,
+    ]);
     await page.screenshot({ path: info.outputPath(`runtimes-add-${width}.png`), fullPage: true, animations: "disabled" });
     await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
 
     // OpenCode: add, then its login is a provider pick, then that key's form.
-    await choose(picker, "opencode");
-    await adder.getByRole("button", { name: "Add OpenCode" }).click();
+    await addRuntime(page, "OpenCode");
     await expect(row("Opencode 1")).toContainText("waiting for its first login");
-    const panel = page.getByRole("region", { name: "Log in opencode-1" });
-    const providers = panel.getByRole("group", { name: "Provider" });
+    const providers = dialog.getByRole("group", { name: "Provider" });
     await expect(providers.getByRole("button")).toHaveText(["DeepSeek", "OpenRouter", "OpenAI", "Anthropic", "Google Gemini", "Other…"]);
-    await expect(panel.getByRole("group", { name: "Login method" })).toHaveCount(0);
-    await panel.screenshot({ path: info.outputPath(`runtimes-provider-${width}.png`) });
+    await expect(dialog.getByRole("group", { name: "Login method" })).toHaveCount(0);
+    await dialog.screenshot({ path: info.outputPath(`runtimes-provider-${width}.png`) });
     await providers.getByRole("button", { name: "OpenRouter" }).click();
-    await expect(panel).toContainText("Paste your OpenRouter API key in the form.");
-    await expect(panel.getByRole("link", { name: "openrouter.ai/keys" })).toHaveAttribute("href", "https://openrouter.ai/keys");
-    await panel.getByLabel("Sealed reply").fill(`sealed.v1.${FORM}.QUJDRA`);
-    await panel.getByRole("button", { name: "Send to node" }).click();
+    await expect(dialog).toContainText("Paste your OpenRouter API key in the form.");
+    await expect(dialog.getByRole("link", { name: "openrouter.ai/keys" })).toHaveAttribute("href", "https://openrouter.ai/keys");
+    await dialog.getByLabel("Sealed reply").fill(`sealed.v1.${FORM}.QUJDRA`);
+    await dialog.getByRole("button", { name: "Send to node" }).click();
+    await expect(dialog).toHaveCount(0);
     await expect(row("Opencode 1")).toContainText("working");
     // Working: one more provider.
     await row("Opencode 1").getByRole("button", { name: "Add provider" }).click();
-    await expect(page.getByRole("region", { name: "Log in opencode-1" }).getByRole("group", { name: "Provider" })).toBeVisible();
-    await page.getByRole("region", { name: "Log in opencode-1" }).getByRole("button", { name: "Close" }).click();
+    await expect(dialog.getByRole("group", { name: "Provider" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Done" }).click();
 
     // Antigravity: the Google sign-in link, then the code in the form.
-    await choose(picker, "antigravity");
-    await adder.getByRole("button", { name: "Add Antigravity" }).click();
-    const agy = page.getByRole("region", { name: "Log in antigravity-1" });
-    await agy.getByRole("button", { name: "Google sign-in" }).click();
-    await expect(agy.getByRole("link", { name: /accounts\.google\.com/ })).toBeVisible();
-    await expect(agy).toContainText("Then paste the code the page shows");
-    await agy.getByRole("button", { name: "Cancel" }).click();
+    await addRuntime(page, "Antigravity");
+    await dialog.getByRole("button", { name: "Google sign-in" }).click();
+    await expect(dialog.getByRole("link", { name: /accounts\.google\.com/ })).toBeVisible();
+    await expect(dialog).toContainText("Then paste the code the page shows");
+    await dialog.getByRole("button", { name: "Cancel add" }).click();
     await expect(row("Antigravity 1")).toHaveCount(0);
-
-    // Pi: its CLI is missing, so Add says it installs it.
-    await choose(picker, "pi");
-    await expect(adder.getByLabel("Tool to add")).toContainText("Pi (installs the CLI)");
-    await expect(adder.getByRole("button", { name: "Add Pi" })).toBeVisible();
 
     // Claude: its own methods, and other providers one step away.
     await row("Claude 1").getByRole("button", { name: "Re-login" }).click();
-    const claude = page.getByRole("region", { name: "Log in claude-1" });
-    await expect(claude.getByRole("group", { name: "Provider" })).toHaveCount(0);
-    await claude.getByRole("button", { name: "Other provider…" }).click();
-    await expect(claude.getByRole("group", { name: "Provider" }).getByRole("button")).toHaveText(["OpenRouter", "DeepSeek", "Other…"]);
-    await claude.getByRole("button", { name: "Other…" }).click();
-    await expect(claude).toContainText("Give the server's base URL and its API key in the form.");
+    await expect(dialog.getByRole("group", { name: "Provider" })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Other provider…" }).click();
+    await expect(dialog.getByRole("group", { name: "Provider" }).getByRole("button")).toHaveText(["OpenRouter", "DeepSeek", "Other…"]);
+    await dialog.getByRole("button", { name: "Other…" }).click();
+    await expect(dialog).toContainText("Give the server's base URL and its API key in the form.");
 
     expect(calls.map((c) => `${c.method} ${c.path} ${JSON.stringify(c.body)}`)).toEqual([
       'POST /api/runtimes {"harness":"opencode"}',
@@ -329,20 +417,32 @@ for (const width of [1440, 390]) {
   });
 }
 
-// An add abandoned by leaving the view (another page, or the New Bot
+// An add abandoned by leaving the view (Back, another page, or the New Bot
 // dialog closed) cancels it too: no runtime left waiting (task 3017).
 test("runtimes add abandoned by leaving the view", async ({ page }) => {
   await mockDesk(page);
   const calls = await mockRuntimes(page);
   await page.goto("/?server=http://axe.test");
   await openView(page, "Settings");
-  const adder = page.getByRole("group", { name: "Add runtime" });
-  await choose(adder.getByLabel("Tool to add"), "codex");
-  await adder.getByRole("button", { name: "Add Codex" }).click();
-  await expect(page.getByRole("region", { name: "Log in codex-2" })).toBeVisible();
-  await openView(page, "Tasks");
-  await expect(page.getByRole("region", { name: "Log in codex-2" })).toHaveCount(0);
+  await addRuntime(page, "Codex");
+  await expect(page.getByRole("dialog", { name: "Sign in to Codex 2" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect
     .poll(() => calls.map((c) => `${c.method} ${c.path}`))
     .toEqual(["POST /api/runtimes", "DELETE /api/runtimes/codex-2?pending=1"]);
+});
+
+// The runtimes a node without a registry runs on are its own: no Add and no
+// config keys (owner pref #5412).
+test("runtimes on a node without a registry", async ({ page }) => {
+  await mockDesk(page);
+  await page.route(/^http:\/\/axe\.test\/api\/runtimes$/, (route) =>
+    route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { managed: false, runtimes: [], harnesses: HARNESSES } }),
+  );
+  await page.goto("/settings?server=http://axe.test");
+  const { section, addButton } = settings(page);
+  await expect(section).toContainText("set up on the machine it runs on");
+  await expect(section).not.toContainText(/\[runtimes\]|\[agents/);
+  await expect(addButton).toHaveCount(0);
 });

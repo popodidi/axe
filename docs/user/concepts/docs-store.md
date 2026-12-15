@@ -5,7 +5,7 @@ description: "Versioned text documents on the server: skills, docs, memory, cond
 
 Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-node/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
 
-`axe doc set/show/list/log/diff/attach/detach/rm` (`doc.rs`) keeps versioned text
+`axe doc set/show/list/log/diff/attach/detach/rm/comment` (`doc.rs`) keeps versioned text
 documents on the server: skills, docs, memory, conduct and bundles. A doc is a
 path (`notes/plan.md`); a folder of docs is a path too, so a skill is a folder
 with `SKILL.md` and its files, and a bundle is any folder. Every change is a
@@ -62,6 +62,49 @@ Only a whole `blob:<sha256>` image source passes the sanitizer; HTML in a
 doc never becomes an element (`web/app/markdown.tsx`).
 Back the repository up with git (`git clone --mirror`); `axe backup` covers
 the database only.
+
+**Comments.** A doc's page takes comments (`doc_comment.rs`; store doc
+harvis/docs/decisions/axe-doc-comments.md). On a Markdown doc select text
+and press **Comment** for a comment on that text; any doc, Markdown or not,
+takes comments on the whole doc (an HTML doc takes no inline comments, so
+nothing is added to its sandboxed frame). Every comment is in one
+**Comments** pane: the threads by state (Open, Resolved, All), then the box
+for a comment on the whole doc. In a wide window it is the right rail's
+**Comments** tab (beside **Info**, the doc's details), next to the doc
+rather than over it; narrower (a phone), the **Comments** button in the
+page's top bar (beside the theme toggle, staying put as you scroll) opens
+it as a drawer. Posting leaves you where you are: the marked text and the
+count are the confirmation. Pressing **Comment** on a selection or clicking
+marked text switches the rail to that thread (on a phone, marked text opens
+the drawer). A comment keeps the version it was left on; on a newer version
+it is placed again: its quote found (even moved) stays
+where it is now; a quote gone while its section's heading is still there
+sits on that section, marked "original text changed"; a section gone makes
+it stale (the write marks it `stale`, shown as Outdated). An older page
+links each comment to its place in the latest version. General comments
+never go stale. Commenting is a doc write: whoever may write docs may add,
+reply, resolve and reopen, and each comment and reply records its author
+(`owner`, `bot:<name>`, `agent`). **Delete** (after a confirm) is its
+author's or the owner's: a comment goes with its whole thread, a reply
+alone; a thread someone else wrote in is the owner's to delete. From the
+CLI:
+`axe doc comment list <path>` (unresolved by default; `--state open|resolved|stale|all`,
+`--version`, `--json`), `axe doc comment show <id>`,
+`axe doc comment add <path> --body <text>` (the whole doc; `--quote <text>`
+for a quote, `--section <heading>` for a section; Markdown only),
+`axe doc comment reply <id> --body <text>` (or `--file`),
+`axe doc comment resolve <id> --note <text>`, `axe doc comment reopen <id>`
+and `axe doc comment rm <id>` (`--reply <reply id>` for one reply).
+**Ask a bot** hands the open comments to a bot as one wake in its
+background: on the page it opens a note prefilled with the doc and its open
+comments and a bot picker that always shows the bot it goes to; edit
+either, then send (the wake line reads `via axe_control_plane`). From the
+CLI, `axe doc comment ask <path> --bot <name>` (no default bot; `--note`
+adds words of your own) sends the same note (`via headless_cli`). Comments
+notify no one, so the bot puts the content in the doc, replies in each
+thread in one short line (done, resolved, "changed in section X") and sends
+acks, progress and results where you get notified (its Telegram chat, if
+paired; the "Runs and wakes" rules in `crates/axe-core/src/bot_protocol.md`).
 
 **Run context.** When the node builds a run workspace it collects the
 docs attached to the task's scopes: each repo, the owner, each label (in

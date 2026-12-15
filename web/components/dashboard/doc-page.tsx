@@ -22,6 +22,8 @@ import {
   type StoreDoc,
 } from "../../lib/store";
 import { Alert, cx, Skeleton, TocFold, TocRail, useHeadings, useScrollSpy } from "../ui";
+import { PaneResizer } from "./detail-resizer";
+import { DocComments, type RailTab } from "./doc-comments";
 import { DocFile, type HtmlToc } from "./doc-file";
 import {
   DocDiffView,
@@ -47,11 +49,14 @@ export function DocPage({
   path,
   view = {},
   href,
+  navSlot,
 }: {
   base: string;
   path: string;
   view?: DocView;
   href: DocHref;
+  // The page's top bar slot for the Comments button (app/d).
+  navSlot?: HTMLElement | null;
 }) {
   const session = useStoreSession(base);
   const [doc, setDoc] = useState<DocBody | null>(null);
@@ -59,6 +64,10 @@ export function DocPage({
   const [store, setStore] = useState<StoreFacts | null>(null);
   const [error, setError] = useState("");
   const [htmlToc, setHtmlToc] = useState<HtmlToc | null>(null);
+  // The metadata rail's Info | Comments switch: its tab, and the slot at the
+  // rail's top that DocComments renders the switch and its panel into.
+  const [railTab, setRailTab] = useState<RailTab>("info");
+  const [railSlot, setRailSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!session.read) return;
     let live = true;
@@ -110,11 +119,32 @@ export function DocPage({
   const markdown = !diff && files.some((f) =>
     isMarkdown(f.path || doc.path, f.content, single ? doc.content_type : undefined),
   );
+  const fileSections = files.map((f, i) => (
+        <section key={f.path} aria-label={f.path || doc.path} className={styles.file}>
+          {f.path && <h2 className={styles.fileName}>{f.path}</h2>}
+          <DocFile
+            path={f.path || doc.path}
+            content={f.content}
+            contentType={single ? doc.content_type : undefined}
+            onHtmlToc={single ? setHtmlToc : undefined}
+            markdown={(text) => (
+              <MarkdownFile
+                text={split ? split.body : text}
+                frontmatter={!split}
+                prefix={single ? "" : `f${i}-`}
+                base={base}
+              />
+            )}
+          />
+        </section>
+      ));
   // The rail's header: the file name, its folder above it.
   const cut = doc.path.lastIndexOf("/") + 1;
   const [dir, name] = [doc.path.slice(0, cut), doc.path.slice(cut)];
   return (
     <DocLayout
+      railTop={single && !diff ? <div ref={setRailSlot} className={styles.railSlot} /> : null}
+      railTab={single && !diff ? railTab : "info"}
       markdown={markdown}
       htmlToc={single && !diff ? htmlToc : null}
       bodyKey={`${doc.version}${diff ? ":diff" : ""}`}
@@ -201,25 +231,24 @@ export function DocPage({
       ) : (
         <>
       {old && <OldVersionNotice version={old} href={href} />}
-      {files.map((f, i) => (
-        <section key={f.path} aria-label={f.path || doc.path} className={styles.file}>
-          {f.path && <h2 className={styles.fileName}>{f.path}</h2>}
-          <DocFile
-            path={f.path || doc.path}
-            content={f.content}
-            contentType={single ? doc.content_type : undefined}
-            onHtmlToc={single ? setHtmlToc : undefined}
-            markdown={(text) => (
-              <MarkdownFile
-                text={split ? split.body : text}
-                frontmatter={!split}
-                prefix={single ? "" : `f${i}-`}
-                base={base}
-              />
-            )}
-          />
-        </section>
-      ))}
+      {single ? (
+        // A single doc takes comments (doc-comments.tsx): inline on
+        // Markdown, below it on any kind.
+        <DocComments
+          base={base}
+          path={doc.path}
+          version={doc.version}
+          markdown={markdown}
+          latestAuthor={versions?.[0]?.author}
+          pageUrl={typeof location === "undefined" ? "" : location.origin + location.pathname}
+          navSlot={navSlot}
+          rail={{ slot: railSlot, tab: railTab, onTab: setRailTab }}
+        >
+          {fileSections}
+        </DocComments>
+      ) : (
+        fileSections
+      )}
         </>
       )}
     </DocLayout>
@@ -288,12 +317,18 @@ const NO_ENTRIES: ReturnType<typeof tocEntries> = [];
 
 function DocLayout({
   meta,
+  railTop,
+  railTab,
   markdown,
   htmlToc,
   bodyKey,
   children,
 }: {
   meta: ReactNode;
+  // Above the metadata: a single doc's Info | Comments switch slot; with
+  // the side rails, the Comments tab hides the metadata (doc-page.module.css).
+  railTop: ReactNode;
+  railTab: RailTab;
   markdown: boolean;
   htmlToc: HtmlToc | null;
   bodyKey: string;
@@ -319,10 +354,12 @@ function DocLayout({
     <div className={cx(styles.layout, shown && styles.withToc)}>
       <TocRail {...toc} fixed className={styles.tocRail} />
       <TocFold {...toc} className={styles.tocFold} />
-      <aside className={styles.meta} aria-label="Doc metadata">
-        {meta}
+      <PaneResizer controls="doc-meta" label="Resize doc panel" pane="docMeta" quiet />
+      <aside id="doc-meta" className={styles.meta} aria-label="Doc metadata" data-rail-tab={railTab}>
+        {railTop}
+        <div className={styles.info}>{meta}</div>
       </aside>
-      <article ref={body} className={styles.body}>
+      <article ref={body} className={styles.body} data-pane-flex>
         {children}
       </article>
     </div>

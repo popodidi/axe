@@ -3,7 +3,7 @@
 // HTML in a sandboxed frame with a Source toggle, highlighted code with line
 // numbers, images, CSV/TSV tables, and plain text for anything else. A
 // renderer that throws falls back to the plain text, never a blank body.
-import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   codeLanguage,
   docKind,
@@ -196,8 +196,10 @@ export type HtmlToc = { entries: TocEntry[]; active: string; jump: (id: string) 
 // storage. The markup is also cleaned first: scripts, base and refresh tags
 // go, relative links and images (which have nothing to resolve against)
 // become inert, and links that do resolve open in a new tab. A CSP forbids
-// every script but, for a doc with contents, the page's own scroll spy
-// (FRAME_SPY), pinned by a nonce; only then does the sandbox allow scripts.
+// every script but the page's own, pinned by a nonce: the frame's height
+// report (FRAME_SIZE, so the frame fits a short doc with no dead space,
+// task 3500) and, for a doc with contents, the scroll spy (FRAME_SPY). The
+// doc's own scripts and handlers are removed before it renders.
 function HtmlDoc({
   path,
   html,
@@ -212,6 +214,23 @@ function HtmlDoc({
   const { doc, entries } = useMemo(() => prepareHtml(html, !!onToc), [html, onToc]);
   const [active, setActive] = useState("");
   const spy = view === "Rendered" && entries.length > 0;
+  // The frame takes its document's height, up to its CSS cap (a longer doc
+  // scrolls inside it, as the contents expect). Listening from layout, and
+  // asking again on load: WebKit can load a srcdoc frame before effects run.
+  useLayoutEffect(() => {
+    if (view !== "Rendered") return;
+    const listen = (e: MessageEvent) => {
+      const f = frame.current;
+      const d = e.data as { axeFrame?: string; height?: number } | null;
+      if (!f || e.source !== f.contentWindow || d?.axeFrame !== "height") return;
+      if (typeof d.height === "number" && d.height > 0) {
+        f.style.height = `${Math.ceil(d.height)}px`;
+        f.dataset.sized = "";
+      }
+    };
+    addEventListener("message", listen);
+    return () => removeEventListener("message", listen);
+  }, [view]);
   useEffect(() => {
     if (!spy) return;
     const ids = new Set(entries.map((e) => e.id));
@@ -253,10 +272,11 @@ function HtmlDoc({
         <iframe
           ref={frame}
           className={styles.frame}
-          sandbox={`${entries.length ? "allow-scripts " : ""}allow-popups allow-popups-to-escape-sandbox`}
+          sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
           referrerPolicy="no-referrer"
           srcDoc={doc}
           title={`Rendered ${path}`}
+          onLoad={(e) => e.currentTarget.contentWindow?.postMessage({ axeFrame: "measure" }, "*")}
         />
       ) : (
         <CodeFile path="source.html" text={html} />
@@ -294,6 +314,21 @@ const FRAME_SPY = `(() => {
     }
   });
   spy();
+})();`;
+
+// The frame's height report: its document's height (the root's box, not
+// the frame's viewport) on load, whenever it changes, and when the page
+// asks.
+const FRAME_SIZE = `(() => {
+  const root = document.documentElement;
+  const post = () =>
+    parent.postMessage({ axeFrame: "height", height: Math.ceil(root.getBoundingClientRect().height) }, "*");
+  new ResizeObserver(post).observe(root);
+  addEventListener("load", post);
+  addEventListener("message", (e) => {
+    if (e.source === parent && e.data && e.data.axeFrame === "measure") post();
+  });
+  post();
 })();`;
 
 const CSP =
@@ -351,15 +386,13 @@ export function prepareHtml(html: string, toc: boolean): { doc: string; entries:
   const target = d.createElement("base");
   target.target = "_blank";
   head.prepend(meta, target);
-  if (entries.length) {
-    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
-      b.toString(16).padStart(2, "0"),
-    ).join("");
-    meta.content = `${CSP}; script-src 'nonce-${nonce}'`;
-    const script = d.createElement("script");
-    script.setAttribute("nonce", nonce);
-    script.textContent = FRAME_SPY;
-    d.body.append(script);
-  } else meta.content = CSP;
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  meta.content = `${CSP}; script-src 'nonce-${nonce}'`;
+  const script = d.createElement("script");
+  script.setAttribute("nonce", nonce);
+  script.textContent = entries.length ? `${FRAME_SIZE}\n${FRAME_SPY}` : FRAME_SIZE;
+  d.body.append(script);
   return { doc: "<!doctype html>" + d.documentElement.outerHTML, entries };
 }

@@ -31,7 +31,7 @@ use crate::node_bind;
 pub(super) enum Cred {
     /// No auth to pass: `--no-auth` (`[server] no_auth`).
     Open,
-    /// The boot ops token: `login_link.create` only.
+    /// The boot ops token: the `ops` principal's bindings ([`ops_ctx`]).
     Ops,
     /// A `tokens` row (an API key or a run token). `enforce` is false on an
     /// open server, where it only attributes the caller.
@@ -526,20 +526,25 @@ fn wake_bot(conn: &rusqlite::Connection, id: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
+/// The boot ops token's context: the `ops` principal's bindings, with no
+/// role override, so a permission bound to `ops` (`axe iam grant ops --perm
+/// node.manage`) applies. Its seeded binding is `roles/ops.login_minter`, so
+/// with no other binding it mints login links and nothing else.
+fn ops_ctx() -> iam::Ctx {
+    iam::Ctx {
+        principal: iam::OPS.into(),
+        role_override: None,
+        task: None,
+    }
+}
+
 /// The bearer half of the sign-in gate: the request's own credential and
 /// the route it calls.
 pub(super) fn bearer_gate(st: &State, req: &Request) -> Gate {
     match &req.auth(st).cred {
         Cred::Open => Gate::Ok,
         Cred::Token { enforce: false, .. } => Gate::Ok,
-        Cred::Ops => {
-            let ctx = iam::Ctx {
-                principal: iam::OPS.into(),
-                role_override: Some(iam::ROLE_OPS.into()),
-                task: None,
-            };
-            permits(st, &ctx, &req.method, &req.path)
-        }
+        Cred::Ops => permits(st, &ops_ctx(), &req.method, &req.path),
         Cred::Token { t, enforce: true } => permits(st, &t.ctx(), &req.method, &req.path),
         Cred::None => Gate::Unauthorized,
     }
@@ -1602,11 +1607,7 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
 fn caller(st: &State, req: &Request) -> iam::Ctx {
     match &req.auth(st).cred {
         Cred::Token { t, .. } => t.ctx(),
-        Cred::Ops => iam::Ctx {
-            principal: iam::OPS.into(),
-            role_override: Some(iam::ROLE_OPS.into()),
-            task: None,
-        },
+        Cred::Ops => ops_ctx(),
         Cred::None => match super::session_token(st, req) {
             Some(t) => t.ctx(),
             None => iam::Ctx {

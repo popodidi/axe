@@ -6,10 +6,11 @@
 // shows whole, with metadata and contents rails, and scrolls with the window
 // (components/dashboard/doc-page.tsx). The Axe OS wordmark at the top left
 // goes to the portal; the theme toggle is the portal's
-// (components/ui/theme-toggle.tsx), on the same saved choice. `?version=<v>`
-// opens an older version; `?diff=1` (optional `&from=`, `&to=`) shows the
-// changes between two (components/dashboard/doc-history.tsx).
-import { Suspense } from "react";
+// (components/ui/theme-toggle.tsx), on the same saved choice; a single
+// doc's Comments button sits beside it (doc-comments.tsx, `navSlot`).
+// `?version=<v>` opens an older version; `?diff=1` (optional `&from=`,
+// `&to=`) shows the changes between two (components/dashboard/doc-history.tsx).
+import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { DocPage } from "../../components/dashboard/doc-page";
 import type { DocView } from "../../components/dashboard/doc-history";
@@ -19,6 +20,8 @@ import { Alert, Skeleton, ThemeToggle, Wordmark } from "../../components/ui";
 
 function DocRoute() {
   const p = useSearchParams();
+  // The top bar's slot for the doc's Comments button.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   const path = typeof location === "undefined" ? "" : docPathFromUrl(location.pathname);
   const server = p.get("server");
   const base = (server || (typeof location === "undefined" ? "" : location.origin)).replace(
@@ -47,15 +50,23 @@ function DocRoute() {
   const home = server ? `/?${new URLSearchParams({ server })}` : "/";
   return (
     <main className={styles.page} data-doc-page>
-      {/* The wordmark back to the portal at the top left; the portal's
-          day/night toggle at the top right. */}
-      <div className={styles.bar}>
+      {/* The wordmark back to the portal at the top left; the doc's
+          Comments button and the portal's day/night toggle at the top
+          right. */}
+      <div className={styles.bar} data-doc-bar>
         <a href={home} className={styles.home} aria-label="Axe OS home">
           <Wordmark />
         </a>
-        <ThemeToggle />
+        <div className={styles.barEnd}>
+          <span ref={setSlot} className={styles.slot} />
+          <ThemeToggle />
+        </div>
       </div>
-      {path ? <DocPage base={base} path={path} view={view} href={href} /> : <Alert>No doc path given.</Alert>}
+      {path ? (
+        <DocPage base={base} path={path} view={view} href={href} navSlot={slot} />
+      ) : (
+        <Alert>No doc path given.</Alert>
+      )}
     </main>
   );
 }

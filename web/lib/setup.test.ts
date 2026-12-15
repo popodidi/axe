@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { goalReady, goals, runtimeMissing, runtimeWaitAction, runtimeWaitText, settingsHintShown, type Setup } from "./setup";
+import {
+  checklistSteps,
+  nextStep,
+  runtimeMissing,
+  runtimeWaitAction,
+  runtimeWaitText,
+  settingsHintShown,
+  stepDetail,
+  unlocksText,
+  type Setup,
+} from "./setup";
 
 const fresh: Setup = {
   steps: [
@@ -10,26 +20,46 @@ const fresh: Setup = {
   ],
   dismissed: [],
 };
-const goal = (id: string) => goals.find((g) => g.id === id)!;
-
 describe("progressive setup", () => {
-  it("lists the four goals by what the owner came for", () => {
-    expect(goals.map((g) => g.id)).toEqual(["docs", "tasks", "agent", "service"]);
+  it("lists each step once, the bot before the runtime", () => {
+    expect(checklistSteps(fresh).map((s) => s.id)).toEqual(["node", "bot", "runtime", "channel"]);
+    const owners: Setup = { ...fresh, steps: [...fresh.steps, { id: "owners", state: "attention", detail: "2 open work items no bot owns; give each an active bot: axe task set 4 --owner bot:<name>; axe task set 5 --owner bot:<name>" }] };
+    expect(checklistSteps(owners).map((s) => s.id)).toEqual(["node", "bot", "runtime", "channel", "owners"]);
   });
 
-  it("marks goals ready from the steps they need", () => {
-    expect(goalReady(fresh, goal("docs"))).toBe(true);
-    // Work is owned by a bot: every goal that makes work needs one first.
-    expect(goals.filter((g) => g.steps.length).every((g) => g.steps[0] === "bot")).toBe(true);
-    expect(goalReady(fresh, goal("service"))).toBe(false);
-    expect(goalReady(fresh, goal("tasks"))).toBe(false);
-    const withBot: Setup = {
-      ...fresh,
-      steps: fresh.steps.map((s) => (s.id === "runtime" || s.id === "bot" ? { ...s, state: "done" } : s)),
-    };
-    expect(goalReady(withBot, goal("tasks"))).toBe(true);
-    // Telegram is optional for an agent that works on its own.
-    expect(goalReady(withBot, goal("agent"))).toBe(true);
+  it("picks one next step: attention first, then the first to do", () => {
+    expect(nextStep(fresh)?.id).toBe("bot");
+    const broke: Setup = { ...fresh, steps: fresh.steps.map((s) => (s.id === "runtime" ? { ...s, state: "attention" } : s)) };
+    expect(nextStep(broke)?.id).toBe("runtime");
+    const done: Setup = { ...fresh, steps: fresh.steps.map((s) => ({ ...s, state: "done" as const })) };
+    expect(nextStep(done)).toBeNull();
+  });
+
+  it("says each step in a few words, with no CLI hint (owner pref #5412)", () => {
+    const text = (s: Setup["steps"][number]) => stepDetail(s);
+    for (const s of [
+      ...fresh.steps,
+      { id: "node" as const, state: "todo" as const, detail: "no node has connected: run `axe node`" },
+      { id: "owners" as const, state: "attention" as const, detail: "1 open work item no bot owns; give each an active bot: axe task set 4 --owner bot:<name>" },
+    ])
+      expect(text(s)).not.toMatch(/`|\baxe [a-z]+ |--|\[/);
+    expect(text({ id: "node", state: "done", detail: "node online" })).toBe("");
+    expect(text({ id: "bot", state: "done", detail: "cos, axe-os, tn-cos" })).toBe("3 bots");
+    expect(text({ id: "runtime", state: "done", detail: "claude-1 ready" })).toBe("1 runtime ready");
+    expect(text({ id: "channel", state: "done", detail: "cos (@cos_bot), ops (@ops_bot)" })).toBe("2 bots connected");
+    expect(text({ id: "channel", state: "todo", detail: "connect Telegram to a bot (optional)" })).toBe("Optional");
+    expect(text({ id: "channel", state: "blocked", needs: ["bot"] })).toBe("After create a bot");
+    expect(text({ id: "runtime", state: "attention", detail: "claude-1 needs login" })).toBe("Claude 1 needs login");
+    expect(text({ id: "owners", state: "attention", detail: "2 open work items no bot owns; give each: x" })).toBe(
+      "2 open work items have no bot owner",
+    );
+  });
+
+  it("captions what a step unlocks", () => {
+    expect(unlocksText({ id: "runtime", state: "todo", unlocks: ["run tasks", "routines", "bots"] })).toBe(
+      "Unlocks run tasks, routines and bots",
+    );
+    expect(unlocksText({ id: "node", state: "done" })).toBeNull();
   });
 
   it("says why work waits for a runtime, and the one action", () => {

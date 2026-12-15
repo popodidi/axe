@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type RefObject } from "react";
 import {
   addChoices,
   display,
@@ -13,13 +13,15 @@ import {
   type WebLogin,
   type QuotaBar,
 } from "../../lib/runtimes";
+import { StatusPill } from "@axe-os/ui";
 import { getJson } from "../../lib/store";
-import { portalWrite } from "../../lib/portal-write";
+import { errorText, portalWrite } from "../../lib/portal-write";
 import { age } from "../../lib/node";
 import {
   Alert,
   AlertDialog,
   Button,
+  Dialog,
   EmptyState,
   Panel,
   PanelHead,
@@ -66,26 +68,32 @@ function useRuntimes(base: string) {
  */
 type Login = { runtime: RuntimeReport; started?: WebLogin; busy?: boolean; via?: RuntimeLogin; others?: boolean };
 
-function LoginPanel({
+/**
+ * A login's steps (the Add runtime dialog's second stage, a row's Log in,
+ * and the New Bot dialog's inline panel): the methods or providers, then
+ * the sign-in link and code or the sealed form and its reply. A reply that
+ * is not the form's sealed reply is marked invalid beside the box; a server
+ * error stays in an alert so the owner can fix it and send again.
+ */
+function LoginBody({
   base,
   login,
-  pending,
   onStart,
-  onClose,
   onDone,
+  onSending,
 }: {
   base: string;
   login: Login;
-  /** Still waiting for its first login: closing cancels the add. */
-  pending: boolean;
   onStart: (m: RuntimeLogin) => void;
-  onClose: () => void;
   onDone: (note: string) => void;
+  onSending?: (sending: boolean) => void;
 }) {
   const [reply, setReply] = useState("");
+  const [invalid, setInvalid] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [others, setOthers] = useState(!!login.others);
+  const id = useId();
   const r = login.runtime;
   const s = login.started;
   const form = s?.form;
@@ -95,14 +103,19 @@ function LoginPanel({
   // (Claude) they are one more choice that replaces its own login.
   const perProvider = methods.length === 0;
   const provider = providers.find((p) => p.id === login.via?.provider);
+  const busy = (on: boolean) => {
+    setSending(on);
+    onSending?.(on);
+  };
   const send = async () => {
     if (!form) return;
     const sealed = sealedFor(reply, form.form);
     if (!sealed) {
-      setError(`Paste the whole reply the form page made: it starts with sealed.v1.${form.form.slice(0, 8)}…`);
+      setInvalid(`Paste the whole reply the form page made: it starts with sealed.v1.${form.form.slice(0, 8)}…`);
       return;
     }
-    setSending(true);
+    busy(true);
+    setInvalid(null);
     setError(null);
     try {
       const v = await write<{ state: string; error?: string | null }>(
@@ -112,36 +125,26 @@ function LoginPanel({
         { sealed },
       );
       if (v.error) setError(v.error);
-      else onDone(`Sent to the node (${v.state}). ${r.name} is checked next; its state updates here.`);
+      else onDone(`Sent to the node (${v.state}). ${display(r.name)} is checked next; its state updates here.`);
     } catch (e) {
       setError(String(e));
     } finally {
-      setSending(false);
+      busy(false);
     }
   };
   return (
-    <Panel aria-label={`Log in ${r.name}`} className={styles.login}>
-      <PanelHead label={`Log in ${r.name}`}>
-        <Button variant="ghost" onClick={onClose}>
-          {pending ? "Cancel" : "Close"}
-        </Button>
-      </PanelHead>
-      {pending && (
-        <p className={styles.muted}>
-          {display(r.name)} is added once this login passes. Cancel removes it.
-        </p>
-      )}
+    <div className={styles.steps}>
       {!s ? (
-        <div className={styles.steps}>
+        <>
           {methods.length > 0 && (
             <div className={styles.methods} role="group" aria-label="Login method">
               {methods.map((m) => (
-                <Button key={m.method} disabled={login.busy} onClick={() => onStart(m)}>
+                <Button key={m.method} size="md" disabled={login.busy} onClick={() => onStart(m)}>
                   {methodLabel(m)}
                 </Button>
               ))}
               {providers.length > 0 && !others && (
-                <Button variant="ghost" onClick={() => setOthers(true)}>
+                <Button variant="ghost" size="md" onClick={() => setOthers(true)}>
                   Other provider…
                 </Button>
               )}
@@ -158,6 +161,7 @@ function LoginPanel({
                 {providers.map((p) => (
                   <Button
                     key={p.id}
+                    size="md"
                     disabled={login.busy}
                     onClick={() => onStart({ method: "api_key", label: "API key", provider: p.id })}
                   >
@@ -167,9 +171,10 @@ function LoginPanel({
               </div>
             </>
           )}
-        </div>
+          {login.busy && <p className={styles.muted} role="status">Starting the login on the node…</p>}
+        </>
       ) : (
-        <div className={styles.steps}>
+        <>
           {provider && (
             <p>
               {provider.custom
@@ -227,11 +232,22 @@ function LoginPanel({
                   autoComplete="off"
                   placeholder={`sealed.v1.${form.form.slice(0, 8)}…`}
                   value={reply}
-                  onChange={(e) => setReply(e.target.value)}
+                  aria-invalid={invalid ? true : undefined}
+                  aria-describedby={invalid ? `${id}-invalid` : undefined}
+                  data-login-focus=""
+                  onChange={(e) => {
+                    setReply(e.target.value);
+                    setInvalid(null);
+                  }}
                 />
               </label>
+              {invalid && (
+                <p id={`${id}-invalid`} className={styles.invalid} role="alert">
+                  {invalid}
+                </p>
+              )}
               <div>
-                <Button variant="primary" disabled={sending || !reply.trim()} onClick={send}>
+                <Button variant="primary" size="md" busy={sending} disabled={!reply.trim()} onClick={send}>
                   Send to node
                 </Button>
               </div>
@@ -240,30 +256,90 @@ function LoginPanel({
           {!form && s.device && (
             <p className={styles.muted}>The runtime turns ok here once the sign-in completes.</p>
           )}
-        </div>
+        </>
       )}
       {error && <Alert>{error}</Alert>}
+    </div>
+  );
+}
+
+/** The inline login panel (the New Bot dialog's runtime step). */
+function LoginPanel({
+  base,
+  login,
+  pending,
+  onStart,
+  onClose,
+  onDone,
+}: {
+  base: string;
+  login: Login;
+  /** Still waiting for its first login: closing cancels the add. */
+  pending: boolean;
+  onStart: (m: RuntimeLogin) => void;
+  onClose: () => void;
+  onDone: (note: string) => void;
+}) {
+  const r = login.runtime;
+  return (
+    <Panel aria-label={`Log in ${r.name}`} className={styles.login}>
+      <PanelHead label={`Log in ${r.name}`}>
+        <Button variant="ghost" onClick={onClose}>
+          {pending ? "Cancel" : "Close"}
+        </Button>
+      </PanelHead>
+      {pending && (
+        <p className={styles.muted}>
+          {display(r.name)} is added once this login passes. Cancel removes it.
+        </p>
+      )}
+      <LoginBody base={base} login={login} onStart={onStart} onDone={onDone} />
     </Panel>
   );
 }
+
+/** A runtime's state as the shared state pill (Quiet: working neutral-done,
+ * waiting pending, broken in danger). */
+function pillState(r: RuntimeReport, state: string): string {
+  if (r.pending) return "pending";
+  if (state.startsWith("working")) return state === "working" ? "done" : "blocked";
+  if (r.state === "installing") return "in_progress";
+  if (r.never_logged_in) return "waiting";
+  return "escalated";
+}
+
+/** The Add runtime dialog's stage: pick a tool, then sign in to the runtime. */
+type Stage = { stage: "pick" } | { stage: "login"; name: string };
+
+/** What the Runtimes section offers to its page: open the Add runtime dialog
+ * (Get started's runtime step); false when this node adds none here. */
+export type RuntimesControls = { add: () => boolean };
 
 /**
  * The node's runtimes and their management (design §3.3, task 2993): add a
  * runtime of any harness the server lists (task 3015), install its CLI, log
  * in or re-login (a method, or a provider's API key; a sealed form
  * encrypted to the node's key, or a device sign-in link), check,
- * retry and remove, without Telegram. Each action is a portal write.
- * `inline`: the same actions without the view's header, as a step inside
- * another surface (the New Bot dialog, progressive setup, task 2996).
+ * retry and remove, without Telegram. Each action is a portal write, the
+ * same set as before (owner pref #5412).
+ *
+ * In Settings (task 3495, store doc axe-settings-ux.md §5): one section with
+ * an Add runtime button that opens a dialog (pick the tool, then sign in);
+ * a row's Log in opens the same dialog at its sign-in. On a phone the table
+ * is a list of cards. `inline`: the add control, the login panel and the
+ * table without the section's header (the New Bot dialog's runtime step,
+ * task 2996), already inside a dialog.
  */
 export function Runtimes({
   base,
   inline = false,
+  controls,
 }: {
   base: string;
   /** Only the add control and the table (the New bot form); otherwise the
    * Runtimes section of Settings (task 3031). */
   inline?: boolean;
+  controls?: RefObject<RuntimesControls | null>;
 }) {
   const { state, reload } = useRuntimes(base);
   // Outcomes go to the app-wide toast stack (errors assertively).
@@ -280,6 +356,18 @@ export function Runtimes({
   const [removing, setRemoving] = useState<string | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [added, setAdded] = useState<string | null>(null);
+  // The Add runtime dialog (Settings only).
+  const [stage, setStage] = useState<Stage | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [harness, setHarness] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const returnTo = useRef<HTMLElement | null>(null);
+  const firstChoice = useRef<HTMLInputElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const v = state?.data;
   const rows = v ? managedRows(v) : [];
   const act = async (key: string, run: () => Promise<string>) => {
@@ -294,9 +382,11 @@ export function Runtimes({
     }
   };
   const choices = v ? addChoices(v) : [];
-  const [harness, setHarness] = useState("");
-  const pick = choices.find((c) => c.value === harness) ?? choices[0];
-  const add = (harness: string) =>
+  const canAdd = !!v?.managed && choices.length > 0;
+  // Inline (New Bot): the tool picker and Add, as before.
+  const [inlinePick, setInlinePick] = useState("");
+  const pick = choices.find((c) => c.value === inlinePick) ?? choices[0];
+  const addInline = (harness: string) =>
     act(`add:${harness}`, async () => {
       const r = await write<{ runtime: string }>(base, "POST", "/api/runtimes", { harness });
       setAdded(r.runtime);
@@ -317,10 +407,45 @@ export function Runtimes({
       setNote({ text: String(e), error: true });
     }
   };
-  const openLogin = (r: RuntimeReport) => {
+  const openDialog = (s: Stage, from: HTMLElement | null) => {
+    opener.current = from;
+    setStage(s);
+    setDialogOpen(true);
+  };
+  const openLogin = (r: RuntimeReport, from: HTMLElement | null) => {
     const methods = r.logins ?? [];
+    if (!inline) openDialog({ stage: "login", name: r.name }, from);
     if (methods.length === 1 && !(r.login_providers ?? []).length) void startLogin(r, methods[0]);
     else setLogin({ runtime: r });
+  };
+  const openAdd = (from: HTMLElement | null) => {
+    setHarness("");
+    setAddError(null);
+    setLogin(null);
+    openDialog({ stage: "pick" }, from);
+  };
+  useImperativeHandle(controls, () => ({
+    add: () => {
+      if (!canAdd) return false;
+      openAdd(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      return true;
+    },
+  }));
+  const chosen = choices.find((c) => c.value === harness);
+  const addChosen = async () => {
+    if (!chosen) return;
+    setAdding(true);
+    setAddError(null);
+    try {
+      const r = await write<{ runtime: string }>(base, "POST", "/api/runtimes", { harness: chosen.value });
+      setAdded(r.runtime);
+      setStage({ stage: "login", name: r.runtime });
+      reload();
+    } catch (e) {
+      setAddError(errorText(e));
+    } finally {
+      setAdding(false);
+    }
   };
   // A runtime just added opens its login (the choice of method or
   // provider) once the node reports it: derived state, set while rendering.
@@ -329,24 +454,29 @@ export function Runtimes({
     setAdded(null);
     if (fresh.actions.login && !login) setLogin({ runtime: fresh.report });
   }
-  // An add the owner abandons leaves no runtime (task 3017): the login
-  // panel of a runtime still waiting for its first login cancels the add
-  // when closed. The server keeps a runtime whose login passed meanwhile.
+  // The dialog's runtime as the node reports it now.
+  const staged = stage?.stage === "login" ? rows.find((x) => x.report.name === stage.name) : undefined;
+  // An add the owner abandons leaves no runtime (task 3017): the login of a
+  // runtime still waiting for its first login cancels the add when closed.
+  // The server keeps a runtime whose login passed meanwhile.
+  const loginName = login?.runtime.name ?? (stage?.stage === "login" ? stage.name : null);
+  const loginReport = loginName ? rows.find((x) => x.report.name === loginName)?.report : undefined;
   const loginPending =
-    !!login && !!(rows.find((x) => x.report.name === login.runtime.name)?.report ?? login.runtime).pending;
+    !!loginName && (loginReport ? !!loginReport.pending : (login?.runtime.pending ?? stage?.stage === "login"));
   const cancelAdd = (name: string) =>
     act(`cancel:${name}`, async () => {
       await write(base, "DELETE", `/api/runtimes/${name}?pending=1`);
       return `Cancelled: ${display(name)} was not added.`;
     });
-  // The same when the panel goes away with its surface (the New Bot dialog
+  // The same when the login goes away with its surface (the New Bot dialog
   // closed, another view opened) before a login was sent. A device login
   // with no form may still finish on its own: the node removes that one if
   // it does not.
   const abandoned = useRef<string | null>(null);
   useEffect(() => {
     const deviceOnly = !!login?.started?.device && !login?.started?.form;
-    abandoned.current = loginPending && !deviceOnly ? login!.runtime.name : null;
+    const open = inline ? !!login : dialogOpen;
+    abandoned.current = open && loginPending && !deviceOnly ? loginName : null;
   });
   useEffect(
     () => () => {
@@ -361,6 +491,25 @@ export function Runtimes({
     },
     [base],
   );
+  // Stage 2: focus the first sign-in choice (or the reply box once the form
+  // opens), not the dialog's close button.
+  const focusKey = `${stage?.stage}:${login?.runtime.name ?? ""}:${!!login?.started}:${!!staged}`;
+  // After a frame: the dialog's focus manager moves focus to the popup when
+  // the focused Add button goes away, and must not undo this.
+  useEffect(() => {
+    if (!dialogOpen || stage?.stage !== "login") return;
+    const f = requestAnimationFrame(() => {
+      const el = body.current?.querySelector<HTMLElement>("[data-login-focus], button:not([disabled])");
+      if (el && !el.contains(document.activeElement)) el.focus();
+    });
+    return () => cancelAnimationFrame(f);
+  }, [focusKey, dialogOpen, stage?.stage]);
+  const closeDialog = () => {
+    const back = opener.current?.isConnected ? opener.current : addButton.current;
+    returnTo.current = back;
+    setDialogOpen(false);
+    if (stage?.stage === "login" && loginPending && loginName) void cancelAdd(loginName);
+  };
   const meta = !v
     ? undefined
     : v.stale
@@ -368,180 +517,309 @@ export function Runtimes({
         ? "no node report yet"
         : `reported ${age(v.report_age_seconds)} ago`
       : "live";
-  // One add control: the harnesses the server adds, then Add.
-  const addButtons = v?.managed && pick && (
-    <div className={styles.toolbar} role="group" aria-label="Add runtime">
-      <Select ariaLabel="Tool to add" value={pick.value} options={choices} onChange={setHarness} />
-      <Button disabled={!!busy} onClick={() => add(pick.value)}>
-        Add {pick.display}
-      </Button>
-    </div>
-  );
-  return (
-    <div className={inline ? undefined : stats.desk}>
-      {inline ? addButtons : (
-      <Panel aria-label="Runtimes scope" className={stats.header}>
-        <div className={stats.titleRow}>
-          <div>
-            <h2 id="settings-runtimes" tabIndex={-1}>
-              Runtimes
-            </h2>
-            <p className={stats.lede}>
-              The logins the node runs tasks and bots on. Secrets go through a sealed form encrypted to the node&apos;s
-              key
-              {v?.key?.fingerprint ? (
-                <>
-                  {" "}
-                  (<code>{v.key.fingerprint}</code>)
-                </>
-              ) : null}
-              ; the server never sees them.
-            </p>
-          </div>
-        </div>
-        {addButtons}
-      </Panel>
-      )}
-      {login && (
-        <LoginPanel
-          key={`${login.runtime.name}:${login.started?.form?.form ?? login.started?.device?.url ?? ""}`}
-          base={base}
-          login={login}
-          pending={loginPending}
-          onStart={(m) => startLogin(login.runtime, m)}
-          onClose={() => {
-            setLogin(null);
-            if (loginPending) void cancelAdd(login.runtime.name);
-          }}
-          onDone={(text) => {
-            setLogin(null);
-            setNote({ text });
-            reload();
-          }}
-        />
-      )}
-      <Panel aria-label="Runtimes">
-        <PanelHead label="Runtimes" meta={meta} />
-        {state?.error && !v ? (
-          <Alert>Could not load runtimes: {state.error}</Alert>
-        ) : !v ? (
-          <Skeleton label="Loading runtimes…" lines={2} />
-        ) : v.managed === false ? (
-          <EmptyState>
-            This node has no runtime registry ([runtimes] dir), so its runtimes are its [agents.*] entries.
-          </EmptyState>
-        ) : rows.length === 0 ? (
-          <EmptyState>No runtime yet. Add one to run tasks and bots.</EmptyState>
-        ) : (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Runtime</Th>
-                <Th>Tool</Th>
-                <Th>State</Th>
-                <Th>Quota</Th>
-                <Th>Last error</Th>
-                <Th numeric>Running</Th>
-                <Th>Actions</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(({ report: r, ...row }) => (
-                <tr key={r.name} data-runtime={r.name}>
-                  <Td primary>{row.name}</Td>
-                  <Td>{row.tool}</Td>
-                  <Td>{row.attention ? <strong>{row.state}</strong> : row.state}</Td>
-                  <Td className={styles.quota}>
-                    <QuotaCell bar={row.bar} name={row.name} />
-                  </Td>
-                  <Td className={styles.error}>{row.error ?? "–"}</Td>
-                  <Td numeric>{row.running}</Td>
-                  <Td>
-                      <span className={styles.actions}>
-                        {row.actions.install && (
-                          <Button
-                            disabled={!!busy}
-                            onClick={() =>
-                              act(`install:${r.name}`, async () => {
-                                await write(base, "POST", `/api/runtimes/${r.name}/install`);
-                                return `Installing the ${row.tool} CLI on the node; ${r.name} updates here.`;
-                              })
-                            }
-                          >
-                            Install CLI
-                          </Button>
-                        )}
-                        {row.actions.login && (
-                          <Button disabled={!!busy || login?.busy} onClick={() => openLogin(r)}>
-                            {row.actions.login}
-                          </Button>
-                        )}
-                        {row.actions.check && (
-                          <Button
-                            disabled={!!busy}
-                            onClick={() =>
-                              act(`check:${r.name}`, async () => {
-                                await write(base, "POST", `/api/runtimes/${r.name}/check`);
-                                return `Checking ${r.name}'s login now.`;
-                              })
-                            }
-                          >
-                            Check
-                          </Button>
-                        )}
-                        {row.actions.retry && (
-                          <Button
-                            disabled={!!busy}
-                            onClick={() =>
-                              act(`retry:${r.name}`, async () => {
-                                const x = await write<{ note: string; woken: number[] }>(
-                                  base,
-                                  "POST",
-                                  `/api/runtimes/${r.name}/retry`,
-                                );
-                                return `${x.note}${x.woken.length ? `; woke ${x.woken.length} held task(s)` : ""}.`;
-                              })
-                            }
-                          >
-                            Retry
-                          </Button>
-                        )}
-                        {row.actions.remove && (
-                          <Button variant="ghost" disabled={!!busy} onClick={() => {
-                              setRemoving(r.name);
-                              setRemoveOpen(true);
-                            }}>
-                            Remove…
-                          </Button>
-                        )}
-                      </span>
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Panel>
-      <AlertDialog
-        open={removeOpen}
-        onOpenChange={setRemoveOpen}
-        title={`Remove ${removing ? display(removing) : ""}?`}
-        description="Deletes its stored credentials on the node; a session that ran on it starts fresh elsewhere. The node refuses while it has live runs."
-        cancelLabel="Keep"
-        confirmLabel={`Remove ${removing ? display(removing) : ""}`}
-        onConfirm={async () => {
-          const name = removing!;
-          if (login?.runtime.name === name) setLogin(null);
-          try {
-            const x = await write<{ note: string }>(base, "DELETE", `/api/runtimes/${name}`);
-            const why = x.note ? ` ${x.note[0].toUpperCase()}${x.note.slice(1)}.` : "";
-            setNote({ text: `Removed ${name}.${why}` });
-          } finally {
-            reload();
+  const showError = rows.some((x) => x.error);
+  const rowActions = (r: RuntimeReport, row: (typeof rows)[number]) => (
+    <span className={styles.actions}>
+      {row.actions.install && (
+        <Button
+          disabled={!!busy}
+          onClick={() =>
+            act(`install:${r.name}`, async () => {
+              await write(base, "POST", `/api/runtimes/${r.name}/install`);
+              return `Installing the ${row.tool} CLI on the node; ${display(r.name)} updates here.`;
+            })
           }
+        >
+          Install CLI
+        </Button>
+      )}
+      {row.actions.login && (
+        <Button disabled={!!busy || login?.busy} onClick={(e) => openLogin(r, e.currentTarget)}>
+          {row.actions.login}
+        </Button>
+      )}
+      {row.actions.check && (
+        <Button
+          disabled={!!busy}
+          onClick={() =>
+            act(`check:${r.name}`, async () => {
+              await write(base, "POST", `/api/runtimes/${r.name}/check`);
+              return `Checking ${display(r.name)}'s login now.`;
+            })
+          }
+        >
+          Check
+        </Button>
+      )}
+      {row.actions.retry && (
+        <Button
+          disabled={!!busy}
+          onClick={() =>
+            act(`retry:${r.name}`, async () => {
+              const x = await write<{ note: string; woken: number[] }>(base, "POST", `/api/runtimes/${r.name}/retry`);
+              return `${x.note}${x.woken.length ? `; woke ${x.woken.length} held task(s)` : ""}.`;
+            })
+          }
+        >
+          Retry
+        </Button>
+      )}
+      {row.actions.remove && (
+        <Button
+          variant="ghost"
+          disabled={!!busy}
+          onClick={() => {
+            setRemoving(r.name);
+            setRemoveOpen(true);
+          }}
+        >
+          Remove…
+        </Button>
+      )}
+    </span>
+  );
+  const removeDialog = (
+    <AlertDialog
+      open={removeOpen}
+      onOpenChange={setRemoveOpen}
+      title={`Remove ${removing ? display(removing) : ""}?`}
+      description="Deletes its stored credentials on the node; a session that ran on it starts fresh elsewhere. The node refuses while it has live runs."
+      cancelLabel="Keep"
+      confirmLabel={`Remove ${removing ? display(removing) : ""}`}
+      onConfirm={async () => {
+        const name = removing!;
+        if (login?.runtime.name === name) setLogin(null);
+        try {
+          const x = await write<{ note: string }>(base, "DELETE", `/api/runtimes/${name}`);
+          const why = x.note ? ` ${x.note[0].toUpperCase()}${x.note.slice(1)}.` : "";
+          setNote({ text: `Removed ${name}.${why}` });
+        } finally {
+          reload();
+        }
+      }}
+    />
+  );
+  const list = state?.error && !v ? (
+    <Alert>Could not load runtimes: {state.error}</Alert>
+  ) : !v ? (
+    <Skeleton label="Loading runtimes…" lines={2} />
+  ) : v.managed === false ? (
+    <EmptyState>
+      This node&apos;s runtimes are set up on the machine it runs on, so they are listed and changed there, not here.
+    </EmptyState>
+  ) : rows.length === 0 ? (
+    <EmptyState>No runtime yet. Add one to run tasks and bots.</EmptyState>
+  ) : (
+    <>
+      <div className={styles.table}>
+        <Table>
+          <thead>
+            <tr>
+              <Th>Runtime</Th>
+              <Th>Tool</Th>
+              <Th>State</Th>
+              <Th>Quota</Th>
+              {showError && <Th>Last error</Th>}
+              <Th numeric>Running</Th>
+              <Th>Actions</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ report: r, ...row }) => (
+              <tr key={r.name} data-runtime={r.name}>
+                <Td primary>{row.name}</Td>
+                <Td>{row.tool}</Td>
+                <Td>
+                  <StatusPill state={pillState(r, row.state)}>{row.state}</StatusPill>
+                </Td>
+                <Td className={styles.quota}>
+                  <QuotaCell bar={row.bar} name={row.name} />
+                </Td>
+                {showError && <Td className={styles.error}>{row.error ?? "–"}</Td>}
+                <Td numeric>{row.running}</Td>
+                <Td>{rowActions(r, { report: r, ...row })}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </div>
+      <ul className={styles.cards} aria-label="Runtime cards">
+        {rows.map(({ report: r, ...row }) => (
+          <li key={r.name} className={styles.card} data-runtime={r.name}>
+            <div className={styles.cardHead}>
+              <span className={styles.cardName}>{row.name}</span>
+              <StatusPill state={pillState(r, row.state)}>{row.state}</StatusPill>
+            </div>
+            <span className={styles.cardMeta}>
+              {row.tool} · {row.running} running
+            </span>
+            {row.bar && <QuotaCell bar={row.bar} name={row.name} />}
+            {row.error && <span className={styles.error}>{row.error}</span>}
+            {rowActions(r, { report: r, ...row })}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+  if (inline) {
+    return (
+      <div className={stats.desk}>
+        {canAdd && pick && (
+          <div className={styles.toolbar} role="group" aria-label="Add runtime">
+            <Select ariaLabel="Tool to add" value={pick.value} options={choices} onChange={setInlinePick} />
+            <Button disabled={!!busy} onClick={() => addInline(pick.value)}>
+              Add {pick.display}
+            </Button>
+          </div>
+        )}
+        {login && (
+          <LoginPanel
+            key={`${login.runtime.name}:${login.started?.form?.form ?? login.started?.device?.url ?? ""}`}
+            base={base}
+            login={login}
+            pending={loginPending}
+            onStart={(m) => startLogin(login.runtime, m)}
+            onClose={() => {
+              setLogin(null);
+              if (loginPending) void cancelAdd(login.runtime.name);
+            }}
+            onDone={(text) => {
+              setLogin(null);
+              setNote({ text });
+              reload();
+            }}
+          />
+        )}
+        <Panel aria-label="Runtimes">
+          <PanelHead label="Runtimes" meta={meta} />
+          {list}
+        </Panel>
+        {removeDialog}
+      </div>
+    );
+  }
+  const dialogTitle =
+    stage?.stage === "login" ? `Sign in to ${display(stage.name)}` : "Add runtime";
+  const dialogDescription =
+    stage?.stage === "login"
+      ? loginPending
+        ? `${display(stage.name)} is added once this sign-in passes. Cancel add removes it.`
+        : "Its secrets go through a sealed form encrypted to the node's key; the server never sees them."
+      : "Pick the tool the node runs tasks and bots with. You sign in to it next.";
+  return (
+    <section aria-label="Runtimes" className={styles.section}>
+      <div className={styles.head}>
+        <div>
+          <h2 id="settings-runtimes" tabIndex={-1} className={styles.title}>
+            Runtimes
+          </h2>
+          <p className={styles.lede}>
+            The logins the node runs tasks and bots on. Secrets go through a sealed form encrypted to the node&apos;s
+            key
+            {v?.key?.fingerprint ? (
+              <>
+                {" "}
+                (<code>{v.key.fingerprint}</code>)
+              </>
+            ) : null}
+            ; the server never sees them.
+          </p>
+        </div>
+        <div className={styles.headActions}>
+          {meta && <span className={styles.meta}>{meta}</span>}
+          {canAdd && (
+            <Button ref={addButton} variant="primary" onClick={(e) => openAdd(e.currentTarget)}>
+              Add runtime
+            </Button>
+          )}
+        </div>
+      </div>
+      {list}
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(next) => (next ? setDialogOpen(true) : closeDialog())}
+        title={dialogTitle}
+        description={dialogDescription}
+        busy={adding || sending || !!login?.busy}
+        initialFocus={stage?.stage === "pick" ? firstChoice : undefined}
+        finalFocus={returnTo}
+        onClosed={() => {
+          setStage(null);
+          setLogin(null);
+          setAddError(null);
         }}
-      />
-    </div>
+        footer={
+          stage?.stage === "pick" ? (
+            <>
+              <Button size="md" disabled={adding} onClick={closeDialog}>
+                Cancel
+              </Button>
+              <Button size="md" variant="primary" busy={adding} disabled={!chosen} onClick={addChosen}>
+                {chosen ? `${addError ? "Retry add" : "Add"} ${chosen.display}` : "Add"}
+              </Button>
+            </>
+          ) : stage?.stage === "login" ? (
+            <Button size="md" disabled={sending || !!login?.busy} onClick={closeDialog}>
+              {loginPending ? "Cancel add" : "Done"}
+            </Button>
+          ) : undefined
+        }
+      >
+        <div ref={body} className={styles.dialogBody}>
+          {stage?.stage === "pick" ? (
+            <>
+              <div className={styles.choices} role="radiogroup" aria-label="Tool">
+                {choices.map((c, i) => {
+                  const missing = !!v?.not_installed?.includes(c.value);
+                  return (
+                    <label key={c.value} className={styles.choice} data-checked={harness === c.value || undefined}>
+                      <input
+                        ref={i === 0 ? firstChoice : undefined}
+                        type="radio"
+                        name="runtime-tool"
+                        value={c.value}
+                        checked={harness === c.value}
+                        disabled={adding}
+                        onChange={() => {
+                          setHarness(c.value);
+                          setAddError(null);
+                        }}
+                      />
+                      <span className={styles.choiceName}>{c.display}</span>
+                      <span className={styles.choiceNote}>{missing ? "Installs its CLI first" : "CLI ready"}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              {addError && (
+                <Alert>
+                  Could not add {chosen?.display ?? "the runtime"}: {addError}
+                </Alert>
+              )}
+            </>
+          ) : stage?.stage === "login" ? (
+            !login || login.runtime.name !== stage.name ? (
+              <Skeleton label={`Getting ${display(stage.name)} ready on the node…`} lines={2} />
+            ) : (
+              <LoginBody
+                key={`${login.runtime.name}:${login.started?.form?.form ?? login.started?.device?.url ?? ""}`}
+                base={base}
+                login={login}
+                onStart={(m) => startLogin(login.runtime, m)}
+                onSending={setSending}
+                onDone={(text) => {
+                  returnTo.current = opener.current?.isConnected ? opener.current : addButton.current;
+                  setDialogOpen(false);
+                  setNote({ text });
+                  reload();
+                }}
+              />
+            )
+          ) : null}
+        </div>
+      </Dialog>
+      {removeDialog}
+    </section>
   );
 }
 

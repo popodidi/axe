@@ -40,9 +40,9 @@ node](split-server-and-node.md).
 ## 3. Open the portal
 
 Open http://127.0.0.1:8790. On a fresh install a quiet line above the view
-points to **Settings**, whose **Get started** checklist asks what you want
-axe for and lists only the steps that goal needs, with live checkmarks.
-Nothing is required in order ([What to set up next](../guides/progressive-setup.md)).
+points to **Settings**, whose **Get started** checklist lists the setup
+steps with live progress and one next step, each with what it unlocks.
+The table below says which goal needs which. Nothing is required in order ([What to set up next](../guides/progressive-setup.md)).
 
 | Goal | Needs | Section |
 |---|---|---|
@@ -84,8 +84,8 @@ axe task add --owner bot:cos --label demo --title "Write hello.md with one line 
 
 A runtime is a coding-agent CLI and its login, kept in the node's registry
 (`~/.config/axe/runtimes`). Until you add one, tasks wait. In the portal:
-**Settings** → **Runtimes** → pick the tool (Claude, Codex, Antigravity, OpenCode or Pi)
-→ **Add** → its login; or from the terminal, `axe runtimes add
+**Settings** → **Add runtime** → pick the tool (Claude, Codex, Antigravity, OpenCode or Pi)
+→ **Add** → sign in; or from the terminal, `axe runtimes add
 claude-code`. The node installs a missing CLI first. Once the login passes,
 the waiting task starts in its own session, in its own folder
 (`~/workspace/.runs/task-<id>`). Follow it on its task page, or:

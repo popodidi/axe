@@ -11,9 +11,15 @@ cookie that makes reads for 30 days, except Telegram message content, asks
 and forms, which stay token-only (`private_read`); it also reads the store
 (blobs, docs) and service logs (`store_read`). Its only writes are the owner's
 control-plane writes in `portal_write` (board presses, runtime management,
-bots and their channels, the owner reset, and the setup dismissals
-`POST /api/setup/dismissals` and `DELETE /api/setup/dismissals/<id>`), from
+bots and their channels, the owner reset, the setup dismissals
+`POST /api/setup/dismissals` and `DELETE /api/setup/dismissals/<id>`, and from
+a doc page its comments, `POST /api/docs/comments` and
+`/api/docs/comments/<id>/reply`, `/resolve`, `/reopen`, `/rm`, and Ask a bot's
+`POST /api/bots/<name>/wakes`), from
 the server's own pages (`Origin` must match), recorded as the owner.
+A wake body may name its `client`, the interface it came from as on a chat
+message (`axe_control_plane` from the portal's Ask a bot, `headless_cli`
+from `axe doc comment ask`); the bot's wake line shows `via <client>`.
 `GET /api/setup` is the progressive-setup checklist
 ([What to set up next](../guides/progressive-setup.md)). A browser gets one from `axe web login-link` (a one-time code,
 `crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), an owner API key
@@ -32,8 +38,11 @@ login links and each agent run's own token. `axe token list`, `axe token
 revoke <id>` and `GET/POST/DELETE /api/tokens` manage them (the owner only;
 a new key's secret is in the reply once). The one secret outside the
 database is the boot ops token: the file at `$AXE_OPS_TOKEN_FILE`, else
-`ops.token` (0600) beside the database, made on the first start. It can only
-mint login links (`POST /api/login-links`) and gets 403 everywhere else.
+`ops.token` (0600) beside the database, made on the first start. It holds
+the `ops` principal's bindings: by default only `roles/ops.login_minter`, so
+it mints login links (`POST /api/login-links`) and gets 403 everywhere else;
+a permission the owner binds to `ops` (`axe iam grant ops --perm
+node.manage`) applies to it as well.
 There is no instance token: the server ignores `AXE_TOKEN_FILE` (it warns
 when it is set). On a fresh server the owner's first credential comes from
 the ops token: `AXE_TOKEN_FILE=<ops.token> axe web login-link` prints a
@@ -233,8 +242,9 @@ or `removed`); every change needs `node.manage` (the owner's; 403 for a bot
 or a node), reading it is `stats.read` (`nodes_api.rs` in
 `crates/axe-server/src/server`, `node_bind.rs`). An orchestrator that
 enrolls nodes gets `node.manage` alone, not `iam.admin`:
-`axe iam grant ops --perm node.manage` lets the ops credential add, drain,
-re-key, reconcile and remove nodes and nothing else of IAM:
+`axe iam grant ops --perm node.manage` lets the ops credential (the boot ops
+token, or an API key of principal `ops`) add, drain, re-key, reconcile and
+remove nodes and nothing else of IAM:
 
 | Command | API | What it does |
 |---|---|---|

@@ -112,6 +112,22 @@ check, retry, remove; store doc
 the Bots view creates bots and a bot's Settings tab edits its basics and
 manages its Telegram channel, and Settings resets the owner (§3.4.1,
 §3.4.8, task 2995).
+The doc page (`/d/<path>`) takes comments (store doc
+`harvis/docs/decisions/axe-doc-comments.md`, option A, rev 2.2). With the
+side rails the metadata rail switches between **Info** and **Comments N**
+(threads by state, then the composer for a comment on the whole doc); the
+doc keeps its width. Narrower, a quiet **Comments N** button in the page's
+sticky top bar, beside the theme toggle, opens the same pane as a non-modal
+drawer (full width on a phone). Nothing sits below the doc. Markdown prose takes a selection **Comment** pill and a small
+composer at the selection. Posting never opens the drawer (the highlight and
+the count confirm it); **Delete** (author or owner) asks first (task 3500).
+**Ask a bot** opens a prefilled note and a bot picker that always shows
+the target; sending is one background wake `via axe_control_plane`
+(`web/components/dashboard/doc-comments.tsx`, `web/lib/doc-comments.ts`).
+The bot answers there in one short line per thread and reports on the
+owner's notified channel (task 3519).
+An HTML doc's frame gets nothing added but the page's nonce-pinned height
+report (it fits a short doc): its comments are doc-level ones.
 Progressive setup (§3.6, task 2996) adds no wizard: see
 [What to set up next](../user/guides/progressive-setup.md).
 The browser keeps no token: a read session may make only the control-plane

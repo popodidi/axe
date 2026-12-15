@@ -1,0 +1,27 @@
+/* Settings (task 3495, store doc axe-settings-ux.md): Quiet sections on the
+   canvas, grouped by space with a hairline between them; no cards. */
+.page {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.section {
+  display: grid;
+  gap: var(--space-snug);
+  min-width: 0;
+  padding-top: var(--space-3);
+  border-top: var(--border-subtle);
+}
+
+/* The first section follows the page header with space only. */
+.page > :nth-child(2) {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.title {
+  font-size: var(--text-h2);
+  line-height: var(--lh-h2);
+  font-weight: var(--weight-semibold);
+}

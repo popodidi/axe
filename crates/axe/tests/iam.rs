@@ -1,7 +1,7 @@
 //! Identity and access end to end (store doc
 //! harvis/docs/decisions/axe-chat-channel.md §3, phase P1, task 3275): a real
 //! server, node and CLI. A run's own token: its actor, no node routes, dead
-//! after the run. The boot ops token: login links only. Role-scoped login
+//! after the run. The boot ops token: login links and what is bound to `ops`. Role-scoped login
 //! links and their sessions, API keys and their revocation, no instance
 //! token and no self-declared actor (step 9 of
 //! harvis/docs/decisions/axe-principal-isolation.md, task 3322), and
@@ -233,6 +233,74 @@ fn the_ops_token_only_mints_login_links() {
         )
         .unwrap();
     assert_eq!(by_ops, 2);
+}
+
+/// A permission bound to `ops` applies to the boot ops token (task 3490):
+/// with `axe iam grant ops --perm node.manage` it enrolls and removes a node
+/// (an orchestrator such as axe-cloud's provisioner needs nothing else),
+/// and every permission not bound to it stays 403: data, IAM, backups.
+#[test]
+fn the_ops_token_uses_permissions_bound_to_ops() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let ops = std::fs::read_to_string(dir.path().join("ops.token"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let enroll = || call(&srv, "POST", "/api/nodes", &ops, Some(json!({"name": "a"})));
+    let (s, v) = enroll();
+    assert_eq!(s, 403, "{v}");
+    assert_eq!(v["missing_perm"], "node.manage", "{v}");
+    srv.ok(&[
+        "iam",
+        "grant",
+        "ops",
+        "--perm",
+        "node.manage",
+        "--why",
+        "orchestrator",
+    ]);
+    let (s, v) = enroll();
+    assert_eq!(s, 201, "{v}");
+    let (s, v) = call(
+        &srv,
+        "DELETE",
+        "/api/nodes/a",
+        &ops,
+        Some(json!({"force": true})),
+    );
+    assert!((200..300).contains(&s), "{s} {v}");
+    // Unbound permissions stay refused.
+    for (m, p, body) in [
+        ("GET", "/api/tasks", None),
+        ("POST", "/api/tasks", Some(json!({}))),
+        ("GET", "/api/tokens", None),
+        ("POST", "/api/tokens", Some(json!({"principal": "owner"}))),
+        (
+            "POST",
+            "/api/iam/bindings",
+            Some(json!({"principal": "ops", "perm": "iam.admin", "resource": "*"})),
+        ),
+        ("POST", "/api/backup", Some(json!({}))),
+    ] {
+        let (status, v) = call(&srv, m, p, &ops, body);
+        assert_eq!(status, 403, "{m} {p}: {v}");
+    }
+    // Login links still work; without the binding node.manage is gone again.
+    assert_eq!(
+        call(&srv, "POST", "/api/login-links", &ops, Some(json!({}))).0,
+        201
+    );
+    srv.ok(&[
+        "iam",
+        "revoke",
+        "ops",
+        "--perm",
+        "node.manage",
+        "--why",
+        "done",
+    ]);
+    assert_eq!(enroll().0, 403);
 }
 
 /// A login link may carry a narrower role: its session gets only that

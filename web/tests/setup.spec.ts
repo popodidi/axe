@@ -3,7 +3,8 @@ import { mockDesk } from "./fixtures";
 import { openView } from "./nav";
 
 // Progressive setup (design §3.6, task 2996): the get-started checklist in
-// Settings (goals with live checkmarks; task 3031), the dashboard's quiet hint
+// Settings (task 3031; option A since task 3495: each step once, progress,
+// one next step, one line when done), the dashboard's quiet hint
 // to it on first onboarding only, and the prompts at the point of use (a pending task waiting for a runtime, a
 // routine with no runtime). Synthetic fixtures only.
 type Step = { id: string; state: string; needs?: string[]; unlocks?: string[]; detail?: string };
@@ -13,13 +14,16 @@ async function mockSetup(page: Page) {
     runtime: { id: "runtime", state: "todo", unlocks: ["run tasks", "routines", "bots"], detail: "connect Claude or Codex" } as Step,
     dismissed: [] as string[],
     done: false,
+    botDone: false,
     calls: [] as { method: string; path: string; body: unknown }[],
   };
   const steps = (): Step[] => st.done ? ["node", "runtime", "bot", "channel"].map((id) => ({ id, state: "done", detail: id === "channel" ? "tn-cos (@tn_cos_bot), axe-os (@axe_os_bot), rake-quant (@rake_quant_bot)" : undefined })) : [
     { id: "node", state: "done", detail: "node online" },
     st.runtime,
-    { id: "bot", state: "todo", unlocks: ["tasks, routines and services (each owned by a bot)", "agent that works on its own"], detail: "create the first bot: `axe bot add cos` (cos, chief of staff, is the suggested name)" },
-    { id: "channel", state: "blocked", needs: ["bot"], unlocks: ["chat from Telegram"] },
+    st.botDone ? { id: "bot", state: "done", detail: "cos" } : { id: "bot", state: "todo", unlocks: ["tasks, routines and services (each owned by a bot)", "agent that works on its own"], detail: "create the first bot: `axe bot add cos` (cos, chief of staff, is the suggested name)" },
+    st.botDone
+      ? { id: "channel", state: "todo", unlocks: ["chat from Telegram"], detail: "connect Telegram to a bot (optional)" }
+      : { id: "channel", state: "blocked", needs: ["bot"], unlocks: ["chat from Telegram"] },
   ];
   const cors = {
     "Access-Control-Allow-Origin": "*",
@@ -58,18 +62,32 @@ test("the checklist is in Settings, and the hint shows on a fresh install until 
   await hint(page).getByRole("button", { name: "Settings" }).click();
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=start$/);
   await expect(page.getByRole("heading", { name: "Get started", level: 2 })).toBeFocused();
-  // The checklist: each goal lists only the steps it needs.
+  // The checklist (task 3495, option A): each step once, the bot before
+  // the runtime, a progress bar and one next step with what it unlocks.
   const panel = page.getByRole("region", { name: "Get started" });
-  await expect(panel.locator("[data-goal=docs]")).toContainText("Nothing to set up.");
-  await expect(panel.locator("[data-goal=docs]")).toHaveAttribute("data-ready", "true");
-  await expect(panel.locator("[data-goal=tasks]")).toHaveAttribute("data-ready", "false");
-  await expect(panel.locator("[data-goal=tasks] [data-step=runtime]")).toContainText("Connect a runtime: to do");
-  // Work is owned by a bot: the bot step comes first and needs nothing.
-  await expect(panel.locator("[data-goal=tasks] [data-step]").first()).toHaveAttribute("data-step", "bot");
-  await expect(panel.locator("[data-goal=agent] [data-step=bot]")).toContainText("Create a bot (cos suggested): to do");
-  await expect(panel.locator("[data-goal=service] [data-step=bot]")).toContainText("axe bot add cos");
-  await expect(panel.locator("[data-goal=agent] [data-step=channel]")).toHaveAttribute("data-state", "blocked");
-  await expect(panel.locator("[data-goal=service] [data-step=node]")).toContainText("Node online: done");
+  await expect(panel.locator("[data-step]")).toHaveCount(4);
+  expect(await panel.locator("[data-step]").evaluateAll((l) => l.map((e) => e.getAttribute("data-step")))).toEqual([
+    "node",
+    "bot",
+    "runtime",
+    "channel",
+  ]);
+  await expect(panel.getByTestId("setup-count")).toHaveText("1 of 4 done");
+  await expect(panel.getByRole("progressbar", { name: "Setup progress" })).toHaveAttribute("aria-valuenow", "1");
+  const next = panel.locator("[data-next]");
+  await expect(next).toHaveCount(1);
+  await expect(next).toHaveAttribute("data-step", "bot");
+  await expect(next).toContainText("Next step");
+  await expect(next).toContainText("Unlocks tasks, routines and services (each owned by a bot) and agent that works on its own");
+  await expect(next.getByRole("button", { name: "Create a bot" })).toBeVisible();
+  await expect(panel.locator("[data-step=runtime]")).toContainText("Connect a runtime");
+  await expect(panel.locator("[data-step=runtime]")).toContainText("Connect Claude or Codex");
+  await expect(panel.locator("[data-step=channel]")).toHaveAttribute("data-state", "blocked");
+  await expect(panel.locator("[data-step=channel]")).toContainText("After create a bot");
+  await expect(panel.locator("[data-step=node]")).toHaveAttribute("data-state", "done");
+  // No CLI hint (owner pref #5412): the server's `axe bot add cos` is the terminal's.
+  await expect(panel).not.toContainText("axe ");
+  await expect(panel).toContainText("Suggested first bot: cos");
   await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Owner", level: 2 })).toBeVisible();
   await page.screenshot({ path: info.outputPath("settings.png"), fullPage: true });
@@ -83,14 +101,43 @@ test("the checklist is in Settings, and the hint shows on a fresh install until 
   await page.reload();
   await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
   await expect(hint(page)).toHaveCount(0);
-  // A step's link goes to where it is set up: the runtime, in Settings.
+  // The runtime step opens the Add runtime dialog; with no runtime list
+  // from this node it goes to the Runtimes section instead.
   await openView(page, "Settings");
-  await panel.locator("[data-goal=tasks] [data-step=runtime]").getByRole("button", { name: "Set up" }).click();
+  await panel.locator("[data-step=runtime]").getByRole("button", { name: "Set up" }).click();
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
   await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
-  // A goal's link goes to where it starts.
-  await panel.locator("[data-goal=docs]").getByRole("button", { name: "Open the store" }).click();
-  await expect(page).toHaveURL(/\/store(\?|$)/);
+  // The next step's action goes to where it is done.
+  await next.getByRole("button", { name: "Create a bot" }).click();
+  await expect(page).toHaveURL(/\/bots(\?|$)/);
+});
+
+test("the runtime step as the next step opens the Add runtime dialog", async ({ page }) => {
+  const st = await mockSetup(page);
+  st.botDone = true;
+  st.dismissed = ["start_panel"];
+  await page.route(/^http:\/\/axe\.test\/api\/runtimes$/, (route) =>
+    route.fulfill({
+      headers: { "Access-Control-Allow-Origin": "*" },
+      json: { managed: true, stale: false, report_age_seconds: 3, runtimes: [], harnesses: [{ harness: "claude-code", display: "Claude" }, { harness: "codex", display: "Codex" }] },
+    }),
+  );
+  await page.goto("/settings?server=http://axe.test");
+  const panel = page.getByRole("region", { name: "Get started" });
+  await expect(panel.getByTestId("setup-count")).toHaveText("2 of 4 done");
+  const next = panel.locator("[data-next]");
+  await expect(next).toHaveAttribute("data-step", "runtime");
+  await expect(next).toContainText("Unlocks run tasks, routines and bots");
+  await expect(panel.locator("[data-step=channel]")).toContainText("Optional");
+  const cta = next.getByRole("button", { name: "Add runtime" });
+  await cta.click();
+  const dialog = page.locator('[role="dialog"][data-axe-layer]');
+  await expect(dialog).toHaveAccessibleName("Add runtime");
+  await expect(dialog.getByRole("radio", { name: /^Claude/ })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(cta).toBeFocused();
+  expect(st.calls).toEqual([]);
 });
 
 test("hiding the hint ends it", async ({ page }) => {
@@ -110,8 +157,19 @@ test("a finished checklist never shows the hint", async ({ page }) => {
   await page.goto("/tasks?server=http://axe.test");
   await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
   await expect(page.getByRole("note", { name: "Getting started" })).toHaveCount(0);
+  // Done: one line, the details one press away (task 3495).
   await openView(page, "Settings");
-  await expect(page.getByRole("region", { name: "Get started" }).locator("[data-goal=tasks]")).toHaveAttribute("data-ready", "true");
+  const panel = page.getByRole("region", { name: "Get started" });
+  await expect(panel.getByTestId("setup-count")).toHaveText("All 4 steps ready");
+  await expect(panel.locator("[data-step]")).toHaveCount(0);
+  const toggle = panel.getByRole("button", { name: "Show details" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(panel.locator("[data-step]")).toHaveCount(4);
+  await expect(panel.locator("[data-step=channel]")).toContainText("3 bots connected");
+  await expect(panel.getByRole("button", { name: "Hide details" })).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.getByRole("button", { name: "Hide details" })).toBeFocused();
+  await expect(panel).not.toContainText("@tn_cos_bot");
 });
 
 test("old Runtimes links and g u land on Settings' Runtimes section", async ({ page }) => {
@@ -159,14 +217,16 @@ for (const width of [1440, 390]) {
     await expect(hint(page)).toBeVisible();
     await page.screenshot({ path: info.outputPath(`hint-${width}.png`) });
     await page.goto("/settings?server=http://axe.test");
-    await expect(page.getByRole("region", { name: "Get started" }).locator("[data-goal=tasks]")).toBeVisible();
-    await expect(page.getByRole("region", { name: "Runtimes", exact: true }).getByRole("row").filter({ hasText: "Claude 1" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Get started" }).locator("[data-next]")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Runtimes", exact: true }).locator("[data-runtime]:visible").filter({ hasText: "Claude 1" })).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`settings-onboarding-${width}.png`), fullPage: true });
     // A step's mark stays on its text's first line at every width, long
     // details too (every step done).
     st.done = true;
     await page.getByRole("button", { name: "Refresh now" }).click();
-    await expect(page.getByRole("region", { name: "Get started" }).locator("[data-goal=agent] [data-step=channel]")).toContainText("rake-quant");
-    const line = page.getByRole("region", { name: "Get started" }).locator("[data-goal=agent] [data-step=channel]");
+    await page.getByRole("region", { name: "Get started" }).getByRole("button", { name: "Show details" }).click();
+    const line = page.getByRole("region", { name: "Get started" }).locator("[data-step=channel]");
+    await expect(line).toContainText("3 bots connected");
     const [mark, text] = await Promise.all([line.locator("span").nth(0).boundingBox(), line.locator("span").nth(1).boundingBox()]);
     expect(Math.abs(mark!.y - text!.y)).toBeLessThan(4);
     // Nothing overflows the page sideways.

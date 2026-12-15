@@ -624,8 +624,9 @@ test("a stored HTML doc renders sandboxed and cannot reach the app", async ({ pa
   await page.goto("/d/research/report.html?server=http://axe.test");
   const frame = page.locator("iframe[title='Rendered research/report.html']");
   await expect(frame).toBeVisible();
+  // Scripts run only under the CSP nonce of the page's own height report:
+  // an opaque origin, and the doc's own script and handlers never run.
   const sandbox = (await frame.getAttribute("sandbox"))!.split(/\s+/);
-  expect(sandbox).not.toContain("allow-scripts");
   expect(sandbox).not.toContain("allow-same-origin");
   const inner = page.frameLocator("iframe[title='Rendered research/report.html']");
   await expect(inner.getByRole("heading", { name: "HTML report" })).toBeVisible();
@@ -1250,7 +1251,6 @@ test("an HTML doc with its own contents or few headings gets none", async ({ pag
     const frame = page.locator(`iframe[title='Rendered ${path}']`);
     await expect(frame).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Contents" })).toHaveCount(0);
-    expect(await frame.getAttribute("sandbox")).not.toContain("allow-scripts");
   }
 });
 

@@ -1,5 +1,9 @@
-/* Runtimes view: Add buttons, the runtime table with its row actions, and
-   the login panel (method, sign-in link, sealed form and its reply). */
+@value bp-phone from "@axe-os/ui/styles/breakpoints.module.css";
+
+/* Runtimes section of Settings: its header with Add runtime, the runtime
+   table (cards on a phone) with its row actions, the Add runtime dialog
+   (tool choice, then the login: method, sign-in link, sealed form and its
+   reply), and the New Bot dialog's inline add and login panel. */
 .toolbar,
 .methods,
 .actions {
@@ -72,4 +76,154 @@
 .quota {
   min-width: 10rem;
   width: 14rem;
+}
+
+/* The section (task 3495): no card, a heading row with the live meta and
+   Add runtime at its end. */
+.section {
+  display: grid;
+  gap: var(--space-snug);
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+}
+
+.title {
+  font-size: var(--text-h2);
+  line-height: var(--lh-h2);
+  font-weight: var(--weight-semibold);
+}
+
+.lede {
+  margin-top: var(--space-half);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.headActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-snug);
+}
+
+.meta {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+/* Add runtime dialog. */
+.dialogBody {
+  display: grid;
+  gap: var(--space-snug);
+  min-width: 0;
+}
+
+.choices {
+  display: grid;
+  gap: var(--space-half);
+}
+
+/* A tool as a radio card: the native radio keeps arrow keys and focus. */
+.choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-snug);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+.choice:hover {
+  background: var(--row-hover-bg);
+}
+
+.choice[data-checked] {
+  background: var(--row-selected-bg);
+  border: var(--border-control);
+}
+
+.choice input {
+  margin: 0;
+  accent-color: var(--text-primary);
+}
+
+.choiceName {
+  font-weight: var(--weight-medium);
+}
+
+.choiceNote {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.invalid {
+  margin: 0;
+  color: var(--status-danger);
+}
+
+.reply textarea[aria-invalid="true"] {
+  border-color: var(--status-danger);
+}
+
+/* Phone (task 3495): cards instead of the table, so the quota and every
+   action stay in reach. */
+.cards {
+  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-snug) 0;
+  border-top: var(--border-subtle);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  min-width: 0;
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+}
+
+.cardName {
+  font-weight: var(--weight-semibold);
+}
+
+.cardMeta {
+  color: var(--text-secondary);
+}
+
+@media bp-phone {
+  .table {
+    display: none;
+  }
+
+  .cards {
+    display: grid;
+  }
+
+  .card .actions > button {
+    min-height: var(--control-height-touch);
+  }
 }

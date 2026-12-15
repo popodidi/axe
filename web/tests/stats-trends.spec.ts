@@ -31,7 +31,8 @@ test("trend charts follow range, scope and split, with readable groups", async (
   }
   await expect(trend(page, titles[0])).toContainText("Runs (mean)");
   await expect(trend(page, titles[2])).toContainText("Elapsed (log scale)");
-  await expect(trend(page, titles[2])).toContainText("log scale from 1 min");
+  await expect(trend(page, titles[2])).toContainText("log scale");
+  await expect(trend(page, titles[2])).not.toContainText("from 1 min");
   // Duration ticks use the compact form of the existing charts.
   await expect(trend(page, titles[3]).locator("svg text", { hasText: /^10m$/ })).toHaveCount(1);
   await section.screenshot({ path: test.info().outputPath("trends-default.png") });
@@ -178,3 +179,27 @@ for (const width of [1440, 390])
         path: test.info().outputPath(`trends-${width}-${theme}.png`),
       });
     });
+for (const width of [1440, 390])
+  test(`sub-minute runtimes autoscale the log axis ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1400 });
+    await statsTrendsFixture(page, { subMinute: true });
+    await page.goto(base + "&days=30");
+    const f = trend(page, titles[3]);
+    await f.scrollIntoViewIfNeeded();
+    const ticks = await f.locator("svg[role=group] > g > text").allTextContents();
+    // The floor drops below one minute to the data; the ceiling follows it.
+    expect(ticks).toContain("10s");
+    expect(ticks.at(-1)).not.toMatch(/h|d/);
+    // Means spread across the plot instead of pinning at the floor.
+    const ys = await f
+      .locator("circle")
+      .evaluateAll((cs) => cs.map((c) => Math.round(Number(c.getAttribute("cy")))));
+    expect(new Set(ys).size).toBeGreaterThan(5);
+    // Tooltips keep the full duration format.
+    await f.locator("circle").last().hover();
+    await expect(f.locator("p[aria-live]")).toContainText(/mean (\d+m )?\d+s · SD/);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    ).toBe(true);
+    await f.screenshot({ path: test.info().outputPath(`trends-sub-minute-${width}.png`) });
+  });
