@@ -9,8 +9,8 @@ machine and serves the portal at http://127.0.0.1:8790
 process: `axe server` owns a SQLite database and serves an HTTP JSON API,
 and `axe node` (optionally a separate process on another machine) starts
 one headless coding-agent session (Claude Code, Codex, or any command you
-configure) per ready task. Every command other than `server`, including
-`node`, is an HTTP client of the server.
+configure) per ready task. The commands that work on tasks,
+bots and the store, `node` included, are HTTP clients of the server.
 
 These pages explain the concepts and where each lives in the code. The code
 is the source of truth: `axe --help` lists the commands by primitive (task,

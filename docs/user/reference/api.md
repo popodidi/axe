@@ -10,13 +10,8 @@ are open, and a page without either gets the login page (`allowed` and
 cookie that makes reads for 30 days, except Telegram message content, asks
 and forms, which stay token-only (`private_read`); it also reads the store
 (blobs, docs) and service logs (`store_read`). Its only writes are the owner's
-control-plane writes in `portal_write` (board presses, runtime management,
-bots and their channels, the owner reset, the setup dismissals
-`POST /api/setup/dismissals` and `DELETE /api/setup/dismissals/<id>`, and from
-a doc page its comments, `POST /api/docs/comments` and
-`/api/docs/comments/<id>/reply`, `/resolve`, `/reopen`, `/rm`, and Ask a bot's
-`POST /api/bots/<name>/wakes`), from
-the server's own pages (`Origin` must match), recorded as the owner.
+control-plane writes listed in `portal_write`
+(`crates/axe-server/src/server.rs`), from the server's own pages (`Origin` must match), recorded as the owner.
 A wake body may name its `client`, the interface it came from as on a chat
 message (`axe_control_plane` from the portal's Ask a bot, `headless_cli`
 from `axe doc comment ask`); the bot's wake line shows `via <client>`.
@@ -47,7 +42,8 @@ There is no instance token: the server ignores `AXE_TOKEN_FILE` (it warns
 when it is set). On a fresh server the owner's first credential comes from
 the ops token: `AXE_TOKEN_FILE=<ops.token> axe web login-link` prints a
 sign-in link, and the portal's **Access > API Keys & Sessions** creates an
-API key for the CLI (**Create API key…**: a dialog that shows the key once) (`~/.config/axe/token`, or `$AXE_TOKEN`). `axe mono
+API key for the CLI (**Create API key…**, shown once; save it to
+`~/.config/axe/token` or `$AXE_TOKEN`). `axe mono
 --auth` writes one there itself.
 
 Each request is a principal: `owner`, `ops`, `bot:<name>`, `agent` (a task

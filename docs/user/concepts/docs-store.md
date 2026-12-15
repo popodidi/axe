@@ -87,14 +87,8 @@ reply, resolve and reopen, and each comment and reply records its author
 (`owner`, `bot:<name>`, `agent`). **Delete** (after a confirm) is its
 author's or the owner's: a comment goes with its whole thread, a reply
 alone; a thread someone else wrote in is the owner's to delete. From the
-CLI:
-`axe doc comment list <path>` (unresolved by default; `--state open|resolved|stale|all`,
-`--version`, `--json`), `axe doc comment show <id>`,
-`axe doc comment add <path> --body <text>` (the whole doc; `--quote <text>`
-for a quote, `--section <heading>` for a section; Markdown only),
-`axe doc comment reply <id> --body <text>` (or `--file`),
-`axe doc comment resolve <id> --note <text>`, `axe doc comment reopen <id>`
-and `axe doc comment rm <id>` (`--reply <reply id>` for one reply).
+CLI: `axe doc comment` ([Store](../primitives/store.md) lists the
+subcommands; `axe doc comment <subcommand> --help` has the flags).
 **Ask a bot** hands the open comments to a bot as one wake in its
 background: on the page it opens a note prefilled with the doc and its open
 comments and a bot picker that always shows the bot it goes to; edit

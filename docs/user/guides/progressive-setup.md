@@ -57,7 +57,7 @@ the first that needs attention, else the first still to do. It says what it
 unlocks and has the one action: *Create a bot* opens Bots, *Add runtime*
 opens the Runtimes section's Add runtime dialog
 ([Runtimes from the portal](runtimes-from-the-portal.md)). Other open steps
-have a *Set up* or *Fix* link. Steps are in no fixed order; the store and
+have a *Set up* or *Fix* link. Any open step can be done first; the store and
 docs work with none of them.
 
 The portal says each step in a few words (`stepDetail` in
