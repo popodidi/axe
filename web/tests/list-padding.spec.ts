@@ -2,7 +2,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, expect, type Page } from "@playwright/test";
 import { mockBots } from "./bots-fixture";
-import { mockDesk, serverVersion, tasks } from "./fixtures";
+import { mockDesk, serverVersion, taskListAnswer, tasks } from "./fixtures";
 import { mockGoals } from "./goals-fixture";
 
 // List pages keep their gutters (owner #8374, task 3000): nothing in the list
@@ -81,7 +81,7 @@ test("the page reloads when the server comes back on another commit", async ({ p
       return;
     }
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(path === "/api/tasks" ? tasks : path === "/api/version" ? version : []));
+    res.end(JSON.stringify(path === "/api/tasks" ? taskListAnswer(new URL(req.url || "/", "http://x"), tasks) : path === "/api/version" ? version : []));
   });
   await new Promise<void>((r) => api.listen(0, "127.0.0.1", r));
   const server = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;

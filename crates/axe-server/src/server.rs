@@ -3822,17 +3822,57 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             let mut labels = db::label_filter(req.query("label"))?;
             // `project` is the deprecated name of `label`.
             labels.extend(db::label_filter(req.query("project"))?);
-            let tasks = db::list_tasks(
-                &st.conn(),
-                &Filter {
-                    state,
-                    include_done: req.flag("all"),
-                    labels: &labels,
-                    owner: req.query("owner"),
-                    repo: req.query("repo"),
-                },
-            )?;
-            ok(200, &tasks)
+            let filter = Filter {
+                state,
+                include_done: req.flag("all"),
+                labels: &labels,
+                owner: req.query("owner"),
+                repo: req.query("repo"),
+            };
+            // `fields` picks the portal's shapes (task 3549); without it the
+            // full array the CLI and scripts read.
+            let fields = req.query("fields");
+            let q = req.query("q").filter(|q| !q.is_empty());
+            if q.is_some() && fields != Some("id") {
+                return Err(HttpError(400, "q needs fields=id".into()).into());
+            }
+            let since = match req.query("since") {
+                None => None,
+                Some(s) => {
+                    let whole = filter.include_done
+                        && state.is_none()
+                        && labels.is_empty()
+                        && filter.owner.is_none()
+                        && filter.repo.is_none();
+                    if fields != Some("list") || !whole {
+                        return Err(HttpError(
+                            400,
+                            "since needs fields=list and all=1 with no other filter".into(),
+                        )
+                        .into());
+                    }
+                    Some(
+                        s.parse::<i64>()
+                            .ok()
+                            .filter(|n| *n >= 0)
+                            .ok_or_else(|| HttpError(400, format!("invalid since: {s}")))?,
+                    )
+                }
+            };
+            let shape = match fields {
+                None => db::ListShape::Full,
+                Some("list") => db::ListShape::Summary,
+                Some("id") => {
+                    let ids = db::search_task_ids(&st.conn(), &filter, q.unwrap_or(""))?;
+                    return ok(200, &ids);
+                }
+                Some(f) => {
+                    return Err(HttpError(400, format!("invalid fields: {f} (list or id)")).into())
+                }
+            };
+            let mut body = Vec::new();
+            db::write_task_list(&st.conn(), &filter, shape, since, &mut body)?;
+            Ok(Response { status: 200, body })
         }
         ("GET", ["api", "tasks", id]) => ok(200, &db::get_task(&st.conn(), task_id(id)?)?),
         ("GET", ["api", "tasks", id, "events"]) => {

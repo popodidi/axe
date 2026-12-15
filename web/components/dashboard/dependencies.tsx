@@ -1,4 +1,4 @@
-import type { DepRef, Task } from "../../lib/model";
+import type { DepRef, Task, TaskRow } from "../../lib/model";
 import { waitReason, taskStatusTitle } from "../../lib/model";
 import { Button, SectionLabel, StatusPill, Tag } from "../ui";
 import styles from "./dependencies.module.css";
@@ -12,7 +12,7 @@ function DepList({
 }: {
   label: string;
   refs: DepRef[];
-  tasks: Task[];
+  tasks: TaskRow[];
   onOpen: (id: number) => void;
 }) {
   return (
@@ -51,7 +51,7 @@ export function Dependencies({
   onOpen,
 }: {
   task: Task;
-  tasks: Task[];
+  tasks: TaskRow[];
   onOpen: (id: number) => void;
 }) {
   const reason = waitReason(task);

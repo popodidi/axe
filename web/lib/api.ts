@@ -36,6 +36,10 @@ repos: Array<string> | null,
  */
 labels: Array<string>, };
 
+export type TaskSummary = { id: number, title: string, state: string, agent: string | null, claimed_by: string | null, runs: number, created_at: string, updated_at: string, not_before: string | null, status: string, waiting_on: Array<number>, deps: Deps, owner: string | null, repos: Array<string> | null, labels: Array<string>, };
+
+export type TaskList = { cursor: number, full: boolean, tasks: Array<TaskSummary>, };
+
 export type Deps = { 
 /**
  * Prerequisites: tasks that must be done before this one can be claimed.

@@ -18,6 +18,25 @@ export type Task = {
   /** Free-form labels: what the task is about. */
   labels?: string[];
 };
+/**
+ * A row of the task list (`GET /api/tasks?all=1&fields=list`): a task without
+ * its detail, which only the open task reads (task 3549).
+ */
+export type TaskRow = Omit<Task, "detail">;
+/** `GET /api/tasks?all=1&fields=list`; `since=<cursor>` sends only changed rows. */
+export type TaskList = { cursor: number; full: boolean; tasks: TaskRow[] };
+/**
+ * Applies a list response to the rows held: a full list replaces them, a
+ * delta replaces its tasks by id and keeps the rest in id order. The same
+ * array comes back when a delta changes nothing.
+ */
+export function mergeTaskList(held: TaskRow[] | null, list: TaskList): TaskRow[] {
+  if (list.full || !held) return list.tasks;
+  if (!list.tasks.length) return held;
+  const byId = new Map(held.map((t) => [t.id, t]));
+  for (const t of list.tasks) byId.set(t.id, t);
+  return [...byId.values()].sort((a, b) => a.id - b.id);
+}
 /** A task's owner and labels for the Owner and Label filters. */
 export const taskScope = (t: Pick<Task, "owner" | "labels">) =>
   scopeOf(t.owner, labelsOf(t.labels));
@@ -93,13 +112,28 @@ export function waitReason(t: Task) {
     : `${deps[0].toUpperCase() + deps.slice(1)} (prerequisite reopened; not cancelled)`;
 }
 /** Shared desk/history filters; state is only a task-table filter. */
-export function matchesTask(t: Task, p: URLSearchParams) {
+/**
+ * Whether the search `q` matches the task's id, title or detail. List rows
+ * have no detail: `hits` are the ids the server found it in
+ * (`GET /api/tasks?all=1&fields=id&q=`), when known.
+ */
+export function matchesQuery(
+  t: TaskRow & { detail?: string },
+  q: string,
+  hits?: ReadonlySet<number> | null,
+) {
+  const want = q.toLowerCase();
   return (
-    matchesScope(taskScope(t), p) &&
-    `${t.id} ${t.title} ${t.detail}`
-      .toLowerCase()
-      .includes((p.get("q") || "").toLowerCase())
+    `${t.id} ${t.title} ${t.detail ?? ""}`.toLowerCase().includes(want) ||
+    !!hits?.has(t.id)
   );
+}
+export function matchesTask(
+  t: TaskRow,
+  p: URLSearchParams,
+  hits?: ReadonlySet<number> | null,
+) {
+  return matchesScope(taskScope(t), p) && matchesQuery(t, p.get("q") || "", hits);
 }
 export const taskSortColumns = [
   { key: "id", label: "ID" },
@@ -117,13 +151,13 @@ export function taskSort(value: string | null) {
     ? { key, direction }
     : null;
 }
-function compareTasks(a: Task, b: Task, value: string | null) {
+function compareTasks(a: TaskRow, b: TaskRow, value: string | null) {
   const sort = taskSort(value);
   // Preserve the original default order and legacy URL aliases exactly.
   if (!sort || value === "oldest" || value === "newest")
     return (value === "oldest" ? 1 : -1) *
       (a.created_at.localeCompare(b.created_at) || a.id - b.id);
-  const read = (task: Task): string | number | null => {
+  const read = (task: TaskRow): string | number | null => {
     if (sort.key === "id") return task.id;
     if (sort.key === "created_at") {
       const time = Date.parse(task.created_at);
@@ -141,7 +175,11 @@ function compareTasks(a: Task, b: Task, value: string | null) {
     : String(left).localeCompare(String(right), "en", { sensitivity: "base" });
   return order * (sort.direction === "asc" ? 1 : -1) || a.id - b.id;
 }
-export function selectTasks(tasks: Task[], p: URLSearchParams) {
+export function selectTasks<T extends TaskRow>(
+  tasks: T[],
+  p: URLSearchParams,
+  hits?: ReadonlySet<number> | null,
+) {
   return tasks
     .filter(
       (t) =>
@@ -152,9 +190,7 @@ export function selectTasks(tasks: Task[], p: URLSearchParams) {
               ? t.state !== "done"
               : taskStatus(t) === p.get("state"))
           : true) &&
-        `${t.id} ${t.title} ${t.detail}`
-          .toLowerCase()
-          .includes((p.get("q") || "").toLowerCase()),
+        matchesQuery(t, p.get("q") || "", hits),
     )
     .sort((a, b) => compareTasks(a, b, p.get("sort")));
 }

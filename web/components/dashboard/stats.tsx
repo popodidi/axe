@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { type Task, formatDuration, matchesTask, taskScope } from "../../lib/model";
+import { type TaskRow, formatDuration, matchesTask, taskScope } from "../../lib/model";
 import { scopeChoices } from "../../lib/scope";
 import { SERIES_HUES, seriesSlots } from "../../lib/series";
 import {
@@ -139,7 +139,7 @@ export function Stats({
   onRange,
   onOpenCluster,
 }: {
-  tasks: Task[];
+  tasks: TaskRow[];
   /** Refetches `tasks`, which the dashboard does not on server changes here. */
   onRefresh: () => void;
   base: string;
@@ -155,7 +155,7 @@ export function Stats({
   const [snapshot, setSnapshot] = useState(() => ({ tasks, at: Date.now() }));
   // Refresh asks for a new list (the one shown when pressed is kept here)
   // and snapshots it, as of the press, once it arrives.
-  const [refresh, setRefresh] = useState<{ from: Task[]; at: number } | null>(null);
+  const [refresh, setRefresh] = useState<{ from: TaskRow[]; at: number } | null>(null);
   if (refresh && tasks !== refresh.from) {
     setRefresh(null);
     setSnapshot({ tasks, at: refresh.at });

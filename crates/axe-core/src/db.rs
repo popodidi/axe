@@ -1893,31 +1893,258 @@ pub struct Filter<'a> {
     pub repo: Option<&'a str>,
 }
 
+/// The [`Filter`] query over `cols` (each with the derived `status`), in id
+/// order. `?6`, when set, keeps only tasks with an event after that id and
+/// their dependency neighbours (whose derived fields name them).
+fn list_sql(cols: &str) -> String {
+    format!(
+        "SELECT * FROM (SELECT {cols} FROM tasks)
+         WHERE (?1 IS NULL OR status = ?1)
+           AND (?1 IS NOT NULL OR ?2 OR state != 'done')
+           AND NOT EXISTS (SELECT 1 FROM json_each(?3) want
+                WHERE NOT EXISTS (SELECT 1 FROM json_each(labels) WHERE value = want.value))
+           AND (?4 IS NULL OR owner = ?4)
+           AND (?5 IS NULL OR EXISTS (SELECT 1 FROM json_each(COALESCE(repos, '[]'))
+                WHERE value = ?5))
+           AND (?6 IS NULL
+                OR id IN (SELECT task_id FROM events WHERE id > ?6)
+                OR id IN (SELECT prereq_id FROM deps
+                          WHERE task_id IN (SELECT task_id FROM events WHERE id > ?6))
+                OR id IN (SELECT task_id FROM deps
+                          WHERE prereq_id IN (SELECT task_id FROM events WHERE id > ?6)))
+         ORDER BY id"
+    )
+}
+
+/// [`task_cols`] with an empty `detail`: the list rows that never show it.
+fn summary_cols() -> String {
+    task_cols().replace(
+        "tasks.*",
+        "tasks.id, tasks.title, '' AS detail, tasks.state, tasks.claimed_by, tasks.runs,
+         tasks.created_at, tasks.updated_at, tasks.not_before, tasks.agent, tasks.owner,
+         tasks.repos, tasks.labels",
+    )
+}
+
 /// Lists tasks; the `state` filter matches the derived `status`, so `blocked`
 /// includes dependency waits and `pending` is only work that can be claimed.
 pub fn list_tasks(conn: &Connection, f: &Filter) -> Result<Vec<Task>> {
     query_tasks(
         conn,
-        &format!(
-            "SELECT * FROM (SELECT {} FROM tasks)
-             WHERE (?1 IS NULL OR status = ?1)
-               AND (?1 IS NOT NULL OR ?2 OR state != 'done')
-               AND NOT EXISTS (SELECT 1 FROM json_each(?3) want
-                    WHERE NOT EXISTS (SELECT 1 FROM json_each(labels) WHERE value = want.value))
-               AND (?4 IS NULL OR owner = ?4)
-               AND (?5 IS NULL OR EXISTS (SELECT 1 FROM json_each(COALESCE(repos, '[]'))
-                    WHERE value = ?5))
-             ORDER BY id",
-            task_cols()
-        ),
+        &list_sql(&task_cols()),
         params![
             f.state,
             f.include_done,
             serde_json::to_string(f.labels)?,
             f.owner,
-            f.repo
+            f.repo,
+            None::<i64>
         ],
     )
+}
+
+/// A [`Task`] without its `detail`: a row of the portal's task list, which
+/// reads the detail only of the task it opens (`GET /api/tasks/<id>`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TaskSummary {
+    pub id: i64,
+    pub title: String,
+    pub state: String,
+    #[serde(default)]
+    pub agent: Option<String>,
+    pub claimed_by: Option<String>,
+    pub runs: i64,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(default)]
+    pub not_before: Option<String>,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub waiting_on: Vec<i64>,
+    #[serde(default)]
+    pub deps: Deps,
+    #[serde(default)]
+    pub owner: Option<String>,
+    #[serde(default)]
+    pub repos: Option<Vec<String>>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+}
+
+impl From<Task> for TaskSummary {
+    fn from(t: Task) -> Self {
+        TaskSummary {
+            id: t.id,
+            title: t.title,
+            state: t.state,
+            agent: t.agent,
+            claimed_by: t.claimed_by,
+            runs: t.runs,
+            created_at: t.created_at,
+            updated_at: t.updated_at,
+            not_before: t.not_before,
+            status: t.status,
+            waiting_on: t.waiting_on,
+            deps: t.deps,
+            owner: t.owner,
+            repos: t.repos,
+            labels: t.labels,
+        }
+    }
+}
+
+/// `GET /api/tasks?fields=list`: the task list in [`TaskSummary`] rows.
+/// `cursor` is the last task event it includes; passed back as `since`, the
+/// next list holds only the tasks that changed after it (every task write logs
+/// an event on each task it changes) and their dependency neighbours, to
+/// replace by id. `full` says the list is whole (no `since`, or one this
+/// database never reached).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TaskList {
+    pub cursor: i64,
+    pub full: bool,
+    pub tasks: Vec<TaskSummary>,
+}
+
+/// How [`write_task_list`] writes the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListShape {
+    /// The [`list_tasks`] array, byte for byte.
+    Full,
+    /// A [`TaskList`].
+    Summary,
+}
+
+/// Every task's dependency edges, in [`attach_deps`] order, from two queries
+/// instead of two per task.
+fn dep_index(conn: &Connection) -> Result<std::collections::HashMap<i64, Deps>> {
+    use std::collections::HashMap;
+    let mut refs: HashMap<i64, DepRef> = HashMap::new();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, title, state, status FROM (SELECT {} FROM tasks)
+         WHERE id IN (SELECT task_id FROM deps UNION SELECT prereq_id FROM deps)",
+        summary_cols()
+    ))?;
+    let rows = stmt.query_map([], |r| {
+        Ok(DepRef {
+            id: r.get(0)?,
+            title: r.get(1)?,
+            state: r.get(2)?,
+            status: r.get(3)?,
+        })
+    })?;
+    for d in rows {
+        let d = d?;
+        refs.insert(d.id, d);
+    }
+    let mut out: HashMap<i64, Deps> = HashMap::new();
+    let mut stmt = conn.prepare("SELECT task_id, prereq_id FROM deps")?;
+    let edges = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+    for e in edges {
+        let (task, prereq) = e?;
+        if let (Some(t), Some(p)) = (refs.get(&task), refs.get(&prereq)) {
+            out.entry(task).or_default().blocked_by.push(p.clone());
+            out.entry(prereq).or_default().blocks.push(t.clone());
+        }
+    }
+    for d in out.values_mut() {
+        d.blocked_by.sort_by_key(|r| r.id);
+        d.blocks.sort_by_key(|r| r.id);
+    }
+    Ok(out)
+}
+
+/// Writes the [`Filter`] list as JSON into `out` one task at a time, so a
+/// list of thousands of tasks is never held as values beside its bytes (task
+/// 3549). `since` (a [`TaskList`] cursor) applies to [`ListShape::Summary`]
+/// only. Reads in one snapshot, so the cursor matches the rows.
+pub fn write_task_list(
+    conn: &Connection,
+    f: &Filter,
+    shape: ListShape,
+    since: Option<i64>,
+    out: &mut Vec<u8>,
+) -> Result<()> {
+    use std::io::Write;
+    let tx = conn.unchecked_transaction()?;
+    let cursor: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |r| r.get(0))?;
+    let since = since.filter(|s| shape == ListShape::Summary && *s <= cursor);
+    let deps = dep_index(&tx)?;
+    let cols = match shape {
+        ListShape::Full => task_cols(),
+        ListShape::Summary => summary_cols(),
+    };
+    let mut stmt = tx.prepare(&list_sql(&cols))?;
+    let mut rows = stmt.query(params![
+        f.state,
+        f.include_done,
+        serde_json::to_string(f.labels)?,
+        f.owner,
+        f.repo,
+        since
+    ])?;
+    match shape {
+        ListShape::Full => out.push(b'['),
+        ListShape::Summary => write!(
+            out,
+            "{{\"cursor\":{cursor},\"full\":{},\"tasks\":[",
+            since.is_none()
+        )?,
+    }
+    let mut first = true;
+    while let Some(r) = rows.next()? {
+        let mut t = Task::from_row(r)?;
+        if let Some(d) = deps.get(&t.id) {
+            t.waiting_on = d
+                .blocked_by
+                .iter()
+                .filter(|d| d.state != "done")
+                .map(|d| d.id)
+                .collect();
+            t.deps = d.clone();
+        }
+        if !first {
+            out.push(b',');
+        }
+        first = false;
+        match shape {
+            ListShape::Full => serde_json::to_writer(&mut *out, &t)?,
+            ListShape::Summary => serde_json::to_writer(&mut *out, &TaskSummary::from(t))?,
+        }
+    }
+    out.push(b']');
+    if shape == ListShape::Summary {
+        out.push(b'}');
+    }
+    Ok(())
+}
+
+/// Ids of the [`Filter`] tasks whose `"<id> <title> <detail>"` holds `q`,
+/// ignoring case: the portal's task search, which has no details to search.
+pub fn search_task_ids(conn: &Connection, f: &Filter, q: &str) -> Result<Vec<i64>> {
+    let q = q.to_lowercase();
+    let mut stmt = conn.prepare(&list_sql(&task_cols()))?;
+    let mut rows = stmt.query(params![
+        f.state,
+        f.include_done,
+        serde_json::to_string(f.labels)?,
+        f.owner,
+        f.repo,
+        None::<i64>
+    ])?;
+    let mut ids = vec![];
+    while let Some(r) = rows.next()? {
+        let id: i64 = r.get("id")?;
+        let title: String = r.get("title")?;
+        let detail: String = r.get("detail")?;
+        if format!("{id} {title} {detail}").to_lowercase().contains(&q) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
 }
 
 pub fn events(conn: &Connection, task_id: i64) -> Result<Vec<Event>> {
@@ -3152,6 +3379,97 @@ mod tests {
 
     fn add(c: &mut Connection) -> i64 {
         test_task(c, &Actor::new("human"), "t")
+    }
+
+    /// The streamed list is the `list_tasks` array byte for byte; the
+    /// summary drops `detail` and, from a cursor, sends only changed tasks
+    /// and their dependency neighbours (task 3549).
+    #[test]
+    fn task_list_streams_slim_rows_and_deltas() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = open(&dir.path().join("t.db")).unwrap();
+        let human = Actor::new("human");
+        let (a, b, d) = (add(&mut c), add(&mut c), add(&mut c));
+        edit_deps(&mut c, &human, d, &[a], &[]).unwrap();
+        let set = |c: &mut Connection, id: i64, ch: Changes| {
+            let tx = c.transaction().unwrap();
+            apply_changes(&tx, &human, id, &ch, None).unwrap();
+            tx.commit().unwrap();
+        };
+        set(
+            &mut c,
+            b,
+            Changes {
+                detail: Some("long spec".into()),
+                ..Default::default()
+            },
+        );
+        set(
+            &mut c,
+            b,
+            Changes {
+                state: Some("done".into()),
+                ..Default::default()
+            },
+        );
+        let all = Filter {
+            include_done: true,
+            ..Default::default()
+        };
+        let write = |c: &Connection, f: &Filter, shape, since| {
+            let mut out = vec![];
+            write_task_list(c, f, shape, since, &mut out).unwrap();
+            out
+        };
+        for f in [&all, &Filter::default()] {
+            assert_eq!(
+                write(&c, f, ListShape::Full, None),
+                serde_json::to_vec(&list_tasks(&c, f).unwrap()).unwrap()
+            );
+        }
+        let summary = |c: &Connection, since| -> TaskList {
+            serde_json::from_slice(&write(c, &all, ListShape::Summary, since)).unwrap()
+        };
+        let whole = summary(&c, None);
+        assert!(whole.full);
+        assert_eq!(
+            whole.tasks.iter().map(|t| t.id).collect::<Vec<_>>(),
+            [a, b, d]
+        );
+        let raw = String::from_utf8(write(&c, &all, ListShape::Summary, None)).unwrap();
+        assert!(!raw.contains("detail") && !raw.contains("long spec"));
+        assert_eq!(whole.tasks[2].waiting_on, [a]);
+        assert_eq!(whole.tasks[0].deps.blocks[0].id, d);
+        // Nothing changed since the cursor: an empty delta.
+        let none = summary(&c, Some(whole.cursor));
+        assert!(!none.full && none.tasks.is_empty());
+        assert_eq!(none.cursor, whole.cursor);
+        // A prerequisite finishing: itself and its dependent (waiting_on).
+        set(
+            &mut c,
+            a,
+            Changes {
+                state: Some("done".into()),
+                ..Default::default()
+            },
+        );
+        let delta = summary(&c, Some(whole.cursor));
+        assert!(!delta.full && delta.cursor > whole.cursor);
+        assert_eq!(delta.tasks.iter().map(|t| t.id).collect::<Vec<_>>(), [a, d]);
+        assert!(delta.tasks[1].waiting_on.is_empty());
+        assert_eq!(delta.tasks[1].deps.blocked_by[0].state, "done");
+        // An edge removed: both ends, though the edge is gone.
+        let cursor = delta.cursor;
+        edit_deps(&mut c, &human, d, &[], &[a]).unwrap();
+        let delta = summary(&c, Some(cursor));
+        assert_eq!(delta.tasks.iter().map(|t| t.id).collect::<Vec<_>>(), [a, d]);
+        assert!(delta.tasks[0].deps.blocks.is_empty());
+        // A cursor this database never reached gets the whole list.
+        let ahead = summary(&c, Some(delta.cursor + 100));
+        assert!(ahead.full && ahead.tasks.len() == 3);
+        // Search reads the details the rows leave out.
+        assert_eq!(search_task_ids(&c, &all, "LONG Spec").unwrap(), [b]);
+        assert_eq!(search_task_ids(&c, &all, "").unwrap(), [a, b, d]);
     }
 
     fn hold(c: &mut Connection, id: i64, note: &str) {

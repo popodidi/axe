@@ -3,7 +3,7 @@
 // reads. A renamed, removed or retyped field fails `npm run typecheck`; new
 // server fields need no change here.
 import type * as Api from "./api";
-import type { DepRef, Event, Run, Task } from "./model";
+import type { DepRef, Event, Run, Task, TaskList, TaskRow } from "./model";
 import type {
   Activity,
   Bot,
@@ -21,6 +21,8 @@ type Reads<Server extends Dashboard, Dashboard> = [Server, Dashboard];
 type Meta = Omit<MessageMeta, "direction"> & { direction: string };
 export type ApiContract = [
   Reads<Api.Task, Task>,
+  Reads<Api.TaskSummary, TaskRow>,
+  Reads<Api.TaskList, TaskList>,
   Reads<Api.DepRef, DepRef>,
   Reads<Api.Event, Event>,
   Reads<Api.Run, Run>,

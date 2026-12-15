@@ -16,6 +16,8 @@ fn bindings() -> String {
     let cfg = Config::new().with_large_int("number");
     let decls = [
         db::Task::decl(&cfg),
+        db::TaskSummary::decl(&cfg),
+        db::TaskList::decl(&cfg),
         db::Deps::decl(&cfg),
         db::DepRef::decl(&cfg),
         db::Event::decl(&cfg),

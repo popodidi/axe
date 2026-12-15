@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { taskListAnswer } from "./fixtures";
 const longSpec = Array.from(
   { length: 80 },
   (_, i) =>
@@ -16,7 +17,8 @@ async function mockServer(page: Page) {
     runs: 0,
   }));
   await page.route("http://axe.test/**", async (route) => {
-    const path = new URL(route.request().url()).pathname;
+    const url = new URL(route.request().url());
+    const path = url.pathname;
     if (path === "/api/stream") {
       await route.abort();
       return;
@@ -25,7 +27,7 @@ async function mockServer(page: Page) {
     const match = path.match(/^\/api\/tasks\/(\d+)$/);
     const result =
       path === "/api/tasks"
-        ? tasks
+        ? taskListAnswer(url, tasks)
         : path === "/api/overview"
           ? { counts: [], running: 0 }
           : match
@@ -158,7 +160,7 @@ test("shared focus is visible after delayed data, reload and history navigation"
   await expect
     .poll(() => new URL(page.url()).searchParams.get("listY"))
     .toBeNull();
-  await page.waitForResponse("http://axe.test/api/tasks?all=1");
+  await page.waitForResponse((r) => r.url().startsWith("http://axe.test/api/tasks?all=1"));
   await expect
     .poll(() => page.locator(list).evaluate((el) => el.scrollTop))
     .toBe(0);

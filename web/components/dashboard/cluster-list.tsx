@@ -1,4 +1,4 @@
-import type { Task } from "../../lib/model";
+import type { TaskRow } from "../../lib/model";
 import { EmptyState, StatusPill, Table, Tag, Td, Th } from "../ui";
 import styles from "./cluster-list.module.css";
 /**
@@ -11,7 +11,7 @@ export function ClusterList({
   onOpen,
 }: {
   ids: number[];
-  tasks: Task[];
+  tasks: TaskRow[];
   /** `keyboard`: opened with Enter or Space, so focus moves to the detail. */
   onOpen: (id: number, keyboard: boolean) => void;
 }) {

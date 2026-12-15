@@ -192,6 +192,26 @@ export const serverVersion = {
   version: "0.5.3 (dfe3a939ab12)",
   commit: "dfe3a939ab12cd34ef56ab78cd90ef12ab34cd56",
 };
+/**
+ * `GET /api/tasks` as the server answers it: the portal's list rows without
+ * detail (`fields=list`, always whole here), the ids whose id, title or detail
+ * hold `q` (`fields=id`), else the full array.
+ */
+export function taskListAnswer<T extends { id: number; title: string; detail?: string }>(
+  url: URL,
+  list: T[],
+) {
+  const fields = url.searchParams.get("fields");
+  if (fields === "list")
+    return { cursor: 1, full: true, tasks: list.map(({ detail: _, ...row }) => row) };
+  if (fields === "id") {
+    const q = (url.searchParams.get("q") || "").toLowerCase();
+    return list
+      .filter((t) => `${t.id} ${t.title} ${t.detail ?? ""}`.toLowerCase().includes(q))
+      .map((t) => t.id);
+  }
+  return list;
+}
 export async function mockDesk(page: Page, list: FixtureTask[] = tasks) {
   await page.route("http://axe.test/**", async (route) => {
     const url = new URL(route.request().url());
@@ -212,7 +232,7 @@ export async function mockDesk(page: Page, list: FixtureTask[] = tasks) {
     const task = match && list.find((t) => t.id === Number(match[1]));
     const result =
       url.pathname === "/api/tasks"
-        ? list
+        ? taskListAnswer(url, list)
         : url.pathname === "/api/version"
           ? serverVersion
         : url.pathname === "/api/stats/history"

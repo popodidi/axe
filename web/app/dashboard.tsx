@@ -95,9 +95,12 @@ import { shareStream, type StreamStatus } from "../lib/shared-stream";
 import { motionMs, useMotionReady } from "../lib/motion";
 import {
   type Task,
+  type TaskList,
+  type TaskRow,
   type Event,
   type Run,
   states,
+  mergeTaskList,
   selectTasks,
   taskScope,
   taskSort,
@@ -162,7 +165,7 @@ const itemParams: Record<string, string> = {
   goals: "goal",
 };
 type Snapshot = {
-  tasks: Task[];
+  tasks: TaskRow[];
 };
 // Desktop detail pane lifecycle: "enter" mounts
 // at zero width, "opening"/"closing" run the 275ms boundary transition, null
@@ -192,6 +195,10 @@ export default function Dashboard() {
     p.get("server") || (typeof location === "undefined" ? "" : location.origin)
   ).replace(/\/+$/, "");
   const [data, setData] = useState<Snapshot | null>(null);
+  // The list rows held and the cursor they are current to: each later read
+  // asks only for what changed since (task 3549), also across a task opening
+  // or closing.
+  const held = useRef<{ base: string; cursor: number; tasks: TaskRow[] } | null>(null);
   const [detail, setDetail] = useState<{
     task: Task;
     events: Event[];
@@ -295,12 +302,19 @@ export default function Dashboard() {
       busy = true;
       try {
         if (tasksNeeded && (tasksLive || listDue)) {
+          const asked = listDue;
           listDue = false;
-          const tasks = await get<Task[]>("/api/tasks?all=1");
+          const was = held.current?.base === base ? held.current : null;
+          const list = await get<TaskList>(
+            "/api/tasks?all=1&fields=list" + (was ? "&since=" + was.cursor : ""),
+          );
           if (!disposed) {
-            setData({
-              tasks,
-            });
+            const tasks = mergeTaskList(was?.tasks ?? null, list);
+            held.current = { base, cursor: list.cursor, tasks };
+            // A read asked for (first load, Refresh) always hands over a new
+            // list: Stats snapshots on it.
+            if (asked || tasks !== was?.tasks)
+              setData({ tasks: asked && tasks === was?.tasks ? tasks.slice() : tasks });
             setError("");
           }
         } else if (!disposed) {
@@ -372,8 +386,32 @@ export default function Dashboard() {
       clearInterval(tick);
     };
   }, [base]);
+  // The list rows carry no detail, so the task search asks the server which
+  // details hold it (task 3549); ids and titles match at once meanwhile.
+  const taskQuery = p.get("q") || "";
+  const [hits, setHits] = useState<{ q: string; ids: Set<number> } | null>(null);
+  const listTasks = data?.tasks;
+  useEffect(() => {
+    if (!taskQuery || !tasksNeeded) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(base + "/api/tasks?all=1&fields=id&q=" + encodeURIComponent(taskQuery), {
+        signal: controller.signal,
+      })
+        .then((r) => (r.ok ? (r.json() as Promise<number[]>) : null))
+        .then((ids) => {
+          if (ids) setHits({ q: taskQuery, ids: new Set(ids) });
+        })
+        .catch(() => {});
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [base, taskQuery, tasksNeeded, listTasks]);
+  const searchHits = hits?.q === taskQuery ? hits.ids : null;
   const sorting = taskSort(p.get("sort"));
-  const filtered = selectTasks(data?.tasks || [], p);
+  const filtered = selectTasks(data?.tasks || [], p, searchHits);
   const page = pageNumber(p);
   const pages = Math.max(1, Math.ceil(filtered.length / 25));
   const rows = filtered.slice((page - 1) * 25, page * 25);

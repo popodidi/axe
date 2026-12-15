@@ -299,6 +299,22 @@ for 600 s. `axe_chat_clients`, `axe_chat_topics` and
 on, `GET /api/chat/ws?chat=<id>&after=<msg_id>` streams one chat
 ([axe_chat](../guides/axe-chat.md#live-websocket)); off, it answers 404.
 
+## Task list
+
+`GET /api/tasks` (`axe task list`) returns full tasks, `detail` included,
+with the filters `all=1` (done too), `state`, `label`, `owner` and `repo`.
+The portal reads lighter shapes (`write_task_list` in
+`crates/axe-core/src/db.rs`), each opt-in with `fields`:
+
+| Query | Returns |
+|---|---|
+| `fields=list` | `{"cursor", "full": true, "tasks"}`: the tasks the filters pick, without `detail` (`TaskSummary`) |
+| `all=1&fields=list&since=<cursor>` | The tasks changed after that cursor, with their dependency neighbours (`full: false`); replace them by id. A cursor the server never reached returns the whole list (`full: true`) |
+| `fields=id&q=<text>` | Ids of the tasks whose id, title or detail holds `text`, ignoring case |
+
+`since` needs `all=1` and no other filter; `q` needs `fields=id`. The
+portal opens a task's detail with `GET /api/tasks/<id>`.
+
 ## Versions and protocol levels
 
 `GET /api/version` is open to any signed-in client and reports the server's

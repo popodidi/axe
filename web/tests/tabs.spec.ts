@@ -1,7 +1,7 @@
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, expect } from "@playwright/test";
-import { tasks, serverVersion } from "./fixtures";
+import { tasks, serverVersion, taskListAnswer } from "./fixtures";
 
 // A browser allows six HTTP/1.1 connections per host, and each change stream
 // holds one open. With a stream per tab the seventh axe tab never loaded
@@ -26,7 +26,9 @@ test("seven tabs load and follow changes over one shared stream", async ({ conte
     res.setHeader("Content-Type", "application/json");
     res.end(
       JSON.stringify(
-        path === "/api/tasks" ? tasks : path === "/api/version" ? serverVersion : [],
+        path === "/api/tasks"
+          ? taskListAnswer(new URL(req.url || "/", "http://x"), tasks)
+          : path === "/api/version" ? serverVersion : [],
       ),
     );
   });

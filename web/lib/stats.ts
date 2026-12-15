@@ -1,5 +1,5 @@
 import { addDays, daysBetween, parseLocalDate, startOfDay } from "./local-time";
-import { type Event, type Run, type Task, matchesTask } from "./model";
+import { type Event, type Run, type TaskRow, matchesTask } from "./model";
 import { isNeutralLabel } from "./series";
 /** The run fields Stats reads; `/api/stats/history` returns only these. */
 export type StatsRun = Pick<
@@ -45,7 +45,7 @@ export const typeOf = (h: History, id: number): TaskType =>
 /** A task's Owner group: its owner, or "No owner". Each task is in exactly
  * one, so the groups add up to the total (owner #8781). Every task has an
  * owner since task 3143, so "No owner" only shows for data from before it. */
-export const ownerGroup = (t: Pick<Task, "owner">) => t.owner || "No owner";
+export const ownerGroup = (t: Pick<TaskRow, "owner">) => t.owner || "No owner";
 export const stamp = (s: string | null) => (s ? Date.parse(s) : NaN);
 export type DateRange = { start: number; end: number; error?: string };
 /** The quick ranges every Period selector offers (`days=<n>`). */
@@ -88,7 +88,7 @@ export function dateRange(p: URLSearchParams, now: number): DateRange {
 }
 /** Candidates include old tasks: creation date is not completion date. */
 export function completionCandidates(
-  tasks: Task[],
+  tasks: TaskRow[],
   p: URLSearchParams,
   range: DateRange,
 ) {
@@ -100,7 +100,7 @@ export function completionCandidates(
   );
 }
 /** Latest actual done transition, NaN when missing or invalid. */
-export function completion(task: Task, events: Event[] | undefined, at: number) {
+export function completion(task: TaskRow, events: Event[] | undefined, at: number) {
   const states = events
     ?.slice()
     .sort((a, b) => a.id - b.id)
@@ -124,10 +124,10 @@ type StatsHistory = {
  * from that response.
  */
 export async function loadHistory(
-  tasks: Task[],
+  tasks: TaskRow[],
   base: string,
   signal: AbortSignal,
-  { open = [] }: { open?: Task[] } = {},
+  { open = [] }: { open?: TaskRow[] } = {},
 ): Promise<History> {
   async function get<T>(path: string): Promise<T> {
     const r = await fetch(base + path, { signal });
@@ -153,7 +153,7 @@ export const metrics: { key: Metric; label: string; unit: string }[] = [
   { key: "runtime", label: "Active agent runtime", unit: "duration" },
 ];
 export type TaskMetric = {
-  task: Task;
+  task: TaskRow;
   type: TaskType;
   agents: string;
   completedAt: number;
@@ -356,13 +356,13 @@ export function collapseGroups(
  * (`pre_check.rs`: exit 0 is done with no agent run); anything else was marked
  * done (`axe task done`) without being run.
  */
-export function noRunLabel(task: Task, type: TaskType) {
+export function noRunLabel(task: TaskRow, type: TaskType) {
   return type === "routine" && task.runs > 0
     ? "No run: pre-check"
     : "No run: marked done";
 }
 export function calculateStats(
-  tasks: Task[],
+  tasks: TaskRow[],
   history: History,
   p: URLSearchParams,
 ) {

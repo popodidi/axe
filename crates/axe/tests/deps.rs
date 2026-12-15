@@ -773,6 +773,40 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     }
     let tasks = srv.get("/api/tasks?all=1");
     assert_eq!(tasks.as_array().unwrap().len(), 4);
+    // The portal's slim list (task 3549): the same rows without `detail`,
+    // then only what changed after its cursor; `fields=id&q=` searches.
+    let list = srv.get("/api/tasks?all=1&fields=list");
+    assert_eq!(list["full"], true);
+    let rows = list["tasks"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for (row, full) in rows.iter().zip(tasks.as_array().unwrap()) {
+        let mut full = full.clone();
+        full.as_object_mut().unwrap().remove("detail");
+        assert_eq!(row, &full);
+    }
+    let cursor = list["cursor"].as_i64().unwrap();
+    let same = srv.get(&format!("/api/tasks?all=1&fields=list&since={cursor}"));
+    assert_eq!(
+        (same["full"].clone(), same["tasks"].clone()),
+        (serde_json::json!(false), serde_json::json!([]))
+    );
+    assert_eq!(
+        srv.get("/api/tasks?all=1&fields=id&q=nothing-matches"),
+        serde_json::json!([])
+    );
+    for bad in [
+        "/api/tasks?all=1&fields=rows",
+        "/api/tasks?all=1&q=x",
+        "/api/tasks?all=1&since=1",
+        "/api/tasks?fields=list&since=1",
+        "/api/tasks?all=1&fields=list&since=-1",
+        "/api/tasks?all=1&fields=list&label=x&since=1",
+    ] {
+        assert!(
+            matches!(srv.request(bad).call(), Err(ureq::Error::Status(400, _))),
+            "{bad}"
+        );
+    }
 
     // A finishes first: C still waits on B; D becomes ready on its own.
     srv.ok(&["task", "set", &a.to_string(), "--state", "done"]);

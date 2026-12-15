@@ -10,7 +10,9 @@ import {
   taskStatusLabel,
   taskStatusTitle,
   waitReason,
+  mergeTaskList,
   type Task,
+  type TaskRow,
   type Event,
 } from "./model";
 const task = (id: number, state = "pending"): Task => ({
@@ -73,6 +75,30 @@ describe("URL task selection", () => {
     expect(safeLink("https://example.com/pr/1")).toBe(
       "https://example.com/pr/1",
     );
+  });
+});
+describe("slim task list (task 3549)", () => {
+  const row = (id: number, state = "pending"): TaskRow => {
+    const { detail: _, ...r } = task(id, state);
+    return r;
+  };
+  it("searches list rows by id and title, and details through server hits", () => {
+    const rows = [row(1), row(2), row(3)];
+    const pick = (q: string, hits?: Set<number>) =>
+      selectTasks(rows, new URLSearchParams({ q, sort: "oldest" }), hits).map((t) => t.id);
+    expect(pick("task 2")).toEqual([2]);
+    expect(pick("a spec")).toEqual([]);
+    expect(pick("a spec", new Set([1, 3]))).toEqual([1, 3]);
+  });
+  it("a full list replaces the rows, a delta replaces by id in id order", () => {
+    const held = [row(1), row(2), row(4)];
+    expect(mergeTaskList(held, { cursor: 9, full: true, tasks: [row(7)] })).toEqual([row(7)]);
+    const done = { ...row(2), state: "done" };
+    expect(
+      mergeTaskList(held, { cursor: 9, full: false, tasks: [row(3), done] }),
+    ).toEqual([row(1), done, row(3), row(4)]);
+    expect(mergeTaskList(held, { cursor: 9, full: false, tasks: [] })).toBe(held);
+    expect(mergeTaskList(null, { cursor: 9, full: false, tasks: [row(5)] })).toEqual([row(5)]);
   });
 });
 describe("formatDuration", () => {
