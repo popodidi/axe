@@ -1,0 +1,9 @@
+{
+  // The shipped source (src/, minus tests) as consumers compile it: the
+  // cloud console type-checks @axe-os/ui from source with
+  // noUncheckedIndexedAccess, so the package must pass it too.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noUncheckedIndexedAccess": true },
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "exclude": ["node_modules", "src/**/*.test.ts", "src/**/*.test.tsx", "src/test/**"]
+}

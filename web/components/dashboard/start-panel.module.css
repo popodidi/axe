@@ -1,36 +1,20 @@
 @value bp-phone from "@axe-os/ui/styles/breakpoints.module.css";
 
-/* Get started (task 3495, option A of store doc axe-settings-ux.md): the
-   setup steps once each with a thin progress bar, one next step that says
-   what it unlocks, and a one-line summary once all are done. */
-.checklist {
-  display: grid;
-  gap: var(--space-snug);
-  min-width: 0;
-}
-
-.head {
+/* Get started (task 3495, option A of store doc axe-settings-ux.md; a
+   Panel since task 3593): the setup steps once each with a thin progress
+   bar, one next step that says what it unlocks, and a one-line summary once
+   all are done. */
+.headEnd {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-1) var(--space-2);
 }
 
-.title {
-  font-size: var(--text-h2);
-  line-height: var(--lh-h2);
-  font-weight: var(--weight-semibold);
-}
-
 .count {
-  font-size: var(--text-control);
-  line-height: var(--lh-control);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
   font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
-}
-
-.head > button {
-  margin-left: auto;
+  color: var(--text-tertiary);
 }
 
 /* A thin track, the share of done steps filled; no motion past a width change. */

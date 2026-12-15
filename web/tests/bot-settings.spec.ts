@@ -365,7 +365,7 @@ test("new bot with no runtime ready has the runtime step inline", async ({ page 
   await expect(step.locator("[data-runtime=codex-1]:visible")).toContainText("needs login");
   await step.getByRole("button", { name: "Open Runtimes" }).click();
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
-  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
+  await expect(page.locator("#settings-runtimes")).toBeFocused();
 });
 
 // Every write on a bot's pages waits visibly: the pressed control

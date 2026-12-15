@@ -210,7 +210,7 @@ test("Settings no longer holds API keys; Access sits beside it in the nav", asyn
   );
   await page.goto("/tasks?server=http://axe.test");
   await openView(page, "Settings");
-  await expect(page.getByRole("heading", { name: "Owner", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Owner", level: 3 })).toBeVisible();
   await expect(page.getByRole("region", { name: "API Keys & Sessions" })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("settings.png"), fullPage: true });
   await openView(page, "Access");

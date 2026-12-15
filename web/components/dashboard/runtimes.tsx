@@ -344,8 +344,8 @@ export type RuntimesControls = { add: () => boolean };
  * retry and remove, without Telegram. Each action is a portal write, the
  * same set as before (owner pref #5412).
  *
- * In Settings (task 3495, store doc axe-settings-ux.md §5): one section with
- * an Add runtime button that opens a dialog (pick the tool, then sign in);
+ * In Settings (task 3495, store doc axe-settings-ux.md §5): one Panel (task
+ * 3593, like the other pages) with an Add runtime button that opens a dialog (pick the tool, then sign in);
  * a row's Log in opens the same dialog at its sign-in. On a phone the table
  * is a list of cards. `inline`: the add control, the login panel and the
  * table without the section's header (the New Bot dialog's runtime step,
@@ -749,24 +749,14 @@ export function Runtimes({
         : "Its secrets go through a sealed form encrypted to the node's key; the server never sees them."
       : "Pick the tool the node runs tasks and bots with. You sign in to it next.";
   return (
-    <section aria-label="Runtimes" className={styles.section}>
-      <div className={styles.head}>
-        <div>
-          <h2 id="settings-runtimes" tabIndex={-1} className={styles.title}>
+    <Panel aria-label="Runtimes">
+      <PanelHead
+        label={
+          <span id="settings-runtimes" tabIndex={-1}>
             Runtimes
-          </h2>
-          <p className={styles.lede}>
-            The logins the node runs tasks and bots on. Secrets go through a sealed form encrypted to the node&apos;s
-            key
-            {v?.key?.fingerprint ? (
-              <>
-                {" "}
-                (<code>{v.key.fingerprint}</code>)
-              </>
-            ) : null}
-            ; the server never sees them.
-          </p>
-        </div>
+          </span>
+        }
+      >
         <div className={styles.headActions}>
           {several && (
             <Select
@@ -783,7 +773,17 @@ export function Runtimes({
             </Button>
           )}
         </div>
-      </div>
+      </PanelHead>
+      <p className={styles.lede}>
+        The logins the node runs tasks and bots on. Secrets go through a sealed form encrypted to the node&apos;s key
+        {v?.key?.fingerprint ? (
+          <>
+            {" "}
+            (<code>{v.key.fingerprint}</code>)
+          </>
+        ) : null}
+        ; the server never sees them.
+      </p>
       {cancelling}
       {list}
       <Dialog
@@ -870,7 +870,7 @@ export function Runtimes({
         </div>
       </Dialog>
       {removeDialog}
-    </section>
+    </Panel>
   );
 }
 
