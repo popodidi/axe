@@ -28,13 +28,15 @@ use crate::bot_context;
 use crate::db::{Actor, Forbidden};
 use crate::iam;
 
-/// The tables (v41) and their indexes.
+/// The tables (v41; `chats` as of v52) and their indexes ([`INDEXES`]).
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS chats (
  id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
- kind TEXT NOT NULL CHECK (kind IN ('direct','group')),
+ kind TEXT NOT NULL CHECK (kind IN ('direct','group','thread')),
  created_by TEXT NOT NULL, policy TEXT NOT NULL DEFAULT '{}',
- archived_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+ archived_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ parent_chat_id INTEGER REFERENCES chats(id),
+ root_message_id INTEGER REFERENCES chat_messages(id)
 );
 CREATE TABLE IF NOT EXISTS chat_members (
  chat_id INTEGER NOT NULL REFERENCES chats(id), principal TEXT NOT NULL,
@@ -50,16 +52,31 @@ CREATE TABLE IF NOT EXISTS chat_messages (
  cause INTEGER, hops INTEGER NOT NULL DEFAULT 0, flags TEXT NOT NULL DEFAULT '{}',
  at TEXT NOT NULL
 );
+";
+
+/// The indexes of [`SCHEMA`]: after its v52 columns exist.
+const INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS chat_messages_chat ON chat_messages(chat_id, id);
 CREATE INDEX IF NOT EXISTS chat_members_principal ON chat_members(principal);
+CREATE UNIQUE INDEX IF NOT EXISTS chats_root_message ON chats(root_message_id)
+ WHERE root_message_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS chats_parent ON chats(parent_chat_id) WHERE parent_chat_id IS NOT NULL;
 ";
 
 /// The channel name: context keys `axe_chat:<id>`.
 pub const CHANNEL: &str = "axe_chat";
-/// A chat of the owner and one bot.
+/// A chat of two members: the owner and a bot (the bot's primary chat), or
+/// two bots (the owner reads it, and cannot write: it is not a member).
 pub const DIRECT: &str = "direct";
-/// A chat of three or more members.
+/// A chat of three or more members: only rows from before v52 (group chats
+/// are disabled: [`GROUPS_DISABLED`]).
 pub const GROUP: &str = "group";
+/// A thread off one message of a [`DIRECT`] chat (`parent_chat_id`,
+/// `root_message_id`): its parent's members, its own bot context. One layer
+/// only: a thread has no threads.
+pub const THREAD: &str = "thread";
+/// The error of a chat that would have more than two members.
+pub const GROUPS_DISABLED: &str = "group chats are currently disabled: a chat has two members";
 /// Wake every bot member on every message.
 pub const WAKE_ALL: &str = "all";
 /// Wake a bot member only when a message names it (`@name`) or replies to it.
@@ -114,6 +131,12 @@ pub enum CoreEvent {
     ChatChanged {
         chat: i64,
     },
+    /// Thread `thread` was opened on message `root` of chat `chat`.
+    ThreadCreated {
+        chat: i64,
+        thread: i64,
+        root: i64,
+    },
     ContextStateChanged {
         bot: String,
         context: String,
@@ -129,7 +152,8 @@ impl CoreEvent {
             | CoreEvent::MessageUpdated { chat, .. }
             | CoreEvent::MessageDeleted { chat, .. }
             | CoreEvent::ReadCursorUpdated { chat, .. }
-            | CoreEvent::ChatChanged { chat } => Some(*chat),
+            | CoreEvent::ChatChanged { chat }
+            | CoreEvent::ThreadCreated { chat, .. } => Some(*chat),
             CoreEvent::ContextStateChanged { context, .. } => chat_of_key(context),
         }
     }
@@ -302,7 +326,7 @@ pub struct Member {
 pub struct Chat {
     pub id: i64,
     pub title: String,
-    /// `direct` or `group`.
+    /// `direct`, `thread` (or `group`, before v52).
     pub kind: String,
     pub created_by: String,
     pub policy: Policy,
@@ -322,6 +346,12 @@ pub struct Chat {
     /// `queued` (a bot member has an undelivered wake here), `archived` or
     /// `idle`.
     pub status: String,
+    /// A thread's chat.
+    #[serde(default)]
+    pub parent_chat_id: Option<i64>,
+    /// A thread's root: the message of its parent it is about.
+    #[serde(default)]
+    pub root_message_id: Option<i64>,
 }
 
 /// A message as the API shows it.
@@ -353,6 +383,22 @@ pub struct ChatMessage {
     /// v48.
     #[serde(default)]
     pub client: String,
+    /// The thread off this message, if any (reads of its chat only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub thread: Option<ThreadSummary>,
+}
+
+/// A message's thread, as its chat's reads show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ThreadSummary {
+    pub chat_id: i64,
+    pub reply_count: i64,
+    #[serde(default)]
+    pub last_at: Option<String>,
+    /// Replies newer than the caller's read cursor in the thread.
+    pub unread: i64,
 }
 
 /// A new chat (`POST /api/chats`).
@@ -517,9 +563,37 @@ fn has_column(tx: &Transaction, table: &str, col: &str) -> Result<bool> {
 /// database lowered to 40 still opens with that binary (it never reads
 /// them). v48: `chat_messages.client` (default empty, store doc
 /// harvis/docs/decisions/axe-bot-owned-primitives.md §3), also additive.
+/// v52: threads (`chats.parent_chat_id`, `chats.root_message_id`, kind
+/// `thread`: `chats` is rebuilt for its CHECK) and two-member chats: a
+/// bot-to-bot chat that had the owner added to read it becomes a `direct`
+/// chat of the two bots (the owner leaves it, and reads it as before). A
+/// v52 database lowered to 51 still opens with that binary (it never names
+/// the new columns, and makes only kinds the new CHECK allows).
 /// Idempotent.
 pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
     tx.execute_batch(SCHEMA)?;
+    if !has_column(tx, "chats", "root_message_id")? {
+        tx.execute_batch(
+            "ALTER TABLE chats ADD COLUMN parent_chat_id INTEGER REFERENCES chats(id);
+             ALTER TABLE chats ADD COLUMN root_message_id INTEGER REFERENCES chat_messages(id);",
+        )?;
+        crate::db::rebuild_table(tx, SCHEMA, "chats")?;
+        tx.execute_batch(
+            "CREATE TEMP TABLE b2b AS SELECT c.id FROM chats c
+               WHERE c.kind='group' AND c.created_by LIKE 'bot:%'
+                 AND (SELECT COUNT(*) FROM chat_members m WHERE m.chat_id=c.id
+                        AND m.left_at IS NULL AND m.principal LIKE 'bot:%')=2
+                 AND (SELECT COUNT(*) FROM chat_members m WHERE m.chat_id=c.id
+                        AND m.left_at IS NULL)=3
+                 AND EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
+                        AND m.left_at IS NULL AND m.principal='owner');
+             UPDATE chat_members SET left_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')
+               WHERE principal='owner' AND left_at IS NULL AND chat_id IN (SELECT id FROM b2b);
+             UPDATE chats SET kind='direct' WHERE id IN (SELECT id FROM b2b);
+             DROP TABLE b2b;",
+        )?;
+    }
+    tx.execute_batch(INDEXES)?;
     if !has_column(tx, "chat_messages", "client")? {
         tx.execute_batch("ALTER TABLE chat_messages ADD COLUMN client TEXT NOT NULL DEFAULT ''")?;
     }
@@ -534,8 +608,8 @@ pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
-const CHAT_COLS: &str =
-    "c.id, c.title, c.kind, c.created_by, c.policy, c.archived_at, c.created_at, c.updated_at";
+const CHAT_COLS: &str = "c.id, c.title, c.kind, c.created_by, c.policy, c.archived_at, \
+     c.created_at, c.updated_at, c.parent_chat_id, c.root_message_id";
 
 fn chat_row(r: &rusqlite::Row) -> rusqlite::Result<Chat> {
     let kind: String = r.get(2)?;
@@ -553,6 +627,8 @@ fn chat_row(r: &rusqlite::Row) -> rusqlite::Result<Chat> {
         last_message: None,
         unread: 0,
         status: String::new(),
+        parent_chat_id: r.get(8)?,
+        root_message_id: r.get(9)?,
     })
 }
 
@@ -721,9 +797,10 @@ fn insert_member(
     Ok(())
 }
 
-/// Creates a chat of `who` and `n.with` (a `direct` chat with one other
-/// member, else a `group`). A bot creating one needs `bot.reach` on each
-/// other bot. The owner is always a member.
+/// Creates a `direct` chat of `who` and the one other member of `n.with`
+/// (more is a group: [`GROUPS_DISABLED`]; none, from a bot, is the owner). A bot creating one needs
+/// `bot.reach` on the other bot. A chat of two bots has no owner member:
+/// the owner reads it ([`visible`]) and cannot post to it.
 pub fn create(
     conn: &mut Connection,
     sink: &dyn EventSink,
@@ -739,11 +816,15 @@ pub fn create(
             others.push(p);
         }
     }
-    if !is_owner(who) && !others.iter().any(|p| is_owner(p)) {
-        others.insert(0, iam::OWNER.to_string());
+    // A bot's chat with no one named is its chat with the owner.
+    if others.is_empty() && !is_owner(who) {
+        others.push(iam::OWNER.to_string());
     }
     if others.is_empty() {
         bail!("a chat needs another member: give --with bot:<name>");
+    }
+    if others.len() > 1 {
+        bail!("{GROUPS_DISABLED}");
     }
     for p in &others {
         check_bot_member(&tx, who, p)?;
@@ -751,20 +832,11 @@ pub fn create(
     let mut all = others.clone();
     all.push(who.to_string());
     check_mutual(&tx, &all)?;
-    let kind = if others.len() == 1 { DIRECT } else { GROUP };
-    // A bot's chat with one other bot is a group only because the owner is
-    // added to read it; it wakes the other bot on every message, as a
-    // direct chat would (store doc harvis/docs/decisions/axe-chat-model.md
-    // §4.6: `mention` would drop the ask).
-    let bots = all.iter().filter(|p| bot_name(p).is_some()).count();
-    let pair = !is_owner(who) && bots == 2 && all.len() == 3;
-    let wake = n.bot_wake.clone().unwrap_or_else(|| {
-        if pair {
-            WAKE_ALL.into()
-        } else {
-            default_wake(kind).into()
-        }
-    });
+    let kind = DIRECT;
+    let wake = n
+        .bot_wake
+        .clone()
+        .unwrap_or_else(|| default_wake(kind).into());
     check_wake(&wake)?;
     let title = n.title.clone().unwrap_or_else(|| {
         others
@@ -792,9 +864,9 @@ pub fn create(
     Ok(c)
 }
 
-/// The chat of `who` and bot `with` alone (the owner may read along): the
-/// oldest unarchived one, created on first use ([`create`]; a bot's pair
-/// chat wakes the other bot on every message). How a bot asks another:
+/// The `direct` chat of `who` and bot `with` (the owner reads along a
+/// chat of two bots): the oldest unarchived one, created on first use
+/// ([`create`]; it wakes the other bot on every message). How a bot asks another:
 /// `axe chat send <bot>` (store doc harvis/docs/decisions/axe-chat-model.md
 /// §3, change 3). Creating it needs `bot.reach` on `with`.
 pub fn pair(
@@ -817,7 +889,7 @@ pub fn pair(
             "SELECT c.id FROM chats c
              JOIN chat_members a ON a.chat_id=c.id AND a.principal=?1 AND a.left_at IS NULL
              JOIN chat_members b ON b.chat_id=c.id AND b.principal=?2 AND b.left_at IS NULL
-             WHERE c.archived_at IS NULL AND NOT EXISTS (
+             WHERE c.archived_at IS NULL AND c.kind<>'thread' AND NOT EXISTS (
                SELECT 1 FROM chat_members m WHERE m.chat_id=c.id AND m.left_at IS NULL
                  AND m.principal NOT IN (?1, ?2, 'owner'))
              ORDER BY c.id LIMIT 1",
@@ -919,8 +991,8 @@ pub fn set(
 }
 
 /// Adds member `member` (`bot:<name>`, a bare bot name or `owner`) to chat
-/// `id`: `who` must manage the chat and reach the bot. A direct chat that
-/// grows becomes a group (its wake policy is kept).
+/// `id`: `who` must manage the chat and reach the bot. A chat keeps at
+/// most two members ([`GROUPS_DISABLED`]): this re-adds one that left.
 pub fn add_member(
     conn: &mut Connection,
     sink: &dyn EventSink,
@@ -935,22 +1007,15 @@ pub fn add_member(
     let p = member_principal(member);
     check_bot_member(&tx, who, &p)?;
     let mut all: Vec<String> = c.members.iter().map(|m| m.principal.clone()).collect();
-    all.push(p.clone());
+    if !all.contains(&p) {
+        all.push(p.clone());
+    }
+    if all.len() > 2 {
+        bail!("{GROUPS_DISABLED}");
+    }
     check_mutual(&tx, &all)?;
     let role = if is_owner(&p) { "owner" } else { "member" };
     insert_member(&tx, id, &p, role, &ts(now))?;
-    let count: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM chat_members WHERE chat_id=?1 AND left_at IS NULL",
-        [id],
-        |r| r.get(0),
-    )?;
-    if count > 2 {
-        tx.execute(
-            "UPDATE chats SET kind='group', policy=json_set(policy,'$.bot_wake',
-               COALESCE(json_extract(policy,'$.bot_wake'),'all')) WHERE id=?1 AND kind='direct'",
-            [id],
-        )?;
-    }
     tx.execute(
         "UPDATE chats SET updated_at=?2 WHERE id=?1",
         params![id, ts(now)],
@@ -979,7 +1044,7 @@ pub fn remove_member(
         check_manage(&c, who)?;
     }
     if is_owner(&p) {
-        bail!("the owner stays a member of every chat: archive the chat instead");
+        bail!("the owner cannot leave a chat: archive the chat instead");
     }
     let n = tx.execute(
         "UPDATE chat_members SET left_at=?3 WHERE chat_id=?1 AND principal=?2 AND left_at IS NULL",
@@ -1024,6 +1089,7 @@ fn message_row(r: &rusqlite::Row) -> rusqlite::Result<ChatMessage> {
         flags: parse(r.get(11)?, json!({})),
         at: r.get(12)?,
         client: r.get(13)?,
+        thread: None,
     })
 }
 
@@ -1040,7 +1106,183 @@ fn message_in(conn: &Connection, chat: i64, id: i64) -> Result<ChatMessage> {
 /// Message `id` of chat `chat`, when `who` may see the chat.
 pub fn message(conn: &Connection, who: &str, chat: i64, id: i64) -> Result<ChatMessage> {
     visible(conn, who, chat)?;
-    message_in(conn, chat, id)
+    let mut m = vec![message_in(conn, chat, id)?];
+    attach_threads(conn, who, chat, &mut m)?;
+    Ok(m.remove(0))
+}
+
+/// Sets [`ChatMessage::thread`] on the messages of chat `chat` that have
+/// a thread, as `who` sees them.
+fn attach_threads(conn: &Connection, who: &str, chat: i64, msgs: &mut [ChatMessage]) -> Result<()> {
+    let (Some(lo), Some(hi)) = (msgs.first().map(|m| m.id), msgs.last().map(|m| m.id)) else {
+        return Ok(());
+    };
+    let rows: Vec<(i64, ThreadSummary)> = conn
+        .prepare(
+            "SELECT c.root_message_id, c.id,
+               (SELECT COUNT(*) FROM chat_messages x WHERE x.chat_id=c.id),
+               (SELECT MAX(x.at) FROM chat_messages x WHERE x.chat_id=c.id),
+               (SELECT COUNT(*) FROM chat_messages x WHERE x.chat_id=c.id AND x.sender<>?4
+                  AND x.id>COALESCE((SELECT read_seq FROM chat_members m WHERE m.chat_id=c.id
+                    AND m.principal=?4 AND m.left_at IS NULL), 0))
+             FROM chats c WHERE c.parent_chat_id=?1 AND c.root_message_id BETWEEN ?2 AND ?3",
+        )?
+        .query_map(params![chat, lo.min(hi), lo.max(hi), who], |r| {
+            Ok((
+                r.get(0)?,
+                ThreadSummary {
+                    chat_id: r.get(1)?,
+                    reply_count: r.get(2)?,
+                    last_at: r.get(3)?,
+                    unread: r.get(4)?,
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (root, t) in rows {
+        if let Some(m) = msgs.iter_mut().find(|m| m.id == root) {
+            m.thread = Some(t);
+        }
+    }
+    Ok(())
+}
+
+/// The thread on message `root` of chat `chat` (store doc
+/// harvis/docs/decisions/axe-desktop-app.md §3.2.2): the existing one, or a
+/// new `thread` chat of the parent's members that wakes its bots on every
+/// message, in its own `axe_chat:<thread>` context. One layer: the parent
+/// must be a `direct` chat. Anyone who sees the parent gets an existing
+/// thread; opening one is a write (members only). The second value is
+/// whether it is new.
+pub fn thread(
+    conn: &mut Connection,
+    sink: &dyn EventSink,
+    who: &str,
+    chat: i64,
+    root: i64,
+    now: i64,
+) -> Result<(Chat, bool)> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let parent = visible(&tx, who, chat)?;
+    let m = message_in(&tx, chat, root)?;
+    if parent.kind != DIRECT {
+        bail!(
+            "chat {chat} is a {} chat: threads open on messages of direct chats only \
+             (one layer)",
+            parent.kind
+        );
+    }
+    let existing: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM chats WHERE root_message_id=?1",
+            [root],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        let c = load(&tx, who, id)?;
+        return Ok((c, false));
+    }
+    if !parent.members.iter().any(|x| x.principal == who) {
+        return Err(Forbidden(format!("{who} is not a member of chat {chat}")).into());
+    }
+    if parent.archived_at.is_some() {
+        bail!("chat {chat} is archived: unarchive it to open a thread");
+    }
+    if m.flags["deleted"] == true {
+        bail!("message {root} is deleted");
+    }
+    let at = ts(now);
+    let title: String = {
+        let flat = m.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let cut: String = flat.chars().take(80).collect();
+        if cut.is_empty() {
+            format!("thread on #{root}")
+        } else {
+            cut
+        }
+    };
+    tx.execute(
+        "INSERT INTO chats (title, kind, created_by, policy, created_at, updated_at,
+           parent_chat_id, root_message_id)
+         VALUES (?1,'thread',?2,?3,?4,?4,?5,?6)",
+        params![
+            title,
+            who,
+            json!({"bot_wake": parent.policy.bot_wake}).to_string(),
+            at,
+            chat,
+            root
+        ],
+    )?;
+    let id = tx.last_insert_rowid();
+    for x in &parent.members {
+        insert_member(&tx, id, &x.principal, &x.role, &at)?;
+    }
+    let c = load(&tx, who, id)?;
+    tx.commit()?;
+    sink.emit(CoreEvent::ChatChanged { chat: id });
+    sink.emit(CoreEvent::ThreadCreated {
+        chat,
+        thread: id,
+        root,
+    });
+    Ok((c, true))
+}
+
+/// A press of button `data` on message `msg` of chat `chat` (the button
+/// row a bot posted, `flags.buttons`): stored as a `button` message
+/// replying to it, whose text is the button's data and `flags.press` says
+/// what was pressed, and waking the chat's bots as any message does (a
+/// bot gets the same press line a Telegram button gives it). Members only;
+/// a retry with the same `idempotency_key` returns the first press.
+#[allow(clippy::too_many_arguments)]
+pub fn press(
+    conn: &mut Connection,
+    sink: &dyn EventSink,
+    who: &str,
+    chat: i64,
+    msg: i64,
+    data: &str,
+    client: &str,
+    idempotency_key: Option<String>,
+    now_ms: i64,
+    chain: Chain,
+) -> Result<ChatMessage> {
+    let target = {
+        let c = visible(conn, who, chat)?;
+        if !c.members.iter().any(|m| m.principal == who) {
+            return Err(Forbidden(format!("{who} is not a member of chat {chat}")).into());
+        }
+        // A retry returns the first press, whatever the buttons are now.
+        if let Some(id) = idempotency_key
+            .as_deref()
+            .filter(|k| !k.is_empty() && k.len() <= IDEMPOTENCY_KEY_CAP)
+            .map(|k| posted_with_key(conn, chat, who, k))
+            .transpose()?
+            .flatten()
+        {
+            return message_in(conn, chat, id);
+        }
+        message_in(conn, chat, msg)?
+    };
+    if target.flags["deleted"] == true {
+        bail!("message {msg} is deleted");
+    }
+    let buttons: Vec<(String, String)> =
+        serde_json::from_value(target.flags["buttons"].clone()).unwrap_or_default();
+    let Some((label, _)) = buttons.iter().find(|(_, d)| d == data) else {
+        bail!("message {msg} has no button {data:?}");
+    };
+    let p = Post {
+        text: data.to_string(),
+        reply_to: Some(msg),
+        idempotency_key,
+        client: client.to_string(),
+        ..Post::default()
+    };
+    let extra = json!({"press": {"message": msg, "data": data, "label": label}});
+    post_kind(conn, sink, who, chat, &p, now_ms, chain, "button", extra)
 }
 
 /// Whether `text` names bot `name` (`@name`, a whole word).
@@ -1126,6 +1368,23 @@ pub fn post_from(
     p: &Post,
     now_ms: i64,
     chain: Chain,
+) -> Result<ChatMessage> {
+    post_kind(conn, sink, who, chat, p, now_ms, chain, "text", json!({}))
+}
+
+/// [`post_from`] of a message of kind `kind` with `extra` merged into its
+/// flags.
+#[allow(clippy::too_many_arguments)]
+fn post_kind(
+    conn: &mut Connection,
+    sink: &dyn EventSink,
+    who: &str,
+    chat: i64,
+    p: &Post,
+    now_ms: i64,
+    chain: Chain,
+    kind: &str,
+    extra: Value,
 ) -> Result<ChatMessage> {
     let now = now_ms.div_euclid(1000);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1230,7 +1489,7 @@ pub fn post_from(
             wake.push((bot, m.principal.clone()));
         }
     }
-    let mut flags = json!({});
+    let mut flags = if extra.is_object() { extra } else { json!({}) };
     if !p.buttons.is_empty() {
         flags["buttons"] = json!(p.buttons);
     }
@@ -1250,7 +1509,7 @@ pub fn post_from(
     tx.execute(
         "INSERT INTO chat_messages (chat_id, sender, kind, text, refs, attachments, reply_to,
            cause, hops, flags, at, client)
-         VALUES (?1,?2,'text',?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+         VALUES (?1,?2,?12,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         params![
             chat,
             who,
@@ -1262,7 +1521,8 @@ pub fn post_from(
             hops,
             flags.to_string(),
             ts_ms(now_ms),
-            client
+            client,
+            kind
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -1471,70 +1731,164 @@ pub fn read(
             v
         }
     };
+    let mut rows = rows;
+    attach_threads(conn, who, chat, &mut rows)?;
     Ok(rows)
 }
 
-/// A live reader of one chat: the cursor behind `/api/chat/ws?chat=<id>&after=<msg_id>`
-/// (§7.3). The reader subscribes to the chat's events first, then
-/// [`Follow::start`]s and [`Follow::pull`]s the messages after its cursor,
-/// then turns each event into frames ([`Follow::on`]). Messages always come
-/// from the database, after the cursor and in id order, so a reader sees
-/// each message once, in strict id order and with no gaps, whatever order
-/// or duplicates the events arrive in (ids are assigned in commit order:
-/// one writer).
+/// The live reader of everything a principal sees: the cursor behind the
+/// one user-scoped `GET /api/chat/ws?after=<msg_id>` (store doc
+/// harvis/docs/decisions/axe-desktop-app.md §3.2.1). The reader subscribes
+/// to the chat events first, then [`Feed::start`]s and [`Feed::pull`]s the
+/// messages after its cursor, then turns each event into frames
+/// ([`Feed::on`]). Message ids are global and assigned in commit order (one
+/// writer), and messages always come from the database after the cursor,
+/// so a reader sees each message of every chat it may see once, in strict
+/// id order and with no gaps, whatever order or duplicates the events
+/// arrive in. Every frame names its `chat_id` (and a thread's
+/// `parent_chat_id` and `root_message_id`); a chat the reader stops seeing
+/// gives `chat_removed`.
 #[derive(Debug, Clone)]
-pub struct Follow {
-    chat: i64,
+pub struct Feed {
     who: String,
     last: i64,
+    /// Chats the reader was shown as visible (not tracked for the owner,
+    /// who sees every chat).
+    seen: std::collections::HashSet<i64>,
+    /// Thread chats' `(parent, root)`, by chat (fixed once created).
+    threads: std::collections::HashMap<i64, Option<(i64, i64)>>,
 }
 
-impl Follow {
-    /// A reader of chat `chat` as `who` (a member, or the owner), from
-    /// message `after` on; with none, from the newest message on (live
-    /// only).
-    pub fn start(conn: &Connection, who: &str, chat: i64, after: Option<i64>) -> Result<Follow> {
-        let c = visible(conn, who, chat)?;
-        Ok(Follow {
-            chat,
+impl Feed {
+    /// A reader as `who` (the owner, or a bot), from message `after` on;
+    /// with none, from the newest message on (live only).
+    pub fn start(conn: &Connection, who: &str, after: Option<i64>) -> Result<Feed> {
+        let seen = if is_owner(who) {
+            Default::default()
+        } else {
+            conn.prepare("SELECT chat_id FROM chat_members WHERE principal=?1 AND left_at IS NULL")?
+                .query_map([who], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let newest: i64 =
+            conn.query_row("SELECT COALESCE(MAX(id),0) FROM chat_messages", [], |r| {
+                r.get(0)
+            })?;
+        Ok(Feed {
             who: who.to_string(),
-            last: after.unwrap_or(c.last_message.unwrap_or(0)).max(0),
+            last: after.unwrap_or(newest).max(0),
+            seen,
+            threads: Default::default(),
         })
     }
 
-    /// The newest message id the reader has had.
+    /// Who reads.
+    pub fn who(&self) -> &str {
+        &self.who
+    }
+
+    /// The newest message id the reader has had (or skipped: one of a chat
+    /// it does not see).
     pub fn last(&self) -> i64 {
         self.last
     }
 
-    /// The next page of messages after the cursor (at most [`READ_CAP`]),
-    /// oldest first; the cursor moves past them. A page shorter than
-    /// [`READ_CAP`] means the reader is caught up. Fails when `who` may no
-    /// longer see the chat.
-    pub fn pull(&mut self, conn: &Connection) -> Result<Vec<ChatMessage>> {
-        let page = read(conn, &self.who, self.chat, Some(self.last), None, READ_CAP)?;
-        if let Some(m) = page.last() {
-            self.last = m.id;
+    fn sees(&self, conn: &Connection, chat: i64) -> Result<bool> {
+        if is_owner(&self.who) {
+            return Ok(conn
+                .query_row("SELECT 1 FROM chats WHERE id=?1", [chat], |_| Ok(()))
+                .optional()?
+                .is_some());
         }
-        Ok(page)
+        is_member(conn, chat, &self.who)
     }
 
-    /// Whether event `ev` asks for a [`Follow::pull`]: a message of this
-    /// chat past the cursor.
+    /// `{"type": kind, "chat_id": chat}`, with a thread's parent and root.
+    fn frame(&mut self, conn: &Connection, kind: &str, chat: i64) -> Result<Value> {
+        let thread = match self.threads.get(&chat) {
+            Some(t) => *t,
+            None => {
+                let t: Option<(Option<i64>, Option<i64>)> = conn
+                    .query_row(
+                        "SELECT parent_chat_id, root_message_id FROM chats WHERE id=?1",
+                        [chat],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                let t = match t {
+                    Some((Some(p), Some(r))) => Some((p, r)),
+                    _ => None,
+                };
+                self.threads.insert(chat, t);
+                t
+            }
+        };
+        let mut f = json!({"type": kind, "chat_id": chat});
+        if let Some((p, r)) = thread {
+            f["parent_chat_id"] = json!(p);
+            f["root_message_id"] = json!(r);
+        }
+        Ok(f)
+    }
+
+    /// The next page of messages after the cursor that the reader sees (at
+    /// most [`READ_CAP`]), oldest first, as `message` frames; the cursor
+    /// moves past them. A page shorter than [`READ_CAP`] means the reader
+    /// is caught up.
+    pub fn pull(&mut self, conn: &Connection) -> Result<Vec<Value>> {
+        let page: Vec<ChatMessage> = conn
+            .prepare(&format!(
+                "SELECT {MSG_COLS} FROM chat_messages m WHERE m.id>?1
+                   AND (?2='owner' OR m.chat_id IN (SELECT chat_id FROM chat_members
+                        WHERE principal=?2 AND left_at IS NULL))
+                 ORDER BY m.id LIMIT ?3"
+            ))?
+            .query_map(params![self.last, self.who, READ_CAP], message_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut out = Vec::with_capacity(page.len());
+        for m in page {
+            self.last = m.id;
+            let mut f = self.frame(conn, "message", m.chat_id)?;
+            f["message"] = json!(m);
+            out.push(f);
+        }
+        Ok(out)
+    }
+
+    /// Whether event `ev` asks for a [`Feed::pull`]: a message past the
+    /// cursor.
     pub fn wants_pull(&self, ev: &CoreEvent) -> bool {
-        matches!(ev, CoreEvent::MessagePosted { chat, id } if *chat == self.chat && *id > self.last)
+        matches!(ev, CoreEvent::MessagePosted { id, .. } if *id > self.last)
     }
 
     /// The frames event `ev` gives the reader, other than new messages
-    /// ([`Follow::wants_pull`]): an edit or delete of a message it has
-    /// (a newer one comes with its pull), a read cursor, a context's state,
-    /// or the chat itself. Fails when `who` may no longer see the chat.
-    pub fn on(&self, conn: &Connection, ev: &CoreEvent) -> Result<Vec<Value>> {
-        if ev.chat() != Some(self.chat) {
+    /// ([`Feed::wants_pull`]): an edit or delete of a message it has (a
+    /// newer one comes with its pull), a read cursor, a context's state, a
+    /// chat that changed (or that it no longer sees: `chat_removed`), or a
+    /// new thread. Nothing for a chat it does not see.
+    pub fn on(&mut self, conn: &Connection, ev: &CoreEvent) -> Result<Vec<Value>> {
+        let Some(chat) = ev.chat() else {
+            return Ok(Vec::new());
+        };
+        if let CoreEvent::ChatChanged { .. } = ev {
+            if self.sees(conn, chat)? {
+                if !is_owner(&self.who) {
+                    self.seen.insert(chat);
+                }
+                let mut f = self.frame(conn, "chat_changed", chat)?;
+                f["chat"] = json!(load(conn, &self.who, chat)?);
+                return Ok(vec![f]);
+            }
+            if self.seen.remove(&chat) {
+                return Ok(vec![json!({"type": "chat_removed", "chat_id": chat})]);
+            }
+            return Ok(Vec::new());
+        }
+        if !self.sees(conn, chat)? {
             return Ok(Vec::new());
         }
         Ok(match ev {
-            CoreEvent::MessagePosted { .. } => Vec::new(),
+            CoreEvent::MessagePosted { .. } | CoreEvent::ChatChanged { .. } => Vec::new(),
             CoreEvent::MessageUpdated { id, .. } | CoreEvent::MessageDeleted { id, .. } => {
                 if *id > self.last {
                     return Ok(Vec::new());
@@ -1543,21 +1897,30 @@ impl Follow {
                     CoreEvent::MessageDeleted { .. } => "message_deleted",
                     _ => "message_updated",
                 };
-                vec![json!({"type": kind, "message": message(conn, &self.who, self.chat, *id)?})]
+                let mut f = self.frame(conn, kind, chat)?;
+                f["message"] = json!(message(conn, &self.who, chat, *id)?);
+                vec![f]
             }
-            CoreEvent::ChatChanged { .. } => {
-                vec![json!({"type": "chat_changed", "chat": visible(conn, &self.who, self.chat)?})]
+            CoreEvent::ThreadCreated { thread, root, .. } => {
+                let mut f = json!({"type": "thread_created", "chat_id": chat,
+                    "root_message_id": root});
+                f["thread"] = json!(load(conn, &self.who, *thread)?);
+                vec![f]
             }
-            CoreEvent::ReadCursorUpdated { .. } | CoreEvent::ContextStateChanged { .. } => {
-                vec![serde_json::to_value(ev)?]
+            CoreEvent::ReadCursorUpdated { principal, seq, .. } => {
+                let mut f = self.frame(conn, "read_cursor_updated", chat)?;
+                f["principal"] = json!(principal);
+                f["seq"] = json!(seq);
+                vec![f]
+            }
+            CoreEvent::ContextStateChanged { bot, context } => {
+                let mut f = self.frame(conn, "context_state_changed", chat)?;
+                f["bot"] = json!(bot);
+                f["context"] = json!(context);
+                vec![f]
             }
         })
     }
-}
-
-/// The frame of a new message for a live reader.
-pub fn message_frame(m: &ChatMessage) -> Value {
-    json!({"type": "message", "message": m})
 }
 
 /// Moves `who`'s read cursor in chat `chat` up to `seq` (never back).

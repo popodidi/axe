@@ -16,18 +16,22 @@
 //! - `?topic=changes`, with the same access as `GET /api/stream`:
 //!   `{"seq":N}` on every committed change (the event stream's counter),
 //!   first the current one.
-//! - `?chat=<id>&after=<msg_id>` (`axe_chat` P5, store doc
-//!   harvis/docs/decisions/axe-chat-channel.md §7.3): a member of chat `<id>` (or the
-//!   owner) gets `{"type":"message",...}` for each message after
+//! - no topic, `?after=<msg_id>` optional (protocol 2, store doc
+//!   harvis/docs/decisions/axe-desktop-app.md §3.2.1): one user-scoped
+//!   stream of every chat the caller (the owner, or a bot) sees. First
+//!   `{"type":"hello","protocol":N,"capabilities":[...],...}`, then
+//!   `{"type":"message","chat_id":C,...}` for each visible message after
 //!   `<msg_id>` (none: from now on), then `{"type":"ready","last":N}`, then
-//!   live frames: new messages, edits and deletes, read cursors, context
-//!   states and chat changes. [`HubSink`] publishes each committed
-//!   `messaging` event to the chat's topic (`chat:<id>`); the session reads
-//!   messages from the read-only connections after its cursor
-//!   (`messaging::Follow`), so a client sees each message once, in id
-//!   order, with no gaps. One that falls behind is closed with [`RESYNC`]
-//!   and reconnects with `after=` its last id; one that may no longer see
-//!   the chat is closed with [`GONE`].
+//!   live frames, each naming its `chat_id`: new messages, edits and
+//!   deletes, read cursors, context states, chat changes (`chat_removed`
+//!   when the caller stops seeing one) and new threads. [`HubSink`]
+//!   publishes each committed `messaging` event to one topic ([`CHATS`]);
+//!   each session filters it for its caller and reads messages from the
+//!   read-only connections after its cursor (`messaging::Feed`), so a
+//!   client sees each message once, in id order, with no gaps. One that
+//!   falls behind is closed with [`RESYNC`] and reconnects with `after=`
+//!   its last id; one whose credential stops working (checked every
+//!   [`PING`]) is closed with [`GONE`].
 //!
 //! A session pings every [`PING`] and closes after [`IDLE`] without a frame
 //! from the client; it runs as a task with no thread and a small read
@@ -59,27 +63,27 @@ use super::{access, chat_api, error, protocol_gate, reading, write_response, Req
 pub(super) const QUEUE: usize = 256;
 /// The close code of a client that fell behind: reload, then reconnect.
 pub(super) const RESYNC: u16 = 4000;
-/// The close code of a chat client that may no longer see its chat.
+/// The close code of a chat client whose credential no longer works.
 pub(super) const GONE: u16 = 4004;
 /// The topic of committed changes (`{"seq":N}`).
 pub(super) const CHANGES: &str = "changes";
-
-/// The topic of chat `id`'s events.
-pub(super) fn chat_topic(id: i64) -> String {
-    format!("chat:{id}")
-}
+/// The topic of every chat event (`CoreEvent`), which each user stream
+/// filters for its caller.
+pub(super) const CHATS: &str = "chats";
 
 /// The [`messaging::EventSink`] of the server: each committed chat event
-/// to its chat's topic, as JSON (`CoreEvent`). Writers emit while they
-/// hold the one write connection, so a topic gets events in commit order.
+/// to [`CHATS`], as JSON (`CoreEvent`). Writers emit while they hold the
+/// one write connection, so the topic gets events in commit order.
 #[derive(Clone)]
 pub(super) struct HubSink(pub(super) Arc<ChatHub>);
 
 impl messaging::EventSink for HubSink {
     fn emit(&self, ev: messaging::CoreEvent) {
-        let Some(chat) = ev.chat() else { return };
+        if ev.chat().is_none() {
+            return;
+        }
         if let Ok(json) = serde_json::to_string(&ev) {
-            self.0.publish(&chat_topic(chat), json.into());
+            self.0.publish(CHATS, json.into());
         }
     }
 }
@@ -286,12 +290,12 @@ pub(super) async fn serve(
             ))),
             None,
         ),
-        Topic::Chat { who, chat, after } => {
-            let sub = st.changes.hub.subscribe(&chat_topic(chat));
+        Topic::User { who, after, gate } => {
+            let sub = st.changes.hub.subscribe(CHATS);
             let reader = Arc::clone(&st);
             let started = tokio::task::spawn_blocking(move || {
                 crate::metrics::with_thread_cpu(|| {
-                    reading(|| messaging::Follow::start(&reader.conn(), &who, chat, after))
+                    reading(|| messaging::Feed::start(&reader.conn(), &who, after))
                 })
             })
             .await;
@@ -300,9 +304,21 @@ pub(super) async fn serve(
                 f
             });
             match started {
-                Ok(Ok(f)) => (sub, None, Some(Follower::new(Arc::clone(&st), f))),
-                _ => {
-                    let resp = error(404, &format!("chat {chat} not found"));
+                Ok(Ok(f)) => {
+                    let hello = hello(&st, &f);
+                    (
+                        sub,
+                        Some(hello),
+                        Some(Follower::new(Arc::clone(&st), f, *gate)),
+                    )
+                }
+                Ok(Err(e)) => {
+                    let resp = super::error_response(&e);
+                    st.metrics.observe("GET", route, resp.status, start, cpu);
+                    return buffered(move |w| write_response(w, &resp, None)).await;
+                }
+                Err(e) => {
+                    let resp = error(500, &format!("the chat stream failed: {e}"));
                     st.metrics.observe("GET", route, resp.status, start, cpu);
                     return buffered(move |w| write_response(w, &resp, None)).await;
                 }
@@ -332,44 +348,66 @@ pub(super) async fn serve(
 /// What a client subscribes to.
 enum Topic {
     Changes,
-    /// Chat `chat` as `who`, after message `after`.
-    Chat {
+    /// Every chat `who` sees, after message `after`; `gate` re-checks the
+    /// credential while the session lasts.
+    User {
         who: String,
-        chat: i64,
         after: Option<i64>,
+        gate: Box<Request>,
     },
 }
 
+/// The first frame of a user stream: the protocol, capabilities and build
+/// this server speaks, the caller, and where its cursor starts.
+fn hello(st: &State, f: &messaging::Feed) -> Delta {
+    let v = crate::version::server_version(st.min_protocol, st.blobs.max_bytes);
+    let hello = serde_json::json!({
+        "type": "hello",
+        "protocol": v.protocol,
+        "min_protocol": v.min_protocol,
+        "capabilities": v.capabilities,
+        "server_version": v.version,
+        "principal": f.who(),
+        "last": f.last(),
+    });
+    Utf8Bytes::from(hello.to_string())
+}
+
+/// `req` as a request for `path` (`/api/chats`): how a user stream is
+/// gated, at its start and again while it lasts.
+fn as_path(req: &Request, path: &[&str]) -> Request {
+    Request {
+        path: path.iter().map(|p| p.to_string()).collect(),
+        method: req.method.clone(),
+        target: req.target.clone(),
+        query: req.query.clone(),
+        headers: req.headers.clone(),
+        raw_headers: Vec::new(),
+        body: Vec::new(),
+        streamed: None,
+        auth: Default::default(),
+    }
+}
+
 /// The client's credential, protocol level, `Origin`, topic and handshake
-/// headers, in that order: its topic and `Sec-WebSocket-Accept`. A chat
-/// topic is gated as the chat's REST routes (`chat.member`) and needs a chat
-/// principal (the owner, or a bot); membership is checked when it starts.
+/// headers, in that order: its topic and `Sec-WebSocket-Accept`. A user
+/// stream is gated as `GET /api/chats` (`chat.member`) and needs a chat
+/// principal (the owner, or a bot); what it sees is checked per chat.
 fn check(st: &State, req: &Request) -> std::result::Result<(Topic, String), super::Response> {
-    let chat = match req.query("chat") {
-        None => None,
-        Some(c) => match c.trim_start_matches('#').parse::<i64>() {
-            Ok(id) => Some(id),
-            Err(_) => return Err(error(404, &format!("chat {c:?} not found"))),
-        },
-    };
+    if req.query("chat").is_some() {
+        return Err(error(
+            400,
+            "per-chat sockets are gone (protocol 2): open GET /api/chat/ws, one stream \
+             of every chat you see, each frame naming its chat_id",
+        ));
+    }
+    let user = req.query("topic").is_none();
     let gated;
-    let req = match chat {
-        // Gated as the chat's own routes.
-        Some(id) => {
-            gated = Request {
-                path: vec!["api".into(), "chats".into(), id.to_string()],
-                method: req.method.clone(),
-                target: req.target.clone(),
-                query: req.query.clone(),
-                headers: req.headers.clone(),
-                raw_headers: Vec::new(),
-                body: Vec::new(),
-                streamed: None,
-                auth: Default::default(),
-            };
-            &gated
-        }
-        None => req,
+    let req = if user {
+        gated = as_path(req, &["api", "chats"]);
+        &gated
+    } else {
+        req
     };
     match super::gate(st, req) {
         access::Gate::Ok => {}
@@ -386,19 +424,23 @@ fn check(st: &State, req: &Request) -> std::result::Result<(Topic, String), supe
             return Err(error(403, "cross-origin websocket refused"));
         }
     }
-    let topic = match chat {
-        Some(chat) => {
+    let topic = match user {
+        true => {
             let after = match req.query("after") {
-                None => None,
+                None | Some("") => None,
                 Some(a) => match a.trim_start_matches('#').parse::<i64>() {
                     Ok(a) => Some(a),
                     Err(_) => return Err(error(400, &format!("invalid after {a:?}"))),
                 },
             };
             let who = chat_api::principal(st, req, None).map_err(|e| super::error_response(&e))?;
-            Topic::Chat { who, chat, after }
+            Topic::User {
+                who,
+                after,
+                gate: Box::new(as_path(req, &["api", "chats"])),
+            }
         }
-        None => {
+        false => {
             let topic = req.query("topic").unwrap_or_default();
             if topic != CHANGES {
                 return Err(error(404, &format!("unknown chat topic {topic:?}")));
@@ -441,25 +483,52 @@ impl Default for Limits {
     }
 }
 
-/// A chat session's reader: turns the chat topic's events into frames,
-/// reading messages after its cursor on the read-only connections.
+/// A user stream's reader: turns the chat events into the caller's
+/// frames, reading messages after its cursor on the read-only connections.
 pub(super) struct Follower {
     st: Arc<State>,
-    f: Option<messaging::Follow>,
+    f: Option<messaging::Feed>,
+    /// The stream's request, gated again while it lasts.
+    gate: Request,
+    /// When the credential was last checked.
+    checked: Instant,
 }
 
-/// The chat is gone for the client (left, removed, or the read failed).
+/// How often a busy stream checks its credential again (an idle one: every
+/// [`PING`]).
+const RECHECK: Duration = Duration::from_secs(1);
+
+/// The stream ends for the client: its credential no longer works, or a
+/// read failed.
 struct Gone;
 
 impl Follower {
-    fn new(st: Arc<State>, f: messaging::Follow) -> Follower {
-        Follower { st, f: Some(f) }
+    fn new(st: Arc<State>, f: messaging::Feed, gate: Request) -> Follower {
+        Follower {
+            st,
+            f: Some(f),
+            gate,
+            checked: Instant::now(),
+        }
+    }
+
+    /// Whether the stream's credential still passes its gate (a revoked
+    /// token, an expired session, a removed bot: [`GONE`]).
+    async fn still_allowed(&self) -> bool {
+        let st = Arc::clone(&self.st);
+        let req = as_path(&self.gate, &["api", "chats"]);
+        tokio::task::spawn_blocking(move || {
+            matches!(super::gate(&st, &req), access::Gate::Ok)
+                && chat_api::principal(&st, &req, None).is_ok()
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// Runs `work` on the reader's cursor on a blocking thread.
     async fn blocking<T: Send + 'static>(
         &mut self,
-        work: impl FnOnce(&State, &mut messaging::Follow) -> anyhow::Result<T> + Send + 'static,
+        work: impl FnOnce(&State, &mut messaging::Feed) -> anyhow::Result<T> + Send + 'static,
     ) -> Result<T, Gone> {
         let st = Arc::clone(&self.st);
         let mut f = self.f.take().ok_or(Gone)?;
@@ -480,7 +549,7 @@ impl Follower {
         let more = page.len() as i64 >= messaging::READ_CAP;
         let frames = page
             .iter()
-            .map(|m| Utf8Bytes::from(messaging::message_frame(m).to_string()))
+            .map(|v| Utf8Bytes::from(v.to_string()))
             .collect();
         Ok((frames, more))
     }
@@ -488,6 +557,12 @@ impl Follower {
     /// The frames of event `d` (a `CoreEvent`); `pull` when it asks for
     /// the messages after the cursor (the caller pages them).
     async fn on(&mut self, d: Delta) -> Result<(Vec<Delta>, bool), Gone> {
+        if self.checked.elapsed() >= RECHECK {
+            self.checked = Instant::now();
+            if !self.still_allowed().await {
+                return Err(Gone);
+            }
+        }
         let Ok(ev) = serde_json::from_str::<messaging::CoreEvent>(d.as_str()) else {
             return Ok((Vec::new(), false));
         };
@@ -505,7 +580,7 @@ impl Follower {
     }
 
     fn last(&self) -> i64 {
-        self.f.as_ref().map_or(0, messaging::Follow::last)
+        self.f.as_ref().map_or(0, messaging::Feed::last)
     }
 }
 
@@ -516,7 +591,7 @@ pub(super) enum End {
     Client,
     /// The client fell behind: closed with [`RESYNC`].
     Resync,
-    /// A chat client may no longer see its chat: closed with [`GONE`].
+    /// A user stream's credential no longer works: closed with [`GONE`].
     Gone,
     /// No frame from the client for [`Limits::idle`].
     Idle,
@@ -643,6 +718,11 @@ where
             _ = ping.tick() => {
                 if heard.elapsed() >= limits.idle {
                     break (End::Idle, CloseCode::Away, "idle");
+                }
+                if let Some(f) = follow.as_ref() {
+                    if !f.still_allowed().await {
+                        break (End::Gone, CloseCode::Library(GONE), "revoked");
+                    }
                 }
                 let sent = tokio::time::timeout(
                     CLOSE_WAIT,

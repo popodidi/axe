@@ -5470,7 +5470,7 @@ enum ChatCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Start a chat: one other member is a direct chat, more a group
+    /// Start a direct chat with one other member (group chats are disabled)
     New {
         /// Members: bot:<name> or a bot name; repeat or comma-separate
         #[arg(long, required = true)]

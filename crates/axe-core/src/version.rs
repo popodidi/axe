@@ -10,11 +10,26 @@ use serde::{Deserialize, Serialize};
 /// when the build knew it (`build.rs`).
 pub const VERSION: &str = env!("AXE_VERSION");
 
-/// The protocol level this build's node and CLI speak, and the newest the
-/// server serves. Bump it in a PR that changes what node or CLI and server
-/// say to each other (expand: the server keeps serving every level down to
-/// [`MIN_PROTOCOL`]). 0 is every build from before the level existed.
-pub const PROTOCOL: u32 = 1;
+/// The protocol level this build's node, CLI and desktop client speak, and
+/// the newest the server serves. Bump it in a PR that changes what a client
+/// and server say to each other (expand: the server keeps serving every
+/// level down to [`MIN_PROTOCOL`]). 0 is every build from before the level
+/// existed; 2 is the one user-scoped chat WebSocket and chat threads.
+/// Optional features are named in [`CAPABILITIES`] instead, so a client
+/// degrades on what a server lacks rather than refusing it.
+pub const PROTOCOL: u32 = 2;
+
+/// What this server offers beyond its protocol level, for a client to
+/// check before using it (`GET /api/version` `capabilities`, plus
+/// `max_blob_bytes:<n>`): the one user-scoped chat WebSocket
+/// (`chat_ws_user`), threads (`chat_threads`), button presses
+/// (`chat_press`) and transcribed WebM/Opus voice notes (`chat_voice_webm`).
+pub const CAPABILITIES: [&str; 4] = [
+    "chat_ws_user",
+    "chat_threads",
+    "chat_press",
+    "chat_voice_webm",
+];
 
 /// The oldest node or CLI protocol level the server still serves; below it,
 /// work requests get HTTP 426 `upgrade_required`. Raised only by a contract
@@ -59,6 +74,14 @@ pub struct Version {
     /// The oldest level it serves ([`MIN_PROTOCOL`]).
     #[serde(default)]
     pub min_protocol: u32,
+    /// Optional features ([`CAPABILITIES`]) and `max_blob_bytes:<n>`;
+    /// empty from a server before protocol 2.
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// The largest blob the server takes (`POST /api/blobs`), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub max_blob_bytes: Option<u64>,
 }
 
 /// This binary's build. `$AXE_BUILD_ARTIFACT` (for tests and rehearsals
@@ -119,7 +142,19 @@ pub fn version_at(min_protocol: u32) -> Version {
         build: Some(build),
         protocol: PROTOCOL,
         min_protocol,
+        capabilities: CAPABILITIES.iter().map(|c| c.to_string()).collect(),
+        max_blob_bytes: None,
     }
+}
+
+/// [`version_at`] for a server whose blob store takes at most
+/// `max_blob_bytes`: also named in `capabilities`.
+pub fn server_version(min_protocol: u32, max_blob_bytes: u64) -> Version {
+    let mut v = version_at(min_protocol);
+    v.capabilities
+        .push(format!("max_blob_bytes:{max_blob_bytes}"));
+    v.max_blob_bytes = Some(max_blob_bytes);
+    v
 }
 
 pub fn version() -> Version {
@@ -212,6 +247,14 @@ mod tests {
         let v = version();
         assert_eq!(v.protocol, PROTOCOL);
         assert_eq!(v.min_protocol, MIN_PROTOCOL);
+        assert_eq!(v.capabilities, CAPABILITIES);
+        let s = server_version(1, 5 << 20);
+        assert_eq!((s.min_protocol, s.max_blob_bytes), (1, Some(5 << 20)));
+        assert_eq!(s.capabilities.last().unwrap(), "max_blob_bytes:5242880");
+        assert!(serde_json::to_value(&v)
+            .unwrap()
+            .get("max_blob_bytes")
+            .is_none());
         let b = v.build.unwrap();
         assert_eq!(b.version, v.version);
         assert_eq!(b.commit, v.commit);

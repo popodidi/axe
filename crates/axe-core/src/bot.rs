@@ -2395,13 +2395,17 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
         "SELECT w.id, w.kind, w.body, w.due_at, w.created_at, w.actor, w.run_id, w.delivered_via,
            w.redelivered, m.id, m.kind, m.text, m.reply_to, m.edit_of, m.attachments, m.flags, m.at,
            t.text, w.uses, c.context_key,
-           cm.id, cm.kind, cm.text, cm.reply_to, cm.edit_of, cm.attachments, cm.flags, cm.at,
-           ct.text, cm.chat_id, cm.sender, cm.refs, m.channel, cm.client, w.client
+           cm.id, cm.kind, cm.text, COALESCE(cm.reply_to, ch.root_message_id), cm.edit_of,
+           cm.attachments, cm.flags, cm.at,
+           COALESCE(ct.text, rt.text), cm.chat_id, cm.sender, cm.refs, m.channel, cm.client,
+           w.client
          FROM bot_wakes w LEFT JOIN bot_messages m ON m.id=w.message_ref
            LEFT JOIN bot_messages t ON t.id=m.reply_to AND t.bot_id=m.bot_id
            LEFT JOIN bot_contexts c ON c.id=w.context_id
            LEFT JOIN chat_messages cm ON cm.id=w.chat_message_ref
            LEFT JOIN chat_messages ct ON ct.id=cm.reply_to AND ct.chat_id=cm.chat_id
+           LEFT JOIN chats ch ON ch.id=cm.chat_id
+           LEFT JOIN chat_messages rt ON rt.id=ch.root_message_id AND cm.reply_to IS NULL
          WHERE {clause} ORDER BY julianday(w.due_at), w.id"
     ))?;
     let rows = stmt.query_map(p, |r| {

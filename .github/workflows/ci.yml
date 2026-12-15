@@ -3,12 +3,14 @@ name: ci
 # Pull requests run the fast checks: fmt, clippy and tests without the built
 # dashboard (tests/embed_ui.rs checks `/` says the portal is not built), which include tests/doc_commands.rs: every `axe ...` command in README.md
 # and docs/user/ parses against the CLI), the TS types test, the docs link
-# check, the form page's unit tests, and the web job when the dashboard or
-# the shared UI package (packages/ui) changed (scripts/ci_scope.py).
+# check, the form page's unit tests, the web job when the dashboard or
+# the shared UI package (packages/ui) changed, and the desktop job when Axe
+# Desktop (desktop/), the shared UI package or the API types it reads
+# changed (scripts/ci_scope.py).
 # release.yml calls this workflow with `full: true` on a v* tag (and on a
 # release-dry-run/* branch push): that builds the dashboard (web/out) before
 # the Rust checks, so they run on the embedded dashboard as releases ship it,
-# and always runs the web job.
+# and always runs the web and desktop jobs.
 # Pushes to main run nothing: the pull request's run covers the merged code.
 on:
   pull_request:
@@ -122,6 +124,9 @@ jobs:
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # The root workspace includes desktop/; this job never runs Electron.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -138,10 +143,15 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: package-lock.json
-      # The root npm workspace: packages/ui (@axe-os/ui) and web.
+      # packages/ui (@axe-os/ui) and web; desktop/ has its own job.
       - name: Lint, typecheck, unit tests and build
         if: inputs.full || steps.scope.outputs.ui == 'true'
-        run: npm ci && npm run lint && npm run typecheck && npm test && npm -w web run build
+        run: |
+          npm ci
+          npm run lint -w @axe-os/ui -w web
+          npm run typecheck -w @axe-os/ui -w web
+          npm test -w @axe-os/ui -w web
+          npm -w web run build
       - name: Browser tests
         if: inputs.full || steps.scope.outputs.ui == 'true'
         run: cd web && npx playwright install chromium && npm run test:browser -- --workers=1
@@ -150,3 +160,41 @@ jobs:
       - name: Shared UI browser tests
         if: inputs.full || steps.scope.outputs.ui == 'true'
         run: npm -w @axe-os/ui run test:browser -- --workers=1
+
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The browser lab renders the real renderer in Chromium; the Electron
+      # end-to-end check (npm -w desktop run test:electron) needs a built axe
+      # server and runs locally (desktop/README.md).
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # The pull_request merge commit and its base parent, for ci_scope.py.
+          fetch-depth: 2
+      - name: Select checks
+        id: scope
+        if: ${{ !inputs.full }}
+        run: python3 scripts/ci_scope.py scope
+      - uses: actions/setup-node@v4
+        if: inputs.full || steps.scope.outputs.desktop == 'true'
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Lint, typecheck, unit and model-based tests, build
+        if: inputs.full || steps.scope.outputs.desktop == 'true'
+        run: |
+          npm ci
+          npm run lint -w desktop
+          npm run typecheck -w desktop
+          npm test -w desktop
+          npm -w desktop run build
+      # Container queries, focus return and reduced motion in real Chromium
+      # (desktop/tests/lab.spec.ts on a Vite-served lab page).
+      - name: Browser lab
+        if: inputs.full || steps.scope.outputs.desktop == 'true'
+        run: cd desktop && npx playwright install chromium && npm run test:browser -- --workers=1

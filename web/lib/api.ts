@@ -800,7 +800,7 @@ removed: Array<KeyPerm>, };
 
 export type Chat = { id: number, title: string, 
 /**
- * `direct` or `group`.
+ * `direct`, `thread` (or `group`, before v52).
  */
 kind: string, created_by: string, policy: Policy, archived_at: string | null, created_at: string, updated_at: string, 
 /**
@@ -820,7 +820,15 @@ unread: number,
  * `queued` (a bot member has an undelivered wake here), `archived` or
  * `idle`.
  */
-status: string, };
+status: string, 
+/**
+ * A thread's chat.
+ */
+parent_chat_id: number | null, 
+/**
+ * A thread's root: the message of its parent it is about.
+ */
+root_message_id: number | null, };
 
 export type Member = { principal: string, 
 /**
@@ -848,7 +856,17 @@ id: number, chat_id: number, sender: string, kind: string, text: string, refs: u
  * `axe_desktop_app`, ...; [`Post::client`]); empty on rows from before
  * v48.
  */
-client: string, };
+client: string, 
+/**
+ * The thread off this message, if any (reads of its chat only).
+ */
+thread?: ThreadSummary, };
+
+export type ThreadSummary = { chat_id: number, reply_count: number, last_at: string | null, 
+/**
+ * Replies newer than the caller's read cursor in the thread.
+ */
+unread: number, };
 
 export type ServerVersion = { 
 /**
@@ -872,7 +890,16 @@ protocol: number,
 /**
  * The oldest level it serves ([`MIN_PROTOCOL`]).
  */
-min_protocol: number, };
+min_protocol: number, 
+/**
+ * Optional features ([`CAPABILITIES`]) and `max_blob_bytes:<n>`;
+ * empty from a server before protocol 2.
+ */
+capabilities: Array<string>, 
+/**
+ * The largest blob the server takes (`POST /api/blobs`), when known.
+ */
+max_blob_bytes?: number, };
 
 export type ServerBuild = { 
 /**

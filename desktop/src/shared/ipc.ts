@@ -1,0 +1,194 @@
+/**
+ * The one boundary between the sandboxed renderer and Main: channel names,
+ * the typed API the preload exposes as `window.axe`, the result envelope
+ * (errors keep their HTTP status across IPC), and the runtime validators
+ * Main runs on every payload before it touches the network or the disk.
+ * No tokens, server URLs with credentials, or Node handles ever cross it.
+ */
+import type { Attachment, Chat, ChatMessage } from "./api-types";
+import type { BridgeEvent } from "./frames";
+
+export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
+
+/** The connection as the renderer sees it. */
+export type ConnStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "offline"
+  | "unauthorized"
+  | "client_too_old"
+  | "server_too_old";
+
+export type ConnState = {
+  status: ConnStatus;
+  /** The server's host as shown to the user (no credentials). */
+  host: string;
+  principal: string;
+  capabilities: string[];
+  serverVersion: string;
+  serverProtocol: number;
+  maxBlobBytes: number | null;
+  /** Plain-language detail for a non-happy state. */
+  detail?: string;
+};
+
+export type MessageEditBody = { text: string } | { react: string } | { delete: true };
+
+export type AxeApi = {
+  getState(): Promise<ConnState>;
+  onState(cb: (s: ConnState) => void): () => void;
+  onChatEvent(cb: (e: BridgeEvent) => void): () => void;
+  retry(): Promise<Result<null>>;
+  listChats(): Promise<Result<Chat[]>>;
+  pairChat(bot: string): Promise<Result<Chat>>;
+  listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }): Promise<Result<ChatMessage[]>>;
+  sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string }): Promise<Result<ChatMessage>>;
+  editMessage(chatId: number, msgId: number, body: MessageEditBody): Promise<Result<ChatMessage>>;
+  openThread(chatId: number, msgId: number): Promise<Result<Chat>>;
+  pressButton(chatId: number, msgId: number, data: string, idempotencyKey: string): Promise<Result<ChatMessage>>;
+  markRead(chatId: number, seq: number): Promise<Result<null>>;
+  uploadBlob(f: { name: string; mime: string; bytes: Uint8Array }): Promise<Result<Attachment>>;
+  getDraft(chatId: number): Promise<string>;
+  setDraft(chatId: number, text: string): void;
+  /** Opens a typed ref (`task:42`) in the Portal, or the Portal home. */
+  openPortal(ref?: string): Promise<Result<null>>;
+  openExternal(url: string): Promise<Result<null>>;
+  /** The renderer URL of a blob, served by Main with the token attached. */
+  blobUrl(sha256: string): string;
+};
+
+export const CH = {
+  getState: "axe:get-state",
+  state: "axe:state",
+  event: "axe:event",
+  retry: "axe:retry",
+  listChats: "axe:list-chats",
+  pairChat: "axe:pair-chat",
+  listMessages: "axe:list-messages",
+  sendMessage: "axe:send-message",
+  editMessage: "axe:edit-message",
+  openThread: "axe:open-thread",
+  pressButton: "axe:press-button",
+  markRead: "axe:mark-read",
+  uploadBlob: "axe:upload-blob",
+  getDraft: "axe:get-draft",
+  setDraft: "axe:set-draft",
+  openPortal: "axe:open-portal",
+  openExternal: "axe:open-external",
+} as const;
+
+export const BLOB_SCHEME = "axe-blob";
+export const blobUrl = (sha256: string) => `${BLOB_SCHEME}://blob/${sha256}`;
+
+// ---- validators ------------------------------------------------------
+
+export class InvalidPayload extends Error {}
+
+const id = (v: unknown, what: string): number => {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v <= 0) throw new InvalidPayload(`${what}: a positive integer`);
+  return v;
+};
+const optId = (v: unknown, what: string) => (v === undefined ? undefined : id(v, what));
+const text = (v: unknown, what: string, max: number): string => {
+  if (typeof v !== "string" || v.length > max) throw new InvalidPayload(`${what}: a string of at most ${max} characters`);
+  return v;
+};
+const record = (v: unknown, what: string): Record<string, unknown> => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new InvalidPayload(`${what}: an object`);
+  return v as Record<string, unknown>;
+};
+
+export const TEXT_CAP = 32 * 1024;
+export const KEY_CAP = 128;
+const SHA = /^[0-9a-f]{64}$/;
+const MIME = /^[a-z0-9.+-]+\/[a-z0-9.+-]+(;[ a-z0-9=._+-]+)*$/i;
+
+function attachment(v: unknown): Attachment {
+  const a = record(v, "attachment");
+  if (typeof a.sha256 !== "string" || !SHA.test(a.sha256)) throw new InvalidPayload("attachment.sha256: 64 hex digits");
+  const out: Attachment = { sha256: a.sha256, name: text(a.name, "attachment.name", 255) };
+  if (a.mime !== undefined && a.mime !== null) {
+    if (typeof a.mime !== "string" || !MIME.test(a.mime)) throw new InvalidPayload("attachment.mime: a mime type");
+    out.mime = a.mime;
+  }
+  if (a.size !== undefined && a.size !== null) {
+    if (typeof a.size !== "number" || !Number.isSafeInteger(a.size) || a.size < 0) throw new InvalidPayload("attachment.size");
+    out.size = a.size;
+  }
+  return out;
+}
+
+const key = (v: unknown) => {
+  const k = text(v, "idempotencyKey", KEY_CAP);
+  if (!k) throw new InvalidPayload("idempotencyKey: 1 to 128 characters");
+  return k;
+};
+
+/** Validators per invoke channel: each returns the checked arguments. */
+export const validate = {
+  listMessages(chatId: unknown, q: unknown) {
+    const r = q === undefined ? {} : record(q, "query");
+    const limit = r.limit === undefined ? undefined : id(r.limit, "limit");
+    if (limit !== undefined && limit > 500) throw new InvalidPayload("limit: at most 500");
+    return [id(chatId, "chatId"), { after: optId(r.after, "after"), before: optId(r.before, "before"), limit }] as const;
+  },
+  sendMessage(m: unknown) {
+    const r = record(m, "message");
+    const atts = r.attachments === undefined ? [] : r.attachments;
+    if (!Array.isArray(atts) || atts.length > 10) throw new InvalidPayload("attachments: at most 10");
+    const body = text(r.text, "text", TEXT_CAP);
+    const attachments = atts.map(attachment);
+    if (!body.trim() && attachments.length === 0) throw new InvalidPayload("text must not be empty");
+    return [{ chatId: id(r.chatId, "chatId"), text: body, attachments, idempotencyKey: key(r.idempotencyKey) }] as const;
+  },
+  editMessage(chatId: unknown, msgId: unknown, body: unknown) {
+    const b = record(body, "edit");
+    const keys = Object.keys(b);
+    let out: MessageEditBody;
+    if (keys.length === 1 && keys[0] === "text") {
+      const t = text(b.text, "text", TEXT_CAP);
+      if (!t.trim()) throw new InvalidPayload("text must not be empty");
+      out = { text: t };
+    } else if (keys.length === 1 && keys[0] === "react") out = { react: text(b.react, "react", 16) };
+    else if (keys.length === 1 && keys[0] === "delete" && b.delete === true) out = { delete: true };
+    else throw new InvalidPayload("edit: one of {text}, {react}, {delete: true}");
+    return [id(chatId, "chatId"), id(msgId, "msgId"), out] as const;
+  },
+  chatMsg(chatId: unknown, msgId: unknown) {
+    return [id(chatId, "chatId"), id(msgId, "msgId")] as const;
+  },
+  pressButton(chatId: unknown, msgId: unknown, data: unknown, k: unknown) {
+    const d = text(data, "data", 64);
+    if (!d) throw new InvalidPayload("data: 1 to 64 bytes");
+    return [id(chatId, "chatId"), id(msgId, "msgId"), d, key(k)] as const;
+  },
+  markRead(chatId: unknown, seq: unknown) {
+    return [id(chatId, "chatId"), id(seq, "seq")] as const;
+  },
+  pairChat(bot: unknown) {
+    const b = text(bot, "bot", 80);
+    if (!/^(bot:)?[a-z0-9][a-z0-9_-]*$/i.test(b)) throw new InvalidPayload("bot: a bot name");
+    return [b] as const;
+  },
+  uploadBlob(f: unknown, maxBytes: number) {
+    const r = record(f, "file");
+    if (!(r.bytes instanceof Uint8Array)) throw new InvalidPayload("bytes: a Uint8Array");
+    if (r.bytes.byteLength > maxBytes) throw new InvalidPayload(`file is over the ${maxBytes} byte limit`);
+    const mime = typeof r.mime === "string" && MIME.test(r.mime) ? r.mime : "application/octet-stream";
+    const name = text(r.name, "name", 255).replace(/[/\\\u0000-\u001f]/g, "_") || "file";
+    return [{ name, mime, bytes: r.bytes }] as const;
+  },
+  chatId(chatId: unknown) {
+    return [id(chatId, "chatId")] as const;
+  },
+  setDraft(chatId: unknown, t: unknown) {
+    return [id(chatId, "chatId"), text(t, "draft", TEXT_CAP)] as const;
+  },
+  ref(ref: unknown) {
+    return [ref === undefined ? undefined : text(ref, "ref", 300)] as const;
+  },
+  url(u: unknown) {
+    return [text(u, "url", 2048)] as const;
+  },
+};

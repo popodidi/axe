@@ -316,7 +316,8 @@ reconnect. The server pings every 30 s and closes a socket that sent nothing
 for 600 s. `axe_chat_clients`, `axe_chat_topics` and
 `axe_chat_resyncs_total` on `/metrics` count them
 (`crates/axe-server/src/server/chat_hub.rs`).
-`GET /api/chat/ws?chat=<id>&after=<msg_id>` streams one chat
+`GET /api/chat/ws?after=<msg_id>` (no topic) is the one user-scoped stream
+of every chat the caller sees, protocol 2
 ([axe_chat](../guides/axe-chat.md#live-websocket)).
 
 ## Task list
@@ -341,8 +342,13 @@ portal opens a task's detail with `GET /api/tasks/<id>`.
 `build` (`version`, the whole `commit` when known, and `artifact`, the GitHub
 release a node fetches that build as: `v<tag>` for a release, else
 `sha-<commit>`), its `protocol` level and `min_protocol`, the oldest node or
-CLI level it still serves; `version` and `commit` also stay at the top level.
-The node and the CLI send their level on every request as
+CLI level it still serves, its `capabilities` (optional features a client
+checks before using them: `chat_ws_user`, `chat_threads`, `chat_press`,
+`chat_voice_webm`, and `max_blob_bytes:<n>`) and `max_blob_bytes`, the
+largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
+the top level. Protocol 2 is the one user-scoped chat socket and threads.
+The node, the CLI and Axe Desktop send their level on every request and
+WebSocket upgrade as
 `x-axe-protocol: N` (`crates/axe-core/src/version.rs`); a request without it
 is level 0, every build from before the header. The node also sends
 `protocol`, `build` and its `[node] auto_upgrade` mode in `POST /api/dispatcher/register`, whose reply's

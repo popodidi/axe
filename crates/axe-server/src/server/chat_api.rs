@@ -1,7 +1,9 @@
 //! The `axe_chat` REST API (store doc harvis/docs/decisions/axe-chat-channel.md
 //! §7.4): `/api/chats`, `/api/chats/{id}`, `/api/chats/{id}/messages`,
-//! `/api/chats/{id}/read`, `/api/chats/{id}/members` and `/api/chats/pair`
-//! (the caller's chat with one bot, created on first use). Storage and every check are `messaging.rs`; this
+//! `/api/chats/{id}/read`, `/api/chats/{id}/members`, `/api/chats/pair`
+//! (the caller's chat with one bot, created on first use),
+//! `/api/chats/{id}/messages/{msg}/thread` (the message's thread, opened on
+//! first use) and `/api/chats/{id}/messages/{msg}/press` (a button press). Storage and every check are `messaging.rs`; this
 //! module maps the credential to a chat principal and the body to an action.
 use anyhow::Result;
 use serde::Deserialize;
@@ -95,6 +97,18 @@ struct PairBody {
 #[derive(Deserialize)]
 struct MemberBody {
     member: String,
+}
+
+/// `POST /api/chats/{id}/messages/{msg}/press`: a press of one of the
+/// message's buttons.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PressBody {
+    data: String,
+    #[serde(default)]
+    client: String,
+    #[serde(default)]
+    idempotency_key: Option<String>,
 }
 
 /// The hop chain of a post by `cred` (`messaging::Chain`): a bot run's
@@ -198,6 +212,30 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 &who,
                 id(c)?,
                 &p,
+                crate::remote::epoch_ms(),
+                chain(&req.auth(st).cred),
+            )?;
+            crate::core::Axe::changed(st);
+            ok(201, &m)
+        }
+        ("POST", ["api", "chats", c, "messages", m, "thread"]) => {
+            let (_, actor): (serde_json::Value, _) = body(req)?;
+            let who = principal(st, req, actor.as_deref())?;
+            let (chat, new) = messaging::thread(&mut st.conn(), &sink, &who, id(c)?, id(m)?, now)?;
+            ok(if new { 201 } else { 200 }, &chat)
+        }
+        ("POST", ["api", "chats", c, "messages", m, "press"]) => {
+            let (b, actor): (PressBody, _) = body(req)?;
+            let who = principal(st, req, actor.as_deref())?;
+            let m = messaging::press(
+                &mut st.conn(),
+                &sink,
+                &who,
+                id(c)?,
+                id(m)?,
+                &b.data,
+                &b.client,
+                b.idempotency_key,
                 crate::remote::epoch_ms(),
                 chain(&req.auth(st).cred),
             )?;

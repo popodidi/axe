@@ -1,0 +1,62 @@
+.prose {
+  overflow-wrap: anywhere;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  color: var(--text-primary);
+}
+.prose > * + * {
+  margin-top: var(--space-1);
+}
+.prose h1,
+.prose h2,
+.prose h3 {
+  font-size: var(--text-h3);
+  line-height: var(--lh-h3);
+}
+.prose ul,
+.prose ol {
+  padding-left: var(--space-3);
+}
+.prose blockquote {
+  padding-left: var(--space-12px);
+  border-left: var(--space-2px) solid var(--border-color);
+  color: var(--text-secondary);
+}
+.prose table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.prose th,
+.prose td {
+  padding: var(--space-4px) var(--space-1);
+  border-bottom: var(--border-subtle);
+  text-align: left;
+}
+.prose :not(pre) > code {
+  padding: 0 var(--space-4px);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+}
+.code {
+  position: relative;
+}
+.code pre {
+  padding-right: var(--space-6);
+}
+.copy {
+  position: absolute;
+  top: var(--space-6px);
+  right: var(--space-6px);
+  min-width: var(--space-6);
+  height: var(--control-height-compact);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-label);
+  cursor: pointer;
+}
+.copy:hover {
+  color: var(--text-primary);
+}

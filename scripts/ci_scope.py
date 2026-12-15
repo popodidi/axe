@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Decide whether a pull request's CI run needs the web job.
+"""Decide whether a pull request's CI run needs the web and desktop jobs.
 
-`scope` (ci.yml) writes `ui=true|false` to $GITHUB_OUTPUT (stdout without it).
+`scope` (ci.yml) writes `ui=true|false` and `desktop=true|false` to
+$GITHUB_OUTPUT (stdout without it).
 
 A pull request sets `ui` when `web/`, the shared UI package (`packages/`), the
 root npm workspace (`package.json`, `package-lock.json`) or the
-dashboard-serving Rust code changed (`web.rs`, `tests/embed_ui.rs`). Changes to the build or to
-CI (`Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain*`, `.github/`,
-`scripts/ci_*`) set it too. Any other event sets it: the release gate
+dashboard-serving Rust code changed (`web.rs`, `tests/embed_ui.rs`). It sets
+`desktop` when `desktop/`, `packages/`, the root npm workspace or the API
+types Desktop reads (`web/lib/api.ts`, generated from the Rust types)
+changed; a change to the rest of `web/` or to Rust alone leaves it off, and a
+change to `desktop/` alone leaves `ui` off. Changes to the build or to CI
+(`Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain*`, `.github/`,
+`scripts/ci_*`) set both. Any other event sets both: the release gate
 (ci.yml with `full: true`) runs everything without asking.
 """
 
@@ -17,6 +22,7 @@ import sys
 
 UI_RUST = {'crates/axe-server/src/web.rs', 'crates/axe/tests/embed_ui.rs'}
 UI_ROOT = {'package.json', 'package-lock.json'}
+DESKTOP_API = {'web/lib/api.ts'}
 
 
 def git(*args):
@@ -35,23 +41,33 @@ def needs_ui(paths):
                for p in paths)
 
 
-def pull_request_ui():
+def needs_desktop(paths):
+    """Whether a pull request changing `paths` needs the desktop job."""
+    return any(runs_everything(p) or p.startswith(('desktop/', 'packages/')) or p in UI_ROOT
+               or p in DESKTOP_API for p in paths)
+
+
+def changed_paths():
     # The pull_request checkout is the merge commit; its first parent is the base.
     base = git('rev-parse', 'HEAD^1').strip()
     paths = git('diff', '--name-only', '--no-renames', base, 'HEAD').split()
     print(f'{len(paths)} changed file(s) against {base[:12]}:')
     for path in paths:
         print(f'  {path}')
-    return needs_ui(paths)
+    return paths
 
 
 def scope():
-    ui = pull_request_ui() if os.environ.get('GITHUB_EVENT_NAME') == 'pull_request' else True
-    line = f'ui={str(ui).lower()}\n'
-    print(line, end='')
+    if os.environ.get('GITHUB_EVENT_NAME') == 'pull_request':
+        paths = changed_paths()
+        ui, desktop = needs_ui(paths), needs_desktop(paths)
+    else:
+        ui = desktop = True
+    lines = f'ui={str(ui).lower()}\ndesktop={str(desktop).lower()}\n'
+    print(lines, end='')
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-            out.write(line)
+            out.write(lines)
     return 0
 
 

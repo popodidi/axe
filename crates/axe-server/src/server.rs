@@ -3907,7 +3907,10 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         }
         ("DELETE", ["api", "repos", name]) => ok(200, &crate::repo::remove(&st.conn(), name)?),
         ("GET", ["healthz"]) => ok(200, &json!({ "ok": true })),
-        ("GET", ["api", "version"]) => ok(200, &version::version_at(st.min_protocol)),
+        ("GET", ["api", "version"]) => ok(
+            200,
+            &version::server_version(st.min_protocol, st.blobs.max_bytes),
+        ),
         // The node a request names (`?node=`), else the only or primary one.
         ("GET", ["api", "node"]) => {
             let id = st.report_node();
@@ -4519,7 +4522,20 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 crate::metrics::with_thread_cpu(|| remote::operation_as(&st.conn(), &v, &scope));
             let op = v["op"].as_str().unwrap_or("");
             st.metrics.observe_op(op, start, used);
-            ok(200, &result?)
+            let result = result?;
+            // A transcript stored on a chat message shows to its readers.
+            if op == "bot_transcript" {
+                if let Some(wake) = v["wake"].as_i64() {
+                    if let Ok(Some((chat, id))) = axe_core::voice::chat_message_of(&st.conn(), wake)
+                    {
+                        crate::messaging::EventSink::emit(
+                            &st.chat_sink(),
+                            crate::messaging::CoreEvent::MessageUpdated { chat, id },
+                        );
+                    }
+                }
+            }
+            ok(200, &result)
         }
         ("GET", ["api", "overview"]) => {
             let mut v = serde_json::to_value(db::overview(&st.conn())?)?;

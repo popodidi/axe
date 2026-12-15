@@ -62,6 +62,7 @@ fn bindings() -> String {
         messaging::Member::decl(&cfg),
         messaging::Policy::decl(&cfg),
         messaging::ChatMessage::decl(&cfg),
+        messaging::ThreadSummary::decl(&cfg),
         version::Version::decl(&cfg),
         version::Build::decl(&cfg),
         node_metrics::Series::decl(&cfg),

@@ -1,13 +1,15 @@
-//! Model-based test of the `axe_chat` bot-to-bot loop guard and the live
-//! cursor (store doc harvis/docs/decisions/axe-chat-channel.md §4.3, §7.3,
-//! §12 Tier 2, P5): random sequences of owner messages, echo-bot replies,
-//! bot floods, idempotent retries, clock moves and live readers that
-//! subscribe, catch up, take events and reconnect, run against the real
-//! SQLite implementation (`messaging.rs`) beside a small reference model.
-//! Every step checks the invariants:
+//! Model-based test of `axe_chat` (store docs
+//! harvis/docs/decisions/axe-chat-channel.md §4.3, §7.3 and
+//! harvis/docs/decisions/axe-desktop-app.md §3.2, §6.2.A): random sequences
+//! of owner messages, echo-bot replies, bot floods, idempotent retries,
+//! threads, button presses, group attempts, owner writes to a bot-to-bot
+//! chat, clock moves and live user-scoped readers that subscribe, catch
+//! up, take events, lose events (a `4000` resync) and reconnect, run
+//! against the real SQLite implementation (`messaging.rs`) beside a small
+//! reference model. Every step checks the invariants:
 //!
 //! - an owner message is never limited or throttled: it has `hops = 0` and
-//!   wakes every bot member of its chat, even while their pair cools down;
+//!   wakes every bot member of its chat, even while a pair cools down;
 //! - a message at the hop cap wakes nobody, so bot-to-bot reply chains
 //!   always end: after any sequence, echo bots answering every wake go
 //!   quiet within a bounded number of rounds;
@@ -19,32 +21,53 @@
 //! - a bot posts at most `BOT_RATE_PER_MINUTE` messages in any minute, and
 //!   is refused (`RateLimited`) only when it has;
 //! - a retry with the same idempotency key posts nothing new;
-//! - a live reader (`Follow`) subscribed before its catch-up sees each
-//!   message of its chat after its cursor exactly once, in strict id order:
-//!   at the end, what it got is every message after where it first started.
+//! - a bot-to-bot chat is a two-member `direct` chat without the owner:
+//!   the owner always reads it and is always refused (`Forbidden`, a 403)
+//!   a post, a press or a new thread there;
+//! - a chat never has more than two members: creating one with two others
+//!   or adding a third member always fails with the groups-disabled error;
+//!   the owner has at most one unarchived direct chat per bot (`pair`);
+//! - threads are one layer: opening one on a thread always fails (a 400,
+//!   not a 403), and a message has at most one thread (opening it again
+//!   returns the same chat);
+//! - a press is stored once per idempotency key, as a `button` message
+//!   replying to the pressed message, and only for a button it has;
+//! - a live user-scoped reader (`Feed`) subscribed before its catch-up sees
+//!   each message of every chat it may see after its cursor exactly once,
+//!   in strict id order, whatever events it lost before reconnecting with
+//!   its last id; it never gets a message of a chat it may not see; at
+//!   the end, what it got is every visible message after where it first
+//!   started.
 //!
 //! `AXE_MBT_CASES` sets the number of sequences (default 1000).
+//! `the_protocol_handshake_keeps_its_invariants` covers protocol 2: the
+//! level a client header names, the 426 rule and `capabilities[]`.
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 
 use axe_core::bot::{self, NewBot};
-use axe_core::db::{self, Actor};
+use axe_core::db::{self, Actor, Forbidden};
 use axe_core::iam;
 use axe_core::messaging::{
-    self as chat, CoreEvent, EventSink, Follow, NewChat, NoReach, Post, RateLimited,
+    self as chat, Chain, CoreEvent, EventSink, Feed, NewChat, NoReach, Post, RateLimited,
 };
+use axe_core::version;
 use proptest::prelude::*;
 use rusqlite::{params, Connection};
 
 const T0: i64 = 1_900_000_000;
 const BOTS: [&str; 3] = ["a", "b", "c"];
 const WORDS: [&str; 5] = ["ping", "pong", "status", "done", "why"];
-/// Readers: the owner and bot `a`, both on the group.
-const READERS: [&str; 2] = ["owner", "bot:a"];
+/// Readers: the owner (sees every chat), bot `a` and bot `c`.
+const READERS: [&str; 3] = ["owner", "bot:a", "bot:c"];
+/// The rig's chats, by index into [`Rig::chats`].
+const AB: usize = 0;
+const OA: usize = 1;
+const OC: usize = 2;
 
 #[derive(Debug, Clone)]
 enum Action {
-    /// The owner writes to chat `CHATS[i]`.
+    /// The owner writes to its chat with `a` (0) or `c` (1).
     Owner { chat: usize, word: usize },
     /// Bot `BOTS[i]` answers every wake it has: the same text (an echo),
     /// or a new one.
@@ -55,12 +78,27 @@ enum Action {
     Retry { bot: Option<usize> },
     /// The clock moves on, milliseconds.
     Advance(i64),
-    /// Reader `i` subscribes (fresh, or after its last message: a resync).
+    /// Reader `i` subscribes (fresh, or after its last message: a resync
+    /// that lost every event since its last one, as a `4000` close).
     Subscribe { reader: usize, fresh: bool },
     /// Reader `i` reads what it missed (the catch-up after subscribing).
     Start(usize),
     /// Reader `i` takes its next event.
     Step(usize),
+    /// Someone opens a thread on the `pick`th message of chat `chat`
+    /// (any chat, threads included), then writes in it.
+    Thread {
+        chat: usize,
+        pick: usize,
+        by_owner: bool,
+    },
+    /// Bot `a` posts buttons to the owner; the owner presses one (maybe
+    /// twice with one key), and tries a press on the bot-to-bot chat.
+    Press { twice: bool },
+    /// The owner tries to write to the bot-to-bot chat.
+    OwnerOnB2b,
+    /// Someone tries a group: a chat with two others, or a third member.
+    Group { add: bool },
 }
 
 fn action() -> impl Strategy<Value = Action> {
@@ -73,9 +111,14 @@ fn action() -> impl Strategy<Value = Action> {
         1 => proptest::option::of(0..3usize).prop_map(|bot| Action::Retry { bot }),
         3 => prop_oneof![8 => 1..3_000i64, 1 => 30_000..90_000i64, 1 => 600_000..2_000_000i64]
             .prop_map(Action::Advance),
-        1 => (0..2usize, any::<bool>()).prop_map(|(reader, fresh)| Action::Subscribe { reader, fresh }),
-        2 => (0..2usize).prop_map(Action::Start),
-        4 => (0..2usize).prop_map(Action::Step),
+        1 => (0..3usize, any::<bool>()).prop_map(|(reader, fresh)| Action::Subscribe { reader, fresh }),
+        2 => (0..3usize).prop_map(Action::Start),
+        4 => (0..3usize).prop_map(Action::Step),
+        2 => (0..8usize, 0..50usize, any::<bool>())
+            .prop_map(|(chat, pick, by_owner)| Action::Thread { chat, pick, by_owner }),
+        1 => any::<bool>().prop_map(|twice| Action::Press { twice }),
+        1 => Just(Action::OwnerOnB2b),
+        1 => any::<bool>().prop_map(|add| Action::Group { add }),
     ]
 }
 
@@ -101,13 +144,13 @@ struct Msg {
     at: i64,
 }
 
-/// A live reader of the group.
+/// A live user-scoped reader.
 struct Reader {
     who: &'static str,
     /// Its events since it subscribed; `None`: not subscribed.
     queue: Option<VecDeque<CoreEvent>>,
     /// Its cursor once started.
-    follow: Option<Follow>,
+    feed: Option<Feed>,
     /// Where it first started, and every message id it got since.
     base: Option<i64>,
     got: Vec<i64>,
@@ -117,8 +160,13 @@ struct Rig {
     conn: Connection,
     sink: Sink,
     now_ms: i64,
-    /// The group (owner, a, b) and c's direct chat.
-    chats: [i64; 2],
+    /// The bot-to-bot chat of a and b, the owner's chat with a, and with c
+    /// ([`AB`], [`OA`], [`OC`]), then threads as they open.
+    chats: Vec<i64>,
+    /// Each chat's members.
+    members: BTreeMap<i64, Vec<String>>,
+    /// Each thread's root.
+    roots: BTreeMap<i64, i64>,
     msgs: BTreeMap<i64, Msg>,
     readers: Vec<Reader>,
     /// Posts each bot made (ms), for the write rate.
@@ -132,6 +180,10 @@ fn owner() -> iam::Ctx {
         principal: iam::OWNER.into(),
         ..iam::Ctx::default()
     }
+}
+
+fn is_forbidden(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<Forbidden>().is_some()
 }
 
 impl Rig {
@@ -175,42 +227,46 @@ impl Rig {
             .unwrap();
         }
         let sink = Sink::default();
-        let mut new = |with: &[&str]| {
+        let new = |conn: &mut Connection, who: &str, with: &[&str]| {
             chat::create(
-                &mut conn,
+                conn,
                 &sink,
-                "owner",
+                who,
                 &NewChat {
                     title: None,
                     with: with.iter().map(|s| s.to_string()).collect(),
-                    bot_wake: Some("all".into()),
+                    bot_wake: None,
                 },
                 T0,
             )
         };
-        let group = new(&["bot:a", "bot:b"]).unwrap().id;
-        let direct = new(&["bot:c"]).unwrap().id;
-        // c may join neither a group with a and b nor be pulled in by them.
-        let e = new(&["bot:a", "bot:c"]).unwrap_err();
+        // The bot-to-bot chat, as `axe chat send b` from a opens it.
+        let ab = chat::pair(&mut conn, &sink, "bot:a", "b", T0).unwrap();
+        assert_eq!(ab.kind, chat::DIRECT);
+        let oa = chat::pair(&mut conn, &sink, "owner", "a", T0).unwrap().id;
+        let oc = new(&mut conn, "owner", &["bot:c"]).unwrap().id;
+        // a may not open a chat with c (c is owner-only to other bots).
+        let e = new(&mut conn, "bot:a", &["bot:c"]).unwrap_err();
         assert!(e.downcast_ref::<NoReach>().is_some(), "{e:#}");
-        let e = chat::add_member(&mut conn, &sink, "owner", group, "bot:c", T0).unwrap_err();
-        let n = e
-            .downcast_ref::<NoReach>()
-            .expect("structured reach denial");
-        assert!(n.resource == "bot:c" || n.principal == "bot:c", "{n:?}");
         sink.0.lock().unwrap().clear();
-        Rig {
+        let mut members = BTreeMap::new();
+        members.insert(ab.id, vec!["bot:a".to_string(), "bot:b".into()]);
+        members.insert(oa, vec!["bot:a".to_string(), "owner".into()]);
+        members.insert(oc, vec!["bot:c".to_string(), "owner".into()]);
+        let rig = Rig {
             conn,
             sink,
             now_ms: T0 * 1000,
-            chats: [group, direct],
+            chats: vec![ab.id, oa, oc],
+            members,
+            roots: BTreeMap::new(),
             msgs: BTreeMap::new(),
             readers: READERS
                 .iter()
                 .map(|who| Reader {
                     who,
                     queue: None,
-                    follow: None,
+                    feed: None,
                     base: None,
                     got: Vec::new(),
                 })
@@ -218,16 +274,59 @@ impl Rig {
             posts: BTreeMap::new(),
             keys: 0,
             _dir: dir,
-        }
+        };
+        rig.check_chats();
+        rig
     }
 
     /// The bot members of chat `chat`.
     fn bots_of(&self, chat: i64) -> Vec<String> {
-        if chat == self.chats[0] {
-            vec!["bot:a".into(), "bot:b".into()]
-        } else {
-            vec!["bot:c".into()]
+        self.members[&chat]
+            .iter()
+            .filter(|m| m.starts_with("bot:"))
+            .cloned()
+            .collect()
+    }
+
+    fn sees(&self, who: &str, chat: i64) -> bool {
+        who == "owner" || self.members[&chat].iter().any(|m| m == who)
+    }
+
+    /// Every chat as stored matches the model: two members, a bot-to-bot
+    /// chat without the owner, threads off a direct chat; the owner has
+    /// one direct chat per bot.
+    fn check_chats(&self) {
+        for c in chat::list(&self.conn, "owner", None, true).unwrap() {
+            let mut ms: Vec<String> = c.members.iter().map(|m| m.principal.clone()).collect();
+            ms.sort();
+            assert_eq!(ms, self.members[&c.id], "members of chat {}", c.id);
+            assert_eq!(ms.len(), 2, "chat {} is a group: {ms:?}", c.id);
+            match c.kind.as_str() {
+                chat::DIRECT => assert!(c.parent_chat_id.is_none()),
+                chat::THREAD => {
+                    let parent = c.parent_chat_id.unwrap();
+                    assert_eq!(c.root_message_id, self.roots.get(&c.id).copied());
+                    let p = chat::get(&self.conn, "owner", parent).unwrap();
+                    assert_eq!(p.kind, chat::DIRECT, "a thread off a thread");
+                }
+                k => panic!("chat {} kind {k}", c.id),
+            }
         }
+        let direct_with = |b: &str| {
+            chat::list(&self.conn, "owner", Some(b), false)
+                .unwrap()
+                .iter()
+                .filter(|c| {
+                    c.kind == chat::DIRECT && c.members.iter().any(|m| m.principal == "owner")
+                })
+                .count()
+        };
+        assert_eq!(direct_with("a"), 1);
+        assert_eq!(direct_with("c"), 1);
+        // The owner reads the bot-to-bot chat, and is not in it.
+        let ab = chat::get(&self.conn, "owner", self.chats[AB]).unwrap();
+        assert!(!ab.members.iter().any(|m| m.principal == "owner"));
+        chat::read(&self.conn, "owner", ab.id, None, None, 5).unwrap();
     }
 
     /// Hands the committed events to the subscribed readers.
@@ -240,6 +339,27 @@ impl Rig {
         }
     }
 
+    /// Stores a message the rig made in the model, then checks it.
+    fn record(&mut self, who: &str, chat: i64, m: &chat::ChatMessage, text: &str) {
+        let woke: Vec<String> = m.flags["woke"]
+            .as_array()
+            .map(|a| a.iter().map(|v| v.as_str().unwrap().to_string()).collect())
+            .unwrap_or_default();
+        self.msgs.insert(
+            m.id,
+            Msg {
+                id: m.id,
+                chat,
+                sender: who.into(),
+                text: text.into(),
+                hops: m.hops,
+                woke,
+                at: self.now_ms,
+            },
+        );
+        self.check_message(m.id);
+    }
+
     fn post(
         &mut self,
         who: &str,
@@ -248,7 +368,19 @@ impl Rig {
         reply_to: Option<i64>,
         key: Option<String>,
     ) -> anyhow::Result<chat::ChatMessage> {
-        let r = chat::post(
+        self.post_in(who, chat, text, reply_to, key, Chain::Latest)
+    }
+
+    fn post_in(
+        &mut self,
+        who: &str,
+        chat: i64,
+        text: &str,
+        reply_to: Option<i64>,
+        key: Option<String>,
+        chain: Chain,
+    ) -> anyhow::Result<chat::ChatMessage> {
+        let r = chat::post_from(
             &mut self.conn,
             &self.sink,
             who,
@@ -261,6 +393,7 @@ impl Rig {
                 ..Post::default()
             },
             self.now_ms,
+            chain,
         );
         self.fan_out();
         let bot = who.starts_with("bot:");
@@ -270,35 +403,27 @@ impl Rig {
         match &r {
             Ok(m) if !self.msgs.contains_key(&m.id) => {
                 assert!(
+                    self.members[&chat].iter().any(|x| x == who),
+                    "a non-member posted"
+                );
+                assert!(
                     !bot || recent < chat::BOT_RATE_PER_MINUTE,
                     "{who} over its rate"
                 );
                 if bot {
                     self.posts.entry(who.into()).or_default().push(self.now_ms);
                 }
-                let woke: Vec<String> = m.flags["woke"]
-                    .as_array()
-                    .map(|a| a.iter().map(|v| v.as_str().unwrap().to_string()).collect())
-                    .unwrap_or_default();
-                self.msgs.insert(
-                    m.id,
-                    Msg {
-                        id: m.id,
-                        chat,
-                        sender: who.into(),
-                        text: text.into(),
-                        hops: m.hops,
-                        woke,
-                        at: self.now_ms,
-                    },
-                );
-                self.check_message(m.id);
+                let m = m.clone();
+                self.record(who, chat, &m, text);
             }
             Ok(_) => {}
+            Err(e) if is_forbidden(e) => {
+                assert!(!self.members[&chat].iter().any(|x| x == who), "{e:#}");
+            }
             Err(e) => {
                 let rl = e
                     .downcast_ref::<RateLimited>()
-                    .expect("only a rate refusal");
+                    .unwrap_or_else(|| panic!("only a rate refusal: {e:#}"));
                 assert!(bot, "the owner is never limited");
                 assert_eq!(recent, chat::BOT_RATE_PER_MINUTE, "refused below the rate");
                 assert!((1..=60).contains(&rl.retry_after), "{rl:?}");
@@ -412,9 +537,11 @@ impl Rig {
         }
         for (&chat, &msg) in &last {
             let text = if echo {
-                self.msgs[&msg].text.clone()
+                self.msgs
+                    .get(&msg)
+                    .map_or_else(|| "pressed".to_string(), |m| m.text.clone())
             } else {
-                format!("{name} on {} {}", self.msgs[&msg].text, msg % 7)
+                format!("{name} on {msg} {}", msg % 7)
             };
             let _ = self.post(&format!("bot:{name}"), chat, &text, Some(msg), None);
         }
@@ -424,7 +551,7 @@ impl Rig {
     fn apply(&mut self, a: &Action) {
         match *a {
             Action::Owner { chat, word } => {
-                let chat = self.chats[chat];
+                let chat = self.chats[if chat == 0 { OA } else { OC }];
                 self.post("owner", chat, WORDS[word], None, None).unwrap();
             }
             Action::Echo { bot, echo } => {
@@ -433,20 +560,20 @@ impl Rig {
             Action::Flood { bot, n, word } => {
                 let who = format!("bot:{}", BOTS[bot]);
                 let chat = if bot == 2 {
-                    self.chats[1]
+                    self.chats[OC]
                 } else {
-                    self.chats[0]
+                    self.chats[AB]
                 };
                 for _ in 0..n {
-                    let _ = self.post(&who, chat, WORDS[word], None, None);
+                    let _ = self.post_in(&who, chat, WORDS[word], None, None, Chain::Fresh);
                     self.now_ms += 100;
                 }
             }
             Action::Retry { bot } => {
                 let (who, chat) = match bot {
-                    None => ("owner".to_string(), self.chats[0]),
-                    Some(2) => ("bot:c".to_string(), self.chats[1]),
-                    Some(b) => (format!("bot:{}", BOTS[b]), self.chats[0]),
+                    None => ("owner".to_string(), self.chats[OA]),
+                    Some(2) => ("bot:c".to_string(), self.chats[OC]),
+                    Some(b) => (format!("bot:{}", BOTS[b]), self.chats[AB]),
                 };
                 self.keys += 1;
                 let key = format!("k{}", self.keys);
@@ -467,26 +594,238 @@ impl Rig {
                     r.base = None;
                     r.got.clear();
                 }
+                // Every event since the last one it took is lost.
                 r.queue = Some(VecDeque::new());
-                r.follow = None;
+                r.feed = None;
             }
             Action::Start(reader) => self.start(reader),
             Action::Step(reader) => self.step(reader),
+            Action::Thread {
+                chat,
+                pick,
+                by_owner,
+            } => self.thread(chat, pick, by_owner),
+            Action::Press { twice } => self.press(twice),
+            Action::OwnerOnB2b => {
+                let ab = self.chats[AB];
+                let e = self
+                    .post("owner", ab, "hello bots", None, None)
+                    .unwrap_err();
+                assert!(is_forbidden(&e), "{e:#}");
+                assert!(!chat::read(&self.conn, "owner", ab, None, None, 500)
+                    .unwrap()
+                    .iter()
+                    .any(|m| m.sender == "owner"));
+            }
+            Action::Group { add } => {
+                let e = if add {
+                    chat::add_member(
+                        &mut self.conn,
+                        &self.sink,
+                        "owner",
+                        self.chats[OA],
+                        "bot:c",
+                        T0,
+                    )
+                    .unwrap_err()
+                } else {
+                    chat::create(
+                        &mut self.conn,
+                        &self.sink,
+                        "owner",
+                        &NewChat {
+                            with: vec!["bot:a".into(), "bot:c".into()],
+                            ..NewChat::default()
+                        },
+                        T0,
+                    )
+                    .unwrap_err()
+                };
+                assert!(e.to_string().contains(chat::GROUPS_DISABLED), "{e:#}");
+                assert!(!is_forbidden(&e), "a group is a 400: {e:#}");
+                self.fan_out();
+            }
+        }
+        if matches!(
+            a,
+            Action::Thread { .. } | Action::Group { .. } | Action::OwnerOnB2b
+        ) {
+            self.check_chats();
+        }
+    }
+
+    /// Opens (or reopens) a thread on the `pick`th message of chat
+    /// `chats[chat % n]`, as the owner or as a bot member of it, then has
+    /// a member write in it.
+    fn thread(&mut self, chat: usize, pick: usize, by_owner: bool) {
+        let c = self.chats[chat % self.chats.len()];
+        let ids: Vec<i64> = self
+            .msgs
+            .values()
+            .filter(|m| m.chat == c)
+            .map(|m| m.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let root = ids[pick % ids.len()];
+        let who = if by_owner {
+            "owner".to_string()
+        } else {
+            self.bots_of(c)[0].clone()
+        };
+        let existing = self
+            .roots
+            .iter()
+            .find(|(_, r)| **r == root)
+            .map(|(t, _)| *t);
+        let r = chat::thread(&mut self.conn, &self.sink, &who, c, root, T0);
+        self.fan_out();
+        if self.roots.contains_key(&c) {
+            // One layer: always a 400, never a 403 or a thread.
+            let e = r.unwrap_err();
+            assert!(!is_forbidden(&e), "{e:#}");
+            assert!(e.to_string().contains("one layer"), "{e:#}");
+            return;
+        }
+        let member = self.members[&c].contains(&who);
+        let thread = match (r, existing) {
+            (Ok((t, new)), Some(id)) => {
+                assert!(!new);
+                assert_eq!(t.id, id, "a second thread on one message");
+                id
+            }
+            (Ok((t, new)), None) => {
+                assert!(new && member, "{who} opened a thread on chat {c}");
+                assert_eq!(t.kind, chat::THREAD);
+                assert_eq!(t.parent_chat_id, Some(c));
+                self.members.insert(t.id, self.members[&c].clone());
+                self.roots.insert(t.id, root);
+                self.chats.push(t.id);
+                // The parent's read shows it.
+                let m = chat::message(&self.conn, "owner", c, root).unwrap();
+                assert_eq!(m.thread.unwrap().chat_id, t.id);
+                t.id
+            }
+            (Err(e), None) => {
+                assert!(!member && is_forbidden(&e), "{e:#}");
+                return;
+            }
+            (Err(e), Some(_)) => panic!("an existing thread refused to {who}: {e:#}"),
+        };
+        let writer = self.members[&thread]
+            .iter()
+            .find(|m| **m == who)
+            .or_else(|| self.members[&thread].first())
+            .unwrap()
+            .clone();
+        let _ = self.post(&writer, thread, &format!("in thread {thread}"), None, None);
+    }
+
+    /// Bot a posts buttons to the owner; the owner presses one.
+    fn press(&mut self, twice: bool) {
+        let oa = self.chats[OA];
+        let Ok(m) = chat::post(
+            &mut self.conn,
+            &self.sink,
+            "bot:a",
+            oa,
+            &Post {
+                text: "approve?".into(),
+                buttons: vec![("Yes".into(), "yes".into()), ("No".into(), "no".into())],
+                client: "headless_cli".into(),
+                ..Post::default()
+            },
+            self.now_ms,
+        ) else {
+            self.fan_out();
+            return;
+        };
+        self.fan_out();
+        self.posts
+            .entry("bot:a".into())
+            .or_default()
+            .push(self.now_ms);
+        self.record("bot:a", oa, &m, "approve?");
+        // A button the message does not have: a 400.
+        let e = chat::press(
+            &mut self.conn,
+            &self.sink,
+            "owner",
+            oa,
+            m.id,
+            "maybe",
+            "axe_desktop_app",
+            None,
+            self.now_ms,
+            Chain::Latest,
+        )
+        .unwrap_err();
+        assert!(
+            !is_forbidden(&e) && e.to_string().contains("no button"),
+            "{e:#}"
+        );
+        self.keys += 1;
+        let key = Some(format!("p{}", self.keys));
+        let mut first = None;
+        for _ in 0..if twice { 2 } else { 1 } {
+            let p = chat::press(
+                &mut self.conn,
+                &self.sink,
+                "owner",
+                oa,
+                m.id,
+                "yes",
+                "axe_desktop_app",
+                key.clone(),
+                self.now_ms,
+                Chain::Latest,
+            )
+            .unwrap();
+            self.fan_out();
+            assert_eq!(p.kind, "button");
+            assert_eq!(p.reply_to, Some(m.id));
+            assert_eq!(p.flags["press"]["data"], "yes");
+            assert_eq!(p.flags["press"]["label"], "Yes");
+            match first {
+                None => {
+                    first = Some(p.id);
+                    self.record("owner", oa, &p, "yes");
+                }
+                Some(id) => assert_eq!(p.id, id, "a retried press stored twice"),
+            }
+        }
+        // The owner may not press in the bot-to-bot chat.
+        if let Some(x) = self.msgs.values().find(|x| x.chat == self.chats[AB]) {
+            let e = chat::press(
+                &mut self.conn,
+                &self.sink,
+                "owner",
+                self.chats[AB],
+                x.id,
+                "yes",
+                "axe_desktop_app",
+                None,
+                self.now_ms,
+                Chain::Latest,
+            )
+            .unwrap_err();
+            assert!(is_forbidden(&e), "{e:#}");
         }
     }
 
     /// The catch-up of a subscribed reader: from its last message, or for
     /// a fresh one from a cursor somewhere in the history (or none).
     fn start(&mut self, i: usize) {
-        let group = self.chats[0];
+        let who = self.readers[i].who;
         let ids: Vec<i64> = self
             .msgs
             .values()
-            .filter(|m| m.chat == group)
+            .filter(|m| self.sees(who, m.chat))
             .map(|m| m.id)
             .collect();
         let r = &mut self.readers[i];
-        if r.queue.is_none() || r.follow.is_some() {
+        if r.queue.is_none() || r.feed.is_some() {
             return;
         }
         let after = match (r.got.last(), r.base) {
@@ -499,54 +838,85 @@ impl Rig {
                 _ => Some(ids[ids.len() / 2]),
             },
         };
-        let mut f = Follow::start(&self.conn, r.who, group, after).unwrap();
+        let mut f = Feed::start(&self.conn, r.who, after).unwrap();
         if r.base.is_none() {
             r.base = Some(f.last());
         }
+        Self::pull_all(&self.conn, r, &mut f);
+        r.feed = Some(f);
+        self.check_reader(i);
+    }
+
+    fn pull_all(conn: &Connection, r: &mut Reader, f: &mut Feed) {
         loop {
-            let page = f.pull(&self.conn).unwrap();
-            r.got.extend(page.iter().map(|m| m.id));
+            let page = f.pull(conn).unwrap();
+            for v in &page {
+                assert_eq!(v["type"], "message");
+                assert_eq!(v["chat_id"], v["message"]["chat_id"], "{v}");
+                r.got.push(v["message"]["id"].as_i64().unwrap());
+            }
             if (page.len() as i64) < chat::READ_CAP {
                 break;
             }
         }
-        r.follow = Some(f);
-        Self::check_reader(r);
     }
 
     fn step(&mut self, i: usize) {
         let r = &mut self.readers[i];
-        let (Some(q), Some(f)) = (r.queue.as_mut(), r.follow.as_mut()) else {
+        let (Some(q), Some(mut f)) = (r.queue.as_mut(), r.feed.take()) else {
             return;
         };
-        let Some(ev) = q.pop_front() else { return };
+        let Some(ev) = q.pop_front() else {
+            r.feed = Some(f);
+            return;
+        };
+        let mut frames = Vec::new();
         if f.wants_pull(&ev) {
-            loop {
-                let page = f.pull(&self.conn).unwrap();
-                r.got.extend(page.iter().map(|m| m.id));
-                if (page.len() as i64) < chat::READ_CAP {
-                    break;
-                }
-            }
+            Self::pull_all(&self.conn, r, &mut f);
         } else {
-            f.on(&self.conn, &ev).unwrap();
+            frames = f.on(&self.conn, &ev).unwrap();
         }
-        Self::check_reader(r);
+        r.feed = Some(f);
+        let who = r.who;
+        for v in frames {
+            let c = v["chat_id"].as_i64().expect("every frame names its chat");
+            if v["type"] == "chat_removed" {
+                continue;
+            }
+            assert!(self.sees(who, c), "{who} got a frame of chat {c}: {v}");
+            if self.roots.contains_key(&c) {
+                assert!(
+                    v["parent_chat_id"].is_i64() || v["type"] == "thread_created",
+                    "{v}"
+                );
+            }
+        }
+        self.check_reader(i);
     }
 
-    fn check_reader(r: &Reader) {
+    fn check_reader(&self, i: usize) {
+        let r = &self.readers[i];
         assert!(
             r.got.windows(2).all(|w| w[0] < w[1]),
             "{} got messages out of order or twice: {:?}",
             r.who,
             r.got
         );
+        for id in &r.got {
+            let c = self.msgs[id].chat;
+            assert!(
+                self.sees(r.who, c),
+                "{} got message {id} of chat {c}",
+                r.who
+            );
+        }
     }
 
-    /// Every reader takes its events; then each has every group message
+    /// Every reader takes its events; then each has every visible message
     /// after its base. Then echo bots answer every wake until none is left,
     /// which happens within a bounded number of rounds.
     fn drain(&mut self) {
+        self.check_chats();
         for i in 0..self.readers.len() {
             self.start(i);
             while self.readers[i]
@@ -557,11 +927,11 @@ impl Rig {
                 self.step(i);
             }
             let r = &self.readers[i];
-            if let (Some(base), Some(_)) = (r.base, &r.follow) {
+            if let (Some(base), Some(_)) = (r.base, &r.feed) {
                 let want: Vec<i64> = self
                     .msgs
                     .values()
-                    .filter(|m| m.chat == self.chats[0] && m.id > base)
+                    .filter(|m| self.sees(r.who, m.chat) && m.id > base)
                     .map(|m| m.id)
                     .collect();
                 assert_eq!(r.got, want, "{} has gaps or extras", r.who);
@@ -608,21 +978,68 @@ fn cases() -> u32 {
 proptest! {
     #![proptest_config(ProptestConfig { cases: cases(), failure_persistence: None, ..ProptestConfig::default() })]
     #[test]
-    fn the_loop_guard_and_live_cursor_keep_their_invariants(
+    fn the_chat_model_and_user_feed_keep_their_invariants(
         actions in proptest::collection::vec(action(), 1..100),
     ) {
         run(&actions);
     }
+
+    /// Protocol 2: a client's header names its level (missing is 0, junk is
+    /// no level); a client below `min_protocol` gets the 426 body naming
+    /// both; the version a server publishes carries every capability and
+    /// its blob limit, which a client reads back from `capabilities[]`.
+    #[test]
+    fn the_protocol_handshake_keeps_its_invariants(
+        header in proptest::option::of(prop_oneof![
+            (0u32..6).prop_map(|n| n.to_string()),
+            (0u32..6).prop_map(|n| format!(" {n} ")),
+            Just(String::new()),
+            "[a-z-]{1,4}",
+        ]),
+        min in 0u32..4,
+        max_blob in 1u64..(1 << 34),
+    ) {
+        let level = version::client_protocol(header.as_deref());
+        match header.as_deref().map(str::trim) {
+            None | Some("") => prop_assert_eq!(level, Some(0)),
+            Some(h) => prop_assert_eq!(level, h.parse().ok()),
+        }
+        if let Some(l) = level.filter(|l| *l < min) {
+            let body = version::UpgradeRequired { client: l, min_protocol: min }.body();
+            prop_assert_eq!(&body["code"], "upgrade_required");
+            prop_assert_eq!(body["client_protocol"].as_u64(), Some(u64::from(l)));
+            prop_assert_eq!(body["min_protocol"].as_u64(), Some(u64::from(min)));
+            prop_assert_eq!(body["protocol"].as_u64(), Some(2));
+        }
+        let v = version::server_version(min, max_blob);
+        prop_assert_eq!(v.protocol, 2);
+        prop_assert_eq!(version::PROTOCOL, 2);
+        for c in version::CAPABILITIES {
+            prop_assert!(v.capabilities.iter().any(|x| x == c), "{c} missing");
+        }
+        let blob: Vec<u64> = v
+            .capabilities
+            .iter()
+            .filter_map(|c| c.strip_prefix("max_blob_bytes:")?.parse().ok())
+            .collect();
+        prop_assert_eq!(blob, vec![max_blob]);
+        prop_assert_eq!(v.max_blob_bytes, Some(max_blob));
+        // Over the wire and back, as a client reads it.
+        let back: version::Version =
+            serde_json::from_value(serde_json::to_value(&v).unwrap()).unwrap();
+        prop_assert_eq!(back, v);
+    }
 }
 
-/// The guard's layers fire where the model says, in one scripted run: the
-/// pair cooldown at the 11th wake in a minute, the owner still waking both
-/// bots during it, the hourly budget at the 31st, a third identical
-/// message waking no one, and the 61st bot message in a minute refused.
+/// The guard's layers fire where the model says, in one scripted run on the
+/// bot-to-bot chat: the pair cooldown at the 11th wake in a minute, the
+/// owner still waking a in its own chat during it, the hourly budget at the
+/// 31st, a third identical message waking no one, and the 61st bot message
+/// in a minute refused.
 #[test]
 fn each_guard_layer_fires_at_its_limit() {
     let mut rig = Rig::new();
-    let g = rig.chats[0];
+    let ab = rig.chats[AB];
     let flags = |rig: &Rig, id: i64| -> serde_json::Value {
         let s: String = rig
             .conn
@@ -634,38 +1051,46 @@ fn each_guard_layer_fires_at_its_limit() {
             .unwrap();
         serde_json::from_str(&s).unwrap()
     };
-    // Each round: the owner starts a chain, a answers (waking b). Ten
-    // pair wakes in the minute, then cooldown.
+    // Each round a starts a chain (as a task run would: `Chain::Fresh`),
+    // waking b. Ten pair wakes in the minute, then cooldown.
     let mut last = 0;
     for i in 0..11 {
-        rig.post("owner", g, &format!("go {}", WORDS[i % 5]), None, None)
+        let m = rig
+            .post_in(
+                "bot:a",
+                ab,
+                &format!("a {}", "x".repeat(i + 1)),
+                None,
+                None,
+                Chain::Fresh,
+            )
             .unwrap();
         rig.take_wakes("b");
-        let m = rig
-            .post("bot:a", g, &format!("a {}", "x".repeat(i + 1)), None, None)
-            .unwrap();
-        rig.take_wakes("a");
         last = m.id;
         rig.now_ms += 1000;
     }
     let f = flags(&rig, last);
     assert_eq!(f["throttled"], "pair_cooldown", "{f}");
     assert_eq!(f["suppressed"], serde_json::json!(["bot:b"]));
-    // The owner still wakes both.
-    let o = rig.post("owner", g, "still there?", None, None).unwrap();
-    assert_eq!(
-        flags(&rig, o.id)["woke"],
-        serde_json::json!(["bot:a", "bot:b"])
-    );
+    // The owner still wakes a, in its own chat.
+    let o = rig
+        .post("owner", rig.chats[OA], "still there?", None, None)
+        .unwrap();
+    assert_eq!(flags(&rig, o.id)["woke"], serde_json::json!(["bot:a"]));
     rig.take_wakes("a");
-    rig.take_wakes("b");
     // A minute later the window has room again; the hour fills at 30.
     let mut throttled = Vec::new();
     for i in 0..35 {
         rig.now_ms += 7_000;
-        rig.post("owner", g, "again", None, None).unwrap();
         let m = rig
-            .post("bot:b", g, &format!("b {}", "y".repeat(i + 1)), None, None)
+            .post_in(
+                "bot:b",
+                ab,
+                &format!("b {}", "y".repeat(i + 1)),
+                None,
+                None,
+                Chain::Fresh,
+            )
             .unwrap();
         rig.take_wakes("a");
         rig.take_wakes("b");
@@ -679,13 +1104,18 @@ fn each_guard_layer_fires_at_its_limit() {
     );
     let woke = throttled.iter().filter(|t| t.is_null()).count();
     assert_eq!(woke + 10, chat::PAIR_HOUR_MAX as usize, "{throttled:?}");
-    // Repetition: c's third identical message (digits aside) wakes no one;
-    // c is alone with the owner, so check the flag on a's group instead.
+    // Repetition: a's third identical message (digits aside) wakes no one.
     rig.now_ms += 3_600_000;
     for i in 0..3 {
-        rig.post("owner", g, "say it", None, None).unwrap();
         let m = rig
-            .post("bot:a", g, &format!("Same thing {i}"), None, None)
+            .post_in(
+                "bot:a",
+                ab,
+                &format!("Same thing {i}"),
+                None,
+                None,
+                Chain::Fresh,
+            )
             .unwrap();
         let f = flags(&rig, m.id);
         if i < 2 {
@@ -698,7 +1128,7 @@ fn each_guard_layer_fires_at_its_limit() {
     }
     // The write rate: 60 a minute, then a 429 with a retry time.
     rig.now_ms += 61_000;
-    let d = rig.chats[1];
+    let d = rig.chats[OC];
     for i in 0..chat::BOT_RATE_PER_MINUTE {
         rig.post("bot:c", d, &format!("n{i}"), None, None).unwrap();
     }

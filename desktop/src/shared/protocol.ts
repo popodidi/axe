@@ -1,0 +1,41 @@
+/**
+ * Protocol levels and the version handshake (wire contract: `GET /api/version`
+ * returns `protocol`, `min_protocol` and `capabilities[]`). Compatibility is
+ * an overlap of levels, never a binary version match: a compatible server
+ * with fewer capabilities degrades the features that need them.
+ */
+export const DESKTOP_PROTOCOL = 2;
+/** The oldest server protocol Desktop talks to. */
+export const DESKTOP_MIN_SERVER_PROTOCOL = 2;
+export const PROTOCOL_HEADER = "x-axe-protocol";
+export const CLIENT = "axe_desktop_app";
+
+export const CAP = {
+  chatWs: "chat_ws_user",
+  threads: "chat_threads",
+  press: "chat_press",
+  voiceWebm: "chat_voice_webm",
+} as const;
+
+export type Compat =
+  | { ok: true }
+  | { ok: false; reason: "client_too_old"; need: number }
+  | { ok: false; reason: "server_too_old"; have: number };
+
+export function compat(server: { protocol?: number; min_protocol?: number }): Compat {
+  const protocol = server.protocol ?? 0;
+  const min = server.min_protocol ?? 0;
+  if (DESKTOP_PROTOCOL < min) return { ok: false, reason: "client_too_old", need: min };
+  if (protocol < DESKTOP_MIN_SERVER_PROTOCOL) return { ok: false, reason: "server_too_old", have: protocol };
+  return { ok: true };
+}
+
+/** `max_blob_bytes`, else the `max_blob_bytes:<n>` capability. */
+export function maxBlobBytes(v: { max_blob_bytes?: number; capabilities?: string[] }): number | null {
+  if (typeof v.max_blob_bytes === "number" && v.max_blob_bytes > 0) return v.max_blob_bytes;
+  for (const c of v.capabilities ?? []) {
+    const m = /^max_blob_bytes:(\d+)$/.exec(c);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}

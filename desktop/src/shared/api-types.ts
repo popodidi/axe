@@ -1,0 +1,130 @@
+/**
+ * The axe server's chat API as Axe Desktop reads it (wire contract,
+ * protocol 2). Type-only imports from the portal's generated bindings
+ * (`web/lib/api.ts`, ts-rs from the Rust types) keep the two in step; no
+ * portal code is imported. Fields a server at protocol 2 adds are declared
+ * here as optional so an older binding still type-checks. A follow-up moves
+ * the generated types to `packages/api-types`.
+ */
+import type {
+  Chat as WireChat,
+  ChatMessage as WireMessage,
+  Member as WireMember,
+  ServerVersion as WireVersion,
+} from "../../../web/lib/api";
+
+export type Member = WireMember;
+
+export type Chat = Omit<WireChat, "kind" | "parent_chat_id" | "root_message_id"> & {
+  /** `direct` or `thread`; `group` only on legacy rows. */
+  kind: string;
+  parent_chat_id?: number | null;
+  root_message_id?: number | null;
+};
+
+export type ThreadSummary = {
+  chat_id: number;
+  reply_count: number;
+  last_at: string | null;
+  unread: number;
+};
+
+export type ChatMessage = Omit<WireMessage, "thread"> & {
+  thread?: ThreadSummary | null;
+};
+
+export type ServerVersion = Omit<WireVersion, "capabilities" | "max_blob_bytes"> & {
+  capabilities?: string[];
+  max_blob_bytes?: number;
+};
+
+/** A blob already uploaded, as a message carries it. */
+export type Attachment = {
+  sha256: string;
+  name: string;
+  mime?: string | null;
+  size?: number | null;
+};
+
+/** A message's flags, read defensively (every field optional). */
+export type MessageFlags = {
+  buttons?: [string, string][];
+  reactions?: Record<string, string>;
+  edited_at?: string;
+  deleted?: boolean;
+  transcript?: { text?: string; error?: string; lang?: string };
+  hop_capped?: boolean;
+  throttled?: string;
+  press?: { message: number; data: string };
+};
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+export function flagsOf(m: Pick<ChatMessage, "flags">): MessageFlags {
+  const f = isObject(m.flags) ? m.flags : {};
+  const out: MessageFlags = {};
+  if (Array.isArray(f.buttons))
+    out.buttons = f.buttons.filter(
+      (b): b is [string, string] =>
+        Array.isArray(b) && typeof b[0] === "string" && typeof b[1] === "string",
+    );
+  if (isObject(f.reactions))
+    out.reactions = Object.fromEntries(
+      Object.entries(f.reactions).filter((e): e is [string, string] => typeof e[1] === "string"),
+    );
+  if (typeof f.edited_at === "string") out.edited_at = f.edited_at;
+  if (f.deleted === true) out.deleted = true;
+  if (isObject(f.transcript)) {
+    const t = f.transcript;
+    out.transcript = {
+      text: typeof t.text === "string" ? t.text : undefined,
+      error: typeof t.error === "string" ? t.error : undefined,
+      lang: typeof t.lang === "string" ? t.lang : undefined,
+    };
+  }
+  if (f.hop_capped === true) out.hop_capped = true;
+  if (typeof f.throttled === "string") out.throttled = f.throttled;
+  if (isObject(f.press) && typeof f.press.message === "number" && typeof f.press.data === "string")
+    out.press = { message: f.press.message, data: f.press.data };
+  return out;
+}
+
+export function attachmentsOf(m: Pick<ChatMessage, "attachments">): Attachment[] {
+  if (!Array.isArray(m.attachments)) return [];
+  return m.attachments.filter(
+    (a): a is Attachment =>
+      isObject(a) && typeof a.sha256 === "string" && /^[0-9a-f]{64}$/.test(a.sha256) && typeof a.name === "string",
+  );
+}
+
+/** A message's typed refs (`task:42`): stored as `{kind, id}` or as strings. */
+export function refsOf(m: Pick<ChatMessage, "refs">): string[] {
+  if (!Array.isArray(m.refs)) return [];
+  const out: string[] = [];
+  for (const r of m.refs) {
+    if (typeof r === "string") out.push(r);
+    else if (isObject(r) && typeof r.kind === "string" && (typeof r.id === "string" || typeof r.id === "number"))
+      out.push(`${r.kind}:${r.id}`);
+  }
+  return out;
+}
+
+export const OWNER = "owner";
+
+/** A bot-to-bot chat: a `direct` chat the owner reads but is not in. */
+export function isReadOnly(chat: Pick<Chat, "kind" | "members">, principal = OWNER): boolean {
+  return !chat.members.some((m) => m.principal === principal);
+}
+
+export const isThread = (chat: Pick<Chat, "kind">) => chat.kind === "thread";
+
+/** The bot members of a chat, by name. */
+export const botsOf = (chat: Pick<Chat, "members">) =>
+  chat.members.map((m) => m.principal).filter((p) => p.startsWith("bot:")).map((p) => p.slice(4));
+
+/** A voice note: Opus in WebM or Ogg (what push-to-talk records). */
+export function isVoice(a: Attachment): boolean {
+  const mime = (a.mime ?? "").toLowerCase();
+  return (mime.startsWith("audio/webm") || mime.startsWith("audio/ogg")) && (mime.includes("opus") || /^voice/i.test(a.name));
+}

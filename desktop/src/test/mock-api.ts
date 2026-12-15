@@ -1,0 +1,276 @@
+/**
+ * An in-memory axe server behind the preload's API (`AxeApi`), for the
+ * renderer's model-based tests and the browser lab: the wire contract's
+ * semantics (owner reads every chat but writes only where a member, threads
+ * one layer deep off a direct chat, idempotent sends and presses), its
+ * events, and switches the test flips: connection state, a held reply, a
+ * failing method. Drafts go to a `disk` map that outlives the API, so a
+ * test can "restart" the app on the same disk.
+ */
+import type { Attachment, Chat, ChatMessage, Member } from "../shared/api-types";
+import type { BridgeEvent } from "../shared/frames";
+import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
+import { blobUrl } from "../shared/ipc";
+import { CAP } from "../shared/protocol";
+
+const T0 = Date.parse("2026-12-15T09:00:00Z");
+
+export type Call = { method: string; args: unknown[] };
+type Held = { resolve: () => void };
+
+const member = (principal: string): Member => ({ principal, role: principal === "owner" ? "owner" : "member", joined_at: "2026-12-15T09:00:00Z", left_at: null, read_seq: 0 });
+
+export function chatOf(id: number, members: string[], extra: Partial<Chat> = {}): Chat {
+  return {
+    id,
+    title: members.filter((m) => m.startsWith("bot:")).map((m) => m.slice(4)).join(", "),
+    kind: "direct",
+    created_by: members[0],
+    policy: { bot_wake: "all" },
+    archived_at: null,
+    created_at: "2026-12-15T09:00:00Z",
+    updated_at: "2026-12-15T09:00:00Z",
+    members: members.map(member),
+    last_message: null,
+    unread: 0,
+    status: "idle",
+    parent_chat_id: null,
+    root_message_id: null,
+    ...extra,
+  };
+}
+
+export class MockApi implements AxeApi {
+  chats: Chat[] = [];
+  messages = new Map<number, ChatMessage[]>();
+  calls: Call[] = [];
+  state: ConnState;
+  /** Methods that answer with this error instead. */
+  failing = new Map<string, { status: number; error: string }>();
+  /** Methods whose replies wait for `release()`. */
+  holding = new Set<string>();
+  held: Held[] = [];
+  private next = 100;
+  private keys = new Map<string, number>();
+  private stateCbs = new Set<(s: ConnState) => void>();
+  private eventCbs = new Set<(e: BridgeEvent) => void>();
+
+  constructor(
+    readonly disk: Map<string, string> = new Map(),
+    seed = true,
+  ) {
+    this.state = {
+      status: "connected",
+      host: "127.0.0.1:8790",
+      principal: "owner",
+      capabilities: [CAP.chatWs, CAP.threads, CAP.press, CAP.voiceWebm],
+      serverVersion: "0.12.0",
+      serverProtocol: 2,
+      maxBlobBytes: 20 << 20,
+    };
+    if (seed) this.seed();
+  }
+
+  seed() {
+    this.chats = [chatOf(1, ["owner", "bot:cos"]), chatOf(2, ["owner", "bot:ops"]), chatOf(3, ["bot:cos", "bot:ops"])];
+    for (const c of this.chats) this.messages.set(c.id, []);
+    this.say(1, "bot:cos", "Hello, I am **cos**. See task:42.", { refs: ["task:42"], buttons: [["Approve", "approve:42"], ["Later", "later:42"]] });
+    this.say(3, "bot:cos", "ops, can you check the deploy?");
+    this.say(3, "bot:ops", "On it.");
+  }
+
+  // ---- test controls ------------------------------------------------------
+
+  setConn(patch: Partial<ConnState>) {
+    this.state = { ...this.state, ...patch };
+    for (const cb of this.stateCbs) cb(this.state);
+  }
+
+  emit(e: BridgeEvent) {
+    for (const cb of this.eventCbs) cb(e);
+  }
+
+  release() {
+    const h = this.held;
+    this.held = [];
+    h.forEach((x) => x.resolve());
+  }
+
+  /** A message from `sender`, delivered as a live event. */
+  say(chat: number, sender: string, text: string, opts: { buttons?: [string, string][]; refs?: string[]; attachments?: Attachment[]; kind?: string } = {}) {
+    const m: ChatMessage = {
+      id: ++this.next,
+      chat_id: chat,
+      sender,
+      kind: opts.kind ?? "text",
+      text,
+      refs: opts.refs ?? [],
+      attachments: opts.attachments ?? [],
+      reply_to: null,
+      edit_of: null,
+      cause: null,
+      hops: 0,
+      flags: opts.buttons ? { buttons: opts.buttons } : {},
+      at: new Date(T0 + this.next * 1000).toISOString(),
+      client: "test",
+    };
+    this.messages.get(chat)!.push(m);
+    const c = this.chats.find((x) => x.id === chat)!;
+    c.last_message = m.id;
+    const tag = c.kind === "thread" ? { parent_chat_id: c.parent_chat_id!, root_message_id: c.root_message_id! } : {};
+    if (c.kind === "thread") {
+      const root = this.messages.get(c.parent_chat_id!)!.find((x) => x.id === c.root_message_id);
+      if (root) root.thread = { chat_id: c.id, reply_count: (root.thread?.reply_count ?? 0) + 1, last_at: m.at, unread: 0 };
+    }
+    this.emit({ type: "message", chat_id: chat, message: m, ...tag });
+    return m;
+  }
+
+  // ---- AxeApi -------------------------------------------------------------
+
+  private async reply<T>(method: string, args: unknown[], fn: () => Result<T>): Promise<Result<T>> {
+    this.calls.push({ method, args });
+    if (this.holding.has(method)) await new Promise<void>((resolve) => this.held.push({ resolve }));
+    const f = this.failing.get(method);
+    if (f) return { ok: false, ...f };
+    return fn();
+  }
+
+  private isMember(chat: Chat) {
+    return chat.members.some((m) => m.principal === this.state.principal);
+  }
+
+  async getState() {
+    return this.state;
+  }
+  onState(cb: (s: ConnState) => void) {
+    this.stateCbs.add(cb);
+    return () => void this.stateCbs.delete(cb);
+  }
+  onChatEvent(cb: (e: BridgeEvent) => void) {
+    this.eventCbs.add(cb);
+    return () => void this.eventCbs.delete(cb);
+  }
+  retry() {
+    return this.reply("retry", [], () => ({ ok: true as const, value: null }));
+  }
+  listChats() {
+    return this.reply("listChats", [], () => ({ ok: true as const, value: structuredClone(this.chats) }));
+  }
+  pairChat(bot: string) {
+    return this.reply("pairChat", [bot], () => {
+      const c = this.chats.find((x) => x.kind === "direct" && x.members.some((m) => m.principal === `bot:${bot.replace(/^bot:/, "")}`) && this.isMember(x));
+      return c ? { ok: true as const, value: structuredClone(c) } : { ok: false as const, status: 404, error: "no such bot" };
+    });
+  }
+  listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }) {
+    return this.reply("listMessages", [chatId, q], () => {
+      const list = this.messages.get(chatId);
+      if (!list) return { ok: false as const, status: 404, error: `chat ${chatId} not found` };
+      return { ok: true as const, value: structuredClone(list.filter((m) => q.after === undefined || m.id > q.after)) };
+    });
+  }
+  sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string }) {
+    return this.reply("sendMessage", [m], () => {
+      const c = this.chats.find((x) => x.id === m.chatId);
+      if (!c) return { ok: false as const, status: 404, error: "not found" };
+      if (!this.isMember(c)) return { ok: false as const, status: 403, error: `${this.state.principal} is not a member of chat ${c.id}` };
+      const k = `${m.chatId}:${m.idempotencyKey}`;
+      const prior = this.keys.get(k);
+      if (prior !== undefined) return { ok: true as const, value: structuredClone(this.messages.get(m.chatId)!.find((x) => x.id === prior)!) };
+      const msg = this.say(m.chatId, this.state.principal, m.text, { attachments: m.attachments });
+      this.keys.set(k, msg.id);
+      return { ok: true as const, value: structuredClone(msg) };
+    });
+  }
+  editMessage(chatId: number, msgId: number, body: MessageEditBody) {
+    return this.reply("editMessage", [chatId, msgId, body], () => {
+      const c = this.chats.find((x) => x.id === chatId);
+      const m = this.messages.get(chatId)?.find((x) => x.id === msgId);
+      if (!c || !m) return { ok: false as const, status: 404, error: "not found" };
+      if (!this.isMember(c)) return { ok: false as const, status: 403, error: "not a member" };
+      const flags = { ...(m.flags as Record<string, unknown>) };
+      if ("text" in body) {
+        if (m.sender !== this.state.principal) return { ok: false as const, status: 403, error: "own messages only" };
+        m.text = body.text;
+        flags.edited_at = "2026-12-15T10:00:00Z";
+      } else if ("react" in body) {
+        const r = { ...((flags.reactions as Record<string, string>) ?? {}) };
+        if (body.react) r[this.state.principal] = body.react;
+        else delete r[this.state.principal];
+        flags.reactions = r;
+      } else {
+        m.text = "";
+        m.attachments = [];
+        delete flags.buttons;
+        flags.deleted = true;
+      }
+      m.flags = flags;
+      this.emit({ type: body && "delete" in body ? "message_deleted" : "message_updated", chat_id: chatId, message: structuredClone(m) });
+      return { ok: true as const, value: structuredClone(m) };
+    });
+  }
+  openThread(chatId: number, msgId: number) {
+    return this.reply("openThread", [chatId, msgId], () => {
+      const c = this.chats.find((x) => x.id === chatId);
+      if (!c) return { ok: false as const, status: 404, error: "not found" };
+      if (c.kind !== "direct") return { ok: false as const, status: 400, error: "threads are one layer: only a direct chat's message starts one" };
+      const existing = this.chats.find((x) => x.kind === "thread" && x.root_message_id === msgId);
+      if (existing) return { ok: true as const, value: structuredClone(existing) };
+      if (!this.isMember(c)) return { ok: false as const, status: 403, error: "not a member" };
+      const t = chatOf(++this.next, c.members.map((m) => m.principal), { kind: "thread", parent_chat_id: chatId, root_message_id: msgId, title: c.title });
+      this.chats.push(t);
+      this.messages.set(t.id, []);
+      const root = this.messages.get(chatId)!.find((x) => x.id === msgId);
+      if (root) root.thread = { chat_id: t.id, reply_count: 0, last_at: null, unread: 0 };
+      this.emit({ type: "thread_created", chat_id: chatId, root_message_id: msgId, thread: structuredClone(t) });
+      return { ok: true as const, value: structuredClone(t) };
+    });
+  }
+  pressButton(chatId: number, msgId: number, data: string, idempotencyKey: string) {
+    return this.reply("pressButton", [chatId, msgId, data, idempotencyKey], () => {
+      const c = this.chats.find((x) => x.id === chatId)!;
+      if (!this.isMember(c)) return { ok: false as const, status: 403, error: "not a member" };
+      const m = this.messages.get(chatId)?.find((x) => x.id === msgId);
+      const b = ((m?.flags as { buttons?: [string, string][] }).buttons ?? []).find((x) => x[1] === data);
+      if (!b) return { ok: false as const, status: 400, error: "no such button" };
+      const press = this.say(chatId, this.state.principal, b[0], { kind: "button" });
+      return { ok: true as const, value: structuredClone(press) };
+    });
+  }
+  markRead(chatId: number, seq: number) {
+    return this.reply("markRead", [chatId, seq], () => ({ ok: true as const, value: null }));
+  }
+  uploadBlob(f: { name: string; mime: string; bytes: Uint8Array }) {
+    return this.reply("uploadBlob", [f.name, f.mime, f.bytes.byteLength], () => {
+      const sha = (this.next++).toString(16).padStart(64, "a");
+      return { ok: true as const, value: { sha256: sha, name: f.name, mime: f.mime, size: f.bytes.byteLength } };
+    });
+  }
+  private draftKey(chat: number) {
+    return `default\u0000${this.state.principal}\u0000${chat}`;
+  }
+  async getDraft(chatId: number) {
+    return this.disk.get(this.draftKey(chatId)) ?? "";
+  }
+  setDraft(chatId: number, text: string) {
+    this.calls.push({ method: "setDraft", args: [chatId, text] });
+    if (text) this.disk.set(this.draftKey(chatId), text);
+    else this.disk.delete(this.draftKey(chatId));
+  }
+  openPortal(ref?: string) {
+    return this.reply("openPortal", [ref], () => ({ ok: true as const, value: null }));
+  }
+  openExternal(url: string) {
+    return this.reply("openExternal", [url], () => ({ ok: true as const, value: null }));
+  }
+  blobUrl(sha256: string) {
+    return blobUrl(sha256);
+  }
+}
+
+/** A microphone that records nothing, instantly. */
+export const fakeRecorder = async () => ({
+  stop: async () => ({ bytes: new Uint8Array([1, 2, 3]), mime: "audio/webm;codecs=opus" }),
+  cancel: () => {},
+});

@@ -165,7 +165,7 @@ pub fn transcribe(engine: &dyn Engine, audio: &[u8]) -> Transcript {
 pub fn transcribe_within(engine: &dyn Engine, audio: &[u8], max_secs: f64) -> Transcript {
     let started = Instant::now();
     let name = engine.name();
-    let pcm = match decode_ogg_opus(audio, max_secs) {
+    let pcm = match decode_opus(audio, max_secs) {
         Ok(p) => p,
         Err(e) => return Transcript::failed(&name, &e, started),
     };
@@ -192,6 +192,142 @@ pub fn transcribe_within(engine: &dyn Engine, audio: &[u8], max_secs: f64) -> Tr
             ..Transcript::failed(&name, &e, started)
         },
     }
+}
+
+/// Decodes an Opus voice file to 16 kHz mono f32, stopping a little past
+/// `max_secs`: Ogg/Opus (a Telegram voice note, `audio/ogg;codecs=opus`)
+/// or WebM/Opus (what a browser's or Electron's `MediaRecorder` records,
+/// `audio/webm;codecs=opus`), told apart by their first bytes.
+pub fn decode_opus(bytes: &[u8], max_secs: f64) -> Result<Vec<f32>> {
+    if bytes.starts_with(&EBML_MAGIC) {
+        decode_webm_opus(bytes, max_secs)
+    } else {
+        decode_ogg_opus(bytes, max_secs)
+    }
+}
+
+/// The first bytes of a Matroska/WebM file (the EBML header's id).
+const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
+
+/// A WebM element id or size (an EBML variable-length integer) at `at`:
+/// its value (the marker bit kept for an id, dropped for a size, `None` for
+/// an unknown size) and its length.
+fn vint(b: &[u8], at: usize, id: bool) -> Result<(Option<u64>, usize)> {
+    let first = *b.get(at).context("webm: truncated")?;
+    let len = first.leading_zeros() as usize + 1;
+    if len > 8 || at + len > b.len() {
+        bail!("webm: bad element header");
+    }
+    let mut v = u64::from(first);
+    if !id {
+        v &= (1u64 << (8 - len)) - 1;
+    }
+    let mut all_ones = v == (1u64 << (8 - len)) - 1;
+    for &x in &b[at + 1..at + len] {
+        v = (v << 8) | u64::from(x);
+        all_ones &= x == 0xFF;
+    }
+    Ok(((id || !all_ones).then_some(v), len))
+}
+
+/// Decodes a WebM/Opus file (one audio track: `A_OPUS`, frames in
+/// `SimpleBlock`s or `Block`s without lacing) to 16 kHz mono f32, stopping
+/// a little past `max_secs`. Containers are read flat, so the unknown
+/// sizes a live recorder writes (segment, clusters) need no seeking.
+pub fn decode_webm_opus(bytes: &[u8], max_secs: f64) -> Result<Vec<f32>> {
+    use opus_pure::{OpusDecoder, MAX_PACKET_SAMPLES};
+    // Segment, Tracks, TrackEntry, Cluster, BlockGroup: walked into.
+    const CONTAINERS: [u64; 5] = [0x1853_8067, 0x1654_AE6B, 0xAE, 0x1F43_B675, 0xA0];
+    const CODEC_ID: u64 = 0x86;
+    const CODEC_PRIVATE: u64 = 0x63A2;
+    const TRACK_NUMBER: u64 = 0xD7;
+    const SIMPLE_BLOCK: u64 = 0xA3;
+    const BLOCK: u64 = 0xA1;
+    if bytes.len() > MAX_AUDIO_BYTES {
+        bail!(
+            "the voice file is {} bytes; the limit is {MAX_AUDIO_BYTES}",
+            bytes.len()
+        );
+    }
+    let mut at = 0;
+    let mut opus_track: Option<u64> = None;
+    let mut track: Option<u64> = None;
+    let mut head: Option<Vec<u8>> = None;
+    let mut decoder: Option<(OpusDecoder, usize, usize)> = None;
+    let mut block = vec![0.0f32; MAX_PACKET_SAMPLES * 2];
+    let mut out = Vec::new();
+    let limit = ((max_secs + 1.0) * f64::from(RATE)) as usize;
+    while at < bytes.len() {
+        let (id, n) = vint(bytes, at, true)?;
+        let id = id.unwrap_or_default();
+        let (size, m) = vint(bytes, at + n, false)?;
+        let body = at + n + m;
+        if CONTAINERS.contains(&id) {
+            if id == 0xAE {
+                track = None;
+            }
+            at = body;
+            continue;
+        }
+        let size = size.context("webm: unknown size outside a container")? as usize;
+        let end = body
+            .checked_add(size)
+            .filter(|e| *e <= bytes.len())
+            .context("webm: truncated element")?;
+        let data = &bytes[body..end];
+        match id {
+            TRACK_NUMBER => track = Some(data.iter().fold(0u64, |v, x| (v << 8) | u64::from(*x))),
+            CODEC_ID if data == b"A_OPUS" => opus_track = track.or(Some(1)),
+            CODEC_PRIVATE if data.starts_with(b"OpusHead") => head = Some(data.to_vec()),
+            SIMPLE_BLOCK | BLOCK => {
+                let (num, k) = vint(data, 0, false)?;
+                if opus_track.is_some() && num != opus_track {
+                    at = end;
+                    continue;
+                }
+                let flags = *data.get(k + 2).context("webm: short block")?;
+                if flags & 0x06 != 0 {
+                    bail!("webm: laced blocks are not supported");
+                }
+                let packet = &data[k + 3..];
+                if decoder.is_none() {
+                    let h = head.as_deref().unwrap_or_default();
+                    let channels = usize::from(*h.get(9).unwrap_or(&1)).clamp(1, 2);
+                    // Pre-skip is in 48 kHz samples.
+                    let pre_skip = h
+                        .get(10..12)
+                        .map_or(0, |p| usize::from(u16::from_le_bytes([p[0], p[1]])));
+                    let skip = pre_skip * RATE as usize / 48_000;
+                    let d = OpusDecoder::new(RATE as i32, channels)
+                        .map_err(|e| anyhow::anyhow!("opus decoder: {e}"))?;
+                    decoder = Some((d, channels, skip));
+                }
+                let (d, channels, skip) = decoder.as_mut().expect("decoder");
+                let n = d
+                    .decode(packet, MAX_PACKET_SAMPLES, &mut block)
+                    .map_err(|e| anyhow::anyhow!("opus: {e}"))?;
+                for f in block[..n * *channels].chunks_exact(*channels) {
+                    if *skip > 0 {
+                        *skip -= 1;
+                        continue;
+                    }
+                    out.push((f.iter().sum::<f32>() / *channels as f32).clamp(-1.0, 1.0));
+                }
+                if out.len() > limit {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        at = end;
+    }
+    if decoder.is_none() {
+        bail!("not a WebM/Opus voice file: no Opus audio");
+    }
+    if out.is_empty() {
+        bail!("the voice file has no audio");
+    }
+    Ok(out)
 }
 
 /// Decodes an Ogg/Opus file (a Telegram voice note) to 16 kHz mono f32,
@@ -665,6 +801,70 @@ mod tests {
         }
         w.finish().unwrap();
         out
+    }
+
+    /// An EBML element: `id` (its bytes as written) and `body`.
+    fn el(id: &[u8], body: &[u8]) -> Vec<u8> {
+        let mut v = id.to_vec();
+        assert!(body.len() < (1 << 56));
+        v.push(0x01);
+        v.extend_from_slice(&(body.len() as u64).to_be_bytes()[1..]);
+        v.extend_from_slice(body);
+        v
+    }
+
+    /// The tone of [`tone_ogg`] remuxed into WebM the way a live
+    /// `MediaRecorder` writes it: unknown-size segment and cluster, one
+    /// Opus track, a `SimpleBlock` per packet.
+    pub(crate) fn tone_webm(secs: f64) -> Vec<u8> {
+        use opus_pure::OggOpusReader;
+        let ogg = tone_ogg(secs);
+        let mut r = OggOpusReader::new(std::io::Cursor::new(&ogg[..])).unwrap();
+        let h = r.head().clone();
+        let mut head = b"OpusHead".to_vec();
+        head.push(1);
+        head.push(h.channel_count);
+        head.extend_from_slice(&h.pre_skip.to_le_bytes());
+        head.extend_from_slice(&48_000u32.to_le_bytes());
+        head.extend_from_slice(&[0, 0, 0]);
+        let mut out = el(&EBML_MAGIC, &el(&[0x42, 0x82], b"webm"));
+        // Segment and cluster of unknown size.
+        out.extend_from_slice(&[
+            0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        ]);
+        let mut entry = el(&[0xD7], &[1]);
+        entry.extend(el(&[0x86], b"A_OPUS"));
+        entry.extend(el(&[0x63, 0xA2], &head));
+        out.extend(el(&[0x16, 0x54, 0xAE, 0x6B], &el(&[0xAE], &entry)));
+        out.extend_from_slice(&[0x1F, 0x43, 0xB6, 0x75, 0xFF]);
+        out.extend(el(&[0xE7], &[0]));
+        // A Void element is skipped.
+        out.extend(el(&[0xEC], &[0, 0, 0]));
+        for p in r.packets() {
+            let p = p.unwrap();
+            let mut b = vec![0x81, 0, 0, 0x80];
+            b.extend_from_slice(&p.data);
+            out.extend(el(&[0xA3], &b));
+        }
+        out
+    }
+
+    #[test]
+    fn webm_opus_decodes_like_the_same_ogg() {
+        let ogg = decode_opus(&tone_ogg(1.5), MAX_AUDIO_SECS).unwrap();
+        let webm = decode_opus(&tone_webm(1.5), MAX_AUDIO_SECS).unwrap();
+        let secs = webm.len() as f64 / 16_000.0;
+        assert!((secs - 1.5).abs() < 0.05, "{secs}");
+        assert!((ogg.len() as i64 - webm.len() as i64).abs() < 400);
+        let peak = webm.iter().fold(0f32, |m, s| m.max(s.abs()));
+        assert!(peak > 0.1, "decoded silence: {peak}");
+        let t = transcribe(&Fixed(Ok(("hi".into(), None))), &tone_webm(1.0));
+        assert_eq!(t.text.as_deref(), Some("hi"));
+        // A WebM without Opus is a failure, not a panic.
+        let none = decode_opus(&el(&EBML_MAGIC, &[]), MAX_AUDIO_SECS).unwrap_err();
+        assert!(none.to_string().contains("no Opus audio"), "{none}");
+        let cut = tone_webm(1.0);
+        assert!(decode_opus(&cut[..cut.len() / 3], MAX_AUDIO_SECS).is_err());
     }
 
     #[test]

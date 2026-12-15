@@ -1,0 +1,76 @@
+/* Axe Desktop tokens: the HUD's geometry, motion and canvas values on top of
+ * the Quiet tokens (@axe-os/ui/styles). Like the shared token files, this is
+ * the one place in the app literal lengths and colors live (stylelint
+ * ignores it). Values follow the accepted design (axe-desktop-app.md §4).
+ */
+:root {
+  --hud-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --hud-duration: 250ms;
+  --hud-fade: 200ms;
+  --hud-radius: 24px;
+  --hud-radius-expanded: 22px;
+  --hud-compact-width: 688px;
+  --hud-compact-height: 68vh;
+  --hud-expanded-width: min(92vw, 1020px);
+  --hud-expanded-height: 86vh;
+  --hud-edge: 24px;
+  --hud-top: 60px;
+  --hud-header-height: 52px;
+  --hud-reading-width: 680px;
+  --pill-width: 430px;
+  --pill-height: 48px;
+  --pill-bottom: 26px;
+  --pill-rise: 16px;
+  --thread-width: 400px;
+  --composer-radius: 16px;
+  --composer-max-height: 132px;
+  --message-radius: 12px;
+  --media-max-height: 320px;
+  --media-max-width: 420px;
+  --cmdk-width: 540px;
+  --cmdk-radius: 20px;
+  --cmdk-top: 18vh;
+  --cmdk-list-height: 360px;
+  --lightbox-inset: 48px;
+  --unread-size: 18px;
+  --status-dot: 7px;
+  --icon-button: 30px;
+  --chip-height: 22px;
+  --button-row-gap: 6px;
+  --shadow-pill: 0 12px 32px #00000080, 0 1px 4px #0000004d;
+  --shadow-hud: 0 24px 64px #00000094, 0 2px 12px #0000005c;
+  --scrim: #00000085;
+  /* The canvas dots: the canvas reads these (dot-canvas.tsx). */
+  --dot-gap: 24;
+  --dot-radius: 1;
+  --dot-color: #ffffff;
+  --dot-alpha: 0.065;
+  --dot-hover-alpha: 0.3;
+  --dot-hover-radius: 120;
+  --dot-breath-ms: 12000;
+}
+
+:root[data-theme="light"] {
+  --shadow-pill: 0 10px 28px #0000001a, 0 1px 4px #0000000d;
+  --shadow-hud: 0 24px 64px #0000001f, 0 2px 12px #0000000f;
+  --scrim: #00000038;
+  --dot-color: #000000;
+  --dot-alpha: 0.075;
+  --dot-hover-alpha: 0.32;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --hud-duration: 0ms;
+    --hud-fade: 0ms;
+    --pill-rise: 0px;
+  }
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}

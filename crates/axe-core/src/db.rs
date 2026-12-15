@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 51;
+const SCHEMA_VERSION: i64 = 52;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -462,8 +462,9 @@ pub fn default_path() -> Result<PathBuf> {
 /// (`node_bind::migrate_nodes`) and `dispatcher` keyed by node id, one lease
 /// per node (a one-way rebuild: a v46 binary takes one lease row only, so
 /// going back means restoring the backup); v51 binds the bots on no node
-/// and drops the `bots.node` default (`node_bind::migrate_place_bots`).
-/// The base schemas declare the v35 tables, the v37 indexes and the v38
+/// and drops the `bots.node` default (`node_bind::migrate_place_bots`); v52
+/// chat threads and two-member chats (`messaging::migrate`, rebuilds
+/// `chats`). The base schemas declare the v35 tables, the v37 indexes and the v38
 /// columns, so a fresh database skips every rebuild.
 fn migrate_chain(tx: &Transaction) -> Result<()> {
     tx.execute_batch(crate::routine::SCHEMA)?;
@@ -678,7 +679,10 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// `bot_wakes.client` (default empty), so a v50 database lowered to 49 does
 /// too. v51 binds bots to a node (data) and rebuilds `bots` without the
 /// `node` default; a v50 binary still opens it (it names `node` on every
-/// insert), so a v51 database lowered to 50 does too.
+/// insert), so a v51 database lowered to 50 does too. v52 rebuilds `chats`
+/// with the nullable thread columns and kind `thread` (`messaging::migrate`);
+/// a v51 binary never names them, so a v52 database lowered to 51 still
+/// opens with it.
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }

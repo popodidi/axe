@@ -134,6 +134,19 @@ pub fn set_transcript(conn: &Connection, run: i64, wake: i64, t: &Transcript) ->
     Ok(())
 }
 
+/// The chat message (`(chat, id)`) wake `wake` is about, if any: where a
+/// stored `axe_chat` transcript shows.
+pub fn chat_message_of(conn: &Connection, wake: i64) -> Result<Option<(i64, i64)>> {
+    Ok(conn
+        .query_row(
+            "SELECT cm.chat_id, cm.id FROM bot_wakes w
+             JOIN chat_messages cm ON cm.id=w.chat_message_ref WHERE w.id=?1",
+            [wake],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

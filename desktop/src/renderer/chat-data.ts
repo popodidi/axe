@@ -1,0 +1,138 @@
+/**
+ * Server data in TanStack Query: the chat list and each open chat's
+ * messages, loaded over HTTP once and then kept current by the chat
+ * socket's events (`applyEvent`). A message is never listed twice (ids
+ * are global); a `resync` refetches everything shown.
+ */
+import { QueryClient, useQuery } from "@tanstack/react-query";
+import type { Chat, ChatMessage } from "../shared/api-types";
+import type { BridgeEvent } from "../shared/frames";
+import type { AxeApi } from "../shared/ipc";
+import { unwrap, useAxe } from "./api";
+
+export const keys = {
+  chats: ["chats"] as const,
+  messages: (chat: number) => ["messages", chat] as const,
+};
+
+export const newQueryClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: Infinity, refetchOnWindowFocus: false } } });
+
+export function useChats() {
+  const api = useAxe();
+  return useQuery({ queryKey: keys.chats, queryFn: () => unwrap(api.listChats()) });
+}
+
+export function useMessages(chat: number | null) {
+  const api = useAxe();
+  return useQuery({
+    queryKey: keys.messages(chat ?? 0),
+    queryFn: () => unwrap(api.listMessages(chat!, { limit: 100 })),
+    enabled: chat !== null,
+  });
+}
+
+const upsert = <T extends { id: number }>(list: T[] | undefined, item: T): T[] | undefined => {
+  if (!list) return list;
+  const i = list.findIndex((x) => x.id === item.id);
+  if (i < 0) return [...list, item];
+  const next = list.slice();
+  next[i] = item;
+  return next;
+};
+
+/** Adds or replaces a message in its chat's list, in id order. */
+export function putMessage(qc: QueryClient, m: ChatMessage) {
+  qc.setQueryData<ChatMessage[]>(keys.messages(m.chat_id), (list) => {
+    if (!list) return list;
+    const i = list.findIndex((x) => x.id === m.id);
+    if (i >= 0) {
+      const next = list.slice();
+      // Keep a thread summary the event's copy may not carry.
+      next[i] = { ...m, thread: m.thread ?? list[i].thread };
+      return next;
+    }
+    return [...list, m].sort((a, b) => a.id - b.id);
+  });
+}
+
+export function putChat(qc: QueryClient, c: Chat) {
+  qc.setQueryData<Chat[]>(keys.chats, (list) => upsert(list, c));
+}
+
+function bumpThread(qc: QueryClient, parent: number, root: number, thread: number, m: ChatMessage | null) {
+  qc.setQueryData<ChatMessage[]>(keys.messages(parent), (list) =>
+    list?.map((x) =>
+      x.id !== root
+        ? x
+        : {
+            ...x,
+            thread: {
+              chat_id: thread,
+              reply_count: (x.thread?.reply_count ?? 0) + (m ? 1 : 0),
+              last_at: m?.at ?? x.thread?.last_at ?? null,
+              unread: x.thread?.unread ?? 0,
+            },
+          },
+    ),
+  );
+}
+
+export function applyEvent(qc: QueryClient, e: BridgeEvent, me: string, viewing: number[]) {
+  switch (e.type) {
+    case "resync":
+      void qc.invalidateQueries();
+      return;
+    case "message": {
+      const had = qc.getQueryData<ChatMessage[]>(keys.messages(e.chat_id))?.some((x) => x.id === e.message.id);
+      putMessage(qc, e.message);
+      if (had) return;
+      if (e.parent_chat_id !== undefined && e.root_message_id !== undefined)
+        bumpThread(qc, e.parent_chat_id, e.root_message_id, e.chat_id, e.message);
+      qc.setQueryData<Chat[]>(keys.chats, (list) =>
+        list?.map((c) =>
+          c.id !== e.chat_id
+            ? c
+            : {
+                ...c,
+                last_message: e.message.id,
+                unread: c.unread + (e.message.sender !== me && !viewing.includes(c.id) ? 1 : 0),
+              },
+        ),
+      );
+      return;
+    }
+    case "message_updated":
+    case "message_deleted":
+      putMessage(qc, e.message);
+      return;
+    case "chat_changed":
+      putChat(qc, e.chat);
+      return;
+    case "chat_removed":
+      qc.setQueryData<Chat[]>(keys.chats, (list) => list?.filter((c) => c.id !== e.chat_id));
+      qc.removeQueries({ queryKey: keys.messages(e.chat_id) });
+      return;
+    case "thread_created":
+      putChat(qc, e.thread);
+      bumpThread(qc, e.chat_id, e.root_message_id, e.thread.id, null);
+      return;
+    case "read_cursor_updated":
+      if (e.principal === me)
+        qc.setQueryData<Chat[]>(keys.chats, (list) => list?.map((c) => (c.id === e.chat_id ? { ...c, unread: 0 } : c)));
+      return;
+    case "context_state_changed":
+      void qc.invalidateQueries({ queryKey: keys.chats });
+      return;
+  }
+}
+
+/** Opens (or finds) the thread of message `m`: its chat. */
+export async function threadOf(api: AxeApi, qc: QueryClient, chat: number, m: ChatMessage): Promise<Chat> {
+  const known = m.thread ? qc.getQueryData<Chat[]>(keys.chats)?.find((c) => c.id === m.thread!.chat_id) : undefined;
+  if (known) return known;
+  const t = await unwrap(api.openThread(chat, m.id));
+  putChat(qc, t);
+  bumpThread(qc, chat, m.id, t.id, null);
+  return t;
+}

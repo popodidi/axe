@@ -1,6 +1,6 @@
 ---
 title: "axe_chat"
-description: "axe's own chat channel: direct and group chats with your bots over the API and `axe chat`, no Telegram needed."
+description: "axe's own chat channel: direct chats and one-layer threads with your bots over the API and `axe chat`, no Telegram needed."
 ---
 
 Paths in `crates/axe-core/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
@@ -30,9 +30,25 @@ run wakes only the bot that owns its task, and you wake any bot.
 `axe chat send <bot> 'text'` (or `bot:<bot>`) posts in your chat with that
 bot, created on first use (it needs `bot.reach` on it, as `axe bot add`
 grants every local bot); every later send, either way, lands in the same
-chat. You stay a member of a chat a bot opens and can read it. A bot's chat
-with one other bot wakes that bot on every message (`bot_wake = all`), and
-its answer wakes the asker there, in that chat's own context.
+chat. A chat has two members: a bot's chat with another bot is a `direct`
+chat of the two, without you. You read it (`axe chat log`, the API and the
+socket show it to you as to its members) and cannot post in it (403). It
+wakes the other bot on every message (`bot_wake = all`), and its answer
+wakes the asker there, in that chat's own context.
+
+## Threads
+
+A thread is a chat off one message of a direct chat: `POST
+/api/chats/<id>/messages/<msg>/thread` opens it on first use (201) and
+returns the same one after (200). It has its parent's members, wakes its
+bots on every message, and is its own context of each bot
+(`axe_chat:<thread>`): a separate session, whose wake lines name the root
+message (`re #<root>` with its first words). Threads are one layer: a thread
+on a thread, or on any chat that is not `direct`, is a 400. Opening one is a
+write (members only); anyone who reads the parent gets an existing thread.
+A parent's messages carry `thread: {chat_id, reply_count, last_at,
+unread}` when they have one. Group chats are disabled: a chat with two
+other members, or a third member, is a 400.
 
 ## Commands
 
@@ -42,7 +58,7 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 
 | Command | What it does |
 |---|---|
-| `axe chat new --with bot:cos --title Release` | Start a chat: one other member is a direct chat, more a group (`--bot-wake all\|mention`) |
+| `axe chat new --with bot:cos --title Release` | Start a direct chat with one other member (`--bot-wake all\|mention`; two or more is refused: groups are disabled) |
 | `axe chat send 7 'text'` | Send a message (`--reply-to ID`, `--file PATH` attaches a file, `--blob SHA`, `--buttons "Yes=yes,No=no"`, `--ref task:3089`, `--text-file F`) |
 | `axe chat send ops 'text'` | Send to your chat with bot `ops`, created on first use (how a bot asks another) |
 | `axe chat log 7 --after 812` | Read a chat, oldest first (`--before`, `--limit`, `--json`) |
@@ -50,7 +66,7 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 | `axe chat react 7 812 👍` / `axe chat rm 7 812` | React to a message; delete one of yours (its record is kept) |
 | `axe chat file 7 812` | Download a message's attachment (`812/2` for the second) |
 | `axe chat list` / `axe chat show 7` | Your chats (you see all of them; a bot only its own) with status (`idle`, `queued`, `working`, `archived`) and unread count; one chat with its members |
-| `axe chat members 7 add bot:ops` / `axe chat members 7 rm bot:ops` | Change members (a direct chat that grows becomes a group) |
+| `axe chat members 7 add bot:ops` / `axe chat members 7 rm bot:ops` | Change members (a chat keeps at most two) |
 | `axe chat set 7 --title Ops --bot-wake all` / `axe chat archive 7` | Rename, change who wakes, archive (`--undo` unarchives; history is kept) |
 
 ## Client
@@ -66,9 +82,8 @@ channel that reaches the sender. Nothing routes on it: the bot decides.
 ## How bots wake
 
 A message wakes each bot member the chat's `bot_wake` policy names: `all`
-(default in direct chats and in a bot's chat with one other bot) or
-`mention` (default in other groups: `@name` or a reply to that bot's
-message). It never wakes its sender. Each chat is its
+(the default) or `mention` (`@name` or a reply to that bot's message; the
+default of group chats from before schema 52). It never wakes its sender. Each chat is its
 own context of the bot, `axe_chat:<chat>`, with its own session (see
 [Contexts](../primitives/bot.md#contexts)), so two chats with one bot are
 two separate conversations. Messages are batched like Telegram's (500 ms
@@ -97,8 +112,8 @@ whom a message woke. Your messages are never limited or held back.
 
 Membership is the permission: a bot reads and writes only its own chats,
 and adds another bot only when that bot lets it reach it (`axe bot access
-allow`). Every bot in a chat must reach every other (they wake each other):
-creating a group or adding a member otherwise answers 403 with
+allow`). Both bots of a chat must reach each other (they wake each other):
+creating one or adding a member otherwise answers 403 with
 `missing_perm: bot.reach`, `principal` and `blocked_by` naming the pair, and
 the `axe bot access allow` that fixes it. Each bot run's instructions are built for its context: the full
 `axe chat` reference in a chat (naming the bot it is with, when it is not
@@ -134,25 +149,43 @@ kind's fields (a task's `title`, `state`, `owner`; a doc's `title`,
 (`title`, `bot_wake`, `archived`), `GET/POST /api/chats/<id>/messages`
 (`?after=<id>` is the sync cursor, `?before=`, `?limit=`),
 `GET/PATCH /api/chats/<id>/messages/<msg>` (`text`, `buttons`, `react`,
-`delete`), `POST /api/chats/<id>/read` (`seq`) and
+`delete`), `POST /api/chats/<id>/read` (`seq`),
 `GET/POST /api/chats/<id>/members`, `DELETE /api/chats/<id>/members/<principal>`,
-and `POST /api/chats/pair` (`with`: a bot) for the caller's chat with that
-bot, created on first use.
+`POST /api/chats/pair` (`with`: a bot) for the caller's chat with that
+bot, created on first use, `POST /api/chats/<id>/messages/<msg>/thread`
+([Threads](#threads)) and `POST /api/chats/<id>/messages/<msg>/press`
+(`data`, `client`, `idempotency_key`): a press of one of the message's
+buttons, stored as a `button` message replying to it (text: the button's
+data, `flags.press`: `message`, `data`, `label`) that wakes the chat's bots
+like a Telegram button press; members only, 400 for a button the message
+does not have.
+An audio attachment (`audio/ogg;codecs=opus` or `audio/webm;codecs=opus`,
+what a browser's `MediaRecorder` records) is a voice note: the node
+transcribes it like a Telegram one and stores `flags.transcript` on the
+message, which the socket sends again as `message_updated`.
 Attachments are blobs uploaded first (`POST /api/blobs`); a message carries
 their `sha256`, `name`, `mime` and `size`. Routes are in
 `crates/axe-server/src/server/chat_api.rs`.
 
 ## Live WebSocket
 
-`GET /api/chat/ws?chat=<id>&after=<msg_id>` (a member's credential, or
-yours) sends each message after `<msg_id>` as
-`{"type":"message","message":{...}}`, then `{"type":"ready","last":N}`,
-then live frames: new messages, `message_updated`, `message_deleted`,
-`read_cursor_updated`, `context_state_changed` and `chat_changed`. Without
-`after` it starts from the newest message. Messages come once each, in id
-order, with no gaps. A client that falls behind is closed with code `4000`:
-reconnect with `after=` the last id you got. A member who leaves (or is
-removed) is closed with `4004`. Same pings and limits as the change stream
-([API](../reference/api.md)); the hub is
-`crates/axe-server/src/server/chat_hub.rs`, the cursor `Follow` in
+`GET /api/chat/ws?after=<msg_id>` (yours, or a bot's credential; protocol
+2) is one stream of every chat the caller sees: all of them for you, its
+own for a bot. It sends `{"type":"hello","protocol":2,"capabilities":[...],
+"server_version":"...","principal":"owner","last":N}` first, then each
+visible message after `<msg_id>` as
+`{"type":"message","chat_id":C,"message":{...}}`, then
+`{"type":"ready","last":N}`, then live frames, each naming its `chat_id`
+(a thread's also `parent_chat_id` and `root_message_id`): new messages,
+`message_updated`, `message_deleted`, `read_cursor_updated`,
+`context_state_changed`, `chat_changed`, `thread_created` (with the
+`thread` chat and its `root_message_id`) and `chat_removed` when the caller
+stops seeing a chat (the socket stays). Without `after` it starts from the
+newest message. Message ids are global, so messages come once each, in id
+order, with no gaps. A client that falls behind is closed with code
+`4000`: reconnect with `after=` the last id you got and reload the chat
+list. One whose credential stops working (revoked, expired) is closed with
+`4004`. `?chat=<id>` (the protocol 1 per-chat socket) is a 400. Same pings
+and limits as the change stream ([API](../reference/api.md)); the hub is
+`crates/axe-server/src/server/chat_hub.rs`, the cursor `Feed` in
 `messaging.rs`.

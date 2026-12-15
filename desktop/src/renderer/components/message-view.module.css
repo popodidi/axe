@@ -1,0 +1,232 @@
+.message {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  max-width: var(--hud-reading-width);
+  padding: var(--space-1) var(--space-12px);
+  border-radius: var(--message-radius);
+}
+.message[data-own] {
+  align-self: flex-end;
+  background: var(--surface-2);
+}
+.meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+.sender {
+  font-weight: var(--weight-semibold);
+}
+.time,
+.edited {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.guard {
+  font-size: var(--text-caption);
+  padding: 0 var(--space-6px);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.tombstone,
+.press,
+.transcript {
+  color: var(--text-secondary);
+}
+.tombstone {
+  font-style: italic;
+}
+.transcript {
+  font-size: var(--text-control);
+}
+.editor {
+  width: 100%;
+  min-height: var(--space-6);
+  padding: var(--space-1);
+  border: var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font: inherit;
+  resize: vertical;
+}
+.images {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4px);
+  max-width: var(--media-max-width);
+}
+.images[data-count="1"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.thumb {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--surface-2);
+  cursor: zoom-in;
+}
+.thumb img {
+  display: block;
+  width: 100%;
+  max-height: var(--media-max-height);
+  object-fit: cover;
+}
+.video {
+  max-width: 100%;
+  max-height: var(--media-max-height);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+.audio {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+}
+.audio audio {
+  max-width: var(--media-max-width);
+}
+.file {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 var(--space-12px);
+  max-width: var(--media-max-width);
+  padding: var(--space-1) var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.fileName {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+.fileMeta {
+  grid-column: 1;
+  font-size: var(--text-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.fileAction {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-size: var(--text-label);
+}
+.buttons,
+.reactions,
+.refs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--button-row-gap);
+}
+.botButton,
+.reaction,
+.ref,
+.threadPill,
+.actions button {
+  height: var(--control-height-compact);
+  padding: 0 var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-control);
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+.botButton:hover:not(:disabled),
+.ref:hover,
+.reaction:hover:not(:disabled) {
+  border: var(--border-control);
+}
+.botButton:disabled {
+  cursor: default;
+  color: var(--text-secondary);
+}
+.botButton[aria-pressed="true"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.reaction {
+  height: var(--chip-height);
+  padding: 0 var(--space-1);
+}
+.reaction[aria-pressed="true"] {
+  background: var(--surface-selected);
+}
+.count {
+  font-variant-numeric: tabular-nums;
+}
+.ref {
+  height: var(--chip-height);
+  padding: 0 var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+}
+.threadPill {
+  align-self: flex-start;
+  height: var(--chip-height);
+  padding: 0 var(--space-1);
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.threadPill:hover {
+  color: var(--text-primary);
+}
+.actions {
+  position: absolute;
+  top: calc(-1 * var(--space-12px));
+  right: var(--space-1);
+  display: flex;
+  gap: var(--space-2px);
+  padding: var(--space-2px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-popover);
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+}
+/* Shown on hover and to the keyboard (focusable while faded out). */
+.message:hover .actions,
+.message:focus-within .actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.actions button {
+  height: var(--chip-height);
+  padding: 0 var(--space-1);
+  border: 0;
+  background: transparent;
+  font-size: var(--text-label);
+}
+.actions button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.actions button:disabled {
+  color: var(--text-disabled);
+  cursor: default;
+}
+.danger {
+  color: var(--status-danger) !important;
+}
+.error {
+  font-size: var(--text-label);
+  color: var(--status-danger);
+}

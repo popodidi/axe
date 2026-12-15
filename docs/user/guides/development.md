@@ -33,6 +33,11 @@ releases:
   it get HTTP 426 `upgrade_required`. A migration that drops what the old
   shape needs belongs here.
 
+Optional features go in `CAPABILITIES` (`GET /api/version`
+`capabilities`) instead of a level: a client checks for one before using it
+and degrades without it. Protocol 2 replaced the per-chat chat socket with
+the user-scoped one in a single release: no node or CLI used it.
+
 `crates/axe/tests/wire_compat.rs` holds the guard: the responses a node or
 CLI at `MIN_PROTOCOL` decodes (`tests/fixtures/wire_compat.json`) must keep
 every field, with the same JSON type, and each must decode into today's

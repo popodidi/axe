@@ -1,0 +1,172 @@
+.stage {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--hud-top) var(--hud-edge) var(--hud-edge);
+  pointer-events: none;
+}
+
+/* 1. The Collapsed Pill. */
+.pill {
+  position: fixed;
+  left: 50%;
+  bottom: var(--pill-bottom);
+  display: flex;
+  align-items: center;
+  gap: var(--space-10px);
+  width: min(var(--pill-width), calc(100vw - 2 * var(--hud-edge)));
+  height: var(--pill-height);
+  padding: 0 var(--space-2);
+  border: var(--border-subtle);
+  border-radius: var(--hud-radius);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-pill);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: text;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, var(--pill-rise));
+  transition:
+    opacity var(--hud-fade) var(--hud-ease),
+    transform var(--hud-duration) var(--hud-ease),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+.stage[data-mode="collapsed"] .pill {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+.pill:hover {
+  border: var(--border-control);
+}
+.dot {
+  width: var(--status-dot);
+  height: var(--status-dot);
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+.dot[data-status="working"] {
+  background: var(--text-primary);
+}
+.pillBot {
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+}
+.pillPlaceholder {
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--text-control);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.unread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--unread-size);
+  height: var(--unread-size);
+  padding: 0 var(--space-4px);
+  border-radius: var(--radius-lg);
+  background: var(--action-bg);
+  color: var(--action-fg);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 2 and 3. The card: Compact (default) and Expanded. */
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--hud-compact-width), calc(100vw - 2 * var(--hud-edge)));
+  height: var(--hud-compact-height);
+  border: var(--border-subtle);
+  border-radius: var(--hud-radius);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-hud);
+  overflow: hidden;
+  pointer-events: auto;
+  transform-origin: center bottom;
+  transition:
+    width var(--hud-duration) var(--hud-ease),
+    height var(--hud-duration) var(--hud-ease),
+    border-radius var(--hud-duration) var(--hud-ease),
+    opacity var(--hud-fade) var(--hud-ease),
+    transform var(--hud-duration) var(--hud-ease);
+}
+.stage[data-mode="expanded"] .card {
+  width: var(--hud-expanded-width);
+  height: var(--hud-expanded-height);
+  border-radius: var(--hud-radius-expanded);
+}
+.stage[data-mode="collapsed"] .card {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(var(--space-5)) scale(0.92);
+}
+
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-button);
+  height: var(--icon-button);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.icon:hover,
+.icon[aria-pressed="true"] {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  white-space: nowrap;
+}
+.meta[data-tone="warning"] {
+  color: var(--status-warning);
+}
+.ring {
+  width: var(--space-10px);
+  height: var(--space-10px);
+  border: var(--space-2px) solid var(--text-primary);
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+.empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  color: var(--text-secondary);
+  text-align: center;
+}
+.empty button {
+  height: var(--control-height-default);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--action-bg);
+  color: var(--action-fg);
+  font: inherit;
+  cursor: pointer;
+}
