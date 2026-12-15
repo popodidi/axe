@@ -97,6 +97,26 @@ struct MemberBody {
     member: String,
 }
 
+/// The hop chain of a post by `cred` (`messaging::Chain`): a bot run's
+/// token continues the chain that woke its run; a task run's token or an
+/// API key was woken by nothing in the chat; an open server does not know.
+fn chain(cred: &Cred) -> messaging::Chain {
+    match cred {
+        Cred::Token { t, .. } => match t.run_id {
+            Some(run)
+                if !t
+                    .context_id
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("task:")) =>
+            {
+                messaging::Chain::Run(run)
+            }
+            _ => messaging::Chain::Fresh,
+        },
+        _ => messaging::Chain::Latest,
+    }
+}
+
 /// The `axe_chat` routes; `None` for any other path.
 pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response>> {
     if !is_chat_path(path) {
@@ -172,13 +192,14 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                     .into());
                 }
             }
-            let m = messaging::post(
+            let m = messaging::post_from(
                 &mut st.conn(),
                 &sink,
                 &who,
                 id(c)?,
                 &p,
                 crate::remote::epoch_ms(),
+                chain(&req.auth(st).cred),
             )?;
             crate::core::Axe::changed(st);
             ok(201, &m)

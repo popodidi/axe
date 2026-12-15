@@ -1891,6 +1891,27 @@ fn bots_ask_each_other_in_chat_and_never_wake_each_other() {
     assert_eq!(chats(), 1);
     assert_eq!(queued(&c, "a"), [("axe_chat:1".to_string(), 2)]);
     assert_eq!(queued(&c, "b"), [("axe_chat:1".to_string(), 1)]);
+    // Runs that no chat message woke start a new hop chain each time, so
+    // the pair chat (no owner message ever) is never capped for good.
+    for i in 0..4 {
+        let (me, t, peer) = if i % 2 == 0 {
+            ("a", &ta, "b")
+        } else {
+            ("b", &tb, "a")
+        };
+        send_as(&srv, me, t, &[peer, &format!("later ask {i}")]);
+    }
+    let log: Value = serde_json::from_str(&srv.ok(&["chat", "log", "1", "--json"])).unwrap();
+    let msgs = log
+        .as_array()
+        .cloned()
+        .unwrap_or_else(|| log["messages"].as_array().unwrap().clone());
+    assert_eq!(msgs.len(), 7, "{log}");
+    for m in &msgs {
+        assert_eq!(m["hops"], 1, "{m}");
+        assert!(m["flags"]["hop_capped"].is_null(), "{m}");
+        assert!(m["flags"]["woke"].is_array(), "{m}");
+    }
     // A bot cannot open a chat with itself or with nobody.
     let (s, _) = call(&srv, "POST", "/api/chats/pair", &tb, json!({"with": "b"}));
     assert_eq!(s, 400);
@@ -1932,4 +1953,112 @@ fn the_protocol_teaches_chat_send_for_other_bots() {
     }
     let s = system(&facts(true).in_context(Some("axe_chat:9"), None));
     assert!(s.contains("This chat is with the owner."), "{s}");
+}
+
+/// A bot's chat with one other bot never sees an owner message, so the hop
+/// chain follows what woke the posting run (`chat::Chain`, store doc
+/// harvis/docs/decisions/axe-chat-model.md §4.6): an exchange of wakes still
+/// stops at the cap, but a later ask that nothing in the chat caused (a new
+/// run, a task run) wakes the other bot again instead of the chat staying
+/// capped for good, as it did when only an owner message reset the chain.
+#[test]
+fn a_bot_pair_chat_caps_a_wake_loop_but_not_the_next_ask() {
+    let (_d, mut c) = rig();
+    link(&c, "a", "b");
+    let pair = chat::pair(&mut c, &chat::NoopSink, "bot:a", "b", T0).unwrap();
+    let key = chat::context_key(pair.id);
+    let send = |c: &mut Connection, who: &str, text: &str, at: i64, chain: chat::Chain| {
+        chat::post_from(
+            c,
+            &chat::NoopSink,
+            who,
+            pair.id,
+            &Post {
+                text: text.into(),
+                client: "headless_cli".into(),
+                ..Post::default()
+            },
+            at * 1000,
+            chain,
+        )
+        .unwrap()
+    };
+    // Each run answers the message that woke it: a wake loop, capped.
+    let mut at = T0 + 10;
+    let first = send(&mut c, "bot:a", "ask 0", at, chat::Chain::Fresh);
+    assert_eq!(
+        (first.hops, first.flags["woke"].clone()),
+        (1, json!(["bot:b"]))
+    );
+    let mut last = first;
+    for i in 1..6 {
+        let me = if i % 2 == 1 { "b" } else { "a" };
+        at += 10;
+        let Some(run) = claim(&mut c, me, &key, at * 1000) else {
+            assert_eq!(
+                last.flags["hop_capped"], true,
+                "only a capped message wakes nobody"
+            );
+            break;
+        };
+        last = send(
+            &mut c,
+            &format!("bot:{me}"),
+            &format!("re {i}"),
+            at,
+            chat::Chain::Run(run.run),
+        );
+        bot::finish(&c, run.run, Some(0), "exit", Some("s"), None, at).unwrap();
+        assert_eq!(last.hops, i + 1, "{last:?}");
+    }
+    assert_eq!(last.hops, chat::MAX_HOPS);
+    assert_eq!(last.flags["hop_capped"], true);
+    assert!(last.flags["woke"].is_null(), "{last:?}");
+    // The old rule (the newest message of anyone else) keeps the chat capped.
+    let stuck = send(
+        &mut c,
+        "bot:a",
+        "next day",
+        at + 86_400,
+        chat::Chain::Latest,
+    );
+    assert_eq!(stuck.flags["hop_capped"], true);
+    // A run that no chat message woke, or a task run, starts a new chain.
+    let a_run: i64 = c
+        .query_row(
+            "INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
+             SELECT id,'x','fresh','c','d','g','2026-12-15T00:00:00Z' FROM bots WHERE name='a'
+             RETURNING id",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let ask = send(
+        &mut c,
+        "bot:a",
+        "a new ask",
+        at + 86_600,
+        chat::Chain::Run(a_run),
+    );
+    assert_eq!(ask.hops, 1, "{ask:?}");
+    assert_eq!(ask.flags["woke"], json!(["bot:b"]), "{ask:?}");
+    let from_task = send(
+        &mut c,
+        "bot:a",
+        "from a task run",
+        at + 86_700,
+        chat::Chain::Fresh,
+    );
+    assert_eq!((from_task.hops, from_task.cause), (1, None));
+    // The answer continues the new chain from the message that woke it.
+    let run = claim(&mut c, "b", &key, (at + 86_800) * 1000).unwrap();
+    let answer = send(
+        &mut c,
+        "bot:b",
+        "done",
+        at + 86_800,
+        chat::Chain::Run(run.run),
+    );
+    assert_eq!(answer.hops, 2, "{answer:?}");
+    assert_eq!(answer.flags["woke"], json!(["bot:a"]), "{answer:?}");
 }

@@ -1068,9 +1068,10 @@ fn check_buttons(b: &[(String, String)]) -> Result<()> {
 ///
 /// A bot's message passes the bot-to-bot loop and flood guard (§4.3):
 /// 1. it never wakes its sender;
-/// 2. it is one hop deeper than the newest message of anyone else (its
-///    `cause`); at [`MAX_HOPS`] it wakes nobody (`flags.hop_capped`), and an
-///    owner message starts again at 0;
+/// 2. it is one hop deeper than the message that caused it (its `cause`,
+///    found by its [`Chain`]); at [`MAX_HOPS`] it wakes nobody
+///    (`flags.hop_capped`). An owner message is hop 0, and a bot message
+///    nothing in the chat caused starts a new chain at 1;
 /// 3. it wakes another bot only while their pair has exchanged fewer than
 ///    [`PAIR_WINDOW_MAX`] wakes in this chat in the last
 ///    [`PAIR_WINDOW_SECONDS`] and [`PAIR_HOUR_MAX`] in the last hour;
@@ -1083,6 +1084,8 @@ fn check_buttons(b: &[(String, String)]) -> Result<()> {
 /// `flags.throttled` (why) and `flags.suppressed` (whom); `flags.woke` lists
 /// the bots a message woke. The owner is never limited or throttled.
 /// A retry with the same `idempotency_key` returns the first message.
+/// The hop chain is [`Chain::Latest`]; the server passes the caller's
+/// ([`post_from`]).
 pub fn post(
     conn: &mut Connection,
     sink: &dyn EventSink,
@@ -1090,6 +1093,39 @@ pub fn post(
     chat: i64,
     p: &Post,
     now_ms: i64,
+) -> Result<ChatMessage> {
+    post_from(conn, sink, who, chat, p, now_ms, Chain::Latest)
+}
+
+/// What a bot's message continues, for the hop cap ([`post`], guard 2).
+/// Bots in a chat of their own never see an owner message, so a chain
+/// that only an owner message ended would cap their chat for good after
+/// [`MAX_HOPS`] messages (store doc harvis/docs/decisions/axe-chat-model.md
+/// §4.6: a dropped ask). A bot's run continues the chain of the message
+/// in this chat that woke it, and anything else starts a new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chain {
+    /// Posted by this bot run (`bot_runs.id`): one hop deeper than the
+    /// deepest message of this chat whose wake the run took, else a new
+    /// chain.
+    Run(i64),
+    /// Nothing in the chat woke the sender (a task run, a service key): a
+    /// new chain.
+    Fresh,
+    /// Unknown sender run (an open server, tests): one hop deeper than the
+    /// newest message of anyone else.
+    Latest,
+}
+
+/// [`post`] with the sender's hop [`Chain`].
+pub fn post_from(
+    conn: &mut Connection,
+    sink: &dyn EventSink,
+    who: &str,
+    chat: i64,
+    p: &Post,
+    now_ms: i64,
+    chain: Chain,
 ) -> Result<ChatMessage> {
     let now = now_ms.div_euclid(1000);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1127,14 +1163,27 @@ pub fn post(
         None => None,
     };
     let (hops, cause): (i64, Option<i64>) = if from_bot {
-        let prior: Option<(i64, i64)> = tx
-            .query_row(
-                "SELECT id, hops FROM chat_messages WHERE chat_id=?1 AND sender<>?2
-                 ORDER BY id DESC LIMIT 1",
-                params![chat, who],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
+        let prior: Option<(i64, i64)> = match chain {
+            Chain::Latest => tx
+                .query_row(
+                    "SELECT id, hops FROM chat_messages WHERE chat_id=?1 AND sender<>?2
+                     ORDER BY id DESC LIMIT 1",
+                    params![chat, who],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?,
+            Chain::Run(run) => tx
+                .query_row(
+                    "SELECT m.id, m.hops FROM bot_wakes w
+                     JOIN chat_messages m ON m.id=w.chat_message_ref
+                     WHERE w.run_id=?3 AND m.chat_id=?1 AND m.sender<>?2
+                     ORDER BY m.hops DESC, m.id DESC LIMIT 1",
+                    params![chat, who, run],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?,
+            Chain::Fresh => None,
+        };
         match prior {
             Some((id, h)) => (h + 1, Some(id)),
             None => (1, None),

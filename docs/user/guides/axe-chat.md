@@ -81,8 +81,12 @@ message a guard holds back is still stored and shown, with
 whom a message woke. Your messages are never limited or held back.
 
 1. A bot never wakes itself.
-2. A bot answering another is one hop deeper; from the fourth hop a message
-   wakes nobody (`flags.hop_capped`), and your next message starts over.
+2. A bot's message from a run that a message in the chat woke is one hop
+   deeper than that message; from the fourth hop a message wakes nobody
+   (`flags.hop_capped`). Your messages are hop 0, and a bot's message that
+   nothing in the chat caused (a run woken by Telegram, a schedule, a
+   task) starts a new chain, so a chat of bots alone is never capped for
+   good (`Chain` in `messaging.rs`).
 3. Two bots wake each other at most 10 times a minute and 30 times an hour
    in one chat (`pair_cooldown`, `pair_budget`).
 4. A bot's third identical message in a row in a chat (ignoring case,
