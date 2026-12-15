@@ -2,12 +2,14 @@
 /**
  * Model-based test of Tabs (controlled): clicks ask the parent to change
  * (onChange, even for the selected tab), the parent may also move the value
- * itself (a restored URL); exactly the model's tab is selected and the
- * indicator is placed (ready) after its first frame.
+ * itself (a restored URL); exactly the model's tab is selected, the
+ * indicator sits under it (jsdom has no layout: each tab gets a distinct
+ * stubbed offset and width) and is ready after its first frame, and a click
+ * leaves focus on the clicked tab.
  */
 import { act, screen } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
 import { COMMAND, eventually, finish, mount, timeoutFor, SEED } from "../test/dom";
 import { Tabs } from "./tabs";
@@ -21,8 +23,34 @@ const cov = new Coverage("Tabs", {
   states: TABS,
   transitions: ["click", "restore"],
   guards: ["click:other_tab"],
-  invariants: ["one_selected", "on_change_calls", "indicator_ready", "tablist_name"],
+  invariants: ["one_selected", "on_change_calls", "indicator_ready", "indicator_under_selected", "focus_on_clicked", "tablist_name"],
 });
+
+// Stub layout: tab i sits at 100·i px and is 40 + 10·i px wide, so a stuck
+// or misplaced underline shows as a wrong --tab-left / --tab-width.
+const at = (el: HTMLElement) => TABS.indexOf(el.getAttribute("data-label") ?? "");
+const stubs = {
+  offsetLeft: (el: HTMLElement) => (at(el) < 0 ? 0 : 100 * at(el)),
+  offsetWidth: (el: HTMLElement) => (at(el) < 0 ? 0 : 40 + 10 * at(el)),
+};
+const saved = Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)] as const);
+beforeAll(() => {
+  for (const [k, f] of Object.entries(stubs))
+    Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get() { return f(this); } });
+});
+afterAll(() => {
+  for (const [k, d] of saved) if (d) Object.defineProperty(HTMLElement.prototype, k, d);
+});
+
+function indicatorUnder(m: Model) {
+  const bar = document.querySelector<HTMLElement>('[role="tablist"] > [aria-hidden]')!;
+  const i = TABS.indexOf(m.value);
+  expect([bar.style.getPropertyValue("--tab-left"), bar.style.getPropertyValue("--tab-width")]).toEqual([
+    `${100 * i}px`,
+    `${40 + 10 * i}px`,
+  ]);
+  cov.invariant("indicator_under_selected");
+}
 
 function check(m: Model, r: Real) {
   expect(screen.getByRole("tablist", { name: "Task" })).toBeTruthy();
@@ -49,6 +77,9 @@ const cmds = [
         check(m, r);
         await eventually(() => expect(document.querySelector("[data-ready]")).toBeTruthy());
         cov.invariant("indicator_ready");
+        await eventually(() => indicatorUnder(m));
+        expect(document.activeElement).toBe(screen.getByRole("tab", { name: t }));
+        cov.invariant("focus_on_clicked");
       },
       toString: () => `click(${t})`,
     }),
@@ -62,6 +93,7 @@ const cmds = [
         act(() => r.set(t));
         cov.transition(from, "restore", m.value);
         check(m, r);
+        await eventually(() => indicatorUnder(m));
       },
       toString: () => `restore(${t})`,
     }),
@@ -98,6 +130,7 @@ describe("Tabs model", () => {
           const r: Real = { user, changes, set: (v) => set(v) };
           cov.state(start);
           check(m, r);
+          await eventually(() => indicatorUnder(m));
           await fc.asyncModelRun(() => ({ model: m, real: r }), seq);
         }),
         config,
