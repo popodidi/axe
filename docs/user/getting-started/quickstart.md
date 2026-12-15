@@ -47,7 +47,7 @@ The table below says which goal needs which. Nothing is required in order ([What
 | Goal | Needs | Section |
 |---|---|---|
 | Keep docs and notes for agents | nothing | [4](#4-keep-docs-for-agents) |
-| Run coding tasks | a runtime | [5](#5-run-coding-tasks) |
+| Run coding tasks | a bot and a runtime | [5](#5-run-coding-tasks) |
 | An agent that works on its own and reports to you | a runtime, a bot, Telegram (optional) | [6](#6-an-agent-that-works-on-its-own) |
 | Run a service or a scheduled job | a bot to own it (no runtime) | [7](#7-run-a-service) |
 

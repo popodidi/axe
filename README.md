@@ -18,17 +18,9 @@ axe mono      # server and node in one process; leave it running
 ```
 
 Open http://127.0.0.1:8790. No config file and no sign-in on this machine.
-The portal asks what you want axe for and lists only the steps that goal
-needs:
-
-| Goal | Needs |
-|---|---|
-| Keep docs and notes for agents | nothing: `axe doc set` |
-| Run coding tasks | a bot and a runtime: Claude Code installed and logged in |
-| An agent that works on its own and reports on Telegram | a runtime, a bot (**New bot**), a BotFather token and a one-tap pairing |
-| Run a service or a scheduled job | a bot to own it |
-
-The [Quickstart](docs/user/getting-started/quickstart.md) has each path,
+**Settings** → **Get started** lists the setup steps and the next one.
+The [Quickstart](docs/user/getting-started/quickstart.md) says which goal
+needs which step and has each path,
 in the portal and from the terminal. Or ask your coding agent to "Set up
 axe.": the installer also installs the agent skill it follows.
 

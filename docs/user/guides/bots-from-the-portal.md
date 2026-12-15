@@ -68,12 +68,12 @@ is not cut short by the read limit. Each wake and each run shows its context.
 
 A wake row shows its kind, due time, context, sender and delivery, then a
 one-line summary that wraps (three lines, then **Show more**):
-`lib/wake-summary.ts`. Message text, files and the owner's Telegram notes
-stay out of the portal (the server redacts them), so those rows are
-summarised from metadata: *Photo from the owner · message #12*, *Pressed
-button t12_a on message #15*, *Text message from hlab-admin · chat 1*, *Note
-from the owner (its text stays in Telegram)*. A wake sent from the portal
-(a doc comment's **Ask a bot**) shows its note.
+`lib/wake-summary.ts`. Message text, files and owner notes not sent from
+the portal stay out of it (`redact` in `crates/axe-server/src/server.rs`),
+so those rows are summarised from metadata: *Photo from the owner · message
+#12*, *Pressed button t12_a on message #15*, *Text message from hlab-admin ·
+chat 1 · message #3*, *Note from the owner (its text stays in Telegram)*. A
+wake sent from the portal (a doc comment's **Ask a bot**) shows its note.
 
 ## Settings → Owner
 
