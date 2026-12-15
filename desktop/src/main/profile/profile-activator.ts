@@ -121,11 +121,6 @@ export class ProfileActivator {
     return true;
   }
 
-  /** Whether the active profile has a daemon Desktop started. */
-  get hasDaemons() {
-    return !!(this.running.server || this.running.node);
-  }
-
   /** No active profile: disconnect and stop its daemons (deleting the
    * active profile). */
   deactivate() {
@@ -313,8 +308,6 @@ export class ProfileActivator {
     if (this.busy || this.closed || !id || this.state.phase !== "ready") return;
     const gen = this.gen;
     const { server: s, node: n } = this.running;
-    const p = this.d.store.get(id);
-    if (!p) return;
     const server = s?.id === id ? await this.d.server.status(s) : this.state.server;
     const node = n?.id === id ? await this.d.node.status(n) : this.state.node;
     const runs = n?.id === id ? await this.d.node.activeRuns(n) : 0;
