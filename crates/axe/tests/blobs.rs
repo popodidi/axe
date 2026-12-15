@@ -487,6 +487,18 @@ fn blob_site_serves_links_with_scripts_redirects_and_takes_no_cookie() {
         assert_eq!(status, 302, "{host}");
         assert_eq!(h["location"], format!("http://b.axe.test{target}"));
     }
+    // A page an ingress served over HTTPS is never sent to `http://`: the
+    // browser would refuse the portal's fetch of it as mixed content.
+    for proto in ["https", "HTTPS, http"] {
+        let (status, h, _) = raw_get(
+            &srv,
+            "axe.test",
+            target,
+            &format!("X-Forwarded-Proto: {proto}\r\n"),
+        );
+        assert_eq!(status, 302, "{proto}");
+        assert_eq!(h["location"], format!("https://b.axe.test{target}"));
+    }
     // The API stays on the server's host.
     assert_eq!(fetch(&format!("{}/api/blobs", srv.url)).0, 401);
 

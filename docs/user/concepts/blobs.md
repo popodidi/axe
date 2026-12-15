@@ -21,7 +21,8 @@ scripts, styles, fonts and images over https and audio or video from the
 blob site itself (`media-src 'self'`), but cannot fetch, connect or
 post (`connect-src 'none'`, `form-action 'none'`); the host
 answers only `/b/` links and never a session, and `/b/` links on the
-server's own host redirect to it.
+server's own host redirect to it (over https when an ingress forwarded the
+request with `X-Forwarded-Proto: https`).
 
 The dashboard's Store view lists and searches blobs and docs; a selected
 item shows its metadata and an "Open full" link (the signed `/b/` URL, or

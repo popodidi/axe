@@ -2112,7 +2112,15 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
     }
     if is_link {
         // Links made before the blob site existed keep working there.
-        if let Some(site) = st.hosts.as_ref().map(Hosts::blob_url) {
+        if let Some(mut site) = st.hosts.as_ref().map(Hosts::blob_url) {
+            // A page loaded over HTTPS (TLS ended at an ingress) keeps
+            // HTTPS: a redirect to `http://` is mixed content there, so
+            // browsers refuse the portal's preview fetch ("Load failed").
+            if forwarded_https(&req.headers) {
+                if let Some(rest) = site.strip_prefix("http://") {
+                    site = format!("https://{rest}");
+                }
+            }
             observe(302);
             write_head(
                 w,
@@ -5403,6 +5411,15 @@ fn tunnel_client(peer: Option<SocketAddr>, headers: &[(String, String)]) -> std:
         .and_then(|v| v.rsplit(',').next())
         .and_then(|v| v.trim().parse::<IpAddr>().ok())
         .map_or(ip, tunnel::canonical)
+}
+
+/// Whether the browser reached the server over HTTPS through an ingress
+/// (`X-Forwarded-Proto`, its first entry).
+fn forwarded_https(headers: &HashMap<String, String>) -> bool {
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.split(',').next())
+        .is_some_and(|p| p.trim().eq_ignore_ascii_case("https"))
 }
 
 /// Most log lines `GET .../services/<name>/logs` returns.
