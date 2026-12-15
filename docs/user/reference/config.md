@@ -8,7 +8,9 @@ defaults when missing), read once at startup by both `axe server` and
 `axe node`. The server uses `[server]`, `[tunnels]`, `[metrics]`,
 `[blobs]`, `[docs]`, `[forms] page`/`page_url` and the agent names; both use `[log]`;
 the node uses the rest, so keep agent
-names aligned when they run on different machines. Unknown keys fail validation.
+names aligned when they run on different machines. The CLI reads only
+`[upgrade]` (at each command, on its own: a file this binary cannot
+otherwise load still upgrades). Unknown keys fail validation.
 Telegram is not configured here: each bot's channel (token, chats, ops bot,
 `thinking_activity`) is stored by the server and managed with
 `axe bot channel telegram` ([Telegram](../guides/telegram.md)). A
@@ -249,6 +251,17 @@ protected ones, as a rollout drain does. `axe mono` never upgrades itself.
 [node]
 auto_upgrade = "off"               # "off" | "breaking" | "match"
 upgrade_abort_unprotected = false
+```
+
+`[upgrade]` (CLI): `channel` is what `axe upgrade` installs and its daily
+hint compares against: `"stable"` (default, the latest `v*` release) or
+`"edge"` (the `edge` prerelease, `main`'s head;
+[Edge channel](../getting-started/install.md#edge-channel)).
+`axe upgrade --channel` overrides it for one run.
+
+```toml
+[upgrade]
+channel = "stable"                 # "stable" | "edge"
 ```
 
 Each harness row (`crates/axe-core/src/harness.rs`) owns its launch and

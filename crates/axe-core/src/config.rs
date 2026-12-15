@@ -222,6 +222,10 @@ pub struct Config {
     /// build (`axe-node` `self_upgrade.rs`).
     #[serde(default)]
     pub node: Node,
+    /// `[upgrade]`: which builds `axe upgrade` and the CLI's daily release
+    /// check follow (`crates/axe/src/upgrade.rs`).
+    #[serde(default, skip_serializing_if = "Upgrade::is_default")]
+    pub upgrade: Upgrade,
     /// `[experimental]`: features off by default until they settle.
     #[serde(default, skip_serializing_if = "Experimental::is_off")]
     pub experimental: Experimental,
@@ -346,6 +350,51 @@ pub struct Node {
     /// `drain_abort_seconds` (they resume on the new build), as a rollout
     /// drain does; `false` waits for every run.
     pub upgrade_abort_unprotected: bool,
+}
+
+/// `[upgrade] channel`: what `axe upgrade` installs and the daily release
+/// check compares against.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    /// The latest `v*` release.
+    #[default]
+    Stable,
+    /// The rolling `edge` prerelease: the build of `main`'s head.
+    Edge,
+}
+
+impl Channel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Channel::Stable => "stable",
+            Channel::Edge => "edge",
+        }
+    }
+}
+
+impl std::str::FromStr for Channel {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Channel> {
+        match s.trim() {
+            "stable" => Ok(Channel::Stable),
+            "edge" => Ok(Channel::Edge),
+            other => bail!("unknown channel {other:?}: stable or edge"),
+        }
+    }
+}
+
+/// `[upgrade]`: the CLI's own upgrade settings. Every field has a default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Upgrade {
+    pub channel: Channel,
+}
+
+impl Upgrade {
+    fn is_default(&self) -> bool {
+        *self == Upgrade::default()
+    }
 }
 
 /// `[tunnels]`: whether the server offers tunnels (`t-<id>{host_sep}D`),
@@ -593,6 +642,27 @@ impl Forms {
             Some(p) => expand_tilde(p),
             None => beside_config("git-credentials"),
         }
+    }
+}
+
+#[cfg(test)]
+mod upgrade_tests {
+    use super::*;
+
+    #[test]
+    fn upgrade_channel_defaults_to_stable_and_takes_edge() {
+        assert_eq!(Config::parse("").unwrap().upgrade.channel, Channel::Stable);
+        let edge = Config::parse("[upgrade]\nchannel = \"edge\"\n").unwrap();
+        assert_eq!(edge.upgrade.channel, Channel::Edge);
+        // Printed back only when set.
+        assert!(toml::to_string(&edge).unwrap().contains("[upgrade]"));
+        assert!(!toml::to_string(&Config::default())
+            .unwrap()
+            .contains("[upgrade]"));
+        assert!(Config::parse("[upgrade]\nchannel = \"nightly\"\n").is_err());
+        assert!(Config::parse("[upgrade]\nchanel = \"edge\"\n").is_err());
+        assert_eq!("edge".parse::<Channel>().unwrap(), Channel::Edge);
+        assert!("beta".parse::<Channel>().is_err());
     }
 }
 

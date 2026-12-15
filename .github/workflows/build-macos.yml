@@ -1,0 +1,79 @@
+name: build-macos
+
+# The macOS arm64 `axe` binary of the calling run's commit, with the dashboard
+# embedded (web/out built first, as the Linux image's Dockerfile does),
+# checked (version, embedded skill, served portal) and uploaded as the
+# artifact `axe-macos-aarch64` for the caller to package. Called by
+# release.yml (v* tags and dry runs) and image.yml (the edge prerelease).
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: >-
+          What a node fetches this build as (crates/axe-core/build.rs
+          AXE_ARTIFACT): a release's tag; empty keeps the sha-<commit> default
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build the dashboard for embedding
+        run: npm ci --no-audit --no-fund && npm -w web run build
+      - name: Build
+        env:
+          AXE_GIT_COMMIT: ${{ github.sha }}
+          AXE_ARTIFACT: ${{ inputs.artifact }}
+        run: cargo build --release --locked -p axe-os
+      - name: Check the binary
+        run: |
+          set -euo pipefail
+          version=$(cargo metadata --no-deps --format-version 1 --locked \
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "axe-os"))')
+          file target/release/axe | grep -q arm64
+          test "$(target/release/axe --version)" = "axe $version (${GITHUB_SHA:0:12})"
+          # The embedded skill installs and matches skills/axe.
+          home=$(mktemp -d)
+          HOME="$home" target/release/axe skill install --no-link
+          diff -r -x .axe-skill.json skills/axe "$home/.agents/skills/axe"
+          # `axe server` serves the embedded dashboard at / (and its scripts),
+          # not only the API; disposable state.
+          state=$(mktemp -d)
+          AXE_DB="$state/axe.db" AXE_CONFIG="$state/missing" \
+            target/release/axe server --listen 127.0.0.1:8790 > "$state/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 30); do curl -fsS http://127.0.0.1:8790/healthz >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8790/healthz | grep -q '"ok":true' || { cat "$state/server.log"; exit 1; }
+          # No instance token: an owner key from the ops token beside the database.
+          key=$(python3 scripts/owner_key.py http://127.0.0.1:8790 "$state/ops.token")
+          get() { curl -fsS -H "Authorization: Bearer $key" "http://127.0.0.1:8790$1"; }
+          page=$(get /)
+          grep -q '<title>Axe OS</title>' <<<"$page"
+          re='src="(/_next/[^"]*\.js)"'
+          [[ $page =~ $re ]]
+          script=${BASH_REMATCH[1]}
+          curl -fsS -o /dev/null -w '%{content_type}\n' -H "Authorization: Bearer $key" \
+            "http://127.0.0.1:8790$script" | grep -q '^application/javascript'
+          echo "portal served at / ($script)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axe-macos-aarch64
+          path: target/release/axe
+          if-no-files-found: error
+          retention-days: 3

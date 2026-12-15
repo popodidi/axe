@@ -5,7 +5,7 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 # - image ghcr.io/popodidi/axe:<tag> (its digest is in the release notes)
 # - axe-<tag>-linux-x86_64.tar.gz: the image's `axe` binary (dashboard embedded)
 # - axe-<tag>-macos-aarch64.tar.gz: a macOS arm64 `axe` (dashboard embedded),
-#   built by the `macos` job on a GitHub-hosted runner
+#   built by the `macos` job (build-macos.yml) on a GitHub-hosted runner
 # - axe-skills-<tag>.tar.gz: skills/axe
 # - install.sh, the one-line installer (releases/latest/download/install.sh)
 # - a .sha256 file per asset and SHA256SUMS
@@ -48,67 +48,15 @@ jobs:
     with:
       full: true
 
-  # The macOS arm64 binary, with the dashboard embedded (web/out built first,
-  # as the Linux image's Dockerfile does). Packaged and published by the release
-  # job with the other assets.
+  # The macOS arm64 binary (build-macos.yml), packaged and published by the
+  # release job with the other assets.
   macos:
     needs: gate
-    runs-on: macos-15
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Build the dashboard for embedding
-        run: npm ci --no-audit --no-fund && npm -w web run build
-      - name: Build
-        env:
-          AXE_GIT_COMMIT: ${{ github.sha }}
-          # The release a node fetches this build as (build.rs): the tag; a
-          # dry run keeps the sha-<commit> default.
-          AXE_ARTIFACT: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-        run: cargo build --release --locked -p axe-os
-      - name: Check the binary
-        run: |
-          set -euo pipefail
-          version=$(cargo metadata --no-deps --format-version 1 --locked \
-            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "axe-os"))')
-          file target/release/axe | grep -q arm64
-          test "$(target/release/axe --version)" = "axe $version (${GITHUB_SHA:0:12})"
-          # The embedded skill installs and matches skills/axe.
-          home=$(mktemp -d)
-          HOME="$home" target/release/axe skill install --no-link
-          diff -r -x .axe-skill.json skills/axe "$home/.agents/skills/axe"
-          # `axe server` serves the embedded dashboard at / (and its scripts),
-          # not only the API; disposable state.
-          state=$(mktemp -d)
-          AXE_DB="$state/axe.db" AXE_CONFIG="$state/missing" \
-            target/release/axe server --listen 127.0.0.1:8790 > "$state/server.log" 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          for _ in $(seq 30); do curl -fsS http://127.0.0.1:8790/healthz >/dev/null 2>&1 && break; sleep 1; done
-          curl -fsS http://127.0.0.1:8790/healthz | grep -q '"ok":true' || { cat "$state/server.log"; exit 1; }
-          # No instance token: an owner key from the ops token beside the database.
-          key=$(python3 scripts/owner_key.py http://127.0.0.1:8790 "$state/ops.token")
-          get() { curl -fsS -H "Authorization: Bearer $key" "http://127.0.0.1:8790$1"; }
-          page=$(get /)
-          grep -q '<title>Axe OS</title>' <<<"$page"
-          re='src="(/_next/[^"]*\.js)"'
-          [[ $page =~ $re ]]
-          script=${BASH_REMATCH[1]}
-          curl -fsS -o /dev/null -w '%{content_type}\n' -H "Authorization: Bearer $key" \
-            "http://127.0.0.1:8790$script" | grep -q '^application/javascript'
-          echo "portal served at / ($script)"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: axe-macos-aarch64
-          path: target/release/axe
-          if-no-files-found: error
-          retention-days: 3
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      # The release a node fetches this build as (build.rs): the tag; a dry
+      # run keeps the sha-<commit> default.
+      artifact: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
 
   release:
     needs: [gate, macos]

@@ -13,6 +13,12 @@
 //! A per-commit build of `main` (`sha-<commit>`, what a node fetches to match
 //! its server) is no GitHub release: it is the image
 //! `ghcr.io/popodidi/axe:sha-<commit>` ([`stage`], [`image`]).
+//!
+//! Channels (`[upgrade] channel` in the config file, `axe upgrade --channel`):
+//! `stable` follows `/releases/latest` by version; `edge` follows the one
+//! rolling prerelease tagged `edge` (`.github/workflows/image.yml`), the build
+//! of `main`'s head at its `target_commitish`, by commit: any other commit
+//! than this build's is an upgrade. Its binaries are `axe-edge-<os>-<arch>.tar.gz`.
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Read};
@@ -24,6 +30,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::config::Channel;
 use crate::skill::{agent_session, cache_dir, now_secs};
 
 pub const REPO: &str = "popodidi/axe";
@@ -34,10 +41,15 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CHECK_EVERY: u64 = 24 * 3600;
 /// Largest download `axe upgrade` accepts.
 const MAX_DOWNLOAD: u64 = 512 << 20;
+/// The tag of the rolling prerelease the edge channel follows.
+pub const EDGE: &str = "edge";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Release {
     pub tag_name: String,
+    /// What the tag was created at; for `edge`, the commit it holds.
+    #[serde(default)]
+    pub target_commitish: Option<String>,
     #[serde(default)]
     pub assets: Vec<Asset>,
 }
@@ -154,6 +166,46 @@ pub fn is_newer(tag: &str, running: &str) -> bool {
     }
 }
 
+impl Release {
+    /// The whole commit `target_commitish` names, when it is one (not a branch).
+    pub fn commit(&self) -> Option<&str> {
+        self.target_commitish
+            .as_deref()
+            .filter(|c| c.len() == 40 && c.chars().all(|c| c.is_ascii_hexdigit()))
+    }
+}
+
+/// `[upgrade] channel` of the config file (`$AXE_CONFIG`), read on its own,
+/// so a config this binary cannot load otherwise (a newer release's keys)
+/// still upgrades; stable when the file or the key is missing or the file
+/// is not TOML. A value other than `stable` or `edge` is an error.
+pub fn configured_channel() -> Result<Channel> {
+    let Ok(path) = crate::config::default_path() else {
+        return Ok(Channel::Stable);
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(Channel::Stable);
+    };
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Ok(Channel::Stable);
+    };
+    match table.get("upgrade").and_then(|u| u.get("channel")) {
+        None => Ok(Channel::Stable),
+        Some(toml::Value::String(c)) => c
+            .parse()
+            .with_context(|| format!("[upgrade] channel in {}", path.display())),
+        Some(v) => bail!(
+            "[upgrade] channel in {} is {v}: stable or edge",
+            path.display()
+        ),
+    }
+}
+
+/// The first 12 characters of `commit`, as `axe --version` shows it.
+fn short(commit: &str) -> &str {
+    &commit[..commit.len().min(12)]
+}
+
 /// `<os>-<arch>` of this build, as release assets name it.
 pub fn platform() -> String {
     // `std::env::consts` names match the asset names: linux, macos;
@@ -161,7 +213,8 @@ pub fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// The binary tarball of release `tag` for `platform`.
+/// The binary tarball of release `tag` for `platform` (`edge` for the edge
+/// prerelease's).
 pub fn asset_name(tag: &str, platform: &str) -> String {
     format!("axe-{tag}-{platform}.tar.gz")
 }
@@ -171,29 +224,42 @@ pub fn cargo_command(tag: &str) -> String {
     format!("cargo install --locked --git https://github.com/{REPO} --tag {tag} axe-os")
 }
 
+/// The from-source install of `commit` (an edge build).
+fn cargo_rev_command(commit: &str) -> String {
+    format!("cargo install --locked --git https://github.com/{REPO} --rev {commit} axe-os")
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Cached {
     checked_at: u64,
+    /// The latest release's tag; on the edge channel, edge's commit.
     latest: Option<String>,
+    /// The channel `latest` is of; missing (an older cache) is stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    channel: Option<Channel>,
 }
 
 fn cache_file() -> Option<PathBuf> {
     cache_dir().map(|d| d.join("release-check.json"))
 }
 
-fn read_cache() -> Option<Cached> {
-    serde_json::from_slice(&std::fs::read(cache_file()?).ok()?).ok()
+/// The cached check of `channel`; one of another channel is none.
+fn read_cache(channel: Channel) -> Option<Cached> {
+    let c: Cached = serde_json::from_slice(&std::fs::read(cache_file()?).ok()?).ok()?;
+    (c.channel.unwrap_or_default() == channel).then_some(c)
 }
 
-/// Records a check; a failed one (`latest` None) keeps the last known tag.
-fn write_cache(latest: Option<String>) {
+/// Records a check of `channel`; a failed one (`latest` None) keeps the
+/// last known result of that channel.
+fn write_cache(channel: Channel, latest: Option<String>) {
     let Some(file) = cache_file() else {
         return;
     };
-    let latest = latest.or_else(|| read_cache().and_then(|c| c.latest));
+    let latest = latest.or_else(|| read_cache(channel).and_then(|c| c.latest));
     let c = Cached {
         checked_at: now_secs(),
         latest,
+        channel: (channel != Channel::Stable).then_some(channel),
     };
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -225,11 +291,12 @@ fn update_check_off() -> bool {
 /// The once-a-day release check around a command: [`Check::start`] before it
 /// (a background fetch when the cache is stale), [`Check::finish`] after it
 /// (the hint, waiting at most a second more for the fetch). A network error
-/// only skips the hint.
+/// only skips the hint. It follows `[upgrade] channel`: stable hints at a
+/// newer release version, edge at an edge commit other than this build's.
 pub enum Check {
     Off,
-    Cached(Option<String>),
-    Fetching(mpsc::Receiver<Option<String>>),
+    Cached(Channel, Option<String>),
+    Fetching(Channel, mpsc::Receiver<Option<String>>),
 }
 
 impl Check {
@@ -237,30 +304,53 @@ impl Check {
         if !check_enabled() {
             return Check::Off;
         }
-        if let Some(c) = read_cache() {
+        let channel = configured_channel().unwrap_or_default();
+        if let Some(c) = read_cache(channel) {
             if now_secs().saturating_sub(c.checked_at) < CHECK_EVERY {
-                return Check::Cached(c.latest);
+                return Check::Cached(channel, c.latest);
             }
         }
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let latest = fetch_release(None, Duration::from_secs(3))
-                .ok()
-                .map(|r| r.tag_name);
-            write_cache(latest.clone());
+            let tag = (channel == Channel::Edge).then_some(EDGE);
+            let latest =
+                fetch_release(tag, Duration::from_secs(3))
+                    .ok()
+                    .and_then(|r| match channel {
+                        Channel::Stable => Some(r.tag_name),
+                        Channel::Edge => r.commit().map(str::to_string),
+                    });
+            write_cache(channel, latest.clone());
             let _ = tx.send(latest);
         });
-        Check::Fetching(rx)
+        Check::Fetching(channel, rx)
     }
 
     pub fn finish(self) {
-        let latest = match self {
+        let (channel, latest) = match self {
             Check::Off => return,
-            Check::Cached(l) => l,
-            Check::Fetching(rx) => rx.recv_timeout(Duration::from_secs(1)).ok().flatten(),
+            Check::Cached(c, l) => (c, l),
+            Check::Fetching(c, rx) => (c, rx.recv_timeout(Duration::from_secs(1)).ok().flatten()),
         };
-        if let Some(tag) = latest.filter(|t| is_newer(t, VERSION)) {
-            eprintln!("axe: {tag} is available (running {VERSION}); run `axe upgrade`");
+        let Some(latest) = latest else {
+            return;
+        };
+        match channel {
+            Channel::Stable if is_newer(&latest, VERSION) => {
+                eprintln!("axe: {latest} is available (running {VERSION}); run `axe upgrade`")
+            }
+            Channel::Edge => {
+                let running = crate::version::build();
+                // A build that does not know its commit cannot tell.
+                if running.commit.is_some_and(|c| c != latest) {
+                    eprintln!(
+                        "axe: edge build {} is available (running {}); run `axe upgrade`",
+                        short(&latest),
+                        running.version
+                    );
+                }
+            }
+            Channel::Stable => {}
         }
     }
 }
@@ -269,6 +359,8 @@ impl Check {
 pub struct Options {
     /// A release tag (`vX.Y.Z`); default the latest release.
     pub version: Option<String>,
+    /// `--channel`: this run's channel instead of `[upgrade] channel`.
+    pub channel: Option<Channel>,
     /// Only report whether an upgrade is available.
     pub check: bool,
     /// On a platform without a release binary, run the `cargo install`.
@@ -276,6 +368,21 @@ pub struct Options {
 }
 
 pub fn upgrade(opts: &Options) -> Result<()> {
+    let channel = match opts.channel {
+        Some(c) => c,
+        None if opts.version.is_some() => Channel::Stable,
+        None => configured_channel()?,
+    };
+    if channel == Channel::Edge && opts.version.is_some() {
+        bail!("--version names a release; the edge channel has one build (drop --version)");
+    }
+    match channel {
+        Channel::Stable => upgrade_stable(opts),
+        Channel::Edge => upgrade_edge(opts),
+    }
+}
+
+fn upgrade_stable(opts: &Options) -> Result<()> {
     let tag = opts.version.as_deref().map(|v| {
         if v.starts_with('v') {
             v.to_string()
@@ -286,19 +393,30 @@ pub fn upgrade(opts: &Options) -> Result<()> {
     let release = fetch_release(tag.as_deref(), Duration::from_secs(30))?;
     let tag = release.tag_name.clone();
     if opts.version.is_none() {
-        write_cache(Some(tag.clone()));
+        write_cache(Channel::Stable, Some(tag.clone()));
     }
     let name = asset_name(&tag, &platform());
     let asset = release.assets.iter().find(|a| a.name == name);
-    let newer = is_newer(&tag, VERSION);
-    let same = Version::parse(&tag) == Version::parse(VERSION);
+    let running = crate::version::build();
+    // `--channel stable` switches to the release: a build that is not that
+    // release (an edge or source build) is replaced even when it is newer.
+    let switch =
+        opts.channel == Some(Channel::Stable) && opts.version.is_none() && running.artifact != tag;
+    let newer = is_newer(&tag, VERSION) || switch;
+    let same = Version::parse(&tag) == Version::parse(VERSION) && !switch;
+    // A main build (edge or source) says so: `--version` alone does not.
+    let this = if running.artifact.starts_with('v') {
+        VERSION.to_string()
+    } else {
+        format!("{}, a build of main", running.version)
+    };
     if opts.check {
         let what = if opts.version.is_some() {
             "release"
         } else {
             "latest"
         };
-        println!("running {VERSION}, {what} {tag}");
+        println!("running {this}, {what} {tag}");
         if newer || (opts.version.is_some() && !same) {
             match asset {
                 Some(_) => println!("upgrade available: axe upgrade{}", flag(opts)),
@@ -310,55 +428,133 @@ pub fn upgrade(opts: &Options) -> Result<()> {
             }
         } else {
             println!("up to date");
+            if !running.artifact.starts_with('v') {
+                println!("`axe upgrade --channel stable` replaces this build with {tag}");
+            }
         }
         return Ok(());
     }
     if same || (!newer && opts.version.is_none()) {
         println!("axe {VERSION} is up to date (release {tag})");
+        if !running.artifact.starts_with('v') {
+            println!(
+                "this is {}, a build of main; `axe upgrade --channel stable` replaces it with {tag}",
+                running.version
+            );
+        }
         return Ok(());
     }
     let Some(asset) = asset else {
-        let cmd = cargo_command(&tag);
-        if !opts.cargo {
-            bail!(
-                "{tag} has no {} binary; install it from source:\n  {cmd}\n\
-                 (or run `axe upgrade{} --cargo`)",
-                platform(),
-                flag(opts)
+        return from_source(opts, &tag, &cargo_command(&tag));
+    };
+    let exe = current_exe()?;
+    replace(&exe, &release, asset)?;
+    println!(
+        "upgraded {} from {} to {tag}",
+        exe.display(),
+        running.version
+    );
+    refresh_skill(&exe);
+    Ok(())
+}
+
+/// The edge channel: the `edge` prerelease's binary for this platform,
+/// when its commit is not this build's.
+fn upgrade_edge(opts: &Options) -> Result<()> {
+    let release = fetch_release(Some(EDGE), Duration::from_secs(30))
+        .with_context(|| format!("the edge channel follows the `{EDGE}` prerelease of {REPO}"))?;
+    let commit = release.commit().map(str::to_string);
+    write_cache(Channel::Edge, commit.clone());
+    let name = asset_name(EDGE, &platform());
+    let asset = release.assets.iter().find(|a| a.name == name);
+    let running = crate::version::build();
+    let current = commit.is_some() && running.commit == commit;
+    let edge = match &commit {
+        Some(c) => format!("edge {} (main's head, commit {c})", short(c)),
+        None => "edge (commit unknown)".to_string(),
+    };
+    let source = cargo_rev_command(commit.as_deref().unwrap_or("main"));
+    if opts.check {
+        println!("running {}, {edge}", running.version);
+        if current {
+            println!("up to date");
+        } else if asset.is_some() {
+            println!("upgrade available: axe upgrade{}", flag(opts));
+        } else {
+            println!(
+                "no {} binary in {EDGE}; install from source: {source}",
+                platform()
             );
         }
-        println!("{tag} has no {} binary; running: {cmd}", platform());
-        let status = std::process::Command::new("cargo")
-            .args(cmd.split(' ').skip(1))
-            .status()
-            .context("run cargo")?;
-        if !status.success() {
-            bail!("cargo install failed ({status})");
-        }
-        println!("installed {tag} with cargo; `axe skill install` refreshes the skill");
         return Ok(());
+    }
+    if current {
+        println!("axe {} is up to date ({edge})", running.version);
+        return Ok(());
+    }
+    let Some(asset) = asset else {
+        return from_source(opts, EDGE, &source);
     };
-    let exe = std::env::current_exe()
-        .and_then(|p| p.canonicalize())
-        .context("locate the running axe binary")?;
+    let exe = current_exe()?;
     replace(&exe, &release, asset)?;
-    println!("upgraded {} from {VERSION} to {tag}", exe.display());
-    // The new binary embeds the new skill, so it does the refresh.
-    match std::process::Command::new(&exe)
+    println!(
+        "upgraded {} from {} to {edge}",
+        exe.display(),
+        running.version
+    );
+    refresh_skill(&exe);
+    Ok(())
+}
+
+fn current_exe() -> Result<PathBuf> {
+    std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .context("locate the running axe binary")
+}
+
+/// The new binary embeds the new skill, so it does the refresh.
+fn refresh_skill(exe: &Path) {
+    match std::process::Command::new(exe)
         .args(["skill", "install"])
         .status()
     {
         Ok(s) if s.success() => {}
         _ => eprintln!("axe: the skill was not refreshed (see above); `axe skill install` retries"),
     }
+}
+
+/// `what` has no binary for this platform: the `cargo install` `cmd`, run
+/// with `--cargo`.
+fn from_source(opts: &Options, what: &str, cmd: &str) -> Result<()> {
+    if !opts.cargo {
+        bail!(
+            "{what} has no {} binary; install it from source:\n  {cmd}\n\
+             (or run `axe upgrade{} --cargo`)",
+            platform(),
+            flag(opts)
+        );
+    }
+    println!("{what} has no {} binary; running: {cmd}", platform());
+    let status = std::process::Command::new("cargo")
+        .args(cmd.split(' ').skip(1))
+        .status()
+        .context("run cargo")?;
+    if !status.success() {
+        bail!("cargo install failed ({status})");
+    }
+    println!("installed {what} with cargo; `axe skill install` refreshes the skill");
     Ok(())
 }
 
 fn flag(opts: &Options) -> String {
-    opts.version
-        .as_deref()
-        .map(|v| format!(" --version {v}"))
-        .unwrap_or_default()
+    let mut f = String::new();
+    if let Some(c) = opts.channel {
+        f.push_str(&format!(" --channel {}", c.as_str()));
+    }
+    if let Some(v) = &opts.version {
+        f.push_str(&format!(" --version {v}"));
+    }
+    f
 }
 
 fn download(url: &str) -> Result<Vec<u8>> {
@@ -801,5 +997,25 @@ mod tests {
             asset_name("v0.6.0", "linux-x86_64"),
             "axe-v0.6.0-linux-x86_64.tar.gz"
         );
+    }
+
+    #[test]
+    fn edge_assets_and_commit() {
+        for (platform, name) in [
+            ("linux-x86_64", "axe-edge-linux-x86_64.tar.gz"),
+            ("macos-aarch64", "axe-edge-macos-aarch64.tar.gz"),
+        ] {
+            assert_eq!(asset_name(EDGE, platform), name);
+        }
+        let r = |c: Option<&str>| Release {
+            tag_name: EDGE.into(),
+            target_commitish: c.map(String::from),
+            assets: vec![],
+        };
+        let sha = "9f7d44577c6bb7e47f01c098294fc2340d4512ea";
+        assert_eq!(r(Some(sha)).commit(), Some(sha));
+        // A branch name or nothing is no commit.
+        assert_eq!(r(Some("main")).commit(), None);
+        assert_eq!(r(None).commit(), None);
     }
 }

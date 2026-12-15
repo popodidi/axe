@@ -1,15 +1,19 @@
 name: image
 
-# Every push to main publishes that commit's build, linux/amd64 only:
+# Every push to main publishes that commit's build:
 # - image ghcr.io/popodidi/axe:sha-<full commit>, the Dockerfile image,
 #   smoke-tested before it is pushed. Deploys by commit pull it, and nodes
 #   matching their server's commit take its `axe` binary (axe upgrade.rs
 #   `image`) instead of building. Only the newest KEEP image versions tagged
 #   only sha-* are kept.
 # - the one rolling GitHub prerelease `edge` (job edge), replaced by one at the
-#   commit (tag edge) with axe-edge-linux-x86_64.tar.gz (the image's `axe`
-#   binary) and its .sha256, when the commit is still main's head; never
-#   marked latest, so `axe upgrade` and install.sh keep to v* releases.
+#   commit (tag edge) when the commit is still main's head, with a binary
+#   tarball for every platform a v* release has (release.yml):
+#   axe-edge-linux-x86_64.tar.gz (the image's `axe` binary) and
+#   axe-edge-macos-aarch64.tar.gz (job macos, build-macos.yml, as release.yml
+#   builds it), each with its .sha256. Never marked latest: install.sh and a
+#   default `axe upgrade` keep to v* releases; `axe upgrade --channel edge`
+#   (or `[upgrade] channel = "edge"`) installs it (crates/axe/src/upgrade.rs).
 # An image that already exists for the commit is not rebuilt. Release tags
 # are published by release.yml.
 on:
@@ -94,9 +98,14 @@ jobs:
                 gh api --method DELETE "$versions/$id" --silent
               done
 
+  # The macOS arm64 binary of this commit, for the edge prerelease.
+  macos:
+    if: github.repository == 'popodidi/axe'
+    uses: ./.github/workflows/build-macos.yml
+
   edge:
     # One edge update at a time; a newer push replaces a waiting older one.
-    needs: image
+    needs: [image, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -108,6 +117,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: axe-macos-aarch64
+          path: ${{ runner.temp }}/macos
       - name: Move the edge prerelease to this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -125,21 +138,28 @@ jobs:
           digest=$(docker image inspect --format '{{json .RepoDigests}}' "$ref" \
             | python3 -c 'import json,sys; print(next(d.split("@")[1] for d in json.load(sys.stdin) if d.startswith(sys.argv[1] + "@")))' "$IMAGE")
           dist="$RUNNER_TEMP/dist" stage="$RUNNER_TEMP/stage"
-          mkdir -p "$dist" "$stage"
+          mkdir -p "$dist" "$stage/linux" "$stage/macos"
           cid=$(docker create "$ref")
-          docker cp "$cid:/usr/local/bin/axe" "$stage/axe"
+          docker cp "$cid:/usr/local/bin/axe" "$stage/linux/axe"
           docker rm "$cid" >/dev/null
-          test "$("$stage/axe" --version)" = "axe $version (${GITHUB_SHA:0:12})"
-          cp LICENSE-MIT LICENSE-APACHE README.md "$stage/"
-          bin=axe-edge-linux-x86_64.tar.gz
-          tar --sort=name --owner=0 --group=0 --numeric-owner -czf "$dist/$bin" -C "$stage" axe LICENSE-MIT LICENSE-APACHE README.md
-          (cd "$dist" && sha256sum "$bin" > "$bin.sha256")
+          test "$("$stage/linux/axe" --version)" = "axe $version (${GITHUB_SHA:0:12})"
+          # The macos job's binary, checked there (an artifact loses the mode bits).
+          install -m 755 "$RUNNER_TEMP/macos/axe" "$stage/macos/axe"
+          # Asset names as upgrade.rs `asset_name("edge", <os>-<arch>)`.
+          assets=()
+          for p in linux:linux-x86_64 macos:macos-aarch64; do
+            dir=${p%%:*} bin="axe-edge-${p#*:}.tar.gz"
+            cp LICENSE-MIT LICENSE-APACHE README.md "$stage/$dir/"
+            tar --sort=name --owner=0 --group=0 --numeric-owner -czf "$dist/$bin" -C "$stage/$dir" axe LICENSE-MIT LICENSE-APACHE README.md
+            (cd "$dist" && sha256sum "$bin" > "$bin.sha256")
+            assets+=("$dist/$bin" "$dist/$bin.sha256")
+          done
           {
-            echo "The build of \`main\`'s head, commit $GITHUB_SHA (axe $version), moved on every \`main\` push. Not a release: \`axe upgrade\` installs v* releases only."
+            echo "The build of \`main\`'s head, commit $GITHUB_SHA (axe $version), moved on every \`main\` push. Not a release: \`axe upgrade --channel edge\` (or \`[upgrade] channel = \"edge\"\` in the config file) installs it; a default \`axe upgrade\` installs v* releases only."
             echo
             echo '```'
             echo "$IMAGE:sha-$GITHUB_SHA@$digest"
-            cat "$dist/$bin.sha256"
+            cat "$dist"/*.sha256
             echo '```'
             echo
             echo "Built by run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
@@ -149,6 +169,6 @@ jobs:
           # with GITHUB_TOKEN can be refused for commits that change workflows.
           gh release delete edge --cleanup-tag --yes 2>/dev/null || true
           gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/edge" --silent 2>/dev/null || true
-          gh release create edge "$dist/$bin" "$dist/$bin.sha256" --target "$GITHUB_SHA" --title edge \
+          gh release create edge "${assets[@]}" --target "$GITHUB_SHA" --title edge \
             --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
           echo "edge -> $GITHUB_SHA ($IMAGE:sha-$GITHUB_SHA@$digest)" | tee -a "$GITHUB_STEP_SUMMARY"
