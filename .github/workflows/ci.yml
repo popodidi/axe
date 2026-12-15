@@ -6,7 +6,8 @@ name: ci
 # check, the form page's unit tests, the web job when the dashboard or
 # the shared UI package (packages/ui) changed, and the desktop job when Axe
 # Desktop (desktop/), the shared UI package or the API types it reads
-# changed (scripts/ci_scope.py).
+# changed (scripts/ci_scope.py); the same scope runs desktop-macos, which
+# packages Axe Desktop with its bundled axe on a macOS arm64 runner.
 # release.yml calls this workflow with `full: true` on a v* tag (and on a
 # release-dry-run/* branch push): that builds the dashboard (web/out) before
 # the Rust checks, so they run on the embedded dashboard as releases ship it,
@@ -198,3 +199,51 @@ jobs:
       - name: Browser lab
         if: inputs.full || steps.scope.outputs.desktop == 'true'
         run: cd desktop && npx playwright install chromium && npm run test:browser -- --workers=1
+
+  # Axe Desktop as it ships (pull requests in the desktop scope): the macOS
+  # arm64 axe (dashboard embedded, as build-macos.yml builds it) staged into
+  # `npm -w desktop run dist:mac`, then desktop/scripts/check_dist_mac.sh: the
+  # DMG and ZIP, the bundled `axe --version`, the bundled `axe upgrade`'s
+  # Desktop-managed refusal, and the app launching and finding its CLI.
+  # Not in the release gate yet: releases do not ship Desktop (design PR 5).
+  desktop-macos:
+    if: ${{ !inputs.full }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      # The app is ad-hoc signed (no Developer ID, no secrets); electron-builder
+      # skips all signing on pull requests unless told otherwise.
+      CSC_FOR_PULL_REQUEST: 'true'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # The pull_request merge commit and its base parent, for ci_scope.py.
+          fetch-depth: 2
+      - name: Select checks
+        id: scope
+        run: python3 scripts/ci_scope.py scope
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.scope.outputs.desktop == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.desktop == 'true'
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Build axe for macOS arm64
+        if: steps.scope.outputs.desktop == 'true'
+        run: |
+          npm ci --no-audit --no-fund
+          npm -w web run build
+          cargo build --release --locked -p axe-os
+      - name: Package Axe Desktop
+        if: steps.scope.outputs.desktop == 'true'
+        run: npm -w desktop run dist:mac
+      - name: Check the app and its bundled axe
+        if: steps.scope.outputs.desktop == 'true'
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked \
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "axe-os"))')
+          desktop/scripts/check_dist_mac.sh "$version"

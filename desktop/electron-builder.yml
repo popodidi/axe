@@ -1,0 +1,48 @@
+# Axe Desktop packaging (axe-desktop-app.md §3.4, §3.7): `npm -w desktop run
+# dist:mac` builds an unsigned macOS arm64 app as a DMG and a ZIP in dist/.
+#
+# The bundled CLI: scripts/stage_axe.mjs copies the release `axe` (built for
+# macOS arm64; `$AXE_BIN`, default ../target/release/axe) to bundle/bin/axe,
+# and extraResources puts it at Contents/Resources/bin/axe, where Main finds
+# it (src/main/index.ts) and the PATH symlink points (src/main/cli/).
+#
+# The Electron version is the installed one (hoisted to the workspace root,
+# where electron-builder does not look; the dist:mac script passes it).
+#
+# Only `ws` ships in the app's node_modules: Main imports it at runtime; the
+# renderer's libraries are bundled into out/ by electron-vite (they are
+# devDependencies for that reason).
+appId: io.axe-os.desktop
+productName: Axe Desktop
+copyright: Copyright © axe contributors
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: bundle/bin/axe
+    to: bin/axe
+asar: true
+electronLanguages: [en]
+mac:
+  target:
+    - target: dmg
+      arch: [arm64]
+    - target: zip
+      arch: [arm64]
+  category: public.app-category.developer-tools
+  minimumSystemVersion: '13.0'
+  # Unsigned (D4): no Developer ID yet. electron-builder ad-hoc signs the
+  # bundle (`-`), which Apple silicon needs to launch it; Gatekeeper still
+  # asks on first open (owner checklist in the pull request).
+  identity: '-'
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  notarize: false
+  # The ZIP (what a signed auto-update reads); the DMG names itself below.
+  artifactName: Axe-Desktop-${version}-${arch}-mac.${ext}
+dmg:
+  artifactName: Axe-Desktop-${version}-${arch}.${ext}
+publish: null

@@ -6,6 +6,7 @@
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
 import type { Attachment, Chat, ChatMessage } from "./api-types";
+import type { CliResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { Activation, AppSettings, NewProfile, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 
@@ -73,6 +74,16 @@ export type AxeApi = {
   setAppSettings(patch: Partial<AppSettings>): Promise<Result<AppSettings>>;
   /** Shows a profile's allocated server or node directory in the file manager. */
   revealDir(id: string, part: "server" | "node"): Promise<Result<null>>;
+
+  // The `axe` command (shared/cli.ts): the bundled CLI on PATH.
+  /** Every `axe` on the user's PATH and Desktop's two link targets (`refresh`: ask the login shell for PATH again). */
+  getCliStatus(refresh?: boolean): Promise<Result<CliStatus>>;
+  /** Links the bundled `axe`; `replace` only after the user confirmed switching from a manual one (409 without it). */
+  installCli(o?: { replace?: boolean }): Promise<Result<CliResult>>;
+  /** Re-points stale links to this app's `axe`. */
+  repairCli(): Promise<Result<CliResult>>;
+  /** Copies a profile's shell env (AXE_SERVER, AXE_CONFIG, AXE_TOKEN_FILE; no keys) to the clipboard and returns it. */
+  copyShellEnv(profileId?: string): Promise<Result<{ text: string }>>;
 };
 
 export const CH = {
@@ -103,6 +114,10 @@ export const CH = {
   detectLocalServer: "axe:detect-local-server",
   setAppSettings: "axe:set-app-settings",
   revealDir: "axe:reveal-dir",
+  cliStatus: "axe:cli-status",
+  installCli: "axe:install-cli",
+  repairCli: "axe:repair-cli",
+  copyShellEnv: "axe:copy-shell-env",
 } as const;
 
 export const BLOB_SCHEME = "axe-blob";

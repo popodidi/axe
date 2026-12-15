@@ -37,7 +37,14 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
   const drafts = new DraftStore(join(mkdtempSync(join(tmpdir(), "axe-ipc-")), "drafts.json"));
   registerIpc(
     { handle: (c, fn) => void handlers.set(c, fn), on: (c, fn) => void listeners.set(c, fn) },
-    { bridge, drafts, profiles: { activator: { state: { activeId: "p1" } } } as unknown as ProfileDeps, app: { rendererFile }, openExternal: async (u) => void opened.push(u) },
+    {
+      bridge,
+      drafts,
+      profiles: { activator: { state: { activeId: "p1" } } } as unknown as ProfileDeps,
+      cli: { installer: undefined as never, copy: () => {} },
+      app: { rendererFile },
+      openExternal: async (u) => void opened.push(u),
+    },
   );
   const call = (ch: string, frame: unknown, ...args: unknown[]) => handlers.get(ch)!({ senderFrame: frame } as never, ...args);
   return { call, listeners, bridge, opened, drafts };
@@ -146,6 +153,7 @@ describe("IPC boundary: profiles", () => {
           reveal: (d) => void revealed.push(d),
           notify: () => {},
         },
+        cli: { installer: undefined as never, copy: () => {} },
         app: { rendererFile },
         openExternal: async () => {},
         trace: (ch, v) => void replies.push(`${ch} ${JSON.stringify(v)}`),

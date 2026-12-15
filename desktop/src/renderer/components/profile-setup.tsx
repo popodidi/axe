@@ -9,12 +9,18 @@
  *    field is the only place the renderer ever holds it), plus a collapsed
  *    "Also run a local node on this Mac" toggle.
  *
+ * Footer (first run, with a bundled CLI): "Install `axe` command in PATH",
+ * checked unless a manually installed `axe` exists (that one is kept; the
+ * switch lives in Settings). The install runs after the profile is saved;
+ * its outcome shows in Settings → CLI PATH.
+ *
  * Connect tests the server first (offline, rejected key, too old either
  * way) and saves nothing on a failure; a compatible server with fewer
  * capabilities connects quietly.
  */
 import { Alert, Button, Input } from "@axe-os/ui";
 import { useEffect, useId, useState } from "react";
+import type { CliStatus } from "../../shared/cli";
 import type { KeyStore, ProbeResult } from "../../shared/profiles";
 import { unwrap, useAxe } from "../api";
 import { keyStoreText } from "../profiles";
@@ -38,7 +44,19 @@ export function probeMessage(r: ProbeResult): string {
   }
 }
 
-export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; first: boolean; onDone?: () => void }) {
+export function ProfileSetup({
+  keyStore,
+  first,
+  onDone,
+  cli,
+  onCli,
+}: {
+  keyStore: KeyStore;
+  first: boolean;
+  onDone?: () => void;
+  cli?: CliStatus | null;
+  onCli?: (s: CliStatus | null) => void;
+}) {
   const api = useAxe();
   const id = useId();
   const [mode, setMode] = useState<Mode>("local");
@@ -49,6 +67,10 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; update?: boolean } | null>(null);
   const [localRunning, setLocalRunning] = useState(false);
+  const [linkCli, setLinkCli] = useState<boolean | null>(null);
+  const offerCli = first && !!cli && !cli.blocked && !cli.installed;
+  // Checked by default only when no manual axe exists.
+  const wantCli = offerCli && (linkCli ?? !cli.manual);
 
   useEffect(() => {
     let live = true;
@@ -82,6 +104,11 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
       }
       setApiKey("");
       setNodeKey("");
+      if (wantCli) {
+        // Never blocks setup: Settings shows where axe stands either way.
+        const r = await api.installCli({ replace: false });
+        onCli?.(r.ok ? r.value.status : null);
+      }
       onDone?.();
     } catch (err) {
       setError({ text: err instanceof Error ? err.message : String(err) });
@@ -161,6 +188,13 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
         </Alert>
       )}
       <footer className={styles.footer}>
+        {offerCli && (
+          <label className={styles.toggle}>
+            <input type="checkbox" checked={wantCli} onChange={(e) => setLinkCli(e.target.checked)} />
+            Install <code>axe</code> command in PATH
+            {cli.manual && <span className={styles.hint}>Your own axe is kept ({cli.active ?? "found on PATH"})</span>}
+          </label>
+        )}
         <Button type="submit" variant="primary" size="md" busy={busy}>
           {mode === "local" ? "Start Local" : "Connect"}
         </Button>

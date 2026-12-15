@@ -7,6 +7,7 @@ import { useState } from "react";
 import type { AxeApi } from "../shared/ipc";
 import { AxeContext } from "./api";
 import { newQueryClient } from "./chat-data";
+import { useCliStatus } from "./cli";
 import { ActivationBanner } from "./components/activation-banner";
 import { DotCanvas } from "./components/dot-canvas";
 import { Hud } from "./components/hud";
@@ -53,17 +54,18 @@ function Shell() {
     setSettings(true);
   };
   const [adding, setAdding] = useState(false);
+  const [cli, updateCli] = useCliStatus();
   const activeId = state?.activation.activeId;
   useTheme(state?.app.theme);
   useProfileReset(activeId);
   if (!state) return null;
-  if (!state.profiles.length) return <ProfileSetup keyStore={state.keyStore} first />;
+  if (!state.profiles.length) return <ProfileSetup keyStore={state.keyStore} first cli={cli} onCli={updateCli} />;
   return (
     <>
       <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />
-      <ActivationBanner state={state} onSettings={openSettings} />
+      <ActivationBanner state={state} onSettings={openSettings} cli={cli} onCli={updateCli} />
       {activeId && <Hud key={activeId} onSettings={openSettings} />}
-      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} />
+      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} cli={{ status: cli, update: updateCli }} />
       <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
         <ProfileSetup keyStore={state.keyStore} first={false} onDone={() => setAdding(false)} />
       </Dialog>

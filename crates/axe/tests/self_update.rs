@@ -618,6 +618,55 @@ fn upgrade_refuses_a_binary_it_cannot_replace() {
     assert_eq!(std::fs::read(&exe).unwrap(), std::fs::read(BIN).unwrap());
 }
 
+/// Axe Desktop's bundled `axe` (`<app>.app/Contents/Resources/bin/axe`),
+/// run directly or through a PATH symlink: `axe upgrade` (any channel,
+/// `--check` too) prints the Desktop-managed message, exits 0, asks the
+/// release server nothing and leaves the binary as it was; the daily hint
+/// stays quiet.
+#[cfg(unix)]
+#[test]
+fn upgrade_leaves_an_app_bundled_binary_to_axe_desktop() {
+    let m = Mock::start();
+    let tag = "v99.0.0";
+    let name = axe::upgrade::asset_name(tag, &axe::upgrade::platform());
+    let tgz = fake_tarball("upgraded-axe");
+    let sum = format!("{}  {name}\n", sha256_hex(&tgz));
+    m.release(tag, &[(name, tgz), ("SHA256SUMS".into(), sum.into_bytes())]);
+    m.edge(EDGE_COMMIT, &[]);
+    let h = Home::new();
+    let res = h.path().join("Axe Desktop.app/Contents/Resources/bin");
+    std::fs::create_dir_all(&res).unwrap();
+    let exe = res.join("axe");
+    std::fs::copy(BIN, &exe).unwrap();
+    let bin = h.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let link = bin.join("axe");
+    std::os::unix::fs::symlink(&exe, &link).unwrap();
+    let api = ("AXE_RELEASE_API", m.url.as_str());
+    let runs: &[(&Path, &[&str])] = &[
+        (&exe, &["upgrade"]),
+        (&link, &["upgrade"]),
+        (&exe, &["upgrade", "--check"]),
+        (&exe, &["upgrade", "--channel", "edge"]),
+        (&exe, &["upgrade", "--version", "v99.0.0"]),
+    ];
+    for (bin, args) in runs {
+        let o = h.run(bin, args, &[api]);
+        assert_eq!(o.status.code(), Some(0), "{args:?} {o:?}");
+        assert!(
+            stdout(&o).starts_with(axe::upgrade::DESKTOP_MANAGED),
+            "{args:?} {o:?}"
+        );
+        assert_eq!(std::fs::read(&exe).unwrap(), std::fs::read(BIN).unwrap());
+    }
+    // No hint on a terminal either, and nothing was fetched.
+    let o = h.run(&exe, ANY, &[api, TTY]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(!stderr(&o).contains("is available"), "{o:?}");
+    assert_eq!(m.hits(), 0);
+    assert_eq!(leftovers(&exe), Vec::<String>::new());
+}
+
 const EDGE_COMMIT: &str = "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1";
 
 /// `axe-edge-<platform>.tar.gz` for this platform (its `axe` prints

@@ -752,6 +752,7 @@ function build(): Real {
         reveal: () => {},
         notify,
       },
+      cli: { installer: undefined as never, copy: () => {} },
       app: { rendererFile: "/app/out/renderer/index.html" },
       openExternal: async () => {},
       trace: (channel, reply) => wire.push(`${channel} ${JSON.stringify(reply)}`),

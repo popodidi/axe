@@ -8,6 +8,7 @@
  * test can "restart" the app on the same disk.
  */
 import type { Attachment, Chat, ChatMessage, Member } from "../shared/api-types";
+import type { CliEntry, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
 import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
@@ -59,6 +60,10 @@ export class MockApi implements AxeApi {
   probe: ProbeResult = { status: "connected", host: "axe.example.com", serverVersion: "0.12.0", serverProtocol: 2, capabilities: [CAP.chatWs, CAP.threads], missing: [] };
   /** Whether an axe server answers on loopback (first-run subtitle). */
   localRunning = false;
+  /** The `axe` command on PATH (Settings → CLI PATH, first run, the stale banner). */
+  cli: CliStatus = cliStatus([]);
+  /** Shell env texts copied to the clipboard. */
+  copied: string[] = [];
   /** Every key the renderer handed over (it must never show one again). */
   keysSent: string[] = [];
   private profileCbs = new Set<(s: ProfilesState) => void>();
@@ -386,6 +391,64 @@ export class MockApi implements AxeApi {
   revealDir(id: string, part: "server" | "node") {
     return this.reply("revealDir", [id, part], () => ({ ok: true as const, value: null }));
   }
+  getCliStatus(refresh?: boolean) {
+    return this.reply("getCliStatus", [refresh], () => ({ ok: true as const, value: this.cli }));
+  }
+  /** Like CliInstaller: a manual axe refuses without `replace`; then a manual
+   * one in a target is backed up and becomes the link; stale links repoint. */
+  installCli(o?: { replace?: boolean }) {
+    return this.reply("installCli", [o], () => {
+      if (this.cli.manual && !o?.replace) return { ok: false as const, status: 409, error: "A manually installed axe is already here" };
+      const t = this.cli.targets;
+      const backups: string[] = [];
+      const entries = this.cli.entries.map((e): CliEntry => {
+        if (e.path !== t.system && e.path !== t.user) return e;
+        if (e.kind === "manual") backups.push(`${e.path}.bak`);
+        return { ...e, kind: "ours", link: this.cli.bundled! };
+      });
+      if (!entries.some((e) => e.kind === "ours")) entries.unshift({ path: t.system, kind: "ours", onPath: true, writable: true, link: this.cli.bundled! });
+      const changed = entries.filter((e, i) => e.kind === "ours" && this.cli.entries[i]?.kind !== "ours").map((e) => e.path);
+      this.cli = cliStatus(entries);
+      return { ok: true as const, value: { status: this.cli, changed, backups } };
+    });
+  }
+  repairCli() {
+    return this.reply("repairCli", [], () => {
+      const changed = this.cli.entries.filter((e) => e.kind === "stale").map((e) => e.path);
+      this.cli = cliStatus(this.cli.entries.map((e) => (e.kind === "stale" ? { ...e, kind: "ours" as const, link: this.cli.bundled! } : e)));
+      return { ok: true as const, value: { status: this.cli, changed, backups: [] } };
+    });
+  }
+  copyShellEnv(id?: string) {
+    return this.reply("copyShellEnv", [id], () => {
+      const text = "export AXE_SERVER='http://127.0.0.1:8790'\n";
+      this.copied.push(text);
+      return { ok: true as const, value: { text } };
+    });
+  }
+}
+
+export const BUNDLED = "/Applications/Axe Desktop.app/Contents/Resources/bin/axe";
+export const TARGETS = { system: "/usr/local/bin/axe", user: "/Users/me/.local/bin/axe" };
+
+/** A CLI status as CliInstaller derives it from `entries` (PATH order first). */
+export function cliStatus(entries: CliEntry[], bundled: string | null = BUNDLED): CliStatus {
+  const first = entries.find((e) => e.onPath) ?? null;
+  const ours = entries.filter((e) => e.kind === "ours");
+  const installed = ours[0]?.path ?? null;
+  return {
+    bundled,
+    blocked: bundled ? null : "This build of Axe Desktop has no bundled axe",
+    targets: TARGETS,
+    entries,
+    active: first?.path ?? null,
+    installed,
+    manual: entries.some((e) => e.kind === "manual"),
+    stale: entries.some((e) => e.kind === "stale"),
+    shadowedBy: installed && first && first.kind !== "ours" ? first.path : null,
+    notOnPath: installed !== null && !ours.some((e) => e.onPath),
+    sudo: [],
+  };
 }
 
 function localView(id: string, name: string, node = true): ProfileView {

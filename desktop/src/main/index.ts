@@ -1,14 +1,18 @@
 /**
  * Main: one sandboxed window over the canvas, the profiles (ProfileStore,
  * ProfileActivator: one active at a time), the `ClientBridge` to the active
- * profile's server, the draft store, the IPC boundary and the `axe-blob:`
- * protocol that streams blobs with the token attached.
+ * profile's server, the draft store, the bundled `axe` CLI installer, the
+ * IPC boundary and the `axe-blob:` protocol that streams blobs with the
+ * token attached.
  */
 import { appendFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { BrowserWindow, app, ipcMain, net, protocol, safeStorage, session, shell } from "electron";
+import { BrowserWindow, app, clipboard, ipcMain, net, protocol, safeStorage, session, shell } from "electron";
 import WebSocket from "ws";
 import { BLOB_SCHEME, CH } from "../shared/ipc";
+import { CliInstaller } from "./cli/cli-installer";
+import { cachedPath } from "./cli/shell";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
 import { probeServer } from "./client/probe";
 import { envProfile } from "./config";
@@ -32,6 +36,11 @@ if (process.env.AXE_DESKTOP_USER_DATA) app.setPath("userData", process.env.AXE_D
 const devServer = process.env.ELECTRON_RENDERER_URL;
 const rendererFile = join(import.meta.dirname, "../renderer/index.html");
 const appRef = { rendererFile, devServer };
+
+// The bundled CLI (electron-builder extraResources: Contents/Resources/bin/axe).
+// Development and tests may name one with AXE_DESKTOP_BUNDLED_AXE; an
+// unpackaged app has none otherwise.
+const bundledAxe = process.env.AXE_DESKTOP_BUNDLED_AXE || (app.isPackaged ? join(process.resourcesPath, "bin", "axe") : null);
 
 const fetcher: typeof fetch = (input, init) => net.fetch(input as string, init);
 // The client starts with no server: the active profile configures it.
@@ -123,6 +132,15 @@ app.whenReady().then(() => {
       detectLocal: (listen) => healthy(fetcher, `http://${listen}`),
       reveal: (dir) => shell.showItemInFolder(dir),
       notify,
+    },
+    cli: {
+      installer: new CliInstaller({
+        bundled: bundledAxe,
+        systemDir: "/usr/local/bin",
+        userDir: join(homedir(), ".local", "bin"),
+        path: cachedPath(),
+      }),
+      copy: (text) => clipboard.writeText(text),
     },
     app: appRef,
     openExternal: (url) => shell.openExternal(url),

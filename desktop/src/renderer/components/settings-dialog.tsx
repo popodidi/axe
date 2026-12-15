@@ -6,7 +6,8 @@
  *    status, or a remote server's URL, its API key (write-only: the field
  *    is empty and says whether a key is stored) and a connection test.
  * 2. Local Node: on or off, its directory (Reveal), status and node key.
- * 3. App & Client (global): theme, update channel, the Portal.
+ * 3. App & Client (global): theme, update channel, the `axe` command on
+ *    PATH (cli-path.tsx), the Portal.
  *
  * Profile fields save together; app settings apply at once. Saving a new
  * URL, key or node setting on the active profile reconnects it (Main runs
@@ -14,9 +15,11 @@
  */
 import { AlertDialog, Alert, Button, Dialog, Input } from "@axe-os/ui";
 import { useId, useState } from "react";
+import type { CliStatus } from "../../shared/cli";
 import type { PartStatus, ProbeResult, ProfilePatch, ProfilesState, ProfileView, Theme, UpdateChannel } from "../../shared/profiles";
 import { unwrap, useAxe } from "../api";
 import { keyStoreText } from "../profiles";
+import { CliPath } from "./cli-path";
 import { probeMessage } from "./profile-setup";
 import styles from "./settings-dialog.module.css";
 
@@ -66,7 +69,9 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-export function SettingsDialog({ open, onOpenChange, state }: { open: boolean; onOpenChange: (o: boolean) => void; state: ProfilesState }) {
+export type CliProps = { status: CliStatus | null; update: (s: CliStatus | null, refresh?: boolean) => void };
+
+export function SettingsDialog({ open, onOpenChange, state, cli }: { open: boolean; onOpenChange: (o: boolean) => void; state: ProfilesState; cli: CliProps }) {
   // Mounted afresh on every open (app.tsx keys it), on the active profile.
   const [pid, setPid] = useState<string | null>(state.activation.activeId);
   const [busy, setBusy] = useState(false);
@@ -79,6 +84,7 @@ export function SettingsDialog({ open, onOpenChange, state }: { open: boolean; o
         key={p.id}
         p={p}
         state={state}
+        cli={cli}
         pick={setPid}
         onBusy={setBusy}
         onDeleted={() => {
@@ -93,12 +99,14 @@ export function SettingsDialog({ open, onOpenChange, state }: { open: boolean; o
 function ProfileForm({
   p,
   state,
+  cli,
   pick,
   onBusy,
   onDeleted,
 }: {
   p: ProfileView;
   state: ProfilesState;
+  cli: CliProps;
   pick: (id: string) => void;
   onBusy: (b: boolean) => void;
   onDeleted: () => void;
@@ -289,6 +297,9 @@ function ProfileForm({
             </Row>
             <Row label="Update channel">
               {radio<UpdateChannel>("Update channel", state.app.updateChannel, [["beta", "Beta"], ["edge", "Edge"]], (updateChannel) => setApp({ updateChannel }))}
+            </Row>
+            <Row label="CLI PATH">
+              <CliPath status={cli.status} update={cli.update} canCopy={!!a.activeId} />
             </Row>
             <Row label="Portal">
               <Button variant="ghost" onClick={() => void api.openPortal()} disabled={!isActive}>

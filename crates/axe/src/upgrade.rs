@@ -19,6 +19,11 @@
 //! rolling prerelease tagged `edge` (`.github/workflows/image.yml`), the build
 //! of `main`'s head at its `target_commitish`, by commit: any other commit
 //! than this build's is an upgrade. Its binaries are `axe-edge-<os>-<arch>.tar.gz`.
+//!
+//! A binary inside a macOS app bundle (`*.app/Contents/Resources/`, the one
+//! Axe Desktop ships) is never replaced in place: it moves with the app, so
+//! `axe upgrade` says so and exits successfully, and the daily hint stays
+//! quiet ([`desktop_managed`]).
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Read};
@@ -301,7 +306,7 @@ pub enum Check {
 
 impl Check {
     pub fn start() -> Check {
-        if !check_enabled() {
+        if !check_enabled() || current_exe().is_ok_and(|e| desktop_managed(&e)) {
             return Check::Off;
         }
         let channel = configured_channel().unwrap_or_default();
@@ -367,7 +372,33 @@ pub struct Options {
     pub cargo: bool,
 }
 
+/// What `axe upgrade` prints for a binary Axe Desktop ships.
+pub const DESKTOP_MANAGED: &str =
+    "axe is managed by Axe Desktop; update via Axe Desktop → Check for Updates";
+
+/// Whether `exe` (canonical: a symlink such as `/usr/local/bin/axe` already
+/// resolved) lies inside an app bundle's `Contents/Resources/`, where Axe
+/// Desktop puts its `axe` (`Axe Desktop.app/Contents/Resources/bin/axe`).
+/// Overwriting it would break the bundle's signature and its version
+/// coupling with the app.
+pub fn desktop_managed(exe: &Path) -> bool {
+    let parts: Vec<_> = exe.components().map(|c| c.as_os_str()).collect();
+    parts.windows(3).any(|w| {
+        w[0].to_str()
+            .is_some_and(|s| s.len() > 4 && s.ends_with(".app"))
+            && w[1] == "Contents"
+            && w[2] == "Resources"
+    })
+}
+
 pub fn upgrade(opts: &Options) -> Result<()> {
+    // Before any network: an app-bundled binary is the app's to replace.
+    let exe = current_exe()?;
+    if desktop_managed(&exe) {
+        println!("{DESKTOP_MANAGED}");
+        println!("({} ships inside the app)", exe.display());
+        return Ok(());
+    }
     let channel = match opts.channel {
         Some(c) => c,
         None if opts.version.is_some() => Channel::Stable,
@@ -985,6 +1016,30 @@ mod tests {
         assert!(!is_newer("nightly", "0.5.0"));
         assert!(!is_newer("v1.2", "0.5.0"));
         assert!(!is_newer("v1.0.0", "dev"));
+    }
+
+    #[test]
+    fn app_bundled_binaries_are_desktop_managed() {
+        for p in [
+            "/Applications/Axe Desktop.app/Contents/Resources/bin/axe",
+            "/Users/me/Applications/Axe Desktop.app/Contents/Resources/bin/axe",
+            "/Volumes/Axe Desktop/Axe Desktop.app/Contents/Resources/axe",
+            "/private/var/folders/x/AppTranslocation/1/d/Other.app/Contents/Resources/bin/axe",
+        ] {
+            assert!(desktop_managed(Path::new(p)), "{p}");
+        }
+        for p in [
+            "/usr/local/bin/axe",
+            "/home/me/.local/bin/axe",
+            "/Users/me/.cargo/bin/axe",
+            // Not a bundle's Resources: elsewhere in a bundle, or a lookalike.
+            "/Applications/Axe Desktop.app/Contents/MacOS/axe",
+            "/opt/my.app.d/Contents/Resources/bin/axe",
+            "/opt/.app/Contents/Resources/axe",
+            "/opt/Contents/Resources/bin/axe",
+        ] {
+            assert!(!desktop_managed(Path::new(p)), "{p}");
+        }
     }
 
     #[test]

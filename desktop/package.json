@@ -2,6 +2,7 @@
   "name": "axe-desktop",
   "version": "0.1.0",
   "description": "Axe Desktop: a thin Electron shell with a floating chat HUD over a canvas",
+  "author": "axe contributors",
   "license": "MIT OR Apache-2.0",
   "private": true,
   "type": "module",
@@ -13,20 +14,16 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:browser": "playwright test",
-    "test:electron": "electron-vite build && playwright test --config playwright.electron.config.ts"
+    "test:electron": "electron-vite build && playwright test --config playwright.electron.config.ts",
+    "dist:mac": "node scripts/stage_axe.mjs && electron-vite build && electron-builder --mac --arm64 --publish never -c.electronVersion=$(node -p \"require('electron/package.json').version\")"
   },
   "dependencies": {
-    "@axe-os/ui": "*",
-    "@tanstack/react-query": "^5.108.7",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0",
-    "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1",
-    "ws": "^8.23.2",
-    "zustand": "^5.1.0"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
+    "@axe-os/ui": "*",
     "@playwright/test": "^1.64.1",
+    "@tanstack/react-query": "^5.108.7",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
@@ -35,13 +32,19 @@
     "@types/react-dom": "^19.2.0",
     "@types/ws": "^8.18.2",
     "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "eslint": "^9.0.0",
     "eslint-config-next": "^16.0.0",
     "jsdom": "^31.3.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "stylelint": "^17.16.0",
     "typescript": "^5.9.3",
     "vite": "^8.3.5",
-    "vitest": "^5.0.5"
+    "vitest": "^5.0.5",
+    "zustand": "^5.1.0"
   }
 }

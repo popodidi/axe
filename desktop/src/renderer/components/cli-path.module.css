@@ -1,0 +1,36 @@
+/* Settings → CLI PATH: a summary line, warnings, admin commands, actions. */
+.cli {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4px);
+  min-width: 0;
+}
+.summary {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.summary[data-shadowed],
+.warn {
+  color: var(--status-warning);
+  overflow-wrap: anywhere;
+}
+.code {
+  padding: var(--space-4px) var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.hint {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}

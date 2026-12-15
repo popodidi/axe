@@ -42,6 +42,10 @@ const api: AxeApi = {
   detectLocalServer: (listen) => ipcRenderer.invoke(CH.detectLocalServer, listen),
   setAppSettings: (patch) => ipcRenderer.invoke(CH.setAppSettings, patch),
   revealDir: (id, part) => ipcRenderer.invoke(CH.revealDir, id, part),
+  getCliStatus: (refresh) => ipcRenderer.invoke(CH.cliStatus, refresh),
+  installCli: (o) => ipcRenderer.invoke(CH.installCli, o),
+  repairCli: () => ipcRenderer.invoke(CH.repairCli),
+  copyShellEnv: (id) => ipcRenderer.invoke(CH.copyShellEnv, id),
 };
 
 contextBridge.exposeInMainWorld("axe", api);
