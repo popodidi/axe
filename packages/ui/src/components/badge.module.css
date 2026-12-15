@@ -42,7 +42,7 @@
   color: var(--text-secondary);
   background: var(--surface-2);
   padding: 0 var(--space-half);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
 }
 
 .more {
@@ -56,7 +56,7 @@
   line-height: var(--lh-caption);
   font-weight: var(--weight-medium);
   padding: var(--pill-padding);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
 }
 
 .icon {

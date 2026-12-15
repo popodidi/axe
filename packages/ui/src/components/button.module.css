@@ -75,7 +75,7 @@
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
   padding: var(--space-quarter) var(--space-1);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
 }
 
 /* Small icon-only controls may press to .98; never rows or text containers. */

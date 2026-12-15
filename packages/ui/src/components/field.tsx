@@ -33,6 +33,14 @@ export function Search({
     />
   );
 }
+/**
+ * A rounded composite input: put one bare `<input>` or `<textarea>` plus
+ * icons or buttons inside. The box draws the focus ring at its outer edge
+ * (:focus-within), never a rectangle around the inner field.
+ */
+export function InputBox({ className, ...props }: ComponentProps<"div">) {
+  return <div className={cx(styles.box, className)} {...props} />;
+}
 // Selects are the styled listbox in ./select; Filter is a captioned Select.
 export { Select };
 export function Filter({

@@ -16,6 +16,9 @@ import {
   CopyButton,
   Dialog,
   Input,
+  InputBox,
+  Search,
+  StatusPill,
   Popover,
   PopoverRow,
   Select,
@@ -92,6 +95,17 @@ function App() {
         <Menu />
         <Select ariaLabel="Owner" value={owner} options={choices(["", "atlas", "orbit", "tundra-desk"])} onChange={setOwner} />
       </main>
+      <section className={styles.fields} data-testid="fields">
+        <Input aria-label="Plain" placeholder="Plain input" />
+        <Search aria-label="Find" placeholder="Search tasks" />
+        <InputBox data-testid="box">
+          <input aria-label="Message" placeholder="Message atlas" />
+          <Button size="sm" variant="primary">
+            Send
+          </Button>
+        </InputBox>
+        <StatusPill state="pending">pending</StatusPill>
+      </section>
       <div className={styles.corner}>
         <ActionMenu label="Corner actions" items={[{ label: "Copy ID", onSelect: () => {} }, { label: "Open", onSelect: () => {} }]} />
       </div>

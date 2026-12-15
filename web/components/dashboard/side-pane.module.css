@@ -82,7 +82,7 @@
 .badge {
   display: inline-block;
   padding: var(--pill-padding);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
   font-weight: var(--weight-medium);

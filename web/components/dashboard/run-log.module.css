@@ -118,7 +118,7 @@
   padding: var(--inset-padding);
   margin-top: var(--inset-gap);
   min-width: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
 }
 .time {
   padding-top: var(--space-quarter);
@@ -247,7 +247,7 @@
    unknown amber, failed danger. */
 .header [data-run-state] {
   padding: var(--pill-padding);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   font-weight: var(--weight-medium);
 }
 .header [data-run-state="running"] {
@@ -375,7 +375,7 @@
   max-height: var(--prompt-box-height);
   overflow: auto;
   padding: var(--space-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--surface-1);
   container-type: inline-size;
 }
