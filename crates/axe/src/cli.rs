@@ -264,7 +264,8 @@ enum Cmd {
     Admission {
         #[command(subcommand)]
         command: AdmissionCmd,
-        /// The node (default: the only one, else the first enrolled; `axe node list`)
+        /// The node (default: the only connected one; with several, changes name one and
+        /// reads show the first enrolled; `axe node list`)
         #[arg(long, global = true)]
         node: Option<String>,
     },
@@ -275,7 +276,8 @@ enum Cmd {
     Runtimes {
         #[command(subcommand)]
         command: RuntimesCmd,
-        /// The node (default: the only one, else the first enrolled; `axe node list`)
+        /// The node (default: the only connected one; with several, changes name one and
+        /// reads show the first enrolled; `axe node list`). `add --bot B` goes to B's node
         #[arg(long, global = true)]
         node: Option<String>,
     },
@@ -3007,6 +3009,20 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
                     .map(|u| u.to_string())
                     .collect();
                 println!("{} {}", q.0, q.1);
+                if let Some(node) = v["node"].as_str() {
+                    let id = node.strip_prefix("node:").unwrap_or(node);
+                    match v["on_node"]["runtimes"].as_array() {
+                        Some(rs) => {
+                            let names: Vec<&str> = rs.iter().filter_map(|r| r.as_str()).collect();
+                            let has = match names.is_empty() {
+                                true => "no runtimes".to_string(),
+                                false => names.join(", "),
+                            };
+                            println!("  node: {id} (runtimes: {has})");
+                        }
+                        None => println!("  node: {id} (no runtime report yet)"),
+                    }
+                }
                 let layers: crate::runtime_config::Layers =
                     serde_json::from_value(v["layers"].clone()).unwrap_or_default();
                 if let Some(u) = &layers.uses {
@@ -3022,6 +3038,12 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
                 }
                 if let Some(b) = cfg["backup"].as_str() {
                     println!("  backup: {b}");
+                }
+                for m in v["on_node"]["missing"].as_array().into_iter().flatten() {
+                    println!(
+                        "  not on this node: {} (its runs cannot use it)",
+                        m.as_str().unwrap_or_default()
+                    );
                 }
                 println!("  max_runs: {}", cfg["max_runs"]);
                 if let Some(m) = cfg["max_resumes"].as_u64() {
@@ -3865,7 +3887,8 @@ enum BotCmd {
         /// `axe bot access allow` opens it later)
         #[arg(long)]
         owner_only: bool,
-        /// The node it lives on from birth (an enrolled node; `axe node list`)
+        /// The node it lives on (an active enrolled node; `axe node list`). Default: the
+        /// only node; required when there are several
         #[arg(long)]
         node: Option<String>,
     },
@@ -3970,7 +3993,8 @@ enum BotCmd {
         /// (`telegram:<chat_id>`; `none` clears it)
         #[arg(long)]
         home_context: Option<String>,
-        /// Move it to a node (`default`, an active node id or `node:<id>`;
+        /// Move it to a node (an active node id or `node:<id>`; its primary and backup
+        /// must be runtimes that node has;
         /// the owner's alone). Its sessions reset, its tunnels close, its
         /// services follow, and a wake tells it it moved. Refused while it
         /// runs unless --stop

@@ -16,7 +16,8 @@ with `axe web login-link`.
 On **Bots**, press **New bot** (`components/dashboard/new-bot.tsx`): a
 dialog (Esc or **Cancel** closes it) for a
 name (lowercase letters, digits and `-`) and a runtime, and optionally a
-label and an identity. The runtime list is the node's runtimes, the first
+label and an identity. With several nodes it first asks for the node the
+bot lives on. The runtime list is that node's runtimes, the first
 ready one chosen; with none ready, the runtime step is inside the dialog:
 add a runtime of any tool, install its CLI and log in, as in **Settings** → **Runtimes**
 ([Runtimes from the portal](runtimes-from-the-portal.md)), and the dialog

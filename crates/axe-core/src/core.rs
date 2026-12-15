@@ -117,9 +117,10 @@ pub trait Axe: Send + Sync + 'static {
     fn runtime_add(&self, _actor: &Actor, _harness: &str, _bot: Option<&str>) -> Result<String> {
         anyhow::bail!("runtime changes need an axe server")
     }
-    /// Whether a bot may run on `name` (a primary or backup), the check
-    /// every bot edit makes ([`crate::bot::edit`]).
-    fn bot_runtime_ok(&self, _name: &str) -> Result<()> {
+    /// Whether a bot on node `node` may run on `name` (a primary or
+    /// backup): that node has it. The check every bot edit makes
+    /// ([`crate::bot::edit`]).
+    fn bot_runtime_ok(&self, _node: &str, _name: &str) -> Result<()> {
         anyhow::bail!("runtime checks need an axe server")
     }
     /// Removes node runtime `runtime` (`runtime::Registry::remove`);
@@ -504,7 +505,7 @@ pub trait Axe: Send + Sync + 'static {
     /// [`bot::edit`] with the runtime check every caller makes
     /// ([`Axe::bot_runtime_ok`]).
     fn bot_edit(&self, actor: &Actor, name: &str, e: &bot::Edit, why: &str) -> Result<bot::Bot> {
-        let check = |n: &str| self.bot_runtime_ok(n);
+        let check = |node: &str, n: &str| self.bot_runtime_ok(node, n);
         let r = bot::edit(&mut self.db(), actor, name, e, why, &check);
         self.changed_on(&Topics::bot_or_all(r.as_ref().map(|b| b.id)));
         r

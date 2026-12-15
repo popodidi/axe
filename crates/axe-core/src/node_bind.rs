@@ -2,8 +2,13 @@
 //! §3.3, rollout step 5): each bot lives on one node (`bots.node`), work
 //! runs on its owner bot's node, and a node's API key names the node it is
 //! (`tokens.node`). Node ids are principals: `node:<dispatcher id>`, or
-//! [`DEFAULT`] for the work of bots no one has bound yet. Work no bot owns
-//! (history from before task 3390) is [`UNBOUND`]: no node runs it.
+//! [`DEFAULT`] for a bot added before any node was known, which the first
+//! node to register is given ([`registered`]). Work no bot owns (history
+//! from before task 3390) is [`UNBOUND`]: no node runs it.
+//!
+//! A bot always lives on one node (task 3574): [`place`] picks it when a
+//! bot is added (the only node, else the one named), and v51
+//! ([`migrate_place_bots`]) placed the bots that predate it.
 //!
 //! Step 6 (§3.6) adds the `nodes` table: the enrolled nodes and their
 //! lifecycle (`active`, `draining`, `removed`), apart from the transient
@@ -15,7 +20,9 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use crate::db::Pick;
 use crate::iam;
 
-/// The node work goes to when it names none: any node runs it.
+/// The node of a bot added while no node was known (a fresh install whose
+/// node has not registered yet): [`registered`] binds it to the first node.
+/// Not a placement anyone sets: `axe bot set --node default` is refused.
 pub const DEFAULT: &str = iam::NODE_DEFAULT;
 
 /// The node of a bot no node runs: one whose node was force-removed
@@ -470,7 +477,8 @@ fn view(conn: &Connection, name: &str, bots: &[crate::bot::Bot]) -> Result<Node>
 /// Node `id` registered: enrolls a node first seen (one started before
 /// `axe node add`, or on an open server) as `active` and stamps when it
 /// was seen. Refused for a removed node: its id is retired until `axe
-/// node add` enrolls it again.
+/// node add` enrolls it again. While it is the only node, the bots added
+/// before any node was known ([`DEFAULT`]) are bound to it.
 pub fn registered(tx: &Transaction, id: &str) -> Result<()> {
     if state(tx, id)?.as_deref() == Some("removed") {
         bail!("node {id} was removed (axe node rm); `axe node add {id}` enrolls it again");
@@ -480,6 +488,113 @@ pub fn registered(tx: &Transaction, id: &str) -> Result<()> {
          ON CONFLICT(name) DO UPDATE SET last_seen_at=?2",
         params![id, crate::db::now()],
     )?;
+    if placed(tx)? == [id] {
+        place_unplaced(tx, &of_dispatcher(id))?;
+    }
+    Ok(())
+}
+
+/// The nodes a bot may live on: every enrolled node not removed, by name.
+pub fn placed(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT name FROM nodes WHERE state != 'removed' ORDER BY name")?;
+    let names = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(names)
+}
+
+/// The bots still on [`DEFAULT`], by name.
+fn unplaced(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT name FROM bots WHERE node=?1 ORDER BY name")?;
+    let names = stmt
+        .query_map([DEFAULT], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(names)
+}
+
+/// Binds every bot on [`DEFAULT`] to `node`; returns their names.
+fn place_unplaced(tx: &Transaction, node: &str) -> Result<Vec<String>> {
+    let names = unplaced(tx)?;
+    tx.execute(
+        "UPDATE bots SET node=?2 WHERE node=?1",
+        params![DEFAULT, node],
+    )?;
+    for n in &names {
+        crate::info!("axe: bot {n} now lives on {node}, the only node");
+    }
+    Ok(names)
+}
+
+/// The node a new bot lives on (`axe bot add [--node ID]`, `POST
+/// /api/bots`): the node named (an active enrolled one), else the only
+/// enrolled node. With several, one must be named; with none yet (a fresh
+/// install whose node has not registered), [`DEFAULT`] until the first node
+/// registers ([`registered`]).
+pub fn place(conn: &Connection, named: Option<&str>) -> Result<String> {
+    if let Some(n) = named.map(str::trim).filter(|n| !n.is_empty()) {
+        let node = parse_placement(n)?;
+        check_target(conn, &node)?;
+        return Ok(node);
+    }
+    match placed(conn)?.as_slice() {
+        [] => Ok(DEFAULT.to_string()),
+        [only] => {
+            let node = of_dispatcher(only);
+            check_target(conn, &node)?;
+            Ok(node)
+        }
+        many => bail!(
+            "this server has {} nodes ({}): name the one the bot lives on with --node ID \
+             (`\"node\"` on POST /api/bots)",
+            many.len(),
+            many.join(", ")
+        ),
+    }
+}
+
+/// [`parse`] of a node a bot is bound to by name (`--node`): a node id;
+/// `default` is no node a bot lives on.
+pub fn parse_placement(node: &str) -> Result<String> {
+    let parsed = parse(node)?;
+    if parsed == DEFAULT {
+        bail!("a bot lives on one node: name a node id from `axe node list`, not default");
+    }
+    Ok(parsed)
+}
+
+/// v51 (task 3574): every bot lives on a node. Bots on [`DEFAULT`] go to
+/// the only enrolled node; with several the upgrade stops and names them
+/// (the owner binds them with the release before, `axe bot set NAME --node
+/// ID`); with none they stay until the first node registers. Then `bots`
+/// loses the column default, so a bot is never placed by omission. Runs
+/// after [`migrate_nodes`]. The caller turns foreign keys off.
+pub fn migrate_place_bots(tx: &Transaction) -> Result<()> {
+    let bots = unplaced(tx)?;
+    if !bots.is_empty() {
+        match placed(tx)?.as_slice() {
+            [] => {}
+            [only] => {
+                place_unplaced(tx, &of_dispatcher(only))?;
+            }
+            many => bail!(
+                "schema 51: bots {} live on no node and this server has {} nodes ({}), so \
+                 axe cannot tell where they live. With the axe release you ran before, bind \
+                 each one: `axe bot set NAME --node ID --why \"bind before upgrade\"` (ids from \
+                 `axe node list`), then start this release again. The database is unchanged.",
+                bots.join(", "),
+                many.len(),
+                many.join(", ")
+            ),
+        }
+    }
+    let default: Option<String> = tx.query_row(
+        "SELECT dflt_value FROM pragma_table_info('bots') WHERE name='node'",
+        [],
+        |r| r.get(0),
+    )?;
+    if default.is_some() {
+        crate::db::rebuild_table(tx, crate::bot::SCHEMA, "bots")?;
+    }
     Ok(())
 }
 

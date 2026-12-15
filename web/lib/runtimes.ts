@@ -290,3 +290,22 @@ export function sealedFor(text: string, form: string): string | null {
   const t = text.trim();
   return t.startsWith(`sealed.v1.${form}.`) && !/\s/.test(t) ? t : null;
 }
+
+/** An enrolled node as `GET /api/nodes` lists it (the fields the portal reads). */
+export type NodeRow = { name: string; state: string; connected?: boolean };
+
+/**
+ * `path` addressed to node `node` (`?node=`, task 3574): runtimes are a
+ * node's own, so with several nodes a read or change names the node. No
+ * node: the server's default (the only one).
+ */
+export function onNode(path: string, node?: string | null): string {
+  if (!node) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}node=${encodeURIComponent(node)}`;
+}
+
+/** The node id of a bot's `node` (`node:<id>`); none for `node:default` or `node:none`. */
+export function botNodeId(node?: string | null): string | null {
+  const id = node?.startsWith("node:") ? node.slice("node:".length) : null;
+  return id && id !== "default" && id !== "none" ? id : null;
+}

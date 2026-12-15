@@ -154,7 +154,7 @@ fn bots_add_and_remove_only_their_own_rules() {
         assert_eq!(st, 403, "{u}: {v}");
         let e = v["error"].as_str().unwrap();
         assert!(
-            e.contains("exist and are enabled") && e.contains("ask the owner"),
+            e.contains("are enabled") && e.contains("ask the owner"),
             "{u}: {v}"
         );
     }

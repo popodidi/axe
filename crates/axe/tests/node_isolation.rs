@@ -2103,6 +2103,89 @@ fn two_real_nodes_run_only_their_bots_work() {
     wait("the human's second task to run on a", 60, || ran("task=6"));
 }
 
+/// Two real nodes with different runtimes (task 3574): a node-wide change
+/// (`axe runtimes add`) names its node once several are connected, a bot's
+/// runtime goes to the bot's own node, and a run pinned to a runtime only
+/// the other node has is refused by the bot's node with an error that
+/// names it and what it has.
+#[test]
+fn a_bot_runs_only_on_its_own_nodes_runtimes() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let cfg = two_node_config(&base, "server");
+    let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
+    let ka = enroll(&srv, "a");
+    let kb = enroll(&srv, "b");
+    // Node a has one runtime more than b: `only-a`.
+    two_node_config(&base, "a");
+    let only = base.join("a").join("runtimes").join("only-a");
+    std::fs::create_dir_all(&only).unwrap();
+    std::fs::write(
+        only.join("runtime.toml"),
+        format!(
+            "agent = \"fixture\"\nprobe = []\nlogin_dir = {:?}\n",
+            only.join("home").display().to_string()
+        ),
+    )
+    .unwrap();
+    let y = bot_spec(&base, "y");
+    srv.ok(&["bot", "add", "--file", y.to_str().unwrap(), "--node", "b"]);
+    let _a = start_node(&srv, &base, "a", &ka);
+    let _b = start_node(&srv, &base, "b", &kb);
+    let reported = |node: &str, name: &str| {
+        srv.get(&format!("/api/runtimes?node={node}"))["runtimes"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|r| r["name"] == name))
+    };
+    wait("both nodes to report their runtimes", 60, || {
+        reported("a", "only-a") && reported("b", "fixture")
+    });
+    assert!(!reported("b", "only-a"));
+
+    // Several nodes connected: a runtime change names its node.
+    let o = srv.run(&["runtimes", "add", "codex"]);
+    let text = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(!o.status.success(), "{text}");
+    assert!(text.contains("2 nodes are connected (a, b)"), "{text}");
+    assert!(text.contains("--node"), "{text}");
+    // y cannot take a runtime only a has.
+    let o = srv.run(&["bot", "set", "y", "--agent", "only-a", "--why", "t"]);
+    let text = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(!o.status.success(), "{text}");
+    assert!(text.contains("node b has only"), "{text}");
+    assert!(!text.contains("only-a ("), "{text}");
+
+    // An owner rule routing y's work to a harness b lacks: b claims y's
+    // task, cannot run it and says which node it is and what it has.
+    srv.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "owner=bot:y",
+        "--use",
+        "claude-code",
+    ]);
+    let explained = srv.ok(&["rule", "explain", "--bot", "y"]);
+    assert!(explained.contains("node: b (runtimes: "), "{explained}");
+    srv.ok(&["task", "add", "--title", "routed", "--owner", "bot:y"]);
+    wait("b to refuse the routed task", 60, || {
+        srv.get("/api/tasks/1")["state"] != "pending"
+    });
+    let log = srv.ok(&["task", "log", "1"]);
+    assert!(
+        log.contains("no configured agent for any use entry (claude-code): node b has"),
+        "{log}"
+    );
+    assert!(
+        log.contains("fixture (codex)") && !log.contains("only-a"),
+        "{log}"
+    );
+    assert!(
+        !procs(&base).iter().any(|(_, w)| w == "task=1"),
+        "the routed task never ran"
+    );
+}
+
 /// Node lifecycle without live nodes: what each command refuses and what
 /// it changes, the human's alone; a bot move stops runs only with --stop
 /// and a run ending on the node a bot left keeps no session; `rm --force`

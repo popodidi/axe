@@ -13,7 +13,7 @@ import {
   type Identity,
 } from "../../lib/channels";
 import { archiveSummary, type ArchiveChange, type Bot } from "../../lib/bots";
-import type { RuntimesView } from "../../lib/runtimes";
+import { botNodeId, onNode, type RuntimesView } from "../../lib/runtimes";
 import {
   Alert,
   AlertDialog,
@@ -629,13 +629,15 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
   const [runtimes, setRuntimes] = useState<string[]>([]);
+  // A bot uses only its own node's runtimes (task 3574).
+  const node = botNodeId(bot.node);
   useEffect(() => {
     const c = new AbortController();
-    getJson<RuntimesView>(`${base}/api/runtimes`, { signal: c.signal })
+    getJson<RuntimesView>(`${base}${onNode("/api/runtimes", node)}`, { signal: c.signal })
       .then((v) => setRuntimes((v.runtimes ?? []).filter((r) => !r.pending).map((r) => r.name)))
       .catch(() => {});
     return () => c.abort();
-  }, [base]);
+  }, [base, node]);
   const dirty = agent !== bot.agent;
   const agents = Array.from(new Set([bot.agent, ...runtimes]));
   return (
@@ -668,6 +670,7 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
           />
         </div>
         <p className={styles.note}>
+          {node ? `It lives on node ${node} and uses only that node's runtimes. ` : ""}
           Changing the runtime starts a fresh session; notes and history stay. Manage logins in{" "}
           <Button variant="link" onClick={onOpenRuntimes}>
             Runtimes

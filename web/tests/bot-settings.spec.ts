@@ -15,7 +15,7 @@ const PAIR = "https://t.me/scratch_axe_bot?start=AbCdEfGhIjKlMnOpQrStUv";
 
 type Ch = Record<string, unknown> & { state: string; chats: number[] };
 
-async function mockSettings(page: Page, opts: { runtimesReady?: boolean } = {}) {
+async function mockSettings(page: Page, opts: { runtimesReady?: boolean; nodes?: boolean } = {}) {
   await mockBots(page);
   const calls: { method: string; path: string; body: Record<string, unknown> }[] = [];
   const cors = {
@@ -58,7 +58,13 @@ async function mockSettings(page: Page, opts: { runtimesReady?: boolean } = {}) 
       { harness: "codex", display: "Codex" },
     ],
   };
-  await page.route(/^http:\/\/axe\.test\/api\/(bots|owner|runtimes)(\/.*)?(\?.*)?$/, async (route) => {
+  // Two nodes (task 3574): b has only codex-2.
+  const onB = { ...runtimes, runtimes: [{ name: "codex-2", harness: "codex", state: "ok", healthy: true, logins: [] }] };
+  const nodes = [
+    { name: "a", state: "active", connected: true },
+    { name: "b", state: "active", connected: true },
+  ];
+  await page.route(/^http:\/\/axe\.test\/api\/(bots|owner|runtimes|nodes)(\/.*)?(\?.*)?$/, async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname;
@@ -66,7 +72,8 @@ async function mockSettings(page: Page, opts: { runtimesReady?: boolean } = {}) 
     if (m === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
     const body = req.postData() ? JSON.parse(req.postData()!) : {};
     if (m !== "GET") calls.push({ method: m, path, body });
-    if (path === "/api/runtimes") return reply(route, runtimes);
+    if (path === "/api/nodes") return opts.nodes ? reply(route, nodes) : route.fallback();
+    if (path === "/api/runtimes") return reply(route, url.searchParams.get("node") === "b" ? onB : runtimes);
     if (path === "/api/owner/identities") return reply(route, { identities: owner ? [owner] : [] });
     if (path === "/api/owner/identities/telegram" && m === "DELETE") {
       owner = null;
@@ -76,6 +83,7 @@ async function mockSettings(page: Page, opts: { runtimesReady?: boolean } = {}) 
       st.created = {
         ...fixtureBots[0],
         ...body.bot,
+        node: `node:${body.node ?? "a"}`,
         state: "active",
         live_run: null,
         queued: 1,
@@ -312,6 +320,34 @@ for (const [theme, width] of [
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
+
+test("new bot with several nodes lives on the node picked, with that node's runtimes", async ({ page }) => {
+  const { calls } = await mockSettings(page, { nodes: true });
+  await page.goto("/bots?server=http://axe.test");
+  await page.getByRole("region", { name: "Bots", exact: true }).getByRole("button", { name: "New bot" }).click();
+  const dialog = page.getByRole("dialog", { name: "New bot" });
+  await dialog.getByLabel("Name").fill("scratch");
+  // No node yet: nothing to create on.
+  await expect(dialog.getByLabel("Node", { exact: true })).toContainText("Pick its node");
+  await expect(dialog.getByRole("button", { name: "Create bot" })).toBeDisabled();
+  await choose(dialog.getByLabel("Node", { exact: true }), "b");
+  // Only b's runtimes are offered.
+  await expect(dialog.getByLabel("Runtime", { exact: true })).toContainText("Codex 2");
+  await dialog.getByLabel("Runtime", { exact: true }).click();
+  await expect(page.locator('[role="listbox"] [role="option"]')).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "Create bot" }).click();
+  await expect(page).toHaveURL(/\/bots\/scratch\?.*tab=settings/);
+  expect(calls.find((c) => c.path === "/api/bots")?.body).toMatchObject({
+    bot: { name: "scratch", agent: "codex-2" },
+    node: "b",
+  });
+  // Its settings offer its own node's runtimes.
+  const card = page.locator("#bot-detail").getByRole("region", { name: "Runtime" });
+  await expect(card).toContainText("It lives on node b and uses only that node's runtimes.");
+  await card.getByLabel("Runtime", { exact: true }).click();
+  await expect(page.locator('[role="listbox"] [role="option"]')).toHaveText(["codex-2"]);
+});
 
 test("new bot with no runtime ready has the runtime step inline", async ({ page }) => {
   await mockSettings(page, { runtimesReady: false });

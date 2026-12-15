@@ -197,11 +197,27 @@ rotate-key <id>` for one already enrolled). Only a server started with
 ### Node binding
 
 Each bot lives on one node: `bots.node` (`node:<id>`, the node's
-dispatcher id; `node:default` means any node), shown by `axe bot show`
-and set by the owner alone (`axe bot set NAME --node ID --why …`, `"node"`
-on `PATCH /api/bots/<name>`). A task runs on its owner bot's node, a bot
-bound to `node:default` on any node; work no bot owns (history from before
-every task had a bot) runs nowhere. A node's
+dispatcher id), shown by `axe bot show` and set by the owner alone
+(`axe bot set NAME --node ID --why …`, `"node"` on `PATCH
+/api/bots/<name>`). `axe bot add` (`POST /api/bots`) puts a new bot on the
+node it names (`--node ID`, `"node"`), else on the only enrolled node;
+with several it is refused (400, naming them), and `default` is no node a
+bot lives on. A bot added before any node registered is `node:default`
+until the first node registers, which takes it (`node_bind::place`,
+`node_bind::registered`). A task runs on its owner bot's node; work no bot
+owns (history from before every task had a bot) runs nowhere.
+
+A bot uses only its own node's runtimes. Its primary and backup
+(`bot add`, `bot set --agent/--backup`, and on a move the ones it keeps)
+and a bot's own rule (`axe rule add` by a bot) are checked against the
+runtimes that node last reported; a miss is refused with the node and what
+it has (`unknown runtime "claude-1": node b has only codex-2 (codex)`;
+`bot_runtime_ok` and `bot_rule_runtimes_ok` in `server.rs`). When a run is
+resolved, `axe rule explain --bot NAME|--task ID` (`GET
+/api/runtime-config`: `node`, `on_node`) prints the node, its runtimes and
+each entry it cannot serve, and a node that cannot run a pick says so with
+its id and runtimes (`unknown agent X: node b has …`, `Dispatcher::missing`
+in `crates/axe-node/src/dispatch.rs`). A node's
 `ready`, `bot_ready`, `claim` and `bot_claim` operations, `POST /api/claim`
 with a node key, the services it is handed (`POST /api/dispatcher/services`)
 and the service tokens it may mint cover only work bound to it, so a
@@ -231,8 +247,12 @@ One server runs any number of nodes at once, each with its own lease
 node it is bound to: a run's log to the node that ran it, a tunnel to its
 owner's node, a sealed form to its target bot's or task's node. Node-wide
 commands take `--node` (`axe runtimes … --node ID`, `axe admission …
---node ID`; `?node=` on `/api/runtimes`, `/api/admission`, `/api/node`);
-without it they go to the only connected node, else the first enrolled one.
+--node ID`; `?node=` on `/api/runtimes`, `/api/admission`, `/api/node`).
+Without it a change (runtime add, log in, install, check, retry, remove;
+admission hold and release) goes to the only connected node and is refused
+while several are connected (`node_wide` in `server.rs`); `axe runtimes
+add --bot B` goes to B's node. A read without it shows the only connected
+node, else the first enrolled one.
 The enrolled nodes are a table of their own (`nodes`: `active`, `draining`
 or `removed`); every change needs `node.manage` (the owner's; 403 for a bot
 or a node), reading it is `stats.read` (`nodes_api.rs` in
@@ -252,9 +272,9 @@ remove nodes and nothing else of IAM:
 | `axe node rm ID --note …` | `DELETE /api/nodes/<id>` | Revokes its keys, ends its link, closes its tunnels, drops its lease; archived bots on it are unbound. Refused while a bot (not archived) lives on it or it holds open runs. `--force` (a dead or compromised host) reconciles its runs, pauses and unbinds its bots (`node:none`, no node runs them) and alerts the owner |
 
 A bot never moves by itself: it waits on a drained or offline node. The
-owner moves it with `axe bot set NAME --node ID --why …` (to an active node,
-or `default`; refused while it runs unless `--stop`), or binds a new one with
-`axe bot add --file F --node ID`. A move resets its sessions (a run still
+owner moves it with `axe bot set NAME --node ID --why …` (to an active node
+that has its runtimes; refused while it runs unless `--stop`), or binds a new
+one with `axe bot add --file F --node ID`. A move resets its sessions (a run still
 ending on the old node keeps none), closes its tunnels, has the old node
 stop its services and the new one start them, and queues a wake that tells
 the bot it moved with a fresh session and workspace.

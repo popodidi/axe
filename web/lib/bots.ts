@@ -35,6 +35,8 @@ export type Bot = BotSummary & {
   resume_count: number;
   created_at: string;
   updated_at: string;
+  /** The node it lives on (`node:<id>`, task 3574); absent from servers before v45. */
+  node?: string;
 };
 export type Wake = {
   id: number;

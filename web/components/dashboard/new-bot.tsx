@@ -3,9 +3,9 @@ import { useEffect, useId, useState } from "react";
 import { getJson } from "../../lib/store";
 import { errorText, portalWrite } from "../../lib/portal-write";
 import { botNameProblem } from "../../lib/channels";
-import { display, type RuntimesView } from "../../lib/runtimes";
+import { display, onNode, type RuntimesView } from "../../lib/runtimes";
 import { Alert, Button, Dialog, Input, Select } from "../ui";
-import { Runtimes } from "./runtimes";
+import { Runtimes, useNodes } from "./runtimes";
 import styles from "./bot-settings.module.css";
 
 /** A runtime the dialog offers, and whether it can run now. */
@@ -17,6 +17,8 @@ type Choice = { name: string; ready: boolean };
  * Dialog (@axe-os/ui; Esc or Close cancels, focus returns to New bot). With
  * no runtime ready, the runtime step is inline (add, install, log in; design
  * §3.6, task 2996), and the dialog picks the runtime up once it is ready.
+ * A bot lives on one node and uses its runtimes (task 3574): with several
+ * nodes the owner picks the node first, and the runtimes are that node's.
  */
 export function NewBot({
   base,
@@ -38,10 +40,16 @@ export function NewBot({
   const [choices, setChoices] = useState<Choice[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nodes = useNodes(base).filter((n) => n.state === "active");
+  const several = nodes.length > 1;
+  const [picked, setPicked] = useState("");
+  // With one node the server places the bot there; with several, the owner names it.
+  const node = several ? picked : null;
   useEffect(() => {
+    if (node === "") return;
     const c = new AbortController();
     const load = () =>
-      getJson<RuntimesView>(`${base}/api/runtimes`, { signal: c.signal })
+      getJson<RuntimesView>(`${base}${onNode("/api/runtimes", node)}`, { signal: c.signal })
         .then((v) => {
           const list = (v.runtimes ?? [])
             .filter((r) => !r.pending)
@@ -62,10 +70,12 @@ export function NewBot({
       c.abort();
       clearInterval(timer);
     };
-  }, [base]);
+  }, [base, node]);
   const problem = name ? botNameProblem(name) : null;
-  const ready = !!choices?.some((r) => r.ready);
-  const canCreate = !busy && !!name && !problem && !!agent;
+  // No node picked yet (several nodes): no runtimes to offer.
+  const offered = node === "" ? [] : choices;
+  const ready = !!offered?.some((r) => r.ready);
+  const canCreate = !busy && !!name && !problem && !!agent && node !== "";
   const formId = useId();
   return (
     <Dialog
@@ -74,7 +84,7 @@ export function NewBot({
       title="New bot"
       description="It wakes once now; connect Telegram in its Settings tab."
       busy={busy}
-      wide={!!choices && !ready}
+      wide={!!offered && !ready && node !== ""}
       footer={
         <>
           <Button size="md" onClick={onClose} disabled={busy}>
@@ -86,17 +96,17 @@ export function NewBot({
         </>
       }
     >
-      {choices && !ready && (
+      {offered && !ready && node !== "" && (
         <section aria-label="Connect a runtime" className={styles.form}>
           <Alert>
-            {choices.length
+            {offered.length
               ? "No runtime is ready yet: log one in here, or create the bot now and it waits until one is."
               : "No runtime yet: a bot needs one to run. Add one here."}{" "}
             <Button variant="link" onClick={onOpenRuntimes}>
               Open Runtimes
             </Button>
           </Alert>
-          <Runtimes base={base} inline />
+          <Runtimes base={base} inline node={node} />
         </section>
       )}
       <form
@@ -110,7 +120,7 @@ export function NewBot({
           setError(null);
           try {
             const bot = { name, labels: label.trim() ? [label.trim()] : [], agent, identity };
-            const b = await portalWrite<{ name: string }>(base, "POST", "/api/bots", { bot });
+            const b = await portalWrite<{ name: string }>(base, "POST", "/api/bots", node ? { bot, node } : { bot });
             onCreated(b.name);
           } catch (err) {
             setError(errorText(err));
@@ -140,12 +150,29 @@ export function NewBot({
               ))}
             </datalist>
           </label>
+          {several && (
+            <div className={styles.field}>
+              <span>Node</span>
+              <Select
+                ariaLabel="Node"
+                value={picked}
+                options={[
+                  { value: "", label: "Pick its node" },
+                  ...nodes.map((n) => ({ value: n.name, label: n.name })),
+                ]}
+                onChange={(n) => {
+                  setPicked(n);
+                  setAgent("");
+                }}
+              />
+            </div>
+          )}
           <div className={styles.field}>
             <span>Runtime</span>
             <Select
               ariaLabel="Runtime"
               value={agent}
-              options={(choices ?? []).map((r) => ({
+              options={(offered ?? []).map((r) => ({
                 value: r.name,
                 label: `${display(r.name)}${r.ready ? "" : " (not ready)"}`,
               }))}

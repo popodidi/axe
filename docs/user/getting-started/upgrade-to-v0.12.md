@@ -23,7 +23,8 @@ user that runs axe.
 
 | Change | Who must act |
 |---|---|
-| Schema v38 becomes v50, in place, one way: v0.11.0 refuses the upgraded database (`database schema 50 is newer than supported 38`) | Everyone: back up first |
+| Schema v38 becomes v51, in place, one way: v0.11.0 refuses the upgraded database (`database schema 51 is newer than supported 38`) | Everyone: back up first |
+| Every bot lives on one node and uses only that node's runtimes. The upgrade binds each bot to the node it ran on; with several nodes, `axe bot add` and `axe runtimes add` need `--node` | Installs with more than one node (see [Bots on no node](#bots-on-no-node)) |
 | No instance token: the server ignores `~/.config/axe/token` and `$AXE_TOKEN_FILE`. Its first credential is the ops token (`ops.token` beside the database), which can only mint login links | Every `axe server` + `axe node` install |
 | The CLI needs an owner API key, each node its own node key; a node refuses to run on the owner key | Same |
 | `--owner bot:<name>` is required from a shell on `axe task add`, `axe routine add`, `axe service set`, `axe goal add` and `axe tunnel add`; the `--bot` flag of `axe service set` is gone | Scripts and habits that create work |
@@ -82,6 +83,29 @@ kill $p; cat "$r/server.log"; rm -rf "$r"
 
 Check: healthz answers, the lists match the live install and the log has no
 `Error`. A failure here costs nothing: the live install is untouched.
+
+### Bots on no node
+
+From v0.11.0 there is one node, so the upgrade binds every bot to it and
+there is nothing to do. An install that ran a v0.12 pre-release (an `edge`
+build) can hold bots with no node (`node: node:default` in `axe bot show`).
+With exactly one node they move to it on the upgrade. With two or more
+nodes the server refuses to start, changes nothing and prints:
+
+```text
+schema 51: bots cos, ops live on no node and this server has 2 nodes (desk, laptop), so axe cannot tell where they live. With the axe release you ran before, bind each one: `axe bot set NAME --node ID --why "bind before upgrade"` (ids from `axe node list`), then start this release again. The database is unchanged.
+```
+
+Fix it with the release you ran before, then upgrade again:
+
+```sh
+axe node list                                       # the node ids
+for b in $(axe bot list --all --json | jq -r '.[].name'); do echo "$b $(axe bot show "$b" | grep '^node:')"; done   # node:default needs one
+axe bot set cos --node desk --why "bind before upgrade"     # each bot the message names
+```
+
+Check: `axe bot show NAME` prints `node: node:<id>` for every bot the
+message named; run the rehearsal again before step 3.
 
 ## 3. Stop the nodes, upgrade, restart the server
 

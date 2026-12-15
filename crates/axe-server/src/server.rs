@@ -266,8 +266,8 @@ impl crate::core::Axe for State {
         let v = runtime_add(self, actor, harness, bot)?;
         Ok(v["runtime"].as_str().unwrap_or_default().to_string())
     }
-    fn bot_runtime_ok(&self, name: &str) -> Result<()> {
-        bot_runtime_ok(self, name)
+    fn bot_runtime_ok(&self, node: &str, name: &str) -> Result<()> {
+        bot_runtime_ok(self, node, name)
     }
     fn runtime_remove(&self, runtime: &str) -> Result<String> {
         runtime_remove(self, runtime, false)
@@ -352,6 +352,27 @@ fn runtime_add(
             crate::harness::names()
         );
     }
+    // A bot's runtime is added on the node the bot lives on.
+    if let Some(b) = bot {
+        let node = node_bind::bot_node(&st.conn(), b)?;
+        if let Some(id) = node_bind::dispatcher_of(&node) {
+            if node_link::named().is_some_and(|n| n != id) {
+                bail!("bot {b} lives on node {id}: its runtime is added there (--node {id})");
+            }
+            let id = id.to_string();
+            return node_link::with_target(Some(id), || runtime_add_on(st, actor, harness, bot));
+        }
+    }
+    runtime_add_on(st, actor, harness, bot)
+}
+
+/// [`runtime_add`] on the node the request targets (`node_link::target`).
+fn runtime_add_on(
+    st: &State,
+    actor: &db::Actor,
+    harness: &str,
+    bot: Option<&str>,
+) -> Result<serde_json::Value> {
     let before = crate::runtime::view(&st.admission());
     let v = runtime_job(st, json!({"kind": "runtime_add", "harness": harness}))?;
     let name = v["runtime"]
@@ -369,9 +390,9 @@ fn runtime_add(
                 ..Default::default()
             };
             // The node just created it; its report may not list it yet.
-            let check = |n: &str| match n == name {
+            let check = |node: &str, n: &str| match n == name {
                 true => Ok(()),
-                false => bot_runtime_ok(st, n),
+                false => bot_runtime_ok(st, node, n),
             };
             let why = "its first runtime, logged in from /runtimes";
             // The runtime exists either way; a refused primary is logged.
@@ -403,9 +424,30 @@ fn runtime_install(st: &State, target: &str) -> Result<serde_json::Value> {
     Ok(v)
 }
 
+/// The node a node-wide change (runtimes, admission) goes to: the one the
+/// request names (`--node`, `?node=`), else the only connected node. With
+/// several connected, one must be named (store doc
+/// harvis/docs/decisions/axe-principal-isolation.md §3.3: `--node`
+/// defaults only while one node is registered).
+fn node_wide(st: &State) -> Result<Option<String>> {
+    if let Some(n) = node_link::named() {
+        return Ok(Some(n));
+    }
+    let ids = node_link::connected(st);
+    if ids.len() > 1 {
+        bail!(
+            "{} nodes are connected ({}): name the node this changes with --node ID (`?node=` on the API)",
+            ids.len(),
+            ids.join(", ")
+        );
+    }
+    Ok(ids.into_iter().next())
+}
+
 /// Has the node set or release its admission hold (a file on its host).
 fn node_admission_job(st: &State, job: serde_json::Value) -> Result<serde_json::Value> {
-    let v = relay_job(st, job, None, FORM_RELAY_TIMEOUT).map_err(anyhow::Error::msg)?;
+    let node = node_wide(st)?;
+    let v = relay_job(st, job, node.as_deref(), FORM_RELAY_TIMEOUT).map_err(anyhow::Error::msg)?;
     if let Some(e) = v["error"].as_str() {
         bail!("{e}");
     }
@@ -418,7 +460,8 @@ fn node_admission_job(st: &State, job: serde_json::Value) -> Result<serde_json::
 /// Has the node apply a registry change (`runtime_add`, `runtime_remove`)
 /// or check a login (`runtime_check`).
 fn runtime_job(st: &State, job: serde_json::Value) -> Result<serde_json::Value> {
-    let v = relay_job(st, job, None, FORM_RELAY_TIMEOUT).map_err(anyhow::Error::msg)?;
+    let node = node_wide(st)?;
+    let v = relay_job(st, job, node.as_deref(), FORM_RELAY_TIMEOUT).map_err(anyhow::Error::msg)?;
     if let Some(e) = v["error"].as_str() {
         bail!("{e}");
     }
@@ -443,12 +486,11 @@ fn runtime_retry(st: &State, name: &str) -> Result<(String, Vec<i64>)> {
     Ok((note, woken))
 }
 
-/// The node's runtimes ([`crate::runtime::view`]) with each one's uses:
-/// the bots it is primary or backup of, and `tasks` when selection rules
-/// pick its harness for tasks (no rule: claude-code).
-/// Bot `b`'s wake hold (`runtime::wake_hold`) in the runtime view
-/// `runtimes`, for the portal: `null` when nothing holds its wakes.
-fn wake_hold(runtimes: &serde_json::Value, b: &bot::Bot) -> serde_json::Value {
+/// Bot `b`'s wake hold (`runtime::wake_hold`) on the runtimes its own
+/// node reports, for the portal: `null` when nothing holds its wakes.
+fn wake_hold(st: &State, b: &bot::Bot) -> serde_json::Value {
+    let node = b.node.as_deref().unwrap_or(node_bind::DEFAULT);
+    let runtimes = crate::runtime::view(&st.node_admission(node));
     let list = runtimes["runtimes"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
@@ -456,6 +498,9 @@ fn wake_hold(runtimes: &serde_json::Value, b: &bot::Bot) -> serde_json::Value {
         .map_or(json!(null), |h| h.to_json())
 }
 
+/// The node's runtimes ([`crate::runtime::view`]) with each one's uses:
+/// the bots on that node it is primary or backup of, and `tasks` when
+/// selection rules pick its harness for tasks (no rule: claude-code).
 fn runtimes_view(st: &State) -> serde_json::Value {
     let mut v = crate::runtime::view(&st.admission());
     let (bots, rules) = {
@@ -469,8 +514,14 @@ fn runtimes_view(st: &State) -> serde_json::Value {
     // as the resolver gives them (`runtime_config`).
     use crate::runtime_config::{BotLayer, Layers, Limits, RuntimeConfig};
     let limits = Limits::of(&st.cfg, &[], None);
+    // A runtime serves only the bots on its own node.
+    let here = st.report_node().map(|id| node_bind::of_dispatcher(&id));
     let bots: Vec<(String, String, Option<String>)> = bots
         .into_iter()
+        .filter(|b| match (b.node.as_deref(), here.as_deref()) {
+            (Some(n), Some(h)) => n == h || n == node_bind::DEFAULT,
+            _ => true,
+        })
         .map(|b| {
             let l = Layers {
                 bot: Some(BotLayer {
@@ -618,7 +669,9 @@ fn with_spend(st: &State, view: &mut serde_json::Value) {
 /// not disabled. Runtimes and their logins stay the owner's: a bot routes
 /// its work only onto what exists (task 3422). 403 otherwise.
 fn bot_rule_runtimes_ok(st: &State, owner: &str, rule: &crate::rule::NewRule) -> Result<()> {
-    let view = crate::runtime::view(&st.admission());
+    let node = node_bind::owner_node(&st.conn(), Some(owner))?;
+    let view = crate::runtime::view(&st.node_admission(&node));
+    let shown = node_shown(&node);
     let list = view["runtimes"].as_array().cloned().unwrap_or_default();
     let usable = |r: &serde_json::Value| r["pending"] != true && r["state"] != "disabled";
     for u in &rule.uses {
@@ -645,17 +698,20 @@ fn bot_rule_runtimes_ok(st: &State, owner: &str, rule: &crate::rule::NewRule) ->
                 }
             ),
             None if view["report_age_seconds"].is_null() => format!(
-                "no node has reported its runtimes since the server started, so no runtime \
-                 is known for {u}"
+                "{shown} has not reported its runtimes since the server started, so no \
+                 runtime is known for {u}"
             ),
-            None => format!("no runtime of the node serves {u}"),
+            None => format!(
+                "no runtime of {shown} serves {u}; it has {}",
+                runtime_names(&list)
+            ),
         };
         return Err(HttpError(
             403,
             format!(
-                "{owner} may not add this rule: {why}; a bot's rule uses only runtimes that \
-                 exist and are enabled (`axe runtimes list`), and adding or enabling one is \
-                 the owner's: ask the owner"
+                "{owner} may not add this rule: {why}; a bot's rule uses only runtimes its \
+                 node has and are enabled (`axe runtimes list --node ID`), and adding or \
+                 enabling one is the owner's: ask the owner"
             ),
         )
         .into());
@@ -663,33 +719,100 @@ fn bot_rule_runtimes_ok(st: &State, owner: &str, rule: &crate::rule::NewRule) ->
     Ok(())
 }
 
-/// A bot may run on `name`: a runtime the node reports, or an `[agents.*]`
-/// entry the server config can check ([`Config::validate_bot_agent`]). The
-/// server never reads the node's registry files: without a node report it
-/// can only check agents, and says so.
-fn bot_runtime_ok(st: &State, name: &str) -> Result<()> {
-    let view = crate::runtime::view(&st.admission());
+/// A bot on node `node` may run on `name`: a runtime that node reports,
+/// or an `[agents.*]` entry the server config can check
+/// ([`Config::validate_bot_agent`]). The server never reads a node's
+/// registry files: without its report it can only check agents, and says
+/// so. The error names the node and what it has.
+fn bot_runtime_ok(st: &State, node: &str, name: &str) -> Result<()> {
+    let view = crate::runtime::view(&st.node_admission(node));
     let list = view["runtimes"].as_array().cloned().unwrap_or_default();
-    if list.iter().any(|r| r["name"] == name) {
+    if crate::runtime::resolve_listed(&list, name).is_some() {
         return Ok(());
     }
+    let shown = node_shown(node);
     st.check_agent(|c| match c.agents.contains_key(name) {
         true => c.validate_bot_agent(name),
         false if view["report_age_seconds"].is_null() => bail!(
-            "unknown runtime {name:?}: no node has reported its runtimes since the server \
-             started, so only [agents.*] entries can be checked; start the node and retry"
+            "unknown runtime {name:?}: {shown} has not reported its runtimes since the server \
+             started, so only [agents.*] entries can be checked; start that node and retry"
         ),
-        false => {
-            let names: Vec<&str> = list.iter().filter_map(|r| r["name"].as_str()).collect();
-            bail!(
-                "unknown runtime {name:?}: not an [agents.*] entry, and the node reports {}",
-                match names.is_empty() {
-                    true => "no runtimes".to_string(),
-                    false => format!("only {}", names.join(", ")),
-                }
-            )
-        }
+        false => bail!(
+            "unknown runtime {name:?}: {shown} has {} (a bot uses only its own node's \
+             runtimes; add one there with `axe runtimes add HARNESS --node ID`)",
+            runtime_names(&list)
+        ),
     })
+}
+
+/// What node `node` has of resolved `config` (`axe rule explain`):
+/// `runtimes`, the names it reports (`null` without a report), and
+/// `missing`, each pinned runtime or `use` entry it cannot serve, the same
+/// checks as [`bot_runtime_ok`] and [`bot_rule_runtimes_ok`].
+fn runtimes_on_node(
+    st: &State,
+    node: &str,
+    config: &crate::runtime_config::RuntimeConfig,
+) -> serde_json::Value {
+    let view = crate::runtime::view(&st.node_admission(node));
+    if view["report_age_seconds"].is_null() {
+        return json!({"runtimes": null, "missing": []});
+    }
+    let list = view["runtimes"].as_array().cloned().unwrap_or_default();
+    let mut missing: Vec<String> = config
+        .runtime
+        .iter()
+        .chain(config.backup.iter())
+        .filter(|n| crate::runtime::resolve_listed(&list, n).is_none())
+        .cloned()
+        .collect();
+    if config.runtime.is_none() {
+        for u in &config.uses {
+            let fits = list.iter().any(|r| {
+                let providers: Vec<&str> = r["providers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| p["id"].as_str())
+                    .collect();
+                r["pending"] != true
+                    && r["state"] != "disabled"
+                    && u.fits(r["harness"].as_str().unwrap_or_default(), &providers)
+            });
+            if !fits {
+                missing.push(u.to_string());
+            }
+        }
+    }
+    let names: Vec<&str> = list.iter().filter_map(|r| r["name"].as_str()).collect();
+    json!({"runtimes": names, "missing": missing})
+}
+
+/// Node `node` (`node:<id>`) as errors name it.
+fn node_shown(node: &str) -> String {
+    match node_bind::dispatcher_of(node) {
+        Some(id) => format!("node {id}"),
+        None => "the node".to_string(),
+    }
+}
+
+/// The runtimes of a node's report, as errors list them: `a (claude-code),
+/// b (codex)`, or `no runtimes`.
+fn runtime_names(list: &[serde_json::Value]) -> String {
+    let names: Vec<String> = list
+        .iter()
+        .filter_map(|r| {
+            let n = r["name"].as_str()?;
+            Some(match r["harness"].as_str() {
+                Some(h) => format!("{n} ({h})"),
+                None => n.to_string(),
+            })
+        })
+        .collect();
+    match names.is_empty() {
+        true => "no runtimes".to_string(),
+        false => format!("only {}", names.join(", ")),
+    }
 }
 
 thread_local! {
@@ -743,6 +866,19 @@ impl State {
         let node = self.report_node();
         let report = self.admission.lock().unwrap_or_else(|e| e.into_inner());
         admission::reported(node.and_then(|n| report.get(&n)))
+    }
+
+    /// The admission report of the node bot work bound to `node` runs on
+    /// (`node:<id>`); for a bot no node holds yet ([`node_bind::DEFAULT`]),
+    /// [`State::admission`].
+    fn node_admission(&self, node: &str) -> serde_json::Value {
+        match node_bind::dispatcher_of(node) {
+            Some(id) => {
+                let report = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+                admission::reported(report.get(id))
+            }
+            None => self.admission(),
+        }
     }
 
     /// The node whose admission report and registration views show
@@ -4485,21 +4621,32 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         // them).
         ("GET", ["api", "runtime-config"]) => {
             use crate::runtime_config::{Layers, Limits, RuntimeConfig};
-            let conn = st.conn();
-            let (layers, limits) = match (req.query("task"), req.query("bot")) {
-                (Some(t), None) => {
-                    let id = task_id(t)?;
-                    let task = db::get_task(&conn, id)?;
-                    (
-                        Layers::of_task(&conn, id)?,
-                        Limits::of(&st.cfg, &task.labels, task.owner.as_deref()),
-                    )
+            let (layers, limits, node) = {
+                let conn = st.conn();
+                match (req.query("task"), req.query("bot")) {
+                    (Some(t), None) => {
+                        let id = task_id(t)?;
+                        let task = db::get_task(&conn, id)?;
+                        (
+                            Layers::of_task(&conn, id)?,
+                            Limits::of(&st.cfg, &task.labels, task.owner.as_deref()),
+                            node_bind::task_node(&conn, id)?,
+                        )
+                    }
+                    (None, Some(b)) => (
+                        Layers::of_bot(&conn, b)?,
+                        Limits::of(&st.cfg, &[], None),
+                        node_bind::bot_node(&conn, b)?,
+                    ),
+                    _ => bail!("give exactly one of task or bot"),
                 }
-                (None, Some(b)) => (Layers::of_bot(&conn, b)?, Limits::of(&st.cfg, &[], None)),
-                _ => bail!("give exactly one of task or bot"),
             };
             let config = RuntimeConfig::resolve(&layers, limits);
-            ok(200, &json!({"layers": layers, "config": config}))
+            let on_node = runtimes_on_node(st, &node, &config);
+            ok(
+                200,
+                &json!({"layers": layers, "config": config, "node": node, "on_node": on_node}),
+            )
         }
         ("POST", ["api", "runtimes"]) => {
             let b: RuntimeAddBody = req.json()?;
@@ -5911,8 +6058,6 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
         }
         ("GET", ["api", "bots"]) => {
             let labels = db::label_filter(req.query("label"))?;
-            // Before the database lock: the runtime view takes it too.
-            let runtimes = runtimes_view(st);
             let (mut list, channels) = {
                 let conn = st.conn();
                 (bot::list(&conn)?, crate::channels::list(&conn)?)
@@ -5923,7 +6068,7 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
                 .iter()
                 .map(|b| {
                     let mut v = bot::summary(b);
-                    v["wake_hold"] = wake_hold(&runtimes, b);
+                    v["wake_hold"] = wake_hold(st, b);
                     v["telegram"] = channels
                         .iter()
                         .find(|c| c.bot == b.name && c.kind == crate::channels::TELEGRAM)
@@ -5937,10 +6082,9 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
             ok(200, &bots)
         }
         ("GET", ["api", "bots", name]) => {
-            let runtimes = runtimes_view(st);
             let b = bot::get(&st.conn(), name)?;
             let mut v = serde_json::to_value(&b)?;
-            v["wake_hold"] = wake_hold(&runtimes, &b);
+            v["wake_hold"] = wake_hold(st, &b);
             ok(200, &v)
         }
         ("GET", ["api", "bots", name, "wakes"]) => ok(
@@ -6010,16 +6154,18 @@ fn bot_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Response
         }
         ("POST", ["api", "bots"]) => {
             let b: Create = req.json_folded(Some("bot"))?;
-            bot_runtime_ok(
-                st,
-                b.bot
-                    .agent
-                    .as_deref()
-                    .unwrap_or(crate::harness::DEFAULT_AGENT),
-            )?;
+            // Its node first: the named one, else the only one
+            // (`node_bind::place`); its runtime must be one that node has.
+            let node = node_bind::place(&st.conn(), b.node.as_deref())?;
+            let agent = b
+                .bot
+                .agent
+                .as_deref()
+                .unwrap_or(crate::harness::DEFAULT_AGENT);
+            bot_runtime_ok(st, &node, agent)
+                .map_err(|e| anyhow::anyhow!("bot {}: {e:#}", b.bot.name))?;
             let actor = writer(st, req, b.who);
-            let node = b.node.as_deref().unwrap_or(node_bind::DEFAULT);
-            let created = bot::create_on(&mut st.conn(), &actor, &b.bot, node, now)?;
+            let created = bot::create_on(&mut st.conn(), &actor, &b.bot, b.node.as_deref(), now)?;
             // Bots reach each other by default (store doc
             // harvis/docs/decisions/axe-principal-isolation.md §3.1): a
             // per-bot binding, so `--owner-only` or a later `axe bot access
@@ -7070,7 +7216,9 @@ fn runtime_login(
     };
     if method == "device" {
         let job = json!({"kind": "runtime_login", "runtime": runtime, "method": method});
-        let v = relay_job(st, job, None, FORM_RELAY_TIMEOUT).map_err(anyhow::Error::msg)?;
+        let node = node_wide(st)?;
+        let v =
+            relay_job(st, job, node.as_deref(), FORM_RELAY_TIMEOUT).map_err(anyhow::Error::msg)?;
         if let Some(e) = v["error"].as_str() {
             bail!("{e}");
         }

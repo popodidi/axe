@@ -56,7 +56,10 @@ More nodes, on this machine or others, each get a key of their own:
 `axe node add laptop` prints it once with the command that starts that
 node; `axe node list` shows each node, and `axe bot add --file F --node
 laptop` (or `axe bot set NAME --node laptop --why …`) puts a bot's work
-there ([Nodes](../reference/api.md#nodes)).
+there ([Nodes](../reference/api.md#nodes)). With one node, `bot add` and
+`runtimes add` need no `--node`; with several, they name the node, and a
+bot uses only the runtimes of its own node
+([Node binding](../reference/api.md#node-binding)).
 
 On one machine `axe mono` also takes the other addresses:
 `axe mono --auth` requires a sign-in on loopback (it writes an owner API key

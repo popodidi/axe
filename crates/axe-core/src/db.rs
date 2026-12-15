@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 50;
+const SCHEMA_VERSION: i64 = 51;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -317,6 +317,12 @@ fn merge_template(text: &str) -> Option<String> {
 /// has and keeping its indexes. The caller has foreign keys off and checks
 /// them before committing.
 fn rebuild(tx: &Transaction, schema: &str, table: &str) -> Result<()> {
+    rebuild_table(tx, schema, table)
+}
+
+/// Rebuilds `table` as `schema` declares it, keeping its rows, ids and
+/// indexes (columns by name). The caller turns foreign keys off.
+pub(crate) fn rebuild_table(tx: &Transaction, schema: &str, table: &str) -> Result<()> {
     let indexes: Vec<String> = tx
         .prepare(
             "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=?1 AND sql IS NOT NULL",
@@ -455,7 +461,8 @@ pub fn default_path() -> Result<PathBuf> {
 /// `service::migrate_tunnel_public`); v47 the `nodes` table
 /// (`node_bind::migrate_nodes`) and `dispatcher` keyed by node id, one lease
 /// per node (a one-way rebuild: a v46 binary takes one lease row only, so
-/// going back means restoring the backup).
+/// going back means restoring the backup); v51 binds the bots on no node
+/// and drops the `bots.node` default (`node_bind::migrate_place_bots`).
 /// The base schemas declare the v35 tables, the v37 indexes and the v38
 /// columns, so a fresh database skips every rebuild.
 fn migrate_chain(tx: &Transaction) -> Result<()> {
@@ -508,6 +515,8 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     // harvis/docs/decisions/axe-doc-comments.md).
     crate::doc_comment::migrate(tx)?;
     crate::bot::migrate_wake_client(tx)?;
+    // v51: every bot lives on a node (task 3574).
+    crate::node_bind::migrate_place_bots(tx)?;
     Ok(())
 }
 
@@ -667,7 +676,9 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// (`rule::migrate_owner`), so a v49 database lowered to 48 does too. v50
 /// only adds the doc comment tables (`doc_comment::migrate`) and
 /// `bot_wakes.client` (default empty), so a v50 database lowered to 49 does
-/// too.
+/// too. v51 binds bots to a node (data) and rebuilds `bots` without the
+/// `node` default; a v50 binary still opens it (it names `node` on every
+/// insert), so a v51 database lowered to 50 does too.
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   addChoices,
+  botNodeId,
+  onNode,
   display,
   lastError,
   managedRows,
@@ -234,5 +236,19 @@ describe("runtimes view", () => {
     expect(sealedFor("sealed.v1.ff00.QUJD", "ab12")).toBe(null);
     expect(sealedFor("sk-plain-secret", "ab12")).toBe(null);
     expect(sealedFor("sealed.v1.ab12.QU JD", "ab12")).toBe(null);
+  });
+});
+
+describe("node addressing (task 3574)", () => {
+  it("adds the node to a runtime path", () => {
+    expect(onNode("/api/runtimes", "b")).toBe("/api/runtimes?node=b");
+    expect(onNode("/api/runtimes/x?pending=1", "b")).toBe("/api/runtimes/x?pending=1&node=b");
+    expect(onNode("/api/runtimes", null)).toBe("/api/runtimes");
+  });
+  it("reads a bot's node id", () => {
+    expect(botNodeId("node:b")).toBe("b");
+    expect(botNodeId("node:default")).toBeNull();
+    expect(botNodeId("node:none")).toBeNull();
+    expect(botNodeId(undefined)).toBeNull();
   });
 });

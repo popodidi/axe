@@ -656,6 +656,28 @@ impl Dispatcher {
     ///
     /// The model and effort are the rule's entry for the picked harness.
     /// Bots also need bot arguments.
+    /// [`NoPick::Missing`] for `what`, naming this node and the runtimes
+    /// it has: a bot or task uses only its own node's runtimes.
+    fn missing(&self, what: String) -> NoPick {
+        let id = self
+            .store
+            .journal
+            .lock()
+            .map(|j| j.id.clone())
+            .unwrap_or_default();
+        let names: Vec<String> = self
+            .runtimes
+            .runtimes
+            .iter()
+            .map(|r| format!("{} ({})", r.name, r.harness))
+            .collect();
+        let has = match names.is_empty() {
+            true => "no runtimes".to_string(),
+            false => names.join(", "),
+        };
+        NoPick::Missing(format!("{what}: node {id} has {has}"))
+    }
+
     fn pick(&self, c: &RuntimeConfig, bot: bool) -> std::result::Result<Pick, NoPick> {
         let now = now_unix();
         // A pinned runtime takes the rule's first entry it serves, else
@@ -681,7 +703,7 @@ impl Dispatcher {
                 let known: Vec<&runtime::Runtime> =
                     primary_rt.into_iter().chain(backup_rt).collect();
                 if known.is_empty() {
-                    return Err(NoPick::Missing(format!("unknown agent {primary}")));
+                    return Err(self.missing(format!("unknown agent {primary}")));
                 }
                 let harnesses: Vec<&str> = known.iter().map(|r| r.harness.as_str()).collect();
                 let states: Vec<String> = known
@@ -702,7 +724,7 @@ impl Dispatcher {
                 // adopts in place goes to a runtime of that template
                 // (`claude-1`, added from /runtimes with its own login).
                 let Some(rt) = self.pin_runtime(name, now) else {
-                    return Err(NoPick::Missing(format!("unknown agent {name}")));
+                    return Err(self.missing(format!("unknown agent {name}")));
                 };
                 if rt.healthy(now) {
                     return Ok(pick(rt, c.why.clone()));
@@ -768,7 +790,7 @@ impl Dispatcher {
                         ),
                     });
                 }
-                Err(NoPick::Missing(format!(
+                Err(self.missing(format!(
                     "{key}: no configured agent for any use entry ({})",
                     tried.join(", ")
                 )))

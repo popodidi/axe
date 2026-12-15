@@ -1258,7 +1258,7 @@ fn a_bots_retro_window_follows_its_interval() {
         "a",
         &edit("14d", None),
         "w",
-        &|_| Ok(()),
+        &|_, _| Ok(()),
     )
     .unwrap();
     assert_eq!(held(&c), [format!("m{new}"), format!("m{old}")]);
@@ -1276,7 +1276,7 @@ fn a_bots_retro_window_follows_its_interval() {
         "a",
         &edit("14d", Some(1)),
         "w",
-        &|_| Ok(()),
+        &|_, _| Ok(()),
     )
     .unwrap();
     assert_eq!(held(&c).len(), 1);

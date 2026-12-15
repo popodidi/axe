@@ -39,7 +39,7 @@ step by step.
 ### Breaking & upgrade notes
 
 - **Upgrade steps** ([Upgrade to v0.12](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.12.md)):
-  - Back up first (`axe backup`, and keep `channel.key`). Schema v38 becomes v50 in place, one way: v0.11.0 refuses the upgraded database, so going back means restoring that backup. Rehearse on a copy of it first.
+  - Back up first (`axe backup`, and keep `channel.key`). Schema v38 becomes v51 in place, one way: v0.11.0 refuses the upgraded database, so going back means restoring that backup. Rehearse on a copy of it first.
   - No instance token: the server ignores `~/.config/axe/token` and `AXE_TOKEN_FILE`, and the old token gets 401. Sign in with the ops token (`AXE_TOKEN_FILE=<db dir>/ops.token axe web login-link`), create an owner API key on **Access** and save it as `~/.config/axe/token`. Give each node its own key (`axe node rotate-key <id>`) and start it with `AXE_TOKEN_FILE` set to it. `axe mono` is not affected.
   - Upgrade the server and its nodes together: a v0.11.0 node does not work with this server.
 - **Behaviour changes:**
@@ -47,6 +47,7 @@ step by step.
   - A bot's `axe bot wake <other>` gets 403: it asks with `axe chat send <other> '…'`, so rewrite cross-bot wakes in conducts, notes, skills and scripts. Self-wakes and your own wakes still work. Remove `[experimental] axe_chat`, `--experimental-chat` and `AXE_EXPERIMENTAL_CHAT`: they are ignored with a warning for one release, then refused.
   - Bot runs get only their own token. A service that calls axe opts in with `axe service set --api-token`.
   - Metrics: `axe_thread_cpu_seconds_total{thread="axe-bridge"}` is now `thread="axe-wait"`.
+  - Every bot lives on one node and uses only that node's runtimes. `axe bot add` puts a bot on the only node; with several it needs `--node ID` (the portal's New bot asks for the node), and `--node default` is refused. A primary, backup or bot-owned rule naming a runtime the bot's node lacks is refused with the node and what it has, also when moving a bot (`axe bot set --node`). With several nodes connected, `axe runtimes add|login|install|retry|rm` and `axe admission hold|release` need `--node` (before: the first enrolled node); `axe runtimes add --bot B` goes to B's node. `axe rule explain` prints the node and the entries it cannot serve. The upgrade binds bots on no node to the only node; with several it stops and names them ([Bots on no node](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.12.md#bots-on-no-node)).
 
 ### Fixes
 

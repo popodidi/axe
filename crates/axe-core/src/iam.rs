@@ -1619,8 +1619,8 @@ mod tests {
         assert_eq!(cited_ids("owner msg #12 and #7, #12; #x"), [12, 7]);
         let conn = db();
         conn.execute_batch(
-            "INSERT INTO bots(name, agent, state, created_at, updated_at)
-              VALUES('a','x','active','t','t');
+            "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
+              VALUES('a','x','active','t','t','node:default');
              INSERT INTO bot_messages(id, bot_id, direction, chat_id, message_id, from_id, kind, at)
               VALUES(1,1,'in',5,1,5,'text','t'), (2,1,'out',5,2,9,'text','t'), (3,1,'in',6,3,6,'text','t');",
         )

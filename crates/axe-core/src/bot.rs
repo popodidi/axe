@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS bots (
  repos TEXT, retro TEXT, backup TEXT, labels TEXT NOT NULL DEFAULT '[]',
  max_concurrent_runs INTEGER NOT NULL DEFAULT 3, notes_rev INTEGER NOT NULL DEFAULT 0,
  home_context TEXT, glossary TEXT NOT NULL DEFAULT '',
- node TEXT NOT NULL DEFAULT 'node:default'
+ node TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS bot_messages (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -389,9 +389,10 @@ pub struct Bot {
     /// Derived: when it was archived, while it is.
     #[serde(default)]
     pub archived_at: Option<String>,
-    /// The node it runs on (`bots.node`, `node_bind.rs`): `node:<id>`, or
-    /// `node:default` (any node). Only the human sets it. `None` from
-    /// servers before v45.
+    /// The node it lives on (`bots.node`, `node_bind.rs`): `node:<id>`
+    /// (`node:default` only until the first node registers, `node:none`
+    /// after its node was force-removed). Only the human sets it. `None`
+    /// from servers before v45.
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub node: Option<String>,
@@ -694,22 +695,23 @@ fn refuse_heartbeat(heartbeat: Option<&String>) -> Result<()> {
     Ok(())
 }
 
-/// Creates an active bot with a `wake` due now ("bot created").
+/// Creates an active bot with a `wake` due now ("bot created"), on the
+/// only node ([`crate::node_bind::place`]).
 pub fn create(conn: &mut Connection, actor: &Actor, b: &NewBot, now: i64) -> Result<Bot> {
-    create_on(conn, actor, b, crate::node_bind::DEFAULT, now)
+    create_on(conn, actor, b, None, now)
 }
 
 /// [`create`] bound to node `node` from birth (`axe bot add --node`; the
-/// human's): its first wake runs only there.
+/// human's), else to the only node ([`crate::node_bind::place`]): its
+/// work runs only there.
 pub fn create_on(
     conn: &mut Connection,
     actor: &Actor,
     b: &NewBot,
-    node: &str,
+    node: Option<&str>,
     now: i64,
 ) -> Result<Bot> {
-    let node = crate::node_bind::parse(node)?;
-    crate::node_bind::check_target(conn, &node)?;
+    let node = crate::node_bind::place(conn, node)?;
     refuse_heartbeat(b.heartbeat.as_ref())?;
     check_name(&b.name)?;
     check_cap("identity", &b.identity, IDENTITY_CAP)?;
@@ -966,8 +968,8 @@ pub struct Edit {
     /// Sets its home context ([`Bot::home_context`]); `none` clears it.
     #[serde(default)]
     pub home_context: Option<String>,
-    /// Binds it to a node ([`Bot::node`]): `default`, a node id or
-    /// `node:<id>`. The human's alone.
+    /// Binds it to a node ([`Bot::node`]): a node id or `node:<id>`. The
+    /// human's alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
     /// With [`Edit::node`]: stop its live runs to move it (else a move is
@@ -1099,28 +1101,22 @@ pub struct RetroEdit {
 }
 
 /// Applies an edit and records each change as a diff event with the reason.
-/// `runtime_ok` checks a new primary or backup is a runtime the bot may run
-/// on (the server's `bot_runtime_ok`), so every caller enforces the same
-/// rule.
+/// `runtime_ok(node, runtime)` checks a new primary or backup is a runtime
+/// the bot's node has (the server's `bot_runtime_ok`), so every caller
+/// enforces the same rule; a move re-checks the runtimes it keeps against
+/// the node it moves to.
 pub fn edit(
     conn: &mut Connection,
     actor: &Actor,
     name: &str,
     e: &Edit,
     why: &str,
-    runtime_ok: &dyn Fn(&str) -> Result<()>,
+    runtime_ok: &dyn Fn(&str, &str) -> Result<()>,
 ) -> Result<Bot> {
     if why.trim().is_empty() {
         bail!("--why must not be empty");
     }
-    if let Some(a) = e.agent.as_deref().map(str::trim) {
-        runtime_ok(a)?;
-    }
-    if let Some(a) = e.backup.as_deref().map(str::trim) {
-        if !matches!(a, "" | "none") {
-            runtime_ok(a)?;
-        }
-    }
+    check_runtimes(conn, name, e, runtime_ok)?;
     refuse_heartbeat(e.heartbeat.as_ref())?;
     let owner_ref = e
         .owner_ref
@@ -1276,7 +1272,7 @@ pub fn edit(
             ))
             .into());
         }
-        let new = crate::node_bind::parse(new)?;
+        let new = crate::node_bind::parse_placement(new)?;
         if new != crate::node_bind::bot_node(&tx, &b.name)? {
             crate::node_bind::check_target(&tx, &new)?;
             let live: Vec<i64> = tx
@@ -1432,6 +1428,44 @@ pub fn edit(
     }
     tx.commit()?;
     get(conn, name)
+}
+
+/// The runtimes edit `e` leaves bot `name` on, checked against the node it
+/// lives on after the edit: a new primary or backup, and on a move the ones
+/// it keeps.
+fn check_runtimes(
+    conn: &Connection,
+    name: &str,
+    e: &Edit,
+    runtime_ok: &dyn Fn(&str, &str) -> Result<()>,
+) -> Result<()> {
+    let current = crate::node_bind::bot_node(conn, name)?;
+    let node = match e.node.as_deref() {
+        Some(n) => crate::node_bind::parse_placement(n)?,
+        None => current.clone(),
+    };
+    let moving = node != current;
+    let (agent, backup): (String, Option<String>) = conn
+        .query_row(
+            "SELECT agent, backup FROM bots WHERE name=?1",
+            [name],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or_default();
+    let primary = match e.agent.as_deref().map(str::trim) {
+        Some(a) => Some(a.to_string()),
+        None => moving.then_some(agent),
+    };
+    let backup = match e.backup.as_deref().map(str::trim) {
+        Some("" | "none") => None,
+        Some(b) => Some(b.to_string()),
+        None => backup.filter(|_| moving),
+    };
+    for r in primary.iter().chain(backup.iter()) {
+        runtime_ok(&node, r).map_err(|err| anyhow::anyhow!("bot {name}: {err:#}"))?;
+    }
+    Ok(())
 }
 
 /// True when bot `bot`'s pause is axe's ([`FAILURES_PAUSE`]: the latest of

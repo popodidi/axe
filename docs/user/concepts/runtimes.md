@@ -12,7 +12,8 @@ runtimes in its registry, `[runtimes] dir` (default `runtimes` next to the
 config file, `~/.config/axe/runtimes`): with none, its queued tasks and bot
 wakes wait (the node logs "claims held: no runtime", and `axe setup` shows
 the runtime step to do); a CLI or login on the node host is never picked up
-by itself. Each `<dir>/<name>/runtime.toml`
+by itself. Runtimes are each node's own: a bot uses only those of the
+node it lives on ([Node binding](../reference/api.md#node-binding)). Each `<dir>/<name>/runtime.toml`
 names its `harness`, the `agent` template that drives it, or both
 (default agent: the harness's built-in agent, `claude` or `codex`; default
 harness: the agent's; see [Configuration](../reference/config.md)). An agent

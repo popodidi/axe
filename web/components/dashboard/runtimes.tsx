@@ -5,6 +5,8 @@ import {
   display,
   managedRows,
   methodLabel,
+  onNode,
+  type NodeRow,
   providerLabel,
   sealedFor,
   type RuntimeLogin,
@@ -41,13 +43,13 @@ const REFRESH_MS = 5000;
 
 const write = portalWrite;
 
-function useRuntimes(base: string) {
+function useRuntimes(base: string, node: string | null) {
   const [state, setState] = useState<{ data?: RuntimesView; error?: string } | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const c = new AbortController();
     const load = () =>
-      getJson<RuntimesView>(`${base}/api/runtimes`, { signal: c.signal })
+      getJson<RuntimesView>(`${base}${onNode("/api/runtimes", node)}`, { signal: c.signal })
         .then((data) => setState({ data }))
         .catch((e) => {
           if (!c.signal.aborted) setState((s) => ({ data: s?.data, error: String(e) }));
@@ -58,8 +60,22 @@ function useRuntimes(base: string) {
       c.abort();
       clearInterval(timer);
     };
-  }, [base, tick]);
+  }, [base, node, tick]);
   return { state, reload: useCallback(() => setTick((n) => n + 1), []) };
+}
+
+/** The enrolled nodes (`GET /api/nodes`, not removed); none while `skip`. */
+export function useNodes(base: string, skip = false): NodeRow[] {
+  const [nodes, setNodes] = useState<NodeRow[]>([]);
+  useEffect(() => {
+    if (skip) return;
+    const c = new AbortController();
+    getJson<NodeRow[]>(`${base}/api/nodes`, { signal: c.signal })
+      .then((l) => setNodes(l.filter((n) => n.state !== "removed")))
+      .catch(() => {});
+    return () => c.abort();
+  }, [base, skip]);
+  return nodes;
 }
 
 /**
@@ -339,14 +355,23 @@ export function Runtimes({
   base,
   inline = false,
   controls,
+  node,
 }: {
   base: string;
+  /** The node whose runtimes these are (the New bot form's node); without
+   * it, the only node, or with several the one picked here (task 3574). */
+  node?: string | null;
   /** Only the add control and the table (the New bot form); otherwise the
    * Runtimes section of Settings (task 3031). */
   inline?: boolean;
   controls?: RefObject<RuntimesControls | null>;
 }) {
-  const { state, reload } = useRuntimes(base);
+  const nodes = useNodes(base, node !== undefined);
+  const [picked, setPicked] = useState<string | null>(null);
+  const several = node === undefined && nodes.length > 1;
+  // Runtimes are each node's own: with several nodes every read and change names one.
+  const at = node !== undefined ? node : several ? (picked ?? nodes[0].name) : null;
+  const { state, reload } = useRuntimes(base, at);
   // Outcomes go to the app-wide toast stack (errors assertively).
   const toast = useToast();
   const setNote = useCallback(
@@ -393,7 +418,7 @@ export function Runtimes({
   const pick = choices.find((c) => c.value === inlinePick) ?? choices[0];
   const addInline = (harness: string) =>
     act(`add:${harness}`, async () => {
-      const r = await write<{ runtime: string }>(base, "POST", "/api/runtimes", { harness });
+      const r = await write<{ runtime: string }>(base, "POST", onNode("/api/runtimes", at), { harness });
       setAdded(r.runtime);
       return `Added ${r.runtime}. Log it in to start using it.`;
     });
@@ -401,7 +426,7 @@ export function Runtimes({
     const others = !!m.provider && (r.logins ?? []).length > 0;
     setLogin({ runtime: r, busy: true, others, via: m });
     try {
-      const started = await write<WebLogin>(base, "POST", `/api/runtimes/${r.name}/login`, {
+      const started = await write<WebLogin>(base, "POST", onNode(`/api/runtimes/${r.name}/login`, at), {
         method: m.method,
         ...(m.provider ? { provider: m.provider } : {}),
         via: "web",
@@ -442,7 +467,7 @@ export function Runtimes({
     setAdding(true);
     setAddError(null);
     try {
-      const r = await write<{ runtime: string }>(base, "POST", "/api/runtimes", { harness: chosen.value });
+      const r = await write<{ runtime: string }>(base, "POST", onNode("/api/runtimes", at), { harness: chosen.value });
       setAdded(r.runtime);
       setStage({ stage: "login", name: r.runtime });
       reload();
@@ -470,7 +495,7 @@ export function Runtimes({
     !!loginName && (loginReport ? !!loginReport.pending : (login?.runtime.pending ?? stage?.stage === "login"));
   const cancelAdd = (name: string) =>
     act(`cancel:${name}`, async () => {
-      await write(base, "DELETE", `/api/runtimes/${name}?pending=1`);
+      await write(base, "DELETE", onNode(`/api/runtimes/${name}?pending=1`, at));
       return `Cancelled: ${display(name)} was not added.`;
     });
   // The same when the login goes away with its surface (the New Bot dialog
@@ -481,13 +506,14 @@ export function Runtimes({
   useEffect(() => {
     const deviceOnly = !!login?.started?.device && !login?.started?.form;
     const open = inline ? !!login : dialogOpen;
-    abandoned.current = open && loginPending && !deviceOnly ? loginName : null;
+    // The path names the runtime's node, read when the view unmounts.
+    abandoned.current = open && loginPending && !deviceOnly ? onNode(`/api/runtimes/${loginName}?pending=1`, at) : null;
   });
   useEffect(
     () => () => {
-      const name = abandoned.current;
-      if (name)
-        void fetch(`${base}/api/runtimes/${name}?pending=1`, {
+      const path = abandoned.current;
+      if (path)
+        void fetch(`${base}${path}`, {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
           body: "{}",
@@ -536,7 +562,7 @@ export function Runtimes({
           {...pressed(!!busy, busy === `install:${r.name}`)}
           onClick={() =>
             act(`install:${r.name}`, async () => {
-              await write(base, "POST", `/api/runtimes/${r.name}/install`);
+              await write(base, "POST", onNode(`/api/runtimes/${r.name}/install`, at));
               return `Installing the ${row.tool} CLI on the node; ${display(r.name)} updates here.`;
             })
           }
@@ -557,7 +583,7 @@ export function Runtimes({
           {...pressed(!!busy, busy === `check:${r.name}`)}
           onClick={() =>
             act(`check:${r.name}`, async () => {
-              await write(base, "POST", `/api/runtimes/${r.name}/check`);
+              await write(base, "POST", onNode(`/api/runtimes/${r.name}/check`, at));
               return `Checking ${display(r.name)}'s login now.`;
             })
           }
@@ -570,7 +596,7 @@ export function Runtimes({
           {...pressed(!!busy, busy === `retry:${r.name}`)}
           onClick={() =>
             act(`retry:${r.name}`, async () => {
-              const x = await write<{ note: string; woken: number[] }>(base, "POST", `/api/runtimes/${r.name}/retry`);
+              const x = await write<{ note: string; woken: number[] }>(base, "POST", onNode(`/api/runtimes/${r.name}/retry`, at));
               return `${x.note}${x.woken.length ? `; woke ${x.woken.length} held task(s)` : ""}.`;
             })
           }
@@ -605,7 +631,7 @@ export function Runtimes({
         const name = removing!;
         if (login?.runtime.name === name) setLogin(null);
         try {
-          const x = await write<{ note: string }>(base, "DELETE", `/api/runtimes/${name}`);
+          const x = await write<{ note: string }>(base, "DELETE", onNode(`/api/runtimes/${name}`, at));
           const why = x.note ? ` ${x.note[0].toUpperCase()}${x.note.slice(1)}.` : "";
           setNote({ text: `Removed ${name}.${why}` });
         } finally {
@@ -742,6 +768,14 @@ export function Runtimes({
           </p>
         </div>
         <div className={styles.headActions}>
+          {several && (
+            <Select
+              ariaLabel="Node"
+              value={at ?? ""}
+              options={nodes.map((n) => ({ value: n.name, label: `Node ${n.name}` }))}
+              onChange={setPicked}
+            />
+          )}
           {meta && <span className={styles.meta}>{meta}</span>}
           {canAdd && (
             <Button ref={addButton} variant="primary" onClick={(e) => openAdd(e.currentTarget)}>

@@ -157,9 +157,10 @@ archived: boolean,
  */
 archived_at: string | null, 
 /**
- * The node it runs on (`bots.node`, `node_bind.rs`): `node:<id>`, or
- * `node:default` (any node). Only the human sets it. `None` from
- * servers before v45.
+ * The node it lives on (`bots.node`, `node_bind.rs`): `node:<id>`
+ * (`node:default` only until the first node registers, `node:none`
+ * after its node was force-removed). Only the human sets it. `None`
+ * from servers before v45.
  */
 node?: string, };
 

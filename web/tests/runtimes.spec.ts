@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
-import { mockDesk, notice } from "./fixtures";
+import { choose, mockDesk, notice } from "./fixtures";
 import { openView } from "./nav";
 import { expectBusy, expectSettled, holdWrites } from "./pending";
 
@@ -446,6 +446,38 @@ test("runtimes on a node without a registry", async ({ page }) => {
   await expect(section).toContainText("set up on the machine it runs on");
   await expect(section).not.toContainText(/\[runtimes\]|\[agents/);
   await expect(addButton).toHaveCount(0);
+});
+
+// With several nodes the view is one node's (task 3574): a Node picker,
+// and every read and change names the node (`?node=`).
+test("runtimes with several nodes name the node", async ({ page }) => {
+  await mockDesk(page);
+  const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, DELETE", "Access-Control-Allow-Headers": "Content-Type" };
+  const seen: string[] = [];
+  await page.route(/^http:\/\/axe\.test\/api\/nodes$/, (route) =>
+    route.fulfill({ headers: cors, json: [{ name: "a", state: "active" }, { name: "b", state: "active" }] }),
+  );
+  await page.route(/^http:\/\/axe\.test\/api\/runtimes(\/.*)?(\?.*)?$/, (route) => {
+    const req = route.request();
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    const url = new URL(req.url());
+    seen.push(`${req.method()} ${url.pathname}${url.search}`);
+    const node = url.searchParams.get("node");
+    if (req.method() === "POST") return route.fulfill({ headers: cors, json: { runtime: "codex-9" } });
+    const name = node === "b" ? "codex-2" : "claude-1";
+    return route.fulfill({
+      headers: cors,
+      json: { managed: true, report_age_seconds: 1, harnesses: HARNESSES, runtimes: [{ name, harness: name.startsWith("codex") ? "codex" : "claude-code", state: "ok", healthy: true, logins: [] }] },
+    });
+  });
+  await page.goto("/settings?server=http://axe.test");
+  const { section, row } = settings(page);
+  await expect(row("Claude 1")).toHaveCount(1);
+  await choose(section.getByLabel("Node", { exact: true }), "b");
+  await expect(row("Codex 2")).toHaveCount(1);
+  await expect(row("Claude 1")).toHaveCount(0);
+  expect(seen).toContain("GET /api/runtimes?node=a");
+  expect(seen).toContain("GET /api/runtimes?node=b");
 });
 
 // Every runtime action waits visibly on the server: the pressed
