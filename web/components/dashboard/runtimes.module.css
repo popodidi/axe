@@ -78,30 +78,9 @@
   width: 14rem;
 }
 
-/* The section (task 3495): no card, a heading row with the live meta and
-   Add runtime at its end. */
-.section {
-  display: grid;
-  gap: var(--space-snug);
-  min-width: 0;
-}
-
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-2);
-}
-
-.title {
-  font-size: var(--text-h2);
-  line-height: var(--lh-h2);
-  font-weight: var(--weight-semibold);
-}
-
+/* The Settings panel (task 3593): Add runtime and the live meta in its
+   head, then a lede. */
 .lede {
-  margin-top: var(--space-half);
   font-size: var(--text-control);
   line-height: var(--lh-control);
   color: var(--text-secondary);

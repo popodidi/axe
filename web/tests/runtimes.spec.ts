@@ -179,7 +179,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await page.goto("/?server=http://axe.test");
     await openView(page, "Settings");
     await expect(page).toHaveURL(/\/settings(\/|\?|$)/);
-    await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Runtimes", level: 3 })).toBeVisible();
     await expect(page.getByText("SHA256:ab12cd34")).toBeVisible();
     const { section, row, rows, addButton, dialog } = settings(page);
     // One section: no second Runtimes heading or panel.

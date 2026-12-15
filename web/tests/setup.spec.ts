@@ -61,7 +61,7 @@ test("the checklist is in Settings, and the hint shows on a fresh install until 
   await expect(hint(page)).toBeVisible();
   await hint(page).getByRole("button", { name: "Settings" }).click();
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=start$/);
-  await expect(page.getByRole("heading", { name: "Get started", level: 2 })).toBeFocused();
+  await expect(page.locator("#settings-start")).toBeFocused();
   // The checklist (task 3495, option A): each step once, the bot before
   // the runtime, a progress bar and one next step with what it unlocks.
   const panel = page.getByRole("region", { name: "Get started" });
@@ -88,8 +88,8 @@ test("the checklist is in Settings, and the hint shows on a fresh install until 
   // No CLI hint (owner pref #5412): the server's `axe bot add cos` is the terminal's.
   await expect(panel).not.toContainText("axe ");
   await expect(panel).toContainText("Suggested first bot: cos");
-  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Owner", level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Runtimes", level: 3 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Owner", level: 3 })).toBeVisible();
   await page.screenshot({ path: info.outputPath("settings.png"), fullPage: true });
   // Opening Settings ended the hint for this axe, stored on the server.
   await expect
@@ -106,7 +106,7 @@ test("the checklist is in Settings, and the hint shows on a fresh install until 
   await openView(page, "Settings");
   await panel.locator("[data-step=runtime]").getByRole("button", { name: "Set up" }).click();
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
-  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
+  await expect(page.locator("#settings-runtimes")).toBeFocused();
   // The next step's action goes to where it is done.
   await next.getByRole("button", { name: "Create a bot" }).click();
   await expect(page).toHaveURL(/\/bots(\?|$)/);
@@ -177,10 +177,10 @@ test("old Runtimes links and g u land on Settings' Runtimes section", async ({ p
   st.dismissed = ["start_panel"];
   await page.goto("/runtimes?server=http://axe.test");
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
-  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
+  await expect(page.locator("#settings-runtimes")).toBeFocused();
   await page.goto("/?view=runtimes&server=http://axe.test");
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
-  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
+  await expect(page.locator("#settings-runtimes")).toBeFocused();
   // Runtimes is no longer in the nav.
   await expect(page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Runtimes" })).toHaveCount(0);
   await openView(page, "Tasks");
@@ -188,7 +188,7 @@ test("old Runtimes links and g u land on Settings' Runtimes section", async ({ p
   await page.keyboard.press("g");
   await page.keyboard.press("u");
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
-  await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
+  await expect(page.locator("#settings-runtimes")).toBeFocused();
 });
 
 for (const width of [1440, 390]) {

@@ -6,12 +6,12 @@ import { errorText, portalWrite } from "../../lib/portal-write";
 import type { Identity } from "../../lib/channels";
 import { localDateTime } from "../../lib/local-time";
 import type { Setup } from "../../lib/setup";
-import { Alert, AlertDialog, Button, EmptyState, Skeleton, useToast } from "../ui";
+import { Alert, AlertDialog, Button, EmptyState, Panel, PanelHead, Skeleton, useToast } from "../ui";
 import { PageHeader } from "./page-header";
 import { Runtimes, type RuntimesControls } from "./runtimes";
-import { Checklist } from "./start-panel";
+import { Checklist, ChecklistTitle } from "./start-panel";
 import styles from "./bot-settings.module.css";
-import page from "./settings.module.css";
+import stats from "./stats.module.css";
 
 /**
  * Settings (design §3.4.8, task 2995): the get-started checklist, the
@@ -21,9 +21,10 @@ import page from "./settings.module.css";
  * Telegram pairing sets it; Reset owner (confirmed in an AlertDialog, the
  * outcome a toast) lets the next pairing set a new one.
  * Each bot's channel is in its Settings tab. `section` (`?section=`) scrolls
- * to one section and focuses its heading. Quiet sections on the canvas, a
- * hairline between them, no cards (task 3495); Get started's runtime step
- * opens the Runtimes section's Add runtime dialog.
+ * to one section and focuses its title. Each section is a Panel like the
+ * other pages (task 3593; hairline sections without cards before, task
+ * 3495); Get started's runtime step opens the Runtimes section's Add
+ * runtime dialog.
  */
 export function Settings({
   base,
@@ -64,7 +65,7 @@ export function Settings({
     }
   };
   return (
-    <div className={page.page}>
+    <div className={stats.desk}>
       <PageHeader
         title="Settings"
         lede={
@@ -74,29 +75,27 @@ export function Settings({
           </>
         }
       />
-      <section aria-label="Get started" className={page.section}>
-        {setup.value ? (
-          <Checklist setup={setup.value} onOpen={onOpen} onAddRuntime={() => runtimes.current?.add() || onOpen("runtimes")} />
-        ) : (
-          <>
-            <h2 id="settings-start" tabIndex={-1} className={page.title}>
-              Get started
-            </h2>
-            {setup.error ? (
-              <Alert>Could not load the checklist: {setup.error}</Alert>
-            ) : (
-              <Skeleton label="Loading the checklist…" lines={3} />
-            )}
-          </>
-        )}
-      </section>
-      <div className={page.section}>
-        <Runtimes base={base} controls={runtimes} />
-      </div>
-      <section aria-label="Owner" className={page.section}>
-        <h2 id="settings-owner" tabIndex={-1} className={page.title}>
-          Owner
-        </h2>
+      {setup.value ? (
+        <Checklist setup={setup.value} onOpen={onOpen} onAddRuntime={() => runtimes.current?.add() || onOpen("runtimes")} />
+      ) : (
+        <Panel aria-label="Get started">
+          <PanelHead label={<ChecklistTitle />} />
+          {setup.error ? (
+            <Alert>Could not load the checklist: {setup.error}</Alert>
+          ) : (
+            <Skeleton label="Loading the checklist…" lines={3} />
+          )}
+        </Panel>
+      )}
+      <Runtimes base={base} controls={runtimes} />
+      <Panel aria-label="Owner">
+        <PanelHead
+          label={
+            <span id="settings-owner" tabIndex={-1}>
+              Owner
+            </span>
+          }
+        />
         {live.error && !live.value ? (
           <Alert>Could not load the owner: {live.error}</Alert>
         ) : !live.value ? (
@@ -138,7 +137,7 @@ export function Settings({
           errorText={errorText}
           onConfirm={reset}
         />
-      </section>
+      </Panel>
     </div>
   );
 }

@@ -11,7 +11,7 @@ import {
   type Setup,
   type SetupStep,
 } from "../../lib/setup";
-import { Alert, Button, StatusIcon, Tag } from "../ui";
+import { Alert, Button, Panel, PanelHead, StatusIcon, Tag } from "../ui";
 import styles from "./start-panel.module.css";
 
 /** A step state as the shared state symbol (Quiet: done and to-do neutral,
@@ -99,20 +99,19 @@ export function Checklist({
   const act = (s: SetupStep) =>
     s.id === "runtime" && s.state === "todo" ? onAddRuntime() : onOpen(stepView[s.id]);
   return (
-    <div className={styles.checklist} data-complete={all || undefined}>
-      <div className={styles.head}>
-        <h2 id="settings-start" tabIndex={-1} className={styles.title}>
-          Get started
-        </h2>
-        <span className={styles.count} data-testid="setup-count">
-          {all ? `All ${steps.length} steps ready` : `${done} of ${steps.length} done`}
+    <Panel aria-label="Get started">
+      <PanelHead label={<ChecklistTitle />}>
+        <span className={styles.headEnd}>
+          <span className={styles.count} data-testid="setup-count">
+            {all ? `All ${steps.length} steps ready` : `${done} of ${steps.length} done`}
+          </span>
+          {all && (
+            <Button variant="ghost" aria-expanded={shown} aria-controls="setup-steps" onClick={() => setShown((v) => !v)}>
+              {shown ? "Hide details" : "Show details"}
+            </Button>
+          )}
         </span>
-        {all && (
-          <Button variant="ghost" aria-expanded={shown} aria-controls="setup-steps" onClick={() => setShown((v) => !v)}>
-            {shown ? "Hide details" : "Show details"}
-          </Button>
-        )}
-      </div>
+      </PanelHead>
       <div
         className={styles.bar}
         role="progressbar"
@@ -141,7 +140,17 @@ export function Checklist({
           </ol>
         </>
       )}
-    </div>
+    </Panel>
+  );
+}
+
+/** Get started's title, the `?section=start` focus target (Settings shows
+ * it alone while the checklist loads). */
+export function ChecklistTitle() {
+  return (
+    <span id="settings-start" tabIndex={-1}>
+      Get started
+    </span>
   );
 }
 
