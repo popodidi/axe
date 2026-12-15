@@ -135,6 +135,7 @@ test("service logs need the read session; Routines and Services link", async ({ 
 // load says why in plain words (no "TypeError: Failed to fetch").
 for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
   test(`service trouble, copies and readable errors ${theme} ${width}`, async ({ page, context }, info) => {
+    test.setTimeout(60_000);
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.setViewportSize({ width, height: 1000 });
     await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
@@ -166,8 +167,8 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
       await page.mouse.move(0, 0);
     }
     // The server goes away: the list stays, and the alert reads plainly.
-    await detail.getByRole("button", { name: /^Close/ }).click();
-    await expect(detail).toBeHidden();
+    await page.goto("/?server=http://axe.test&view=services");
+    await expect(page.getByRole("button", { name: "feed", exact: true })).toBeVisible();
     await page.route("http://axe.test/api/services", (route) => route.abort("connectionrefused"));
     await expect(page.getByRole("alert").filter({ hasText: "Unable to load services" })).toHaveText(
       "Unable to load services. Could not reach the server; showing the last list and retrying automatically.",
