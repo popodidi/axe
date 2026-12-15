@@ -75,6 +75,10 @@ release about once a day (cached under the user cache dir, `~/.cache/axe` on
 Linux) and print a hint when it is newer; never in an agent session
 (`$AXE_TASK` or `$AXE_BOT` set), and a network error only skips the hint.
 `skill.rs` and `upgrade.rs` hold the rules. The skill refresh is always on.
+The `axe` inside Axe Desktop (`Axe Desktop.app/Contents/Resources/bin/axe`,
+also when run through a PATH link to it) moves with the app: `axe upgrade`
+prints `axe is managed by Axe Desktop; update via Axe Desktop → Check for
+Updates`, exits 0 and replaces nothing, and the daily hint stays quiet.
 A release can need more than the binary: from v0.11.0 to v0.12, follow
 [Upgrade to v0.12](upgrade-to-v0.12.md) (new keys, back up first).
 For an air-gapped shell, switch the release check off with the environment:

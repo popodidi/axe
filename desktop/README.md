@@ -36,6 +36,50 @@ that server alone (a profile kept in memory, never saved), with a key from
 `AXE_DESKTOP_IPC_TRACE=<file>` writes every IPC reply and push as JSON lines
 (the end-to-end check greps it for keys).
 
+## The `axe` command
+
+The packaged app carries the release `axe` for its platform at
+`Contents/Resources/bin/axe` (`electron-builder.yml` `extraResources`); Main
+uses it, and `CliInstaller` (`src/main/cli/cli-installer.ts`) puts it on the
+user's PATH as a symlink (design §3.4):
+
+- Detection is `which -a axe` over the login shell's PATH (`$SHELL -ilc`,
+  `src/main/cli/shell.ts`: an app opened from Finder has launchd's short
+  PATH), plus `/usr/local/bin/axe` and `~/.local/bin/axe`. Each `axe` is ours
+  (a link to this app), stale (a link to an Axe Desktop that moved or is
+  gone) or manual (anything else).
+- Install links `/usr/local/bin/axe`, or `~/.local/bin/axe` when that folder
+  needs admin rights; it never asks for them and never edits a shell rc file.
+- A manual `axe` is never overwritten: the first run leaves "Install `axe`
+  command in PATH" unchecked, and Settings → CLI PATH offers "Use Desktop's
+  axe" behind a confirmation (Keep Manual cancels). The switch renames a
+  manual `axe` in either target to `axe.bak` (or `axe.bak.N`) first; one
+  elsewhere on PATH stays, and Settings says when it shadows Desktop's.
+- A stale link is found on launch and repaired in one click (banner or
+  Settings); in a root-owned folder Settings gives the `sudo ln` command.
+- Copy Shell Env puts the active profile's `AXE_SERVER` (and `AXE_CONFIG`,
+  `AXE_TOKEN_FILE` when the profile has them) on the clipboard; no key.
+- `axe upgrade` run from inside an app bundle refuses to replace it and
+  points at Axe Desktop (`crates/axe/src/upgrade.rs` `desktop_managed`).
+
+The app refuses to link from a copy run off the disk image or a
+Gatekeeper-translocated path (the link would break). In development there
+is no bundle unless `AXE_DESKTOP_BUNDLED_AXE` names one.
+
+## Packaging (macOS arm64)
+
+```sh
+cargo build --release --locked -p axe-os          # or AXE_BIN=<a macOS arm64 axe>
+npm -w desktop run dist:mac                       # dist/Axe-Desktop-<ver>-arm64.dmg and -arm64-mac.zip
+desktop/scripts/check_dist_mac.sh                 # what CI's desktop-macos job checks
+```
+
+`scripts/stage_axe.mjs` refuses a missing or non-arm64 binary. The app is
+ad-hoc signed (no Developer ID yet), so Gatekeeper asks on first open
+(right-click → Open, or `xattr -dr com.apple.quarantine`). The CI job
+`desktop-macos` (`.github/workflows/ci.yml`) builds and checks it on every
+pull request in the desktop scope.
+
 ## Layout
 
 | Path | What |
@@ -43,6 +87,7 @@ that server alone (a profile kept in memory, never saved), with a key from
 | `src/main/` | Main: the window and its security (`security.ts`), the IPC boundary (`ipc.ts`), drafts on disk (`drafts.ts`), the `axe-blob:` protocol (`index.ts`) |
 | `src/main/client/` | `ClientBridge`: HTTP, the single chat WebSocket, the protocol handshake; `probe.ts`, the one-shot connection test. Imports nothing from `main/server`, `main/node` or `main/supervisor` |
 | `src/main/profile/` | `ProfileStore` (`profiles.json`, keys via `safeStorage`), `ProfileActivator` (one active profile), the part seams (`parts.ts`) and the active pointers |
+| `src/main/cli/` | `CliInstaller` (the bundled `axe` on PATH), the login shell's PATH and Copy Shell Env |
 | `src/main/server/`, `src/main/node/` | The local server and node parts (attach-only until PR 4). Neither imports the other or the client |
 | `src/preload/` | Exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else |
 | `src/renderer/` | React 19: canvas, HUD, `<ChatSurface />`, TanStack Query (server data), Zustand (HUD state) |
