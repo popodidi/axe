@@ -1,0 +1,227 @@
+// @vitest-environment jsdom
+/**
+ * The profile UI in the real renderer on a MockApi: the First-Run picker
+ * (Local vs Remote, the collapsed local-node toggle, a connection test
+ * that saves nothing on failure), the top-right Profile Switcher, the
+ * three-part Settings dialog, and the recovery paths (a rejected key opens
+ * Settings, a failed switch offers Retry). A key typed into the renderer
+ * goes to Main once and is never shown again.
+ */
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { CAP } from "../shared/protocol";
+import { MockApi } from "../test/mock-api";
+import { eventually, mountApp, settle } from "../test/render";
+
+const KEY = "axe_live_SECRET_typed_in_renderer";
+
+const keyNowhere = (api: MockApi) => {
+  for (const k of api.keysSent) {
+    expect(document.body.innerHTML).not.toContain(k);
+    for (const i of document.querySelectorAll("input")) expect(i.value).not.toBe(k);
+  }
+};
+
+describe("First-Run picker", () => {
+  it("starts a local profile, noting an existing local server", async () => {
+    const api = new MockApi().noProfiles();
+    api.localRunning = true;
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByRole("heading", { name: "Welcome to Axe Desktop" })).toBeTruthy());
+    expect(screen.queryByTestId("hud")).toBeNull();
+    await eventually(() => expect(screen.getByText("Existing local server detected — attach without restarting")).toBeTruthy());
+    expect((screen.getByRole("radio", { name: /This Mac \(Local\)/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByLabelText("API Key")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Start Local" }));
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    expect(api.calls.find((c) => c.method === "createProfile")?.args).toEqual(["local", true, true]);
+    expect(screen.getByRole("button", { name: "Profile: This Mac" })).toBeTruthy();
+  });
+
+  it("tests a remote server before saving, and never shows the key again", async () => {
+    const api = new MockApi().noProfiles();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByRole("radio", { name: /Remote Server/ })).toBeTruthy());
+    await user.click(screen.getByRole("radio", { name: /Remote Server/ }));
+    expect(screen.getByText("Stored in macOS Keychain · main process only")).toBeTruthy();
+    await user.type(screen.getByLabelText("Server URL"), "https://axe.example.com");
+    await user.type(screen.getByLabelText("API Key"), KEY);
+    expect((screen.getByLabelText("API Key") as HTMLInputElement).type).toBe("password");
+
+    // The collapsed toggle: off by default, a node key field once on.
+    const toggle = screen.getByRole("checkbox", { name: "Also run a local node on this Mac" }) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(screen.queryByLabelText("Node key (optional)")).toBeNull();
+    await user.click(toggle);
+    expect(screen.getByLabelText("Node key (optional)")).toBeTruthy();
+
+    // Each failure says what is wrong and saves nothing.
+    for (const [status, text] of [
+      ["unauthorized", "The server rejected this API key"],
+      ["offline", "Can't reach axe.example.com"],
+      ["server_too_old", "Server axe.example.com runs older protocol 1"],
+      ["client_too_old", "Server axe.example.com requires protocol ≥ 3"],
+    ] as const) {
+      api.probe = { status, host: "axe.example.com", serverVersion: "", serverProtocol: 0, capabilities: [], missing: [], detail: status === "offline" ? "Can't reach axe.example.com" : status === "server_too_old" ? "Server axe.example.com runs older protocol 1 (0.10.0)" : status === "client_too_old" ? "Server axe.example.com requires protocol ≥ 3 (Desktop speaks 2)" : undefined };
+      await user.click(screen.getByRole("button", { name: "Connect" }));
+      await eventually(() => expect(screen.getByRole("alert").textContent).toContain(text));
+      if (status === "client_too_old") expect(within(screen.getByRole("alert")).getByRole("button", { name: "Check for App Updates" })).toBeTruthy();
+    }
+    expect(api.calls.filter((c) => c.method === "createProfile")).toEqual([]);
+
+    // A compatible server lacking a capability connects quietly.
+    api.probe = { status: "connected", host: "axe.example.com", serverVersion: "0.12.0", serverProtocol: 2, capabilities: [CAP.chatWs], missing: [CAP.threads] };
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    expect(api.calls.find((c) => c.method === "createProfile")?.args).toEqual(["remote", true, true]);
+    expect(api.keysSent).toContain(KEY);
+    keyNowhere(api);
+  });
+
+  it("says when keys cannot be stored securely", async () => {
+    const api = new MockApi().noProfiles();
+    api.setProfiles({ keyStore: "unavailable" });
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByRole("radio", { name: /Remote Server/ })).toBeTruthy());
+    await user.click(screen.getByRole("radio", { name: /Remote Server/ }));
+    expect(screen.getByText("No secure key storage on this system: keys cannot be saved")).toBeTruthy();
+    expect((screen.getByLabelText("API Key") as HTMLInputElement).disabled).toBe(true);
+  });
+});
+
+function twoProfiles() {
+  const api = new MockApi();
+  api.setProfiles({
+    profiles: [
+      ...api.profiles.profiles,
+      { id: "hlab", name: "Home Lab", server: { mode: "remote", url: "https://axe.example.com", hasKey: true }, node: { enabled: false }, client: {} },
+    ],
+  });
+  return api;
+}
+
+describe("Profile Switcher", () => {
+  it("lists saved profiles, marks the active one and switches", async () => {
+    const api = twoProfiles();
+    const { user, qc } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await user.click(screen.getByRole("button", { name: "Profile: This Mac" }));
+    const menu = await screen.findByRole("menu");
+    const items = within(menu).getAllByRole("menuitem").map((i) => i.textContent);
+    expect(items).toEqual(["This MacActive", "Home LabIdle", "+ New Profile", "Settings"]);
+    await settle();
+    const cached = qc.getQueryCache().getAll().length;
+    expect(cached).toBeGreaterThan(0);
+    await user.click(within(menu).getByRole("menuitem", { name: /Home Lab/ }));
+    await eventually(() => expect(screen.getByRole("button", { name: "Profile: Home Lab" })).toBeTruthy());
+    expect(api.calls.filter((c) => c.method === "switchProfile").map((c) => c.args)).toEqual([["hlab"]]);
+    // The old server's data is gone: the HUD loads afresh for the new one.
+    await eventually(() => expect(api.calls.filter((c) => c.method === "listChats").length).toBeGreaterThan(1));
+  });
+
+  it("opens New Profile over the HUD", async () => {
+    const api = twoProfiles();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await user.click(screen.getByRole("button", { name: "Profile: This Mac" }));
+    await user.click(await screen.findByRole("menuitem", { name: "+ New Profile" }));
+    const dialog = await screen.findByRole("dialog", { name: "New Profile" });
+    await user.click(within(dialog).getByRole("button", { name: "Start Local" }));
+    await eventually(() => expect(screen.queryByRole("dialog", { name: "New Profile" })).toBeNull());
+    expect(api.profiles.profiles).toHaveLength(3);
+    expect(api.profiles.activation.activeId).toBe(api.profiles.profiles[2]!.id);
+  });
+});
+
+async function openSettings(user: ReturnType<typeof mountApp>["user"]) {
+  await user.click(screen.getByRole("button", { name: /^Profile: / }));
+  await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
+  return screen.findByRole("dialog", { name: "Settings" });
+}
+
+describe("Settings", () => {
+  it("has the three sections and edits a remote profile without showing its key", async () => {
+    const api = twoProfiles();
+    await act(async () => void (await api.switchProfile("hlab")));
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const dialog = await openSettings(user);
+    expect(within(dialog).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Server", "Local Node", "App & Client"]);
+    const key = within(dialog).getByLabelText("API Key") as HTMLInputElement;
+    expect(key.value).toBe("");
+    expect(key.placeholder).toBe("A key is stored; type a new one to replace it");
+    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+
+    api.probe = { status: "connected", host: "axe.example.com", serverVersion: "0.12.0", serverProtocol: 2, capabilities: [CAP.chatWs], missing: [CAP.threads] };
+    await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
+    await eventually(() => expect(within(dialog).getByText(/Connected to axe.example.com \(0.12.0\) · not on this server: chat_threads/)).toBeTruthy());
+    expect(api.calls.find((c) => c.method === "testConnection")?.args).toEqual([undefined, "hlab"]);
+
+    await user.type(key, KEY);
+    await user.click(within(dialog).getByRole("checkbox", { name: "Run a local node on this Mac" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await eventually(() => expect(within(dialog).getByText("Saved. Reconnecting…")).toBeTruthy());
+    expect(api.calls.find((c) => c.method === "updateProfile")?.args).toEqual(["hlab", ["apiKey", "nodeEnabled"]]);
+    expect(key.value).toBe("");
+    keyNowhere(api);
+  });
+
+  it("shows a local profile's directories and status, and applies app settings at once", async () => {
+    const api = new MockApi();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const dialog = await openSettings(user);
+    expect(within(dialog).getByText("/profiles/this-mac/server")).toBeTruthy();
+    expect(within(dialog).getByText("Running (started outside Desktop, which never stops it)")).toBeTruthy();
+    expect(within(dialog).getByText("Not run by Desktop yet: start it with axe node")).toBeTruthy();
+    await user.click(within(dialog).getAllByRole("button", { name: "Reveal" })[0]!);
+    expect(api.calls.find((c) => c.method === "revealDir")?.args).toEqual(["this-mac", "server"]);
+    await user.click(within(dialog).getByRole("radio", { name: "Light" }));
+    await eventually(() => expect(document.documentElement.dataset.theme).toBe("light"));
+    await user.click(within(dialog).getByRole("radio", { name: "Edge" }));
+    expect(api.profiles.app).toEqual({ theme: "light", updateChannel: "edge" });
+    // Esc closes the dialog, not the HUD under it.
+    const mode = screen.getByTestId("hud").dataset.mode;
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
+    expect(screen.getByTestId("hud").dataset.mode).toBe(mode);
+    await act(async () => void (await api.setAppSettings({ theme: "dark" })));
+    await eventually(() => expect(document.documentElement.dataset.theme).toBeUndefined());
+  });
+
+  it("deletes a profile after confirming", async () => {
+    const api = twoProfiles();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const dialog = await openSettings(user);
+    await user.click(within(dialog).getByRole("radio", { name: "Home Lab" }));
+    await user.click(within(dialog).getByRole("button", { name: "Delete Profile" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Delete Home Lab?" });
+    await user.click(within(confirm).getByRole("button", { name: "Delete Profile" }));
+    await eventually(() => expect(api.profiles.profiles.map((p) => p.id)).toEqual(["this-mac"]));
+  });
+});
+
+describe("Recovery", () => {
+  it("a rejected key opens Settings; a failed switch offers Retry; no active profile offers the saved ones", async () => {
+    const api = twoProfiles();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    act(() => api.setConn({ status: "unauthorized", detail: "The server rejected this API key" }));
+    await user.click(await screen.findByRole("button", { name: "Update API Key" }));
+    await screen.findByRole("dialog", { name: "Settings" });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull());
+
+    act(() => api.setProfiles({ activation: { activeId: "this-mac", phase: "failed", server: "failed", node: "off", error: "Server: the daemon exited at once" } }));
+    const banner = await screen.findByTestId("activation");
+    expect(banner.textContent).toContain("Server: the daemon exited at once");
+    await user.click(within(banner).getByRole("button", { name: "Retry" }));
+    expect(api.calls.filter((c) => c.method === "switchProfile").map((c) => c.args)).toEqual([["this-mac"]]);
+
+    act(() => api.setProfiles({ activation: { activeId: null, phase: "idle", server: "off", node: "off" } }));
+    await eventually(() => expect(screen.queryByTestId("hud")).toBeNull());
+    await user.click(within(await screen.findByTestId("activation")).getByRole("button", { name: "Home Lab" }));
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+  });
+});

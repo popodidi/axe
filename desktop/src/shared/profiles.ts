@@ -1,0 +1,244 @@
+/**
+ * Profiles as the renderer sees them, and the validators Main runs on every
+ * profile payload. A profile has three parts (axe-desktop-app.md §3.6): the
+ * `client`, a `server` (remote, or local with an allocated dir) and an
+ * optional local `node` (its own allocated dir). The renderer gets the
+ * redacted view only: whether a key is stored, never the key or its
+ * ciphertext. A key travels the other way once, from the field the user
+ * typed it in, and Main encrypts it before it touches the disk.
+ */
+import { InvalidPayload } from "./ipc";
+
+export type HudMode = "collapsed" | "compact" | "expanded";
+export type Theme = "system" | "dark" | "light";
+export type UpdateChannel = "beta" | "edge";
+export type AppSettings = { theme: Theme; updateChannel: UpdateChannel };
+export const DEFAULT_APP: AppSettings = { theme: "system", updateChannel: "beta" };
+
+export const DEFAULT_LISTEN = "127.0.0.1:8790";
+
+export type ServerView =
+  | { mode: "local"; dir: string; listen: string; auth: boolean; hasKey: boolean }
+  | { mode: "remote"; url: string; hasKey: boolean };
+export type NodeView = { enabled: false } | { enabled: true; dir: string; hasKey: boolean };
+
+export type ProfileView = {
+  id: string;
+  name: string;
+  server: ServerView;
+  node: NodeView;
+  client: { hudMode?: HudMode };
+};
+
+/** Where the keys are kept, as the setup text names it. */
+export type KeyStore = "keychain" | "keyring" | "basic" | "unavailable";
+
+/** The steps of one switch, in order (§3.6). */
+export const SWITCH_STEPS = [
+  "disconnect_client",
+  "stop_node",
+  "stop_server",
+  "swap_pointers",
+  "start_server",
+  "start_node",
+  "connect_client",
+] as const;
+export type SwitchStep = (typeof SWITCH_STEPS)[number];
+
+/** A part's process, as Desktop knows it. `external`: a local server
+ * Desktop did not start (attached, never stopped). `unmanaged`: Desktop
+ * does not run that daemon itself yet. */
+export type PartStatus = "off" | "remote" | "external" | "running" | "stopped" | "unmanaged" | "failed";
+
+export type Activation = {
+  /** The one active profile (null: none, e.g. before the first run). */
+  activeId: string | null;
+  phase: "idle" | "switching" | "ready" | "failed";
+  /** The profile a running switch is moving to. */
+  target?: string;
+  step?: SwitchStep;
+  server: PartStatus;
+  node: PartStatus;
+  /** Plain-language detail for a failed part or switch. */
+  error?: string;
+};
+
+export type ProfilesState = {
+  profiles: ProfileView[];
+  activation: Activation;
+  app: AppSettings;
+  keyStore: KeyStore;
+};
+
+export type NewProfile = {
+  name?: string;
+  server: { mode: "local"; listen?: string } | { mode: "remote"; url: string; apiKey?: string };
+  node: { enabled: boolean; nodeKey?: string };
+};
+
+export type ProfilePatch = {
+  name?: string;
+  url?: string;
+  apiKey?: string;
+  listen?: string;
+  nodeEnabled?: boolean;
+  nodeKey?: string;
+};
+
+export type ProbeStatus = "connected" | "offline" | "unauthorized" | "client_too_old" | "server_too_old";
+export type ProbeResult = {
+  status: ProbeStatus;
+  host: string;
+  serverVersion: string;
+  serverProtocol: number;
+  capabilities: string[];
+  /** Features this Desktop would use that the server lacks: degraded, not blocked. */
+  missing: string[];
+  detail?: string;
+};
+
+// ---- validators ------------------------------------------------------
+
+const record = (v: unknown, what: string): Record<string, unknown> => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new InvalidPayload(`${what}: an object`);
+  return v as Record<string, unknown>;
+};
+
+const only = (r: Record<string, unknown>, what: string, keys: string[]) => {
+  for (const k of Object.keys(r)) if (!keys.includes(k)) throw new InvalidPayload(`${what}: unknown field ${k}`);
+};
+
+export const PROFILE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+function profileId(v: unknown): string {
+  if (typeof v !== "string" || !PROFILE_ID.test(v)) throw new InvalidPayload("profile: a profile id");
+  return v;
+}
+
+function name(v: unknown): string {
+  if (typeof v !== "string") throw new InvalidPayload("name: a string");
+  const n = v.trim();
+  if (!n || n.length > 80 || /[\u0000-\u001f]/.test(n)) throw new InvalidPayload("name: 1 to 80 characters");
+  return n;
+}
+
+/** An API or node key: printable, no spaces. */
+function key(v: unknown, what: string): string {
+  if (typeof v !== "string") throw new InvalidPayload(`${what}: a string`);
+  const k = v.trim();
+  if (!k || k.length > 512 || !/^[\x21-\x7e]+$/.test(k)) throw new InvalidPayload(`${what}: 1 to 512 printable characters, no spaces`);
+  return k;
+}
+
+const LOOPBACK = /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/;
+const PRIVATE = /^(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/;
+
+/** Whether an `http:` host is one a server may plainly be reached on:
+ * loopback, a private address, or a LAN name (`axe.hlab`, `mac.local`, a
+ * single label). */
+export function lanHost(hostname: string): boolean {
+  return LOOPBACK.test(hostname) || PRIVATE.test(hostname) || !hostname.includes(".") || /\.(local|lan|hlab|internal|home\.arpa)$/.test(hostname);
+}
+
+/** A server URL: `https:` anywhere, `http:` only on loopback or a LAN;
+ * no credentials, query or fragment. Returned as its origin plus path,
+ * without a trailing slash. */
+export function serverUrl(v: unknown): string {
+  if (typeof v !== "string" || v.length > 2048) throw new InvalidPayload("url: a server URL");
+  let u: URL;
+  try {
+    u = new URL(v.trim());
+  } catch {
+    throw new InvalidPayload("url: a server URL such as https://axe.example.com");
+  }
+  if (u.username || u.password) throw new InvalidPayload("url: no credentials in the URL; use the API key field");
+  if (u.search || u.hash) throw new InvalidPayload("url: no query or fragment");
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && lanHost(u.hostname)))
+    throw new InvalidPayload("url: https:// (plain http:// only on this Mac or a LAN)");
+  return (u.origin + u.pathname).replace(/\/+$/, "");
+}
+
+/** A loopback `host:port` for a local server. */
+export function listen(v: unknown): string {
+  if (typeof v !== "string") throw new InvalidPayload("listen: host:port");
+  const m = /^(127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})$/.exec(v.trim());
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 65535) throw new InvalidPayload("listen: a loopback host:port such as 127.0.0.1:8790");
+  return `${m[1]}:${Number(m[2])}`;
+}
+
+export const validateProfile = {
+  id(v: unknown) {
+    return [profileId(v)] as const;
+  },
+  create(v: unknown) {
+    const r = record(v, "profile");
+    only(r, "profile", ["name", "server", "node"]);
+    const s = record(r.server, "server");
+    let server: NewProfile["server"];
+    if (s.mode === "local") {
+      only(s, "server", ["mode", "listen"]);
+      server = { mode: "local", listen: s.listen === undefined ? undefined : listen(s.listen) };
+    } else if (s.mode === "remote") {
+      only(s, "server", ["mode", "url", "apiKey"]);
+      // A key is optional: a loopback or LAN server may not ask for one.
+      server = { mode: "remote", url: serverUrl(s.url), apiKey: s.apiKey === undefined || s.apiKey === "" ? undefined : key(s.apiKey, "apiKey") };
+    } else throw new InvalidPayload("server.mode: local or remote");
+    const n = r.node === undefined ? { enabled: false } : record(r.node, "node");
+    only(n, "node", ["enabled", "nodeKey"]);
+    if (typeof n.enabled !== "boolean") throw new InvalidPayload("node.enabled: a boolean");
+    const node: NewProfile["node"] = { enabled: n.enabled };
+    if (n.enabled && n.nodeKey !== undefined && n.nodeKey !== "") node.nodeKey = key(n.nodeKey, "nodeKey");
+    const out: NewProfile = { server, node };
+    if (r.name !== undefined && r.name !== "") out.name = name(r.name);
+    return [out] as const;
+  },
+  update(id: unknown, v: unknown) {
+    const r = record(v, "patch");
+    only(r, "patch", ["name", "url", "apiKey", "listen", "nodeEnabled", "nodeKey"]);
+    const p: ProfilePatch = {};
+    if (r.name !== undefined) p.name = name(r.name);
+    if (r.url !== undefined) p.url = serverUrl(r.url);
+    if (r.apiKey !== undefined) p.apiKey = key(r.apiKey, "apiKey");
+    if (r.listen !== undefined) p.listen = listen(r.listen);
+    if (r.nodeEnabled !== undefined) {
+      if (typeof r.nodeEnabled !== "boolean") throw new InvalidPayload("nodeEnabled: a boolean");
+      p.nodeEnabled = r.nodeEnabled;
+    }
+    if (r.nodeKey !== undefined) p.nodeKey = key(r.nodeKey, "nodeKey");
+    return [profileId(id), p] as const;
+  },
+  /** A connection test: a URL and key the user typed, or a saved profile
+   * (its stored key stays in Main) with an optional new URL or key. */
+  probe(v: unknown) {
+    const r = record(v, "test");
+    only(r, "test", ["url", "apiKey", "profileId"]);
+    return [
+      {
+        url: r.url === undefined ? undefined : serverUrl(r.url),
+        apiKey: r.apiKey === undefined || r.apiKey === "" ? undefined : key(r.apiKey, "apiKey"),
+        profileId: r.profileId === undefined ? undefined : profileId(r.profileId),
+      },
+    ] as const;
+  },
+  listenOpt(v: unknown) {
+    return [v === undefined ? DEFAULT_LISTEN : listen(v)] as const;
+  },
+  app(v: unknown) {
+    const r = record(v, "settings");
+    only(r, "settings", ["theme", "updateChannel"]);
+    const p: Partial<AppSettings> = {};
+    if (r.theme !== undefined) {
+      if (r.theme !== "system" && r.theme !== "dark" && r.theme !== "light") throw new InvalidPayload("theme: system, dark or light");
+      p.theme = r.theme;
+    }
+    if (r.updateChannel !== undefined) {
+      if (r.updateChannel !== "beta" && r.updateChannel !== "edge") throw new InvalidPayload("updateChannel: beta or edge");
+      p.updateChannel = r.updateChannel;
+    }
+    return [p] as const;
+  },
+  part(id: unknown, part: unknown) {
+    if (part !== "server" && part !== "node") throw new InvalidPayload("part: server or node");
+    return [profileId(id), part] as const;
+  },
+};

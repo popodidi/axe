@@ -1,6 +1,7 @@
 /*
- * The chat surface's container breakpoint. Container queries cannot read
+ * The chat surface's container breakpoint and the narrow window. Container queries cannot read
  * custom properties, so it is a CSS Modules @value, substituted at build
  * time (the style lint allows query lengths only here).
  */
 @value chatWide: (min-width: 820px);
+@value narrow: (max-width: 560px);

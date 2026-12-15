@@ -47,7 +47,7 @@ export function Cmdk({ items, onPick }: { items: CmdkItem[]; onPick: (i: CmdkIte
   }, []);
   const pick = (i: CmdkItem | undefined) => i && onPick(i);
   return (
-    <div className={styles.scrim} data-axe-layer="" data-testid="cmdk">
+    <div className={styles.scrim} data-axe-layer="" data-hud-layer="" data-testid="cmdk">
       <div className={styles.modal} role="dialog" aria-modal="true" aria-label="Go to chat">
         <input
           ref={input}

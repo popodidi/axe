@@ -1,0 +1,130 @@
+@value narrow from "../styles/breakpoints.module.css";
+
+/* Settings: three labelled sections in the dialog body. */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4px);
+}
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+  padding-top: var(--space-2);
+  border-top: var(--border-subtle);
+}
+.heading {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.row {
+  display: grid;
+  grid-template-columns: var(--settings-label-width) 1fr;
+  align-items: center;
+  gap: var(--space-12px);
+}
+.label {
+  color: var(--text-secondary);
+}
+.value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.value > input {
+  flex: 1;
+}
+.keyField {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4px);
+}
+.key {
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+}
+.hint,
+.saved {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.path {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.probe {
+  color: var(--text-secondary);
+}
+.probe[data-status="connected"] {
+  color: var(--status-success);
+}
+.probe:not([data-status="connected"]) {
+  color: var(--status-warning);
+}
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+}
+.segmented {
+  display: inline-flex;
+  gap: var(--space-2px);
+  padding: var(--space-2px);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.segment {
+  padding: var(--space-4px) var(--space-12px);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.segment[data-checked] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+}
+.segment:focus-within {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+.segment input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media narrow {
+  .row {
+    grid-template-columns: 1fr;
+  }
+}
+.actions {
+  display: flex;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: var(--border-subtle);
+}
+.actions > :last-child {
+  margin-left: auto;
+}

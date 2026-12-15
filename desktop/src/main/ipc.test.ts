@@ -4,14 +4,17 @@
  * payload is checked before the bridge sees it, and only allowed URLs reach
  * `shell.openExternal`.
  */
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CH } from "../shared/ipc";
 import type { ClientBridge } from "./client/client-bridge";
 import { DraftStore } from "./drafts";
-import { registerIpc } from "./ipc";
+import { fakeBox } from "../test/fake-box";
+import { registerIpc, type ProfileDeps } from "./ipc";
+import { ProfileActivator } from "./profile/profile-activator";
+import { ProfileStore } from "./profile/profile-store";
 
 const rendererFile = "/app/out/renderer/index.html";
 const APP = { url: `file://${rendererFile}` };
@@ -34,7 +37,7 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
   const drafts = new DraftStore(join(mkdtempSync(join(tmpdir(), "axe-ipc-")), "drafts.json"));
   registerIpc(
     { handle: (c, fn) => void handlers.set(c, fn), on: (c, fn) => void listeners.set(c, fn) },
-    { bridge, drafts, profileId: "p1", app: { rendererFile }, openExternal: async (u) => void opened.push(u) },
+    { bridge, drafts, profiles: { activator: { state: { activeId: "p1" } } } as unknown as ProfileDeps, app: { rendererFile }, openExternal: async (u) => void opened.push(u) },
   );
   const call = (ch: string, frame: unknown, ...args: unknown[]) => handlers.get(ch)!({ senderFrame: frame } as never, ...args);
   return { call, listeners, bridge, opened, drafts };
@@ -109,5 +112,139 @@ describe("IPC boundary", () => {
     expect(await call(CH.getDraft, APP, 7)).toBe("hello");
     expect(drafts.get("p1\u0000owner\u00007")).toBe("hello");
     expect(await call(CH.getDraft, APP, 8)).toBe("");
+  });
+});
+
+describe("IPC boundary: profiles", () => {
+  const KEY = "axe_live_SECRET_ipc_key";
+
+  function profiles() {
+    const dir = mkdtempSync(join(tmpdir(), "axe-ipc-profiles-"));
+    const store = new ProfileStore({ file: join(dir, "profiles.json"), root: join(dir, "profiles"), box: fakeBox() });
+    const connects: { serverUrl: string; bearerToken?: string }[] = [];
+    const activator = new ProfileActivator({
+      store,
+      server: { start: async (p) => (p.server.mode === "remote" ? "remote" : "external"), stop: async () => {} },
+      node: { start: async () => "unmanaged", stop: async () => {} },
+      client: { disconnect: () => {}, connect: async (c) => void connects.push(c) },
+      pointers: () => {},
+    });
+    const probes: { serverUrl: string; bearerToken?: string }[] = [];
+    const revealed: string[] = [];
+    const handlers = new Map<string, (e: never, ...a: unknown[]) => unknown>();
+    const replies: string[] = [];
+    registerIpc(
+      { handle: (c, fn) => void handlers.set(c, fn), on: () => {} },
+      {
+        bridge: { serverUrl: "http://127.0.0.1:8790", state: { principal: "owner" } } as unknown as ClientBridge,
+        drafts: new DraftStore(join(dir, "drafts.json")),
+        profiles: {
+          store,
+          activator,
+          probe: async (cfg) => (probes.push(cfg), { status: "connected", host: "h", serverVersion: "1", serverProtocol: 2, capabilities: [], missing: [] }),
+          detectLocal: async (l) => l === "127.0.0.1:8790",
+          reveal: (d) => void revealed.push(d),
+          notify: () => {},
+        },
+        app: { rendererFile },
+        openExternal: async () => {},
+        trace: (ch, v) => void replies.push(`${ch} ${JSON.stringify(v)}`),
+      },
+    );
+    const call = (ch: string, frame: unknown, ...args: unknown[]) => handlers.get(ch)!({ senderFrame: frame } as never, ...args);
+    return { call, store, activator, connects, probes, revealed, replies, dir };
+  }
+
+  it("answers only the app's renderer and validates every profile payload", async () => {
+    const { call, store } = profiles();
+    const remote = (url: string, extra: object = {}) => ({ server: { mode: "remote", url, apiKey: KEY }, node: { enabled: false }, ...extra });
+    expect(await call(CH.createProfile, { url: "https://evil.example/" }, remote("https://a.example"), false)).toMatchObject({ ok: false, status: 403 });
+    const bad: unknown[] = [
+      remote("http://axe.example.com"), // plain http to a public name
+      remote("https://user:pw@a.example"),
+      remote("https://a.example/?token=x"),
+      remote("javascript:alert(1)"),
+      remote("https://a.example", { extra: 1 }),
+      { server: { mode: "remote", url: "https://a.example", apiKey: "has space" }, node: { enabled: false } },
+      { server: { mode: "local", listen: "0.0.0.0:8790" }, node: { enabled: true } },
+      { server: { mode: "cloud" }, node: { enabled: false } },
+      { server: { mode: "local" }, node: { enabled: "yes" } },
+      { name: "x".repeat(81), server: { mode: "local" }, node: { enabled: false } },
+    ];
+    for (const p of bad) expect(await call(CH.createProfile, APP, p, false), JSON.stringify(p)).toMatchObject({ ok: false, status: 400 });
+    expect(store.list()).toEqual([]);
+    for (const [ch, args] of [
+      [CH.switchProfile, ["../etc"]],
+      [CH.updateProfile, ["x", { apiKey: "" }]],
+      [CH.updateProfile, ["x", { token: "t" }]],
+      [CH.deleteProfile, [42]],
+      [CH.setAppSettings, [{ theme: "neon" }]],
+      [CH.revealDir, ["x", "logs"]],
+      [CH.testConnection, [{ url: "ftp://a.example" }]],
+    ] as [string, unknown[]][])
+      expect(await call(ch, APP, ...args), ch).toMatchObject({ ok: false, status: 400 });
+    // LAN and loopback servers may be plain http.
+    for (const u of ["http://axe.hlab", "http://192.168.1.20:8790", "http://127.0.0.1:9000", "http://mac.local:8790"])
+      expect(await call(CH.createProfile, APP, remote(u), false), u).toMatchObject({ ok: true });
+  });
+
+  it("stores a key once and never hands it (or its ciphertext) back", async () => {
+    const { call, store, activator, connects, probes, replies, dir } = profiles();
+    const created = (await call(CH.createProfile, APP, { server: { mode: "remote", url: "https://axe.example.com/", apiKey: KEY }, node: { enabled: true, nodeKey: "node_SECRET" } }, true)) as {
+      ok: true;
+      value: { id: string };
+    };
+    expect(created).toMatchObject({ ok: true, value: { server: { mode: "remote", url: "https://axe.example.com", hasKey: true }, node: { enabled: true, hasKey: true } } });
+    await activator.whenIdle();
+    // Main used it: the client got the bearer token, the store has it.
+    expect(connects.at(-1)).toEqual({ serverUrl: "https://axe.example.com", bearerToken: KEY });
+    const id = created.value.id;
+    // A connection test of the saved profile uses the stored key in Main.
+    expect(await call(CH.testConnection, APP, { profileId: id })).toMatchObject({ ok: true, value: { status: "connected" } });
+    expect(probes.at(-1)).toEqual({ serverUrl: "https://axe.example.com", bearerToken: KEY });
+    await call(CH.updateProfile, APP, id, { apiKey: "axe_live_SECRET_rotated" });
+    await activator.whenIdle();
+    expect(connects.at(-1)?.bearerToken).toBe("axe_live_SECRET_rotated");
+    const state = await call(CH.getProfiles, APP);
+    const file = readFileSync(join(dir, "profiles.json"), "utf8");
+    const ciphers = Object.values(JSON.parse(file).secrets as Record<string, string>);
+    const crossed = replies.join("\n") + JSON.stringify(state);
+    for (const s of [KEY, "node_SECRET", "axe_live_SECRET_rotated", ...ciphers]) expect(crossed).not.toContain(s);
+    expect(store.secret(store.get(id)!.server.tokenRef)).toBe("axe_live_SECRET_rotated");
+
+    // A stored key never goes to another origin: not to test it, not by moving the profile.
+    const n = probes.length;
+    expect(await call(CH.testConnection, APP, { profileId: id, url: "https://evil.example" })).toMatchObject({ ok: false, status: 400 });
+    expect(await call(CH.updateProfile, APP, id, { url: "https://evil.example" })).toMatchObject({ ok: false, status: 400 });
+    expect(probes.length).toBe(n);
+    expect(store.get(id)!.server).toMatchObject({ url: "https://axe.example.com" });
+    // The same server under another path keeps its key; a new server with a new key is fine.
+    expect(await call(CH.testConnection, APP, { profileId: id, url: "https://axe.example.com/axe" })).toMatchObject({ ok: true });
+    expect(probes.at(-1)?.bearerToken).toBe("axe_live_SECRET_rotated");
+    expect(await call(CH.updateProfile, APP, id, { url: "https://other.example", apiKey: "axe_live_SECRET_other" })).toMatchObject({ ok: true });
+    await activator.whenIdle();
+    expect(connects.at(-1)).toEqual({ serverUrl: "https://other.example", bearerToken: "axe_live_SECRET_other" });
+  });
+
+  it("switches, deletes, detects a local server and reveals allocated dirs", async () => {
+    const { call, activator, revealed } = profiles();
+    const local = (await call(CH.createProfile, APP, { server: { mode: "local" }, node: { enabled: true } }, true)) as { value: { id: string; server: { dir: string } } };
+    const remote = (await call(CH.createProfile, APP, { server: { mode: "remote", url: "https://a.example", apiKey: KEY }, node: { enabled: false } }, false)) as { value: { id: string } };
+    await activator.whenIdle();
+    expect(activator.state).toMatchObject({ activeId: local.value.id, phase: "ready", server: "external", node: "unmanaged" });
+    expect(await call(CH.switchProfile, APP, remote.value.id)).toMatchObject({ ok: true, value: { activeId: remote.value.id, phase: "ready", server: "remote", node: "off" } });
+    expect(await call(CH.switchProfile, APP, "nope")).toMatchObject({ ok: false, status: 404 });
+    expect(await call(CH.detectLocalServer, APP)).toEqual({ ok: true, value: { running: true } });
+    expect(await call(CH.detectLocalServer, APP, "127.0.0.1:9999")).toEqual({ ok: true, value: { running: false } });
+    expect(await call(CH.revealDir, APP, local.value.id, "server")).toEqual({ ok: true, value: null });
+    expect(await call(CH.revealDir, APP, remote.value.id, "server")).toMatchObject({ ok: false, status: 404 });
+    expect(revealed).toEqual([local.value.server.dir]);
+    expect(await call(CH.setAppSettings, APP, { theme: "light", updateChannel: "edge" })).toEqual({ ok: true, value: { theme: "light", updateChannel: "edge" } });
+    // Deleting the active profile leaves none active.
+    expect(await call(CH.deleteProfile, APP, remote.value.id)).toEqual({ ok: true, value: null });
+    expect(activator.state.activeId).toBeNull();
+    const s = (await call(CH.getProfiles, APP)) as { profiles: { id: string }[]; app: { theme: string } };
+    expect(s.profiles.map((p) => p.id)).toEqual([local.value.id]);
+    expect(s.app.theme).toBe("light");
   });
 });

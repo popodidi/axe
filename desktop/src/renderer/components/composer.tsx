@@ -202,7 +202,7 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
         </ul>
       )}
       {recording && (
-        <p className={styles.recording} data-axe-layer="" role="status">
+        <p className={styles.recording} data-axe-layer="" data-hud-layer="" role="status">
           Recording… release Space to send, Esc to cancel
         </p>
       )}

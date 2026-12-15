@@ -16,7 +16,8 @@ describe("preload", () => {
     expect(Object.keys(exposed)).toEqual(["axe"]);
     const api = exposed.axe as Record<string, (...a: unknown[]) => unknown>;
     expect(Object.keys(api).sort()).toEqual(
-      ["blobUrl", "editMessage", "getDraft", "getState", "listChats", "listMessages", "markRead", "onChatEvent", "onState", "openExternal", "openPortal", "openThread", "pairChat", "pressButton", "retry", "sendMessage", "setDraft", "uploadBlob"].sort(),
+      ["blobUrl", "editMessage", "getDraft", "getState", "listChats", "listMessages", "markRead", "onChatEvent", "onState", "openExternal", "openPortal", "openThread", "pairChat", "pressButton", "retry", "sendMessage", "setDraft", "uploadBlob",
+       "getProfiles", "onProfiles", "createProfile", "updateProfile", "deleteProfile", "switchProfile", "testConnection", "detectLocalServer", "setAppSettings", "revealDir"].sort(),
     );
     for (const v of Object.values(api)) expect(typeof v).toBe("function");
     await api.sendMessage({ chatId: 1, text: "x", attachments: [], idempotencyKey: "k" });

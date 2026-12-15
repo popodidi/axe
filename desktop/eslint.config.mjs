@@ -11,6 +11,8 @@ const message = "Style with CSS modules and design tokens (src/renderer/styles),
 export const boundaries = {
   client: ["**/main/server/**", "**/main/node/**", "**/main/supervisor/**", "../server/*", "../node/*", "../supervisor/*"],
   renderer: ["electron", "node:*", "ws", "**/main/**", "**/preload/**"],
+  server: ["**/main/node/**", "**/main/client/**", "../node/*", "../client/*"],
+  node: ["**/main/server/**", "**/main/client/**", "../server/*", "../client/*"],
 };
 export default defineConfig([
   ...next,
@@ -29,6 +31,24 @@ export default defineConfig([
       "no-restricted-imports": [
         "error",
         { patterns: [{ group: boundaries.client, message: "main/client must not import main/server, main/node or main/supervisor." }] },
+      ],
+    },
+  },
+  {
+    files: ["src/main/server/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: [{ group: boundaries.server, message: "main/server must not import main/node or main/client: main/profile coordinates them." }] },
+      ],
+    },
+  },
+  {
+    files: ["src/main/node/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: [{ group: boundaries.node, message: "main/node must not import main/server or main/client: main/profile coordinates them." }] },
       ],
     },
   },

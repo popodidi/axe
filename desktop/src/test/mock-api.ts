@@ -11,6 +11,7 @@ import type { Attachment, Chat, ChatMessage, Member } from "../shared/api-types"
 import type { BridgeEvent } from "../shared/frames";
 import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
+import type { Activation, AppSettings, NewProfile, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "../shared/profiles";
 import { CAP } from "../shared/protocol";
 
 const T0 = Date.parse("2026-12-15T09:00:00Z");
@@ -52,6 +53,15 @@ export class MockApi implements AxeApi {
   held: Held[] = [];
   private next = 100;
   private keys = new Map<string, number>();
+  /** The profiles side: one active local profile unless `noProfiles`. */
+  profiles: ProfilesState;
+  /** What a connection test answers. */
+  probe: ProbeResult = { status: "connected", host: "axe.example.com", serverVersion: "0.12.0", serverProtocol: 2, capabilities: [CAP.chatWs, CAP.threads], missing: [] };
+  /** Whether an axe server answers on loopback (first-run subtitle). */
+  localRunning = false;
+  /** Every key the renderer handed over (it must never show one again). */
+  keysSent: string[] = [];
+  private profileCbs = new Set<(s: ProfilesState) => void>();
   private stateCbs = new Set<(s: ConnState) => void>();
   private eventCbs = new Set<(e: BridgeEvent) => void>();
 
@@ -68,7 +78,38 @@ export class MockApi implements AxeApi {
       serverProtocol: 2,
       maxBlobBytes: 20 << 20,
     };
+    this.profiles = {
+      profiles: [localView("this-mac", "This Mac")],
+      activation: { activeId: "this-mac", phase: "ready", server: "external", node: "unmanaged" },
+      app: { theme: "system", updateChannel: "beta" },
+      keyStore: "keychain",
+    };
     if (seed) this.seed();
+  }
+
+  /** The first run: nothing saved, nothing active. */
+  noProfiles() {
+    this.setProfiles({ profiles: [], activation: { activeId: null, phase: "idle", server: "off", node: "off" } });
+    return this;
+  }
+
+  setProfiles(patch: Partial<ProfilesState>) {
+    this.profiles = { ...this.profiles, ...patch };
+    const s = structuredClone(this.profiles);
+    for (const cb of this.profileCbs) cb(s);
+  }
+
+  private activate(id: string | null, patch: Partial<Activation> = {}) {
+    const p = this.profiles.profiles.find((x) => x.id === id);
+    this.setProfiles({
+      activation: {
+        activeId: id,
+        phase: id ? "ready" : "idle",
+        server: !p ? "off" : p.server.mode === "remote" ? "remote" : "external",
+        node: p?.node.enabled ? "unmanaged" : "off",
+        ...patch,
+      },
+    });
   }
 
   seed() {
@@ -248,7 +289,7 @@ export class MockApi implements AxeApi {
     });
   }
   private draftKey(chat: number) {
-    return `default\u0000${this.state.principal}\u0000${chat}`;
+    return `${this.profiles.activation.activeId ?? "none"}\u0000${this.state.principal}\u0000${chat}`;
   }
   async getDraft(chatId: number) {
     return this.disk.get(this.draftKey(chatId)) ?? "";
@@ -267,6 +308,94 @@ export class MockApi implements AxeApi {
   blobUrl(sha256: string) {
     return blobUrl(sha256);
   }
+
+  // ---- profiles -------------------------------------------------------------
+
+  async getProfiles() {
+    return structuredClone(this.profiles);
+  }
+  onProfiles(cb: (s: ProfilesState) => void) {
+    this.profileCbs.add(cb);
+    return () => void this.profileCbs.delete(cb);
+  }
+  createProfile(p: NewProfile, activate: boolean) {
+    if (p.server.mode === "remote" && p.server.apiKey) this.keysSent.push(p.server.apiKey);
+    if (p.node.nodeKey) this.keysSent.push(p.node.nodeKey);
+    return this.reply("createProfile", [p.server.mode, p.node.enabled, activate], () => {
+      const name = p.name ?? (p.server.mode === "local" ? "This Mac" : new URL(p.server.url).host);
+      let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      if (this.profiles.profiles.some((x) => x.id === id)) id = `${id}-${this.profiles.profiles.length + 1}`;
+      const v: ProfileView =
+        p.server.mode === "local"
+          ? localView(id, name, p.node.enabled)
+          : {
+              id,
+              name,
+              server: { mode: "remote", url: p.server.url, hasKey: !!p.server.apiKey },
+              node: p.node.enabled ? { enabled: true, dir: `/profiles/${id}/node`, hasKey: !!p.node.nodeKey } : { enabled: false },
+              client: {},
+            };
+      this.setProfiles({ profiles: [...this.profiles.profiles, v] });
+      if (activate) this.activate(id);
+      return { ok: true as const, value: v };
+    });
+  }
+  updateProfile(id: string, patch: ProfilePatch) {
+    for (const k of [patch.apiKey, patch.nodeKey]) if (k) this.keysSent.push(k);
+    return this.reply("updateProfile", [id, Object.keys(patch).sort()], () => {
+      const v = structuredClone(this.profiles.profiles.find((x) => x.id === id));
+      if (!v) return { ok: false as const, status: 404, error: `no profile ${id}` };
+      if (patch.name) v.name = patch.name;
+      if (v.server.mode === "remote") {
+        if (patch.url) v.server.url = patch.url;
+        if (patch.apiKey) v.server.hasKey = true;
+      } else if (patch.listen) v.server.listen = patch.listen;
+      if (patch.nodeEnabled === true && !v.node.enabled) v.node = { enabled: true, dir: `/profiles/${id}/node`, hasKey: false };
+      if (patch.nodeEnabled === false) v.node = { enabled: false };
+      if (patch.nodeKey && v.node.enabled) v.node.hasKey = true;
+      this.setProfiles({ profiles: this.profiles.profiles.map((x) => (x.id === id ? v : x)) });
+      return { ok: true as const, value: v };
+    });
+  }
+  deleteProfile(id: string) {
+    return this.reply("deleteProfile", [id], () => {
+      if (this.profiles.activation.activeId === id) this.activate(null);
+      this.setProfiles({ profiles: this.profiles.profiles.filter((x) => x.id !== id) });
+      return { ok: true as const, value: null };
+    });
+  }
+  switchProfile(id: string) {
+    return this.reply("switchProfile", [id], () => {
+      this.activate(id);
+      return { ok: true as const, value: this.profiles.activation };
+    });
+  }
+  testConnection(t: { url?: string; apiKey?: string; profileId?: string }) {
+    if (t.apiKey) this.keysSent.push(t.apiKey);
+    return this.reply("testConnection", [t.url, t.profileId], () => ({ ok: true as const, value: { ...this.probe } }));
+  }
+  detectLocalServer() {
+    return this.reply("detectLocalServer", [], () => ({ ok: true as const, value: { running: this.localRunning } }));
+  }
+  setAppSettings(patch: Partial<AppSettings>) {
+    return this.reply("setAppSettings", [patch], () => {
+      this.setProfiles({ app: { ...this.profiles.app, ...patch } });
+      return { ok: true as const, value: this.profiles.app };
+    });
+  }
+  revealDir(id: string, part: "server" | "node") {
+    return this.reply("revealDir", [id, part], () => ({ ok: true as const, value: null }));
+  }
+}
+
+function localView(id: string, name: string, node = true): ProfileView {
+  return {
+    id,
+    name,
+    server: { mode: "local", dir: `/profiles/${id}/server`, listen: "127.0.0.1:8790", auth: false, hasKey: false },
+    node: node ? { enabled: true, dir: `/profiles/${id}/node`, hasKey: false } : { enabled: false },
+    client: {},
+  };
 }
 
 /** A microphone that records nothing, instantly. */

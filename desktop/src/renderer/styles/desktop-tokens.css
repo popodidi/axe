@@ -37,6 +37,11 @@
   --icon-button: 30px;
   --chip-height: 22px;
   --button-row-gap: 6px;
+  --setup-width: 520px;
+  --setup-radius: 20px;
+  --profile-pill-height: 32px;
+  --profile-pill-max: 240px;
+  --settings-label-width: 132px;
   --shadow-pill: 0 12px 32px #00000080, 0 1px 4px #0000004d;
   --shadow-hud: 0 24px 64px #00000094, 0 2px 12px #0000005c;
   --scrim: #00000085;

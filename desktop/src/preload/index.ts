@@ -5,6 +5,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { BridgeEvent } from "../shared/frames";
 import { CH, blobUrl, type AxeApi, type ConnState } from "../shared/ipc";
+import type { ProfilesState } from "../shared/profiles";
 
 const listen = <T>(channel: string, cb: (v: T) => void) => {
   const fn = (_e: unknown, v: T) => cb(v);
@@ -31,6 +32,16 @@ const api: AxeApi = {
   openPortal: (ref) => ipcRenderer.invoke(CH.openPortal, ref),
   openExternal: (url) => ipcRenderer.invoke(CH.openExternal, url),
   blobUrl,
+  getProfiles: () => ipcRenderer.invoke(CH.getProfiles),
+  onProfiles: (cb) => listen<ProfilesState>(CH.profiles, cb),
+  createProfile: (p, activate) => ipcRenderer.invoke(CH.createProfile, p, activate),
+  updateProfile: (id, patch) => ipcRenderer.invoke(CH.updateProfile, id, patch),
+  deleteProfile: (id) => ipcRenderer.invoke(CH.deleteProfile, id),
+  switchProfile: (id) => ipcRenderer.invoke(CH.switchProfile, id),
+  testConnection: (t) => ipcRenderer.invoke(CH.testConnection, t),
+  detectLocalServer: (listen) => ipcRenderer.invoke(CH.detectLocalServer, listen),
+  setAppSettings: (patch) => ipcRenderer.invoke(CH.setAppSettings, patch),
+  revealDir: (id, part) => ipcRenderer.invoke(CH.revealDir, id, part),
 };
 
 contextBridge.exposeInMainWorld("axe", api);

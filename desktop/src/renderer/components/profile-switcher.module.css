@@ -1,0 +1,68 @@
+/* The profile pill, top right, clear of the macOS traffic lights. */
+.anchor {
+  position: fixed;
+  top: var(--space-12px);
+  right: var(--hud-edge);
+  z-index: var(--z-popover);
+}
+.pill {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6px);
+  max-width: var(--profile-pill-max);
+  height: var(--profile-pill-height);
+  padding: 0 var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-pill);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-control);
+  cursor: pointer;
+}
+.pill:hover {
+  background: var(--surface-hover);
+}
+.pill:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  width: 100%;
+}
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row .name {
+  flex: 1;
+}
+.tag {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.caret {
+  color: var(--text-tertiary);
+}
+.dot {
+  flex: none;
+  width: var(--status-dot);
+  height: var(--status-dot);
+  border-radius: var(--radius-pill);
+  background: var(--idle);
+}
+.dot[data-active] {
+  background: var(--live);
+}
+.dot[data-phase="switching"] {
+  background: var(--status-info);
+}
+.dot[data-phase="failed"] {
+  background: var(--status-warning);
+}

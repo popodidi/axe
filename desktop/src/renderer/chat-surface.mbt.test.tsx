@@ -45,7 +45,7 @@ const open = (m: Model) => m.mode !== "collapsed";
 const surface = (m: Model) => open(m) && !blocked(m);
 const stateOf = (m: Model) =>
   blocked(m) ? "blocked" : m.lightbox ? "lightbox" : m.cmdk ? "cmdk" : m.recording ? "recording" : m.thread ? "thread" : m.mode;
-const key = (chat: number) => `default\u0000owner\u0000${chat}`;
+const key = (chat: number) => `this-mac\u0000owner\u0000${chat}`;
 const HTML = '<img src=x onerror="window.pwned=1"><script>window.pwned=2</script> **bold**';
 
 function seed(api: MockApi) {

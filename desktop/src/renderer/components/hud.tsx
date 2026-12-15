@@ -23,7 +23,7 @@ function pickDefault(chats: Chat[], me: string): number | null {
   return (own[0] ?? chats.find((c) => !isThread(c)))?.id ?? null;
 }
 
-export function Hud() {
+export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
   const conn = useConnection();
   const me = conn.principal;
   const store = useHudStore();
@@ -58,6 +58,8 @@ export function Hud() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // A dialog or menu outside the HUD (Settings, the profile menu) owns the keys.
+      if (document.querySelector("[data-axe-layer]:not([data-hud-layer])")) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -107,7 +109,7 @@ export function Hud() {
     ) : null;
 
   let body;
-  if (blocking(conn.status) || (!connected && !chats.data)) body = <ConnStateView state={conn} />;
+  if (blocking(conn.status) || (!connected && !chats.data)) body = <ConnStateView state={conn} onSettings={onSettings} />;
   else if (chats.isError)
     body = (
       <div className={styles.empty} role="alert">

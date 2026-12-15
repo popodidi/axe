@@ -13,7 +13,7 @@ declare global {
   }
 }
 
-// Dark by default; light follows the system until Settings (PR 2) stores a choice.
+// Before the first paint: the system theme. Settings' choice (App & Client) applies once profiles load.
 if (matchMedia("(prefers-color-scheme: light)").matches) document.documentElement.dataset.theme = "light";
 
 createRoot(document.getElementById("root")!).render(

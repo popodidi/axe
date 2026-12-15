@@ -38,11 +38,14 @@ test("wide: primary left and thread right, side by side; the switch keeps thread
   await expect
     .poll(async () => (await box(page, '[data-testid="chat-surface"]')).width)
     .toBeGreaterThanOrEqual(820);
+  // Measured once the 250 ms glide to Expanded has settled.
+  await expect
+    .poll(async () => Math.abs((await box(page, '[data-pane="primary"]')).y - (await box(page, '[data-pane="thread"]')).y))
+    .toBeLessThan(2);
   const primary = await box(page, '[data-pane="primary"]');
   const thread = await box(page, '[data-pane="thread"]');
   expect(Math.round(thread.width)).toBe(400);
   expect(primary.x + primary.width).toBeLessThanOrEqual(thread.x + 1);
-  expect(Math.abs(primary.y - thread.y)).toBeLessThan(2);
   await expect(page.getByRole("button", { name: "Close thread" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Back to cos/ })).toBeHidden();
   await expect(page.getByLabel("Reply in thread")).toHaveValue("half-written reply");
@@ -94,6 +97,7 @@ test.describe("reduced motion", () => {
   test.use({ reducedMotion: "reduce" });
   test("HUD transitions take 0 ms and the canvas is static", async ({ page }) => {
     await page.goto("/");
+    await page.getByTestId("hud-card").waitFor();
     const d = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="hud-card"]')!).transitionDuration);
     expect(d.split(",").every((x) => parseFloat(x) === 0)).toBe(true);
     await expect(page.getByTestId("dot-canvas")).toHaveAttribute("data-motion", "static");
@@ -102,6 +106,7 @@ test.describe("reduced motion", () => {
 
 test("with motion, the HUD glides for 250 ms and the canvas animates", async ({ page }) => {
   await page.goto("/");
+  await page.getByTestId("hud-card").waitFor();
   const d = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="hud-card"]')!).transitionDuration);
   expect(d.split(",").map((x) => parseFloat(x))).toContain(0.25);
   await expect(page.getByTestId("dot-canvas")).toHaveAttribute("data-motion", "animated");

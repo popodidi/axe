@@ -6,10 +6,14 @@
  * across the boundary.
  */
 import { CH, InvalidPayload, validate, type Result } from "../shared/ipc";
+import { validateProfile, type ProbeResult, type ProfilesState } from "../shared/profiles";
 import { portalPath } from "../shared/refs";
-import type { ClientBridge } from "./client/client-bridge";
+import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
 import type { DraftStore } from "./drafts";
 import { draftKey } from "./drafts";
+import type { ProfileActivator } from "./profile/profile-activator";
+import { ProfileStoreError, serverUrlOf, type ProfileStore } from "./profile/profile-store";
+import { KeyStoreUnavailable } from "./profile/secrets";
 import { allowedExternal, validSender } from "./security";
 
 type Frame = { url: string; parent?: unknown } | null | undefined;
@@ -19,15 +23,40 @@ type IpcMainLike = {
   on(channel: string, fn: (e: InvokeEvent, ...args: unknown[]) => void): void;
 };
 
+export type ProfileDeps = {
+  store: ProfileStore;
+  activator: ProfileActivator;
+  probe: (cfg: BridgeConfig) => Promise<ProbeResult>;
+  detectLocal: (listen: string) => Promise<boolean>;
+  reveal: (dir: string) => void;
+  /** Pushes the profiles state to the renderer after a change. */
+  notify: () => void;
+};
+
 export type IpcDeps = {
   bridge: ClientBridge;
   drafts: DraftStore;
-  profileId: string;
+  profiles: ProfileDeps;
   app: { rendererFile: string; devServer?: string };
   openExternal: (url: string) => Promise<void>;
+  /** Every reply as it leaves Main (the IPC trace, `AXE_DESKTOP_IPC_TRACE`). */
+  trace?: (channel: string, reply: unknown) => void;
 };
 
+/** What the renderer knows about profiles: redacted views only. */
+export function profilesState(store: ProfileStore, activator: ProfileActivator): ProfilesState {
+  return { profiles: store.views(), activation: activator.state, app: store.app, keyStore: store.keyStore() };
+}
+
 const refused = (status: number, error: string): Result<never> => ({ ok: false, status, error });
+
+const sameOrigin = (a: string, b: string) => {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+};
 
 export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   const guard =
@@ -37,24 +66,33 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       try {
         return await fn(...(args as A));
       } catch (err) {
-        if (err instanceof InvalidPayload) return refused(400, err.message);
+        if (err instanceof InvalidPayload || err instanceof ProfileStoreError) return refused(400, err.message);
+        if (err instanceof KeyStoreUnavailable) return refused(503, err.message);
         return refused(500, err instanceof Error ? err.message : "failed");
       }
     };
-  const key = (chat: number) => draftKey(d.profileId, d.bridge.state.principal, chat);
+  const traced = d.trace;
+  const handle = (channel: string, fn: (e: InvokeEvent, ...args: unknown[]) => Promise<unknown>) =>
+    ipc.handle(channel, async (e, ...args) => {
+      const reply = await fn(e, ...args);
+      traced?.(channel, reply);
+      return reply;
+    });
+  const P = d.profiles;
+  const key = (chat: number) => draftKey(P.activator.state.activeId ?? "none", d.bridge.state.principal, chat);
   const b = d.bridge;
-  ipc.handle(CH.getState, guard(() => b.state));
-  ipc.handle(CH.retry, guard(async () => (await b.retry(), { ok: true, value: null })));
-  ipc.handle(CH.listChats, guard(() => b.listChats()));
-  ipc.handle(CH.pairChat, guard((bot: unknown) => b.pairChat(...validate.pairChat(bot))));
-  ipc.handle(CH.listMessages, guard((c: unknown, q: unknown) => b.listMessages(...validate.listMessages(c, q))));
-  ipc.handle(CH.sendMessage, guard((m: unknown) => b.sendMessage(...validate.sendMessage(m))));
-  ipc.handle(CH.editMessage, guard((c: unknown, m: unknown, body: unknown) => b.editMessage(...validate.editMessage(c, m, body))));
-  ipc.handle(CH.openThread, guard((c: unknown, m: unknown) => b.openThread(...validate.chatMsg(c, m))));
-  ipc.handle(CH.pressButton, guard((c: unknown, m: unknown, data: unknown, k: unknown) => b.pressButton(...validate.pressButton(c, m, data, k))));
-  ipc.handle(CH.markRead, guard((c: unknown, s: unknown) => b.markRead(...validate.markRead(c, s))));
-  ipc.handle(CH.uploadBlob, guard((f: unknown) => b.uploadBlob(...validate.uploadBlob(f, b.state.maxBlobBytes ?? 1 << 30))));
-  ipc.handle(CH.getDraft, guard((c: unknown) => d.drafts.get(key(...validate.chatId(c)))));
+  handle(CH.getState, guard(() => b.state));
+  handle(CH.retry, guard(async () => (await b.retry(), { ok: true, value: null })));
+  handle(CH.listChats, guard(() => b.listChats()));
+  handle(CH.pairChat, guard((bot: unknown) => b.pairChat(...validate.pairChat(bot))));
+  handle(CH.listMessages, guard((c: unknown, q: unknown) => b.listMessages(...validate.listMessages(c, q))));
+  handle(CH.sendMessage, guard((m: unknown) => b.sendMessage(...validate.sendMessage(m))));
+  handle(CH.editMessage, guard((c: unknown, m: unknown, body: unknown) => b.editMessage(...validate.editMessage(c, m, body))));
+  handle(CH.openThread, guard((c: unknown, m: unknown) => b.openThread(...validate.chatMsg(c, m))));
+  handle(CH.pressButton, guard((c: unknown, m: unknown, data: unknown, k: unknown) => b.pressButton(...validate.pressButton(c, m, data, k))));
+  handle(CH.markRead, guard((c: unknown, s: unknown) => b.markRead(...validate.markRead(c, s))));
+  handle(CH.uploadBlob, guard((f: unknown) => b.uploadBlob(...validate.uploadBlob(f, b.state.maxBlobBytes ?? 1 << 30))));
+  handle(CH.getDraft, guard((c: unknown) => d.drafts.get(key(...validate.chatId(c)))));
   ipc.on(CH.setDraft, (e, c, t) => {
     if (!validSender(e.senderFrame, d.app)) return;
     try {
@@ -69,7 +107,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     await d.openExternal(url);
     return { ok: true, value: null };
   };
-  ipc.handle(
+  handle(
     CH.openPortal,
     guard((ref: unknown) => {
       const [r] = validate.ref(ref);
@@ -78,5 +116,104 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       return open(b.serverUrl + path);
     }),
   );
-  ipc.handle(CH.openExternal, guard((u: unknown) => open(...validate.url(u))));
+  handle(CH.openExternal, guard((u: unknown) => open(...validate.url(u))));
+
+  // ---- profiles ----------------------------------------------------------
+
+  const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+  const viewOf = (id: string) => {
+    const v = P.store.views().find((x) => x.id === id);
+    if (!v) throw new ProfileStoreError(`no profile ${id}`);
+    return v;
+  };
+  handle(CH.getProfiles, guard(() => profilesState(P.store, P.activator)));
+  handle(
+    CH.createProfile,
+    guard((p: unknown, activate: unknown) => {
+      const [input] = validateProfile.create(p);
+      const created = P.store.create(input);
+      P.notify();
+      if (activate === true) void P.activator.switchTo(created.id);
+      return ok(viewOf(created.id));
+    }),
+  );
+  handle(
+    CH.updateProfile,
+    guard((id: unknown, patch: unknown) => {
+      const [pid, pt] = validateProfile.update(id, patch);
+      const cur = P.store.get(pid);
+      // A stored key never follows a profile to another server.
+      if (cur?.server.mode === "remote" && pt.url !== undefined && !sameOrigin(pt.url, cur.server.url) && pt.apiKey === undefined && cur.server.tokenRef)
+        return refused(400, "apiKey: enter the API key for the new server");
+      P.store.update(pid, pt);
+      P.notify();
+      const reconnect = pt.url !== undefined || pt.apiKey !== undefined || pt.listen !== undefined || pt.nodeEnabled !== undefined || pt.nodeKey !== undefined;
+      if (reconnect && P.activator.state.activeId === pid) void P.activator.reload();
+      return ok(viewOf(pid));
+    }),
+  );
+  handle(
+    CH.deleteProfile,
+    guard(async (id: unknown) => {
+      const [pid] = validateProfile.id(id);
+      if (!P.store.get(pid)) return refused(404, `no profile ${pid}`);
+      if (P.activator.state.activeId === pid || P.activator.state.target === pid) {
+        const a = await P.activator.deactivate();
+        // Its daemons would not stop: keep the profile rather than orphan them.
+        if (a.activeId === pid) return refused(409, a.error ?? "the profile is still running");
+      }
+      P.store.remove(pid);
+      P.notify();
+      return ok(null);
+    }),
+  );
+  handle(
+    CH.switchProfile,
+    guard(async (id: unknown) => {
+      const [pid] = validateProfile.id(id);
+      if (!P.store.get(pid)) return refused(404, `no profile ${pid}`);
+      return ok(await P.activator.switchTo(pid));
+    }),
+  );
+  handle(
+    CH.testConnection,
+    guard(async (t: unknown) => {
+      const [q] = validateProfile.probe(t);
+      const saved = q.profileId === undefined ? undefined : P.store.get(q.profileId);
+      if (q.profileId !== undefined && !saved) return refused(404, `no profile ${q.profileId}`);
+      const serverUrl = q.url ?? (saved ? serverUrlOf(saved) : undefined);
+      if (!serverUrl) return refused(400, "url: a server URL");
+      // A stored key only ever goes to its own server.
+      const own = saved && sameOrigin(serverUrl, serverUrlOf(saved));
+      if (saved && !own && q.apiKey === undefined) return refused(400, "apiKey: enter the API key for the new server");
+      const bearerToken = q.apiKey ?? (own ? P.store.secret(saved.server.tokenRef) : undefined);
+      return ok(await P.probe({ serverUrl, bearerToken }));
+    }),
+  );
+  handle(
+    CH.detectLocalServer,
+    guard(async (l: unknown) => {
+      const [listen] = validateProfile.listenOpt(l);
+      return ok({ running: await P.detectLocal(listen) });
+    }),
+  );
+  handle(
+    CH.setAppSettings,
+    guard((patch: unknown) => {
+      const value = P.store.setApp(...validateProfile.app(patch));
+      P.notify();
+      return ok(value);
+    }),
+  );
+  handle(
+    CH.revealDir,
+    guard((id: unknown, part: unknown) => {
+      const [pid, which] = validateProfile.part(id, part);
+      const p = P.store.get(pid);
+      const dir = which === "server" ? (p?.server.mode === "local" ? p.server.dir : undefined) : p?.node.dir;
+      if (!dir) return refused(404, `no ${which} directory for that profile`);
+      P.reveal(dir);
+      return ok(null);
+    }),
+  );
 }

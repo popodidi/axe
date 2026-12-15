@@ -7,6 +7,7 @@
  */
 import type { Attachment, Chat, ChatMessage } from "./api-types";
 import type { BridgeEvent } from "./frames";
+import type { Activation, AppSettings, NewProfile, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
 
@@ -56,6 +57,22 @@ export type AxeApi = {
   openExternal(url: string): Promise<Result<null>>;
   /** The renderer URL of a blob, served by Main with the token attached. */
   blobUrl(sha256: string): string;
+
+  // Profiles (shared/profiles.ts): redacted views out, keys in once.
+  getProfiles(): Promise<ProfilesState>;
+  onProfiles(cb: (s: ProfilesState) => void): () => void;
+  /** Saves a profile (its keys encrypted in Main) and, with `activate`, switches to it. */
+  createProfile(p: NewProfile, activate: boolean): Promise<Result<ProfileView>>;
+  updateProfile(id: string, patch: ProfilePatch): Promise<Result<ProfileView>>;
+  deleteProfile(id: string): Promise<Result<null>>;
+  switchProfile(id: string): Promise<Result<Activation>>;
+  /** A connection test against a typed URL and key, or a saved profile's (its key stays in Main). */
+  testConnection(t: { url?: string; apiKey?: string; profileId?: string }): Promise<Result<ProbeResult>>;
+  /** Whether an axe server already answers on a loopback address. */
+  detectLocalServer(listen?: string): Promise<Result<{ running: boolean }>>;
+  setAppSettings(patch: Partial<AppSettings>): Promise<Result<AppSettings>>;
+  /** Shows a profile's allocated server or node directory in the file manager. */
+  revealDir(id: string, part: "server" | "node"): Promise<Result<null>>;
 };
 
 export const CH = {
@@ -76,6 +93,16 @@ export const CH = {
   setDraft: "axe:set-draft",
   openPortal: "axe:open-portal",
   openExternal: "axe:open-external",
+  getProfiles: "axe:get-profiles",
+  profiles: "axe:profiles",
+  createProfile: "axe:create-profile",
+  updateProfile: "axe:update-profile",
+  deleteProfile: "axe:delete-profile",
+  switchProfile: "axe:switch-profile",
+  testConnection: "axe:test-connection",
+  detectLocalServer: "axe:detect-local-server",
+  setAppSettings: "axe:set-app-settings",
+  revealDir: "axe:reveal-dir",
 } as const;
 
 export const BLOB_SCHEME = "axe-blob";

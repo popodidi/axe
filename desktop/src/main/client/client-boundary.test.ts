@@ -1,7 +1,8 @@
 /**
  * The three-part boundary (axe-desktop-app.md §3.2), checked on the source
  * as well as by eslint: `main/client` imports nothing from `main/server`,
- * `main/node` or `main/supervisor`, and the renderer imports neither Main,
+ * `main/node` or `main/supervisor`, `main/server` and `main/node` import
+ * neither each other nor the client, and the renderer imports neither Main,
  * the preload, Electron nor Node.
  */
 import { readdirSync, readFileSync } from "node:fs";
@@ -21,6 +22,15 @@ describe("layer boundaries", () => {
   it("main/client never imports main/server, main/node or main/supervisor", () => {
     for (const f of files(join(src, "main/client")))
       for (const spec of imports(f)) expect(target(f, spec), `${relative(src, f)} imports ${spec}`).not.toMatch(/^main\/(server|node|supervisor)(\/|$)/);
+  });
+
+  it("main/server and main/node never import each other or the client (main/profile coordinates them)", () => {
+    for (const [dir, other] of [
+      ["main/server", "node"],
+      ["main/node", "server"],
+    ] as const)
+      for (const f of files(join(src, dir)))
+        for (const spec of imports(f)) expect(target(f, spec), `${relative(src, f)} imports ${spec}`).not.toMatch(new RegExp(`^main/(${other}|client)(/|$)`));
   });
 
   it("the renderer reaches Main only through window.axe", () => {

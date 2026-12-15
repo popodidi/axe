@@ -10,7 +10,7 @@ export const RELEASES = "https://github.com/popodidi/axe/releases";
 export const blocking = (s: ConnState["status"]) =>
   s === "offline" || s === "unauthorized" || s === "client_too_old" || s === "server_too_old";
 
-export function ConnStateView({ state }: { state: ConnState }) {
+export function ConnStateView({ state, onSettings }: { state: ConnState; onSettings?: () => void }) {
   const api = useAxe();
   const retry = (
     <button type="button" className={styles.action} onClick={() => void api.retry()}>
@@ -26,8 +26,8 @@ export function ConnStateView({ state }: { state: ConnState }) {
     case "unauthorized":
       title = "The server rejected this API key";
       action = (
-        <button type="button" className={styles.action} onClick={() => void api.retry()}>
-          Update API Key and Retry
+        <button type="button" className={styles.action} onClick={() => (onSettings ? onSettings() : void api.retry())}>
+          Update API Key
         </button>
       );
       break;
@@ -35,7 +35,7 @@ export function ConnStateView({ state }: { state: ConnState }) {
       title = "This Desktop is too old for the server";
       action = (
         <button type="button" className={styles.action} onClick={() => void api.openExternal(RELEASES)}>
-          Check for Updates
+          Check for App Updates
         </button>
       );
       break;

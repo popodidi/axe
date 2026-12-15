@@ -1,0 +1,41 @@
+/**
+ * The active profile's own trouble, above the HUD: a switch that failed
+ * (its server would not start, or the old one would not stop), a local
+ * node that failed beside a working server, or no active profile at all
+ * (the active one was deleted). One calm line and its recovery action.
+ */
+import type { ProfilesState } from "../../shared/profiles";
+import { useAxe } from "../api";
+import styles from "./activation-banner.module.css";
+
+export function ActivationBanner({ state, onSettings }: { state: ProfilesState; onSettings: () => void }) {
+  const api = useAxe();
+  const a = state.activation;
+  if (!a.activeId && a.phase !== "switching") {
+    return (
+      <div className={styles.banner} role="status" data-testid="activation">
+        <span>No active profile. Choose one:</span>
+        {state.profiles.map((p) => (
+          <button key={p.id} type="button" className={styles.action} onClick={() => void api.switchProfile(p.id)}>
+            {p.name}
+          </button>
+        ))}
+      </div>
+    );
+  }
+  if (!a.error || a.phase === "switching") return null;
+  const retry = a.activeId;
+  return (
+    <div className={styles.banner} role="alert" data-testid="activation" data-phase={a.phase}>
+      <span>{a.error}</span>
+      {retry && (
+        <button type="button" className={styles.action} onClick={() => void api.switchProfile(retry)}>
+          Retry
+        </button>
+      )}
+      <button type="button" className={styles.action} onClick={onSettings}>
+        Settings
+      </button>
+    </div>
+  );
+}
