@@ -8,6 +8,7 @@
  * test can "restart" the app on the same disk.
  */
 import type { Attachment, Chat, ChatMessage, Member } from "../shared/api-types";
+import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
 import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
@@ -59,6 +60,8 @@ export class MockApi implements AxeApi {
   probe: ProbeResult = { status: "connected", host: "axe.example.com", serverVersion: "0.12.0", serverProtocol: 2, capabilities: [CAP.chatWs, CAP.threads], missing: [] };
   /** Whether an axe server answers on loopback (first-run subtitle). */
   localRunning = false;
+  /** The `axe` command in PATH: none yet, a bundled one to link. */
+  cli: CliStatus = cliStatus([]);
   /** Every key the renderer handed over (it must never show one again). */
   keysSent: string[] = [];
   private profileCbs = new Set<(s: ProfilesState) => void>();
@@ -386,6 +389,72 @@ export class MockApi implements AxeApi {
   revealDir(id: string, part: "server" | "node") {
     return this.reply("revealDir", [id, part], () => ({ ok: true as const, value: null }));
   }
+
+  // ---- the axe command ------------------------------------------------------
+
+  setCli(entries: CliEntry[]) {
+    this.cli = cliStatus(entries);
+    return this;
+  }
+  getCli() {
+    return this.reply("getCli", [], () => ({ ok: true as const, value: structuredClone(this.cli) }));
+  }
+  installCli(o: CliInstallOptions = {}) {
+    return this.reply("installCli", [o], (): Result<CliInstallResult> => {
+      const spots = [SYSTEM, `${this.cli.userDir}/axe`];
+      const entries = this.cli.entries;
+      const at = (p: string) => entries.find((e) => e.path === p);
+      const ours = spots.find((p) => at(p)?.kind === "bundled");
+      if (ours) return { ok: true as const, value: { outcome: "already" as const, path: ours, offPath: false, status: structuredClone(this.cli) } };
+      const active = this.cli.active;
+      const manual = o.replaceManual && active?.kind === "manual" && spots.includes(active.path) ? active.path : undefined;
+      const free = manual ?? spots.find((p) => at(p)?.kind !== "manual");
+      if (!free) return { ok: true as const, value: { outcome: "manual_present" as const, path: spots.find((p) => at(p))!, status: structuredClone(this.cli) } };
+      const was = at(free);
+      this.setCli([...entries.filter((e) => e.path !== free), { path: free, kind: "bundled", target: BUNDLED, onPath: true }]);
+      return {
+        ok: true as const,
+        value: { outcome: was?.kind === "stale" ? ("repaired" as const) : ("installed" as const), path: free, backup: manual ? `${free}.bak` : undefined, offPath: false, status: structuredClone(this.cli) },
+      };
+    });
+  }
+  repairCli() {
+    return this.reply("repairCli", [], () => {
+      const repaired = this.cli.entries.filter((e) => e.kind === "stale").map((e) => e.path);
+      this.setCli(this.cli.entries.map((e) => (e.kind === "stale" ? { ...e, kind: "bundled" as const, target: BUNDLED } : e)));
+      return { ok: true as const, value: { repaired, failed: [], status: structuredClone(this.cli) } };
+    });
+  }
+  copyShellEnv(id: string) {
+    return this.reply("copyShellEnv", [id], () => ({
+      ok: true as const,
+      value: { text: `export AXE_SERVER=http://127.0.0.1:8790\nexport AXE_CONFIG=/profiles/${id}/server/config.toml\n` },
+    }));
+  }
+  copyPathLine() {
+    return this.reply("copyPathLine", [], () => ({ ok: true as const, value: { text: this.cli.pathLine } }));
+  }
+}
+
+const BUNDLED = "/Applications/Axe Desktop.app/Contents/Resources/bin/axe";
+const SYSTEM = "/usr/local/bin/axe";
+
+/** A status as Main's CliInstaller would report `entries` (PATH order). */
+export function cliStatus(entries: CliEntry[]): CliStatus {
+  const onPath = entries.filter((e) => e.onPath);
+  const active = onPath[0] ?? null;
+  const ours = onPath.find((e) => e.kind === "bundled");
+  return {
+    bundled: BUNDLED,
+    entries,
+    active,
+    installed: entries.find((e) => e.kind === "bundled")?.path ?? null,
+    manual: entries.some((e) => e.kind === "manual"),
+    shadow: active && ours && active.kind !== "bundled" ? { by: active.path, hides: ours.path } : null,
+    userDir: "/Users/me/.local/bin",
+    userDirOnPath: true,
+    pathLine: 'export PATH="$HOME/.local/bin:$PATH"',
+  };
 }
 
 function localView(id: string, name: string, node = true): ProfileView {

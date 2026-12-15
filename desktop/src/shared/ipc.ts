@@ -6,6 +6,7 @@
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
 import type { Attachment, Chat, ChatMessage } from "./api-types";
+import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { Activation, AppSettings, NewProfile, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 
@@ -73,6 +74,18 @@ export type AxeApi = {
   setAppSettings(patch: Partial<AppSettings>): Promise<Result<AppSettings>>;
   /** Shows a profile's allocated server or node directory in the file manager. */
   revealDir(id: string, part: "server" | "node"): Promise<Result<null>>;
+
+  // The `axe` command in PATH (shared/cli.ts).
+  /** Every `axe` the shell sees, classified; read again on each call. */
+  getCli(): Promise<Result<CliStatus>>;
+  /** Links the bundled `axe` (never over a manual one unless `replaceManual`). */
+  installCli(o?: CliInstallOptions): Promise<Result<CliInstallResult>>;
+  /** Points stale links at this app's `axe`. */
+  repairCli(o?: CliInstallOptions): Promise<Result<{ repaired: string[]; failed: { path: string; error: string }[]; status: CliStatus }>>;
+  /** Copies a profile's `export AXE_SERVER=… AXE_CONFIG=… AXE_TOKEN_FILE=…` lines (never the key). */
+  copyShellEnv(id: string): Promise<Result<{ text: string }>>;
+  /** Copies the line that puts `~/.local/bin` on PATH (Desktop never edits a shell profile). */
+  copyPathLine(): Promise<Result<{ text: string }>>;
 };
 
 export const CH = {
@@ -103,6 +116,11 @@ export const CH = {
   detectLocalServer: "axe:detect-local-server",
   setAppSettings: "axe:set-app-settings",
   revealDir: "axe:reveal-dir",
+  getCli: "axe:get-cli",
+  installCli: "axe:install-cli",
+  repairCli: "axe:repair-cli",
+  copyShellEnv: "axe:copy-shell-env",
+  copyPathLine: "axe:copy-path-line",
 } as const;
 
 export const BLOB_SCHEME = "axe-blob";

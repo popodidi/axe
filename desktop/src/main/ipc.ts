@@ -5,9 +5,12 @@
  * A refused call answers `{ok: false, status: 400|403}`; nothing throws
  * across the boundary.
  */
+import { validateInstall } from "../shared/cli";
 import { CH, InvalidPayload, validate, type Result } from "../shared/ipc";
 import { validateProfile, type ProbeResult, type ProfilesState } from "../shared/profiles";
 import { portalPath } from "../shared/refs";
+import { CliError, type CliInstaller } from "./cli/cli-installer";
+import { shellEnv } from "./cli/shell-env";
 import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
 import type { DraftStore } from "./drafts";
 import { draftKey } from "./drafts";
@@ -33,10 +36,20 @@ export type ProfileDeps = {
   notify: () => void;
 };
 
+export type CliDeps = {
+  installer: CliInstaller;
+  /** Where profile directories live (`<root>/<id>/…`), for the shell env's token file. */
+  profilesRoot: string;
+  /** The system clipboard. */
+  copy: (text: string) => void;
+};
+
 export type IpcDeps = {
   bridge: ClientBridge;
   drafts: DraftStore;
   profiles: ProfileDeps;
+  /** The `axe` command in PATH; absent: the CLI calls answer 404. */
+  cli?: CliDeps;
   app: { rendererFile: string; devServer?: string };
   openExternal: (url: string) => Promise<void>;
   /** Every reply as it leaves Main (the IPC trace, `AXE_DESKTOP_IPC_TRACE`). */
@@ -68,6 +81,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       } catch (err) {
         if (err instanceof InvalidPayload || err instanceof ProfileStoreError) return refused(400, err.message);
         if (err instanceof KeyStoreUnavailable) return refused(503, err.message);
+        if (err instanceof CliError) return refused(err.status, err.message);
         return refused(500, err instanceof Error ? err.message : "failed");
       }
     };
@@ -214,6 +228,37 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       if (!dir) return refused(404, `no ${which} directory for that profile`);
       P.reveal(dir);
       return ok(null);
+    }),
+  );
+
+  // ---- the axe command in PATH -------------------------------------------
+
+  const cli = () => {
+    if (!d.cli) throw new CliError("No axe command support in this build", 404);
+    return d.cli;
+  };
+  handle(CH.getCli, guard(async () => ok(await cli().installer.inspect())));
+  handle(CH.installCli, guard(async (o: unknown) => ok(await cli().installer.install(...validateInstall(o)))));
+  handle(CH.repairCli, guard(async (o: unknown) => ok(await cli().installer.repair(...validateInstall(o)))));
+  handle(
+    CH.copyShellEnv,
+    guard((id: unknown) => {
+      const c = cli();
+      const [pid] = validateProfile.id(id);
+      const p = P.store.get(pid);
+      if (!p) return refused(404, `no profile ${pid}`);
+      const { text } = shellEnv(p, P.store.secret(p.server.tokenRef), c.profilesRoot);
+      c.copy(text);
+      return ok({ text });
+    }),
+  );
+  handle(
+    CH.copyPathLine,
+    guard(async () => {
+      const c = cli();
+      const { pathLine } = await c.installer.inspect();
+      c.copy(pathLine + "\n");
+      return ok({ text: pathLine });
     }),
   );
 }

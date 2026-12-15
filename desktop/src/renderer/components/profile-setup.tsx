@@ -9,6 +9,11 @@
  *    field is the only place the renderer ever holds it), plus a collapsed
  *    "Also run a local node on this Mac" toggle.
  *
+ * Footer: "Install `axe` command in PATH", checked unless an `axe` of the
+ * user's own is found (then Desktop leaves the shell alone; Settings can
+ * switch later). It installs before the profile is saved, and never over
+ * that manual `axe`.
+ *
  * Connect tests the server first (offline, rejected key, too old either
  * way) and saves nothing on a failure; a compatible server with fewer
  * capabilities connects quietly.
@@ -18,6 +23,7 @@ import { useEffect, useId, useState } from "react";
 import type { KeyStore, ProbeResult } from "../../shared/profiles";
 import { unwrap, useAxe } from "../api";
 import { keyStoreText } from "../profiles";
+import { installText, useCli } from "./cli-path";
 import { RELEASES } from "./conn-state";
 import styles from "./profile-setup.module.css";
 
@@ -49,6 +55,11 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; update?: boolean } | null>(null);
   const [localRunning, setLocalRunning] = useState(false);
+  const [cli] = useCli();
+  // Unset until the user touches it: then the default follows the inspection.
+  const [installPick, setInstall] = useState<boolean | null>(null);
+  const offerCli = first && cli !== null && cli.bundled !== null && cli.installed === null;
+  const installCli = offerCli && (installPick ?? !cli.manual);
 
   useEffect(() => {
     let live = true;
@@ -65,6 +76,13 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
     setBusy(true);
     setError(null);
     try {
+      if (installCli) {
+        const r = await unwrap(api.installCli());
+        if (r.outcome === "manual_present") {
+          setError({ text: `${installText(r)}: uncheck "Install axe command in PATH" to continue, or switch later in Settings` });
+          return;
+        }
+      }
       if (mode === "local") {
         await unwrap(api.createProfile({ server: { mode: "local" }, node: { enabled: true } }, true));
       } else {
@@ -161,6 +179,13 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
         </Alert>
       )}
       <footer className={styles.footer}>
+        {offerCli && (
+          <label className={styles.toggle} title={cli.manual ? "Your own axe was found on PATH: Desktop leaves it alone" : undefined}>
+            <input type="checkbox" checked={installCli} onChange={(e) => setInstall(e.target.checked)} />
+            Install <code>axe</code> command in PATH
+            {cli.manual && <span className={styles.hint}>(your own axe stays first)</span>}
+          </label>
+        )}
         <Button type="submit" variant="primary" size="md" busy={busy}>
           {mode === "local" ? "Start Local" : "Connect"}
         </Button>

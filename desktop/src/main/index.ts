@@ -2,13 +2,16 @@
  * Main: one sandboxed window over the canvas, the profiles (ProfileStore,
  * ProfileActivator: one active at a time), the `ClientBridge` to the active
  * profile's server, the draft store, the IPC boundary and the `axe-blob:`
- * protocol that streams blobs with the token attached.
+ * protocol that streams blobs with the token attached, and the
+ * `CliInstaller` for the bundled `axe` (`Contents/Resources/bin/axe`).
  */
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { BrowserWindow, app, ipcMain, net, protocol, safeStorage, session, shell } from "electron";
+import { homedir } from "node:os";
+import { BrowserWindow, app, clipboard, ipcMain, net, protocol, safeStorage, session, shell } from "electron";
 import WebSocket from "ws";
 import { BLOB_SCHEME, CH } from "../shared/ipc";
+import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
 import { probeServer } from "./client/probe";
 import { envProfile } from "./config";
@@ -113,9 +116,21 @@ app.whenReady().then(() => {
       return new Response("unreachable", { status: 502 });
     }
   });
+  // The packaged app's own axe (electron-builder.yml extraResources);
+  // a development run may name one with AXE_DESKTOP_BUNDLED_AXE.
+  const bundled = app.isPackaged ? join(process.resourcesPath, "bin", "axe") : process.env.AXE_DESKTOP_BUNDLED_AXE || null;
+  const installer = new CliInstaller({
+    bundled,
+    home: homedir(),
+    // The Electron end-to-end check links into a scratch folder instead.
+    systemDir: process.env.AXE_DESKTOP_CLI_SYSTEM_DIR || undefined,
+    pathDirs: () => loginShellPath(),
+    admin: process.platform === "darwin" ? osascriptAdmin : undefined,
+  });
   registerIpc(ipcMain, {
     bridge,
     drafts,
+    cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
     profiles: {
       store,
       activator,

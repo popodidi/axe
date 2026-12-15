@@ -128,3 +128,20 @@
 .actions > :last-child {
   margin-left: auto;
 }
+.cliActive[data-kind="stale"] {
+  color: var(--status-warning);
+}
+.cliList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  margin: 0;
+  padding: 0 0 0 calc(var(--settings-label-width) + var(--space-12px));
+  list-style: none;
+}
+.cliList > li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+}

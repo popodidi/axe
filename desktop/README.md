@@ -36,6 +36,26 @@ that server alone (a profile kept in memory, never saved), with a key from
 `AXE_DESKTOP_IPC_TRACE=<file>` writes every IPC reply and push as JSON lines
 (the end-to-end check greps it for keys).
 
+## The `axe` command
+
+The app bundles its own `axe` at `Contents/Resources/bin/axe`
+(`electron-builder.yml` `extraResources`, from `target/release/axe`).
+`CliInstaller` (`src/main/cli/cli-installer.ts`) links it into PATH from the
+First-Run footer ("Install `axe` command in PATH") or Settings → App &
+Client → CLI PATH: `/usr/local/bin/axe`, else `~/.local/bin/axe` when that is
+not writable (or as administrator on request); Desktop never edits a shell
+profile, it hands over the `export PATH=…` line instead. It inspects every
+`axe` on the login shell's PATH (`which -a axe`) first: a manual `axe` (a
+file, a Homebrew or cargo link) is never changed unless the user confirms
+"Use Desktop's axe" (it is kept as `axe.bak`), the checkbox starts unchecked
+when one exists, and an `axe` earlier on PATH than Desktop's link shows a
+shadowing warning. A link into an app bundle that is gone or another copy is
+stale: a banner on launch repairs it. "Copy Shell Env" puts the profile's
+`AXE_SERVER`, `AXE_CONFIG` and `AXE_TOKEN_FILE` exports on the clipboard
+(`src/main/cli/shell-env.ts`; the key goes to a 0600 file in the profile's
+directory, never to the clipboard). `axe upgrade` refuses to replace the
+bundled binary (`crates/axe/src/upgrade.rs` `desktop_managed`).
+
 ## Layout
 
 | Path | What |
@@ -43,6 +63,7 @@ that server alone (a profile kept in memory, never saved), with a key from
 | `src/main/` | Main: the window and its security (`security.ts`), the IPC boundary (`ipc.ts`), drafts on disk (`drafts.ts`), the `axe-blob:` protocol (`index.ts`) |
 | `src/main/client/` | `ClientBridge`: HTTP, the single chat WebSocket, the protocol handshake; `probe.ts`, the one-shot connection test. Imports nothing from `main/server`, `main/node` or `main/supervisor` |
 | `src/main/profile/` | `ProfileStore` (`profiles.json`, keys via `safeStorage`), `ProfileActivator` (one active profile), the part seams (`parts.ts`) and the active pointers |
+| `src/main/cli/` | `CliInstaller` (the `axe` link in PATH, manual CLI coexistence, stale repair, the administrator step) and the shell env |
 | `src/main/server/`, `src/main/node/` | The local server and node parts (attach-only until PR 4). Neither imports the other or the client |
 | `src/preload/` | Exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else |
 | `src/renderer/` | React 19: canvas, HUD, `<ChatSurface />`, TanStack Query (server data), Zustand (HUD state) |
@@ -57,12 +78,15 @@ npm run lint -w desktop && npm run typecheck -w desktop && npm test -w desktop
 npm -w desktop run build
 cd desktop && npx playwright install chromium && npm run test:browser   # browser lab
 xvfb-run -a npm -w desktop run test:electron   # needs target/debug/axe (or AXE_BIN), openssl and certutil (NSS); drop xvfb-run with a display
+cargo build --release --locked -p axe-os && npm -w desktop run dist:mac   # on an Apple Silicon Mac: dist/Axe-Desktop-<version>-arm64.dmg and -arm64-mac.zip
 ```
 
 `npm test` runs the model-based suites (`*.mbt.test.ts[x]`, `@axe-os/ui/testing`:
 `AXE_MBT_CASES`, `AXE_MBT_SEED`, `AXE_MBT_PATH`, `AXE_MBT_REPLAY`,
 `AXE_MBT_REPORT`) and the real-seam tests (IPC, drafts, `profiles.json`,
-security, layer boundaries). `test:electron` runs the app against a real
+security, layer boundaries). The `CliInstaller` suite runs on a real
+temporary filesystem (real symlinks, a `chmod 0555` `/usr/local/bin`, the
+administrator script under `/bin/sh`). `test:electron` runs the app against a real
 `axe mono`: from the environment (`app.spec.ts`), and through the First-Run
 picker over HTTPS with a test CA trusted only in its scratch HOME
 (`profiles.spec.ts`, which also checks no key reaches the renderer or the

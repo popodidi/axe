@@ -536,6 +536,61 @@ fn upgrade_replaces_the_binary_when_the_checksum_matches() {
     assert_eq!(leftovers(&exe), Vec::<String>::new());
 }
 
+/// Axe Desktop's bundled binary (`<app>.app/Contents/Resources/bin/axe`,
+/// run directly or through a PATH symlink) never replaces itself or hints at
+/// `axe upgrade`; the same binary outside a bundle still does.
+#[test]
+fn upgrade_refuses_a_binary_inside_an_app_bundle() {
+    let m = Mock::start();
+    let tag = "v99.0.0";
+    let name = axe::upgrade::asset_name(tag, &axe::upgrade::platform());
+    let tgz = fake_tarball("upgraded-axe");
+    let sum = format!("{}  {name}\n", sha256_hex(&tgz));
+    m.release(
+        tag,
+        &[(name.clone(), tgz), ("SHA256SUMS".into(), sum.into_bytes())],
+    );
+    let h = Home::new();
+    let bin = h.path().join("Axe Desktop.app/Contents/Resources/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let exe = bin.join("axe");
+    std::fs::copy(BIN, &exe).unwrap();
+    let link = h.path().join("local-bin/axe");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&exe, &link).unwrap();
+    let api = ("AXE_RELEASE_API", m.url.as_str());
+
+    for (run, args) in [
+        (&exe, &["upgrade"][..]),
+        (&link, &["upgrade"][..]),
+        (&exe, &["upgrade", "--channel", "edge"][..]),
+        (&link, &["upgrade", "--version", "v99.0.0"][..]),
+    ] {
+        let o = h.run(run, args, &[api]);
+        assert!(!o.status.success(), "{o:?}");
+        assert!(
+            stderr(&o).contains(
+                "axe is managed by Axe Desktop; update via Axe Desktop \u{2192} Check for Updates"
+            ),
+            "{o:?}"
+        );
+    }
+    assert_eq!(m.hits(), 0, "no release fetch");
+    assert_eq!(std::fs::read(&exe).unwrap(), std::fs::read(BIN).unwrap());
+    assert_eq!(leftovers(&exe), Vec::<String>::new());
+    // No daily hint either: the app updates the bundle.
+    let o = h.run(&link, ANY, &[api, TTY]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(!stderr(&o).contains("is available"), "{o:?}");
+    assert_eq!(m.hits(), 0);
+
+    // A manual install beside it is unaffected.
+    let manual = copy_bin(&h);
+    let o = h.run(&manual, &["upgrade"], &[api]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(stdout(&o).contains("to v99.0.0"), "{o:?}");
+}
+
 #[test]
 fn upgrade_with_a_bad_checksum_keeps_the_old_binary() {
     let m = Mock::start();

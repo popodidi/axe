@@ -8,6 +8,7 @@ import type { AxeApi } from "../shared/ipc";
 import { AxeContext } from "./api";
 import { newQueryClient } from "./chat-data";
 import { ActivationBanner } from "./components/activation-banner";
+import { CliBanner } from "./components/cli-path";
 import { DotCanvas } from "./components/dot-canvas";
 import { Hud } from "./components/hud";
 import { ProfileSetup } from "./components/profile-setup";
@@ -62,6 +63,7 @@ function Shell() {
     <>
       <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />
       <ActivationBanner state={state} onSettings={openSettings} />
+      {!state.activation.error && <CliBanner />}
       {activeId && <Hud key={activeId} onSettings={openSettings} />}
       <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} />
       <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">

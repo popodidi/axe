@@ -6,7 +6,8 @@
  *    status, or a remote server's URL, its API key (write-only: the field
  *    is empty and says whether a key is stored) and a connection test.
  * 2. Local Node: on or off, its directory (Reveal), status and node key.
- * 3. App & Client (global): theme, update channel, the Portal.
+ * 3. App & Client (global): theme, update channel, the Portal, and the
+ *    `axe` command in PATH with Copy Shell Env (cli-path.tsx).
  *
  * Profile fields save together; app settings apply at once. Saving a new
  * URL, key or node setting on the active profile reconnects it (Main runs
@@ -17,6 +18,7 @@ import { useId, useState } from "react";
 import type { PartStatus, ProbeResult, ProfilePatch, ProfilesState, ProfileView, Theme, UpdateChannel } from "../../shared/profiles";
 import { unwrap, useAxe } from "../api";
 import { keyStoreText } from "../profiles";
+import { CliSettings } from "./cli-path";
 import { probeMessage } from "./profile-setup";
 import styles from "./settings-dialog.module.css";
 
@@ -295,6 +297,7 @@ function ProfileForm({
                 Open Portal ↗
               </Button>
             </Row>
+            <CliSettings profileId={p.id} onBusy={onBusy} />
           </section>
           {note &&
             (note.error ? (

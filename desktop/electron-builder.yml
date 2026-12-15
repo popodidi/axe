@@ -1,0 +1,41 @@
+# Axe Desktop for macOS on Apple Silicon (axe-desktop-app.md §3.4, §3.7):
+# an arm64 .dmg to install and a .zip (the later signed auto-update feed),
+# both unsigned until Developer ID secrets exist (PR 5).
+#
+# The app's own `axe` (one binary: CLI, `axe server`, `axe node`) ships at
+# Contents/Resources/bin/axe. Build it first: `cargo build --release` at
+# the repository root (macOS arm64), then `npm -w desktop run dist:mac`.
+# `axe upgrade` refuses to replace it there (crates/axe/src/upgrade.rs);
+# the app updates it. Settings links it into PATH (src/main/cli/).
+appId: io.axe-os.desktop
+productName: Axe Desktop
+copyright: Copyright © axe-os contributors
+directories:
+  output: dist
+  buildResources: build
+# electron-vite bundles Main, the preload and the renderer into out/
+# (their npm dependencies included): nothing from node_modules ships.
+files:
+  - out/**/*
+  - package.json
+  - "!**/node_modules/**"
+npmRebuild: false
+asar: true
+extraResources:
+  - from: ../target/release/axe
+    to: bin/axe
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch: arm64
+    - target: zip
+      arch: arm64
+  # Unsigned (D4): no Developer ID yet; ad-hoc signed by the toolchain.
+  identity: null
+  minimumSystemVersion: "13.0"
+  # The .zip; the .dmg names itself below.
+  artifactName: Axe-Desktop-${version}-${arch}-mac.${ext}
+dmg:
+  artifactName: Axe-Desktop-${version}-${arch}.${ext}
+publish: null
