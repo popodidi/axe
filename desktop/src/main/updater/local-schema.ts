@@ -3,8 +3,8 @@
  * server's `axe.db` (axe-core db.rs `SCHEMA_VERSION`), read from the
  * SQLite header without opening the database (a running `axe server` holds
  * it). The server runs in WAL mode, so a migration may still sit in
- * `axe.db-wal`: the last valid frame for page 1 there wins over the main
- * file's header.
+ * `axe.db-wal`: the last committed frame for page 1 there wins over the
+ * main file's header.
  *
  * Formats: https://www.sqlite.org/fileformat2.html (header offset 60 is
  * the user version; WAL header 32 bytes, frame header 24 bytes, salts at
@@ -33,11 +33,17 @@ function fromWal(wal: string): number | null {
     if (pageSize < 512) return null;
     const salt = h.subarray(16, 24);
     let found: number | null = null;
+    let pending: number | null = null;
     for (let at = 32; at + 24 + pageSize <= size; at += 24 + pageSize) {
       const f = readAt(fd, at, 24);
       // A frame from an earlier WAL generation (other salts) ends the log.
       if (!f.subarray(8, 16).equals(salt)) break;
-      if (f.readUInt32BE(0) === 1) found = readAt(fd, at + 24 + 60, 4).readUInt32BE(0);
+      if (f.readUInt32BE(0) === 1) pending = readAt(fd, at + 24 + 60, 4).readUInt32BE(0);
+      // A commit frame (database size set) makes its transaction's pages count.
+      if (f.readUInt32BE(4) !== 0 && pending !== null) {
+        found = pending;
+        pending = null;
+      }
     }
     return found;
   } finally {

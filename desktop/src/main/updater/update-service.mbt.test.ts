@@ -25,7 +25,8 @@
  *   comes from; a fault keeps an offer already made, else shows an error;
  * - one timer at most; the next check is within 6 hours, after a rate
  *   limit when GitHub says it resets (at least a minute away);
- * - quitting installs a download only while it is the ready one.
+ * - a signed download reads the release's own feed (`beta-mac.yml` for a
+ *   beta release offered on Edge).
  */
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
@@ -97,17 +98,12 @@ class FakeClock implements Clock {
 class SpyUpdater implements SignedUpdater {
   downloads: string[] = [];
   quits = 0;
-  installOnQuit = false;
   touched = 0;
   fail = false;
   async download(r: { base: string; channel: UpdateChannel; version: string }) {
     this.touched++;
     this.downloads.push(`${r.channel} ${r.version} ${r.base}`);
     if (this.fail) throw new Error("signature check failed");
-  }
-  setInstallOnQuit(on: boolean) {
-    this.touched++;
-    this.installOnQuit = on;
   }
   quitAndInstall() {
     this.touched++;
@@ -121,7 +117,7 @@ const cov = new Coverage("update-service", {
   states: ["up_to_date", "available", "ready", "held", "error"],
   transitions: ["publish", "unpublish", "check", "tick", "switch", "switch_mid_check", "migrate", "download_dmg", "install", "download_fails"],
   guards: ["newer_release", "schema_guard", "env_lock", "install_ready"],
-  invariants: ["unsigned_never_installs", "no_downgrade", "channel_feed", "schema_guard", "model_state", "one_timer", "next_check", "install_on_quit"],
+  invariants: ["unsigned_never_installs", "no_downgrade", "channel_feed", "schema_guard", "model_state", "one_timer", "next_check", "download_feed"],
   faults: ["rate_limited_403", "rate_limited_429", "server_error", "network", "malformed", "yml_mismatch", "download_failed"],
 });
 
@@ -205,8 +201,9 @@ async function check(m: Model, r: Real) {
     expect(m.next).toBeLessThanOrEqual(m.now + CHECK_EVERY_MS);
     cov.invariant("next_check");
   }
-  if (m.mode === "signed") expect(u.installOnQuit).toBe(s.phase === "ready");
-  cov.invariant("install_on_quit");
+  // A download reads the release's own feed file (an edge user offered a beta reads beta-mac.yml).
+  if (m.mode === "signed" && s.phase === "ready") expect(u.downloads.at(-1)).toMatch(new RegExp(`^${s.release!.channel} ${s.release!.version.replace(/\./g, "\\.")} .*/${tagOf(m.release!)}$`));
+  cov.invariant("download_feed");
   cov.state(s.phase);
 }
 

@@ -192,9 +192,16 @@ app.whenReady().then(async () => {
   // fake feed with AXE_DESKTOP_UPDATE_API (prompt only).
   const build = readBuildInfo(app.getAppPath());
   const feedApi = process.env.AXE_DESKTOP_UPDATE_API || undefined;
-  const mode = updateMode({ packaged: app.isPackaged, platform: process.platform, signed: build.signed, feedOverride: !!feedApi });
+  let mode = updateMode({ packaged: app.isPackaged, platform: process.platform, signed: build.signed, feedOverride: !!feedApi });
   let signedUpdater: SignedUpdater | undefined;
-  if (mode === "signed") signedUpdater = await electronSignedUpdater((line) => console.log(`[updater] ${line}`));
+  if (mode === "signed") {
+    // Without its updater a signed build still prompts (Download DMG).
+    signedUpdater = await electronSignedUpdater((line) => console.log(`[updater] ${line}`)).catch((e: unknown) => {
+      console.error(`[updater] electron-updater did not load: ${String(e)}`);
+      return undefined;
+    });
+    if (!signedUpdater) mode = "unsigned";
+  }
   const updates = new UpdateService({
     mode,
     current: app.getVersion(),
@@ -330,7 +337,6 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
   quitting = true;
-  hooks?.updates?.stop();
   drafts?.flush();
   // The active profile's daemons keep running (§3.5).
   if (activator) activator.quit();

@@ -12,8 +12,9 @@
  *   `quitAndInstall()`.
  * - Signed (a Developer ID build): the update downloads in the background
  *   (`SignedUpdater`, electron-updater), then "Update ready — Restart to
- *   install" (`install()`: `quitAndInstall()`); it also installs on quit. A
- *   failed download falls back to the DMG offer.
+ *   install" (`install()`: `quitAndInstall()`); Squirrel.Mac also installs
+ *   a downloaded update on quit (never an older one: downgrades are off).
+ *   A failed download falls back to the DMG offer.
  *
  * Switching channels starts over (a check on the new channel; a result for
  * the old one is dropped). A newer release whose database schema is older
@@ -36,8 +37,6 @@ const MIN_RETRY_MS = 60_000;
 export interface SignedUpdater {
   /** Downloads the release whose files live at `base` (its `<channel>-mac.yml`, then the `.zip`). */
   download(r: { base: string; channel: UpdateChannel; version: string }): Promise<void>;
-  /** Whether quitting Desktop installs the downloaded update. */
-  setInstallOnQuit(on: boolean): void;
   quitAndInstall(): void;
 }
 
@@ -146,7 +145,6 @@ export class UpdateService {
     this.gen++;
     this.inflight = null;
     this.offer = null;
-    if (this.signed()) this.d.updater!.setInstallOnQuit(false);
     this.stop();
     this.set({ ...UPDATE_IDLE(this.d.mode, c.channel, this.d.current), channelFrom: c.from });
     if (this.d.mode !== "off") void this.check();
@@ -216,17 +214,15 @@ export class UpdateService {
       return this.state;
     }
     this.set({ phase: "downloading", release: release(found), held: null, error: null, checkedAt });
-    // An older download is not what quitting should install any more.
-    this.d.updater!.setInstallOnQuit(false);
     try {
-      await this.d.updater!.download({ base: baseOf(found), channel, version: found.version });
+      // The release's own feed file: an edge user offered a beta release reads beta-mac.yml.
+      await this.d.updater!.download({ base: baseOf(found), channel: found.channel, version: found.version });
     } catch (e) {
       if (gen !== this.gen || this.offer !== found) return this.state;
       this.set({ phase: "available", error: `The update did not download (${e instanceof Error ? e.message : String(e)}): download the DMG instead` });
       return this.state;
     }
     if (gen !== this.gen || this.offer !== found) return this.state;
-    this.d.updater!.setInstallOnQuit(true);
     this.set({ phase: "ready" });
     return this.state;
   }
