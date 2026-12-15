@@ -56,7 +56,7 @@ step by step.
   - `axe tg send` and `axe tg set` turn a literal `\n` in their text argument into a line break. (#464)
   - While the node drains for a restart or upgrade, the Telegram status line says "Queued: node restarting…". (#464)
   - Chart colors are back to the soft teal theme. (#437)
-  - A task artifact that links a store doc (`/d/<path>`, `/doc?path=`, `doc:<path>`) previews the doc instead of saying it is not in the store.
+  - A task artifact that links a store doc (`/d/<path>`, `/doc?path=`, `doc:<path>`) previews the doc instead of saying it is not in the store. (#492)
 
 ## v0.11.0
 
