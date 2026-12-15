@@ -117,12 +117,14 @@ test("routine history loading empty and error", async ({ page }) => {
   await mockDesk(page);
   await page.route("http://axe.test/api/routines", route => route.fulfill({ json: [routine] }));
   let broken = false;
+  const { promise: pending, resolve: release } = Promise.withResolvers<void>();
   await page.route("http://axe.test/api/routines/9/history", async route => {
-    await new Promise(r => setTimeout(r, 400));
+    await pending;
     await route.fulfill(broken ? { status: 503, body: "unavailable" } : { json: [] });
   });
   await page.goto("/?server=http://axe.test&view=routines&routine=9");
   await expect(page.getByLabel("Loading routine history…")).toBeVisible();
+  release();
   await expect(page.getByText("No occurrences yet")).toBeVisible();
   broken = true;
   await page.reload();

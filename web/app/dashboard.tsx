@@ -9,6 +9,7 @@ import {
 import { usePathname, useSearchParams } from "next/navigation";
 import { canonical, navigate, routeParams, routeUrl, statsTab, statsTabs, views } from "../lib/route";
 import { tabTitle } from "../lib/doc-title";
+import { LiveLoad } from "../lib/live-load";
 import Markdown from "./markdown";
 import styles from "./dashboard.module.css";
 import {
@@ -388,27 +389,39 @@ export default function Dashboard() {
   // The list rows carry no detail, so the task search asks the server which
   // details hold it (task 3549); ids and titles match at once meanwhile.
   const taskQuery = p.get("q") || "";
-  const [hits, setHits] = useState<{ q: string; ids: Set<number> } | null>(null);
+  const [hits, setHits] = useState<{ base: string; q: string; ids: Set<number> } | null>(null);
+  const scheduleSearch = useRef<(() => void) | null>(null);
   const listTasks = data?.tasks;
   useEffect(() => {
     if (!taskQuery || !tasksNeeded) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      fetch(base + "/api/tasks?all=1&fields=id&q=" + encodeURIComponent(taskQuery), {
-        signal: controller.signal,
-      })
-        .then((r) => (r.ok ? (r.json() as Promise<number[]>) : null))
-        .then((ids) => {
-          if (ids) setHits({ q: taskQuery, ids: new Set(ids) });
-        })
-        .catch(() => {});
-    }, 250);
+    const search = new LiveLoad<number[] | null>(
+      async (signal) => {
+        const response = await fetch(base + "/api/tasks?all=1&fields=id&q=" + encodeURIComponent(taskQuery), { signal });
+        return response.ok ? response.json() : null;
+      },
+      (ids) => {
+        if (ids) setHits({ base, q: taskQuery, ids: new Set(ids) });
+      },
+      () => {},
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    scheduleSearch.current = () => {
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        search.refresh();
+      }, 250);
+    };
+    scheduleSearch.current();
     return () => {
       clearTimeout(timer);
-      controller.abort();
+      search.stop();
+      scheduleSearch.current = null;
     };
-  }, [base, taskQuery, tasksNeeded, listTasks]);
-  const searchHits = hits?.q === taskQuery ? hits.ids : null;
+  }, [base, taskQuery, tasksNeeded]);
+  useEffect(() => {
+    scheduleSearch.current?.();
+  }, [listTasks]);
+  const searchHits = hits?.base === base && hits.q === taskQuery ? hits.ids : null;
   const sorting = taskSort(p.get("sort"));
   const filtered = selectTasks(data?.tasks || [], p, searchHits);
   const page = pageNumber(p);
