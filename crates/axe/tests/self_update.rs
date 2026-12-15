@@ -355,6 +355,24 @@ impl Mock {
         self.route("/releases/latest", body.to_string());
         self.route(&format!("/releases/tags/{tag}"), body.to_string());
     }
+    /// Serves the `edge` prerelease at /releases/tags/edge only (never
+    /// latest), at `commit`, with `assets` under /dl/.
+    fn edge(&self, commit: &str, assets: &[(String, Vec<u8>)]) {
+        let list: Vec<_> = assets
+            .iter()
+            .map(|(name, bytes)| {
+                self.route(&format!("/dl/{name}"), bytes.clone());
+                serde_json::json!({
+                    "name": name,
+                    "browser_download_url": format!("{}/dl/{name}", self.url),
+                })
+            })
+            .collect();
+        let body = serde_json::json!({
+            "tag_name": "edge", "prerelease": true, "target_commitish": commit, "assets": list,
+        });
+        self.route("/releases/tags/edge", body.to_string());
+    }
 }
 
 const TTY: (&str, &str) = ("AXE_ASSUME_TTY", "1");
@@ -598,4 +616,315 @@ fn upgrade_refuses_a_binary_it_cannot_replace() {
     assert!(!o.status.success(), "{o:?}");
     assert!(stderr(&o).contains("is not writable"), "{o:?}");
     assert_eq!(std::fs::read(&exe).unwrap(), std::fs::read(BIN).unwrap());
+}
+
+const EDGE_COMMIT: &str = "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1";
+
+/// `axe-edge-<platform>.tar.gz` for this platform (its `axe` prints
+/// `marker`) and another platform's (`wrong-platform`), each with its
+/// `.sha256`; `sum` overrides this platform's checksum.
+fn edge_assets(marker: &str, sum: Option<String>) -> Vec<(String, Vec<u8>)> {
+    let mine = axe::upgrade::asset_name("edge", &axe::upgrade::platform());
+    let other_platform = if axe::upgrade::platform() == "linux-x86_64" {
+        "macos-aarch64"
+    } else {
+        "linux-x86_64"
+    };
+    let other = axe::upgrade::asset_name("edge", other_platform);
+    let mut out = Vec::new();
+    for (name, tgz, sum) in [
+        (mine, fake_tarball(marker), sum),
+        (other, fake_tarball("wrong-platform"), None),
+    ] {
+        let sum = sum.unwrap_or_else(|| sha256_hex(&tgz));
+        out.push((
+            format!("{name}.sha256"),
+            format!("{sum}  {name}\n").into_bytes(),
+        ));
+        out.push((name, tgz));
+    }
+    out
+}
+
+fn set_channel(h: &Home, channel: &str) {
+    std::fs::write(
+        h.path().join("config.toml"),
+        format!("[upgrade]\nchannel = \"{channel}\"\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn edge_channel_from_config_installs_this_platforms_edge_build() {
+    let m = Mock::start();
+    // A newer stable release is there too: the edge channel ignores it.
+    m.release("v99.0.0", &[]);
+    m.edge(EDGE_COMMIT, &edge_assets("edge-axe", None));
+    let h = Home::new();
+    set_channel(&h, "edge");
+    let exe = copy_bin(&h);
+    let api = ("AXE_RELEASE_API", m.url.as_str());
+
+    let check = h.run(&exe, &["upgrade", "--check"], &[api]);
+    assert!(check.status.success(), "{check:?}");
+    let out = stdout(&check);
+    assert!(
+        out.contains("edge e1e1e1e1e1e1 (main's head, commit"),
+        "{check:?}"
+    );
+    assert!(
+        out.contains("upgrade available: axe upgrade\n"),
+        "{check:?}"
+    );
+    assert_eq!(std::fs::read(&exe).unwrap(), std::fs::read(BIN).unwrap());
+
+    let o = h.run(&exe, &["upgrade"], &[api]);
+    assert!(o.status.success(), "{o:?}");
+    let out = stdout(&o);
+    assert!(
+        out.contains(&format!(
+            "to edge e1e1e1e1e1e1 (main's head, commit {EDGE_COMMIT})"
+        )),
+        "{o:?}"
+    );
+    // The new binary (this platform's, not the other) ran the skill refresh.
+    assert!(out.contains("edge-axe"), "{o:?}");
+    assert_eq!(stdout(&output(&mut Command::new(&exe))).trim(), "edge-axe");
+    assert_eq!(leftovers(&exe), Vec::<String>::new());
+}
+
+#[test]
+fn edge_build_at_edges_commit_is_up_to_date() {
+    let m = Mock::start();
+    m.edge(EDGE_COMMIT, &edge_assets("edge-axe", None));
+    let h = Home::new();
+    set_channel(&h, "edge");
+    let exe = copy_bin(&h);
+    let env = [
+        ("AXE_RELEASE_API", m.url.as_str()),
+        ("AXE_BUILD_ARTIFACT", &format!("sha-{EDGE_COMMIT}")),
+    ];
+    let check = h.run(&exe, &["upgrade", "--check"], &env);
+    assert!(stdout(&check).contains("up to date"), "{check:?}");
+    let o = h.run(&exe, &["upgrade"], &env);
+    assert!(o.status.success(), "{o:?}");
+    assert!(
+        stdout(&o).contains("is up to date (edge e1e1e1e1e1e1"),
+        "{o:?}"
+    );
+    assert_eq!(std::fs::read(&exe).unwrap(), std::fs::read(BIN).unwrap());
+}
+
+#[test]
+fn edge_with_a_bad_checksum_keeps_the_old_binary() {
+    let m = Mock::start();
+    m.edge(EDGE_COMMIT, &edge_assets("bad", Some("0".repeat(64))));
+    let h = Home::new();
+    let exe = copy_bin(&h);
+    let o = h.run(
+        &exe,
+        &["upgrade", "--channel", "edge"],
+        &[("AXE_RELEASE_API", &m.url)],
+    );
+    assert!(!o.status.success(), "{o:?}");
+    assert!(stderr(&o).contains("checksum mismatch"), "{o:?}");
+    assert_eq!(std::fs::read(&exe).unwrap(), std::fs::read(BIN).unwrap());
+    assert_eq!(leftovers(&exe), Vec::<String>::new());
+}
+
+#[test]
+fn edge_without_a_platform_asset_gives_the_cargo_command() {
+    let m = Mock::start();
+    m.edge(
+        EDGE_COMMIT,
+        &[("axe-edge-plan9-mips.tar.gz".into(), b"x".to_vec())],
+    );
+    let h = Home::new();
+    let exe = copy_bin(&h);
+    let o = h.run(
+        &exe,
+        &["upgrade", "--channel", "edge"],
+        &[("AXE_RELEASE_API", &m.url)],
+    );
+    assert!(!o.status.success(), "{o:?}");
+    let cmd = format!(
+        "cargo install --locked --git https://github.com/popodidi/axe --rev {EDGE_COMMIT} axe-os"
+    );
+    assert!(stderr(&o).contains(&cmd), "{o:?}");
+    assert!(
+        stderr(&o).contains("axe upgrade --channel edge --cargo"),
+        "{o:?}"
+    );
+}
+
+/// `--channel` wins over `[upgrade] channel` for one run; `--version` names
+/// a release, so it goes with stable only.
+#[test]
+fn channel_flag_wins_over_the_config_for_one_run() {
+    let m = Mock::start();
+    let tag = "v99.0.0";
+    let name = axe::upgrade::asset_name(tag, &axe::upgrade::platform());
+    let tgz = fake_tarball("stable-axe");
+    let sum = format!("{}  {name}\n", sha256_hex(&tgz));
+    m.release(
+        tag,
+        &[
+            (name.clone(), tgz),
+            (format!("{name}.sha256"), sum.into_bytes()),
+        ],
+    );
+    m.edge(EDGE_COMMIT, &edge_assets("edge-axe", None));
+    let api = ("AXE_RELEASE_API", m.url.as_str());
+
+    // Config edge, flag stable: the release.
+    let h = Home::new();
+    set_channel(&h, "edge");
+    let exe = copy_bin(&h);
+    let check = h.run(&exe, &["upgrade", "--check", "--channel", "stable"], &[api]);
+    assert!(stdout(&check).contains("latest v99.0.0"), "{check:?}");
+    let o = h.run(&exe, &["upgrade", "--channel", "stable"], &[api]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(stdout(&o).contains("to v99.0.0"), "{o:?}");
+    assert_eq!(
+        stdout(&output(&mut Command::new(&exe))).trim(),
+        "stable-axe"
+    );
+    // The config is untouched: the flag is for that run only.
+    assert!(std::fs::read_to_string(h.path().join("config.toml"))
+        .unwrap()
+        .contains("edge"));
+
+    // No config (stable), flag edge: the edge build.
+    let h = Home::new();
+    let exe = copy_bin(&h);
+    let o = h.run(&exe, &["upgrade", "--channel", "edge"], &[api]);
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(stdout(&output(&mut Command::new(&exe))).trim(), "edge-axe");
+
+    // Config edge, --version: that release.
+    let h = Home::new();
+    set_channel(&h, "edge");
+    let exe = copy_bin(&h);
+    let o = h.run(&exe, &["upgrade", "--version", "v99.0.0"], &[api]);
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(
+        stdout(&output(&mut Command::new(&exe))).trim(),
+        "stable-axe"
+    );
+    let o = h.axe(
+        &["upgrade", "--channel", "edge", "--version", "v99.0.0"],
+        &[api],
+    );
+    assert!(!o.status.success(), "{o:?}");
+    assert!(stderr(&o).contains("drop --version"), "{o:?}");
+
+    // A channel other than stable or edge is refused, from either.
+    let h = Home::new();
+    set_channel(&h, "nightly");
+    let o = h.axe(&["upgrade", "--check"], &[api]);
+    assert!(!o.status.success(), "{o:?}");
+    assert!(stderr(&o).contains("unknown channel \"nightly\""), "{o:?}");
+    let o = h.axe(&["upgrade", "--channel", "nightly"], &[api]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+}
+
+/// Back from edge: `--channel stable` installs the latest release even when
+/// the running edge build is newer (or the same version at a later commit);
+/// a plain `axe upgrade` leaves it and says how.
+#[test]
+fn channel_stable_replaces_an_edge_build_with_an_older_release() {
+    let m = Mock::start();
+    let tag = "v0.0.1";
+    let name = axe::upgrade::asset_name(tag, &axe::upgrade::platform());
+    let tgz = fake_tarball("old-release");
+    let sum = format!("{}  {name}\n", sha256_hex(&tgz));
+    m.release(
+        tag,
+        &[
+            (name.clone(), tgz),
+            (format!("{name}.sha256"), sum.into_bytes()),
+        ],
+    );
+    let h = Home::new();
+    let exe = copy_bin(&h);
+    let env = [
+        ("AXE_RELEASE_API", m.url.as_str()),
+        ("AXE_BUILD_ARTIFACT", &format!("sha-{EDGE_COMMIT}")),
+    ];
+    let o = h.run(&exe, &["upgrade"], &env);
+    assert!(o.status.success(), "{o:?}");
+    assert!(stdout(&o).contains("up to date"), "{o:?}");
+    assert!(
+        stdout(&o)
+            .contains("a build of main; `axe upgrade --channel stable` replaces it with v0.0.1"),
+        "{o:?}"
+    );
+    assert_eq!(std::fs::read(&exe).unwrap(), std::fs::read(BIN).unwrap());
+
+    let check = h.run(&exe, &["upgrade", "--check", "--channel", "stable"], &env);
+    assert!(
+        stdout(&check).contains("e1e1e1e1e1e1), a build of main, latest v0.0.1"),
+        "{check:?}"
+    );
+    assert!(
+        stdout(&check).contains("upgrade available: axe upgrade --channel stable"),
+        "{check:?}"
+    );
+    let o = h.run(&exe, &["upgrade", "--channel", "stable"], &env);
+    assert!(o.status.success(), "{o:?}");
+    assert!(stdout(&o).contains("to v0.0.1"), "{o:?}");
+    assert_eq!(
+        stdout(&output(&mut Command::new(&exe))).trim(),
+        "old-release"
+    );
+
+    // A release build of that very release stays.
+    let h = Home::new();
+    let exe = copy_bin(&h);
+    let env = [
+        ("AXE_RELEASE_API", m.url.as_str()),
+        ("AXE_BUILD_ARTIFACT", "v0.0.1"),
+    ];
+    let o = h.run(&exe, &["upgrade", "--channel", "stable"], &env);
+    assert!(o.status.success(), "{o:?}");
+    assert!(stdout(&o).contains("up to date"), "{o:?}");
+    assert_eq!(std::fs::read(&exe).unwrap(), std::fs::read(BIN).unwrap());
+}
+
+/// On edge the daily check compares edge's commit with this build's, and
+/// a cache of the other channel is not used.
+#[test]
+fn edge_release_check_hints_at_another_commit_and_keeps_channels_apart() {
+    let m = Mock::start();
+    m.release("v0.0.1", &[]);
+    m.edge(EDGE_COMMIT, &[]);
+    let h = Home::new();
+    let api = ("AXE_RELEASE_API", m.url.as_str());
+    // Stable first: an older release, no hint; cached.
+    let o = h.axe(ANY, &[api, TTY]);
+    assert_eq!(stderr(&o), "", "{o:?}");
+    assert_eq!(m.hits(), 1);
+
+    set_channel(&h, "edge");
+    let o = h.axe(ANY, &[api, TTY]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(
+        stderr(&o).contains("axe: edge build e1e1e1e1e1e1 is available (running"),
+        "{o:?}"
+    );
+    assert_eq!(m.hits(), 2);
+    // Cached for the day.
+    let o = h.axe(ANY, &[api, TTY]);
+    assert!(stderr(&o).contains("edge build e1e1e1e1e1e1"), "{o:?}");
+    assert_eq!(m.hits(), 2);
+    // At edge's commit: silent.
+    let at_edge = ("AXE_BUILD_ARTIFACT", format!("sha-{EDGE_COMMIT}"));
+    let o = h.axe(ANY, &[api, TTY, (at_edge.0, &at_edge.1)]);
+    assert_eq!(stderr(&o), "", "{o:?}");
+
+    // Back to stable: the edge cache is not a release, so it checks again.
+    set_channel(&h, "stable");
+    let o = h.axe(ANY, &[api, TTY]);
+    assert_eq!(stderr(&o), "", "{o:?}");
+    assert_eq!(m.hits(), 3);
 }

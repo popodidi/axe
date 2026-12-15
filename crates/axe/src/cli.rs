@@ -383,12 +383,18 @@ enum Cmd {
     ///
     /// Verifies the release's sha256 and swaps the binary in one rename. A
     /// platform without a release binary gets the `cargo install` command.
-    /// Commands hint at a newer release once a day on a terminal;
+    /// `[upgrade] channel = "edge"` in the config file (or `--channel edge`)
+    /// follows the `edge` prerelease, the build of main's head, instead.
+    /// Commands hint at a newer build once a day on a terminal;
     /// `AXE_UPDATE_CHECK=0` turns that off
     Upgrade {
         /// A release tag, such as v0.6.0 (default: the latest release)
         #[arg(long, value_name = "TAG")]
         version: Option<String>,
+        /// This run's channel instead of `[upgrade] channel`: stable (the
+        /// latest release, even when this build is newer) or edge
+        #[arg(long, value_name = "CHANNEL", value_parser = ["stable", "edge"])]
+        channel: Option<String>,
         /// Only report whether an upgrade is available
         #[arg(long)]
         check: bool,
@@ -7597,11 +7603,13 @@ pub fn run() -> Result<()> {
         Cmd::Skill { command } => return run_skill(command),
         Cmd::Upgrade {
             version,
+            channel,
             check,
             cargo,
         } => {
             return crate::upgrade::upgrade(&crate::upgrade::Options {
                 version: version.clone(),
+                channel: channel.as_deref().map(str::parse).transpose()?,
                 check: *check,
                 cargo: *cargo,
             })

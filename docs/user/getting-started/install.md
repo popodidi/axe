@@ -40,10 +40,11 @@ with its "What's new" section from [CHANGELOG.md](../../../CHANGELOG.md).
 
 Builds of `main` are not releases. Each `main` commit's build is the image
 `ghcr.io/popodidi/axe:sha-<commit>` (Linux x86_64, newest 30 commits kept),
-and the one prerelease `edge` holds the build of `main`'s head
-(`axe-edge-linux-x86_64.tar.gz` and its `.sha256`), replaced on every `main`
-push and never marked latest: `axe upgrade` and `install.sh` install `v*`
-releases only.
+and the one prerelease `edge` holds the build of `main`'s head for every
+platform a release has (`axe-edge-<os>-<arch>.tar.gz`, each with its
+`.sha256`; `.github/workflows/image.yml`), replaced on every `main` push and
+never marked latest: `install.sh` and a default `axe upgrade` install `v*`
+releases only ([Edge channel](#edge-channel) follows it).
 
 These docs describe `main`, and releases can lag it: a release may lack
 commands or flags named here (`axe <command> --help` is authoritative for the
@@ -67,7 +68,8 @@ day, and `axe skill install --force` replaces it.
 `axe upgrade` replaces the running binary with the latest release
 (`--version vX.Y.Z` for another), checking the tarball against the release's
 sha256, then runs the new binary's `axe skill install`. `axe upgrade --check`
-only reports. A platform without a release binary gets the `cargo install
+only reports, and says when the running binary is a build of `main` (edge
+or source) rather than a release. A platform without a release binary gets the `cargo install
 --tag` command (`--cargo` runs it). On a terminal, commands check the latest
 release about once a day (cached under the user cache dir, `~/.cache/axe` on
 Linux) and print a hint when it is newer; never in an agent session
@@ -80,6 +82,41 @@ For an air-gapped shell, switch the release check off with the environment:
 ```bash
 export AXE_UPDATE_CHECK=0
 ```
+
+### Edge channel
+
+The edge channel follows `main` instead of releases: the `edge` prerelease,
+rebuilt from `main`'s head on every push. It has every change as soon as it
+merges, and every regression too; releases are the tested path. Opt in with
+the config file (`$AXE_CONFIG`, default `~/.config/axe/config.toml`;
+[Configuration](../reference/config.md)):
+
+```toml
+[upgrade]
+channel = "edge"   # "stable" (default) | "edge"
+```
+
+Then `axe upgrade` installs edge's binary for this platform, checked against
+its `.sha256`, and refreshes the skill as for a release; the daily hint
+compares edge's commit with this build's, so a newer `main` is announced.
+For one run without changing the file, pass the channel:
+
+```bash
+axe upgrade --channel edge --check
+axe upgrade --channel edge
+```
+
+Edge builds name their commit (`axe --version`: `axe 0.11.0
+(9f7d44577c6b)`), and `axe upgrade --check` says the build is of `main`. To go
+back, remove the setting (or set `channel = "stable"`) and run:
+
+```bash
+axe upgrade --channel stable
+```
+
+which installs the latest release even when the edge build is newer.
+Without `--channel stable`, `axe upgrade` keeps a build that is not older
+than the latest release, and says so. `upgrade.rs` holds the rules.
 
 A CLI older than its server's `min_protocol` (the oldest protocol level the
 server still serves, `GET /api/version`) gets HTTP 426 for any work, prints
