@@ -314,6 +314,14 @@ export async function mockStatsHistory(
 
 export const timedTasks = [
   { ...tasks[3], status: "blocked", waiting_on: [], not_before: "2099-11-09T09:00:00Z" },
+  {
+    ...tasks[5], state: "pending", status: "blocked", waiting_on: [], not_before: "2099-11-09T09:00:00Z",
+    wait: { kind: "retry", reason: "429 quota_exhausted: usage limit", class: "quota_exhausted", by: "dispatcher" },
+  },
+  {
+    ...tasks[6], state: "pending", status: "blocked", waiting_on: [], not_before: "2099-11-09T09:00:00Z",
+    wait: { kind: "wait", reason: "check CI run 123; green -> merge", by: "agent" },
+  },
   { ...tasks[4], status: "blocked", waiting_on: [4], not_before: "2099-11-09T09:00:00Z" },
 ];
 

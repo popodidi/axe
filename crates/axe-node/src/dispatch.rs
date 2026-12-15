@@ -337,6 +337,45 @@ pub fn status_label(t: &Task) -> String {
     format!("blocked ({kind} {})", db::ids(&t.waiting_on))
 }
 
+/// Plain words for a model API failure class (`failure.rs`). The web
+/// mirrors it in `retryCause` (`web/lib/model.ts`).
+pub fn retry_cause(class: Option<&str>) -> &'static str {
+    match class {
+        Some(crate::failure::QUOTA_EXHAUSTED) => "quota limit",
+        Some(crate::failure::OUT_OF_CREDIT) => "out of credit",
+        Some(crate::failure::AUTH_INVALID) => "login failure",
+        Some(crate::failure::PROVIDER_UNAVAILABLE) => "provider outage",
+        _ => "model API error",
+    }
+}
+
+/// Why a sleeping task waits, in plain words without its time: the
+/// waiter's reason, or the node's retry or hold cause (`db::wait_why`).
+/// The web mirrors it in `waitWhy` (`web/lib/model.ts`).
+pub fn wait_why(t: &Task) -> Option<String> {
+    let w = t.wait.as_ref()?;
+    let text = match w.kind.as_str() {
+        "retry" => match &w.class {
+            Some(c) => format!("retry after {} ({c})", retry_cause(Some(c))),
+            None => format!("retry after {}", retry_cause(None)),
+        },
+        "held" if w.reason.is_empty() => "held for a healthy runtime".into(),
+        "held" => format!("held for a healthy runtime: {}", w.reason),
+        _ if w.reason.is_empty() => format!("set by {}", w.by),
+        _ => w.reason.clone(),
+    };
+    Some(text)
+}
+
+/// [`wait_why`] cut to `max` chars on one line, for `axe task list`.
+pub fn wait_why_short(t: &Task, max: usize) -> Option<String> {
+    let text = wait_why(t)?.replace('\n', " ");
+    Some(match text.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &text[..i]),
+        None => text,
+    })
+}
+
 /// Why the task cannot be claimed, or `None` when it is ready, running or done.
 pub fn wait_reason(t: &Task) -> Option<String> {
     let deps = (!t.waiting_on.is_empty())
@@ -349,9 +388,10 @@ pub fn wait_reason(t: &Task) -> Option<String> {
             Some("hold: resolve it explicitly, then set pending".into())
         }
         ("pending", Some(d)) => Some(format!("{d}; becomes ready automatically")),
-        ("pending", None) if t.sleeping() => {
-            Some(format!("{}; becomes ready automatically", status_label(t)))
-        }
+        ("pending", None) if t.sleeping() => Some(match wait_why(t) {
+            Some(why) => format!("{}: {why}; becomes ready automatically", status_label(t)),
+            None => format!("{}; becomes ready automatically", status_label(t)),
+        }),
         (_, Some(d)) => Some(format!("{d} (prerequisite reopened; not cancelled)")),
         _ => None,
     }
@@ -403,6 +443,8 @@ pub fn format_show(t: &Task) -> String {
     if !t.deps.blocked_by.is_empty() || !t.deps.blocks.is_empty() {
         s.push('\n');
         s.push_str(&format_deps(t));
+    } else if let Some(r) = wait_reason(t).filter(|_| t.wait.is_some()) {
+        s.push_str(&format!("\nwaiting: {r}"));
     }
     if !t.detail.is_empty() {
         s.push_str("\n\n");

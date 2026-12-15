@@ -1,5 +1,5 @@
 import type { DepRef, Task, TaskRow } from "../../lib/model";
-import { waitReason, taskStatusTitle } from "../../lib/model";
+import { waitReason, waitSentence, taskStatusTitle } from "../../lib/model";
 import { Button, SectionLabel, StatusPill, Tag } from "../ui";
 import styles from "./dependencies.module.css";
 // Task detail: prerequisites (blocked_by) and dependents (blocks) as links with
@@ -59,7 +59,14 @@ export function Dependencies({
   if (!reason && !deps.blocked_by.length && !deps.blocks.length) return null;
   return (
     <section className={styles.deps} aria-label="Dependencies">
-      {reason && <p className={styles.reason} title={taskStatusTitle(task)}>{reason}</p>}
+      {reason && (
+        <p
+          className={styles.reason}
+          title={[waitSentence(task), taskStatusTitle(task)].filter(Boolean).join("\n") || undefined}
+        >
+          {reason}
+        </p>
+      )}
       {deps.blocked_by.length || deps.blocks.length ? (
         <>
           <DepList label="Blocked by" tasks={tasks} refs={deps.blocked_by} onOpen={onOpen} />

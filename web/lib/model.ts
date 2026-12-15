@@ -17,6 +17,19 @@ export type Task = {
   owner?: string | null;
   /** Free-form labels: what the task is about. */
   labels?: string[];
+  /** Derived: why a sleeping task waits for `not_before` (`db::WaitWhy`). */
+  wait?: WaitWhy | null;
+};
+/** Why a task waits for its wake time, from the events that set it. */
+export type WaitWhy = {
+  /** `wait` (axe task wait), `retry` (model API error), `held` (no healthy runtime), `other`. */
+  kind: string;
+  /** The waiter's own words for `wait`; the error or runtime note otherwise. */
+  reason: string;
+  /** Model API failure class for `retry`, e.g. `quota_exhausted`. */
+  class?: string;
+  /** Who set the wake time. */
+  by: string;
 };
 /**
  * A row of the task list (`GET /api/tasks?all=1&fields=list`): a task without
@@ -71,6 +84,7 @@ export type Run = {
 };
 export const states = ["pending", "waiting", "in_progress", "blocked", "escalated", "done"];
 type TaskStatus = Pick<Task, "state" | "status" | "waiting_on" | "not_before">;
+type TaskWait = TaskStatus & Pick<Task, "wait">;
 /** Stable display category for filters, counts and styling; deps take priority. */
 export function taskStatus(t: TaskStatus) {
   if (t.state !== "pending") return t.status || t.state;
@@ -94,6 +108,63 @@ export function taskStatusLabel(t: TaskStatus) {
   return status.replace("_", " ");
 }
 const idList = (ids: number[]) => ids.map((i) => "#" + i).join(", ");
+/** `in 12 min`, `in 2 h 5 min`, `in 3 days` until `at`; `now` once it passed. */
+export function relativeTime(at: string, now = Date.now()) {
+  const min = Math.round((Date.parse(at) - now) / 60_000);
+  if (!Number.isFinite(min)) return "";
+  if (min <= 0) return "now";
+  if (min < 60) return `in ${min} min`;
+  if (min < 48 * 60) {
+    const h = Math.floor(min / 60), m = min % 60;
+    return `in ${h} h` + (m ? ` ${m} min` : "");
+  }
+  return `in ${Math.round(min / (24 * 60))} days`;
+}
+/** Plain words for a model API failure class; mirrors `dispatch::retry_cause`. */
+export function retryCause(cls?: string) {
+  switch (cls) {
+    case "quota_exhausted": return "quota limit";
+    case "out_of_credit": return "out of credit";
+    case "auth_invalid": return "login failure";
+    case "provider_unavailable": return "provider outage";
+    default: return "model API error";
+  }
+}
+/** Cuts `text` to one line of at most `max` characters, with `…`. */
+export function clip(text: string, max: number) {
+  const line = text.replace(/\s+/g, " ").trim();
+  const chars = [...line];
+  return chars.length > max ? chars.slice(0, max - 1).join("").trimEnd() + "…" : line;
+}
+/**
+ * Why a sleeping task waits, in plain words without its time, or null when
+ * it is not waiting or the reason is unknown. The waiter's reason is verbatim
+ * (cut to `max`); mirrors `dispatch::wait_why`.
+ */
+export function waitWhy(t: TaskWait, max = Infinity) {
+  const w = t.wait;
+  if (!w || taskStatus(t) !== "waiting") return null;
+  if (w.kind === "retry")
+    return `after ${retryCause(w.class)}` + (w.class ? ` (${w.class})` : "");
+  if (w.kind === "held")
+    return "held for a healthy runtime" + (w.reason ? ": " + clip(w.reason, max) : "");
+  return w.reason ? clip(w.reason, max) : `set by ${w.by}`;
+}
+/**
+ * The wait in one sentence: `Waiting until <time> (in 12 min): <reason>` or
+ * `Retry at <time> (in 1 h) after quota limit (quota_exhausted)`; times in
+ * the browser's zone. Null when the task is not waiting on a wake time.
+ */
+export function waitSentence(t: TaskWait, max = Infinity, now = Date.now()) {
+  if (taskStatus(t) !== "waiting") return null;
+  const when = taskStatusLabel(t).replace(/^waiting until /, "");
+  const rel = relativeTime(t.not_before!, now);
+  const why = waitWhy(t, max);
+  if (t.wait?.kind === "retry") return `Retry at ${when} (${rel}) ${why}`;
+  return `Waiting until ${when} (${rel})` + (why ? `: ${why}` : "");
+}
+/** Longest waiter's reason shown inline; the whole note stays in the task log. */
+export const WAIT_REASON_MAX = 160;
 /** Why the task cannot be claimed, or null when it is ready, running, or done. */
 export function waitReason(t: Task) {
   const w = t.waiting_on || [];
@@ -105,7 +176,7 @@ export function waitReason(t: Task) {
       ? `Hold (resolve it explicitly) and ${deps}; both must clear`
       : "Hold: resolve it explicitly, then set pending";
   if (taskStatus(t) === "waiting")
-    return `${taskStatusLabel(t).replace(/^waiting/, "Waiting")}; becomes ready automatically`;
+    return `${waitSentence(t, WAIT_REASON_MAX)}; becomes ready automatically`;
   if (!deps) return null;
   return t.state === "pending"
     ? `${deps[0].toUpperCase() + deps.slice(1)}; becomes ready automatically`

@@ -26,6 +26,7 @@ import {
   StatusPill,
   Table,
   Tabs,
+  WaitHint,
   Tag,
   Td,
   Th,
@@ -1245,6 +1246,7 @@ export default function Dashboard() {
                         </Td>
                         <Td>
                           <StatusPill task={t} />
+                          <WaitHint task={t} className={styles.waitHint} />
                         </Td>
                         <Td mono className={styles.optional}>
                           {new Date(t.created_at).toLocaleDateString()}

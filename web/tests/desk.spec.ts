@@ -159,13 +159,26 @@ test("dependency waits and holds retain status and bidirectional links", async (
 test("timed waits have local labels, UTC titles and a distinct filter", async ({ page }) => {
   await mockDesk(page, timedTasks);
   await page.goto(base);
-  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.locator("tbody tr")).toHaveCount(4);
   await page.goto(base + "&view=tasks&state=waiting");
   const pill = page.locator('[data-state="waiting"]').first();
   await expect(pill).toHaveText(/^waiting until /);
-  await expect(pill).toHaveAttribute("title", "2099-11-09T09:00:00.000Z");
+  await expect(page.locator('[data-state="waiting"]')).toHaveCount(3);
+  // Why it waits, beside the pill: relative time and the reason.
+  const row = (i: number) => page.locator("tbody tr").filter({ hasText: timedTasks[i].title });
+  await expect(row(0).getByTestId("wait-hint")).toHaveText(/^in \d+ days$/);
+  await expect(row(0).locator('[data-state="waiting"]')).toHaveAttribute("title", "2099-11-09T09:00:00.000Z");
+  await expect(row(1).getByTestId("wait-hint")).toHaveText(/^in \d+ days · after quota limit \(quota_exhausted\)$/);
+  await expect(row(1).locator('[data-state="waiting"]')).toHaveAttribute(
+    "title", /^Retry at .* after quota limit \(quota_exhausted\)\n2099-11-09T09:00:00.000Z$/,
+  );
+  await expect(row(2).getByTestId("wait-hint")).toHaveText(/· check CI run 123; green -> merge$/);
   await page.getByRole("button", { name: timedTasks[0].title, exact: true }).click();
   await expect(page.getByText(/Waiting until .*becomes ready automatically/)).toBeVisible();
+  await page.getByRole("button", { name: timedTasks[2].title, exact: true }).click();
+  await expect(page.getByText(
+    /^Waiting until .* \(in \d+ days\): check CI run 123; green -> merge; becomes ready automatically$/,
+  )).toBeVisible();
   await page.goto(base + "&view=tasks&state=blocked");
   await expect(page.getByText("blocked (deps #4)", { exact: true })).toBeVisible();
   await expect(page.locator('[data-state="waiting"]')).toHaveCount(0);

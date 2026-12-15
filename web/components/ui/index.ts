@@ -43,7 +43,7 @@ export {
   InlineEdit,
   useOptimisticAction,
 } from "@axe-os/ui";
-export { StatusPill } from "./status-pill";
+export { StatusPill, WaitHint } from "./status-pill";
 export { CodeBlock, DiffBlock } from "./code-block";
 export { Prose } from "./prose";
 export { TocRail, TocFold, useHeadings, useScrollSpy } from "./toc";

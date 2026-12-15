@@ -1036,6 +1036,34 @@ pub struct Task {
     /// `label:<l>`, rules, subscriptions and filters match them).
     #[serde(default)]
     pub labels: Vec<String>,
+    /// Derived: why a sleeping task waits for its wake time (`not_before`
+    /// ahead), read from the events that set it; `None` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub wait: Option<WaitWhy>,
+}
+
+/// Why a task waits for its wake time: what set it, read from the `wake`
+/// event that set the current `not_before` and the note written with it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct WaitWhy {
+    /// `wait`: a timed `axe task wait` (the reason is its note, verbatim);
+    /// `retry`: the node retries after a run ended on a model API error;
+    /// `held`: the node holds it for a healthy runtime; `other`: any other
+    /// wake time (the reason is the note written with it, if any).
+    pub kind: String,
+    /// The note's reason: the waiter's own words for `wait`, the API error
+    /// (`"<status> <class>: <message>"`) for `retry`, the runtime state for
+    /// `held`. May be empty.
+    pub reason: String,
+    /// The model API failure class for `retry` (`quota_exhausted`,
+    /// `out_of_credit`, `auth_invalid`, `provider_unavailable`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub class: Option<String>,
+    /// Who set the wake time (`agent`, `dispatcher`, a person).
+    pub by: String,
 }
 
 impl Task {
@@ -1089,6 +1117,7 @@ impl Task {
                 .map(|j| json_list(&j))
                 .transpose()?,
             labels: json_list(&r.get::<_, String>("labels")?)?,
+            wait: None,
         })
     }
 
@@ -1336,7 +1365,95 @@ fn attach_deps(conn: &Connection, t: &mut Task) -> Result<()> {
         blocked_by,
         blocks: dep_refs(conn, "task_id", "prereq_id", t.id)?,
     };
+    t.wait = wait_why(conn, t)?;
     Ok(())
+}
+
+/// Note prefix of a run that ended on a model API error (`task_policy.rs`).
+pub const API_ERROR_NOTE: &str = "ended on a model API error";
+
+/// Why `t` sleeps, when it does: the latest `wake` event that set its
+/// current wake time, and the first note after it from the same change (no
+/// other actor's event and no other note in between). Reads a few events of
+/// sleeping tasks only, so lists stay cheap.
+pub fn wait_why(conn: &Connection, t: &Task) -> Result<Option<WaitWhy>> {
+    if t.state != "pending" || !t.sleeping() {
+        return Ok(None);
+    }
+    let Some(at) = t.not_before.as_deref() else {
+        return Ok(None);
+    };
+    let wake: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT id, actor FROM events WHERE task_id = ?1 AND kind = 'wake' AND to_value = ?2
+             ORDER BY id DESC LIMIT 1",
+            params![t.id, at],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((wake_id, by)) = wake else {
+        return Ok(None);
+    };
+    let mut note = None;
+    {
+        let mut stmt = conn.prepare(
+            "SELECT actor, kind, body FROM events WHERE task_id = ?1 AND id > ?2
+             ORDER BY id LIMIT 16",
+        )?;
+        let mut rows = stmt.query(params![t.id, wake_id])?;
+        while let Some(r) = rows.next()? {
+            let (actor, kind): (String, String) = (r.get(0)?, r.get(1)?);
+            if actor != by || matches!(kind.as_str(), "wake" | "state" | "run_start" | "run_end") {
+                break;
+            }
+            if kind == "note" {
+                note = r.get::<_, Option<String>>(2)?;
+                break;
+            }
+        }
+    }
+    let note = note.unwrap_or_default();
+    let after = |prefix: &str| {
+        note.strip_prefix(prefix)
+            .map(|rest| rest.split_once(": ").map_or("", |(_, r)| r).to_string())
+    };
+    let why = |kind: &str, reason: String, class: Option<String>| WaitWhy {
+        kind: kind.into(),
+        reason,
+        class,
+        by: by.clone(),
+    };
+    if let Some(reason) = after("waiting until ") {
+        return Ok(Some(why("wait", reason, None)));
+    }
+    if let Some(reason) = after(HELD_NOTE) {
+        return Ok(Some(why("held", reason, None)));
+    }
+    if note.contains(API_ERROR_NOTE) {
+        // The run_end just before this wake carries the error object.
+        let end: Option<String> = conn
+            .query_row(
+                "SELECT body FROM events WHERE task_id = ?1 AND kind = 'run_end' AND id < ?2
+                 ORDER BY id DESC LIMIT 1",
+                params![t.id, wake_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        let error = end
+            .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
+            .map(|v| v["api_error"].clone())
+            .filter(|e| e.is_object());
+        let (reason, class) = match error {
+            Some(e) => (
+                crate::failure::note(&e),
+                e["class"].as_str().map(String::from),
+            ),
+            None => (note.clone(), None),
+        };
+        return Ok(Some(why("retry", reason, class)));
+    }
+    Ok(Some(why("other", note, None)))
 }
 
 fn query_tasks(conn: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Task>> {
@@ -1983,6 +2100,9 @@ pub struct TaskSummary {
     pub repos: Option<Vec<String>>,
     #[serde(default)]
     pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub wait: Option<WaitWhy>,
 }
 
 impl From<Task> for TaskSummary {
@@ -2003,6 +2123,7 @@ impl From<Task> for TaskSummary {
             owner: t.owner,
             repos: t.repos,
             labels: t.labels,
+            wait: t.wait,
         }
     }
 }
@@ -2118,6 +2239,7 @@ pub fn write_task_list(
                 .collect();
             t.deps = d.clone();
         }
+        t.wait = wait_why(&tx, &t)?;
         if !first {
             out.push(b',');
         }

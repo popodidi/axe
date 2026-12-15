@@ -34,9 +34,38 @@ repos: Array<string> | null,
  * Free-form labels: what the task is about (docs attached to
  * `label:<l>`, rules, subscriptions and filters match them).
  */
-labels: Array<string>, };
+labels: Array<string>, 
+/**
+ * Derived: why a sleeping task waits for its wake time (`not_before`
+ * ahead), read from the events that set it; `None` otherwise.
+ */
+wait?: WaitWhy, };
 
-export type TaskSummary = { id: number, title: string, state: string, agent: string | null, claimed_by: string | null, runs: number, created_at: string, updated_at: string, not_before: string | null, status: string, waiting_on: Array<number>, deps: Deps, owner: string | null, repos: Array<string> | null, labels: Array<string>, };
+export type WaitWhy = { 
+/**
+ * `wait`: a timed `axe task wait` (the reason is its note, verbatim);
+ * `retry`: the node retries after a run ended on a model API error;
+ * `held`: the node holds it for a healthy runtime; `other`: any other
+ * wake time (the reason is the note written with it, if any).
+ */
+kind: string, 
+/**
+ * The note's reason: the waiter's own words for `wait`, the API error
+ * (`"<status> <class>: <message>"`) for `retry`, the runtime state for
+ * `held`. May be empty.
+ */
+reason: string, 
+/**
+ * The model API failure class for `retry` (`quota_exhausted`,
+ * `out_of_credit`, `auth_invalid`, `provider_unavailable`).
+ */
+class?: string, 
+/**
+ * Who set the wake time (`agent`, `dispatcher`, a person).
+ */
+by: string, };
+
+export type TaskSummary = { id: number, title: string, state: string, agent: string | null, claimed_by: string | null, runs: number, created_at: string, updated_at: string, not_before: string | null, status: string, waiting_on: Array<number>, deps: Deps, owner: string | null, repos: Array<string> | null, labels: Array<string>, wait?: WaitWhy, };
 
 export type TaskList = { cursor: number, full: boolean, tasks: Array<TaskSummary>, };
 

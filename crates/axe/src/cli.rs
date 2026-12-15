@@ -1604,7 +1604,10 @@ fn print_table(tasks: &[db::Task]) {
                     true => "-".into(),
                     false => t.labels.join(","),
                 },
-                dispatch::status_label(t),
+                match dispatch::wait_why_short(t, 32) {
+                    Some(why) => format!("{} ({why})", dispatch::status_label(t)),
+                    None => dispatch::status_label(t),
+                },
                 t.runs.to_string(),
                 t.title.clone(),
             ]

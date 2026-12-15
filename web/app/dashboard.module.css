@@ -258,6 +258,19 @@
   cursor: pointer;
 }
 
+/* Why a waiting task waits, under its pill: one clipped line. */
+.waitHint {
+  display: block;
+  max-width: 28ch;
+  overflow: hidden;
+  margin-top: var(--space-half);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The focused row draws the ring (tables: data-focused), so focus and
    selection stay distinguishable without a second ring on the title. */
 .taskButton:focus-visible {

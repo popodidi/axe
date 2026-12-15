@@ -38,6 +38,14 @@ transaction. Holds and dependencies stay separate; finishing a prerequisite
 never lifts a hold. A rejected prerequisite is removed (`axe task deps --remove`),
 never marked `done` to release its dependents. Code: `db.rs`.
 
+A pending task with a wake time ahead says why it waits: the derived `wait`
+field (`kind` `wait` for `axe task wait 42 --for 15m --note "check CI"` with its note
+verbatim, `retry` after a run ended on a model API error with its `class`
+such as `quota_exhausted`, `held` while no runtime it may use is healthy,
+`other` for any other wake time) is read from the events that set the wake
+time (`db::wait_why`). `axe task show` prints it on its `waiting:` line,
+`axe task list` beside the state, and the portal next to the state pill.
+
 The actor on each event is `--actor`, else `$AXE_ACTOR`, else `human`, with
 `$AXE_SESSION` alongside. `axe task approve` records an owner decision and resumes
 a held task. A bot approves a task it may change only with

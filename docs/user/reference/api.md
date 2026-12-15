@@ -332,6 +332,8 @@ The portal reads lighter shapes (`write_task_list` in
 | `all=1&fields=list&since=<cursor>` | The tasks changed after that cursor, with their dependency neighbours (`full: false`); replace them by id. A cursor the server never reached returns the whole list (`full: true`) |
 | `fields=id&q=<text>` | Ids of the tasks whose id, title or detail holds `text`, ignoring case |
 
+A pending task waiting for its wake time also carries `wait`: `{"kind",
+"reason", "class"?, "by"}`, why it waits ([tasks](../concepts/tasks.md)).
 `since` needs `all=1` and no other filter; `q` needs `fields=id`. The
 portal opens a task's detail with `GET /api/tasks/<id>`.
 

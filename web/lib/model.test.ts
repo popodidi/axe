@@ -10,6 +10,10 @@ import {
   taskStatusLabel,
   taskStatusTitle,
   waitReason,
+  waitSentence,
+  waitWhy,
+  relativeTime,
+  retryCause,
   mergeTaskList,
   type Task,
   type TaskRow,
@@ -186,9 +190,39 @@ describe("timed waits", () => {
     expect(taskStatus(sleeping)).toBe("waiting");
     expect(taskStatusLabel(sleeping)).toMatch(/^waiting until /);
     expect(taskStatusTitle(sleeping)).toBe("2099-11-09T09:00:00.000Z");
-    expect(waitReason(sleeping)).toBe(taskStatusLabel(sleeping).replace(/^waiting/, "Waiting") + "; becomes ready automatically");
+    expect(waitReason(sleeping)).toMatch(/^Waiting until .* \(in \d+ days\); becomes ready automatically$/);
     expect(selectTasks([sleeping], new URLSearchParams("state=waiting"))).toEqual([sleeping]);
     expect(selectTasks([sleeping], new URLSearchParams("state=blocked"))).toEqual([]);
+  });
+  it("says why it waits: the waiter's words verbatim, or the retry cause", () => {
+    const now = Date.parse("2099-11-09T08:48:00Z");
+    const when = taskStatusLabel(sleeping).replace(/^waiting until /, "");
+    const agent = { ...sleeping, wait: { kind: "wait", reason: "CI run 123: green -> merge", by: "agent" } };
+    expect(waitSentence(agent, Infinity, now)).toBe(`Waiting until ${when} (in 12 min): CI run 123: green -> merge`);
+    expect(waitReason(agent)).toContain(": CI run 123: green -> merge; becomes ready automatically");
+    const retry = { ...sleeping, wait: { kind: "retry", reason: "429 quota_exhausted: limit", class: "quota_exhausted", by: "dispatcher" } };
+    expect(waitSentence(retry, Infinity, now)).toBe(`Retry at ${when} (in 12 min) after quota limit (quota_exhausted)`);
+    expect(waitWhy({ ...retry, wait: { ...retry.wait, class: undefined } })).toBe("after model API error");
+    const held = { ...sleeping, wait: { kind: "held", reason: "claude-1 limited", by: "dispatcher" } };
+    expect(waitWhy(held)).toBe("held for a healthy runtime: claude-1 limited");
+    expect(waitWhy({ ...sleeping, wait: { kind: "other", reason: "", by: "human" } })).toBe("set by human");
+    // Long reasons are cut on one line; no reason known keeps the old sentence.
+    const long = { ...agent, wait: { ...agent.wait, reason: "x".repeat(300) + "\nmore" } };
+    expect(waitReason(long)!.length).toBeLessThan(260);
+    expect(waitWhy(long, 10)).toBe("xxxxxxxxx…");
+    expect(waitSentence(sleeping, Infinity, now)).toBe(`Waiting until ${when} (in 12 min)`);
+    // Not waiting on a time: no reason, even with a stale one.
+    expect(waitWhy({ ...agent, not_before: "2020-01-01T00:00:00Z" })).toBeNull();
+    expect(waitWhy({ ...agent, waiting_on: [1] })).toBeNull();
+  });
+  it("counts relative time in minutes, hours and days", () => {
+    const at = "2099-01-01T12:00:00Z", t = Date.parse(at);
+    expect(relativeTime(at, t + 1000)).toBe("now");
+    expect(relativeTime(at, t - 12 * 60_000)).toBe("in 12 min");
+    expect(relativeTime(at, t - 125 * 60_000)).toBe("in 2 h 5 min");
+    expect(relativeTime(at, t - 120 * 60_000)).toBe("in 2 h");
+    expect(relativeTime(at, t - 3 * 86_400_000)).toBe("in 3 days");
+    expect(retryCause("auth_invalid")).toBe("login failure");
   });
   it("shows expired wake times as pending even before the API refreshes", () => {
     const expired = { ...sleeping, not_before: "2020-01-01T00:00:00Z" };
