@@ -73,6 +73,7 @@ const DRAIN_BUTTONS: Record<DrainAction, [string, string]> = {
 
 /** The Drain / Force / Cancel question (axe-desktop-app.md §3.6 step 1). */
 async function confirmDrain(q: DrainQuestion): Promise<StopHow | "cancel"> {
+  hooks?.asked.push(q);
   if (hooks?.drainAnswer) return hooks.drainAnswer;
   const runs = `${q.runs} active run${q.runs === 1 ? "" : "s"}`;
   const [drain, force] = DRAIN_BUTTONS[q.action];
@@ -89,8 +90,8 @@ async function confirmDrain(q: DrainQuestion): Promise<StopHow | "cancel"> {
 }
 
 /** The macOS end-to-end check's handle on Main (`AXE_DESKTOP_TEST_HOOKS=1`). */
-type Hooks = { drainAnswer?: StopHow | "cancel"; tray?: AppTray | null; activator?: ProfileActivator };
-const hooks: Hooks | null = process.env.AXE_DESKTOP_TEST_HOOKS === "1" ? {} : null;
+type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; tray?: AppTray | null; activator?: ProfileActivator };
+const hooks: Hooks | null = process.env.AXE_DESKTOP_TEST_HOOKS === "1" ? { asked: [] } : null;
 if (hooks) (globalThis as { __axeDesktop?: Hooks }).__axeDesktop = hooks;
 
 function showWindow() {

@@ -3,8 +3,9 @@
  * `axe node`, run by the `DaemonSupervisor` from the profile's own
  * directory (`profiles/<id>/node/`: `config.toml`, `token`, `runtimes/`,
  * `cli/`, `worktrees/`, `log/node.log`) against the profile's server,
- * local or remote (`AXE_SERVER`, and `AXE_TOKEN_FILE` when it has a node
- * key: written here, mode 0600, from the key Main decrypted).
+ * local or remote (`AXE_SERVER`, and `AXE_TOKEN_FILE`: the profile's node
+ * key, written here, mode 0600, from the key Main decrypted; no file when
+ * it has none).
  *
  * Ownership as for the server: its own daemon for this profile is adopted
  * when Desktop relaunches, one for another profile is stopped.
@@ -91,8 +92,10 @@ export class NodeController implements NodePart {
       AXE_SERVER: server.url,
       // The admission hold file, apart from a node the user runs.
       AXE_ADMISSION_HOLD: join(n.dir, "admission-hold.json"),
+      // Always the profile's own key file: absent (no key) means no key,
+      // never the user's ~/.config/axe/token.
+      AXE_TOKEN_FILE: join(n.dir, "token"),
     };
-    if (server.nodeKey) env.AXE_TOKEN_FILE = join(n.dir, "token");
     return {
       name: "node",
       profile: p.id,

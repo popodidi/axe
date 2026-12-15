@@ -143,7 +143,8 @@ describe("NodeController", () => {
     await t.node.stop(p);
     await t.node.start(p, { url: "http://127.0.0.1:8790" });
     expect(existsSync(join(dir, "token"))).toBe(false);
-    expect(t.sup.loaded("node")!.spec.env.AXE_TOKEN_FILE).toBeUndefined();
+    // Still its own (missing) file: never the user's ~/.config/axe/token.
+    expect(t.sup.loaded("node")!.spec.env.AXE_TOKEN_FILE).toBe(join(dir, "token"));
   });
 
   it("counts the journal's unfinished task and bot runs while it runs, and drains or forces", async () => {
