@@ -260,6 +260,8 @@ async function mockStore(page: Page, read: boolean) {
           kind: "doc",
           content: "# Quiet\n\nGroup first.",
         });
+      if (p === "/api/docs/file" && url.searchParams.get("path") === "research/gone.md")
+        return json({ error: "no such doc" }, 404);
       if (p === "/api/docs/file")
         return json({
           path: url.searchParams.get("path"),
@@ -359,6 +361,27 @@ test("an expired link re-signs through the server after unlocking", async ({ pag
   await detail.getByRole("button", { name: "Preview: manifest.json" }).click();
   await expect(detail.locator("[data-artifact-preview]").filter({ hasText: "manifest.json" })).toContainText('{"files": 2}');
   expect(store.signed).toEqual([sha("3"), sha("4")]);
+});
+
+test("a doc link artifact previews the store doc, not a blob", async ({ page }) => {
+  await mockDesk(page);
+  await mockStore(page, true);
+  const detail = await artifactsTab(page, [
+    "http://axe.test/d/harvis/docs/reference/brand-guide.md",
+    "http://axe.test/doc?path=research%2Fgone.md",
+    // Another host's doc link is that host's, not this store's.
+    "https://other.example/d/a.md",
+  ]);
+  const table = detail.getByRole("table", { name: "Artifact references" });
+  await expect(table.getByRole("cell", { name: /^Doc$/ })).toHaveCount(2);
+  await detail.getByRole("button", { name: "Preview: harvis/docs/reference/brand-guide.md" }).click();
+  const preview = detail.locator("[data-artifact-preview]");
+  await expect(preview).toContainText("harvis/docs/reference/brand-guide.md");
+  await expect(preview.getByText("Group with space first.")).toBeVisible();
+  await expect(preview).not.toContainText("not in the store");
+  await detail.getByRole("button", { name: "Preview: research/gone.md" }).click();
+  await expect(preview.filter({ hasText: "This doc is not in the store." })).toHaveCount(1);
+  await expect(table.getByRole("cell", { name: /^File$/ })).toHaveCount(1);
 });
 
 test("the store page lists, searches and opens blobs and docs", async ({ page }) => {

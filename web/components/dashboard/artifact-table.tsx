@@ -3,7 +3,7 @@ import type { Event } from "../../lib/model";
 import { artifactReference } from "../../lib/artifact-reference";
 import { Button, CopyButton, EmptyState, Filter, Search } from "../ui";
 import type { CopyHandler } from "../ui";
-import { BlobViewer } from "./store-viewer";
+import { BlobViewer, DocViewer } from "./store-viewer";
 import styles from "./artifact-table.module.css";
 export function ArtifactTable({
   base,
@@ -16,8 +16,8 @@ export function ArtifactTable({
 }) {
   const detailsId = useId();
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
-  // Rows whose store preview is open: store links, and files the server may
-  // map to a stored blob (link-map docs, `/api/blobs/resolve`).
+  // Rows whose store preview is open: store links, store docs, and files the
+  // server may map to a stored blob (link-map docs, `/api/blobs/resolve`).
   const [previewed, setPreviewed] = useState<Set<number>>(new Set());
   const toggle = (set: typeof setExpanded, id: number) =>
     set((previous) => {
@@ -31,7 +31,7 @@ export function ArtifactTable({
   const rows = events
     .map((event) => {
       const value = event.body || event.to_value || "";
-      return { event, value, ...artifactReference(value) };
+      return { event, value, ...artifactReference(value, base) };
     })
     .sort(
       (a, b) =>
@@ -103,7 +103,7 @@ export function ArtifactTable({
                       )}
                     </div>
                     <span className={styles.rowActions}>
-                    {(r.blob || (r.href && r.type === "File")) && (
+                    {(r.blob || r.doc || (r.href && r.type === "File")) && (
                       <Button
                         className={styles.disclosure}
                         variant="ghost"
@@ -145,12 +145,16 @@ export function ArtifactTable({
                   <tr>
                     <td colSpan={4}>
                       <div id={`${detailsId}-preview-${r.event.id}`} data-artifact-preview>
-                        <BlobViewer
-                          base={base}
-                          link={r.blob}
-                          name={r.blob ? undefined : r.name}
-                          url={r.blob ? undefined : r.value}
-                        />
+                        {r.doc ? (
+                          <DocViewer base={base} path={r.doc} />
+                        ) : (
+                          <BlobViewer
+                            base={base}
+                            link={r.blob}
+                            name={r.blob ? undefined : r.name}
+                            url={r.blob ? undefined : r.value}
+                          />
+                        )}
                       </div>
                     </td>
                   </tr>

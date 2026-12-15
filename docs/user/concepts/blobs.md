@@ -28,7 +28,10 @@ item shows its metadata and an "Open full" link (the signed `/b/` URL, or
 `/d/<path>` for a doc) beside a preview, and a doc an Export link that
 downloads its stored file. A task's
 artifacts preview store links inline (images, text, Markdown, sandboxed
-HTML), re-signing an expired link from its sha256. Older artifact URLs open
+HTML), re-signing an expired link from its sha256, and store docs: a doc
+link on the server the portal reads (`/d/<path>` or `/doc?path=<path>`),
+relative, or `doc:<path>` (`web/lib/artifact-reference.ts`). A bare path
+stays a plain reference, and another host's doc link a file. Older artifact URLs open
 too when a link-map doc (any doc path ending in `.links.tsv`, with `url` and
 `sha256` columns; `blob_refs.rs`) maps them to a blob. A doc embeds a blob
 by sha with `![alt](blob:<sha256>)` ([Docs](docs-store.md)).

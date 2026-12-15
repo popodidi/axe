@@ -399,13 +399,18 @@ export function DocViewer({
   const [doc, setDoc] = useState<DocBody | null>(null);
   const [versions, setVersions] = useState<DocVersion[] | null>(null);
   const [error, setError] = useState("");
+  const [missing, setMissing] = useState(false);
   const details = !!info;
   useEffect(() => {
     if (!session.read) return;
     let live = true;
     getJson<DocBody>(`${base}/api/docs/file?path=${encodeURIComponent(path)}`)
       .then((d) => live && setDoc(d))
-      .catch((e) => live && setError((e as Error).message));
+      .catch((e) => {
+        if (!live) return;
+        if ((e as { status?: number }).status === 404) setMissing(true);
+        else setError((e as Error).message);
+      });
     if (details)
       getJson<DocVersion[]>(`${base}/api/docs/log?path=${encodeURIComponent(path)}`)
         .then((v) => live && setVersions(v))
@@ -416,6 +421,7 @@ export function DocViewer({
   }, [base, path, session.read, details]);
   if (session.read === false)
     return <StoreUnlock base={base} reason="Unlock the store to read docs." />;
+  if (missing) return <p className={styles.note}>This doc is not in the store.</p>;
   if (error) return <Alert>Unable to open this doc: {error}</Alert>;
   if (!doc) return <Skeleton label="Opening…" lines={3} />;
   const files =

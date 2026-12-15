@@ -1,3 +1,4 @@
+import { docPath, docPathFromUrl } from "./doc-link";
 import { safeLink } from "./model";
 import { storeLink, type StoreLink } from "./store";
 export type ArtifactReference = {
@@ -7,10 +8,43 @@ export type ArtifactReference = {
   href: string | undefined;
   // Set for signed axe store links (`/b/<sha256>/<name>?exp=..&sig=..`).
   blob?: StoreLink;
+  // Set for store doc links: the doc's path.
+  doc?: string;
 };
+const RELATIVE = "http://relative.invalid";
+// The store doc a reference names, or "": the typed ref `doc:<path>`
+// (crates/axe-core/src/refs.rs), or a doc link, `/d/<path>` or the older
+// `/doc?path=<path>`, relative or on `origin`, the server the portal reads.
+// A doc link on another host is that host's doc, not this store's.
+export function storeDoc(value: string, origin = ""): string {
+  const v = value.trim();
+  if (v.startsWith("doc:")) return v.slice(4).split("/").filter(Boolean).join("/");
+  let url: URL;
+  let own: string;
+  try {
+    url = new URL(v, RELATIVE);
+    own = origin ? new URL(origin).origin : "";
+  } catch {
+    return "";
+  }
+  if (url.origin === RELATIVE ? !v.startsWith("/") : url.origin !== own) return "";
+  if (url.pathname === "/doc")
+    return (url.searchParams.get("path") || "").split("/").filter(Boolean).join("/");
+  return docPathFromUrl(url.pathname);
+}
 // Labels describe only the recorded URL; never infer external titles or status.
-export function artifactReference(value: string): ArtifactReference {
+// `origin` is the server the portal reads, whose doc links preview as docs.
+export function artifactReference(value: string, origin = ""): ArtifactReference {
   const href = safeLink(value);
+  const doc = storeDoc(value, origin);
+  if (doc)
+    return {
+      type: "Doc",
+      name: doc,
+      source: href ? new URL(href).hostname : "store",
+      href: href || (origin ? new URL(origin).origin : "") + docPath(doc),
+      doc,
+    };
   if (!href)
     return {
       type: "Reference",
