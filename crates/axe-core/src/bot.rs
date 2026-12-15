@@ -97,9 +97,6 @@ CREATE INDEX IF NOT EXISTS bot_messages_bot ON bot_messages(bot_id, id);
 
 pub const IDENTITY_CAP: usize = 16 * 1024;
 pub const CONDUCT_CAP: usize = 16 * 1024;
-/// The glossary goes into every voice correction run (`voice.rs`), so it
-/// stays short: names and terms, not prose.
-pub const GLOSSARY_CAP: usize = 4 * 1024;
 /// Notes are working memory a fresh session reads first (inline in its
 /// prompt by default, [`Rotation::inline_notes`]): open threads and
 /// judgment. Done history goes to the archive ([`notes_archive_path`]).
@@ -305,12 +302,6 @@ pub struct Bot {
     pub identity: String,
     pub conduct: String,
     pub notes: String,
-    /// Terms and names its voice inputs are corrected with (`voice.rs`,
-    /// `[experimental] voice_fix`); stored on the bot row (v43), so it
-    /// survives runtime swaps, new sessions, renames and channels. Empty
-    /// from servers before v43.
-    #[serde(default)]
-    pub glossary: String,
     /// Retired and unused. Still served because older CLIs and dispatchers
     /// require the field when they parse a bot.
     pub heartbeat_seconds: i64,
@@ -441,7 +432,6 @@ impl Bot {
             identity: r.get("identity")?,
             conduct: r.get("conduct")?,
             notes: r.get("notes")?,
-            glossary: r.get("glossary")?,
             node: Some(r.get("node")?),
             heartbeat_seconds: r.get("heartbeat_seconds")?,
             nudge_after_seconds: r.get("nudge_after_seconds")?,
@@ -936,16 +926,6 @@ pub fn rename(
 pub struct Edit {
     pub identity: Option<String>,
     pub conduct: Option<String>,
-    /// Replaces the voice glossary ([`Bot::glossary`]); empty clears it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub glossary: Option<String>,
-    /// Terms to add to the glossary, one line each, unless a line already
-    /// is the term (case-sensitive), and to remove ([`glossary_merge`]);
-    /// not with [`Edit::glossary`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub glossary_add: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub glossary_rm: Vec<String>,
     /// Retired: see [`refuse_heartbeat`].
     pub heartbeat: Option<String>,
     pub nudge_after: Option<String>,
@@ -1091,43 +1071,6 @@ pub fn unbind(tx: &Transaction, actor: &Actor, name: &str, pause: bool, why: &st
         event(tx, b.id, actor, "pause", why)?;
     }
     Ok(())
-}
-
-/// Glossary `old` (one term per line) with each of `add` appended unless a
-/// line already is that term (case-sensitive, ignoring surrounding spaces)
-/// and every line that is one of `rm` removed. Other lines keep their text
-/// and order; `old` comes back unchanged when nothing changes.
-pub fn glossary_merge(old: &str, add: &[String], rm: &[String]) -> Result<String> {
-    let term = |t: &String| {
-        let t = t.trim();
-        if t.is_empty() || t.contains(['\n', '\r']) {
-            bail!("a glossary term is one non-empty line, got {t:?}");
-        }
-        Ok(t.to_string())
-    };
-    let add = add.iter().map(term).collect::<Result<Vec<_>>>()?;
-    let rm = rm.iter().map(term).collect::<Result<Vec<_>>>()?;
-    let mut lines: Vec<&str> = old.lines().collect();
-    let before = lines.len();
-    lines.retain(|l| !rm.iter().any(|r| r == l.trim()));
-    let mut changed = lines.len() != before;
-    for t in &add {
-        if !rm.contains(t) && !lines.iter().any(|l| l.trim() == t) {
-            lines.push(t);
-            changed = true;
-        }
-    }
-    if !changed {
-        return Ok(old.to_string());
-    }
-    while lines.last().is_some_and(|l| l.trim().is_empty()) {
-        lines.pop();
-    }
-    Ok(if lines.is_empty() {
-        String::new()
-    } else {
-        lines.join("\n") + "\n"
-    })
 }
 
 /// A change to a bot's rotation settings ([`Rotation`]); `None` keeps the
@@ -1304,21 +1247,9 @@ pub fn edit(
             changed = true;
         }
     }
-    let glossary = if e.glossary_add.is_empty() && e.glossary_rm.is_empty() {
-        e.glossary.clone()
-    } else if e.glossary.is_some() {
-        bail!("replace the glossary or add/remove terms, not both");
-    } else {
-        Some(glossary_merge(
-            &b.glossary,
-            &e.glossary_add,
-            &e.glossary_rm,
-        )?)
-    };
     for (field, new, old, cap) in [
         ("identity", &e.identity, &b.identity, IDENTITY_CAP),
         ("conduct", &e.conduct, &b.conduct, CONDUCT_CAP),
-        ("glossary", &glossary, &b.glossary, GLOSSARY_CAP),
     ] {
         let Some(new) = new.as_ref().filter(|n| *n != old) else {
             continue;
@@ -2876,9 +2807,6 @@ pub struct QueuedVoice {
     /// Its wake (`voice.rs`); 0 from servers before wake-keyed voice.
     #[serde(default)]
     pub wake: i64,
-    /// The bot's glossary ([`Bot::glossary`]) for its correction run.
-    #[serde(default)]
-    pub glossary: String,
 }
 
 /// The voice messages queued (not yet taken) for the live bot runs of
@@ -2891,7 +2819,7 @@ pub fn queued_voices(
 ) -> Result<Vec<QueuedVoice>> {
     Ok(conn
         .prepare(&format!(
-            "SELECT b.name, r.id, COALESCE(m.id, cm.id), w.id, b.glossary FROM bot_runs r
+            "SELECT b.name, r.id, COALESCE(m.id, cm.id), w.id FROM bot_runs r
              JOIN bots b ON b.id=r.bot_id
              JOIN bot_wakes w ON w.context_id=r.context_id AND w.run_id IS NULL
              LEFT JOIN bot_messages m ON m.id=w.message_ref
@@ -2910,7 +2838,6 @@ pub fn queued_voices(
                 run: r.get(1)?,
                 message: r.get(2)?,
                 wake: r.get(3)?,
-                glossary: r.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
@@ -3845,9 +3772,6 @@ pub struct Facts {
     pub chat_title: Option<String>,
     /// The other bots in the run's `axe_chat` chat; none: the owner's.
     pub chat_bots: Vec<String>,
-    /// The node corrects voice inputs (`[experimental] voice_fix`): the bot
-    /// keeps its own voice glossary.
-    pub voice_fix: bool,
 }
 
 impl Facts {
@@ -3861,7 +3785,6 @@ impl Facts {
             context: None,
             chat_title: None,
             chat_bots: Vec::new(),
-            voice_fix: false,
         }
     }
 
@@ -3869,12 +3792,6 @@ impl Facts {
     /// ([`Claimed::chat_bots`]).
     pub fn with_chat_bots(mut self, bots: &[String]) -> Facts {
         self.chat_bots = bots.to_vec();
-        self
-    }
-
-    /// These facts on a node with `[experimental] voice_fix` = `on`.
-    pub fn with_voice_fix(mut self, on: bool) -> Facts {
-        self.voice_fix = on;
         self
     }
 
@@ -3911,7 +3828,6 @@ impl Facts {
             context: None,
             chat_title: None,
             chat_bots: Vec::new(),
-            voice_fix: true,
         }
     }
 
@@ -3926,7 +3842,6 @@ impl Facts {
             "tg_here" => self.tg_here(),
             "retro" => self.retro,
             "tunnels" => self.server.tunnels,
-            "voice_fix" => self.voice_fix,
             other => panic!("bot_protocol.md names an unknown fact {other:?}"),
         }
     }

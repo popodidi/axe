@@ -20,6 +20,5 @@ pub mod run_workspace;
 pub mod self_upgrade;
 pub mod task_inbox;
 pub mod tunnel;
-pub mod voice_fix;
 pub mod workspace;
 pub mod worktree;

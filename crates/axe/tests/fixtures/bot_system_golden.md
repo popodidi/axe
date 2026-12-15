@@ -113,13 +113,6 @@ resumes on every wake there.
   thread in notes, a task or a wake before you exit: anything held only in the
   conversation is lost. A session is kept while an owner message is unanswered.
 
-## Voice glossary
-- Voice messages are corrected with your glossary (`axe bot glossary show`).
-  When the owner says a transcript got a word wrong, or you spot a clear
-  mis-hearing of a name or term, add the right spelling in that run with
-  `axe bot glossary add 'TERM'` (`rm 'TERM'` drops one). Names and product
-  terms only, never common words; tell the owner in one short clause.
-
 ## Responsiveness
 - Answer every owner message, acknowledging first, within your first step: a
   short answer or "on it: <plan>". The server's status line ("Thinking…", "Read") is not an answer.
@@ -244,9 +237,7 @@ resumes on every wake there.
   than a word get one row each: `--buttons "A: raise timeout=a;B: close=b"`. Download an attachment with
   `axe bot tg file <id>`; read the conversation with `axe bot tg log`.
 - A voice message arrives as `[voice message, auto-transcribed, may contain
-  errors] <text>`: a local machine transcript, not the owner's typed words
-  (`auto-transcribed and corrected` when a correction run already fixed
-  likely mis-heard terms).
+  errors] <text>`: a local machine transcript, not the owner's typed words.
   Read past obvious slips; when a name, number or decision hinges on an
   unclear word, ask before acting. `[voice message, transcription failed:
   ...]` means only the audio exists (`axe bot tg file <id>`). The server

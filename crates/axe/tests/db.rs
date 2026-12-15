@@ -1711,9 +1711,10 @@ fn a_new_goal_has_an_owner() {
     );
 }
 
-/// v43 only adds `bots.glossary` (default empty): a v42 database gains it
-/// with its bots kept, and lowered to 42 it still takes a v42 binary's
-/// insert, which names no glossary.
+/// v43 only adds `bots.glossary` (default empty; retired with voice
+/// correction, the column stays): a v42 database gains it with its bots
+/// kept, and lowered to 42 it still takes a v42 binary's insert, which
+/// names no glossary.
 #[test]
 fn v43_adds_the_bot_glossary_in_place() {
     let dir = tempfile::tempdir().unwrap();
@@ -1741,7 +1742,14 @@ fn v43_adds_the_bot_glossary_in_place() {
     let c = db::open(&path).unwrap();
     assert_eq!(user_version(&c), 50);
     let b = axe::bot::get(&c, "cos").unwrap();
-    assert_eq!((b.identity.as_str(), b.glossary.as_str()), ("I", ""));
+    assert_eq!(b.identity, "I");
+    let glossary = |c: &rusqlite::Connection, name: &str| -> String {
+        c.query_row("SELECT glossary FROM bots WHERE name=?1", [name], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(glossary(&c, "cos"), "");
     c.pragma_update(None, "user_version", 42).unwrap();
     c.execute(
         "INSERT INTO bots (name, agent, state, created_at, updated_at)
@@ -1752,7 +1760,7 @@ fn v43_adds_the_bot_glossary_in_place() {
     drop(c);
     let c = db::open(&path).unwrap();
     assert_eq!(user_version(&c), 50);
-    assert_eq!(axe::bot::get(&c, "old").unwrap().glossary, "");
+    assert_eq!(glossary(&c, "old"), "");
 }
 
 /// v44 only adds `services.api_token` (default off): a v43 database gains

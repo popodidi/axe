@@ -249,7 +249,6 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
         context: None,
         chat_title: None,
         chat_bots: Vec::new(),
-        voice_fix: false,
     };
     assert_eq!(
         system,

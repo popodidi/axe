@@ -431,10 +431,6 @@ pub fn operation_as(
             crate::voice::set_transcript(&tx, run, wake, &t)?;
             Value::Null
         }
-        "bot_voice_context" => {
-            let run = check_bot_run()?;
-            json!(crate::voice::context(&tx, run, number(b, "wake")?)?)
-        }
         "bot_activity" => {
             let run = check_bot_run()?;
             crate::bot::set_activity(&tx, run, field(b, "activity")?)?;
@@ -781,7 +777,6 @@ pub fn read_only(op: &str) -> bool {
             | "bot_ready"
             | "bot_control"
             | "bot_queued_voices"
-            | "bot_voice_context"
             | "runtime_layers"
             | "routine_profile"
     )

@@ -511,7 +511,8 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
-/// v43: `bots.glossary`, a bot's voice glossary (`voice.rs`). Additive.
+/// v43: `bots.glossary`, the voice glossary of the removed voice correction.
+/// Additive; no longer read or written, kept to avoid a schema change.
 fn migrate_bot_glossary(tx: &Transaction) -> Result<()> {
     let has: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bots') WHERE name='glossary')",

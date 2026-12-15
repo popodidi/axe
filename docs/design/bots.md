@@ -38,7 +38,7 @@ routines. Nothing in code or in the dashboard is specific to one kind of bot.
 
 | Concept | Meaning |
 |---|---|
-| bot | Name, labels, repos, agent, identity, conduct, notes, voice glossary, active or paused, and its stored session |
+| bot | Name, labels, repos, agent, identity, conduct, notes, active or paused, and its stored session |
 | wake | A queued reason to run (self or owner wake, message, button, schedule, subscription batch), with a due time |
 | bot run | One spawned agent process. A bot has at most one live run, so wakes are serialized |
 | bot event | Append-only audit: identity, conduct and notes diffs, lifecycle, renames, run start and end, security drops |
@@ -234,21 +234,12 @@ wake). The prompt line (`transcribe::prompt_text`) is the same for every
 channel; only the display differs: the Telegram ack edit, and the stored
 chat row for `axe_chat`.
 
-With `[experimental] voice_fix` on the node, a one-off correction run
-follows the transcription (`crates/axe-node/src/voice_fix.rs`). It runs on
-the bot's current runtime (the one its run was picked for, so it swaps with
-the bot), with the harness's built-in model and effort
-(`harness::Harness::voice_fix`: Claude Code `claude-haiku-5-5` low, Codex
-`gpt-6-luna` low, the others none and so raw), no tools, no session and no
-hooks. It gets the built-in minimal-edit rules, the product glossary, the two
-messages before the note (op `bot_voice_context`) and the bot's glossary
-(`bots.glossary`, schema v43: stored on the bot row, so it survives runtime
-swaps, sessions and renames). The result keeps the raw text in
-`flags.transcript.text` and adds `corrected` and `correction` (model,
-runtime, time, tokens, cost, or the error); the prompt and the ack show only
-the corrected text, marked `[voice message, auto-transcribed and corrected,
-may contain errors]`. Any failure, an answer that is no minimal edit
-(`voice::accept`), or a run past 15 s keeps the raw transcript.
+The node does not correct transcripts: the experimental voice correction
+run (`[experimental] voice_fix`, a one-off run on the bot's runtime with a
+per-bot glossary) was removed, and
+`bots.glossary` (schema v43) stays as an unused column so the removal needs
+no schema change. Transcripts stored while it ran may still carry
+`corrected`; they are shown raw.
 
 ## Telegram and security
 

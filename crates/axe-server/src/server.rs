@@ -1228,14 +1228,13 @@ fn store_read(req: &Request) -> bool {
 /// setup dismissals (the start panel, task 2996), and from a doc page its
 /// comments (create, reply, resolve, reopen, remove; never a doc write) and Ask a
 /// bot's wake (task 3489). A bot edit may change
-/// only its runtime (task 3046, owner msg #8490) or, alone, its voice
-/// glossary (the Voice glossary card, task 3463): labels, identity and
+/// only its runtime (task 3046, owner msg #8490): labels, identity and
 /// conduct change with the token. API keys and sessions are minted and
 /// revoked from Settings (task 3275). Nothing else a session sends writes.
 fn portal_write(req: &Request) -> bool {
     let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
     if let ("PATCH", ["api", "bots", _]) = (req.method.as_str(), p.as_slice()) {
-        return portal_bot_edit(&req.body);
+        return runtime_only_edit(&req.body);
     }
     matches!(
         (req.method.as_str(), p.as_slice()),
@@ -1278,13 +1277,11 @@ fn portal_write(req: &Request) -> bool {
     )
 }
 
-/// A bot edit body that names one portal-editable field, the runtime
-/// (`agent`) or the voice `glossary`, and nothing else but its `why`.
-fn portal_bot_edit(body: &[u8]) -> bool {
+/// A bot edit body that names the runtime (`agent`) and nothing else but
+/// its `why`.
+fn runtime_only_edit(body: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(body).is_ok_and(|m| {
-        ["agent", "glossary"]
-            .iter()
-            .any(|field| m.contains_key(*field) && m.keys().all(|k| k == field || k == "why"))
+        m.contains_key("agent") && m.keys().all(|k| matches!(k.as_str(), "agent" | "why"))
     })
 }
 
@@ -7446,8 +7443,7 @@ mod tests {
         ] {
             assert!(!portal_write(&req(m, p)), "{m} {p}");
         }
-        // A bot edit changes only the runtime (task 3046) or, alone, the
-        // voice glossary (task 3463).
+        // A bot edit changes only the runtime (task 3046).
         let edit = |body: &str| {
             let mut r = req("PATCH", "/api/bots/cos");
             r.body = body.as_bytes().to_vec();
@@ -7455,11 +7451,8 @@ mod tests {
         };
         assert!(edit(r#"{"agent":"codex-1","why":"edited in the portal"}"#));
         assert!(edit(r#"{"agent":"codex-1"}"#));
-        assert!(edit(
-            r#"{"glossary":"DeepSeek","why":"edited in the portal"}"#
-        ));
-        assert!(edit(r#"{"glossary":""}"#));
         for body in [
+            r#"{"glossary":"DeepSeek","why":"edited in the portal"}"#,
             r#"{"glossary":"x","agent":"codex-1","why":"w"}"#,
             r#"{"glossary":"x","identity":"x","why":"w"}"#,
             r#"{"glossary_add":["x"],"why":"w"}"#,

@@ -1105,29 +1105,17 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
         !actors.is_empty() && actors.iter().all(|a| *a == "owner"),
         "{events}"
     );
-    // The Voice glossary card saves the glossary alone (task 3463).
-    let (status, v) = portal(
+    // The voice glossary is gone with voice correction: a glossary edit
+    // is not a portal write.
+    let (status, _) = portal(
         &rig,
         &cookie,
         "PATCH",
         "/api/bots/web",
         me,
-        json!({"glossary": "DeepSeek\nSQLite", "why": "edited in the portal"}),
+        json!({"glossary": "DeepSeek", "why": "edited in the portal"}),
     );
-    assert_eq!(
-        (status, &v["glossary"]),
-        (200, &json!("DeepSeek\nSQLite")),
-        "{v}"
-    );
-    for body in [
-        json!({"glossary": "x", "identity": "y", "why": "edited in the portal"}),
-        json!({"glossary": "x", "agent": "codex", "why": "edited in the portal"}),
-        json!({"glossary_add": ["x"], "why": "edited in the portal"}),
-    ] {
-        let (status, _) = portal(&rig, &cookie, "PATCH", "/api/bots/web", me, body.clone());
-        assert_eq!(status, 401, "{body}");
-    }
-    assert_eq!(rig.get("/api/bots/web")["glossary"], "DeepSeek\nSQLite");
+    assert_eq!(status, 401);
     // Not on the allowlist: still refused from the portal's own pages.
     let (status, _) = portal(&rig, &cookie, "POST", "/api/bots/web/resume", me, json!({}));
     assert_eq!(status, 401);

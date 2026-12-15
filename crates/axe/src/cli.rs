@@ -202,9 +202,9 @@ enum Cmd {
         /// removed (store doc harvis/docs/decisions/axe-chat-model.md §4.2)
         #[arg(long, env = "AXE_EXPERIMENTAL_CHAT", hide = true)]
         experimental_chat: bool,
-        /// Correct voice transcripts on the bot's runtime (experimental;
-        /// also `[experimental] voice_fix = true`)
-        #[arg(long, env = "AXE_EXPERIMENTAL_VOICE_FIX")]
+        /// Ignored: voice correction was removed. Accepted for one release,
+        /// then refused
+        #[arg(long, env = "AXE_EXPERIMENTAL_VOICE_FIX", hide = true)]
         experimental_voice_fix: bool,
     },
     /// Run this machine's axe node: claim work, supervise agents and services
@@ -223,9 +223,9 @@ enum Cmd {
         /// audit note and exit without claiming work
         #[arg(long)]
         reconcile_note: Option<String>,
-        /// Correct voice transcripts on the bot's runtime (experimental;
-        /// also `[experimental] voice_fix = true`)
-        #[arg(long, env = "AXE_EXPERIMENTAL_VOICE_FIX")]
+        /// Ignored: voice correction was removed. Accepted for one release,
+        /// then refused
+        #[arg(long, env = "AXE_EXPERIMENTAL_VOICE_FIX", hide = true)]
         experimental_voice_fix: bool,
     },
     /// One dry-run housekeeping sweep: prints each decision, deletes nothing
@@ -3924,12 +3924,6 @@ enum BotCmd {
         identity_file: Option<PathBuf>,
         #[arg(long)]
         conduct_file: Option<PathBuf>,
-        /// Replace the bot's voice glossary from a file (`-`: stdin; empty
-        /// clears it): terms and names its voice inputs are corrected with
-        /// when the node runs `[experimental] voice_fix`. Kept on the bot
-        /// across runtime swaps, sessions and renames
-        #[arg(long)]
-        glossary_file: Option<PathBuf>,
         /// Long-run nudge threshold (e.g. 10m)
         #[arg(long)]
         nudge_after: Option<String>,
@@ -4236,15 +4230,6 @@ enum BotCmd {
         name: String,
         #[arg(long)]
         json: bool,
-    },
-    /// The bot's voice glossary, one term at a time (`bot set
-    /// --glossary-file` replaces it whole)
-    Glossary {
-        /// Bot name (default $AXE_BOT)
-        #[arg(long, env = "AXE_BOT", global = true)]
-        bot: Option<String>,
-        #[command(subcommand)]
-        command: GlossaryCmd,
     },
     /// Named cron schedules, each firing a wake with an objective
     Schedule {
@@ -4559,28 +4544,6 @@ enum WakeCmd {
         #[arg(long)]
         no_use: bool,
     },
-}
-
-#[derive(Subcommand)]
-enum GlossaryCmd {
-    /// Add terms (one line each; a term already there, same case, is kept
-    /// once)
-    Add {
-        #[arg(required = true)]
-        terms: Vec<String>,
-        /// Why, recorded on the bot's glossary event (default: the terms)
-        #[arg(long)]
-        why: Option<String>,
-    },
-    /// Remove terms (a term not there is skipped)
-    Rm {
-        #[arg(required = true)]
-        terms: Vec<String>,
-        #[arg(long)]
-        why: Option<String>,
-    },
-    /// Print the glossary, one term per line
-    Show,
 }
 
 #[derive(Subcommand)]
@@ -6389,44 +6352,6 @@ fn format_schedule(s: &crate::schedule::Schedule) -> String {
     )
 }
 
-/// `axe bot glossary`: add or remove terms in one server-side edit
-/// (`bot::glossary_merge`), with the same access as `bot set --glossary-file`.
-fn run_glossary(c: &Client, bot: &str, command: &GlossaryCmd) -> Result<()> {
-    let (add, rm, why) = match command {
-        GlossaryCmd::Show => {
-            let b: crate::bot::Bot = c.get(&format!("/api/bots/{bot}"), &[])?;
-            if b.glossary.trim().is_empty() {
-                println!("(none)");
-            } else {
-                println!("{}", b.glossary.trim_end());
-            }
-            return Ok(());
-        }
-        GlossaryCmd::Add { terms, why } => (terms.clone(), Vec::new(), why),
-        GlossaryCmd::Rm { terms, why } => (Vec::new(), terms.clone(), why),
-    };
-    let verb = if add.is_empty() { "rm" } else { "add" };
-    let why = why.clone().unwrap_or_else(|| {
-        format!(
-            "glossary {verb}: {}",
-            [&add[..], &rm[..]].concat().join(", ")
-        )
-    });
-    let b: crate::bot::Bot = c.send(
-        "PATCH",
-        &format!("/api/bots/{bot}"),
-        json!({"glossary_add": add, "glossary_rm": rm, "why": why}),
-    )?;
-    let has = |t: &String| b.glossary.lines().any(|l| l.trim() == t.trim());
-    // A server from before `bot glossary` ignores the fields.
-    if add.iter().any(|t| !has(t)) || rm.iter().any(has) {
-        anyhow::bail!("the server did not change the glossary; it predates `bot glossary`");
-    }
-    let n = b.glossary.lines().filter(|l| !l.trim().is_empty()).count();
-    println!("bot {bot}: glossary has {n} terms");
-    Ok(())
-}
-
 fn run_schedule(c: &Client, bot: &str, command: &ScheduleCmd) -> Result<()> {
     use crate::schedule::Schedule;
     let base = format!("/api/bots/{bot}/schedules");
@@ -6510,7 +6435,7 @@ fn format_bot(b: &crate::bot::Bot) -> String {
         b.state.clone()
     };
     format!(
-        "name: {}\nlabels: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nnotes_rev: {}\nsession: {}\nlive_run: {}\nlive_runs: {} (max {})\nhome_context: {}\nnode: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}\n\n# Glossary (voice correction)\n\n{}",
+        "name: {}\nlabels: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nnotes_rev: {}\nsession: {}\nlive_run: {}\nlive_runs: {} (max {})\nhome_context: {}\nnode: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}",
         b.name,
         if b.labels.is_empty() {
             "-".into()
@@ -6546,11 +6471,6 @@ fn format_bot(b: &crate::bot::Bot) -> String {
         b.updated_at,
         b.identity.trim_end(),
         b.conduct.trim_end(),
-        if b.glossary.trim().is_empty() {
-            "(none)"
-        } else {
-            b.glossary.trim_end()
-        },
     )
 }
 
@@ -6863,7 +6783,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             unlabel,
             identity_file,
             conduct_file,
-            glossary_file,
             nudge_after,
             repo,
             no_repos,
@@ -6882,8 +6801,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             why,
         } => {
             let read = |f: &Option<PathBuf>| f.as_ref().map(read_file).transpose();
-            // Read once: `-` is stdin.
-            let glossary = read(glossary_file)?;
             let repos = (*no_repos || !repo.is_empty()).then_some(repo);
             let retro_edit = (retro.is_some()
                 || retro_every.is_some()
@@ -6910,7 +6827,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                     || backup.is_some()
                     || identity_file.is_some()
                     || conduct_file.is_some()
-                    || glossary_file.is_some()
                     || nudge_after.is_some()
                     || repos.is_some()
                     || !label.is_empty()
@@ -6925,7 +6841,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 "PATCH",
                 &format!("/api/bots/{name}"),
                 json!({"identity":read(identity_file)?,"conduct":read(conduct_file)?,
-                    "glossary":glossary,
                     "nudge_after":nudge_after,"repos":repos,
                     "add_labels":label,"remove_labels":unlabel,
                     "retro":retro_edit,"owner_ref":owner_ref,"rotation":rotation_edit,
@@ -6968,14 +6883,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 }
             }
             // A server from before per-bot rotation ignores the field.
-            // A server from before v43 ignores the field.
-            if let Some(g) = &glossary {
-                if &b.glossary != g {
-                    anyhow::bail!(
-                        "the server did not set the glossary; it predates `bot set --glossary-file`"
-                    );
-                }
-            }
             if rotation_edit.is_some() && b.rotation.is_none() {
                 anyhow::bail!(
                     "the server did not apply the rotation change; it predates per-bot rotation"
@@ -7228,13 +7135,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             for s in &subs {
                 println!("{}", format_subscription(s));
             }
-        }
-        BotCmd::Glossary { bot, command } => {
-            let bot = bot
-                .as_deref()
-                .filter(|b| !b.is_empty())
-                .context("give --bot NAME or set $AXE_BOT")?;
-            run_glossary(c, bot, command)?;
         }
         BotCmd::Schedule { bot, command } => {
             let bot = bot
@@ -7828,9 +7728,9 @@ fn run_mono(
     use std::sync::atomic::Ordering;
     let config_path = config::default_path()?;
     let mut cfg = Config::load(&config_path)?;
-    cfg.experimental.voice_fix |= experimental_voice_fix;
     axe_core::log::init(&cfg.log, "mono")?;
     chat_flag_ignored(experimental_chat, "axe mono");
+    voice_fix_flag_ignored(experimental_voice_fix, "axe mono");
     if !config_path.exists() {
         println!(
             "axe mono: no config at {}; using the built-in defaults (`axe init` writes a starter)",
@@ -8297,13 +8197,13 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     handoff: handoff.clone(),
                 });
             let loaded = config::default_path().and_then(|p| Config::load(&p));
-            let mut cfg = crate::self_upgrade::check_start(
+            let cfg = crate::self_upgrade::check_start(
                 exe.as_ref().map(|e| e.exe.as_path()),
                 handoff.as_ref(),
                 loaded,
             )?;
-            cfg.experimental.voice_fix |= *experimental_voice_fix;
             axe_core::log::init(&cfg.log, "node")?;
+            voice_fix_flag_ignored(*experimental_voice_fix, "axe node");
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -9023,6 +8923,17 @@ fn chat_flag_ignored(set: bool, who: &str) {
         axe_core::warn!(
             "{who}: --experimental-chat (AXE_EXPERIMENTAL_CHAT) is ignored and will be refused \
              in the next release: axe_chat is always on; remove it"
+        );
+    }
+}
+
+/// Warns that `--experimental-voice-fix` / `AXE_EXPERIMENTAL_VOICE_FIX`
+/// (set) no longer does anything: voice correction was removed.
+fn voice_fix_flag_ignored(set: bool, who: &str) {
+    if set {
+        axe_core::warn!(
+            "{who}: --experimental-voice-fix (AXE_EXPERIMENTAL_VOICE_FIX) is ignored and will be \
+             refused in the next release: voice correction was removed; remove it"
         );
     }
 }

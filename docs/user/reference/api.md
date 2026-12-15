@@ -164,7 +164,7 @@ On top of the route table (`security_denial` in
 - change a bot's runtime, backup runtime, repos, labels or node (`agent`,
   `backup`, `repos`, `add_labels`, `remove_labels`, `node` on `PATCH
   /api/bots/<name>`), its own included; its identity, conduct, notes,
-  glossary, rotation and other settings stay its own to change;
+  rotation and other settings stay its own to change;
 - change a bot's channels (`/api/bots/<name>/channels/...`);
 - ask for a [sealed form](../concepts/sealed-forms.md) for anything but its
   own bot's or task's secrets (a task run: its own task, or its task owner

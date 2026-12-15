@@ -3,9 +3,8 @@
 //! `GET /api/bots/<bot>/wakes/<wake>/voice` whatever the channel,
 //! `voice.rs`) and it returns a [`Transcript`]; the node stores it on the
 //! source message (`voice::set_transcript`) and the prompt line carries it
-//! with [`MARK`] (`bot::wake_line`), or [`MARK_CORRECTED`] once the
-//! experimental correction run fixed it (`voice.rs`). It never fails: an error is
-//! a transcript with `error` set, so the bot still gets the message and its
+//! with [`MARK`] (`bot::wake_line`). It never fails: an error is a
+//! transcript with `error` set, so the bot still gets the message and its
 //! attachment.
 //!
 //! The engine runs locally, with no API or key: SenseVoice-Small (int8)
@@ -30,10 +29,6 @@ use sha2::{Digest, Sha256};
 
 /// Leads the text of a transcribed voice message in a bot's prompt.
 pub const MARK: &str = "[voice message, auto-transcribed, may contain errors]";
-/// Leads a voice message whose transcript the correction run fixed
-/// (`voice.rs`, `[experimental] voice_fix`).
-pub const MARK_CORRECTED: &str =
-    "[voice message, auto-transcribed and corrected, may contain errors]";
 /// Leads a voice message whose transcription failed; the reason follows.
 pub const FAILED: &str = "[voice message, transcription failed";
 
@@ -47,8 +42,9 @@ pub const ENGINE_TIMEOUT: Duration = Duration::from_secs(120);
 pub const RATE: u32 = 16_000;
 
 /// A voice message's transcript, stored on the message under
-/// `flags.transcript`: `text` (the raw engine output), or `error` when it
-/// failed; `corrected` and `correction` once the correction run went.
+/// `flags.transcript`: `text`, or `error` when it failed. Transcripts
+/// stored while voice correction existed (v0.12 dev builds) may also carry
+/// `corrected` and `correction`; they are ignored.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Transcript {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,31 +66,15 @@ pub struct Transcript {
     /// Peak resident memory of the engine process, MB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peak_rss_mb: Option<u64>,
-    /// The text after the correction run (`voice.rs`), when it succeeded;
-    /// `text` stays the raw transcript.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub corrected: Option<String>,
-    /// How the correction run went, when one ran.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub correction: Option<crate::voice::Correction>,
 }
 
 impl Transcript {
-    /// The text shown and given to the bot: the corrected text, else the
-    /// raw one. `None` without speech.
+    /// The text shown and given to the bot. `None` without speech.
     pub fn shown(&self) -> Option<&str> {
-        self.corrected
+        self.text
             .as_deref()
-            .or(self.text.as_deref())
             .map(str::trim)
             .filter(|t| !t.is_empty())
-    }
-
-    /// Whether the shown text is the corrected one.
-    pub fn is_corrected(&self) -> bool {
-        self.corrected
-            .as_deref()
-            .is_some_and(|c| !c.trim().is_empty())
     }
 
     fn failed(engine: &str, e: &anyhow::Error, started: Instant) -> Transcript {
@@ -120,13 +100,8 @@ fn one_line(s: &str) -> String {
 /// it has no transcript (transcription off or not run).
 pub fn prompt_text(flags: &Value, caption: &str) -> Option<String> {
     let t: Transcript = serde_json::from_value(flags.get("transcript")?.clone()).ok()?;
-    let mark = if t.is_corrected() {
-        MARK_CORRECTED
-    } else {
-        MARK
-    };
     let mut s = match (t.shown(), &t.text, &t.error) {
-        (Some(text), _, _) => format!("{mark} {text}"),
+        (Some(text), _, _) => format!("{MARK} {text}"),
         (None, Some(_), _) => format!("{FAILED}: no speech recognized]"),
         (None, None, Some(e)) => format!("{FAILED}: {e}]"),
         (None, None, None) => return None,
@@ -142,8 +117,7 @@ pub fn prompt_text(flags: &Value, caption: &str) -> Option<String> {
 pub const ACK: &str = "Transcribing…";
 
 /// The text the voice ack is edited to, from the voice message's `flags`:
-/// the transcript (only the corrected text once corrected), or a short
-/// failure line. `None` while it has none.
+/// the transcript, or a short failure line. `None` while it has none.
 pub fn ack_text(flags: &Value) -> Option<String> {
     let t: Transcript = serde_json::from_value(flags.get("transcript")?.clone()).ok()?;
     Some(match (t.shown(), &t.text, &t.error) {
@@ -774,23 +748,15 @@ mod tests {
             "Transcription failed: no speech recognized"
         );
         assert_eq!(ack_text(&json!({})), None);
-        // Corrected: the bot and the ack get only the corrected text; the
-        // raw text stays in the flags.
-        let fixed = json!({"transcript": {"text": "ask clo", "corrected": "ask Claude",
-            "correction": {"harness": "claude-code", "model": "claude-haiku-5-5", "effort": "low"}}});
+        // A transcript stored while voice correction existed: the raw text
+        // and the plain marker; `corrected` is ignored.
+        let old = json!({"transcript": {"text": "ask clo", "corrected": "ask Claude",
+            "correction": {"harness": "claude-code", "model": "m", "effort": "low"}}});
         assert_eq!(
-            prompt_text(&fixed, "").unwrap(),
-            "[voice message, auto-transcribed and corrected, may contain errors] ask Claude"
-        );
-        assert_eq!(ack_text(&fixed).unwrap(), "Transcript: ask Claude");
-        // A failed correction keeps the raw text and the plain marker.
-        let raw = json!({"transcript": {"text": "ask clo",
-            "correction": {"harness": "claude-code", "model": "m", "effort": "low", "error": "timed out"}}});
-        assert_eq!(
-            prompt_text(&raw, "").unwrap(),
+            prompt_text(&old, "").unwrap(),
             "[voice message, auto-transcribed, may contain errors] ask clo"
         );
-        assert_eq!(ack_text(&raw).unwrap(), "Transcript: ask clo");
+        assert_eq!(ack_text(&old).unwrap(), "Transcript: ask clo");
     }
 
     #[test]

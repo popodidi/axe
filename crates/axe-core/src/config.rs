@@ -234,18 +234,11 @@ pub struct Config {
 /// `[experimental]`: features a server serves only when asked.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
-pub struct Experimental {
-    /// Voice correction (`voice.rs`): the node corrects each voice input's
-    /// transcript in a one-off run on the bot's own runtime, with the
-    /// harness's built-in model and the bot's glossary (also
-    /// `AXE_EXPERIMENTAL_VOICE_FIX=1` or `--experimental-voice-fix` on
-    /// `axe node` / `axe mono`). Off: the raw transcript, as before.
-    pub voice_fix: bool,
-}
+pub struct Experimental {}
 
 impl Experimental {
     fn is_off(&self) -> bool {
-        !self.voice_fix
+        true
     }
 }
 
@@ -1986,7 +1979,7 @@ pub mod deprecated {
 
     /// `(section, key, why)`; key `*` is the whole section. `[node]` is
     /// the `[dispatcher]` alias.
-    const REMOVED: [(&str, &str, &str); 6] = [
+    const REMOVED: [(&str, &str, &str); 7] = [
         (
             "defaults",
             "transcribe_voice",
@@ -2009,6 +2002,11 @@ pub mod deprecated {
             "the skill refresh is always on; AXE_UPDATE_CHECK=0 turns the release check off",
         ),
         ("experimental", "axe_chat", "axe_chat is always on"),
+        (
+            "experimental",
+            "voice_fix",
+            "voice correction was removed; voice notes get the plain transcript",
+        ),
     ];
 
     /// `None` when `text` sets no removed key (or is not TOML: the normal
@@ -2080,6 +2078,17 @@ pub mod deprecated {
                 assert_eq!(cfg.deprecated.len(), 1);
                 assert!(cfg.deprecated[0].starts_with(&format!("[{section}] housekeep")));
             }
+        }
+
+        #[test]
+        fn a_config_that_still_turns_voice_correction_on_starts_with_a_warning() {
+            let cfg = Config::parse("[experimental]\nvoice_fix = true\n").unwrap();
+            assert_eq!(cfg.deprecated.len(), 1, "{:?}", cfg.deprecated);
+            assert!(
+                cfg.deprecated[0].starts_with("[experimental] voice_fix is ignored"),
+                "{}",
+                cfg.deprecated[0]
+            );
         }
 
         #[test]

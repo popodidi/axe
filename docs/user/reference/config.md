@@ -228,18 +228,10 @@ max_body_bytes = 67108864
 # node: allow = ["devbox.lan:3000", "10.0.0.0/24"]
 ```
 
-`[experimental]`: features off until you turn them on.
-`voice_fix` (`false`, node) corrects each voice
-note's transcript in a short run on the bot's own runtime before the bot
-sees it ([Voice notes](../primitives/bot.md#voice-notes)); also
-`axe node --experimental-voice-fix`, `axe mono --experimental-voice-fix` or
-`AXE_EXPERIMENTAL_VOICE_FIX=1`. It is read when the node starts: restart the
-node to turn it on or off.
-
-```toml
-[experimental]
-voice_fix = true
-```
+`[experimental]`: features off until you turn them on; none at the moment.
+`voice_fix` (voice correction) was removed: a config that still sets it
+starts with a one-line warning and the key does nothing (so do
+`--experimental-voice-fix` and `AXE_EXPERIMENTAL_VOICE_FIX`); remove it.
 
 `[node]` (node): whether the node replaces itself with its server's build
 ([Install](../getting-started/install.md#node-self-upgrade)).

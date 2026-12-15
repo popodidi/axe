@@ -291,16 +291,8 @@ for (const [theme, width] of [
       why: "edited in the portal",
     });
 
-    // The voice glossary (task 3329): stored on the bot, saved with a PATCH.
-    const glossary = pane.getByRole("region", { name: "Voice glossary" });
-    await expect(glossary).toContainText("experimental voice correction");
-    await expect(glossary.getByRole("button", { name: "Save" })).toBeDisabled();
-    await glossary.getByLabel("Terms and names").fill("DeepSeek, SQLite");
-    await glossary.getByRole("button", { name: "Save" }).click();
-    await expect(glossary.getByRole("status")).toContainText("Saved the glossary");
-    expect(
-      calls.filter((c) => c.method === "PATCH" && c.path === "/api/bots/scratch").at(-1)?.body,
-    ).toEqual({ glossary: "DeepSeek, SQLite", why: "edited in the portal" });
+    // No voice glossary card: voice correction was removed.
+    await expect(pane.getByRole("region", { name: "Voice glossary" })).toHaveCount(0);
 
     // Settings → Owner: the paired identity and Reset owner.
     await openView(page, "Settings");
@@ -404,17 +396,5 @@ for (const theme of ["dark", "light"]) {
     await expect(card.getByRole("status")).toContainText("Now the ops bot.");
     await expect(ops).not.toHaveAttribute("aria-busy", "true");
     await expect(card.locator("[data-spinner]")).toHaveCount(0);
-
-    // Save the glossary.
-    const glossary = pane.getByRole("region", { name: "Voice glossary" });
-    await glossary.getByLabel("Terms and names").fill("DeepSeek");
-    const save = glossary.getByRole("button", { name: "Save" });
-    await save.click();
-    await expectBusy(save);
-    await expect(glossary.getByRole("button", { name: "Revert" })).toBeDisabled();
-    await glossary.screenshot({ path: info.outputPath(`pending-glossary-${theme}.png`) });
-    hold.release();
-    await expect(glossary.getByRole("status")).toContainText("Saved the glossary");
-    await expectSettled(save);
   });
 }
