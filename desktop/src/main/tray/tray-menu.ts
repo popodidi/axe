@@ -11,20 +11,23 @@
  *   item per saved profile; picking one runs the safe one-active switch).
  * - With local daemons Desktop runs: Restart / Stop Local Daemons, View
  *   Logs, and Quit Desktop & Stop Local Daemons.
- * - Check for Updates (<channel>)…, Quit Desktop (⌘Q: daemons keep
- *   running).
+ * - Check for Updates (<channel>)… and, with an update, its action: Update
+ *   Available (vX) — Download DMG ↗ (unsigned) or Update Ready (vX) —
+ *   Restart to Install (signed); the icon then carries a badge
+ *   (`app-tray.ts`). Quit Desktop (⌘Q: daemons keep running).
  */
 import type { MenuItemConstructorOptions } from "electron";
 import type { CliStatus } from "../../shared/cli";
 import type { ConnState } from "../../shared/ipc";
-import type { Activation, ProfileView, UpdateChannel } from "../../shared/profiles";
+import type { Activation, ProfileView } from "../../shared/profiles";
+import type { UpdateState } from "../../shared/updates";
 
 export type TrayModel = {
   profiles: ProfileView[];
   activation: Activation;
   conn: Pick<ConnState, "status" | "host" | "serverVersion">;
   cli: CliStatus | null;
-  channel: UpdateChannel;
+  update: Pick<UpdateState, "channel" | "phase" | "release" | "mode">;
   home: string;
 };
 
@@ -36,6 +39,8 @@ export type TrayActions = {
   stop(): void;
   logs(part: "server" | "node"): void;
   checkUpdates(): void;
+  downloadUpdate(): void;
+  installUpdate(): void;
   quit(): void;
   quitAndStop(): void;
 };
@@ -161,9 +166,21 @@ export function trayMenu(m: TrayModel, act: TrayActions): MenuItemConstructorOpt
       },
     );
   }
+  const u = m.update;
   items.push(
     { type: "separator" },
-    { id: "updates", label: `Check for Updates (${m.channel === "edge" ? "Edge" : "Beta"})…`, click: () => act.checkUpdates() },
+    {
+      id: "updates",
+      label: `Check for Updates (${u.channel === "edge" ? "Edge" : "Beta"})…`,
+      enabled: u.mode !== "off" && u.phase !== "checking",
+      click: () => act.checkUpdates(),
+    },
+  );
+  if (u.phase === "available" && u.release)
+    items.push({ id: "update-download", label: `Update Available (v${u.release.version}) — Download DMG ↗`, click: () => act.downloadUpdate() });
+  if (u.phase === "ready" && u.release)
+    items.push({ id: "update-install", label: `Update Ready (v${u.release.version}) — Restart to Install`, click: () => act.installUpdate() });
+  items.push(
     { type: "separator" },
     { id: "quit", label: "Quit Desktop", accelerator: "CommandOrControl+Q", click: () => act.quit() },
   );

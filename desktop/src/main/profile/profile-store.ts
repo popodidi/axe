@@ -1,6 +1,6 @@
 /**
- * ProfileStore: every saved profile, which one is active, the global app
- * settings, and the encrypted keys, in one `profiles.json` (mode 0600,
+ * ProfileStore: every saved profile, which one is active and the encrypted
+ * keys, in one `profiles.json` (mode 0600,
  * written atomically: temp file, then rename). Keys are stored as
  * `safeStorage` ciphertext under a `tokenRef`; `secret()` decrypts one, in
  * Main only, and `views()` (what crosses IPC) carries only `hasKey`.
@@ -12,15 +12,17 @@
  *
  * `file: null` keeps everything in memory (the `AXE_SERVER` development
  * profile).
+ *
+ * App settings live in `settings.json` (src/main/settings.ts); an `app`
+ * object left here by an earlier build is kept as it was and read once to
+ * seed that file (`legacyApp`).
  */
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
-  DEFAULT_APP,
   DEFAULT_LISTEN,
   PROFILE_ID,
-  type AppSettings,
   type HudMode,
   type NewProfile,
   type ProfilePatch,
@@ -44,7 +46,8 @@ type File = {
   active: string | null;
   profiles: Profile[];
   secrets: Record<string, string>;
-  app: AppSettings;
+  /** App settings from before settings.json, kept untouched. */
+  app?: unknown;
 };
 
 export const FILE_MODE = 0o600;
@@ -52,7 +55,7 @@ const VERSION = 1;
 
 export class ProfileStoreError extends Error {}
 
-const empty = (): File => ({ version: VERSION, active: null, profiles: [], secrets: {}, app: { ...DEFAULT_APP } });
+const empty = (): File => ({ version: VERSION, active: null, profiles: [], secrets: {} });
 
 function slug(name: string) {
   return (
@@ -101,7 +104,7 @@ export class ProfileStore {
         active: typeof v.active === "string" && profiles.some((p) => p.id === v.active) ? v.active : null,
         profiles: profiles.map((p) => ({ ...p, client: p.client ?? {} })),
         secrets: v.secrets && typeof v.secrets === "object" ? { ...v.secrets } : {},
-        app: { ...DEFAULT_APP, ...(v.app ?? {}) },
+        ...(v.app !== undefined ? { app: v.app } : {}),
       };
     } catch {
       // Unreadable: kept aside for a human, never overwritten in place.
@@ -149,15 +152,9 @@ export class ProfileStore {
     this.save(d);
   }
 
-  get app(): AppSettings {
-    return { ...this.data.app };
-  }
-
-  setApp(patch: Partial<AppSettings>): AppSettings {
-    const d = this.draft();
-    d.app = { ...d.app, ...patch };
-    this.save(d);
-    return this.app;
+  /** The app settings an earlier build kept here, if any (settings.ts seeds from it). */
+  get legacyApp(): unknown {
+    return structuredClone(this.data.app);
   }
 
   keyStore() {

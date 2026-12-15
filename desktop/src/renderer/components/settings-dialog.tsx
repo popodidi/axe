@@ -1,13 +1,15 @@
 /**
  * Settings (axe-desktop-app.md §4.3): a floating dialog over the canvas in
- * three sections mirroring the architecture.
+ * sections mirroring the architecture, then Updates.
  *
  * 1. Server: a local server's directory (Reveal), listen address and
  *    status, or a remote server's URL, its API key (write-only: the field
  *    is empty and says whether a key is stored) and a connection test.
  * 2. Local Node: on or off, its directory (Reveal), status and node key.
- * 3. App & Client (global): theme, update channel, the Portal, and the
- *    `axe` command in PATH with Copy Shell Env (cli-path.tsx).
+ * 3. App & Client (global): theme, the Portal, and the `axe` command in
+ *    PATH with Copy Shell Env (cli-path.tsx).
+ * 4. Updates (global): the update channel and Desktop's own updates
+ *    (update-settings.tsx).
  *
  * Profile fields save together; app settings apply at once. Saving a new
  * URL, key or node setting on the active profile reconnects it (Main runs
@@ -15,12 +17,14 @@
  */
 import { AlertDialog, Alert, Button, Dialog, Input } from "@axe-os/ui";
 import { useId, useState } from "react";
-import type { PartStatus, ProbeResult, ProfilePatch, ProfilesState, ProfileView, Theme, UpdateChannel } from "../../shared/profiles";
+import type { PartStatus, ProbeResult, ProfilePatch, ProfilesState, ProfileView, Theme } from "../../shared/profiles";
+import type { UpdateState } from "../../shared/updates";
 import { unwrap, useAxe } from "../api";
 import { keyStoreText } from "../profiles";
 import { CliSettings } from "./cli-path";
 import { probeMessage } from "./profile-setup";
 import styles from "./settings-dialog.module.css";
+import { UpdateSettings } from "./update-settings";
 
 export function partText(s: PartStatus, part: "server" | "node"): string {
   switch (s) {
@@ -68,7 +72,17 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-export function SettingsDialog({ open, onOpenChange, state }: { open: boolean; onOpenChange: (o: boolean) => void; state: ProfilesState }) {
+export function SettingsDialog({
+  open,
+  onOpenChange,
+  state,
+  updates = null,
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  state: ProfilesState;
+  updates?: UpdateState | null;
+}) {
   // Mounted afresh on every open (app.tsx keys it), on the active profile.
   const [pid, setPid] = useState<string | null>(state.activation.activeId);
   const [busy, setBusy] = useState(false);
@@ -81,6 +95,7 @@ export function SettingsDialog({ open, onOpenChange, state }: { open: boolean; o
         key={p.id}
         p={p}
         state={state}
+        updates={updates}
         pick={setPid}
         onBusy={setBusy}
         onDeleted={() => {
@@ -95,12 +110,14 @@ export function SettingsDialog({ open, onOpenChange, state }: { open: boolean; o
 function ProfileForm({
   p,
   state,
+  updates,
   pick,
   onBusy,
   onDeleted,
 }: {
   p: ProfileView;
   state: ProfilesState;
+  updates: UpdateState | null;
   pick: (id: string) => void;
   onBusy: (b: boolean) => void;
   onDeleted: () => void;
@@ -159,12 +176,12 @@ function ProfileForm({
     }
   };
 
-  const setApp = (v: { theme?: Theme; updateChannel?: UpdateChannel }) => void api.setAppSettings(v);
-  const radio = <T extends string>(name: string, value: T, options: [T, string][], on: (v: T) => void) => (
-    <div className={styles.segmented} role="radiogroup" aria-label={name}>
+  const setApp = (v: { theme?: Theme }) => void api.setAppSettings(v);
+  const radio = <T extends string>(name: string, value: T, options: [T, string][], on: (v: T) => void, disabled = false) => (
+    <div className={styles.segmented} role="radiogroup" aria-label={name} aria-disabled={disabled || undefined}>
       {options.map(([v, label]) => (
         <label key={v} className={styles.segment} data-checked={v === value || undefined}>
-          <input type="radio" name={`${uid}-${name}`} value={v} checked={v === value} onChange={() => on(v)} />
+          <input type="radio" name={`${uid}-${name}`} value={v} checked={v === value} disabled={disabled} onChange={() => on(v)} />
           {label}
         </label>
       ))}
@@ -289,15 +306,19 @@ function ProfileForm({
             <Row label="Theme">
               {radio<Theme>("Theme", state.app.theme, [["system", "System"], ["dark", "Dark"], ["light", "Light"]], (theme) => setApp({ theme }))}
             </Row>
-            <Row label="Update channel">
-              {radio<UpdateChannel>("Update channel", state.app.updateChannel, [["beta", "Beta"], ["edge", "Edge"]], (updateChannel) => setApp({ updateChannel }))}
-            </Row>
             <Row label="Portal">
               <Button variant="ghost" onClick={() => void api.openPortal()} disabled={!isActive}>
                 Open Portal ↗
               </Button>
             </Row>
             <CliSettings profileId={p.id} onBusy={onBusy} />
+          </section>
+
+          <section className={styles.section} aria-labelledby={`${uid}-updates`}>
+            <h3 id={`${uid}-updates`} className={styles.heading}>
+              Updates
+            </h3>
+            <UpdateSettings state={updates} channel={state.app.updateChannel} radio={radio} Row={Row} />
           </section>
           {note &&
             (note.error ? (

@@ -14,6 +14,7 @@ import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import type { Activation, AppSettings, NewProfile, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "../shared/profiles";
 import { CAP } from "../shared/protocol";
+import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
 
 const T0 = Date.parse("2026-12-15T09:00:00Z");
 
@@ -64,6 +65,11 @@ export class MockApi implements AxeApi {
   cli: CliStatus = cliStatus([]);
   /** Every key the renderer handed over (it must never show one again). */
   keysSent: string[] = [];
+  /** Desktop's own updates: a packaged unsigned build, nothing newer yet. */
+  updates: UpdateState = { ...UPDATE_IDLE("unsigned", "beta", "0.12.0"), phase: "up_to_date" };
+  /** What the next update check finds (null: nothing newer). */
+  nextRelease: UpdateRelease | null = null;
+  private updateCbs = new Set<(s: UpdateState) => void>();
   private profileCbs = new Set<(s: ProfilesState) => void>();
   private stateCbs = new Set<(s: ConnState) => void>();
   private eventCbs = new Set<(e: BridgeEvent) => void>();
@@ -390,6 +396,7 @@ export class MockApi implements AxeApi {
   setAppSettings(patch: Partial<AppSettings>) {
     return this.reply("setAppSettings", [patch], () => {
       this.setProfiles({ app: { ...this.profiles.app, ...patch } });
+      if (patch.updateChannel && patch.updateChannel !== this.updates.channel) this.setUpdates({ ...UPDATE_IDLE(this.updates.mode, patch.updateChannel, this.updates.current) });
       return { ok: true as const, value: this.profiles.app };
     });
   }
@@ -440,6 +447,36 @@ export class MockApi implements AxeApi {
   }
   copyPathLine() {
     return this.reply("copyPathLine", [], () => ({ ok: true as const, value: { text: this.cli.pathLine } }));
+  }
+
+  // ---- Desktop's own updates ---------------------------------------------------
+
+  setUpdates(patch: Partial<UpdateState>) {
+    this.updates = { ...this.updates, ...patch };
+    const s = structuredClone(this.updates);
+    for (const cb of this.updateCbs) cb(s);
+    return this;
+  }
+  getUpdates() {
+    return Promise.resolve(structuredClone(this.updates));
+  }
+  onUpdates(cb: (s: UpdateState) => void) {
+    this.updateCbs.add(cb);
+    return () => void this.updateCbs.delete(cb);
+  }
+  checkUpdates() {
+    return this.reply("checkUpdates", [], () => {
+      const r = this.nextRelease;
+      const phase = !r ? ("up_to_date" as const) : this.updates.mode === "signed" ? ("ready" as const) : ("available" as const);
+      this.setUpdates({ phase, release: r, held: null, error: null, checkedAt: "2026-12-15T12:00:00.000Z" });
+      return { ok: true as const, value: structuredClone(this.updates) };
+    });
+  }
+  downloadUpdate() {
+    return this.reply("downloadUpdate", [], () => ({ ok: true as const, value: null }));
+  }
+  installUpdate() {
+    return this.reply("installUpdate", [], () => ({ ok: true as const, value: null }));
   }
 }
 

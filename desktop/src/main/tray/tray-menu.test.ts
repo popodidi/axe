@@ -25,7 +25,7 @@ function model(active: ProfileView | null, a: Partial<Activation> = {}, over: Pa
     activation: { activeId: active?.id ?? null, phase: active ? "ready" : "idle", server: "off", node: "off", ...a },
     conn: { status: active ? "connected" : "offline", host: active?.server.mode === "remote" ? "axe.hlab" : "127.0.0.1:8790", serverVersion: "0.11.0" },
     cli: cli("/usr/local/bin/axe"),
-    channel: "beta",
+    update: { channel: "beta", phase: "up_to_date", release: null, mode: "unsigned" },
     home: "/Users/me",
     ...over,
   };
@@ -33,7 +33,7 @@ function model(active: ProfileView | null, a: Partial<Activation> = {}, over: Pa
 
 type Mocked = { [K in keyof TrayActions]: ReturnType<typeof vi.fn> };
 const actions = (): Mocked & TrayActions =>
-  ({ open: vi.fn(), openPortal: vi.fn(), switchTo: vi.fn(), restart: vi.fn(), stop: vi.fn(), logs: vi.fn(), checkUpdates: vi.fn(), quit: vi.fn(), quitAndStop: vi.fn() }) as never;
+  ({ open: vi.fn(), openPortal: vi.fn(), switchTo: vi.fn(), restart: vi.fn(), stop: vi.fn(), logs: vi.fn(), checkUpdates: vi.fn(), downloadUpdate: vi.fn(), installUpdate: vi.fn(), quit: vi.fn(), quitAndStop: vi.fn() }) as never;
 
 const flat = (items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] =>
   items.flatMap((i) => [i, ...(Array.isArray(i.submenu) ? flat(i.submenu) : [])]);
@@ -147,7 +147,29 @@ describe("menu bar menu", () => {
     expect(byId(m, "header")!.label).toBe("Axe OS — No active profile");
     expect(byId(m, "portal")!.enabled).toBe(false);
     expect(byId(m, "quit-stop")).toBeUndefined();
-    expect(byId(trayMenu(model(null, {}, { channel: "edge" }), actions()), "updates")!.label).toBe("Check for Updates (Edge)…");
+    expect(byId(trayMenu(model(null, {}, { update: { channel: "edge", phase: "idle", release: null, mode: "unsigned" } }), actions()), "updates")!.label).toBe("Check for Updates (Edge)…");
+  });
+
+  it("an update: Download DMG (unsigned) or Restart to Install (signed), nothing otherwise", () => {
+    const act = actions();
+    const release = { version: "0.12.0", channel: "beta" as const, page: "https://github.com/popodidi/axe/releases/tag/v0.12.0", schema: 52 };
+    const avail = trayMenu(model(REMOTE, {}, { update: { channel: "beta", phase: "available", release, mode: "unsigned" } }), act);
+    expect(byId(avail, "update-download")!.label).toBe("Update Available (v0.12.0) — Download DMG ↗");
+    expect(byId(avail, "update-install")).toBeUndefined();
+    click(byId(avail, "update-download"));
+    expect(act.downloadUpdate).toHaveBeenCalledTimes(1);
+    const ready = trayMenu(model(REMOTE, {}, { update: { channel: "beta", phase: "ready", release, mode: "signed" } }), act);
+    expect(byId(ready, "update-install")!.label).toBe("Update Ready (v0.12.0) — Restart to Install");
+    click(byId(ready, "update-install"));
+    expect(act.installUpdate).toHaveBeenCalledTimes(1);
+    for (const phase of ["held", "up_to_date", "error", "downloading"] as const) {
+      const m = trayMenu(model(REMOTE, {}, { update: { channel: "beta", phase, release, mode: "signed" } }), act);
+      expect(byId(m, "update-download")).toBeUndefined();
+      expect(byId(m, "update-install")).toBeUndefined();
+    }
+    // Checking, or a development build: Check for Updates waits.
+    expect(byId(trayMenu(model(REMOTE, {}, { update: { channel: "beta", phase: "checking", release: null, mode: "unsigned" } }), act), "updates")!.enabled).toBe(false);
+    expect(byId(trayMenu(model(REMOTE, {}, { update: { channel: "beta", phase: "idle", release: null, mode: "off" } }), act), "updates")!.enabled).toBe(false);
   });
 });
 

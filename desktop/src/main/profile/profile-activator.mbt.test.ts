@@ -51,6 +51,7 @@ import { ClientBridge, type Timers, type WsLike } from "../client/client-bridge"
 import { probeServer } from "../client/probe";
 import { DraftStore } from "../drafts";
 import { profilesState, registerIpc } from "../ipc";
+import { AppSettingsStore } from "../settings";
 import { NodeController } from "../node/node-controller";
 import { ServerController } from "../server/server-controller";
 import type { DaemonName } from "../supervisor/daemon-supervisor";
@@ -1190,7 +1191,8 @@ function build(): Real {
         return real.answer;
       },
     });
-    const notify = () => wire.push(JSON.stringify(profilesState(store, activator)));
+    const settings = new AppSettingsStore(null);
+    const notify = () => wire.push(JSON.stringify(profilesState(store, activator, settings)));
     activator.onChange((a) => wire.push(JSON.stringify(a)));
     bridge.onState((s) => wire.push(JSON.stringify(s)));
     bridge.onEvent((e) => wire.push(JSON.stringify(e)));
@@ -1199,7 +1201,7 @@ function build(): Real {
       {
         bridge,
         drafts,
-        profiles: { store, activator, probe: (cfg) => probeServer(cfg, fetch), detectLocal: async () => false, reveal: () => {}, notify },
+        profiles: { store, activator, settings, probe: (cfg) => probeServer(cfg, fetch), detectLocal: async () => false, reveal: () => {}, notify },
         app: { rendererFile: "/app/out/renderer/index.html" },
         openExternal: async () => {},
         trace: (channel, reply) => wire.push(`${channel} ${JSON.stringify(reply)}`),

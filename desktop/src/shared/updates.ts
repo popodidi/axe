@@ -1,0 +1,74 @@
+/**
+ * Desktop updates as the renderer and the menu bar see them
+ * (axe-desktop-app.md §3.7). `UpdateService` (src/main/updater/) owns the
+ * state; nothing here carries a URL the renderer could open: "Download DMG"
+ * and "Restart to install" are calls into Main.
+ */
+import type { UpdateChannel } from "./profiles";
+
+/**
+ * - `unsigned`: checks and prompts; the user downloads the `.dmg`. Never
+ *   installs in place (Squirrel.Mac needs a signed app).
+ * - `signed`: checks, downloads in the background with `electron-updater`
+ *   and installs on "Restart to install" (or on quit).
+ * - `off`: not a packaged build (development); nothing is checked.
+ */
+export type UpdateMode = "unsigned" | "signed" | "off";
+
+/**
+ * - `idle`: not checked yet.
+ * - `checking`: a check is running.
+ * - `up_to_date`: nothing newer on the channel.
+ * - `available`: a newer release (unsigned: "Download DMG"; signed: its
+ *   download failed, so the DMG is offered instead).
+ * - `downloading`: signed, the update downloads in the background.
+ * - `ready`: signed, downloaded: "Restart to install".
+ * - `held`: a newer version whose database schema is older than this
+ *   Mac's data (an `edge` → `beta` switch): not offered.
+ * - `error`: the check failed (offline, GitHub's rate limit, a bad feed).
+ */
+export type UpdatePhase = "idle" | "checking" | "up_to_date" | "available" | "downloading" | "ready" | "held" | "error";
+
+export type UpdateRelease = {
+  version: string;
+  /** Which feed it came from: a `v*` release (beta) or an edge prerelease. */
+  channel: UpdateChannel;
+  /** The GitHub release page. */
+  page: string;
+  /** The axe database schema it ships (`SCHEMA_VERSION`), when the feed says. */
+  schema: number | null;
+};
+
+export type UpdateState = {
+  mode: UpdateMode;
+  channel: UpdateChannel;
+  /** `env`: `AXE_DESKTOP_CHANNEL` sets the channel; Settings cannot change it. */
+  channelFrom: "settings" | "env";
+  /** This app's version. */
+  current: string;
+  phase: UpdatePhase;
+  /** The newer release (available, downloading, ready, held). */
+  release: UpdateRelease | null;
+  /** `held`: the schemas that keep it back. */
+  held: { local: number; remote: number } | null;
+  /** The last error, in plain words (also kept beside an offer it did not replace). */
+  error: string | null;
+  checkedAt: string | null;
+  nextCheckAt: string | null;
+};
+
+export const UPDATE_IDLE = (mode: UpdateMode, channel: UpdateChannel, current: string): UpdateState => ({
+  mode,
+  channel,
+  channelFrom: "settings",
+  current,
+  phase: "idle",
+  release: null,
+  held: null,
+  error: null,
+  checkedAt: null,
+  nextCheckAt: null,
+});
+
+/** Whether the menu bar shows its badge: something to download or install. */
+export const updateBadge = (s: Pick<UpdateState, "phase">) => s.phase === "available" || s.phase === "ready";

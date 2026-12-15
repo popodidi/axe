@@ -9,6 +9,7 @@ import type { Attachment, Chat, ChatMessage } from "./api-types";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { Activation, AppSettings, NewProfile, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
+import type { UpdateState } from "./updates";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
 
@@ -89,6 +90,16 @@ export type AxeApi = {
   copyShellEnv(id: string): Promise<Result<{ text: string }>>;
   /** Copies the line that puts `~/.local/bin` on PATH (Desktop never edits a shell profile). */
   copyPathLine(): Promise<Result<{ text: string }>>;
+
+  // Desktop's own updates (shared/updates.ts): no URL crosses, Main opens it.
+  getUpdates(): Promise<UpdateState>;
+  onUpdates(cb: (s: UpdateState) => void): () => void;
+  /** Checks the update channel now. */
+  checkUpdates(): Promise<Result<UpdateState>>;
+  /** "Download DMG ↗": opens the offered `.dmg` in the browser. */
+  downloadUpdate(): Promise<Result<null>>;
+  /** "Restart to install" (a signed build with the update downloaded). */
+  installUpdate(): Promise<Result<null>>;
 };
 
 export const CH = {
@@ -125,6 +136,11 @@ export const CH = {
   repairCli: "axe:repair-cli",
   copyShellEnv: "axe:copy-shell-env",
   copyPathLine: "axe:copy-path-line",
+  getUpdates: "axe:get-updates",
+  updates: "axe:updates",
+  checkUpdates: "axe:check-updates",
+  downloadUpdate: "axe:download-update",
+  installUpdate: "axe:install-update",
 } as const;
 
 export const BLOB_SCHEME = "axe-blob";

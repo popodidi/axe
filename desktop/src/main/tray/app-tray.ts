@@ -1,8 +1,10 @@
 /**
  * The menu bar item itself: an Electron `Tray` with the Template icon for
- * how things stand, rebuilt from `trayMenu` on every change.
+ * how things stand, rebuilt from `trayMenu` on every change. An update
+ * to download or install adds a badge beside the icon (its title, `•`).
  */
 import { Menu, Tray, nativeImage, type NativeImage } from "electron";
+import { updateBadge } from "../../shared/updates";
 import { trayPngs } from "./tray-icon";
 import { trayLook, trayMenu, type TrayActions, type TrayLook, type TrayModel } from "./tray-menu";
 
@@ -19,6 +21,7 @@ export class AppTray {
   private readonly icons = new Map<TrayLook, NativeImage>();
   private look: TrayLook | null = null;
   private menu: Menu | null = null;
+  private badge = false;
 
   constructor(private readonly actions: TrayActions) {
     this.tray = new Tray(this.icon("offline"));
@@ -36,10 +39,20 @@ export class AppTray {
       this.tray.setImage(this.icon(look));
       this.look = look;
     }
+    const badge = updateBadge(m.update);
+    if (badge !== this.badge) {
+      this.tray.setTitle(badge ? "•" : "");
+      this.badge = badge;
+    }
     const p = m.profiles.find((x) => x.id === m.activation.activeId);
     this.tray.setToolTip(p ? `Axe OS — ${p.name}` : "Axe OS");
     this.menu = Menu.buildFromTemplate(trayMenu(m, this.actions));
     this.tray.setContextMenu(this.menu);
+  }
+
+  /** Whether the update badge shows (the end-to-end checks read it). */
+  get badged() {
+    return this.badge;
   }
 
   /** The menu as shown (the macOS end-to-end check reads and clicks it). */

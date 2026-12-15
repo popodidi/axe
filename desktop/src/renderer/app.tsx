@@ -14,6 +14,8 @@ import { Hud } from "./components/hud";
 import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
 import { SettingsDialog } from "./components/settings-dialog";
+import { UpdateBanner, useUpdates } from "./components/update-banner";
+import banners from "./components/activation-banner.module.css";
 import { createHud, HudContext, type HudStore } from "./hud-store";
 import { useProfileReset, useProfiles, useTheme } from "./profiles";
 import { RecorderContext, startMicrophone, type StartRecording } from "./recorder";
@@ -46,6 +48,7 @@ export function Providers({
 
 function Shell() {
   const state = useProfiles();
+  const updates = useUpdates();
   const [settings, setSettings] = useState(false);
   // Settings mounts afresh on each open, on the active profile.
   const [opened, setOpened] = useState(0);
@@ -62,10 +65,13 @@ function Shell() {
   return (
     <>
       <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />
-      <ActivationBanner state={state} onSettings={openSettings} />
-      {!state.activation.error && <CliBanner />}
+      <div className={banners.stack}>
+        <ActivationBanner state={state} onSettings={openSettings} />
+        {!state.activation.error && <CliBanner />}
+        <UpdateBanner state={updates} />
+      </div>
       {activeId && <Hud key={activeId} onSettings={openSettings} />}
-      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} />
+      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} />
       <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
         <ProfileSetup keyStore={state.keyStore} first={false} onDone={() => setAdding(false)} />
       </Dialog>

@@ -1,0 +1,88 @@
+/**
+ * The release feed against a fake GitHub: which releases are Desktop's
+ * (by tag and assets), what each channel sees, the conditional list
+ * request, and what each GitHub fault turns into.
+ */
+import { describe, expect, it } from "vitest";
+import { API, FakeGithub } from "../../test/fake-github";
+import { FeedError, ReleaseFeed, classify, ymlScalar } from "./release-feed";
+
+const NOW = Date.UTC(2026, 11, 15, 12);
+const feed = (gh: FakeGithub) => new ReleaseFeed({ fetch: (u, i) => gh.fetch(u, i), now: () => NOW, api: API });
+
+async function failure(p: Promise<unknown>): Promise<FeedError> {
+  try {
+    await p;
+  } catch (e) {
+    expect(e).toBeInstanceOf(FeedError);
+    return e as FeedError;
+  }
+  throw new Error("did not fail");
+}
+
+describe("release feed", () => {
+  it("knows Desktop releases by tag and assets only", () => {
+    const asset = (name: string) => ({ name, browser_download_url: `https://x/${name}` });
+    const beta = { tag_name: "v0.12.0", html_url: "p", assets: [asset("Axe-Desktop-0.12.0-arm64.dmg"), asset("beta-mac.yml")] };
+    expect(classify(beta)).toMatchObject({ version: "0.12.0", channel: "beta", tag: "v0.12.0", yml: "https://x/beta-mac.yml" });
+    // The CLI's rolling edge, a CLI-only release, a draft, a mislabelled edge.
+    expect(classify({ tag_name: "edge", assets: [asset("axe-edge-linux-x86_64.tar.gz")] })).toBeNull();
+    expect(classify({ tag_name: "v0.11.0", assets: [asset("axe-v0.11.0-macos-aarch64.tar.gz")] })).toBeNull();
+    expect(classify({ ...beta, draft: true })).toBeNull();
+    expect(classify({ tag_name: "desktop-v0.12.0", assets: [asset("Axe-Desktop-0.12.0-arm64.dmg"), asset("edge-mac.yml")] })).toBeNull();
+    expect(classify({ tag_name: "v0.12.0", assets: [asset("Axe-Desktop-0.12.0-arm64.dmg"), asset("edge-mac.yml")] })).toBeNull();
+  });
+
+  it("reads top-level scalars of a channel file", () => {
+    const yml = "version: 0.12.0\nfiles:\n  - url: a.zip\n    version: nested\nreleaseDate: '2026-12-15T00:00:00.000Z'\naxeSchemaVersion: 52\n";
+    expect(ymlScalar(yml, "version")).toBe("0.12.0");
+    expect(ymlScalar(yml, "releaseDate")).toBe("2026-12-15T00:00:00.000Z");
+    expect(ymlScalar(yml, "axeSchemaVersion")).toBe("52");
+    expect(ymlScalar(yml, "missing")).toBeNull();
+  });
+
+  it("beta sees releases; edge sees both; never anything not above the running version", async () => {
+    const gh = new FakeGithub();
+    gh.publish({ version: "0.11.0", channel: "beta", schema: 50 });
+    gh.publish({ version: "0.12.0-edge.40.ab12cd3", channel: "edge", schema: 52 });
+    gh.publish({ version: "0.12.0-edge.41.0f00ba4", channel: "edge", schema: 52 });
+    const f = feed(gh);
+    expect(await f.newest("beta", "0.10.0")).toMatchObject({ version: "0.11.0", channel: "beta", schema: 50 });
+    expect(await f.newest("beta", "0.11.0")).toBeNull();
+    expect(await f.newest("edge", "0.11.0")).toMatchObject({ version: "0.12.0-edge.41.0f00ba4", schema: 52 });
+    gh.publish({ version: "0.12.0", channel: "beta", schema: null });
+    expect(await f.newest("edge", "0.12.0-edge.41.0f00ba4")).toMatchObject({ version: "0.12.0", channel: "beta", schema: null });
+    expect(await f.newest("beta", "0.13.0-edge.1.aaaaaaa")).toBeNull();
+  });
+
+  it("asks with If-None-Match: an unchanged list costs a 304", async () => {
+    const gh = new FakeGithub();
+    gh.publish({ version: "0.12.0", channel: "beta", schema: 52 });
+    const f = feed(gh);
+    await f.newest("beta", "0.11.0");
+    expect(await f.newest("beta", "0.11.0")).toMatchObject({ version: "0.12.0" });
+    expect(gh.requests).toMatchObject({ list: 2, notModified: 1 });
+    gh.publish({ version: "0.12.1", channel: "beta", schema: 52 });
+    expect(await f.newest("beta", "0.11.0")).toMatchObject({ version: "0.12.1" });
+    expect(gh.requests.notModified).toBe(1);
+  });
+
+  it("turns GitHub's faults into errors that say when to come back", async () => {
+    const gh = new FakeGithub();
+    gh.publish({ version: "0.12.0", channel: "beta", schema: 52 });
+    const f = feed(gh);
+    gh.resetAt = NOW / 1000 + 1800;
+    gh.fault = "rate_limited_403";
+    expect(await failure(f.newest("beta", "0.11.0"))).toMatchObject({ kind: "rate_limited", retryAt: NOW + 1_800_000 });
+    gh.fault = "rate_limited_429";
+    expect(await failure(f.newest("beta", "0.11.0"))).toMatchObject({ kind: "rate_limited", retryAt: NOW + 120_000 });
+    gh.fault = "server_error";
+    expect(await failure(f.newest("beta", "0.11.0"))).toMatchObject({ kind: "http", message: "GitHub answered 502" });
+    gh.fault = "network";
+    expect(await failure(f.newest("beta", "0.11.0"))).toMatchObject({ kind: "network" });
+    gh.fault = "malformed";
+    expect(await failure(f.newest("beta", "0.11.0"))).toMatchObject({ kind: "malformed" });
+    gh.ymlMismatch = true;
+    expect(await failure(f.newest("beta", "0.11.0"))).toMatchObject({ kind: "malformed", message: "v0.12.0: beta-mac.yml does not describe 0.12.0" });
+  });
+});

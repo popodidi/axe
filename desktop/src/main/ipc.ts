@@ -18,6 +18,8 @@ import type { ProfileActivator } from "./profile/profile-activator";
 import { ProfileStoreError, serverUrlOf, type ProfileStore } from "./profile/profile-store";
 import { KeyStoreUnavailable } from "./profile/secrets";
 import { allowedExternal, validSender } from "./security";
+import type { AppSettingsStore } from "./settings";
+import { UpdateError, type UpdateService } from "./updater/update-service";
 
 type Frame = { url: string; parent?: unknown } | null | undefined;
 type InvokeEvent = { senderFrame: Frame };
@@ -29,6 +31,10 @@ type IpcMainLike = {
 export type ProfileDeps = {
   store: ProfileStore;
   activator: ProfileActivator;
+  /** App-level settings (`settings.json`). */
+  settings: AppSettingsStore;
+  /** After Settings changed the app settings (the update channel follows). */
+  settingsChanged?: () => void;
   probe: (cfg: BridgeConfig) => Promise<ProbeResult>;
   detectLocal: (listen: string) => Promise<boolean>;
   reveal: (dir: string) => void;
@@ -50,6 +56,8 @@ export type IpcDeps = {
   profiles: ProfileDeps;
   /** The `axe` command in PATH; absent: the CLI calls answer 404. */
   cli?: CliDeps;
+  /** Desktop's own updates; absent: the update calls answer 404. */
+  updates?: UpdateService;
   app: { rendererFile: string; devServer?: string };
   openExternal: (url: string) => Promise<void>;
   /** Every reply as it leaves Main (the IPC trace, `AXE_DESKTOP_IPC_TRACE`). */
@@ -57,8 +65,8 @@ export type IpcDeps = {
 };
 
 /** What the renderer knows about profiles: redacted views only. */
-export function profilesState(store: ProfileStore, activator: ProfileActivator): ProfilesState {
-  return { profiles: store.views(), activation: activator.state, app: store.app, keyStore: store.keyStore() };
+export function profilesState(store: ProfileStore, activator: ProfileActivator, settings: AppSettingsStore): ProfilesState {
+  return { profiles: store.views(), activation: activator.state, app: settings.app, keyStore: store.keyStore() };
 }
 
 const refused = (status: number, error: string): Result<never> => ({ ok: false, status, error });
@@ -81,7 +89,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       } catch (err) {
         if (err instanceof InvalidPayload || err instanceof ProfileStoreError) return refused(400, err.message);
         if (err instanceof KeyStoreUnavailable) return refused(503, err.message);
-        if (err instanceof CliError) return refused(err.status, err.message);
+        if (err instanceof CliError || err instanceof UpdateError) return refused(err.status, err.message);
         return refused(500, err instanceof Error ? err.message : "failed");
       }
     };
@@ -140,7 +148,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     if (!v) throw new ProfileStoreError(`no profile ${id}`);
     return v;
   };
-  handle(CH.getProfiles, guard(() => profilesState(P.store, P.activator)));
+  handle(CH.getProfiles, guard(() => profilesState(P.store, P.activator, P.settings)));
   handle(
     CH.createProfile,
     guard((p: unknown, activate: unknown) => {
@@ -215,8 +223,9 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(
     CH.setAppSettings,
     guard((patch: unknown) => {
-      const value = P.store.setApp(...validateProfile.app(patch));
+      const value = P.settings.set(...validateProfile.app(patch));
       P.notify();
+      P.settingsChanged?.();
       return ok(value);
     }),
   );
@@ -262,4 +271,15 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       return ok({ text: pathLine });
     }),
   );
+
+  // ---- Desktop's own updates ---------------------------------------------
+
+  const updates = () => {
+    if (!d.updates) throw new UpdateError("No update support in this build", 404);
+    return d.updates;
+  };
+  handle(CH.getUpdates, guard(() => updates().state));
+  handle(CH.checkUpdates, guard(async () => ok(await updates().check())));
+  handle(CH.downloadUpdate, guard(async () => (await updates().download(), ok(null))));
+  handle(CH.installUpdate, guard(() => (updates().install(), ok(null))));
 }

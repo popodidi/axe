@@ -18,7 +18,8 @@ describe("preload", () => {
     expect(Object.keys(api).sort()).toEqual(
       ["blobUrl", "editMessage", "getDraft", "getState", "listChats", "listMessages", "markRead", "onChatEvent", "onState", "openExternal", "openPortal", "openThread", "pairChat", "pressButton", "retry", "sendMessage", "setDraft", "uploadBlob",
        "getProfiles", "onProfiles", "createProfile", "updateProfile", "deleteProfile", "switchProfile", "restartDaemons", "testConnection", "detectLocalServer", "setAppSettings", "revealDir",
-       "getCli", "installCli", "repairCli", "copyShellEnv", "copyPathLine"].sort(),
+       "getCli", "installCli", "repairCli", "copyShellEnv", "copyPathLine",
+       "getUpdates", "onUpdates", "checkUpdates", "downloadUpdate", "installUpdate"].sort(),
     );
     for (const v of Object.values(api)) expect(typeof v).toBe("function");
     await api.sendMessage({ chatId: 1, text: "x", attachments: [], idempotencyKey: "k" });

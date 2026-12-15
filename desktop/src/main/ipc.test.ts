@@ -13,6 +13,7 @@ import type { ClientBridge } from "./client/client-bridge";
 import { DraftStore } from "./drafts";
 import { fakeBox } from "../test/fake-box";
 import { registerIpc, type ProfileDeps } from "./ipc";
+import { AppSettingsStore } from "./settings";
 import { ProfileActivator } from "./profile/profile-activator";
 import { ProfileStore } from "./profile/profile-store";
 
@@ -146,6 +147,7 @@ describe("IPC boundary: profiles", () => {
         profiles: {
           store,
           activator,
+          settings: new AppSettingsStore(join(dir, "settings.json")),
           probe: async (cfg) => (probes.push(cfg), { status: "connected", host: "h", serverVersion: "1", serverProtocol: 2, capabilities: [], missing: [] }),
           detectLocal: async (l) => l === "127.0.0.1:8790",
           reveal: (d) => void revealed.push(d),

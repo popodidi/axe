@@ -6,6 +6,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { BridgeEvent } from "../shared/frames";
 import { CH, blobUrl, type AxeApi, type ConnState } from "../shared/ipc";
 import type { ProfilesState } from "../shared/profiles";
+import type { UpdateState } from "../shared/updates";
 
 const listen = <T>(channel: string, cb: (v: T) => void) => {
   const fn = (_e: unknown, v: T) => cb(v);
@@ -48,6 +49,11 @@ const api: AxeApi = {
   repairCli: (o) => ipcRenderer.invoke(CH.repairCli, o),
   copyShellEnv: (id) => ipcRenderer.invoke(CH.copyShellEnv, id),
   copyPathLine: () => ipcRenderer.invoke(CH.copyPathLine),
+  getUpdates: () => ipcRenderer.invoke(CH.getUpdates),
+  onUpdates: (cb) => listen<UpdateState>(CH.updates, cb),
+  checkUpdates: () => ipcRenderer.invoke(CH.checkUpdates),
+  downloadUpdate: () => ipcRenderer.invoke(CH.downloadUpdate),
+  installUpdate: () => ipcRenderer.invoke(CH.installUpdate),
 };
 
 contextBridge.exposeInMainWorld("axe", api);

@@ -5,7 +5,9 @@
  * protocol that streams blobs with the token attached, the `CliInstaller`
  * for the bundled `axe` (`Contents/Resources/bin/axe`), the local daemons
  * (`ServerController`, `NodeController` over the launchctl
- * `DaemonSupervisor` on macOS) and the menu bar item.
+ * `DaemonSupervisor` on macOS), the menu bar item and the
+ * `UpdateService` (Desktop's own updates from GitHub Releases on the
+ * channel in `settings.json`).
  *
  * Closing the window hides it (the menu bar item stays); Quit Desktop
  * (⌘Q) leaves the local daemons running; Quit Desktop & Stop Local
@@ -31,10 +33,16 @@ import { ProfileStore } from "./profile/profile-store";
 import { memoryBox, safeStorageBox } from "./profile/secrets";
 import { WEB_PREFERENCES, csp, isAppUrl } from "./security";
 import { ServerController, healthy } from "./server/server-controller";
+import { AppSettingsStore } from "./settings";
 import { coreVersion, type BaseEnv } from "./supervisor/daemon-files";
 import type { DaemonSupervisor } from "./supervisor/daemon-supervisor";
 import { LaunchctlSupervisor } from "./supervisor/launchctl-supervisor";
 import { AppTray } from "./tray/app-tray";
+import { readBuildInfo, updateMode } from "./updater/build-info";
+import { localSchema } from "./updater/local-schema";
+import { ReleaseFeed } from "./updater/release-feed";
+import { electronSignedUpdater } from "./updater/signed-updater";
+import { UpdateService, type SignedUpdater } from "./updater/update-service";
 import type { CliStatus } from "../shared/cli";
 
 protocol.registerSchemesAsPrivileged([
@@ -90,7 +98,7 @@ async function confirmDrain(q: DrainQuestion): Promise<StopHow | "cancel"> {
 }
 
 /** The macOS end-to-end check's handle on Main (`AXE_DESKTOP_TEST_HOOKS=1`). */
-type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; tray?: AppTray | null; activator?: ProfileActivator };
+type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService };
 const hooks: Hooks | null = process.env.AXE_DESKTOP_TEST_HOOKS === "1" ? { asked: [] } : null;
 if (hooks) (globalThis as { __axeDesktop?: Hooks }).__axeDesktop = hooks;
 
@@ -137,7 +145,7 @@ function createWindow() {
   win.on("closed", () => (win = null));
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   const userData = app.getPath("userData");
   drafts = new DraftStore(join(userData, "drafts.json"));
   // AXE_SERVER (development, the Electron end-to-end test): one profile
@@ -150,6 +158,7 @@ app.whenReady().then(() => {
     ? new ProfileStore({ file: null, root: join(userData, "profiles"), box: memoryBox() })
     : new ProfileStore({ file: join(userData, "profiles.json"), root: join(userData, "profiles"), box: safeStorageBox(safeStorage) });
   if (env) store.setActive(store.create(env).id);
+  const settings = new AppSettingsStore(env ? null : join(userData, "settings.json"), { legacy: () => store.legacyApp, env: process.env });
   // The packaged app's own axe (electron-builder.yml extraResources);
   // a development run may name one with AXE_DESKTOP_BUNDLED_AXE.
   const bundled = app.isPackaged ? join(process.resourcesPath, "bin", "axe") : process.env.AXE_DESKTOP_BUNDLED_AXE || null;
@@ -179,14 +188,36 @@ app.whenReady().then(() => {
     confirmDrain,
   });
   if (hooks) hooks.activator = activator;
+  // Desktop's own updates (§3.7). Tests point a development build at a
+  // fake feed with AXE_DESKTOP_UPDATE_API (prompt only).
+  const build = readBuildInfo(app.getAppPath());
+  const feedApi = process.env.AXE_DESKTOP_UPDATE_API || undefined;
+  const mode = updateMode({ packaged: app.isPackaged, platform: process.platform, signed: build.signed, feedOverride: !!feedApi });
+  let signedUpdater: SignedUpdater | undefined;
+  if (mode === "signed") signedUpdater = await electronSignedUpdater((line) => console.log(`[updater] ${line}`));
+  const updates = new UpdateService({
+    mode,
+    current: app.getVersion(),
+    channel: () => settings.channel(),
+    feed: new ReleaseFeed({ fetch: fetcher, now: Date.now, api: feedApi }),
+    localSchema: () => localSchema(store.list().flatMap((p) => (p.server.mode === "local" ? [join(p.server.dir, "axe.db")] : [])), build.schema),
+    updater: signedUpdater,
+    openExternal: (url) => shell.openExternal(url),
+    beforeInstall: () => (quitting = true),
+  });
+  if (hooks) hooks.updates = updates;
   let cli: CliStatus | null = null;
   const updateTray = () => {
-    tray?.update({ profiles: store.views(), activation: activator.state, conn: bridge.state, cli, channel: store.app.updateChannel, home: homedir() });
+    tray?.update({ profiles: store.views(), activation: activator.state, conn: bridge.state, cli, update: updates.state, home: homedir() });
   };
   const notify = () => {
-    send(CH.profiles, profilesState(store, activator));
+    send(CH.profiles, profilesState(store, activator, settings));
     updateTray();
   };
+  updates.onChange((s) => {
+    send(CH.updates, s);
+    updateTray();
+  });
   activator.onChange(notify);
   session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
     cb({ responseHeaders: { ...details.responseHeaders, "Content-Security-Policy": [csp(devServer)] } });
@@ -216,9 +247,12 @@ app.whenReady().then(() => {
     bridge,
     drafts,
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
+    updates,
     profiles: {
       store,
       activator,
+      settings,
+      settingsChanged: () => updates.channelChanged(),
       probe: (cfg) => probeServer(cfg, fetcher),
       detectLocal: (listen) => healthy(fetcher, `http://${listen}`),
       reveal: (dir) => shell.showItemInFolder(dir),
@@ -252,8 +286,18 @@ app.whenReady().then(() => {
       restart: () => void activator.reload(),
       stop: () => void activator.stopDaemons(),
       logs: logsOf,
-      // GitHub Releases until the update service (PR 5) checks the channel.
-      checkUpdates: () => void shell.openExternal("https://github.com/popodidi/axe/releases"),
+      checkUpdates: () => {
+        showWindow();
+        void updates.check();
+      },
+      downloadUpdate: () => void updates.download().catch(() => {}),
+      installUpdate: () => {
+        try {
+          updates.install();
+        } catch {
+          // Nothing ready: the menu offers it only when it is.
+        }
+      },
       quit: () => app.quit(),
       quitAndStop: () =>
         void activator.quitAndStop().then((done) => {
@@ -279,11 +323,14 @@ app.whenReady().then(() => {
 
   createWindow();
   if (store.activeId) void activator.switchTo(store.activeId).then(() => activator.refresh());
+  // On launch, then every 6 hours.
+  updates.start();
   app.on("activate", showWindow);
 });
 
 app.on("before-quit", () => {
   quitting = true;
+  hooks?.updates?.stop();
   drafts?.flush();
   // The active profile's daemons keep running (§3.5).
   if (activator) activator.quit();

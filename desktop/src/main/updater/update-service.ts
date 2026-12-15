@@ -1,0 +1,252 @@
+/**
+ * UpdateService: Desktop's own updates (axe-desktop-app.md §3.7), one
+ * interface for both modes.
+ *
+ * It checks the release feed (GitHub Releases, `release-feed.ts`) for the
+ * update channel on launch, every 6 hours and on request, and picks the
+ * newest release above the running version (never a lower one).
+ *
+ * - Unsigned (the default until Apple Developer secrets exist): the offer
+ *   is "Update available — Download DMG ↗" (`download()` opens the `.dmg`
+ *   in the browser). It never touches the signed updater, so never
+ *   `quitAndInstall()`.
+ * - Signed (a Developer ID build): the update downloads in the background
+ *   (`SignedUpdater`, electron-updater), then "Update ready — Restart to
+ *   install" (`install()`: `quitAndInstall()`); it also installs on quit. A
+ *   failed download falls back to the DMG offer.
+ *
+ * Switching channels starts over (a check on the new channel; a result for
+ * the old one is dropped). A newer release whose database schema is older
+ * than this Mac's data (`localSchema`, e.g. `edge` → `beta`) is `held`,
+ * never offered: axe migrations run forward only.
+ *
+ * A failed check (offline, GitHub's rate limit, a bad feed) keeps an offer
+ * already made, says what failed and tries again: after the rate limit
+ * resets, or in 30 minutes.
+ */
+import type { UpdateChannel } from "../../shared/profiles";
+import { UPDATE_IDLE, type UpdateMode, type UpdateRelease, type UpdateState } from "../../shared/updates";
+import { FeedError, type Candidate } from "./release-feed";
+
+export const CHECK_EVERY_MS = 6 * 60 * 60_000;
+export const RETRY_MS = 30 * 60_000;
+const MIN_RETRY_MS = 60_000;
+
+/** The signed-mode installer (electron-updater in `signed-updater.ts`). */
+export interface SignedUpdater {
+  /** Downloads the release whose files live at `base` (its `<channel>-mac.yml`, then the `.zip`). */
+  download(r: { base: string; channel: UpdateChannel; version: string }): Promise<void>;
+  /** Whether quitting Desktop installs the downloaded update. */
+  setInstallOnQuit(on: boolean): void;
+  quitAndInstall(): void;
+}
+
+export type Timer = unknown;
+export type Clock = { now(): number; setTimeout(fn: () => void, ms: number): Timer; clearTimeout(t: Timer): void };
+
+export const realClock: Clock = {
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => {
+    const t = setTimeout(fn, ms);
+    t.unref?.();
+    return t;
+  },
+  clearTimeout: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+};
+
+export type UpdateDeps = {
+  mode: UpdateMode;
+  /** This app's version. */
+  current: string;
+  /** The channel and where it comes from (Settings, or `AXE_DESKTOP_CHANNEL`). */
+  channel: () => { channel: UpdateChannel; from: "settings" | "env" };
+  feed: { newest(channel: UpdateChannel, current: string): Promise<Candidate | null> };
+  /** The newest axe database schema on this Mac, or null when unknown. */
+  localSchema: () => number | null;
+  /** Signed mode only. */
+  updater?: SignedUpdater;
+  clock?: Clock;
+  openExternal: (url: string) => Promise<void> | void;
+  /** Just before `quitAndInstall()`: Desktop is quitting. */
+  beforeInstall?: () => void;
+};
+
+export class UpdateError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+const release = (c: Candidate): UpdateRelease => ({ version: c.version, channel: c.channel, page: c.page, schema: c.schema });
+/** Where a release's files are downloaded from (its `<channel>-mac.yml` names the `.zip`). */
+const baseOf = (c: Candidate) => c.dmg.slice(0, c.dmg.lastIndexOf("/"));
+
+export class UpdateService {
+  private s: UpdateState;
+  private offer: Candidate | null = null;
+  private gen = 0;
+  private inflight: Promise<UpdateState> | null = null;
+  private timer: Timer | null = null;
+  private readonly clock: Clock;
+  private readonly listeners = new Set<(s: UpdateState) => void>();
+
+  constructor(private readonly d: UpdateDeps) {
+    this.clock = d.clock ?? realClock;
+    const c = d.channel();
+    this.s = { ...UPDATE_IDLE(d.mode, c.channel, d.current), channelFrom: c.from };
+  }
+
+  get state(): UpdateState {
+    return structuredClone(this.s);
+  }
+
+  onChange(fn: (s: UpdateState) => void): () => void {
+    this.listeners.add(fn);
+    return () => void this.listeners.delete(fn);
+  }
+
+  private set(patch: Partial<UpdateState>) {
+    this.s = { ...this.s, ...patch };
+    const v = this.state;
+    for (const fn of this.listeners) fn(v);
+  }
+
+  private signed() {
+    return this.d.mode === "signed" && !!this.d.updater;
+  }
+
+  /** On launch: the first check now, then every 6 hours. */
+  start() {
+    if (this.d.mode === "off") return;
+    void this.check();
+  }
+
+  stop() {
+    if (this.timer !== null) this.clock.clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  private schedule(at: number) {
+    this.stop();
+    const ms = Math.max(0, at - this.clock.now());
+    this.timer = this.clock.setTimeout(() => {
+      this.timer = null;
+      void this.check();
+    }, ms);
+    this.set({ nextCheckAt: new Date(at).toISOString() });
+  }
+
+  /** The channel setting (or its override) changed: start over on the new channel. */
+  channelChanged() {
+    const c = this.d.channel();
+    if (c.channel === this.s.channel && c.from === this.s.channelFrom) return;
+    this.gen++;
+    this.inflight = null;
+    this.offer = null;
+    if (this.signed()) this.d.updater!.setInstallOnQuit(false);
+    this.stop();
+    this.set({ ...UPDATE_IDLE(this.d.mode, c.channel, this.d.current), channelFrom: c.from });
+    if (this.d.mode !== "off") void this.check();
+  }
+
+  /** Checks now (launch, the 6-hour timer, Check for Updates). A check already running is joined. */
+  check(): Promise<UpdateState> {
+    if (this.d.mode === "off") return Promise.resolve(this.state);
+    if (this.inflight) return this.inflight;
+    const gen = this.gen;
+    const p = this.run(gen).finally(() => {
+      if (this.inflight === p) this.inflight = null;
+    });
+    this.inflight = p;
+    return p;
+  }
+
+  private async run(gen: number): Promise<UpdateState> {
+    const offering = this.s.phase === "available" || this.s.phase === "downloading" || this.s.phase === "ready";
+    if (!offering) this.set({ phase: "checking" });
+    const { channel, current } = { channel: this.s.channel, current: this.d.current };
+    let found: Candidate | null;
+    try {
+      found = await this.d.feed.newest(channel, current);
+    } catch (e) {
+      if (gen !== this.gen) return this.state;
+      const now = this.clock.now();
+      const fe = e instanceof FeedError ? e : null;
+      const message = fe?.kind === "rate_limited" ? "GitHub's rate limit: checking again when it resets" : e instanceof Error ? e.message : String(e);
+      const retry = fe?.kind === "rate_limited" && fe.retryAt ? Math.min(Math.max(fe.retryAt, now + MIN_RETRY_MS), now + CHECK_EVERY_MS) : now + RETRY_MS;
+      if (offering) this.set({ error: message, checkedAt: new Date(now).toISOString() });
+      else {
+        this.offer = null;
+        this.set({ phase: "error", release: null, held: null, error: message, checkedAt: new Date(now).toISOString() });
+      }
+      this.schedule(retry);
+      return this.state;
+    }
+    if (gen !== this.gen) return this.state;
+    const now = this.clock.now();
+    this.schedule(now + CHECK_EVERY_MS);
+    const checkedAt = new Date(now).toISOString();
+    if (!found) {
+      // A downloaded update stays ready (it was verified) even if the feed lost it.
+      if (this.s.phase === "ready") this.set({ checkedAt, error: null });
+      else {
+        this.offer = null;
+        this.set({ phase: "up_to_date", release: null, held: null, error: null, checkedAt });
+      }
+      return this.state;
+    }
+    const local = this.d.localSchema();
+    if (found.schema !== null && local !== null && found.schema < local) {
+      if (this.s.phase !== "ready") {
+        this.offer = null;
+        this.set({ phase: "held", release: release(found), held: { local, remote: found.schema }, error: null, checkedAt });
+      }
+      return this.state;
+    }
+    if (this.s.phase === "ready" && this.offer?.version === found.version) {
+      this.set({ checkedAt, error: null });
+      return this.state;
+    }
+    this.offer = found;
+    if (!this.signed()) {
+      this.set({ phase: "available", release: release(found), held: null, error: null, checkedAt });
+      return this.state;
+    }
+    this.set({ phase: "downloading", release: release(found), held: null, error: null, checkedAt });
+    // An older download is not what quitting should install any more.
+    this.d.updater!.setInstallOnQuit(false);
+    try {
+      await this.d.updater!.download({ base: baseOf(found), channel, version: found.version });
+    } catch (e) {
+      if (gen !== this.gen || this.offer !== found) return this.state;
+      this.set({ phase: "available", error: `The update did not download (${e instanceof Error ? e.message : String(e)}): download the DMG instead` });
+      return this.state;
+    }
+    if (gen !== this.gen || this.offer !== found) return this.state;
+    this.d.updater!.setInstallOnQuit(true);
+    this.set({ phase: "ready" });
+    return this.state;
+  }
+
+  /** Resolves once no check is running (tests). */
+  async whenIdle(): Promise<void> {
+    while (this.inflight) await this.inflight.catch(() => {});
+  }
+
+  /** "Download DMG ↗": opens the offered release's `.dmg` in the browser. */
+  async download(): Promise<void> {
+    if (this.s.phase !== "available" || !this.offer) throw new UpdateError("No update to download", 409);
+    await this.d.openExternal(this.offer.dmg);
+  }
+
+  /** "Restart to install" (signed, downloaded): quits and installs. */
+  install() {
+    if (!this.signed()) throw new UpdateError("This build cannot install updates itself: download the DMG", 409);
+    if (this.s.phase !== "ready") throw new UpdateError("No update is ready to install", 409);
+    this.d.beforeInstall?.();
+    this.d.updater!.quitAndInstall();
+  }
+}
