@@ -8,7 +8,7 @@ it in `transpilePackages`.
 
 | Export | What |
 |---|---|
-| `@axe-os/ui` | React primitives on [Base UI](https://base-ui.com) (headless) styled with CSS Modules and the Quiet tokens: `Button` (incl. `danger`, `busy`), `Input`/`Search`/`Select`/`Filter`, `Tabs`, `Table`, `Tag`/`StatusPill`/`LabelChips`/`OneLine`, `Panel`, `CopyButton`, `EmptyState`/`Skeleton`/`Alert`/`Spinner`, `Dialog`, `AlertDialog`, `Popover`/`AnchoredPopover`, `Tooltip`, `ActionMenu`, `ToastProvider`/`useToast`, `InlineEdit`, `useOptimisticAction` |
+| `@axe-os/ui` | React primitives on [Base UI](https://base-ui.com) (headless) styled with CSS Modules and the Quiet tokens: `Button` (incl. `danger`, `busy`), `Input`/`Search`/`InputBox`/`Select`/`Filter`, `Tabs`, `Table`, `Tag`/`StatusPill`/`LabelChips`/`OneLine`, `Panel`, `CopyButton`, `EmptyState`/`Skeleton`/`Alert`/`Spinner`, `Dialog`, `AlertDialog`, `Popover`/`AnchoredPopover`, `Tooltip`, `ActionMenu`, `ToastProvider`/`useToast`, `InlineEdit`, `useOptimisticAction` |
 | `@axe-os/ui/styles/*` | `brand-tokens.css`, `accent-tokens.css`, `app-tokens.css` (import all three once) and `breakpoints.module.css` (`@value` media queries) |
 | `@axe-os/ui/lint` | `quietStylelint()`: the shared stylelint config (no literal colors, px only from tokens) with the `axe/no-off-token-px` rule |
 | `@axe-os/ui/testing` | Model-based testing helpers for fast-check: seeded runs with replayable shrunk sequences, fault classes, behavioral coverage reports, and the transport mocks an app's rendered UI runs against (HTTP, SSE, WebSocket, a virtual clock) |

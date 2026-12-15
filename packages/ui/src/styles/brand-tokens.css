@@ -95,10 +95,16 @@
   --control-height-default: 32px;
   --control-height-touch: 44px;
 
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  /* Soft rounded scale (Axe Desktop HUD review, task 3590): inline marks,
+     controls (buttons, chips, menu items, selected rows), inputs and wells
+     (fields, code blocks, alerts, toasts), cards and floating menus,
+     dialogs and modals, then pill badges. */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 99px;
   --border-subtle: 1px solid var(--border-color);
   --border-control: 1px solid var(--border-control-color);
   --focus-ring: 2px solid var(--focus-color);

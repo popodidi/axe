@@ -1,5 +1,5 @@
 /* Floating layers (plan §4.1): Popover, Tooltip and ActionMenu share the
-   opaque overlay surface, a subtle border, radius 12 and the popover shadow,
+   opaque overlay surface, a subtle border, radius 16 and the popover shadow,
    above sticky headers and below dialogs (--z-popover). They fade in at the
    disclosure duration; reduced motion zeroes it. */
 .positioner {

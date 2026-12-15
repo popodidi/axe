@@ -5,7 +5,7 @@ export { Tag, StatusPill, StatusIcon, LabelChips, OneLine } from "./components/b
 export { Panel, PanelHead } from "./components/panel";
 export { SectionLabel } from "./components/section-label";
 export { Table, Th, Td } from "./components/table";
-export { Input, Search, Select, Filter } from "./components/field";
+export { Input, InputBox, Search, Select, Filter } from "./components/field";
 export { choices, splitValue, type Option } from "./components/select";
 export { EmptyState, Skeleton, Alert, Kbd, LiveDot, Spinner } from "./components/feedback";
 export { Tabs } from "./components/tabs";

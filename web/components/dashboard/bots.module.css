@@ -119,7 +119,7 @@
 
 .contextChip {
   padding: 0 var(--space-half);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
 
