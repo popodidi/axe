@@ -12,7 +12,7 @@ browser tests are the reference for exact values and geometry.
 | Primitives (buttons, fields, tables, dialogs, popovers, tooltips, menus, toasts) | `packages/ui/src/components/`, re-exported with the portal's own from `web/components/ui/index.ts` |
 | Enforcement | `npm run lint` (repository root): the shared stylelint config (`packages/ui/lint/`) rejects literal colours and off-token lengths outside the token files |
 | Rendered contract | `web/tests/quiet.spec.ts` (focus, motion, interruption), `density.spec.ts` (compact geometry), `status-colors.spec.ts`, `overlays.spec.ts` (dialog focus, Esc layering, toasts, column stability) |
-| Behavioural models | `packages/ui/src/**/*.mbt.test.tsx` (every shared primitive's states and branches, seeded) and `packages/ui/tests/overlays.mbt.spec.ts` (layers in a real browser); `web/tests/portal.mbt.spec.ts` (the portal against a faulty mocked server). `AXE_MBT_CASES` and `AXE_MBT_SEED` size and replay a run (`packages/ui/README.md`) |
+| Behavioural models | `packages/ui/src/**/*.mbt.test.tsx` (every shared primitive's states and branches, seeded) and `packages/ui/tests/overlays.mbt.spec.ts` (layers in a real browser); `web/tests/portal.mbt.spec.ts` (the portal against a faulty mocked server) and `web/tests/telegram.mbt.spec.ts` (the reference full-layer slice: an optimistic write with async server updates), both on the shared transport mocks with a paused page clock. `AXE_MBT_CASES` and `AXE_MBT_SEED` size and replay a run (`packages/ui/README.md`) |
 
 ## Visual language
 

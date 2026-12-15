@@ -14,7 +14,19 @@ import {
 } from "../../lib/channels";
 import { archiveSummary, type ArchiveChange, type Bot } from "../../lib/bots";
 import type { RuntimesView } from "../../lib/runtimes";
-import { Alert, AlertDialog, Button, Input, Panel, PanelHead, QrCode, Select, Spinner, useToast } from "../ui";
+import {
+  Alert,
+  AlertDialog,
+  Button,
+  Input,
+  Panel,
+  PanelHead,
+  QrCode,
+  Select,
+  Spinner,
+  useOptimisticAction,
+  useToast,
+} from "../ui";
 import { StateBadge } from "./side-pane";
 import styles from "./bot-settings.module.css";
 
@@ -121,7 +133,8 @@ export function TelegramCard({
   // A link from another state (or another bot) is not shown.
   const shownPair = pairing ? pair : null;
   const path = `/api/bots/${enc(bot)}/channels/telegram`;
-  const act = async (key: string, run: () => Promise<string | null>) => {
+  // `rethrow`: the caller (an optimistic toggle) rolls back on the error too.
+  const act = async (key: string, run: () => Promise<string | null>, rethrow = false) => {
     setPending(key);
     setNote(null);
     try {
@@ -129,6 +142,7 @@ export function TelegramCard({
       if (text) setNote({ text });
     } catch (e) {
       setNote({ text: errorText(e), error: true });
+      if (rethrow) throw e;
     } finally {
       setPending(null);
       reload();
@@ -137,11 +151,16 @@ export function TelegramCard({
   const took = (r: Channel) => {
     if (r.pair_url && r.expires_at) setPair({ url: r.pair_url, expires: r.expires_at });
   };
-  const patch = (key: string, body: Record<string, unknown>, done: string) =>
-    act(key, async () => {
-      took(await portalWrite<Channel>(base, "PATCH", path, body));
-      return done;
-    });
+  const patch = (key: string, body: Record<string, unknown>, done: string, rethrow = false) =>
+    act(
+      key,
+      async () => {
+        took(await portalWrite<Channel>(base, "PATCH", path, body));
+        return done;
+      },
+      rethrow,
+    );
+  const failed = (text: string) => setNote({ text, error: true });
   const chip = c ? stateLabel(c.state) : null;
   return (
     <Panel aria-label="Telegram" className={styles.card}>
@@ -204,16 +223,16 @@ export function TelegramCard({
                 label="Ops bot"
                 hint="Sends the owner's alerts and cards"
                 checked={c.ops}
-                pending={pending === "ops"}
-                onChange={(v) => patch("ops", { ops: v }, v ? "Now the ops bot." : "No longer the ops bot.")}
+                onError={failed}
+                onChange={(v) => patch("ops", { ops: v }, v ? "Now the ops bot." : "No longer the ops bot.", true)}
               />
               <Toggle
                 label="Activity line"
                 hint="The thinking line shows the run's current step"
                 checked={c.options.thinking_activity}
-                pending={pending === "activity"}
+                onError={failed}
                 onChange={(v) =>
-                  patch("activity", { options: { thinking_activity: v } }, `Activity line ${v ? "on" : "off"}.`)
+                  patch("activity", { options: { thinking_activity: v } }, `Activity line ${v ? "on" : "off"}.`, true)
                 }
               />
             </fieldset>
@@ -312,41 +331,39 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/**
+ * An option the server owns, written optimistically (`useOptimisticAction`):
+ * the press shows at once, a spinner only if the write is still out after
+ * 250 ms, a failure or a timeout rolls back to the server's value (the card
+ * shows the error), and the server's value wins when it moves.
+ */
 function Toggle({
   label,
   hint,
   checked,
-  pending = false,
   onChange,
+  onError,
 }: {
   label: string;
   hint: string;
+  /** The server's value. */
   checked: boolean;
-  /** Its change is waiting on the server. */
-  pending?: boolean;
-  onChange: (v: boolean) => void;
+  /** The write; rejects when it failed. */
+  onChange: (v: boolean) => Promise<unknown>;
+  onError: (message: string) => void;
 }) {
-  // Shows the press at once; the server's value wins when it arrives.
-  const [on, setOn] = useState(checked);
-  const [seen, setSeen] = useState(checked);
-  if (seen !== checked) {
-    setSeen(checked);
-    setOn(checked);
-  }
+  const opt = useOptimisticAction<boolean>({ value: checked, action: onChange, onError, errorText });
   return (
     <label className={styles.toggle}>
       <input
         type="checkbox"
-        aria-busy={pending || undefined}
-        checked={on}
-        onChange={(e) => {
-          setOn(e.target.checked);
-          onChange(e.target.checked);
-        }}
+        aria-busy={opt.pending || undefined}
+        checked={opt.value}
+        onChange={(e) => opt.run(e.target.checked)}
       />
       <span>
         {label}
-        {pending && (
+        {opt.pending && (
           <>
             {" "}
             <Spinner />

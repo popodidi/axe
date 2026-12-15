@@ -11,7 +11,7 @@ it in `transpilePackages`.
 | `@axe-os/ui` | React primitives on [Base UI](https://base-ui.com) (headless) styled with CSS Modules and the Quiet tokens: `Button` (incl. `danger`, `busy`), `Input`/`Search`/`Select`/`Filter`, `Tabs`, `Table`, `Tag`/`StatusPill`/`LabelChips`/`OneLine`, `Panel`, `CopyButton`, `EmptyState`/`Skeleton`/`Alert`/`Spinner`, `Dialog`, `AlertDialog`, `Popover`/`AnchoredPopover`, `Tooltip`, `ActionMenu`, `ToastProvider`/`useToast`, `InlineEdit`, `useOptimisticAction` |
 | `@axe-os/ui/styles/*` | `brand-tokens.css`, `accent-tokens.css`, `app-tokens.css` (import all three once) and `breakpoints.module.css` (`@value` media queries) |
 | `@axe-os/ui/lint` | `quietStylelint()`: the shared stylelint config (no literal colors, px only from tokens) with the `axe/no-off-token-px` rule |
-| `@axe-os/ui/testing` | Model-based testing helpers for fast-check: seeded runs with replayable shrunk sequences, fault classes, behavioral coverage reports |
+| `@axe-os/ui/testing` | Model-based testing helpers for fast-check: seeded runs with replayable shrunk sequences, fault classes, behavioral coverage reports, and the transport mocks an app's rendered UI runs against (HTTP, SSE, WebSocket, a virtual clock) |
 
 ## Layers and motion
 
@@ -37,6 +37,7 @@ component after every step and shrinking any failure to a minimal sequence.
 | Suite | What it covers |
 |---|---|
 | `src/**/*.mbt.test.tsx` (Vitest, jsdom) | Every primitive's states and branches: Select/Filter, Button and the display primitives, CopyButton, Tabs, InlineEdit, Dialog, AlertDialog, Popover, Tooltip, AnchoredPopover, ActionMenu, Toast, `useOptimisticAction` (hook and reducer) |
+| `src/testing/transport.test.ts`, `tests/transport.spec.ts` (Playwright) | The transport mocks themselves: each HTTP fault as `fetch` sees it, replies on the page's paused clock, stale replies, SSE and WebSocket events, garbage, reordering, drops, reconnects and refusals |
 | `tests/overlays.mbt.spec.ts` (Playwright, `npm -w @axe-os/ui run test:browser`) | What needs a real browser, on a Vite-served lab page (`tests/lab`): layer order at each layer's center (toast > dialog > popover > sticky, popovers and menus inside a dialog above it), focus trap and return, collision flip, no sideways scroll, opaque overlays, reduced motion, the phone dialog dock, stable widths, toast hover pause and assertive errors |
 
 Model-based tests read `AXE_MBT_CASES` (generated sequences; default 100
@@ -55,4 +56,24 @@ AXE_MBT_SEED=123 AXE_MBT_CASES=500 AXE_MBT_PATH=41:3 AXE_MBT_REPLAY=CAB:q npm -w
 
 `@axe-os/ui/testing` holds the helpers (`mbtConfig`, `mbtCommands`,
 `runMbt`, `Coverage`, fault classes); apps bring their own models and
-drivers (the portal: `web/tests/portal.mbt.spec.ts`).
+drivers (the portal: `web/tests/portal.mbt.spec.ts` and the full-layer
+reference slice `web/tests/telegram.mbt.spec.ts`).
+
+### Transport mocks
+
+A rendered app under model-based test is real down to its API client and
+timers; the mocks sit at the transport (`src/testing/transport.ts`), with
+the app's server model in their handlers:
+
+| Mock | What it does |
+|---|---|
+| `HttpMock` | Serves routed requests (`install(page, pattern)`) from `on(method, path, handler)`; each request gets a planned fault (`plan`: `HTTP_FAULTS`, i.e. 2xx, 400/403/404/409/422, 500/502/503, malformed, network failure, timeout) and a latency in virtual ms. Handlers run on arrival, so a held reply carries the state of its time; `advance`, `releaseAll("reverse")` and `abortHung` release replies late, out of order or as failed connections |
+| `Scheduler` | One virtual clock for the page's timers (Playwright `page.clock`, installed and paused) and the held replies: `advance(ms)` fires both in time order (a timer first on a tie) and settles the page after each reply |
+| `EventStreamMock` | A real SSE endpoint the page's stream is routed to: `send`, `deliver(fault, events)` with `STREAM_FAULTS` (delivered, dropped, malformed, out of order, disconnect, unavailable), `down`/`up` (503 while down) |
+| `WebSocketMock` | The same for WebSockets over `page.routeWebSocket`, with `onMessage` answers; a drop closes with 1012, a connection while down is refused with 1013 |
+| `interleave`, `interleaveArb` | Event interleavings across sources that keep each source's order |
+
+With the clock paused, the page's own motion and toast timers also wait
+for `advance`; Base UI's frame wait is skipped with its
+`BASE_UI_ANIMATIONS_DISABLED` switch (motion keeps its real-clock suite,
+`tests/overlays.mbt.spec.ts`).
