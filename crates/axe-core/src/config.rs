@@ -1324,6 +1324,11 @@ pub struct ServerConfig {
     /// `Retry-After: 1`.
     #[serde(default = "default_max_connections")]
     pub max_connections: usize,
+    /// SQLite page cache of the database's writer connection, in MiB; each
+    /// of its read-only connections gets half (task 3546: the caches fill
+    /// and stay, so they set the server's steady memory).
+    #[serde(default = "default_db_cache_mib")]
+    pub db_cache_mib: u32,
     /// Owned work (store doc harvis/docs/decisions/axe-principal-isolation.md
     /// §3.2): what happens when a bot or task run changes work another
     /// principal owns (a task, goal, routine, service or tunnel).
@@ -1363,6 +1368,10 @@ fn default_max_connections() -> usize {
     4096
 }
 
+fn default_db_cache_mib() -> u32 {
+    16
+}
+
 impl Default for MetricsConfig {
     fn default() -> Self {
         MetricsConfig {
@@ -1386,6 +1395,7 @@ impl Default for ServerConfig {
             node_silent_seconds: default_node_silent_seconds(),
             workers: None,
             max_connections: default_max_connections(),
+            db_cache_mib: default_db_cache_mib(),
             owned_work: OwnedWork::default(),
             node_binding: NodeBinding::default(),
         }
@@ -1401,6 +1411,13 @@ impl Config {
 }
 
 impl ServerConfig {
+    /// `db_cache_mib` as SQLite `cache_size` values (negative KiB): the
+    /// writer's, then each reader's.
+    pub fn db_cache_kib(&self) -> (i64, i64) {
+        let kib = i64::from(self.db_cache_mib) * 1024;
+        (-kib, -(kib / 2))
+    }
+
     /// The host model, when `domain` is set.
     pub fn hosts(&self) -> Result<Option<crate::hosts::Hosts>> {
         match &self.domain {
@@ -1645,6 +1662,9 @@ impl Config {
         }
         if self.server.max_connections == 0 {
             bail!("server.max_connections must be at least 1");
+        }
+        if self.server.db_cache_mib == 0 {
+            bail!("server.db_cache_mib must be at least 1");
         }
         if self.server.workers == Some(0) {
             bail!("server.workers must be at least 1 (or unset: one per CPU core)");

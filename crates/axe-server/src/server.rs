@@ -789,7 +789,8 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     }
     let no_auth = opts.no_auth || cfg.server.no_auth;
     let loopback = addrs.iter().all(|a| a.ip().is_loopback());
-    let mut api_conn = db::open(&opts.db_path)?;
+    let (writer_kib, reader_kib) = cfg.server.db_cache_kib();
+    let mut api_conn = db::open_cached(&opts.db_path, writer_kib)?;
     // A failed conversion is retried at the next start; it never blocks this one.
     match crate::board::convert(&mut api_conn, crate::remote::epoch()) {
         Ok(0) => {}
@@ -851,7 +852,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         .unwrap_or_else(|| Path::new("."))
         .join("forms.json");
     let setup_path = crate::setup::Dismissals::path_for(&opts.db_path);
-    let db = db::Db::with_writer(api_conn, &opts.db_path, db::READERS)?;
+    let db = db::Db::with_writer(api_conn, &opts.db_path, db::READERS, reader_kib)?;
     let state = Arc::new(State {
         metrics: crate::metrics::Metrics::new(&cfg.metrics.owners, &cfg.metrics.labels),
         cfg: cfg.clone(),

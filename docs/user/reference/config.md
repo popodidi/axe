@@ -96,12 +96,17 @@ how late the runtime's 100 ms tick fires (a blocked worker), beside
 `axe_runtime_alive_tasks`, `axe_runtime_global_queue_depth` and
 `axe_runtime_workers`. `axe_tunnel_open_seconds` is how long a tunnel
 connection waits for its node: the open asked over the node's link, then
-the node's dial-back.
+the node's dial-back. `[server] db_cache_mib` (default 16) is the SQLite
+page cache of the database's writer connection; each of its 4 read-only
+connections gets half. The caches fill as the server reads and stay full,
+so together (48 MiB by default) they set most of its steady memory: lower
+it on a small VM, raise it when large scans cost CPU.
 
 ```toml
 [server]
 max_connections = 4096
 # workers = 2
+db_cache_mib = 16
 ```
 `axe_node_state{state="ok|upgrade_required|upgrading|silent"}` is 1 for the
 node's state and 0 for the others (all 0 until a node has connected):
