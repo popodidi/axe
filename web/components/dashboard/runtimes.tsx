@@ -600,6 +600,7 @@ export function Runtimes({
       description="Deletes its stored credentials on the node; a session that ran on it starts fresh elsewhere. The node refuses while it has live runs."
       cancelLabel="Keep"
       confirmLabel={`Remove ${removing ? display(removing) : ""}`}
+      errorText={errorText}
       onConfirm={async () => {
         const name = removing!;
         if (login?.runtime.name === name) setLogin(null);
