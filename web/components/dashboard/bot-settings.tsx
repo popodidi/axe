@@ -97,7 +97,7 @@ export function TelegramCard({
   const [pair, setPair] = useState<Pair | null>(null);
   const [note, setNote] = useState<Note>(null);
   // The action waiting on the server (its control is busy); every other
-  // control waits too (task 15).
+  // control waits too.
   const [pending, setPending] = useState<string | null>(null);
   const busy = pending !== null;
   const press = (key: string) => (pending === key ? { busy: true } : { disabled: busy });
@@ -378,7 +378,7 @@ function Connect({
       className={styles.form}
       onSubmit={(e) => {
         e.preventDefault();
-        if (ok) onConnect(token.trim(), false);
+        if (ok && !pending) onConnect(token.trim(), false);
       }}
     >
       <ol className={styles.steps}>
@@ -562,7 +562,7 @@ function ReplaceToken({
       aria-label="Replace token"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ok) onReplace(token.trim(), webhook ? { take_over: true } : {});
+        if (ok && !pending) onReplace(token.trim(), webhook ? { take_over: true } : {});
       }}
     >
       <label className={styles.field}>
@@ -594,7 +594,7 @@ function ReplaceToken({
             Switch to this Telegram bot
           </Button>
         )}
-        <Button variant="ghost" onClick={onCancel}>
+        <Button variant="ghost" disabled={!!pending} onClick={onCancel}>
           Cancel
         </Button>
       </div>
@@ -629,7 +629,7 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
         className={styles.form}
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!dirty) return;
+          if (busy || !dirty) return;
           setBusy(true);
           setNote(null);
           try {
@@ -663,7 +663,7 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
             Save
           </Button>
           {dirty && (
-            <Button variant="ghost" onClick={() => setAgent(bot.agent)}>
+            <Button variant="ghost" disabled={busy} onClick={() => setAgent(bot.agent)}>
               Revert
             </Button>
           )}
@@ -694,7 +694,7 @@ function GlossaryCard({ base, bot }: { base: string; bot: Bot }) {
         className={styles.form}
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!dirty) return;
+          if (busy || !dirty) return;
           setBusy(true);
           setNote(null);
           try {
@@ -730,7 +730,7 @@ function GlossaryCard({ base, bot }: { base: string; bot: Bot }) {
             Save
           </Button>
           {dirty && (
-            <Button variant="ghost" onClick={() => setText(saved)}>
+            <Button variant="ghost" disabled={busy} onClick={() => setText(saved)}>
               Revert
             </Button>
           )}

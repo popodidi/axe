@@ -67,6 +67,7 @@ export function StoreUnlock({ base, reason }: { base: string; reason: string }) 
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy || !token.trim()) return;
     setBusy(true);
     setError("");
     try {

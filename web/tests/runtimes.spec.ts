@@ -448,7 +448,7 @@ test("runtimes on a node without a registry", async ({ page }) => {
   await expect(addButton).toHaveCount(0);
 });
 
-// Every runtime action waits visibly on the server (task 15): the pressed
+// Every runtime action waits visibly on the server: the pressed
 // control is busy (spinner, aria-busy, inert) until the write answers, the
 // group's other controls are disabled, then the view returns to normal.
 for (const theme of ["dark", "light"]) {

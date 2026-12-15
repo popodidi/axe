@@ -340,7 +340,7 @@ test("new bot with no runtime ready has the runtime step inline", async ({ page 
   await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
 });
 
-// Every write on a bot's pages waits visibly (task 15): the pressed control
+// Every write on a bot's pages waits visibly: the pressed control
 // is busy (spinner, aria-busy, inert) until the server answers, the card's
 // other controls are disabled, then it returns to normal with the usual note.
 for (const theme of ["dark", "light"]) {
@@ -411,6 +411,7 @@ for (const theme of ["dark", "light"]) {
     const save = glossary.getByRole("button", { name: "Save" });
     await save.click();
     await expectBusy(save);
+    await expect(glossary.getByRole("button", { name: "Revert" })).toBeDisabled();
     await glossary.screenshot({ path: info.outputPath(`pending-glossary-${theme}.png`) });
     hold.release();
     await expect(glossary.getByRole("status")).toContainText("Saved the glossary");

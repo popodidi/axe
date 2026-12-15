@@ -343,7 +343,7 @@ test("an expired link re-signs through the server after unlocking", async ({ pag
   await form.getByRole("button", { name: "Unlock" }).click();
   await expect(form).toContainText("The server rejected this token.");
   await form.getByLabel("axe token").fill("secret-token");
-  // The unlock waits visibly (task 15) until the server answers.
+  // The unlock waits visibly until the server answers.
   const hold = await holdWrites(page, /^http:\/\/axe\.test\/api\/session$/);
   await form.getByRole("button", { name: "Unlock" }).click();
   await expectBusy(form.getByRole("button", { name: "Unlock" }));

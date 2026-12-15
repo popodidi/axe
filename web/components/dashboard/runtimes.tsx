@@ -840,18 +840,18 @@ export function Runtimes({
 }
 
 /**
- * A runtime's quota cell: the Goals page's budget bar for the window its
- * harness last reported (share used, when it resets; full and in danger
- * while held), `–` when it reports none (task 3153). Shared with the Node view.
- */
-/**
- * A control in a group that waits on one write at a time (task 15): the
+ * A control in a group that waits on one write at a time: the
  * pressed one is busy (spinner, aria-busy, inert), the others are disabled.
  */
 function pressed(waiting: boolean | undefined, mine: boolean | undefined) {
   return mine ? { busy: true } : { disabled: !!waiting };
 }
 
+/**
+ * A runtime's quota cell: the Goals page's budget bar for the window its
+ * harness last reported (share used, when it resets; full and in danger
+ * while held), `–` when it reports none (task 3153). Shared with the Node view.
+ */
 export function QuotaCell({ bar, name }: { bar: QuotaBar | null; name: string }) {
   if (!bar) return <>–</>;
   return (
