@@ -1,7 +1,7 @@
 "use client";
 import { AlertDialog as BaseAlertDialog } from "@base-ui/react/alert-dialog";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
-import { useState, type ReactNode, type RefObject } from "react";
+import { createContext, useState, type ReactNode, type RefObject } from "react";
 import { Button } from "./button";
 import { cx } from "./cx";
 import { Alert } from "./feedback";
@@ -30,6 +30,14 @@ type Shared = {
  * `layerOpen()`.
  */
 export const layer = { "data-axe-layer": "" } as const;
+
+/**
+ * Where popovers, tooltips and menus opened from inside a dialog portal to:
+ * the dialog's viewport, so they stack in its layer (--z-dialog) above the
+ * popup instead of under it at --z-popover on the page, and stay in the
+ * dialog's portal (not hidden from assistive tech by its modal focus).
+ */
+export const LayerHost = createContext<HTMLElement | null>(null);
 
 /** Whether a dialog, alert dialog, popover or menu is open on the page. */
 export function layerOpen(doc: Document = document) {
@@ -89,6 +97,7 @@ export function Dialog({
    */
   frame?: boolean;
 }) {
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
   return (
     <BaseDialog.Root
       open={open}
@@ -100,7 +109,8 @@ export function Dialog({
     >
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className={styles.backdrop} />
-        <BaseDialog.Viewport className={styles.viewport}>
+        <BaseDialog.Viewport ref={setHost} className={styles.viewport}>
+          <LayerHost.Provider value={host}>
           <BaseDialog.Popup
             className={cx(styles.dialog, wide && styles.wide, frame && styles.frame, className)}
             initialFocus={initialFocus}
@@ -121,10 +131,12 @@ export function Dialog({
                 </BaseDialog.Description>
               )}
             </header>
+            {/* Busy: aria-disabled, not disabled, so a focused close button
+                keeps focus inside the dialog; the dialog refuses the close. */}
             <BaseDialog.Close
               className={styles.close}
               aria-label="Close"
-              disabled={busy}
+              aria-disabled={busy || undefined}
               render={<Button variant="ghost" icon />}
             >
               <CloseIcon />
@@ -134,6 +146,7 @@ export function Dialog({
               </>
             )}
           </BaseDialog.Popup>
+          </LayerHost.Provider>
         </BaseDialog.Viewport>
       </BaseDialog.Portal>
     </BaseDialog.Root>
@@ -172,6 +185,7 @@ export function AlertDialog({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
   const change = (next: boolean) => {
     if (!next && busy) return;
     if (!next) setError(null);
@@ -181,7 +195,8 @@ export function AlertDialog({
     <BaseAlertDialog.Root open={open} onOpenChange={change}>
       <BaseAlertDialog.Portal>
         <BaseAlertDialog.Backdrop className={styles.backdrop} />
-        <BaseAlertDialog.Viewport className={styles.viewport}>
+        <BaseAlertDialog.Viewport ref={setHost} className={styles.viewport}>
+          <LayerHost.Provider value={host}>
           <BaseAlertDialog.Popup
             className={cx(styles.dialog, className)}
             initialFocus={initialFocus}
@@ -229,6 +244,7 @@ export function AlertDialog({
               </Button>
             </footer>
           </BaseAlertDialog.Popup>
+          </LayerHost.Provider>
         </BaseAlertDialog.Viewport>
       </BaseAlertDialog.Portal>
     </BaseAlertDialog.Root>

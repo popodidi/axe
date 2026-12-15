@@ -524,7 +524,7 @@ mod tests {
         assert_eq!(state(&readiness(&i, vec![]), "runtime"), DONE);
     }
 
-    /// A bot alone is no channel, `axe_chat` or not: Telegram stays the
+    /// A bot alone is no channel: Telegram stays the
     /// owner's channel (store doc harvis/docs/decisions/axe-chat-model.md
     /// §4.1, W3).
     #[test]

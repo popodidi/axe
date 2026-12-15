@@ -1,10 +1,12 @@
 //! Bot access end to end (store doc harvis/docs/decisions/axe-chat-channel.md
 //! §3.2-§3.4, phase P2, task 3276): a real server and CLI, two bots with live
-//! runs and their own run tokens. A bot added without `bot add` is owner-only: bot B's wake,
-//! Telegram send, stop and edit on bot A are 403 with `missing_perm` and
-//! `blocked_by`, each writing a `security_drop` on A; B cannot change
-//! bindings; `axe bot access allow a bot:b` is audited and unlocks B -> A at
-//! once, as does granting B more. A task run acts as the bot that owns its
+//! runs and their own run tokens. A bot added without `bot add` is owner-only: a
+//! chat between bots A and B is 403 with `missing_perm` and `blocked_by`
+//! until each reaches the other; B's Telegram send, stop and edit on A are
+//! 403, each writing a `security_drop` on A; B never wakes A (store doc
+//! harvis/docs/decisions/axe-chat-model.md §3, change 1); B cannot change
+//! bindings; `axe bot access allow` is audited and takes effect at once, as
+//! does granting B more. A task run acts as the bot that owns its
 //! task; only a bot's own run token takes its inbox; a cited owner decision
 //! must cite the owner's message, and a bot approves only its own work.
 mod common;
@@ -64,18 +66,37 @@ fn wake() -> Value {
     json!({"now": true, "note": "hello"})
 }
 
+const CHATS: &str = "/api/chats";
+
+/// A new chat with bot `with` (needs mutual `bot.reach`).
+fn chat_with(with: &str) -> Value {
+    json!({"with": [with]})
+}
+
+/// A refused cross-bot wake: 403 with the `axe chat send` hint, whatever
+/// the bindings.
+fn assert_wake_refused(s: u16, v: &Value) {
+    assert_eq!(s, 403, "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("axe chat send"),
+        "{v}"
+    );
+}
+
 #[test]
 fn bots_are_owner_only_until_the_owner_allows_more() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     let (c, a, b) = two_bots(&srv);
 
-    // B on A: wake, Telegram, stop, edit, notes, schedules, inbox: all 403.
-    let (s, v) = call(&srv, "POST", WAKE, &b, Some(wake()));
+    // B on A: a chat, wake, Telegram, stop, edit, notes, schedules, inbox:
+    // all 403.
+    let (s, v) = call(&srv, "POST", CHATS, &b, Some(chat_with("a")));
     assert_eq!(s, 403, "{v}");
     assert_eq!(v["missing_perm"], "bot.reach", "{v}");
-    assert_eq!(v["blocked_by"], "bot:a", "{v}");
     assert_eq!(v["policy"], "owner_only", "{v}");
+    let (s, v) = call(&srv, "POST", WAKE, &b, Some(wake()));
+    assert_wake_refused(s, &v);
     let refused = [
         ("POST", "/api/bots/a/tg/send", json!({"text": "hi"})),
         ("POST", "/api/bots/a/stop", json!({})),
@@ -95,13 +116,14 @@ fn bots_are_owner_only_until_the_owner_allows_more() {
         assert_eq!(v["missing_perm"], "bot.control", "{m} {p}: {v}");
         assert_eq!(v["blocked_by"], "bot:a", "{m} {p}: {v}");
     }
-    // Each refusal is a metadata-only security_drop on A: who, what, where.
+    // Each control refusal is a metadata-only security_drop on A: who,
+    // what, where.
     let d = drops(&c, "a");
-    assert_eq!(d.len(), 1 + refused.len(), "{d:?}");
+    assert_eq!(d.len(), refused.len(), "{d:?}");
     assert_eq!(d[0]["principal"], "bot:b");
-    assert_eq!(d[0]["perm"], "bot.reach");
+    assert_eq!(d[0]["perm"], "bot.control");
     assert_eq!(d[0]["method"], "POST");
-    assert!(d[0].get("note").is_none() && !d[0].to_string().contains("hello"));
+    assert!(d.iter().all(|e| !e.to_string().contains("hello")));
     assert!(drops(&c, "b").is_empty());
 
     // B on itself, and reads of A, still work.
@@ -140,7 +162,8 @@ fn bots_are_owner_only_until_the_owner_allows_more() {
         .unwrap();
     assert_eq!(n, 0);
 
-    // The owner allows B -> A: audited, and B reaches A at once.
+    // The owner lets A and B reach each other: audited, and their chat
+    // works at once.
     let show = srv.ok(&["bot", "access", "show", "a"]);
     assert!(show.starts_with("a: owner_only"), "{show}");
     let audit = srv.ok(&["bot", "access", "audit-wakes", "--days", "30"]);
@@ -177,11 +200,14 @@ fn bots_are_owner_only_until_the_owner_allows_more() {
     assert!(srv
         .ok(&["bot", "access", "show", "a"])
         .starts_with("a: allowlist"));
-    let (s, v) = call(&srv, "POST", WAKE, &b, Some(wake()));
+    // One way is not enough: every bot in a chat reaches the others.
+    assert_eq!(call(&srv, "POST", CHATS, &b, Some(chat_with("a"))).0, 403);
+    srv.ok(&["bot", "access", "allow", "b", "bot:a"]);
+    let (s, v) = call(&srv, "POST", CHATS, &b, Some(chat_with("a")));
     assert_eq!(s, 201, "{v}");
-    let audit = srv.ok(&["bot", "access", "audit-wakes", "--days", "30"]);
-    assert!(audit.contains("bot:b -> a: 1 wakes"), "{audit}");
-    assert!(audit.contains(": allowed"), "{audit}");
+    // Reach is not a wake: B still never wakes A.
+    let (s, v) = call(&srv, "POST", WAKE, &b, Some(wake()));
+    assert_wake_refused(s, &v);
     // Reach is not control: B still cannot stop A, until the owner grants it.
     assert_eq!(
         call(&srv, "POST", "/api/bots/a/stop", &b, Some(json!({}))).0,
@@ -215,7 +241,7 @@ fn bots_are_owner_only_until_the_owner_allows_more() {
         "bot:a",
     ]);
     srv.ok(&["bot", "access", "deny", "a", "bot:b", "--why", "done"]);
-    let (s, v) = call(&srv, "POST", WAKE, &b, Some(wake()));
+    let (s, v) = call(&srv, "POST", CHATS, &b, Some(chat_with("a")));
     assert_eq!(s, 403, "{v}");
 
     // local_bots opens A to every bot.
@@ -223,9 +249,9 @@ fn bots_are_owner_only_until_the_owner_allows_more() {
     assert!(srv
         .ok(&["bot", "access", "show", "a"])
         .starts_with("a: local_bots"));
-    assert_eq!(call(&srv, "POST", WAKE, &b, Some(wake())).0, 201);
+    assert_eq!(call(&srv, "POST", CHATS, &b, Some(chat_with("a"))).0, 201);
     srv.ok(&["bot", "access", "deny", "a", "local_bots"]);
-    assert_eq!(call(&srv, "POST", WAKE, &b, Some(wake())).0, 403);
+    assert_eq!(call(&srv, "POST", CHATS, &b, Some(chat_with("a"))).0, 403);
     let events: i64 = c
         .query_row(
             "SELECT count(*) FROM iam_events WHERE kind IN ('binding_add','binding_rm')",
@@ -233,7 +259,7 @@ fn bots_are_owner_only_until_the_owner_allows_more() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(events, 6);
+    assert_eq!(events, 7);
 
     // Only A's own run token takes A's inbox, for its own run.
     let (s, v) = call(
@@ -262,9 +288,8 @@ fn bots_are_owner_only_until_the_owner_allows_more() {
     assert_eq!(s, 200, "the owner peeks: {v}");
 }
 
-/// A task run reaches the bot that owns its task (it is that bot's
-/// delegated work) and whatever that bot may reach, and no other bot
-/// without a binding.
+/// A task run wakes only the bot that owns its task (it is that bot's
+/// delegated work) and reaches whatever that bot may reach, in chat.
 #[test]
 fn a_task_run_acts_as_its_owner_bot() {
     let dir = tempfile::tempdir().unwrap();
@@ -282,28 +307,34 @@ fn a_task_run_acts_as_its_owner_bot() {
     let (s, v) = call(&srv, "POST", WAKE, &t, Some(wake()));
     assert_eq!(s, 201, "{v}");
     let (s, v) = call(&srv, "POST", "/api/bots/b/wakes", &t, Some(wake()));
+    assert_wake_refused(s, &v);
+    let (s, v) = call(&srv, "POST", CHATS, &t, Some(chat_with("b")));
     assert_eq!(s, 403, "{v}");
-    assert_eq!(drops(&c, "b")[0]["principal"], "agent");
-    // It holds its owner bot's bindings: a may reach b, so a's task may.
+    // It holds its owner bot's bindings: a and b reach each other, so a's
+    // task opens a chat with b, as a.
     srv.ok(&["bot", "access", "allow", "b", "bot:a"]);
-    assert_eq!(
-        call(&srv, "POST", "/api/bots/b/wakes", &t, Some(wake())).0,
-        201
+    srv.ok(&["bot", "access", "allow", "a", "bot:b"]);
+    let (s, v) = call(&srv, "POST", CHATS, &t, Some(chat_with("b")));
+    assert_eq!(s, 201, "{v}");
+    let members = v["members"].to_string();
+    assert!(
+        members.contains("bot:a") && members.contains("bot:b"),
+        "{v}"
     );
-    srv.ok(&["bot", "access", "deny", "b", "bot:a"]);
+    // Still no wake on b, whatever the bindings.
     let (s, v) = call(&srv, "POST", "/api/bots/b/wakes", &t, Some(wake()));
+    assert_wake_refused(s, &v);
+    srv.ok(&["bot", "access", "deny", "b", "bot:a"]);
+    let (s, v) = call(&srv, "POST", CHATS, &t, Some(chat_with("b")));
     assert_eq!(s, 403, "{v}");
     assert!(
         v["error"].as_str().unwrap().contains("allow b bot:a"),
         "the hint names the owner bot: {v}"
     );
-    srv.ok(&["bot", "access", "allow", "b", "agent"]);
-    assert_eq!(
-        call(&srv, "POST", "/api/bots/b/wakes", &t, Some(wake())).0,
-        201
-    );
     let audit = srv.ok(&["bot", "access", "audit-wakes"]);
-    assert!(audit.contains("agent -> b: 2 wakes"), "{audit}");
+    // Only its wake of its own owner bot was ever queued.
+    assert!(audit.contains("agent -> a: 1 wakes"), "{audit}");
+    assert!(!audit.contains("-> b"), "{audit}");
 }
 
 /// `axe bot add` opens the new bot to every local bot with one binding on
@@ -365,15 +396,15 @@ fn bot_add_opens_a_bot_to_local_bots_unless_owner_only() {
     )
     .unwrap();
     let t = axe::iam::mint_run(&c, c.last_insert_rowid(), None, axe::remote::epoch()).unwrap();
-    let (s, v) = call(&srv, "POST", "/api/bots/open/wakes", &t, Some(wake()));
+    let (s, v) = call(&srv, "POST", CHATS, &t, Some(chat_with("open")));
     assert_eq!(s, 201, "{v}");
-    let (s, v) = call(&srv, "POST", "/api/bots/shut/wakes", &t, Some(wake()));
+    let (s, v) = call(&srv, "POST", CHATS, &t, Some(chat_with("shut")));
     assert_eq!(s, 403, "{v}");
     assert_eq!(v["missing_perm"], "bot.reach", "{v}");
     assert_eq!(v["policy"], "owner_only", "{v}");
     // A reach denial on an owner-only bot names the `allow` that opens it.
     let err = v["error"].as_str().unwrap();
-    assert!(err.contains("bot:shut is owner-only"), "{err}");
+    assert!(err.contains("bot:caller may not reach bot:shut"), "{err}");
     assert!(
         err.contains("`axe bot access allow shut bot:caller`"),
         "{err}"
@@ -401,7 +432,7 @@ fn bot_add_opens_a_bot_to_local_bots_unless_owner_only() {
 
     srv.ok(&["bot", "access", "deny", "open", "local_bots"]);
     assert_eq!(srv.get("/api/bots/open/access")["policy"], "owner_only");
-    let (s, v) = call(&srv, "POST", "/api/bots/open/wakes", &t, Some(wake()));
+    let (s, v) = call(&srv, "POST", CHATS, &t, Some(chat_with("open")));
     assert_eq!(s, 403, "{v}");
 }
 

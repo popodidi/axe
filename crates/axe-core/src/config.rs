@@ -235,11 +235,6 @@ pub struct Config {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Experimental {
-    /// `axe_chat`, axe's own chat channel (`messaging`; also
-    /// `AXE_EXPERIMENTAL_CHAT=1` or `--experimental-chat` on `axe server` /
-    /// `axe mono`). Off: `/api/chats*` answer 404, new bots get no direct
-    /// chat and bot runs get no `axe_chat` protocol.
-    pub axe_chat: bool,
     /// Voice correction (`voice.rs`): the node corrects each voice input's
     /// transcript in a one-off run on the bot's own runtime, with the
     /// harness's built-in model and the bot's glossary (also
@@ -250,7 +245,7 @@ pub struct Experimental {
 
 impl Experimental {
     fn is_off(&self) -> bool {
-        !self.axe_chat && !self.voice_fix
+        !self.voice_fix
     }
 }
 
@@ -1991,7 +1986,7 @@ pub mod deprecated {
 
     /// `(section, key, why)`; key `*` is the whole section. `[node]` is
     /// the `[dispatcher]` alias.
-    const REMOVED: [(&str, &str, &str); 5] = [
+    const REMOVED: [(&str, &str, &str); 6] = [
         (
             "defaults",
             "transcribe_voice",
@@ -2013,6 +2008,7 @@ pub mod deprecated {
             "*",
             "the skill refresh is always on; AXE_UPDATE_CHECK=0 turns the release check off",
         ),
+        ("experimental", "axe_chat", "axe_chat is always on"),
     ];
 
     /// `None` when `text` sets no removed key (or is not TOML: the normal

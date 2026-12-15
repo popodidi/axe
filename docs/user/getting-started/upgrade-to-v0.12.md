@@ -29,7 +29,7 @@ user that runs axe.
 | `--owner bot:<name>` is required from a shell on `axe task add`, `axe routine add`, `axe service set`, `axe goal add` and `axe tunnel add`; the `--bot` flag of `axe service set` is gone | Scripts and habits that create work |
 | Work still owned by `human` (from before this release) never runs until a bot owns it | Installs with open human-owned tasks, routines or services |
 | A node and its server must run the same release | Installs with nodes on other machines |
-| With `[experimental] axe_chat` on, a bot cannot wake another bot: it asks with `axe chat send <bot> '…'` | Installs that turned `axe_chat` on |
+| A bot cannot wake another bot: it asks with `axe chat send <bot> '…'`. `[experimental] axe_chat`, `--experimental-chat` and `AXE_EXPERIMENTAL_CHAT` are ignored with a warning (chat is always on) | Installs with more than one bot, or that set the flag |
 
 The full list is in the [CHANGELOG](../../../CHANGELOG.md).
 
@@ -228,9 +228,12 @@ Search your scripts, cron jobs, bot conducts, notes and skills:
 - Any script that writes a random `~/.config/axe/token` for the server
   (older install scripts did) must stop: the server ignores it, and the CLI
   would send it and get 401.
-- With `[experimental] axe_chat` on: a bot's `axe bot wake <other>` is
-  refused (403). Replace it with `axe chat send <other> '<request>'`.
-  Self-wakes and your own wakes are unchanged.
+- A bot's `axe bot wake <other>` is refused (403): replace it with
+  `axe chat send <other> '<request>'` in conducts, notes, skills and
+  scripts. Self-wakes and your own wakes are unchanged.
+- Chat is always on: remove `[experimental] axe_chat` from `config.toml`
+  and `--experimental-chat` / `AXE_EXPERIMENTAL_CHAT` from start commands.
+  They are ignored with a warning for one release, then refused.
 - Metrics: `axe_thread_cpu_seconds_total{thread="axe-bridge"}` is now
   `thread="axe-wait"`.
 

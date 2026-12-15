@@ -184,16 +184,9 @@ fn the_protocol_with_every_fact_on_is_the_source_without_its_markers() {
          it does not; `bot::protocol`): `control_plane` (the server has a portal domain),\n\
          `telegram` (the bot has an active Telegram channel), `tg_here` (it has, and\n\
          the run answers on Telegram rather than in an `axe_chat` chat), `retro`\n\
-         (retro on and Telegram), `tunnels`, `voice_fix` (the node runs\n\
-         `[experimental] voice_fix`) and `axe_chat` (the server runs `[experimental]\n\
-         axe_chat`). The `axe_chat` block is synthesized per run\n\
+         (retro on and Telegram), `tunnels` and `voice_fix` (the node runs\n\
+         `[experimental] voice_fix`). The `axe_chat` block is synthesized per run\n\
          after this file (`bot::messaging_section`). -->\n",
-        "",
-    );
-    // `axe_chat` is off on a server that does not say (`ServerInfo`'s
-    // default): its line is the one the `!axe_chat` line replaces.
-    let stripped = stripped.replace(
-        "  bot in chat (`axe chat send <bot> '<request>'`); it decides\n",
         "",
     );
     // Only the `!control_plane` block differs: it is off when the portal is on.
@@ -310,7 +303,7 @@ fn register_reports_the_portal_and_tunnels() {
     assert_eq!(
         reply["server"],
         json!({
-            "axe_chat": false,
+            "axe_chat": true,
             "portal_url": "http://axe.test",
             "tunnels": true,
             "build": axe::version::build(),
@@ -333,7 +326,7 @@ fn register_reports_the_portal_and_tunnels() {
     assert_eq!(
         reply["server"],
         json!({
-            "axe_chat": false,
+            "axe_chat": true,
             "portal_url": null,
             "tunnels": false,
             "build": axe::version::build(),

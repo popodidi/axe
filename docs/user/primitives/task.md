@@ -65,8 +65,7 @@ bot (`axe task add --owner bot:ops` from bot `cos`), noting on, editing,
 aborting or moving another bot's task, and changing another bot's goal,
 routine (its `pre_check` included), service or tunnel are refused (403)
 with the way to get it done: ask that bot in chat
-([`axe chat send ops`](../guides/axe-chat.md#asking-another-bot), or
-`axe bot wake ops --now --note "..."` with `axe_chat` off), and it
+([`axe chat send ops`](../guides/axe-chat.md#asking-another-bot)), and it
 changes its own work. You can let one bot control another's work with a binding
 (`axe iam grant bot:cos --perm bot.control --on bot:ops`). `[server]
 owned_work` is `enforce` by default; `audit` only records them

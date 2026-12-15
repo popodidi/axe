@@ -8669,7 +8669,7 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
 }
 
 /// A refused cross-bot call alerts the owner in the caller's chat (task
-/// 3301): `aux` waking `cos` is told by `aux`; a caller whose channel does
+/// 3301): `aux` stopping `cos` is told by `aux`; a caller whose channel does
 /// not reach the owner's private chat (`grp`) and a non-bot principal fall
 /// back to the refusing bot. The `security_drop` stays on the target, which
 /// the owner locked to owner-only (`bot add` opens it to local bots).
@@ -8706,15 +8706,17 @@ fn a_cross_bot_refusal_alerts_the_owner_in_the_callers_chat() {
         now,
     )
     .unwrap();
-    let wake_cos = |bearer: &str| {
-        let r = ureq::post(&format!("{}/api/bots/cos/wakes", rig.srv().url))
+    // Bots never wake each other (the refusal is not an IAM denial and
+    // alerts no one), so the refused call is a stop: `bot.control`.
+    let stop_cos = |bearer: &str| {
+        let r = ureq::post(&format!("{}/api/bots/cos/stop", rig.srv().url))
             .set("Authorization", &format!("Bearer {bearer}"))
-            .send_json(json!({"now": true, "note": "hello"}));
+            .send_json(json!({}));
         assert!(matches!(r, Err(ureq::Error::Status(403, _))), "{r:?}");
     };
     // The alert for `who`: the token of the bot that sent it, and its chat.
     let alert = |who: &str| -> (String, Value) {
-        let want = format!("axe: {who} was refused on bot cos: {who} lacks bot.reach");
+        let want = format!("axe: {who} was refused on bot cos: {who} lacks bot.control");
         let mut found = None;
         wait_for(&format!("the alert for {who}"), 20, || {
             found = rig.stub.calls("sendMessage").into_iter().find(|c| {
@@ -8728,11 +8730,11 @@ fn a_cross_bot_refusal_alerts_the_owner_in_the_callers_chat() {
         (c.token, c.params["chat_id"].clone())
     };
 
-    wake_cos(&run_token("aux"));
+    stop_cos(&run_token("aux"));
     assert_eq!(alert("bot:aux"), (AUX_TOKEN.to_string(), json!(OWNER)));
-    wake_cos(&run_token("grp"));
+    stop_cos(&run_token("grp"));
     assert_eq!(alert("bot:grp"), (TG_TOKEN.to_string(), json!(OWNER)));
-    wake_cos(&owner_ops);
+    stop_cos(&owner_ops);
     assert_eq!(alert("owner"), (TG_TOKEN.to_string(), json!(OWNER)));
     let text = rig
         .stub
@@ -8744,7 +8746,7 @@ fn a_cross_bot_refusal_alerts_the_owner_in_the_callers_chat() {
         })
         .unwrap();
     assert!(
-        text.ends_with("To allow it: axe bot access allow cos bot:aux"),
+        text.ends_with("Control of another bot stays with the owner whatever its reach policy."),
         "{text}"
     );
 

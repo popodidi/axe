@@ -145,3 +145,8 @@ jobs:
       - name: Browser tests
         if: inputs.full || steps.scope.outputs.ui == 'true'
         run: cd web && npx playwright install chromium && npm run test:browser -- --workers=1
+      # The shared primitives' rendered model-based suite (packages/ui/tests,
+      # a Vite-served lab page): layering, focus, collision flip, motion.
+      - name: Shared UI browser tests
+        if: inputs.full || steps.scope.outputs.ui == 'true'
+        run: npm -w @axe-os/ui run test:browser -- --workers=1

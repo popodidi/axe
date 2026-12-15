@@ -26,6 +26,14 @@
   overflow-y: auto;
 }
 
+/* Layers opened from inside the dialog portal into its viewport (LayerHost):
+   out of the grid, so the dialog never moves when one opens. */
+.viewport > :not(.dialog) {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
 .dialog {
   position: relative;
   width: min(100%, calc(var(--space-8) * 4));
@@ -92,6 +100,12 @@
   top: var(--space-2);
   right: var(--space-2);
   color: var(--text-tertiary);
+}
+
+.close[aria-disabled="true"] {
+  color: var(--text-disabled);
+  background: transparent;
+  cursor: default;
 }
 
 .icon {

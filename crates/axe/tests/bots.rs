@@ -249,14 +249,14 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
         context: None,
         chat_title: None,
         chat_bots: Vec::new(),
-        home_context: None,
         voice_fix: false,
     };
     assert_eq!(
         system,
         format!(
-            "{}\n\n## Environment\n- Portal links: off (no domain)\n\n# Identity (bot b)\n\nlabels: a\n\nIDENTITY-TEXT\n\n# Code of conduct\n\nCONDUCT-TEXT\n",
-            bot::protocol(&off).trim_end()
+            "{}\n\n{}\n\n## Environment\n- Portal links: off (no domain)\n\n# Identity (bot b)\n\nlabels: a\n\nIDENTITY-TEXT\n\n# Code of conduct\n\nCONDUCT-TEXT\n",
+            bot::protocol(&off).trim_end(),
+            bot::messaging_section(&off).trim_end()
         )
     );
     for absent in ["axe bot tg", "/d/", "axe tunnel", "## Retro feedback"] {

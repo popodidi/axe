@@ -1,6 +1,6 @@
 //! `axe_chat` P4 (store doc harvis/docs/decisions/axe-chat-channel.md §2,
 //! §4.3, §6, §9, §12): the core (`messaging`) over a real database, the
-//! REST API and CLIs with `[experimental] axe_chat` off and on, the
+//! REST API and CLIs, the
 //! per-run protocol synthesis, and a real server and node running two
 //! `axe_chat` threads and one Telegram chat of one bot at once with a fake
 //! Claude Code.
@@ -573,16 +573,10 @@ fn a_big_batch_renders_twenty_lines_and_a_pointer() {
     assert_eq!(hook.lines().filter(|l| l.starts_with("- ")).count(), 22);
 }
 
-fn facts(axe_chat: bool, telegram: bool, home: Option<&str>) -> bot::Facts {
-    let server = bot::ServerInfo {
-        axe_chat,
-        ..bot::ServerInfo::default()
-    };
+fn facts(telegram: bool) -> bot::Facts {
     let mut b = bot::Facts::all_on();
-    b.server = server;
     b.telegram = telegram;
     b.retro = telegram;
-    b.home_context = home.map(str::to_string);
     b
 }
 
@@ -593,25 +587,20 @@ fn system(f: &bot::Facts) -> String {
 }
 
 /// §6.2: each run's protocol carries the full block of its own channel and
-/// a one-line pointer to the other one; a channel the bot lacks is omitted;
-/// with `axe_chat` off the protocol is what it was, in every context.
+/// a one-line pointer to the other one; a channel the bot lacks is omitted.
 #[test]
 fn the_protocol_is_synthesized_per_context() {
     const TG: &str = "## Talking to the owner (Telegram)";
     const CHAT: &str = "## Talking to the owner (axe_chat)";
     const TO_TG: &str = "Other channel available: telegram (paired).";
     const TO_CHAT: &str = "Other channel available: axe_chat, for talk between bots";
-    // Off: identical with or without a context, Telegram as before.
-    let before = system(&facts(false, true, None));
-    for ctx in [None, Some("telegram:42"), Some("background")] {
-        let s = system(&facts(false, true, None).in_context(ctx, None));
-        assert_eq!(s, before, "{ctx:?}");
-    }
-    assert!(before.contains(TG) && !before.contains("axe_chat"));
-    let no_tg = system(&facts(false, false, None));
-    assert!(!no_tg.contains(TG) && !no_tg.contains("axe chat"));
-    // On, an axe_chat context: the chat block, a pointer to Telegram.
-    let s = system(&facts(true, true, None).in_context(Some("axe_chat:7"), Some("Release")));
+    // No context known (a server before contexts): Telegram, when the bot has it.
+    let s = system(&facts(true));
+    assert!(s.contains(TG) && s.contains(TO_CHAT) && !s.contains(CHAT));
+    let s = system(&facts(false));
+    assert!(!s.contains(TG) && !s.contains(CHAT) && s.contains(TO_CHAT));
+    // An axe_chat context: the chat block, a pointer to Telegram.
+    let s = system(&facts(true).in_context(Some("axe_chat:7"), Some("Release")));
     assert!(s.contains(CHAT), "{s}");
     assert!(
         s.contains("Current channel: axe_chat (chat 7 \"Release\")"),
@@ -624,31 +613,29 @@ fn the_protocol_is_synthesized_per_context() {
     let lines = block.lines().filter(|l| !l.trim().is_empty()).count();
     assert!((5..=20).contains(&lines), "{lines}: {block}");
     // No Telegram on the bot: no Telegram at all.
-    let s = system(&facts(true, false, None).in_context(Some("axe_chat:7"), None));
+    let s = system(&facts(false).in_context(Some("axe_chat:7"), None));
     assert!(s.contains(CHAT) && !s.contains(TO_TG) && !s.contains(TG));
     assert!(!s.contains("axe bot tg") && !s.contains("axe tg"), "{s}");
-    // On, a Telegram context: Telegram's block, a pointer to axe_chat.
-    let s = system(&facts(true, true, None).in_context(Some("telegram:42"), None));
+    // A Telegram context: Telegram's block, a pointer to axe_chat.
+    let s = system(&facts(true).in_context(Some("telegram:42"), None));
     assert!(
         s.contains(TG) && s.contains(TO_CHAT) && !s.contains(CHAT),
         "{s}"
     );
-    // On, background: the home channel's block.
-    let s = system(&facts(true, true, Some("axe_chat:3")).in_context(Some("background"), None));
-    assert!(s.contains(CHAT) && !s.contains(TG), "{s}");
-    assert!(
-        s.contains("Current context: background (no active chat)"),
-        "{s}"
-    );
-    assert!(s.contains("`axe chat send 3 'text'`"), "{s}");
-    let s = system(&facts(true, true, Some("telegram:42")).in_context(Some("background"), None));
+    // Background answers on Telegram (the home stays Telegram, store doc
+    // harvis/docs/decisions/axe-chat-model.md §4.1, W2), never in a chat.
+    let s = system(&facts(true).in_context(Some("background"), None));
     assert!(
         s.contains(TG) && s.contains(TO_CHAT) && !s.contains(CHAT),
+        "{s}"
+    );
+    // Without Telegram it has no channel of its own.
+    let s = system(&facts(false).in_context(Some("background"), None));
+    assert!(
+        s.contains("Current context: background (no active chat)") && !s.contains(CHAT),
         "{s}"
     );
 }
-
-const CHAT_CONFIG: &str = "[experimental]\naxe_chat = true\n";
 
 fn start(dir: &Path, config: &str) -> Server {
     let path = dir.join("config.toml");
@@ -694,31 +681,27 @@ fn add_bot_with(srv: &Server, dir: &Path, name: &str, extra: &[&str]) -> Value {
     srv.get(&format!("/api/bots/{name}"))
 }
 
-/// Flag off: every chat route is 404, `axe chat` says how to turn it on,
-/// a new bot gets no chat, setup keeps the Telegram step, the node is told
-/// `axe_chat` is off, and `axe tg` and its `axe bot tg` alias both work.
+/// Chat is always on (store doc harvis/docs/decisions/axe-chat-model.md
+/// §4.2, step 5): a config still setting the removed `[experimental]
+/// axe_chat` key loads with a warning (either value), every chat route is
+/// served, a new bot gets no chat, setup keeps the Telegram step, the node
+/// is told `axe_chat` is on, and `axe tg` and its `axe bot tg` alias both
+/// work.
 #[test]
-fn with_the_flag_off_nothing_changes() {
-    let dir = tempfile::tempdir().unwrap();
-    let srv = start(dir.path(), "");
-    for (m, p) in [
-        ("GET", "/api/chats"),
-        ("POST", "/api/chats"),
-        ("GET", "/api/chats/1"),
-        ("PATCH", "/api/chats/1"),
-        ("GET", "/api/chats/1/messages"),
-        ("POST", "/api/chats/1/messages"),
-        ("POST", "/api/chats/1/read"),
-        ("GET", "/api/chats/1/members"),
-        ("POST", "/api/chats/1/members"),
-        ("POST", "/api/chats/pair"),
-    ] {
-        assert_eq!(status(&srv, m, p), 404, "{m} {p}");
+fn chat_is_always_on_and_the_old_flag_only_warns() {
+    for v in ["false", "true"] {
+        let cfg = axe::config::Config::parse(&format!("[experimental]\naxe_chat = {v}\n")).unwrap();
+        assert_eq!(cfg.deprecated.len(), 1, "{:?}", cfg.deprecated);
+        assert!(
+            cfg.deprecated[0].starts_with("[experimental] axe_chat is ignored"),
+            "{:?}",
+            cfg.deprecated
+        );
     }
-    let o = srv.run(&["chat", "list"]);
-    assert!(!o.status.success());
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.contains("[experimental] axe_chat = true"), "{err}");
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "[experimental]\naxe_chat = false\n");
+    assert_eq!(status(&srv, "GET", "/api/chats"), 200);
+    assert_eq!(srv.ok(&["chat", "list"]).trim(), "");
     let b = add_bot(&srv, dir.path(), "b");
     assert!(b["home_context"].is_null(), "{b}");
     let conn = Connection::open(&srv.db).unwrap();
@@ -753,23 +736,23 @@ fn with_the_flag_off_nothing_changes() {
     assert!(help.contains("send-file"), "{help}");
     let help = srv.ok(&["bot", "--help"]);
     assert!(!help.contains("\n  tg "), "the alias is hidden: {help}");
-    // The node learns the flag on register (`bot::ServerInfo::axe_chat`).
+    // Nodes one release older still read the flag on register.
     let reg: Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
         .send_json(json!({"id": "n1", "generation": "g1"}))
         .unwrap()
         .into_json()
         .unwrap();
-    assert_eq!(reg["server"]["axe_chat"], false, "{reg}");
+    assert_eq!(reg["server"]["axe_chat"], true, "{reg}");
 }
 
-/// Flag on: a new bot gets no chat and no home context, setup still wants
+/// A new bot gets no chat and no home context, setup still wants
 /// Telegram, and `axe chat` works end to end through the API (new, send,
 /// log, edit, react, rm, file, show, members, set, archive, list).
 #[test]
-fn with_the_flag_on_axe_chat_works_through_the_cli() {
+fn axe_chat_works_through_the_cli() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = start(dir.path(), CHAT_CONFIG);
+    let srv = start(dir.path(), "");
     let b = add_bot(&srv, dir.path(), "b");
     assert!(b["home_context"].is_null(), "{b}");
     add_bot(&srv, dir.path(), "c");
@@ -891,14 +874,6 @@ fn with_the_flag_on_axe_chat_works_through_the_cli() {
         .unwrap();
     let theirs: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(theirs.as_array().unwrap().len(), 1, "{theirs}");
-    // The node learns the flag on register (`bot::ServerInfo::axe_chat`).
-    let reg: Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
-        .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"id": "n1", "generation": "g1"}))
-        .unwrap()
-        .into_json()
-        .unwrap();
-    assert_eq!(reg["server"]["axe_chat"], true, "{reg}");
 }
 
 /// Fake Claude Code: records its context and system prompt path, waits for
@@ -954,8 +929,7 @@ cmd = ["{bin}/claude", "-p", "--session-id", "{{session_id}}", "{{prompt}}"]
 resume_cmd = ["{bin}/claude", "-p", "--resume", "{{session_id}}", "{{prompt}}"]
 session = "preset"
 harness = "claude-code"
-
-{CHAT_CONFIG}"#,
+"#,
         ws = dir.join("ws").display(),
         logs = dir.join("logs").display(),
         runtimes = dir.join("runtimes").display(),
@@ -1281,19 +1255,14 @@ fn say(srv: &Server, chat: i64, who: &str, text: &str, reply_to: Option<i64>) ->
     v
 }
 
-/// Flag off: the chat topic is 404 like the REST routes. Flag on: bots
-/// added the default way reach each other, so their group just works and a
+/// Bots added the default way reach each other, so their group just works and a
 /// bot messages it; an owner group of two `--owner-only` bots, or adding one
 /// to a group, is a structured 403 naming the missing reach; once the owner
 /// lets them reach each other the group works. A non-member gets no socket.
 #[test]
-fn groups_need_mutual_reach_and_the_flag() {
+fn groups_need_mutual_reach() {
     let dir = tempfile::tempdir().unwrap();
-    let off = start(&dir.path().join("off").tap_mkdir(), "");
-    assert_eq!(chat_socket(&off, "chat=1").unwrap_err().0, 404);
-    drop(off);
-
-    let srv = start(dir.path(), CHAT_CONFIG);
+    let srv = start(dir.path(), "");
     for n in ["d", "e"] {
         add_bot(&srv, dir.path(), n);
     }
@@ -1359,17 +1328,6 @@ fn groups_need_mutual_reach_and_the_flag() {
     );
     let mut a = chat_socket(&srv, &format!("chat={gid}&as=bot:a&after=0")).unwrap();
     assert_eq!(catch_up(&mut a), (vec![], 0));
-}
-
-trait TapMkdir {
-    fn tap_mkdir(self) -> Self;
-}
-
-impl TapMkdir for std::path::PathBuf {
-    fn tap_mkdir(self) -> Self {
-        std::fs::create_dir_all(&self).unwrap();
-        self
-    }
 }
 
 /// An echo bot: a socket on the chat as `bot:<name>`, answering every
@@ -1448,7 +1406,7 @@ fn until_quiet(ws: &mut Ws, quiet: Duration) -> Vec<Value> {
 #[test]
 fn echo_bots_stop_at_the_guard_and_the_owner_still_gets_replies() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = start(dir.path(), CHAT_CONFIG);
+    let srv = start(dir.path(), "");
     for n in ["a", "b"] {
         add_bot(&srv, dir.path(), n);
     }
@@ -1555,7 +1513,7 @@ fn echo_bots_stop_at_the_guard_and_the_owner_still_gets_replies() {
 #[test]
 fn the_chat_socket_catches_up_streams_and_resyncs() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = start(dir.path(), CHAT_CONFIG);
+    let srv = start(dir.path(), "");
     add_bot(&srv, dir.path(), "a");
     let chat = owner_chat(&srv, "a");
     let ids: Vec<i64> = (0..5)
@@ -1687,7 +1645,7 @@ fn resyncs(srv: &Server) -> u64 {
 #[test]
 fn bots_are_rate_limited_and_retries_are_idempotent() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = start(dir.path(), CHAT_CONFIG);
+    let srv = start(dir.path(), "");
     add_bot(&srv, dir.path(), "a");
     assert_eq!(owner_chat(&srv, "a"), 1);
     let body =
@@ -1795,7 +1753,7 @@ fn send_as(srv: &Server, name: &str, token: &str, args: &[&str]) -> String {
 }
 
 /// Chat model step 1 (store doc harvis/docs/decisions/axe-chat-model.md
-/// §3 changes 1-4, §4.1 W1-W3), flag on: a new bot gets no seeded chat
+/// §3 changes 1-4, §4.1 W1-W3): a new bot gets no seeded chat
 /// and setup still wants Telegram; a bot (or a task run of another bot)
 /// waking another bot is refused with the `axe chat send` hint and queues
 /// nothing, whatever its bindings; self-wakes, a task run waking its owner
@@ -1803,9 +1761,9 @@ fn send_as(srv: &Server, name: &str, token: &str, args: &[&str]) -> String {
 /// pair chat once (the owner stays a member), wakes the asked bot in it on
 /// every message and the answer comes back to the asker there.
 #[test]
-fn with_the_flag_on_bots_ask_each_other_in_chat_and_never_wake_each_other() {
+fn bots_ask_each_other_in_chat_and_never_wake_each_other() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = start(dir.path(), CHAT_CONFIG);
+    let srv = start(dir.path(), "");
     let a = add_bot(&srv, dir.path(), "a");
     add_bot(&srv, dir.path(), "b");
     // W2: no owner chat seeded as home; W3: a bot alone is no channel.
@@ -1946,14 +1904,13 @@ fn with_the_flag_on_bots_ask_each_other_in_chat_and_never_wake_each_other() {
     assert_ne!(s, 200);
 }
 
-/// W4: with `axe_chat` on, a run in a chat with another bot is told who
-/// the chat is with and how to ask a bot; no run is taught `axe bot wake
-/// <bot>`. Off, the protocol keeps today's line.
+/// W4: a run in a chat with another bot is told who the chat is with and
+/// how to ask a bot; no run is taught `axe bot wake <bot>`.
 #[test]
 fn the_protocol_teaches_chat_send_for_other_bots() {
     let ask = "`axe chat send <bot> 'request'`";
     let s = system(
-        &facts(true, true, None)
+        &facts(true)
             .in_context(Some("axe_chat:9"), Some("a, b"))
             .with_chat_bots(&["bot:b".to_string()]),
     );
@@ -1965,7 +1922,7 @@ fn the_protocol_teaches_chat_send_for_other_bots() {
     assert!(s.contains(ask), "{s}");
     assert!(!s.contains("## Talking to the owner (axe_chat)"), "{s}");
     for ctx in ["telegram:42", "background", "axe_chat:9"] {
-        let s = system(&facts(true, true, None).in_context(Some(ctx), None));
+        let s = system(&facts(true).in_context(Some(ctx), None));
         assert!(s.contains(ask), "{ctx}: {s}");
         assert!(
             s.contains("`axe chat send <bot> '<request>'`"),
@@ -1973,9 +1930,6 @@ fn the_protocol_teaches_chat_send_for_other_bots() {
         );
         assert!(!s.contains("axe bot wake <bot>"), "{ctx}: {s}");
     }
-    let s = system(&facts(true, true, None).in_context(Some("axe_chat:9"), None));
+    let s = system(&facts(true).in_context(Some("axe_chat:9"), None));
     assert!(s.contains("This chat is with the owner."), "{s}");
-    let off = system(&facts(false, true, None));
-    assert!(off.contains("`axe bot wake <bot> \"<request>\"`"), "{off}");
-    assert!(!off.contains("axe chat"), "{off}");
 }

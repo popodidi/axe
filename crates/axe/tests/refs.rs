@@ -183,11 +183,7 @@ fn messages_store_typed_refs_and_wake_lines_name_them() {
 
 fn start(dir: &Path) -> Server {
     let path = dir.join("config.toml");
-    std::fs::write(
-        &path,
-        "[server]\ndomain = \"axe.example\"\n\n[experimental]\naxe_chat = true\n",
-    )
-    .unwrap();
+    std::fs::write(&path, "[server]\ndomain = \"axe.example\"\n").unwrap();
     Server::start_with(dir, &path, Some(TOKEN), &[], &[])
 }
 

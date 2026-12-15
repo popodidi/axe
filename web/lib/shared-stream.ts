@@ -8,7 +8,9 @@
 // hears no beat for LEASE_MS takes over; of two leaders the lower id keeps
 // it. Web Locks would elect more simply but need a secure context, and the
 // portal is served over plain HTTP. A hidden tab holds no stream and does
-// not reload: it reloads once when shown again.
+// not reload: it reloads once when shown again. A stream that opens again
+// after an error reloads every tab once (changes in the gap were never sent),
+// and one an HTTP error closed (a proxy's 503) is reopened after REOPEN_MS.
 
 export type StreamStatus = "connecting" | "live" | "reconnecting" | "hidden";
 
@@ -16,6 +18,14 @@ export const BEAT_MS = 1000;
 export const LEASE_MS = 3000;
 /** How long a new tab listens for a leader before leading itself. */
 export const HELLO_MS = 300;
+/**
+ * After an HTTP error (a proxy's 502/503 while the server restarts) an
+ * EventSource closes for good instead of retrying; the leader opens a new
+ * one after this long (followers and the leader poll meanwhile).
+ */
+export const REOPEN_MS = 3000;
+/** `EventSource.CLOSED`. */
+const CLOSED = 2;
 
 type Msg =
   | { t: "hello"; id: string }
@@ -29,6 +39,8 @@ export type Channel = {
   close(): void;
 };
 export type Source = {
+  /** `EventSource.readyState`; CLOSED (2) after an HTTP error. */
+  readyState?: number;
   onopen: (() => void) | null;
   onerror: (() => void) | null;
   addEventListener(type: "change", f: () => void): void;
@@ -86,23 +98,42 @@ export function shareStream(
   const post = (m: Msg) => ch?.postMessage(m);
   const now = () => Date.now();
 
-  function lead() {
+  function lead(again = false) {
     if (source) return;
     leader = me;
     open = false;
-    set("connecting");
+    if (!again) set("connecting");
     const s = env.source(url);
     source = s;
+    // Changes made while the stream was down were never sent: a stream that
+    // opens again after an error reloads every tab once.
+    let behind = again;
     s.onopen = () => {
       open = true;
       set("live");
       post({ t: "beat", id: me, live: true });
+      if (behind) {
+        behind = false;
+        post({ t: "change", id: me });
+        onChange();
+      }
     };
     s.onerror = () => {
-      // EventSource reconnects by itself; followers poll meanwhile.
+      // EventSource reconnects by itself after a network error; followers
+      // poll meanwhile. After an HTTP error it is closed: open a new one.
       open = false;
+      behind = true;
       set("reconnecting");
       post({ t: "beat", id: me, live: false });
+      if (s.readyState === CLOSED)
+        timers.push(
+          setTimeout(() => {
+            if (source !== s) return;
+            s.close();
+            source = null;
+            lead(true);
+          }, REOPEN_MS),
+        );
     };
     s.addEventListener("change", () => {
       post({ t: "change", id: me });

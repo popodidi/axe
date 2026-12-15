@@ -22,11 +22,12 @@ step by step.
   - Each Telegram chat has its own session, and up to 3 run at once (`axe bot set --max-concurrent-runs`). `/cancel` stops only that chat's run. (#427)
   - `axe node add laptop` enrolls a node and prints its key; `axe bot set NAME --node laptop` moves a bot there. Drain, re-key and remove nodes with `axe node drain|rotate-key|rm`; `axe iam grant ops --perm node.manage` lets the ops token do it for an orchestrator. (#444, #446, #447, #451, #472)
   - `axe tunnel add PORT --public` opens a tunnel that needs no sign-in. (#445)
+- **Bots talk in chat.** A bot asks another with `axe chat send <bot> '…'` in their own chat, with loop guards and rate limits; bots no longer wake each other. `axe chat list` and `axe chat log` show every chat, live over a WebSocket; your Telegram chats are unchanged. The `[experimental] axe_chat` flag is gone: chat is always on. (#428, #429, #431, #433, #457, #460, #458)
 
 ### Changes
 
-- **Faster, lighter server.** The server runs on tokio: browsers keep their connections, reads never wait on writes, and slow downloads no longer tie up a thread. New `[server] max_connections` and `workers` settings; `[server] db_cache_mib` sizes the database caches, now 48 MiB in all instead of 192 MiB. The portal's task list reads about a tenth of the bytes (no task details) and then only the tasks that changed. (#419, #420, #422, #424, #426, #430, #432, #485, #487)
 - **More changes.**
+  - Faster, lighter server: it runs on tokio, browsers keep their connections, reads never wait on writes, and slow downloads no longer tie up a thread. New `[server] max_connections` and `workers` settings; `[server] db_cache_mib` sizes the database caches, now 48 MiB in all instead of 192 MiB. The portal's task list reads about a tenth of the bytes (no task details) and then only the tasks that changed. (#419, #420, #422, #424, #426, #430, #432, #485, #487)
   - The sealed form page is served by your own axe on HTTPS (`[forms] page`). (#418)
   - `axe tg` replaces `axe bot tg` (the old name works for one release); `axe tg send --ref task:N` adds links. (#429, #433)
   - A task stopped by a used-up quota retries on a healthy alternative runtime. (#461)
@@ -34,7 +35,6 @@ step by step.
   - Doc comments: select text on a Markdown doc's page to comment on it, or comment on any whole doc; one Comments pane lists the threads. **Ask a bot** sends the open comments to a bot you pick, as one background wake; the bot puts its changes in the doc, replies in one short line per thread and reports where you get notified (Telegram, if paired). Delete a comment or a reply (its author or the owner) after a confirm. In a wide window the pane is the right rail's Comments tab (an Info | Comments switch), beside the doc; on a phone the Comments button in the top bar opens it, and posting no longer opens it. CLI: `axe doc comment list|show|add|reply|resolve|reopen|rm|ask`. Based on CliffLin's #466. (#474, #477)
   - Opt-in: voice-note correction and a self-learning voice glossary (`[experimental] voice_fix`). (#440, #443)
   - The portal's confirms, New bot, new API keys and the run page open as dialogs (Esc closes only the topmost layer); outcomes and copies show as notifications; long owners and labels show tooltips; chart bars and routine schedules open popovers with their figures and next runs. (#471)
-  - Experimental (`[experimental] axe_chat`, off by default): bots talk in chat. `axe chat send <bot> '…'` asks another bot; `axe chat list` and `axe chat log` show every chat, live over a WebSocket. (#428, #429, #431, #433, #457, #460)
 
 ### Breaking & upgrade notes
 
@@ -44,7 +44,7 @@ step by step.
   - Upgrade the server and its nodes together: a v0.11.0 node does not work with this server.
 - **Behaviour changes:**
   - `--owner bot:<name>` is required from a shell for `axe task add`, `routine add`, `service set` (its `--bot` is gone), `goal add` and `tunnel add`. Work still owned by `human` does not run until you give it to a bot (`axe setup` shows each item), and `axe bot archive` asks for `--transfer-to` while the bot owns open work.
-  - With `[experimental] axe_chat` on, a bot's `axe bot wake <other>` gets 403: it asks with `axe chat send <other> '…'`. Self-wakes and your own wakes still work.
+  - A bot's `axe bot wake <other>` gets 403: it asks with `axe chat send <other> '…'`, so rewrite cross-bot wakes in conducts, notes, skills and scripts. Self-wakes and your own wakes still work. Remove `[experimental] axe_chat`, `--experimental-chat` and `AXE_EXPERIMENTAL_CHAT`: they are ignored with a warning for one release, then refused.
   - Bot runs get only their own token. A service that calls axe opts in with `axe service set --api-token`.
   - Metrics: `axe_thread_cpu_seconds_total{thread="axe-bridge"}` is now `thread="axe-wait"`.
 

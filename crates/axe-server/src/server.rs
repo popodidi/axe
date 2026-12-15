@@ -2121,8 +2121,7 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
     }
     let read = req.method == "GET";
     let gated = gate(st, req);
-    // With axe_chat on, a wake naming another bot is refused with the
-    // chat hint, before (and instead of) any permission denial.
+    // A wake naming another bot is refused with the chat hint, before (and instead of) any permission denial.
     if !matches!(gated, access::Gate::Unauthorized) {
         if let Some(r) = access::wake_gate(st, req) {
             observe(r.status);
@@ -4365,7 +4364,10 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 "protocol": PROTOCOL,
                 "min_protocol": st.min_protocol,
                 "relay_ids": true,
-                "axe_chat": st.cfg.experimental.axe_chat,
+                // Always on; nodes one release older still read it
+                // (store doc harvis/docs/decisions/axe-chat-model.md §4.2,
+                // step 5). Drop it in the release after.
+                "axe_chat": true,
             });
             ok(200, &v)
         }

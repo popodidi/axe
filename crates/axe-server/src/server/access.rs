@@ -1330,7 +1330,7 @@ fn waker(conn: &rusqlite::Connection, cred: &Cred, body: &serde_json::Value) -> 
     })
 }
 
-/// Why `waker` may not wake bot `target` with `axe_chat` on (store doc
+/// Why `waker` may not wake bot `target` (store doc
 /// harvis/docs/decisions/axe-chat-model.md §3, changes 1 and 4): a bot
 /// wakes only itself, a task run only its task's owner bot; bots ask each
 /// other in chat. `None`: allowed.
@@ -1354,13 +1354,13 @@ fn wake_refusal(waker: &Waker, target: &str) -> Option<String> {
     }
 }
 
-/// With `[experimental] axe_chat` on, refuses a wake naming another bot
+/// Refuses a wake naming another bot
 /// ([`wake_refusal`]): a plain 403 with the `axe chat send` hint, recorded
 /// as an `iam_events` `deny` and logged, with no owner alert. It runs before
 /// the route's permission check, so a caller without `bot.reach` learns the
-/// same thing. Off, wakes are as before.
+/// same thing.
 pub(super) fn wake_gate(st: &State, req: &Request) -> Option<Response> {
-    if !st.cfg.experimental.axe_chat || req.method != "POST" {
+    if req.method != "POST" {
         return None;
     }
     let path: Vec<&str> = req.path.iter().map(String::as_str).collect();

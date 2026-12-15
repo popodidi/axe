@@ -906,7 +906,7 @@ fn audit_mode_records_would_deny_and_refuses_nothing() {
 #[test]
 fn chat_delegation_makes_the_asked_bots_own_work() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = start_owned(dir.path(), "enforce", "[experimental]\naxe_chat = true\n");
+    let srv = start_owned(dir.path(), "enforce", "");
     let (c, x, y, _agent) = principals(&srv);
     for b in ["x", "y"] {
         let (s, v) = call(

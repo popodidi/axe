@@ -23,7 +23,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | Command | What it does |
 |---|---|
 | `axe bot add cos` / `axe bot add --file bot.json` (`--owner-only`) | Create a bot (the owner only; a bot gets 403); the first one, suggested `cos` (chief of staff), owns the work you make from a shell (`--owner bot:cos`). The JSON takes `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label). Other local bots may wake and message it (a `local_bots` binding on it) unless `--owner-only` |
-| `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later; `--context KEY` or `--tg [CHAT_ID]` for a context, default `background`, or the calling run's own context inside a run of the bot). With `axe_chat` on, a bot wakes only itself and a task run only its task's owner bot: a bot asks another with `axe chat send NAME 'text'` |
+| `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later; `--context KEY` or `--tg [CHAT_ID]` for a context, default `background`, or the calling run's own context inside a run of the bot). A bot wakes only itself and a task run only its task's owner bot: a bot asks another with `axe chat send NAME 'text'` |
 | `axe bot contexts NAME` | Its contexts: session, live run, queued wakes and last run of each |
 | `axe tg send --reply-to ID 'text'` / `axe chat send 'text'` | Talk on Telegram (`axe bot tg` is a deprecated alias for one release) or in [axe_chat](../guides/axe-chat.md); inside a run both default to the run's own chat; `--ref task:3089` adds a [typed ref](../guides/axe-chat.md#refs) (a link line on Telegram); in `axe tg send` and `axe tg set` text given as an argument, `\n` is a line break (`\\n` a literal `\n`), and `--file` text is sent as is |
 | `axe bot inbox NAME` / `axe bot wake rm ID` / `axe bot wake set ID --in 4h` | List its queued wakes, cancel one, change one's time or `--note` |
@@ -102,8 +102,7 @@ notes, board and goals are shared; each context has its own resumed
 session, one live-run slot and its own failure count:
 
 - `telegram:<chat_id>`: each Telegram chat; its messages wake it there.
-- `axe_chat:<chat>`: each [axe_chat](../guides/axe-chat.md) chat it is in
-  (experimental, `[experimental] axe_chat`).
+- `axe_chat:<chat>`: each [axe_chat](../guides/axe-chat.md) chat it is in.
 - `background`: schedules, subscriptions, service and goal notices, and
   wakes from outside a run, unless bound (`--context` on `wake`,
   `schedule add`, `subscribe`).

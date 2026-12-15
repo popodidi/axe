@@ -3,6 +3,7 @@ import {
   BEAT_MS,
   HELLO_MS,
   LEASE_MS,
+  REOPEN_MS,
   shareStream,
   type Channel,
   type Env,
@@ -35,6 +36,7 @@ function browser() {
       source: () => {
         const change: (() => void)[] = [];
         const s = {
+          readyState: 0,
           onopen: null as (() => void) | null,
           onerror: null as (() => void) | null,
           closed: false,
@@ -166,5 +168,61 @@ describe("shareStream", () => {
     b.open()[0].fire("error");
     await settle(0);
     expect([a.status.at(-1), c.status.at(-1)]).toEqual(["reconnecting", "reconnecting"]);
+  });
+
+  test("a stream closed by an HTTP error is opened again, and the tabs see it live", async () => {
+    const b = browser();
+    const a = b.tab("a");
+    await settle(HELLO_MS + 10);
+    const c = b.tab("c");
+    b.open()[0].fire("open");
+    await settle(BEAT_MS * 2);
+    // A proxy answers 503: EventSource closes and does not retry by itself.
+    const first = b.open()[0];
+    first.readyState = 2;
+    first.fire("error");
+    await settle(0);
+    expect([a.status.at(-1), c.status.at(-1)]).toEqual(["reconnecting", "reconnecting"]);
+    await settle(REOPEN_MS);
+    expect(first.closed).toBe(true);
+    expect(b.open().length).toBe(1);
+    expect(b.open()[0]).not.toBe(first);
+    // It stays "reconnecting" until the new stream opens.
+    expect(a.status.at(-1)).toBe("reconnecting");
+    b.open()[0].fire("open");
+    await settle(BEAT_MS * 2);
+    expect([a.status.at(-1), c.status.at(-1)]).toEqual(["live", "live"]);
+  });
+
+  test("a network error leaves the retry to EventSource", async () => {
+    const b = browser();
+    b.tab("a");
+    await settle(HELLO_MS + 10);
+    const s = b.open()[0];
+    s.fire("open");
+    s.fire("error");
+    await settle(REOPEN_MS * 2);
+    expect(b.sources.length).toBe(1);
+    expect(s.closed).toBe(false);
+  });
+
+  test("a stream that opens again after an error reloads every tab once", async () => {
+    const b = browser();
+    const a = b.tab("a");
+    await settle(HELLO_MS + 10);
+    const c = b.tab("c");
+    const s = b.open()[0];
+    s.fire("open");
+    await settle(BEAT_MS * 2);
+    // The first open is not a catch-up.
+    expect([a.changes, c.changes]).toEqual([0, 0]);
+    s.fire("error");
+    s.fire("open");
+    await settle(0);
+    expect([a.changes, c.changes]).toEqual([1, 1]);
+    // Neither is a later open with no error in between.
+    s.fire("open");
+    await settle(0);
+    expect([a.changes, c.changes]).toEqual([1, 1]);
   });
 });

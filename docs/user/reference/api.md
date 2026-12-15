@@ -259,9 +259,9 @@ ending on the old node keeps none), closes its tunnels, has the old node
 stop its services and the new one start them, and queues a wake that tells
 the bot it moved with a fresh session and workspace.
 
-With `[experimental] axe_chat` on, `/api/chats` and its sub-routes serve
+`/api/chats` and its sub-routes serve
 [axe_chat](../guides/axe-chat.md) (`chat.member`: each call is checked
-against the chat's members); off, they answer 404. On, a bot's or task
+against the chat's members). A bot's or task
 run's `POST /api/bots/<name>/wakes` for any bot but its own (a task run: its
 task's owner bot) answers 403 with the `axe chat send <name>` hint and an
 `iam_events` `deny` row, before any permission check
@@ -269,7 +269,7 @@ task's owner bot) answers 403 with the `axe chat send <name>` hint and an
 requires `client`, the sending interface (`headless_cli`, `telegram`,
 `axe_desktop_app`, ...): missing or empty, it answers 400
 ([Client](../guides/axe-chat.md#client)). `GET /api/refs?ids=`
-resolves typed refs in one batch whatever the flag
+resolves typed refs in one batch
 ([Refs](../guides/axe-chat.md#refs)).
 
 The route table starts at `route` in `crates/axe-server/src/server.rs`
@@ -295,9 +295,9 @@ client further behind is closed with code `4000` (`resync`): reload, then
 reconnect. The server pings every 30 s and closes a socket that sent nothing
 for 600 s. `axe_chat_clients`, `axe_chat_topics` and
 `axe_chat_resyncs_total` on `/metrics` count them
-(`crates/axe-server/src/server/chat_hub.rs`). With `[experimental] axe_chat`
-on, `GET /api/chat/ws?chat=<id>&after=<msg_id>` streams one chat
-([axe_chat](../guides/axe-chat.md#live-websocket)); off, it answers 404.
+(`crates/axe-server/src/server/chat_hub.rs`).
+`GET /api/chat/ws?chat=<id>&after=<msg_id>` streams one chat
+([axe_chat](../guides/axe-chat.md#live-websocket)).
 
 ## Task list
 

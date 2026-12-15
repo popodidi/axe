@@ -1,5 +1,5 @@
 ---
-title: "axe_chat (experimental)"
+title: "axe_chat"
 description: "axe's own chat channel: direct and group chats with your bots over the API and `axe chat`, no Telegram needed."
 ---
 
@@ -12,30 +12,18 @@ its members (you, and bots), its messages and a read cursor per member
 never a mirror of it: a bot answers where the message came from, and both
 channels share the bot's one brain (notes, board, goals).
 
-## Turn it on
+## Chats and wakes
 
-It is experimental and off by default. Turn it on for the server:
-
-```toml
-[experimental]
-axe_chat = true
-```
-
-or start it with `axe server --experimental-chat` (also `axe mono
---experimental-chat`, or `AXE_EXPERIMENTAL_CHAT=1`). Off, every `/api/chats`
-route answers 404, `axe chat` prints how to turn it on, new bots get no
-chat and bot runs get no `axe_chat` instructions; the tables stay empty, so
-turning it on or off needs no migration.
-
-On, chats are how bots talk to each other (store doc
-harvis/docs/decisions/axe-chat-model.md). Telegram stays your channel: a
+It is always on (the `[experimental] axe_chat` key and `axe server
+--experimental-chat` / `AXE_EXPERIMENTAL_CHAT` are ignored with a warning
+for one release, then refused). Chats are how bots talk to each other
+(store doc harvis/docs/decisions/axe-chat-model.md). Telegram stays your channel: a
 new bot gets no chat of its own, its home context stays Telegram, and the
 setup checklist's channel step still needs Telegram. A bot cannot wake
 another bot any more: `axe bot wake <other>` (`POST /api/bots/<other>/wakes`
 from a bot) is refused (403) with the way to ask instead, `axe chat send
 <other> '<request>'`. A bot still wakes itself in any of its contexts, a task
-run wakes only the bot that owns its task, and you wake any bot. Off, wakes
-work as before.
+run wakes only the bot that owns its task, and you wake any bot.
 
 ## Asking another bot
 
@@ -134,8 +122,7 @@ kind's fields (a task's `title`, `state`, `owner`; a doc's `title`,
 `description`; a blob's `name`, `size`; a service's `state`; a tunnel's
 `address`, `expires_at`; a goal's `objective`; a bot's `state`,
 `active_contexts`; a chat's `title`, `members`), or `found: false` with an
-`error`. A chat resolves only for its members and the owner. It is served
-with `[experimental] axe_chat` off too.
+`error`. A chat resolves only for its members and the owner.
 
 ## API
 

@@ -10,6 +10,7 @@
  * AXE_MBT_REPORT (a directory: each run writes <name>.json and <name>.md).
  */
 import * as fc from "fast-check";
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -19,14 +20,63 @@ type Env = Record<string, string | undefined>;
 const env = (): Env =>
   (globalThis as { process?: { env: Env } }).process?.env ?? {};
 
-export type MbtConfig = { cases: number; seed: number; path?: string; reportDir?: string };
+export type MbtConfig = {
+  cases: number;
+  seed: number;
+  /** The suite's pinned default seed and cases ran (no AXE_MBT_SEED or
+   * AXE_MBT_CASES): a bounded deterministic run, as on pull requests. */
+  pinned?: boolean;
+  path?: string;
+  replay?: string;
+  reportDir?: string;
+};
 
-/** The run's cases and seed: from the environment, else a fresh seed. */
-export function mbtConfig(defaults: { cases?: number } = {}): MbtConfig {
+/**
+ * The run's cases and seed: from the environment, else the suite's defaults.
+ * A suite that passes `seed` is pinned by default (axe-mbt.md rollout:
+ * bounded deterministic suites on pull requests, broader randomized runs on
+ * schedule via AXE_MBT_SEED/AXE_MBT_CASES); without one, a fresh seed.
+ */
+export function mbtConfig(defaults: { cases?: number; seed?: number } = {}): MbtConfig {
   const e = env();
   const cases = Number(e.AXE_MBT_CASES) || defaults.cases || 100;
-  const seed = e.AXE_MBT_SEED ? Number(e.AXE_MBT_SEED) : (Date.now() ^ (Math.random() * 0x7fffffff)) | 0;
-  return { cases, seed, path: e.AXE_MBT_PATH || undefined, reportDir: e.AXE_MBT_REPORT || undefined };
+  const fresh = (Date.now() ^ (Math.random() * 0x7fffffff)) | 0;
+  const seed = e.AXE_MBT_SEED ? Number(e.AXE_MBT_SEED) : (defaults.seed ?? fresh);
+  return {
+    cases,
+    seed,
+    pinned: !e.AXE_MBT_SEED && !e.AXE_MBT_CASES && defaults.seed !== undefined,
+    path: e.AXE_MBT_PATH || undefined,
+    replay: e.AXE_MBT_REPLAY || undefined,
+    reportDir: e.AXE_MBT_REPORT || undefined,
+  };
+}
+
+/**
+ * `fc.commands` that can replay a shrunk sequence: fast-check needs the
+ * commands' own replay path (AXE_MBT_REPLAY, printed by runMbt on failure)
+ * beside the run's path (AXE_MBT_PATH).
+ */
+export function mbtCommands<M extends object, R>(
+  config: MbtConfig,
+  arbs: fc.Arbitrary<fc.AsyncCommand<M, R>>[],
+  constraints?: Omit<fc.CommandsContraints, "replayPath">,
+): fc.Arbitrary<Iterable<fc.AsyncCommand<M, R>>>;
+export function mbtCommands<M extends object, R>(
+  config: MbtConfig,
+  arbs: fc.Arbitrary<fc.Command<M, R>>[],
+  constraints?: Omit<fc.CommandsContraints, "replayPath">,
+): fc.Arbitrary<Iterable<fc.Command<M, R>>>;
+export function mbtCommands<M extends object, R>(
+  config: MbtConfig,
+  arbs: fc.Arbitrary<fc.AsyncCommand<M, R>>[] | fc.Arbitrary<fc.Command<M, R>>[],
+  constraints: Omit<fc.CommandsContraints, "replayPath"> = {},
+) {
+  return fc.commands(arbs as fc.Arbitrary<fc.AsyncCommand<M, R>>[], {
+    size: "+1",
+    ...constraints,
+    replayPath: config.replay,
+  });
 }
 
 /**
@@ -68,6 +118,7 @@ export class Coverage {
   steps = 0;
   maxDepth = 0;
   private depth = 0;
+  private trace = createHash("sha256");
 
   constructor(
     readonly name: string,
@@ -87,6 +138,7 @@ export class Coverage {
   sequence() {
     this.sequences++;
     this.depth = 0;
+    this.trace.update("#");
   }
   state(name: string) {
     this.bump(this.states, name);
@@ -96,6 +148,7 @@ export class Coverage {
     this.depth++;
     this.maxDepth = Math.max(this.maxDepth, this.depth);
     this.bump(this.transitions, `${from} --${action}--> ${to}`);
+    this.trace.update(`${from}|${action}|${to};`);
     this.state(to);
   }
   guard(name: string, allowed: boolean) {
@@ -112,6 +165,14 @@ export class Coverage {
     f.injected++;
     if (recovered) f.recovered++;
     this.faults.set(name, f);
+  }
+
+  /**
+   * A digest of every sequence's transitions in order: the same seed (and
+   * cases) gives the same fingerprint, so a replay can be shown identical.
+   */
+  fingerprint() {
+    return this.trace.copy().digest("hex").slice(0, 16);
   }
 
   /** Expected items never seen (a guard counts once both branches ran). */
@@ -138,6 +199,7 @@ export class Coverage {
       sequences: this.sequences,
       steps: this.steps,
       maxDepth: this.maxDepth,
+      fingerprint: this.fingerprint(),
       states: Object.fromEntries(this.states),
       transitions: Object.fromEntries(this.transitions),
       guards: Object.fromEntries(this.guards),
@@ -161,6 +223,7 @@ export class Coverage {
       `| Seed | \`${j.seed}\` |`,
       `| Sequences (cases) | ${j.sequences} (${j.cases} requested) |`,
       `| Steps / max depth | ${j.steps} / ${j.maxDepth} |`,
+      `| Sequence fingerprint | \`${j.fingerprint}\` |`,
       `| States | ${pct((e.states?.length ?? this.states.size) - m.states.length, e.states?.length ?? 0)} |`,
       `| Transitions (distinct) | ${this.transitions.size} |`,
       `| Actions | ${pct((e.transitions?.length ?? 0) - m.transitions.length, e.transitions?.length ?? 0)} |`,
@@ -192,9 +255,10 @@ export class Coverage {
 }
 
 /** The command that replays this run (with `path`: one shrunk case). */
-export function replayCommand(config: MbtConfig, path?: string, command = "npm test") {
+export function replayCommand(config: MbtConfig, path?: string, command = "npm test", replay?: string) {
   const p = path ?? config.path;
-  return `AXE_MBT_SEED=${config.seed} AXE_MBT_CASES=${config.cases}${p ? ` AXE_MBT_PATH=${p}` : ""} ${command}`;
+  const r = replay ?? (p ? config.replay : undefined);
+  return `AXE_MBT_SEED=${config.seed} AXE_MBT_CASES=${config.cases}${p ? ` AXE_MBT_PATH=${p}` : ""}${r ? ` AXE_MBT_REPLAY=${r}` : ""} ${command}`;
 }
 
 /**
@@ -214,8 +278,13 @@ export function runMbt<T>(
   };
   const fail = (details: fc.RunDetails<T>) => {
     if (!details.failed) return;
-    const replay = replayCommand(config, details.counterexamplePath ?? undefined, command);
-    throw new Error(`${fc.defaultReportMessage(details) ?? "MBT failed"}\nReplay: ${replay}`);
+    // A shrunk fc.commands value names its own replay path (mbtCommands).
+    const replayPath = /replayPath="([^"]*)"/.exec(fc.stringify(details.counterexample))?.[1];
+    const replay = replayCommand(config, details.counterexamplePath ?? undefined, command, replayPath);
+    const cause = details.errorInstance instanceof Error ? `\nCause: ${details.errorInstance.message}` : "";
+    throw new Error(`${fc.defaultReportMessage(details) ?? "MBT failed"}${cause}\nReplay: ${replay}`, {
+      cause: details.errorInstance,
+    });
   };
   const out = fc.check(property as fc.IProperty<T>, params) as fc.RunDetails<T> | Promise<fc.RunDetails<T>>;
   if (out instanceof Promise) return out.then(fail);

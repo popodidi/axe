@@ -92,10 +92,10 @@ enum Cmd {
         #[command(subcommand)]
         command: Box<BotCmd>,
     },
-    /// axe_chat, axe's own chat channel (experimental): talk with bots
+    /// axe_chat, axe's own chat channel: talk with bots
     ///
-    /// Needs a server with [experimental] axe_chat = true. Inside a bot run
-    /// in an axe_chat context, CHAT defaults to that chat ($AXE_BOT_CONTEXT)
+    /// Inside a bot run in an axe_chat context, CHAT defaults to that chat
+    /// ($AXE_BOT_CONTEXT)
     Chat {
         #[command(subcommand)]
         command: ChatCmd,
@@ -178,9 +178,9 @@ enum Cmd {
         /// `[server] no_auth`); warns loudly on a non-loopback address
         #[arg(long)]
         no_auth: bool,
-        /// Serve the experimental axe_chat channel (also `[experimental]
-        /// axe_chat = true`)
-        #[arg(long, env = "AXE_EXPERIMENTAL_CHAT")]
+        /// Ignored: axe_chat is always on. Accepted for one release, then
+        /// removed (store doc harvis/docs/decisions/axe-chat-model.md §4.2)
+        #[arg(long, env = "AXE_EXPERIMENTAL_CHAT", hide = true)]
         experimental_chat: bool,
     },
     /// Run the server and a node together: one command for one machine
@@ -198,9 +198,9 @@ enum Cmd {
         /// token file when there is none)
         #[arg(long)]
         auth: bool,
-        /// Serve the experimental axe_chat channel (also `[experimental]
-        /// axe_chat = true`)
-        #[arg(long, env = "AXE_EXPERIMENTAL_CHAT")]
+        /// Ignored: axe_chat is always on. Accepted for one release, then
+        /// removed (store doc harvis/docs/decisions/axe-chat-model.md §4.2)
+        #[arg(long, env = "AXE_EXPERIMENTAL_CHAT", hide = true)]
         experimental_chat: bool,
         /// Correct voice transcripts on the bot's runtime (experimental;
         /// also `[experimental] voice_fix = true`)
@@ -7828,9 +7828,9 @@ fn run_mono(
     use std::sync::atomic::Ordering;
     let config_path = config::default_path()?;
     let mut cfg = Config::load(&config_path)?;
-    cfg.experimental.axe_chat |= experimental_chat;
     cfg.experimental.voice_fix |= experimental_voice_fix;
     axe_core::log::init(&cfg.log, "mono")?;
+    chat_flag_ignored(experimental_chat, "axe mono");
     if !config_path.exists() {
         println!(
             "axe mono: no config at {}; using the built-in defaults (`axe init` writes a starter)",
@@ -8221,10 +8221,10 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             experimental_chat,
         } => {
             let config_path = config::default_path()?;
-            let mut cfg = Config::load(&config_path)?;
-            cfg.experimental.axe_chat |= *experimental_chat;
+            let cfg = Config::load(&config_path)?;
             axe_core::log::init(&cfg.log, "server")?;
             config::deprecated::warn(&cfg, "axe server");
+            chat_flag_ignored(*experimental_chat, "axe server");
             if std::env::var_os("AXE_TOKEN_FILE").is_some_and(|p| !p.is_empty())
                 && !*no_auth
                 && !cfg.server.no_auth
@@ -9016,17 +9016,15 @@ fn msg_id(s: &str) -> Result<i64> {
         .with_context(|| format!("invalid message id {s:?}"))
 }
 
-/// A chat command's error, with the enable hint when the server has
-/// `axe_chat` off.
-fn chat_hint(e: anyhow::Error) -> anyhow::Error {
-    let s = format!("{e:#}");
-    if s.contains("404") && !s.contains("experimental") && !s.contains("not found") {
-        return e.context(
-            "axe_chat is experimental: the server needs [experimental] axe_chat = true \
-             (or AXE_EXPERIMENTAL_CHAT=1 / --experimental-chat)",
+/// Warns that `--experimental-chat` / `AXE_EXPERIMENTAL_CHAT` (set) no
+/// longer does anything: axe_chat is always on.
+fn chat_flag_ignored(set: bool, who: &str) {
+    if set {
+        axe_core::warn!(
+            "{who}: --experimental-chat (AXE_EXPERIMENTAL_CHAT) is ignored and will be refused \
+             in the next release: axe_chat is always on; remove it"
         );
     }
-    e
 }
 
 fn chat_line(c: &Value) -> String {
@@ -9102,10 +9100,6 @@ fn chat_message_line(m: &Value) -> String {
 }
 
 fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
-    run_chat_inner(c, actor, command).map_err(chat_hint)
-}
-
-fn run_chat_inner(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
     let base = |chat: i64| format!("/api/chats/{chat}");
     // Reads name the caller too: with the legacy token the server takes it.
     let who = [("as", actor)];

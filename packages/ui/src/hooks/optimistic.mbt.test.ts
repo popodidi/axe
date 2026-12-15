@@ -13,7 +13,8 @@ import { initialOptimistic, optimisticReducer, shown, type OptimisticState } fro
 type Model = { server: number; shown: number; busy: boolean; pending: boolean; error: boolean; moved: boolean };
 type Real = { s: OptimisticState<number> };
 
-const config = mbtConfig({ cases: 200 });
+// Pinned like the rendered suites (src/test/dom.tsx SEED); AXE_MBT_SEED explores.
+const config = mbtConfig({ cases: 200, seed: 20261214 });
 const cov = new Coverage("useOptimisticAction", {
   states: ["idle", "optimistic", "in_flight", "pending", "failed"],
   transitions: ["submit", "pending", "reply", "server"],

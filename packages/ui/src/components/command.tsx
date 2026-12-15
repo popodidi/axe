@@ -24,7 +24,10 @@ export function CopyButton({
       aria-label={label}
       title={text}
       onClick={async () => {
-        const ok = await onCopy(text);
+        // A handler that throws is a failed copy, like one that returns false.
+        const ok = await Promise.resolve()
+          .then(() => onCopy(text))
+          .catch(() => false);
         clearTimeout(timer.current);
         if (ok === false) return setCopied(false);
         setCopied(true);
