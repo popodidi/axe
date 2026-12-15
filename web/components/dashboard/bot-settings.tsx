@@ -14,7 +14,7 @@ import {
 } from "../../lib/channels";
 import { archiveSummary, type ArchiveChange, type Bot } from "../../lib/bots";
 import type { RuntimesView } from "../../lib/runtimes";
-import { Alert, AlertDialog, Button, Input, Panel, PanelHead, QrCode, Select, useToast } from "../ui";
+import { Alert, AlertDialog, Button, Input, Panel, PanelHead, QrCode, Select, Spinner, useToast } from "../ui";
 import { StateBadge } from "./side-pane";
 import styles from "./bot-settings.module.css";
 
@@ -50,6 +50,9 @@ export function BotSettings({
 }
 
 type Note = { text: string; error?: boolean } | null;
+
+/** A control's share of a write in flight: busy when it was pressed, else disabled while another runs. */
+type Press = { busy?: boolean; disabled?: boolean };
 
 function Status({ note }: { note: Note }) {
   if (!note) return null;
@@ -93,7 +96,11 @@ export function TelegramCard({
   const { value, error, reload } = useChannel(base, bot, revision);
   const [pair, setPair] = useState<Pair | null>(null);
   const [note, setNote] = useState<Note>(null);
-  const [busy, setBusy] = useState(false);
+  // The action waiting on the server (its control is busy); every other
+  // control waits too.
+  const [pending, setPending] = useState<string | null>(null);
+  const busy = pending !== null;
+  const press = (key: string) => (pending === key ? { busy: true } : { disabled: busy });
   const [replacing, setReplacing] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const c = value?.channel;
@@ -115,8 +122,8 @@ export function TelegramCard({
   // A link from another state (or another bot) is not shown.
   const shownPair = pairing ? pair : null;
   const path = `/api/bots/${enc(bot)}/channels/telegram`;
-  const act = async (run: () => Promise<string | null>) => {
-    setBusy(true);
+  const act = async (key: string, run: () => Promise<string | null>) => {
+    setPending(key);
     setNote(null);
     try {
       const text = await run();
@@ -124,15 +131,15 @@ export function TelegramCard({
     } catch (e) {
       setNote({ text: errorText(e), error: true });
     } finally {
-      setBusy(false);
+      setPending(null);
       reload();
     }
   };
   const took = (r: Channel) => {
     if (r.pair_url && r.expires_at) setPair({ url: r.pair_url, expires: r.expires_at });
   };
-  const patch = (body: Record<string, unknown>, done: string) =>
-    act(async () => {
+  const patch = (key: string, body: Record<string, unknown>, done: string) =>
+    act(key, async () => {
       took(await portalWrite<Channel>(base, "PATCH", path, body));
       return done;
     });
@@ -146,9 +153,9 @@ export function TelegramCard({
       {error && !value && <Alert>Could not load the channel: {error}</Alert>}
       {state === "none" && (
         <Connect
-          busy={busy}
+          pending={pending}
           onConnect={(token, takeOver) =>
-            act(async () => {
+            act(takeOver ? "take-over" : "connect", async () => {
               const r = await portalWrite<Channel>(base, "PUT", path, { token, take_over: takeOver });
               took(r);
               return r.state === "active" ? `Connected @${r.username}.` : null;
@@ -173,9 +180,9 @@ export function TelegramCard({
               username={c.username}
               pair={shownPair}
               now={now}
-              busy={busy}
+              newLink={press("pair")}
               onNewLink={() =>
-                act(async () => {
+                act("pair", async () => {
                   took(await portalWrite<Channel>(base, "POST", `${path}/pair`));
                   return null;
                 })
@@ -186,7 +193,8 @@ export function TelegramCard({
             <ErrorStep
               message={c.last_error}
               busy={busy}
-              onEnable={() => patch({ enabled: true }, "Enabled again; its poller restarts.")}
+              retry={press("enable")}
+              onEnable={() => patch("enable", { enabled: true }, "Enabled again; its poller restarts.")}
               onReplace={() => setReplacing(true)}
             />
           )}
@@ -197,25 +205,27 @@ export function TelegramCard({
                 label="Ops bot"
                 hint="Sends the owner's alerts and cards"
                 checked={c.ops}
-                onChange={(v) => patch({ ops: v }, v ? "Now the ops bot." : "No longer the ops bot.")}
+                pending={pending === "ops"}
+                onChange={(v) => patch("ops", { ops: v }, v ? "Now the ops bot." : "No longer the ops bot.")}
               />
               <Toggle
                 label="Activity line"
                 hint="The thinking line shows the run's current step"
                 checked={c.options.thinking_activity}
+                pending={pending === "activity"}
                 onChange={(v) =>
-                  patch({ options: { thinking_activity: v } }, `Activity line ${v ? "on" : "off"}.`)
+                  patch("activity", { options: { thinking_activity: v } }, `Activity line ${v ? "on" : "off"}.`)
                 }
               />
             </fieldset>
           )}
           {replacing ? (
             <ReplaceToken
-              busy={busy}
+              pending={pending}
               takeOver={state === "error" && errorFix(c.last_error) === "webhook"}
               onCancel={() => setReplacing(false)}
               onReplace={(token, extra) =>
-                act(async () => {
+                act(extra.new_bot ? "replace-new" : "replace", async () => {
                   const r = await portalWrite<Channel>(base, "PATCH", path, { token, ...extra });
                   took(r);
                   setReplacing(false);
@@ -236,7 +246,7 @@ export function TelegramCard({
                 onClick={() => {
                   setConfirm(false);
                   setPair(null);
-                  void act(async () => {
+                  void act("disconnect", async () => {
                     await portalWrite(base, "DELETE", path);
                     return "Disconnected.";
                   });
@@ -249,9 +259,9 @@ export function TelegramCard({
             <div className={styles.actions}>
               {state === "active" && (
                 <Button
-                  disabled={busy}
+                  {...press("repair")}
                   onClick={() =>
-                    act(async () => {
+                    act("repair", async () => {
                       took(await portalWrite<Channel>(base, "POST", `${path}/pair`));
                       return "New pairing link below; the current chats keep working.";
                     })
@@ -261,12 +271,15 @@ export function TelegramCard({
                 </Button>
               )}
               {state === "disabled" ? (
-                <Button disabled={busy} onClick={() => patch({ enabled: true }, "Enabled.")}>
+                <Button {...press("enable")} onClick={() => patch("enable", { enabled: true }, "Enabled.")}>
                   Enable
                 </Button>
               ) : (
                 state !== "error" && (
-                  <Button disabled={busy} onClick={() => patch({ enabled: false }, "Disabled; its poller stopped.")}>
+                  <Button
+                    {...press("disable")}
+                    onClick={() => patch("disable", { enabled: false }, "Disabled; its poller stopped.")}
+                  >
                     Disable
                   </Button>
                 )
@@ -276,13 +289,13 @@ export function TelegramCard({
                   Replace token
                 </Button>
               )}
-              <Button variant="ghost" disabled={busy} onClick={() => setConfirm(true)}>
+              <Button variant="ghost" {...press("disconnect")} onClick={() => setConfirm(true)}>
                 Disconnect…
               </Button>
             </div>
           )}
           {state === "active" && pair && (
-            <PairStep username={c.username} pair={pair} now={now} busy={busy} />
+            <PairStep username={c.username} pair={pair} now={now} />
           )}
         </>
       )}
@@ -304,11 +317,14 @@ function Toggle({
   label,
   hint,
   checked,
+  pending = false,
   onChange,
 }: {
   label: string;
   hint: string;
   checked: boolean;
+  /** Its change is waiting on the server. */
+  pending?: boolean;
   onChange: (v: boolean) => void;
 }) {
   // Shows the press at once; the server's value wins when it arrives.
@@ -322,6 +338,7 @@ function Toggle({
     <label className={styles.toggle}>
       <input
         type="checkbox"
+        aria-busy={pending || undefined}
         checked={on}
         onChange={(e) => {
           setOn(e.target.checked);
@@ -330,6 +347,12 @@ function Toggle({
       />
       <span>
         {label}
+        {pending && (
+          <>
+            {" "}
+            <Spinner />
+          </>
+        )}
         <span className={styles.hint}>{hint}</span>
       </span>
     </label>
@@ -338,11 +361,12 @@ function Toggle({
 
 /** Not connected: BotFather's three steps, then the token. */
 function Connect({
-  busy,
+  pending,
   error,
   onConnect,
 }: {
-  busy: boolean;
+  /** The write in flight: `connect` or `take-over` is this form's. */
+  pending: string | null;
   error: string | null;
   onConnect: (token: string, takeOver: boolean) => void;
 }) {
@@ -354,7 +378,7 @@ function Connect({
       className={styles.form}
       onSubmit={(e) => {
         e.preventDefault();
-        if (ok) onConnect(token.trim(), false);
+        if (ok && !pending) onConnect(token.trim(), false);
       }}
     >
       <ol className={styles.steps}>
@@ -381,11 +405,20 @@ function Connect({
       </label>
       {token && !ok && <p className={styles.note}>A token looks like 123456789:AA… (digits, a colon, then letters).</p>}
       <div className={styles.actions}>
-        <Button type="submit" variant="primary" disabled={busy || !ok}>
+        <Button
+          type="submit"
+          variant="primary"
+          busy={pending === "connect"}
+          disabled={pending !== "connect" && (!!pending || !ok)}
+        >
           Connect
         </Button>
         {webhook && (
-          <Button disabled={busy || !ok} onClick={() => onConnect(token.trim(), true)}>
+          <Button
+            busy={pending === "take-over"}
+            disabled={pending !== "take-over" && (!!pending || !ok)}
+            onClick={() => onConnect(token.trim(), true)}
+          >
             Take over the webhook and connect
           </Button>
         )}
@@ -400,13 +433,14 @@ function PairStep({
   username,
   pair,
   now,
-  busy,
+  newLink = {},
   onNewLink,
 }: {
   username: string | null;
   pair: Pair | null;
   now: number;
-  busy: boolean;
+  /** The New link / Make a pairing link button's share of a write in flight. */
+  newLink?: Press;
   onNewLink?: () => void;
 }) {
   const left = pair ? timeLeft(pair.expires, now) : null;
@@ -438,7 +472,7 @@ function PairStep({
             </p>
             {onNewLink && (
               <div>
-                <Button disabled={busy} onClick={onNewLink}>
+                <Button {...newLink} onClick={onNewLink}>
                   New link
                 </Button>
               </div>
@@ -454,7 +488,7 @@ function PairStep({
           </p>
           {onNewLink && (
             <div>
-              <Button variant="primary" disabled={busy} onClick={onNewLink}>
+              <Button variant="primary" {...newLink} onClick={onNewLink}>
                 Make a pairing link
               </Button>
             </div>
@@ -469,11 +503,14 @@ function PairStep({
 function ErrorStep({
   message,
   busy,
+  retry,
   onEnable,
   onReplace,
 }: {
   message: string | null;
   busy: boolean;
+  /** Retry's share of a write in flight. */
+  retry: Press;
   onEnable: () => void;
   onReplace: () => void;
 }) {
@@ -491,7 +528,7 @@ function ErrorStep({
             Take over the webhook
           </Button>
         ) : (
-          <Button variant="primary" disabled={busy} onClick={onEnable}>
+          <Button variant="primary" {...retry} onClick={onEnable}>
             Retry
           </Button>
         )}
@@ -502,13 +539,14 @@ function ErrorStep({
 
 /** Replace token: the same Telegram bot keeps its chats; another bot pairs again. */
 function ReplaceToken({
-  busy,
+  pending,
   takeOver,
   error,
   onCancel,
   onReplace,
 }: {
-  busy: boolean;
+  /** The write in flight: `replace` or `replace-new` is this form's. */
+  pending: string | null;
   takeOver: boolean;
   error: string | null;
   onCancel: () => void;
@@ -524,7 +562,7 @@ function ReplaceToken({
       aria-label="Replace token"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ok) onReplace(token.trim(), webhook ? { take_over: true } : {});
+        if (ok && !pending) onReplace(token.trim(), webhook ? { take_over: true } : {});
       }}
     >
       <label className={styles.field}>
@@ -539,15 +577,24 @@ function ReplaceToken({
         />
       </label>
       <div className={styles.actions}>
-        <Button type="submit" variant="primary" disabled={busy || !ok}>
+        <Button
+          type="submit"
+          variant="primary"
+          busy={pending === "replace"}
+          disabled={pending !== "replace" && (!!pending || !ok)}
+        >
           {webhook ? "Take over and replace" : "Replace token"}
         </Button>
         {otherBot && (
-          <Button disabled={busy || !ok} onClick={() => onReplace(token.trim(), { new_bot: true })}>
+          <Button
+            busy={pending === "replace-new"}
+            disabled={pending !== "replace-new" && (!!pending || !ok)}
+            onClick={() => onReplace(token.trim(), { new_bot: true })}
+          >
             Switch to this Telegram bot
           </Button>
         )}
-        <Button variant="ghost" onClick={onCancel}>
+        <Button variant="ghost" disabled={!!pending} onClick={onCancel}>
           Cancel
         </Button>
       </div>
@@ -582,7 +629,7 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
         className={styles.form}
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!dirty) return;
+          if (busy || !dirty) return;
           setBusy(true);
           setNote(null);
           try {
@@ -612,11 +659,11 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
           .
         </p>
         <div className={styles.actions}>
-          <Button type="submit" variant="primary" disabled={busy || !dirty}>
+          <Button type="submit" variant="primary" busy={busy} disabled={!busy && !dirty}>
             Save
           </Button>
           {dirty && (
-            <Button variant="ghost" onClick={() => setAgent(bot.agent)}>
+            <Button variant="ghost" disabled={busy} onClick={() => setAgent(bot.agent)}>
               Revert
             </Button>
           )}
@@ -647,7 +694,7 @@ function GlossaryCard({ base, bot }: { base: string; bot: Bot }) {
         className={styles.form}
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!dirty) return;
+          if (busy || !dirty) return;
           setBusy(true);
           setNote(null);
           try {
@@ -679,11 +726,11 @@ function GlossaryCard({ base, bot }: { base: string; bot: Bot }) {
           across runtime changes and renames.
         </p>
         <div className={styles.actions}>
-          <Button type="submit" variant="primary" disabled={busy || !dirty}>
+          <Button type="submit" variant="primary" busy={busy} disabled={!busy && !dirty}>
             Save
           </Button>
           {dirty && (
-            <Button variant="ghost" onClick={() => setText(saved)}>
+            <Button variant="ghost" disabled={busy} onClick={() => setText(saved)}>
               Revert
             </Button>
           )}

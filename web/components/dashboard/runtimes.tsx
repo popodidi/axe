@@ -139,7 +139,12 @@ function LoginBody({
           {methods.length > 0 && (
             <div className={styles.methods} role="group" aria-label="Login method">
               {methods.map((m) => (
-                <Button key={m.method} size="md" disabled={login.busy} onClick={() => onStart(m)}>
+                <Button
+                  key={m.method}
+                  size="md"
+                  {...pressed(login.busy, !login.via?.provider && login.via?.method === m.method)}
+                  onClick={() => onStart(m)}
+                >
                   {methodLabel(m)}
                 </Button>
               ))}
@@ -162,7 +167,7 @@ function LoginBody({
                   <Button
                     key={p.id}
                     size="md"
-                    disabled={login.busy}
+                    {...pressed(login.busy, login.via?.provider === p.id)}
                     onClick={() => onStart({ method: "api_key", label: "API key", provider: p.id })}
                   >
                     {providerLabel(p)}
@@ -247,7 +252,7 @@ function LoginBody({
                 </p>
               )}
               <div>
-                <Button variant="primary" size="md" busy={sending} disabled={!reply.trim()} onClick={send}>
+                <Button variant="primary" size="md" busy={sending} disabled={!sending && !reply.trim()} onClick={send}>
                   Send to node
                 </Button>
               </div>
@@ -394,7 +399,7 @@ export function Runtimes({
     });
   const startLogin = async (r: RuntimeReport, m: RuntimeLogin) => {
     const others = !!m.provider && (r.logins ?? []).length > 0;
-    setLogin({ runtime: r, busy: true, others });
+    setLogin({ runtime: r, busy: true, others, via: m });
     try {
       const started = await write<WebLogin>(base, "POST", `/api/runtimes/${r.name}/login`, {
         method: m.method,
@@ -518,11 +523,17 @@ export function Runtimes({
         : `reported ${age(v.report_age_seconds)} ago`
       : "live";
   const showError = rows.some((x) => x.error);
+  // An abandoned add's cancel is in flight: its login surface already closed.
+  const cancelling = busy?.startsWith("cancel:") && (
+    <p role="status" className={styles.muted}>
+      Cancelling {display(busy.slice("cancel:".length))}…
+    </p>
+  );
   const rowActions = (r: RuntimeReport, row: (typeof rows)[number]) => (
     <span className={styles.actions}>
       {row.actions.install && (
         <Button
-          disabled={!!busy}
+          {...pressed(!!busy, busy === `install:${r.name}`)}
           onClick={() =>
             act(`install:${r.name}`, async () => {
               await write(base, "POST", `/api/runtimes/${r.name}/install`);
@@ -534,13 +545,16 @@ export function Runtimes({
         </Button>
       )}
       {row.actions.login && (
-        <Button disabled={!!busy || login?.busy} onClick={(e) => openLogin(r, e.currentTarget)}>
+        <Button
+          {...pressed(!!busy || !!login?.busy, !!login?.busy && login.runtime.name === r.name)}
+          onClick={(e) => openLogin(r, e.currentTarget)}
+        >
           {row.actions.login}
         </Button>
       )}
       {row.actions.check && (
         <Button
-          disabled={!!busy}
+          {...pressed(!!busy, busy === `check:${r.name}`)}
           onClick={() =>
             act(`check:${r.name}`, async () => {
               await write(base, "POST", `/api/runtimes/${r.name}/check`);
@@ -553,7 +567,7 @@ export function Runtimes({
       )}
       {row.actions.retry && (
         <Button
-          disabled={!!busy}
+          {...pressed(!!busy, busy === `retry:${r.name}`)}
           onClick={() =>
             act(`retry:${r.name}`, async () => {
               const x = await write<{ note: string; woken: number[] }>(base, "POST", `/api/runtimes/${r.name}/retry`);
@@ -667,11 +681,12 @@ export function Runtimes({
         {canAdd && pick && (
           <div className={styles.toolbar} role="group" aria-label="Add runtime">
             <Select ariaLabel="Tool to add" value={pick.value} options={choices} onChange={setInlinePick} />
-            <Button disabled={!!busy} onClick={() => addInline(pick.value)}>
+            <Button {...pressed(!!busy, busy?.startsWith("add:"))} onClick={() => addInline(pick.value)}>
               Add {pick.display}
             </Button>
           </div>
         )}
+        {cancelling}
         {login && (
           <LoginPanel
             key={`${login.runtime.name}:${login.started?.form?.form ?? login.started?.device?.url ?? ""}`}
@@ -734,6 +749,7 @@ export function Runtimes({
           )}
         </div>
       </div>
+      {cancelling}
       {list}
       <Dialog
         open={dialogOpen}
@@ -821,6 +837,14 @@ export function Runtimes({
       {removeDialog}
     </section>
   );
+}
+
+/**
+ * A control in a group that waits on one write at a time: the
+ * pressed one is busy (spinner, aria-busy, inert), the others are disabled.
+ */
+function pressed(waiting: boolean | undefined, mine: boolean | undefined) {
+  return mine ? { busy: true } : { disabled: !!waiting };
 }
 
 /**

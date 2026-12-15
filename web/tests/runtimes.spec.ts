@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { mockDesk, notice } from "./fixtures";
 import { openView } from "./nav";
+import { expectBusy, expectSettled, holdWrites } from "./pending";
 
 // The Runtimes section of Settings (task 2993; its own view until task
 // 3031): the node's runtimes with state and last
@@ -446,3 +447,57 @@ test("runtimes on a node without a registry", async ({ page }) => {
   await expect(section).not.toContainText(/\[runtimes\]|\[agents/);
   await expect(addButton).toHaveCount(0);
 });
+
+// Every runtime action waits visibly on the server: the pressed
+// control is busy (spinner, aria-busy, inert) until the write answers, the
+// group's other controls are disabled, then the view returns to normal.
+for (const theme of ["dark", "light"]) {
+  test(`runtimes pending states ${theme}`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
+    await mockDesk(page);
+    await mockRuntimes(page);
+    const hold = await holdWrites(page, /http:\/\/axe\.test\/api\/(runtimes|forms)(\/.*)?$/);
+    await page.goto("/?server=http://axe.test");
+    await openView(page, "Settings");
+    const { row, dialog } = settings(page);
+    // CSS, not a role: the page behind the dialog is aria-hidden.
+    const button = (name: string, label: string) => row(name).locator("button", { hasText: label });
+
+    // Connect a runtime: Log in, then the method, waits for the node's login.
+    await row("Codex 1").getByRole("button", { name: "Log in" }).click();
+    await expect(dialog).toHaveAccessibleName("Sign in to Codex 1");
+    const method = dialog.getByRole("button", { name: "Paste API key" });
+    await method.click();
+    await expectBusy(method);
+    await expect(dialog.getByRole("button", { name: "Device code" })).toBeDisabled();
+    await expectBusy(button("Codex 1", "Log in"));
+    await expect(button("Claude 1", "Re-login")).toBeDisabled();
+    await dialog.screenshot({ path: info.outputPath(`pending-runtime-login-${theme}.png`) });
+    // A second press does nothing while it waits.
+    await method.click({ force: true });
+    hold.release();
+    await expect(dialog.getByRole("link", { name: "sealed form" })).toBeVisible();
+    await expectSettled(button("Codex 1", "Log in"));
+
+    // Send to node waits for the sealed reply's delivery.
+    await dialog.getByLabel("Sealed reply").fill(`sealed.v1.${FORM}.QUJDRA`);
+    const send = dialog.getByRole("button", { name: "Send to node" });
+    await send.click();
+    await expectBusy(send);
+    await dialog.screenshot({ path: info.outputPath(`pending-runtime-send-${theme}.png`) });
+    hold.release();
+    await expect(dialog).toHaveCount(0);
+
+    // Row actions: the pressed one is busy, the others wait.
+    const retry = row("Claude 2").getByRole("button", { name: "Retry" });
+    await retry.click();
+    await expectBusy(retry);
+    await expect(row("Claude 2").getByRole("button", { name: "Remove…" })).toBeDisabled();
+    await expect(row("Claude 1").getByRole("button", { name: "Re-login" })).toBeDisabled();
+    await settings(page).section.screenshot({ path: info.outputPath(`pending-runtime-retry-${theme}.png`) });
+    hold.release();
+    await expectSettled(retry);
+    await expect(retry).toBeEnabled();
+  });
+}

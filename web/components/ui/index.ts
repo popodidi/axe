@@ -24,6 +24,7 @@ export {
   Alert,
   Kbd,
   LiveDot,
+  Spinner,
   Tabs,
   CopyButton,
   type CopyHandler,

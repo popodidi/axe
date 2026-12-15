@@ -104,6 +104,8 @@ export function RunLog({
   const [beginning, setBeginning] = useState(false);
   const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(false);
+  // "Load older history" was pressed and its page is on its way.
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [revision, setRevision] = useState(0);
   const pane = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -248,7 +250,10 @@ export function RunLog({
       }
     }
     older.current = () => {
-      void load("older");
+      setLoadingOlder(true);
+      void load("older").finally(() => {
+        if (!disposed) setLoadingOlder(false);
+      });
     };
     async function tick() {
       await load("next");
@@ -454,7 +459,8 @@ export function RunLog({
             <>
               <Button
                 size="sm"
-                disabled={beginning || loading || !ready || !!error}
+                busy={loadingOlder}
+                disabled={!loadingOlder && (beginning || loading || !ready || !!error)}
                 onClick={() => older.current()}
               >
                 Load older history

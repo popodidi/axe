@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { choose, mockDesk } from "./fixtures";
+import { expectBusy, holdWrites } from "./pending";
 
 // Synthetic store fixtures: signed links, a read session, blob refs and docs.
 const sha = (c: string) => c.repeat(64);
@@ -342,7 +343,11 @@ test("an expired link re-signs through the server after unlocking", async ({ pag
   await form.getByRole("button", { name: "Unlock" }).click();
   await expect(form).toContainText("The server rejected this token.");
   await form.getByLabel("axe token").fill("secret-token");
+  // The unlock waits visibly until the server answers.
+  const hold = await holdWrites(page, /^http:\/\/axe\.test\/api\/session$/);
   await form.getByRole("button", { name: "Unlock" }).click();
+  await expectBusy(form.getByRole("button", { name: "Unlock" }));
+  hold.release();
   await expect(preview).toContainText("hello from the store");
   expect(store.tokens).toEqual(["Bearer wrong", "Bearer secret-token"]);
   expect(store.signed).toEqual([sha("3")]);

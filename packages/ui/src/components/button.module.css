@@ -121,14 +121,15 @@
 }
 
 /* Loading keeps the label's box (stable width) under a spinner. The label
-   is transparent, not hidden, so the button keeps its accessible name. */
+   turns transparent rather than hidden, so the button keeps its accessible
+   name while busy (visibility: hidden drops it from the accessibility tree). */
 .button[data-busy] {
   position: relative;
   cursor: progress;
 }
 
 .button[data-busy] > .label {
-  opacity: 0;
+  color: transparent;
 }
 
 .button[data-busy]::after {

@@ -7,7 +7,7 @@ export { SectionLabel } from "./components/section-label";
 export { Table, Th, Td } from "./components/table";
 export { Input, Search, Select, Filter } from "./components/field";
 export { choices, splitValue, type Option } from "./components/select";
-export { EmptyState, Skeleton, Alert, Kbd, LiveDot } from "./components/feedback";
+export { EmptyState, Skeleton, Alert, Kbd, LiveDot, Spinner } from "./components/feedback";
 export { Tabs } from "./components/tabs";
 export { CopyButton, type CopyHandler } from "./components/command";
 export { cx } from "./components/cx";
