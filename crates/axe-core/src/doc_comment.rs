@@ -407,8 +407,8 @@ pub fn ask_note(path: &str, open: &[i64], link: Option<&str>) -> String {
     let mut out = format!(
         "Please handle the open comments on doc {path} ({n} open: {ids}).\n\
          Read them: axe doc comment list {path}\n\
-         Answer each: axe doc comment reply <id> --body \"...\"; revise the doc with axe doc set if needed; \
-         close it: axe doc comment resolve <id> --note \"...\"",
+         Put the content in the doc (axe doc set); reply in one short line (done / changed in section X): \
+         axe doc comment reply <id> --body \"...\" or resolve <id> --note \"...\"; acks and results go where I get notified (Telegram if paired), not the threads.",
         n = open.len(),
         ids = ids.join(", "),
     );
@@ -1237,8 +1237,8 @@ mod tests {
             note,
             "Please handle the open comments on doc notes/a.md (2 open: #1, #2).\n\
              Read them: axe doc comment list notes/a.md\n\
-             Answer each: axe doc comment reply <id> --body \"...\"; revise the doc with axe doc set if needed; \
-             close it: axe doc comment resolve <id> --note \"...\"\n\
+             Put the content in the doc (axe doc set); reply in one short line (done / changed in section X): \
+             axe doc comment reply <id> --body \"...\" or resolve <id> --note \"...\"; acks and results go where I get notified (Telegram if paired), not the threads.\n\
              Page: http://axe/d/notes/a.md"
         );
         assert!(!ask_note("x.md", &[], None).contains("Page:"));

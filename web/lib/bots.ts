@@ -48,7 +48,29 @@ export type Wake = {
   run_id: number | null;
   delivered_via: string | null;
   redelivered: boolean;
-  message?: { id: number; kind: string; at: string } | null;
+  /** Redacted (`server.rs` `redact`): `text` is a button press's data only. */
+  message?: {
+    id: number;
+    kind: string;
+    at: string;
+    text?: string;
+    reply_to?: number | null;
+    /** An `axe_chat` message's chat and sender; none for Telegram. */
+    chat?: number;
+    sender?: string;
+  } | null;
+  /** Its context key (`background`, `telegram:<chat>`, `axe_chat:<chat>`); absent from older servers. */
+  context?: string;
+  /** Where an operator wake came from (`axe_control_plane`: the portal). */
+  client?: string;
+};
+/** A bot's context (`GET /api/bots/<name>/contexts`). */
+export type BotContext = {
+  context_key: string;
+  channel: string;
+  /** Its name for people; absent from older servers. */
+  label?: string;
+  home?: boolean;
 };
 export type BotEvent = {
   id: number;
@@ -83,6 +105,8 @@ export type BotRun = {
   current_activity: string | null;
   last_activity_at: string | null;
   live: boolean;
+  /** Its context key; absent from older servers. */
+  context?: string;
 };
 export type MessageMeta = {
   id: number;

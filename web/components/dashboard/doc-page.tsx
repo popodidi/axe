@@ -22,6 +22,7 @@ import {
   type StoreDoc,
 } from "../../lib/store";
 import { Alert, cx, Skeleton, TocFold, TocRail, useHeadings, useScrollSpy } from "../ui";
+import { PaneResizer } from "./detail-resizer";
 import { DocComments, type RailTab } from "./doc-comments";
 import { DocFile, type HtmlToc } from "./doc-file";
 import {
@@ -353,11 +354,12 @@ function DocLayout({
     <div className={cx(styles.layout, shown && styles.withToc)}>
       <TocRail {...toc} fixed className={styles.tocRail} />
       <TocFold {...toc} className={styles.tocFold} />
-      <aside className={styles.meta} aria-label="Doc metadata" data-rail-tab={railTab}>
+      <PaneResizer controls="doc-meta" label="Resize doc panel" pane="docMeta" quiet />
+      <aside id="doc-meta" className={styles.meta} aria-label="Doc metadata" data-rail-tab={railTab}>
         {railTop}
         <div className={styles.info}>{meta}</div>
       </aside>
-      <article ref={body} className={styles.body}>
+      <article ref={body} className={styles.body} data-pane-flex>
         {children}
       </article>
     </div>

@@ -43,15 +43,15 @@
   text-underline-offset: 0.2em;
 }
 
-/* The review drawer: non-modal, on the right, over the page. */
+/* The review drawer: non-modal, on the right, over the page, the height
+   of the visual viewport (above a phone's keyboard; doc-comments.tsx). */
 .drawer {
   position: fixed;
-  top: 0;
+  top: var(--drawer-top, 0);
   right: 0;
-  bottom: 0;
   z-index: var(--z-popover);
   display: grid;
-  height: 100dvh;
+  height: var(--drawer-height, 100dvh);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   width: min(calc(var(--space-8) * 3 + var(--space-4)), 100vw);
   background: var(--surface-overlay);
@@ -188,7 +188,7 @@
   width: 100%;
   box-sizing: border-box;
   padding: var(--space-1);
-  border: 1px solid var(--border-subtle);
+  border: var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   color: var(--text-primary);

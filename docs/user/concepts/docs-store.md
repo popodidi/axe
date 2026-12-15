@@ -100,8 +100,11 @@ background: on the page it opens a note prefilled with the doc and its open
 comments and a bot picker that always shows the bot it goes to; edit
 either, then send (the wake line reads `via axe_control_plane`). From the
 CLI, `axe doc comment ask <path> --bot <name>` (no default bot; `--note`
-adds words of your own) sends the same note (`via headless_cli`). The bot
-answers in the threads and wherever it reaches you.
+adds words of your own) sends the same note (`via headless_cli`). Comments
+notify no one, so the bot puts the content in the doc, replies in each
+thread in one short line (done, resolved, "changed in section X") and sends
+acks, progress and results where you get notified (its Telegram chat, if
+paired; the "Runs and wakes" rules in `crates/axe-core/src/bot_protocol.md`).
 
 **Run context.** When the node builds a run workspace it collects the
 docs attached to the task's scopes: each repo, the owner, each label (in

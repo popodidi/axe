@@ -648,3 +648,194 @@ for (const [width, height] of [
     await expect(page.getByRole("region", { name: "Discussion" })).toHaveCount(0);
   });
 }
+
+// A focused comment box's ring is never clipped (owner msg #9828): the ring
+// (outline offset + width) sits inside every clipping ancestor (a scroller
+// or a clip-path, e.g. the metadata rail) and the viewport. The empty text
+// names the chosen filter.
+async function ringClip(box: ReturnType<Page["locator"]>) {
+  return box.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const ring = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth);
+    const r = el.getBoundingClientRect();
+    const out = { left: r.left - ring, right: r.right + ring, top: r.top - ring, bottom: r.bottom + ring };
+    const bad: string[] = [];
+    if (s.outlineStyle === "none" || !(ring > 0)) bad.push(`no ring (${s.outline})`);
+    const check = (name: string, c: { left: number; right: number; top: number; bottom: number }) => {
+      for (const side of ["left", "top"] as const)
+        if (out[side] < c[side] - 0.5) bad.push(`${name} ${side} ${out[side]} < ${c[side]}`);
+      for (const side of ["right", "bottom"] as const)
+        if (out[side] > c[side] + 0.5) bad.push(`${name} ${side} ${out[side]} > ${c[side]}`);
+    };
+    check("viewport", { left: 0, top: 0, right: innerWidth, bottom: innerHeight });
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      const scrolls = cs.overflowX !== "visible" || cs.overflowY !== "visible";
+      if (!scrolls && cs.clipPath === "none") continue;
+      const b = a.getBoundingClientRect();
+      const left = b.left + a.clientLeft;
+      const top = b.top + a.clientTop;
+      // A clip-path inset() clips the border box; a scroller, its padding box.
+      const c = scrolls
+        ? { left, top, right: left + a.clientWidth, bottom: top + a.clientHeight }
+        : { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+      if (!scrolls) {
+        const m = /inset\(([^)]*)\)/.exec(cs.clipPath);
+        const [t = 0, rt = t, bt = t, l = rt] = (m?.[1].split(/\s+/) ?? []).map((v) => parseFloat(v) || 0);
+        c.top += t;
+        c.right -= rt;
+        c.bottom -= bt;
+        c.left += l;
+      }
+      check(`${a.tagName.toLowerCase()}.${String(a.className).split(" ")[0]}`, c);
+    }
+    return bad;
+  });
+}
+
+for (const [width, height] of [
+  [1440, 900],
+  [1024, 900],
+  [390, 844],
+]) {
+  test(`the focused comment box shows its whole ring; the empty text names the filter (${width}px)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await mock(page, "notes/long.md", MD + "\n" + "A long paragraph about the plan.\n\n".repeat(60));
+    await page.goto("/d/notes/long.md?server=http://axe.test");
+    await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+    const pane = await openPane(page);
+    const states = pane.getByRole("tablist", { name: "Comment states" });
+    for (const [tab, text] of [
+      ["All", "No comments."],
+      ["Resolved", "No resolved comments."],
+      ["Open", "No open comments."],
+    ]) {
+      await states.getByRole("tab", { name: tab }).click();
+      await expect(pane.getByText(/^No .*comments\.$/)).toHaveText(text);
+    }
+    const box = pane.getByRole("textbox", { name: "Comment on this doc" });
+    await box.focus();
+    await expect(box).toBeFocused();
+    expect(await ringClip(box)).toEqual([]);
+    // A reply box in a thread, with the doc scrolled (the rail is sticky).
+    await box.fill("Add a diagram.");
+    await pane.getByRole("button", { name: "Comment", exact: true }).click();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await pane.locator("[data-comment='1']").getByRole("button", { name: "Reply" }).click();
+    const reply = pane.getByRole("textbox", { name: "Reply" });
+    await expect(reply).toBeFocused();
+    expect(await ringClip(reply)).toEqual([]);
+    await reply.press("Escape");
+    // Every other focusable control in the pane (tabs, buttons), focused
+    // from the keyboard so each shows its ring.
+    await page.keyboard.press("Shift");
+    let rings = 0;
+    for (const el of await pane.locator("button:visible, [role=tab]:visible").all()) {
+      await el.focus();
+      if (!(await el.evaluate((e) => e.matches(":focus-visible")))) continue;
+      rings++;
+      expect(await ringClip(el), await el.evaluate((e) => e.outerHTML.slice(0, 80))).toEqual([]);
+    }
+    expect(rings).toBeGreaterThan(3);
+  });
+}
+
+// The doc-level box's Comment and Cancel stay in view on a phone (owner msg
+// #9830): at the drawer's foot with the doc scrolled to its end, and above
+// the on-screen keyboard, which shrinks only the visual viewport (a stand-in
+// visualViewport plays the keyboard: Chromium has none).
+test.describe("the doc-level box on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test("Comment and Cancel stay in view, with and without the keyboard", async ({ page }) => {
+    await page.addInitScript(() => {
+      const vv = Object.assign(new EventTarget(), {
+        width: innerWidth,
+        height: innerHeight,
+        offsetTop: 0,
+        offsetLeft: 0,
+        pageTop: 0,
+        pageLeft: 0,
+        scale: 1,
+      });
+      Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
+    });
+    await mock(page, "notes/long.md", MD + "\n" + "A long paragraph about the plan.\n\n".repeat(60));
+    await page.goto("/d/notes/long.md?server=http://axe.test");
+    await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const pane = await openPane(page);
+    const box = pane.getByRole("textbox", { name: "Comment on this doc" });
+    await box.click();
+    await box.fill("Add a diagram.");
+    const buttons = [
+      pane.getByRole("button", { name: "Cancel" }),
+      pane.getByRole("button", { name: "Comment", exact: true }),
+    ];
+    for (const b of [box, ...buttons]) await expect(b).toBeInViewport({ ratio: 1 });
+    // The keyboard takes the lower 340px; the page under it scrolled 40px.
+    const keyboard = { height: 844 - 340, offsetTop: 40 };
+    await page.evaluate((k) => {
+      Object.assign(window.visualViewport!, k);
+      window.visualViewport!.dispatchEvent(new Event("resize"));
+    }, keyboard);
+    for (const b of [box, ...buttons]) {
+      const r = (await b.boundingBox())!;
+      expect(r.y).toBeGreaterThanOrEqual(keyboard.offsetTop);
+      expect(r.y + r.height).toBeLessThanOrEqual(keyboard.offsetTop + keyboard.height);
+    }
+    await buttons[1].click();
+    await expect(pane.locator("[data-comment='1']")).toContainText("Add a diagram.");
+  });
+});
+
+// The metadata rail is resizable from its left edge (owner msg #9833): an
+// unmarked separator (no line on hover), drag or arrow keys, clamped, the
+// width remembered; phones keep their layout.
+test("the doc metadata rail resizes from its left edge and keeps its width", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mock(page, "notes/long.md", MD + "\n" + "A long paragraph about the plan.\n\n".repeat(60));
+  await page.goto("/d/notes/long.md?server=http://axe.test");
+  await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+  const rail = page.getByRole("complementary", { name: "Doc metadata" });
+  const sep = page.getByRole("separator", { name: "Resize doc panel" });
+  const width = async () => Math.round((await rail.boundingBox())!.width);
+  const start = await width();
+  expect(start).toBe(240);
+  // Unmarked: hovering shows only the col-resize cursor.
+  await sep.hover();
+  expect(await sep.evaluate((e) => getComputedStyle(e).cursor)).toBe("col-resize");
+  expect(await sep.evaluate((e) => getComputedStyle(e, "::after").backgroundColor)).toBe("rgba(0, 0, 0, 0)");
+  // Drag 120px to the left.
+  const s = (await sep.boundingBox())!;
+  await page.mouse.move(s.x + s.width / 2, s.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(s.x + s.width / 2 - 60, s.y + 100);
+  await page.mouse.move(s.x + s.width / 2 - 120, s.y + 100);
+  await page.mouse.up();
+  expect(await width()).toBe(start + 120);
+  // Keys: ArrowRight narrows by 16px; Home and End clamp.
+  await sep.focus();
+  await page.keyboard.press("ArrowRight");
+  expect(await width()).toBe(start + 104);
+  await page.keyboard.press("Home");
+  expect(await width()).toBe(208);
+  await page.keyboard.press("End");
+  const widest = await width();
+  expect(widest).toBeLessThanOrEqual(600);
+  await expect(sep).toHaveAttribute("aria-valuenow", String(widest));
+  // The body keeps its minimum and nothing overflows the window.
+  const article = (await page.locator("article:has(h2#plan)").boundingBox())!;
+  expect(article.width).toBeGreaterThanOrEqual(480);
+  expect(article.x + article.width).toBeLessThanOrEqual((await rail.boundingBox())!.x);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
+  // Remembered on the next visit.
+  await page.keyboard.press("ArrowRight");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+  expect(await width()).toBe(widest - 16);
+  // No separator without the side rails.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(sep).toBeHidden();
+});

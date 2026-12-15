@@ -90,6 +90,63 @@
   color: var(--text-secondary);
 }
 
+/* Wakes: one row per wake, wrapped (no sideways scroll), its summary
+   clamped to three lines until Show more. */
+.wakes {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wake {
+  display: grid;
+  gap: var(--space-half);
+  min-width: 0;
+  padding: var(--space-1) 0;
+  border-bottom: var(--border-subtle);
+}
+
+.wakeHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half) var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-secondary);
+}
+
+.contextChip {
+  padding: 0 var(--space-half);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+}
+
+.wakeText {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  color: var(--text-primary);
+}
+
+.wakeText[data-open="true"] {
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
+}
+
+.wakeMore {
+  justify-self: start;
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;

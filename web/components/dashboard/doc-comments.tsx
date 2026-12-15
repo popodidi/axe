@@ -19,6 +19,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -303,6 +304,26 @@ function Drawer({
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, []);
+  // On a phone the on-screen keyboard shrinks only the visual viewport: a
+  // fixed full-height drawer keeps its foot (the box, Comment and Cancel)
+  // under the keyboard, out of reach by scrolling (owner msg #9830). The
+  // drawer follows the visual viewport instead.
+  useLayoutEffect(() => {
+    const vv = window.visualViewport;
+    const el = ref.current;
+    if (!vv || !el) return;
+    const fit = () => {
+      el.style.setProperty("--drawer-top", `${vv.offsetTop}px`);
+      el.style.setProperty("--drawer-height", `${vv.height}px`);
+    };
+    fit();
+    vv.addEventListener("resize", fit);
+    vv.addEventListener("scroll", fit);
+    return () => {
+      vv.removeEventListener("resize", fit);
+      vv.removeEventListener("scroll", fit);
+    };
+  }, []);
   return (
     <aside
       ref={ref}
@@ -376,7 +397,7 @@ function ThreadList({
           shown.map(thread)
         ) : (
           <p className={styles.empty}>
-            {tab === "Resolved" ? "No resolved comments." : "No open comments."}
+            {tab === "Resolved" ? "No resolved comments." : tab === "Open" ? "No open comments." : "No comments."}
           </p>
         )}
       </div>
@@ -1021,7 +1042,7 @@ function AskBot({
       onOpenChange={onOpenChange}
       busy={busy}
       title="Ask a bot"
-      description="One wake in the bot's background with this note. It answers in the threads and where it reaches you."
+      description="One wake in the bot's background with this note. It reports where you get notified and replies in each thread in one short line."
       footer={
         sent ? (
           <Button variant="primary" onClick={() => onOpenChange(false)}>
