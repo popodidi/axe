@@ -52,7 +52,7 @@
   background: var(--card-bg);
   color: var(--text-primary);
   border: var(--border-control);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   font: inherit;
   font-size: var(--text-control);
 }

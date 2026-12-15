@@ -29,3 +29,11 @@
   right: var(--space-2);
   bottom: var(--space-2);
 }
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) var(--space-4);
+}

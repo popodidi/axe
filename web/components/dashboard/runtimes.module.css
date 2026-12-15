@@ -65,7 +65,7 @@
   color: var(--text-primary);
   background: var(--card-bg);
   border: var(--border-control);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   padding: var(--space-1) var(--space-2);
   min-width: 0;
   resize: vertical;
@@ -140,7 +140,7 @@
   gap: var(--space-1);
   padding: var(--space-1) var(--space-snug);
   border: var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   cursor: pointer;
   font-size: var(--text-control);
   line-height: var(--lh-control);

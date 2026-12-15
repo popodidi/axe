@@ -232,7 +232,7 @@
   gap: var(--space-1);
   min-width: 0;
   padding: var(--space-quarter) var(--space-1);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
 }
 .treeRow:hover {
   background: var(--row-hover-bg);

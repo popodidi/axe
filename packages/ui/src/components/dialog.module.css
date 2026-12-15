@@ -1,6 +1,6 @@
 @value bp-phone from "../styles/breakpoints.module.css";
 
-/* Dialog and AlertDialog (plan §4.1): opaque overlay surface, radius 12, the
+/* Dialog and AlertDialog (plan §4.1): opaque overlay surface, radius 20, the
    overlay shadow; a 200ms fade plus a 4px rise, zero under reduced motion
    (the duration and distance tokens zero themselves). */
 .backdrop {
@@ -46,7 +46,7 @@
   background: var(--surface-overlay);
   color: var(--text-primary);
   border: var(--border-subtle);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow-overlay);
   outline: 0;
   transition:

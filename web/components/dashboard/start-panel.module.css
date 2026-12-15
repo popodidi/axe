@@ -74,7 +74,7 @@
   align-items: start;
   gap: var(--space-1) var(--space-snug);
   padding: var(--space-1) var(--space-snug);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   font-size: var(--text-control);
   line-height: var(--lh-control);
 }
