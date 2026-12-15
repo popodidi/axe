@@ -77,8 +77,8 @@ Linux) and print a hint when it is newer; never in an agent session
 `skill.rs` and `upgrade.rs` hold the rules. The skill refresh is always on.
 The `axe` that Axe Desktop bundles (inside `Axe Desktop.app/Contents/Resources/`,
 also when run through the PATH link Desktop makes) updates with the app:
-there `axe upgrade` changes nothing and prints `axe is managed by Axe Desktop;
-update via Axe Desktop → Check for Updates`, and the daily hint is off. An
+there `axe upgrade` changes nothing and prints "axe is managed by Axe Desktop;
+update via Axe Desktop → Check for Updates", and the daily hint is off. An
 `axe` installed any other way upgrades as above, beside Desktop's.
 A release can need more than the binary: from v0.11.0 to v0.12, follow
 [Upgrade to v0.12](upgrade-to-v0.12.md) (new keys, back up first).
