@@ -1,0 +1,180 @@
+name: build-desktop
+
+# Axe Desktop for macOS arm64 (desktop/, electron-builder.yml), one release
+# of one update channel: Axe-Desktop-<version>-arm64.dmg (to install),
+# Axe-Desktop-<version>-arm64-mac.zip (+ .blockmap, the signed auto-update
+# payload) and <channel>-mac.yml (the feed: version, the zip's sha512, and
+# axeSchemaVersion, the axe database schema the bundled `axe` ships, which
+# the app's UpdateService checks before offering it). The app bundles the
+# calling run's `axe-macos-aarch64` binary (build-macos.yml), and its feed
+# points at the GitHub release `tag` of this repository. The files are
+# checked (version, sha512, the mounted .dmg's app and its `axe`, the
+# signature when signed) and uploaded as the artifact `axe-desktop-<channel>`
+# for the caller to publish. Called by release.yml (beta: v* tags and dry
+# runs) and desktop-edge.yml (edge).
+#
+# Unsigned (the default): nothing is signed and the app only prompts
+# ("Update available — Download DMG"). Signed, automatically, once the
+# repository has every Developer ID secret (axe-desktop-app.md §3.7 owner
+# checklist): MAC_CSC_LINK (the Developer ID Application .p12, base64),
+# MAC_CSC_KEY_PASSWORD, APPLE_API_KEY (the App Store Connect .p8 key's
+# text), APPLE_API_KEY_ID and APPLE_API_ISSUER. Then the app is signed with
+# Hardened Runtime, notarized with notarytool and stapled, and it updates
+# itself (electron-updater, quitAndInstall).
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: beta or edge
+        type: string
+        required: true
+      version:
+        description: The app's SemVer version
+        type: string
+        required: true
+      tag:
+        description: The GitHub release the files are published under (the update feed's URL)
+        type: string
+        required: true
+    secrets:
+      MAC_CSC_LINK:
+        required: false
+      MAC_CSC_KEY_PASSWORD:
+        required: false
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CHANNEL: ${{ inputs.channel }}
+      VERSION: ${{ inputs.version }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: axe-macos-aarch64
+          path: target/release
+      - name: What to build
+        env:
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          case "$CHANNEL" in beta|edge) ;; *) echo "::error::channel $CHANNEL: beta or edge"; exit 1 ;; esac
+          # An artifact loses the mode bits.
+          chmod 755 target/release/axe
+          target/release/axe --version
+          schema=$(sed -n 's/^const SCHEMA_VERSION: i64 = \([0-9][0-9]*\);$/\1/p' crates/axe-core/src/db.rs)
+          test -n "$schema" || { echo "::error::no SCHEMA_VERSION in crates/axe-core/src/db.rs"; exit 1; }
+          signed=false
+          if [ -n "$MAC_CSC_LINK" ] && [ -n "$MAC_CSC_KEY_PASSWORD" ] && [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_KEY_ID" ] && [ -n "$APPLE_API_ISSUER" ]; then
+            signed=true
+          fi
+          echo "SCHEMA=$schema" >> "$GITHUB_ENV"
+          echo "SIGNED=$signed" >> "$GITHUB_ENV"
+          echo "Axe Desktop $VERSION ($CHANNEL, schema $schema, signed $signed) for release $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Package
+        env:
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_TEXT: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          force=
+          if [ "$SIGNED" = true ]; then
+            # electron-builder: CSC_* sign (a temporary keychain), the
+            # APPLE_API_* trio notarizes; forceCodeSigning fails the build
+            # rather than ship an unsigned "signed" release.
+            key="$RUNNER_TEMP/AuthKey.p8"
+            printf '%s\n' "$APPLE_API_KEY_TEXT" > "$key"
+            export CSC_LINK="$MAC_CSC_LINK" CSC_KEY_PASSWORD="$MAC_CSC_KEY_PASSWORD" CSC_IDENTITY_AUTO_DISCOVERY=true
+            export APPLE_API_KEY="$key"
+            force=-c.forceCodeSigning=true
+          else
+            unset APPLE_API_KEY_ID APPLE_API_ISSUER
+          fi
+          npm -w desktop run dist:mac -- --publish never $force \
+            -c.extraMetadata.version="$VERSION" \
+            -c.extraMetadata.axeBuild.schema="$SCHEMA" \
+            -c.extraMetadata.axeBuild.signed="$SIGNED" \
+            -c.extraMetadata.axeBuild.commit="$GITHUB_SHA" \
+            -c.publish.provider=generic \
+            -c.publish.url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            -c.publish.channel="$CHANNEL"
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+      - name: Check the release files
+        run: |
+          set -euo pipefail
+          dist=desktop/dist
+          dmg="$dist/Axe-Desktop-$VERSION-arm64.dmg"
+          zip="$dist/Axe-Desktop-$VERSION-arm64-mac.zip"
+          yml="$dist/$CHANNEL-mac.yml"
+          ls -l "$dist"
+          test -f "$dmg" && test -f "$zip" && test -f "$zip.blockmap" && test -f "$yml"
+          # The schema the bundled axe ships, for the app's downgrade guard.
+          printf 'axeSchemaVersion: %s\n' "$SCHEMA" >> "$yml"
+          cat "$yml"
+          python3 - "$yml" "$zip" "$VERSION" "$SCHEMA" <<'PY'
+          import base64, hashlib, os, re, sys
+          yml, zip_path, version, schema = sys.argv[1:]
+          text = open(yml).read()
+          top = dict(re.findall(r"^(\w+): *'?([^'\n]*)'?$", text, re.M))
+          assert top["version"] == version, top
+          assert top["path"] == os.path.basename(zip_path), top
+          assert top["axeSchemaVersion"] == schema, top
+          digest = base64.b64encode(hashlib.sha512(open(zip_path, "rb").read()).digest()).decode()
+          assert top["sha512"] == digest, "zip sha512 does not match the feed"
+          assert f"size: {os.path.getsize(zip_path)}" in text, "zip size does not match the feed"
+          print(f"{os.path.basename(yml)}: {version}, sha512 and size match, schema {schema}")
+          PY
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
+          trap 'hdiutil detach "$mnt" >/dev/null || true' EXIT
+          app="$mnt/Axe Desktop.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = io.axe-os.desktop
+          test "$("$app/Contents/Resources/bin/axe" --version)" = "$(target/release/axe --version)"
+          if [ "$SIGNED" = true ]; then
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv --verbose=4 "$app" 2>&1 | grep -E 'Authority=Developer ID Application|flags=.*runtime'
+            spctl --assess --type execute --verbose "$app"
+            xcrun stapler validate "$app"
+          else
+            codesign -dv "$app" 2>&1 | head -5 || true
+          fi
+          unzip -l "$zip" | grep -q 'Axe Desktop.app/Contents/Resources/bin/axe'
+          out="$RUNNER_TEMP/desktop-$CHANNEL"
+          mkdir -p "$out"
+          cp "$dmg" "$zip" "$zip.blockmap" "$yml" "$out/"
+          (cd "$out" && shasum -a 256 *) | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "OUT=$out" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axe-desktop-${{ inputs.channel }}
+          path: ${{ env.OUT }}
+          if-no-files-found: error
+          retention-days: 3

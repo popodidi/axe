@@ -1,0 +1,143 @@
+/**
+ * Desktop's own updates end to end: the built app (out/) launched by
+ * Playwright, its update feed pointed at a fake GitHub on loopback
+ * (`AXE_DESKTOP_UPDATE_API`: the real `ReleaseFeed` over Chromium's
+ * network stack, prompt-only like an unsigned build). A newer `v*`
+ * release shows "Update available — Download DMG ↗" above the HUD and in
+ * the menu bar (with its badge); Download DMG opens that release's `.dmg`
+ * through Main; Settings → Updates switches to Edge and finds the newer
+ * edge build; GitHub's rate limit is reported without losing the offer;
+ * `AXE_DESKTOP_CHANNEL` locks the channel.
+ *
+ * Needs a display: on a headless Linux run it under `xvfb-run -a`.
+ * `AXE_DESKTOP_SHOTS=<dir>` keeps screenshots of the prompt.
+ */
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { createServer, type Server } from "node:http";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { FakeGithub } from "../../src/test/fake-github";
+
+let server: Server;
+let gh: FakeGithub;
+let base = "";
+const shots = process.env.AXE_DESKTOP_SHOTS;
+if (shots) mkdirSync(shots, { recursive: true });
+
+test.beforeAll(async () => {
+  server = createServer((req, res) => {
+    void (async () => {
+      const r = await gh.fetch(`${base}${req.url}`, { headers: req.headers as Record<string, string> }).catch(() => null);
+      if (!r) return void res.destroy();
+      res.writeHead(r.status, Object.fromEntries(r.headers));
+      res.end(Buffer.from(await r.arrayBuffer()));
+    })();
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const port = (server.address() as { port: number }).port;
+  base = `http://127.0.0.1:${port}`;
+});
+
+test.afterAll(() => new Promise<void>((ok) => server.close(() => ok())));
+
+async function launch(env: Record<string, string> = {}): Promise<{ app: ElectronApplication; page: Page }> {
+  const home = mkdtempSync(join(tmpdir(), "axe-desktop-updates-"));
+  const app = await electron.launch({
+    args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      HOME: home,
+      DISPLAY: process.env.DISPLAY ?? "",
+      XAUTHORITY: process.env.XAUTHORITY ?? "",
+      // A server that is not there: the chat stays offline, updates do not care.
+      AXE_SERVER: "http://127.0.0.1:9",
+      AXE_TOKEN_FILE: join(home, "no-token"),
+      AXE_DESKTOP_USER_DATA: join(home, "user-data"),
+      AXE_DESKTOP_UPDATE_API: base,
+      AXE_DESKTOP_TRAY: "1",
+      AXE_DESKTOP_TEST_HOOKS: "1",
+      ...env,
+    },
+  });
+  // Download DMG goes through Main's shell.openExternal: recorded, not opened.
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as { __opened?: string[] };
+    g.__opened = [];
+    shell.openExternal = async (url: string) => void g.__opened!.push(url);
+  });
+  const page = await app.firstWindow();
+  return { app, page };
+}
+
+type TrayItem = { id: string; label: string; enabled: boolean };
+const tray = (app: ElectronApplication) =>
+  app.evaluate(() => {
+    const t = (globalThis as { __axeDesktop?: { tray?: { items(): TrayItem[]; badged: boolean } } }).__axeDesktop?.tray;
+    return { items: t?.items() ?? [], badged: t?.badged ?? false };
+  });
+const opened = (app: ElectronApplication) => app.evaluate(() => (globalThis as { __opened?: string[] }).__opened ?? []);
+
+async function settings(page: Page) {
+  await page.getByRole("button", { name: /^Profile: / }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  return page.getByRole("dialog", { name: "Settings" });
+}
+
+test("an unsigned build finds a newer release, prompts, and opens its DMG", async () => {
+  gh = new FakeGithub(base, `${base}/popodidi/axe/releases/download`);
+  gh.publish({ version: "0.11.0", channel: "beta", schema: 52 });
+  gh.publish({ version: "0.13.0", channel: "beta", schema: 53 });
+  // An edge build: Beta does not see it.
+  gh.publish({ version: "0.14.0-edge.12.c0ffee1", channel: "edge", schema: 54 });
+  const { app, page } = await launch();
+
+  const banner = page.getByTestId("update-banner");
+  await expect(banner).toHaveText("Update available (v0.13.0)—Download DMG ↗", { timeout: 30_000 });
+  if (shots) await page.screenshot({ path: join(shots, "update-banner.png") });
+  await expect.poll(async () => (await tray(app)).badged).toBe(true);
+  const items = (await tray(app)).items;
+  expect(items.find((i) => i.id === "updates")?.label).toBe("Check for Updates (Beta)…");
+  expect(items.find((i) => i.id === "update-download")?.label).toBe("Update Available (v0.13.0) — Download DMG ↗");
+  expect(items.find((i) => i.id === "update-install")).toBeUndefined();
+
+  await banner.getByRole("button", { name: "Download DMG ↗" }).click();
+  await expect.poll(() => opened(app)).toEqual([`${base}/popodidi/axe/releases/download/v0.13.0/Axe-Desktop-0.13.0-arm64.dmg`]);
+
+  // Settings → Updates: Edge sees the newer edge build.
+  const dialog = await settings(page);
+  await expect(dialog.getByTestId("update-status")).toHaveText("v0.13.0 is available: download the DMG and drag Axe Desktop into Applications");
+  await dialog.getByRole("heading", { name: "Updates" }).scrollIntoViewIfNeeded();
+  if (shots) await page.screenshot({ path: join(shots, "settings-updates.png") });
+  const channel = (name: string) => dialog.getByRole("radiogroup", { name: "Update channel" }).getByText(name, { exact: true }).click();
+  await channel("Edge");
+  await expect(dialog.getByTestId("update-status")).toHaveText(/^v0\.14\.0-edge\.12\.c0ffee1 is available/);
+  await expect(banner).toHaveText("Update available (v0.14.0-edge.12.c0ffee1)—Download DMG ↗");
+  expect((await tray(app)).items.find((i) => i.id === "updates")?.label).toBe("Check for Updates (Edge)…");
+
+  // GitHub's rate limit: said in Settings, the offer stays.
+  gh.resetAt = Math.floor(Date.now() / 1000) + 900;
+  gh.fault = "rate_limited_403";
+  await dialog.getByRole("button", { name: "Check Now" }).click();
+  await expect(dialog.getByText("Last check: GitHub's rate limit: checking again when it resets")).toBeVisible();
+  await expect(banner).toBeVisible();
+  // Nothing newer (every release pulled, back on Beta): the prompt goes.
+  for (const v of ["0.14.0-edge.12.c0ffee1", "0.13.0", "0.11.0"]) gh.unpublish(v);
+  await channel("Beta");
+  await expect(dialog.getByTestId("update-status")).toHaveText("Up to date (v0.1.0)");
+  await expect(banner).toHaveCount(0);
+  await expect.poll(async () => (await tray(app)).badged).toBe(false);
+  await app.close();
+});
+
+test("AXE_DESKTOP_CHANNEL locks the channel", async () => {
+  gh = new FakeGithub(base, `${base}/popodidi/axe/releases/download`);
+  gh.publish({ version: "0.14.0-edge.13.c0ffee2", channel: "edge", schema: 54 });
+  const { app, page } = await launch({ AXE_DESKTOP_CHANNEL: "edge" });
+  await expect(page.getByTestId("update-banner")).toHaveText("Update available (v0.14.0-edge.13.c0ffee2)—Download DMG ↗", { timeout: 30_000 });
+  const dialog = await settings(page);
+  await expect(dialog.getByRole("radio", { name: "Edge" })).toBeChecked();
+  await expect(dialog.getByRole("radio", { name: "Beta" })).toBeDisabled();
+  await expect(dialog.getByText("Set by AXE_DESKTOP_CHANNEL for this launch")).toBeVisible();
+  await app.close();
+});

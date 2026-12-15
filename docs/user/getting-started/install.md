@@ -75,6 +75,13 @@ release about once a day (cached under the user cache dir, `~/.cache/axe` on
 Linux) and print a hint when it is newer; never in an agent session
 (`$AXE_TASK` or `$AXE_BOT` set), and a network error only skips the hint.
 `skill.rs` and `upgrade.rs` hold the rules. The skill refresh is always on.
+Axe Desktop (macOS on Apple Silicon) ships on the same GitHub Releases: a
+`vX.Y.Z` release carries `Axe-Desktop-X.Y.Z-arm64.dmg` (the Beta update
+channel), and `desktop-v…-edge…` prereleases carry builds of `main` (Edge;
+Settings → Updates switches). Open the `.dmg` and drag Axe Desktop into
+Applications. Until builds are signed, macOS blocks the first launch: open
+System Settings → Privacy & Security and choose Open Anyway. Desktop then
+checks for updates by itself and offers the new `.dmg`.
 The `axe` that Axe Desktop bundles (inside `Axe Desktop.app/Contents/Resources/`,
 also when run through the PATH link Desktop makes) updates with the app:
 there `axe upgrade` changes nothing and prints "axe is managed by Axe Desktop;

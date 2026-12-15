@@ -29,6 +29,13 @@ export class FakeGithub {
   resetAt = 0;
   retryAfter = 120;
   private rev = 0;
+
+  constructor(
+    /** The API base and the download base (an end-to-end check serves both on loopback). */
+    readonly api = API,
+    readonly dl = DL,
+  ) {}
+
   private gate: Promise<void> | null = null;
 
   /** Requests wait until the returned function is called (a slow GitHub). */
@@ -60,12 +67,12 @@ export class FakeGithub {
   private json() {
     return this.releases.map((r) => {
       const tag = tagOf(r);
-      const base = `${DL}/${tag}`;
+      const base = `${this.dl}/${tag}`;
       return {
         tag_name: tag,
         draft: r.draft ?? false,
         prerelease: r.channel === "edge",
-        html_url: `https://github.test/popodidi/axe/releases/tag/${tag}`,
+        html_url: `${this.dl.replace(/\/download$/, "")}/tag/${tag}`,
         assets: [
           { name: `Axe-Desktop-${r.version}-arm64.dmg`, browser_download_url: `${base}/Axe-Desktop-${r.version}-arm64.dmg` },
           { name: `Axe-Desktop-${r.version}-arm64-mac.zip`, browser_download_url: `${base}/Axe-Desktop-${r.version}-arm64-mac.zip` },
@@ -85,7 +92,7 @@ export class FakeGithub {
       return new Response('{"message":"API rate limit exceeded"}', { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(this.resetAt) } });
     if (f === "rate_limited_429") return new Response('{"message":"secondary rate limit"}', { status: 429, headers: { "retry-after": String(this.retryAfter) } });
     if (f === "server_error") return new Response('{"message":"boom"}', { status: 502 });
-    if (url.startsWith(`${API}/repos/popodidi/axe/releases`)) {
+    if (url.startsWith(`${this.api}/repos/popodidi/axe/releases`)) {
       this.requests.list++;
       const etag = `"r${this.rev}"`;
       const h = new Headers(init?.headers);

@@ -49,7 +49,8 @@ every 10 s) and keeps both running after Desktop quits.
   sooner).
 - The menu bar item (`src/main/tray/`, a Template icon) shows the active
   profile, Server, Local Node and CLI, and has Switch Profile…, Restart /
-  Stop Local Daemons, View Logs, Check for Updates, Quit Desktop (⌘Q: the
+  Stop Local Daemons, View Logs, Check for Updates (and an update's
+  Download DMG or Restart to Install, see Updates), Quit Desktop (⌘Q: the
   daemons keep running) and Quit Desktop & Stop Local Daemons. Closing the
   window hides it.
 
@@ -90,6 +91,53 @@ stale: a banner on launch repairs it. "Copy Shell Env" puts the profile's
 directory, never to the clipboard). `axe upgrade` refuses to replace the
 bundled binary (`crates/axe/src/upgrade.rs` `desktop_managed`).
 
+## Updates
+
+Releases live on this repository's GitHub Releases only (design §3.7), in
+two update channels:
+
+| Channel | Built by | GitHub release | Version | Feed |
+|---|---|---|---|---|
+| `beta` | `.github/workflows/release.yml` on a `v*` tag (job `desktop`, around the `macos` job's `axe-macos-aarch64`) | the `vX.Y.Z` release, beside the CLI's assets | the tag's | `beta-mac.yml` |
+| `edge` | `.github/workflows/desktop-edge.yml`: every `main` push, nightly, manual dispatch | prerelease `desktop-v<version>` (newest 10 kept) | `<crate minor + 1>.0-edge.<run>.<sha>` | `edge-mac.yml` |
+
+Both build with `.github/workflows/build-desktop.yml`: the `.dmg`, the
+`.zip` (+ `.blockmap`) and `<channel>-mac.yml`, which also carries
+`axeSchemaVersion` (axe-core `SCHEMA_VERSION` of the bundled `axe`). A
+`release-dry-run/<name>` branch builds and checks both channels without
+publishing.
+
+The channel is an app setting in `<userData>/settings.json`
+(`updateChannel`, beside `theme`; `src/main/settings.ts`), chosen in
+Settings → Updates and shown in the menu bar; `AXE_DESKTOP_CHANNEL=beta|edge`
+overrides it for a launch. Beta sees `v*` releases; Edge sees those and the
+edge builds.
+
+`UpdateService` (`src/main/updater/`) checks on launch, every 6 hours and on
+Check for Updates (`release-feed.ts`: the GitHub REST API with
+`If-None-Match`, then the candidate's `<channel>-mac.yml`). It offers only a
+version above the running one, and holds back one whose schema is older
+than this Mac's data (`local-schema.ts`: `user_version` of each local
+server's `axe.db`, WAL included, and the build's own schema), as when
+switching Edge → Beta. A failed check (offline, GitHub's rate limit, a bad
+feed) keeps an offer already made and retries (at the rate-limit reset, or
+in 30 minutes).
+
+- Unsigned build (the default): "Update available (vX) — Download DMG ↗"
+  above the HUD, in Settings and in the menu bar (with a `•` badge); Main
+  opens the `.dmg` in the browser. It never calls `quitAndInstall()`.
+- Signed build: electron-updater (`signed-updater.ts`) downloads the
+  `.zip` in the background, then "Update ready — Restart to install"
+  (`quitAndInstall()`, or on quit). A build is signed once the repository
+  has the Developer ID secrets `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`,
+  `APPLE_API_KEY` (the `.p8` text), `APPLE_API_KEY_ID` and
+  `APPLE_API_ISSUER`: Hardened Runtime, `notarytool` notarization, stapled;
+  the build stamps `axeBuild.signed` into its `package.json`
+  (`build-info.ts`).
+
+A development build does not check. `AXE_DESKTOP_UPDATE_API=<url>` points it
+at another GitHub API (the end-to-end check's fake), prompting only.
+
 ## Layout
 
 | Path | What |
@@ -101,6 +149,8 @@ bundled binary (`crates/axe/src/upgrade.rs` `desktop_managed`).
 | `src/main/server/`, `src/main/node/` | `ServerController`, `NodeController`: the local daemons of the active profile. Neither imports the other or the client |
 | `src/main/supervisor/` | `DaemonSupervisor` and `LaunchctlSupervisor` (per-user LaunchAgents) |
 | `src/main/tray/` | The menu bar item: its menu (`tray-menu.ts`), Template icon and Electron glue |
+| `src/main/updater/` | `UpdateService`, the GitHub release feed, the schema guard, the signed updater, build info |
+| `src/main/settings.ts` | App settings (`settings.json`): theme, update channel |
 | `src/preload/` | Exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else |
 | `src/renderer/` | React 19: canvas, HUD, `<ChatSurface />`, TanStack Query (server data), Zustand (HUD state) |
 | `src/shared/` | Wire types (type-only from `web/lib/api.ts`), frame parsing, IPC validators, profile views and validators, protocol levels, refs |
@@ -114,13 +164,18 @@ npm run lint -w desktop && npm run typecheck -w desktop && npm test -w desktop
 npm -w desktop run build
 cd desktop && npx playwright install chromium && npm run test:browser   # browser lab
 xvfb-run -a npm -w desktop run test:electron   # needs target/debug/axe (or AXE_BIN), openssl and certutil (NSS); drop xvfb-run with a display
+# updates.spec.ts alone needs no axe: npx electron-vite build && xvfb-run -a npx playwright test --config playwright.electron.config.ts tests/electron/updates.spec.ts
 cargo build --release --locked -p axe-os && npm -w desktop run dist:mac   # on an Apple Silicon Mac: dist/Axe-Desktop-<version>-arm64.dmg and -arm64-mac.zip
 ```
 
 `npm test` runs the model-based suites (`*.mbt.test.ts[x]`, `@axe-os/ui/testing`:
 `AXE_MBT_CASES`, `AXE_MBT_SEED`, `AXE_MBT_PATH`, `AXE_MBT_REPLAY`,
 `AXE_MBT_REPORT`) and the real-seam tests (IPC, drafts, `profiles.json`,
-security, layer boundaries). The `CliInstaller` suite runs on a real
+security, layer boundaries). `UpdateService`'s suite
+(`updater/update-service.mbt.test.ts`) runs it with the real feed over a
+fake GitHub (`src/test/fake-github.ts`: rate limits, errors, bad feeds),
+in unsigned and signed builds, switching channels, against a migrating
+local schema. The `CliInstaller` suite runs on a real
 temporary filesystem (real symlinks, a `chmod 0555` `/usr/local/bin`, the
 administrator script under `/bin/sh`). `test:electron` runs the app against a real
 `axe mono`: from the environment (`app.spec.ts`), and through the First-Run

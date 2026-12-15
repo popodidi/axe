@@ -6,6 +6,10 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 # - axe-<tag>-linux-x86_64.tar.gz: the image's `axe` binary (dashboard embedded)
 # - axe-<tag>-macos-aarch64.tar.gz: a macOS arm64 `axe` (dashboard embedded),
 #   built by the `macos` job (build-macos.yml) on a GitHub-hosted runner
+# - Axe Desktop on the beta update channel (job desktop, build-desktop.yml,
+#   around the macos job's `axe-macos-aarch64`): Axe-Desktop-<version>-arm64.dmg,
+#   Axe-Desktop-<version>-arm64-mac.zip (+ .blockmap) and beta-mac.yml, the feed
+#   Axe Desktop's UpdateService reads (desktop/src/main/updater/)
 # - axe-skills-<tag>.tar.gz: skills/axe
 # - install.sh, the one-line installer (releases/latest/download/install.sh)
 # - a .sha256 file per asset and SHA256SUMS
@@ -58,8 +62,35 @@ jobs:
       # run keeps the sha-<commit> default.
       artifact: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
 
+  # Axe Desktop for the beta channel, around the macos job's binary: the
+  # version is the tag's (a dry run: the crate's), the feed this release.
+  desktop-version:
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: v
+        run: |
+          set -euo pipefail
+          crate=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/axe/Cargo.toml", "rb"))["package"]["version"])')
+          echo "version=$crate" >> "$GITHUB_OUTPUT"
+
+  desktop:
+    needs: [desktop-version, macos]
+    uses: ./.github/workflows/build-desktop.yml
+    with:
+      channel: beta
+      version: ${{ needs.desktop-version.outputs.version }}
+      tag: v${{ needs.desktop-version.outputs.version }}
+    secrets: inherit
+
   release:
-    needs: [gate, macos]
+    needs: [gate, macos, desktop]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -141,6 +172,10 @@ jobs:
         with:
           name: axe-macos-aarch64
           path: ${{ runner.temp }}/macos
+      - uses: actions/download-artifact@v4
+        with:
+          name: axe-desktop-beta
+          path: ${{ runner.temp }}/desktop
       - name: Package assets
         run: |
           set -euo pipefail
@@ -164,9 +199,12 @@ jobs:
           tar --sort=name --owner=0 --group=0 --numeric-owner -czf "$dist/$mac" -C "$stage/macos" axe LICENSE-MIT LICENSE-APACHE README.md
           tar --sort=name --owner=0 --group=0 --numeric-owner -czf "$dist/$skills" -C skills axe
           install -m 755 install.sh "$dist/install.sh"
+          # Axe Desktop (job desktop), built for this version.
+          desktop=(Axe-Desktop-"$VERSION"-arm64.dmg Axe-Desktop-"$VERSION"-arm64-mac.zip Axe-Desktop-"$VERSION"-arm64-mac.zip.blockmap beta-mac.yml)
+          for f in "${desktop[@]}"; do cp "$RUNNER_TEMP/desktop/$f" "$dist/$f"; done
           cd "$dist"
           for f in "$bin" "$mac" "$skills" install.sh; do sha256sum "$f" > "$f.sha256"; done
-          sha256sum "$bin" "$mac" "$skills" install.sh > SHA256SUMS
+          sha256sum "$bin" "$mac" "$skills" install.sh "${desktop[@]}" > SHA256SUMS
           sha256sum -c SHA256SUMS
           {
             cat "$RUNNER_TEMP/whats-new.md"
@@ -177,6 +215,10 @@ jobs:
             echo '```'
             echo "$IMAGE:$TAG@$IMAGE_DIGEST"
             echo '```'
+            echo
+            echo "## Axe Desktop"
+            echo
+            echo "macOS on Apple Silicon: open \`Axe-Desktop-$VERSION-arm64.dmg\` and drag Axe Desktop into Applications. It checks this repository's releases for updates (the beta channel; Settings → Updates)."
             echo
             echo "## Assets (sha256)"
             echo
