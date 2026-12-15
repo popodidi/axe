@@ -67,6 +67,9 @@ export type AxeApi = {
   updateProfile(id: string, patch: ProfilePatch): Promise<Result<ProfileView>>;
   deleteProfile(id: string): Promise<Result<null>>;
   switchProfile(id: string): Promise<Result<Activation>>;
+  /** Restarts the active profile's local daemons (asking first when its
+   * node has active runs): the core-update banner's "Restart now". */
+  restartDaemons(): Promise<Result<Activation>>;
   /** A connection test against a typed URL and key, or a saved profile's (its key stays in Main). */
   testConnection(t: { url?: string; apiKey?: string; profileId?: string }): Promise<Result<ProbeResult>>;
   /** Whether an axe server already answers on a loopback address. */
@@ -112,6 +115,7 @@ export const CH = {
   updateProfile: "axe:update-profile",
   deleteProfile: "axe:delete-profile",
   switchProfile: "axe:switch-profile",
+  restartDaemons: "axe:restart-daemons",
   testConnection: "axe:test-connection",
   detectLocalServer: "axe:detect-local-server",
   setAppSettings: "axe:set-app-settings",

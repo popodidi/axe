@@ -173,7 +173,7 @@ describe("Settings", () => {
     const dialog = await openSettings(user);
     expect(within(dialog).getByText("/profiles/this-mac/server")).toBeTruthy();
     expect(within(dialog).getByText("Running (started outside Desktop, which never stops it)")).toBeTruthy();
-    expect(within(dialog).getByText("Not run by Desktop yet: start it with axe node")).toBeTruthy();
+    expect(within(dialog).getByText("Not run by Desktop: start it with axe node")).toBeTruthy();
     await user.click(within(dialog).getAllByRole("button", { name: "Reveal" })[0]!);
     expect(api.calls.find((c) => c.method === "revealDir")?.args).toEqual(["this-mac", "server"]);
     await user.click(within(dialog).getByRole("radio", { name: "Light" }));
@@ -223,5 +223,19 @@ describe("Recovery", () => {
     await eventually(() => expect(screen.queryByTestId("hud")).toBeNull());
     await user.click(within(await screen.findByTestId("activation")).getByRole("button", { name: "Home Lab" }));
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+  });
+
+  it("a core update waits for the local node's runs, or restarts now", async () => {
+    const api = twoProfiles();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    act(() => api.setProfiles({ activation: { activeId: "this-mac", phase: "ready", server: "running", node: "running", runs: 2, core: { runs: 2 } } }));
+    const banner = await screen.findByTestId("core-update");
+    expect(banner.textContent).toContain("Core update ready — will restart when 2 active runs finish");
+    act(() => api.setProfiles({ activation: { activeId: "this-mac", phase: "ready", server: "running", node: "running", runs: 1, core: { runs: 1 } } }));
+    await eventually(() => expect(screen.getByTestId("core-update").textContent).toContain("when 1 active run finishes"));
+    await user.click(within(screen.getByTestId("core-update")).getByRole("button", { name: "Restart now" }));
+    expect(api.calls.filter((c) => c.method === "restartDaemons")).toHaveLength(1);
+    await eventually(() => expect(screen.queryByTestId("core-update")).toBeNull());
   });
 });

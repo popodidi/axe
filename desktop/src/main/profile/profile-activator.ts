@@ -15,12 +15,26 @@
  * left running and the client stays disconnected); a node that fails to
  * start is reported and the profile stays usable without it.
  *
+ * Drain-aware (§3.6 step 1): before anything stops a local node that has
+ * active runs, the user chooses Drain (its runs finish first), Force or
+ * Cancel (nothing changes). A drain that does not end in time cancels the
+ * switch like any node that will not stop.
+ *
+ * Besides switching: `reload` restarts the active profile's daemons,
+ * `stopDaemons` stops them and keeps the profile active (the client then
+ * shows its server offline), and `quitAndStop` stops them and quits.
+ * `refresh` reads how the parts stand (a crashed daemon, the node's
+ * active runs) without changing anything, and finds daemons running an
+ * older `axe` than the bundled one after a Desktop upgrade: idle, they are
+ * restarted at once; with runs, the restart waits (`core.runs`) until they
+ * finish, or until the user restarts now.
+ *
  * Keys are decrypted here, in Main, only to hand to the client's
  * `Authorization` header and the node's start; states and errors carry no
  * key.
  */
 import type { Activation, PartStatus, SwitchStep } from "../../shared/profiles";
-import type { ClientPart, NodePart, Pointers, ServerPart } from "./parts";
+import type { ClientPart, NodePart, Pointers, ServerPart, StopHow } from "./parts";
 import { serverUrlOf, type Profile, type ProfileStore } from "./profile-store";
 
 export type ActivatorDeps = {
@@ -33,9 +47,20 @@ export type ActivatorDeps = {
   beforeSwitch?: () => void;
   /** Each step as it starts, for tests and the trace. */
   onStep?: (step: SwitchStep, profile: string | null) => void;
+  /** Asks what to do with a local node's active runs before it stops
+   * (absent: drain). */
+  confirmDrain?: (q: DrainQuestion) => Promise<StopHow | "cancel">;
 };
 
-type Job = { kind: "activate"; id: string } | { kind: "deactivate" } | { kind: "reload"; id: string };
+/** What stopping the node is for, so the question can name it. */
+export type DrainAction = "switch" | "restart" | "stop" | "quit";
+export type DrainQuestion = { profile: string; runs: number; action: DrainAction };
+
+type Job = ({ kind: "activate"; id: string } | { kind: "deactivate" } | { kind: "reload"; id: string } | { kind: "stop" }) & {
+  /** Already decided (no question): how a node with runs stops. */
+  how?: StopHow;
+  action?: DrainAction;
+};
 type Pending = { job: Job; waiters: ((a: Activation) => void)[] };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -49,6 +74,8 @@ export class ProfileActivator {
   private pending: Pending | null = null;
   private listeners = new Set<(a: Activation) => void>();
   private closed = false;
+  /** Bumped by every job: a `refresh` that overlapped one is dropped. */
+  private gen = 0;
 
   constructor(private readonly d: ActivatorDeps) {
     this.state = { activeId: d.store.activeId, phase: "idle", server: "off", node: "off" };
@@ -72,9 +99,31 @@ export class ProfileActivator {
 
   /** Runs the sequence again for the active profile after its settings
    * changed (a new key, URL or node toggle). */
-  reload() {
+  reload(how?: StopHow) {
     const id = this.state.activeId;
-    return id ? this.enqueue({ kind: "reload", id }) : Promise.resolve(this.state);
+    return id ? this.enqueue({ kind: "reload", id, how, action: "restart" }) : Promise.resolve(this.state);
+  }
+
+  /** Stops the active profile's local daemons; the profile stays active. */
+  stopDaemons() {
+    return this.enqueue({ kind: "stop", action: "stop" });
+  }
+
+  /** Stops the local daemons (draining a node's runs unless the user
+   * forces or cancels), then quits. True when it quit: false leaves
+   * Desktop running (cancelled, or a daemon would not stop). */
+  async quitAndStop() {
+    await this.enqueue({ kind: "stop", action: "quit" });
+    await this.whenIdle();
+    const r = this.runningIds;
+    if (this.closed || r.node || r.server) return false;
+    this.quit();
+    return true;
+  }
+
+  /** Whether the active profile has a daemon Desktop started. */
+  get hasDaemons() {
+    return !!(this.running.server || this.running.node);
   }
 
   /** No active profile: disconnect and stop its daemons (deleting the
@@ -141,19 +190,33 @@ export class ProfileActivator {
   }
 
   private async run(job: Job) {
-    const target = job.kind === "deactivate" ? null : this.d.store.get(job.id);
-    if (job.kind !== "deactivate" && !target) {
-      this.set({ phase: this.state.activeId ? this.state.phase : "idle", error: `no profile ${job.id}` });
+    this.gen++;
+    const id = job.kind === "stop" ? this.state.activeId : job.kind === "deactivate" ? null : job.id;
+    const target = id === null ? null : this.d.store.get(id);
+    if (id !== null && !target) {
+      this.set({ phase: this.state.activeId ? this.state.phase : "idle", error: `no profile ${id}` });
       return;
     }
-    this.set({ phase: "switching", target: target?.id, error: undefined });
+    // Step 1: a node with active runs stops only as the user says.
+    let how: StopHow = job.how ?? "drain";
+    const node = this.running.node;
+    if (node && !job.how) {
+      const runs = await this.d.node.activeRuns(node);
+      if (runs > 0 && this.d.confirmDrain) {
+        const answer = await this.d.confirmDrain({ profile: node.name, runs, action: job.action ?? "switch" });
+        if (answer === "cancel") return;
+        how = answer;
+      }
+    }
+    if (job.kind === "stop") return this.stopAll(how, job.action === "quit");
+    this.set({ phase: "switching", target: target?.id, error: undefined, core: undefined, runs: undefined });
     this.d.beforeSwitch?.();
 
     // 1-3: tear down whatever runs now, client first.
     this.step("disconnect_client", target?.id ?? null);
     this.d.client.disconnect();
     this.step("stop_node", target?.id ?? null);
-    let stopped = await this.stopNode();
+    let stopped = await this.stopNode(how);
     if (stopped) {
       this.step("stop_server", target?.id ?? null);
       stopped = await this.stopServer();
@@ -186,6 +249,12 @@ export class ProfileActivator {
       server = await this.d.server.start(target);
     } catch (e) {
       await this.stopServer();
+      // Nothing of the target stays up: also a node Desktop left running
+      // for it before a relaunch.
+      if (target.node.enabled) {
+        this.running.node = target;
+        await this.stopNode("force");
+      }
       return this.set({ phase: "failed", step: undefined, target: undefined, server: "failed", error: `Server: ${message(e)}` });
     }
     this.set({ server });
@@ -209,12 +278,64 @@ export class ProfileActivator {
     this.set({ phase: "ready", step: undefined, target: undefined, error: nodeError });
   }
 
+  /** Stop Local Daemons: the profile stays active, its client reconnects
+   * (to a stopped local server it shows offline). */
+  private async stopAll(how: StopHow, quit: boolean) {
+    const cur = this.state.activeId ? this.d.store.get(this.state.activeId) : undefined;
+    this.set({ phase: "switching", target: cur?.id, error: undefined });
+    this.step("disconnect_client", cur?.id ?? null);
+    this.d.client.disconnect();
+    this.step("stop_node", cur?.id ?? null);
+    let stopped = await this.stopNode(how);
+    if (stopped) {
+      this.step("stop_server", cur?.id ?? null);
+      stopped = await this.stopServer();
+    }
+    const error = stopped ? undefined : this.state.error;
+    const parts: Partial<Activation> = {};
+    // A server Desktop ran is stopped now; a remote or external one is not.
+    if (!this.running.server && (this.state.server === "running" || this.state.server === "failed")) parts.server = "stopped";
+    if (!this.running.node && cur?.node.enabled) parts.node = "stopped";
+    // Quitting once stopped: no reconnect.
+    if (cur && !this.closed && !(quit && stopped)) {
+      this.step("connect_client", cur.id);
+      await this.d.client.connect({ serverUrl: serverUrlOf(cur), bearerToken: this.d.store.secret(cur.server.tokenRef) });
+    }
+    this.set({ ...parts, phase: stopped ? (cur ? "ready" : "idle") : "failed", step: undefined, target: undefined, error, core: undefined, runs: undefined });
+  }
+
+  /** How the active profile's parts stand now, its node's active runs,
+   * and whether a Desktop upgrade left its daemons on an older `axe`
+   * (restarted at once when idle; else when the runs finish). Changes
+   * nothing unless that restart is due. */
+  async refresh() {
+    const id = this.state.activeId;
+    if (this.busy || this.closed || !id || this.state.phase !== "ready") return;
+    const gen = this.gen;
+    const { server: s, node: n } = this.running;
+    const p = this.d.store.get(id);
+    if (!p) return;
+    const server = s?.id === id ? await this.d.server.status(s) : this.state.server;
+    const node = n?.id === id ? await this.d.node.status(n) : this.state.node;
+    const runs = n?.id === id ? await this.d.node.activeRuns(n) : 0;
+    const stale = (s?.id === id && (await this.d.server.stale(s))) || (n?.id === id && (await this.d.node.stale(n)));
+    if (gen !== this.gen || this.busy || this.closed) return;
+    const core = stale && runs > 0 ? { runs } : undefined;
+    const patch: Partial<Activation> = {};
+    if (server !== this.state.server) patch.server = server;
+    if (node !== this.state.node) patch.node = node;
+    if ((runs || undefined) !== this.state.runs) patch.runs = runs || undefined;
+    if (core?.runs !== this.state.core?.runs) patch.core = core;
+    if (Object.keys(patch).length) this.set(patch);
+    if (stale && runs === 0) await this.enqueue({ kind: "reload", id, how: "drain", action: "restart" });
+  }
+
   /** Stops the running node; false (and still tracked) if it would not. */
-  private async stopNode() {
+  private async stopNode(how: StopHow = "drain") {
     const p = this.running.node;
     if (!p) return true;
     try {
-      await this.d.node.stop(p);
+      await this.d.node.stop(p, how);
       this.running.node = null;
       return true;
     } catch (e) {

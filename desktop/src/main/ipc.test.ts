@@ -124,8 +124,13 @@ describe("IPC boundary: profiles", () => {
     const connects: { serverUrl: string; bearerToken?: string }[] = [];
     const activator = new ProfileActivator({
       store,
-      server: { start: async (p) => (p.server.mode === "remote" ? "remote" : "external"), stop: async () => {} },
-      node: { start: async () => "unmanaged", stop: async () => {} },
+      server: {
+        start: async (p) => (p.server.mode === "remote" ? "remote" : "external"),
+        stop: async () => {},
+        status: async (p) => (p.server.mode === "remote" ? "remote" : "external"),
+        stale: async () => false,
+      },
+      node: { start: async () => "unmanaged", stop: async () => {}, status: async () => "unmanaged", stale: async () => false, activeRuns: async () => 0 },
       client: { disconnect: () => {}, connect: async (c) => void connects.push(c) },
       pointers: () => {},
     });

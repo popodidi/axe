@@ -373,6 +373,13 @@ export class MockApi implements AxeApi {
       return { ok: true as const, value: this.profiles.activation };
     });
   }
+  restartDaemons() {
+    return this.reply("restartDaemons", [], () => {
+      const id = this.profiles.activation.activeId;
+      if (id) this.activate(id);
+      return { ok: true as const, value: this.profiles.activation };
+    });
+  }
   testConnection(t: { url?: string; apiKey?: string; profileId?: string }) {
     if (t.apiKey) this.keysSent.push(t.apiKey);
     return this.reply("testConnection", [t.url, t.profileId], () => ({ ok: true as const, value: { ...this.probe } }));

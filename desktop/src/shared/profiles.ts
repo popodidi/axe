@@ -47,7 +47,8 @@ export type SwitchStep = (typeof SWITCH_STEPS)[number];
 
 /** A part's process, as Desktop knows it. `external`: a local server
  * Desktop did not start (attached, never stopped). `unmanaged`: Desktop
- * does not run that daemon itself yet. */
+ * does not run that daemon itself (no bundled `axe`, or no supervisor on
+ * this platform). */
 export type PartStatus = "off" | "remote" | "external" | "running" | "stopped" | "unmanaged" | "failed";
 
 export type Activation = {
@@ -61,6 +62,11 @@ export type Activation = {
   node: PartStatus;
   /** Plain-language detail for a failed part or switch. */
   error?: string;
+  /** Task and bot runs the local node has in flight (absent: none). */
+  runs?: number;
+  /** A Desktop upgrade left the local daemons on an older `axe`: they
+   * restart once these runs finish (or when the user restarts now). */
+  core?: { runs: number };
 };
 
 export type ProfilesState = {

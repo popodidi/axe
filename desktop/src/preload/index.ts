@@ -38,6 +38,7 @@ const api: AxeApi = {
   updateProfile: (id, patch) => ipcRenderer.invoke(CH.updateProfile, id, patch),
   deleteProfile: (id) => ipcRenderer.invoke(CH.deleteProfile, id),
   switchProfile: (id) => ipcRenderer.invoke(CH.switchProfile, id),
+  restartDaemons: () => ipcRenderer.invoke(CH.restartDaemons),
   testConnection: (t) => ipcRenderer.invoke(CH.testConnection, t),
   detectLocalServer: (listen) => ipcRenderer.invoke(CH.detectLocalServer, listen),
   setAppSettings: (patch) => ipcRenderer.invoke(CH.setAppSettings, patch),

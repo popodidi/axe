@@ -189,6 +189,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       return ok(await P.activator.switchTo(pid));
     }),
   );
+  handle(CH.restartDaemons, guard(async () => ok(await P.activator.reload())));
   handle(
     CH.testConnection,
     guard(async (t: unknown) => {

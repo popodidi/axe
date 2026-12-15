@@ -2,13 +2,19 @@
  * Main: one sandboxed window over the canvas, the profiles (ProfileStore,
  * ProfileActivator: one active at a time), the `ClientBridge` to the active
  * profile's server, the draft store, the IPC boundary and the `axe-blob:`
- * protocol that streams blobs with the token attached, and the
- * `CliInstaller` for the bundled `axe` (`Contents/Resources/bin/axe`).
+ * protocol that streams blobs with the token attached, the `CliInstaller`
+ * for the bundled `axe` (`Contents/Resources/bin/axe`), the local daemons
+ * (`ServerController`, `NodeController` over the launchctl
+ * `DaemonSupervisor` on macOS) and the menu bar item.
+ *
+ * Closing the window hides it (the menu bar item stays); Quit Desktop
+ * (⌘Q) leaves the local daemons running; Quit Desktop & Stop Local
+ * Daemons drains and stops them first.
  */
-import { appendFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { BrowserWindow, app, clipboard, ipcMain, net, protocol, safeStorage, session, shell } from "electron";
+import { BrowserWindow, app, clipboard, dialog, ipcMain, net, protocol, safeStorage, session, shell } from "electron";
 import WebSocket from "ws";
 import { BLOB_SCHEME, CH } from "../shared/ipc";
 import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
@@ -17,13 +23,19 @@ import { probeServer } from "./client/probe";
 import { envProfile } from "./config";
 import { DraftStore } from "./drafts";
 import { profilesState, registerIpc } from "./ipc";
-import { UnmanagedNodeController } from "./node/node-controller";
+import { NodeController } from "./node/node-controller";
+import type { StopHow } from "./profile/parts";
 import { filePointers } from "./profile/pointers";
-import { ProfileActivator } from "./profile/profile-activator";
+import { ProfileActivator, type DrainAction, type DrainQuestion } from "./profile/profile-activator";
 import { ProfileStore } from "./profile/profile-store";
 import { memoryBox, safeStorageBox } from "./profile/secrets";
 import { WEB_PREFERENCES, csp, isAppUrl } from "./security";
-import { AttachServerController, healthy } from "./server/server-controller";
+import { ServerController, healthy } from "./server/server-controller";
+import { coreVersion, type BaseEnv } from "./supervisor/daemon-files";
+import type { DaemonSupervisor } from "./supervisor/daemon-supervisor";
+import { LaunchctlSupervisor } from "./supervisor/launchctl-supervisor";
+import { AppTray } from "./tray/app-tray";
+import type { CliStatus } from "../shared/cli";
 
 protocol.registerSchemesAsPrivileged([
   { scheme: BLOB_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -48,6 +60,46 @@ const trace = traceFile ? (channel: string, v: unknown) => appendFileSync(traceF
 let drafts: DraftStore;
 let activator: ProfileActivator;
 let win: BrowserWindow | null = null;
+let tray: AppTray | null = null;
+/** Set once Desktop is really quitting: closing the window then closes it. */
+let quitting = false;
+
+const DRAIN_BUTTONS: Record<DrainAction, [string, string]> = {
+  switch: ["Drain & Switch", "Force Switch"],
+  restart: ["Drain & Restart", "Force Restart"],
+  stop: ["Drain & Stop", "Force Stop"],
+  quit: ["Drain & Quit", "Force Quit"],
+};
+
+/** The Drain / Force / Cancel question (axe-desktop-app.md §3.6 step 1). */
+async function confirmDrain(q: DrainQuestion): Promise<StopHow | "cancel"> {
+  if (hooks?.drainAnswer) return hooks.drainAnswer;
+  const runs = `${q.runs} active run${q.runs === 1 ? "" : "s"}`;
+  const [drain, force] = DRAIN_BUTTONS[q.action];
+  const opts = {
+    type: "question" as const,
+    message: `Profile “${q.profile}” has ${runs} on its local node`,
+    detail: "Drain lets them finish first (the node takes no new work meanwhile). Force stops them now.",
+    buttons: [drain, force, "Cancel"],
+    defaultId: 0,
+    cancelId: 2,
+  };
+  const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+  return response === 0 ? "drain" : response === 1 ? "force" : "cancel";
+}
+
+/** The macOS end-to-end check's handle on Main (`AXE_DESKTOP_TEST_HOOKS=1`). */
+type Hooks = { drainAnswer?: StopHow | "cancel"; tray?: AppTray | null; activator?: ProfileActivator };
+const hooks: Hooks | null = process.env.AXE_DESKTOP_TEST_HOOKS === "1" ? {} : null;
+if (hooks) (globalThis as { __axeDesktop?: Hooks }).__axeDesktop = hooks;
+
+function showWindow() {
+  if (!win) createWindow();
+  else {
+    win.show();
+    win.focus();
+  }
+}
 
 const send = (channel: string, v: unknown) => {
   trace?.(channel, v);
@@ -74,6 +126,13 @@ function createWindow() {
   win.once("ready-to-show", () => win?.show());
   if (devServer) void win.loadURL(devServer);
   else void win.loadFile(rendererFile);
+  // On macOS closing the window hides it: the menu bar item stays.
+  win.on("close", (e) => {
+    if (process.platform === "darwin" && !quitting) {
+      e.preventDefault();
+      win?.hide();
+    }
+  });
   win.on("closed", () => (win = null));
 }
 
@@ -90,15 +149,43 @@ app.whenReady().then(() => {
     ? new ProfileStore({ file: null, root: join(userData, "profiles"), box: memoryBox() })
     : new ProfileStore({ file: join(userData, "profiles.json"), root: join(userData, "profiles"), box: safeStorageBox(safeStorage) });
   if (env) store.setActive(store.create(env).id);
+  // The packaged app's own axe (electron-builder.yml extraResources);
+  // a development run may name one with AXE_DESKTOP_BUNDLED_AXE.
+  const bundled = app.isPackaged ? join(process.resourcesPath, "bin", "axe") : process.env.AXE_DESKTOP_BUNDLED_AXE || null;
+  const axe = bundled && existsSync(bundled) ? bundled : null;
+  // Local daemons run under launchd on macOS (v1); elsewhere, and with
+  // AXE_DESKTOP_SUPERVISOR=none, a local profile only attaches.
+  const supervisor: DaemonSupervisor | null =
+    process.platform === "darwin" && axe && process.env.AXE_DESKTOP_SUPERVISOR !== "none"
+      ? new LaunchctlSupervisor({ uid: process.getuid!(), agentsDir: join(homedir(), "Library", "LaunchAgents") })
+      : null;
+  let core: Promise<string> | null = null;
+  const coreOf = () => (core ??= axe ? coreVersion(axe) : Promise.resolve("unknown"));
+  let daemonEnv: Promise<BaseEnv> | null = null;
+  // The login shell's PATH (an app started from the Finder has only the
+  // system's), with the bundled axe first: what the node's runs call.
+  const envOf = () =>
+    (daemonEnv ??= loginShellPath().then((dirs) => ({ HOME: homedir(), PATH: [...(axe ? [dirname(axe)] : []), ...dirs.filter((d) => d !== (axe && dirname(axe)))].join(delimiter) })));
+  const servers = new ServerController({ fetch: fetcher, supervisor, axe, core: coreOf, env: envOf });
+  const nodes = new NodeController({ supervisor, axe, core: coreOf, env: envOf });
   activator = new ProfileActivator({
     store,
-    server: new AttachServerController(fetcher),
-    node: new UnmanagedNodeController(),
+    server: servers,
+    node: nodes,
     client: { disconnect: () => bridge.stop(), connect: (cfg) => bridge.configure(cfg) },
     pointers: env ? () => {} : filePointers(join(userData, "active")),
     beforeSwitch: () => drafts.flush(),
+    confirmDrain,
   });
-  const notify = () => send(CH.profiles, profilesState(store, activator));
+  if (hooks) hooks.activator = activator;
+  let cli: CliStatus | null = null;
+  const updateTray = () => {
+    tray?.update({ profiles: store.views(), activation: activator.state, conn: bridge.state, cli, channel: store.app.updateChannel, home: homedir() });
+  };
+  const notify = () => {
+    send(CH.profiles, profilesState(store, activator));
+    updateTray();
+  };
   activator.onChange(notify);
   session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
     cb({ responseHeaders: { ...details.responseHeaders, "Content-Security-Policy": [csp(devServer)] } });
@@ -116,9 +203,6 @@ app.whenReady().then(() => {
       return new Response("unreachable", { status: 502 });
     }
   });
-  // The packaged app's own axe (electron-builder.yml extraResources);
-  // a development run may name one with AXE_DESKTOP_BUNDLED_AXE.
-  const bundled = app.isPackaged ? join(process.resourcesPath, "bin", "axe") : process.env.AXE_DESKTOP_BUNDLED_AXE || null;
   const installer = new CliInstaller({
     bundled,
     home: homedir(),
@@ -143,17 +227,64 @@ app.whenReady().then(() => {
     openExternal: (url) => shell.openExternal(url),
     trace,
   });
-  bridge.onState((s) => send(CH.state, s));
-  bridge.onEvent((e) => send(CH.event, e));
-  createWindow();
-  if (store.activeId) void activator.switchTo(store.activeId);
-  app.on("activate", () => {
-    if (!win) createWindow();
+  bridge.onState((s) => {
+    send(CH.state, s);
+    updateTray();
   });
+  bridge.onEvent((e) => send(CH.event, e));
+
+  // The menu bar item (macOS; AXE_DESKTOP_TRAY=1 elsewhere).
+  if (process.platform === "darwin" || process.env.AXE_DESKTOP_TRAY === "1") {
+    const logsOf = (part: "server" | "node") => {
+      const p = store.activeId ? store.get(store.activeId) : undefined;
+      const dir = part === "server" ? (p?.server.mode === "local" ? p.server.dir : undefined) : p?.node.dir;
+      if (!dir) return;
+      const file = join(dir, "log", `${part}.log`);
+      void shell.openPath(existsSync(file) ? file : join(dir, "log"));
+    };
+    tray = new AppTray({
+      open: showWindow,
+      openPortal: () => {
+        if (bridge.serverUrl) void shell.openExternal(`${bridge.serverUrl}/`);
+      },
+      switchTo: (id) => void activator.switchTo(id),
+      restart: () => void activator.reload(),
+      stop: () => void activator.stopDaemons(),
+      logs: logsOf,
+      // GitHub Releases until the update service (PR 5) checks the channel.
+      checkUpdates: () => void shell.openExternal("https://github.com/popodidi/axe/releases"),
+      quit: () => app.quit(),
+      quitAndStop: () =>
+        void activator.quitAndStop().then((done) => {
+          if (done) app.quit();
+        }),
+    });
+    if (hooks) hooks.tray = tray;
+    const readCli = () =>
+      void installer
+        .inspect()
+        .then((s) => {
+          cli = s;
+          updateTray();
+        })
+        .catch(() => {});
+    readCli();
+    setInterval(readCli, 5 * 60_000).unref();
+    updateTray();
+  }
+  // How the daemons stand (a crash, the node's runs, a pending core
+  // restart after an upgrade), for the menu bar and Settings.
+  setInterval(() => void activator.refresh(), 5000).unref();
+
+  createWindow();
+  if (store.activeId) void activator.switchTo(store.activeId).then(() => activator.refresh());
+  app.on("activate", showWindow);
 });
 
 app.on("before-quit", () => {
+  quitting = true;
   drafts?.flush();
+  // The active profile's daemons keep running (§3.5).
   if (activator) activator.quit();
   else bridge.stop();
 });

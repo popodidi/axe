@@ -20,9 +20,43 @@ views (`hasKey`), never a key.
 switch as one serialized sequence: disconnect client, stop node, stop server,
 swap `<userData>/active/{server,node}.toml`, start server, start node,
 connect client. An inactive profile has no running daemon and no socket.
-Until Desktop supervises its own daemons (PR 4), a local profile attaches to
-an `axe server`/`axe mono` already on its listen address (never stopping it)
-and a local node is reported as not run by Desktop.
+
+## Local daemons and the menu bar
+
+On macOS a local server and a local node run as per-user LaunchAgents,
+`~/Library/LaunchAgents/io.axe-os.{server,node}.plist`, loaded with
+`launchctl bootstrap gui/<uid>` (`src/main/supervisor/`, behind the
+`DaemonSupervisor` interface so `SMAppService` can replace it later); inspect
+one with `launchctl print gui/$(id -u)/io.axe-os.server`. Each runs the
+bundled `axe` from its profile's directory
+(`<userData>/profiles/<id>/server/`: `config.toml`, `axe.db`, `blobs/`,
+`log/server.log`; `node/`: `config.toml`, `token` (0600), `runtimes/`,
+`cli/`, `worktrees/`, `log/node.log`); Desktop writes each `config.toml` once
+and then leaves it to the user. launchd restarts a crashed daemon (at most
+every 10 s) and keeps both running after Desktop quits.
+
+- `ServerController` (`src/main/server/`): before starting, an `axe`
+  already answering `/healthz` on the listen address is attached as
+  External and never stopped or restarted; its own daemon left running by a
+  previous Desktop is adopted.
+- `NodeController` (`src/main/node/`): the node works for the profile's
+  server, local or remote (`AXE_SERVER`, the node key in `token`). Its
+  active runs come from the node's journal. When something would stop a
+  node with active runs (a profile switch, Restart, Stop, Quit & Stop), a
+  dialog asks: Drain (SIGUSR1: the runs finish first), Force, or Cancel.
+- After a Desktop upgrade, daemons on the older `axe` restart at once when
+  idle; with active runs a banner waits for them ("Restart now" to go
+  sooner).
+- The menu bar item (`src/main/tray/`, a Template icon) shows the active
+  profile, Server, Local Node and CLI, and has Switch Profile…, Restart /
+  Stop Local Daemons, View Logs, Check for Updates, Quit Desktop (⌘Q: the
+  daemons keep running) and Quit Desktop & Stop Local Daemons. Closing the
+  window hides it.
+
+Elsewhere (Linux development, CI) and with `AXE_DESKTOP_SUPERVISOR=none`, or
+without a bundled `axe`, a local profile only attaches to an `axe
+server`/`axe mono` already on its listen address and a local node is
+reported as not run by Desktop.
 
 With no profile saved, the window opens on the First-Run picker (This Mac,
 or Remote Server with an optional local node). The pill at the top right
@@ -64,7 +98,9 @@ bundled binary (`crates/axe/src/upgrade.rs` `desktop_managed`).
 | `src/main/client/` | `ClientBridge`: HTTP, the single chat WebSocket, the protocol handshake; `probe.ts`, the one-shot connection test. Imports nothing from `main/server`, `main/node` or `main/supervisor` |
 | `src/main/profile/` | `ProfileStore` (`profiles.json`, keys via `safeStorage`), `ProfileActivator` (one active profile), the part seams (`parts.ts`) and the active pointers |
 | `src/main/cli/` | `CliInstaller` (the `axe` link in PATH, manual CLI coexistence, stale repair, the administrator step) and the shell env |
-| `src/main/server/`, `src/main/node/` | The local server and node parts (attach-only until PR 4). Neither imports the other or the client |
+| `src/main/server/`, `src/main/node/` | `ServerController`, `NodeController`: the local daemons of the active profile. Neither imports the other or the client |
+| `src/main/supervisor/` | `DaemonSupervisor` and `LaunchctlSupervisor` (per-user LaunchAgents) |
+| `src/main/tray/` | The menu bar item: its menu (`tray-menu.ts`), Template icon and Electron glue |
 | `src/preload/` | Exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else |
 | `src/renderer/` | React 19: canvas, HUD, `<ChatSurface />`, TanStack Query (server data), Zustand (HUD state) |
 | `src/shared/` | Wire types (type-only from `web/lib/api.ts`), frame parsing, IPC validators, profile views and validators, protocol levels, refs |

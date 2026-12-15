@@ -2,7 +2,8 @@
  * The active profile's own trouble, above the HUD: a switch that failed
  * (its server would not start, or the old one would not stop), a local
  * node that failed beside a working server, or no active profile at all
- * (the active one was deleted). One calm line and its recovery action.
+ * (the active one was deleted), or a core update waiting for the local
+ * node's runs to finish. One calm line and its recovery action.
  */
 import type { ProfilesState } from "../../shared/profiles";
 import { useAxe } from "../api";
@@ -20,6 +21,19 @@ export function ActivationBanner({ state, onSettings }: { state: ProfilesState; 
             {p.name}
           </button>
         ))}
+      </div>
+    );
+  }
+  if (a.core && a.phase === "ready" && !a.error) {
+    const n = a.core.runs;
+    return (
+      <div className={styles.banner} role="status" data-testid="core-update">
+        <span>
+          Core update ready — will restart when {n} active run{n === 1 ? " finishes" : "s finish"}
+        </span>
+        <button type="button" className={styles.action} onClick={() => void api.restartDaemons()}>
+          Restart now
+        </button>
       </div>
     );
   }

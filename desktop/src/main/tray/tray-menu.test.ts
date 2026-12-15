@@ -1,0 +1,183 @@
+/**
+ * The menu bar item's menu and icon (axe-desktop-app.md §4.4): the header
+ * and the three-part summary for each kind of profile, the daemon items
+ * only when Desktop runs a local daemon, Switch Profile, both quits, and
+ * the Template icon (black with alpha, one look per state).
+ */
+import type { MenuItemConstructorOptions } from "electron";
+import { inflateSync } from "node:zlib";
+import { describe, expect, it, vi } from "vitest";
+import type { CliStatus } from "../../shared/cli";
+import type { Activation, ProfileView } from "../../shared/profiles";
+import { trayPixels, trayPngs } from "./tray-icon";
+import { trayLook, trayMenu, type TrayActions, type TrayModel } from "./tray-menu";
+
+const LOCAL: ProfileView = { id: "this-mac", name: "Local Mac", server: { mode: "local", dir: "/d/server", listen: "127.0.0.1:8790", auth: false, hasKey: false }, node: { enabled: true, dir: "/d/node", hasKey: false }, client: {} };
+const REMOTE: ProfileView = { id: "hlab", name: "Home Lab", server: { mode: "remote", url: "https://axe.hlab", hasKey: true }, node: { enabled: false }, client: {} };
+const REMOTE_NODE: ProfileView = { ...REMOTE, id: "hlab-node", name: "Home Lab + Mac", node: { enabled: true, dir: "/d2/node", hasKey: true } };
+
+const cli = (path: string | null, kind: "bundled" | "manual" = "bundled") =>
+  ({ bundled: null, entries: [], active: path ? { path, kind, onPath: true } : null, installed: null, manual: kind === "manual", shadowed: false }) as unknown as CliStatus;
+
+function model(active: ProfileView | null, a: Partial<Activation> = {}, over: Partial<TrayModel> = {}): TrayModel {
+  return {
+    profiles: [LOCAL, REMOTE, REMOTE_NODE],
+    activation: { activeId: active?.id ?? null, phase: active ? "ready" : "idle", server: "off", node: "off", ...a },
+    conn: { status: active ? "connected" : "offline", host: active?.server.mode === "remote" ? "axe.hlab" : "127.0.0.1:8790", serverVersion: "0.11.0" },
+    cli: cli("/usr/local/bin/axe"),
+    channel: "beta",
+    home: "/Users/me",
+    ...over,
+  };
+}
+
+type Mocked = { [K in keyof TrayActions]: ReturnType<typeof vi.fn> };
+const actions = (): Mocked & TrayActions =>
+  ({ open: vi.fn(), openPortal: vi.fn(), switchTo: vi.fn(), restart: vi.fn(), stop: vi.fn(), logs: vi.fn(), checkUpdates: vi.fn(), quit: vi.fn(), quitAndStop: vi.fn() }) as never;
+
+const flat = (items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] =>
+  items.flatMap((i) => [i, ...(Array.isArray(i.submenu) ? flat(i.submenu) : [])]);
+const byId = (items: MenuItemConstructorOptions[], id: string) => flat(items).find((i) => i.id === id);
+const labels = (items: MenuItemConstructorOptions[]) => items.filter((i) => i.type !== "separator").map((i) => i.label);
+const click = (i: MenuItemConstructorOptions | undefined) => (i!.click as () => void)();
+
+describe("menu bar menu", () => {
+  it("Local Server + Local Node: the summary, the daemon items and both quits", () => {
+    const act = actions();
+    const m = trayMenu(model(LOCAL, { server: "running", node: "running", runs: 1 }), act);
+    expect(labels(m)).toEqual([
+      "Axe OS — Local Mac · Connected",
+      "Server: Local 127.0.0.1:8790 · v0.11.0",
+      "Local Node: Running · 1 active run",
+      "CLI: /usr/local/bin/axe",
+      "Open Axe Desktop",
+      "Open Portal in Browser ↗",
+      "Switch Profile…",
+      "Restart Local Daemons",
+      "Stop Local Daemons",
+      "View Logs",
+      "Check for Updates (Beta)…",
+      "Quit Desktop",
+      "Quit Desktop & Stop Local Daemons",
+    ]);
+    for (const id of ["header", "server", "node", "cli"]) expect(byId(m, id)!.enabled).toBe(false);
+    expect(byId(m, "quit")!.accelerator).toBe("CommandOrControl+Q");
+    expect((byId(m, "logs")!.submenu as MenuItemConstructorOptions[]).map((i) => i.label)).toEqual(["Server Log", "Local Node Log"]);
+    click(byId(m, "logs:node"));
+    expect(act.logs).toHaveBeenCalledWith("node");
+    click(byId(m, "restart"));
+    click(byId(m, "stop"));
+    click(byId(m, "quit"));
+    click(byId(m, "quit-stop"));
+    expect([act.restart, act.stop, act.quit, act.quitAndStop].map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1]);
+  });
+
+  it("Remote Server + Local Node: the node's daemon items, its log only", () => {
+    const m = trayMenu(model(REMOTE_NODE, { server: "remote", node: "running", runs: 2 }), actions());
+    expect(byId(m, "server")!.label).toBe("Server: Remote axe.hlab · v0.11.0");
+    expect(byId(m, "node")!.label).toBe("Local Node: Running · 2 active runs");
+    expect((byId(m, "logs")!.submenu as MenuItemConstructorOptions[]).map((i) => i.id)).toEqual(["logs:node"]);
+    expect(byId(m, "quit-stop")).toBeTruthy();
+  });
+
+  it("Remote Server only, or an external local server: no daemon items", () => {
+    for (const [p, a, server] of [
+      [REMOTE, { server: "remote" }, "Server: Remote axe.hlab · v0.11.0"],
+      [{ ...LOCAL, node: { enabled: false } }, { server: "external" }, "Server: External 127.0.0.1:8790 · v0.11.0"],
+    ] as const) {
+      const m = trayMenu(model(p as ProfileView, a as Partial<Activation>), actions());
+      expect(byId(m, "server")!.label).toBe(server);
+      expect(byId(m, "node")!.label).toBe("Local Node: Off");
+      for (const id of ["restart", "stop", "logs", "quit-stop"]) expect(byId(m, id), id).toBeUndefined();
+      expect(byId(m, "quit")).toBeTruthy();
+    }
+  });
+
+  it("stopped and failed daemons keep Restart; the header and icon say how things stand", () => {
+    const stopped = model(LOCAL, { server: "stopped", node: "stopped" }, { conn: { status: "offline", host: "", serverVersion: "" } });
+    let m = trayMenu(stopped, actions());
+    expect(byId(m, "header")!.label).toBe("Axe OS — Local Mac · Offline");
+    expect(byId(m, "server")!.label).toBe("Server: Local 127.0.0.1:8790 · Stopped");
+    expect(byId(m, "node")!.label).toBe("Local Node: Stopped");
+    expect(byId(m, "restart")!.enabled).toBe(true);
+    expect(byId(m, "portal")!.enabled).toBe(false);
+    expect(trayLook(stopped)).toBe("offline");
+    const failed = model(LOCAL, { phase: "failed", server: "failed", error: "Server: x" });
+    m = trayMenu(failed, actions());
+    expect(byId(m, "header")!.label).toBe("Axe OS — Local Mac · Failed");
+    expect(trayLook(failed)).toBe("failed");
+    expect(trayLook(model(LOCAL, { server: "running", node: "running" }))).toBe("ok");
+    const switching = trayMenu(model(LOCAL, { phase: "switching", server: "running" }), actions());
+    expect(byId(switching, "header")!.label).toBe("Axe OS — Local Mac · Switching…");
+    expect(byId(switching, "restart")!.enabled).toBe(false);
+    expect(byId(switching, "switch")!.enabled).toBe(false);
+  });
+
+  it("a core update waiting for runs shows in the menu", () => {
+    const m = trayMenu(model(LOCAL, { server: "running", node: "running", runs: 1, core: { runs: 1 } }), actions());
+    expect(byId(m, "core")!.label).toBe("Core update waits for 1 active run");
+  });
+
+  it("the CLI line: Desktop's link, a manual axe, or none", () => {
+    expect(byId(trayMenu(model(LOCAL, {}, { cli: cli("/Users/me/.local/bin/axe", "manual") }), actions()), "cli")!.label).toBe("CLI: Manual ~/.local/bin/axe");
+    expect(byId(trayMenu(model(LOCAL, {}, { cli: cli(null) }), actions()), "cli")!.label).toBe("CLI: Not in PATH");
+    expect(byId(trayMenu(model(LOCAL, {}, { cli: null }), actions()), "cli")!.label).toBe("CLI: Not in PATH");
+  });
+
+  it("Switch Profile… lists every profile, marks the active one and switches", () => {
+    const act = actions();
+    const m = trayMenu(model(LOCAL, { server: "running", node: "running" }), act);
+    const sub = byId(m, "switch")!.submenu as MenuItemConstructorOptions[];
+    expect(sub.map((i) => [i.label, i.type, i.checked])).toEqual([
+      ["Local Mac", "radio", true],
+      ["Home Lab", "radio", false],
+      ["Home Lab + Mac", "radio", false],
+    ]);
+    click(sub[0]);
+    click(sub[1]);
+    expect(act.switchTo.mock.calls).toEqual([["hlab"]]);
+    // A failed switch retries on its own profile.
+    const failed = trayMenu(model(LOCAL, { phase: "failed", server: "failed" }), act);
+    click((byId(failed, "switch")!.submenu as MenuItemConstructorOptions[])[0]);
+    expect(act.switchTo.mock.calls.at(-1)).toEqual(["this-mac"]);
+  });
+
+  it("no active profile: the header says so, nothing to stop", () => {
+    const m = trayMenu(model(null), actions());
+    expect(byId(m, "header")!.label).toBe("Axe OS — No active profile");
+    expect(byId(m, "portal")!.enabled).toBe(false);
+    expect(byId(m, "quit-stop")).toBeUndefined();
+    expect(byId(trayMenu(model(null, {}, { channel: "edge" }), actions()), "updates")!.label).toBe("Check for Updates (Edge)…");
+  });
+});
+
+describe("menu bar icon", () => {
+  /** The alpha channel of a PNG from `png()` (filter 0 rows). */
+  const alphaOf = (buf: Buffer, size: number) => {
+    expect([...buf.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    expect(buf.readUInt32BE(16)).toBe(size);
+    const start = buf.indexOf("IDAT") + 4;
+    const len = buf.readUInt32BE(start - 8);
+    const raw = inflateSync(buf.subarray(start, start + len));
+    const out: number[] = [];
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) out.push(raw[y * (size * 4 + 1) + 1 + x * 4 + 3]);
+    return out;
+  };
+
+  it("is a Template image: black with alpha, 16 px and 32 px, one look per state", () => {
+    for (const look of ["ok", "offline", "failed"] as const) {
+      const px = trayPixels(look, 16);
+      for (let i = 0; i < px.length; i += 4) expect([px[i], px[i + 1], px[i + 2]]).toEqual([0, 0, 0]);
+      const { x1, x2 } = trayPngs(look);
+      expect(alphaOf(x1, 16)).toEqual([...px].filter((_, i) => i % 4 === 3));
+      expect(alphaOf(x2, 32).length).toBe(32 * 32);
+    }
+    const center = (look: "ok" | "offline" | "failed") => trayPixels(look, 32)[(16 * 32 + 16) * 4 + 3];
+    expect(center("ok")).toBe(255);
+    expect(center("offline")).toBe(0);
+    // The slash crosses the middle.
+    expect(trayPixels("failed", 32)[(16 * 32 + 15) * 4 + 3]).toBeGreaterThan(0);
+    // The ring is there in every look.
+    for (const look of ["ok", "offline", "failed"] as const) expect(trayPixels(look, 32)[(16 * 32 + 3) * 4 + 3]).toBeGreaterThan(200);
+  });
+});

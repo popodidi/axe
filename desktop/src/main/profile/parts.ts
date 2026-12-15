@@ -14,13 +14,28 @@ export interface ServerPart {
   /** Stops what `start` started for this profile; an external server is
    * left running. */
   stop(p: Profile): Promise<void>;
+  /** How it stands now, without changing anything. */
+  status(p: Profile): Promise<PartStatus>;
+  /** A daemon Desktop runs for this profile is an older `axe` than the
+   * bundled one (Desktop was upgraded under it). */
+  stale(p: Profile): Promise<boolean>;
 }
+
+/** How a node with active runs stops: `drain` lets them finish first,
+ * `force` stops them now. */
+export type StopHow = "drain" | "force";
 
 export interface NodePart {
   /** Starts the profile's local node against its server, with the node key
    * (decrypted in Main for the node's own 0600 token file). */
   start(p: Profile, server: { url: string; nodeKey?: string }): Promise<PartStatus>;
-  stop(p: Profile): Promise<void>;
+  /** Stops it; with active runs, `how` says whether they finish first. A
+   * drain that does not end in time throws and leaves it draining. */
+  stop(p: Profile, how?: StopHow): Promise<void>;
+  status(p: Profile): Promise<PartStatus>;
+  stale(p: Profile): Promise<boolean>;
+  /** Task and bot runs the profile's node has in flight now. */
+  activeRuns(p: Profile): Promise<number>;
 }
 
 export interface ClientPart {

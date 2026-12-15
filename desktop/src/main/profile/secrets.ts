@@ -3,7 +3,7 @@
  * Keychain, libsecret or kwallet on Linux, DPAPI on Windows) behind a small
  * interface, so the store's tests run with a fake. Ciphertext is base64.
  * Plaintext keys exist only in Main, only while used: the `ClientBridge`'s
- * `Authorization` header and (PR 4) the node's 0600 token file.
+ * `Authorization` header and the node's 0600 token file.
  */
 import type { KeyStore } from "../../shared/profiles";
 

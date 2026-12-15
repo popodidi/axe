@@ -31,9 +31,9 @@ export function partText(s: PartStatus, part: "server" | "node"): string {
     case "running":
       return "Running";
     case "stopped":
-      return part === "server" ? "Not running: start it with axe server or axe mono" : "Not running";
+      return "Stopped: Restart Local Daemons from the menu bar";
     case "unmanaged":
-      return "Not run by Desktop yet: start it with axe node";
+      return part === "server" ? "Not running: start it with axe server or axe mono" : "Not run by Desktop: start it with axe node";
     case "failed":
       return "Failed to start";
     default:

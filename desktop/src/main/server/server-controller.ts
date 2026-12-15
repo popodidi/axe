@@ -1,14 +1,30 @@
 /**
- * The local server part, until Desktop supervises its own daemons (PR 4:
- * `DaemonSupervisor` and launchctl). A remote server is never touched. A
- * local profile attaches to whatever already answers `GET /healthz` on its
- * listen address (an `axe server` or `axe mono` the user runs) and never
- * stops it; with nothing there it reports `stopped`, and the client shows
- * the server as unreachable with how to start one.
+ * ServerController (axe-desktop-app.md §3.2, §3.5): a local profile's
+ * `axe server`, run by the `DaemonSupervisor` from the profile's own
+ * directory (`profiles/<id>/server/`: `config.toml`, `axe.db`, `blobs/`,
+ * `log/server.log`) on its loopback listen address. A remote server is
+ * never touched.
+ *
+ * Ownership: before starting, it asks the supervisor what is loaded. Its
+ * own daemon for this profile (left running when Desktop quit) is adopted;
+ * one for another profile is stopped (one active profile). Anything else
+ * already answering `GET /healthz` on the address is `external`: an `axe`
+ * the user runs, attached read-only and never stopped or restarted.
+ *
+ * A daemon that does not answer `/healthz` within the start timeout (a
+ * crash loop, a port taken by something that is not axe) fails the start;
+ * the activator then stops it, so launchd does not keep restarting it.
+ *
+ * Without a supervisor or a bundled `axe` (development, Linux) it only
+ * attaches: nothing there is `stopped`.
  */
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import type { PartStatus } from "../../shared/profiles";
 import type { ServerPart } from "../profile/parts";
 import type { Profile } from "../profile/profile-store";
+import { realClock, tomlStr, writeOnce, type BaseEnv, type Clock } from "../supervisor/daemon-files";
+import type { DaemonSpec, DaemonSupervisor } from "../supervisor/daemon-supervisor";
 
 export async function healthy(fetch: typeof globalThis.fetch, url: string, timeoutMs = 1500): Promise<boolean> {
   try {
@@ -19,15 +35,140 @@ export async function healthy(fetch: typeof globalThis.fetch, url: string, timeo
   }
 }
 
-export class AttachServerController implements ServerPart {
-  constructor(private readonly fetch: typeof globalThis.fetch) {}
+export type ServerControllerOptions = {
+  fetch: typeof globalThis.fetch;
+  /** null: attach only. */
+  supervisor: DaemonSupervisor | null;
+  /** The bundled `axe` (null: attach only). */
+  axe: string | null;
+  /** Its `axe --version`. */
+  core: () => Promise<string>;
+  /** HOME and PATH for the daemon (read when it starts). */
+  env: () => Promise<BaseEnv>;
+  clock?: Clock;
+  startTimeoutMs?: number;
+};
 
-  async start(p: Profile): Promise<PartStatus> {
-    if (p.server.mode === "remote") return "remote";
-    return (await healthy(this.fetch, `http://${p.server.listen}`)) ? "external" : "stopped";
+type Local = Extract<Profile["server"], { mode: "local" }>;
+
+/** The server's config, written once into its directory. */
+export function serverConfig(dir: string) {
+  const log = join(dir, "log");
+  return `# axe server config for an Axe Desktop profile, written once: edit freely.
+# Its database and blobs sit beside it (AXE_DB=${join(dir, "axe.db")}).
+log_dir = ${tomlStr(log)}
+
+[log]
+output = "file"
+dir = ${tomlStr(log)}
+`;
+}
+
+export class ServerController implements ServerPart {
+  /** The profile whose daemon Desktop runs now, and the one attached to. */
+  private managed: string | null = null;
+  private external: string | null = null;
+  private readonly clock: Clock;
+
+  constructor(private readonly o: ServerControllerOptions) {
+    this.clock = o.clock ?? realClock;
   }
 
-  async stop() {
-    // Attached servers are external: never stopped.
+  private url(s: Local) {
+    return `http://${s.listen}`;
+  }
+
+  /** The daemon spec for a local profile. */
+  async spec(p: Profile, s: Local): Promise<DaemonSpec> {
+    const args = ["server", "--listen", s.listen];
+    if (!s.auth) args.push("--no-auth");
+    return {
+      name: "server",
+      profile: p.id,
+      core: await this.o.core(),
+      program: this.o.axe!,
+      args,
+      env: { ...(await this.o.env()), AXE_CONFIG: join(s.dir, "config.toml"), AXE_DB: join(s.dir, "axe.db") },
+      cwd: s.dir,
+      log: join(s.dir, "log", "launchd.log"),
+    };
+  }
+
+  private async waitHealthy(url: string, ms: number) {
+    const until = this.clock.now() + ms;
+    for (;;) {
+      if (await healthy(this.o.fetch, url)) return true;
+      if (this.clock.now() >= until) return false;
+      await this.clock.wait(250);
+    }
+  }
+
+  async start(p: Profile): Promise<PartStatus> {
+    this.external = null;
+    if (p.server.mode === "remote") return "remote";
+    const s = p.server;
+    const sup = this.o.supervisor;
+    if (sup && this.o.axe) {
+      const st = await sup.status("server");
+      if (st.state !== "absent") {
+        // Whatever Desktop loaded is its to stop, also if this fails.
+        this.managed = p.id;
+        if (st.profile === p.id && st.state === "running") {
+          // Ours, left running when Desktop quit: adopt it.
+          if (await this.waitHealthy(this.url(s), this.o.startTimeoutMs ?? 20_000)) return "running";
+          throw new Error(`the local server is running but does not answer on ${s.listen}; see ${join(s.dir, "log")}`);
+        }
+        // Another profile's daemon (one active profile), or ours, exited.
+        await sup.stop("server");
+        this.managed = null;
+      }
+    }
+    if (await healthy(this.o.fetch, this.url(s))) {
+      this.external = p.id;
+      return "external";
+    }
+    if (!sup || !this.o.axe) return "stopped";
+    mkdirSync(join(s.dir, "log"), { recursive: true, mode: 0o700 });
+    writeOnce(join(s.dir, "config.toml"), serverConfig(s.dir));
+    this.managed = p.id;
+    await sup.start(await this.spec(p, s));
+    if (await this.waitHealthy(this.url(s), this.o.startTimeoutMs ?? 20_000)) return "running";
+    const st = await sup.status("server");
+    const why = st.state === "running" ? "still not answering" : st.lastExit !== undefined ? `exit status ${st.lastExit}` : "not running";
+    throw new Error(`axe server did not answer on ${s.listen} (${why}); see ${join(s.dir, "log")}`);
+  }
+
+  /** Stops the daemon Desktop runs for this profile: the one it started or
+   * adopted, or one the supervisor has loaded for it (a Desktop that
+   * relaunched and has not adopted it yet). An external server is never
+   * touched. */
+  async stop(p: Profile) {
+    if (this.external === p.id) this.external = null;
+    const sup = this.o.supervisor;
+    if (!sup) return;
+    if (this.managed !== p.id && (await sup.status("server")).profile !== p.id) return;
+    this.managed = p.id;
+    await sup.stop("server");
+    this.managed = null;
+  }
+
+  async status(p: Profile): Promise<PartStatus> {
+    if (p.server.mode === "remote") return "remote";
+    if (this.external === p.id) return (await healthy(this.o.fetch, this.url(p.server))) ? "external" : "stopped";
+    if (this.managed !== p.id || !this.o.supervisor) return "stopped";
+    const st = await this.o.supervisor.status("server");
+    if (st.state === "running") return "running";
+    return st.state === "exited" && st.lastExit !== 0 ? "failed" : "stopped";
+  }
+
+  async stale(p: Profile) {
+    if (this.managed !== p.id || !this.o.supervisor) return false;
+    const st = await this.o.supervisor.status("server");
+    return st.state !== "absent" && st.core !== (await this.o.core());
+  }
+
+  /** Whether Desktop runs this profile's server (not external, not remote). */
+  manages(id: string) {
+    return this.managed === id;
   }
 }
