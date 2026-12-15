@@ -184,14 +184,15 @@ async function check(m: Model, { page }: Real) {
   if (!m.overlay) {
     if (m.view === "access") {
       const card = keysCard(page);
-      for (const t of m.tokens) await expect(card.locator(`[data-token='${t.id}']`)).toBeVisible();
-      await expect(card.locator("[data-token]")).toHaveCount(m.tokens.length);
+      for (const t of m.tokens) await expect(card.locator(`[data-token='${t.id}']:visible`)).toBeVisible();
+      // Rows render as a table and as phone cards (CSS picks one): count the visible.
+      await expect(card.locator("[data-token]:visible")).toHaveCount(m.tokens.length);
       if (!m.tokens.length) await expect(card).toContainText("No API keys or browser sessions yet.");
       cov.invariant("rows_match_server");
     } else if (m.view === "settings") {
       // Runtimes refetch every 5 s (and after a write); the owner follows the stream.
       const rt = runtimesCard(page);
-      await expect(rt.locator("[data-runtime]")).toHaveCount(m.runtimes.length, { timeout: 8000 });
+      await expect(rt.locator("[data-runtime]:visible")).toHaveCount(m.runtimes.length, { timeout: 8000 });
       if (!m.runtimes.length) await expect(rt).toContainText("No runtime yet.");
       const reset = ownerCard(page).getByRole("button", { name: "Reset owner…" });
       await expect(reset).toHaveCount(m.owner ? 1 : 0, { timeout: 8000 });
@@ -237,9 +238,9 @@ const opener = (m: Model, page: Page): Locator => {
     case "mint_secret":
       return keysCard(page).getByRole("button", { name: "Create API key…" });
     case "revoke":
-      return keysCard(page).locator(`[data-token='${m.target}']`).getByRole("button", { name: "Revoke…" });
+      return keysCard(page).locator(`[data-token='${m.target}']:visible`).getByRole("button", { name: "Revoke…" });
     case "remove":
-      return runtimesCard(page).locator(`[data-runtime='${m.target}']`).getByRole("button", { name: "Remove…" });
+      return runtimesCard(page).locator(`[data-runtime='${m.target}']:visible`).getByRole("button", { name: "Remove…" });
     case "reset":
       return ownerCard(page).getByRole("button", { name: "Reset owner…" });
     default:
@@ -431,7 +432,7 @@ class OpenRevoke extends OpenRowConfirm {
   rows = (m: Readonly<Model>) => m.tokens.map((t) => String(t.id));
   table = keysCard;
   button = (page: Page, id: string) =>
-    keysCard(page).locator(`[data-token='${id}']`).getByRole("button", { name: "Revoke…" });
+    keysCard(page).locator(`[data-token='${id}']:visible`).getByRole("button", { name: "Revoke…" });
   title = (m: Readonly<Model>, id: string) => `Revoke ${m.tokens.find((t) => String(t.id) === id)!.label}?`;
   toString() {
     return `open_revoke(${this.index})`;
@@ -449,7 +450,7 @@ class OpenRemove extends OpenRowConfirm {
   rows = (m: Readonly<Model>) => m.runtimes;
   table = runtimesCard;
   button = (page: Page, name: string) =>
-    runtimesCard(page).locator(`[data-runtime='${name}']`).getByRole("button", { name: "Remove…" });
+    runtimesCard(page).locator(`[data-runtime='${name}']:visible`).getByRole("button", { name: "Remove…" });
   title = (_: Readonly<Model>, name: string) => `Remove ${display(name)}?`;
   toString() {
     return `open_remove(${this.index})`;
