@@ -60,6 +60,20 @@
   color: var(--text-tertiary);
 }
 
+/* Owner, then the command on the same line; the command gives way first
+   (ellipsis, full text in its Tooltip). */
+.owner {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.command {
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+
 /* The log scrolls inside the pane, never the pane past it. */
 .log {
   max-height: 28rem;

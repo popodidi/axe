@@ -8,7 +8,7 @@
  * The models predict open/closed/busy/error, focus inside while open and
  * back on the opener after a close, layerOpen(), and every write call.
  */
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";

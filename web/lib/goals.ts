@@ -82,6 +82,34 @@ export function costMeter(g: Goal): Meter {
 export function attentionMeter(g: Goal): Meter {
   return budgetMeter(g.budget?.attention_spent ?? 0, g.budget_attention_week, String);
 }
+const pct = (spent: number, limit: number) => (limit > 0 ? `${Math.round((spent / limit) * 100)}%` : "all");
+const over = (spent: number, limit: number) => (spent >= limit ? "; linking more tasks waits until the owner raises it" : "");
+/**
+ * The cost bar spelled out (its Tooltip): spend against the weekly limit,
+ * then where it came from, as the pane's "Spend by source" counts it.
+ */
+export function costBreakdown(g: Goal): string {
+  const b = g.budget;
+  const days = b?.window.days ?? 7;
+  const spent = b?.cost_spent ?? 0;
+  const limit = g.budget_cost_week;
+  const head =
+    limit === null
+      ? `${usd(spent)} over the last ${days} days, no limit`
+      : `${usd(spent)} of ${usd(limit)} over the last ${days} days (${pct(spent, limit)})${over(spent, limit)}`;
+  const parts = b ? [`tasks ${usd(b.cost_tasks)}`, ...Object.entries(b.cost_bots).map(([n, c]) => `bot ${n} ${usd(c)}`)] : [];
+  return parts.length ? `${head}. By source: ${parts.join(", ")}.` : `${head}.`;
+}
+/** The attention bar spelled out: escalations and approvals on linked tasks against the weekly limit. */
+export function attentionBreakdown(g: Goal): string {
+  const days = g.budget?.window.days ?? 7;
+  const spent = g.budget?.attention_spent ?? 0;
+  const limit = g.budget_attention_week;
+  const what = `owner escalations and approvals on linked tasks over the last ${days} days`;
+  return limit === null
+    ? `${spent} ${what}, no limit.`
+    : `${spent} of ${limit} ${what} (${pct(spent, limit)})${over(spent, limit)}.`;
+}
 /** An active goal with no open linked task, goal wake or goal schedule for 24h or more. */
 export function isIdle(g: Goal) {
   return g.state === "active" && !!g.idle_since;

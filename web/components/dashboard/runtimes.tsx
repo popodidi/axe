@@ -127,7 +127,7 @@ function LoginBody({
       if (v.error) setError(v.error);
       else onDone(`Sent to the node (${v.state}). ${display(r.name)} is checked next; its state updates here.`);
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       busy(false);
     }
@@ -380,7 +380,7 @@ export function Runtimes({
     try {
       setNote({ text: await run() });
     } catch (e) {
-      setNote({ text: String(e), error: true });
+      setNote({ text: errorText(e), error: true });
     } finally {
       setBusy(null);
       reload();
@@ -409,7 +409,7 @@ export function Runtimes({
       setLogin({ runtime: r, started, via: m });
     } catch (e) {
       setLogin({ runtime: r, others });
-      setNote({ text: String(e), error: true });
+      setNote({ text: errorText(e), error: true });
     }
   };
   const openDialog = (s: Stage, from: HTMLElement | null) => {

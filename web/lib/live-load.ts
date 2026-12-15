@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { readError } from "./portal-write";
 
 // A read that follows server changes (task 2044). A change while a read is in
 // flight queues one more read after it instead of aborting it: the server
@@ -73,7 +74,7 @@ export function useLive<T>(
     const l = new LiveLoad<T>(
       (s) => loadRef.current(s),
       (value) => setState({ value, error: "" }),
-      (e) => setState((s) => ({ ...s, error: String(e) })),
+      (e) => setState((s) => ({ ...s, error: readError(e) })),
     );
     live.current = l;
     seen.current = revision;

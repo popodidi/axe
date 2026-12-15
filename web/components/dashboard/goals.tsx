@@ -1,4 +1,5 @@
 "use client";
+import type { ReactNode } from "react";
 import { useLive } from "../../lib/live-load";
 import Markdown from "../../app/markdown";
 import {
@@ -14,10 +15,15 @@ import {
   Td,
   Th,
   LabelChips,
+  Tooltip,
 } from "../ui";
+import { getJson } from "../../lib/store";
+import { CopyMenu, itemLink } from "./copy-actions";
 import {
   TRAJECTORY_LIMIT,
+  attentionBreakdown,
   attentionMeter,
+  costBreakdown,
   costMeter,
   deadline,
   goalLabels,
@@ -38,10 +44,18 @@ import styles from "./goals.module.css";
 // owner and bots change goals outside the portal.
 const title = (s: string) => s[0].toUpperCase() + s.slice(1);
 const when = (s: string | null) => (s ? new Date(s).toLocaleString() : "—");
-async function get<T>(url: string, signal: AbortSignal): Promise<T> {
-  const r = await fetch(url, { signal });
-  if (!r.ok) throw Error(`HTTP ${r.status}`);
-  return r.json();
+// Errors carry the status and the server's message (readable via useLive).
+const get = <T,>(url: string, signal: AbortSignal) => getJson<T>(url, { signal });
+/**
+ * A budget bar with its breakdown in a Tooltip (pointer hover; the pane's
+ * facts and "Spend by source" say the same in text, so touch loses nothing).
+ */
+function Meter({ text, children }: { text: string; children: ReactNode }) {
+  return (
+    <Tooltip content={text}>
+      <span className={styles.meter}>{children}</span>
+    </Tooltip>
+  );
 }
 export type GoalListData = { goals: Goal[] | null; error: string };
 /** Every goal with its 7-day spend; reloads on every server change. */
@@ -64,9 +78,11 @@ function GoalState({ goal }: { goal: Goal }) {
     <span className={styles.states}>
       <State state={goal.state} />
       {isIdle(goal) && (
-        <span title={`No open task, goal wake or goal schedule since ${when(goal.idle_since ?? null)}`}>
-          <StateBadge tone="warn">Idle</StateBadge>
-        </span>
+        <Tooltip content={`No open task, goal wake or goal schedule since ${when(goal.idle_since ?? null)}`}>
+          <span className={styles.idle}>
+            <StateBadge tone="warn">Idle</StateBadge>
+          </span>
+        </Tooltip>
       )}
     </span>
   );
@@ -86,7 +102,11 @@ export function GoalList({
   const filtered = goals && selectGoals(goals, params);
   return (
     <div className={styles.stack}>
-      {error && <Alert>Unable to load goals: {error}. Retrying automatically.</Alert>}
+      {error && (
+        <Alert>
+          Unable to load goals. {error}; {goals ? "showing the last list until" : "retrying on"} the next change.
+        </Alert>
+      )}
       {!goals ? (
         <Skeleton label="Loading goals…" lines={4} />
       ) : (
@@ -132,10 +152,14 @@ export function GoalList({
                     {g.bots.length ? g.bots.join(", ") : <span className={styles.sub}>None</span>}
                   </Td>
                   <Td>
-                    <BudgetBar meter={costMeter(g)} label={`${g.name} cost this week`} />
+                    <Meter text={costBreakdown(g)}>
+                      <BudgetBar meter={costMeter(g)} label={`${g.name} cost this week`} />
+                    </Meter>
                   </Td>
                   <Td className={styles.optional}>
-                    <BudgetBar meter={attentionMeter(g)} label={`${g.name} attention this week`} />
+                    <Meter text={attentionBreakdown(g)}>
+                      <BudgetBar meter={attentionMeter(g)} label={`${g.name} attention this week`} />
+                    </Meter>
                   </Td>
                   <Td mono className={styles.optional}>
                     {deadline(g.deadline)}
@@ -203,9 +227,22 @@ export function GoalPane({
       kind="Goal"
       badge={g && <GoalState goal={g} />}
       title={name}
+      actions={
+        <CopyMenu
+          label="Goal actions"
+          items={[
+            { label: "Copy link", text: () => itemLink("goals", "goal", name) },
+            { label: "Copy name", text: () => name },
+          ]}
+        />
+      }
       onClose={onClose}
     >
-      {error && <Alert>Unable to load goal: {error}. Retrying on the next change.</Alert>}
+      {error && (
+        <Alert>
+          Unable to load the goal. {error}; {d ? "showing the last details until" : "retrying on"} the next change.
+        </Alert>
+      )}
       {!d || !g ? (
         !error && <Skeleton label="Loading goal…" lines={8} />
       ) : (
@@ -216,9 +253,20 @@ export function GoalPane({
               { label: "Bots", value: g.bots.length ? g.bots.join(", ") : "None" },
               {
                 label: `Budget (last ${g.budget?.window.days ?? 7} days)`,
-                value: <BudgetBar meter={costMeter(g)} label="Cost this week" />,
+                value: (
+                  <Meter text={costBreakdown(g)}>
+                    <BudgetBar meter={costMeter(g)} label="Cost this week" />
+                  </Meter>
+                ),
               },
-              { label: "Attention", value: <BudgetBar meter={attentionMeter(g)} label="Attention this week" /> },
+              {
+                label: "Attention",
+                value: (
+                  <Meter text={attentionBreakdown(g)}>
+                    <BudgetBar meter={attentionMeter(g)} label="Attention this week" />
+                  </Meter>
+                ),
+              },
               { label: "Deadline", value: deadline(g.deadline) },
               { label: "Next goal wake", value: g.next_wake ? when(g.next_wake) : "None scheduled" },
               { label: "Updated", value: when(g.updated_at) },

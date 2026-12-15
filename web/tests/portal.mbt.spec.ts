@@ -117,6 +117,8 @@ const cov = new Coverage("portal", {
     "focus_returns_to_opener",
     "column_stable_on_confirm",
     "error_stays_in_dialog",
+    "error_text_readable",
+    "input_kept_on_failure",
     "success_toast",
     "busy_dialog_ignores_esc",
     "live_task_converges",
@@ -489,7 +491,21 @@ class OpenArchive extends Step {
   }
 }
 
-const failText: Partial<Record<Fault, RegExp>> = { conflict: /HTTP 409/, server_error: /HTTP 500/ };
+const failText: Partial<Record<Fault, RegExp>> = {
+  conflict: /HTTP 409/,
+  server_error: /HTTP 500/,
+  timeout: /Could not reach the server\. Check the connection/,
+  malformed: /reply could not be read\. Reload/,
+};
+/** What a person should never read in an error: a JS exception or parser's words. */
+const RAW_ERROR = /TypeError|SyntaxError|Failed to fetch|Unexpected token|JSON|^Error:/;
+
+/** A failed write's text names the cause and the next step, never a raw error. */
+async function readableError(el: Locator, fault: Fault) {
+  if (failText[fault]) await expect(el).toContainText(failText[fault]!);
+  expect(await el.textContent()).not.toMatch(RAW_ERROR);
+  cov.invariant("error_text_readable");
+}
 
 /** The open dialog's confirm, answered with `fault`. */
 class Confirm extends Step {
@@ -526,7 +542,14 @@ class Confirm extends Step {
     if (!ok) {
       const alert = dialog.getByRole("alert");
       await expect(alert).toBeVisible({ timeout: 5000 });
-      if (failText[this.fault]) await expect(alert).toContainText(failText[this.fault]!);
+      await readableError(alert, this.fault);
+      // What the user typed survives the failure, ready to retry.
+      if (m.overlay === "mint") {
+        await expect(dialog.getByRole("textbox", { name: "Label for the new key" })).toHaveValue(
+          `device ${m.minted + 1}`,
+        );
+        cov.invariant("input_kept_on_failure");
+      }
       // Nothing changed on the server, and the confirm can be pressed again.
       await expect(confirm).toBeEnabled();
       m.failed = true;
@@ -605,7 +628,7 @@ class Unarchive extends Step {
     } else {
       const error = page.getByRole("region", { name: "Notifications" }).locator('[data-kind="error"]').first();
       await expect(error).toBeVisible({ timeout: 5000 });
-      if (failText[this.fault]) await expect(error).toContainText(failText[this.fault]!);
+      await readableError(error, this.fault);
       await expect(button).toBeEnabled();
     }
     cov.fault(this.fault, true);

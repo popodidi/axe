@@ -8,13 +8,17 @@ import {
   Button,
   CodeBlock,
   EmptyState,
+  OneLine,
   Panel,
   PanelHead,
   Skeleton,
   Table,
   Td,
   Th,
+  Tooltip,
 } from "../ui";
+import { readError } from "../../lib/portal-write";
+import { CopyMenu, itemLink } from "./copy-actions";
 import { getJson, useStoreSession } from "../../lib/store";
 import {
   byNode,
@@ -59,7 +63,7 @@ export function useServices(base: string, enabled: boolean): ServicesState {
           setError("");
         }
       } catch (e) {
-        if (!c.signal.aborted) setError(String(e));
+        if (!c.signal.aborted) setError(readError(e));
       } finally {
         busy = false;
       }
@@ -114,7 +118,11 @@ export function ServiceList({
   );
   return (
     <div className={styles.stack}>
-      {error && <Alert>Unable to load services: {error}. Retrying automatically.</Alert>}
+      {error && (
+        <Alert>
+          Unable to load services. {error}; {rows ? "showing the last list and retrying" : "retrying"} automatically.
+        </Alert>
+      )}
       {!rows ? (
         <Skeleton label="Loading services…" lines={4} />
       ) : (
@@ -155,7 +163,13 @@ export function ServiceList({
                     "Not reported by a node yet"
                   )}
                   {stale > 0 && (
-                    <span className={styles.stale}>no report for {span(stale)}</span>
+                    <Tooltip
+                      content={`The node has not reported for ${span(stale)}: these states may be out of date.`}
+                    >
+                      <span className={styles.stale} tabIndex={0}>
+                        no report for {span(stale)}
+                      </span>
+                    </Tooltip>
                   )}
                 </h4>
                 <Table className={styles.table}>
@@ -185,7 +199,11 @@ export function ServiceList({
                           <button type="button" className={styles.rowButton}>
                             {s.name}
                           </button>
-                          <div className={styles.sub}>{s.bot ? `bot ${s.bot}` : `owner ${serviceOwner(s)}`}</div>
+                          {/* Who owns it, then what it runs (in full in a Tooltip). */}
+                          <div className={`${styles.sub} ${styles.owner}`}>
+                            <span>{s.bot ? `bot ${s.bot}` : `owner ${serviceOwner(s)}`}</span>
+                            <OneLine className={styles.command}>{s.command}</OneLine>
+                          </div>
                         </Td>
                         <Td data-label="Kind" className={styles.optional}>
                           {serviceKind(s)}
@@ -240,20 +258,47 @@ export function ServicePane({
       label="Service detail"
       kind="Service"
       badge={s && <StateLabel s={s} />}
-      title={id}
+      title={s?.name ?? id}
+      actions={
+        s && (
+          <CopyMenu
+            label="Service actions"
+            items={[
+              { label: "Copy link", text: () => itemLink("services", "service", serviceKey(s)) },
+              { label: "Copy name", text: () => s.name },
+              { label: "Copy command", text: () => s.command },
+            ]}
+          />
+        )
+      }
       onClose={onClose}
     >
       {!rows ? (
         <Skeleton label="Loading service…" lines={4} />
       ) : !s ? (
-        <Alert>Service {id} not found</Alert>
+        <Alert>No service {id} on this server. It may have been removed; pick one from the list.</Alert>
       ) : (
         <>
+          <Trouble s={s} />
           <Facts items={serviceFacts(s, secs)} />
           <ServiceLogs base={base} s={s} />
         </>
       )}
     </ItemPane>
+  );
+}
+
+// What is wrong with the service, first in its pane: a crash loop (the node
+// restarts it with backoff) or the node's error, rather than one more fact.
+function Trouble({ s }: { s: Service }) {
+  const since = s.status.crash_loop_since;
+  if (!since && !s.status.error) return null;
+  return (
+    <Alert>
+      {since && `In a crash loop since ${new Date(since).toLocaleString()}: the node keeps restarting it with backoff. Its recent logs below show why.`}
+      {since && s.status.error && " "}
+      {s.status.error && `The node reports: ${s.status.error}`}
+    </Alert>
   );
 }
 
@@ -291,9 +336,6 @@ function serviceFacts(s: Service, now: number): Fact[] {
     { label: "Command", value: s.command, wide: true, mono: true },
     { label: "Working directory", value: serviceFolder(s), wide: true },
   ];
-  if (s.status.crash_loop_since)
-    facts.push({ label: "Crash loop since", value: time(s.status.crash_loop_since) });
-  if (s.status.error) facts.push({ label: "Error", value: s.status.error, wide: true });
   if (s.env && Object.keys(s.env).length)
     facts.push({ label: "Env", value: Object.keys(s.env).join(", "), wide: true, mono: true });
   return facts;
@@ -318,7 +360,7 @@ function ServiceLogs({ base, s }: { base: string; s: Service }) {
           setError("");
         }
       } catch (e) {
-        if (!c.signal.aborted) setError(String(e));
+        if (!c.signal.aborted) setError(readError(e));
       } finally {
         busy = false;
       }
@@ -351,7 +393,7 @@ function ServiceLogs({ base, s }: { base: string; s: Service }) {
           reason="A service's log is its program's own output, a private read. Unlock with an owner API key to read it."
         />
       ) : error ? (
-        <Alert>Unable to load logs: {error}. Retrying automatically.</Alert>
+        <Alert>Unable to load logs. {error}; retrying automatically.</Alert>
       ) : !logs ? (
         <Skeleton label="Loading logs…" lines={4} />
       ) : logs.text !== undefined ? (
