@@ -27,15 +27,6 @@ pub struct Cli {
     cmd: Cmd,
 }
 
-/// `task add/set --owner`: a task's owner is required, so `none` (which
-/// clears other owners) and an empty value are refused.
-fn task_owner(s: &str) -> Result<String, String> {
-    if s.is_empty() || s == "none" {
-        return Err("a task's owner is required: give bot:<name> or a person".into());
-    }
-    Ok(s.to_string())
-}
-
 fn state_parser() -> PossibleValuesParser {
     PossibleValuesParser::new(db::STATES)
 }
@@ -485,11 +476,10 @@ pub(crate) enum TaskCmd {
         /// task stays pending but is not claimed until every prerequisite is done
         #[arg(long, value_delimiter = ',')]
         blocked_by: Vec<i64>,
-        /// Who follows the task up: a bot (bot:<name>) or a person. Required
-        /// on every task; omitted, it defaults to the creator: the routine's
-        /// owner, bot:$AXE_BOT in a bot, the owner of $AXE_TASK in a task
-        /// session, else the actor (human)
-        #[arg(long, value_parser = task_owner)]
+        /// The bot that owns the task, bot:<name> (an active bot). Omitted:
+        /// bot:$AXE_BOT in a bot, the owning bot of $AXE_TASK in a task
+        /// session; required from anywhere else
+        #[arg(long)]
         owner: Option<String>,
         /// Repos to work in (repeat or comma-separate): the run workspace gets
         /// one worktree per repo. Omitted: a run workspace with no repos
@@ -573,9 +563,8 @@ pub(crate) enum TaskCmd {
         /// Link the task to a goal (by name), or "none" to unlink; latest wins
         #[arg(long)]
         goal: Option<String>,
-        /// New owner: a bot (bot:<name>) or a person. Every task has one, so
-        /// it cannot be cleared
-        #[arg(long, value_parser = task_owner)]
+        /// New owner: bot:<name> of an active bot (it cannot be cleared)
+        #[arg(long)]
         owner: Option<String>,
         /// Replace the repo list (repeat or comma-separate)
         #[arg(long, value_delimiter = ',', conflicts_with = "no_repos")]
@@ -627,6 +616,10 @@ pub(crate) enum TaskCmd {
         scope: String,
         #[arg(long)]
         note: Option<String>,
+        /// The owner message or press this approval acts on (required for a
+        /// bot; recorded as given, not verified)
+        #[arg(long)]
+        approval_ref: Option<String>,
     },
     /// Escalate for ops/owner with a block note; the task's session resumes later
     Escalate {
@@ -824,6 +817,368 @@ enum DocCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Comments on a doc (its page's threads): list, show, add, reply,
+    /// resolve, reopen, remove, or ask a bot to handle the open ones
+    Comment {
+        #[command(subcommand)]
+        command: DocCommentCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum DocCommentCmd {
+    /// A doc's comments: each with its anchor, the version it was left on,
+    /// where it sits in the version shown (default current) and its thread
+    List {
+        path: String,
+        /// open, resolved, stale, unresolved (open and stale) or all
+        #[arg(long, default_value = "unresolved")]
+        state: String,
+        /// Place the comments in this version (default: current)
+        #[arg(long)]
+        version: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// One comment with its anchor, placement and thread
+    Show {
+        id: i64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Comment on a doc: on the whole doc (default), on quoted text
+    /// (--quote), or on a section (--section alone). Quote and section
+    /// comments are on Markdown docs only
+    Add {
+        path: String,
+        /// Comment text
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+        body: Option<String>,
+        /// Read the text from a file (`-`: stdin)
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// The text the comment is on, as it reads on the page
+        #[arg(long)]
+        quote: Option<String>,
+        /// The heading of the section it is on (with --quote: the section
+        /// to look in)
+        #[arg(long)]
+        section: Option<String>,
+        /// The version it is left on (default: current)
+        #[arg(long)]
+        version: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Reply in a comment's thread
+    Reply {
+        id: i64,
+        /// Reply text
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+        body: Option<String>,
+        /// Read the reply from a file (`-`: stdin)
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resolve a comment (open or stale), with an optional note in its thread
+    Resolve {
+        id: i64,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Open a resolved comment again
+    Reopen {
+        id: i64,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a comment with its whole thread, or one reply (--reply).
+    /// Only its author or the owner may
+    Rm {
+        id: i64,
+        /// Remove only this reply of the thread (its id: `show --json`)
+        #[arg(long)]
+        reply: Option<i64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask a bot to handle a doc's open comments: one wake in its
+    /// background with a note naming them (the portal's Ask a bot)
+    Ask {
+        path: String,
+        /// The bot to ask (required: `axe bot list` shows them)
+        #[arg(long)]
+        bot: Option<String>,
+        /// Extra words for the bot, before the list of comments
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Text from `--body` or `--file` (`-`: stdin).
+fn body_or_file(body: &Option<String>, file: &Option<PathBuf>) -> Result<String> {
+    Ok(match (body, file) {
+        (Some(b), _) => b.clone(),
+        (None, Some(p)) if p.as_os_str() == "-" => {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).context("read stdin")?;
+            s
+        }
+        (None, Some(p)) => {
+            std::fs::read_to_string(p).with_context(|| format!("read {}", p.display()))?
+        }
+        (None, None) => anyhow::bail!("give --body or --file"),
+    })
+}
+
+/// One doc comment for a reader that acts on it: id, state, kind, author,
+/// the version it was left on, its anchor (section, quote with context),
+/// where it sits now, its body and its thread (each entry's author).
+fn print_doc_comment(cm: &Value) {
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let one = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let path = s(&cm["path"]);
+    println!(
+        "#{}  {}  {}  by {}  {}  (left on version {})",
+        cm["id"],
+        s(&cm["state"]),
+        s(&cm["kind"]),
+        s(&cm["author"]),
+        s(&cm["created_at"]),
+        short(&cm["version"])
+    );
+    let a = &cm["anchor"];
+    let section = |v: &Value| format!("\"{}\"", s(&v["text"]));
+    match cm["kind"].as_str() {
+        Some("line") => {
+            if a["section"].is_object() {
+                println!("  section: {}", section(&a["section"]));
+            }
+            println!("  quote:   \"{}\"", one(&s(&a["quote"])));
+        }
+        Some("section") => println!("  section: {}", section(&a["section"])),
+        _ => println!("  general: the whole doc"),
+    }
+    let p = &cm["placement"];
+    if p.is_object() && cm["kind"] != "general" {
+        let now = short(&p["version"]);
+        let left = s(&cm["version"]);
+        let line = match p["status"].as_str() {
+            Some("anchored") => format!("now:     found in version {now}"),
+            Some("changed") => format!(
+                "now:     original text changed; on section {} in version {now} (old text: axe doc show {path} --version {})",
+                section(&p["section"]),
+                &left[..left.len().min(12)]
+            ),
+            _ => format!(
+                "now:     outdated: its anchor is gone in version {now} (left on: axe doc show {path} --version {})",
+                &left[..left.len().min(12)]
+            ),
+        };
+        println!("  {line}");
+    }
+    for l in s(&cm["body"]).lines() {
+        println!("  > {l}");
+    }
+    for r in cm["replies"].as_array().into_iter().flatten() {
+        let what = match r["kind"].as_str().unwrap_or("") {
+            "reply" => "replied",
+            "resolve" => "resolved",
+            "reopen" => "reopened",
+            "stale" => "marked it outdated",
+            "unstale" => "found it again",
+            k => k,
+        };
+        println!("  - {} {what} {}", s(&r["author"]), s(&r["created_at"]));
+        for l in s(&r["body"]).lines() {
+            println!("      {l}");
+        }
+    }
+}
+
+fn run_doc_comment(c: &Client, command: &DocCommentCmd) -> Result<()> {
+    let (v, json): (Value, bool) = match command {
+        DocCommentCmd::List {
+            path,
+            state,
+            version,
+            json,
+        } => {
+            let mut q = vec![("path", path.as_str()), ("state", state.as_str())];
+            if let Some(v) = version {
+                q.push(("version", v.as_str()));
+            }
+            let v: Value = c.get_private("/api/docs/comments", &q)?;
+            if *json {
+                return print_json(&v);
+            }
+            let list = v["comments"].as_array().cloned().unwrap_or_default();
+            println!(
+                "{} comment{} on {path} ({state}; placed in version {})",
+                list.len(),
+                if list.len() == 1 { "" } else { "s" },
+                match short(&v["version"]) {
+                    "" => "-",
+                    s => s,
+                }
+            );
+            for cm in &list {
+                println!();
+                print_doc_comment(cm);
+            }
+            return Ok(());
+        }
+        DocCommentCmd::Show { id, json } => (
+            c.get_private(&format!("/api/docs/comments/{id}"), &[])?,
+            *json,
+        ),
+        DocCommentCmd::Add {
+            path,
+            body,
+            file,
+            quote,
+            section,
+            version,
+            json,
+        } => {
+            let text = body_or_file(body, file)?;
+            let heading = section.as_ref().map(|t| {
+                json!({"id": crate::doc_comment::slugify(&crate::doc_comment::key(t)), "text": t})
+            });
+            let (kind, anchor) = match (quote, heading) {
+                (Some(q), h) => ("line", json!({"quote": q, "section": h})),
+                (None, Some(h)) => ("section", json!({"section": h})),
+                (None, None) => ("general", json!({})),
+            };
+            (
+                c.send(
+                    "POST",
+                    "/api/docs/comments",
+                    json!({"path": path, "version": version, "kind": kind, "anchor": anchor,
+                        "body": text}),
+                )?,
+                *json,
+            )
+        }
+        DocCommentCmd::Reply {
+            id,
+            body,
+            file,
+            json,
+        } => (
+            c.send(
+                "POST",
+                &format!("/api/docs/comments/{id}/reply"),
+                json!({"body": body_or_file(body, file)?}),
+            )?,
+            *json,
+        ),
+        DocCommentCmd::Resolve { id, note, json } | DocCommentCmd::Reopen { id, note, json } => {
+            let verb = if matches!(command, DocCommentCmd::Resolve { .. }) {
+                "resolve"
+            } else {
+                "reopen"
+            };
+            (
+                c.send(
+                    "POST",
+                    &format!("/api/docs/comments/{id}/{verb}"),
+                    json!({"note": note}),
+                )?,
+                *json,
+            )
+        }
+        DocCommentCmd::Rm { id, reply, json } => {
+            let v: Value = c.send(
+                "POST",
+                &format!("/api/docs/comments/{id}/rm"),
+                json!({"reply": reply}),
+            )?;
+            if *json {
+                return print_json(&v);
+            }
+            match reply {
+                Some(r) => println!("removed reply {r} of comment #{id}"),
+                None => {
+                    let n = v["replies"].as_u64().unwrap_or(0);
+                    println!(
+                        "removed comment #{id} on {} with its thread ({n} entr{})",
+                        v["path"].as_str().unwrap_or(""),
+                        if n == 1 { "y" } else { "ies" }
+                    );
+                }
+            }
+            return Ok(());
+        }
+        DocCommentCmd::Ask {
+            path,
+            bot,
+            note,
+            json,
+        } => {
+            // Explicit over implicit (owner msg #9747): no default bot.
+            let Some(bot) = bot.as_deref().map(str::trim).filter(|b| !b.is_empty()) else {
+                anyhow::bail!(
+                    "--bot is required: name the bot to hand the comments to (`axe bot list` shows them)"
+                );
+            };
+            let bot = bot.strip_prefix("bot:").unwrap_or(bot);
+            let list: Value = c.get_private(
+                "/api/docs/comments",
+                &[("path", path.as_str()), ("state", "unresolved")],
+            )?;
+            let open: Vec<i64> = list["comments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c["id"].as_i64())
+                .collect();
+            if open.is_empty() {
+                anyhow::bail!("{path} has no open comments to hand to a bot");
+            }
+            let link = c
+                .get_private::<Value>("/api/docs/file", &[("path", path.as_str())])
+                .ok()
+                .and_then(|d| d["url"].as_str().map(str::to_string));
+            let mut text = crate::doc_comment::ask_note(path, &open, link.as_deref());
+            if let Some(n) = note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                text = format!("{n}\n\n{text}");
+            }
+            let v: Value = c
+                .send(
+                    "POST",
+                    &format!("/api/bots/{bot}/wakes"),
+                    json!({"now": true, "note": text, "client": "headless_cli"}),
+                )
+                .with_context(|| format!("ask bot {bot} (`axe bot list` shows the bots)"))?;
+            if *json {
+                return print_json(
+                    &json!({"bot": bot, "wake": v["wake"], "due_at": v["due_at"],
+                    "comments": open, "note": text}),
+                );
+            }
+            println!(
+                "asked {bot} to handle {} open comment{} on {path} (wake {})",
+                open.len(),
+                if open.len() == 1 { "" } else { "s" },
+                v["wake"]
+            );
+            return Ok(());
+        }
+    };
+    if json {
+        return print_json(&v);
+    }
+    print_doc_comment(&v);
+    Ok(())
 }
 
 /// Files of a folder write: every non-hidden file under `dir`.
@@ -1034,6 +1389,7 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
                 v["scope"].as_str().unwrap_or("")
             );
         }
+        DocCmd::Comment { command } => run_doc_comment(c, command)?,
         DocCmd::Rm { path, detach, json } => {
             let v: Value = c.send(
                 "POST",
@@ -2028,7 +2384,8 @@ enum TokenCmd {
         /// What it is for, e.g. the device that holds it
         #[arg(long)]
         label: Option<String>,
-        /// A narrower built-in role than roles/owner
+        /// A narrower built-in role than roles/owner, e.g.
+        /// roles/stats.reader (read-only stats for an exporter)
         #[arg(long)]
         role: Option<String>,
         /// How long it works, e.g. 30d or 12h (default: until revoked)
@@ -2546,7 +2903,10 @@ fn run_form(c: &Client, command: FormCmd) -> Result<()> {
 #[derive(Subcommand, Clone)]
 enum RuleCmd {
     /// Add a rule, e.g. `--match workload=prod-bug --use claude-code:opus:high
-    /// --use codex::high`, or `--default --use claude-code`
+    /// --use codex::high`, or `--default --use claude-code`. From a bot (or
+    /// its task run) the rule is the bot's own: its match must include
+    /// `owner=bot:<itself>` (plus label, workload or repo), and each `--use`
+    /// needs a runtime that exists and is enabled
     Add {
         /// KEY=VALUE, repeatable; keys: workload, repo, goal, label, bot (a
         /// bot's runs), owner
@@ -2575,7 +2935,7 @@ enum RuleCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Remove a rule
+    /// Remove a rule (a bot: only its own; the owner: any)
     Rm { id: i64 },
     /// The runtime config a task or bot resolves to (default -> label
     /// rule -> bot -> use layer -> task pin), before runtime health
@@ -2652,7 +3012,9 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
                 if let Some(u) = &layers.uses {
                     println!("  use layer: {}", u.key());
                 }
-                let rule = layers.rule.as_ref().map_or("no rule".into(), |r| r.key());
+                let rule = layers.rule.as_ref().map_or("no rule".into(), |r| {
+                    format!("{} owned by {}", r.key(), r.owner_name())
+                });
                 println!("  rule: {rule}");
                 println!("  use: {}", uses.join(", "));
                 if let Some(r) = cfg["runtime"].as_str() {
@@ -2698,15 +3060,16 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
     Ok(())
 }
 
-/// `#<id> priority <p> match <match> use <a>, <b>`.
+/// `#<id> priority <p> match <match> use <a>, <b> owner <owner|bot:x>`.
 fn format_rule(r: &crate::rule::Rule) -> String {
     let uses: Vec<String> = r.uses.iter().map(ToString::to_string).collect();
     format!(
-        "#{} priority {} match {} use {}",
+        "#{} priority {} match {} use {} owner {}",
         r.id,
         r.priority,
         r.matcher,
-        uses.join(", ")
+        uses.join(", "),
+        r.owner_name()
     )
 }
 
@@ -2825,10 +3188,10 @@ enum ServiceCmd {
     /// server. Env values are stored on the server in plain text: keep
     /// secrets in sealed forms ($AXE_SECRETS_DIR).
     ///
-    /// Its owner is bot:$AXE_BOT from a bot, else human; --owner or --bot
-    /// sets it (a declared service keeps its owner otherwise). A bot's
-    /// service runs in the bot's run folder and wakes the bot on failures; a
-    /// service no bot owns runs in <run_root>/service-<name>/.
+    /// Its owner is an active bot: --owner bot:<name>, else bot:$AXE_BOT
+    /// from a bot (a declared service keeps its owner otherwise); from
+    /// anywhere else --owner is required. It runs in its bot's run folder
+    /// and wakes the bot on failures.
     ///
     /// With --cron it is a scheduled service instead: the node runs it at
     /// each cron time (one run at a time; a run time while the last run is
@@ -2843,8 +3206,7 @@ enum ServiceCmd {
         #[arg(long)]
         command: String,
         /// Working directory: absolute, or relative to the service's folder
-        /// (the default: its bot's run folder, else
-        /// <run_root>/service-<name>/)
+        /// (the default: its bot's run folder)
         #[arg(long)]
         cwd: Option<String>,
         /// An environment variable, KEY=VALUE (repeat)
@@ -2889,22 +3251,17 @@ enum ServiceCmd {
         /// Remove labels (repeat or comma-separate)
         #[arg(long, value_delimiter = ',')]
         unlabel: Vec<String>,
-        /// Its owner: bot:<name>, a person (human) or none
-        #[arg(long, conflicts_with = "bot")]
-        owner: Option<String>,
-        /// Owned by this bot (as --owner bot:<name>)
+        /// Its owner: bot:<name> of an active bot [default: bot:$AXE_BOT;
+        /// required elsewhere for a new service]
         #[arg(long)]
-        bot: Option<String>,
+        owner: Option<String>,
     },
     /// Services with their state: a bot's own from a bot ($AXE_BOT), else
     /// every one; --all lists every one, the filters narrow it
     List {
-        /// Only this owner's services: bot:<name>, a person (human) or none
-        #[arg(long, conflicts_with = "bot")]
-        owner: Option<String>,
-        /// Only this bot's services (as --owner bot:<name>)
+        /// Only this owner's services: bot:<name>
         #[arg(long)]
-        bot: Option<String>,
+        owner: Option<String>,
         /// Only those with this label; repeat or comma-separate for those
         /// with every one
         #[arg(long, value_delimiter = ',')]
@@ -2925,37 +3282,19 @@ enum ServiceCmd {
         json: bool,
     },
     /// Turn a service on: the node starts it
-    Start {
-        name: String,
-        /// Refuse unless this bot owns it
-        #[arg(long, hide = true)]
-        bot: Option<String>,
-    },
+    Start { name: String },
     /// Turn a service off: the node stops it (SIGTERM, then SIGKILL
     /// after the grace period); it stays declared
-    Stop {
-        name: String,
-        /// Refuse unless this bot owns it
-        #[arg(long, hide = true)]
-        bot: Option<String>,
-    },
+    Stop { name: String },
     /// The tail of a service's log, read from the node running it
     Log {
         name: String,
-        /// Refuse unless this bot owns it
-        #[arg(long, hide = true)]
-        bot: Option<String>,
         /// Lines to show (1-2000)
         #[arg(short = 'n', long, default_value_t = 100)]
         lines: u64,
     },
     /// Remove a service; the node stops it
-    Rm {
-        name: String,
-        /// Refuse unless this bot owns it
-        #[arg(long, hide = true)]
-        bot: Option<String>,
-    },
+    Rm { name: String },
 }
 
 /// A scheduled run's timeout (`90s`, `10m`, `2h`, as `bot::parse_duration`);
@@ -2991,13 +3330,10 @@ fn format_service(s: &crate::service::Service) -> String {
 
 fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
     use crate::service::{NewService, Service};
-    // By name; with --bot, through the bot's route, which refuses another's.
-    let path = |bot: &Option<String>, name: &str| -> Result<String> {
+    // By name: names are unique on the server.
+    let path = |name: &str| -> Result<String> {
         db::validate_name("service", name)?;
-        Ok(match bot {
-            Some(b) => format!("/api/bots/{b}/services/{name}"),
-            None => format!("/api/services/{name}"),
-        })
+        Ok(format!("/api/services/{name}"))
     };
     match command {
         ServiceCmd::Set {
@@ -3016,7 +3352,6 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             label,
             unlabel,
             owner,
-            bot,
         } => {
             let schedule = cron.map(|cron| crate::service::Schedule {
                 cron,
@@ -3045,13 +3380,10 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 api_token,
                 tunnel_public: public,
             };
-            let owner = owner.or(bot.map(|b| format!("bot:{b}")));
-            let default_owner = env_bot().map(|b| format!("bot:{b}"));
             let s: Service = c.send(
                 "PUT",
-                &path(&None, &name)?,
-                json!({"service": new, "owner": owner, "default_owner": default_owner,
-                    "label": label, "unlabel": unlabel}),
+                &path(&name)?,
+                json!({"service": new, "owner": owner, "label": label, "unlabel": unlabel}),
             )?;
             if label.iter().any(|l| !s.labels.contains(l))
                 || unlabel
@@ -3064,15 +3396,12 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
         }
         ServiceCmd::List {
             owner,
-            bot,
             label,
             kind,
             all,
             json,
         } => {
-            let owner = owner
-                .or(bot.map(|b| format!("bot:{b}")))
-                .or_else(|| env_bot().filter(|_| !all).map(|b| format!("bot:{b}")));
+            let owner = owner.or_else(|| env_bot().filter(|_| !all).map(|b| format!("bot:{b}")));
             let labels = label.join(",");
             let mut q: Vec<(&str, &str)> = Vec::new();
             if !labels.is_empty() {
@@ -3096,7 +3425,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             }
         }
         ServiceCmd::Show { name, json } => {
-            let s: Service = c.get(&path(&None, &name)?, &[])?;
+            let s: Service = c.get(&path(&name)?, &[])?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&s)?);
                 return Ok(());
@@ -3104,11 +3433,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             println!("{}", s.summary(crate::remote::epoch()));
             println!("owner\t{}", s.owner().unwrap_or_else(|| "none".into()));
             println!("command\t{}", s.spec.command);
-            let folder = if s.bot.is_empty() {
-                format!("<run_root>/service-{}/", s.name)
-            } else {
-                format!("<run_root>/bot-{}/", s.home)
-            };
+            let folder = format!("<run_root>/bot-{}/", s.home);
             match &s.spec.cwd {
                 Some(d) if d.starts_with('/') => println!("cwd\t{d}"),
                 Some(d) => println!("cwd\t{folder}{d}"),
@@ -3122,17 +3447,17 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 println!("labels\t{}", s.labels.join(","));
             }
         }
-        ServiceCmd::Start { name, bot } => {
-            let s: Service = c.send("POST", &format!("{}/start", path(&bot, &name)?), json!({}))?;
+        ServiceCmd::Start { name } => {
+            let s: Service = c.send("POST", &format!("{}/start", path(&name)?), json!({}))?;
             println!("{}", format_service(&s));
         }
-        ServiceCmd::Stop { name, bot } => {
-            let s: Service = c.send("POST", &format!("{}/stop", path(&bot, &name)?), json!({}))?;
+        ServiceCmd::Stop { name } => {
+            let s: Service = c.send("POST", &format!("{}/stop", path(&name)?), json!({}))?;
             println!("{}", format_service(&s));
         }
-        ServiceCmd::Log { name, bot, lines } => {
+        ServiceCmd::Log { name, lines } => {
             let v: Value = c.get(
-                &format!("{}/logs", path(&bot, &name)?),
+                &format!("{}/logs", path(&name)?),
                 &[("lines", &lines.to_string())],
             )?;
             match v["text"].as_str() {
@@ -3143,8 +3468,8 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 ),
             }
         }
-        ServiceCmd::Rm { name, bot } => {
-            let s: Service = c.send("DELETE", &path(&bot, &name)?, json!({}))?;
+        ServiceCmd::Rm { name } => {
+            let s: Service = c.send("DELETE", &path(&name)?, json!({}))?;
             println!("service {} removed", s.name);
         }
     }
@@ -3167,9 +3492,13 @@ enum TunnelCmd {
         #[arg(long, value_parser = parse_tunnel_ttl)]
         ttl: Option<i64>,
         /// The task that owns it (closes with it) [default: $AXE_TASK, else
-        /// the bot $AXE_BOT]
+        /// the bot $AXE_BOT, else --owner]
         #[arg(long, env = "AXE_TASK")]
         task: Option<i64>,
+        /// The owning bot, bot:<name> (an active bot); required from a
+        /// caller with no task and no bot
+        #[arg(long)]
+        owner: Option<String>,
         /// The Host header the app sees: `target` (its own host:port, what
         /// dev servers expect) or `preserve` (the tunnel's host)
         #[arg(long, value_parser = ["target", "preserve"])]
@@ -3260,16 +3589,17 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
             name,
             ttl,
             task,
+            owner,
             host_header,
             public,
             json,
         } => {
-            let bot = std::env::var("AXE_BOT").ok().filter(|b| !b.is_empty());
-            let owner = match (task, bot) {
-                (Some(n), _) => format!("task:{n}"),
-                (None, Some(b)) => format!("bot:{b}"),
-                (None, None) => anyhow::bail!(
-                    "a tunnel needs an owner: run it from a task ($AXE_TASK) or a bot ($AXE_BOT), or pass --task N"
+            let owner = match (owner, task, env_bot()) {
+                (Some(o), _, _) => o,
+                (None, Some(n), _) => format!("task:{n}"),
+                (None, None, Some(b)) => format!("bot:{b}"),
+                (None, None, None) => anyhow::bail!(
+                    "missing required --owner bot:<name>: a tunnel opened outside a task ($AXE_TASK) or a bot ($AXE_BOT) must name its owning bot (or --task N); `axe bot list` shows the active bots"
                 ),
             };
             let new = crate::tunnel::NewTunnel {
@@ -3373,7 +3703,7 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
 enum RoutineCmd {
     /// Every routine with its schedule and state
     List {
-        /// Only routines whose tasks have this owner (bot:<name> or a person)
+        /// Only routines whose tasks have this owner (bot:<name>)
         #[arg(long)]
         owner: Option<String>,
         /// Only routines whose tasks have this label; repeat or
@@ -3388,8 +3718,10 @@ enum RoutineCmd {
     Show { id: i64 },
     /// Create a routine from a complete JSON template. Fields: name, cron,
     /// timezone (default UTC), title, detail, and optionally
-    /// agent, workload, owner, repos and labels. owner, repos and labels set
-    /// each created task as `axe task add --owner/--repo/--label` do: repos omitted
+    /// agent, workload, owner, repos and labels. owner (bot:<name>, an active
+    /// bot; omitted: bot:$AXE_BOT in a bot, the owning bot of $AXE_TASK in a
+    /// task session, required from anywhere else), repos and labels set each
+    /// created task as `axe task add --owner/--repo/--label` do: repos omitted
     /// or [] is a run workspace with no repos. Cost
     /// controls: pre_check (a shell command run before the first agent run;
     /// exit 0 marks the task done with no agent), model and effort (over the
@@ -3401,9 +3733,12 @@ enum RoutineCmd {
         /// The template's use list (over the file's), as `axe task add --use`
         #[arg(long = "use", value_name = "HARNESS[:MODEL[:EFFORT]]", help = use_help())]
         uses: Vec<String>,
+        /// The owning bot, bot:<name> (over the file's owner)
+        #[arg(long)]
+        owner: Option<String>,
     },
     /// Replace a routine's template with a complete JSON template (the
-    /// fields `routine add` takes)
+    /// fields `routine add` takes); without an owner it keeps its own
     Set {
         id: i64,
         #[arg(long)]
@@ -3411,6 +3746,9 @@ enum RoutineCmd {
         /// The template's use list (over the file's), as `axe task add --use`
         #[arg(long = "use", value_name = "HARNESS[:MODEL[:EFFORT]]", help = use_help())]
         uses: Vec<String>,
+        /// The owning bot, bot:<name> (over the file's owner)
+        #[arg(long)]
+        owner: Option<String>,
     },
     /// Stop creating tasks until resumed
     Pause { id: i64 },
@@ -3508,13 +3846,18 @@ impl ContextArgs {
 
 #[derive(Subcommand)]
 enum BotCmd {
-    /// Create a bot from JSON: name, agent (default claude), identity,
-    /// conduct, notes, nudge_after (default 10m), labels (what it works on:
-    /// its runs get the docs attached to each). Other local bots may reach
-    /// (wake, message) it unless --owner-only
+    /// Create a bot by NAME with the defaults (`axe bot add cos`: the first
+    /// bot, which owns your tasks, routines and services), or from JSON:
+    /// name, agent (default claude), identity, conduct, notes, nudge_after
+    /// (default 10m), labels (what it works on: its runs get the docs
+    /// attached to each). Other local bots may reach (wake, message) it
+    /// unless --owner-only
     Add {
+        /// The new bot's name (instead of --file)
+        #[arg(required_unless_present = "file", conflicts_with = "file")]
+        name: Option<String>,
         #[arg(long)]
-        file: PathBuf,
+        file: Option<PathBuf>,
         /// Labels after the file's (repeat or comma-separate)
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
@@ -3766,9 +4109,18 @@ enum BotCmd {
         json: bool,
     },
     /// Retire a bot, keeping all its data: kill its live run, cancel its
-    /// queued wakes, pause it and its schedules, stop its services and its
-    /// Telegram channel, and hide it from lists (`bot list --all` shows it)
-    Archive { name: String },
+    /// queued wakes, pause it and its schedules, stop its Telegram channel,
+    /// and hide it from lists (`bot list --all` shows it). Refused while it
+    /// owns open work (open tasks and goals, routines, services, open
+    /// tunnels): the error lists it; --transfer-to gives it all to another
+    /// bot first
+    Archive {
+        name: String,
+        /// Give the bot's open work to this active bot (bot:<name>) in the
+        /// same step, then archive
+        #[arg(long, value_name = "bot:<name>")]
+        transfer_to: Option<String>,
+    },
     /// Undo `bot archive`: turn back on what archiving turned off
     Unarchive { name: String },
     /// Create or change a label subscription (defaults on creation: wake on
@@ -4405,10 +4757,14 @@ enum GoalCmd {
     /// Propose a goal from JSON: name, intent, deadline,
     /// budget_cost_week, budget_attention_week, bots, labels, owner. The
     /// proposing bot ($AXE_BOT) is attached and owns it (a bot proposes
-    /// only its own goals); else the first of `bots`, else `human`
+    /// only its own goals); from anywhere else --owner (or the file's
+    /// owner) bot:<name> is required
     Add {
         #[arg(long)]
         file: PathBuf,
+        /// The owning bot, bot:<name> (over the file's owner)
+        #[arg(long)]
+        owner: Option<String>,
         /// Owner decision this rests on, needed to attach another bot
         #[arg(long)]
         owner_ref: Option<String>,
@@ -4813,11 +5169,15 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
     match command {
         GoalCmd::Add {
             file,
+            owner,
             owner_ref,
             label,
         } => {
             let mut goal: crate::goal::NewGoal = folded_file(file)?;
             goal.labels.extend(label.iter().cloned());
+            if let Some(o) = owner {
+                goal.owner = Some(o.clone());
+            }
             let g: Goal = c.send(
                 "POST",
                 "/api/goals",
@@ -5193,9 +5553,10 @@ enum TgCmd {
         /// --buttons); it closes when the task leaves escalated
         #[arg(long, requires = "buttons")]
         task: Option<i64>,
-        /// Read the text from a file
+        /// Read the text from a file (sent as is)
         #[arg(long, conflicts_with = "text")]
         file: Option<PathBuf>,
+        /// The text; `\n` in it is a line break (`\\n` a literal `\n`)
         #[arg(required_unless_present = "file")]
         text: Option<String>,
     },
@@ -5219,6 +5580,7 @@ enum TgCmd {
     #[command(visible_alias = "edit")]
     Set {
         msg: i64,
+        /// The new text; `\n` in it is a line break (`\\n` a literal `\n`)
         #[arg(required_unless_present_any = ["buttons", "clear_buttons"])]
         text: Option<String>,
         #[arg(long, requires = "text")]
@@ -5777,6 +6139,17 @@ fn context_tg_chat(bot: &str) -> Option<i64> {
         .ok()
 }
 
+/// Message text given as an argument, with each `\n` escape a line break:
+/// agents write multi-line text that way inside single quotes, where the
+/// shell keeps it literal (seen on pilots, 12-04). `\\n` stays a literal
+/// `\n`; text from `--file` is never changed.
+fn line_breaks(text: &str) -> String {
+    text.split("\\\\n")
+        .map(|part| part.replace("\\n", "\n"))
+        .collect::<Vec<_>>()
+        .join("\\n")
+}
+
 fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
     use crate::channel::StoredMessage;
     let base = format!("/api/bots/{bot}/tg");
@@ -5807,7 +6180,7 @@ fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
         } => {
             let text = match file {
                 Some(f) => read_file(f)?,
-                None => text.clone().unwrap_or_default(),
+                None => line_breaks(text.as_deref().unwrap_or_default()),
             };
             let (buttons, rows) = parse_buttons(buttons.as_deref().unwrap_or(""))?;
             let chat = here(chat, reply_to);
@@ -5871,6 +6244,7 @@ fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
                 (None, true) => (Some(Vec::new()), Vec::new()),
                 (None, false) => (None, Vec::new()),
             };
+            let text = text.as_deref().map(line_breaks);
             let v: Value = c.send(
                 "POST",
                 &format!("{base}/edit"),
@@ -6332,12 +6706,17 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
     use crate::subscription::Subscription;
     match command {
         BotCmd::Add {
+            name,
             file,
             label,
             owner_only,
             node,
         } => {
-            let mut b: crate::bot::NewBot = folded_file(file)?;
+            let mut b: crate::bot::NewBot = match (name, file) {
+                (Some(n), _) => serde_json::from_value(json!({ "name": n }))?,
+                (None, Some(f)) => folded_file(f)?,
+                (None, None) => anyhow::bail!("give a NAME or --file"),
+            };
             b.labels.extend(label.iter().cloned());
             let bot: Bot = c.send(
                 "POST",
@@ -6983,15 +7362,18 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 println!("{}", format_context(x));
             }
         }
-        BotCmd::Archive { name } | BotCmd::Unarchive { name } => {
-            let action = if matches!(command, BotCmd::Archive { .. }) {
-                "archive"
-            } else {
-                "unarchive"
-            };
+        BotCmd::Archive { name, transfer_to } => {
+            let r: crate::bot_archive::Change = c.send(
+                "POST",
+                &format!("/api/bots/{name}/archive"),
+                json!({"transfer_to": transfer_to}),
+            )?;
+            print_archive("archive", &r);
+        }
+        BotCmd::Unarchive { name } => {
             let r: crate::bot_archive::Change =
-                c.send("POST", &format!("/api/bots/{name}/{action}"), json!({}))?;
-            print_archive(action, &r);
+                c.send("POST", &format!("/api/bots/{name}/unarchive"), json!({}))?;
+            print_archive("unarchive", &r);
         }
     }
     Ok(())
@@ -7013,9 +7395,11 @@ fn print_archive(action: &str, r: &crate::bot_archive::Change) {
         if let Some(run) = r.live_run {
             println!("  live run    {run} killed");
         }
+        if let Some(to) = &r.transfer_to {
+            println!("  transferred {} -> {to}", r.transferred.describe());
+        }
         println!("  wakes       {} cancelled", r.wakes);
         println!("  schedules   paused: {}", list(&r.schedules));
-        println!("  services    stopped: {}", list(&r.services));
         println!(
             "  telegram    {}",
             r.telegram
@@ -7565,8 +7949,9 @@ fn setup_text(s: axe_core::setup::Setup) -> String {
     let mut out = axe_core::setup::render(&s);
     if s.steps.iter().any(|st| st.state != axe_core::setup::DONE) {
         out.push_str(
-            "Set up from the portal's Runtimes and Bots views, or `axe runtimes add`, \
-             `axe bot add` and `axe bot channel telegram connect`.\n",
+            "Set up from the portal's Bots and Runtimes views, or `axe bot add cos` (the first \
+             bot owns your tasks, routines and services: pass --owner bot:cos from a shell), \
+             `axe runtimes add` and `axe bot channel telegram connect`.\n",
         );
     }
     out
@@ -7784,12 +8169,18 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     c.get("/api/routines", &q)?
                 }
                 RoutineCmd::Show { id } => c.get(&format!("/api/routines/{id}"), &[])?,
-                RoutineCmd::Add { file, uses } | RoutineCmd::Set { file, uses, .. } => {
+                RoutineCmd::Add { file, uses, owner }
+                | RoutineCmd::Set {
+                    file, uses, owner, ..
+                } => {
                     let mut template = crate::routine::parse_template(serde_json::from_slice(
                         &std::fs::read(file)?,
                     )?)?;
                     if let Some(u) = use_arg(uses, false)? {
                         template.uses = Some(u);
+                    }
+                    if let Some(o) = owner {
+                        template.owner = Some(o.clone());
                     }
                     let (method, path) = match command {
                         RoutineCmd::Set { id, .. } => ("PUT", format!("/api/routines/{id}")),
@@ -7966,9 +8357,15 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     .with_context(|| format!("write {}", rt.display()))?;
                 println!("wrote {}", rt.display());
             }
+            // Each line runs as printed from a shell (tests/init.rs): the
+            // split server signs nobody in on loopback without `--no-auth`,
+            // and a shell's task needs an owning bot.
             println!("first task, with the stub agent (no model):");
-            println!("  axe server &");
-            println!("  axe task add --label demo --title \"first task\" --agent stub");
+            println!("  axe server --no-auth &");
+            println!("  axe bot add cos");
+            println!(
+                "  axe task add --owner bot:cos --label demo --title \"first task\" --agent stub"
+            );
             println!("  axe node --once");
             println!("  axe task list --all");
         }
@@ -8483,11 +8880,12 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             sha,
             scope,
             note,
+            approval_ref,
         } => {
             let _: Value = client().send(
                 "POST",
                 &format!("/api/tasks/{id}/approve"),
-                json!({ "sha": sha, "scope": scope, "note": note }),
+                json!({ "sha": sha, "scope": scope, "note": note, "approval_ref": approval_ref }),
             )?;
         }
         TaskCmd::Claim { by } => {
@@ -8649,6 +9047,10 @@ fn chat_line(c: &Value) -> String {
     )
 }
 
+/// The `client` `axe chat send` stamps on every message: a shell, which
+/// cannot receive a reply itself.
+const HEADLESS_CLI: &str = "headless_cli";
+
 fn chat_message_line(m: &Value) -> String {
     let mut line = format!(
         "#{} {} {}",
@@ -8656,6 +9058,10 @@ fn chat_message_line(m: &Value) -> String {
         m["at"].as_str().unwrap_or(""),
         m["sender"].as_str().unwrap_or("")
     );
+    // The client that sent it; empty only on rows from before schema v48.
+    if let Some(c) = m["client"].as_str().filter(|c| !c.is_empty()) {
+        line.push_str(&format!(" via {c}"));
+    }
     if let Some(r) = m["reply_to"].as_i64() {
         line.push_str(&format!(" re #{r}"));
     }
@@ -8758,7 +9164,8 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                 "POST",
                 &format!("{}/messages", base(chat)),
                 json!({"text": text, "reply_to": reply_to, "refs": refs,
-                    "attachments": attachments, "buttons": buttons, "idempotency_key": key}),
+                    "attachments": attachments, "buttons": buttons, "idempotency_key": key,
+                    "client": HEADLESS_CLI}),
             )?;
             if *json {
                 return print_json(&v);
@@ -9035,6 +9442,16 @@ mod tests {
         &["artifact", "7", "https://example.invalid/pr/1"],
         &[
             "approve", "7", "--sha", "abc", "--scope", "prod", "--note", "ok",
+        ],
+        &[
+            "approve",
+            "7",
+            "--sha",
+            "abc",
+            "--scope",
+            "prod",
+            "--approval-ref",
+            "owner msg #9511",
         ],
         &[
             "escalate",

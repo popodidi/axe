@@ -1,10 +1,10 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { getJson } from "../../lib/store";
 import { errorText, portalWrite } from "../../lib/portal-write";
 import { botNameProblem } from "../../lib/channels";
 import { display, type RuntimesView } from "../../lib/runtimes";
-import { Alert, Button, Input, Panel, PanelHead, Select } from "../ui";
+import { Alert, Button, Dialog, Input, Select } from "../ui";
 import { Runtimes } from "./runtimes";
 import styles from "./bot-settings.module.css";
 
@@ -13,9 +13,10 @@ type Choice = { name: string; ready: boolean };
 
 /**
  * The New Bot dialog (design §3.4.1, task 2995) over `POST /api/bots`: name,
- * an optional label, runtime and an optional identity. With no runtime ready, the
- * runtime step is inline (add, install, log in; design §3.6, task 2996), and
- * the dialog picks the runtime up once it is ready.
+ * an optional label, runtime and an optional identity, in the shared modal
+ * Dialog (@axe-os/ui; Esc or Close cancels, focus returns to New bot). With
+ * no runtime ready, the runtime step is inline (add, install, log in; design
+ * §3.6, task 2996), and the dialog picks the runtime up once it is ready.
  */
 export function NewBot({
   base,
@@ -65,13 +66,26 @@ export function NewBot({
   const problem = name ? botNameProblem(name) : null;
   const ready = !!choices?.some((r) => r.ready);
   const canCreate = !busy && !!name && !problem && !!agent;
+  const formId = useId();
   return (
-    <Panel aria-label="New bot" className={styles.card}>
-      <PanelHead label="New bot">
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
-      </PanelHead>
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title="New bot"
+      description="It wakes once now; connect Telegram in its Settings tab."
+      busy={busy}
+      wide={!!choices && !ready}
+      footer={
+        <>
+          <Button size="md" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button size="md" type="submit" form={formId} variant="primary" busy={busy} disabled={!canCreate && !busy}>
+            Create bot
+          </Button>
+        </>
+      }
+    >
       {choices && !ready && (
         <section aria-label="Connect a runtime" className={styles.form}>
           <Alert>
@@ -86,6 +100,8 @@ export function NewBot({
         </section>
       )}
       <form
+        id={formId}
+        aria-label="New bot"
         className={styles.form}
         onSubmit={async (e) => {
           e.preventDefault();
@@ -148,14 +164,8 @@ export function NewBot({
             onChange={(e) => setIdentity(e.target.value)}
           />
         </label>
-        <div className={styles.actions}>
-          <Button type="submit" variant="primary" disabled={!canCreate}>
-            Create bot
-          </Button>
-          <span className={styles.note}>It wakes once now; connect Telegram in its Settings tab.</span>
-        </div>
         {error && <Alert>{error}</Alert>}
       </form>
-    </Panel>
+    </Dialog>
   );
 }

@@ -8,6 +8,12 @@
 //! A step is `done`, `todo`, `blocked` (a step it needs is not done) or
 //! `attention` (it was done and broke: a runtime that needs a login again, a
 //! channel in error, a node that stopped reporting).
+//!
+//! Work (tasks, goals, routines, services, tunnels) is owned by a bot (store
+//! doc harvis/docs/decisions/axe-bot-owned-primitives.md), so the bot step
+//! needs nothing before it and suggests `cos`; after an upgrade, open work
+//! no bot owns is an `owners` step with the command that gives each item a
+//! bot.
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -69,6 +75,38 @@ pub struct Inputs {
     pub bots: Vec<String>,
     /// Channels as `(bot, state, username, last_error)`.
     pub channels: Vec<(String, String, Option<String>, Option<String>)>,
+    /// Open work no bot owns (from before task 3390), each as the command
+    /// that gives it one ([`unowned_work`]).
+    pub unowned: Vec<String>,
+}
+
+/// Open work no active bot can act on, from before every work item was
+/// bot-owned: each as the exact command that gives it a bot (`bot:<name>`
+/// left for the owner to fill in).
+pub fn unowned_work(conn: &rusqlite::Connection) -> anyhow::Result<Vec<String>> {
+    let rows = |sql: &str| -> anyhow::Result<Vec<String>> {
+        Ok(conn
+            .prepare(sql)?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    };
+    let mut out = rows(
+        "SELECT 'axe task set ' || id || ' --owner bot:<name>' FROM tasks
+         WHERE state != 'done' AND (owner IS NULL OR owner NOT LIKE 'bot:%') ORDER BY id",
+    )?;
+    out.extend(rows(
+        "SELECT 'axe service set ' || name || ' --owner bot:<name> --command ...' FROM services
+         WHERE owner IS NULL OR owner NOT LIKE 'bot:%' ORDER BY name",
+    )?);
+    for r in crate::routine::list(conn)? {
+        if !r.archived && !crate::routine::owner(conn, &r)?.starts_with("bot:") {
+            out.push(format!(
+                "axe routine set {} --file <template.json> --owner bot:<name>",
+                r.id
+            ));
+        }
+    }
+    Ok(out)
 }
 
 fn step(id: &str, state: &str, detail: String) -> Step {
@@ -179,19 +217,22 @@ pub fn readiness(inputs: &Inputs, dismissed: Vec<String>) -> Setup {
             ..step("runtime", TODO, detail)
         }
     };
-    // Bot.
+    // Bot: every task, routine and service is owned by one, so it comes
+    // before any work and needs nothing first.
     let bot = if !inputs.bots.is_empty() {
         step("bot", DONE, inputs.bots.join(", "))
-    } else if matches!(runtime.state.as_str(), TODO | BLOCKED) {
-        Step {
-            needs: strs(&["runtime"]),
-            unlocks: strs(&["agent that works on its own"]),
-            ..step("bot", BLOCKED, String::new())
-        }
     } else {
         Step {
-            unlocks: strs(&["agent that works on its own"]),
-            ..step("bot", TODO, "create a bot".into())
+            unlocks: strs(&[
+                "tasks, routines and services (each owned by a bot)",
+                "agent that works on its own",
+            ]),
+            ..step(
+                "bot",
+                TODO,
+                "create the first bot: `axe bot add cos` (cos, chief of staff, is the suggested name)"
+                    .into(),
+            )
         }
     };
     // Channel.
@@ -230,10 +271,20 @@ pub fn readiness(inputs: &Inputs, dismissed: Vec<String>) -> Setup {
             ..step("channel", TODO, detail)
         }
     };
-    Setup {
-        steps: vec![node, runtime, bot, channel],
-        dismissed,
+    let mut steps = vec![node, runtime, bot, channel];
+    if !inputs.unowned.is_empty() {
+        let n = inputs.unowned.len();
+        steps.push(step(
+            "owners",
+            ATTENTION,
+            format!(
+                "{n} open work item{} no bot owns; give each an active bot: {}",
+                if n == 1 { "" } else { "s" },
+                inputs.unowned.join("; ")
+            ),
+        ));
     }
+    Setup { steps, dismissed }
 }
 
 /// The owner's dismissals, kept in a small file (`setup.json`).
@@ -338,6 +389,7 @@ pub fn render(s: &Setup) -> String {
             "runtime" => "Connect a runtime",
             "bot" => "Create a bot",
             "channel" => "Connect Telegram",
+            "owners" => "Give work a bot",
             other => other,
         };
         let mut line = format!("{mark} {label:<18} {}", st.state);
@@ -396,18 +448,20 @@ mod tests {
             [
                 ("node", TODO),
                 ("runtime", BLOCKED),
-                ("bot", BLOCKED),
+                ("bot", TODO),
                 ("channel", BLOCKED)
             ]
         );
         assert_eq!(s.steps[1].needs, ["node"]);
-        assert_eq!(s.steps[2].needs, ["runtime"]);
+        // The first bot comes before any work and needs nothing: cos.
+        assert!(s.steps[2].needs.is_empty());
+        assert!(s.steps[2].detail.contains("axe bot add cos"), "{s:?}");
         assert_eq!(s.steps[3].needs, ["bot"]);
         assert_eq!(s.steps[1].unlocks, ["run tasks", "routines", "bots"]);
     }
 
     #[test]
-    fn a_fresh_mono_needs_a_runtime_then_a_bot_then_a_channel() {
+    fn a_fresh_mono_needs_a_bot_and_a_runtime_then_a_channel() {
         let mut i = Inputs {
             node: online(),
             ..Default::default()
@@ -415,7 +469,7 @@ mod tests {
         let s = readiness(&i, vec!["start_panel".into()]);
         assert_eq!(state(&s, "node"), DONE);
         assert_eq!(state(&s, "runtime"), TODO);
-        assert_eq!(state(&s, "bot"), BLOCKED);
+        assert_eq!(state(&s, "bot"), TODO);
         assert_eq!(s.dismissed, ["start_panel"]);
         // A runtime added but not logged in is still to do.
         i.runtimes = vec![json!({"name":"claude-1","state":"needs_login","never_logged_in":true})];
@@ -495,6 +549,7 @@ mod tests {
                 ch("active", None),
                 ch("error", Some("token missing: replace token")),
             ],
+            unowned: vec![],
         };
         let s = readiness(&i, vec![]);
         assert_eq!(state(&s, "channel"), ATTENTION);
@@ -542,6 +597,24 @@ mod tests {
         assert!(d.set("wizard", true).is_err());
         assert!(d.set("start_panel", false).unwrap().is_empty());
         assert!(Dismissals::open(path).list().is_empty());
+    }
+
+    #[test]
+    fn open_work_no_bot_owns_lists_the_command_for_each() {
+        let mut i = Inputs {
+            node: online(),
+            bots: vec!["cos".into()],
+            ..Default::default()
+        };
+        assert!(readiness(&i, vec![]).steps.iter().all(|x| x.id != "owners"));
+        i.unowned = vec!["axe task set 3162 --owner bot:<name>".into()];
+        let s = readiness(&i, vec![]);
+        assert_eq!(state(&s, "owners"), ATTENTION);
+        assert_eq!(
+            s.steps[4].detail,
+            "1 open work item no bot owns; give each an active bot: axe task set 3162 --owner bot:<name>"
+        );
+        assert!(render(&s).contains("[!] Give work a bot"), "{}", render(&s));
     }
 
     #[test]

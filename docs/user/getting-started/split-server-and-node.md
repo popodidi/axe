@@ -21,6 +21,10 @@ axe init      # writes ~/.config/axe/config.toml with a `stub` agent (no model) 
 axe config    # validates it and prints the resolved config, built-in `claude` agent included
 ```
 
+`axe init` also prints a quick first task to paste into one shell: the
+server with `--no-auth` (no sign-in, loopback only), a first bot, the task
+and one node pass. Sections 2 and 3 do the same with a sign-in.
+
 Every key is in [Configuration](../reference/config.md).
 
 ## 2. Start the server and the node
@@ -67,7 +71,8 @@ the whole loop before any model is involved. Each task runs in its own
 folder, `~/workspace/.runs/task-<id>`, created by the node.
 
 ```sh
-axe task add --label demo --title "first task" --agent stub   # prints the task id
+axe bot add cos   # the first bot: every task is owned by one
+axe task add --owner bot:cos --label demo --title "first task" --agent stub   # prints the task id
 axe task list --all  # within a few seconds: 1  demo  done  1  first task
 axe task log 1       # created, claimed, the stub's note, done
 ```

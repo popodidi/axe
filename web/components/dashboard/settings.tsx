@@ -1,26 +1,29 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLive } from "../../lib/live-load";
 import { getJson } from "../../lib/store";
 import { errorText, portalWrite } from "../../lib/portal-write";
 import type { Identity } from "../../lib/channels";
 import { localDateTime } from "../../lib/local-time";
 import type { Setup } from "../../lib/setup";
-import { Alert, Button, EmptyState, Panel, Skeleton } from "../ui";
+import { Alert, AlertDialog, Button, EmptyState, Skeleton, useToast } from "../ui";
 import { PageHeader } from "./page-header";
-import { Runtimes } from "./runtimes";
+import { Runtimes, type RuntimesControls } from "./runtimes";
 import { Checklist } from "./start-panel";
-import stats from "./stats.module.css";
 import styles from "./bot-settings.module.css";
+import page from "./settings.module.css";
 
 /**
  * Settings (design §3.4.8, task 2995): the get-started checklist, the
  * node's runtimes (task 3031, owner #8431: both moved here from their own
  * places) and the instance owner (API keys and sessions moved to Access,
  * task 3354). One owner per axe (D3c): the first
- * Telegram pairing sets it; Reset owner lets the next pairing set a new one.
+ * Telegram pairing sets it; Reset owner (confirmed in an AlertDialog, the
+ * outcome a toast) lets the next pairing set a new one.
  * Each bot's channel is in its Settings tab. `section` (`?section=`) scrolls
- * to one section and focuses its heading.
+ * to one section and focuses its heading. Quiet sections on the canvas, a
+ * hairline between them, no cards (task 3495); Get started's runtime step
+ * opens the Runtimes section's Add runtime dialog.
  */
 export function Settings({
   base,
@@ -49,25 +52,19 @@ export function Settings({
     revision + tick,
   );
   const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
+  const toast = useToast();
+  const runtimes = useRef<RuntimesControls>(null);
   const owner = live.value?.find((i) => i.kind === "telegram");
   const reset = async () => {
-    setConfirm(false);
-    setBusy(true);
-    setNote(null);
     try {
       await portalWrite(base, "DELETE", "/api/owner/identities/telegram");
-      setNote({ text: "Owner reset. The next Telegram pairing sets the new owner." });
-    } catch (e) {
-      setNote({ text: errorText(e), error: true });
+      toast.success("Owner reset. The next Telegram pairing sets the new owner.");
     } finally {
-      setBusy(false);
       setTick((n) => n + 1);
     }
   };
   return (
-    <div className={stats.desk}>
+    <div className={page.page}>
       <PageHeader
         title="Settings"
         lede={
@@ -77,24 +74,27 @@ export function Settings({
           </>
         }
       />
-      <Panel aria-label="Get started" className={styles.card}>
-        <div>
-          <h2 id="settings-start" tabIndex={-1}>
-            Get started
-          </h2>
-          <p className={stats.lede}>What do you want axe for? Each goal needs only its own steps.</p>
-        </div>
+      <section aria-label="Get started" className={page.section}>
         {setup.value ? (
-          <Checklist setup={setup.value} onOpen={onOpen} />
-        ) : setup.error ? (
-          <Alert>Could not load the checklist: {setup.error}</Alert>
+          <Checklist setup={setup.value} onOpen={onOpen} onAddRuntime={() => runtimes.current?.add() || onOpen("runtimes")} />
         ) : (
-          <Skeleton label="Loading the checklist…" lines={3} />
+          <>
+            <h2 id="settings-start" tabIndex={-1} className={page.title}>
+              Get started
+            </h2>
+            {setup.error ? (
+              <Alert>Could not load the checklist: {setup.error}</Alert>
+            ) : (
+              <Skeleton label="Loading the checklist…" lines={3} />
+            )}
+          </>
         )}
-      </Panel>
-      <Runtimes base={base} />
-      <Panel aria-label="Owner" className={styles.card}>
-        <h2 id="settings-owner" tabIndex={-1}>
+      </section>
+      <div className={page.section}>
+        <Runtimes base={base} controls={runtimes} />
+      </div>
+      <section aria-label="Owner" className={page.section}>
+        <h2 id="settings-owner" tabIndex={-1} className={page.title}>
           Owner
         </h2>
         {live.error && !live.value ? (
@@ -121,28 +121,24 @@ export function Settings({
                 <dd>{localDateTime(Date.parse(owner.verified_at))}</dd>
               </div>
             </dl>
-            {confirm ? (
-              <div className={styles.actions} role="group" aria-label="Reset owner?">
-                <span className={styles.note}>
-                  Bots stop taking this account&apos;s messages as the owner&apos;s until someone pairs again.
-                </span>
-                <Button onClick={() => setConfirm(false)}>Keep</Button>
-                <Button variant="primary" disabled={busy} onClick={reset}>
-                  Reset owner
-                </Button>
-              </div>
-            ) : (
-              <div className={styles.actions}>
-                <Button disabled={busy} onClick={() => setConfirm(true)}>
-                  Reset owner…
-                </Button>
-              </div>
-            )}
+            <div className={styles.actions}>
+              <Button variant="ghost" onClick={() => setConfirm(true)}>
+                Reset owner…
+              </Button>
+            </div>
           </>
         )}
-        {note &&
-          (note.error ? <Alert>{note.text}</Alert> : <p role="status" className={styles.note}>{note.text}</p>)}
-      </Panel>
+        <AlertDialog
+          open={confirm}
+          onOpenChange={setConfirm}
+          title="Reset owner?"
+          description="Bots stop taking this account's messages as the owner's until someone pairs again."
+          cancelLabel="Keep"
+          confirmLabel="Reset owner"
+          errorText={errorText}
+          onConfirm={reset}
+        />
+      </section>
     </div>
   );
 }

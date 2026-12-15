@@ -56,6 +56,9 @@ pub const ROLE_OWNER: &str = "roles/owner";
 pub const ROLE_OPS: &str = "roles/ops.login_minter";
 pub const ROLE_BOT: &str = "roles/bot.default";
 pub const ROLE_NODE: &str = "roles/node.default";
+/// A read-only key for exporters and dashboards (task 3449): only for a
+/// token's narrower role (`axe token create --role roles/stats.reader`).
+pub const ROLE_STATS: &str = "roles/stats.reader";
 
 /// Token kinds.
 pub const API_KEY: &str = "api_key";
@@ -106,8 +109,9 @@ pub const PERMS: &[&str] = &[
 /// config (store doc harvis/docs/decisions/axe-principal-isolation.md §2,
 /// §3.5): the IAM, node and owner-identity routes, login links (an owner
 /// link is an owner session), backups (the whole database), runtimes,
-/// admission, rules and routing, the repo registry and setup are the
-/// human's; bots read them (`stats.read`). `bot.self` reaches only the
+/// admission, the repo registry and setup are the human's; bots read them
+/// (`stats.read`). `rule.rw` reaches only a bot's own rules: the server's
+/// owned-work gate refuses any other (task 3422). `bot.self` reaches only the
 /// bot's own resources ([`effective_perm`]): no `bot.reach` or
 /// `bot.control` on any other bot: reach comes from a binding on each bot
 /// (`bot add` grants [`LOCAL_BOTS`] one).
@@ -122,6 +126,7 @@ const BOT_PERMS: &[&str] = &[
     "service.manage",
     "goal.rw",
     "routine.rw",
+    "rule.rw",
     "form.rw",
     "ask.rw",
     "tunnel.rw",
@@ -146,12 +151,13 @@ const NODE_PERMS: &[&str] = &[
     "stats.read",
 ];
 
-/// The four built-in roles and their permissions (`*`: every one).
+/// The built-in roles and their permissions (`*`: every one).
 pub const ROLES: &[(&str, &[&str])] = &[
     (ROLE_OWNER, &["*"]),
     (ROLE_OPS, &["meta.read", "login_link.create"]),
     (ROLE_BOT, BOT_PERMS),
     (ROLE_NODE, NODE_PERMS),
+    (ROLE_STATS, &["meta.read", "stats.read"]),
 ];
 
 /// A role's permissions; `None` for no such role.
@@ -1310,19 +1316,20 @@ mod tests {
         }
         let ops = role_perms(ROLE_OPS).unwrap();
         assert_eq!(ops, ["meta.read", "login_link.create"]);
-        for r in [ROLE_BOT, ROLE_NODE, ROLE_OPS] {
+        assert_eq!(role_perms(ROLE_STATS).unwrap(), ["meta.read", "stats.read"]);
+        for r in [ROLE_BOT, ROLE_NODE, ROLE_OPS, ROLE_STATS] {
             assert!(!role_perms(r).unwrap().contains(&"iam.admin"), "{r}");
         }
         assert!(!BOT_PERMS.iter().any(|p| p.starts_with("dispatcher.")));
         // Security config is the human's (store doc
-        // harvis/docs/decisions/axe-principal-isolation.md §3.5).
+        // harvis/docs/decisions/axe-principal-isolation.md §3.5); a bot's
+        // `rule.rw` is for its own rules only (the owned-work gate).
         for p in [
             "login_link.create",
             "node.manage",
             "backup",
             "runtime.manage",
             "admission.manage",
-            "rule.rw",
             "repo.rw",
             "setup.rw",
             "owner.identity",
@@ -1449,6 +1456,12 @@ mod tests {
             .removed
             .iter()
             .all(|k| k.resource == "*" && !kept.contains(&k.perm.as_str())));
+        // A stats key: the owner narrowed to reads of stats and meta.
+        let a = assert_matches_check(&conn, &token(&conn, OWNER, Some(ROLE_STATS)), &bots);
+        assert_eq!(a.mode, "narrowed");
+        let kept: Vec<&str> = a.perms.iter().map(|k| k.perm.as_str()).collect();
+        assert_eq!(kept, ["meta.read", "stats.read"]);
+        assert_eq!(a.removed.len(), PERMS.len() - 2);
         // Narrowing a bot's key keeps only what both allow.
         let a = assert_matches_check(&conn, &token(&conn, "bot:cos", Some(ROLE_OPS)), &bots);
         let kept: Vec<&str> = a.perms.iter().map(|k| k.perm.as_str()).collect();

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use axe::bot::{self, NewMessage};
 use axe::db;
-use axe::telegram::{QUEUED_WORD, READ_DONE, SPINNER, THINKING_WORDS};
+use axe::telegram::{QUEUED_WORD, READ_DONE, RESTART_WORD, SPINNER, THINKING_WORDS};
 use common::{Server, Worker, TOKEN};
 use serde_json::{json, Value};
 
@@ -1047,6 +1047,35 @@ fn tg_send_refs_fall_back_to_links() {
     assert_eq!(text, format!("See these\n\n{}", all.join("\n")));
 }
 
+/// A `\n` escape in argument text is a line break (agents write it inside
+/// single quotes, where the shell keeps it literal); `\\n` stays a literal
+/// `\n`, in a send and an edit, and `--file` text is sent as is.
+#[test]
+fn escaped_newlines_in_argument_text_are_line_breaks() {
+    let rig = Rig::new();
+    rig.tg_ok(&[
+        "send",
+        "--chat",
+        &OWNER.to_string(),
+        r"Done:\n- one\n- two, see C:\\new",
+    ]);
+    rig.tg_ok(&["set", "1", r"Edited\nnow"]);
+    let file = rig.dir.path().join("reply.md");
+    std::fs::write(&file, r"keep \n as typed").unwrap();
+    rig.tg_ok(&[
+        "send",
+        "--chat",
+        &OWNER.to_string(),
+        "--file",
+        file.to_str().unwrap(),
+    ]);
+    let sent = rig.sent_to(OWNER);
+    assert_eq!(sent[0]["text"], "Done:\n- one\n- two, see C:\\new");
+    assert_eq!(sent[1]["text"], r"keep \n as typed");
+    let edit = rig.stub.calls("editMessageText").pop().unwrap();
+    assert_eq!(edit.params["text"], "Edited\nnow");
+}
+
 #[test]
 fn presses_on_html_and_unknown_messages_mark_the_selection() {
     let rig = Rig::new();
@@ -1155,7 +1184,9 @@ fn is_status(p: &Value) -> bool {
         .unwrap_or(first);
     p["disable_notification"] == true
         && p["parse_mode"] == "HTML"
-        && (THINKING_WORDS.contains(&word) || word == QUEUED_WORD || word.starts_with("Read"))
+        && (THINKING_WORDS.contains(&word)
+            || [QUEUED_WORD, RESTART_WORD].contains(&word)
+            || word.starts_with("Read"))
 }
 
 /// The status line's messages so far: the Telegram id of each one sent.
@@ -1223,6 +1254,52 @@ fn assert_no_drafts(rig: &Rig) {
 /// Ends `run` (exit 0).
 fn end_run(conn: &rusqlite::Connection, run: i64) {
     bot::finish(conn, run, Some(0), "exit", None, None, axe::remote::epoch()).unwrap();
+}
+
+/// While the node drains for a restart, an owner message no run holds says
+/// so on the status line (not a thinking word, axe-os msg #7939): with no
+/// run, and as a follow-up to a live run; a run that takes it thinks again.
+#[test]
+fn thinking_line_says_the_node_is_restarting_while_it_drains() {
+    let rig = Rig::new();
+    let g = post(
+        &rig,
+        "/api/dispatcher/register",
+        json!({"id":"d1","generation":""}),
+    );
+    let g = g["generation"].as_str().unwrap().to_string();
+    let report = |draining: bool| {
+        post(
+            &rig,
+            "/api/dispatcher/admission",
+            json!({"id":"d1","generation":g,"admission":{"draining":draining}}),
+        )
+    };
+    report(true);
+    rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
+    rig.stub.wait_confirmed(30);
+    wait_for("restarting", 20, || lines(&rig) == [RESTART_WORD]);
+    // The node is back and a run takes the message: the usual words.
+    report(false);
+    let (conn, run) = start_run(&rig);
+    wait_for("thinking", 20, || {
+        lines(&rig)
+            .last()
+            .is_some_and(|l| THINKING_WORDS.contains(&l.as_str()))
+    });
+    // A follow-up while that run is live and the node drains again.
+    report(true);
+    rig.stub.push(text_msg(31, 51, OWNER, OWNER, "and this"));
+    rig.stub.wait_confirmed(31);
+    wait_for("restarting again", 20, || {
+        lines(&rig).last().map(String::as_str) == Some(RESTART_WORD)
+    });
+    assert!(
+        !lines(&rig).contains(&QUEUED_WORD.to_string()),
+        "{:?}",
+        lines(&rig)
+    );
+    end_run(&conn, run);
 }
 
 /// Task 2974: an owner message sent while a run is live reaches the gateway
@@ -2195,6 +2272,7 @@ Claude"
                 mime: Some("audio/ogg".into()),
                 size: None,
             }],
+            client: "headless_cli".into(),
             ..Default::default()
         },
         1_800_000_000_000,
@@ -3883,8 +3961,16 @@ fn a_changed_board_is_reposted_at_its_cadence() {
     };
     // Unchanged since it was posted: no repost, however old.
     two_days_ago(&rig, pin);
-    rig.srv()
-        .ok(&["task", "add", "--project", "other", "--title", "Nudge"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "other",
+        "--title",
+        "Nudge",
+    ]);
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(board_pin(&rig).unwrap().0, pin);
     // Changed: a new pin, and the old one unpinned and pointed at it.
@@ -3995,8 +4081,14 @@ fn active_goals_are_lines_on_the_board() {
     make_board(&rig);
     let f = rig.dir.path().join("grow.json");
     std::fs::write(&f, json!({"name":"grow","project":"p","bots":["cos"],"intent":"Reach ten users.","budget_cost_week":10}).to_string()).unwrap();
-    rig.srv()
-        .ok(&["goal", "add", "--file", f.to_str().unwrap()]);
+    rig.srv().ok(&[
+        "goal",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        f.to_str().unwrap(),
+    ]);
     std::thread::sleep(Duration::from_secs(1));
     assert!(
         !board_pin(&rig).unwrap().2.contains("grow"),
@@ -4074,8 +4166,16 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
     make_board(&rig);
 
     // An escalation wakes the bot to post its card, once, across a restart.
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Pick a colour"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        "bot:cos",
+        "--project",
+        "p",
+        "--title",
+        "Pick a colour",
+    ]);
     escalate(&rig, "1");
     let card_wakes = |rig: &Rig| -> Vec<(String, String)> {
         rig.db()
@@ -4156,8 +4256,16 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
 
     // Another escalation gets its wake, and no server card follows however
     // long the bot takes.
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Rotate the key"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        "bot:cos",
+        "--project",
+        "p",
+        "--title",
+        "Rotate the key",
+    ]);
     escalate(&rig, "2");
     wait_for("second card wake", 20, || card_wakes(&rig).len() == 2);
     let (_, note) = card_wakes(&rig).remove(1);
@@ -4173,8 +4281,16 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
         )
         .unwrap();
     // A change through the API runs a pass now (else the 60 s resync does).
-    rig.srv()
-        .ok(&["task", "add", "--project", "other", "--title", "Nudge"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        "bot:cos",
+        "--project",
+        "other",
+        "--title",
+        "Nudge",
+    ]);
     std::thread::sleep(Duration::from_secs(2));
     rig.restart();
     std::thread::sleep(Duration::from_secs(2));
@@ -4254,8 +4370,16 @@ fn an_escalated_task_gets_its_card_only_from_its_owner_bot() {
             [],
         )
         .unwrap();
-    rig.srv()
-        .ok(&["task", "add", "--project", "other", "--title", "Nudge"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        "bot:cos",
+        "--project",
+        "other",
+        "--title",
+        "Nudge",
+    ]);
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(fallbacks(AUX_TOKEN, 1), 0, "no card in aux's chat");
     assert_eq!(fallbacks(TG_TOKEN, 1), 0, "no card in cos's chat");
@@ -4263,8 +4387,16 @@ fn an_escalated_task_gets_its_card_only_from_its_owner_bot() {
     assert!(card_wakes("cos").is_empty());
 
     // No bot owner: the project's bot (cos, active; aux is paused) alone.
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Nobody's"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        "bot:cos",
+        "--project",
+        "p",
+        "--title",
+        "Nobody's",
+    ]);
     escalate(&rig, "3");
     wait_for("project bot card wake", 20, || card_wakes("cos").len() == 1);
     std::thread::sleep(Duration::from_secs(2));
@@ -4648,8 +4780,16 @@ fn each_bot_retro_holds_only_its_own_asks_paged() {
         "--owner",
         "bot:cos",
     ]);
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "nobody 14"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "nobody 14",
+    ]);
     for i in 1..=14 {
         escalate(&rig, &i.to_string());
     }
@@ -7146,11 +7286,25 @@ fn no_portal_links_without_a_domain() {
         json!({"name":"grow","project":"p","bots":["cos"],"intent":"Reach ten users."}).to_string(),
     )
     .unwrap();
-    rig.srv()
-        .ok(&["goal", "add", "--file", f.to_str().unwrap()]);
+    rig.srv().ok(&[
+        "goal",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        f.to_str().unwrap(),
+    ]);
     rig.srv().ok(&["goal", "activate", "grow", "--why", "go"]);
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Deploy"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "Deploy",
+    ]);
     board_ok(&rig, &["add", "Deploy", "--ref", "task:1"]);
     board_ok(&rig, &["add", "Spec", "--ref", "doc:a/b.md"]);
     let (_, _, pin, _) = wait_board(&rig, "goal and items on the pin", |t| {
@@ -8421,10 +8575,26 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
     rig.srv().ok(&["bot", "subscribe", "cos", "--why", "test"]);
     // A board pin gives cos a home chat, so it asks for escalation cards.
     make_board(&rig);
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Running"]);
-    rig.srv()
-        .ok(&["task", "add", "--project", "p", "--title", "Pick a colour"]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        "bot:cos",
+        "--project",
+        "p",
+        "--title",
+        "Running",
+    ]);
+    rig.srv().ok(&[
+        "task",
+        "add",
+        "--owner",
+        "bot:cos",
+        "--project",
+        "p",
+        "--title",
+        "Pick a colour",
+    ]);
     // A node with a live run of task 1, to write its activity lines.
     let post = |path: &str, body: Value| -> Value {
         ureq::post(&format!("{}{path}", rig.srv().url))

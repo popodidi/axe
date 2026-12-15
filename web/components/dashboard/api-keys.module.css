@@ -69,3 +69,13 @@
   text-decoration: line-through;
   color: var(--text-secondary);
 }
+
+/* The new key's secret, shown once in the mint dialog: it wraps rather
+   than widening the dialog. */
+.secret {
+  min-width: 0;
+  flex: 1 1 100%;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}

@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 const NOW: &str = "2026-01-01T00:00:00Z";
 
 fn task(conn: &mut Connection, state: &str, labels: &[&str]) -> i64 {
-    db::add_task_full(
+    common::add_task_full(
         conn,
         &Actor::new("human"),
         &NewTask {
@@ -322,7 +322,7 @@ fn rename_refusals_change_nothing() {
     exec(
         &c,
         "INSERT INTO bot_runs (bot_id, agent, mode, claim, dispatcher, generation, started_at)
-         VALUES (1, 'a', 'fresh', 'c', 'd', 'g', ?1)",
+         VALUES ((SELECT id FROM bots WHERE name='b'), 'a', 'fresh', 'c', 'd', 'g', ?1)",
         [NOW],
     );
     let e = label::rename(&mut c, &human, &req("old", "new", false), Some(&store)).unwrap_err();
@@ -339,8 +339,26 @@ fn rename_refusals_change_nothing() {
 fn cli_dry_run_then_rename() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--label", "old", "--title", "a"]);
-    srv.ok(&["task", "add", "--label", "old,x", "--title", "b"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "old",
+        "--title",
+        "a",
+    ]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "old,x",
+        "--title",
+        "b",
+    ]);
     let note = dir.path().join("n.md");
     std::fs::write(&note, "hi\n").unwrap();
     srv.ok(&["doc", "set", "old/docs/n.md", note.to_str().unwrap()]);

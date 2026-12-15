@@ -13,6 +13,7 @@ import {
   periodGap,
   ratioLines,
   reasonLabel,
+  rowLabel,
   share,
   splitBars,
   taskGap,
@@ -341,5 +342,17 @@ describe("cost per run and per task", () => {
     const lines = ratioLines(many, "run", "agent");
     expect(lines.groups).toEqual(["All", "a", "b", "c", "d", "other"]);
     expect(lines.series[5][0]).toMatchObject({ n: 3, mean: 2 / 3 });
+  });
+});
+
+describe("rowLabel", () => {
+  const row = { key: "haiku", known_runs: 0, unknown_runs: 0, cost: 0.1, input: 0,
+    output: 0, thinking: 0, cache_read: 0, cache_write: 0 };
+  it("marks a model used only in runs counted under another", () => {
+    expect(rowLabel({ ...row, runs: 0, sub_runs: 3 })).toBe("haiku (sub-calls)");
+  });
+  it("keeps every other key as is", () => {
+    expect(rowLabel({ ...row, runs: 2, sub_runs: 3 })).toBe("haiku");
+    expect(rowLabel({ ...row, runs: 0 })).toBe("haiku");
   });
 });

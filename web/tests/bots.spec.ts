@@ -91,12 +91,14 @@ test("bot detail tabs, stats and the bot run log overlay", async ({ page }, info
   await detail.getByRole("tab", { name: "wakes" }).click();
   await expect(page).toHaveURL(/tab=wakes/);
   const wakes = detail.getByRole("region", { name: "Wakes" });
-  await expect(wakes.locator("#wake-4")).toContainText("button");
-  await expect(wakes.locator("#wake-4")).toContainText("Run #30");
-  await expect(wakes.locator("#wake-4")).toContainText("hook");
+  await expect(wakes.locator("#wake-4")).toContainText("Button");
+  await expect(wakes.locator("#wake-4")).toContainText("Pressed button t12_a on message #15");
+  await expect(wakes.locator("#wake-4")).toContainText("Run #30 · hook");
+  await expect(wakes.locator("#wake-4")).toContainText("Owner Telegram chat");
   await expect(wakes.locator("#wake-5")).toContainText("check PR #12 CI");
   await expect(wakes.locator("#wake-5")).toContainText("Queued");
-  await expect(wakes.locator("#wake-3")).toContainText("message #12 · photo");
+  await expect(wakes.locator("#wake-5")).toContainText("Background");
+  await expect(wakes.locator("#wake-3")).toContainText("Photo from the owner · message #12");
   await page.screenshot({ path: info.outputPath("bot-wakes.png"), fullPage: true });
   // Events, including the security drop.
   await detail.getByRole("tab", { name: "events" }).click();

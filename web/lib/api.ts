@@ -216,7 +216,14 @@ sender?: string,
  * A chat message's typed refs (`task:3089`, `doc:PATH`; `refs`), named
  * on its wake line; none for Telegram.
  */
-refs?: Array<string>, };
+refs?: Array<string>, 
+/**
+ * The client interface that sent it, shown as `via <client>` on its
+ * wake line: a chat message's `client` (`headless_cli`, ...), a
+ * channel message's channel (`telegram`); none on chat rows from before
+ * v48 and from servers before it.
+ */
+client?: string, };
 
 export type Wake = { id: number, kind: string, body: string, due_at: string, created_at: string, actor: string, run_id: number | null, delivered_via: string | null, redelivered: boolean, message: Message | null, 
 /**
@@ -228,9 +235,39 @@ use?: Array<string>,
  * The context it runs in (`bot_context`); none from servers before
  * contexts.
  */
+context?: string, 
+/**
+ * The client interface an operator wake came from
+ * (`axe_control_plane`, ...; [`WakeRequest::client`]); none when it
+ * named none.
+ */
+client?: string, };
+
+export type BotRun = { id: number, bot: string, agent: string, mode: string, session_id: string | null, claim: string, started_at: string, ended_at: string | null, exit_code: number | null, stop_reason: string | null, log_path: string, current_activity: string | null, last_activity_at: string | null, live: boolean, dispatcher: string, 
+/**
+ * The context it ran in (`bot_context`); none from servers before
+ * contexts.
+ */
 context?: string, };
 
-export type BotRun = { id: number, bot: string, agent: string, mode: string, session_id: string | null, claim: string, started_at: string, ended_at: string | null, exit_code: number | null, stop_reason: string | null, log_path: string, current_activity: string | null, last_activity_at: string | null, live: boolean, dispatcher: string, };
+export type BotContext = { id: number, context_key: string, channel: string, tg_chat_id: number | null, session_agent: string | null, session_id: string | null, resume_count: number, live_run: number | null, failures: number, last_run_at: string | null, 
+/**
+ * Derived: undelivered wakes.
+ */
+queued: number, 
+/**
+ * Derived: earliest undelivered wake.
+ */
+next_wake: string | null, 
+/**
+ * The bot's home context (`bots.home_context`).
+ */
+home: boolean, created_at: string, 
+/**
+ * Derived: its name for people ([`label`]), e.g. `Owner Telegram chat`,
+ * `Background`, `Bot chat with hlab-admin`.
+ */
+label: string, };
 
 export type BotEvent = { id: number, at: string, actor: string, session: string | null, kind: string, body: string, };
 
@@ -397,7 +434,8 @@ context?: string, };
 
 export type Goal = { id: number, name: string, state: string, 
 /**
- * Who owns it (`bot:<name>` or `human`): only the owner or the human
+ * Who owns it (`bot:<name>`; `human` on goals from before task 3390):
+ * only the owner or the human
  * changes its intent, state and budget; linked bots record progress.
  * Empty from servers before v42.
  */
@@ -462,7 +500,8 @@ export type GoalDetail = { tasks: Array<GoalTask>, trajectory: Array<GoalEvent>,
  */
 next_wake: string | null, id: number, name: string, state: string, 
 /**
- * Who owns it (`bot:<name>` or `human`): only the owner or the human
+ * Who owns it (`bot:<name>`; `human` on goals from before task 3390):
+ * only the owner or the human
  * changes its intent, state and budget; linked bots record progress.
  * Empty from servers before v42.
  */
@@ -534,7 +573,7 @@ labels?: Array<string>,
 command: string, 
 /**
  * Where it runs: absolute, or relative to its default folder (the
- * owning bot's run folder, else `<run_root>/service-<name>/`).
+ * owning bot's run folder).
  */
 cwd?: string, env?: { [key in string]: string }, 
 /**
@@ -805,7 +844,13 @@ export type ChatMessage = {
 /**
  * Global and monotonic: the sync cursor (`after=`).
  */
-id: number, chat_id: number, sender: string, kind: string, text: string, refs: unknown, attachments: unknown, reply_to: number | null, edit_of: number | null, cause: number | null, hops: number, flags: unknown, at: string, };
+id: number, chat_id: number, sender: string, kind: string, text: string, refs: unknown, attachments: unknown, reply_to: number | null, edit_of: number | null, cause: number | null, hops: number, flags: unknown, at: string, 
+/**
+ * The client interface that sent it (`headless_cli`, `telegram`,
+ * `axe_desktop_app`, ...; [`Post::client`]); empty on rows from before
+ * v48.
+ */
+client: string, };
 
 export type ServerVersion = { 
 /**

@@ -335,8 +335,11 @@ test("the details rail resizes like the side panes and keeps its width", async (
   expect(start).toBe(528);
   await expect(handle).toHaveAttribute("aria-valuenow", String(start));
   expect(Number(await handle.getAttribute("aria-valuemin"))).toBe(360);
-  // The trace keeps at least 360px of the 1440px window.
-  expect(Number(await handle.getAttribute("aria-valuemax"))).toBe(1440 - 360);
+  // The trace keeps at least 360px of the run log's width (the Dialog
+  // frame, inset from the 1440px window).
+  const room = await dialog.locator("[data-details]").evaluate((el) => el.clientWidth);
+  expect(room).toBeGreaterThan(1360);
+  expect(Number(await handle.getAttribute("aria-valuemax"))).toBe(room - 360);
 
   // Drag left by 200px widens the rail by 200px.
   const box = (await handle.boundingBox())!;
@@ -360,7 +363,7 @@ test("the details rail resizes like the side panes and keeps its width", async (
   await page.mouse.down();
   await page.mouse.move(5, y, { steps: 5 });
   await page.mouse.up();
-  await expect.poll(() => railWidth(page)).toBe(1440 - 360);
+  await expect.poll(() => railWidth(page)).toBe(room - 360);
   await handle.focus();
   await page.keyboard.press("Home");
   await expect.poll(() => railWidth(page)).toBe(360);

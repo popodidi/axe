@@ -1,16 +1,51 @@
-export { Button } from "./button";
-export { Tag, StatusPill, StatusIcon, LabelChips, OneLine } from "./badge";
-export { Panel, PanelHead } from "./panel";
-export { SectionLabel } from "./section-label";
-export { Table, Th, Td } from "./table";
-export { Input, Search, Select, Filter } from "./field";
-export { choices, splitValue, type Option } from "./select";
+// The portal's primitives: the shared @axe-os/ui set (packages/ui) plus the
+// portal's own (docs, markdown, store previews, theme).
+export {
+  Button,
+  Tag,
+  StatusIcon,
+  LabelChips,
+  OneLine,
+  Panel,
+  PanelHead,
+  SectionLabel,
+  Table,
+  Th,
+  Td,
+  Input,
+  Search,
+  Select,
+  Filter,
+  choices,
+  splitValue,
+  type Option,
+  EmptyState,
+  Skeleton,
+  Alert,
+  Kbd,
+  LiveDot,
+  Spinner,
+  Tabs,
+  CopyButton,
+  type CopyHandler,
+  cx,
+  Dialog,
+  AlertDialog,
+  DialogClose,
+  layerOpen,
+  Popover,
+  PopoverRow,
+  AnchoredPopover,
+  Tooltip,
+  ActionMenu,
+  type ActionItem,
+  useToast,
+  InlineEdit,
+  useOptimisticAction,
+} from "@axe-os/ui";
+export { StatusPill } from "./status-pill";
 export { CodeBlock, DiffBlock } from "./code-block";
 export { Prose } from "./prose";
-export { EmptyState, Skeleton, Alert, Kbd, LiveDot } from "./feedback";
-export { Tabs } from "./tabs";
-export { CopyButton, type CopyHandler } from "./command";
-export { cx } from "./cx";
 export { TocRail, TocFold, useHeadings, useScrollSpy } from "./toc";
 export { ThemeToggle } from "./theme-toggle";
 export { Wordmark } from "./wordmark";

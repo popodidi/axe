@@ -67,13 +67,17 @@ fn escalated(c: &mut Connection, owner: Option<&str>) -> i64 {
         detail: "",
         state: "pending",
     };
-    let id = db::add_task(c, &human(), &t).unwrap();
+    let id = common::add_task(c, &human(), &t).unwrap();
     let ch = Changes {
         owner: owner.map(Into::into),
         ..Default::default()
     };
     if owner.is_some() {
         db::set_task(c, &human(), id, &ch).unwrap();
+    } else {
+        // No bot's: a row from before every task had one (task 3390).
+        c.execute("UPDATE tasks SET owner='human' WHERE id=?1", [id])
+            .unwrap();
     }
     let ch = Changes {
         state: Some("escalated".into()),
@@ -126,7 +130,7 @@ fn counts_each_owner_interaction_kind_and_asks_by_rating() {
     // message before approvals became human-only (no approval counted) and
     // rated could_decide; one with no bot, unrated.
     let ta = escalated(&mut c, Some("bot:a"));
-    db::approve(&mut c, &human(), ta, "abc", "main", None).unwrap();
+    db::approve(&mut c, &human(), ta, "abc", "main", None, None).unwrap();
     let tb = escalated(&mut c, Some("bot:b"));
     c.execute(
         "INSERT INTO events(task_id, at, actor, kind, body)
@@ -217,7 +221,7 @@ fn lists_active_goals_with_an_attention_budget() {
             labels: vec!["p".into()],
             ..Default::default()
         };
-        goal::propose(&mut c, &human(), &g, None, now()).unwrap();
+        common::propose_goal(&mut c, &human(), &g, None, now()).unwrap();
         goal::change(&mut c, &human(), name, "activate", "go", None).unwrap();
     }
     let t = now();
@@ -246,13 +250,16 @@ fn run(c: &mut Connection, bot: Option<&str>, owner: Option<&str>, at: i64) {
         detail: "",
         state: "pending",
     };
-    let id = db::add_task(c, &human(), &t).unwrap();
+    let id = common::add_task(c, &human(), &t).unwrap();
     if owner.is_some() {
         let ch = Changes {
             owner: owner.map(Into::into),
             ..Default::default()
         };
         db::set_task(c, &human(), id, &ch).unwrap();
+    } else {
+        c.execute("UPDATE tasks SET owner='human' WHERE id=?1", [id])
+            .unwrap();
     }
     c.execute(
         "INSERT INTO runs (task_id, agent, mode, claim, started_at, log_path)
@@ -373,7 +380,16 @@ fn heatmap_buckets_by_local_day_and_hour() {
 fn api_serves_the_aggregate_and_checks_its_parameters() {
     let dir = tempfile::tempdir().unwrap();
     let srv = common::Server::start(dir.path());
-    srv.ok(&["task", "add", "--project", "p", "--title", "t"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "t",
+    ]);
     let v = srv.get(&format!(
         "/api/stats/attention?since=7d&until={}&step_days=1&tz=Asia/Taipei",
         ts(now() + 60)
@@ -409,7 +425,7 @@ fn archived_bots_leave_who_and_the_filter() {
     let t = now();
     inbound(&mut c, "a", 1, "text", OWNER, t - DAY);
     inbound(&mut c, "b", 2, "text", OWNER, t - DAY);
-    axe::bot_archive::archive(&mut c, &human(), "b", None).unwrap();
+    axe::bot_archive::archive(&mut c, &human(), "b", None, None).unwrap();
     let s = attention::stats(&c, &query(t - 7 * DAY, t + 60)).unwrap();
     assert_eq!(s.total.interactions, 2);
     assert_eq!(s.bots.keys().collect::<Vec<_>>(), ["a"]);

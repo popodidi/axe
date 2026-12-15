@@ -1,0 +1,34 @@
+// @axe-os/ui: Quiet tokens (./styles/*), headless-based React primitives,
+// shared style lint (./lint) and TS MBT helpers (./testing). Plan §5.
+export { Button, type ButtonProps } from "./components/button";
+export { Tag, StatusPill, StatusIcon, LabelChips, OneLine } from "./components/badge";
+export { Panel, PanelHead } from "./components/panel";
+export { SectionLabel } from "./components/section-label";
+export { Table, Th, Td } from "./components/table";
+export { Input, Search, Select, Filter } from "./components/field";
+export { choices, splitValue, type Option } from "./components/select";
+export { EmptyState, Skeleton, Alert, Kbd, LiveDot, Spinner } from "./components/feedback";
+export { Tabs } from "./components/tabs";
+export { CopyButton, type CopyHandler } from "./components/command";
+export { cx } from "./components/cx";
+export { Dialog, AlertDialog, DialogClose, layerOpen } from "./components/dialog";
+export { Popover, AnchoredPopover, PopoverRow, Tooltip, TooltipProvider } from "./components/popover";
+export { ActionMenu, type ActionItem } from "./components/action-menu";
+export {
+  ToastProvider,
+  useToast,
+  TOAST_LIMIT,
+  TOAST_TIMEOUT_MS,
+  type ToastApi,
+  type ToastKind,
+} from "./components/toast";
+export { InlineEdit } from "./components/inline-edit";
+export { useOptimisticAction } from "./hooks/use-optimistic-action";
+export {
+  optimisticReducer,
+  initialOptimistic,
+  shown as optimisticValue,
+  PENDING_DELAY_MS,
+  type OptimisticState,
+  type OptimisticEvent,
+} from "./hooks/optimistic";

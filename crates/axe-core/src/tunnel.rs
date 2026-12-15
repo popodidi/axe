@@ -263,12 +263,12 @@ pub fn parse_target(s: &str) -> Result<String> {
     Ok(format!("http://{host}:{port}"))
 }
 
-/// Checks an owner: `bot:<name>` of a known bot, or `task:<N>` of a task
-/// that is not done.
+/// Checks an owner: `bot:<name>` of an active bot
+/// ([`db::check_work_owner`]), or `task:<N>` of a task that is not done and
+/// is owned by an active bot.
 fn check_owner(conn: &Connection, owner: &str) -> Result<()> {
-    if let Some(bot) = owner.strip_prefix("bot:") {
-        crate::bot::get(conn, bot)?;
-        return Ok(());
+    if owner.starts_with("bot:") {
+        return db::check_work_owner(conn, owner);
     }
     if let Some(n) = owner.strip_prefix("task:") {
         let id: i64 = n
@@ -278,9 +278,16 @@ fn check_owner(conn: &Connection, owner: &str) -> Result<()> {
         if task.state == "done" {
             bail!("task {id} is done: its tunnels are closed");
         }
-        return Ok(());
+        // Its tunnel is its owner bot's work.
+        return match task.owner.as_deref() {
+            Some(o) if o.starts_with("bot:") => db::check_work_owner(conn, o),
+            o => bail!(
+                "task {id} has no owning bot (owner {}): give it one with `axe task set {id} --owner bot:<name>`",
+                o.unwrap_or("none")
+            ),
+        };
     }
-    bail!("tunnel owner {owner:?}: want bot:<name> or task:<N>")
+    bail!("invalid tunnel owner {owner:?}: a tunnel is owned by an active bot (bot:<name>, e.g. bot:cos) or an open task (task:<N>)")
 }
 
 fn event(
@@ -1180,17 +1187,7 @@ mod tests {
     }
 
     fn task(c: &mut Connection) -> i64 {
-        db::add_task(
-            c,
-            &Actor::new("human"),
-            &db::NewTask {
-                agent: None,
-                title: "t",
-                detail: "",
-                state: "pending",
-            },
-        )
-        .unwrap()
+        db::test_task(c, &Actor::new("human"), "t")
     }
 
     #[test]

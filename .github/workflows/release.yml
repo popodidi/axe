@@ -64,7 +64,7 @@ jobs:
         with:
           node-version: '24'
       - name: Build the dashboard for embedding
-        run: cd web && npm ci --no-audit --no-fund && npm run build
+        run: npm ci --no-audit --no-fund && npm -w web run build
       - name: Build
         env:
           AXE_GIT_COMMIT: ${{ github.sha }}

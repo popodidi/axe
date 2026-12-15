@@ -398,6 +398,7 @@ const TWINS: &[(&str, &str)] = &[
     ("bot_runs", r#"("GET", ["api", "bot-runs"])"#),
     ("add_wake", r#"("POST", ["api", "bots", name, "wakes"])"#),
     ("runtimes", r#"("GET", ["api", "runtimes"])"#),
+    ("node_restarting", r#"("GET", ["api", "admission"])"#),
     ("routing", r#"("GET", ["api", "routing"])"#),
     (
         "runtime_login",

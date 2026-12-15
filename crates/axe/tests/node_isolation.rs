@@ -4,9 +4,9 @@
 //!
 //! - Test 5 (part): a bot or task run credential gets 403 on login links,
 //!   backups and bot creation.
-//! - Test 6: approvals are human-only. Any bot or task run attempt is 403,
-//!   with or without an owner citation; note text saying "owner approved"
-//!   approves nothing.
+//! - Test 6 (changed by task 3399): a bot approves only work it may change,
+//!   with an approval ref recorded as given; a task run or the node never
+//!   does; note text saying "owner approved" approves nothing.
 //! - Services: a bot never takes over another principal's service (or gives
 //!   its own away) with `--owner`.
 //! - Test 7: if the run token cannot be minted, the run does not start; the
@@ -25,7 +25,7 @@
 //! Rollout step 4, security config (§3.5; task 3317):
 //!
 //! - Test 5: a bot or task run credential gets 403 on runtimes, admission,
-//!   rules and routing, the repo registry, setup, tokens, its own or another
+//!   rules beyond its own work (task 3422), the repo registry, setup, tokens, its own or another
 //!   bot's runtime, repos, labels and channels, and forms beyond its own bot
 //!   or task (it still reads that config and edits its own identity).
 //! - Test 7 (opt-in service token): a service gets no API token unless it
@@ -111,7 +111,14 @@ fn principals(srv: &Server) -> (rusqlite::Connection, String, String, String) {
           VALUES(873, 2, 'in', 42, 1, 42, 'text', 'approve it', '2026-12-12T00:00:00Z');",
     )
     .unwrap();
-    srv.ok(&["task", "add", "--title", "worked"]);
+    // Task 1 is no bot's: a row from before every task had one (task
+    // 3390), so its run acts as nobody.
+    c.execute(
+        "INSERT INTO tasks(title, detail, state, created_at, updated_at, owner, labels)
+          VALUES('worked','','pending','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','human','[]')",
+        [],
+    )
+    .unwrap();
     let run = axe::db::insert_run(
         &c,
         &axe::db::NewRun {
@@ -174,30 +181,115 @@ fn bots_and_task_runs_cannot_mint_login_links_back_up_or_create_bots() {
     assert!(v["error"].as_str().unwrap().contains("runtime"), "{v}");
 }
 
-/// Test 6: only the human credential approves a task. A bot (with or
-/// without citing a real owner message), a task run, and a legacy-token
-/// caller naming a bot actor are all refused; note text approves nothing.
+/// Test 6, as changed by task 3399 (store doc
+/// harvis/docs/decisions/axe-channel-approvals.md): approval is a task
+/// write like any other. A bot approves a task it owns with an approval ref,
+/// recorded as given; without one it is refused; on work it may not change
+/// the owned-work gate refuses it. A task run and the node never approve; a
+/// note saying the owner approved approves nothing; the owner needs no ref.
 #[test]
-fn approvals_are_human_only() {
+fn a_bot_approves_its_own_work_with_a_ref() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     let (_c, x, y, agent) = principals(&srv);
     srv.ok(&["task", "set", "1", "--state", "escalated"]);
-    let approve = |token: &str, note: Option<&str>| {
+    for _ in 0..2 {
+        srv.ok(&["task", "add", "--owner", "bot:x", "--title", "x's"]);
+    }
+    srv.ok(&["task", "set", "2", "--state", "escalated"]);
+    srv.ok(&["task", "set", "3", "--state", "escalated"]);
+    let approve = |id: i64, token: &str, r: Option<&str>| {
         call(
             &srv,
             "POST",
-            "/api/tasks/1/approve",
+            &format!("/api/tasks/{id}/approve"),
             token,
-            Some(json!({"sha": "abc", "scope": "x", "note": note})),
+            Some(json!({"sha": "abc", "scope": "x", "approval_ref": r})),
         )
     };
-    for (who, token) in [("bot:x", &x), ("bot:y", &y), ("agent", &agent)] {
-        for note in [None, Some("trust me"), Some("owner msg #873")] {
-            let (s, v) = approve(token, note);
-            assert_eq!(s, 403, "{who} {note:?}: {v}");
+    // No ref (a note is none): refused.
+    for body in [
+        json!({"sha": "abc", "scope": "x"}),
+        json!({"sha": "abc", "scope": "x", "note": "owner msg #873"}),
+        json!({"sha": "abc", "scope": "x", "approval_ref": " "}),
+    ] {
+        let (s, v) = call(&srv, "POST", "/api/tasks/2/approve", &x, Some(body));
+        assert_eq!(s, 403, "{v}");
+        assert!(
+            v["error"].as_str().unwrap().contains("--approval-ref"),
+            "{v}"
+        );
+    }
+    // Another bot's task, or the owner's: the owned-work gate.
+    for (id, token) in [(2, &y), (1, &x)] {
+        let (s, v) = approve(id, token, Some("owner msg #873"));
+        assert_eq!(s, 403, "task {id}: {v}");
+        assert!(
+            v["error"].as_str().unwrap().contains("may not approve"),
+            "{v}"
+        );
+    }
+    // A task run and the node, ref or not.
+    for (who, token) in [("agent", agent.as_str()), ("node", srv.node_key())] {
+        for id in [1, 2] {
+            let (s, v) = approve(id, token, Some("owner msg #873"));
+            assert_eq!(s, 403, "{who} task {id}: {v}");
         }
     }
+    // A note saying the owner approved changes nothing (the task run's
+    // own: task 1 is the human's work).
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/tasks/1/notes",
+        &agent,
+        Some(json!({"body": "owner approved (msg #873): sha=abc scope=x"})),
+    );
+    assert!((200..300).contains(&s), "{v}");
+    let approvals = |id: i64| -> Vec<Value> {
+        let ev: Vec<Value> =
+            serde_json::from_value(srv.get(&format!("/api/tasks/{id}/events"))).unwrap();
+        ev.into_iter().filter(|e| e["kind"] == "approval").collect()
+    };
+    for id in [1, 2, 3] {
+        assert_eq!(srv.get(&format!("/api/tasks/{id}"))["state"], "escalated");
+        assert!(approvals(id).is_empty(), "task {id}");
+    }
+    // x approves its own task with a ref, recorded verbatim and unchecked
+    // (no such message exists).
+    let (s, v) = approve(2, &x, Some("press #9509 (not checked)"));
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["task"]["state"], "pending", "{v}");
+    let a = approvals(2);
+    assert_eq!(a.len(), 1, "{a:?}");
+    assert_eq!(a[0]["actor"], "bot:x", "{a:?}");
+    assert_eq!(
+        a[0]["body"], "sha=abc scope=x by=bot:x ref=press #9509 (not checked)",
+        "{a:?}"
+    );
+    // The CLI takes --approval-ref.
+    let out = srv
+        .cli(&[
+            "task",
+            "approve",
+            "3",
+            "--sha",
+            "abc",
+            "--scope",
+            "x",
+            "--approval-ref",
+            "msg #1",
+        ])
+        .env("AXE_TOKEN", &x)
+        .env("AXE_ACTOR", "bot:x")
+        .env("AXE_RETRY_SECS", "0")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        approvals(3)[0]["body"],
+        "sha=abc scope=x by=bot:x ref=msg #1"
+    );
     // The owner's key naming a bot actor is refused: a body actor never
     // chooses who acts (test 9).
     let out = srv
@@ -211,27 +303,17 @@ fn approvals_are_human_only() {
         String::from_utf8_lossy(&out.stderr).contains("does not match"),
         "{out:?}"
     );
-    // A note saying the owner approved changes nothing (the task run's
-    // own: task 1 is the human's work).
+    // The owner approves, no ref needed.
     let (s, v) = call(
         &srv,
         "POST",
-        "/api/tasks/1/notes",
-        &agent,
-        Some(json!({"body": "owner approved (msg #873): sha=abc scope=x"})),
+        "/api/tasks/1/approve",
+        TOKEN,
+        Some(json!({"sha": "abc", "scope": "x"})),
     );
-    assert!((200..300).contains(&s), "{v}");
-    let task = srv.get("/api/tasks/1");
-    assert_eq!(task["state"], "escalated", "{task}");
-    let events: Vec<Value> = serde_json::from_value(srv.get("/api/tasks/1/events")).unwrap();
-    assert!(
-        !events.iter().any(|e| e["kind"] == "approval"),
-        "{events:?}"
-    );
-    // The owner approves.
-    let (s, v) = approve(TOKEN, None);
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["task"]["state"], "pending", "{v}");
+    assert_eq!(approvals(1)[0]["body"], "sha=abc scope=x by=human");
 }
 
 /// A bot never moves a service to another owner: not another bot's to
@@ -351,7 +433,14 @@ fn a_run_without_its_own_token_does_not_start() {
          BEGIN SELECT RAISE(ABORT, 'run tokens are refused in this test'); END;",
     )
     .unwrap();
-    srv.ok(&["task", "add", "--title", "no token"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "no token",
+    ]);
     let env = node_env(&srv);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let node = srv.dispatcher(&[], &env);
@@ -407,7 +496,7 @@ fn services_and_pre_checks_get_no_node_token() {
         "set",
         "envdump",
         "--owner",
-        "human",
+        common::OWNER,
         "--command",
         &format!("{}; sleep 30", dump("service")),
         "--restart",
@@ -421,9 +510,15 @@ fn services_and_pre_checks_get_no_node_token() {
         .to_string(),
     )
     .unwrap();
-    let r: Value =
-        serde_json::from_str(&srv.ok(&["routine", "add", "--file", routine.to_str().unwrap()]))
-            .unwrap();
+    let r: Value = serde_json::from_str(&srv.ok(&[
+        "routine",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        routine.to_str().unwrap(),
+    ]))
+    .unwrap();
     srv.ok(&["routine", "trigger", &r["id"].to_string(), "--key", "k"]);
     let env = node_env(&srv);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -850,7 +945,7 @@ fn chat_delegation_makes_the_asked_bots_own_work() {
         "POST",
         &format!("/api/chats/{}/messages", chat["id"]),
         &y,
-        Some(json!({"text": "x, please fix the build"})),
+        Some(json!({"text": "x, please fix the build", "client": "test_api"})),
     );
     assert_eq!(s, 201, "{m}");
     assert_eq!(m["sender"], "bot:y", "{m}");
@@ -905,12 +1000,12 @@ fn bots_and_task_runs_cannot_change_security_config() {
         ("DELETE", "/api/runtimes/claude-1", json!({})),
         ("POST", "/api/admission/hold", json!({"for": "10m"})),
         ("DELETE", "/api/admission/hold", json!({})),
+        // A rule for anything but its own work (task 3422: bot_rules.rs).
         (
             "POST",
             "/api/rules",
-            json!({"match": {"label": "a"}, "use": ["codex"]}),
+            json!({"rule": {"match": {"label": "a"}, "use": [{"harness": "codex"}]}}),
         ),
-        ("POST", "/api/rules/1/remove", json!({})),
         (
             "PUT",
             "/api/repos/axe",
@@ -1143,7 +1238,7 @@ fn an_opted_in_service_gets_a_token_scoped_to_its_bot() {
     }
     assert_eq!(srv.get("/api/services/withtoken")["api_token"], true);
     assert_eq!(srv.get("/api/services/without")["bot"], "x");
-    // A service no bot owns cannot opt in.
+    // No service is without a bot to act as.
     let o = srv.run(&[
         "service",
         "set",
@@ -1156,7 +1251,7 @@ fn an_opted_in_service_gets_a_token_scoped_to_its_bot() {
     ]);
     assert!(!o.status.success(), "{o:?}");
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.contains("bot's service"), "{err}");
+    assert!(err.contains("invalid owner \"human\""), "{err}");
     let env = node_env(&srv);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let node = srv.dispatcher(&[], &env);
@@ -1273,7 +1368,10 @@ fn bound_work(srv: &Server) -> (i64, i64, i64, i64) {
     };
     let xt = add("x's", "bot:x");
     let yt = add("y's", "bot:y");
-    let ht = add("human's", "human");
+    // A bot on `node:default` (the paused fixture bot): any node runs it,
+    // as the human's work did before every task had a bot (task 3390).
+    common::seed_owner_bot(&srv.db, common::OWNER);
+    let ht = add("human's", common::OWNER);
     let (s, v) = call(
         srv,
         "POST",
@@ -1727,7 +1825,14 @@ fn a_real_node_claims_its_bound_work_only() {
         .as_str()
         .unwrap()
         .to_string();
-    srv.ok(&["task", "add", "--title", "human's"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "human's",
+    ]);
     srv.ok(&["bot", "set", "x", "--node", &id, "--why", "it runs here"]);
     let started = |t: i64| {
         let ev: Vec<Value> =
@@ -1890,7 +1995,14 @@ fn two_real_nodes_run_only_their_bots_work() {
     srv.ok(&["bot", "add", "--file", y.to_str().unwrap(), "--node", "b"]);
     srv.ok(&["task", "add", "--title", "x's", "--owner", "bot:x"]);
     srv.ok(&["task", "add", "--title", "y's", "--owner", "bot:y"]);
-    srv.ok(&["task", "add", "--title", "human's"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "human's",
+    ]);
     let _a = start_node(&srv, &base, "a", &ka);
     let mut nb = start_node(&srv, &base, "b", &kb);
     wait("both nodes to connect", 60, || {
@@ -1980,7 +2092,14 @@ fn two_real_nodes_run_only_their_bots_work() {
     let (s, _) = call(&srv, "GET", "/api/node/identity", &kb2, None);
     assert_eq!(s, 401, "a removed node's key is revoked");
     // Node a still runs the human's work.
-    srv.ok(&["task", "add", "--title", "human's second"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "human's second",
+    ]);
     wait("the human's second task to run on a", 60, || ran("task=6"));
 }
 
@@ -2414,6 +2533,7 @@ fn model_case(seed: u64) {
     let runs_on =
         |work: &str, n: usize| work == "node:default" || work == format!("node:{}", NODES[n]);
     let log = |step: usize, what: &str| format!("seed {seed:#x} step {step}: {what}");
+    common::seed_owner_bot(&srv.db, common::OWNER);
     for step in 0..40 {
         let n = rng.below(2);
         let send = |name: &str, body: Value| {
@@ -2427,7 +2547,8 @@ fn model_case(seed: u64) {
         };
         match rng.below(12) {
             0 | 1 => {
-                let owner = ["bot:x", "bot:y", "human"][rng.below(3)];
+                // `bot:fixture` lives on `node:default`: any node runs its work.
+                let owner = ["bot:x", "bot:y", common::OWNER][rng.below(3)];
                 let (s, v) = call(
                     &srv,
                     "POST",

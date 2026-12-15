@@ -2171,7 +2171,26 @@ impl Dispatcher {
             run.started_at,
         );
         let api_error = failure.map(|f| f.to_json());
-        let retry=self.store.request::<bool>("finish",json!({"api_error":api_error,"usage":usage,"run":run.run_id,"aborted":block_note == "remote abort confirmed","drained":block_note == DRAIN_ABORT_NOTE,"resumed":run.resumed,"code":code,"note":block_note,"session":session,"session_id":run.session_id,"event":{"exit_code":code,"log":run.log_path,"agent":run.pick.agent,"session_id":run.session_id}}))?;
+        let subject = json!({"task": run.task_id});
+        let quota_fallback = api_error
+            .as_ref()
+            .is_some_and(|error| error["class"] == crate::failure::QUOTA_EXHAUSTED)
+            && self
+                .store
+                .request::<Task>("task", subject.clone())
+                .and_then(|task| {
+                    self.runtime_config(subject, self.limits(&task.labels, task.owner.as_deref()))
+                })
+                .ok()
+                .and_then(|config| self.pick(&config, false).ok())
+                .is_some_and(|pick| pick.agent != run.pick.agent);
+        let retry = self.store.request::<bool>("finish", json!({
+            "api_error": api_error, "quota_fallback": quota_fallback, "usage": usage,
+            "run": run.run_id, "aborted": block_note == "remote abort confirmed",
+            "drained": block_note == DRAIN_ABORT_NOTE, "resumed": run.resumed,
+            "code": code, "note": block_note, "session": session, "session_id": run.session_id,
+            "event": {"exit_code": code, "log": run.log_path, "agent": run.pick.agent, "session_id": run.session_id}
+        }))?;
         self.store.log(run.run_id, run.log_path.clone(), true)?;
         if retry {
             let task = self

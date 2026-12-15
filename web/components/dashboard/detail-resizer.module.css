@@ -1,4 +1,4 @@
-@value bp-phone from "../../app/styles/breakpoints.module.css";
+@value bp-phone from "@axe-os/ui/styles/breakpoints.module.css";
 
 /* Hit area overlapping a pane edge. The pane's own hairline marks the
    boundary at rest; the line strengthens on hover, focus and drag. */
@@ -33,6 +33,11 @@
 .resizer:hover::after,
 .resizer[data-dragging="true"]::after {
   background: var(--border-control-color);
+}
+
+.resizer[data-quiet]:hover::after,
+.resizer[data-quiet][data-dragging="true"]::after {
+  background: transparent;
 }
 
 .resizer:focus-visible {

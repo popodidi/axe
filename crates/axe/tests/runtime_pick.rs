@@ -555,7 +555,7 @@ fn task_runs_pick_their_runtime_model_and_effort() {
         for (name, state) in case.health {
             rig.health(name, state);
         }
-        let mut a = vec!["task", "add", "--title", "t"];
+        let mut a = vec!["task", "add", "--owner", common::OWNER, "--title", "t"];
         a.extend_from_slice(case.task);
         let id: i64 = rig.ok(&a).trim().parse().unwrap();
         rig.dispatch_once();
@@ -942,7 +942,16 @@ agents = ["claude"]
         std::fs::write(&path, cfg).unwrap();
         let srv = Server::start_with(dir, &path, Some(TOKEN), &[], &[]);
         let id: i64 = srv
-            .ok(&["task", "add", "--project", "a", "--title", "t"])
+            .ok(&[
+                "task",
+                "add",
+                "--owner",
+                common::OWNER,
+                "--project",
+                "a",
+                "--title",
+                "t",
+            ])
             .trim()
             .parse()
             .unwrap();
@@ -1062,7 +1071,16 @@ harness = "opencode"
 
     // No model in the rule: no -m, the config's default (the row's).
     let id: i64 = rig
-        .ok(&["task", "add", "--title", "t", "--project", "b"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--title",
+            "t",
+            "--project",
+            "b",
+        ])
         .trim()
         .parse()
         .unwrap();
@@ -1080,7 +1098,16 @@ harness = "opencode"
 
     // The rule's model: passed with -m and declared under its provider.
     let id: i64 = rig
-        .ok(&["task", "add", "--title", "t", "--project", "a"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--title",
+            "t",
+            "--project",
+            "a",
+        ])
         .trim()
         .parse()
         .unwrap();

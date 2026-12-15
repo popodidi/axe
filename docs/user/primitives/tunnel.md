@@ -36,7 +36,7 @@ digits (never a `-`).
 
 | Command | What it does |
 |---|---|
-| `axe tunnel add PORT` | Open a tunnel to `127.0.0.1:PORT` on the node and print its address (`HOST:PORT` for another host; `--name`, `--ttl 8h`, `--task N`, `--public`) |
+| `axe tunnel add PORT` | Open a tunnel to `127.0.0.1:PORT` on the node and print its address (`HOST:PORT` for another host; `--name`, `--ttl 8h`, `--task N`, `--owner bot:<name>` outside a task or bot, `--public`) |
 | `axe tunnel list` | Open tunnels, each `private` or `public` (`--all` adds closed and expired ones) |
 | `axe tunnel show ID` | One tunnel: visibility, owner, target, expiry, its events (add, extend, close, expire, with who did it), bytes in and out, and its recent requests |
 | `axe tunnel extend ID --ttl 3d` | Keep it open for that long from now |
@@ -53,8 +53,7 @@ which dev servers accept); `--host-header preserve` passes the tunnel's host
 instead.
 
 A [service](service.md) declares its own tunnel with `axe service set NAME
---command CMD --tunnel PORT` (add `--public` for a public one): named `<bot>-<service>` (or after the service
-when no bot owns it), open while the service is on, with the same id (and
+--command CMD --tunnel PORT` (add `--public` for a public one): named `<bot>-<service>`, open while the service is on, with the same id (and
 address) across restarts, given to the service as `AXE_TUNNEL_URL`. A bot's
 counts toward the bot's open tunnels.
 

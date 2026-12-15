@@ -27,6 +27,7 @@ export function PaneHeader({
   onClose,
   closeLabel = "Close",
   headingRef,
+  actions,
 }: {
   kind: ReactNode;
   badge?: ReactNode;
@@ -34,12 +35,15 @@ export function PaneHeader({
   onClose: () => void;
   closeLabel?: string;
   headingRef?: Ref<HTMLHeadingElement>;
+  /** Before Close: e.g. the pane's copy-only ActionMenu. */
+  actions?: ReactNode;
 }) {
   return (
     <header className={styles.header}>
       <div className={styles.top}>
         {typeof kind === "string" ? <span className={styles.kind}>{kind}</span> : kind}
         {badge}
+        {actions && <span className={styles.actions}>{actions}</span>}
         <Button variant="ghost" className={styles.close} onClick={onClose}>
           {closeLabel} <Kbd>Esc</Kbd>
         </Button>

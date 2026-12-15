@@ -48,7 +48,29 @@ export type Wake = {
   run_id: number | null;
   delivered_via: string | null;
   redelivered: boolean;
-  message?: { id: number; kind: string; at: string } | null;
+  /** Redacted (`server.rs` `redact`): `text` is a button press's data only. */
+  message?: {
+    id: number;
+    kind: string;
+    at: string;
+    text?: string;
+    reply_to?: number | null;
+    /** An `axe_chat` message's chat and sender; none for Telegram. */
+    chat?: number;
+    sender?: string;
+  } | null;
+  /** Its context key (`background`, `telegram:<chat>`, `axe_chat:<chat>`); absent from older servers. */
+  context?: string;
+  /** Where an operator wake came from (`axe_control_plane`: the portal). */
+  client?: string;
+};
+/** A bot's context (`GET /api/bots/<name>/contexts`). */
+export type BotContext = {
+  context_key: string;
+  channel: string;
+  /** Its name for people; absent from older servers. */
+  label?: string;
+  home?: boolean;
 };
 export type BotEvent = {
   id: number;
@@ -83,6 +105,8 @@ export type BotRun = {
   current_activity: string | null;
   last_activity_at: string | null;
   live: boolean;
+  /** Its context key; absent from older servers. */
+  context?: string;
 };
 export type MessageMeta = {
   id: number;
@@ -151,16 +175,18 @@ export type ArchiveChange = {
   schedules: string[];
   services: string[];
   telegram?: string;
+  /** The bot its open work went to (`axe bot archive --transfer-to`). */
+  transfer_to?: string;
 };
 /** One line on what an archive or unarchive did, for the settings card. */
 export function archiveSummary(action: "archive" | "unarchive", c: ArchiveChange) {
   const parts: string[] = [];
   const list = (l: string[]) => l.join(", ");
   if (action === "archive") {
+    if (c.transfer_to) parts.push(`open work given to ${c.transfer_to}`);
     if (c.live_run) parts.push(`live run #${c.live_run} stopped`);
     if (c.wakes) parts.push(`${c.wakes} queued wake${c.wakes === 1 ? "" : "s"} cancelled`);
     if (c.schedules.length) parts.push(`schedules paused: ${list(c.schedules)}`);
-    if (c.services.length) parts.push(`services stopped: ${list(c.services)}`);
     if (c.telegram) parts.push("Telegram disabled");
     return `Archived${parts.length ? ": " + parts.join("; ") : ""}.`;
   }

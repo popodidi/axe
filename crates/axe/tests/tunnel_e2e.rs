@@ -86,9 +86,16 @@ impl Rig {
 
     /// A task that owns tunnels; blocked, so the node never runs it.
     fn task(&self) -> String {
-        let out = self
-            .srv
-            .ok(&["task", "add", "--project", "p", "--title", "owns tunnels"]);
+        let out = self.srv.ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "p",
+            "--title",
+            "owns tunnels",
+        ]);
         let n = out
             .split_whitespace()
             .find_map(|w| w.trim_start_matches('#').parse::<i64>().ok())

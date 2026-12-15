@@ -2,7 +2,7 @@ import { Fragment, useId, useState } from "react";
 import type { Event } from "../../lib/model";
 import { artifactReference } from "../../lib/artifact-reference";
 import { Button, CopyButton, EmptyState, Filter, Search } from "../ui";
-import type { CopyHandler } from "../ui/command";
+import type { CopyHandler } from "../ui";
 import { BlobViewer } from "./store-viewer";
 import styles from "./artifact-table.module.css";
 export function ArtifactTable({

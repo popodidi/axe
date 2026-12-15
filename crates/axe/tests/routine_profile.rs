@@ -118,6 +118,8 @@ harness = "claude-code"
         let r: Value = serde_json::from_str(&self.srv.ok(&[
             "routine",
             "add",
+            "--owner",
+            common::OWNER,
             "--file",
             file.to_str().unwrap(),
         ]))

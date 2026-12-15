@@ -2,9 +2,9 @@
 //!
 //! The node runs every declared, enabled service as a child process
 //! (`sh -c <command>`, its own process group) in its folder (the owning
-//! bot's run folder `<run_root>/bot-<home>/`, or `<run_root>/service-<name>/`
-//! for a service no bot owns; a relative cwd is under it, an absolute one
-//! wins) with its output appended to `<log_dir>/services/<name>.log` (a log
+//! bot's run folder `<run_root>/bot-<home>/`; a relative cwd is under it,
+//! an absolute one wins; a service no bot owns, from before task 3390, does
+//! not start) with its output appended to `<log_dir>/services/<name>.log` (a log
 //! still at the older `services/<bot>/<name>.log` moves there at the next
 //! start), rotated past `[services] log_bytes` with one previous file kept. A process that exits is restarted by its
 //! policy after a delay that doubles with each quick crash in a row (a run
@@ -852,14 +852,18 @@ fn rotate(path: &Path, max: u64) {
     }
 }
 
-/// The folder a service runs in by default: its bot's run folder, or
-/// `<run_root>/service-<name>/` when no bot owns it.
-pub fn default_dir(run_root: &Path, svc: &Service) -> PathBuf {
+/// The folder a service runs in by default: its bot's run folder. A
+/// service no bot owns (declared before task 3390) has none: it does not
+/// start until it is given a bot.
+pub fn default_dir(run_root: &Path, svc: &Service) -> Result<PathBuf> {
     if svc.bot.is_empty() {
-        run_root.join(format!("service-{}", svc.name))
-    } else {
-        run_root.join(format!("bot-{}", svc.home))
+        bail!(
+            "service {} has no owning bot: give it one with `axe service set {} --owner bot:<name> --command ...`",
+            svc.name,
+            svc.name
+        );
     }
+    Ok(run_root.join(format!("bot-{}", svc.home)))
 }
 
 /// The API token `svc` starts with: none unless it opted in
@@ -878,8 +882,7 @@ fn service_token(minter: Option<&Minter>, svc: &Service) -> Result<Option<String
 
 /// Starts `svc`: `sh -c <command>` in its cwd (default: [`default_dir`],
 /// created if missing), in its own process group, with its bot's variables
-/// and sealed env values (a service no bot owns: `AXE_ACTOR`
-/// `service:<name>`, no bot and no secrets) and its own env, output appended
+/// and sealed env values and its own env, output appended
 /// to its log. The process gets SIGTERM if the node dies without stopping
 /// it.
 fn spawn(
@@ -890,7 +893,7 @@ fn spawn(
     token: Option<&str>,
 ) -> Result<(Child, PathBuf)> {
     crate::db::validate_name("service", &svc.name)?;
-    let home = default_dir(run_root, svc);
+    let home = default_dir(run_root, svc)?;
     let cwd = match &svc.spec.cwd {
         Some(c) if Path::new(c).is_absolute() => PathBuf::from(c),
         Some(c) => home.join(c),
@@ -926,26 +929,17 @@ fn spawn(
     }
     super::strip_node_token(&mut cmd);
     cmd.env("AXE_SERVICE", &svc.name);
-    if svc.bot.is_empty() {
-        cmd.env_remove("AXE_BOT")
-            .env("AXE_ACTOR", format!("service:{}", svc.name));
-    } else {
-        cmd.env("AXE_BOT", &svc.bot)
-            .env("AXE_ACTOR", format!("bot:{}", svc.bot));
-    }
+    cmd.env("AXE_BOT", &svc.bot)
+        .env("AXE_ACTOR", format!("bot:{}", svc.bot));
     if let Some(url) = server_url {
         cmd.env("AXE_SERVER", url);
     }
-    let secrets = (!svc.bot.is_empty())
-        .then(|| {
-            crate::sealed::secrets_dir(
-                run_root,
-                &crate::sealed::Target::Bot {
-                    bot: svc.home.clone(),
-                },
-            )
-        })
-        .flatten();
+    let secrets = crate::sealed::secrets_dir(
+        run_root,
+        &crate::sealed::Target::Bot {
+            bot: svc.home.clone(),
+        },
+    );
     if let Some(secrets) = secrets {
         for (k, v) in crate::sealed::launch_env(&secrets) {
             cmd.env(k, v);
@@ -1088,39 +1082,38 @@ mod tests {
     }
 
     #[test]
-    fn a_service_no_bot_owns_runs_in_its_own_folder_without_bot_env() {
+    fn a_service_no_bot_owns_does_not_start_and_says_how_to_fix_it() {
         let mut r = Rig::new(cfg());
-        let mut s = svc(
-            "s",
-            "echo \"[$AXE_BOT] $AXE_ACTOR $PWD\"; sleep 30",
-            "always",
-        );
+        let mut s = svc("s", "echo started; sleep 30", "always");
         (s.bot, s.home, s.owner) = (String::new(), String::new(), Some("human".into()));
         r.sup.apply(&[s.clone()], r.at(0.0));
-        r.until(0.0, |s| s.state == "running");
-        let dir = r.dir.path().join("runs").join("service-s");
-        let want = format!("[] service:s {}", dir.display());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !r.log().contains(&want) {
-            assert!(Instant::now() < deadline, "{}", r.log());
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(r.sup.alive_by_bot().is_empty(), "no bot to warn");
-        assert_eq!(default_dir(Path::new("/r"), &s), Path::new("/r/service-s"));
-        s.spec.cwd = Some("sub".into());
+        r.until(0.0, |s| s.error.is_some());
+        let st = r.state("s");
+        assert_ne!(st.state, "running");
+        assert!(
+            st.error.as_deref().unwrap().contains(
+                "service s has no owning bot: give it one with `axe service set s --owner bot:<name>"
+            ),
+            "{st:?}"
+        );
+        assert!(!r.log().contains("started"));
+        assert!(!r.dir.path().join("runs").join("service-s").exists());
+        assert!(default_dir(Path::new("/r"), &s).is_err());
         s.bot = "b".into();
         s.home = "b".into();
-        assert_eq!(default_dir(Path::new("/r"), &s), Path::new("/r/bot-b"));
+        assert_eq!(
+            default_dir(Path::new("/r"), &s).unwrap(),
+            Path::new("/r/bot-b")
+        );
         r.sup.kill_all();
     }
 
     #[test]
     fn a_relative_cwd_is_under_the_service_folder_and_an_absolute_one_wins() {
         let mut r = Rig::new(cfg());
-        let dir = r.dir.path().join("runs").join("service-s").join("sub");
+        let dir = r.dir.path().join("runs").join("bot-b").join("sub");
         std::fs::create_dir_all(&dir).unwrap();
         let mut s = svc("s", "echo \"at $PWD\"; sleep 30", "always");
-        (s.bot, s.home) = (String::new(), String::new());
         s.spec.cwd = Some("sub".into());
         r.sup.apply(&[s.clone()], r.at(0.0));
         r.until(0.0, |s| s.state == "running");
@@ -1142,7 +1135,7 @@ mod tests {
             assert!(Instant::now() < deadline, "{}", r.log());
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(!r.dir.path().join("runs").join("service-s").exists());
+        assert!(!r.dir.path().join("runs").join("bot-b").exists());
         r.sup.kill_all();
     }
 

@@ -620,8 +620,8 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
             }
         }
     }
-    // One runtime: the short form.
-    if let [a] = r.accounts.as_slice() {
+    // One runtime and no bot rules: the short form.
+    if let ([a], true) = (r.accounts.as_slice(), r.bot_rules.is_empty()) {
         if r.tasks
             .iter()
             .all(|t| t.uses.iter().all(|u| u.harness == a.harness))
@@ -714,6 +714,19 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
             _ => uses_text(&t.uses),
         };
         out.push(format!("{label:width$}   {text}"));
+    }
+    if !r.bot_rules.is_empty() {
+        out.push(String::new());
+        out.push("Bot rules (each bot's own work)".into());
+        for b in &r.bot_rules {
+            out.push(format!(
+                "#{} {}   {} · {}",
+                b.id,
+                b.owner,
+                b.matcher,
+                uses_text(&b.uses)
+            ));
+        }
     }
     match r.other_rules {
         0 => {}

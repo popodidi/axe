@@ -71,13 +71,22 @@ fn node(srv: &Server, mux: bool) -> (Ws, Value) {
 
 /// A tunnel for a new task and its cookie from the owner hand-off.
 fn tunnel(srv: &Server) -> (String, String) {
-    let out = srv.ok(&["task", "add", "--project", "p", "--title", "t"]);
+    let out = srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "t",
+    ]);
     let task = out
         .split_whitespace()
         .find_map(|w| w.trim_start_matches('#').parse::<i64>().ok())
         .unwrap()
         .to_string();
-    let mut c = srv.cli(&["tunnel", "add", "--json", "3000"]);
+    let mut c = srv.cli(&["tunnel", "add", "--owner", common::OWNER, "--json", "3000"]);
     c.env("AXE_TASK", &task).env_remove("AXE_BOT");
     let out = c.output().unwrap();
     assert!(out.status.success(), "{out:?}");

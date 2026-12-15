@@ -40,14 +40,14 @@ node](split-server-and-node.md).
 ## 3. Open the portal
 
 Open http://127.0.0.1:8790. On a fresh install a quiet line above the view
-points to **Settings**, whose **Get started** checklist asks what you want
-axe for and lists only the steps that goal needs, with live checkmarks.
-Nothing is required in order ([What to set up next](../guides/progressive-setup.md)).
+points to **Settings**, whose **Get started** checklist lists the setup
+steps with live progress and one next step, each with what it unlocks.
+The table below says which goal needs which. Nothing is required in order ([What to set up next](../guides/progressive-setup.md)).
 
 | Goal | Needs | Section |
 |---|---|---|
 | Keep docs and notes for agents | nothing | [4](#4-keep-docs-for-agents) |
-| Run coding tasks | a runtime | [5](#5-run-coding-tasks) |
+| Run coding tasks | a bot and a runtime | [5](#5-run-coding-tasks) |
 | An agent that works on its own and reports to you | a runtime, a bot, Telegram (optional) | [6](#6-an-agent-that-works-on-its-own) |
 | Run a service or a scheduled job | a bot to own it (no runtime) | [7](#7-run-a-service) |
 
@@ -66,17 +66,26 @@ Skills go in the same way (`axe doc set skills/<name> <dir>`). See
 
 ## 5. Run coding tasks
 
-Queue a task now: it shows on the portal's **Tasks** board and waits for a
-runtime.
+Every task, routine and service is owned by a [bot](../primitives/bot.md),
+which follows it up. Create the first one, `cos` (chief of staff), before any
+work: in the portal, **Bots** → **New bot**, or:
 
 ```sh
-axe task add --label demo --title "Write hello.md with one line about axe"   # prints the task id
+axe bot add cos
+```
+
+Then queue a task: it shows on the portal's **Tasks** board and waits for a
+runtime. From a shell, name its owner (a bot's own runs default to their
+bot):
+
+```sh
+axe task add --owner bot:cos --label demo --title "Write hello.md with one line about axe"   # prints the task id
 ```
 
 A runtime is a coding-agent CLI and its login, kept in the node's registry
 (`~/.config/axe/runtimes`). Until you add one, tasks wait. In the portal:
-**Settings** → **Runtimes** → pick the tool (Claude, Codex, Antigravity, OpenCode or Pi)
-→ **Add** → its login; or from the terminal, `axe runtimes add
+**Settings** → **Add runtime** → pick the tool (Claude, Codex, Antigravity, OpenCode or Pi)
+→ **Add** → sign in; or from the terminal, `axe runtimes add
 claude-code`. The node installs a missing CLI first. Once the login passes,
 the waiting task starts in its own session, in its own folder
 (`~/workspace/.runs/task-<id>`). Follow it on its task page, or:
@@ -92,7 +101,7 @@ More logins of one tool, and the other tools, are added the same way
 [Runtimes](../concepts/runtimes.md)).
 
 To work on a Git repo, register it first: `axe repo set <name> <url>`, then
-`axe task add --repo <name> …`.
+`axe task add --owner bot:cos --repo <name> …`.
 
 ## 6. An agent that works on its own
 
@@ -125,11 +134,12 @@ axe bot channel telegram connect ops   # asks for the token, prints the pairing 
 ## 7. Run a service
 
 The node keeps a command running, or runs it on a schedule, with no runtime
-needed. A service owned by a bot runs in the bot's folder and wakes the bot
-on failures; one you own (the default outside a bot) runs in its own folder. Its state and log are in the portal's **Services**:
+needed. It is owned by a bot (`--owner bot:<name>`, required from a shell),
+runs in the bot's folder and wakes the bot on failures. Its state and log are
+in the portal's **Services**:
 
 ```sh
-axe service set uptime --bot ops --command 'curl -fsS https://example.com >/dev/null && echo ok' --cron "*/5 * * * *"
+axe service set uptime --owner bot:ops --command 'curl -fsS https://example.com >/dev/null && echo ok' --cron "*/5 * * * *"
 axe service list
 axe service log uptime
 ```

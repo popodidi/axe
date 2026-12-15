@@ -67,7 +67,16 @@ fn cli_retries_through_a_server_restart() {
         &srv,
         &url,
         "0",
-        &["task", "add", "--project", "p", "--title", "t"],
+        &[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "p",
+            "--title",
+            "t",
+        ],
     )
     .output()
     .unwrap();
@@ -174,7 +183,16 @@ fn request_id(raw: &[u8]) -> Option<String> {
 fn write_retried_after_a_lost_reply_is_applied_once() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--project", "p", "--title", "t"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "t",
+    ]);
     let upstream = srv.url.trim_start_matches("http://").to_string();
     // A proxy that forwards every request but drops the first reply, as when a
     // server applies a write and restarts before the client reads the answer.
@@ -210,7 +228,16 @@ fn write_retried_after_a_lost_reply_is_applied_once() {
 fn server_replays_a_request_id_and_rejects_its_reuse() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--project", "p", "--title", "t"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "t",
+    ]);
     let post = |body: &str| match ureq::post(&format!("{}/api/tasks/1/notes", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
         .set("X-Axe-Request-Id", "fixed-id-1")

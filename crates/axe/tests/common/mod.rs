@@ -15,6 +15,183 @@ pub const TOKEN: &str = "axe_k_test-owner-key-0123456789abcdefghijklmnopqr";
 /// The node's own API key (`node:default`, as `axe mono` gives its node).
 pub const NODE_TOKEN: &str = "axe_k_test-node-key--0123456789abcdefghijklmnopqr";
 
+/// The bot that owns the work a test makes from a plain shell: every work
+/// item is owned by an active bot (task 3390), and a shell names it. Made on
+/// first use, paused ([`ensure_owner_bot`]): it owns work but never runs,
+/// so bot counts, slots and wakes stay the test's own.
+pub const OWNER: &str = "bot:fixture";
+
+/// Creates [`OWNER`], paused, on `c` unless it exists; returns its name.
+pub fn ensure_owner_bot(c: &mut rusqlite::Connection) -> String {
+    ensure_paused_bot(c, OWNER)
+}
+
+/// Creates bot `owner` (`bot:<name>`), paused, on `c` unless it exists: a
+/// fixture's owner that no test step made, owning work without running.
+pub fn ensure_paused_bot(c: &mut rusqlite::Connection, owner: &str) -> String {
+    let name = owner.trim_start_matches("bot:");
+    if axe_core::bot::id_of(c, name).unwrap().is_none() {
+        ensure_bot(c, name);
+        c.execute("UPDATE bots SET state='paused' WHERE name=?1", [name])
+            .unwrap();
+    }
+    owner.to_string()
+}
+
+/// [`ensure_paused_bot`] in the database at `db` (a running server's).
+pub fn seed_owner_bot(db: &Path, owner: &str) {
+    let mut conn = rusqlite::Connection::open(db).unwrap();
+    conn.busy_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    ensure_paused_bot(&mut conn, owner);
+}
+
+/// Creates bot `name` in the database at `db` (a running server's, as
+/// [`seed_key`]) unless it exists.
+pub fn seed_bot(db: &Path, name: &str) {
+    let mut conn = rusqlite::Connection::open(db).unwrap();
+    conn.busy_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    ensure_bot(&mut conn, name);
+}
+
+/// Creates bot `name` on `c` unless it exists; returns `bot:<name>`.
+pub fn ensure_bot(c: &mut rusqlite::Connection, name: &str) -> String {
+    if axe_core::bot::id_of(c, name).unwrap().is_none() {
+        let b: axe_core::bot::NewBot =
+            serde_json::from_value(serde_json::json!({ "name": name })).unwrap();
+        axe_core::bot::create(c, &axe_core::db::Actor::new("human"), &b, 0).unwrap();
+    }
+    format!("bot:{name}")
+}
+
+/// The owner a test's task gets when it names none: the caller's own bot
+/// (created if missing), else [`OWNER`] (created if missing).
+fn owner_for(c: &mut rusqlite::Connection, actor: &axe_core::db::Actor) -> Option<String> {
+    match axe_core::db::caller_bot(c, actor).unwrap() {
+        Some(b) => {
+            ensure_bot(c, b.trim_start_matches("bot:"));
+            None
+        }
+        None => Some(ensure_owner_bot(c)),
+    }
+}
+
+/// `db::add_task_full` with the owner a test means ([`owner_for`] when
+/// `f.owner` is unset).
+pub fn add_task_full(
+    c: &mut rusqlite::Connection,
+    actor: &axe_core::db::Actor,
+    t: &axe_core::db::NewTask,
+    blocked_by: &[i64],
+    workload: Option<&str>,
+    goal: Option<&str>,
+    f: &axe_core::db::Fields,
+) -> anyhow::Result<i64> {
+    let mut f = f.clone();
+    match &f.owner {
+        None => f.owner = owner_for(c, actor),
+        Some(o) if o.starts_with("bot:") && o.len() > 4 => {
+            ensure_paused_bot(c, o);
+        }
+        Some(_) => {}
+    }
+    axe_core::db::add_task_full(c, actor, t, blocked_by, workload, goal, &f)
+}
+
+/// Makes task `id` a row from before every task had a bot (task 3390):
+/// owned by `human`, which no write accepts any more. For tests of how
+/// such history is still read (asks, cards, attention).
+pub fn legacy_unowned(c: &rusqlite::Connection, id: i64) {
+    c.execute("UPDATE tasks SET owner='human' WHERE id=?1", [id])
+        .unwrap();
+}
+
+/// `db::add_task` with [`add_task_full`]'s owner.
+pub fn add_task(
+    c: &mut rusqlite::Connection,
+    actor: &axe_core::db::Actor,
+    t: &axe_core::db::NewTask,
+) -> anyhow::Result<i64> {
+    add_task_full(c, actor, t, &[], None, None, &Default::default())
+}
+
+/// `db::add_task_with_deps` with [`add_task_full`]'s owner.
+pub fn add_task_with_deps(
+    c: &mut rusqlite::Connection,
+    actor: &axe_core::db::Actor,
+    t: &axe_core::db::NewTask,
+    blocked_by: &[i64],
+) -> anyhow::Result<i64> {
+    add_task_full(c, actor, t, blocked_by, None, None, &Default::default())
+}
+
+/// `db::add_linked_task` with [`add_task_full`]'s owner.
+pub fn add_linked_task(
+    c: &mut rusqlite::Connection,
+    actor: &axe_core::db::Actor,
+    t: &axe_core::db::NewTask,
+    blocked_by: &[i64],
+    workload: Option<&str>,
+    goal: Option<&str>,
+) -> anyhow::Result<i64> {
+    add_task_full(c, actor, t, blocked_by, workload, goal, &Default::default())
+}
+
+/// `goal::propose` with the owner a test means when the goal names none:
+/// the caller's own bot, else its first linked bot, else [`OWNER`].
+pub fn propose_goal(
+    c: &mut rusqlite::Connection,
+    actor: &axe_core::db::Actor,
+    g: &axe_core::goal::NewGoal,
+    owner_ref: Option<&str>,
+    now: i64,
+) -> anyhow::Result<axe_core::goal::Goal> {
+    let mut g = g.clone();
+    if g.owner.is_none() && axe_core::db::caller_bot(c, actor)?.is_none() {
+        g.owner = Some(match g.bots.first() {
+            Some(b) => format!("bot:{b}"),
+            None => ensure_owner_bot(c),
+        });
+    }
+    axe_core::goal::propose(c, actor, &g, owner_ref, now)
+}
+
+/// `routine::save` with [`OWNER`] (created if missing) when neither the
+/// template, the routine saved before nor the caller has a bot.
+pub fn save_routine(
+    c: &mut rusqlite::Connection,
+    actor: &axe_core::db::Actor,
+    id: Option<i64>,
+    t: &axe_core::routine::Template,
+    now: i64,
+) -> anyhow::Result<i64> {
+    let mut t = t.clone();
+    if let Some(o) = t
+        .owner
+        .as_deref()
+        .filter(|o| o.starts_with("bot:") && o.len() > 4)
+    {
+        ensure_paused_bot(c, o);
+    }
+    let kept = match id {
+        Some(id) => axe_core::routine::get(c, id)
+            .ok()
+            .and_then(|r| r.template.owner)
+            .is_some(),
+        None => false,
+    };
+    if t.owner.is_none() && !kept {
+        match axe_core::db::caller_bot(c, actor)? {
+            Some(b) => {
+                ensure_bot(c, b.trim_start_matches("bot:"));
+            }
+            None => t.owner = Some(ensure_owner_bot(c)),
+        }
+    }
+    axe_core::routine::save(c, actor, id, &t, now)
+}
+
 /// Adds `secret` as a live API key of `principal` to the database at `db`
 /// (a running server's: SQLite takes the second writer), unless it is
 /// there already.
@@ -225,7 +402,20 @@ impl Server {
     }
 
     /// CLI command pointed at this server; writes authenticate via the token file.
+    /// The bot a fixture's `--owner bot:<name>` names is made first
+    /// ([`seed_owner_bot`]); [`Server::cli_strict`] makes none.
     pub fn cli(&self, args: &[&str]) -> Command {
+        for w in args.windows(2) {
+            if w[0] == "--owner" && w[1].starts_with("bot:") && w[1].len() > 4 {
+                seed_owner_bot(&self.db, w[1]);
+            }
+        }
+        self.cli_strict(args)
+    }
+
+    /// [`Server::cli`] without making the bots its `--owner` names: for
+    /// tests of the owner checks themselves.
+    pub fn cli_strict(&self, args: &[&str]) -> Command {
         let mut c = Command::new(BIN);
         c.args(args)
             .env("AXE_SERVER", &self.url)

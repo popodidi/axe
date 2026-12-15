@@ -8,6 +8,7 @@ type Saved = {
   item?: number;
   navWidth?: number;
   run?: number;
+  docMeta?: number;
 };
 const event = "axe-layout";
 function read(): Saved {

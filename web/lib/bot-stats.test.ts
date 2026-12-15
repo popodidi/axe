@@ -246,8 +246,9 @@ describe("bot model", () => {
     expect(visibleBots(bots, false).map((b) => b.name)).toEqual(["a", "c"]);
     expect(visibleBots(bots, true)).toHaveLength(3);
     const off = { bot: "b", state: "active", live_run: 7, wakes: 2, schedules: ["daily"], services: ["web", "db"], telegram: "active" };
-    expect(archiveSummary("archive", off)).toBe(
-      "Archived: live run #7 stopped; 2 queued wakes cancelled; schedules paused: daily; services stopped: web, db; Telegram disabled.",
+    // An archive now refuses a bot with services (open work): it lists none.
+    expect(archiveSummary("archive", { ...off, services: [], transfer_to: "bot:cos" })).toBe(
+      "Archived: open work given to bot:cos; live run #7 stopped; 2 queued wakes cancelled; schedules paused: daily; Telegram disabled.",
     );
     expect(archiveSummary("archive", { bot: "b", state: "paused", wakes: 0, schedules: [], services: [] })).toBe("Archived.");
     expect(archiveSummary("unarchive", { bot: "b", state: "paused", wakes: 0, schedules: [], services: [] })).toBe(

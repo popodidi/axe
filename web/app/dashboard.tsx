@@ -33,6 +33,9 @@ import {
   ThemeToggle,
   Wordmark,
   cx,
+  useToast,
+  layerOpen,
+  ActionMenu,
 } from "../components/ui";
 import { ArtifactTable } from "../components/dashboard/artifact-table";
 import {
@@ -589,6 +592,9 @@ export default function Dashboard() {
   const focusDetail = useRef<number | null>(null);
   useEffect(() => {
     const fn = (e: KeyboardEvent) => {
+      // An open dialog, popover or menu owns the keyboard: Esc closes it,
+      // not the pane under it (@axe-os/ui layerOpen).
+      if (layerOpen()) return;
       if (
         e.ctrlKey ||
         e.altKey ||
@@ -686,21 +692,15 @@ export default function Dashboard() {
     window.addEventListener("keydown", fn);
     return () => window.removeEventListener("keydown", fn);
   }, [rows, focus, view, itemParam, update, closeTask, closeItem, closeStoreItem, closeCluster]);
-  // Polite announcement; failures are also shown, and the button stays "Copy".
-  const [copied, setCopied] = useState({ text: "", failed: false });
-  const announce = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(announce.current), []);
+  // The app-wide toast stack (@axe-os/ui): "Copied" politely, a failure
+  // assertively; the button stays "Copy" on failure.
+  const toast = useToast();
   async function copy(text: string) {
-    clearTimeout(announce.current);
     if (await copyText(text)) {
-      setCopied({ text: "Copied", failed: false });
-      announce.current = setTimeout(
-        () => setCopied({ text: "", failed: false }),
-        1500,
-      );
+      toast.success("Copied");
       return true;
     }
-    setCopied({ text: "Copy failed; select the text", failed: true });
+    toast.error("Copy failed; select the text");
     return false;
   }
   const activeDetail = detail?.task.id === Number(shown) ? detail : null;
@@ -1421,6 +1421,39 @@ export default function Dashboard() {
                 badge={activeDetail && <StatusPill task={activeDetail.task} />}
                 title={activeDetail ? activeDetail.task.title : undefined}
                 headingRef={detailHeading}
+                actions={
+                  activeDetail && (
+                    <ActionMenu
+                      label="Task actions"
+                      items={[
+                        {
+                          label: "Copy link",
+                          onSelect: () =>
+                            void copy(
+                              window.location.origin +
+                                routeUrl(
+                                  new URLSearchParams([
+                                    ["view", "tasks"],
+                                    ["task", String(activeDetail.task.id)],
+                                    ...[...routeParams()].filter(([k]) => k === "server"),
+                                  ]),
+                                ),
+                            ),
+                        },
+                        { label: "Copy ID", onSelect: () => void copy(String(activeDetail.task.id)) },
+                        ...(activeDetail.runs.length
+                          ? [
+                              {
+                                label: "Open latest run log",
+                                onSelect: () =>
+                                  update({ run: String(Math.max(...activeDetail.runs.map((r) => r.id))) }),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  )
+                }
                 closeLabel={
                   itemKey ? `Back to ${itemParam}` : cluster ? "Back to cluster" : "Close"
                 }
@@ -1512,13 +1545,6 @@ export default function Dashboard() {
               </div>
             </section>
           )}
-        </div>
-        <div
-          aria-live="polite"
-          className={styles.toast}
-          data-failed={copied.failed}
-        >
-          {copied.text}
         </div>
       </main>
     </div>

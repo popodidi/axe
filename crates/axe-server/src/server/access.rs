@@ -31,7 +31,7 @@ use crate::node_bind;
 pub(super) enum Cred {
     /// No auth to pass: `--no-auth` (`[server] no_auth`).
     Open,
-    /// The boot ops token: `login_link.create` only.
+    /// The boot ops token: the `ops` principal's bindings ([`ops_ctx`]).
     Ops,
     /// A `tokens` row (an API key or a run token). `enforce` is false on an
     /// open server, where it only attributes the caller.
@@ -179,8 +179,8 @@ pub(super) fn actor_mismatch(auth: &Auth, req: &Request) -> Option<String> {
 /// decision but does not cite one of the owner's messages: the error (403).
 /// Covers every body `owner_ref` (bot and label renames, goal and bot
 /// edits). The cited ids must be inbound messages from the owner
-/// (`iam::verify_owner_cite`), checked here, server-side. Approvals take no
-/// citation: only the owner's credential approves (`route_perm`).
+/// (`iam::verify_owner_cite`), checked here, server-side. An approval's
+/// `approval_ref` is not a citation: recorded as given, never checked.
 pub(super) fn cite_mismatch(st: &State, auth: &Auth, req: &Request) -> Option<String> {
     let Cred::Token { t, enforce: true } = &auth.cred else {
         return None;
@@ -526,20 +526,25 @@ fn wake_bot(conn: &rusqlite::Connection, id: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
+/// The boot ops token's context: the `ops` principal's bindings, with no
+/// role override, so a permission bound to `ops` (`axe iam grant ops --perm
+/// node.manage`) applies. Its seeded binding is `roles/ops.login_minter`, so
+/// with no other binding it mints login links and nothing else.
+fn ops_ctx() -> iam::Ctx {
+    iam::Ctx {
+        principal: iam::OPS.into(),
+        role_override: None,
+        task: None,
+    }
+}
+
 /// The bearer half of the sign-in gate: the request's own credential and
 /// the route it calls.
 pub(super) fn bearer_gate(st: &State, req: &Request) -> Gate {
     match &req.auth(st).cred {
         Cred::Open => Gate::Ok,
         Cred::Token { enforce: false, .. } => Gate::Ok,
-        Cred::Ops => {
-            let ctx = iam::Ctx {
-                principal: iam::OPS.into(),
-                role_override: Some(iam::ROLE_OPS.into()),
-                task: None,
-            };
-            permits(st, &ctx, &req.method, &req.path)
-        }
+        Cred::Ops => permits(st, &ops_ctx(), &req.method, &req.path),
         Cred::Token { t, enforce: true } => permits(st, &t.ctx(), &req.method, &req.path),
         Cred::None => Gate::Unauthorized,
     }
@@ -589,9 +594,10 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
             "stats.read"
         }
         ["api", "admission", ..] => "admission.manage",
-        // Approvals and bot creation are the human's alone (store doc
-        // harvis/docs/decisions/axe-principal-isolation.md §3.5).
-        ["api", "tasks", _, "approve"] => "iam.admin",
+        // Bot creation is the human's alone (store doc
+        // harvis/docs/decisions/axe-principal-isolation.md §3.5). An
+        // approval is a task write like any other: the owned-work gate
+        // decides (harvis/docs/decisions/axe-channel-approvals.md).
         ["api", "bots"] if !read => "iam.admin",
         ["api", "tasks", ..] | ["api", "claim"] | ["api", "runs", ..] | ["api", "sessions", ..] => {
             "task.rw"
@@ -674,6 +680,11 @@ pub enum Work<'a> {
     },
     Tunnel(&'a str),
     NewTunnel,
+    /// A selection rule by id (`rules.owner`: a bot's, or the human's).
+    Rule(&'a str),
+    /// A new selection rule: a bot adds only one for its own work
+    /// (`rule::check_bot_rule`).
+    NewRule,
     /// A bot's own configuration, notes, board, schedules, subscriptions
     /// and wakes: [`route_perm`]'s `bot:<name>` resource is its owner check
     /// (`bot.self`, which on another bot needs `bot.control`).
@@ -701,6 +712,8 @@ pub fn work_of<'a>(method: &str, path: &[&'a str]) -> Option<Work<'a>> {
         },
         ["api", "tunnels"] => Work::NewTunnel,
         ["api", "tunnels", id, ..] => Work::Tunnel(id),
+        ["api", "rules"] => Work::NewRule,
+        ["api", "rules", id, "remove"] => Work::Rule(id),
         ["api", "bots", _, "access" | "channels" | "wakes", ..] => return None,
         ["api", "bots", _, ..] | ["api", "bot-wakes", ..] | ["api", "bot-runs", ..] => Work::Bot,
         _ => return None,
@@ -839,7 +852,9 @@ pub(super) fn work_denial(
     };
     // Work made for (or moved to) another principal: the new owner's call.
     let give = |owner: Option<String>, what: &str| -> Result<Option<NotYours>> {
-        let Some(o) = owner.filter(|o| o != "none") else {
+        // Not a bot (`human`, `none`, a bare name): no one's work, so the
+        // write's own owner check refuses it with what to pass instead.
+        let Some(o) = owner.filter(|o| o.starts_with("bot:")) else {
             return Ok(None);
         };
         Ok((!may(&o)?).then(|| {
@@ -971,7 +986,6 @@ pub(super) fn work_denial(
                     Some(b) => Some(format!("bot:{b}")),
                     None => field(body, "owner"),
                 }
-                .or_else(|| field(body, "default_owner"))
                 .or_else(|| me.clone());
                 give(owner, &format!("create service {name}"))?
             }
@@ -980,6 +994,45 @@ pub(super) fn work_denial(
             Some(o) => give(tunnel_owner(conn, &o)?, "open a tunnel")?,
             None => None,
         },
+        Work::NewRule => {
+            // Only a rule for the caller's own work; the runtimes it uses
+            // are checked where the node's report is (server.rs).
+            let Some(o) = me.filter(|m| m.starts_with("bot:")) else {
+                return Ok(Some(NotYours {
+                    owner: "human".into(),
+                    target: "rules".into(),
+                    why: format!(
+                        "{who} may not add a rule: it acts for no bot, and every other rule \
+                         is the owner's; {}",
+                        ask_hint("the owner")
+                    ),
+                }));
+            };
+            let rule = body
+                .get("rule")
+                .cloned()
+                .and_then(|r| serde_json::from_value::<axe_core::rule::NewRule>(r).ok());
+            rule.and_then(|r| axe_core::rule::check_bot_rule(&o, &r))
+                .map(|why| NotYours {
+                    owner: "human".into(),
+                    target: "rules".into(),
+                    why: format!(
+                        "{who} may not add this rule: {why}; a rule of any other shape \
+                         (the default, bot=, goal=, another owner) is the owner's: ask the owner"
+                    ),
+                })
+        }
+        Work::Rule(id) => {
+            let Ok(n) = id.parse::<i64>() else {
+                return Ok(None);
+            };
+            let Ok(r) = axe_core::rule::get(conn, n) else {
+                return Ok(None);
+            };
+            let owner = r.owner.unwrap_or_else(|| "human".into());
+            (!may(&owner)?)
+                .then(|| refuse(owner, format!("rule {n}"), format!("{action} rule {n}")))
+        }
         Work::Tunnel(id) => {
             let Ok(t) = axe_core::tunnel::get(conn, id) else {
                 return Ok(None);
@@ -1554,11 +1607,7 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
 fn caller(st: &State, req: &Request) -> iam::Ctx {
     match &req.auth(st).cred {
         Cred::Token { t, .. } => t.ctx(),
-        Cred::Ops => iam::Ctx {
-            principal: iam::OPS.into(),
-            role_override: Some(iam::ROLE_OPS.into()),
-            task: None,
-        },
+        Cred::Ops => ops_ctx(),
         Cred::None => match super::session_token(st, req) {
             Some(t) => t.ctx(),
             None => iam::Ctx {
@@ -1979,6 +2028,41 @@ mod tests {
             ops_routes.into_iter().collect::<Vec<_>>(),
             ["GET /api/version", "POST /api/login-links"]
         );
+    }
+
+    /// The stats role (task 3449) reaches only reads: no route it may
+    /// call changes anything but its own sign-in session.
+    #[test]
+    fn the_stats_role_reaches_only_reads() {
+        let stats = iam::role_perms(iam::ROLE_STATS).unwrap();
+        let mut reached = 0;
+        for (m, p) in route_arms() {
+            let p: Vec<&str> = p.iter().map(String::as_str).collect();
+            let Some((perm, _)) = route_perm(&m, &p) else {
+                continue;
+            };
+            if !stats.contains(&perm) {
+                continue;
+            }
+            assert!(
+                m == "GET" || matches!(p.as_slice(), ["api", "session" | "session-end"]),
+                "the stats role may call {m} /{}",
+                p.join("/")
+            );
+            if p.starts_with(&["api", "stats"]) {
+                reached += 1;
+            }
+        }
+        assert!(reached > 0, "no /api/stats route found");
+        for (m, p) in [
+            ("GET", &["api", "tasks"][..]),
+            ("GET", &["api", "docs", "x"][..]),
+            ("GET", &["api", "tokens"][..]),
+            ("GET", &["api", "backup"][..]),
+        ] {
+            let (perm, _) = route_perm(m, p).unwrap();
+            assert!(!stats.contains(&perm), "the stats role reads {m} {p:?}");
+        }
     }
 
     #[test]

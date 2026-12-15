@@ -75,9 +75,16 @@ impl Rig {
     }
 
     fn task(&self) -> String {
-        let out = self
-            .srv
-            .ok(&["task", "add", "--project", "p", "--title", "t"]);
+        let out = self.srv.ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "p",
+            "--title",
+            "t",
+        ]);
         out.split_whitespace()
             .find_map(|w| w.trim_start_matches('#').parse::<i64>().ok())
             .unwrap_or_else(|| panic!("{out}"))

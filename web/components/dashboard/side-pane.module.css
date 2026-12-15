@@ -1,4 +1,4 @@
-@value bp-phone from "../../app/styles/breakpoints.module.css";
+@value bp-phone from "@axe-os/ui/styles/breakpoints.module.css";
 
 /* Item side pane: a surface-1 column beside the list, like the task pane.
    The resizer before it sets --item-size, up to all but the list's minimum
@@ -56,6 +56,16 @@
 
 .close {
   margin-left: auto;
+}
+
+/* Pane actions (an ActionMenu) sit at the end, just before Close. */
+.actions {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.actions + .close {
+  margin-left: 0;
 }
 
 .title {

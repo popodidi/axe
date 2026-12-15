@@ -64,8 +64,44 @@
 }
 
 .area {
+  position: relative;
   flex: 1;
   min-width: 0;
+}
+
+/* One hover and focus target per bucket over the bars (BarChart): the
+   column under the pointer or focus is tinted, its Popover shows the
+   figures. */
+.hits {
+  position: absolute;
+  inset: var(--lh-caption) 0 auto 0;
+  height: calc(var(--space-8) + var(--space-5));
+  display: flex;
+}
+
+.hit {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  cursor: default;
+}
+
+.hit[data-active] {
+  box-shadow: inset 0 0 0 1px var(--border-control-color);
+}
+
+.hit:focus-visible {
+  outline-offset: 0;
+}
+
+.popNote {
+  margin-top: var(--space-half);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
 }
 
 .totals,

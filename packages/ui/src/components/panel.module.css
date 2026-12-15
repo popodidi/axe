@@ -1,4 +1,4 @@
-@value bp-phone from "../../app/styles/breakpoints.module.css";
+@value bp-phone from "../styles/breakpoints.module.css";
 
 /* Readability override (owner, 20261103): sections are neutral cards on the
    canvas. No shadow and no colored edges; color stays in data and states. */

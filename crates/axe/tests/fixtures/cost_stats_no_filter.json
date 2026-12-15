@@ -299,6 +299,7 @@
         "known_runs": 1,
         "output": 24,
         "runs": 1,
+        "sub_runs": 1,
         "thinking": 5,
         "unknown_runs": 0
       },

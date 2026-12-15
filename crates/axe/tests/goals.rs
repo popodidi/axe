@@ -61,7 +61,7 @@ fn forbidden(e: anyhow::Error) -> bool {
 #[test]
 fn lifecycle_writes_an_audit_event_per_transition() {
     let (_d, mut c) = setup();
-    let g = goal::propose(&mut c, &human(), &new_goal("g"), None, T0).unwrap();
+    let g = common::propose_goal(&mut c, &human(), &new_goal("g"), None, T0).unwrap();
     assert_eq!(g.state, "proposed");
     assert!(g.bots.is_empty(), "a goal with zero bots is allowed");
     for (action, state) in [
@@ -91,12 +91,12 @@ fn lifecycle_writes_an_audit_event_per_transition() {
     goal::change(&mut c, &human(), "g", "done", "w", None).unwrap();
     assert_eq!(kinds(&c, "g").len(), 5);
 
-    goal::propose(&mut c, &human(), &new_goal("h"), None, T0).unwrap();
+    common::propose_goal(&mut c, &human(), &new_goal("h"), None, T0).unwrap();
     let h = goal::change(&mut c, &human(), "h", "drop", "no longer needed", None).unwrap();
     assert_eq!(h.state, "dropped");
     assert_eq!(kinds(&c, "h"), ["proposed", "state"]);
 
-    let err = goal::propose(&mut c, &human(), &new_goal("h"), None, T0).unwrap_err();
+    let err = common::propose_goal(&mut c, &human(), &new_goal("h"), None, T0).unwrap_err();
     assert!(err.to_string().contains("already exists"), "{err}");
     assert_eq!(goal::list(&c, None, Some("done")).unwrap().len(), 1);
     assert!(goal::get(&c, "missing")
@@ -112,7 +112,7 @@ fn owner_decisions_need_an_owner_ref_from_non_humans() {
         let actor = Actor::new(who);
         let name = format!("g{i}");
         // Anyone may propose; a bot is attached to its own proposal.
-        let g = goal::propose(&mut c, &actor, &new_goal(&name), None, T0).unwrap();
+        let g = common::propose_goal(&mut c, &actor, &new_goal(&name), None, T0).unwrap();
         assert_eq!(g.bots, if who == "bot:a" { vec!["a"] } else { vec![] });
 
         let err = goal::change(&mut c, &actor, &name, "activate", "w", None).unwrap_err();
@@ -193,9 +193,9 @@ fn owner_decisions_need_an_owner_ref_from_non_humans() {
     let mut other = new_goal("g9");
     other.bots = vec!["b".into()];
     assert!(forbidden(
-        goal::propose(&mut c, &a, &other, None, T0).unwrap_err()
+        common::propose_goal(&mut c, &a, &other, None, T0).unwrap_err()
     ));
-    let g = goal::propose(&mut c, &a, &other, Some("plan 2026-11-11"), T0).unwrap();
+    let g = common::propose_goal(&mut c, &a, &other, Some("plan 2026-11-11"), T0).unwrap();
     assert_eq!(g.bots, ["a", "b"]);
 
     // Humans need no reference; clearing an optional value uses "none".
@@ -215,8 +215,8 @@ fn two_bots_share_one_trajectory() {
     let (_d, mut c) = setup();
     let mut g = new_goal("shared");
     g.bots = vec!["b".into()];
-    goal::propose(&mut c, &Actor::new("bot:a"), &g, Some("msg #1"), T0).unwrap();
-    goal::propose(&mut c, &human(), &new_goal("other"), None, T0).unwrap();
+    common::propose_goal(&mut c, &Actor::new("bot:a"), &g, Some("msg #1"), T0).unwrap();
+    common::propose_goal(&mut c, &human(), &new_goal("other"), None, T0).unwrap();
     for b in ["a", "b"] {
         let names: Vec<String> = goal::list(&c, Some(b), None)
             .unwrap()
@@ -228,7 +228,7 @@ fn two_bots_share_one_trajectory() {
     assert_eq!(goal::list(&c, None, None).unwrap().len(), 2);
     assert!(goal::list(&c, Some("missing"), None).is_err());
 
-    let task = db::add_task(
+    let task = common::add_task(
         &mut c,
         &human(),
         &NewTask {
@@ -323,7 +323,7 @@ fn two_bots_share_one_trajectory() {
 fn tasks_link_through_goal_events_and_latest_wins() {
     let (_d, mut c) = setup();
     for g in ["g", "h"] {
-        goal::propose(&mut c, &human(), &new_goal(g), None, T0).unwrap();
+        common::propose_goal(&mut c, &human(), &new_goal(g), None, T0).unwrap();
     }
     let t = |title| NewTask {
         agent: None,
@@ -331,8 +331,8 @@ fn tasks_link_through_goal_events_and_latest_wins() {
         detail: "",
         state: "pending",
     };
-    let id = db::add_linked_task(&mut c, &human(), &t("one"), &[], None, Some("g")).unwrap();
-    let err = db::add_linked_task(&mut c, &human(), &t("bad"), &[], None, Some("nope"));
+    let id = common::add_linked_task(&mut c, &human(), &t("one"), &[], None, Some("g")).unwrap();
+    let err = common::add_linked_task(&mut c, &human(), &t("bad"), &[], None, Some("nope"));
     assert!(err.unwrap_err().to_string().contains("goal nope not found"));
     assert_eq!(db::list_tasks(&c, &Default::default()).unwrap().len(), 1);
 
@@ -386,7 +386,7 @@ fn tasks_link_through_goal_events_and_latest_wins() {
 #[test]
 fn schedule_wakes_carry_the_goal_label() {
     let (_d, mut c) = setup();
-    goal::propose(&mut c, &human(), &new_goal("g"), None, T0).unwrap();
+    common::propose_goal(&mut c, &human(), &new_goal("g"), None, T0).unwrap();
     // Consume the "bot created" wake.
     let tx = c.transaction().unwrap();
     let run = bot::claim(&tx, "a", None, "bot:1", "d", "g", T0)
@@ -462,11 +462,11 @@ fn v15_database_migrates_to_v16_additively() {
     let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 47);
+    assert_eq!(version, 50);
     assert_eq!(db::get_task(&c, 1).unwrap().title, "t");
     let s = &schedule::list(&c, "a").unwrap()[0];
     assert_eq!((s.name.as_str(), s.goal.as_deref()), ("s", None));
-    goal::propose(&mut c, &human(), &new_goal("g"), None, T0).unwrap();
+    common::propose_goal(&mut c, &human(), &new_goal("g"), None, T0).unwrap();
     schedule::set_goal(&mut c, &human(), "a", "s", "g", "w", T0).unwrap();
     let fk: i64 = c
         .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
@@ -531,6 +531,8 @@ fn cli_drives_goals_through_the_api() {
     let id = srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "p",
         "--title",
@@ -542,6 +544,8 @@ fn cli_drives_goals_through_the_api() {
     let out = srv.run(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "p",
         "--title",
@@ -684,7 +688,7 @@ fn activation_adds_one_review_schedule_per_bot_without_one() {
     let (_d, mut c) = setup();
     let mut g = new_goal("g");
     g.bots = vec!["a".into(), "b".into()];
-    goal::propose(&mut c, &human(), &g, None, T0).unwrap();
+    common::propose_goal(&mut c, &human(), &g, None, T0).unwrap();
     // a has an unrelated schedule (its timezone is the bot's), b already
     // has a schedule for the goal.
     let s = |name: &str, tz: &str| NewSchedule {
@@ -732,7 +736,7 @@ fn activation_adds_one_review_schedule_per_bot_without_one() {
     // a bot with no schedule gets UTC.
     let mut h = new_goal("h");
     h.bots = vec!["a".into()];
-    let h = goal::propose(&mut c, &human(), &h, None, T0).unwrap();
+    let h = common::propose_goal(&mut c, &human(), &h, None, T0).unwrap();
     goal::change(&mut c, &human(), "h", "activate", "go", None).unwrap();
     let ah = goal_schedules(&c, "a", "h");
     assert_eq!(ah.len(), 1);
@@ -740,7 +744,7 @@ fn activation_adds_one_review_schedule_per_bot_without_one() {
     bot::create(&mut c, &human(), &new_bot("z"), T0).unwrap();
     let mut k = new_goal("k");
     k.bots = vec!["z".into()];
-    goal::propose(&mut c, &human(), &k, None, T0).unwrap();
+    common::propose_goal(&mut c, &human(), &k, None, T0).unwrap();
     goal::change(&mut c, &human(), "k", "activate", "go", None).unwrap();
     assert_eq!(goal_schedules(&c, "z", "k")[0].timezone, "UTC");
 }
@@ -750,7 +754,7 @@ fn activation_adds_one_review_schedule_per_bot_without_one() {
 fn quiet_goal(c: &mut Connection) -> i64 {
     let mut g = new_goal("g");
     g.bots = vec!["a".into(), "b".into()];
-    goal::propose(c, &human(), &g, None, T0).unwrap();
+    common::propose_goal(c, &human(), &g, None, T0).unwrap();
     goal::change(c, &human(), "g", "activate", "go", None).unwrap();
     for b in ["a", "b"] {
         schedule::change(
@@ -838,7 +842,7 @@ fn an_open_task_a_pending_wake_or_a_schedule_is_a_next_action() {
         detail: "",
         state: "pending",
     };
-    let id = db::add_linked_task(&mut c, &human(), &t, &[], None, Some("g")).unwrap();
+    let id = common::add_linked_task(&mut c, &human(), &t, &[], None, Some("g")).unwrap();
     assert_eq!(idle(&c), None);
     assert_eq!(goal::idle_tick(&mut c, later).unwrap(), 0);
     db::set_task(

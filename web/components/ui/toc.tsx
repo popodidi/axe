@@ -25,7 +25,7 @@ import { activeHeading, TOC_LEVELS, type TocEntry, type TocHeading } from "../..
 import { motionMs, scrollBehavior } from "../../lib/motion";
 import { dockFocus, dockLayout } from "../../lib/toc-dock";
 import { useTocPinned } from "../../lib/toc-pin";
-import { cx } from "./cx";
+import { cx } from "@axe-os/ui";
 import styles from "./toc.module.css";
 
 type TocProps = {

@@ -3,9 +3,7 @@
 //! crontab and services are systemd.
 //!
 //! A service has a name unique on the server and an owner, as tasks and
-//! routines: a bot (`bot:<name>`, the bot's run folder is its default cwd),
-//! a person (`human`), or none; a service no bot owns runs in its own folder
-//! (`<run_root>/service-<name>/`).
+//! routines: an active bot (`bot:<name>`); it runs in the bot's run folder.
 //!
 //! The server holds each declaration (name, owner, command, cwd, env, restart
 //! policy, enabled) and the state the node last reported for it. The
@@ -26,7 +24,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{bail, Result};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -215,8 +213,6 @@ pub const VALUE_MAX: usize = 4096;
 pub const ENV_MAX: usize = 64;
 /// Most services one bot declares.
 pub const PER_BOT_MAX: usize = 16;
-/// Most services no bot owns, together.
-pub const UNOWNED_BY_BOT_MAX: usize = 64;
 /// A scheduled run's timeout when the schedule sets none, and the longest.
 pub const TIMEOUT_DEFAULT: u64 = 3600;
 pub const TIMEOUT_MAX: u64 = 86_400;
@@ -277,7 +273,7 @@ pub struct NewService {
     /// A shell command (`sh -c`).
     pub command: String,
     /// Where it runs: absolute, or relative to its default folder (the
-    /// owning bot's run folder, else `<run_root>/service-<name>/`).
+    /// owning bot's run folder).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub cwd: Option<String>,
@@ -679,7 +675,7 @@ pub const KINDS: [&str; 2] = ["daemon", "cron"];
 /// What `service list` keeps: every filter set must hold.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
-    /// `bot:<name>`, a person (`human`), or `none` (no owner).
+    /// `bot:<name>`.
     pub owner: Option<String>,
     /// Every one of these labels (AND).
     pub labels: Vec<String>,
@@ -694,30 +690,22 @@ pub fn list_filtered(conn: &Connection, f: &Filter) -> Result<Vec<Service>> {
             bail!("kind {k:?} must be one of {}", KINDS.join(", "));
         }
     }
-    // `Some(owner)`: a service no bot owns, with this owner (`None`: none).
-    let mut person: Option<Option<String>> = None;
-    let mut bot = None;
-    if let Some(o) = f.owner.as_deref() {
-        match o.strip_prefix("bot:") {
-            Some(b) => bot = Some(b),
-            None if o == "none" => person = Some(None),
-            None => {
-                db::validate_owner(o)?;
-                person = Some(Some(o.to_string()));
-            }
-        }
-    }
+    let bot = match f.owner.as_deref() {
+        Some(o) => match o.strip_prefix("bot:") {
+            Some(b) => Some(b),
+            None => bail!(
+                "invalid owner filter {o:?}: services are owned by bots, pass --owner bot:<name>"
+            ),
+        },
+        None => None,
+    };
     let mut all = list(conn, bot)?;
     all.retain(|s| {
-        let owner_ok = match &person {
-            Some(p) => s.bot.is_empty() && &s.owner == p,
-            None => true,
-        };
         let kind_ok = match f.kind.as_deref() {
             Some(k) => (k == "cron") == s.spec.schedule.is_some(),
             None => true,
         };
-        owner_ok && kind_ok && db::has_labels(&s.labels, &f.labels)
+        kind_ok && db::has_labels(&s.labels, &f.labels)
     });
     Ok(all)
 }
@@ -765,31 +753,18 @@ pub fn get_owned(conn: &Connection, bot: &str, name: &str) -> Result<Service> {
     }
 }
 
-/// An owner as stored: the bot for `bot:<name>`, with `bot:<its name>`;
-/// else the person (`human`, a name); `none` is no owner.
-fn resolve_owner(conn: &Connection, owner: &str) -> Result<(Option<bot::Bot>, Option<String>)> {
-    if owner == "none" {
-        return Ok((None, None));
-    }
-    if let Some(name) = owner.strip_prefix("bot:") {
-        let b = bot::get(conn, name)?;
-        let o = format!("bot:{}", b.name);
-        return Ok((Some(b), Some(o)));
-    }
-    db::validate_owner(owner)?;
-    Ok((None, Some(owner.to_string())))
-}
-
 /// Who a declaration ([`declare`]) gives the service to, and its labels.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Declare {
-    /// `bot:<name>`, a person (`human`) or `none`: the owner, of a service
-    /// already declared too. Not set: a declared service keeps its owner.
+    /// `bot:<name>` of an active bot: the owner, of a service already
+    /// declared too. Not set: a declared service keeps its owner.
     pub owner: Option<String>,
-    /// A new service's owner when `owner` is not set (`bot:$AXE_BOT` from a
-    /// bot's CLI); else `human`. Set, a declared service with another owner
-    /// is refused (a bot does not change another's service by accident).
-    pub default_owner: Option<String>,
+    /// The caller's own bot when the server knows it from the credential
+    /// (a bot's route or token); else the actor's ([`db::caller_bot`]). A
+    /// new service's owner when `owner` is not set; a declared service of
+    /// another owner is refused (a bot does not change another's service by
+    /// accident).
+    pub caller_bot: Option<String>,
     /// Labels to add (after the ones it has) and to remove.
     pub label: Vec<String>,
     pub unlabel: Vec<String>,
@@ -814,9 +789,10 @@ pub fn put(
 
 /// Declares service `name`, or replaces its definition. A new service is
 /// enabled; a replaced one keeps its enabled switch, and the dispatcher
-/// restarts it with the new definition. Its owner is `d.owner`, else the one
-/// it has, else `d.default_owner`, else `human`. A new bot-owned service (or
-/// one given to a bot) subscribes the bot to its failures. Labels follow
+/// restarts it with the new definition. Its owner, an active bot, is
+/// `d.owner`, else the one it has, else the caller's own bot; a caller with
+/// no bot names one ([`db::work_owner`]). A new service (or one given to a
+/// bot) subscribes the bot to its failures. Labels follow
 /// `d.label`/`d.unlabel` ([`Service::labels`]; a `labels` bot event when
 /// they change); labels alone do not restart it.
 pub fn declare(
@@ -837,31 +813,52 @@ pub fn declare(
         bail!("{TUNNELS_OFF}");
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let old = find(&tx, name)?;
+    let s = declare_in(&tx, actor, name, &new, d, tunnels)?;
+    tx.commit()?;
+    Ok(s)
+}
+
+/// [`declare`] inside `tx`, of a definition already checked.
+pub(crate) fn declare_in(
+    tx: &Transaction,
+    actor: &Actor,
+    name: &str,
+    new: &NewService,
+    d: &Declare,
+    tunnels: Option<&Tunnels>,
+) -> Result<Service> {
+    let new = new.clone();
+    let old = find(tx, name)?;
+    let mine = match &d.caller_bot {
+        Some(b) => Some(b.clone()),
+        None => db::caller_bot(tx, actor)?,
+    };
     let owner = match (&d.owner, &old) {
         (Some(o), _) => o.clone(),
         (None, Some(s)) => {
             // A bot's declaration does not change another owner's service
             // by accident: names are unique on the server.
-            if let Some(def) = &d.default_owner {
-                if resolve_owner(&tx, def)?.1 != s.owner() {
+            if let Some(me) = &mine {
+                if Some(me) != s.owner().as_ref() {
                     bail!(
                         "service {name} is {}'s: names are unique on the server; pick another name, or pass --owner to take it over",
                         s.owner().unwrap_or_else(|| "nobody".into())
                     );
                 }
             }
-            s.owner().unwrap_or_else(|| "none".into())
+            match s.owner().filter(|o| o.starts_with("bot:")) {
+                Some(o) => o,
+                None => bail!(
+                    "service {name} has no owning bot (owner {}): pass --owner bot:<name> to give it one",
+                    s.owner().unwrap_or_else(|| "none".into())
+                ),
+            }
         }
-        (None, None) => d.default_owner.clone().unwrap_or_else(|| "human".into()),
+        (None, None) => db::work_owner(tx, actor, mine.as_deref())?,
     };
-    let (b, owner) = resolve_owner(&tx, &owner)?;
-    if new.api_token && b.is_none() {
-        bail!(
-            "service {name}: --api-token is for a bot's service (its token acts as the bot); {} is no bot",
-            owner.as_deref().unwrap_or("nobody")
-        );
-    }
+    db::check_work_owner(tx, &owner)?;
+    let b = bot::get(tx, owner.trim_start_matches("bot:"))?;
+    let owner = Some(format!("bot:{}", b.name));
     let old_owner = old.as_ref().map(Service::owner);
     let moved = old_owner.as_ref().is_some_and(|o| *o != owner);
     // Giving a service to another principal is the owner's call: a bot or
@@ -877,31 +874,16 @@ pub fn declare(
         .into());
     }
     if old.is_none() || moved {
-        match &b {
-            Some(b) => {
-                let count: i64 = tx.query_row(
-                    "SELECT COUNT(*) FROM services WHERE owner=?1",
-                    [format!("bot:{}", b.name)],
-                    |r| r.get(0),
-                )?;
-                if count as usize >= PER_BOT_MAX {
-                    bail!(
-                        "bot {} already has {PER_BOT_MAX} services; remove one first",
-                        b.name
-                    );
-                }
-            }
-            None => {
-                let count: i64 = tx.query_row(
-                    "SELECT COUNT(*) FROM services s WHERE NOT EXISTS
-                       (SELECT 1 FROM bots b WHERE s.owner = 'bot:' || b.name)",
-                    [],
-                    |r| r.get(0),
-                )?;
-                if count as usize >= UNOWNED_BY_BOT_MAX {
-                    bail!("there are already {UNOWNED_BY_BOT_MAX} services no bot owns; remove one first");
-                }
-            }
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM services WHERE owner=?1",
+            [format!("bot:{}", b.name)],
+            |r| r.get(0),
+        )?;
+        if count as usize >= PER_BOT_MAX {
+            bail!(
+                "bot {} already has {PER_BOT_MAX} services; remove one first",
+                b.name
+            );
         }
     }
     let now = db::now();
@@ -924,12 +906,10 @@ pub fn declare(
     // restarts the service for either and mints a fresh one. A label
     // change restarts nothing and keeps it.
     if old.as_ref().is_some_and(|o| o.spec != new || moved) {
-        crate::iam::revoke_service(&tx, name, remote_now())?;
+        crate::iam::revoke_service(tx, name, remote_now())?;
     }
-    if let Some(b) = &b {
-        if old.is_none() || moved {
-            crate::subscription::default_service(&tx, actor, b.id, name)?;
-        }
+    if old.is_none() || moved {
+        crate::subscription::default_service(tx, actor, b.id, name)?;
     }
     let action = if old.is_some() { "update" } else { "add" };
     let body =
@@ -938,14 +918,12 @@ pub fn declare(
         "schedule":new.schedule,"tunnel":new.tunnel,"api_token":new.api_token,
         "tunnel_public":new.tunnel_public})
         .to_string();
-    if let Some(b) = &b {
-        bot::event(&tx, b.id, actor, "service", &body)?;
-    }
+    bot::event(tx, b.id, actor, "service", &body)?;
     // The bot it was taken from hears of it too.
     if let Some(prev) = old.as_ref().filter(|o| moved && !o.bot.is_empty()) {
-        let pb = bot::get(&tx, &prev.bot)?;
+        let pb = bot::get(tx, &prev.bot)?;
         let body = json!({"service":name,"action":"owner","owner":owner}).to_string();
-        bot::event(&tx, pb.id, actor, "service", &body)?;
+        bot::event(tx, pb.id, actor, "service", &body)?;
     }
     let old_labels = old.as_ref().map(|o| o.labels.clone()).unwrap_or_default();
     let labels = bot::relabel(&old_labels, &d.label, &d.unlabel)?;
@@ -954,22 +932,17 @@ pub fn declare(
             "UPDATE services SET labels=?2 WHERE name=?1",
             params![name, serde_json::to_string(&labels)?],
         )?;
-        if let Some(b) = &b {
-            bot::event(
-                &tx,
-                b.id,
-                actor,
-                "labels",
-                &json!({"service":name,"change":bot::list_change(&old_labels, &labels)})
-                    .to_string(),
-            )?;
-        }
+        bot::event(
+            tx,
+            b.id,
+            actor,
+            "labels",
+            &json!({"service":name,"change":bot::list_change(&old_labels, &labels)}).to_string(),
+        )?;
     }
-    let s = find(&tx, name)?.expect("service just written");
-    sync_tunnel(&tx, actor, &s, tunnels, None)?;
-    let s = find(&tx, name)?.expect("service just written");
-    tx.commit()?;
-    Ok(s)
+    let s = find(tx, name)?.expect("service just written");
+    sync_tunnel(tx, actor, &s, tunnels, None)?;
+    Ok(find(tx, name)?.expect("service just written"))
 }
 
 /// Why `--tunnel` is refused on a server without tunnels.
@@ -1014,19 +987,12 @@ fn sync_tunnel(
         Ok(())
     };
     match (s.spec.tunnel, tunnels) {
-        (Some(port), Some(t)) if s.enabled => {
-            let (owner, name) = if s.bot.is_empty() {
-                (format!("service:{}", s.name), s.name.clone())
-            } else {
-                (format!("bot:{}", s.bot), format!("{}-{}", s.bot, s.name))
-            };
+        // A service no bot owns (from before task 3390) does not run.
+        (Some(port), Some(t)) if s.enabled && !s.bot.is_empty() => {
+            let (owner, name) = (format!("bot:{}", s.bot), format!("{}-{}", s.bot, s.name));
             // The node reporting it, else its bot's node, else the default.
-            let bound = if s.bot.is_empty() {
-                None
-            } else {
-                let n = crate::node_bind::bot_node(tx, &s.bot)?;
-                crate::node_bind::dispatcher_of(&n).map(String::from)
-            };
+            let n = crate::node_bind::bot_node(tx, &s.bot)?;
+            let bound = crate::node_bind::dispatcher_of(&n).map(String::from);
             let held = crate::tunnel::Held {
                 owner: &owner,
                 name: &name,

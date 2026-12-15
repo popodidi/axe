@@ -1,0 +1,107 @@
+@value bp-phone from "../styles/breakpoints.module.css";
+
+/* Toast stack (plan §4.1): bottom right, newest at the bottom, above dialogs.
+   Enter and exit use --motion-toast (zero under reduced motion). */
+.viewport {
+  position: fixed;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column-reverse;
+  gap: var(--space-1);
+  width: min(calc(var(--space-8) * 3), calc(100vw - var(--space-2)));
+  outline: 0;
+}
+
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-cozy) var(--space-snug);
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  transition:
+    opacity var(--motion-toast) var(--ease-standard),
+    transform var(--motion-toast) var(--ease-standard);
+}
+
+.toast[data-starting-style],
+.toast[data-ending-style] {
+  opacity: 0;
+  transform: translateY(var(--motion-distance));
+}
+
+.toast[data-limited] {
+  display: none;
+}
+
+.content {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  font-weight: var(--weight-medium);
+}
+
+.description {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  overflow-wrap: anywhere;
+}
+
+.icon {
+  flex-shrink: 0;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  margin-top: var(--space-half);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--text-secondary);
+}
+
+.toast[data-kind="success"] > .icon {
+  color: var(--status-success);
+}
+
+.toast[data-kind="error"] > .icon {
+  color: var(--status-danger);
+}
+
+.close {
+  color: var(--text-tertiary);
+  margin: calc(var(--space-half) * -1) calc(var(--space-half) * -1) 0 0;
+}
+
+.close .icon {
+  margin-top: 0;
+}
+
+/* Phone: the stack moves to the top, full width; newest on top. */
+@media bp-phone {
+  .viewport {
+    top: var(--space-1);
+    right: var(--space-1);
+    bottom: auto;
+    left: var(--space-1);
+    width: auto;
+    flex-direction: column;
+  }
+
+  .toast[data-starting-style],
+  .toast[data-ending-style] {
+    transform: translateY(calc(var(--motion-distance) * -1));
+  }
+}

@@ -24,8 +24,8 @@ task, a scheduled [service](service.md).
 
 | Command | What it does |
 |---|---|
-| `axe routine add --file r.json` | Create a routine |
-| `axe routine set ID --file r.json` | Replace its template |
+| `axe routine add --file r.json` | Create a routine; `--owner bot:<name>` (or the template's `owner`) names the active bot that owns it and its tasks, required from a shell (a bot's own is the default) |
+| `axe routine set ID --file r.json` | Replace its template (it keeps its owner unless `--owner` or the template's `owner` changes it) |
 | `axe routine add --file r.json --use claude-code:sonnet:low` | The harness, model and effort of the tasks it creates (the template's `use`; a task's own `--use` wins) |
 | `axe routine list` / `axe routine show ID` | See routines and their next run |
 | `axe routine list --owner bot:ops --label web --repo axe` | Only routines whose tasks have that owner, every label (repeat `--label`) and that repo |

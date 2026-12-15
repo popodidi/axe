@@ -37,6 +37,8 @@ import { tocEntries } from "../../lib/doc-toc";
 import { scrollBehavior } from "../../lib/motion";
 import {
   Button,
+  Dialog,
+  DialogClose,
   CodeBlock,
   Tag,
   TocFold,
@@ -80,11 +82,13 @@ export function RunLog({
 }) {
   // Undefined until mounted: the stylesheet decides where the details rail
   // starts open (wide windows); after that the toggle owns it.
+  // Measured when the rail first mounts: the Dialog portal mounts after
+  // this component's own first layout effect.
   const [details, setDetails] = useState<boolean>();
-  const detailsRail = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const shown = !!detailsRail.current?.getClientRects().length;
-    setDetails(shown);
+  const detailsRail = useRef<HTMLElement | null>(null);
+  const railRef = useCallback((el: HTMLElement | null) => {
+    if (el && !detailsRail.current) setDetails(!!el.getClientRects().length);
+    detailsRail.current = el;
   }, []);
   const [meta, setMeta] = useState<RunMeta>();
   const [metaError, setMetaError] = useState("");
@@ -100,6 +104,8 @@ export function RunLog({
   const [beginning, setBeginning] = useState(false);
   const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(false);
+  // "Load older history" was pressed and its page is on its way.
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [revision, setRevision] = useState(0);
   const pane = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -113,12 +119,6 @@ export function RunLog({
     stopped: boolean;
   }>({ lines: [], busy: false, finished: false, failures: 0, stopped: false });
   const older = useRef<() => void>(() => {});
-  const closeButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    closeButton.current?.focus();
-    return () => previous?.focus();
-  }, []);
   useLayoutEffect(() => {
     const el = pane.current;
     if (!el) return;
@@ -250,7 +250,10 @@ export function RunLog({
       }
     }
     older.current = () => {
-      void load("older");
+      setLoadingOlder(true);
+      void load("older").finally(() => {
+        if (!disposed) setLoadingOlder(false);
+      });
     };
     async function tick() {
       await load("next");
@@ -320,40 +323,17 @@ export function RunLog({
           ? "Ended · exit unknown"
           : `Failed · exit ${run.exit_code}`;
   return (
-    <section
+    // The shared modal Dialog (@axe-os/ui) as a full-height viewer: focus
+    // trap, Esc and Close return focus to what opened it.
+    <Dialog
+      open
+      frame
+      onOpenChange={(open) => !open && onClose()}
+      title="Run log"
       className={styles.viewer}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Run log"
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          onClose();
-        }
-        if (e.key === "Tab") {
-          const controls = Array.from(
-            e.currentTarget.querySelectorAll<HTMLElement>(
-              'button:not(:disabled), summary, a[href], [tabindex="0"]',
-            ),
-          );
-          const visible = controls.filter((el) => el.getClientRects().length);
-          const first = visible[0],
-            last = visible.at(-1);
-          if (e.shiftKey && document.activeElement === first) {
-            e.preventDefault();
-            last?.focus();
-          }
-          if (!e.shiftKey && document.activeElement === last) {
-            e.preventDefault();
-            first?.focus();
-          }
-        }
-      }}
     >
       <header className={styles.header}>
-        <Button size="sm" ref={closeButton} onClick={onClose}>
-          Back to dashboard
-        </Button>
+        <DialogClose>Back to dashboard</DialogClose>
         <h2>
           Run #{id}
           {run &&
@@ -479,7 +459,8 @@ export function RunLog({
             <>
               <Button
                 size="sm"
-                disabled={beginning || loading || !ready || !!error}
+                busy={loadingOlder}
+                disabled={!loadingOlder && (beginning || loading || !ready || !!error)}
                 onClick={() => older.current()}
               >
                 Load older history
@@ -526,7 +507,7 @@ export function RunLog({
           pane="run"
         />
         <aside
-          ref={detailsRail}
+          ref={railRef}
           id="run-details"
           className={styles.details}
           aria-label="Run details"
@@ -542,7 +523,7 @@ export function RunLog({
           />
         </aside>
       </div>
-    </section>
+    </Dialog>
   );
 }
 

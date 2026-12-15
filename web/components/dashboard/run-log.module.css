@@ -1,36 +1,22 @@
-@value bp-run-details from "../../app/styles/breakpoints.module.css";
-@value bp-phone from "../../app/styles/breakpoints.module.css";
-@value bp-prompt-toc from "../../app/styles/breakpoints.module.css";
+@value bp-run-details from "@axe-os/ui/styles/breakpoints.module.css";
+@value bp-phone from "@axe-os/ui/styles/breakpoints.module.css";
+@value bp-prompt-toc from "@axe-os/ui/styles/breakpoints.module.css";
 
-/* The run page: an opaque dialog over the dashboard. A toolbar, then the
-   trace and, beside it, the run's details rail (like the doc page's
-   metadata rail). Wide: the rail is resizable like the side panes, 360px
-   up to the room left after a 360px trace (--run-details-size holds a
-   saved width). Narrow: the rail replaces the trace while it is open.
-   Enters with at most 4px movement (200ms). */
+/* The run page: the shared Dialog (@axe-os/ui) as a full-height viewer
+   over the dashboard (its frame mode sets the size, surface, layer and the
+   4px, 200ms entrance). A toolbar, then the trace and, beside it, the run's
+   details rail (like the doc page's metadata rail). Wide: the rail is
+   resizable like the side panes, 360px up to the room left after a 360px
+   trace (--run-details-size holds a saved width). Narrow: the rail replaces
+   the trace while it is open. */
 .viewer {
   --run-time-width: var(--space-7);
   --run-details-width: calc(var(--space-8) * 4 + var(--space-5));
   --run-details-min-width: calc(var(--space-8) * 3);
   --run-trace-min-width: calc(var(--space-8) * 3);
   --run-details-key: calc(var(--space-6) + var(--space-3));
-
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-toast);
-  display: flex;
-  flex-direction: column;
-  background: var(--bg);
-  color: var(--text-primary);
-  animation: viewer-in var(--transition-disclosure) both;
 }
 
-@keyframes viewer-in {
-  from {
-    opacity: 0;
-    transform: translateY(var(--motion-distance));
-  }
-}
 .header {
   display: flex;
   flex-wrap: wrap;
@@ -38,7 +24,6 @@
   gap: var(--space-1);
   padding: var(--toolbar-padding);
   border-bottom: var(--border-subtle);
-  background: var(--bg);
 }
 .header h2 {
   font-size: var(--text-h3);

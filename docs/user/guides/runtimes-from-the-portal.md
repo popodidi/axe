@@ -9,25 +9,32 @@ Paths in `crates/axe-server/src/` or `web/` unless noted.
 older `/runtimes` links land there; `components/dashboard/runtimes.tsx`)
 lists every runtime the node reports: its tool, state (working, not logged
 in, waiting for its first login, needs login, out until a time, out of
-credit, failing, CLI not installed, installing CLI), quota where its
-harness reports one, last error and live runs, and offers the actions Telegram's `/runtimes` offers
-([runtimes from Telegram](runtimes-from-telegram.md)):
+credit, failing, CLI not installed, installing CLI; as a state label),
+quota where its harness reports one, last error (a column only while a
+runtime has one) and live runs, and offers the actions Telegram's
+`/runtimes` offers ([runtimes from Telegram](runtimes-from-telegram.md)). On
+a phone each runtime is a card with the same facts and actions:
 
-- *Add*: pick the tool (Claude, Codex, Antigravity, OpenCode or Pi: every
-  harness `axe runtimes add` takes, from the response's `harnesses`), then
-  *Add <tool>* (`POST /api/runtimes`): the next free name with its own login
-  directory, waiting for its first login, whose login opens once the node
-  reports it; the node installs a missing CLI first (the choice says
-  "installs the CLI"). The runtime is added once its first login passes:
-  while it waits, its login panel says so and closes with *Cancel*, which
-  removes it (`DELETE /api/runtimes/<name>?pending=1`, refused and kept
-  once the login passed). Leaving the view with the panel open cancels it
-  too, unless a device sign-in with no form is under way. As from
-  Telegram, a runtime whose first login fails, or whose login was not
-  finished in time, is removed by the node ([abandoned adds](runtimes-from-telegram.md)).
+- *Add runtime* opens a dialog in two steps. First the tool (Claude,
+  Codex, Antigravity, OpenCode or Pi: every harness `axe runtimes add`
+  takes, from the response's `harnesses`; one marked "Installs its CLI
+  first" has no CLI on the node yet, and the node installs it), then *Add
+  <tool>* (`POST /api/runtimes`): the next free name with its own login
+  directory, waiting for its first login. A failed add stays in the dialog
+  with the error and *Retry add <tool>*. The dialog then signs it in (*Sign
+  in to <runtime>*, the login below). The runtime is added once its first
+  login passes: until then *Cancel add*, Esc or the close button removes it
+  (`DELETE /api/runtimes/<name>?pending=1`, refused and kept once the login
+  passed). Leaving the view with the dialog open cancels it too, unless a
+  device sign-in with no form is under way. As from Telegram, a runtime
+  whose first login fails, or whose login was not finished in time, is
+  removed by the node ([abandoned adds](runtimes-from-telegram.md)). Focus
+  returns to the button that opened the dialog. In the New Bot dialog the
+  add is a tool picker and *Add <tool>*, with the login inline.
 - *Install CLI* (`POST /api/runtimes/<name>/install`) when its CLI is not
   installed.
-- *Log in* while it needs one, *Re-login* otherwise: pick a method (each
+- *Log in* while it needs one, *Re-login* otherwise (the same dialog, at
+  its sign-in): pick a method (each
   runtime's `logins`; Claude: *Sign in on web*, *Paste token*, *Paste API
   key*, and *Other provider…*; Codex: *Device code*, *Paste API key*;
   Antigravity: *Google sign-in*). A runtime that logs in per provider
@@ -38,7 +45,10 @@ harness reports one, last error and live runs, and offers the actions Telegram's
   --provider`.
 - *Check* when it is out of credit, *Retry* when it is limited or degraded
   (see [Runtimes](../concepts/runtimes.md), Retrying).
-- *Remove…*, confirmed; the node refuses a runtime with live runs.
+- *Remove…*, confirmed in a dialog; the node refuses a runtime with live runs.
+
+Each action's outcome shows as a notification (bottom right, at the top on
+a phone) for 4 seconds, longer while the pointer or focus is on it.
 
 **Quota** (`QuotaCell`, `lib/runtimes.ts` `quotaBar`; the Node view's
 Runtimes table shows the same cell) is the Goals page's budget bar
@@ -78,11 +88,8 @@ Without `"via"`, the login is sent through Telegram from `bot` as before
 **Portal writes.** `axe mono` on loopback has no sign-in: every request may
 read and write. Elsewhere the portal signs in with a read session (`axe web
 login-link`) and keeps no token. A read session may make only the
-control-plane owner writes on the server's allowlist (`portal_write`: the
-runtime routes above, the sealed reply to a form, the board presses, and
-bot creation, bot edits, channels and the owner reset from
-[Bots and Telegram from the portal](bots-from-the-portal.md)),
-recorded as the owner, and only from the server's own pages: the request's
+control-plane owner writes on the server's allowlist (`portal_write` in
+`crates/axe-server/src/server.rs`), recorded as the owner, and only from the server's own pages: the request's
 `Origin` must name the host it was sent to (`same_origin`), so a write from
 another site, or with no `Origin`, gets 401. A standalone dashboard build on
 another origin (`?server=`) can read but not write.

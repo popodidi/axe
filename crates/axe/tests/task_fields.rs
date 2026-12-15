@@ -56,13 +56,22 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         "{text}"
     );
 
-    // A task without the fields: a run workspace with no repos, and its
-    // creator as owner. `--project` is an alias of `--label`.
-    let b = srv.ok(&["task", "add", "--project", "p", "--title", "b"]);
+    // A task without repos: a run workspace with no repos. `--project` is
+    // an alias of `--label`.
+    let b = srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "b",
+    ]);
     let t = show(&srv, &b);
     assert_eq!(
         (t["owner"].clone(), t["repos"].clone()),
-        (json!("human"), Value::Null)
+        (json!(common::OWNER), Value::Null)
     );
     assert_eq!(t["labels"], json!(["p"]));
     assert!(t.get("project").is_none());
@@ -75,7 +84,7 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         "set",
         a.trim(),
         "--owner",
-        "human",
+        common::OWNER,
         "--no-repos",
         "--label",
         "z",
@@ -83,10 +92,18 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         "x",
     ]);
     let t = show(&srv, &a);
-    assert_eq!(t["owner"], "human");
+    assert_eq!(t["owner"], common::OWNER);
     assert_eq!(t["repos"], json!([]));
     assert_eq!(t["labels"], json!(["y", "z"]));
-    srv.ok(&["task", "set", b.trim(), "--owner", "alice", "--repo", "one"]);
+    srv.ok(&[
+        "task",
+        "set",
+        b.trim(),
+        "--owner",
+        "bot:alice",
+        "--repo",
+        "one",
+    ]);
     assert_eq!(show(&srv, &b)["repos"], json!(["one"]));
 
     // The creator stays the first event; each change is its own event.
@@ -108,9 +125,12 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
     );
 
     // The API takes the same fields; a legacy `project` is the first label.
+    for b in ["bot:bob", "bot:carol"] {
+        common::seed_owner_bot(&srv.db, b);
+    }
     let v: Value = ureq::post(&format!("{}/api/tasks", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"project":"q","title":"c","owner":"bob","repos":[],"labels":["p"]}))
+        .send_json(json!({"project":"q","title":"c","owner":"bot:bob","repos":[],"labels":["p"]}))
         .unwrap()
         .into_json()
         .unwrap();
@@ -118,12 +138,12 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
     assert_eq!(v["task"]["repos"], json!([]));
     let v: Value = ureq::patch(&format!("{}/api/tasks/{c}", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"add_labels":["k"],"remove_labels":["p"],"owner":"carol"}))
+        .send_json(json!({"add_labels":["k"],"remove_labels":["p"],"owner":"bot:carol"}))
         .unwrap()
         .into_json()
         .unwrap();
     assert_eq!(v["task"]["labels"], json!(["q", "k"]));
-    assert_eq!(v["task"]["owner"], "carol");
+    assert_eq!(v["task"]["owner"], "bot:carol");
     assert_eq!(
         srv.get(&format!("/api/tasks/{c}"))["labels"],
         json!(["q", "k"])
@@ -134,9 +154,9 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
     assert_eq!(ids(&srv, &["--label", "z"]), [a]);
     assert_eq!(ids(&srv, &["--label", "p"]), [b]);
     assert_eq!(ids(&srv, &["--label", "k"]), [c]);
-    assert_eq!(ids(&srv, &["--owner", "alice"]), [b]);
+    assert_eq!(ids(&srv, &["--owner", "bot:alice"]), [b]);
     let api: Vec<i64> = srv
-        .get("/api/tasks?label=q&owner=carol")
+        .get("/api/tasks?label=q&owner=bot:carol")
         .as_array()
         .unwrap()
         .iter()
@@ -271,6 +291,9 @@ path = "{two}"
         let mut ids = Vec::new();
         for args in tasks {
             let mut a = vec!["task", "add", "--title", "t", "--detail", "Outcome: x"];
+            if !args.contains(&"--owner") {
+                a.extend(["--owner", common::OWNER]);
+            }
             a.extend_from_slice(args);
             ids.push(srv.ok(&a).trim().to_string());
         }

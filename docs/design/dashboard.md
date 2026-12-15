@@ -6,11 +6,12 @@ browser tests are the reference for exact values and geometry.
 
 | What | Where |
 |---|---|
-| Colour, spacing, type and motion tokens (both themes) | `web/app/styles/brand-tokens.css`, `app-tokens.css` |
-| Accents for state and data | `web/app/styles/accent-tokens.css` |
-| Breakpoints | `web/app/styles/breakpoints.module.css` |
-| Enforcement | `npm run lint`: stylelint and `web/lint/` reject literal colours and off-token lengths outside the token files |
-| Rendered contract | `web/tests/quiet.spec.ts` (focus, motion, interruption), `density.spec.ts` (compact geometry), `status-colors.spec.ts` |
+| Colour, spacing, type and motion tokens (both themes) | `packages/ui/src/styles/brand-tokens.css`, `app-tokens.css` (the shared `@axe-os/ui` package) |
+| Accents for state and data | `packages/ui/src/styles/accent-tokens.css` |
+| Breakpoints | `packages/ui/src/styles/breakpoints.module.css` |
+| Primitives (buttons, fields, tables, dialogs, popovers, tooltips, menus, toasts) | `packages/ui/src/components/`, re-exported with the portal's own from `web/components/ui/index.ts` |
+| Enforcement | `npm run lint` (repository root): the shared stylelint config (`packages/ui/lint/`) rejects literal colours and off-token lengths outside the token files |
+| Rendered contract | `web/tests/quiet.spec.ts` (focus, motion, interruption), `density.spec.ts` (compact geometry), `status-colors.spec.ts`, `overlays.spec.ts` (dialog focus, Esc layering, toasts, column stability) |
 
 ## Visual language
 
@@ -36,7 +37,7 @@ the detail pane. Row actions (Watch, View log) sit inline in an existing
 row. List rows stay one line (owner #8779): an Owner cell shows only the
 owner, ellipsized with the full value as its tooltip, and labels are their
 own Labels column of one-line chips, the first two then "+N"
-(`LabelChips`, `OneLine` in `web/components/ui/badge.tsx`); at phone width
+(`LabelChips`, `OneLine` in `packages/ui/src/components/badge.tsx`); at phone width
 both columns hide. Owner, Label and the Delivery report's Task type
 filters are multi-selects (`Select multiple`, values comma-joined in the
 URL; an item passes with any chosen value). Every Group by or Stack by
@@ -77,6 +78,17 @@ its width per browser.
 - Dragging a resizer follows the pointer with no easing.
 - With reduced motion, every workflow completes with no translation, scaling
   or width tweening.
+- Layers stack sticky headers < popovers, menus and tooltips < dialogs <
+  toasts. A modal (New bot, a new API key, the run page) traps focus and
+  returns it to what opened it; a consequential write (archive, revoke,
+  remove a runtime, reset the owner) asks in an alert dialog whose confirm
+  is the danger button, so no row or cell changes shape. Esc closes only the
+  topmost layer: a menu, then its dialog, then the pane under it.
+- Outcomes of writes and copies are toasts (at most 3; bottom right, top on a
+  phone), errors announced assertively; an error that needs a retry stays in
+  its dialog. Ellipsized values show their full text in a tooltip; chart bars
+  and a routine's schedule open a popover with their figures and next runs.
+  The pane's `...` menu holds only copy and open items.
 
 ## Loading, refresh and errors
 
@@ -85,22 +97,41 @@ data says so in text. Timestamps are honest: nothing is labelled fresh before
 a successful response. Empty, no matches, disconnected, permission and error
 states stay distinct, and an error offers a retry rather than an invented
 success. Logs follow the tail only while the user is at it.
+A control whose press waits on the server (a portal write, a login, an
+unlock, a page of older history) is busy until the reply: `Button`'s `busy`
+from `@axe-os/ui` (spinner over the label, `aria-busy`, inert, its name
+kept), with the other controls of its group disabled meanwhile; a checkbox
+toggle shows the same ring (`Spinner`) beside its label. The reply returns
+it to normal with the usual note or error.
 
 ## Boundaries
 
 The portal is read-only (owner, task 2094) except the control plane: no
-other button changes state, and it shows no CLI command hints. The Runtimes
+other button changes state. The Runtimes
 view manages the node's runtimes without Telegram (add, install, log in,
 check, retry, remove; store doc
 `harvis/docs/decisions/axe-channels-and-cloud-login.md` §3.3, task 2993);
 the Bots view creates bots and a bot's Settings tab edits its basics and
 manages its Telegram channel, and Settings resets the owner (§3.4.1,
 §3.4.8, task 2995).
-Progressive setup (§3.6, task 2996) adds no wizard: a start panel by goal
-on the first visit (its dismissal is the one write), reopened from the nav,
-and prompts where something is missing (a pending task or a routine with
-no ready runtime, New bot's inline runtime step, a bot with no channel),
-all from `GET /api/setup`.
+The doc page (`/d/<path>`) takes comments (store doc
+`harvis/docs/decisions/axe-doc-comments.md`, option A, rev 2.2). With the
+side rails the metadata rail switches between **Info** and **Comments N**
+(threads by state, then the composer for a comment on the whole doc); the
+doc keeps its width. Narrower, a quiet **Comments N** button in the page's
+sticky top bar, beside the theme toggle, opens the same pane as a non-modal
+drawer (full width on a phone). Nothing sits below the doc. Markdown prose takes a selection **Comment** pill and a small
+composer at the selection. Posting never opens the drawer (the highlight and
+the count confirm it); **Delete** (author or owner) asks first (task 3500).
+**Ask a bot** opens a prefilled note and a bot picker that always shows
+the target; sending is one background wake `via axe_control_plane`
+(`web/components/dashboard/doc-comments.tsx`, `web/lib/doc-comments.ts`).
+The bot answers there in one short line per thread and reports on the
+owner's notified channel (task 3519).
+An HTML doc's frame gets nothing added but the page's nonce-pinned height
+report (it fits a short doc): its comments are doc-level ones.
+Progressive setup (§3.6, task 2996) adds no wizard: see
+[What to set up next](../user/guides/progressive-setup.md).
 The browser keeps no token: a read session may make only the control-plane
 owner writes on the server's allowlist, from the server's own pages
 (`portal_write` and `same_origin` in `crates/axe-server/src/server.rs`);

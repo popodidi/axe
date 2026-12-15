@@ -79,7 +79,8 @@ fn a_kept_alive_connection_serves_request_after_request() {
         assert!(!head.contains("Connection: close"), "{head}");
     }
     // A write on the same connection, then a read of what it wrote.
-    let body = json!({"title":"kept","detail":"","labels":[]}).to_string();
+    common::seed_owner_bot(&srv.db, common::OWNER);
+    let body = json!({"title":"kept","detail":"","labels":[],"owner":common::OWNER}).to_string();
     write!(
         w,
         "POST /api/tasks HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\nAuthorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
@@ -253,7 +254,16 @@ fn a_slow_core_call_does_not_stall_other_clients() {
         "[server]\nworkers = 1\n[defaults]\nagents = [\"run\"]\n[agents.run]\nharness = \"codex\"\ncmd = [\"true\"]\n",
     );
     let _node = srv.dispatcher(&[], &[]);
-    srv.ok(&["task", "add", "--title", "asks", "--state", "blocked"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "asks",
+        "--state",
+        "blocked",
+    ]);
     let deadline = Instant::now() + Duration::from_secs(30);
     let form = loop {
         let out = srv.run(&[
@@ -323,12 +333,13 @@ fn a_slow_core_call_does_not_stall_other_clients() {
 fn a_client_that_hangs_up_leaves_the_whole_write() {
     let dir = tempfile::tempdir().unwrap();
     let srv = start(dir.path(), "");
+    common::seed_owner_bot(&srv.db, "bot:bob");
     let body = json!({
         "title": "gone",
         "detail": "the client left",
         "labels": ["a", "b"],
         "repos": [],
-        "owner": "bob",
+        "owner": "bot:bob",
     })
     .to_string();
     let mut c = TcpStream::connect(addr(&srv)).unwrap();
@@ -355,7 +366,7 @@ fn a_client_that_hangs_up_leaves_the_whole_write() {
     assert_eq!(t["title"], "gone");
     assert_eq!(t["detail"], "the client left");
     assert_eq!(t["labels"], json!(["a", "b"]));
-    assert_eq!(t["owner"], "bob");
+    assert_eq!(t["owner"], "bot:bob");
     let events = srv.get(&format!("/api/tasks/{id}/events"));
     assert!(!events.as_array().unwrap().is_empty(), "{events}");
 }
@@ -510,7 +521,16 @@ fn event_streams_hold_no_thread_and_free_their_slot_on_close() {
     assert!(open_connections(&srv) >= N as u64);
 
     // A change reaches every stream.
-    srv.ok(&["task", "add", "--title", "seen", "--state", "blocked"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "seen",
+        "--state",
+        "blocked",
+    ]);
     for s in held.iter_mut() {
         let mut got = Vec::new();
         let mut buf = [0u8; 256];
@@ -651,7 +671,16 @@ fn chat_websockets_fan_out_changes_hold_no_thread_and_free_their_slot() {
     assert_eq!(metric(&srv, "axe_chat_topics"), 1);
 
     // A change reaches every socket.
-    srv.ok(&["task", "add", "--title", "seen", "--state", "blocked"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "seen",
+        "--state",
+        "blocked",
+    ]);
     for ws in held.iter_mut() {
         assert!(chat_seq(ws) > first);
     }

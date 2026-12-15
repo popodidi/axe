@@ -50,10 +50,14 @@ fn task(c: &mut Connection, title: &str) -> i64 {
         state: "pending",
     };
     let f = db::Fields {
+        owner: Some("bot:cos".into()),
         labels: vec!["p".into()],
         ..Default::default()
     };
-    db::add_task_full(c, &human(), &t, &[], None, None, &f).unwrap()
+    // No bot's (history): its card follows label `p`.
+    let id = common::add_task_full(c, &human(), &t, &[], None, None, &f).unwrap();
+    common::legacy_unowned(c, id);
+    id
 }
 
 fn escalate(c: &mut Connection, id: i64) {
@@ -125,7 +129,7 @@ fn add(c: &mut Connection, text: &str, r: Option<&str>, section: Option<&str>) -
 }
 
 fn active_goal(c: &mut Connection) -> i64 {
-    let g = goal::propose(
+    let g = common::propose_goal(
         c,
         &Actor::new("bot:cos"),
         &NewGoal {
@@ -778,7 +782,7 @@ fn migrates_v25_inbox_chats_into_views() {
     let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 47);
+    assert_eq!(version, 50);
     let v = board::views(&c, "cos").unwrap();
     assert_eq!(v.len(), 1, "the latest board message's chat: {v:?}");
     assert_eq!((v[0].chat_id, v[0].thread_id, v[0].pin), (-500, 9, true));

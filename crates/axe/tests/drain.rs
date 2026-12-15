@@ -103,7 +103,16 @@ fn lines(dir: &Path, name: &str) -> Vec<String> {
 }
 
 fn add(s: &Server, title: &str) {
-    s.ok(&["task", "add", "--project", "p", "--title", title]);
+    s.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        title,
+    ]);
 }
 
 #[test]

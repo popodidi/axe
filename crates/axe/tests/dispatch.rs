@@ -71,7 +71,7 @@ fn add(conn: &mut rusqlite::Connection, kind: &str) -> i64 {
 
 /// A pending task pinned to `agent` (`_kind` only tells callers apart).
 fn add_pinned(conn: &mut rusqlite::Connection, _kind: &str, agent: Option<&str>) -> i64 {
-    db::add_task(
+    common::add_task(
         conn,
         &Actor::new("human"),
         &NewTask {
@@ -447,7 +447,7 @@ fn task_resumes_its_one_session_across_runs() {
     run_dispatch_once(dir.path(), &path, &cfg);
 
     // A dependency wait (`axe task wait --on`) whose prerequisite finished.
-    let prereq = db::add_task(
+    let prereq = common::add_task(
         &mut conn,
         &Actor::new("human"),
         &NewTask {
@@ -799,6 +799,8 @@ resource = {{ "service.namespace" = "orchid", "deployment.environment" = "prod-v
         .ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "a",
             "--title",
@@ -1023,7 +1025,7 @@ fn dispatcher_skips_waiting_tasks_without_using_slots_or_budget() {
     let db_path = dir.path().join("t.db");
     let mut conn = db::open(&db_path).unwrap();
     // The prerequisite is on an external hold, so it is never claimed.
-    let prereq = db::add_task(
+    let prereq = common::add_task(
         &mut conn,
         &Actor::new("human"),
         &NewTask {
@@ -1034,7 +1036,7 @@ fn dispatcher_skips_waiting_tasks_without_using_slots_or_budget() {
         },
     )
     .unwrap();
-    let waiting = db::add_task_with_deps(
+    let waiting = common::add_task_with_deps(
         &mut conn,
         &Actor::new("human"),
         &NewTask {

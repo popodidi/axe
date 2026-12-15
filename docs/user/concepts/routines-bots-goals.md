@@ -38,46 +38,16 @@ code gains no branches for them.
   [Voice notes](../primitives/bot.md#voice-notes)).
   Design: [docs/design/bots.md](../../../docs/design/bots.md).
 - **Services** (`axe service`, `service.rs`, `dispatch/services.rs`) are
-  long-running processes the node runs: a name unique on the server, an
-  owner (`bot:<name>`, a person such as `human`, or none; `bot:$AXE_BOT`
-  from a bot, else `human`), shell command, cwd (default the owning bot's run
-  folder, else `<run_root>/service-<name>/`; a relative `--cwd` is inside
-  it), env and restart policy (`always`, `on-failure`, `never`).
-  `axe service set <name> --command <cmd> [--owner O | --bot B] [--cwd D]
-  [--env K=V] [--restart P] [--tunnel PORT]`, `list [--owner O] [--kind
-  daemon|cron] [--label L]`, `show`, `start`, `stop`, `log [-n N]` and `rm`,
-  each by name. The server stores the
-  declarations; a long-running `axe node` always runs every enabled one as its own
-  child process group (`sh -c`, with `AXE_SERVICE`, `AXE_SERVER`,
-  `AXE_TUNNEL_URL` for a service with a tunnel, and for a bot's service
-  `AXE_BOT` and the bot's sealed values; any other has `AXE_ACTOR`
-  `service:<name>`), its output in `<log_dir>/services/<name>.log`
-  (rotated past `[services] log_bytes`, one old file kept). An exit is
-  restarted by the policy with a delay that doubles per quick crash; a crash
-  loop wakes the bot, and one still going `escalate_after_seconds` later
-  messages the owner too. Stopping the node sends SIGTERM to every
-  service and SIGKILL after `stop_grace_seconds` (keep it under the unit's
-  stop timeout); starting it starts every enabled service again. A drain
-  (SIGUSR1) first wakes each owning bot ("Services stop in N s") and keeps the
-  services running for `stop_warn_seconds`. No systemd unit or container per
-  service: they live and die with the node. `[services]` in
-  `config.rs` lists every knob and default. A **scheduled service** (`--cron
-  "<5 fields>" [--timezone TZ] [--timeout 10m] [--no-catch-up]`, stored in
-  `services.schedule`) is the node's crontab: the node runs it at each
-  cron time, one run at a time (a run time during a run is skipped), stops a
-  run past its timeout (SIGTERM, then SIGKILL) and reports its last exit,
-  end and next run; a timeout or a non-zero exit is a `failed` service
-  event. Run times missed while the node was down are not replayed: at most
-  one catch-up run when it starts (`dispatch/services.rs`). `--tunnel PORT`
-  (long-running only, tunnels on) holds a [tunnel](../primitives/tunnel.md)
-  `<bot>-<service>` open while the service is on, under one id kept in
-  `services.tunnel_id` so its address survives restarts (`service.rs`
-  `sync_tunnel`, `tunnel.rs` `hold_in`). Routines stay
-  server-side and create tasks. Bot `/status`, `axe bot show` and the
-  dashboard's Services page (per node, with recent logs) show each
-  service's kind, state (crash-looping included), restarts and uptime, or
-  for a scheduled one its last run, exit and next run
-  (`Service::summary`, `web/lib/services.ts`).
+  long-running or scheduled processes the node runs, each owned by an active
+  bot; commands, owners, API tokens and tunnels are on
+  [Service](../primitives/service.md). The server stores the declarations; a
+  long-running `axe node` runs every enabled one as its own process group
+  (`sh -c`, with `AXE_SERVICE`, `AXE_SERVER`, `AXE_BOT`, `AXE_ACTOR`
+  `bot:<bot>`, the bot's sealed values and `AXE_TUNNEL_URL` for a service
+  with a tunnel). Restarts back off per quick crash; a crash loop wakes the
+  bot and later messages the owner. Stopping the node stops every service;
+  a drain (SIGUSR1) first warns each owning bot. `[services]` in `config.rs`
+  lists every knob and default. Routines stay server-side and create tasks.
 - **Goals** (`axe goal`, `goal.rs`, `goal_board.rs`) are durable outcomes
   bots share, with weekly budgets and an append-only trajectory. Design:
   [docs/design/goals.md](../../../docs/design/goals.md).
@@ -141,7 +111,11 @@ that one breakdown (the top 5 and the rest as one "others" line; Label,
 whose rows overlap, only counts the rest), ‹ Total goes back, and Done (on
 every screen) removes the buttons and sends nothing; the server answers
 the presses, with no bot wake. It has no web link or button. Runs with
-unknown usage are counted, never shown as $0.
+unknown usage are counted, never shown as $0. In the model split a run
+counts under the model that cost the most in it; a model whose cost comes
+only from runs counted under another (Claude Code's Haiku sub-calls) shows
+its amount marked `sub-calls` (the Cost tab: `(sub-calls)`), and its row in
+`GET /api/stats/cost` has `runs: 0` and `sub_runs`, the runs that used it.
 `/cost <bot>` is that bot's own runs only, with the same buttons but Bot.
 `GET /api/views/cost?arg=...` renders the same text; `by=owner|label|model|agent`
 in `arg` picks a breakdown.

@@ -1,6 +1,7 @@
 //! Run budget across timed waits: a run that ends in its own `axe task wait
 //! --until/--for` is not counted against max_runs (a daily task never
 //! escalates for it); crashes and runs ending any other way still count.
+mod common;
 use axe::db::{self, Actor, Changes, Claim};
 use axe::remote;
 use rusqlite::Connection;
@@ -71,7 +72,7 @@ fn setup(dir: &std::path::Path) -> (Connection, i64, Node) {
         detail: "",
         state: "pending",
     };
-    let id = db::add_task(&mut c, &Actor::new("human"), &t).unwrap();
+    let id = common::add_task(&mut c, &Actor::new("human"), &t).unwrap();
     let node = Node::register(&c);
     (c, id, node)
 }

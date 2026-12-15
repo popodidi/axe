@@ -43,7 +43,16 @@ fn call(srv: &Server, method: &str, path: &str, body: Option<Value>) -> Value {
 fn responses() -> Map<String, Value> {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--title", "wire", "--detail", "golden"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "wire",
+        "--detail",
+        "golden",
+    ]);
     let mut out = Map::new();
     let reg = call(
         &srv,

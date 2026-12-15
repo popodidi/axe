@@ -5,9 +5,10 @@ description: "Tasks, their states, dependencies and actors: axe is not a workflo
 
 ## Not a workflow engine
 
-A task has a spec (`detail`), a **state** and an `owner` (the bot or person
-who follows it up; its creator stays the first event, and is the default
-owner: see [Task](../primitives/task.md)), and optionally `repos` and
+A task has a spec (`detail`), a **state** and an `owner` (the active bot,
+`bot:<name>`, that follows it up: the caller's own bot by default, required
+as `--owner bot:<name>` from a shell; see [Task](../primitives/task.md)),
+and optionally `repos` and
 free-form `labels` (`--owner`, `--repo`, `--label` on
 `axe task add` and `axe task set`): who, where and what. Once
 dispatched, one agent session carries it from start to `done` and is resumed
@@ -39,5 +40,6 @@ never marked `done` to release its dependents. Code: `db.rs`.
 
 The actor on each event is `--actor`, else `$AXE_ACTOR`, else `human`, with
 `$AXE_SESSION` alongside. `axe task approve` records an owner decision and resumes
-a held task. Only the owner's credential approves: bots and node task
-sessions are refused (403), whatever owner message they cite.
+a held task. A bot approves a task it may change only with
+`--approval-ref <owner press or message id>`, recorded as given (not
+verified); node task sessions and the node are refused (403).

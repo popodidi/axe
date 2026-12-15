@@ -280,6 +280,7 @@ mod tests {
             uses: uses.split(' ').map(|u| u.parse().unwrap()).collect(),
             priority: 0,
             created_at: String::new(),
+            owner: None,
         }
     }
 

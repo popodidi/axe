@@ -139,6 +139,8 @@ impl Laptop {
         self.ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "proj",
             "--title",

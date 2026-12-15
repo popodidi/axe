@@ -93,13 +93,14 @@ fn readiness_follows_state_and_the_start_panel_dismissal_persists() {
     .unwrap();
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
 
-    // No node yet: everything waits on it, and nothing is dismissed.
+    // No node yet: everything but the first bot waits on it, and nothing
+    // is dismissed.
     assert_eq!(
         states(&srv),
         [
             ("node".to_string(), "todo".to_string()),
             ("runtime".into(), "blocked".into()),
-            ("bot".into(), "blocked".into()),
+            ("bot".into(), "todo".into()),
             ("channel".into(), "blocked".into()),
         ]
     );
@@ -120,12 +121,12 @@ fn readiness_follows_state_and_the_start_panel_dismissal_persists() {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(state(&srv, "runtime"), "todo");
-    assert_eq!(state(&srv, "bot"), "blocked");
+    assert_eq!(state(&srv, "bot"), "todo");
     let out = srv.ok(&["setup"]);
     assert!(out.contains("[x] Node"), "{out}");
     assert!(out.contains("[ ] Connect a runtime"), "{out}");
     assert!(
-        out.contains("[-] Create a bot       blocked (needs runtime)"),
+        out.contains("[ ] Create a bot       todo: create the first bot: `axe bot add cos`"),
         "{out}"
     );
     let json_out: Value = serde_json::from_str(&srv.ok(&["setup", "--json"])).unwrap();

@@ -3,17 +3,18 @@ title: "What to set up next"
 description: "The setup checklist (node, runtime, bot, Telegram), its Get started section in the portal's Settings and the prompts where something is missing. No wizard: set up only what your goal needs."
 ---
 
-Much of axe works on a fresh `axe mono` with nothing set up: the store,
-the task board, goals, services and scheduled services. More unlocks step
-by step, and only the steps you need (store doc
+The store works on a fresh `axe mono` with nothing set up; tasks, routines
+and services each need a bot to own them. More unlocks step by step, and
+only the steps you need (store doc
 `harvis/docs/decisions/axe-channels-and-cloud-login.md` §3.6):
 
 | Step | Unlocks | Set up in |
 |---|---|---|
 | Node | services, and running anything | `axe mono` (or `axe node`) |
 | Runtime | running tasks, routines' tasks, bots | **Settings** → **Runtimes** ([Runtimes from the portal](runtimes-from-the-portal.md)) |
-| Bot | an agent that works on its own | **Bots** → **New bot** ([Bots and Telegram from the portal](bots-from-the-portal.md)) |
+| Bot | tasks, routines and services (each owned by a bot), an agent that works on its own | **Bots** → **New bot** ([Bots and Telegram from the portal](bots-from-the-portal.md)) |
 | Telegram | chatting with a bot from your phone (optional) | the bot's **Settings** tab |
+| Give work a bot | shown only while open work has no bot owner (from an earlier release) | `--owner bot:<name>` on each item |
 
 There is no wizard and no pre-made bot: a task queued before any runtime
 is ready waits for one, and a bot works through the portal and the CLI
@@ -39,7 +40,7 @@ and `axe setup` prints it any time (`axe setup --json` for the API's JSON):
 axe setup
 # [x] Node               done: node online
 # [ ] Connect a runtime  todo: claude CLI not installed; unlocks run tasks, routines, bots
-# [-] Create a bot       blocked (needs runtime); unlocks agent that works on its own
+# [ ] Create a bot       todo: create the first bot: `axe bot add cos` (cos, chief of staff, is the suggested name); unlocks tasks, routines and services (each owned by a bot), agent that works on its own
 # [-] Connect Telegram   blocked (needs bot); unlocks chat from Telegram
 ```
 
@@ -48,15 +49,22 @@ The only thing stored is whether the first-onboarding hint is over
 
 ## Get started in Settings
 
-The portal's **Settings** opens with a **Get started** section that asks
-what you want axe for (`web/components/dashboard/start-panel.tsx`). Each
-goal lists only the steps it needs, with live checkmarks:
+The portal's **Settings** opens with a **Get started** section
+(`web/components/dashboard/start-panel.tsx`): the steps above, each once
+(node, bot, runtime, Telegram, and *Give work a bot* when the server lists
+it), with a thin progress bar (`2 of 4 done`). One step is the next step:
+the first that needs attention, else the first still to do. It says what it
+unlocks and has the one action: *Create a bot* opens Bots, *Add runtime*
+opens the Runtimes section's Add runtime dialog
+([Runtimes from the portal](runtimes-from-the-portal.md)). Other open steps
+have a *Set up* or *Fix* link. Any open step can be done first; the store and
+docs work with none of them.
 
-- *Keep docs and notes for agents*: nothing to set up; open the store.
-- *Run coding tasks*: a runtime.
-- *Have an agent that works on its own and reports to me*: a runtime, a
-  bot, and Telegram if you want it.
-- *Run a service or a scheduled job*: nothing beyond the node.
+The portal says each step in a few words (`stepDetail` in
+`web/lib/setup.ts`): counts instead of every name (`3 bots`, `2 runtimes
+ready`) and no terminal commands; `axe setup` in the terminal shows the
+server's full text. Once every step is done, Get started is one line
+(`All 4 steps ready`) with *Show details* to open the list again.
 
 On first onboarding, while a step is still open, every view shows one quiet
 line pointing to Settings. Opening Settings, or hiding the line, ends it for

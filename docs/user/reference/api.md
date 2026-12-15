@@ -10,10 +10,11 @@ are open, and a page without either gets the login page (`allowed` and
 cookie that makes reads for 30 days, except Telegram message content, asks
 and forms, which stay token-only (`private_read`); it also reads the store
 (blobs, docs) and service logs (`store_read`). Its only writes are the owner's
-control-plane writes in `portal_write` (board presses, runtime management,
-bots and their channels, the owner reset, and the setup dismissals
-`POST /api/setup/dismissals` and `DELETE /api/setup/dismissals/<id>`), from
-the server's own pages (`Origin` must match), recorded as the owner.
+control-plane writes listed in `portal_write`
+(`crates/axe-server/src/server.rs`), from the server's own pages (`Origin` must match), recorded as the owner.
+A wake body may name its `client`, the interface it came from as on a chat
+message (`axe_control_plane` from the portal's Ask a bot, `headless_cli`
+from `axe doc comment ask`); the bot's wake line shows `via <client>`.
 `GET /api/setup` is the progressive-setup checklist
 ([What to set up next](../guides/progressive-setup.md)). A browser gets one from `axe web login-link` (a one-time code,
 `crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), an owner API key
@@ -32,13 +33,17 @@ login links and each agent run's own token. `axe token list`, `axe token
 revoke <id>` and `GET/POST/DELETE /api/tokens` manage them (the owner only;
 a new key's secret is in the reply once). The one secret outside the
 database is the boot ops token: the file at `$AXE_OPS_TOKEN_FILE`, else
-`ops.token` (0600) beside the database, made on the first start. It can only
-mint login links (`POST /api/login-links`) and gets 403 everywhere else.
+`ops.token` (0600) beside the database, made on the first start. It holds
+the `ops` principal's bindings: by default only `roles/ops.login_minter`, so
+it mints login links (`POST /api/login-links`) and gets 403 everywhere else;
+a permission the owner binds to `ops` (`axe iam grant ops --perm
+node.manage`) applies to it as well.
 There is no instance token: the server ignores `AXE_TOKEN_FILE` (it warns
 when it is set). On a fresh server the owner's first credential comes from
 the ops token: `AXE_TOKEN_FILE=<ops.token> axe web login-link` prints a
 sign-in link, and the portal's **Access > API Keys & Sessions** creates an
-API key for the CLI (`~/.config/axe/token`, or `$AXE_TOKEN`). `axe mono
+API key for the CLI (**Create API key…**, shown once; save it to
+`~/.config/axe/token` or `$AXE_TOKEN`). `axe mono
 --auth` writes one there itself.
 
 Each request is a principal: `owner`, `ops`, `bot:<name>`, `agent` (a task
@@ -47,13 +52,20 @@ run) or `node:<id>`. A route needs one permission (`route_perm` in
 `roles/owner` (everything), `roles/ops.login_minter`, `roles/bot.default`
 (shared content and its own work; no IAM, node routes, owner identity,
 login links, backups or other [security config](#security-config)) or
-`roles/node.default`. Creating a bot (`POST /api/bots`) and
-approving a task (`POST /api/tasks/<id>/approve`) need `iam.admin`: the
-owner's credential alone, so `axe web login-link` (also `--tg`), `axe
-backup`, `axe bot add` and `axe task approve` from a bot or task run are
-403. A missing permission is 403. A login link may carry a
+`roles/node.default`. Creating a bot (`POST /api/bots`) needs
+`iam.admin`: the owner's credential alone, so `axe web login-link` (also
+`--tg`), `axe backup` and `axe bot add` from a bot or task run are 403.
+Approving a task (`POST /api/tasks/<id>/approve`) is a task write
+(`task.rw`) under the owned-work gate: a bot approves a task it may change,
+with `approval_ref` (`axe task approve --approval-ref`), the owner message
+or press it acts on, recorded as given in the approval event (`by=<actor>
+ref=<ref>`) and not verified; a task run and the node are refused (403). A missing permission is 403. A login link may carry a
 narrower role (`axe web login-link --role roles/ops.login_minter`), and so
-does the session it opens.
+does the session it opens. An API key may too: `roles/stats.reader`
+(`meta.read` and `stats.read`: the `GET` stats, overview, node and config
+reads, no tasks, docs, chats or writes) is for exporters and dashboards,
+e.g. `axe token create --role roles/stats.reader --label grafana` and
+`GET /api/stats/cost?since=30d`.
 
 The portal's **Access** view (`/access`, keyboard `g i`; the owner's)
 shows these bindings read only, one row per binding: the principal, its
@@ -94,8 +106,8 @@ caller is not a bot or its channel does not reach the owner's private chat,
 the alert comes from the refusing bot (`alert_bot` in
 `crates/axe-server/src/server/access.rs`). A bot or task run citing an owner decision
 (`owner_ref`) must cite an inbound message from the owner by id
-(`msg #873`), checked server-side. Approvals are human-only: no bot or run
-approves a task or relays an approval, with or without a citation.
+(`msg #873`), checked server-side. An approval's `approval_ref` is not
+such a citation: it is recorded, not checked.
 
 The owner opens a bot with IAM bindings: `axe bot access allow <bot>
 bot:<other>` (or `local_bots`, every local bot; `agent`, task runs) grants
@@ -118,7 +130,10 @@ bot), work, or security (credentials, nodes, routing, a bot's channels,
 bot creation). A bot or task run credential changes only its own work
 (`work_denial`): a task, goal, routine, service or tunnel whose owner is
 itself (a task run: its task's owner), or another bot's with `bot.control`
-on `bot:<name>`. Creating work for another owner (a task, goal or routine
+on `bot:<name>`. Selection rules are owned work too: a rule's `owner` is
+`bot:<name>` or absent (the human owner's); a bot adds one only for its own
+work (match `owner=bot:<itself>` plus `label`, `workload` or `repo`, on
+runtimes the node reports enabled) and removes only its own. Creating work for another owner (a task, goal or routine
 `owner`, a service under `/api/bots/<other>/services`, a tunnel for
 `bot:<other>` or `task:<N>`), moving one's own to it, and every write on
 another's (task notes, artifacts, edits, waits, escalations, aborts;
@@ -136,9 +151,11 @@ records an `iam_events` row of kind `deny` (target, owner, route);
 
 Security config is the human's: a bot or task run credential reads it but
 gets 403 on every change. `roles/bot.default` holds no `runtime.manage`,
-`admission.manage`, `rule.rw`, `repo.rw` or `setup.rw`, so `axe runtimes
-add|login|install|upgrade|rm`, `axe admission hold|release`, `axe rule
-add|rm`, `axe repo set|rm` and the setup dismissals are refused; their
+`admission.manage`, `repo.rw` or `setup.rw`, so `axe runtimes
+add|login|install|upgrade|rm`, `axe admission hold|release`, `axe repo
+set|rm` and the setup dismissals are refused. It holds `rule.rw` for its
+own rules only: `POST /api/rules` and `/api/rules/<id>/remove` are [owned
+work](#owned-work), and `axe rule add|rm` of any other rule is refused; their
 reads (`GET /api/runtimes`, `/api/admission`, `/api/rules`, `/api/routing`,
 `/api/runtime-config`, `/api/repos`, `/api/setup`) need only `stats.read`.
 On top of the route table (`security_denial` in
@@ -182,8 +199,9 @@ rotate-key <id>` for one already enrolled). Only a server started with
 Each bot lives on one node: `bots.node` (`node:<id>`, the node's
 dispatcher id; `node:default` means any node), shown by `axe bot show`
 and set by the owner alone (`axe bot set NAME --node ID --why …`, `"node"`
-on `PATCH /api/bots/<name>`). A task runs on its owner bot's node; a
-human-owned task, and a bot bound to `node:default`, on any node. A node's
+on `PATCH /api/bots/<name>`). A task runs on its owner bot's node, a bot
+bound to `node:default` on any node; work no bot owns (history from before
+every task had a bot) runs nowhere. A node's
 `ready`, `bot_ready`, `claim` and `bot_claim` operations, `POST /api/claim`
 with a node key, the services it is handed (`POST /api/dispatcher/services`)
 and the service tokens it may mint cover only work bound to it, so a
@@ -220,8 +238,9 @@ or `removed`); every change needs `node.manage` (the owner's; 403 for a bot
 or a node), reading it is `stats.read` (`nodes_api.rs` in
 `crates/axe-server/src/server`, `node_bind.rs`). An orchestrator that
 enrolls nodes gets `node.manage` alone, not `iam.admin`:
-`axe iam grant ops --perm node.manage` lets the ops credential add, drain,
-re-key, reconcile and remove nodes and nothing else of IAM:
+`axe iam grant ops --perm node.manage` lets the ops credential (the boot ops
+token, or an API key of principal `ops`) add, drain, re-key, reconcile and
+remove nodes and nothing else of IAM:
 
 | Command | API | What it does |
 |---|---|---|
@@ -246,12 +265,15 @@ against the chat's members). A bot's or task
 run's `POST /api/bots/<name>/wakes` for any bot but its own (a task run: its
 task's owner bot) answers 403 with the `axe chat send <name>` hint and an
 `iam_events` `deny` row, before any permission check
-([Asking another bot](../guides/axe-chat.md#asking-another-bot)). `GET /api/refs?ids=`
+([Asking another bot](../guides/axe-chat.md#asking-another-bot)). `POST /api/chats/<id>/messages`
+requires `client`, the sending interface (`headless_cli`, `telegram`,
+`axe_desktop_app`, ...): missing or empty, it answers 400
+([Client](../guides/axe-chat.md#client)). `GET /api/refs?ids=`
 resolves typed refs in one batch
 ([Refs](../guides/axe-chat.md#refs)).
 
-The route table is `route`, `service_route`, `tunnel_route`, `bot_route`, `goal_route`, `doc_route` and `blob_api` in
-`crates/axe-server/src/server.rs`; node operations are in `remote.rs`. Response
+The route table starts at `route` in `crates/axe-server/src/server.rs`
+(with the route files in `crates/axe-server/src/server/`); node operations are in `remote.rs`. Response
 shapes are the serialized Rust types, exported to `web/lib/api.ts`. There is
 no version prefix. A tunnel's host (`t-<id>{host_sep}D`) is `tunnel_site`
 and `crates/axe-server/src/server/tunnel_proxy.rs` (classified per request,

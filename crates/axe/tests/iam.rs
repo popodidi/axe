@@ -1,7 +1,7 @@
 //! Identity and access end to end (store doc
 //! harvis/docs/decisions/axe-chat-channel.md §3, phase P1, task 3275): a real
 //! server, node and CLI. A run's own token: its actor, no node routes, dead
-//! after the run. The boot ops token: login links only. Role-scoped login
+//! after the run. The boot ops token: login links and what is bound to `ops`. Role-scoped login
 //! links and their sessions, API keys and their revocation, no instance
 //! token and no self-declared actor (step 9 of
 //! harvis/docs/decisions/axe-principal-isolation.md, task 3322), and
@@ -111,7 +111,14 @@ cmd=["sh",{script:?}]
     )
     .unwrap();
     let srv = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
-    srv.ok(&["task", "add", "--title", "run tokens"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--title",
+        "run tokens",
+    ]);
     let _node = srv.dispatcher(&[], &[]);
     let token_file = out.join("token");
     wait("the run's token", || token_file.exists());
@@ -188,7 +195,7 @@ fn the_ops_token_only_mints_login_links() {
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    srv.ok(&["task", "add", "--title", "t"]);
+    srv.ok(&["task", "add", "--owner", common::OWNER, "--title", "t"]);
     for (m, p) in [
         ("GET", "/api/tasks"),
         ("GET", "/api/tasks/1"),
@@ -228,6 +235,74 @@ fn the_ops_token_only_mints_login_links() {
     assert_eq!(by_ops, 2);
 }
 
+/// A permission bound to `ops` applies to the boot ops token (task 3490):
+/// with `axe iam grant ops --perm node.manage` it enrolls and removes a node
+/// (an orchestrator such as axe-cloud's provisioner needs nothing else),
+/// and every permission not bound to it stays 403: data, IAM, backups.
+#[test]
+fn the_ops_token_uses_permissions_bound_to_ops() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let ops = std::fs::read_to_string(dir.path().join("ops.token"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let enroll = || call(&srv, "POST", "/api/nodes", &ops, Some(json!({"name": "a"})));
+    let (s, v) = enroll();
+    assert_eq!(s, 403, "{v}");
+    assert_eq!(v["missing_perm"], "node.manage", "{v}");
+    srv.ok(&[
+        "iam",
+        "grant",
+        "ops",
+        "--perm",
+        "node.manage",
+        "--why",
+        "orchestrator",
+    ]);
+    let (s, v) = enroll();
+    assert_eq!(s, 201, "{v}");
+    let (s, v) = call(
+        &srv,
+        "DELETE",
+        "/api/nodes/a",
+        &ops,
+        Some(json!({"force": true})),
+    );
+    assert!((200..300).contains(&s), "{s} {v}");
+    // Unbound permissions stay refused.
+    for (m, p, body) in [
+        ("GET", "/api/tasks", None),
+        ("POST", "/api/tasks", Some(json!({}))),
+        ("GET", "/api/tokens", None),
+        ("POST", "/api/tokens", Some(json!({"principal": "owner"}))),
+        (
+            "POST",
+            "/api/iam/bindings",
+            Some(json!({"principal": "ops", "perm": "iam.admin", "resource": "*"})),
+        ),
+        ("POST", "/api/backup", Some(json!({}))),
+    ] {
+        let (status, v) = call(&srv, m, p, &ops, body);
+        assert_eq!(status, 403, "{m} {p}: {v}");
+    }
+    // Login links still work; without the binding node.manage is gone again.
+    assert_eq!(
+        call(&srv, "POST", "/api/login-links", &ops, Some(json!({}))).0,
+        201
+    );
+    srv.ok(&[
+        "iam",
+        "revoke",
+        "ops",
+        "--perm",
+        "node.manage",
+        "--why",
+        "done",
+    ]);
+    assert_eq!(enroll().0, 403);
+}
+
 /// A login link may carry a narrower role: its session gets only that
 /// role's routes. A default link's session is the owner's, sees the API
 /// keys and sessions, and revoking a session signs that browser out.
@@ -235,7 +310,7 @@ fn the_ops_token_only_mints_login_links() {
 fn role_scoped_links_and_revocable_sessions() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--title", "t"]);
+    srv.ok(&["task", "add", "--owner", common::OWNER, "--title", "t"]);
     let mint = |role: Option<&str>| -> String {
         let (s, v) = call(
             &srv,
@@ -394,7 +469,12 @@ fn the_legacy_token_and_an_open_server_are_refused() {
     );
     // A real key works, and nothing was written as the legacy token.
     common::seed_keys(&srv.db, Some(TOKEN));
-    let out = cli_as(&srv, TOKEN, None, &["task", "add", "--title", "by key"]);
+    let out = cli_as(
+        &srv,
+        TOKEN,
+        None,
+        &["task", "add", "--owner", common::OWNER, "--title", "by key"],
+    );
     assert!(out.status.success(), "{out:?}");
     let c = rusqlite::Connection::open(&srv.db).unwrap();
     let tasks: i64 = c
@@ -423,11 +503,14 @@ fn a_body_actor_never_chooses_the_recorded_actor() {
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let key = v["secret"].as_str().unwrap().to_string();
     let id = v["token"]["id"].as_i64().unwrap();
-    assert!(
-        cli_as(&srv, &key, None, &["task", "add", "--title", "by key"])
-            .status
-            .success()
-    );
+    assert!(cli_as(
+        &srv,
+        &key,
+        None,
+        &["task", "add", "--owner", common::OWNER, "--title", "by key"]
+    )
+    .status
+    .success());
     assert!(
         cli_as(&srv, &key, Some("owner"), &["task", "note", "1", "ok"])
             .status
@@ -529,7 +612,12 @@ fn the_ops_token_bootstraps_the_first_owner_key() {
         .unwrap();
     let key = created["secret"].as_str().unwrap();
     assert_eq!(created["token"]["principal"], "owner", "{created}");
-    let out = cli_as(&srv, key, None, &["task", "add", "--title", "first"]);
+    let out = cli_as(
+        &srv,
+        key,
+        None,
+        &["task", "add", "--owner", common::OWNER, "--title", "first"],
+    );
     assert!(out.status.success(), "{out:?}");
     let (s, ev) = call(&srv, "GET", "/api/tasks/1/events", key, None);
     assert_eq!(s, 200, "{ev}");

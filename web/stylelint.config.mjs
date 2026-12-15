@@ -1,38 +1,13 @@
-// Design-system enforcement: colors and lengths come from tokens.
-// Only app/styles/brand-tokens.css (the copy of docs/quiet-design-tokens.css) holds
-// literal values; app tokens and components reference var(--...) only.
-import offTokenPx from "./lint/no-off-token-px.mjs";
-const config = {
-  plugins: [offTokenPx],
+// Design-system enforcement: colors and lengths come from tokens. The shared
+// rules and the token files live in @axe-os/ui (packages/ui/lint,
+// packages/ui/src/styles); this app adds only its build output.
+import { quietStylelint } from "@axe-os/ui/lint";
+export default quietStylelint({
   ignoreFiles: [
-    "app/styles/brand-tokens.css",
-    "app/styles/accent-tokens.css",
     "out/**",
     ".next/**",
     ".playwright/**",
     "test-results/**",
     "playwright-report/**",
   ],
-  rules: {
-    "color-no-hex": true,
-    "color-named": "never",
-    "function-disallowed-list": [
-      "rgb",
-      "rgba",
-      "hsl",
-      "hsla",
-      "hwb",
-      "lab",
-      "lch",
-      "oklab",
-      "oklch",
-      "color",
-      "color-mix",
-    ],
-    "axe/no-off-token-px": [
-      true,
-      { breakpointFiles: ["app/styles/breakpoints.module.css"] },
-    ],
-  },
-};
-export default config;
+});

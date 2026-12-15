@@ -39,7 +39,7 @@ fn config(dir: &Path, projects: &[&str], body: &str) -> PathBuf {
 }
 
 fn add(s: &Server, args: &[&str]) -> i64 {
-    let mut a = vec!["task", "add", "--title", "t"];
+    let mut a = vec!["task", "add", "--owner", common::OWNER, "--title", "t"];
     a.extend_from_slice(args);
     s.ok(&a).trim().parse().unwrap()
 }
@@ -423,6 +423,8 @@ harness = "claude-code"
         .run(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--title",
             "t",
             "--project",
@@ -453,6 +455,8 @@ harness = "claude-code"
     let r: Value = serde_json::from_str(&s.ok(&[
         "routine",
         "add",
+        "--owner",
+        common::OWNER,
         "--file",
         tpl.to_str().unwrap(),
         "--use",

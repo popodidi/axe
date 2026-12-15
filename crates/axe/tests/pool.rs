@@ -53,7 +53,7 @@ total = {total}
 }
 
 fn add(conn: &mut rusqlite::Connection, label: &str, state: &str) -> i64 {
-    db::add_task_full(
+    common::add_task_full(
         conn,
         &Actor::new("human"),
         &NewTask {
@@ -95,7 +95,7 @@ fn dispatcher_admits_oldest_ready_tasks_up_to_pool_total() {
     let a0 = add(&mut conn, "a", "pending");
     // Ineligible work: a hold, and a task waiting on a prerequisite.
     let held = add(&mut conn, "b", "blocked");
-    let waiting = db::add_task_with_deps(
+    let waiting = common::add_task_with_deps(
         &mut conn,
         &Actor::new("human"),
         &NewTask {

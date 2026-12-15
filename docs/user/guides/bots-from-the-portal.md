@@ -1,6 +1,6 @@
 ---
 title: "Bots and Telegram from the portal"
-description: "Create a bot, edit its basics and connect its Telegram channel in the web portal: token, pairing link and QR, then live."
+description: "Create a bot, edit its basics, connect its Telegram channel and read its wakes and runs by context in the web portal."
 ---
 
 Paths in `web/` unless noted.
@@ -14,6 +14,7 @@ with `axe web login-link`.
 ## Create a bot
 
 On **Bots**, press **New bot** (`components/dashboard/new-bot.tsx`): a
+dialog (Esc or **Cancel** closes it) for a
 name (lowercase letters, digits and `-`) and a runtime, and optionally a
 label and an identity. The runtime list is the node's runtimes, the first
 ready one chosen; with none ready, the runtime step is inside the dialog:
@@ -43,27 +44,49 @@ and opens on its **Settings** tab.
   - *Error*: the reason and its one fix: **Replace token** for an
     unreadable, missing or revoked token, **Take over the webhook**, or
     **Retry** (for another poller on the same token, once it is stopped).
+- **Archive**: **Archive…** asks in a dialog first (Esc or **Keep** backs
+  out; a refusal, such as open work the bot still owns, shows in the
+  dialog); **Unarchive** needs no confirm. The outcome shows as a
+  notification. See [Archiving a bot](../primitives/bot.md#archiving-a-bot).
 - **Runtime**: the bot's runtime, saved with `PATCH /api/bots/{name}`
-  (changing it starts a fresh session; refused while a run is live). The
-  portal edits no other basic: labels, identity and conduct show on the
-  bot page and change through the CLI or API.
+  (changing it starts a fresh session; refused while a run is live). Labels,
+  identity and conduct show on the bot page and change through the CLI or
+  API.
+- **Voice glossary**: the bot's glossary, saved with `PATCH /api/bots/{name}`
+  (empty clears it).
 
 The bots list shows each bot's Telegram `@handle`, with its state when it is
 not active (`GET /api/bots` `telegram`).
+
+## A bot's Wakes and Runs tabs
+
+`components/dashboard/bots.tsx`, read-only. A **Context** filter (All
+contexts, then each of the bot's [contexts](../primitives/bot.md#contexts)
+by name: *Owner Telegram chat*, *Background*, *Bot chat with hlab-admin*) is kept
+in the URL (`?context=<key>`) and filters on the server, so a quiet context
+is not cut short by the read limit. Each wake and each run shows its context.
+
+A wake row shows its kind, due time, context, sender and delivery, then a
+one-line summary that wraps (three lines, then **Show more**):
+`lib/wake-summary.ts`. Message text, files and owner notes not sent from
+the portal stay out of it (`redact` in `crates/axe-server/src/server.rs`),
+so those rows are summarised from metadata: *Photo from the owner · message
+#12*, *Pressed button t12_a on message #15*, *Text message from hlab-admin ·
+chat 1 · message #3*, *Note from the owner (its text stays in Telegram)*. A
+wake sent from the portal (a doc comment's **Ask a bot**) shows its note.
 
 ## Settings → Owner
 
 **Settings** (`components/dashboard/settings.tsx`) shows the install's
 owner: the Telegram account the first pairing set, and **Reset owner…**
-(`DELETE /api/owner/identities/telegram`, confirmed), after which the next
-pairing sets a new owner.
+(`DELETE /api/owner/identities/telegram`, confirmed in a dialog, the outcome
+a notification), after which the next pairing sets a new owner.
 
 ## Portal writes
 
 Each action is a portal write: the read session's cookie, from the
 server's own pages only (`portal_write` and `same_origin` in
 `crates/axe-server/src/server.rs`), recorded as the owner. A write from
-another site, or with no `Origin`, gets 401. The routes are
-`POST /api/bots`, `PATCH /api/bots/{name}` with only `agent` (and `why`;
-any other field gets 401), the channel routes in
-[Telegram](telegram.md#api) and the owner reset.
+another site, or with no `Origin`, gets 401. The allowed routes are the
+list in `portal_write`; a `PATCH /api/bots/{name}` may carry only `agent` or
+only `glossary` (and `why`, `portal_bot_edit`).

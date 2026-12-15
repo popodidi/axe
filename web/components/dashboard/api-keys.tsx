@@ -7,7 +7,21 @@ import { useLive } from "../../lib/live-load";
 import { localDateTime } from "../../lib/local-time";
 import { errorText, portalWrite } from "../../lib/portal-write";
 import { getJson } from "../../lib/store";
-import { Alert, Button, CopyButton, EmptyState, Input, Panel, Skeleton, Table, Td, Th } from "../ui";
+import {
+  Alert,
+  AlertDialog,
+  Button,
+  CopyButton,
+  Dialog,
+  EmptyState,
+  Input,
+  Panel,
+  Skeleton,
+  Table,
+  Td,
+  Th,
+  useToast,
+} from "../ui";
 import stats from "./stats.module.css";
 import styles from "./bot-settings.module.css";
 import keys from "./api-keys.module.css";
@@ -30,9 +44,10 @@ const when = (t: string | null) => (t ? localDateTime(Date.parse(t)) : "–");
  * until task 3354): the live CLI API keys and browser sessions with when
  * each was last used and its effective access (task 3371: the server's
  * `access`, `iam::key_access`; a row opens to the permissions it keeps and,
- * when narrowed, those its override removes), a new CLI key whose secret is
- * shown once, and one-click revoke. The same as `axe token
- * list|create|revoke` (`GET/POST/DELETE /api/tokens`).
+ * when narrowed, those its override removes), a new CLI key in a Dialog
+ * whose secret is shown once, and revoke confirmed in an AlertDialog (the
+ * row's button never changes, so no column moves). Outcomes are toasts. The
+ * same as `axe token list|create|revoke` (`GET/POST/DELETE /api/tokens`).
  */
 export function ApiKeys({ base, revision }: { base: string; revision: number }) {
   const [tick, setTick] = useState(0);
@@ -50,8 +65,10 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
     base,
     revision + tick,
   );
+  const [minting, setMinting] = useState(false);
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mintError, setMintError] = useState<string | null>(null);
   const [secret, setSecret] = useState<{ id: number; value: string; uncopied?: boolean } | null>(null);
   const secretText = useRef<HTMLElement>(null);
   // Copy works on plain http too (lib/clipboard.ts); when nothing could
@@ -62,7 +79,9 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
     if (!ok) selectText(secretText.current);
     return ok;
   };
-  const [revoking, setRevoking] = useState<number | null>(null);
+  // The key the revoke dialog names; kept while the dialog closes.
+  const [revoking, setRevoking] = useState<ApiToken | null>(null);
+  const [revokeOpen, setRevokeOpen] = useState(false);
   const [open, setOpen] = useState<Set<number>>(new Set());
   const ids = useId();
   const toggle = (id: number) =>
@@ -71,37 +90,38 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
       if (!n.delete(id)) n.add(id);
       return n;
     });
-  const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
-  const act = async (f: () => Promise<string | null>) => {
+  const toast = useToast();
+  const create = async () => {
     setBusy(true);
-    setNote(null);
+    setMintError(null);
     try {
-      const text = await f();
-      if (text) setNote({ text });
-    } catch (e) {
-      setNote({ text: errorText(e), error: true });
-    } finally {
-      setBusy(false);
-      setTick((n) => n + 1);
-    }
-  };
-  const create = () =>
-    act(async () => {
       const v = await portalWrite<{ token: ApiToken; secret: string }>(base, "POST", "/api/tokens", {
         label: label.trim() || null,
       });
       setSecret({ id: v.token.id, value: v.secret });
       setLabel("");
-      return null;
-    });
-  const revoke = (t: ApiToken) =>
-    act(async () => {
-      setRevoking(null);
+    } catch (e) {
+      setMintError(errorText(e));
+    } finally {
+      setBusy(false);
+      setTick((n) => n + 1);
+    }
+  };
+  const closeMint = () => setMinting(false);
+  const mintButton = useRef<HTMLButtonElement>(null);
+  const revoke = async (t: ApiToken) => {
+    try {
       await portalWrite(base, "DELETE", `/api/tokens/${t.id}`, { why: "revoked in Access" });
-      return t.id === live.value?.current
-        ? "Revoked this browser's session: its next request signs it out."
-        : `Revoked ${kindName(t.kind).toLowerCase()} ${t.label ?? t.id}.`;
-    });
+      toast.success(
+        t.id === live.value?.current
+          ? "Revoked this browser's session: its next request signs it out."
+          : `Revoked ${kindName(t.kind).toLowerCase()} ${t.label ?? t.id}.`,
+      );
+    } finally {
+      setTick((n) => n + 1);
+    }
+  };
+  const target = revoking;
   const rows = (live.value?.tokens ?? []).filter((t) => shownKinds.includes(t.kind));
   return (
     <Panel aria-label="API Keys & Sessions" className={styles.card}>
@@ -114,46 +134,83 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
           next request.
         </p>
       </div>
-      <form
-        className={styles.actions}
-        aria-label="New API key"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void create();
-        }}
-      >
-        <Input
-          compact
-          aria-label="Label for the new key"
-          placeholder="Label, e.g. laptop"
-          value={label}
-          maxLength={100}
-          onChange={(e) => setLabel(e.target.value)}
-        />
-        <Button type="submit" variant="primary" disabled={busy}>
-          Create API key
+      <div className={styles.actions}>
+        <Button ref={mintButton} variant="primary" onClick={() => setMinting(true)}>
+          Create API key…
         </Button>
-      </form>
-      {secret && (
-        <div className={styles.form} role="group" aria-label="New API key secret">
-          <p className={styles.note}>
-            Copy this key now: it is shown once. Use it as <code>AXE_TOKEN</code> or in <code>~/.config/axe/token</code>
-            .
-          </p>
-          <div className={styles.actions}>
-            <code ref={secretText} data-secret>
-              {secret.value}
-            </code>
-            <CopyButton text={secret.value} label="Copy the new API key" onCopy={copy} />
-            <Button onClick={() => setSecret(null)}>Done</Button>
+      </div>
+      <Dialog
+        open={minting}
+        onOpenChange={(o) => !o && closeMint()}
+        finalFocus={mintButton}
+        onClosed={() => {
+          setSecret(null);
+          setMintError(null);
+        }}
+        title={secret ? "Copy your new API key" : "New API key"}
+        description={
+          secret
+            ? "It is shown once. Use it as AXE_TOKEN or in ~/.config/axe/token."
+            : "A CLI key for one device; revoke it here any time."
+        }
+        busy={busy}
+        footer={
+          secret ? (
+            <Button size="md" variant="primary" onClick={closeMint}>
+              Done
+            </Button>
+          ) : (
+            <>
+              <Button size="md" onClick={closeMint} disabled={busy}>
+                Cancel
+              </Button>
+              <Button size="md" type="submit" form={`${ids}-mint`} variant="primary" busy={busy}>
+                Create API key
+              </Button>
+            </>
+          )
+        }
+      >
+        {secret ? (
+          <div className={styles.form} role="group" aria-label="New API key secret">
+            <div className={styles.actions}>
+              <code ref={secretText} data-secret className={keys.secret}>
+                {secret.value}
+              </code>
+              <CopyButton text={secret.value} label="Copy the new API key" onCopy={copy} />
+            </div>
+            {secret.uncopied && (
+              <p role="status" className={styles.note}>
+                Select and copy: this browser blocked copying, so the key is selected. Press Ctrl+C (⌘C on a Mac).
+              </p>
+            )}
           </div>
-          {secret.uncopied && (
-            <p role="status" className={styles.note}>
-              Select and copy: this browser blocked copying, so the key is selected. Press Ctrl+C (⌘C on a Mac).
-            </p>
-          )}
-        </div>
-      )}
+        ) : (
+          <form
+            id={`${ids}-mint`}
+            className={styles.form}
+            aria-label="New API key"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!busy) void create();
+            }}
+          >
+            <label className={styles.field}>
+              <span>Label</span>
+              <Input
+                compact
+                autoFocus
+                aria-label="Label for the new key"
+                placeholder="Label, e.g. laptop"
+                value={label}
+                maxLength={100}
+                onChange={(e) => setLabel(e.target.value)}
+              />
+            </label>
+            {mintError && <Alert>{mintError}</Alert>}
+          </form>
+        )}
+      </Dialog>
       {live.error && !live.value ? (
         <Alert>Could not load API keys and sessions: {live.error}</Alert>
       ) : !live.value ? (
@@ -209,18 +266,14 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
                     <Td>{when(t.last_used_at)}</Td>
                     <Td>{t.expires_at ? when(t.expires_at) : "never"}</Td>
                     <Td>
-                      {revoking === t.id ? (
-                        <span className={styles.actions} role="group" aria-label={`Revoke ${t.label ?? t.id}?`}>
-                          <Button onClick={() => setRevoking(null)}>Keep</Button>
-                          <Button variant="primary" disabled={busy} onClick={() => void revoke(t)}>
-                            {mine ? "Revoke and sign out" : "Revoke"}
-                          </Button>
-                        </span>
-                      ) : (
-                        <Button disabled={busy} onClick={() => setRevoking(t.id)}>
-                          Revoke…
-                        </Button>
-                      )}
+                      <Button
+                        onClick={() => {
+                          setRevoking(t);
+                          setRevokeOpen(true);
+                        }}
+                      >
+                        Revoke…
+                      </Button>
                     </Td>
                   </tr>
                   {shown && (
@@ -236,14 +289,20 @@ export function ApiKeys({ base, revision }: { base: string; revision: number }) 
           </tbody>
         </Table>
       )}
-      {note &&
-        (note.error ? (
-          <Alert>{note.text}</Alert>
-        ) : (
-          <p role="status" className={styles.note}>
-            {note.text}
-          </p>
-        ))}
+      <AlertDialog
+        open={revokeOpen}
+        onOpenChange={setRevokeOpen}
+        title={target ? `Revoke ${target.label ?? target.id}?` : ""}
+        description={
+          target?.id === live.value?.current
+            ? "This is this browser's session: its next request signs it out."
+            : "Its next request is refused. This cannot be undone; create a new key instead."
+        }
+        cancelLabel="Keep"
+        confirmLabel={target?.id === live.value?.current ? "Revoke and sign out" : "Revoke"}
+        errorText={errorText}
+        onConfirm={() => target && revoke(target)}
+      />
     </Panel>
   );
 }

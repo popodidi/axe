@@ -41,7 +41,12 @@ const GRANTEES: [&str; 4] = ["bot:a", "bot:b", "agent", "group:local_bots"];
 /// What a binding grants on a bot.
 const BOT_GRANTS: [&str; 2] = ["bot.reach", "bot.control"];
 const RESOURCES: [&str; 3] = ["*", "bot:a", "bot:b"];
-const ROLES: [Option<&str>; 3] = [None, Some(iam::ROLE_OPS), Some(iam::ROLE_BOT)];
+const ROLES: [Option<&str>; 4] = [
+    None,
+    Some(iam::ROLE_OPS),
+    Some(iam::ROLE_BOT),
+    Some(iam::ROLE_STATS),
+];
 
 #[derive(Debug, Clone)]
 enum Action {
@@ -149,19 +154,15 @@ fn setup() -> Connection {
                 ('b','x','active','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z');",
     )
     .unwrap();
-    let mut c = conn;
-    axe_core::db::add_task(
-        &mut c,
-        &axe_core::db::Actor::new("human"),
-        &axe_core::db::NewTask {
-            agent: None,
-            title: "t",
-            detail: "",
-            state: "pending",
-        },
+    // The task its runs belong to is no bot's: a row from before every task
+    // had a bot (task 3390), which no API write makes any more.
+    conn.execute(
+        "INSERT INTO tasks(title, detail, state, created_at, updated_at, owner, labels)
+          VALUES('t','','pending','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z','human','[]')",
+        [],
     )
     .unwrap();
-    c
+    conn
 }
 
 fn start_run(conn: &Connection, bot: Option<usize>) -> (bool, i64) {

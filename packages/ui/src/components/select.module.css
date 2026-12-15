@@ -1,4 +1,4 @@
-@value bp-phone from "../../app/styles/breakpoints.module.css";
+@value bp-phone from "../styles/breakpoints.module.css";
 
 /* Styled select: caption above a bordered trigger, opaque floating menu. */
 .field {
@@ -81,7 +81,7 @@
   position: absolute;
   top: calc(100% + var(--space-half));
   left: 0;
-  z-index: var(--z-toast);
+  z-index: var(--z-popover);
   min-width: 100%;
   width: max-content;
   max-width: min(calc(var(--space-8) * 2 + var(--space-5)), 90vw);
@@ -92,7 +92,7 @@
   color: var(--text-primary);
   border: var(--border-subtle);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-overlay);
+  box-shadow: var(--shadow-popover);
   animation: menu-in var(--transition-disclosure) both;
 }
 

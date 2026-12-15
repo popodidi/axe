@@ -1,6 +1,7 @@
 //! The read-only owner commands `/cost`, `/goals`, `/services`, `/routines`,
 //! `/status` and `/node` (`owner_views`): the 7-day cost of one bot, its
 //! goals, services, routines and schedules.
+mod common;
 use axe::bot::{self, ts, NewBot};
 use axe::db::{self, Actor, Changes, NewTask};
 use axe::owner_views::{self, COST_DAYS};
@@ -52,7 +53,7 @@ fn add(c: &mut Connection, label: &str, title: &str, detail: &str) -> i64 {
         labels: vec![label.into()],
         ..Default::default()
     };
-    db::add_task_full(c, &human(), &t, &[], None, None, &f).unwrap()
+    common::add_task_full(c, &human(), &t, &[], None, None, &f).unwrap()
 }
 
 fn set(c: &mut Connection, id: i64, ch: Changes) {
@@ -197,11 +198,11 @@ fn goals_lists_the_bots_open_goals_with_budget_bars() {
         ..Default::default()
     };
     let me = Actor::new("bot:a");
-    axe::goal::propose(&mut c, &me, &g("grow", Some(50.0)), None, now()).unwrap();
-    axe::goal::propose(&mut c, &me, &g("done-one", None), None, now()).unwrap();
+    common::propose_goal(&mut c, &me, &g("grow", Some(50.0)), None, now()).unwrap();
+    common::propose_goal(&mut c, &me, &g("done-one", None), None, now()).unwrap();
     axe::goal::change(&mut c, &human(), "done-one", "drop", "no", None).unwrap();
     // Another bot's goal is not listed.
-    axe::goal::propose(
+    common::propose_goal(
         &mut c,
         &Actor::new("bot:b"),
         &g("theirs", None),
@@ -329,7 +330,7 @@ fn routine(c: &mut Connection, name: &str, owner: &str, now: i64) -> i64 {
         "title": "t", "detail": "d", "owner": owner,
     }))
     .unwrap();
-    axe::routine::save(c, &human(), None, &t, now).unwrap()
+    common::save_routine(c, &human(), None, &t, now).unwrap()
 }
 
 #[test]
@@ -713,6 +714,8 @@ fn cost_without_a_bot_is_the_whole_install_split_by_owner_bot() {
         },
     );
     let unowned = add(&mut c, "q", "unowned", "");
+    // No bot's: a row from before every task had one (task 3390).
+    common::legacy_unowned(&c, unowned);
     task_run(&c, 1, owned, "p", now - 60, Some(1.0));
     task_run(&c, 2, unowned, "q", now - 60, None);
     task_run(&c, 3, unowned, "q", now - 60, Some(0.5));
@@ -794,6 +797,37 @@ fn cost_without_a_bot_is_the_whole_install_split_by_owner_bot() {
     assert!(owner_views::cost(&c, "nope", now).is_err());
 }
 
+/// A model used only inside runs that count under a costlier one (Haiku
+/// sub-calls of a Claude run) shows its amount, labelled `sub-calls`, never
+/// `?` (unknown) or a bare row with no runs.
+#[test]
+fn cost_by_model_labels_sub_call_models() {
+    let (_d, c) = setup();
+    let now = now().div_euclid(DAY) * DAY + DAY / 2;
+    bot_run(&c, 1, 1, now - 60, Some(1.0));
+    c.execute(
+        "INSERT INTO bot_runs (id, bot_id, agent, mode, session_id, claim, dispatcher, generation,
+           started_at, ended_at, log_path)
+         VALUES (2, 1, 'claude', 'resume', 'b', 'c', 'd', 'g', ?1, ?1, 'x')",
+        params![ts(now - 60)],
+    )
+    .unwrap();
+    let mut two = known("b2".into(), 2.0);
+    two.models.insert(
+        "haiku".into(),
+        Totals {
+            cost: 0.1,
+            ..Default::default()
+        },
+    );
+    usage::record(&c, "bot", 2, &two, "test").unwrap();
+    assert_eq!(
+        owner_views::cost(&c, "by=model", now).unwrap(),
+        "<b>axe cost, last 7 days: $3.10</b>\n<b>By model</b>\n\
+         <code>m      $3.00</code>\n<code>haiku  $0.10  sub-calls</code>"
+    );
+}
+
 /// A breakdown shows the top five keys and folds the rest into one
 /// `others` line; six keys all show. A label breakdown, whose rows overlap,
 /// only counts the rest.
@@ -805,6 +839,7 @@ fn cost_breakdown_folds_past_the_top_five_into_others() {
         for i in 0..n {
             let p = format!("p{i}");
             let task = add(&mut c, &p, "t", "");
+            common::ensure_bot(&mut c, &p);
             set(
                 &mut c,
                 task,

@@ -1670,6 +1670,11 @@ pub struct WakeRequest {
     /// (`$AXE_BOT_CONTEXT`).
     #[serde(default)]
     pub context: Option<String>,
+    /// The client interface sending it, an open lowercase identifier as a
+    /// chat message's (`messaging::client_of`): the portal's Ask a bot
+    /// sends `axe_control_plane`. None: the wake line names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
 }
 
 /// Parses `w` and schedules its wake ([`add_wake`]); returns its id and due
@@ -1700,7 +1705,11 @@ pub fn request_wake(
         Some(g) => crate::goal::label(&g.name, &w.note),
         None => w.note.clone(),
     };
-    add_wake_in(
+    let client = match w.client.as_deref() {
+        Some(c) => Some(crate::messaging::client_of(c)?),
+        None => None,
+    };
+    add_wake_from(
         conn,
         actor,
         name,
@@ -1709,6 +1718,7 @@ pub fn request_wake(
         w.key.as_deref(),
         w.uses.as_deref(),
         w.context.as_deref(),
+        client.as_deref(),
         now,
     )
 }
@@ -1787,6 +1797,23 @@ pub fn add_wake_in(
     context: Option<&str>,
     now: i64,
 ) -> Result<(i64, String)> {
+    add_wake_from(conn, actor, name, due, note, key, uses, context, None, now)
+}
+
+/// [`add_wake_in`] from client interface `client` (checked by the caller).
+#[allow(clippy::too_many_arguments)]
+fn add_wake_from(
+    conn: &mut Connection,
+    actor: &Actor,
+    name: &str,
+    due: i64,
+    note: &str,
+    key: Option<&str>,
+    uses: Option<&[String]>,
+    context: Option<&str>,
+    client: Option<&str>,
+    now: i64,
+) -> Result<(i64, String)> {
     if note.trim().is_empty() {
         bail!("--note must not be empty");
     }
@@ -1829,6 +1856,10 @@ pub fn add_wake_in(
     let mut body = json!({"wake":id,"due_at":ts(due),"note":note,"context":context});
     if let Some(u) = &uses {
         body["use"] = serde_json::from_str(u)?;
+    }
+    if let Some(c) = client {
+        tx.execute("UPDATE bot_wakes SET client=?2 WHERE id=?1", params![id, c])?;
+        body["client"] = json!(c);
     }
     event(&tx, b.id, actor, "wake", &body.to_string())?;
     tx.commit()?;
@@ -2346,6 +2377,13 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub refs: Vec<String>,
+    /// The client interface that sent it, shown as `via <client>` on its
+    /// wake line: a chat message's `client` (`headless_cli`, ...), a
+    /// channel message's channel (`telegram`); none on chat rows from before
+    /// v48 and from servers before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub client: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2372,6 +2410,12 @@ pub struct Wake {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub context: Option<String>,
+    /// The client interface an operator wake came from
+    /// (`axe_control_plane`, ...; [`WakeRequest::client`]); none when it
+    /// named none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub client: Option<String>,
 }
 
 fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Result<Vec<Wake>> {
@@ -2380,7 +2424,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
            w.redelivered, m.id, m.kind, m.text, m.reply_to, m.edit_of, m.attachments, m.flags, m.at,
            t.text, w.uses, c.context_key,
            cm.id, cm.kind, cm.text, cm.reply_to, cm.edit_of, cm.attachments, cm.flags, cm.at,
-           ct.text, cm.chat_id, cm.sender, cm.refs
+           ct.text, cm.chat_id, cm.sender, cm.refs, m.channel, cm.client, w.client
          FROM bot_wakes w LEFT JOIN bot_messages m ON m.id=w.message_ref
            LEFT JOIN bot_messages t ON t.id=m.reply_to AND t.bot_id=m.bot_id
            LEFT JOIN bot_contexts c ON c.id=w.context_id
@@ -2419,6 +2463,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
                     chat: None,
                     sender: None,
                     refs: Vec::new(),
+                    client: r.get::<_, Option<String>>(32)?.filter(|c| !c.is_empty()),
                 }),
                 None => match chat_msg {
                     Some(id) => Some(Message {
@@ -2437,6 +2482,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
                             .iter()
                             .map(ToString::to_string)
                             .collect(),
+                        client: r.get::<_, Option<String>>(33)?.filter(|c| !c.is_empty()),
                     }),
                     None => None,
                 },
@@ -2445,6 +2491,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
                 .get::<_, Option<String>>(18)?
                 .and_then(|u| serde_json::from_str(&u).ok()),
             context: r.get(19)?,
+            client: r.get::<_, Option<String>>(34)?.filter(|c| !c.is_empty()),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -2452,11 +2499,23 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
 
 /// Wakes of a bot, newest due first is not useful for agents: ordered by due time.
 pub fn wakes(conn: &Connection, name: &str, undelivered: bool, limit: i64) -> Result<Vec<Wake>> {
+    wakes_in(conn, name, undelivered, None, limit)
+}
+
+/// [`wakes`] of context `context` only (a context key; `None`: every
+/// context).
+pub fn wakes_in(
+    conn: &Connection,
+    name: &str,
+    undelivered: bool,
+    context: Option<&str>,
+    limit: i64,
+) -> Result<Vec<Wake>> {
     let b = get(conn, name)?;
     let mut all = wakes_where(
         conn,
-        "w.bot_id=?1 AND (NOT ?2 OR w.run_id IS NULL)",
-        params![b.id, undelivered],
+        "w.bot_id=?1 AND (NOT ?2 OR w.run_id IS NULL) AND (?3 IS NULL OR c.context_key=?3)",
+        params![b.id, undelivered, context],
     )?;
     let skip = all.len().saturating_sub(limit.max(0) as usize);
     Ok(all.split_off(skip))
@@ -3492,9 +3551,26 @@ fn reply_snippet(text: Option<&str>) -> String {
 /// One wake as a prompt line (without the leading `- `).
 pub fn wake_line(w: &Wake) -> String {
     let Some(m) = &w.message else {
-        return format!("[wake by {} {}] {}", w.actor, clock(&w.created_at), w.body);
+        // An operator wake names its client (`via axe_control_plane`) as a
+        // message does.
+        let via = match w.client.as_deref().filter(|c| !c.is_empty()) {
+            Some(c) => format!("via {c} "),
+            None => String::new(),
+        };
+        return format!(
+            "[wake by {} {via}{}] {}",
+            w.actor,
+            clock(&w.created_at),
+            w.body
+        );
     };
-    let at_msg = clock(&m.at);
+    // `via <client>` before the time: which interface sent it, so the bot
+    // can judge which channel reaches the sender (store doc
+    // harvis/docs/decisions/axe-bot-owned-primitives.md §3).
+    let at_msg = match m.client.as_deref().filter(|c| !c.is_empty()) {
+        Some(c) => format!("via {c} {}", clock(&m.at)),
+        None => clock(&m.at),
+    };
     let forwarded = m.flags.get("forwarded").and_then(Value::as_bool) == Some(true);
     let mut text = m.text.clone();
     // A voice input's transcript (any channel), marked so the bot knows it
@@ -4245,11 +4321,20 @@ pub struct BotRun {
     pub last_activity_at: Option<String>,
     pub live: bool,
     pub dispatcher: String,
+    /// The context it ran in (`bot_context`); none from servers before
+    /// contexts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub context: Option<String>,
 }
 
 const RUN_COLS: &str = "r.id, b.name, r.agent, r.mode, r.session_id, r.claim, r.started_at,
  r.ended_at, r.exit_code, r.stop_reason, r.log_path, r.current_activity, r.last_activity_at,
- r.dispatcher";
+ r.dispatcher, c.context_key";
+
+/// The tables [`RUN_COLS`] reads.
+const RUN_FROM: &str = "bot_runs r JOIN bots b ON b.id=r.bot_id
+ LEFT JOIN bot_contexts c ON c.id=r.context_id";
 
 fn run_row(r: &Row) -> rusqlite::Result<BotRun> {
     let ended_at: Option<String> = r.get(7)?;
@@ -4269,24 +4354,38 @@ fn run_row(r: &Row) -> rusqlite::Result<BotRun> {
         current_activity: r.get(11)?,
         last_activity_at: r.get(12)?,
         dispatcher: r.get(13)?,
+        context: r.get(14)?,
     })
 }
 
 /// Bot runs, newest first.
 pub fn runs(conn: &Connection, bot: Option<&str>, live: bool, limit: i64) -> Result<Vec<BotRun>> {
+    runs_in(conn, bot, live, None, limit)
+}
+
+/// Bot runs of context `context` (a context key; `None`: every context),
+/// newest first.
+pub fn runs_in(
+    conn: &Connection,
+    bot: Option<&str>,
+    live: bool,
+    context: Option<&str>,
+    limit: i64,
+) -> Result<Vec<BotRun>> {
     Ok(conn
         .prepare(&format!(
-            "SELECT {RUN_COLS} FROM bot_runs r JOIN bots b ON b.id=r.bot_id
+            "SELECT {RUN_COLS} FROM {RUN_FROM}
              WHERE (?1 IS NULL OR b.name=?1) AND (NOT ?2 OR r.ended_at IS NULL)
+               AND (?4 IS NULL OR c.context_key=?4)
              ORDER BY r.id DESC LIMIT ?3"
         ))?
-        .query_map(params![bot, live, limit], run_row)?
+        .query_map(params![bot, live, limit, context], run_row)?
         .collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn get_run(conn: &Connection, id: i64) -> Result<BotRun> {
     conn.query_row(
-        &format!("SELECT {RUN_COLS} FROM bot_runs r JOIN bots b ON b.id=r.bot_id WHERE r.id=?1"),
+        &format!("SELECT {RUN_COLS} FROM {RUN_FROM} WHERE r.id=?1"),
         [id],
         run_row,
     )
@@ -4423,6 +4522,20 @@ pub fn activity(conn: &Connection, name: &str, limit: i64) -> Result<Activity> {
 /// labels snapshot is its project. Runs after `service::migrate_owner`, so
 /// services have their final names. Idempotent: tables already typed are left
 /// alone.
+/// v50: `bot_wakes.client`, the client interface an operator wake came
+/// from (`axe_control_plane` for the portal's Ask a bot). Additive.
+pub(crate) fn migrate_wake_client(tx: &rusqlite::Transaction) -> Result<()> {
+    let has: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bot_wakes') WHERE name='client')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        tx.execute_batch("ALTER TABLE bot_wakes ADD COLUMN client TEXT NOT NULL DEFAULT ''")?;
+    }
+    Ok(())
+}
+
 pub(crate) fn migrate_targets(tx: &rusqlite::Transaction) -> Result<()> {
     use crate::subscription::{ALL, ROUTINE_PREFIX, SERVICE_PREFIX, WATCH_PREFIX};
     let typed: bool = tx.query_row(
@@ -4526,4 +4639,76 @@ CREATE INDEX IF NOT EXISTS bot_feed_ride ON bot_feed(bot_id, mode, run_id);
 CREATE INDEX IF NOT EXISTS bot_feed_run ON bot_feed(run_id);",
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod wake_line_tests {
+    use super::*;
+
+    fn wake(client: Option<&str>, chat: Option<i64>) -> Wake {
+        Wake {
+            id: 1,
+            kind: "message".into(),
+            body: String::new(),
+            due_at: "2026-12-13T15:40:00Z".into(),
+            created_at: "2026-12-13T15:40:00Z".into(),
+            actor: "owner".into(),
+            run_id: None,
+            delivered_via: None,
+            redelivered: false,
+            message: Some(Message {
+                id: 812,
+                kind: "text".into(),
+                text: "check the deploy status".into(),
+                reply_to: None,
+                reply_text: None,
+                edit_of: None,
+                attachments: json!([]),
+                flags: json!({}),
+                at: "2026-12-13T15:40:00Z".into(),
+                chat,
+                sender: chat.map(|_| "owner".into()),
+                refs: Vec::new(),
+                client: client.map(Into::into),
+            }),
+            uses: None,
+            context: None,
+            client: None,
+        }
+    }
+
+    /// The header names the client (store doc
+    /// harvis/docs/decisions/axe-bot-owned-primitives.md §3); a pre-v48 row
+    /// without one keeps the old header.
+    #[test]
+    fn a_wake_line_names_its_client() {
+        assert_eq!(
+            wake_line(&wake(Some("headless_cli"), Some(7))),
+            "[message #812 via headless_cli 15:40Z] check the deploy status"
+        );
+        assert_eq!(
+            wake_line(&wake(Some("telegram"), None)),
+            "[message #812 via telegram 15:40Z] check the deploy status"
+        );
+        assert_eq!(
+            wake_line(&wake(None, Some(7))),
+            "[message #812 15:40Z] check the deploy status"
+        );
+        // An operator wake (the portal's Ask a bot) names its client too.
+        let op = |client: Option<&str>| Wake {
+            kind: "wake".into(),
+            body: "handle the doc comments".into(),
+            message: None,
+            client: client.map(Into::into),
+            ..wake(None, None)
+        };
+        assert_eq!(
+            wake_line(&op(Some("axe_control_plane"))),
+            "[wake by owner via axe_control_plane 15:40Z] handle the doc comments"
+        );
+        assert_eq!(
+            wake_line(&op(None)),
+            "[wake by owner 15:40Z] handle the doc comments"
+        );
+    }
 }

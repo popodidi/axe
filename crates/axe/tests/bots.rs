@@ -580,18 +580,18 @@ fn replies_render_their_target_and_a_snippet_of_it() {
     assert_eq!(
         line(reply_id),
         format!(
-            "- [message #{reply_id} re #{card_id} 08:00Z] (replying to: \"Everyone transcribes on the server: voice notes go through t…\") yes, do that"
+            "- [message #{reply_id} re #{card_id} via telegram 08:00Z] (replying to: \"Everyone transcribes on the server: voice notes go through t…\") yes, do that"
         ),
         "{prompt}"
     );
     assert_eq!(
         line(orphan_id),
-        format!("- [message #{orphan_id} re #9999 08:00Z] and this one"),
+        format!("- [message #{orphan_id} re #9999 via telegram 08:00Z] and this one"),
         "{prompt}"
     );
     assert_eq!(
         line(plain_id),
-        format!("- [message #{plain_id} 08:00Z] unrelated"),
+        format!("- [message #{plain_id} via telegram 08:00Z] unrelated"),
         "{prompt}"
     );
 }
@@ -1757,12 +1757,12 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
 }
 
 #[test]
-fn bot_actors_and_task_agents_cannot_approve() {
+fn a_bot_approves_only_with_a_ref_and_task_agents_never() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let human = Actor::new("human");
     let task = |conn: &mut rusqlite::Connection| {
-        db::add_task(
+        common::add_task(
             conn,
             &human,
             &NewTask {
@@ -1779,23 +1779,60 @@ fn bot_actors_and_task_agents_cannot_approve() {
         name: "bot:ivy-cos".into(),
         session: Some("bot-session-uuid".into()),
     };
-    // Approvals are human-only (store doc
-    // harvis/docs/decisions/axe-principal-isolation.md §3.5), citation or not.
-    for note in [None, Some("owner msg #812")] {
-        let e = db::approve(&mut conn, &bot_actor, id, "abc", "merge", note).unwrap_err();
+    // A bot approves with the ref it acts on (store doc
+    // harvis/docs/decisions/axe-channel-approvals.md); a note is no ref.
+    for (note, r) in [
+        (None, None),
+        (Some("owner msg #812"), None),
+        (None, Some("  ")),
+    ] {
+        let e = db::approve(&mut conn, &bot_actor, id, "abc", "merge", note, r).unwrap_err();
         assert!(e.downcast_ref::<db::Forbidden>().is_some(), "{e}");
     }
+    let e = db::approve(
+        &mut conn,
+        &bot_actor,
+        id,
+        "abc",
+        "merge",
+        None,
+        Some("a\nb"),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("one line"), "{e}");
     let ev = db::events(&conn, id).unwrap();
     assert!(!ev.iter().any(|e| e.kind == "approval"));
-    db::approve(&mut conn, &human, id, "abc", "merge", None).unwrap();
+    // Recorded as given, not verified.
+    db::approve(
+        &mut conn,
+        &bot_actor,
+        id,
+        "abc",
+        "merge",
+        None,
+        Some("press #9509"),
+    )
+    .unwrap();
+    let ev = db::events(&conn, id).unwrap();
+    let a = ev.iter().find(|e| e.kind == "approval").unwrap();
+    assert_eq!(a.actor, "bot:ivy-cos");
+    assert_eq!(
+        a.body.as_deref(),
+        Some("sha=abc scope=merge by=bot:ivy-cos ref=press #9509")
+    );
+    assert_eq!(db::get_task(&conn, id).unwrap().state, "pending");
+    // The owner's needs no ref.
+    let id = task(&mut conn);
+    db::approve(&mut conn, &human, id, "abc", "merge", None, None).unwrap();
 
-    // Regression guard: task agents and live task-run sessions are refused.
+    // Regression guard: task agents and live task-run sessions are refused,
+    // ref or not.
     let id = task(&mut conn);
     let agent = Actor {
         name: "agent".into(),
         session: Some("s".into()),
     };
-    assert!(db::approve(&mut conn, &agent, id, "abc", "merge", None).is_err());
+    assert!(db::approve(&mut conn, &agent, id, "abc", "merge", None, Some("msg #1")).is_err());
     let run = db::insert_run(
         &conn,
         &db::NewRun {
@@ -1812,8 +1849,18 @@ fn bot_actors_and_task_agents_cannot_approve() {
         name: "bot:ivy-cos".into(),
         session: Some("live-task-session".into()),
     };
-    let e = db::approve(&mut conn, &impostor, id, "abc", "merge", None).unwrap_err();
+    let e = db::approve(
+        &mut conn,
+        &impostor,
+        id,
+        "abc",
+        "merge",
+        None,
+        Some("msg #1"),
+    )
+    .unwrap_err();
     assert!(e.downcast_ref::<db::Forbidden>().is_some(), "{e}");
+    assert!(e.to_string().contains("running node session"), "{e}");
     db::end_run(&conn, run, Some(0), None).unwrap();
 }
 
@@ -1960,6 +2007,7 @@ fn pre_tool_hook_denies_the_batch_with_an_owner_message_once() {
         goal: None,
         uses: None,
         context: Some("telegram:42".into()),
+        client: None,
     };
     bot::request_wake(&mut conn, &human, "b", &wake, T0 + 6).unwrap();
     assert_eq!(take(&mut conn, "pre-tool", T0 + 6).1, None);
@@ -2050,6 +2098,7 @@ fn hook_context_is_capped() {
         message: None,
         uses: None,
         context: None,
+        client: None,
     };
     let inbox = bot::Inbox {
         wakes: vec![w],
@@ -2069,6 +2118,8 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
     let id = rig.srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--label",
         "a",
         "--title",
@@ -2382,6 +2433,8 @@ fn follow_cli_owned_wake_watch_and_unwatch() {
     let id = rig.srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "z",
         "--title",
@@ -2442,7 +2495,7 @@ fn activity_is_metadata_only_and_scoped_to_the_bot() {
     };
     record_msg(&mut conn, "b", &out, T0 + 30).unwrap();
     let add = |conn: &mut rusqlite::Connection, actor: &str, label: &str| {
-        db::add_task_full(
+        common::add_task_full(
             conn,
             &Actor::new(actor),
             &NewTask {
@@ -2968,6 +3021,8 @@ fn bot_and_task_without_repos_run_in_run_folders_with_no_project_checkout() {
     rig.srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "a",
         "--title",
@@ -3215,9 +3270,11 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
     srv.ok(&["bot", "wake", "b", "--in", "1h", "--note", "LATER"]);
     srv.ok(&["bot", "subscribe", "b", "--why", "w"]);
     let add = |title: &str, owner: Option<&str>| {
-        let mut args = vec![
+        let args = vec![
             "task",
             "add",
+            "--owner",
+            owner.unwrap_or(common::OWNER),
             "--project",
             "a",
             "--title",
@@ -3225,9 +3282,6 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
             "--detail",
             "x",
         ];
-        if let Some(o) = owner {
-            args.extend(["--owner", o]);
-        }
         let out = srv.ok(&args);
         out.split_whitespace()
             .find_map(|w| w.trim_start_matches('#').parse::<i64>().ok())
@@ -3257,7 +3311,14 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
         r#"{"name":"g","project":"a","intent":"i","bots":["b"]}"#,
     )
     .unwrap();
-    srv.ok(&["goal", "add", "--file", goal.to_str().unwrap()]);
+    srv.ok(&[
+        "goal",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        goal.to_str().unwrap(),
+    ]);
     srv.ok(&["rule", "add", "--match", "bot=b", "--use", "claude-code"]);
     let before = rig.bot();
 
@@ -3776,8 +3837,9 @@ fn record_msg_ms(
 }
 
 /// `axe bot archive` (task 3032): kills the live run, cancels queued wakes,
-/// pauses the bot and its enabled schedules, stops its enabled services,
-/// refuses resume and new wakes, and hides it from `bot list`.
+/// pauses the bot and its enabled schedules, refuses resume and new wakes,
+/// and hides it from `bot list` (a bot with services is refused: see
+/// `bot_owned_work.rs`).
 /// `unarchive` turns back on only what archive turned off and drops the
 /// wakes queued while archived; an owner-paused bot stays paused.
 #[test]
@@ -3803,18 +3865,6 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
         ]);
     }
     sched(&["pause", "off", "--why", "t"]);
-    for name in ["up", "down"] {
-        rig.srv.ok(&[
-            "service",
-            "set",
-            name,
-            "--bot",
-            "b",
-            "--command",
-            "sleep 60",
-        ]);
-    }
-    rig.srv.ok(&["service", "stop", "down", "--bot", "b"]);
     let enabled = |table: &str| -> Vec<(String, bool)> {
         rig.db()
             .prepare(&format!("SELECT name, enabled FROM {table} ORDER BY name"))
@@ -3825,7 +3875,6 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
             .unwrap()
     };
     let on_off = |on: bool, off: bool| vec![("off".to_string(), off), ("on".to_string(), on)];
-    let up_down = |up: bool, down: bool| vec![("down".to_string(), down), ("up".to_string(), up)];
 
     let _d = rig.dispatcher(false, "wait");
     wait_for("live run", 20, || {
@@ -3840,7 +3889,6 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
         "live run    1 killed",
         "wakes       1 cancelled",
         "schedules   paused: on",
-        "services    stopped: up",
     ] {
         assert!(out.contains(line), "{line}: {out}");
     }
@@ -3852,17 +3900,15 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
     );
     assert!(b["archived_at"].is_string(), "{b}");
     assert_eq!(enabled("bot_schedules"), on_off(false, false));
-    assert_eq!(enabled("services"), up_down(false, false));
     // A killed run's prompt wake does not come back as a run; nothing runs.
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(rig.runs().len(), 1, "an archived bot does not run");
 
-    // Refused while archived: archive again, resume, a wake, a service start.
+    // Refused while archived: archive again, resume, a wake.
     for args in [
         &["bot", "archive", "b"][..],
         &["bot", "resume", "b"],
         &["bot", "wake", "b", "--now", "--note", "x"],
-        &["service", "start", "up", "--bot", "b"],
     ] {
         let out = rig.srv.run(args);
         assert!(!out.status.success(), "{args:?}");
@@ -3905,7 +3951,6 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
         "state       active",
         "wakes       ",
         "schedules   resumed: on",
-        "services    started: up",
     ] {
         assert!(out.contains(line), "{line}: {out}");
     }
@@ -3915,7 +3960,6 @@ fn archive_turns_everything_off_and_unarchive_only_what_it_turned_off() {
         (&json!("active"), &json!(false))
     );
     assert_eq!(enabled("bot_schedules"), on_off(true, false));
-    assert_eq!(enabled("services"), up_down(true, false));
     assert!(
         rig.wakes().iter().all(|w| w["run_id"].is_number()),
         "{:?}",

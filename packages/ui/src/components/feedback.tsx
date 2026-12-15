@@ -19,6 +19,14 @@ export function Alert({ children }: { children: ReactNode }) {
     </div>
   );
 }
+/**
+ * The busy Button's ring, for a control that is not a Button (a checkbox
+ * toggle whose change is in flight). Decorative: the control carries
+ * `aria-busy`.
+ */
+export function Spinner() {
+  return <span className={styles.spinner} aria-hidden data-spinner />;
+}
 export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className={styles.kbd}>{children}</kbd>;
 }

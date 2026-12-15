@@ -1,7 +1,8 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { bots as fixtureBots, mockBots } from "./bots-fixture";
-import { choose } from "./fixtures";
+import { choose, notice } from "./fixtures";
 import { openView } from "./nav";
+import { expectBusy, expectSettled, holdWrites } from "./pending";
 
 // Bot creation and the Telegram channel in the portal (task 2995, design
 // §3.4.1, §3.4.8): the New Bot dialog, the bot pane's Settings tab with the
@@ -167,7 +168,7 @@ for (const [theme, width] of [
 
     // New bot: name, an optional label, runtime (the ready one by default).
     await list.getByRole("button", { name: "New bot" }).click();
-    const dialog = page.getByRole("region", { name: "New bot" });
+    const dialog = page.getByRole("dialog", { name: "New bot" });
     await expect(dialog.getByRole("alert")).toHaveCount(0);
     await dialog.getByLabel("Name").fill("Bad_Name");
     await expect(dialog).toContainText("Lowercase letters");
@@ -309,7 +310,11 @@ for (const [theme, width] of [
     await expect(ownerPanel).toContainText("111");
     await page.screenshot({ path: info.outputPath(`settings-owner-${theme}-${width}.png`), fullPage: true });
     await ownerPanel.getByRole("button", { name: "Reset owner…" }).click();
-    await ownerPanel.getByRole("button", { name: "Reset owner", exact: true }).click();
+    const reset = page.getByRole("alertdialog", { name: "Reset owner?" });
+    await expect(reset).toContainText("until someone pairs again");
+    await page.screenshot({ path: info.outputPath(`settings-owner-reset-${theme}-${width}.png`) });
+    await reset.getByRole("button", { name: "Reset owner", exact: true }).click();
+    await expect(notice(page, "Owner reset. The next Telegram pairing sets the new owner.")).toBeVisible();
     await expect(ownerPanel).toContainText("No owner yet");
     expect(calls.at(-1)).toMatchObject({ method: "DELETE", path: "/api/owner/identities/telegram" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -320,7 +325,7 @@ test("new bot with no runtime ready has the runtime step inline", async ({ page 
   await mockSettings(page, { runtimesReady: false });
   await page.goto("/bots?server=http://axe.test");
   await page.getByRole("region", { name: "Bots", exact: true }).getByRole("button", { name: "New bot" }).click();
-  const dialog = page.getByRole("region", { name: "New bot" });
+  const dialog = page.getByRole("dialog", { name: "New bot" });
   await expect(dialog.getByRole("alert")).toContainText("No runtime is ready yet");
   // A not-ready runtime can still be chosen; the bot waits for its login.
   await choose(dialog.getByLabel("Runtime", { exact: true }), "codex-1");
@@ -329,8 +334,87 @@ test("new bot with no runtime ready has the runtime step inline", async ({ page 
   // add and log-in actions as Settings → Runtimes.
   const step = dialog.getByRole("region", { name: "Connect a runtime" });
   await expect(step.getByRole("button", { name: /^Add Claude/ })).toBeVisible();
-  await expect(step.locator("[data-runtime=codex-1]")).toContainText("needs login");
+  await expect(step.locator("[data-runtime=codex-1]:visible")).toContainText("needs login");
   await step.getByRole("button", { name: "Open Runtimes" }).click();
   await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
   await expect(page.getByRole("heading", { name: "Runtimes", level: 2 })).toBeFocused();
 });
+
+// Every write on a bot's pages waits visibly: the pressed control
+// is busy (spinner, aria-busy, inert) until the server answers, the card's
+// other controls are disabled, then it returns to normal with the usual note.
+for (const theme of ["dark", "light"]) {
+  test(`new bot and telegram pending states ${theme}`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
+    const { pair } = await mockSettings(page);
+    const hold = await holdWrites(page, /^http:\/\/axe\.test\/api\/(bots|owner)(\/.*)?(\?.*)?$/);
+    await page.goto("/bots?server=http://axe.test");
+    const list = page.getByRole("region", { name: "Bots", exact: true });
+
+    // Create bot (the dialog's busy confirm).
+    await list.getByRole("button", { name: "New bot" }).click();
+    const dialog = page.getByRole("dialog", { name: "New bot" });
+    await dialog.getByLabel("Name").fill("scratch");
+    const create = dialog.getByRole("button", { name: "Create bot" });
+    await create.click();
+    await expectBusy(create);
+    await dialog.screenshot({ path: info.outputPath(`pending-new-bot-${theme}.png`) });
+    hold.release();
+    await expect(page).toHaveURL(/\/bots\/scratch\?.*tab=settings/);
+
+    // Connect Telegram: the token check waits on the server.
+    const pane = page.locator("#bot-detail");
+    const card = pane.getByRole("region", { name: "Telegram" });
+    await card.getByLabel("Bot token").fill(TOKEN);
+    const connect = card.getByRole("button", { name: "Connect" });
+    await connect.click();
+    await expectBusy(connect);
+    await card.screenshot({ path: info.outputPath(`pending-telegram-connect-${theme}.png`) });
+    hold.release();
+    await expect(card.getByRole("img", { name: `QR code for ${PAIR}` })).toBeVisible();
+
+    // A new pairing link.
+    const newLink = card.getByRole("button", { name: "New link" });
+    await newLink.click();
+    await expectBusy(newLink);
+    await expect(card.getByRole("button", { name: "Disable" })).toBeDisabled();
+    await card.screenshot({ path: info.outputPath(`pending-telegram-pair-${theme}.png`) });
+    hold.release();
+    await expectSettled(newLink);
+    await expect(newLink).toBeEnabled();
+
+    // Paired: Re-pair, then an option toggle.
+    pair();
+    await expect(card).toContainText("Active", { timeout: 10000 });
+    const repair = card.getByRole("button", { name: "Re-pair" });
+    await repair.click();
+    await expectBusy(repair);
+    await expect(card.getByRole("button", { name: "Disable" })).toBeDisabled();
+    await card.screenshot({ path: info.outputPath(`pending-telegram-repair-${theme}.png`) });
+    hold.release();
+    await expectSettled(repair);
+    const ops = card.getByLabel(/Ops bot/);
+    await ops.check();
+    await expect(ops).toHaveAttribute("aria-busy", "true");
+    await expect(card.locator("label").filter({ hasText: "Ops bot" }).locator("[data-spinner]")).toBeVisible();
+    await expect(card.getByLabel(/Activity line/)).toBeDisabled();
+    await card.screenshot({ path: info.outputPath(`pending-telegram-toggle-${theme}.png`) });
+    hold.release();
+    await expect(card.getByRole("status")).toContainText("Now the ops bot.");
+    await expect(ops).not.toHaveAttribute("aria-busy", "true");
+    await expect(card.locator("[data-spinner]")).toHaveCount(0);
+
+    // Save the glossary.
+    const glossary = pane.getByRole("region", { name: "Voice glossary" });
+    await glossary.getByLabel("Terms and names").fill("DeepSeek");
+    const save = glossary.getByRole("button", { name: "Save" });
+    await save.click();
+    await expectBusy(save);
+    await expect(glossary.getByRole("button", { name: "Revert" })).toBeDisabled();
+    await glossary.screenshot({ path: info.outputPath(`pending-glossary-${theme}.png`) });
+    hold.release();
+    await expect(glossary.getByRole("status")).toContainText("Saved the glossary");
+    await expectSettled(save);
+  });
+}

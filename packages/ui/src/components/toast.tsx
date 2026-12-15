@@ -1,0 +1,88 @@
+"use client";
+import { Toast as BaseToast } from "@base-ui/react/toast";
+import { useMemo, type ReactNode } from "react";
+import { Button } from "./button";
+import styles from "./toast.module.css";
+
+export type ToastKind = "info" | "success" | "error";
+
+/** At most this many toasts show; older ones leave the stack. */
+export const TOAST_LIMIT = 3;
+/** Auto-dismiss after this long, paused while the stack is hovered or focused. */
+export const TOAST_TIMEOUT_MS = 4000;
+
+function Icon({ kind }: { kind: ToastKind }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.icon}>
+      {kind === "success" && <path d="M3 8.5l3 3 7-7" />}
+      {kind === "error" && <path d="M8 4.5v4M8 11v.5M8 1.5l6.5 12h-13z" />}
+      {kind === "info" && <path d="M8 7v4.5M8 4.5V5M8 1.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13z" />}
+    </svg>
+  );
+}
+
+function Stack() {
+  const { toasts } = BaseToast.useToastManager();
+  return (
+    <BaseToast.Portal>
+      <BaseToast.Viewport className={styles.viewport}>
+        {toasts.map((t) => (
+          <BaseToast.Root key={t.id} toast={t} className={styles.toast} data-kind={t.type}>
+            <Icon kind={(t.type as ToastKind) || "info"} />
+            <BaseToast.Content className={styles.content}>
+              <BaseToast.Title className={styles.title} />
+              <BaseToast.Description className={styles.description} />
+            </BaseToast.Content>
+            <BaseToast.Close
+              aria-label="Dismiss"
+              className={styles.close}
+              render={<Button variant="ghost" icon />}
+            >
+              <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.icon}>
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
+            </BaseToast.Close>
+          </BaseToast.Root>
+        ))}
+      </BaseToast.Viewport>
+    </BaseToast.Portal>
+  );
+}
+
+/**
+ * The app-wide toast stack (plan §4.1): bottom right on desktop, top center
+ * on a phone, at most 3, above dialogs (--z-toast). Info and success are
+ * announced politely, errors assertively. Wrap the app once.
+ */
+export function ToastProvider({ children }: { children: ReactNode }) {
+  return (
+    <BaseToast.Provider limit={TOAST_LIMIT} timeout={TOAST_TIMEOUT_MS}>
+      {children}
+      <Stack />
+    </BaseToast.Provider>
+  );
+}
+
+export type ToastApi = {
+  show: (kind: ToastKind, title: ReactNode, description?: ReactNode) => string;
+  info: (title: ReactNode, description?: ReactNode) => string;
+  success: (title: ReactNode, description?: ReactNode) => string;
+  error: (title: ReactNode, description?: ReactNode) => string;
+  dismiss: (id: string) => void;
+};
+
+/** Push toasts onto the stack from inside a ToastProvider. */
+export function useToast(): ToastApi {
+  const manager = BaseToast.useToastManager();
+  return useMemo(() => {
+    const show = (kind: ToastKind, title: ReactNode, description?: ReactNode) =>
+      manager.add({ type: kind, title, description, priority: kind === "error" ? "high" : "low" });
+    return {
+      show,
+      info: (t, d) => show("info", t, d),
+      success: (t, d) => show("success", t, d),
+      error: (t, d) => show("error", t, d),
+      dismiss: (id) => manager.close(id),
+    };
+  }, [manager]);
+}

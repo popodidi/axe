@@ -51,15 +51,17 @@ for (const width of [1440, 390])
     await expect(page.getByRole("columnheader", { name: "Labels" })).toBeVisible();
     const owner = cell(first, "Owner").locator("span");
     await expect(owner).toHaveText(longOwner);
-    await expect(owner).toHaveAttribute("title", longOwner);
-    // Ellipsized, not wrapped.
+    // Ellipsized, not wrapped; the full text is a Tooltip on hover.
     expect(await owner.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
-    const chips = cell(first, "Labels").locator("[title]");
-    await expect(chips).toHaveAttribute(
-      "title",
-      "axe-os, runtime:claude-1, tracker-capture, truenorth",
-    );
+    await owner.hover();
+    await expect(page.getByRole("tooltip").filter({ hasText: longOwner })).toBeVisible();
+    const chips = cell(first, "Labels").locator("[aria-label^='Labels:']");
     await expect(chips).toHaveText("axe-osruntime:claude-1+2");
+    await chips.hover();
+    await expect(
+      page.getByRole("tooltip").filter({ hasText: "axe-os, runtime:claude-1, tracker-capture, truenorth" }),
+    ).toBeVisible();
+
     // The Owner cell no longer carries labels.
     await expect(cell(first, "Owner")).not.toContainText("axe-os");
     await page.screenshot({ path: test.info().outputPath(`tasks-${width}.png`) });

@@ -1,6 +1,7 @@
 //! The dashboard, embedded in the binary and served by `axe server` at `/`.
-//! Build it first: `npm ci && npm run build` in `web/` writes the static
-//! export to `web/out`, which this module embeds. A build without `web/out`
+//! Build it first: `npm ci && npm -w web run build` at the repository root
+//! (the npm workspace of `packages/ui` and `web`) writes the static export
+//! to `web/out`, which this module embeds. A build without `web/out`
 //! embeds nothing and `/` answers [`NOT_BUILT`].
 
 use std::borrow::Cow;
@@ -12,7 +13,7 @@ struct Assets;
 
 /// The answer at `/` when this build embeds no dashboard.
 pub const NOT_BUILT: &str =
-    "axe portal not built: run `npm ci && npm run build` in web/, then rebuild axe\n";
+    "axe portal not built: run `npm ci && npm -w web run build` at the repository root, then rebuild axe\n";
 
 /// Whether this build embeds the dashboard (`web/out` existed at build time).
 pub fn built() -> bool {

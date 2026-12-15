@@ -1,4 +1,4 @@
-@value bp-phone, bp-wide, bp-list-narrow, bp-stack from "./styles/breakpoints.module.css";
+@value bp-phone, bp-wide, bp-list-narrow, bp-stack from "@axe-os/ui/styles/breakpoints.module.css";
 
 .app {
   height: 100dvh;
@@ -404,31 +404,6 @@
 
 /* Copy feedback: success is the button's own "Copied" state and a polite
    announcement; a failure is also shown, on an opaque floating surface. */
-.toast {
-  position: fixed;
-  right: var(--space-2);
-  bottom: var(--space-2);
-  z-index: var(--z-toast);
-  font-size: var(--text-control);
-  line-height: var(--lh-control);
-  color: var(--text-primary);
-}
-
-.toast[data-failed="false"] {
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.toast[data-failed="true"]:not(:empty) {
-  padding: var(--space-1) var(--space-snug);
-  background: var(--surface-overlay);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-overlay);
-}
-
 /* Collapsed rail: view initials, connection dot, refresh, and theme glyph.
    Labels stay in the accessibility tree, visually hidden. */
 @media bp-wide {

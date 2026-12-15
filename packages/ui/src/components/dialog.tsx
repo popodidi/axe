@@ -1,0 +1,236 @@
+"use client";
+import { AlertDialog as BaseAlertDialog } from "@base-ui/react/alert-dialog";
+import { Dialog as BaseDialog } from "@base-ui/react/dialog";
+import { useState, type ReactNode, type RefObject } from "react";
+import { Button } from "./button";
+import { cx } from "./cx";
+import { Alert } from "./feedback";
+import styles from "./dialog.module.css";
+
+type Shared = {
+  open: boolean;
+  /** Called with false on Esc, the close button or (Dialog only) an outside press. */
+  onOpenChange: (open: boolean) => void;
+  title: ReactNode;
+  description?: ReactNode;
+  children?: ReactNode;
+  /** A busy dialog ignores Esc and outside presses until the write settles. */
+  busy?: boolean;
+  /** Focused when the dialog opens (default: the first focusable element). */
+  initialFocus?: RefObject<HTMLElement | null>;
+  /** Focused when it closes (default: the element that opened it). Pass the
+   * opener when the dialog's content changes while open. */
+  finalFocus?: RefObject<HTMLElement | null>;
+  className?: string;
+};
+
+/**
+ * Marks an open modal or menu layer, so app-level keyboard handlers can step
+ * aside while one is open (Esc closes the topmost layer only): see
+ * `layerOpen()`.
+ */
+export const layer = { "data-axe-layer": "" } as const;
+
+/** Whether a dialog, alert dialog, popover or menu is open on the page. */
+export function layerOpen(doc: Document = document) {
+  return !!doc.querySelector("[data-axe-layer]");
+}
+
+/** The close control for a `frame` Dialog (Esc, focus return as any close). */
+export function DialogClose({ label = "Close", children }: { label?: string; children?: ReactNode }) {
+  return (
+    <BaseDialog.Close
+      aria-label={children ? undefined : label}
+      render={<Button variant={children ? "secondary" : "ghost"} icon={!children} />}
+    >
+      {children ?? <CloseIcon />}
+    </BaseDialog.Close>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.icon}>
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  );
+}
+
+/**
+ * Modal dialog (plan §4.1): opaque overlay surface over the --backdrop, focus
+ * trapped inside, Esc or the close button closes it (not while busy), focus
+ * returns to the element that opened it. `footer` holds the actions; on a
+ * phone the dialog docks to the bottom with full-width 44px buttons.
+ */
+export function Dialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  children,
+  footer,
+  busy = false,
+  wide = false,
+  frame = false,
+  initialFocus,
+  finalFocus,
+  onClosed,
+  className,
+}: Shared & {
+  footer?: ReactNode;
+  /** After the close transition: reset content here, not on close, so a
+   * closing dialog never flashes (or focuses) its next content. */
+  onClosed?: () => void;
+  wide?: boolean;
+  /**
+   * A full-height wide viewer (the run log) that lays out its own header and
+   * body: `children` fill the popup, `title` (a string) is its accessible
+   * name, and the consumer renders its own close control (a `DialogClose`).
+   */
+  frame?: boolean;
+}) {
+  return (
+    <BaseDialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && busy) return;
+        onOpenChange(next);
+      }}
+      onOpenChangeComplete={(next) => !next && onClosed?.()}
+    >
+      <BaseDialog.Portal>
+        <BaseDialog.Backdrop className={styles.backdrop} />
+        <BaseDialog.Viewport className={styles.viewport}>
+          <BaseDialog.Popup
+            className={cx(styles.dialog, wide && styles.wide, frame && styles.frame, className)}
+            initialFocus={initialFocus}
+            finalFocus={finalFocus}
+            aria-busy={busy || undefined}
+            aria-label={frame && typeof title === "string" ? title : undefined}
+            {...layer}
+          >
+            {frame ? (
+              children
+            ) : (
+              <>
+            <header className={styles.head}>
+              <BaseDialog.Title className={styles.title}>{title}</BaseDialog.Title>
+              {description && (
+                <BaseDialog.Description className={styles.description}>
+                  {description}
+                </BaseDialog.Description>
+              )}
+            </header>
+            <BaseDialog.Close
+              className={styles.close}
+              aria-label="Close"
+              disabled={busy}
+              render={<Button variant="ghost" icon />}
+            >
+              <CloseIcon />
+            </BaseDialog.Close>
+            {children !== undefined && <div className={styles.body}>{children}</div>}
+            {footer && <footer className={styles.footer}>{footer}</footer>}
+              </>
+            )}
+          </BaseDialog.Popup>
+        </BaseDialog.Viewport>
+      </BaseDialog.Portal>
+    </BaseDialog.Root>
+  );
+}
+
+/**
+ * Confirm a consequential write (plan §4.1): role="alertdialog", no outside
+ * press dismissal, Cancel first and the confirm last. `onConfirm` runs the
+ * write: while it is pending the dialog is busy (Esc and Cancel do nothing,
+ * the confirm shows a spinner at the same width); success closes it, a thrown
+ * error stays inside as an alert and the dialog stays open to retry.
+ */
+export function AlertDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  children,
+  confirmLabel,
+  cancelLabel = "Cancel",
+  onConfirm,
+  confirmDisabled = false,
+  danger = true,
+  errorText = (e) => (e instanceof Error ? e.message : String(e)),
+  initialFocus,
+  finalFocus,
+  className,
+}: Omit<Shared, "busy"> & {
+  confirmLabel: string;
+  cancelLabel?: string;
+  onConfirm: () => Promise<unknown> | unknown;
+  confirmDisabled?: boolean;
+  danger?: boolean;
+  errorText?: (error: unknown) => string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const change = (next: boolean) => {
+    if (!next && busy) return;
+    if (!next) setError(null);
+    onOpenChange(next);
+  };
+  return (
+    <BaseAlertDialog.Root open={open} onOpenChange={change}>
+      <BaseAlertDialog.Portal>
+        <BaseAlertDialog.Backdrop className={styles.backdrop} />
+        <BaseAlertDialog.Viewport className={styles.viewport}>
+          <BaseAlertDialog.Popup
+            className={cx(styles.dialog, className)}
+            initialFocus={initialFocus}
+            finalFocus={finalFocus}
+            aria-busy={busy || undefined}
+            {...layer}
+          >
+            <header className={styles.head}>
+              <BaseAlertDialog.Title className={styles.title}>{title}</BaseAlertDialog.Title>
+              {description && (
+                <BaseAlertDialog.Description className={styles.description}>
+                  {description}
+                </BaseAlertDialog.Description>
+              )}
+            </header>
+            {(children !== undefined || error) && (
+              <div className={styles.body}>
+                {children}
+                {error && <Alert>{error}</Alert>}
+              </div>
+            )}
+            <footer className={styles.footer}>
+              <Button size="md" disabled={busy} onClick={() => change(false)}>
+                {cancelLabel}
+              </Button>
+              <Button
+                size="md"
+                variant={danger ? "danger" : "primary"}
+                busy={busy}
+                disabled={confirmDisabled}
+                onClick={async () => {
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    await onConfirm();
+                    setBusy(false);
+                    onOpenChange(false);
+                  } catch (e) {
+                    setBusy(false);
+                    setError(errorText(e));
+                  }
+                }}
+              >
+                {confirmLabel}
+              </Button>
+            </footer>
+          </BaseAlertDialog.Popup>
+        </BaseAlertDialog.Viewport>
+      </BaseAlertDialog.Portal>
+    </BaseAlertDialog.Root>
+  );
+}

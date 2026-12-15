@@ -15,7 +15,10 @@ import {
   Th,
   LabelChips,
   OneLine,
+  Popover,
+  PopoverRow,
 } from "../ui";
+import { nextRuns, runLabel } from "../../lib/cron";
 import type { Task } from "../../lib/model";
 import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Tone } from "./side-pane";
 import styles from "./routines.module.css";
@@ -57,6 +60,29 @@ export const routineStatuses = ["Enabled", "Paused", "Archived"].map((label) => 
 }));
 const next = (r: Routine) =>
   r.enabled && !r.archived ? new Date(r.next_at * 1000).toLocaleString() : "—";
+/**
+ * The cron, opening a popover with its next runs in the routine's zone (the
+ * server's next trigger first, lib/cron.ts for the rest). Paused and
+ * archived routines have no next runs, so the cron is plain text.
+ */
+function Schedule({ r }: { r: Routine }) {
+  if (!r.enabled || r.archived) return <>{r.cron}</>;
+  return (
+    <Popover
+      title={`Next runs · ${r.timezone}`}
+      trigger={
+        <button type="button" className={styles.cron} aria-label={`Schedule ${r.cron}: show next runs`}>
+          {r.cron}
+        </button>
+      }
+    >
+      {nextRuns(r.cron, r.timezone, r.next_at, 4).map((t) => {
+        const l = runLabel(t, r.timezone);
+        return <PopoverRow key={t} label={l.day} value={l.time} />;
+      })}
+    </Popover>
+  );
+}
 async function get<T>(url: string, signal: AbortSignal): Promise<T> {
   const r = await fetch(url, { signal });
   if (!r.ok) throw Error(`HTTP ${r.status}`);
@@ -290,7 +316,7 @@ export function RoutinePane({
         <>
           <Facts
             items={[
-              { label: "Schedule", value: r.cron, mono: true },
+              { label: "Schedule", value: <Schedule r={r} />, mono: true },
               { label: "Timezone", value: r.timezone },
               { label: "Next trigger", value: next(r) },
               { label: "Owner", value: r.owner || "-" },

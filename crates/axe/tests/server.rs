@@ -87,6 +87,8 @@ fn cli_commands_match_pre_server_behavior() {
         srv.ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--label",
             "orchid",
             "--title",
@@ -96,7 +98,7 @@ fn cli_commands_match_pre_server_behavior() {
         ]),
         "1\n"
     );
-    db::add_task_full(
+    common::add_task_full(
         &mut reference,
         &human,
         &NewTask {
@@ -115,10 +117,21 @@ fn cli_commands_match_pre_server_behavior() {
     )
     .unwrap();
     assert_eq!(
-        srv.ok(&["task", "add", "--label", "fern", "--title", "Other", "--detail", "d"]),
+        srv.ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--label",
+            "fern",
+            "--title",
+            "Other",
+            "--detail",
+            "d"
+        ]),
         "2\n"
     );
-    db::add_task_full(
+    common::add_task_full(
         &mut reference,
         &human,
         &NewTask {
@@ -321,11 +334,20 @@ fn post(url: &str, auth: Option<&str>, body: &str) -> u16 {
 fn writes_and_reads_require_the_token() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--label", "p", "--title", "t"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "p",
+        "--title",
+        "t",
+    ]);
     let before_tasks = srv.get("/api/tasks?all=1");
     let before_events = srv.get("/api/tasks/1/events");
 
-    let add = r#"{"project":"p","title":"evil"}"#;
+    let add = r#"{"project":"p","title":"evil","owner":"bot:fixture"}"#;
     let wrong = Some("Bearer not-the-token");
     let url = |p: &str| format!("{}{p}", srv.url);
     for auth in [None, wrong, Some(TOKEN)] {
@@ -520,7 +542,16 @@ fn non_loopback_listen_needs_no_token_file_and_refuses_anonymous_requests() {
 fn concurrent_cli_claims_have_one_winner() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--label", "p", "--title", "t"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "p",
+        "--title",
+        "t",
+    ]);
     let children: Vec<_> = (0..12)
         .map(|i| {
             srv.cli(&["task", "claim", "--by", &format!("c{i}")])
@@ -563,12 +594,48 @@ fn read_api_overview_sessions_cors_and_stream() {
     )
     .unwrap();
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
-    srv.ok(&["task", "add", "--label", "p", "--title", "a"]);
-    srv.ok(&["task", "add", "--label", "p", "--title", "b"]);
     srv.ok(&[
-        "task", "add", "--label", "q", "--title", "c", "--state", "blocked",
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "p",
+        "--title",
+        "a",
     ]);
-    srv.ok(&["task", "add", "--label", "q", "--title", "d"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "p",
+        "--title",
+        "b",
+    ]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "q",
+        "--title",
+        "c",
+        "--state",
+        "blocked",
+    ]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "q",
+        "--title",
+        "d",
+    ]);
     srv.ok(&[
         "--actor",
         "owner",
@@ -581,7 +648,16 @@ fn read_api_overview_sessions_cors_and_stream() {
         "blocked: PR head moved\nresolver: ops\nresume: re-verify",
     ]);
     srv.ok(&[
-        "task", "add", "--label", "q", "--title", "e", "--state", "done",
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "q",
+        "--title",
+        "e",
+        "--state",
+        "done",
     ]);
 
     // The ops queue is every blocked task.
@@ -752,7 +828,16 @@ fn approve_endpoint_resumes_held_tasks_and_refuses_dispatched_sessions() {
         ("queued", "pending"),
     ] {
         srv.ok(&[
-            "task", "add", "--label", "p", "--title", title, "--state", state,
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--label",
+            "p",
+            "--title",
+            title,
+            "--state",
+            state,
         ]);
     }
 
@@ -871,7 +956,16 @@ fn approve_endpoint_resumes_held_tasks_and_refuses_dispatched_sessions() {
 fn session_lookup_returns_task_agent_and_latest_run() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--label", "p", "--title", "t"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "p",
+        "--title",
+        "t",
+    ]);
     let conn = db::open(&srv.db).unwrap();
     // A stored session with no run yet.
     db::save_session(
@@ -940,7 +1034,16 @@ fn reset_runs_api_and_cli_preserve_continuity_and_reopen_budget() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     let id: i64 = srv
-        .ok(&["task", "add", "--label", "orchid", "--title", "reset"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--label",
+            "orchid",
+            "--title",
+            "reset",
+        ])
         .trim()
         .parse()
         .unwrap();
@@ -1071,7 +1174,16 @@ fn reset_runs_api_and_cli_preserve_continuity_and_reopen_budget() {
 fn run_log_api_is_record_bound_and_preserves_attempts() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--label", "orchid", "--title", "logs"]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "orchid",
+        "--title",
+        "logs",
+    ]);
     let relay = common::LogRelay::start(&srv);
     let conn = db::open(&srv.db).unwrap();
     let path = dir.path().join("first.log");
@@ -1151,7 +1263,16 @@ fn run_meta_api_reports_events_usage_and_prompts() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     srv.ok(&[
-        "task", "add", "--label", "orchid", "--title", "meta", "--label", "ui",
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "orchid",
+        "--title",
+        "meta",
+        "--label",
+        "ui",
     ]);
     let relay = common::LogRelay::start(&srv);
     let conn = db::open(&srv.db).unwrap();
@@ -1348,9 +1469,27 @@ fn wal_safe_backup_supports_rollback() {
 fn stats_history_matches_per_task_reads_in_one_request() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--label", "p", "--title", "a"]);
     srv.ok(&[
-        "task", "add", "--label", "p", "--title", "b", "--state", "done",
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "p",
+        "--title",
+        "a",
+    ]);
+    srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "p",
+        "--title",
+        "b",
+        "--state",
+        "done",
     ]);
     srv.ok(&["task", "set", "1", "--state", "escalated"]);
     srv.ok(&["task", "set", "1", "--state", "done"]);
@@ -1372,9 +1511,15 @@ fn stats_history_matches_per_task_reads_in_one_request() {
         r###"{"name":"R","project":"p","cron":"* * * * *","timezone":"UTC","title":"r","detail":"## Outcome\nr\n## Verify\nr"}"###,
     )
     .unwrap();
-    let r: Value =
-        serde_json::from_str(&srv.ok(&["routine", "add", "--file", file.to_str().unwrap()]))
-            .unwrap();
+    let r: Value = serde_json::from_str(&srv.ok(&[
+        "routine",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        file.to_str().unwrap(),
+    ]))
+    .unwrap();
     let r: Value =
         serde_json::from_str(&srv.ok(&["routine", "trigger", &r["id"].to_string(), "--key", "k"]))
             .unwrap();
@@ -1644,6 +1789,7 @@ fn signing_in_returns_to_the_page_that_asked() {
 fn healthz_answers_while_the_db_is_busy() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
+    common::seed_owner_bot(&srv.db, common::OWNER);
     let other = rusqlite::Connection::open(&srv.db).unwrap();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
     let add_url = format!("{}/api/tasks", srv.url);
@@ -1651,7 +1797,7 @@ fn healthz_answers_while_the_db_is_busy() {
         post(
             &add_url,
             Some(&format!("Bearer {TOKEN}")),
-            r#"{"project":"p","title":"t"}"#,
+            r#"{"project":"p","title":"t","owner":"bot:fixture"}"#,
         )
     });
     // Let the write take the connection and the housekeeping tick queue on it.

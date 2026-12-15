@@ -433,6 +433,7 @@ mod tests {
             chat,
             sender: None,
             refs: Vec::new(),
+            client: None,
         }
     }
 

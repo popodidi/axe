@@ -49,13 +49,20 @@ fn task(c: &mut Connection, label: &str, title: &str, owner: Option<&str>) -> i6
         labels: vec![label.into()],
         ..Default::default()
     };
-    let id = db::add_task_full(c, &Actor::new("human"), &t, &[], None, None, &f).unwrap();
-    if let Some(o) = owner {
-        let ch = Changes {
-            owner: Some(o.into()),
-            ..Default::default()
-        };
-        db::set_task(c, &Actor::new("human"), id, &ch).unwrap();
+    let id = common::add_task_full(c, &Actor::new("human"), &t, &[], None, None, &f).unwrap();
+    match owner {
+        Some(o) => {
+            let ch = Changes {
+                owner: Some(o.into()),
+                ..Default::default()
+            };
+            db::set_task(c, &Actor::new("human"), id, &ch).unwrap();
+        }
+        // No bot's: a row from before every task had one (task 3390).
+        None => {
+            c.execute("UPDATE tasks SET owner='human' WHERE id=?1", [id])
+                .unwrap();
+        }
     }
     id
 }
@@ -725,6 +732,8 @@ fn cli_lists_rates_and_reports_asks() {
     let out = srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "p",
         "--title",
@@ -802,7 +811,7 @@ fn cli_lists_rates_and_reports_asks() {
     ]))
     .unwrap();
     assert_eq!(flow["asks"]["overall"]["rated"], 1);
-    assert_eq!(flow["asks"]["bots"]["-"]["could_decide"], 1);
+    assert_eq!(flow["asks"]["bots"]["fixture"]["could_decide"], 1);
 
     let dry = srv.ok(&["ask", "retro", "--dry"]);
     assert!(dry.contains("no unrated asks"), "{dry}");
@@ -1017,6 +1026,8 @@ fn cli_recommends_one_or_many() {
         let out = srv.ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "p",
             "--title",

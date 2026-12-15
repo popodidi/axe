@@ -2,6 +2,7 @@
 //! creation, a reported failure waking the subscribed bot in a batch, and
 //! unsubscribing stopping it. Fan-out stamps real time, so tests claim at
 //! `epoch() + offset`.
+mod common;
 use std::collections::BTreeMap;
 
 use axe::bot::{self, NewBot};
@@ -310,8 +311,8 @@ fn template(owner: Option<&str>) -> Template {
 #[test]
 fn routines_subscribe_their_owning_bot_to_failures_and_wake_on_them() {
     let (_d, mut c) = rig();
-    let id = routine::save(&mut c, &who(), None, &template(Some("bot:b")), epoch()).unwrap();
-    let unowned = routine::save(&mut c, &who(), None, &template(None), epoch()).unwrap();
+    let id = common::save_routine(&mut c, &who(), None, &template(Some("bot:b")), epoch()).unwrap();
+    let unowned = common::save_routine(&mut c, &who(), None, &template(None), epoch()).unwrap();
     let subs = sub::list(&c, "b").unwrap();
     let r: Vec<_> = subs.iter().filter(|s| s.routine.is_some()).collect();
     assert_eq!(r.len(), 1, "{subs:?}");

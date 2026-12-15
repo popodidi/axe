@@ -234,9 +234,10 @@ pub fn get(conn: &Connection, id: i64) -> Result<Routine> {
         .optional()?
         .context("routine not found")
 }
-/// The owner of the tasks routine `r` creates: its template's `owner`, else
-/// the default owner of whoever first saved it (`db::default_task_owner`:
-/// the bot, the creating task's owner, the person, or `human`).
+/// The owner of the tasks routine `r` creates: its template's `owner` (every
+/// routine saved since task 3390 has one, [`save`]), else, for a routine
+/// saved before, the owner whoever first saved it reads as
+/// (`db::legacy_owner`). Its tasks still need an active bot owner.
 pub fn owner(conn: &Connection, r: &Routine) -> Result<String> {
     if let Some(o) = &r.template.owner {
         return Ok(o.clone());
@@ -253,7 +254,7 @@ pub fn owner(conn: &Connection, r: &Routine) -> Result<String> {
         Some((name, session)) => Actor { name, session },
         None => Actor::new("human"),
     };
-    db::default_task_owner(conn, &actor)
+    db::legacy_owner(conn, &actor)
 }
 pub(crate) fn audit(
     conn: &Connection,
@@ -263,6 +264,25 @@ pub(crate) fn audit(
     body: &str,
 ) -> Result<()> {
     conn.execute("INSERT INTO routine_events(routine_id,at,actor,session,kind,body) VALUES (?1,?2,?3,?4,?5,?6)", params![id, db::now(), actor.name, actor.session, kind, body])?;
+    Ok(())
+}
+/// Gives routine `id` (owned by `from`) to `to`, inside the caller's
+/// transaction, with an `owner` event; the new owner hears of its failures.
+pub(crate) fn give(tx: &Transaction, actor: &Actor, id: i64, from: &str, to: &str) -> Result<()> {
+    let mut r = get(tx, id)?;
+    r.template.owner = Some(to.to_string());
+    tx.execute(
+        "UPDATE routines SET config=?2, updated_at=?3 WHERE id=?1",
+        params![id, serde_json::to_string(&r.template)?, db::now()],
+    )?;
+    audit(
+        tx,
+        id,
+        actor,
+        "owner",
+        &json!({"from": from, "to": to}).to_string(),
+    )?;
+    crate::subscription::default_routine(tx, actor, Some(to), id)?;
     Ok(())
 }
 /// Moves every routine whose created tasks are owned by `bot:old` to
@@ -309,10 +329,19 @@ pub fn save(
     if let Some(w) = &template.workload {
         db::validate_workload(w)?;
     }
-    let raw = serde_json::to_string(template)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let id = if let Some(id) = id {
-        let old = get(&tx, id)?;
+    // Owned by an active bot: given, else the one it has (a replaced
+    // template keeps its owner), else the caller's own; stored explicitly.
+    let old = id.map(|id| get(&tx, id)).transpose()?;
+    let kept = match (&template.owner, &old) {
+        (None, Some(r)) => Some(owner(&tx, r)?),
+        (given, _) => given.clone(),
+    };
+    let mut template = template.clone();
+    template.owner = Some(db::work_owner(&tx, actor, kept.as_deref())?);
+    let raw = serde_json::to_string(&template)?;
+    let id = if let Some(old) = old {
+        let id = old.id;
         if old.archived {
             bail!("archived routine cannot be edited");
         }

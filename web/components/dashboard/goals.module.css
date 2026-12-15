@@ -1,4 +1,4 @@
-@value bp-list-narrow from "../../app/styles/breakpoints.module.css";
+@value bp-list-narrow from "@axe-os/ui/styles/breakpoints.module.css";
 
 /* Goals: a list like Bots, and a full-width detail page with the trajectory. */
 .stack {

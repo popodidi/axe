@@ -1,21 +1,61 @@
-/* The get-started checklist (progressive setup, task 2996), a section of
-   Settings (task 3031): goals, each with the steps it needs and live
-   checkmarks. */
-.goals {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+@value bp-phone from "@axe-os/ui/styles/breakpoints.module.css";
+
+/* Get started (task 3495, option A of store doc axe-settings-ux.md): the
+   setup steps once each with a thin progress bar, one next step that says
+   what it unlocks, and a one-line summary once all are done. */
+.checklist {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-snug);
+  min-width: 0;
 }
 
-.goal {
-  display: grid;
-  gap: var(--space-half);
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
 }
 
-.goalTitle {
+.title {
+  font-size: var(--text-h2);
+  line-height: var(--lh-h2);
   font-weight: var(--weight-semibold);
+}
+
+.count {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.head > button {
+  margin-left: auto;
+}
+
+/* A thin track, the share of done steps filled; no motion past a width change. */
+.bar {
+  height: var(--space-half);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.track {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fill {
+  fill: var(--state-done-fg);
+}
+
+.lede {
+  margin: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  color: var(--text-secondary);
 }
 
 .steps {
@@ -24,27 +64,95 @@
   list-style: none;
   display: grid;
   gap: var(--space-half);
+}
+
+/* A step: symbol, text (name, a few words, what it unlocks) and its action.
+   The symbol stays on the name's line; the text wraps, never the row. */
+.step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-1) var(--space-snug);
+  padding: var(--space-1) var(--space-snug);
+  border-radius: var(--radius-sm);
   font-size: var(--text-control);
   line-height: var(--lh-control);
+}
+
+/* The one next step: a neutral fill, never a colored edge. */
+.step[data-next] {
+  background: var(--surface-2);
+}
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  height: calc(var(--text-control) * var(--lh-control));
   color: var(--text-secondary);
 }
 
-/* The mark stays beside its text: the text wraps, never the row (task 3031,
-   long done details at phone width). */
-.step {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-1);
+.mark[data-state="attention"] {
+  color: var(--state-escalated-fg);
 }
 
-.step > span:nth-child(2) {
+.text {
+  display: grid;
+  gap: var(--space-quarter);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.mark {
-  font-family: var(--font-mono);
+.name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: var(--weight-medium);
   color: var(--text-primary);
+}
+
+.step[data-state="done"] .name {
+  font-weight: var(--weight-regular);
+  color: var(--text-secondary);
+}
+
+.detail {
+  color: var(--text-secondary);
+}
+
+.unlocks {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.act {
+  display: inline-flex;
+  align-items: center;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Phone: the action drops under the text, full width for the next step. */
+@media bp-phone {
+  .step {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .act {
+    grid-column: 2;
+  }
+
+  .step[data-next] .act > button {
+    width: 100%;
+  }
 }
 
 /* The first-onboarding hint (task 3031): one quiet line above the view. */

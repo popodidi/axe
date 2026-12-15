@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { choose, mockDesk } from "./fixtures";
+import { expectBusy, holdWrites } from "./pending";
 
 // Synthetic store fixtures: signed links, a read session, blob refs and docs.
 const sha = (c: string) => c.repeat(64);
@@ -342,7 +343,11 @@ test("an expired link re-signs through the server after unlocking", async ({ pag
   await form.getByRole("button", { name: "Unlock" }).click();
   await expect(form).toContainText("The server rejected this token.");
   await form.getByLabel("axe token").fill("secret-token");
+  // The unlock waits visibly until the server answers.
+  const hold = await holdWrites(page, /^http:\/\/axe\.test\/api\/session$/);
   await form.getByRole("button", { name: "Unlock" }).click();
+  await expectBusy(form.getByRole("button", { name: "Unlock" }));
+  hold.release();
   await expect(preview).toContainText("hello from the store");
   expect(store.tokens).toEqual(["Bearer wrong", "Bearer secret-token"]);
   expect(store.signed).toEqual([sha("3")]);
@@ -624,8 +629,9 @@ test("a stored HTML doc renders sandboxed and cannot reach the app", async ({ pa
   await page.goto("/d/research/report.html?server=http://axe.test");
   const frame = page.locator("iframe[title='Rendered research/report.html']");
   await expect(frame).toBeVisible();
+  // Scripts run only under the CSP nonce of the page's own height report:
+  // an opaque origin, and the doc's own script and handlers never run.
   const sandbox = (await frame.getAttribute("sandbox"))!.split(/\s+/);
-  expect(sandbox).not.toContain("allow-scripts");
   expect(sandbox).not.toContain("allow-same-origin");
   const inner = page.frameLocator("iframe[title='Rendered research/report.html']");
   await expect(inner.getByRole("heading", { name: "HTML report" })).toBeVisible();
@@ -1250,7 +1256,6 @@ test("an HTML doc with its own contents or few headings gets none", async ({ pag
     const frame = page.locator(`iframe[title='Rendered ${path}']`);
     await expect(frame).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Contents" })).toHaveCount(0);
-    expect(await frame.getAttribute("sandbox")).not.toContain("allow-scripts");
   }
 });
 

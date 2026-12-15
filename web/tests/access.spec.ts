@@ -1,5 +1,5 @@
 import { test, expect, type Route } from "@playwright/test";
-import { mockDesk } from "./fixtures";
+import { mockDesk, notice } from "./fixtures";
 import { openView } from "./nav";
 
 // Access (task 3354): the IAM bindings, read only, and API Keys & Sessions
@@ -167,21 +167,34 @@ test("Access lists bindings and keys with their roles, creates a key shown once 
   await expect(iam.getByRole("button")).toHaveCount(0);
   await expect(iam).not.toContainText("axe iam");
   await page.screenshot({ path: info.outputPath("access.png"), fullPage: true });
-  // A new key: its secret once, with a copy button, gone after Done.
-  await card.getByRole("textbox", { name: "Label for the new key" }).fill("laptop");
-  await card.getByRole("button", { name: "Create API key" }).click();
-  const reveal = card.getByRole("group", { name: "New API key secret" });
+  // A new key, in a Dialog: its secret once, with a copy button, gone after
+  // Done; focus returns to the button that opened it.
+  const mint = card.getByRole("button", { name: "Create API key…" });
+  await mint.click();
+  const dialog = page.getByRole("dialog", { name: "New API key" });
+  await dialog.getByRole("textbox", { name: "Label for the new key" }).fill("laptop");
+  await page.screenshot({ path: info.outputPath("api-keys-mint.png") });
+  await dialog.getByRole("button", { name: "Create API key", exact: true }).click();
+  const reveal = page.getByRole("dialog").getByRole("group", { name: "New API key secret" });
   await expect(reveal).toContainText(SECRET);
   await expect(reveal.getByRole("button", { name: "Copy the new API key" })).toBeVisible();
   expect(calls.at(-1)).toEqual({ method: "POST", path: "/api/tokens", body: { label: "laptop" } });
-  await expect(card.locator("[data-token='9']")).toContainText("laptop");
   await page.screenshot({ path: info.outputPath("api-keys.png"), fullPage: true });
-  await reveal.getByRole("button", { name: "Done" }).click();
-  await expect(card.getByText(SECRET)).toHaveCount(0);
-  // Revoke asks once, then the row goes.
-  await card.locator("[data-token='3']").getByRole("button", { name: "Revoke…" }).click();
-  await card.getByRole("group", { name: "Revoke co-located node?" }).getByRole("button", { name: "Revoke" }).click();
-  await expect(card.getByRole("status")).toHaveText("Revoked api key co-located node.");
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await expect(page.getByText(SECRET)).toHaveCount(0);
+  await expect(mint).toBeFocused();
+  await expect(card.locator("[data-token='9']")).toContainText("laptop");
+  // Revoke asks once in an AlertDialog (the row's button keeps its width),
+  // then the row goes.
+  const revoke = (await card.locator("[data-token='3']").getByRole("button", { name: "Revoke…" }).elementHandle())!;
+  const width = (await revoke.boundingBox())!.width;
+  await revoke.click();
+  const ask = page.getByRole("alertdialog", { name: "Revoke co-located node?" });
+  await expect(ask).toBeVisible();
+  expect((await revoke.boundingBox())!.width).toBe(width);
+  await page.screenshot({ path: info.outputPath("api-keys-revoke.png") });
+  await ask.getByRole("button", { name: "Revoke", exact: true }).click();
+  await expect(notice(page, "Revoked api key co-located node.")).toBeVisible();
   expect(calls.at(-1)).toMatchObject({ method: "DELETE", path: "/api/tokens/3" });
   await expect(card.locator("[data-token='3']")).toHaveCount(0);
   expect(writes).toEqual([]);

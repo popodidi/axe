@@ -17,7 +17,16 @@ fn task_done_closes_a_task_with_a_note() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     let id = srv
-        .ok(&["task", "add", "--project", "p", "--title", "t"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "p",
+            "--title",
+            "t",
+        ])
         .trim()
         .to_string();
     srv.ok(&["task", "done", &id, "--note", "shipped"]);

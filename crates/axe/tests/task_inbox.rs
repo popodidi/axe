@@ -71,6 +71,8 @@ fn a_note_added_mid_run_reaches_the_running_session() {
     srv.ok(&[
         "task",
         "add",
+        "--owner",
+        common::OWNER,
         "--project",
         "a",
         "--title",

@@ -70,7 +70,16 @@ fn add_ok(srv: &Server, args: &[&str], env: &[(&str, &str)]) -> String {
 }
 
 fn task(srv: &Server) -> String {
-    let out = srv.ok(&["task", "add", "--project", "p", "--title", "t"]);
+    let out = srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "p",
+        "--title",
+        "t",
+    ]);
     out.split_whitespace()
         .find_map(|w| w.trim_start_matches('#').parse::<i64>().ok())
         .unwrap_or_else(|| panic!("{out}"))
@@ -158,7 +167,7 @@ fn tunnel_verbs_and_lifecycle() {
     // No owner: refused before reaching the server.
     let out = add(&srv, &["3000"], &[]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("needs an owner"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("missing required --owner bot:<name>"));
 
     let n = task(&srv);
     let url = add_ok(&srv, &["5173", "--name", "vite"], &[("AXE_TASK", &n)]);
@@ -210,7 +219,8 @@ fn tunnel_verbs_and_lifecycle() {
         .to_string();
     let out = add(&srv, &["3000"], &[("AXE_BOT", "nobody")]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("bot nobody not found"));
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("owner \"bot:nobody\" not found (or archived)"));
     let bot = dir.path().join("bot.json");
     std::fs::write(
         &bot,
@@ -542,7 +552,7 @@ fn ops_bot(srv: &Server, dir: &std::path::Path) {
 }
 
 fn service(srv: &Server, name: &str) -> Value {
-    serde_json::from_str::<Value>(&srv.ok(&["service", "list", "--bot", "ops", "--json"]))
+    serde_json::from_str::<Value>(&srv.ok(&["service", "list", "--owner", "bot:ops", "--json"]))
         .unwrap()
         .as_array()
         .unwrap()
@@ -573,8 +583,8 @@ fn a_service_tunnel_keeps_its_id_across_restarts() {
         "sleep 30",
         "--tunnel",
         "5173",
-        "--bot",
-        "ops",
+        "--owner",
+        "bot:ops",
     ]);
     let s = service(&srv, "web");
     let id = s["tunnel_id"].as_str().unwrap().to_string();
@@ -603,18 +613,18 @@ fn a_service_tunnel_keeps_its_id_across_restarts() {
         "sleep 60",
         "--tunnel",
         "5174",
-        "--bot",
-        "ops",
+        "--owner",
+        "bot:ops",
     ]);
     assert_eq!(service(&srv, "web")["tunnel_id"], id.as_str());
     assert_eq!(tunnel_state(&srv, &id)["target"], "http://127.0.0.1:5174");
 
     // Stop closes it; start opens the same id again.
-    srv.ok(&["service", "stop", "web", "--bot", "ops"]);
+    srv.ok(&["service", "stop", "web"]);
     assert_eq!(tunnel_state(&srv, &id)["state"], "closed");
     let (status, _, _) = get(&srv, &format!("t-{id}.axe.lan"), "/", NAVIGATE);
     assert_eq!(status, 404);
-    let out = srv.ok(&["service", "start", "web", "--bot", "ops"]);
+    let out = srv.ok(&["service", "start", "web"]);
     assert!(out.contains(&url), "{out}");
     let t = tunnel_state(&srv, &id);
     assert_eq!(t["state"], "open");
@@ -648,8 +658,8 @@ fn a_service_tunnel_keeps_its_id_across_restarts() {
         "web",
         "--command",
         "sleep 60",
-        "--bot",
-        "ops",
+        "--owner",
+        "bot:ops",
     ]);
     let s = service(&srv, "web");
     assert!(
@@ -665,8 +675,8 @@ fn a_service_tunnel_keeps_its_id_across_restarts() {
         "sleep 60",
         "--tunnel",
         "5173",
-        "--bot",
-        "ops",
+        "--owner",
+        "bot:ops",
     ]);
     let id2 = service(&srv, "web")["tunnel_id"]
         .as_str()
@@ -675,7 +685,7 @@ fn a_service_tunnel_keeps_its_id_across_restarts() {
     assert_ne!(id2, id);
 
     // Removing the service closes its tunnel.
-    srv.ok(&["service", "rm", "web", "--bot", "ops"]);
+    srv.ok(&["service", "rm", "web"]);
     let t = tunnel_state(&srv, &id2);
     assert_eq!(t["state"], "closed");
     assert_eq!(
@@ -701,8 +711,8 @@ fn a_service_tunnel_needs_a_long_running_service_and_tunnels_on() {
         "*/5 * * * *",
         "--tunnel",
         "3000",
-        "--bot",
-        "ops",
+        "--owner",
+        "bot:ops",
     ]);
     assert!(!out.status.success());
     assert!(
@@ -722,7 +732,7 @@ fn a_service_tunnel_needs_a_long_running_service_and_tunnels_on() {
         "{err}"
     );
     assert!(srv
-        .ok(&["service", "list", "--bot", "ops"])
+        .ok(&["service", "list", "--owner", "bot:ops"])
         .contains("no services"));
 
     for cfg in [
@@ -739,8 +749,8 @@ fn a_service_tunnel_needs_a_long_running_service_and_tunnels_on() {
             "sleep 30",
             "--tunnel",
             "3000",
-            "--bot",
-            "ops",
+            "--owner",
+            "bot:ops",
         ]);
         assert!(!out.status.success(), "{cfg}");
         let err = String::from_utf8_lossy(&out.stderr);
@@ -749,7 +759,7 @@ fn a_service_tunnel_needs_a_long_running_service_and_tunnels_on() {
             "{cfg}: {err}"
         );
         assert!(srv
-            .ok(&["service", "list", "--bot", "ops"])
+            .ok(&["service", "list", "--owner", "bot:ops"])
             .contains("no services"));
         // Without --tunnel a service is fine.
         srv.ok(&[
@@ -758,8 +768,8 @@ fn a_service_tunnel_needs_a_long_running_service_and_tunnels_on() {
             "web",
             "--command",
             "sleep 30",
-            "--bot",
-            "ops",
+            "--owner",
+            "bot:ops",
         ]);
     }
 }
@@ -783,8 +793,8 @@ fn a_service_tunnel_can_be_public_and_switching_gives_a_new_address() {
             "sleep 30",
             "--tunnel",
             "5173",
-            "--bot",
-            "ops",
+            "--owner",
+            "bot:ops",
         ];
         srv.ok(&[&base[..], extra].concat())
     };
@@ -858,8 +868,8 @@ fn a_service_tunnel_can_be_public_and_switching_gives_a_new_address() {
         "--command",
         "true",
         "--public",
-        "--bot",
-        "ops",
+        "--owner",
+        "bot:ops",
     ]);
     assert!(!out.status.success());
     let out = srv.run(&[
@@ -868,8 +878,8 @@ fn a_service_tunnel_can_be_public_and_switching_gives_a_new_address() {
         "bare",
         "--command",
         "true",
-        "--bot",
-        "ops",
+        "--owner",
+        "bot:ops",
     ]);
     assert!(out.status.success());
     let r = ureq::put(&format!("{}/api/services/bare", srv.url))

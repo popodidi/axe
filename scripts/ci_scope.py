@@ -3,8 +3,9 @@
 
 `scope` (ci.yml) writes `ui=true|false` to $GITHUB_OUTPUT (stdout without it).
 
-A pull request sets `ui` when `web/` or the dashboard-serving Rust code changed
-(`web.rs`, `tests/embed_ui.rs`). Changes to the build or to
+A pull request sets `ui` when `web/`, the shared UI package (`packages/`), the
+root npm workspace (`package.json`, `package-lock.json`) or the
+dashboard-serving Rust code changed (`web.rs`, `tests/embed_ui.rs`). Changes to the build or to
 CI (`Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain*`, `.github/`,
 `scripts/ci_*`) set it too. Any other event sets it: the release gate
 (ci.yml with `full: true`) runs everything without asking.
@@ -15,6 +16,7 @@ import subprocess
 import sys
 
 UI_RUST = {'crates/axe-server/src/web.rs', 'crates/axe/tests/embed_ui.rs'}
+UI_ROOT = {'package.json', 'package-lock.json'}
 
 
 def git(*args):
@@ -29,7 +31,8 @@ def runs_everything(path):
 
 def needs_ui(paths):
     """Whether a pull request changing `paths` needs the web job."""
-    return any(runs_everything(p) or p.startswith('web/') or p in UI_RUST for p in paths)
+    return any(runs_everything(p) or p.startswith(('web/', 'packages/')) or p in UI_RUST or p in UI_ROOT
+               for p in paths)
 
 
 def pull_request_ui():

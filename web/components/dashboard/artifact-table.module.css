@@ -1,4 +1,4 @@
-@value bp-artifacts-narrow from "../../app/styles/breakpoints.module.css";
+@value bp-artifacts-narrow from "@axe-os/ui/styles/breakpoints.module.css";
 .section {
   min-width: 0;
   container-type: inline-size;

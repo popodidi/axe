@@ -1,3 +1,4 @@
 import type { NextConfig } from "next";
-const config: NextConfig = { output: "export" };
+// @axe-os/ui (packages/ui) ships TypeScript and CSS Modules source.
+const config: NextConfig = { output: "export", transpilePackages: ["@axe-os/ui"] };
 export default config;

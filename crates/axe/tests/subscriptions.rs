@@ -1,5 +1,6 @@
 //! Bot task-event subscriptions: batching, ride-alongs, validation and
 //! durability. Fan-out stamps real time, so tests claim at `epoch() + offset`.
+mod common;
 use axe::bot::{self, NewBot};
 use axe::db::{self, Actor, Changes, NewTask};
 use axe::remote::epoch;
@@ -60,7 +61,7 @@ fn add(c: &mut Connection, label: &str, actor: &Actor) -> i64 {
         labels: vec![label.into()],
         ..Default::default()
     };
-    db::add_task_full(c, actor, &t, &[], None, None, &f).unwrap()
+    common::add_task_full(c, actor, &t, &[], None, None, &f).unwrap()
 }
 
 fn set(c: &mut Connection, id: i64, state: &str, actor: &Actor) {
@@ -186,7 +187,7 @@ fn a_task_created_escalated_counts_as_an_escalation() {
         labels: vec!["a".into()],
         ..Default::default()
     };
-    let id = db::add_task_full(&mut c, &who(), &t, &[], None, None, &f).unwrap();
+    let id = common::add_task_full(&mut c, &who(), &t, &[], None, None, &f).unwrap();
     let run = claim(&mut c, epoch() + PAST_BATCH).expect("wakes");
     let body = bodies(&run);
     assert!(body.contains(&format!("#{id} [a] escalated")), "{body}");
@@ -427,6 +428,7 @@ fn protocol_states_the_triage_rules() {
 const FOLLOW: i64 = sub::FOLLOW_BATCH_SECONDS;
 
 fn own(c: &mut Connection, id: i64, owner: &str) {
+    common::ensure_paused_bot(c, owner);
     let ch = Changes {
         owner: Some(owner.into()),
         ..Default::default()
@@ -649,7 +651,7 @@ fn add_spec(
         labels: vec!["a".into()],
         ..Default::default()
     };
-    db::add_task_full(c, &who(), &t, blocked_by, None, goal, &f).unwrap()
+    common::add_task_full(c, &who(), &t, blocked_by, None, goal, &f).unwrap()
 }
 
 /// The P1b case: tasks cite a design doc only in spec text, and the board
@@ -692,7 +694,7 @@ fn task_events_citing_a_board_lines_doc_are_marked() {
 fn task_lines_goals_and_prerequisites_mark_their_lines() {
     let (_d, _p, mut c) = rig();
     subscribe_default(&mut c);
-    let g = axe::goal::propose(
+    let g = common::propose_goal(
         &mut c,
         &Actor::new("bot:b"),
         &axe::goal::NewGoal {

@@ -1,6 +1,6 @@
 /* Activity heatmaps (heatmap.tsx): a quiet cell grid on the card, the series
    color only in filled cells, a hairline ring on the inspected cell. */
-@value bp-phone from "../../app/styles/breakpoints.module.css";
+@value bp-phone from "@axe-os/ui/styles/breakpoints.module.css";
 
 .plot {
   display: flex;

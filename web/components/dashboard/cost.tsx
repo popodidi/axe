@@ -16,6 +16,7 @@ import {
   periodGap,
   ratioLines,
   reasonLabel,
+  rowLabel,
   share,
   splitBars,
   tokenBars,
@@ -93,7 +94,7 @@ function Breakdown({ group, stats }: { group: CostGroup; stats: CostStats }) {
         <tbody>
           {rows.map((r) => (
             <tr key={r.key}>
-              <Td primary>{r.key}</Td>
+              <Td primary>{rowLabel(r)}</Td>
               <Td numeric>{usd(r.cost)}</Td>
               <Td numeric>{share(r.cost, stats.total.cost)}</Td>
               <Td numeric>{r.unknown_runs}</Td>

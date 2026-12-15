@@ -101,7 +101,7 @@ fn backup_succeeds_on_a_busy_server_with_an_unusable_temp_dir() {
                     "--title",
                     "during backup",
                     "--owner",
-                    "human",
+                    common::OWNER,
                 ]);
                 written.fetch_add(1, Ordering::Relaxed);
             }
@@ -154,7 +154,7 @@ fn backup_succeeds_on_a_busy_server_with_an_unusable_temp_dir() {
 fn backup_failure_answers_500_with_the_reason() {
     let dir = tempfile::tempdir().unwrap();
     let mut srv = Server::start(dir.path());
-    srv.ok(&["task", "add", "--title", "t", "--owner", "human"]);
+    srv.ok(&["task", "add", "--title", "t", "--owner", common::OWNER]);
     // The database file is gone from under the running server: no snapshot
     // can be taken.
     std::fs::rename(&srv.db, dir.path().join("moved.db")).unwrap();

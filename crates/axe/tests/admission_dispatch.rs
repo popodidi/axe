@@ -65,7 +65,7 @@ key_file = "{key}"
 }
 
 fn add(conn: &mut rusqlite::Connection, state: &str, deps: &[i64]) -> i64 {
-    db::add_task_with_deps(
+    common::add_task_with_deps(
         conn,
         &Actor::new("human"),
         &NewTask {
@@ -464,7 +464,16 @@ fn server_reports_live_readings_and_show_explains_resource_wait() {
     // The node samples this guest and reports to the server.
     let _dispatcher = s.dispatcher(&[], &[]);
     let id = s
-        .ok(&["task", "add", "--project", "a", "--title", "waits"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "a",
+            "--title",
+            "waits",
+        ])
         .trim()
         .to_string();
     let a = wait_sampled(&s);
@@ -507,6 +516,8 @@ fn server_reports_live_readings_and_show_explains_resource_wait() {
         .ok(&[
             "task",
             "add",
+            "--owner",
+            common::OWNER,
             "--project",
             "a",
             "--title",
@@ -533,7 +544,16 @@ fn admission_is_unknown_until_a_dispatcher_reports_and_ungated_without_resources
     std::fs::write(&cfg, &text[..text.find("[resources]").unwrap()]).unwrap();
     let s = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
     let id = s
-        .ok(&["task", "add", "--project", "a", "--title", "t"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "a",
+            "--title",
+            "t",
+        ])
         .trim()
         .to_string();
     // No node has reported: unknown, never claimed healthy.
@@ -1160,7 +1180,16 @@ fn admission_hold_and_release_cli_round_trip() {
         serde_json::from_str(&s.ok(&["admission", "show", "--json"])).unwrap();
     assert_eq!(json["hold"]["reason"], "quiet window");
     let id = s
-        .ok(&["task", "add", "--project", "a", "--title", "held"])
+        .ok(&[
+            "task",
+            "add",
+            "--owner",
+            common::OWNER,
+            "--project",
+            "a",
+            "--title",
+            "held",
+        ])
         .trim()
         .to_string();
     std::thread::sleep(Duration::from_millis(2500));
@@ -1213,7 +1242,7 @@ fn admission_hold_and_release_cli_round_trip() {
 
 /// The node's admission report carries a node sample (`node_metrics.rs`):
 /// the server stores it with the running task run counted under its
-/// owner (a task with no `--owner` is its creator's: `human`), and serves
+/// owner bot (the fixture's: `bot:fixture`), and serves
 /// it at `GET /api/node/metrics`.
 #[test]
 fn node_samples_ride_on_the_admission_report() {
@@ -1225,12 +1254,12 @@ fn node_samples_ride_on_the_admission_report() {
     let mut d = live(&env, cfg, gate);
     d.poll().unwrap();
     assert_eq!(d.live(), 1, "the task run started");
-    assert_eq!(d.running().task.get("human"), Some(&1));
+    assert_eq!(d.running().task.get(common::OWNER), Some(&1));
     let m = d.srv.get("/api/node/metrics?range=1h");
     assert_eq!(m["source"], "raw", "{m}");
     assert_eq!(m["sample_seconds"], 15);
     let cur = &m["current"];
-    assert_eq!(cur["runs"]["task"]["human"], 1, "{m}");
+    assert_eq!(cur["runs"]["task"][common::OWNER], 1, "{m}");
     assert!(cur["mem_total_bytes"].as_u64().unwrap() > 0, "{cur}");
     assert!(cur["disk_total_bytes"].as_u64().unwrap() > 0, "{cur}");
     // The node names its binary; the server adds its own version.
@@ -1421,7 +1450,9 @@ fn a_long_pause_wakes_each_owning_bot_once_per_episode() {
     let t1 = add(&mut conn, "pending", &[]);
     let t2 = add(&mut conn, "pending", &[]);
     let t3 = add(&mut conn, "pending", &[]);
-    let _unowned = add(&mut conn, "pending", &[]);
+    // No bot's (history from before task 3390): no bot to wake.
+    let unowned = add(&mut conn, "pending", &[]);
+    common::legacy_unowned(&conn, unowned);
     own(&mut conn, t1, "bot:b1");
     own(&mut conn, t2, "bot:b1");
     own(&mut conn, t3, "bot:b2");

@@ -2,8 +2,8 @@
 //! §3.3, rollout step 5): each bot lives on one node (`bots.node`), work
 //! runs on its owner bot's node, and a node's API key names the node it is
 //! (`tokens.node`). Node ids are principals: `node:<dispatcher id>`, or
-//! [`DEFAULT`] for work any node runs (human-owned work, and bots no one
-//! has bound yet).
+//! [`DEFAULT`] for the work of bots no one has bound yet. Work no bot owns
+//! (history from before task 3390) is [`UNBOUND`]: no node runs it.
 //!
 //! Step 6 (§3.6) adds the `nodes` table: the enrolled nodes and their
 //! lifecycle (`active`, `draining`, `removed`), apart from the transient
@@ -141,20 +141,21 @@ impl Scope {
     }
 }
 
-/// The node bot `name` lives on; [`DEFAULT`] for a bot that is gone.
+/// The node bot `name` lives on; [`UNBOUND`] for a bot that is gone (its
+/// work runs nowhere until it is given to a bot that exists).
 pub fn bot_node(conn: &Connection, name: &str) -> Result<String> {
     Ok(conn
         .query_row("SELECT node FROM bots WHERE name=?1", [name], |r| r.get(0))
         .optional()?
-        .unwrap_or_else(|| DEFAULT.to_string()))
+        .unwrap_or_else(|| UNBOUND.to_string()))
 }
 
-/// The node work owned by `owner` runs on: a bot's own node, else
-/// [`DEFAULT`] (human-owned and unowned work).
+/// The node work owned by `owner` runs on: its bot's own node. Work no bot
+/// owns (`human` history from before task 3390) has no node: [`UNBOUND`].
 pub fn owner_node(conn: &Connection, owner: Option<&str>) -> Result<String> {
     match owner.and_then(|o| o.strip_prefix("bot:")) {
         Some(bot) => bot_node(conn, bot),
-        None => Ok(DEFAULT.to_string()),
+        None => Ok(UNBOUND.to_string()),
     }
 }
 

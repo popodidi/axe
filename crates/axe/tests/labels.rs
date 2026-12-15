@@ -83,9 +83,18 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
 
     // Goals.
     write(r#"{"name":"g1","project":"p","labels":["x"]}"#);
-    srv.ok(&["goal", "add", "--file", f, "--label", "y"]);
+    srv.ok(&[
+        "goal",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--file",
+        f,
+        "--label",
+        "y",
+    ]);
     write(r#"{"name":"g2","project":"p","bots":["gamma"]}"#);
-    srv.ok(&["goal", "add", "--file", f]);
+    srv.ok(&["goal", "add", "--owner", common::OWNER, "--file", f]);
     let goals = |args: &[&str]| {
         let mut a = vec!["goal", "list", "--json"];
         a.extend_from_slice(args);
@@ -108,6 +117,9 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
     // Tasks: repeated --label is AND; `--project` is an alias of `--label`.
     let add = |title: &str, extra: &[&str]| {
         let mut a = vec!["task", "add", "--project", "p", "--title", title];
+        if !extra.contains(&"--owner") {
+            a.extend(["--owner", common::OWNER]);
+        }
         a.extend_from_slice(extra);
         srv.ok(&a).trim().to_string()
     };
@@ -160,8 +172,8 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
         "r1",
         r#","owner":"bot:alpha","labels":["a","b"],"repos":["axe"]"#,
     );
-    routine("r2", r#","owner":"human","labels":["a"]"#);
-    routine("r3", "");
+    routine("r2", r#","owner":"bot:fixture","labels":["a"]"#);
+    routine("r3", r#","owner":"bot:alpha""#);
     let routines = |args: &[&str]| {
         let mut a = vec!["routine", "list"];
         a.extend_from_slice(args);
@@ -171,20 +183,22 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
     assert_eq!(routines(&["--label", "a"]), ["r1", "r2"]);
     assert_eq!(routines(&["--label", "a", "--label", "b"]), ["r1"]);
     assert_eq!(routines(&["--label", "p", "--label", "a"]), ["r1", "r2"]);
-    assert_eq!(routines(&["--owner", "human"]), ["r2"]);
+    assert_eq!(routines(&["--owner", common::OWNER]), ["r2"]);
+    assert_eq!(routines(&["--owner", "bot:alpha"]), ["r1", "r3"]);
     assert_eq!(routines(&["--owner", "bot:alpha", "--repo", "axe"]), ["r1"]);
     assert_eq!(routines(&["--repo", "web"]), Vec::<String>::new());
 
     // Services: labels on `service set`, filters on `service list`.
     let set = |bot: &str, name: &str, extra: &[&str]| {
+        let owner = format!("bot:{bot}");
         let mut a = vec![
             "service",
             "set",
             name,
             "--command",
             "sleep 60",
-            "--bot",
-            bot,
+            "--owner",
+            &owner,
         ];
         a.extend_from_slice(extra);
         srv.ok(&a);
@@ -221,7 +235,10 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
         services(&["--owner", "bot:alpha", "--label", "b"]),
         ["alpha/s1"]
     );
-    assert_eq!(services(&["--bot", "beta", "--label", "a"]), ["beta/s3"]);
+    assert_eq!(
+        services(&["--owner", "bot:beta", "--label", "a"]),
+        ["beta/s3"]
+    );
     // Redeclaring keeps the labels; --unlabel takes one out.
     set("alpha", "s1", &[]);
     assert_eq!(
@@ -231,11 +248,11 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
     set("alpha", "s1", &["--unlabel", "b"]);
     assert_eq!(services(&["--all", "--label", "b"]), ["beta/s3"]);
     assert!(srv
-        .ok(&["service", "list", "--bot", "beta"])
+        .ok(&["service", "list", "--owner", "bot:beta"])
         .contains("\tlabels a,b"));
     // Services no bot owns have their own owners: none here.
     assert!(srv
-        .ok(&["service", "list", "--owner", "human"])
+        .ok(&["service", "list", "--owner", common::OWNER])
         .starts_with("no services"));
 
     // `axe context explain --bot`: the bot's scopes, its labels in order.
@@ -271,15 +288,15 @@ fn label_rename_moves_the_label_in_bot_goal_and_service_labels() {
     std::fs::write(&file, r#"{"name":"alpha","project":"p","labels":["x"]}"#).unwrap();
     srv.ok(&["bot", "add", "--file", f]);
     std::fs::write(&file, r#"{"name":"g","project":"p"}"#).unwrap();
-    srv.ok(&["goal", "add", "--file", f]);
+    srv.ok(&["goal", "add", "--owner", common::OWNER, "--file", f]);
     srv.ok(&[
         "service",
         "set",
         "s",
         "--command",
         "sleep 60",
-        "--bot",
-        "alpha",
+        "--owner",
+        "bot:alpha",
         "--label",
         "p",
     ]);

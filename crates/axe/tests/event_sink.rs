@@ -54,7 +54,16 @@ fn http_task_writes_wake_a_subscriber() {
     let s = common::Server::start(d.path());
     let mut c = db::open(&s.db).unwrap();
     subscriber(&mut c);
-    let id = s.ok(&["task", "add", "--label", "a", "--title", "t"]);
+    let id = s.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "a",
+        "--title",
+        "t",
+    ]);
     let id: i64 = id.trim().parse().unwrap();
     s.ok(&[
         "task",
@@ -87,7 +96,7 @@ fn node_operations_wake_a_subscriber() {
         labels: vec!["a".into()],
         ..Default::default()
     };
-    let id = db::add_task_full(&mut c, &Actor::new("human"), &t, &[], None, None, &f).unwrap();
+    let id = common::add_task_full(&mut c, &Actor::new("human"), &t, &[], None, None, &f).unwrap();
     let reg = remote::register(&c, &json!({"id":"one","generation":""})).unwrap();
     let op = |op_id: &str, op: &str, body: Value| {
         let v = json!({"dispatcher":"one","generation":reg["generation"],
@@ -125,7 +134,7 @@ fn routine_tick_wakes_a_subscriber() {
         skills: None,
         uses: None,
     };
-    routine::save(&mut c, &Actor::new("test"), None, &t, 0).unwrap();
+    common::save_routine(&mut c, &Actor::new("test"), None, &t, 0).unwrap();
     assert_eq!(routine::tick(&mut c, 60).unwrap(), 1);
     let id: i64 = c
         .query_row(
