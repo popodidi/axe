@@ -31,8 +31,8 @@ portal; `axe node` starts one headless coding-agent session (Claude Code,
 Codex, or any command you configure) per ready task. `axe mono` runs both
 in one process; run them separately to put nodes on other machines
 ([Split server and node](docs/user/getting-started/split-server-and-node.md)).
-Every command other than `server`, including `node`, is an HTTP client of
-the server.
+The commands that work on tasks, bots and the store, `node` included, are
+HTTP clients of the server.
 
 ## Install
 
