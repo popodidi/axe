@@ -30,6 +30,22 @@ pub const DEFAULT: &str = iam::NODE_DEFAULT;
 /// it again (`axe bot set --node`).
 pub const UNBOUND: &str = "node:none";
 
+/// A runtime check that could not be made: the node has not reported its
+/// runtimes since the server started (`bot_runtime_ok` in the server). A
+/// move keeps the bot's runtimes unchecked then (the node says what it
+/// lacks when it runs, [`crate::bot::edit`]); a runtime named outright is
+/// still refused.
+#[derive(Debug)]
+pub struct NoReport(pub String);
+
+impl std::fmt::Display for NoReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoReport {}
+
 /// Node lifecycle states (`nodes.state`).
 pub const STATES: [&str; 3] = ["active", "draining", "removed"];
 

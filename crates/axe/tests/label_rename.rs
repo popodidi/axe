@@ -56,14 +56,14 @@ fn fixture(dir: &std::path::Path) -> (Connection, Store, i64) {
     );
     let bot = exec(
         &c,
-        "INSERT INTO bots (name, agent, state, created_at, updated_at, labels)
-         VALUES ('b', 'a', 'active', ?1, ?1, '[\"old\"]')",
+        "INSERT INTO bots (name, agent, state, created_at, updated_at, labels, node)
+         VALUES ('b', 'a', 'active', ?1, ?1, '[\"old\"]','node:default')",
         [NOW],
     );
     exec(
         &c,
-        "INSERT INTO bots (name, agent, state, created_at, updated_at, labels)
-         VALUES ('k', 'a', 'active', ?1, ?1, '[\"keep\"]')",
+        "INSERT INTO bots (name, agent, state, created_at, updated_at, labels, node)
+         VALUES ('k', 'a', 'active', ?1, ?1, '[\"keep\"]','node:default')",
         [NOW],
     );
     for p in ["old", "keep"] {

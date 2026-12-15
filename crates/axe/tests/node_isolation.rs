@@ -99,9 +99,9 @@ fn call(srv: &Server, method: &str, path: &str, bearer: &str, body: Option<Value
 fn principals(srv: &Server) -> (rusqlite::Connection, String, String, String) {
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at)
-          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z'),
-                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z');
+        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
+          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default'),
+                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default');
          INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
           VALUES(1,'q','fresh','c','d','g','2026-12-12T00:00:00Z'),
                 (2,'q','fresh','c','d','g','2026-12-12T00:00:00Z');
@@ -1189,9 +1189,9 @@ fn an_opted_in_service_gets_a_token_scoped_to_its_bot() {
     // own: this test's node must find no runs it does not own).
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at)
-          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z'),
-                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z');",
+        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
+          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default'),
+                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default');",
     )
     .unwrap();
     let (_, x) = axe::iam::mint(
@@ -1344,9 +1344,9 @@ fn op(id: &str, generation: &str, name: &str, body: Value) -> Value {
 fn bound_work(srv: &Server) -> (i64, i64, i64, i64) {
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at)
-          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z'),
-                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z');",
+        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
+          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default'),
+                ('y','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default');",
     )
     .unwrap();
     for (bot, node) in [("x", "a"), ("y", "node:b")] {
@@ -1368,9 +1368,10 @@ fn bound_work(srv: &Server) -> (i64, i64, i64, i64) {
     };
     let xt = add("x's", "bot:x");
     let yt = add("y's", "bot:y");
-    // A bot on `node:default` (the paused fixture bot): any node runs it,
-    // as the human's work did before every task had a bot (task 3390).
+    // The paused fixture bot, which stands in for the human's work since
+    // every task has a bot (task 3390), lives on b with y.
     common::seed_owner_bot(&srv.db, common::OWNER);
+    srv.ok(&["bot", "set", "fixture", "--node", "b", "--why", "test"]);
     let ht = add("human's", common::OWNER);
     let (s, v) = call(
         srv,
@@ -2496,8 +2497,8 @@ fn a_body_actor_is_ignored_on_authenticated_requests() {
     let srv = start_bound(dir.path(), "enforce");
     let c = axe::db::open(&srv.db).unwrap();
     c.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at)
-          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z');",
+        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
+          VALUES('x','q','active','2026-12-12T00:00:00Z','2026-12-12T00:00:00Z','node:default');",
     )
     .unwrap();
     let xk = key_for(&srv, "bot:x");
@@ -2610,7 +2611,8 @@ fn model_case(seed: u64) {
     let node_of_owner = |owner: &str, bot_node: &[String; 2]| -> String {
         match BOTS.iter().position(|b| owner == format!("bot:{b}")) {
             Some(i) => bot_node[i].clone(),
-            None => "node:default".into(),
+            // `bot:fixture` was added with two nodes: it lives on the first.
+            None => "node:a".into(),
         }
     };
     let runs_on =
@@ -2630,7 +2632,7 @@ fn model_case(seed: u64) {
         };
         match rng.below(12) {
             0 | 1 => {
-                // `bot:fixture` lives on `node:default`: any node runs its work.
+                // `bot:fixture` lives on node a (`common::ensure_bot`).
                 let owner = ["bot:x", "bot:y", common::OWNER][rng.below(3)];
                 let (s, v) = call(
                     &srv,
@@ -2647,7 +2649,8 @@ fn model_case(seed: u64) {
                 srv.ok(&["bot", "wake", BOTS[b], "--now", "--note", "go"]);
             }
             3 => {
-                // The human moves a bot to a node or default (stopping its runs).
+                // The human moves a bot to a node (stopping its runs);
+                // `default` is no node a bot lives on (task 3574).
                 let b = rng.below(2);
                 let to = ["a", "b", "default"][rng.below(3)];
                 let (s, v) = call(
@@ -2663,7 +2666,7 @@ fn model_case(seed: u64) {
                     NODES.iter().position(|x| *x == to).unwrap() + 1
                 };
                 let active =
-                    target == 0 || !draining[target - 1] || bot_node[b] == format!("node:{to}");
+                    target != 0 && (!draining[target - 1] || bot_node[b] == format!("node:{to}"));
                 assert_eq!(s == 200, active, "{}", log(step, &v.to_string()));
                 if active {
                     bot_node[b] = format!("node:{to}");

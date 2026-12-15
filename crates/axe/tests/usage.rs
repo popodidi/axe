@@ -44,9 +44,9 @@ const ENDED: Option<&str> = Some("2026-11-02T00:00:00Z");
 fn bot(c: &Connection, run_id: i64) {
     c.execute(
         "INSERT OR IGNORE INTO bots (id, name, agent, identity, conduct, notes,
-           heartbeat_seconds, nudge_after_seconds, state, created_at, updated_at)
+           heartbeat_seconds, nudge_after_seconds, state, created_at, updated_at, node)
          VALUES (1, 'axe', 'claude', '', '', '', 14400, 600, 'active',
-           '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')",
+           '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z', 'node:default')",
         [],
     )
     .unwrap();
@@ -836,8 +836,8 @@ fn cost_fixture(c: &Connection) {
     .unwrap();
     c.execute(
         "INSERT INTO bots (id, name, agent, identity, conduct, notes,
-           heartbeat_seconds, nudge_after_seconds, state, created_at, updated_at, labels)
-         VALUES (1, 'axe', 'claude', '', '', '', 14400, 600, 'active', 'd', 'd', '[\"ops\"]')",
+           heartbeat_seconds, nudge_after_seconds, state, created_at, updated_at, labels, node)
+         VALUES (1, 'axe', 'claude', '', '', '', 14400, 600, 'active', 'd', 'd', '[\"ops\"]','node:default')",
         [],
     )
     .unwrap();
@@ -1889,8 +1889,8 @@ fn a_label_breakdown_counts_tasks_per_label_and_mixed_bots_once() {
     ] {
         c.execute(
             "INSERT INTO bots (id, name, agent, identity, conduct, notes,
-               heartbeat_seconds, nudge_after_seconds, state, created_at, updated_at, labels)
-             VALUES (?1, ?2, 'claude', '', '', '', 14400, 600, 'active', 'd', 'd', ?3)",
+               heartbeat_seconds, nudge_after_seconds, state, created_at, updated_at, labels, node)
+             VALUES (?1, ?2, 'claude', '', '', '', 14400, 600, 'active', 'd', 'd', ?3,'node:default')",
             params![id, name, labels],
         )
         .unwrap();

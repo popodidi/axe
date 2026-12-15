@@ -60,7 +60,19 @@ pub fn ensure_bot(c: &mut rusqlite::Connection, name: &str) -> String {
     if axe_core::bot::id_of(c, name).unwrap().is_none() {
         let b: axe_core::bot::NewBot =
             serde_json::from_value(serde_json::json!({ "name": name })).unwrap();
-        axe_core::bot::create(c, &axe_core::db::Actor::new("human"), &b, 0).unwrap();
+        // With several nodes a bot names one: the first, as a test's default.
+        let first = axe_core::node_bind::placed(c).unwrap().into_iter().next();
+        let node = (axe_core::node_bind::placed(c).unwrap().len() > 1)
+            .then_some(first)
+            .flatten();
+        axe_core::bot::create_on(
+            c,
+            &axe_core::db::Actor::new("human"),
+            &b,
+            node.as_deref(),
+            0,
+        )
+        .unwrap();
     }
     format!("bot:{name}")
 }

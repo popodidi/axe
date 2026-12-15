@@ -1453,17 +1453,24 @@ fn check_runtimes(
         )
         .optional()?
         .unwrap_or_default();
+    // (runtime, kept): a runtime it keeps on a move, else one named now.
     let primary = match e.agent.as_deref().map(str::trim) {
-        Some(a) => Some(a.to_string()),
-        None => moving.then_some(agent),
+        Some(a) => Some((a.to_string(), false)),
+        None => moving.then_some((agent, true)),
     };
     let backup = match e.backup.as_deref().map(str::trim) {
         Some("" | "none") => None,
-        Some(b) => Some(b.to_string()),
-        None => backup.filter(|_| moving),
+        Some(b) => Some((b.to_string(), false)),
+        None => backup.filter(|_| moving).map(|b| (b, true)),
     };
-    for r in primary.iter().chain(backup.iter()) {
-        runtime_ok(&node, r).map_err(|err| anyhow::anyhow!("bot {name}: {err:#}"))?;
+    for (r, kept) in primary.iter().chain(backup.iter()) {
+        match runtime_ok(&node, r) {
+            Ok(()) => {}
+            // A node not heard from yet (enrolled, not started) takes the
+            // bot; it says what it lacks when it runs.
+            Err(err) if *kept && err.downcast_ref::<crate::node_bind::NoReport>().is_some() => {}
+            Err(err) => bail!("bot {name}: {err:#}"),
+        }
     }
     Ok(())
 }

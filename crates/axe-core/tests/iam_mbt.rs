@@ -149,9 +149,9 @@ fn setup() -> Connection {
     let conn = axe_core::db::open(std::path::Path::new(":memory:")).unwrap();
     // Two bots and a task the runs belong to.
     conn.execute_batch(
-        "INSERT INTO bots(name, agent, state, created_at, updated_at)
-          VALUES('a','x','active','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z'),
-                ('b','x','active','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z');",
+        "INSERT INTO bots(name, agent, state, created_at, updated_at, node)
+          VALUES('a','x','active','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z','node:default'),
+                ('b','x','active','2026-12-11T00:00:00Z','2026-12-11T00:00:00Z','node:default');",
     )
     .unwrap();
     // The task its runs belong to is no bot's: a row from before every task

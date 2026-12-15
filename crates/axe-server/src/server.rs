@@ -733,10 +733,17 @@ fn bot_runtime_ok(st: &State, node: &str, name: &str) -> Result<()> {
     let shown = node_shown(node);
     st.check_agent(|c| match c.agents.contains_key(name) {
         true => c.validate_bot_agent(name),
-        false if view["report_age_seconds"].is_null() => bail!(
-            "unknown runtime {name:?}: {shown} has not reported its runtimes since the server \
-             started, so only [agents.*] entries can be checked; start that node and retry"
-        ),
+        false if view["report_age_seconds"].is_null() => {
+            let who = match node_bind::dispatcher_of(node) {
+                Some(_) => format!("{shown} has not"),
+                None => "no node has".to_string(),
+            };
+            Err(node_bind::NoReport(format!(
+                "unknown runtime {name:?}: {who} reported its runtimes since the server \
+                 started, so only [agents.*] entries can be checked; start the node and retry"
+            ))
+            .into())
+        }
         false => bail!(
             "unknown runtime {name:?}: {shown} has {} (a bot uses only its own node's \
              runtimes; add one there with `axe runtimes add HARNESS --node ID`)",

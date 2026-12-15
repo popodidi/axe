@@ -213,7 +213,7 @@ and a bot's own rule (`axe rule add` by a bot) are checked against the
 runtimes that node last reported; a miss is refused with the node and what
 it has (`unknown runtime "claude-1": node b has only codex-2 (codex)`;
 `bot_runtime_ok` and `bot_rule_runtimes_ok` in `server.rs`). When a run is
-resolved, `axe rule explain --bot NAME|--task ID` (`GET
+resolved, `axe rule explain --bot NAME` (or `--task ID`; `GET
 /api/runtime-config`: `node`, `on_node`) prints the node, its runtimes and
 each entry it cannot serve, and a node that cannot run a pick says so with
 its id and runtimes (`unknown agent X: node b has …`, `Dispatcher::missing`
