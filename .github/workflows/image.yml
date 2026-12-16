@@ -19,8 +19,12 @@ run-name: image ${{ github.ref_name }}${{ github.ref != 'refs/heads/main' && ' (
 #     (crates/axe/src/upgrade.rs).
 #   - Axe Desktop on the edge update channel (job desktop,
 #     build-desktop.yml, around the macos job's binary): the .dmg, the .zip
-#     and its .blockmap, edge-mac.yml (desktop/src/main/updater/). Its
-#     version is `<next minor>-edge.<run>.<sha>` (job desktop-version).
+#     and its .blockmap, edge-mac.yml (desktop/src/main/updater/).
+#   Its one version, `<next minor>-edge.<run>.<sha>` (job edge-version), opens
+#   the notes and is Axe Desktop's version. Axe Core's binaries keep the crate
+#   version plus the commit in `axe --version` (crates/axe-core/build.rs):
+#   they are the sha-<commit> image's, built once per commit, and the edge
+#   channel matches them by commit, not version.
 # An image that already exists for the commit is not rebuilt. Release tags
 # are published by release.yml.
 #
@@ -142,7 +146,8 @@ jobs:
     if: github.repository == 'popodidi/axe'
     uses: ./.github/workflows/build-macos.yml
 
-  # Axe Desktop's edge version, `<next minor>-edge.<run>.<sha>`:
+  # The edge release's version, `<next minor>-edge.<run>.<sha>`, also Axe
+  # Desktop's:
   # - <next minor>: the axe-os crate's version with the minor bumped (crate
   #   0.11.0 gives 0.12.0-edge.…), so an edge build ranks above the release
   #   it follows and below the next one (which edge users then get);
@@ -151,7 +156,7 @@ jobs:
   # - <sha>: the commit's 7-character short sha (a `g` in front when it is
   #   all digits, as `git describe` does: SemVer forbids a numeric
   #   identifier with a leading zero).
-  desktop-version:
+  edge-version:
     if: github.repository == 'popodidi/axe'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -175,16 +180,16 @@ jobs:
           PY
           )
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Axe Desktop $version" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Axe edge $version" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Axe Desktop on the edge channel, around the macos job's binary; its feed
   # is the `edge` prerelease.
   desktop:
-    needs: [desktop-version, macos]
+    needs: [edge-version, macos]
     uses: ./.github/workflows/build-desktop.yml
     with:
       channel: edge
-      version: ${{ needs.desktop-version.outputs.version }}
+      version: ${{ needs.edge-version.outputs.version }}
       tag: edge
     secrets: inherit
 
@@ -192,8 +197,8 @@ jobs:
     # One edge update at a time; a newer push replaces a waiting older one.
     # A failed Desktop build does not hold back Axe Core: edge then carries
     # Core only until the next build.
-    needs: [image, macos, desktop-version, desktop]
-    if: ${{ !cancelled() && needs.image.result == 'success' && needs.macos.result == 'success' }}
+    needs: [image, macos, edge-version, desktop]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.macos.result == 'success' && needs.edge-version.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -203,7 +208,7 @@ jobs:
       contents: write
     env:
       DIGEST: ${{ needs.image.outputs.digest }}
-      DESKTOP_VERSION: ${{ needs.desktop-version.outputs.version }}
+      EDGE_VERSION: ${{ needs.edge-version.outputs.version }}
       DESKTOP: ${{ needs.desktop.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
@@ -253,18 +258,18 @@ jobs:
           done
           # Axe Desktop (job desktop), built for this commit.
           desktop=()
-          [ "$DESKTOP" = true ] && desktop=(Axe-Desktop-"$DESKTOP_VERSION"-arm64.dmg Axe-Desktop-"$DESKTOP_VERSION"-arm64-mac.zip Axe-Desktop-"$DESKTOP_VERSION"-arm64-mac.zip.blockmap edge-mac.yml)
+          [ "$DESKTOP" = true ] && desktop=(Axe-Desktop-"$EDGE_VERSION"-arm64.dmg Axe-Desktop-"$EDGE_VERSION"-arm64-mac.zip Axe-Desktop-"$EDGE_VERSION"-arm64-mac.zip.blockmap edge-mac.yml)
           for f in "${desktop[@]}"; do
             cp "$RUNNER_TEMP/desktop/$f" "$dist/$f"
             assets+=("$dist/$f")
           done
           image="$IMAGE:sha-$GITHUB_SHA${DIGEST:+@$DIGEST}"
           {
-            echo "The build of \`main\`'s head, commit $GITHUB_SHA, moved on every \`main\` push. Not a release."
+            echo "**Axe edge $EDGE_VERSION**: the build of \`main\`'s head, commit $GITHUB_SHA, moved on every \`main\` push. Not a release."
             echo
             echo "## Axe Core"
             echo
-            echo "Axe Core $version: \`axe upgrade --channel edge\` (or \`[upgrade] channel = \"edge\"\` in the config file) installs it; a default \`axe upgrade\` installs v* releases only."
+            echo "Axe Core edge: \`axe upgrade --channel edge\` (or \`[upgrade] channel = \"edge\"\` in the config file) installs it; a default \`axe upgrade\` installs v* releases only. Its \`axe --version\` names commit ${GITHUB_SHA:0:12}."
             echo
             echo '```'
             echo "$image"
@@ -274,7 +279,7 @@ jobs:
             echo "## Axe Desktop"
             echo
             if [ "$DESKTOP" = true ]; then
-              echo "Axe Desktop $DESKTOP_VERSION for macOS on Apple Silicon, on the **edge** update channel: open \`Axe-Desktop-$DESKTOP_VERSION-arm64.dmg\` and drag Axe Desktop into Applications. Axe Desktop on the Edge channel (Settings → Updates) finds newer builds by itself."
+              echo "Axe Desktop for macOS on Apple Silicon, on the **edge** update channel: open \`Axe-Desktop-$EDGE_VERSION-arm64.dmg\` and drag Axe Desktop into Applications. Axe Desktop on the Edge channel (Settings → Updates) finds newer builds by itself."
               echo
               echo '```'
               (cd "$dist" && sha256sum "${desktop[@]}")
@@ -298,4 +303,4 @@ jobs:
           gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/edge" --silent 2>/dev/null || true
           gh release create edge "${assets[@]}" --target "$GITHUB_SHA" --title "Axe edge" \
             --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
-          echo "edge -> $GITHUB_SHA ($image, Axe Desktop built: $DESKTOP $DESKTOP_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "edge -> $GITHUB_SHA ($image, Axe Desktop built: $DESKTOP $EDGE_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -2,17 +2,44 @@
  * The global ⌘K hot search: bots' primary chats, bots with no chat yet
  * (picking one opens it), threads and read-only bot-to-bot chats, filtered
  * as typed; ↑/↓ and Enter jump, Esc closes (the
- * HUD's layer stack). Focus returns to where it was.
+ * HUD's layer stack). Focus returns to where it was. Each row shows the
+ * bot's activity there: the working glyph while it runs, unread messages
+ * and the time of the last activity (the chat's `updated_at`).
  */
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { botsOf, isReadOnly, isThread, type BotSummary, type Chat } from "../../shared/api-types";
+import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { chatTitle } from "./chat-surface";
 import styles from "./cmdk.module.css";
 
 /** A chat (and thread) to show, or a bot (`bot`) whose chat to open first. */
-export type CmdkItem = { id: string; label: string; hint: string; chat: number; thread: number | null; bot: string | null };
+export type CmdkItem = {
+  id: string;
+  label: string;
+  hint: string;
+  chat: number;
+  thread: number | null;
+  bot: string | null;
+  /** The bot's activity here, unread messages, the last activity. */
+  state: BotState;
+  unread: number;
+  at: string | null;
+};
+
+/** "now", "5m", "3h", "2d": how long ago, short. */
+export function ago(at: string | null, now = Date.now()): string {
+  const t = at ? Date.parse(at) : NaN;
+  if (Number.isNaN(t)) return "";
+  const m = Math.floor(Math.max(0, now - t) / 60_000);
+  if (m < 1) return "now";
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
+}
 
 /** `fresh`: bots without a primary chat (`unchatted`). */
+const activity = (c: Chat) => ({ state: botState(c.status), unread: c.unread, at: c.updated_at });
+
 export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = []): CmdkItem[] {
   const byId = new Map(chats.map((c) => [c.id, c]));
   const out: CmdkItem[] = [];
@@ -21,15 +48,16 @@ export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = []): 
     if (isThread(c)) {
       const parent = c.parent_chat_id ? byId.get(c.parent_chat_id) : undefined;
       if (!parent) continue;
-      out.push({ id: `t${c.id}`, label: c.title || `Thread ${c.id}`, hint: `Thread · ${chatTitle(parent, me)}`, chat: parent.id, thread: c.id, bot: null });
+      out.push({ id: `t${c.id}`, label: c.title || `Thread ${c.id}`, hint: `Thread · ${chatTitle(parent, me)}`, chat: parent.id, thread: c.id, bot: null, ...activity(c) });
     } else if (isReadOnly(c, me)) {
       if (botsOf(c).length < 2) continue;
-      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: "Read-only", chat: c.id, thread: null, bot: null });
+      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: "Read-only", chat: c.id, thread: null, bot: null, ...activity(c), unread: 0 });
     } else if (c.kind === "direct") {
-      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: c.unread ? `${c.unread} unread` : "Bot", chat: c.id, thread: null, bot: null });
+      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: "Bot", chat: c.id, thread: null, bot: null, ...activity(c) });
     }
   }
-  for (const b of fresh) out.push({ id: `b${b.name}`, label: b.name, hint: "Start a chat", chat: 0, thread: null, bot: b.name });
+  for (const b of fresh)
+    out.push({ id: `b${b.name}`, label: b.name, hint: "Start a chat", chat: 0, thread: null, bot: b.name, state: b.live_run !== null ? "working" : "idle", unread: 0, at: null });
   const rank = (i: CmdkItem) => (i.hint === "Read-only" ? 3 : i.thread ? 2 : i.bot ? 1 : 0);
   return out.sort((a, b) => rank(a) - rank(b));
 }
@@ -92,7 +120,24 @@ export function Cmdk({ items, onPick }: { items: CmdkItem[]; onPick: (i: CmdkIte
               onClick={() => pick(i)}
             >
               <span className={styles.label}>{i.label}</span>
-              <span className={styles.hint}>{i.hint}</span>
+              <span className={styles.side}>
+                {i.state === "working" && (
+                  <span className={styles.working} aria-label="Working">
+                    <WorkingGlyph />
+                  </span>
+                )}
+                {i.unread > 0 && (
+                  <span className={styles.unread} aria-label={`${i.unread} unread`}>
+                    {i.unread}
+                  </span>
+                )}
+                <span className={styles.hint}>{i.hint}</span>
+                {ago(i.at) && (
+                  <time className={styles.ago} dateTime={i.at ?? undefined}>
+                    {ago(i.at)}
+                  </time>
+                )}
+              </span>
             </li>
           ))}
         </ul>

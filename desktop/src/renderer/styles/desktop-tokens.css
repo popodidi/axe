@@ -24,6 +24,27 @@
   --pill-bottom: 26px;
   --pill-rise: 16px;
   --thread-width: 400px;
+  /* The thread pane's drag range (chat-surface.tsx THREAD_MIN/MAX mirror it). */
+  --thread-min: 280px;
+  --thread-max: 720px;
+  --primary-min: 360px;
+  --resizer-hit: 9px;
+  /* Message bubbles: solid, one step off the card in either theme. */
+  --bubble-own: var(--surface-3);
+  --bubble-bot: var(--surface-1);
+  /* Room beside a bubble for its floating action bar. */
+  --action-room: 132px;
+  --action-button: 26px;
+  --lane-pad: 24px;
+  /* The composer dock: messages fade out under it instead of clipping. */
+  --dock-fade: 28px;
+  --shadow-composer: 0 4px 16px #00000047, 0 1px 2px #0000003d;
+  --attachment-thumb: 28px;
+  /* The working glyph: eight dots orbiting a core, one turn per cycle. */
+  --working-glyph: 12px;
+  --working-cycle: 960ms;
+  --send-rise: 10px;
+  --send-duration: 220ms;
   --composer-radius: 16px;
   --composer-max-height: 132px;
   --message-radius: 12px;
@@ -61,6 +82,8 @@
   --shadow-pill: 0 10px 28px #0000001a, 0 1px 4px #0000000d;
   --shadow-hud: 0 24px 64px #0000001f, 0 2px 12px #0000000f;
   --scrim: #00000038;
+  --bubble-bot: var(--surface-2);
+  --shadow-composer: 0 4px 16px #00000014, 0 1px 2px #0000000f;
   --dot-color: #000000;
   --dot-alpha: 0.075;
   --dot-hover-alpha: 0.32;
@@ -71,6 +94,8 @@
     --hud-duration: 0ms;
     --hud-fade: 0ms;
     --pill-rise: 0px;
+    --send-rise: 0px;
+    --send-duration: 0ms;
   }
 }
 

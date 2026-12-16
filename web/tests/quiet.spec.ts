@@ -37,15 +37,21 @@ test("pointer opening keeps row focus and shows selection separately", async ({
   await expect(page.locator(`${detail} h2[tabindex="-1"]`)).toBeVisible();
   await expect(rowButton(page, 4)).toBeFocused();
   await expect(page.locator("#task-4")).toHaveAttribute("aria-selected", "true");
-  // Selection: neutral fill and 600 title weight; focus: its own ring.
+  // Selection: neutral fill and 600 title weight; no focus ring (task 3674).
   await expect(rowButton(page, 4)).toHaveCSS("font-weight", "600");
-  await expect(page.locator("#task-4")).toHaveCSS("outline-style", "solid");
+  await expect(page.locator("#task-4")).toHaveCSS("outline-style", "none");
+  await expect(rowButton(page, 4)).toHaveCSS("outline-style", "none");
   // Newest first: j moves focus to #3 while #4 stays selected.
   await page.keyboard.press("j");
   await expect(page.locator("#task-3")).toHaveAttribute("data-focused", "true");
   await expect(page.locator("#task-3")).toHaveAttribute("aria-selected", "false");
   await expect(page.locator("#task-4")).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator("#task-4")).not.toHaveCSS("outline-style", "solid");
+  // Keyboard focus shows as the hover fill, not a ring; selection keeps its own.
+  const fill = (id: number) =>
+    page.locator(`#task-${id} td`).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(await fill(3)).not.toBe(await fill(4));
+  expect(await fill(3)).not.toBe(await fill(2));
+  await expect(page.locator("#task-3")).toHaveCSS("outline-style", "none");
 });
 
 test("closing content is inert and unreachable by Tab during its exit", async ({

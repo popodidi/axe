@@ -5,7 +5,9 @@
  * primary chat); Hold Alt+Space records a voice note, released to send, Esc
  * to cancel. The thread variant is buttonless; the keys and drops still
  * work there. A failed send keeps the text and its idempotency key, so a
- * retry never posts twice.
+ * retry never posts twice. An attached image shows a small local preview
+ * in its chip (an object URL, released on remove, send and leave); other
+ * files show their name.
  */
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { Attachment } from "../../shared/api-types";
@@ -14,7 +16,28 @@ import { useHud, useHudStore } from "../hud-store";
 import { useRecorder, type Recording } from "../recorder";
 import styles from "./composer.module.css";
 
-type Pending = { id: string; name: string; status: "uploading" | "ready" | "failed"; att?: Attachment; error?: string };
+type Pending = { id: string; name: string; status: "uploading" | "ready" | "failed"; att?: Attachment; error?: string; preview?: string };
+
+/** A local preview for an image file; none for other files (or without a URL API). */
+export function previewOf(f: File): string | undefined {
+  if (!f.type.startsWith("image/") || typeof URL.createObjectURL !== "function") return undefined;
+  return URL.createObjectURL(f);
+}
+const release = (list: Pending[]) => list.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
+
+/** One attachment in the composer: a thumbnail for an image, else its name. */
+export function AttachmentChip({ file, onRemove }: { file: Pending; onRemove: () => void }) {
+  return (
+    <li className={styles.file} data-status={file.status} data-kind={file.preview ? "image" : "file"}>
+      {file.preview && <img className={styles.thumb} src={file.preview} alt="" data-testid="attachment-thumb" />}
+      <span className={styles.fileName}>{file.name}</span>
+      {file.status !== "ready" && <span className={styles.fileStatus}>{file.status === "uploading" ? "Uploading…" : file.error}</span>}
+      <button type="button" aria-label={`Remove ${file.name}`} onClick={onRemove}>
+        ×
+      </button>
+    </li>
+  );
+}
 
 export function Composer({ chatId, variant, placeholder }: { chatId: number; variant: "primary" | "thread"; placeholder: string }) {
   const api = useAxe();
@@ -31,13 +54,17 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
   const key = useRef<{ key: string; text: string } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  // The previews alive now, released when the composer leaves.
+  const live = useRef<Pending[]>([]);
+  live.current = files;
+  useEffect(() => () => release(live.current), []);
 
   // The saved draft, unless the user already typed.
   useEffect(() => {
     let live = true;
     touched.current = false;
     setText("");
-    setFiles([]);
+    setFiles((p) => (release(p), []));
     setError("");
     key.current = null;
     void api.getDraft(chatId).then((d) => {
@@ -72,7 +99,7 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
   const upload = async (list: File[]) => {
     for (const f of list) {
       const id = newKey();
-      setFiles((p) => [...p, { id, name: f.name || "pasted", status: "uploading" }]);
+      setFiles((p) => [...p, { id, name: f.name || "pasted", status: "uploading", preview: previewOf(f) }]);
       try {
         const bytes = new Uint8Array(await f.arrayBuffer());
         const att = await unwrap(api.uploadBlob({ name: f.name || "pasted", mime: f.type || "application/octet-stream", bytes }));
@@ -98,7 +125,7 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
       key.current = null;
       touched.current = true;
       setText("");
-      setFiles([]);
+      setFiles((p) => (release(p), []));
       api.setDraft(chatId, "");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Not sent");
@@ -191,13 +218,16 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
       {files.length > 0 && (
         <ul className={styles.files} aria-label="Attachments">
           {files.map((f) => (
-            <li key={f.id} className={styles.file} data-status={f.status}>
-              <span>{f.name}</span>
-              <span className={styles.fileStatus}>{f.status === "uploading" ? "Uploading…" : f.status === "failed" ? f.error : ""}</span>
-              <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((p) => p.filter((x) => x.id !== f.id))}>
-                ×
-              </button>
-            </li>
+            <AttachmentChip
+              key={f.id}
+              file={f}
+              onRemove={() =>
+                setFiles((p) => {
+                  release(p.filter((x) => x.id === f.id));
+                  return p.filter((x) => x.id !== f.id);
+                })
+              }
+            />
           ))}
         </ul>
       )}

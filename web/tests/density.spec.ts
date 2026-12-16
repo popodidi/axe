@@ -113,7 +113,7 @@ test("filters work from the keyboard at phone width and reset to All", async ({
   await page.keyboard.press("Tab");
   const label = page.getByLabel("label", { exact: true });
   await expect(label).toBeFocused();
-  await expect(label).toHaveCSS("outline-style", "solid");
+  await expect(label).toHaveCSS("outline-style", "none");
   // The visible caption labels the select.
   await expect(
     page.locator("[data-caption]", { hasText: "label" }),

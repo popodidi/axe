@@ -83,7 +83,7 @@ async function check(m: Model, r: Real) {
   }
   cov.invariant("readonly_no_composer");
   const thread = document.querySelector('[data-pane="thread"]');
-  if (thread) expect([...thread.querySelectorAll("button")].some((b) => b.textContent === "Reply in thread")).toBe(false);
+  if (thread) expect([...thread.querySelectorAll("button")].some((b) => b.getAttribute("aria-label") === "Reply in thread")).toBe(false);
   cov.invariant("thread_no_reply_action");
   const surf = screen.getByTestId("chat-surface");
   expect(surf.querySelector("script,[onerror]")).toBeNull();
@@ -147,7 +147,7 @@ class OpenThread extends Cmd {
   async apply(m: Model, r: Real) {
     const msg = rootMessage()!;
     const pill = [...msg.querySelectorAll("button")].find((b) => /replies|reply$/.test(b.textContent ?? "") && b.textContent?.startsWith("↳"));
-    const action = [...msg.querySelectorAll("button")].find((b) => b.textContent === "Reply in thread");
+    const action = [...msg.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Reply in thread");
     await r.app.user.click(pill ?? action!);
     m.thread = true;
   }

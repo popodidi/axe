@@ -1,0 +1,193 @@
+// @vitest-environment jsdom
+/**
+ * The chat polish of task 3669 on the real App and MockApi: the composer's
+ * attachment chips (an image shows a thumbnail, any other file its name,
+ * remove releases the preview), one bot status for the status line and the
+ * Collapsed Pill, the ⌘K activity (working, unread, last activity), the
+ * thread pane's remembered width and the scroll-to-latest button.
+ */
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MockApi, botOf } from "../test/mock-api";
+import { eventually, mountApp, settle } from "../test/render";
+import { botState } from "./components/bot-status";
+import { ago, cmdkItems } from "./components/cmdk";
+import { THREAD_DEFAULT, THREAD_MAX, THREAD_MIN, THREAD_WIDTH_KEY } from "./components/chat-surface";
+
+const composer = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]')!;
+const chips = () => [...document.querySelectorAll<HTMLLIElement>('[aria-label="Attachments"] li')];
+
+function paste(files: File[]) {
+  fireEvent.paste(composer(), { clipboardData: { files, types: ["Files"] } });
+}
+
+describe("attachment chips", () => {
+  let made: string[];
+  let revoked: string[];
+  beforeEach(() => {
+    made = [];
+    revoked = [];
+    URL.createObjectURL = vi.fn(() => {
+      const u = `blob:preview-${made.length}`;
+      made.push(u);
+      return u;
+    });
+    URL.revokeObjectURL = vi.fn((u: string) => void revoked.push(u));
+  });
+
+  it("an image shows a thumbnail, another file its name; remove releases the preview", async () => {
+    const api = new MockApi();
+    const app = mountApp(api);
+    await eventually(() => expect(composer()).toBeTruthy());
+    paste([new File([new Uint8Array([1, 2])], "shot.png", { type: "image/png" }), new File(["x"], "notes.txt", { type: "text/plain" })]);
+    await eventually(() => expect(chips()).toHaveLength(2));
+    const [image, file] = chips();
+    expect(image.dataset.kind).toBe("image");
+    expect(within(image).getByTestId("attachment-thumb").getAttribute("src")).toBe("blob:preview-0");
+    expect(image.textContent).toContain("shot.png");
+    expect(file.dataset.kind).toBe("file");
+    expect(file.querySelector("img")).toBeNull();
+    expect(file.textContent).toContain("notes.txt");
+    expect(made).toHaveLength(1);
+    await eventually(() => expect(chips().every((c) => c.dataset.status === "ready")).toBe(true));
+    await app.user.click(screen.getByRole("button", { name: "Remove shot.png" }));
+    await eventually(() => expect(chips()).toHaveLength(1));
+    expect(revoked).toEqual(["blob:preview-0"]);
+    expect(chips()[0].textContent).toContain("notes.txt");
+  });
+
+  it("a send clears the chips and releases their previews", async () => {
+    const api = new MockApi();
+    mountApp(api);
+    await eventually(() => expect(composer()).toBeTruthy());
+    paste([new File([new Uint8Array([1])], "a.jpg", { type: "image/jpeg" })]);
+    await eventually(() => expect(chips()[0]?.dataset.status).toBe("ready"));
+    fireEvent.keyDown(composer(), { key: "Enter" });
+    await eventually(() => expect(chips()).toHaveLength(0));
+    expect(revoked).toEqual(["blob:preview-0"]);
+  });
+});
+
+describe("bot status", () => {
+  it("maps the chat status to one state", () => {
+    expect(botState("working")).toBe("working");
+    expect(botState("queued")).toBe("waiting");
+    expect(botState("archived")).toBe("archived");
+    expect(botState("idle")).toBe("idle");
+    expect(botState(undefined)).toBe("idle");
+  });
+
+  it("the status line and the pill read the same state; the pill spins only while working", async () => {
+    const api = new MockApi();
+    const app = mountApp(api);
+    const line = () => screen.getByTestId("bot-status");
+    const pill = () => screen.getByTestId("pill-status");
+    await eventually(() => expect(line().dataset.state).toBe("idle"));
+    expect(pill().textContent).toBe("Idle");
+    expect(pill().querySelector("[data-working-glyph]")).toBeNull();
+    // The header no longer carries the working state.
+    expect(document.querySelector("header [data-working-glyph]")).toBeNull();
+    api.chats[0] = { ...api.chats[0], status: "working" };
+    await act(async () => void (await app.qc.invalidateQueries()));
+    await eventually(() => expect(line().dataset.state).toBe("working"));
+    expect(line().textContent).toContain("Working…");
+    expect(line().querySelector("[data-working-glyph]")).toBeTruthy();
+    expect(pill().dataset.state).toBe("working");
+    expect(pill().querySelector("[data-working-glyph]")).toBeTruthy();
+    api.chats[0] = { ...api.chats[0], status: "queued" };
+    await act(async () => void (await app.qc.invalidateQueries()));
+    await eventually(() => expect(pill().textContent).toBe("Waiting to start"));
+    expect(line().dataset.state).toBe("waiting");
+  });
+});
+
+describe("⌘K activity", () => {
+  it("carries working, unread and last activity per row", () => {
+    const api = new MockApi();
+    const now = Date.parse("2026-12-15T12:00:00Z");
+    api.chats[0] = { ...api.chats[0], status: "working", unread: 2, updated_at: "2026-12-15T11:55:00Z" };
+    const items = cmdkItems(api.chats, "owner", [botOf("new", { live_run: 7 })]);
+    const cos = items.find((i) => i.label === "cos")!;
+    expect(cos).toMatchObject({ state: "working", unread: 2, hint: "Bot" });
+    expect(ago(cos.at, now)).toBe("5m");
+    expect(items.find((i) => i.hint === "Read-only")).toMatchObject({ unread: 0 });
+    expect(items.find((i) => i.bot === "new")).toMatchObject({ state: "working", at: null });
+    expect(ago("2026-12-13T12:00:00Z", now)).toBe("2d");
+    expect(ago("2026-12-15T09:00:00Z", now)).toBe("3h");
+    expect(ago("2026-12-15T11:59:40Z", now)).toBe("now");
+    expect(ago(null, now)).toBe("");
+  });
+
+  it("shows the working glyph and the unread count in the row", async () => {
+    const api = new MockApi();
+    api.chats[0] = { ...api.chats[0], status: "working", unread: 3 };
+    mountApp(api);
+    await eventually(() => expect(composer()).toBeTruthy());
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    const row = (await screen.findAllByRole("option")).find((o) => o.querySelector("span")?.textContent === "cos")!;
+    expect(row.querySelector("[data-working-glyph]")).toBeTruthy();
+    expect(within(row).getByLabelText("3 unread").textContent).toBe("3");
+  });
+});
+
+describe("thread pane width", () => {
+  afterEach(() => localStorage.clear());
+
+  async function openThread(api: MockApi) {
+    const app = mountApp(api);
+    await eventually(() => expect(document.querySelector("article")).toBeTruthy());
+    const msg = [...document.querySelectorAll("article")].find((a) => a.textContent?.includes("Hello, I am"))!;
+    await app.user.click(within(msg).getByRole("button", { name: "Reply in thread" }));
+    await eventually(() => expect(screen.getByTestId("thread-resizer")).toBeTruthy());
+    return app;
+  }
+
+  it("keys move it within the limits and the width is kept for the next start", async () => {
+    const api = new MockApi();
+    await openThread(api);
+    const sep = screen.getByTestId("thread-resizer");
+    expect(sep.getAttribute("aria-valuenow")).toBe(String(THREAD_DEFAULT));
+    fireEvent.keyDown(sep, { key: "ArrowLeft" });
+    expect(sep.getAttribute("aria-valuenow")).toBe(String(THREAD_DEFAULT + 16));
+    expect(localStorage.getItem(THREAD_WIDTH_KEY)).toBe(String(THREAD_DEFAULT + 16));
+    fireEvent.keyDown(sep, { key: "End" });
+    expect(sep.getAttribute("aria-valuenow")).toBe(String(THREAD_MAX));
+    fireEvent.keyDown(sep, { key: "Home" });
+    fireEvent.keyDown(sep, { key: "ArrowRight" });
+    expect(sep.getAttribute("aria-valuenow")).toBe(String(THREAD_MIN));
+    expect(screen.getByTestId("chat-surface").style.getPropertyValue("--thread-chosen")).toBe(`${THREAD_MIN}px`);
+    // A restart reads it back.
+    await openThread(new MockApi());
+    expect(screen.getByTestId("thread-resizer").getAttribute("aria-valuenow")).toBe(String(THREAD_MIN));
+    fireEvent.doubleClick(screen.getByTestId("thread-resizer"));
+    expect(screen.getByTestId("thread-resizer").getAttribute("aria-valuenow")).toBe(String(THREAD_DEFAULT));
+  });
+
+  it("a stored width out of range is clamped", async () => {
+    localStorage.setItem(THREAD_WIDTH_KEY, "5000");
+    await openThread(new MockApi());
+    expect(screen.getByTestId("thread-resizer").getAttribute("aria-valuenow")).toBe(String(THREAD_MAX));
+  });
+});
+
+describe("scroll to the latest", () => {
+  it("appears scrolled up, counts what arrives, and returns to the end", async () => {
+    const api = new MockApi();
+    mountApp(api);
+    await eventually(() => expect(document.querySelector("article")).toBeTruthy());
+    const log = screen.getByRole("log", { name: "Messages" });
+    // jsdom has no layout: fake a tall list scrolled to the top.
+    Object.defineProperty(log, "scrollHeight", { configurable: true, value: 2000 });
+    Object.defineProperty(log, "clientHeight", { configurable: true, value: 400 });
+    log.scrollTop = 0;
+    fireEvent.scroll(log);
+    const button = await screen.findByRole("button", { name: "Scroll to the latest message" });
+    act(() => void api.say(1, "bot:cos", "one more"));
+    await settle();
+    await eventually(() => expect(screen.getByRole("button", { name: /^1 new message, scroll to the latest/ })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /scroll to the latest/ }));
+    expect(log.scrollTop).toBe(2000);
+    await eventually(() => expect(screen.queryByRole("button", { name: /scroll to the latest/ })).toBeNull());
+    expect(button.isConnected).toBe(false);
+  });
+});
