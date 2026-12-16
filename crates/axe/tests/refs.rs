@@ -397,7 +397,10 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
         (&rv["enabled"], &rv["owner"], &rv["labels"]),
         (&json!(true), &json!("bot:a"), &json!(["docs"]))
     );
-    assert!(rv["next_at"].as_str().is_some_and(|t| t.ends_with('Z')), "{rv}");
+    assert!(
+        rv["next_at"].as_str().is_some_and(|t| t.ends_with('Z')),
+        "{rv}"
+    );
     assert_eq!(rv["url"], format!("{web}/routines/1"));
     let cv = by_ref(&list, &format!("chat:{ca}"));
     assert_eq!(cv["members"], json!(["owner", "bot:a"]));

@@ -90,11 +90,18 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Chatting** opens the chat. With bots but no chat, it opens the chat (one
   bot) or shows a bot picker. Each step reads the server, so quitting midway
   resumes where it stopped.
-- The ref chips under a message (`task:42 ↗`, `doc:… ↗`, `blob:… ↗`) open
-  in your browser: a task, doc or bot opens its portal page; a blob opens
-  a link the server signs for it (valid one hour, the same
-  signature as `axe blob add --link`), so no portal sign-in is needed. A `chat:` chip
-  switches to that chat in Desktop (`desktop/src/main/ipc.ts`).
+- A message's [refs](axe-chat.md#refs) show what they point at, read in one
+  batch from the server (`desktop/src/renderer/components/message-view.tsx`):
+  a ref the text names (`task:42`) becomes an inline chip with its state dot,
+  id and title; the others sit under the text as one or two compact cards,
+  or as chips past two (the first four, then **+N more**). Hover a chip for
+  a moment to see its preview (owner, state, labels, description); a ref the
+  server cannot find shows dashed and does nothing on click.
+- Clicking a ref opens it in your browser: a task, routine, doc, goal, bot
+  or service opens its portal page; a blob opens a link the server signs
+  for it (valid one hour, the same signature as `axe blob add --link`), so
+  no portal sign-in is needed. A `chat:` ref switches to that chat in
+  Desktop (`desktop/src/main/ipc.ts`).
 - Clicking **Open Portal in Browser ↗** from the menu bar (or **Open Portal ↗**
   at the top of **Settings** → **Connection**) opens the portal in your
   browser, the other route to [What to set up next](progressive-setup.md).

@@ -94,7 +94,9 @@ pub fn parse(s: &str) -> Result<Ref> {
     let kind = kind.to_ascii_lowercase();
     let bad = |why: String| anyhow!("ref {s:?}: {why}");
     let id = match kind.as_str() {
-        "task" | "chat" | "routine" => positive(id).ok_or_else(|| bad("want a positive number".into()))?,
+        "task" | "chat" | "routine" => {
+            positive(id).ok_or_else(|| bad("want a positive number".into()))?
+        }
         "goal" => goal_id(id).ok_or_else(|| bad("want a goal id or name".into()))?,
         "doc" => doc_id(id).map_err(|e| bad(format!("{e}")))?,
         "blob" => {

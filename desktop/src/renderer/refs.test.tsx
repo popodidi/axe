@@ -123,11 +123,8 @@ describe("refs in a message", () => {
 
   it("opens a ref: the Portal, a blob by Main's signed link, a chat in the app", async () => {
     const { api, user } = setup("Two refs.", ["task:3674", `blob:${SHA}`]);
-    const d = await eventually(() => {
-      const g = dock(message("Two refs."));
-      expect(g).toBeTruthy();
-      return g!;
-    });
+    await eventually(() => expect(dock(message("Two refs."))).toBeTruthy());
+    const d = dock(message("Two refs."))!;
     await user.click(await within(d).findByRole("button", { name: /^task:3674 / }));
     await user.click(await within(d).findByRole("button", { name: /^blob:/ }));
     // Main turns `blob:` into a freshly signed link (ipc.test.ts); the
