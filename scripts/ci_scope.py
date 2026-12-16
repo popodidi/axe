@@ -7,9 +7,9 @@ $GITHUB_OUTPUT (stdout without it).
 A pull request sets `ui` when `web/`, the shared UI package (`packages/`), the
 root npm workspace (`package.json`, `package-lock.json`) or the
 dashboard-serving Rust code changed (`web.rs`, `tests/embed_ui.rs`). It sets
-`desktop` when `desktop/`, `packages/`, the root npm workspace or the API
-types Desktop reads (`web/lib/api.ts`, generated from the Rust types)
-changed; a change to the rest of `web/` or to Rust alone leaves it off, and a
+`desktop` when `desktop/`, `packages/`, the root npm workspace, the API
+types Desktop reads (`web/lib/api.ts`, generated from the Rust types) or the
+mark its app icon is drawn from (`web/app/icon.svg`) changed; a change to the rest of `web/` or to Rust alone leaves it off, and a
 change to `desktop/` alone leaves `ui` off. Changes to the build or to CI
 (`Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain*`, `.github/`,
 `scripts/ci_*`) set both. Any other event sets both: the release gate
@@ -22,7 +22,7 @@ import sys
 
 UI_RUST = {'crates/axe-server/src/web.rs', 'crates/axe/tests/embed_ui.rs'}
 UI_ROOT = {'package.json', 'package-lock.json'}
-DESKTOP_API = {'web/lib/api.ts'}
+DESKTOP_WEB = {'web/lib/api.ts', 'web/app/icon.svg'}
 
 
 def git(*args):
@@ -44,7 +44,7 @@ def needs_ui(paths):
 def needs_desktop(paths):
     """Whether a pull request changing `paths` needs the desktop job."""
     return any(runs_everything(p) or p.startswith(('desktop/', 'packages/')) or p in UI_ROOT
-               or p in DESKTOP_API for p in paths)
+               or p in DESKTOP_WEB for p in paths)
 
 
 def changed_paths():

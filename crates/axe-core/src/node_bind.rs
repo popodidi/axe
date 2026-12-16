@@ -121,13 +121,14 @@ pub fn of_dispatcher(id: &str) -> String {
     format!("node:{id}")
 }
 
-/// A node as `axe bot set --node` takes it: `default`, a dispatcher id or
-/// `node:<id>`; returns the stored `node:<id>` form.
+/// A node id or `node:<id>`; returns the stored `node:<id>` form. `default`
+/// parses (it is a stored binding) but callers that place work refuse it
+/// ([`parse_placement`]).
 pub fn parse(node: &str) -> Result<String> {
     let node = node.trim();
     let id = node.strip_prefix("node:").unwrap_or(node);
     if id == "none" {
-        bail!("node:none is no node: name default or a node id");
+        bail!("node:none is no node: name a node id from `axe node list`");
     }
     if id.is_empty()
         || id.len() > 100
@@ -135,7 +136,7 @@ pub fn parse(node: &str) -> Result<String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
     {
-        bail!("invalid node {node:?}: want default, a node id or node:<id>");
+        bail!("invalid node {node:?}: want a node id or node:<id>");
     }
     Ok(format!("node:{id}"))
 }

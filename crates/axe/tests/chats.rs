@@ -1200,6 +1200,70 @@ fn two_axe_chat_threads_and_a_telegram_chat_run_at_once() {
     assert!(ks.contains(&k1) && ks.contains(&k2) && ks.contains(&"telegram:42".to_string()));
 }
 
+/// A chat's status follows its bot's run live: a chat socket gets
+/// `context_state_changed` when the owner's message queues a wake, when a
+/// real node's run starts on it and when that run ends, and the chat reads
+/// `queued`, then `working`, then `idle` at each (task 3719).
+#[test]
+fn chat_status_follows_the_run_on_the_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = node_server(dir.path());
+    let out = dir.path().join("out");
+    let outs = out.display().to_string();
+    let env = [("BOTTEST_OUT", outs.as_str()), ("AXE_TEST_BIN", BIN)];
+    let o = srv.dispatcher(&["--once"], &env).wait();
+    assert!(o.status.success(), "{o:?}");
+    let f = dir.path().join("bot.json");
+    std::fs::write(&f, json!({"name":"b","agent":"claude-1"}).to_string()).unwrap();
+    srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
+    let chat = owner_chat(&srv, "b");
+    {
+        let conn = Connection::open(&srv.db).unwrap();
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
+        conn.execute("DELETE FROM bot_wakes", []).unwrap();
+    }
+    let read = || srv.get(&format!("/api/chats/{chat}"))["status"].clone();
+    assert_eq!(read(), "idle");
+    let mut ws = chat_socket(&srv, "").unwrap();
+    catch_up(&mut ws);
+    // The status at the next `context_state_changed` of `b` in the chat.
+    let changed = |ws: &mut Ws| loop {
+        match frame(ws) {
+            Frame::Json(v) if v["type"] == "context_state_changed" => {
+                assert_eq!(
+                    (
+                        v["chat_id"].as_i64(),
+                        v["bot"].as_str(),
+                        v["context"].as_str()
+                    ),
+                    (
+                        Some(chat),
+                        Some("b"),
+                        Some(format!("axe_chat:{chat}").as_str())
+                    ),
+                    "{v}"
+                );
+                return read();
+            }
+            Frame::Json(_) => {}
+            f => panic!("{f:?}"),
+        }
+    };
+    say(&srv, chat, "owner", "hello", None);
+    assert_eq!(changed(&mut ws), "queued");
+    // The burst's 500 ms quiet is over before the node's one pass.
+    std::thread::sleep(Duration::from_millis(700));
+    let node = srv.dispatcher(&["--once"], &env);
+    // The fake run holds until `go`: the chat reads working meanwhile.
+    assert_eq!(changed(&mut ws), "working");
+    wait_for("the run", || files(&out, "started-").len() == 1);
+    assert_eq!(read(), "working");
+    std::fs::write(out.join("go"), "").unwrap();
+    assert_eq!(changed(&mut ws), "idle");
+    let o = node.wait();
+    assert!(o.status.success(), "{o:?}");
+}
+
 // P5: the live WebSocket API and the group and bot-to-bot guards, end to
 // end on a real server.
 

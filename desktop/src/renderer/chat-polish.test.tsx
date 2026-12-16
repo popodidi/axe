@@ -100,6 +100,24 @@ describe("bot status", () => {
     await eventually(() => expect(pill().textContent).toBe("Waiting to start"));
     expect(line().dataset.state).toBe("waiting");
   });
+
+  it("follows a run live on context_state_changed alone (task 3719)", async () => {
+    const api = new MockApi();
+    const chat = api.chats[0];
+    api.chats[0] = { ...chat, status: "queued" };
+    mountApp(api);
+    const line = () => screen.getByTestId("bot-status");
+    await eventually(() => expect(line().textContent).toContain("Waiting to start"));
+    const changed = () => act(() => api.emit({ type: "context_state_changed", chat_id: chat.id, bot: "cos", context: `axe_chat:${chat.id}` }));
+    // The run starts: the server's frame, no reload.
+    api.chats[0] = { ...api.chats[0], status: "working" };
+    changed();
+    await eventually(() => expect(line().textContent).toContain("Working…"));
+    // The run ends.
+    api.chats[0] = { ...api.chats[0], status: "idle" };
+    changed();
+    await eventually(() => expect(line().textContent).toContain("Idle"));
+  });
 });
 
 describe("⌘K activity", () => {
