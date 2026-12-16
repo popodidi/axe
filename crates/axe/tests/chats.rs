@@ -1248,7 +1248,8 @@ fn chat_status_follows_the_run_on_the_socket() {
     let node = srv.dispatcher(&["--once"], &env);
     // The fake run holds until `go`: the chat reads working meanwhile.
     assert_eq!(changed(&mut ws), "working");
-    assert_eq!(files(&out, "started-").len(), 1);
+    wait_for("the run", || files(&out, "started-").len() == 1);
+    assert_eq!(read(), "working");
     std::fs::write(out.join("go"), "").unwrap();
     assert_eq!(changed(&mut ws), "idle");
     let o = node.wait();
