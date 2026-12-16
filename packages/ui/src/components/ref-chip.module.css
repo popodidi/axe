@@ -2,11 +2,16 @@
    preview. Quiet: neutral inset fill, subtle border, status tones only on the
    state dot and state words; no focus ring, a 120ms fill shift on hover. */
 
+/* One line that never leaves its container: the text gives way (ellipsis),
+   the chip never wraps or overflows a bubble. */
 .chip {
   display: inline-flex;
   align-items: center;
   gap: var(--space-compact);
+  min-width: 0;
   max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
   min-height: calc(var(--control-height-compact) - var(--space-2px));
   padding: 0 var(--space-1);
   vertical-align: middle;
@@ -55,6 +60,31 @@
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
   color: var(--text-tertiary);
+}
+
+/* A raw ref alone in a chip: it shrinks, cutting the path's head first and
+   keeping the tail (the file name) as long as it can. */
+.clip {
+  display: inline-flex;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.clipHead,
+.clipTail {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clipHead {
+  flex-shrink: 1000;
+}
+
+.clipTail {
+  flex-shrink: 1;
 }
 
 .title {
@@ -187,6 +217,7 @@
 
 .cards {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-half);
 }
 
@@ -213,6 +244,7 @@
   align-items: center;
   gap: var(--space-cozy);
   width: 100%;
+  min-width: 0;
   padding: var(--space-1) var(--space-snug) var(--space-1) var(--space-1);
   font: inherit;
   text-align: start;

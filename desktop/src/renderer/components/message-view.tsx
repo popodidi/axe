@@ -10,11 +10,15 @@
  * view) and the thread pill. No quote-reply: replying to a message is Reply in thread,
  * which a thread's own messages never offer (one layer only).
  *
- * Every message sits in a solid bubble. Hovered or focused, a small bar
- * floats beside the bubble's top corner (left of one's own, right of
- * others'), never over a neighbour: icon buttons with tooltips for React,
- * Reply in thread and Copy, and an overflow menu for Edit and Delete
- * (Delete asks first).
+ * Every message sits in a solid bubble that leaves at least a small gap
+ * (`--bubble-gap`) on its empty side and stops at a reading width
+ * (`--bubble-max`). A message from the sender of the one before it sits
+ * closer to it (`follows`). Hovered or focused, a small bar floats on the
+ * bubble's top edge, at its right corner, overlapping the bubble so the
+ * pointer never crosses a gap on its way to it: icon buttons with tooltips
+ * for React, Reply in thread (in a thread's root: Show in chat) and Copy,
+ * and an overflow menu for Edit and Delete (Delete asks first). The bar
+ * stays while its menu is open.
  */
 import { ActionMenu, AlertDialog, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
 import { useMemo, useState, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
@@ -229,6 +233,7 @@ const ICONS = {
     </>
   ),
   reply: <path d="M6 4 2.5 7.5 6 11M2.5 7.5H9a4.5 4.5 0 0 1 4.5 4.5v1" />,
+  show: <path d="M8 2.5v8.5M4 7.5 8 11.5l4-4M3 13.5h10" />,
   copy: (
     <>
       <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
@@ -272,11 +277,30 @@ export type MessageViewProps = {
   canThread: boolean;
   /** One's own just-sent message: it rises into place. */
   entering?: boolean;
+  /** The message before it has the same sender: it sits closer. */
+  follows?: boolean;
+  /** Briefly marked: a jump from its thread landed here. */
+  flash?: boolean;
+  /** A thread's root in the thread pane: Show in chat scrolls the main chat to it. */
+  onShowInChat?: () => void;
   onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
   onChat: (id: number) => void;
 };
 
-export function MessageView({ chat, m, me, inThread, readOnly, canThread, entering = false, onOpenThread, onChat }: MessageViewProps) {
+export function MessageView({
+  chat,
+  m,
+  me,
+  inThread,
+  readOnly,
+  canThread,
+  entering = false,
+  follows = false,
+  flash = false,
+  onShowInChat,
+  onOpenThread,
+  onChat,
+}: MessageViewProps) {
   const api = useAxe();
   const f = flagsOf(m);
   const own = m.sender === me;
@@ -374,6 +398,8 @@ export function MessageView({ chat, m, me, inThread, readOnly, canThread, enteri
       className={styles.message}
       data-own={own || undefined}
       data-entering={entering || undefined}
+      data-follows={follows || undefined}
+      data-flash={flash || undefined}
       data-bar={picker || undefined}
       data-message-id={m.id}
       aria-label={`${who(m.sender, me)} ${time(m.at)}`}
@@ -428,6 +454,11 @@ export function MessageView({ chat, m, me, inThread, readOnly, canThread, enteri
               {!readOnly && (
                 <BarButton label="React" onClick={() => setPicker(true)}>
                   <Icon name="react" />
+                </BarButton>
+              )}
+              {onShowInChat && (
+                <BarButton label="Show in chat" onClick={onShowInChat}>
+                  <Icon name="show" />
                 </BarButton>
               )}
               {showThreadAction && (

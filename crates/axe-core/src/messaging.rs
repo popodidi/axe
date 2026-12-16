@@ -957,22 +957,32 @@ pub fn list(conn: &Connection, who: &str, bot: Option<&str>, archived: bool) -> 
     ids.into_iter().map(|id| load(conn, who, id)).collect()
 }
 
-/// Where a [`page`] continues: after the chat with this `updated_at` and id.
+/// Where a [`page`] continues: after the chat with this rank, `updated_at`
+/// and id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cursor {
+    /// The chat is read-only to the reader (not a member): ranked last.
+    pub read_only: bool,
     pub updated_at: String,
     pub id: i64,
 }
 
 impl Cursor {
-    /// The opaque `cursor=` form: `<id>@<updated_at>`.
+    /// The opaque `cursor=` form: `<id>@<updated_at>`, with `@ro` after it
+    /// in the read-only rank.
     pub fn encode(&self) -> String {
-        format!("{}@{}", self.id, self.updated_at)
+        let ro = if self.read_only { "@ro" } else { "" };
+        format!("{}@{}{ro}", self.id, self.updated_at)
     }
 
     pub fn decode(s: &str) -> Option<Cursor> {
         let (id, at) = s.split_once('@')?;
+        let (at, read_only) = match at.strip_suffix("@ro") {
+            Some(at) => (at, true),
+            None => (at, false),
+        };
         Some(Cursor {
+            read_only,
             id: id.parse().ok()?,
             updated_at: at.to_string(),
         })
@@ -990,9 +1000,11 @@ pub struct ChatPage {
 /// The largest page [`page`] serves.
 pub const PAGE_MAX: i64 = 200;
 
-/// A page of [`list`] by last activity (`updated_at`: a message, a rename,
-/// a member or archive change; newest first, ties by id), for a switcher:
-/// at most `limit` chats after `after`, and with `q` only the chats whose
+/// A page of [`list`] for a switcher, ranked: the chats `who` is a member
+/// of (it can write there) first, then the read-only ones (the owner reading
+/// a bot-to-bot chat); within a rank by last activity (`updated_at`: a
+/// message, a rename, a member or archive change; newest first, ties by id).
+/// At most `limit` chats after `after`, and with `q` only the chats whose
 /// title, bot member's name or (a thread's) parent chat's title contains it,
 /// ignoring ASCII case (SQLite `lower`).
 pub fn page(
@@ -1007,22 +1019,27 @@ pub fn page(
     let bot = bot.map(member_principal);
     let q = q.trim().to_lowercase();
     let limit = limit.clamp(1, PAGE_MAX);
-    let rows: Vec<(i64, String)> = conn
+    let rows: Vec<(i64, String, bool)> = conn
         .prepare(
-            "SELECT c.id, c.updated_at FROM chats c
-             WHERE (?1 OR c.archived_at IS NULL)
-               AND (?2='owner' OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
-                    AND m.principal=?2 AND m.left_at IS NULL))
-               AND (?3 IS NULL OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
-                    AND m.principal=?3 AND m.left_at IS NULL))
-               AND (?4='' OR instr(lower(c.title), ?4) > 0
-                    OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
-                      AND m.left_at IS NULL AND m.principal LIKE 'bot:%'
-                      AND instr(lower(substr(m.principal, 5)), ?4) > 0)
-                    OR EXISTS (SELECT 1 FROM chats p WHERE p.id=c.parent_chat_id
-                      AND instr(lower(p.title), ?4) > 0))
-               AND (?5 IS NULL OR c.updated_at < ?5 OR (c.updated_at = ?5 AND c.id < ?6))
-             ORDER BY c.updated_at DESC, c.id DESC LIMIT ?7",
+            "SELECT id, updated_at, ro FROM (
+               SELECT c.id, c.updated_at,
+                 NOT EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
+                   AND m.principal=?2 AND m.left_at IS NULL) AS ro
+               FROM chats c
+               WHERE (?1 OR c.archived_at IS NULL)
+                 AND (?2='owner' OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
+                      AND m.principal=?2 AND m.left_at IS NULL))
+                 AND (?3 IS NULL OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
+                      AND m.principal=?3 AND m.left_at IS NULL))
+                 AND (?4='' OR instr(lower(c.title), ?4) > 0
+                      OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
+                        AND m.left_at IS NULL AND m.principal LIKE 'bot:%'
+                        AND instr(lower(substr(m.principal, 5)), ?4) > 0)
+                      OR EXISTS (SELECT 1 FROM chats p WHERE p.id=c.parent_chat_id
+                        AND instr(lower(p.title), ?4) > 0)))
+             WHERE ?5 IS NULL OR ro > ?7
+               OR (ro = ?7 AND (updated_at < ?5 OR (updated_at = ?5 AND id < ?6)))
+             ORDER BY ro, updated_at DESC, id DESC LIMIT ?8",
         )?
         .query_map(
             params![
@@ -1032,23 +1049,28 @@ pub fn page(
                 q,
                 after.map(|a| &a.updated_at),
                 after.map(|a| a.id),
+                after.is_some_and(|a| a.read_only),
                 limit + 1
             ],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?
         .collect::<rusqlite::Result<_>>()?;
     let more = rows.len() as i64 > limit;
     let rows = &rows[..rows.len().min(limit as usize)];
-    let next = more.then(|| rows.last()).flatten().map(|(id, at)| {
-        Cursor {
-            updated_at: at.clone(),
-            id: *id,
-        }
-        .encode()
-    });
+    let next = more
+        .then(|| rows.last())
+        .flatten()
+        .map(|(id, at, ro)| {
+            Cursor {
+                read_only: *ro,
+                updated_at: at.clone(),
+                id: *id,
+            }
+            .encode()
+        });
     let chats = rows
         .iter()
-        .map(|(id, _)| load(conn, who, *id))
+        .map(|(id, _, _)| load(conn, who, *id))
         .collect::<Result<_>>()?;
     Ok(ChatPage { chats, next })
 }

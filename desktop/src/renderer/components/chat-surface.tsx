@@ -19,14 +19,21 @@
  *
  * A thread lists its root message first, as a normal message in the same
  * scroll (not pinned, no accent), then one "N replies" separator row with a
- * hairline rule, then the replies (the Slack pattern).
+ * hairline rule, then the replies (the Slack pattern). The root's Show in
+ * chat scrolls the main chat to it (loading older history until it is
+ * there) and marks it briefly; narrow, the thread closes first.
+ *
+ * The thread pane opens and closes with the shared side-panel motion
+ * (`@axe-os/ui` SlidePane): wide, the boundary moves; narrow, the pane
+ * slides over the primary chat from the right. Reduced motion: at once.
  */
+import { SlidePane, usePaneMotion } from "@axe-os/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { botsOf, isReadOnly, isThread, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
-import { threadOf, useMessages } from "../chat-data";
+import { loadUntil, threadOf, useMessages } from "../chat-data";
 import { StatusLine } from "./bot-status";
 import { Composer } from "./composer";
 import { MessageView } from "./message-view";
@@ -40,6 +47,11 @@ export function chatTitle(chat: Chat, me: string) {
 
 /** Within this of the end, the list counts as at the end (and follows). */
 const AT_END_PX = 32;
+/** How long a message a jump landed on stays marked (`--flash-duration`). */
+export const FLASH_MS = 1600;
+
+/** A request to scroll the list to message `id` (`n` makes a repeat new). */
+export type Jump = { id: number; n: number };
 
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -59,6 +71,8 @@ function MessageList({
   onChat,
   empty,
   root,
+  jump = null,
+  onShowInChat,
 }: {
   chat: Chat;
   me: string;
@@ -70,8 +84,13 @@ function MessageList({
   empty: ReactNode;
   /** A thread's root message: first in the scroll, before the replies separator. */
   root?: { chat: Chat; m: ChatMessage; readOnly: boolean };
+  /** Scroll to this message (loading older history first) and mark it. */
+  jump?: Jump | null;
+  /** The root's Show in chat. */
+  onShowInChat?: (id: number) => void;
 }) {
   const api = useAxe();
+  const qc = useQueryClient();
   const q = useMessages(chat.id);
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -80,13 +99,18 @@ function MessageList({
   /** Ids already on screen: only messages after the first load are new. */
   const seen = useRef<Set<number> | null>(null);
   const [entering, setEntering] = useState<number | null>(null);
+  /** A jump's message once it is in the list, until it is scrolled to. */
+  const [target, setTarget] = useState<number | null>(null);
+  const [flash, setFlash] = useState<number | null>(null);
   const list = q.data;
   const last = list?.[list.length - 1];
   useLayoutEffect(() => {
     const el = box.current;
     if (!list) return;
     const known = seen.current;
-    const fresh = known ? list.filter((m) => !known.has(m.id)) : [];
+    // New means after the newest shown: older history loaded for a jump is not.
+    const newest = known && known.size ? Math.max(...known) : -Infinity;
+    const fresh = known ? list.filter((m) => !known.has(m.id) && m.id > newest) : [];
     seen.current = new Set(list.map((m) => m.id));
     if (!el) return;
     const mine = fresh.some((m) => m.sender === me);
@@ -104,6 +128,32 @@ function MessageList({
     if (!last || readOnly || last.sender === me) return;
     void api.markRead(chat.id, last.id);
   }, [api, chat.id, last, me, readOnly]);
+  // A jump: older pages may arrive first, and must not pull the list to its end.
+  useEffect(() => {
+    if (!jump) return;
+    let live = true;
+    atEnd.current = false;
+    void loadUntil(api, qc, chat.id, jump.id)
+      .then((found) => live && found && setTarget(jump.id))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [api, qc, chat.id, jump]);
+  useLayoutEffect(() => {
+    if (target === null) return;
+    const el = box.current?.querySelector<HTMLElement>(`[data-message-id="${target}"]`);
+    if (!el) return;
+    setTarget(null);
+    el.scrollIntoView?.({ block: "center", behavior: reduced() ? "auto" : "smooth" });
+    setAway(true);
+    setFlash(target);
+  }, [target, list]);
+  useEffect(() => {
+    if (flash === null) return;
+    const t = setTimeout(() => setFlash(null), FLASH_MS);
+    return () => clearTimeout(t);
+  }, [flash]);
   let content: ReactNode;
   if (q.isPending) content = <p className={styles.note}>Loading…</p>;
   else if (q.isError)
@@ -117,7 +167,7 @@ function MessageList({
     );
   else if (!list?.length) content = <p className={styles.note}>{empty}</p>;
   else
-    content = list.map((m) => (
+    content = list.map((m, i) => (
       <MessageView
         key={m.id}
         chat={chat}
@@ -127,6 +177,8 @@ function MessageList({
         readOnly={readOnly}
         canThread={canThread}
         entering={m.id === entering}
+        follows={i > 0 && list[i - 1].sender === m.sender}
+        flash={m.id === flash}
         onOpenThread={onOpenThread}
         onChat={onChat}
       />
@@ -154,6 +206,7 @@ function MessageList({
               inThread
               readOnly={root.readOnly}
               canThread={false}
+              onShowInChat={onShowInChat && (() => onShowInChat(root.m.id))}
               onOpenThread={() => {}}
               onChat={onChat}
             />
@@ -306,8 +359,27 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
   const readOnly = isReadOnly(chat, me);
   const canThread = capabilities.includes(CAP.threads) && !isThread(chat);
   const title = chatTitle(chat, me);
-  const root = useMessages(thread ? chat.id : null).data?.find((m) => m.id === thread?.root_message_id);
-  const threadReadOnly = thread ? isReadOnly(thread, me) : false;
+  // A closing pane keeps showing its thread until its motion ends.
+  const motion = usePaneMotion(thread ? String(thread.id) : null, true, String(chat.id));
+  const [kept, setKept] = useState(thread);
+  if (thread && thread !== kept) setKept(thread);
+  const shown = thread ?? (motion.shown && kept?.parent_chat_id === chat.id ? kept : null);
+  const parent = useMessages(shown ? chat.id : null);
+  const root = parent.data?.find((m) => m.id === shown?.root_message_id);
+  const rootId = shown?.root_message_id ?? null;
+  const rootMissing = !!parent.data && rootId !== null && !root;
+  // A root older than the latest page: load history until it is there.
+  useEffect(() => {
+    if (rootMissing && rootId !== null) void loadUntil(api, qc, chat.id, rootId).catch(() => {});
+  }, [api, qc, chat.id, rootId, rootMissing]);
+  const [jump, setJump] = useState<Jump | null>(null);
+  const showInChat = (id: number) => {
+    // Narrow, the thread covers the chat: back to it first.
+    const resizer = surface.current?.querySelector<HTMLElement>('[data-testid="thread-resizer"]');
+    if (resizer && getComputedStyle(resizer).display === "none") onCloseThread();
+    setJump((j) => ({ id, n: (j?.n ?? 0) + 1 }));
+  };
+  const threadReadOnly = shown ? isReadOnly(shown, me) : false;
   const [threadWidth, setThreadWidth] = useState(storedWidth);
   const surface = useRef<HTMLElement>(null);
   // The chosen width as a custom property; CSS clamps it to the card.
@@ -332,6 +404,7 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
     <section
       className={styles.surface}
       data-thread={thread ? "open" : "closed"}
+      data-moving={motion.phase || undefined}
       data-testid="chat-surface"
       ref={surface}
     >
@@ -360,6 +433,7 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
           onOpenThread={(m, o) => void openThread(m, o)}
           onChat={onChat}
           empty={readOnly ? "No messages yet" : `Start a conversation with ${title}`}
+          jump={jump}
         />
         <div className={styles.dock} data-variant="primary">
           {!readOnly && <StatusLine chat={chat} bot={title} />}
@@ -367,8 +441,15 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
         </div>
       </div>
       {thread && <ThreadResizer width={threadWidth} onWidth={resize} />}
-      {thread && (
-        <div className={styles.thread} data-pane="thread" role="region" aria-label="Thread">
+      {shown && (
+        <SlidePane
+          phase={motion.phase}
+          className={styles.thread}
+          innerClassName={styles.threadInner}
+          data-pane="thread"
+          role="region"
+          aria-label="Thread"
+        >
           <header className={styles.header}>
             <div className={styles.headerLeft}>
               <button type="button" className={styles.back} onClick={onCloseThread} aria-label={`Back to ${title}`}>
@@ -381,7 +462,7 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
             </button>
           </header>
           <MessageList
-            chat={thread}
+            chat={shown}
             me={me}
             inThread
             readOnly={threadReadOnly}
@@ -390,12 +471,13 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
             onChat={onChat}
             empty="No replies yet"
             root={root && { chat, m: root, readOnly }}
+            onShowInChat={showInChat}
           />
           <div className={styles.dock} data-variant="thread">
-            {!threadReadOnly && <StatusLine chat={thread} bot={title} />}
-            {threadReadOnly ? <ReadOnlyFooter chat={thread} /> : <Composer chatId={thread.id} variant="thread" placeholder="Reply in thread…" />}
+            {!threadReadOnly && <StatusLine chat={shown} bot={title} />}
+            {threadReadOnly ? <ReadOnlyFooter chat={shown} /> : <Composer chatId={shown.id} variant="thread" placeholder="Reply in thread…" />}
           </div>
-        </div>
+        </SlidePane>
       )}
     </section>
   );

@@ -1,14 +1,18 @@
 /**
- * The global ⌘K hot search: bots' primary chats, threads and read-only
- * bot-to-bot chats in one list by last activity (newest first), then bots
- * with no chat yet (picking one opens it). The list is the server's
+ * The global ⌘K hot search: one list ranked by a sort key, writable first
+ * (bots' primary chats, threads, bots with no chat yet: picking one opens
+ * it), read-only bot-to-bot chats after; last activity (newest first)
+ * orders within a rank. No sections: the rank is only a key, so other kinds
+ * of item can join the list later. The list is the server's
  * (`GET /api/chats?q=&cursor=&limit=`): the first page on open, the next
  * as the list nears its end, and a new search ~200 ms after typing stops
  * (a reply to an older query is dropped). ↑/↓ and Enter jump, Esc closes
  * (the HUD's layer stack). Focus returns to where it was. Each row is one
  * line (label and hint end in an ellipsis) and shows the bot's activity
  * there: the working glyph while it runs, unread messages and the time of
- * the last activity (the chat's `updated_at`).
+ * the last activity (the chat's `updated_at`). The search row keeps one
+ * height whether empty or typed in, and the panel is as tall as what it
+ * lists (up to its cap), easing to a new height when the list changes.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { botsOf, isReadOnly, isThread, type BotSummary, type Chat, type ChatPage, type ChatQuery } from "../../shared/api-types";
@@ -26,6 +30,8 @@ export type CmdkItem = {
   chat: number;
   thread: number | null;
   bot: string | null;
+  /** The sort key: 0 writable (yours), 1 read-only (bot-to-bot). */
+  rank: number;
   /** The bot's activity here, unread messages, the last activity. */
   state: BotState;
   unread: number;
@@ -54,26 +60,29 @@ export function ago(at: string | null, now = Date.now()): string {
 
 const activity = (c: Chat) => ({ state: botState(c.status), unread: c.unread, at: c.updated_at });
 
-/** `chats` in the server's order (last activity first), then `fresh`: bots
- * without a primary chat (`unchatted`). A thread's members are its parent
- * chat's, so its hint names the parent's bot. */
+/** Writable items first, read-only ones after, each rank in the order
+ * given: `chats` in the server's order (it ranks the same way, then last
+ * activity), then `fresh`, bots without a primary chat (`unchatted`), last
+ * among the writable. A thread's members are its parent chat's, so its hint
+ * names the parent's bot. */
 export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = []): CmdkItem[] {
   const out: CmdkItem[] = [];
   for (const c of chats) {
     if (c.archived_at) continue;
     if (isThread(c)) {
       if (!c.parent_chat_id) continue;
-      out.push({ id: `t${c.id}`, label: c.title || `Thread ${c.id}`, hint: `Thread · ${chatTitle(c, me)}`, chat: c.parent_chat_id, thread: c.id, bot: null, ...activity(c) });
+      out.push({ id: `t${c.id}`, label: c.title || `Thread ${c.id}`, hint: `Thread · ${chatTitle(c, me)}`, chat: c.parent_chat_id, thread: c.id, bot: null, rank: isReadOnly(c, me) ? 1 : 0, ...activity(c) });
     } else if (isReadOnly(c, me)) {
       if (botsOf(c).length < 2) continue;
-      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: "Read-only", chat: c.id, thread: null, bot: null, ...activity(c), unread: 0 });
+      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: "Read-only", chat: c.id, thread: null, bot: null, rank: 1, ...activity(c), unread: 0 });
     } else if (c.kind === "direct") {
-      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: "Bot", chat: c.id, thread: null, bot: null, ...activity(c) });
+      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: "Bot", chat: c.id, thread: null, bot: null, rank: 0, ...activity(c) });
     }
   }
   for (const b of fresh)
-    out.push({ id: `b${b.name}`, label: b.name, hint: "Start a chat", chat: 0, thread: null, bot: b.name, state: b.live_run !== null ? "working" : "idle", unread: 0, at: null });
-  return out;
+    out.push({ id: `b${b.name}`, label: b.name, hint: "Start a chat", chat: 0, thread: null, bot: b.name, rank: 0, state: b.live_run !== null ? "working" : "idle", unread: 0, at: null });
+  // Stable: each rank keeps the order above.
+  return out.sort((a, b) => a.rank - b.rank);
 }
 
 type Pages = {
@@ -138,11 +147,38 @@ export function useChatPages(query: string) {
   return { ...s, more };
 }
 
+/** The panel follows its content's height: set it in px (so it can ease),
+ * from the content's natural height, on every change. The first height is
+ * set at once. */
+function useFitHeight() {
+  const panel = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const p = panel.current;
+    const c = content.current;
+    if (!p || !c) return;
+    // The panel's own border on top (its height is border-box).
+    const fit = () => p.style.setProperty("--cmdk-height", `${c.offsetHeight + p.offsetHeight - p.clientHeight}px`);
+    fit();
+    // Ease only after the first height is on screen.
+    const frame = requestAnimationFrame(() => p.setAttribute("data-fit", ""));
+    if (typeof ResizeObserver !== "function") return () => cancelAnimationFrame(frame);
+    const ro = new ResizeObserver(fit);
+    ro.observe(c);
+    return () => {
+      cancelAnimationFrame(frame);
+      ro.disconnect();
+    };
+  }, []);
+  return { panel, content };
+}
+
 export function Cmdk({ me, fresh = [], onPick }: { me: string; fresh?: BotSummary[]; onPick: (i: CmdkItem) => void }) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const { panel, content } = useFitHeight();
   const pages = useChatPages(q);
   const done = pages.loaded && pages.next === null && pages.error === null;
   const shown = useMemo(() => {
@@ -174,72 +210,74 @@ export function Cmdk({ me, fresh = [], onPick }: { me: string; fresh?: BotSummar
   const pick = (i: CmdkItem | undefined) => i && onPick(i);
   return (
     <div className={styles.scrim} data-axe-layer="" data-hud-layer="" data-testid="cmdk">
-      <div className={styles.modal} role="dialog" aria-modal="true" aria-label="Go to chat">
-        <input
-          ref={input}
-          className={styles.input}
-          role="combobox"
-          aria-expanded="true"
-          aria-controls="cmdk-list"
-          aria-activedescendant={active ? `cmdk-${active.id}` : undefined}
-          placeholder="Search bots, threads and chats…"
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-            setSel(0);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              setSel((s) => Math.min(s + 1, shown.length - 1));
-              if (sel + 1 >= shown.length - NEAR_END_ROWS) more();
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              setSel((s) => Math.max(s - 1, 0));
-            } else if (e.key === "Enter") {
-              e.preventDefault();
-              pick(active);
-            }
-          }}
-        />
-        <ul id="cmdk-list" ref={list} role="listbox" className={styles.list} aria-label="Results" aria-busy={!pages.loaded} onScroll={nearEnd}>
-          {pages.loaded && pages.error === null && shown.length === 0 && <li className={styles.empty}>No matches</li>}
-          {shown.map((i, n) => (
-            <li
-              key={i.id}
-              id={`cmdk-${i.id}`}
-              role="option"
-              aria-selected={n === sel}
-              className={styles.item}
-              title={`${i.label} · ${i.hint}`}
-              onMouseEnter={() => setSel(n)}
-              onClick={() => pick(i)}
-            >
-              <span className={styles.label}>{i.label}</span>
-              <span className={styles.side}>
-                {i.state === "working" && (
-                  <span className={styles.working} aria-label="Working">
-                    <WorkingGlyph />
+      <div ref={panel} className={styles.modal} role="dialog" aria-modal="true" aria-label="Go to chat" data-testid="cmdk-panel">
+        <div ref={content} className={styles.content}>
+          <input
+            ref={input}
+            className={styles.input}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="cmdk-list"
+            aria-activedescendant={active ? `cmdk-${active.id}` : undefined}
+            placeholder="Search bots, threads and chats…"
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setSel(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSel((s) => Math.min(s + 1, shown.length - 1));
+                if (sel + 1 >= shown.length - NEAR_END_ROWS) more();
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setSel((s) => Math.max(s - 1, 0));
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                pick(active);
+              }
+            }}
+          />
+          <ul id="cmdk-list" ref={list} role="listbox" className={styles.list} aria-label="Results" aria-busy={!pages.loaded} onScroll={nearEnd}>
+            {pages.loaded && pages.error === null && shown.length === 0 && <li className={styles.empty}>No matches</li>}
+            {shown.map((i, n) => (
+              <li
+                key={i.id}
+                id={`cmdk-${i.id}`}
+                role="option"
+                aria-selected={n === sel}
+                className={styles.item}
+                title={`${i.label} · ${i.hint}`}
+                onMouseEnter={() => setSel(n)}
+                onClick={() => pick(i)}
+              >
+                <span className={styles.label}>{i.label}</span>
+                <span className={styles.side}>
+                  {i.state === "working" && (
+                    <span className={styles.working} aria-label="Working">
+                      <WorkingGlyph />
+                    </span>
+                  )}
+                  {i.unread > 0 && (
+                    <span className={styles.unread} aria-label={`${i.unread} unread`}>
+                      {i.unread}
+                    </span>
+                  )}
+                  <span className={styles.hint} data-hint="">
+                    {i.hint}
                   </span>
-                )}
-                {i.unread > 0 && (
-                  <span className={styles.unread} aria-label={`${i.unread} unread`}>
-                    {i.unread}
-                  </span>
-                )}
-                <span className={styles.hint} data-hint="">
-                  {i.hint}
+                  {ago(i.at) && (
+                    <time className={styles.ago} dateTime={i.at ?? undefined}>
+                      {ago(i.at)}
+                    </time>
+                  )}
                 </span>
-                {ago(i.at) && (
-                  <time className={styles.ago} dateTime={i.at ?? undefined}>
-                    {ago(i.at)}
-                  </time>
-                )}
-              </span>
-            </li>
-          ))}
-          {pages.error !== null && <li className={styles.empty}>Could not load chats: {pages.error}</li>}
-        </ul>
+              </li>
+            ))}
+            {pages.error !== null && <li className={styles.empty}>Could not load chats: {pages.error}</li>}
+          </ul>
+        </div>
       </div>
     </div>
   );

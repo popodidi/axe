@@ -96,13 +96,39 @@ export function useRuntimes(enabled: boolean, pollMs = ONBOARDING_POLL_MS) {
   return useQuery({ queryKey: keys.runtimes, queryFn: () => unwrap(api.getRuntimes()), enabled, refetchInterval: enabled ? pollMs : false });
 }
 
+/** Messages per page: the latest on open, then older history. */
+export const HISTORY_PAGE = 100;
+
 export function useMessages(chat: number | null) {
   const api = useAxe();
   return useQuery({
     queryKey: keys.messages(chat ?? 0),
-    queryFn: () => unwrap(api.listMessages(chat!, { limit: 100 })),
+    queryFn: () => unwrap(api.listMessages(chat!, { limit: HISTORY_PAGE })),
     enabled: chat !== null,
   });
+}
+
+/**
+ * Loads chat `chat`'s older history page by page (before the oldest
+ * message shown) until message `id` is in its list or the history ends;
+ * whether it is there now. Each page lands in the list as it arrives.
+ */
+export async function loadUntil(api: AxeApi, qc: QueryClient, chat: number, id: number): Promise<boolean> {
+  const has = () => qc.getQueryData<ChatMessage[]>(keys.messages(chat))?.some((m) => m.id === id) ?? false;
+  for (;;) {
+    if (has()) return true;
+    const list = qc.getQueryData<ChatMessage[]>(keys.messages(chat));
+    if (!list) return false;
+    const before = list[0]?.id;
+    if (before === undefined || before < id) return false;
+    const older = await unwrap(api.listMessages(chat, { before, limit: HISTORY_PAGE }));
+    if (!older.length) return false;
+    qc.setQueryData<ChatMessage[]>(keys.messages(chat), (cur) => {
+      if (!cur) return cur;
+      const seen = new Set(cur.map((m) => m.id));
+      return [...older.filter((m) => !seen.has(m.id)), ...cur].sort((a, b) => a.id - b.id);
+    });
+  }
 }
 
 /** How long a resolved ref is shown before a chip that mounts reads it again. */

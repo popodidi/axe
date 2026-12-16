@@ -1,4 +1,4 @@
-@value bp-wide from "@axe-os/ui/styles/breakpoints.module.css";
+@value bp-wide from "../styles/breakpoints.module.css";
 
 /* The one side-panel motion (slide-pane.tsx). The panel's own class sizes
    it; these rules only move it, and only while data-phase is set (never

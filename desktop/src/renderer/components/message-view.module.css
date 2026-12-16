@@ -5,7 +5,9 @@
   align-self: flex-start;
   gap: var(--space-4px);
   min-width: 0;
-  max-width: calc(100% - var(--action-room));
+  /* Narrow panes: all but a small gap on the empty side; wide ones: a
+     reading width. */
+  max-width: min(calc(100% - var(--bubble-gap)), var(--bubble-max));
   padding: var(--space-1) var(--space-12px);
   border-radius: var(--message-radius);
   background: var(--bubble-bot);
@@ -13,6 +15,22 @@
 .message[data-own] {
   align-self: flex-end;
   background: var(--bubble-own);
+}
+/* The same sender again: closer to the message before (the column's gap
+   separates sender changes). */
+.message[data-follows] {
+  margin-top: calc(var(--follow-gap) - var(--message-gap));
+}
+/* A jump from a thread landed here: the bubble glows once. */
+.message[data-flash] {
+  animation: flash var(--flash-duration) var(--ease-standard);
+}
+@keyframes flash {
+  from,
+  40% {
+    background: var(--surface-selected);
+    box-shadow: 0 0 0 var(--space-2px) var(--border-control-color);
+  }
 }
 /* One's own send rises from the composer into place. */
 .message[data-entering] {
@@ -27,6 +45,12 @@
 @media (prefers-reduced-motion: reduce) {
   .message[data-entering] {
     animation: none;
+  }
+  /* No glow that moves: a steady mark for the same time (chat-surface.tsx
+     clears it). */
+  .message[data-flash] {
+    animation: none;
+    box-shadow: 0 0 0 var(--space-2px) var(--border-control-color);
   }
 }
 .meta {
@@ -205,10 +229,13 @@
 .threadPill:hover {
   color: var(--text-primary);
 }
+/* On the bubble's top edge at its right corner: the bar's lower edge
+   overlaps the bubble's top padding, so moving from the bubble onto the bar
+   never leaves the message (no gap drops the hover). */
 .actions {
   position: absolute;
-  top: 0;
-  left: calc(100% + var(--space-4px));
+  right: var(--space-1);
+  bottom: calc(100% - var(--space-1));
   display: flex;
   align-items: center;
   gap: var(--space-2px);
@@ -223,15 +250,18 @@
   pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-standard);
 }
-/* Beside the bubble's top corner: left of one's own, right of others'. */
-.message[data-own] .actions {
-  right: calc(100% + var(--space-4px));
-  left: auto;
+/* The first message has no room above it in the scroll: the bar sits just
+   inside the bubble's corner instead. */
+.message:first-child .actions {
+  top: var(--space-4px);
+  bottom: auto;
 }
-/* Shown on hover and to the keyboard (focusable while faded out). */
+/* Shown on hover and to the keyboard (focusable while faded out), and
+   while its reaction picker or overflow menu is open. */
 .message:hover .actions,
 .message:focus-within .actions,
-.message[data-bar] .actions {
+.message[data-bar] .actions,
+.actions:has([aria-expanded="true"]) {
   opacity: 1;
   pointer-events: auto;
 }

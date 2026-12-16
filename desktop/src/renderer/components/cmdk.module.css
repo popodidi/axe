@@ -3,23 +3,34 @@
   inset: 0;
   z-index: var(--z-dialog);
   display: flex;
+  align-items: flex-start;
   justify-content: center;
   padding-top: var(--cmdk-top);
   background: var(--scrim);
   pointer-events: auto;
 }
+/* As tall as its content (useFitHeight sets --cmdk-height), easing to a new
+   height when the list grows or shrinks; never a fixed tall box. */
 .modal {
-  display: flex;
-  flex-direction: column;
   width: min(var(--cmdk-width), calc(100vw - 2 * var(--hud-edge)));
-  max-height: calc(var(--cmdk-list-height) + var(--space-6));
+  height: var(--cmdk-height, auto);
   border: var(--border-subtle);
   border-radius: var(--cmdk-radius);
   background: var(--surface-overlay);
   box-shadow: var(--shadow-hud);
   overflow: hidden;
 }
+.modal[data-fit] {
+  transition: height var(--transition-disclosure);
+}
+.content {
+  display: flex;
+  flex-direction: column;
+}
+/* One height, empty or typed in: fixed box and line, never shrunk by the
+   list. */
 .input {
+  flex: none;
   height: var(--space-6);
   padding: 0 var(--space-2);
   border: 0;
@@ -28,8 +39,10 @@
   color: var(--text-primary);
   font: inherit;
   font-size: var(--text-h3);
+  line-height: var(--lh-h3);
 }
 .list {
+  max-height: var(--cmdk-list-height);
   overflow-y: auto;
   padding: var(--space-6px);
   list-style: none;

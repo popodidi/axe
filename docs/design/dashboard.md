@@ -63,8 +63,9 @@ has its own path, and the item's path segment (`/tasks/12`, `/routines/9`,
 `/services/<name>`, `/tunnels/<id>`, `/bots/<name>`, `/goals/<name>`) or, in the Store, its
 `blob`/`doc` parameter is its deep link (`web/lib/route.ts`); `j`/`k` move between rows, Enter opens, Escape closes the
 topmost pane, and a task opened from an item stacks to its right. The shared
-pieces are `web/components/dashboard/side-pane.tsx` and `slide-pane.tsx` (the
-slide-in every side panel uses).
+pieces are `web/components/dashboard/side-pane.tsx` and `@axe-os/ui`'s
+`packages/ui/src/components/slide-pane.tsx` (the slide-in every side panel
+uses, Axe Desktop's thread pane too).
 Every side pane, the run page's details rail included, resizes with the
 shared `PaneResizer` (`web/components/dashboard/detail-resizer.tsx`) and keeps
 its width per browser.

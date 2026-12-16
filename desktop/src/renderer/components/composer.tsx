@@ -1,13 +1,13 @@
 /**
  * The composer. Enter sends, Shift+Enter is a newline, the draft is saved
  * per chat as it is typed (Main debounces it to disk) and deleted on send.
- * Files arrive by paste or drag and drop (and the Attach picker in the
- * primary chat). Voice input never sends: the microphone button (or
+ * Files arrive by paste or drag and drop and by the Attach picker. Voice
+ * input never sends: the microphone button (or
  * holding Alt+Space) records, Done (or releasing the keys) transcribes the
  * recording on this Mac and puts the text in the field to edit, and the
  * user sends it as typed text; Cancel or Esc drops it. A recording under a
- * second, or with no sound, is dropped before transcription. The thread
- * variant is buttonless; the keys and drops still work there. A failed send
+ * second, or with no sound, is dropped before transcription. A thread's
+ * composer is this same one (its files go into the thread). A failed send
  * keeps the text and its idempotency key, so a retry never posts twice. An
  * attached image shows a small local preview in its chip (an object URL,
  * released on remove, send and leave); other files show their name.
@@ -338,7 +338,7 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
       )}
       <div className={styles.row} data-voice={voice?.phase}>
         {voice && <VoiceStrip voice={voice} now={now} onCancel={cancelVoice} onDone={() => void stopVoice()} />}
-        {variant === "primary" && !voice && (
+        {!voice && (
           <>
             <button type="button" className={styles.tool} aria-label="Attach files" onClick={() => picker.current?.click()}>
               +
@@ -368,7 +368,7 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
           onKeyDown={onKeyDown}
           onPaste={onPaste}
         />
-        {variant === "primary" && !voice && (
+        {!voice && (
           <>
             <MicButton onClick={() => void startVoice()} />
             <VoiceMenu />

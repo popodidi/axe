@@ -1,6 +1,8 @@
 /**
  * Message text as safe Markdown (GFM): headings, emphasis, lists, quotes,
- * tables, inline code and fenced code with a stable-width Copy. Raw HTML is
+ * tables, inline code and fenced code with a stable-width Copy. A single
+ * newline is a line break, as in any chat (bullets typed one per line stay
+ * on their lines). Raw HTML is
  * never rendered (`skipHtml`), images in text are shown as links, and every
  * link opens through Main's allow-list, never in the app. A `kind:id` word
  * that names one of the message's stored refs (`refs`) renders as an inline
@@ -43,6 +45,22 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 }
 
 type MdNode = { type: string; value?: string; children?: MdNode[]; data?: Record<string, unknown> };
+
+/** A remark plugin: each newline inside a paragraph's text becomes a hard
+ * break (what remark-breaks does); code keeps its own newlines. */
+function remarkBreaks() {
+  const walk = (node: MdNode) => {
+    if (!node.children) return;
+    node.children = node.children.flatMap((c): MdNode[] => {
+      if (c.type !== "text" || !c.value?.includes("\n")) {
+        walk(c);
+        return [c];
+      }
+      return c.value.split(/[ \t]*\r?\n/).flatMap((part, i): MdNode[] => [...(i ? [{ type: "break" }] : []), ...(part ? [{ type: "text", value: part }] : [])]);
+    });
+  };
+  return (tree: MdNode) => walk(tree);
+}
 
 /** A remark plugin: text `kind:id` words naming a ref in `known` become
  * `<span data-axe-ref>` nodes; link text and code are left alone. */
@@ -102,7 +120,7 @@ export function Markdown({ text, refs, renderRef }: { text: string; refs?: Reado
       return <span {...rest}>{children}</span>;
     },
   };
-  const plugins = refs?.size && renderRef ? [remarkGfm, remarkRefs(refs)] : [remarkGfm];
+  const plugins = refs?.size && renderRef ? [remarkGfm, remarkBreaks, remarkRefs(refs)] : [remarkGfm, remarkBreaks];
   return (
     <div className={styles.prose}>
       <ReactMarkdown remarkPlugins={plugins} skipHtml components={components}>

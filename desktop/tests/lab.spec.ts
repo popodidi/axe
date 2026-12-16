@@ -43,9 +43,10 @@ test("wide: primary left and thread right, side by side; the switch keeps thread
   await expect
     .poll(async () => Math.abs((await box(page, '[data-pane="primary"]')).y - (await box(page, '[data-pane="thread"]')).y))
     .toBeLessThan(2);
+  // Once the HUD's glide has settled, the thread is at its width.
+  await expect.poll(async () => Math.round((await box(page, '[data-pane="thread"]')).width)).toBe(400);
   const primary = await box(page, '[data-pane="primary"]');
   const thread = await box(page, '[data-pane="thread"]');
-  expect(Math.round(thread.width)).toBe(400);
   expect(primary.x + primary.width).toBeLessThanOrEqual(thread.x + 1);
   await expect(page.getByRole("button", { name: "Close thread" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Back to cos/ })).toBeHidden();
@@ -404,21 +405,20 @@ for (const scheme of ["dark", "light"] as const) {
     expect(anim).not.toBe("none");
     await shot("1-working");
 
-    // The action bar beside a bubble, clear of the neighbours.
+    // The action bar on the bubble's top edge at its right corner (task
+    // 3716): it overlaps only the bubble's top padding, so the pointer never
+    // crosses a gap to reach it, and it stays inside the lane.
     const msgs = page.locator('[data-pane="primary"] article');
     const target = msgs.filter({ hasText: "Looking now" });
     await target.hover();
     const bar = target.getByRole("toolbar", { name: "Message actions" });
     await expect(bar).toHaveCSS("opacity", "1");
-    const b = await bar.boundingBox();
+    const b = (await bar.boundingBox())!;
     const t = (await target.boundingBox())!;
-    expect(b!.x).toBeGreaterThanOrEqual(t.x + t.width);
-    for (const other of await msgs.all()) {
-      if ((await other.textContent())?.includes("Looking now")) continue;
-      const o = (await other.boundingBox())!;
-      const overlap = b!.x < o.x + o.width && o.x < b!.x + b!.width && b!.y < o.y + o.height && o.y < b!.y + b!.height;
-      expect(overlap).toBe(false);
-    }
+    expect(b.y + b.height).toBeGreaterThan(t.y);
+    expect(b.y + b.height).toBeLessThanOrEqual(t.y + 8.5);
+    expect(b.x + b.width).toBeLessThanOrEqual(t.x + t.width);
+    expect(b.x).toBeGreaterThanOrEqual(stream.x);
     await shot("2-action-bar");
     // One's own message: Edit and Delete sit in the overflow menu.
     const own = msgs.filter({ hasText: "Can you check" });

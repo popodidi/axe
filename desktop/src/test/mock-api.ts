@@ -284,17 +284,20 @@ export class MockApi implements AxeApi {
   listChats() {
     return this.reply("listChats", [], () => ({ ok: true as const, value: structuredClone(this.chats) }));
   }
-  /** As the server's page (`messaging::page`): unarchived chats by
+  /** As the server's page (`messaging::page`): unarchived chats, the ones
+   * the principal is a member of first, then read-only ones, each by
    * `updated_at` then id, newest first, whose title, bot member or parent
-   * title contains `q`; `next` is `<id>@<updated_at>` of the page's last. */
+   * title contains `q`; `next` is `<id>@<updated_at>` of the page's last
+   * (`@ro` after it in the read-only rank). */
   pageChats(q: ChatQuery) {
     return this.reply("pageChats", [q], (): Result<ChatPage> => {
       const term = (q.q ?? "").trim().toLowerCase();
       const has = (c: Chat | undefined) =>
         !!c && (c.title.toLowerCase().includes(term) || c.members.some((m) => m.principal.startsWith("bot:") && m.principal.slice(4).toLowerCase().includes(term)));
-      const key = (c: Chat) => `${c.updated_at}#${String(c.id).padStart(12, "0")}`;
-      const [id, at] = q.cursor ? q.cursor.split("@") : [];
-      const after = q.cursor ? `${at}#${id.padStart(12, "0")}` : null;
+      // Descending: a writable chat (1) before a read-only one (0).
+      const key = (c: Chat) => `${this.isMember(c) ? 1 : 0}|${c.updated_at}#${String(c.id).padStart(12, "0")}`;
+      const [id, at, ro] = q.cursor ? q.cursor.split("@") : [];
+      const after = q.cursor ? `${ro ? 0 : 1}|${at}#${id.padStart(12, "0")}` : null;
       const all = this.chats
         .filter((c) => !c.archived_at)
         .filter((c) => !term || has(c) || (c.kind === "thread" && this.chats.find((p) => p.id === c.parent_chat_id)?.title.toLowerCase().includes(term)))
@@ -303,7 +306,8 @@ export class MockApi implements AxeApi {
       const limit = q.limit ?? 50;
       const page = all.slice(0, limit);
       const last = page[page.length - 1];
-      return { ok: true, value: { chats: structuredClone(page), next: all.length > limit && last ? `${last.id}@${last.updated_at}` : null } };
+      const next = all.length > limit && last ? `${last.id}@${last.updated_at}${this.isMember(last) ? "" : "@ro"}` : null;
+      return { ok: true, value: { chats: structuredClone(page), next } };
     });
   }
   /** Idempotent, as the server's: the owner's direct chat with the bot, opened on first use. */
@@ -460,7 +464,10 @@ export class MockApi implements AxeApi {
     return this.reply("listMessages", [chatId, q], () => {
       const list = this.messages.get(chatId);
       if (!list) return { ok: false as const, status: 404, error: `chat ${chatId} not found` };
-      return { ok: true as const, value: structuredClone(list.filter((m) => q.after === undefined || m.id > q.after)) };
+      // As the server's `read`: after `after`, else the newest `limit` (before `before`).
+      const got = list.filter((m) => (q.after === undefined || m.id > q.after) && (q.before === undefined || m.id < q.before));
+      const cut = q.limit === undefined ? got : q.after === undefined ? got.slice(-q.limit) : got.slice(0, q.limit);
+      return { ok: true as const, value: structuredClone(cut) };
     });
   }
   sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string }) {

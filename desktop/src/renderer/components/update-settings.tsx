@@ -69,7 +69,7 @@ export function UpdateSettings({ state, channel }: { state: UpdateState | null; 
         </Row>
       )}
       <Row label="Version">
-        <code className={styles.path}>v{state?.current ?? "?"}</code>
+        <span className={styles.version} data-testid="desktop-version">v{state?.current ?? "?"}</span>
         <Button onClick={() => run(api.checkUpdates())} disabled={off || state?.phase === "checking"}>
           Check Now
         </Button>

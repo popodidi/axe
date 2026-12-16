@@ -53,7 +53,7 @@ describe("⌘K rows", () => {
 });
 
 describe("⌘K order", () => {
-  it("lists bots, threads and bot-to-bot chats by last activity, bots with no chat last", async () => {
+  it("ranks writable items (bots, threads, bots with no chat) above read-only bot-to-bot chats, each by last activity", async () => {
     const api = new MockApi(new Map(), false);
     api.chats = [
       chatOf(1, ["owner", "bot:cos"], { updated_at: at(10) }),
@@ -65,7 +65,8 @@ describe("⌘K order", () => {
     const picked: CmdkItem[] = [];
     mount(api, [botOf("newbie")], (i) => picked.push(i));
     await flush();
-    expect(labels()).toEqual(["ops", "cos ↔ ops", "Deploy plan", "cos", "newbie"]);
+    // cos ↔ ops is the second most recent, but read-only: last.
+    expect(labels()).toEqual(["ops", "Deploy plan", "cos", "newbie", "cos ↔ ops"]);
     expect(api.calls.filter((c) => c.method === "pageChats").map((c) => c.args[0])).toEqual([{ limit: CMDK_PAGE }]);
     // ↑/↓/Enter still move and pick.
     const box = screen.getByRole("combobox");
@@ -73,7 +74,7 @@ describe("⌘K order", () => {
     fireEvent.keyDown(box, { key: "ArrowDown" });
     fireEvent.keyDown(box, { key: "ArrowUp" });
     fireEvent.keyDown(box, { key: "Enter" });
-    expect(picked.map((i) => [i.chat, i.thread])).toEqual([[3, null]]);
+    expect(picked.map((i) => [i.chat, i.thread])).toEqual([[1, 4]]);
     // A post moves its chat to the top on the next open.
     api.messages.set(1, []);
     api.say(1, "bot:cos", "news");

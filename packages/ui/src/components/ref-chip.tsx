@@ -118,6 +118,19 @@ function Lead({ view }: { view: RefView }) {
   return <RefGlyph view={view} />;
 }
 
+/** A long `kind:path/to/file` that may not fit: one line, cut in the middle
+ * of the path so its tail (the file name) stays readable. */
+function Clip({ text }: { text: string }) {
+  const cut = text.lastIndexOf("/") + 1;
+  if (cut <= 0 || cut >= text.length) return <span className={cx(styles.mono, styles.clip)}>{text}</span>;
+  return (
+    <span className={cx(styles.mono, styles.clip)}>
+      <span className={styles.clipHead}>{text.slice(0, cut)}</span>
+      <span className={styles.clipTail}>{text.slice(cut)}</span>
+    </span>
+  );
+}
+
 /** The floating detail card a chip shows on hover or focus. */
 export function RefPreview({ view, openHint }: { view: RefView; openHint?: string }) {
   return (
@@ -166,6 +179,8 @@ export function RefChip({ view, onOpen, openHint, preview = true, className }: O
       data-status={view.status}
       aria-label={refLabel(view)}
       aria-disabled={!clickable || undefined}
+      // No preview card: the full ref shows as the native tooltip.
+      title={preview && view.status === "found" ? undefined : view.ref}
       onClick={(e) => {
         e.stopPropagation();
         if (clickable) onOpen(view.ref);
@@ -174,13 +189,13 @@ export function RefChip({ view, onOpen, openHint, preview = true, className }: O
       <Lead view={view} />
       {view.status === "loading" ? (
         <>
-          <span className={styles.mono}>{view.ref}</span>
+          <Clip text={view.ref} />
           <span className={styles.bar} aria-hidden="true" />
         </>
       ) : (
         <>
           {view.status === "missing" ? (
-            <span className={styles.mono}>{view.ref}</span>
+            <Clip text={view.ref} />
           ) : (
             view.idText && <span className={styles.mono}>{view.idText}</span>
           )}

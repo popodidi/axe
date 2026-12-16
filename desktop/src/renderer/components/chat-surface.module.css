@@ -3,6 +3,7 @@
 .surface {
   container-name: chat-surface;
   container-type: inline-size;
+  position: relative;
   display: flex;
   width: 100%;
   height: 100%;
@@ -18,12 +19,37 @@
 .primary {
   flex: 1;
 }
-/* Narrow: the thread replaces the primary chat in place. */
-.surface[data-thread="open"] .primary {
-  display: none;
+/* Narrow: the thread covers the primary chat in place (which stays mounted,
+   its scroll and draft kept) and slides over it from the right; once
+   settled, the chat under it is hidden from pointer, Tab and screen
+   readers. */
+.surface[data-thread="open"]:not([data-moving]) .primary {
+  visibility: hidden;
 }
 .thread {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: var(--surface-overlay);
+}
+.threadInner {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+/* After SlidePane's own rules (one more class wins): narrow, the pane moves
+   by transform, never by width. */
+.surface .thread[data-phase] {
+  width: auto;
+  min-width: 0;
+  padding-inline: 0;
+  transition: transform var(--transition-layout);
+}
+.surface .thread:is([data-phase="enter"], [data-phase="closing"]) {
+  transform: translateX(100%);
 }
 .header {
   display: flex;
@@ -132,10 +158,12 @@
 .thread .stream {
   padding-inline: var(--space-2);
 }
+/* A sender change is a full gap; the same sender again sits closer
+   (message-view.module.css, data-follows). */
 .column {
   display: flex;
   flex-direction: column;
-  gap: var(--space-12px);
+  gap: var(--message-gap);
 }
 .dock {
   position: relative;
@@ -233,11 +261,27 @@
 
 /* Wide: primary left, the thread right, side by side. */
 @container chat-surface chatWide {
-  .surface[data-thread="open"] .primary {
-    display: flex;
+  .surface[data-thread="open"]:not([data-moving]) .primary {
+    visibility: visible;
   }
+  /* Its width (not flex-basis) so the shared motion can move the boundary. */
   .thread {
-    flex: 0 0 clamp(var(--thread-min), var(--thread-chosen, var(--thread-width)), min(var(--thread-max), calc(100% - var(--primary-min))));
+    position: static;
+    /* A flex item stacks by z-index even when static: under the resizer. */
+    z-index: auto;
+    flex: none;
+    width: clamp(var(--thread-min), var(--thread-chosen, var(--thread-width)), min(var(--thread-max), calc(100% - var(--primary-min))));
+    /* Content keeps the narrowest pane's width while the boundary moves. */
+    --slide-min-width: calc(var(--thread-min) + var(--space-2) * 2);
+  }
+  .surface .thread[data-phase] {
+    overflow: hidden;
+    transform: none;
+    transition: width var(--transition-layout);
+  }
+  .surface .thread:is([data-phase="enter"], [data-phase="closing"]) {
+    width: 0;
+    transform: none;
   }
   .resizer {
     position: relative;

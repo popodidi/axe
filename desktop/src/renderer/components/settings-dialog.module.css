@@ -1,7 +1,13 @@
 @value settingsStack from "../styles/breakpoints.module.css";
 
 /* Settings (option A): a fixed sheet with a grouped rail (Profile, then Axe
-   Desktop) and a pane of Panel cards whose header and footer never scroll. */
+   Desktop) and a pane of Panel cards whose header and footer never scroll.
+
+   One type scale in every section: a row's label is --text-body; what sits
+   on its right (values, status, versions, paths, segmented controls,
+   buttons, inputs) is --text-control; helper and meta text (row hints,
+   group and scope labels, notices, chips) is --text-caption, muted. Status
+   tones change color, never size. */
 .sheet {
   width: min(100%, var(--settings-width));
   height: min(calc(100dvh - var(--space-5)), var(--settings-height));
@@ -46,8 +52,8 @@
   justify-content: space-between;
   gap: var(--space-1);
   padding: 0 var(--space-1) var(--space-4px);
-  font-size: var(--text-label);
-  line-height: var(--lh-label);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
   font-weight: var(--weight-semibold);
   color: var(--text-secondary);
 }
@@ -147,7 +153,8 @@
 .scope {
   overflow: hidden;
   color: var(--text-tertiary);
-  font-size: var(--text-label);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
   line-height: var(--lh-label);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -221,10 +228,14 @@
 }
 .label,
 .switchLabel {
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
   font-weight: var(--weight-medium);
   color: var(--text-primary);
 }
 .value {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -261,10 +272,14 @@
   min-width: 0;
   flex: 1;
   font-family: var(--font-mono);
-  font-size: var(--text-label);
+  font-size: inherit;
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A version is a value like any other: same size, not monospace. */
+.version {
+  font-variant-numeric: tabular-nums;
 }
 .probe {
   margin: 0;
@@ -377,12 +392,13 @@
   border-radius: var(--radius-md);
   background: var(--surface-2);
   color: var(--text-secondary);
-  font-size: var(--text-label);
-  line-height: var(--lh-label);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
 }
 .notice code,
 .mono {
   font-family: var(--font-mono);
+  font-size: inherit;
 }
 .chip {
   padding: 0 var(--space-6px);

@@ -154,7 +154,15 @@ describe("Settings", () => {
 
     api.probe = { status: "connected", host: "axe.example.com", serverVersion: "0.12.0", serverProtocol: 2, capabilities: [CAP.chatWs], missing: [CAP.threads] };
     await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
-    await eventually(() => expect(within(dialog).getByText(/Connected to axe.example.com \(0.12.0\) · not on this server: chat_threads/)).toBeTruthy());
+    // A toast, not text left in the card; the version without doubled parentheses.
+    await eventually(() => expect(screen.getAllByText("Connected to axe.example.com · 0.12.0").length).toBeGreaterThan(0));
+    expect(screen.getAllByText("Not on this server: chat_threads").length).toBeGreaterThan(0);
+    expect(within(dialog).queryByText(/Connected to/)).toBeNull();
+    // A failure is a toast as well.
+    api.probe = { status: "unauthorized", host: "axe.example.com", serverVersion: "", serverProtocol: 2, capabilities: [], missing: [] };
+    await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
+    await eventually(() => expect(screen.getAllByText("The server rejected this API key").length).toBeGreaterThan(0));
+    expect(within(dialog).queryByText("The server rejected this API key")).toBeNull();
     expect(api.calls.find((c) => c.method === "testConnection")?.args).toEqual([undefined, "hlab"]);
 
     // Edits on Connection and Local Node save together.

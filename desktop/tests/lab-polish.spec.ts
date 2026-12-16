@@ -1,0 +1,253 @@
+/**
+ * Chat polish of task 3716 in real Chromium: bubble width at narrow and
+ * wide panes, a long ref chip on one line inside its bubble, the action bar
+ * reached from the bubble without a gap, the thread pane's slide (paused
+ * clock), Show in chat from a thread root past the latest page, and ⌘K's
+ * search row and panel heights. Screenshots go to the test output folder.
+ */
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+const mod = process.platform === "darwin" ? "Meta" : "Control";
+const rect = async (l: Locator) => (await l.boundingBox())!;
+const LONG = "Status: the gallery for the chat polish is up, with every screenshot of the narrow chat, the thread pane and the long pill, and the notes for each item. ".repeat(2);
+const DOC = "doc:team/research/20261216-desktop-chat-polish-and-settings-type-scale-gallery.md";
+const FOUND = "doc:team/research/20261216-desktop-chat-polish-notes.md";
+
+type Lab = { lab: { api: { say: (chat: number, sender: string, text: string, opts?: { refs?: string[] }) => void } } };
+const say = (page: Page, sender: string, text: string, refs: string[] = []) =>
+  page.evaluate(({ sender, text, refs }) => (window as unknown as Lab).lab.api.say(1, sender, text, { refs }), { sender, text, refs });
+const message = (page: Page, text: string) => page.locator('[data-pane="primary"] article').filter({ hasText: text });
+const expand = async (page: Page) => {
+  await page.getByLabel("Message", { exact: true }).focus();
+  await page.keyboard.press(`${mod}+Shift+F`);
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-mode", "expanded");
+  await expect.poll(async () => (await rect(page.getByTestId("chat-surface"))).width).toBeGreaterThanOrEqual(820);
+  await page.waitForTimeout(300);
+};
+
+test("bubbles: a small gap on the empty side when narrow, a reading width when wide; the same in the thread", async ({ page }, info) => {
+  await page.goto("/");
+  await say(page, "bot:cos", LONG);
+  await say(page, "owner", `Mine: ${LONG.replace(/Status: the gallery/g, "the list")}`);
+  const column = page.locator('[data-pane="primary"] [role="log"] > div');
+  const narrow = await rect(column);
+  expect(narrow.width).toBeLessThan(680);
+  for (const [text, own] of [["Status: the gallery", false], ["Mine:", true]] as const) {
+    const b = await rect(message(page, text));
+    // At most --bubble-gap (48px) of the lane stays empty beside it.
+    const gap = own ? b.x - narrow.x : narrow.x + narrow.width - (b.x + b.width);
+    expect(gap).toBeGreaterThanOrEqual(47);
+    expect(gap).toBeLessThanOrEqual(49);
+  }
+  await page.mouse.move(5, 5);
+  await page.screenshot({ path: info.outputPath("1-narrow-chat.png") });
+
+  await expand(page);
+  const wide = await rect(column);
+  expect(wide.width).toBeGreaterThan(780);
+  for (const text of ["Status: the gallery", "Mine:"]) expect(Math.round((await rect(message(page, text))).width)).toBe(680);
+
+  // The thread pane follows the same rule at its own width.
+  await message(page, "Status: the gallery").hover();
+  await message(page, "Status: the gallery").getByRole("button", { name: "Reply in thread" }).click();
+  const pane = page.locator('[data-pane="thread"]');
+  await expect(pane).toBeVisible();
+  await page.getByRole("textbox", { name: "Reply in thread" }).fill("x");
+  await page.waitForTimeout(400);
+  const lane = await rect(pane.locator('[role="log"] > div'));
+  const root = await rect(pane.locator("article").first());
+  expect(lane.x + lane.width - (root.x + root.width)).toBeLessThanOrEqual(49);
+  await page.mouse.move(5, 5);
+  await page.screenshot({ path: info.outputPath("2-thread-pane.png") });
+});
+
+test("a long ref chip stays on one line inside its bubble, cut with an ellipsis, the file name in view", async ({ page }, info) => {
+  await page.goto("/");
+  // A found doc whose title is long, beside the raw (unresolved) path.
+  await page.evaluate(
+    ({ ref }) =>
+      (window as unknown as { lab: { api: { refs: Map<string, unknown> } } }).lab.api.refs.set(ref, {
+        ref,
+        kind: "doc",
+        id: ref.slice(4),
+        found: true,
+        title: "Desktop chat polish, Settings toast and type scale: the screenshot gallery for every item of the task",
+      }),
+    { ref: FOUND },
+  );
+  await say(page, "bot:cos", `Gallery: ${DOC} has every screenshot.`, [DOC]);
+  await say(page, "bot:cos", "The docs, docked below:", [DOC, FOUND, "task:42"]);
+  const one = async (msg: Locator, chip: Locator) => {
+    await expect(chip).toBeVisible();
+    const b = await rect(msg);
+    const c = await rect(chip);
+    expect(c.x).toBeGreaterThanOrEqual(b.x);
+    expect(c.x + c.width).toBeLessThanOrEqual(b.x + b.width + 0.5);
+    expect(c.height).toBeLessThan(32);
+    expect(await chip.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
+  };
+  for (const text of ["Gallery:", "The docs, docked"]) {
+    const msg = message(page, text);
+    const chip = msg.getByRole("button", { name: new RegExp(`^${DOC}`) });
+    await one(msg, chip);
+    await expect(chip).toHaveAttribute("title", DOC);
+    // The path's head gives way first; the file name is cut only once the
+    // head is gone (a dock chip is at most --media-max-width).
+    const cut = await chip.evaluate((el) => {
+      const [head, tail] = [...el.querySelectorAll("span > span")] as HTMLElement[];
+      return {
+        head: head.scrollWidth > head.clientWidth,
+        ellipsis: getComputedStyle(head).textOverflow,
+        tailFirst: tail.scrollWidth <= tail.clientWidth || head.clientWidth === 0,
+      };
+    });
+    expect(cut).toEqual({ head: true, ellipsis: "ellipsis", tailFirst: true });
+  }
+  // The found doc: its long title ends in an ellipsis; a click still opens it.
+  const msg = message(page, "The docs, docked");
+  const found = msg.getByRole("button", { name: new RegExp(`^${FOUND}`) });
+  await one(msg, found);
+  expect(await found.locator("span").filter({ hasText: "Desktop chat polish" }).evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await page.mouse.move(5, 5);
+  await page.screenshot({ path: info.outputPath("3-long-pill.png") });
+  await found.click();
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { lab: { api: { calls: { method: string; args: unknown[] }[] } } }).lab.api.calls.filter((c) => c.method === "openPortal").map((c) => c.args[0])))
+    .toContain(FOUND);
+  expect(await page.locator('[data-pane="primary"] [role="log"]').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test("the action bar stays while the pointer moves from the bubble onto it, and its buttons click", async ({ page }) => {
+  await page.goto("/");
+  await say(page, "bot:cos", "First of two");
+  await say(page, "bot:cos", "Second of two, the one to react to");
+  const msg = message(page, "Second of two");
+  const bar = msg.getByRole("toolbar", { name: "Message actions" });
+  const b = await rect(msg);
+  await page.mouse.move(b.x + 20, b.y + b.height - 6);
+  await expect.poll(() => bar.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+  const react = await rect(bar.getByRole("button", { name: "React" }));
+  // The bar overlaps the bubble's top edge: no gap on the way up to it.
+  const t = await rect(bar);
+  expect(t.y + t.height).toBeGreaterThan(b.y);
+  const to = { x: react.x + react.width / 2, y: react.y + react.height / 2 };
+  const steps = 12;
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.move(b.x + 20 + ((to.x - b.x - 20) * i) / steps, b.y + b.height - 6 + ((to.y - (b.y + b.height - 6)) * i) / steps);
+    expect(await bar.evaluate((el) => getComputedStyle(el).opacity), `step ${i}`).not.toBe("0");
+  }
+  await page.mouse.down();
+  await page.mouse.up();
+  await bar.getByRole("button", { name: "React 👀" }).click();
+  await expect(msg.getByRole("button", { name: /👀/ })).toBeVisible();
+  // The keyboard reaches it too.
+  await message(page, "First of two").getByRole("button", { name: "Copy" }).focus();
+  await expect.poll(() => message(page, "First of two").getByRole("toolbar").evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+});
+
+test("the thread pane slides in and out (paused clock)", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/");
+  await expand(page);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  const hello = page.locator('[data-pane="primary"] article').filter({ hasText: "Hello, I am" });
+  await hello.hover();
+  await hello.getByRole("button", { name: "Reply in thread" }).click();
+  const pane = page.locator('[data-pane="thread"]');
+  await expect(pane).toBeAttached();
+  const width = async () => (await pane.boundingBox())?.width ?? 0;
+  expect(await width()).toBeLessThan(2);
+  await page.clock.runFor(20);
+  await page.clock.runFor(120);
+  const mid = await width();
+  expect(mid).toBeGreaterThan(10);
+  expect(mid).toBeLessThan(390);
+  await page.clock.runFor(300);
+  expect(Math.round(await width())).toBe(400);
+  await expect(pane).not.toHaveAttribute("data-phase");
+
+  await page.getByRole("button", { name: "Close thread" }).click();
+  await expect(pane).toHaveAttribute("data-phase", "closing");
+  await page.clock.runFor(120);
+  const closing = await width();
+  expect(closing).toBeGreaterThan(10);
+  expect(closing).toBeLessThan(390);
+  await page.clock.runFor(300);
+  await expect(pane).toHaveCount(0);
+});
+
+test.describe("reduced motion", () => {
+  test.use({ reducedMotion: "reduce" });
+  test("the thread pane opens and closes at once", async ({ page }) => {
+    await page.goto("/");
+    await expand(page);
+    const hello = page.locator('[data-pane="primary"] article').filter({ hasText: "Hello, I am" });
+    await hello.hover();
+    await hello.getByRole("button", { name: "Reply in thread" }).click();
+    const pane = page.locator('[data-pane="thread"]');
+    await expect(pane).toBeVisible();
+    await expect(pane).not.toHaveAttribute("data-phase");
+    expect(Math.round((await pane.boundingBox())!.width)).toBe(400);
+    await page.getByRole("button", { name: "Close thread" }).click();
+    await expect(pane).toHaveCount(0);
+  });
+});
+
+test("Show in chat: the main chat loads older history to the thread's root, scrolls to it and marks it", async ({ page }, info) => {
+  await page.goto("/?state=history");
+  await page.getByLabel("Message", { exact: true }).focus();
+  await page.keyboard.press(`${mod}+K`);
+  await page.getByRole("option").filter({ hasText: "Thread ·" }).first().click();
+  const pane = page.locator('[data-pane="thread"]');
+  const root = pane.locator("article").first();
+  await expect(root).toContainText("Hello, I am");
+  // Narrow: the thread covers the chat; Show in chat goes back to it.
+  await root.hover();
+  await root.getByRole("button", { name: "Show in chat" }).click();
+  await expect(pane).toHaveCount(0);
+  const target = page.locator('[data-pane="primary"] article').filter({ hasText: "Hello, I am" });
+  await expect(target).toHaveAttribute("data-flash", "true");
+  const log = await rect(page.locator('[data-pane="primary"] [role="log"]'));
+  await expect
+    .poll(async () => {
+      const t = await rect(target);
+      return t.y >= log.y && t.y + t.height <= log.y + log.height;
+    })
+    .toBe(true);
+  await page.mouse.move(5, 5);
+  await page.screenshot({ path: info.outputPath("4-show-in-chat.png") });
+  await expect(target).not.toHaveAttribute("data-flash", "true", { timeout: 3000 });
+});
+
+test("⌘K: the search row keeps its height empty, typed and with no match; the panel fits what it lists", async ({ page }, info) => {
+  await page.goto("/?state=many");
+  await page.getByLabel("Message", { exact: true }).focus();
+  await page.keyboard.press(`${mod}+K`);
+  const input = page.getByRole("combobox");
+  const panel = page.getByTestId("cmdk-panel");
+  await expect(page.getByRole("option")).toHaveCount(50);
+  await page.waitForTimeout(400);
+  const empty = { input: (await rect(input)).height, panel: (await rect(panel)).height };
+  await page.screenshot({ path: info.outputPath("5-cmdk-list.png") });
+  await input.fill("rollback checklist #24");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await page.waitForTimeout(400);
+  const typed = { input: (await rect(input)).height, panel: (await rect(panel)).height };
+  await input.fill("zzzz-nothing");
+  await expect(page.getByText("No matches")).toBeVisible();
+  await page.waitForTimeout(400);
+  const none = { input: (await rect(input)).height, panel: (await rect(panel)).height };
+  await page.screenshot({ path: info.outputPath("6-cmdk-no-match.png") });
+  expect(typed.input).toBe(empty.input);
+  expect(none.input).toBe(empty.input);
+  // Fits its content: one row or the one-line empty state, not the full list's box.
+  expect(typed.panel).toBeLessThan(empty.panel / 2);
+  expect(none.panel).toBeLessThan(empty.panel / 2);
+  const content = await panel.evaluate((el) => (el.firstElementChild as HTMLElement).offsetHeight);
+  expect(Math.abs(none.panel - content - 2)).toBeLessThanOrEqual(1);
+  // Read-only bot-to-bot chats rank below every writable one, across pages.
+  await input.fill("");
+  await expect(page.getByRole("option")).toHaveCount(50);
+  const hints = await page.locator('[role="option"] [data-hint]').allTextContents();
+  expect(hints.includes("Read-only")).toBe(false);
+});

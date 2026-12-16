@@ -32,7 +32,8 @@ type Mode = "local" | "remote";
 export function probeMessage(r: ProbeResult): string {
   switch (r.status) {
     case "connected":
-      return `Connected to ${r.host} (${r.serverVersion})`;
+      // The version already carries its commit in parentheses: `0.12.0 (476a351)`.
+      return r.serverVersion ? `Connected to ${r.host} · ${r.serverVersion}` : `Connected to ${r.host}`;
     case "unauthorized":
       return "The server rejected this API key";
     case "client_too_old":

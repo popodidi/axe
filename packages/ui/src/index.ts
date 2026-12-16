@@ -33,6 +33,7 @@ export {
   type OptimisticEvent,
 } from "./hooks/optimistic";
 export { RefChip, RefCard, RefDock, RefPreview, RefGlyph, refLabel } from "./components/ref-chip";
+export { SlidePane, usePaneMotion, motionMs, type PanePhase } from "./components/slide-pane";
 export {
   refView,
   byteSize,

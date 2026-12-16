@@ -13,9 +13,11 @@ test("⌘K with 240+ chats: one line per row, newest first, the next page on scr
   await page.keyboard.press(`${mod}+K`);
   const options = page.getByRole("option");
   await expect(options).toHaveCount(50);
-  // The seeded chats were active last; then the many, newest first.
-  await expect(options.first()).toContainText("cos ↔ ops");
-  await expect(options.nth(3)).toContainText("hiring-243");
+  // The seeded writable chats were active last; then the many, newest
+  // first; read-only bot-to-bot chats rank after every writable one.
+  await expect(options.first()).toContainText("cos");
+  await expect(options.first()).not.toContainText("↔");
+  await expect(options.nth(2)).toContainText("hiring-243");
   const rows = () =>
     page.$$eval('[role="option"]', (els) =>
       els.map((el) => {

@@ -42,13 +42,13 @@ describe("bots (State d)", () => {
     expect(unchatted(bots, []).map((b) => b.name)).toEqual(["cos", "ops", "tn"]);
   });
 
-  it("puts bots without a chat in ⌘K after every chat, which keep the server's order", () => {
+  it("puts bots without a chat in ⌘K after the writable chats, read-only ones last, each rank in the server's order", () => {
     const chats = [chatOf(2, ["bot:cos", "bot:ops"]), chatOf(1, ["owner", "bot:cos"])];
     const items = cmdkItems(chats, "owner", [botOf("ops")]);
     expect(items.map((i) => [i.label, i.hint, i.bot])).toEqual([
-      ["cos ↔ ops", "Read-only", null],
       ["cos", "Bot", null],
       ["ops", "Start a chat", "ops"],
+      ["cos ↔ ops", "Read-only", null],
     ]);
   });
 });

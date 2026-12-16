@@ -2470,7 +2470,8 @@ fn all_pages(c: &Connection, who: &str, q: &str, archived: bool, limit: i64) -> 
 
 /// The switcher's page (`GET /api/chats?q=&cursor=&limit=`): chats by last
 /// activity (`updated_at`, ties by id: newest first) across direct chats,
-/// threads and bot-to-bot chats; the cursor walks every chat exactly once
+/// threads and bot-to-bot chats, the reader's read-only chats ranked after
+/// its writable ones however recent; the cursor walks every chat exactly once
 /// at any page size; `q` matches a title, a bot member's name or a thread's
 /// parent title, case-insensitively; archived chats and other bots' chats
 /// stay out as in `list`.
@@ -2569,12 +2570,29 @@ fn chat_pages_go_by_last_activity_and_search_titles_and_bots() {
     assert_eq!(all_pages(&c, "owner", "", true, 2).0[0], ccy);
     assert_eq!(all_pages(&c, "bot:a", "", false, 2).0, vec![th.id, ca, ab]);
 
-    // The cursor form.
-    let k = chat::Cursor {
-        updated_at: "2027-01-15T08:00:00Z".into(),
-        id: 7,
-    };
-    assert_eq!(chat::Cursor::decode(&k.encode()), Some(k));
+    // The newest chat is bot-to-bot: the owner (who reads it, not a member)
+    // still gets it after every writable chat, at any page size and in a
+    // search; for its member bot it ranks by activity alone.
+    post(&mut c, "bot:a", ab, "news", (T0 + 80) * 1000);
+    for limit in [1, 2, 3, 50] {
+        assert_eq!(
+            all_pages(&c, "owner", "", false, limit).0,
+            vec![cb, th.id, ca, cdz, ab],
+            "limit {limit}"
+        );
+    }
+    assert_eq!(all_pages(&c, "owner", "b", false, 1).0, vec![cb, ab]);
+    assert_eq!(all_pages(&c, "bot:a", "", false, 1).0, vec![ab, th.id, ca]);
+
+    // The cursor form, in either rank.
+    for read_only in [false, true] {
+        let k = chat::Cursor {
+            read_only,
+            updated_at: "2027-01-15T08:00:00Z".into(),
+            id: 7,
+        };
+        assert_eq!(chat::Cursor::decode(&k.encode()), Some(k));
+    }
     for bad in ["", "7", "x@2027-01-15T08:00:00Z", "@"] {
         assert_eq!(chat::Cursor::decode(bad), None, "{bad:?}");
     }

@@ -1,21 +1,14 @@
 "use client";
 // The one side-panel motion (task 3640): every side panel in the portal (the
 // task, store and cluster detail pane; the Routines, Services, Tunnels, Bots
-// and Goals item panes; the doc comments drawer) opens and closes like the
-// task pane. On open the panel's edge slides in (275ms, --transition-layout)
+// and Goals item panes; the doc comments drawer) and Axe Desktop's thread
+// pane opens and closes like the task pane. On open the panel's edge slides in (275ms, --transition-layout)
 // and its content enters by at most 4px (160ms); on close the content fades
 // and the edge slides back, then the panel unmounts. With reduced motion
 // (and for an inline panel on a phone) there are no phases: the panel opens
 // and closes at once.
-import {
-  createContext,
-  useEffect,
-  useState,
-  type ComponentPropsWithRef,
-  type ReactNode,
-} from "react";
-import { motionMs } from "../../lib/motion";
-import { cx } from "../ui";
+import { useEffect, useState, type ComponentPropsWithRef, type ReactNode } from "react";
+import { cx } from "./cx";
 import styles from "./slide-pane.module.css";
 
 // "enter" mounts the panel closed (zero width, or off-screen for an
@@ -23,19 +16,27 @@ import styles from "./slide-pane.module.css";
 // (no transition, so resizing follows the pointer exactly).
 export type PanePhase = "enter" | "opening" | "closing" | null;
 
-// The phase of the item pane the dashboard shows (Routines, Services,
-// Tunnels, Bots, Goals): ItemPane (side-pane.tsx) reads it, so each view's
-// pane needs no motion prop of its own.
-export const ItemPanePhase = createContext<PanePhase>(null);
+// A duration token in ms. Reduced motion zeroes the tokens, and so every
+// timer derived from them.
+export function motionMs(token: string): number {
+  if (typeof window === "undefined" || typeof matchMedia !== "function") return 0;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return 0;
+  const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+  const n = parseFloat(value);
+  if (!Number.isFinite(n)) return 0;
+  return value.endsWith("ms") ? n : n * 1000;
+}
 
 // Whether `variant` moves here: never with reduced motion (final geometry at
 // once, not even one closed frame); an inline panel only beside the list
 // (bp-wide, the stylesheet's own @value): on phones it replaces the list,
-// so it opens and closes at once rather than linger beside it.
+// so it opens and closes at once rather than linger beside it. An overlay
+// (or a host that draws its own geometry for the phases) moves at every
+// width.
 function moves(variant: "inline" | "overlay") {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined" || typeof matchMedia !== "function") return false;
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
-  return variant === "overlay" || matchMedia(styles["bp-wide"]).matches;
+  return variant === "overlay" || matchMedia(styles["bp-wide"] ?? "(min-width: 761px)").matches;
 }
 
 // The open item (any key, null when closed) and the item shown: a closing

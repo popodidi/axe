@@ -11,6 +11,8 @@
 // titles and bot names, by staggered activity, and bots with no chat: the
 // ⌘K switcher's paging and one-line rows.
 // `?state=forms`: sealed form cards in chat (see below).
+// `?state=history`: cos's greeting has a thread, and 240 newer messages
+// put it far past the latest page (Show in chat loads older history).
 // `?state=multinode`: the multi-node contract's screens: a local profile
 // whose node has no signed-in runtime (the HUD's banner), and a remote
 // profile whose node enrolled as `macbook-pro-2`.
@@ -83,6 +85,15 @@ if (state === "forms") {
   if (want("many")) await api.askForm(1, "bot:cos", many, { purpose: "App Store Connect API" });
   if (want("open")) await api.askForm(1, "bot:cos", fields, { purpose: "Apple signing certificate" });
   if (want("readonly")) await api.askForm(3, "bot:cos", fields.slice(0, 2), { purpose: "Token for ops" });
+}
+if (state === "history") {
+  const hello = api.messages.get(1)![0]!;
+  await api.openThread(1, hello.id);
+  const t = api.chats.find((c) => c.kind === "thread")!;
+  t.title = "Hello, I am cos";
+  api.say(t.id, "owner", "What is task:42 waiting on?");
+  api.say(t.id, "bot:cos", "Review of the chat refs build.");
+  for (let i = 0; i < 240; i++) api.say(1, i % 3 ? "bot:cos" : "owner", `Status note ${i}: the nightly build and its checks.`);
 }
 // A voice-like level, so the recording meter moves as it does on a Mac.
 setInterval(() => (fakeRecorder.level = 0.15 + 0.7 * Math.abs(Math.sin(Date.now() / 170)) * (0.5 + Math.random() / 2)), 50);

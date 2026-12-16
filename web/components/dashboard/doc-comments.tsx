@@ -27,8 +27,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { SlidePane, usePaneMotion, type PanePhase } from "./slide-pane";
-import { AlertDialog, Button, Dialog, Select, Tabs, cx } from "@axe-os/ui";
+import { AlertDialog, Button, Dialog, Select, SlidePane, Tabs, cx, usePaneMotion, type PanePhase } from "@axe-os/ui";
 import {
   COMMENT_TABS,
   addComment,

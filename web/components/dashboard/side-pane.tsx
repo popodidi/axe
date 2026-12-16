@@ -6,7 +6,8 @@
 import { useContext, type ComponentProps, type ReactNode, type Ref } from "react";
 import { Button, EmptyState, Kbd, cx } from "../ui";
 import styles from "./side-pane.module.css";
-import { ItemPanePhase, SlidePane } from "./slide-pane";
+import { SlidePane } from "@axe-os/ui";
+import { ItemPanePhase } from "./item-pane-phase";
 
 export type Tone = "ok" | "warn" | "bad" | "active" | "pending" | "neutral";
 

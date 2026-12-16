@@ -82,6 +82,16 @@ describe("RefChip", () => {
     expect(chip.textContent).toBe("doc:a.md");
   });
 
+  it("splits a long raw path so its tail (the file name) can stay in view, the full ref as the tooltip", () => {
+    const ref = "doc:team/research/20261216-desktop-chat-polish-gallery.md";
+    mount(<RefChip view={refView(ref, undefined)} />);
+    const chip = screen.getByRole("button", { name: ref });
+    expect(chip.getAttribute("title")).toBe(ref);
+    expect(chip.textContent).toBe(ref);
+    const parts = [...chip.querySelectorAll("span > span")].map((s) => s.textContent);
+    expect(parts).toEqual(["doc:team/research/", "20261216-desktop-chat-polish-gallery.md"]);
+  });
+
   it("opens a preview on hover after 400ms, closes on leave and Esc", async () => {
     const { user } = mount(<RefChip view={view("task:3674")} onOpen={() => {}} openHint={() => "Open in Portal ↗"} />);
     const chip = screen.getByRole("button", { name: /^task:3674/ });

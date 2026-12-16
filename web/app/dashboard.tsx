@@ -83,7 +83,8 @@ import { nodePills, taskNode } from "../lib/nodes";
 import { botLabels, visibleBots } from "../lib/bots";
 import { GoalList, GoalPane, useGoals } from "../components/dashboard/goals";
 import { Chips, Facts, PaneHeader } from "../components/dashboard/side-pane";
-import { ItemPanePhase, SlidePane, usePaneMotion } from "../components/dashboard/slide-pane";
+import { SlidePane, usePaneMotion } from "@axe-os/ui";
+import { ItemPanePhase } from "../components/dashboard/item-pane-phase";
 import { goalScope, goalStateFilters } from "../lib/goals";
 import { Dependencies } from "../components/dashboard/dependencies";
 import {

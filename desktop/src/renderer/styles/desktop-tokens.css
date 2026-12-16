@@ -32,8 +32,15 @@
   /* Message bubbles: solid, one step off the card in either theme. */
   --bubble-own: var(--surface-3);
   --bubble-bot: var(--surface-1);
-  /* Room beside a bubble for its floating action bar. */
-  --action-room: 132px;
+  /* A bubble leaves at least this much of the lane empty on its other side,
+     and stops at a reading width. */
+  --bubble-gap: 48px;
+  --bubble-max: 680px;
+  /* Between messages: a sender change, and the same sender again. */
+  --message-gap: 12px;
+  --follow-gap: 4px;
+  /* A message a thread's Show in chat landed on glows this long. */
+  --flash-duration: 1600ms;
   --action-button: 26px;
   --lane-pad: 24px;
   /* The composer dock: messages fade out under it instead of clipping. */

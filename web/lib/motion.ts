@@ -1,16 +1,7 @@
 import { useEffect } from "react";
 // Quiet motion helpers. Durations come from the shared tokens, so reduced
 // motion (which zeroes them) also zeroes every JS timer derived from them.
-export function motionMs(token: string): number {
-  if (typeof window === "undefined") return 0;
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return 0;
-  const value = getComputedStyle(document.documentElement)
-    .getPropertyValue(token)
-    .trim();
-  const n = parseFloat(value);
-  if (!Number.isFinite(n)) return 0;
-  return value.endsWith("ms") ? n : n * 1000;
-}
+export { motionMs } from "@axe-os/ui";
 // A jump the reader asked for (a contents entry) scrolls smoothly; with
 // reduced motion it lands at once. Restored positions (a shared link's
 // hash, Back/Forward) never animate and do not use this.

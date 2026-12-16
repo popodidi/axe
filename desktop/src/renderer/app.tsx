@@ -1,7 +1,7 @@
 /** The whole window: the canvas; over it the First-Run picker until a
  * profile exists, then the profile pill, the floating Chat HUD of the
  * active profile and Settings. */
-import { Dialog } from "@axe-os/ui";
+import { Dialog, ToastProvider } from "@axe-os/ui";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { AxeApi } from "../shared/ipc";
@@ -41,7 +41,9 @@ export function Providers({
     <AxeContext.Provider value={api}>
       <QueryClientProvider client={client}>
         <HudContext.Provider value={store}>
-          <RecorderContext.Provider value={recorder}>{children}</RecorderContext.Provider>
+          <RecorderContext.Provider value={recorder}>
+            <ToastProvider>{children}</ToastProvider>
+          </RecorderContext.Provider>
         </HudContext.Provider>
       </QueryClientProvider>
     </AxeContext.Provider>

@@ -25,9 +25,9 @@
  * URL, key or node setting on the active profile reconnects it (Main runs
  * the switch sequence again).
  */
-import { AlertDialog, Alert, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip } from "@axe-os/ui";
+import { AlertDialog, Alert, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip, useToast } from "@axe-os/ui";
 import { useState } from "react";
-import { shortKey, type PartStatus, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView, type Theme } from "../../shared/profiles";
+import { shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type Theme } from "../../shared/profiles";
 import type { UpdateState } from "../../shared/updates";
 import { unwrap, useAxe } from "../api";
 import { keyStoreText } from "../profiles";
@@ -119,7 +119,7 @@ export function SettingsDialog({
   const [busy, setBusy] = useState(false);
   const [cliBusy, setCliBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
-  const [probe, setProbe] = useState<ProbeResult | null>(null);
+  const toast = useToast();
   /** The profile to delete, fixed when asked (the sheet moves on before the prompt fades). */
   const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string; active: boolean; node?: { name: string; server: string } } | null>(null);
   /** Turning the node off: drained and stopped; also removed on the server when checked. */
@@ -138,7 +138,6 @@ export function SettingsDialog({
     setFormFor(p.id);
     setForm(f);
     if (formFor !== p.id) {
-      setProbe(null);
       setNote(null);
     }
   }
@@ -164,7 +163,6 @@ export function SettingsDialog({
   const reset = (next: ProfileView | undefined) => {
     setForm(next ? formOf(next) : null);
     setFormFor(next?.id);
-    setProbe(null);
     setNote(null);
   };
   const guard = (then: () => void) => (dirty ? setDiscard(() => then) : then());
@@ -201,13 +199,15 @@ export function SettingsDialog({
     });
   const test = async () => {
     setBusy(true);
-    setProbe(null);
     setNote(null);
     try {
       const url = p.server.mode === "remote" && f.url.trim() !== p.server.url ? f.url.trim() : undefined;
-      setProbe(await unwrap(api.testConnection({ profileId: p.id, url, apiKey: f.apiKey || undefined })));
+      // The result is a toast: the card keeps no text of it.
+      const r = await unwrap(api.testConnection({ profileId: p.id, url, apiKey: f.apiKey || undefined }));
+      if (r.status === "connected") toast.success(probeMessage(r), r.missing.length > 0 ? `Not on this server: ${r.missing.join(", ")}` : undefined);
+      else toast.error(probeMessage(r));
     } catch (e) {
-      setNote({ text: e instanceof Error ? e.message : String(e), error: true });
+      toast.error("The connection test failed", e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -264,12 +264,6 @@ export function SettingsDialog({
                 Test Connection
               </Button>
             </Row>
-            {probe && (
-              <p className={styles.probe} data-status={probe.status} role="status">
-                {probeMessage(probe)}
-                {probe.status === "connected" && probe.missing.length > 0 && ` · not on this server: ${probe.missing.join(", ")}`}
-              </p>
-            )}
           </>
         )}
         <Row label="Status">
