@@ -22,6 +22,13 @@ export type Chat = Omit<WireChat, "kind" | "parent_chat_id" | "root_message_id">
   root_message_id?: number | null;
 };
 
+/** One page of `GET /api/chats?q=&cursor=&limit=`: by last activity,
+ * newest first; `next` is the following page's cursor (null on the last). */
+export type ChatPage = { chats: Chat[]; next: string | null };
+export type ChatQuery = { q?: string; cursor?: string; limit?: number };
+/** The largest page the server serves. */
+export const CHAT_PAGE_MAX = 200;
+
 export type ThreadSummary = {
   chat_id: number;
   reply_count: number;

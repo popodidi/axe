@@ -20,6 +20,7 @@ const api: AxeApi = {
   onChatEvent: (cb) => listen<BridgeEvent>(CH.event, cb),
   retry: () => ipcRenderer.invoke(CH.retry),
   listChats: () => ipcRenderer.invoke(CH.listChats),
+  pageChats: (q) => ipcRenderer.invoke(CH.pageChats, q),
   pairChat: (bot) => ipcRenderer.invoke(CH.pairChat, bot),
   listBots: () => ipcRenderer.invoke(CH.listBots),
   createBot: (bot) => ipcRenderer.invoke(CH.createBot, bot),
