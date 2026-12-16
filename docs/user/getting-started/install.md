@@ -49,7 +49,10 @@ platform a release has (`axe-edge-<os>-<arch>.tar.gz`, each with its
 `.sha256`, and Axe Desktop's edge build; `.github/workflows/image.yml`),
 replaced on every `main` push and
 never marked latest: `install.sh` and a default `axe upgrade` install `v*`
-releases only ([Edge channel](#edge-channel) follows it).
+releases only ([Edge channel](#edge-channel) follows it). Its notes open with
+its one version, `<next minor>-edge.<run>.<sha>` (`0.12.0-edge.121.2307b5b`
+after v0.11.0), which is Axe Desktop's; Axe Core's edge binaries show the
+commit in `axe --version`.
 
 These docs describe `main`, and releases can lag it: a release may lack
 commands or flags named here (`axe <command> --help` is authoritative for the
@@ -124,7 +127,7 @@ axe upgrade --channel edge --check
 axe upgrade --channel edge
 ```
 
-Edge builds name their commit (`axe --version`: `axe 0.11.0
+Edge builds name their commit (`axe --version`: `axe 0.12.0
 (9f7d44577c6b)`), and `axe upgrade --check` says the build is of `main`. To go
 back, remove the setting (or set `channel = "stable"`) and run:
 

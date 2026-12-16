@@ -47,7 +47,38 @@
   background: var(--surface-selected);
 }
 .label {
+  min-width: 0;
   font-weight: var(--weight-medium);
+}
+.side {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+}
+.working {
+  display: inline-flex;
+}
+.unread {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--unread-size);
+  height: var(--unread-size);
+  padding: 0 var(--space-4px);
+  border-radius: var(--radius-lg);
+  background: var(--action-bg);
+  color: var(--action-fg);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.ago {
+  min-width: var(--space-3);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 .hint,
 .empty {

@@ -43,16 +43,6 @@
 .pill:hover {
   border: var(--border-control);
 }
-.dot {
-  width: var(--status-dot);
-  height: var(--status-dot);
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--text-secondary);
-}
-.dot[data-status="working"] {
-  background: var(--text-primary);
-}
 .pillBot {
   font-size: var(--text-control);
   font-weight: var(--weight-semibold);
@@ -65,6 +55,18 @@
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.pillStatus {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-6px);
+  color: var(--text-tertiary);
+  font-size: var(--text-label);
+  white-space: nowrap;
+}
+.pillStatus[data-state="working"] {
+  color: var(--text-secondary);
 }
 .unread {
   display: inline-flex;
@@ -142,13 +144,6 @@
 }
 .meta[data-tone="warning"] {
   color: var(--status-warning);
-}
-.ring {
-  width: var(--space-10px);
-  height: var(--space-10px);
-  border: var(--space-2px) solid var(--text-primary);
-  border-right-color: transparent;
-  border-radius: 50%;
 }
 .empty {
   display: flex;

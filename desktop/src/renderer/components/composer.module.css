@@ -1,23 +1,29 @@
 .composer {
   display: flex;
   flex-direction: column;
-  gap: var(--space-6px);
-  padding: var(--space-12px) var(--space-2) var(--space-2);
+  gap: var(--space-1);
+  padding: var(--space-4px) var(--lane-pad) var(--space-2);
+}
+.composer[data-variant="thread"] {
+  padding-inline: var(--space-2);
 }
 .row {
+  /* The Collapsed Pill's shape (hud.module.css .pill), only taller as the
+     text grows: same radius, border, padding and surface; no focus ring. */
   display: flex;
   align-items: center;
   gap: var(--space-6px);
-  padding: var(--space-6px) var(--space-1);
+  min-height: var(--pill-height);
+  padding: var(--space-4px) var(--space-12px) var(--space-4px) var(--space-1);
   border: var(--border-subtle);
-  border-radius: var(--composer-radius);
-  background: var(--surface-1);
+  border-radius: var(--hud-radius);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-composer);
   transition: border-color var(--duration-fast) var(--ease-standard);
 }
+.row:hover,
 .row:focus-within {
   border: var(--border-control);
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
 }
 .input {
   flex: 1;
@@ -57,6 +63,7 @@
 .files {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-6px);
   list-style: none;
 }
@@ -64,12 +71,33 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-6px);
+  max-width: 100%;
   height: var(--control-height-compact);
   padding: 0 var(--space-4px) 0 var(--space-10px);
   border: var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--surface-2);
   font-size: var(--text-label);
+}
+.file[data-kind="image"] {
+  height: calc(var(--attachment-thumb) + var(--space-1));
+  padding-left: var(--space-4px);
+}
+.thumb {
+  width: var(--attachment-thumb);
+  height: var(--attachment-thumb);
+  flex-shrink: 0;
+  border-radius: var(--radius-xs);
+  object-fit: cover;
+  background: var(--surface-3);
+}
+.file[data-status="uploading"] .thumb {
+  opacity: 0.6;
+}
+.fileName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .file[data-status="failed"] {
   color: var(--status-danger);

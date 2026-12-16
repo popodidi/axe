@@ -32,7 +32,7 @@ test("narrow: the thread replaces the primary chat in place", async ({ page }) =
 
 test("wide: primary left and thread right, side by side; the switch keeps thread and draft", async ({ page }) => {
   await openThread(page);
-  await page.getByLabel("Reply in thread").fill("half-written reply");
+  await page.getByRole("textbox", { name: "Reply in thread" }).fill("half-written reply");
   await page.keyboard.press(`${mod}+Shift+F`);
   await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-mode", "expanded");
   await expect(page.locator('[data-pane="primary"]')).toBeVisible();
@@ -49,12 +49,12 @@ test("wide: primary left and thread right, side by side; the switch keeps thread
   expect(primary.x + primary.width).toBeLessThanOrEqual(thread.x + 1);
   await expect(page.getByRole("button", { name: "Close thread" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Back to cos/ })).toBeHidden();
-  await expect(page.getByLabel("Reply in thread")).toHaveValue("half-written reply");
+  await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveValue("half-written reply");
   // No sideways scroll at either size.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.keyboard.press(`${mod}+Shift+F`);
   await expect(page.locator('[data-pane="primary"]')).toBeHidden();
-  await expect(page.getByLabel("Reply in thread")).toHaveValue("half-written reply");
+  await expect(page.getByRole("textbox", { name: "Reply in thread" })).toHaveValue("half-written reply");
 });
 
 test("closing the thread returns focus to what opened it", async ({ page }) => {
@@ -353,3 +353,187 @@ for (const scheme of ["dark", "light"] as const) {
     await shot("5-pairing");
   });
 }
+
+/**
+ * Chat polish (task 3669) in a real browser, Dark and Light: the lane spans
+ * the card, the action bar floats beside a bubble without covering another
+ * message, the working glyph animates (and stands still under reduced
+ * motion), the thread boundary drags exactly with the pointer, and an image
+ * attachment shows its thumbnail. The screenshots are the visual check.
+ */
+type ChatLab = {
+  lab: {
+    api: { chats: { id: number; status: string; unread: number }[]; emit(e: unknown): void; say(chat: number, sender: string, text: string): unknown };
+    hud: { getState(): { collapse(): void; open(): void } };
+  };
+};
+const setStatus = (page: Page, status: string) =>
+  page.evaluate((status) => {
+    const { api } = (window as unknown as ChatLab).lab;
+    api.chats[0].status = status;
+    api.emit({ type: "chat_changed", chat: structuredClone(api.chats[0]) });
+  }, status);
+
+for (const scheme of ["dark", "light"] as const) {
+  test(`chat polish: lane, status, action bar, attachments, switcher (${scheme})`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/");
+    if (scheme === "light") await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await expect(page.locator('[data-pane="primary"] textarea[data-composer="primary"]')).toBeVisible();
+    const shot = (name: string) => page.screenshot({ path: info.outputPath(`${scheme}-polish-${name}.png`) });
+    await page.evaluate(() => {
+      const { api } = (window as unknown as ChatLab).lab;
+      for (const t of ["Can you check the deploy?", "Looking now. The rollout finished; all pods are ready and the smoke check passed."]) api.say(1, t.startsWith("Can") ? "owner" : "bot:cos", t);
+    });
+    await page.keyboard.press(`${mod}+Shift+F`);
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-mode", "expanded");
+    await page.waitForTimeout(400);
+
+    // The lane spans the card: the column is as wide as the stream minus its padding.
+    const stream = await box(page, '[data-pane="primary"] [role="log"]');
+    const column = await box(page, '[data-pane="primary"] [role="log"] > div');
+    expect(stream.width - column.width).toBeLessThanOrEqual(50);
+
+    // Working: the status line above the composer animates the glyph.
+    await setStatus(page, "working");
+    const line = page.getByTestId("bot-status");
+    await expect(line).toHaveAttribute("data-state", "working");
+    const anim = await line.locator("[data-working-glyph] circle").first().evaluate((c) => getComputedStyle(c).animationName);
+    expect(anim).not.toBe("none");
+    await shot("1-working");
+
+    // The action bar beside a bubble, clear of the neighbours.
+    const msgs = page.locator('[data-pane="primary"] article');
+    const target = msgs.filter({ hasText: "Looking now" });
+    await target.hover();
+    const bar = target.getByRole("toolbar", { name: "Message actions" });
+    await expect(bar).toHaveCSS("opacity", "1");
+    const b = await bar.boundingBox();
+    const t = (await target.boundingBox())!;
+    expect(b!.x).toBeGreaterThanOrEqual(t.x + t.width);
+    for (const other of await msgs.all()) {
+      if ((await other.textContent())?.includes("Looking now")) continue;
+      const o = (await other.boundingBox())!;
+      const overlap = b!.x < o.x + o.width && o.x < b!.x + b!.width && b!.y < o.y + o.height && o.y < b!.y + b!.height;
+      expect(overlap).toBe(false);
+    }
+    await shot("2-action-bar");
+    // One's own message: Edit and Delete sit in the overflow menu.
+    const own = msgs.filter({ hasText: "Can you check" });
+    await own.hover();
+    await own.getByRole("button", { name: "More actions" }).click();
+    await expect(page.getByRole("menuitem", { name: "Edit" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Delete…" })).toBeVisible();
+    await shot("2b-overflow");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menuitem", { name: "Edit" })).toHaveCount(0);
+
+    // An image attachment: thumbnail chip with room above the input.
+    const input = page.locator('[data-pane="primary"] textarea[data-composer="primary"]');
+    await input.focus();
+    await page.evaluate(async () => {
+      const c = document.createElement("canvas");
+      c.width = 64;
+      c.height = 48;
+      const g = c.getContext("2d")!;
+      g.fillStyle = "#3a7bd5";
+      g.fillRect(0, 0, 64, 48);
+      g.fillStyle = "#f5c542";
+      g.fillRect(8, 8, 24, 16);
+      const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), "image/png"));
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], "screenshot.png", { type: "image/png" }));
+      dt.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
+      document.querySelector('[data-pane="primary"] textarea')!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    const thumb = page.getByTestId("attachment-thumb");
+    await expect(thumb).toBeVisible();
+    await expect.poll(() => thumb.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(64);
+    // The expanded composer has the Collapsed Pill's shape, and no focus ring.
+    const shape = (sel: string) =>
+      page.locator(sel).evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { radius: cs.borderTopLeftRadius, bg: cs.backgroundColor, border: cs.borderTopWidth, outline: cs.outlineStyle };
+      });
+    const rowShape = await shape('[data-pane="primary"] textarea[data-composer="primary"] >> xpath=..');
+    const pillShape = await shape('[data-testid="hud-pill"]');
+    expect(rowShape.radius).toBe(pillShape.radius);
+    expect(rowShape.bg).toBe(pillShape.bg);
+    expect(rowShape.border).toBe(pillShape.border);
+    expect(rowShape.outline).toBe("none");
+    const chips = await box(page, '[aria-label="Attachments"]');
+    const row = (await input.locator("..").boundingBox())!;
+    expect(row.y - (chips.y + chips.height)).toBeGreaterThanOrEqual(8);
+    await shot("3-attachments");
+
+    // Scrolled up: the return button.
+    await page.locator('[data-pane="primary"] [role="log"]').evaluate((el) => {
+      for (let i = 0; i < 12; i++) el.querySelector("div")!.append(Object.assign(document.createElement("p"), { textContent: "·", style: "height:60px" }));
+      el.scrollTop = 0;
+      el.dispatchEvent(new Event("scroll"));
+    });
+    await page.evaluate(() => (window as unknown as ChatLab).lab.api.say(1, "bot:cos", "Deploy verified."));
+    await expect(page.getByRole("button", { name: /^1 new message/ })).toBeVisible();
+    await shot("4-scroll-to-latest");
+
+    // The switcher shows activity.
+    await page.evaluate(() => {
+      const { api } = (window as unknown as ChatLab).lab;
+      api.chats[1].unread = 2;
+      api.emit({ type: "chat_changed", chat: structuredClone(api.chats[1]) });
+    });
+    await page.keyboard.press(`${mod}+k`);
+    await expect(page.getByTestId("cmdk").locator("[data-working-glyph]")).toHaveCount(1);
+    await shot("5-switcher");
+    await page.keyboard.press("Escape");
+
+    // Collapsed: the pill carries the same status, spinner on the right.
+    await page.evaluate(() => (window as unknown as ChatLab).lab.hud.getState().collapse());
+    const pill = page.getByTestId("pill-status");
+    await expect(pill).toHaveText("Working…");
+    await expect(pill.locator("[data-working-glyph]")).toHaveCount(1);
+    await page.waitForTimeout(400);
+    await shot("6-pill-working");
+    await setStatus(page, "idle");
+    await expect(pill).toHaveText("Idle");
+    await expect(pill.locator("[data-working-glyph]")).toHaveCount(0);
+    await shot("7-pill-idle");
+  });
+}
+
+test("the thread boundary follows the pointer, within its limits, and is kept", async ({ page }, info) => {
+  await openThread(page);
+  await page.keyboard.press(`${mod}+Shift+F`);
+  await expect.poll(async () => (await box(page, '[data-testid="chat-surface"]')).width).toBeGreaterThanOrEqual(820);
+  await page.waitForTimeout(400);
+  const sep = page.getByTestId("thread-resizer");
+  const s = (await sep.boundingBox())!;
+  const before = (await box(page, '[data-pane="thread"]')).width;
+  await page.mouse.move(s.x + s.width / 2, s.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(s.x + s.width / 2 - 120, s.y + 200, { steps: 4 });
+  expect(Math.round((await box(page, '[data-pane="thread"]')).width)).toBe(Math.round(before + 120));
+  await page.mouse.move(s.x - 2000, s.y + 200, { steps: 2 });
+  await page.mouse.up();
+  const wide = (await box(page, '[data-pane="thread"]')).width;
+  const surface = (await box(page, '[data-testid="chat-surface"]')).width;
+  // The primary chat keeps its minimum.
+  expect(surface - wide).toBeGreaterThanOrEqual(359);
+  await page.screenshot({ path: info.outputPath("polish-8-thread-resized.png") });
+  await page.reload();
+  await openThread(page);
+  await expect(page.getByTestId("thread-resizer")).toHaveAttribute("aria-valuenow", await sep.getAttribute("aria-valuenow").then((v) => v!));
+});
+
+test.describe("reduced motion: the working glyph", () => {
+  test.use({ reducedMotion: "reduce" });
+  test("stands still as a trail", async ({ page }) => {
+    await page.goto("/");
+    await setStatus(page, "working");
+    const dots = page.getByTestId("bot-status").locator("[data-working-glyph] circle");
+    await expect(dots.first()).toBeVisible();
+    expect(await dots.first().evaluate((c) => getComputedStyle(c).animationName)).toBe("none");
+    const o = await dots.evaluateAll((cs) => cs.slice(0, 8).map((c) => Number(getComputedStyle(c).opacity)));
+    expect(o[0]).toBeGreaterThan(o[7]);
+  });
+});
