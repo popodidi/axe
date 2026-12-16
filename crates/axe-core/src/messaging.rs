@@ -1386,7 +1386,17 @@ pub fn post_form(
     chain: Chain,
     card: Value,
 ) -> Result<ChatMessage> {
-    post_kind(conn, sink, who, chat, p, now_ms, chain, "text", json!({"form": card}))
+    post_kind(
+        conn,
+        sink,
+        who,
+        chat,
+        p,
+        now_ms,
+        chain,
+        "text",
+        json!({"form": card}),
+    )
 }
 
 /// Sets the state of the form card message `id` of chat `chat` carries

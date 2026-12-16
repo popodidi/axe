@@ -7188,7 +7188,10 @@ fn form_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             }
             let tg = |bot: Option<String>| -> Result<Channel> {
                 let bot = bot.ok_or_else(|| {
-                    HttpError(400, "name the Telegram bot that sends the prompt (bot)".into())
+                    HttpError(
+                        400,
+                        "name the Telegram bot that sends the prompt (bot)".into(),
+                    )
                 })?;
                 form_sender(st, &bot).map_err(|e| HttpError(400, format!("{e:#}")))?;
                 Ok(Channel::Tg(bot))

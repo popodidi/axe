@@ -56,7 +56,15 @@ fn ask(srv: &Server, args: &[&str]) -> Value {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let chat = srv.form_chat();
-        let mut a = vec!["form", "ask", "--json", "--channel", "chat", "--chat", &chat];
+        let mut a = vec![
+            "form",
+            "ask",
+            "--json",
+            "--channel",
+            "chat",
+            "--chat",
+            &chat,
+        ];
         a.extend_from_slice(args);
         let out = srv.run(&a);
         if out.status.success() {
@@ -455,7 +463,12 @@ fn a_chat_form_is_one_card_that_follows_its_form() {
     ]);
     let task = task.trim().trim_start_matches("added ").to_string();
     let _disp = srv.dispatcher(&[], &[]);
-    let fields = ["--purpose", "Deploy token", "--field", "token:secret:required"];
+    let fields = [
+        "--purpose",
+        "Deploy token",
+        "--field",
+        "token:secret:required",
+    ];
 
     // No channel: refused by the CLI, before anything is asked.
     let mut a = vec!["form", "ask", "--task", &task];

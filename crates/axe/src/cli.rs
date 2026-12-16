@@ -3060,15 +3060,11 @@ fn run_form(c: &Client, command: FormCmd) -> Result<()> {
                 ttl,
                 from,
             };
-            let v: Value = c.clone().with_node(node).send(
-                "POST",
-                "/api/forms",
-                {
-                    let mut b = surface;
-                    b["request"] = json!(request);
-                    b
-                },
-            )?;
+            let v: Value = c.clone().with_node(node).send("POST", "/api/forms", {
+                let mut b = surface;
+                b["request"] = json!(request);
+                b
+            })?;
             if channel == "chat" && v["chat"].is_null() {
                 anyhow::bail!(
                     "this server posts no form cards to chats (--channel chat); upgrade it, or use --channel tg"
