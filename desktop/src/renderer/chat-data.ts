@@ -4,7 +4,8 @@
  * socket's events (`applyEvent`). A message is never listed twice (ids
  * are global); a `resync` refetches everything shown.
  */
-import { QueryClient, useQueries, useQuery } from "@tanstack/react-query";
+import { QueryClient, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef } from "react";
 import { RESOLVE_CAP, type Chat, type ChatMessage, type ResolvedRef } from "../shared/api-types";
 import type { BridgeEvent } from "../shared/frames";
 import type { AxeApi } from "../shared/ipc";
@@ -27,11 +28,55 @@ export function useChats() {
   return useQuery({ queryKey: keys.chats, queryFn: () => unwrap(api.listChats()) });
 }
 
-/** The server's bots, read once connected; `poll` rereads them every 5 s
- * (an empty server waits for its first bot). */
+const botsQuery = (api: AxeApi) => ({ queryKey: keys.bots, queryFn: () => unwrap(api.listBots()) });
+
+/** The server's bots, read once connected and kept as a cached list that
+ * `useBotsRefresh` rereads on demand; `poll` rereads them every 5 s (an
+ * empty server waits for its first bot). */
 export function useBots(enabled: boolean, poll = false) {
   const api = useAxe();
-  return useQuery({ queryKey: keys.bots, queryFn: () => unwrap(api.listBots()), enabled, refetchInterval: poll ? 5000 : false });
+  return useQuery({ ...botsQuery(api), enabled, refetchInterval: poll ? 5000 : false });
+}
+
+/** A bot list read within this long is not read again: bots are created
+ * by hand (a person at the CLI, the Portal or another client), so a list
+ * 30 s old is current for anyone opening ⌘K, and ⌘K toggled or the window
+ * refocused many times a minute costs at most two reads. */
+export const BOTS_FRESH_MS = 30_000;
+/** Triggers this close together (⌘K opened as the window takes focus, a
+ * reconnect) make one read. */
+export const BOTS_REFRESH_DEBOUNCE_MS = 250;
+
+/**
+ * The bot list's background refresh: each call (⌘K opening, the window
+ * taking focus, a reconnect) waits out a short debounce, then rereads
+ * `GET /api/bots` unless the cached list is under `BOTS_FRESH_MS` old.
+ * The cached list shows meanwhile; no timer runs between triggers.
+ */
+export function useBotsRefresh(enabled: boolean): () => void {
+  const api = useAxe();
+  const qc = useQueryClient();
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const live = useRef(enabled);
+  // Set before the caller's effects in the same commit (a reconnect's).
+  useEffect(() => {
+    live.current = enabled;
+  }, [enabled]);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+  return useCallback(() => {
+    if (!live.current) return;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      // A failed read keeps the cached list; the next trigger tries again.
+      if (live.current) void qc.prefetchQuery({ ...botsQuery(api), staleTime: BOTS_FRESH_MS });
+    }, BOTS_REFRESH_DEBOUNCE_MS);
+  }, [api, qc]);
 }
 
 /** How often onboarding rereads the server: a node connecting, a CLI install

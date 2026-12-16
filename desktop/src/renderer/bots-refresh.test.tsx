@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+/**
+ * A bot made elsewhere after Desktop loaded (task 3729): ⌘K shows the
+ * cached bot list at once and rereads it in the background, so the new
+ * bot is under "Start a chat" on the next open. Triggers (⌘K opening, the
+ * window taking focus, a reconnect) share one debounce, and a list read
+ * under `BOTS_FRESH_MS` ago is not read again: no polling loop.
+ */
+import { act, fireEvent, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { botOf, MockApi } from "../test/mock-api";
+import { eventually, mountApp, settle } from "../test/render";
+import { BOTS_FRESH_MS, BOTS_REFRESH_DEBOUNCE_MS } from "./chat-data";
+
+const composer = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]');
+const toggleCmdk = () => fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+const startable = () =>
+  screen
+    .queryAllByRole("option")
+    .filter((o) => o.textContent?.includes("Start a chat"))
+    .map((o) => o.querySelector("span")!.textContent);
+const reads = (api: MockApi) => api.calls.filter((c) => c.method === "listBots").length;
+/** Lets a debounced refresh fire and its read land. */
+const debounce = () => act(() => new Promise((r) => setTimeout(r, BOTS_REFRESH_DEBOUNCE_MS + 50)));
+const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+async function loaded() {
+  const api = new MockApi();
+  mountApp(api);
+  await eventually(() => expect(composer()).toBeTruthy());
+  await debounce();
+  return api;
+}
+
+beforeEach(() => void vi.useFakeTimers({ toFake: ["Date"] }));
+afterEach(() => void vi.useRealTimers());
+
+describe("bots made after load", () => {
+  it("a bot added on the server after load shows in ⌘K on the next open", async () => {
+    const api = await loaded();
+    const before = reads(api);
+    api.bots.push(botOf("late"));
+    later(BOTS_FRESH_MS + 1);
+    toggleCmdk();
+    // The cached list shows at once; the reread lands in the background.
+    await eventually(() => expect(screen.getByRole("combobox")).toBeTruthy());
+    await debounce();
+    expect(reads(api)).toBe(before + 1);
+    await eventually(() => expect(startable()).toEqual(["late"]));
+    toggleCmdk();
+    await settle();
+    toggleCmdk();
+    await eventually(() => expect(startable()).toEqual(["late"]));
+  });
+
+  it("rereads at most once per freshness window, however often ⌘K opens or the window refocuses", async () => {
+    const api = await loaded();
+    const before = reads(api);
+    api.bots.push(botOf("late"));
+    for (let i = 0; i < 3; i++) {
+      toggleCmdk();
+      await settle();
+      toggleCmdk();
+      fireEvent.focus(window);
+      await debounce();
+    }
+    expect(reads(api)).toBe(before);
+    later(BOTS_FRESH_MS + 1);
+    // ⌘K opening as the window takes focus: one read.
+    fireEvent.focus(window);
+    toggleCmdk();
+    await debounce();
+    expect(reads(api)).toBe(before + 1);
+    await eventually(() => expect(startable()).toEqual(["late"]));
+  });
+
+  it("window focus alone picks up a new bot once the list is stale", async () => {
+    const api = await loaded();
+    api.bots.push(botOf("late"));
+    later(BOTS_FRESH_MS + 1);
+    fireEvent.focus(window);
+    await debounce();
+    toggleCmdk();
+    await eventually(() => expect(startable()).toEqual(["late"]));
+  });
+});
