@@ -47,6 +47,8 @@ export function lanFetch(primary: Fetch, main: Fetch, log: (msg: string) => void
         log(`${origin}: ${(e as Error).message} from the network service; Main reaches it and serves it from now on`);
         return res;
       } catch (e2) {
+        // Cancelled or timed out meanwhile: callers tell those apart by name.
+        if (e2 instanceof Error && (e2.name === "AbortError" || e2.name === "TimeoutError")) throw e2;
         // Both failed: say why for each (probe.ts networkReason reads causes).
         throw new Error((e as Error).message, { cause: e2 });
       }

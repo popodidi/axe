@@ -72,6 +72,12 @@ describe("lanFetch", () => {
     });
   });
 
+  it("a timeout while Main tries stays a timeout", async () => {
+    const t = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    const f = lanFetch(async () => Promise.reject(unreachable()), (async () => Promise.reject(t)) as unknown as typeof fetch);
+    expect(await probeServer({ serverUrl: "http://box.lan" }, f)).toMatchObject({ status: "offline", detail: "box.lan did not answer in time" });
+  });
+
   it("classifies connect-stage failures only", () => {
     expect(isConnectFailure(new Error("net::ERR_NAME_NOT_RESOLVED"))).toBe(true);
     expect(isConnectFailure(new Error("net::ERR_CONNECTION_REFUSED"))).toBe(true);
