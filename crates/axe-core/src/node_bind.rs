@@ -649,9 +649,9 @@ pub struct Said {
 
 /// Records what node `id` said at register ([`Said`]); fields it did not
 /// send keep their stored value.
-pub fn record_said(tx: &Transaction, id: &str, said: &Said) -> Result<()> {
+pub fn record_said(conn: &Connection, id: &str, said: &Said) -> Result<()> {
     let short = |v: &Option<String>| v.as_deref().map(|s| s.chars().take(40).collect::<String>());
-    tx.execute(
+    conn.execute(
         "UPDATE nodes SET last_build=COALESCE(?2, last_build), last_protocol=COALESCE(?3, last_protocol),
           os=COALESCE(?4, os), arch=COALESCE(?5, arch) WHERE name=?1",
         params![

@@ -4571,11 +4571,7 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     os: b["os"].as_str().map(String::from),
                     arch: b["arch"].as_str().map(String::from),
                 };
-                let mut conn = st.conn();
-                let tx =
-                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                node_bind::record_said(&tx, &id, &said)?;
-                tx.commit()?;
+                node_bind::record_said(&st.conn(), &id, &said)?;
             }
             v["drain"] = node_bind::drain_of(&st.conn(), &id)?;
             st.node.lock().unwrap_or_else(|e| e.into_inner()).insert(
