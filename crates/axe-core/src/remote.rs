@@ -1,5 +1,6 @@
 //! Dispatcher protocol. All durable queue mutations run under the server's DB lock.
 use crate::db::{self, Actor, Changes};
+use crate::messaging::{self, EventSink, NoopSink};
 use crate::topic::{Topic, Topics};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -296,6 +297,18 @@ pub fn operation_as(
     v: &Value,
     scope: &crate::node_bind::Scope,
 ) -> Result<Value> {
+    operation_to(conn, v, scope, &NoopSink)
+}
+
+/// [`operation_as`], telling `sink` after the commit what it changed for chat
+/// readers: a bot run that starts or ends in an `axe_chat` context moves
+/// that chat's status (`working`, then `queued` or `idle`).
+pub fn operation_to(
+    conn: &Connection,
+    v: &Value,
+    scope: &crate::node_bind::Scope,
+    sink: &dyn EventSink,
+) -> Result<Value> {
     use crate::node_bind;
     let id = field(v, "dispatcher")?;
     let generation = field(v, "generation")?;
@@ -372,6 +385,7 @@ pub fn operation_as(
         }
         Ok(run)
     };
+    let mut events = Vec::new();
     let result = match op {
         // A draining (or removed) node takes no new task (`axe node drain`);
         // a removed one no bot wake either (a draining node's bots answer).
@@ -399,16 +413,22 @@ pub fn operation_as(
         {
             Value::Null
         }
-        "bot_claim" => json!(crate::bot::claim_context_ms(
-            &tx,
-            field(b, "bot")?,
-            b["context"].as_str(),
-            b["agent"].as_str(),
-            claim()?,
-            id,
-            generation,
-            epoch_ms()
-        )?),
+        "bot_claim" => {
+            let claimed = crate::bot::claim_context_ms(
+                &tx,
+                field(b, "bot")?,
+                b["context"].as_str(),
+                b["agent"].as_str(),
+                claim()?,
+                id,
+                generation,
+                epoch_ms(),
+            )?;
+            if let Some(c) = &claimed {
+                events.extend(messaging::run_context_event(&tx, c.run)?);
+            }
+            json!(claimed)
+        }
         "bot_started" => {
             let run = check_bot_run()?;
             crate::bot::started(
@@ -440,6 +460,7 @@ pub fn operation_as(
         }
         "bot_finish" => {
             let run = check_bot_run()?;
+            events.extend(messaging::run_context_event(&tx, run)?);
             let finished = crate::bot::finish(
                 &tx,
                 run,
@@ -702,6 +723,9 @@ pub fn operation_as(
         )?;
     }
     tx.commit()?;
+    for ev in events {
+        sink.emit(ev);
+    }
     Ok(result)
 }
 
@@ -791,6 +815,11 @@ pub fn socket_config() -> tungstenite::protocol::WebSocketConfig {
 }
 
 pub fn reconcile(conn: &Connection, v: &Value) -> Result<Value> {
+    reconcile_to(conn, v, &NoopSink)
+}
+
+/// [`reconcile`], telling `sink` of the chat contexts whose runs it ended.
+pub fn reconcile_to(conn: &Connection, v: &Value, sink: &dyn EventSink) -> Result<Value> {
     let id = field(v, "id")?;
     let generation = field(v, "generation")?;
     let note = field(v, "note")?;
@@ -805,7 +834,7 @@ pub fn reconcile(conn: &Connection, v: &Value) -> Result<Value> {
     if owner.as_ref().is_some_and(|g| g != generation) {
         bail!("cannot reconcile another node");
     }
-    reconcile_node(conn, id, note)?;
+    reconcile_node_to(conn, id, note, sink)?;
     Ok(json!({"ok":true}))
 }
 
@@ -814,6 +843,16 @@ pub fn reconcile(conn: &Connection, v: &Value) -> Result<Value> {
 /// Claims and runs no node owns are resolved too (they block every
 /// register). Another node's runs are untouched.
 pub fn reconcile_node(conn: &Connection, id: &str, note: &str) -> Result<()> {
+    reconcile_node_to(conn, id, note, &NoopSink)
+}
+
+/// [`reconcile_node`], telling `sink` of the chat contexts whose runs it ended.
+pub fn reconcile_node_to(
+    conn: &Connection,
+    id: &str,
+    note: &str,
+    sink: &dyn EventSink,
+) -> Result<()> {
     if note.trim().is_empty() {
         bail!("audit note required");
     }
@@ -845,6 +884,14 @@ pub fn reconcile_node(conn: &Connection, id: &str, note: &str) -> Result<()> {
         )?;
     }
     db::end_node_runs(&tx, id)?;
+    let mut events = Vec::new();
+    let open: Vec<i64> = tx
+        .prepare("SELECT id FROM bot_runs WHERE ended_at IS NULL AND dispatcher=?1")?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for run in open {
+        events.extend(messaging::run_context_event(&tx, run)?);
+    }
     crate::bot::reconcile(&tx, id, note)?;
     tx.execute(
         "UPDATE dispatch_runs SET phase='finished' WHERE dispatcher=?1 AND phase!='aborted'",
@@ -852,5 +899,8 @@ pub fn reconcile_node(conn: &Connection, id: &str, note: &str) -> Result<()> {
     )?;
     tx.execute("DELETE FROM dispatcher WHERE id=?1", [id])?;
     tx.commit()?;
+    for ev in events {
+        sink.emit(ev);
+    }
     Ok(())
 }

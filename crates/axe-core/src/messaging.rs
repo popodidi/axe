@@ -546,6 +546,23 @@ pub fn context_key(chat: i64) -> String {
     format!("{CHANNEL}:{chat}")
 }
 
+/// The [`CoreEvent::ContextStateChanged`] of bot run `run`'s context, when
+/// that context is a chat's: its run starting or ending moves the chat's
+/// `status` ([`load`]).
+pub fn run_context_event(conn: &Connection, run: i64) -> Result<Option<CoreEvent>> {
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT b.name, c.context_key FROM bot_runs r JOIN bots b ON b.id=r.bot_id
+               JOIN bot_contexts c ON c.id=r.context_id WHERE r.id=?1",
+            [run],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row
+        .filter(|(_, key)| chat_of_key(key).is_some())
+        .map(|(bot, context)| CoreEvent::ContextStateChanged { bot, context }))
+}
+
 /// The chat of a context key `axe_chat:<id>`.
 pub fn chat_of_key(key: &str) -> Option<i64> {
     key.strip_prefix(CHANNEL)?.strip_prefix(':')?.parse().ok()

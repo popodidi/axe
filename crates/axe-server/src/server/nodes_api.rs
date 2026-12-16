@@ -477,7 +477,7 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 )
                 .into());
             }
-            remote::reconcile_node(&conn, &name, &b.note)?;
+            remote::reconcile_node_to(&conn, &name, &b.note, &st.chat_sink())?;
             iam::record(
                 &conn,
                 &request_by(st, req),
