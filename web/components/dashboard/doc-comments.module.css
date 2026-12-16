@@ -50,9 +50,7 @@
   top: var(--drawer-top, 0);
   right: 0;
   z-index: var(--z-popover);
-  display: grid;
   height: var(--drawer-height, 100dvh);
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
   width: min(calc(var(--space-8) * 3 + var(--space-4)), 100vw);
   background: var(--surface-overlay);
   border-left: 1px solid var(--border-subtle);
@@ -63,6 +61,12 @@
     width: 100vw;
     border-left: 0;
   }
+}
+/* The drawer's rows, inside its sliding panel (slide-pane.tsx). */
+.drawerInner {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  height: 100%;
 }
 .drawerHead {
   display: flex;
@@ -320,18 +324,6 @@
 }
 .sent {
   margin: 0;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .drawer {
-    animation: slide-in var(--duration-layout) var(--ease-layout);
-  }
-}
-@keyframes slide-in {
-  from {
-    transform: translateX(var(--motion-distance));
-    opacity: 0;
-  }
 }
 
 /* With the side rails (doc-page.tsx): the metadata rail's Info | Comments

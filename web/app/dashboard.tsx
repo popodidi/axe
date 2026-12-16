@@ -81,6 +81,7 @@ import { BotList, BotPane, useBots } from "../components/dashboard/bots";
 import { botLabels, visibleBots } from "../lib/bots";
 import { GoalList, GoalPane, useGoals } from "../components/dashboard/goals";
 import { Facts, PaneHeader } from "../components/dashboard/side-pane";
+import { ItemPanePhase, SlidePane, usePaneMotion } from "../components/dashboard/slide-pane";
 import { goalScope, goalStateFilters } from "../lib/goals";
 import { Dependencies } from "../components/dashboard/dependencies";
 import {
@@ -91,7 +92,7 @@ import { usePaneScroll, snapshotPaneScroll } from "../lib/use-pane-scroll";
 import { useNavCollapsed } from "../lib/layout";
 import { buildLine } from "../lib/version";
 import { shareStream, type StreamStatus } from "../lib/shared-stream";
-import { motionMs, useMotionReady } from "../lib/motion";
+import { useMotionReady } from "../lib/motion";
 import {
   type Task,
   type TaskList,
@@ -166,10 +167,6 @@ const itemParams: Record<string, string> = {
 type Snapshot = {
   tasks: TaskRow[];
 };
-// Desktop detail pane lifecycle: "enter" mounts
-// at zero width, "opening"/"closing" run the 275ms boundary transition, null
-// is at rest (no width transition, so resizing follows the pointer exactly).
-type Phase = "enter" | "opening" | "closing" | null;
 // True while a URL change made by this app (update) is being rendered; cleared
 // after each URL render. A change without it (Back/Forward) is a restore. Kept
 // outside React state: the router renders a popstate URL before any listener
@@ -422,24 +419,8 @@ export default function Dashboard() {
     ? `task:${selected}`
     : storeItem || (cluster ? `cluster:${cluster}` : null);
   // The newest open/close/reselect wins; a closing pane keeps the last item
-  // mounted (inert) until its transition ends, then unmounts.
-  const [last, setLast] = useState(paneItem);
-  const [exiting, setExiting] = useState<string | null>(null);
-  const [phase, setPhase] = useState<Phase>(null);
-  if (paneItem !== last) {
-    setLast(paneItem);
-    if (!userNavigation) {
-      setExiting(null);
-      setPhase(null);
-    } else if (paneItem) {
-      setExiting(null);
-      setPhase(!last && !exiting ? "enter" : exiting ? "opening" : phase);
-    } else if (last) {
-      setExiting(last);
-      setPhase("closing");
-    }
-  }
-  const shownItem = paneItem || exiting;
+  // mounted (inert) until its transition ends, then unmounts (slide-pane.tsx).
+  const { shown: shownItem, phase } = usePaneMotion(paneItem, userNavigation);
   const shown = shownItem?.startsWith("task:") ? shownItem.slice(5) : null;
   const shownCluster = shownItem?.startsWith("cluster:")
     ? clusterIds(shownItem.slice(8))
@@ -448,27 +429,6 @@ export default function Dashboard() {
   // A task opened from a cluster list keeps the list one step back.
   const clusterCount = clusterIds(cluster).length;
   const store = useStoreData(base, view === "store");
-  useEffect(() => {
-    if (phase !== "enter") return;
-    // Paint the zero width once, then let the boundary transition run.
-    const frame = requestAnimationFrame(() =>
-      // A queued frame can run after a newer close has committed, before
-      // effect cleanup cancels it. Never reopen that closing pane.
-      setPhase((current) => (current === "enter" ? "opening" : current)),
-    );
-    return () => cancelAnimationFrame(frame);
-  }, [phase]);
-  useEffect(() => {
-    if (phase !== "opening" && phase !== "closing") return;
-    // Timer cleanup, never transitionend, so zero-duration motion still ends.
-    // A timer can fire after a newer phase has committed, before effect
-    // cleanup clears it (closing just as opening ends). End only its own phase.
-    const done = setTimeout(() => {
-      setPhase((current) => (current === phase ? null : current));
-      if (phase === "closing") setExiting(null);
-    }, motionMs("--duration-layout"));
-    return () => clearTimeout(done);
-  }, [phase]);
   useMotionReady();
   const listScroll = usePaneScroll(
     query,
@@ -538,6 +498,10 @@ export default function Dashboard() {
   // item opens in the item pane beside it; a task may stack on its right.
   const itemParam = itemParams[view] || null;
   const itemKey = itemParam ? p.get(itemParam) : null;
+  // The item pane opens and closes like the task pane; switching views
+  // replaces it at once.
+  const itemMotion = usePaneMotion(itemKey, userNavigation, view);
+  const shownKey = itemMotion.shown;
   // Tunnels: the view polls them; every other view loads them once to know
   // whether the server has them on (the nav hides the view when it is off,
   // and a Tunnels link falls back to the default view).
@@ -1305,65 +1269,67 @@ export default function Dashboard() {
               </Panel>
             )}
           </section>
-          {itemKey && (
+          {shownKey && (
             <PaneResizer
               controls={`${itemParam}-detail`}
               label={`Resize ${itemParam} pane`}
               pane="item"
             />
           )}
-          {itemKey && view === "routines" ? (
+          <ItemPanePhase value={itemMotion.phase}>
+          {shownKey && view === "routines" ? (
             <RoutinePane
-              key={base + itemKey}
+              key={base + shownKey}
               base={base}
-              id={itemKey}
+              id={shownKey}
               state={routines}
               selectedTask={selected}
               onClose={closeItem}
               onOpenTask={(id) => update({ task: String(id), tab: null })}
             />
-          ) : itemKey && view === "services" ? (
+          ) : shownKey && view === "services" ? (
             <ServicePane
-              key={base + itemKey}
+              key={base + shownKey}
               base={base}
-              id={itemKey}
+              id={shownKey}
               state={services}
               now={now}
               onClose={closeItem}
             />
-          ) : itemKey && view === "tunnels" ? (
+          ) : shownKey && view === "tunnels" ? (
             <TunnelPane
-              key={base + itemKey}
+              key={base + shownKey}
               base={base}
-              id={itemKey}
+              id={shownKey}
               state={tunnels}
               now={now}
               onClose={closeItem}
             />
-          ) : itemKey && view === "bots" ? (
+          ) : shownKey && view === "bots" ? (
             <BotPane
-              key={base + itemKey}
+              key={base + shownKey}
               base={base}
-              name={itemKey}
+              name={shownKey}
               params={p}
               revision={revision}
               now={now}
-              telegram={bots.bots ? (bots.bots.find((b) => b.name === itemKey)?.telegram ?? null) : undefined}
+              telegram={bots.bots ? (bots.bots.find((b) => b.name === shownKey)?.telegram ?? null) : undefined}
               onClose={closeItem}
               onChange={(patch) => update(patch)}
               onWatch={(id) => update({ botrun: String(id) })}
             />
-          ) : itemKey && view === "goals" ? (
+          ) : shownKey && view === "goals" ? (
             <GoalPane
-              key={base + itemKey}
+              key={base + shownKey}
               base={base}
-              name={itemKey}
+              name={shownKey}
               revision={revision}
               selectedTask={selected}
               onClose={closeItem}
               onOpenTask={(id) => update({ task: String(id), tab: null })}
             />
           ) : null}
+          </ItemPanePhase>
           {shownItem && (
             <DetailResizer
               controls={
@@ -1372,64 +1338,60 @@ export default function Dashboard() {
             />
           )}
           {shownCluster && (
-            <section
+            <SlidePane
               {...detailScroll}
               id="cluster-detail"
               className={styles.detailPane}
-              data-phase={phase || undefined}
-              inert={phase === "closing" || overlay}
+              phase={phase}
+              inert={overlay}
               aria-label="Cluster tasks"
             >
-              <div className={styles.detailInner}>
-                <PaneHeader
-                  kind={`Cluster · ${shownCluster.length} ${shownCluster.length === 1 ? "task" : "tasks"}`}
-                  title={p.get("clabel") || "Selected tasks"}
-                  onClose={closeCluster}
-                />
-                <ClusterList
-                  ids={shownCluster}
-                  tasks={data?.tasks || []}
-                  onOpen={(id, keyboard) => {
-                    if (keyboard) focusDetail.current = id;
-                    update({ task: String(id), tab: null });
-                  }}
-                />
-              </div>
-            </section>
+              <PaneHeader
+                kind={`Cluster · ${shownCluster.length} ${shownCluster.length === 1 ? "task" : "tasks"}`}
+                title={p.get("clabel") || "Selected tasks"}
+                onClose={closeCluster}
+              />
+              <ClusterList
+                ids={shownCluster}
+                tasks={data?.tasks || []}
+                onOpen={(id, keyboard) => {
+                  if (keyboard) focusDetail.current = id;
+                  update({ task: String(id), tab: null });
+                }}
+              />
+            </SlidePane>
           )}
           {shownStore && (
-            <section
+            <SlidePane
               {...detailScroll}
               id="store-detail"
               className={styles.detailPane}
-              data-phase={phase || undefined}
-              inert={phase === "closing" || overlay}
+              phase={phase}
+              inert={overlay}
               aria-label="Store item"
+              innerClassName={styles.storeInner}
             >
-              <div className={`${styles.detailInner} ${styles.storeInner}`}>
-                <PaneHeader
-                  kind={shownStore.startsWith("doc:") ? "Doc" : "Blob"}
-                  onClose={closeStoreItem}
-                />
-                <StoreItem
-                  base={base}
-                  item={shownStore}
-                  state={store}
-                  onOpenTask={(id) => update({ task: String(id), tab: null })}
-                />
-              </div>
-            </section>
+              <PaneHeader
+                kind={shownStore.startsWith("doc:") ? "Doc" : "Blob"}
+                onClose={closeStoreItem}
+              />
+              <StoreItem
+                base={base}
+                item={shownStore}
+                state={store}
+                onOpenTask={(id) => update({ task: String(id), tab: null })}
+              />
+            </SlidePane>
           )}
           {shown && (
-            <section
+            <SlidePane
               {...detailScroll}
               id="task-detail"
               className={styles.detailPane}
-              data-phase={phase || undefined}
-              inert={phase === "closing" || overlay}
+              phase={phase}
+              inert={overlay}
               aria-label="Task detail"
             >
-              <div className={styles.detailInner}>
               <PaneHeader
                 kind={
                   cluster && !itemKey ? (
@@ -1572,8 +1534,7 @@ export default function Dashboard() {
                   )}
                 </>
               )}
-              </div>
-            </section>
+            </SlidePane>
           )}
         </div>
       </main>

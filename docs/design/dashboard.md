@@ -11,7 +11,7 @@ browser tests are the reference for exact values and geometry.
 | Breakpoints | `packages/ui/src/styles/breakpoints.module.css` |
 | Primitives (buttons, fields, tables, dialogs, popovers, tooltips, menus, toasts) | `packages/ui/src/components/`, re-exported with the portal's own from `web/components/ui/index.ts` |
 | Enforcement | `npm run lint` (repository root): the shared stylelint config (`packages/ui/lint/`) rejects literal colours and off-token lengths outside the token files |
-| Rendered contract | `web/tests/quiet.spec.ts` (focus, motion, interruption), `density.spec.ts` (compact geometry), `status-colors.spec.ts`, `overlays.spec.ts` (dialog focus, Esc layering, toasts, column stability) |
+| Rendered contract | `web/tests/quiet.spec.ts` (focus, motion, interruption), `density.spec.ts` (compact geometry), `status-colors.spec.ts`, `overlays.spec.ts` (dialog focus, Esc layering, toasts, column stability), `slide-pane.spec.ts` |
 | Behavioural models | `packages/ui/src/**/*.mbt.test.tsx` (every shared primitive's states and branches, seeded) and `packages/ui/tests/overlays.mbt.spec.ts` (layers in a real browser); `web/tests/portal.mbt.spec.ts` (the portal against a faulty mocked server) and `web/tests/telegram.mbt.spec.ts` (the reference full-layer slice: an optimistic write with async server updates), both on the shared transport mocks with a paused page clock. `AXE_MBT_CASES` and `AXE_MBT_SEED` size and replay a run (`packages/ui/README.md`) |
 
 ## Visual language
@@ -63,7 +63,8 @@ has its own path, and the item's path segment (`/tasks/12`, `/routines/9`,
 `/services/<name>`, `/tunnels/<id>`, `/bots/<name>`, `/goals/<name>`) or, in the Store, its
 `blob`/`doc` parameter is its deep link (`web/lib/route.ts`); `j`/`k` move between rows, Enter opens, Escape closes the
 topmost pane, and a task opened from an item stacks to its right. The shared
-pieces are `web/components/dashboard/side-pane.tsx`.
+pieces are `web/components/dashboard/side-pane.tsx` and `slide-pane.tsx` (the
+slide-in every side panel uses).
 Every side pane, the run page's details rail included, resizes with the
 shared `PaneResizer` (`web/components/dashboard/detail-resizer.tsx`) and keeps
 its width per browser.
@@ -111,8 +112,8 @@ it to normal with the usual note or error.
 ## Boundaries
 
 The portal is read-only (owner, task 2094) except the control plane: no
-other button changes state. The Runtimes
-view manages the node's runtimes without Telegram (add, install, log in,
+other button changes state. Settings ›
+Runtimes manages each node's runtimes without Telegram (add, install, log in,
 check, retry, remove; store doc
 `harvis/docs/decisions/axe-channels-and-cloud-login.md` §3.3, task 2993);
 the Bots view creates bots and a bot's Settings tab edits its basics and

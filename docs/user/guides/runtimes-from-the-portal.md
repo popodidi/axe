@@ -7,7 +7,8 @@ Paths in `crates/axe-server/src/` or `web/` unless noted.
 
 **The Runtimes section of Settings** (`/settings?section=runtimes`, `g u`;
 older `/runtimes` links land there; `components/dashboard/runtimes.tsx`)
-lists every runtime the node reports: its tool, state (working, not logged
+lists every runtime the node reports (with several nodes, pick the node
+first; [Node binding](../reference/api.md#node-binding)): its tool, state (working, not logged
 in, waiting for its first login, needs login, out until a time, out of
 credit, failing, CLI not installed, installing CLI; as a state label),
 quota where its harness reports one, last error (a column only while a

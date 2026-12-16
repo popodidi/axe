@@ -81,10 +81,12 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   host, for example **Can't reach axe.lan (net::ERR_ADDRESS_UNREACHABLE)**
   (blocked by Local Network privacy) or **(net::ERR_NAME_NOT_RESOLVED)** (the
   name does not resolve on this Mac).
+- With no bot yet, the chat window shows a **Set up** card: **Sign in to a
+  runtime**, then **Create your first bot**; with bots but no chat, it shows a
+  bot picker (`desktop/src/renderer/components/hud.tsx`, `onboarding.tsx`).
 - Clicking **Open Portal in Browser ↗** from the menu bar (or **Open Portal ↗**
-  in **Settings** → **App & Client**) opens the portal in your browser. From
-  there, follow [What to set up next](progressive-setup.md) to add a runtime
-  and your first bot.
+  in **Settings** → **App & Client**) opens the portal in your browser, the
+  other route to [What to set up next](progressive-setup.md).
 
 ## 4. Install axe in PATH
 
@@ -125,9 +127,9 @@ axe upgrade
 - `readlink "$(which axe)"` points to
   `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
 - `axe --version` prints the bundled binary's version and commit.
-- `axe upgrade` leaves the binary untouched and prints
-  "axe is managed by Axe Desktop; update via Axe Desktop → Check for Updates"
-  (`crates/axe/src/upgrade.rs`).
+- `axe upgrade` leaves the binary untouched and exits 1 with
+  "Error: axe is managed by Axe Desktop; update via Axe Desktop → Check for
+  Updates" (`crates/axe/src/upgrade.rs`).
 
 ## 5. Menu bar tray and launchd daemons
 
@@ -256,9 +258,6 @@ To remove Axe Desktop and all local state from a Mac:
    ```sh
    rm -rf ~/Library/Application\ Support/Axe\ Desktop
    ```
-
-   This removes `profiles.json`, `settings.json`, `drafts.json`, `active/`, and
-   all `profiles/<id>/{server,node}/` directories.
 
 **What you should see:**
 - `launchctl print "gui/$(id -u)/io.axe-os.server"` and

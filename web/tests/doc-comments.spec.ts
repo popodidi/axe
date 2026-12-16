@@ -1,4 +1,5 @@
 import { test, expect, devices, type Page, type Route } from "@playwright/test";
+import { expectSlide } from "./slide-pane";
 
 // Doc comments on the doc page (components/dashboard/doc-comments.tsx; store
 // doc harvis/docs/decisions/axe-doc-comments.md option A): a Markdown
@@ -838,4 +839,21 @@ test("the doc metadata rail resizes from its left edge and keeps its width", asy
   // No separator without the side rails.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(sep).toBeHidden();
+});
+
+// Task 3640: the drawer opens and closes with the task pane's motion, as an
+// overlay sliding in from the right edge.
+test("the comments drawer slides like the task pane", async ({ page }) => {
+  await page.setViewportSize(NARROW);
+  await page.clock.install();
+  await mock(page, "notes/rollout.md", MD);
+  await page.goto("/d/notes/rollout.md?server=http://axe.test");
+  await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
+  await expectSlide(
+    page,
+    page.locator("#doc-comments-drawer"),
+    () => page.getByRole("button", { name: /^Comments/ }).click(),
+    () => page.getByRole("button", { name: "Close comments" }).click(),
+    "overlay",
+  );
 });

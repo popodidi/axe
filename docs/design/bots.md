@@ -12,7 +12,8 @@ follow-ups by hand. A **bot** fills that gap. It is a primitive separate from
 tasks:
 
 - a persistent identity with labels (what it works on) and its own run folder;
-- one continuous coding session, resumed on every wake;
+- one coding session per conversation context, resumed on every wake there
+  (`crates/axe-core/src/bot_context.rs`);
 - one wake queue that merges self-wakes, named schedules, task events and
   Telegram messages;
 - identity and a code of conduct, held on the server and delivered as the
@@ -40,10 +41,10 @@ routines. Nothing in code or in the dashboard is specific to one kind of bot.
 |---|---|
 | bot | Name, labels, repos, agent, identity, conduct, notes, active or paused, and its stored session |
 | wake | A queued reason to run (self or owner wake, message, button, schedule, subscription batch), with a due time |
-| bot run | One spawned agent process. A bot has at most one live run, so wakes are serialized |
+| bot run | One spawned agent process. At most one live run per context, up to `max_concurrent_runs` contexts at once |
 | bot event | Append-only audit: identity, conduct and notes diffs, lifecycle, renames, run start and end, security drops |
 
-A bot is ready when it is active, has no live run, and has a due wake.
+A bot context is ready when `READY` in `crates/axe-core/src/bot.rs` holds.
 Elapsed time alone never starts a run, and sleeping means exiting: a bot with
 no schedules sleeps until something wakes it. Recurring work is a named
 schedule with one objective each, not a periodic heartbeat, because a wake
@@ -234,12 +235,8 @@ wake). The prompt line (`transcribe::prompt_text`) is the same for every
 channel; only the display differs: the Telegram ack edit, and the stored
 chat row for `axe_chat`.
 
-The node does not correct transcripts: the experimental voice correction
-run (`[experimental] voice_fix`, a one-off run on the bot's runtime with a
-per-bot glossary) was removed, and
-`bots.glossary` (schema v43) stays as an unused column so the removal needs
-no schema change. Transcripts stored while it ran may still carry
-`corrected`; they are shown raw.
+The node does not correct transcripts; `bots.glossary` (schema v43) is an
+unused leftover of the removed voice correction.
 
 ## Telegram and security
 
@@ -291,8 +288,7 @@ and schedules stay in that bot's `/status`, so the two never repeat.
 A status line next to `typing` is the only waking/working UX (task 2528,
 store doc `harvis/research/20261203-telegram-rich-entities.md`; always on
 since task 2587, owner msg #7108: the `thinking_status` flag and the 👀 ack
-reaction are gone, the key still loads and is ignored, `Telegram::warnings`
-in `config.rs`). In a private chat it is one silent bot message (owner
+reaction are gone). In a private chat it is one silent bot message (owner
 msgs #6913-#6931: one word, no phases; the word changes at random every
 8 s, Claude CLI style; `THINKING_WORDS`), sent when the run woken there
 starts (owner msg #8325) and edited in place. With the channel option
@@ -377,8 +373,8 @@ A bot approval passes `--approval-ref`, the owner message or press it acts on
 (recorded, not verified); an `owner_ref` is checked against the owner's
 inbound messages (`access::cite_mismatch`).
 
-**Responsiveness.** A bot runs one wake at a time, so a long run delays every
-new message. The protocol's Responsiveness section
+**Responsiveness.** A context runs one wake at a time, so a long run delays
+every new message in that context. The protocol's Responsiveness section
 (`crates/axe-core/src/bot_protocol.md`) covers acknowledging and offloading;
 `bundles/responsive` adds size thresholds. The dashboard tracks reply
 latency and run duration per bot so blocking shows up.

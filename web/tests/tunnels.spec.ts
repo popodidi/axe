@@ -3,6 +3,7 @@ import { mockBots } from "./bots-fixture";
 import { choose, mockDesk } from "./fixtures";
 import { mockNode, tunnelStats } from "./node-fixture";
 import { openView } from "./nav";
+import { expectSlide } from "./slide-pane";
 
 // The read-only Tunnels view (every open tunnel; one opens in the item pane
 // with its access log) and the bot page's section (Profile tab): open
@@ -342,3 +343,17 @@ for (const width of [1440, 390])
     await expect(page.getByRole("region", { name: "Tunnel detail" })).toContainText("ops-bot-web");
     await expect(page.locator('#app-views [aria-current="page"]')).toHaveText(/^Tunnels/);
   });
+
+// Task 3640: the tunnel pane opens and closes with the task pane's motion.
+test("a tunnel pane slides like the task pane", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.clock.install();
+  await mockTunnelsView(page);
+  await page.goto("/tunnels?server=http://axe.test");
+  await expectSlide(
+    page,
+    page.locator("#tunnel-detail"),
+    () => page.locator("#tunnel-zz11yy22xx").getByRole("button", { name: "preview" }).click(),
+    () => page.getByRole("button", { name: /^Close Esc/ }).click(),
+  );
+});

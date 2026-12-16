@@ -3,9 +3,10 @@
 // Services, Bots, Goals, Store): a selected row opens its item in a right side
 // pane with the same header (kind, state badge, Close/Esc, title), a field
 // grid, titled sections, and one empty-state wording for lists.
-import type { ComponentProps, ReactNode, Ref } from "react";
+import { useContext, type ComponentProps, type ReactNode, type Ref } from "react";
 import { Button, EmptyState, Kbd, cx } from "../ui";
 import styles from "./side-pane.module.css";
+import { ItemPanePhase, SlidePane } from "./slide-pane";
 
 export type Tone = "ok" | "warn" | "bad" | "active" | "pending" | "neutral";
 
@@ -57,9 +58,10 @@ export function PaneHeader({
   );
 }
 
-// A side pane beside the list (Routines, Services, Bots, Goals); a task pane
-// may stack to its right. Tasks and the Store use the dashboard's animated
-// detail pane with the same PaneHeader.
+// A side pane beside the list (Routines, Services, Tunnels, Bots, Goals); a
+// task pane may stack to its right. It opens and closes with the task pane's
+// motion (slide-pane.tsx; the dashboard provides the phase), and Tasks, the
+// Store and Stats clusters use the same SlidePane with this PaneHeader.
 export function ItemPane({
   id,
   label,
@@ -80,11 +82,12 @@ export function ItemPane({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const phase = useContext(ItemPanePhase);
   return (
-    <section id={id} data-item-pane="" className={styles.pane} aria-label={label}>
+    <SlidePane id={id} data-item-pane="" className={styles.pane} phase={phase} aria-label={label}>
       <PaneHeader kind={kind} badge={badge} title={title} actions={actions} onClose={onClose} />
       <div className={styles.body}>{children}</div>
-    </section>
+    </SlidePane>
   );
 }
 

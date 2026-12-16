@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { choose, mockDesk } from "./fixtures";
 import { expectBusy, holdWrites } from "./pending";
+import { expectSlide } from "./slide-pane";
 
 // Synthetic store fixtures: signed links, a read session, blob refs and docs.
 const sha = (c: string) => c.repeat(64);
@@ -1573,4 +1574,19 @@ test("store search keeps every typed key and writes the URL once", async ({ page
   await page.waitForTimeout(400);
   expect(await page.evaluate(() => (window as unknown as { writes: number }).writes)).toBeLessThanOrEqual(2);
   expect(await page.evaluate(() => history.length)).toBe(entries);
+});
+
+// Task 3640: a store item opens and closes with the task pane's motion.
+test("a store item pane slides like the task pane", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.clock.install();
+  await mockDesk(page);
+  await mockStore(page, true);
+  await page.goto("/?server=http://axe.test&view=store");
+  await expectSlide(
+    page,
+    page.locator("#store-detail"),
+    () => page.getByRole("table", { name: "Blobs" }).getByRole("button", { name: "shot.png" }).click(),
+    () => page.getByRole("button", { name: /^Close Esc/ }).click(),
+  );
 });
