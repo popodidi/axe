@@ -1227,7 +1227,7 @@ fn chat_status_follows_the_run_on_the_socket() {
     let mut ws = chat_socket(&srv, "").unwrap();
     catch_up(&mut ws);
     // The status at the next `context_state_changed` of `b` in the chat.
-    let mut changed = |ws: &mut Ws| loop {
+    let changed = |ws: &mut Ws| loop {
         match frame(ws) {
             Frame::Json(v) if v["type"] == "context_state_changed" => {
                 assert_eq!(
