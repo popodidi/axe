@@ -36,7 +36,7 @@ export function motionMs(token: string): number {
 function moves(variant: "inline" | "overlay") {
   if (typeof window === "undefined" || typeof matchMedia !== "function") return false;
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
-  return variant === "overlay" || matchMedia(styles["bp-wide"] ?? "(min-width: 761px)").matches;
+  return variant === "overlay" || matchMedia(styles["bp-wide"]!).matches;
 }
 
 // The open item (any key, null when closed) and the item shown: a closing

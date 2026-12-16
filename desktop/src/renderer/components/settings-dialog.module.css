@@ -246,6 +246,11 @@
 .row[data-wide] .value {
   flex: 1;
 }
+/* Row buttons are values too: same size as the text beside them. */
+:is(.value, .actionsRow) button {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
 .row[data-wide] .labelCell {
   flex: none;
   width: var(--settings-label-width);

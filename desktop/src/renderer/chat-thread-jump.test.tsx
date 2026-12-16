@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
 import { keys } from "./chat-data";
-import type { ChatMessage } from "../shared/api-types";
+import type { Attachment, ChatMessage } from "../shared/api-types";
 
 const articles = (name: string) => [...screen.getByRole("log", { name }).querySelectorAll("article")];
 
@@ -80,7 +80,7 @@ describe("the thread composer is the main composer", () => {
     await eventually(() => expect(within(pane).getByRole("button", { name: "Remove notes.txt" })).toBeTruthy());
     await app.user.type(within(pane).getByRole("textbox", { name: "Reply in thread" }), "see file{Enter}");
     const thread = api.chats.find((c) => c.kind === "thread")!;
-    await eventually(() => expect(api.messages.get(thread.id)!.at(-1)?.attachments.map((a) => a.name)).toEqual(["notes.txt"]));
+    await eventually(() => expect((api.messages.get(thread.id)!.at(-1)?.attachments as Attachment[] | undefined)?.map((a) => a.name)).toEqual(["notes.txt"]));
     expect(api.messages.get(1)!.some((m) => m.text === "see file")).toBe(false);
   });
 });
@@ -106,11 +106,9 @@ describe("messages", () => {
     mountApp(api);
     await eventually(() => expect(document.querySelector("article")).toBeTruthy());
     act(() => void api.say(1, "bot:cos", "two costs:\n• Aborted runs\n• 3 of the 6\n\n`a\nb` stays code"));
-    const msg = await eventually(() => {
-      const m = articles("Messages").find((a) => a.textContent?.includes("two costs"));
-      expect(m).toBeTruthy();
-      return m!;
-    });
+    const find = () => articles("Messages").find((a) => a.textContent?.includes("two costs"));
+    await eventually(() => expect(find()).toBeTruthy());
+    const msg = find()!;
     const p = msg.querySelector("p")!;
     expect(p.querySelectorAll("br")).toHaveLength(2);
     expect(p.textContent).toContain("• Aborted runs");

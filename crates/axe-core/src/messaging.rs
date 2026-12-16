@@ -1057,17 +1057,14 @@ pub fn page(
         .collect::<rusqlite::Result<_>>()?;
     let more = rows.len() as i64 > limit;
     let rows = &rows[..rows.len().min(limit as usize)];
-    let next = more
-        .then(|| rows.last())
-        .flatten()
-        .map(|(id, at, ro)| {
-            Cursor {
-                read_only: *ro,
-                updated_at: at.clone(),
-                id: *id,
-            }
-            .encode()
-        });
+    let next = more.then(|| rows.last()).flatten().map(|(id, at, ro)| {
+        Cursor {
+            read_only: *ro,
+            updated_at: at.clone(),
+            id: *id,
+        }
+        .encode()
+    });
     let chats = rows
         .iter()
         .map(|(id, _, _)| load(conn, who, *id))
