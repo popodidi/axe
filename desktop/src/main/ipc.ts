@@ -42,7 +42,7 @@ export type ProfileDeps = {
   notify: () => void;
   /** Node enrollment: a pairing link's join code for a new profile, and
    * removing an enrolled node on its server. */
-  enroller?: { offerCode(id: string, code: string): void; remove(p: Profile): Promise<void> };
+  enroller?: { offerCode(id: string, code: string): void; remove(p: Profile): Promise<void>; forget(p: Profile): void };
   /** The `axe-desktop://connect` link waiting for the user's answer. */
   pairing?: { get(): PairingRequest | null; clear(): void };
 };
@@ -182,6 +182,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       if (cur?.server.mode === "remote" && pt.url !== undefined && !sameOrigin(pt.url, cur.server.url) && pt.apiKey === undefined && cur.server.tokenRef)
         return refused(400, "apiKey: enter the API key for the new server");
       const { removeNode, ...fields } = pt;
+      const wasOn = P.store.get(pid)?.node.enabled === true;
       P.store.update(pid, fields);
       P.notify();
       const reconnect = pt.url !== undefined || pt.apiKey !== undefined || pt.listen !== undefined || pt.nodeEnabled !== undefined || pt.nodeKey !== undefined;
@@ -191,7 +192,8 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       const off = pt.nodeEnabled === false;
       if (reconnect && active && !(off && removeNode)) void P.activator.reload(off ? "drain" : undefined);
       if (off && removeNode) {
-        if (active) await P.activator.reload("drain");
+        // Already off (a removal tried again): nothing to stop.
+        if (active && wasOn) await P.activator.reload("drain");
         if (P.activator.runningIds.node === pid) return refused(409, P.activator.state.error ?? "the local node is still running");
         const err = await leave(pid);
         if (err) return err;
@@ -229,6 +231,9 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       if (opts.removeNode) {
         const err = await leave(pid);
         if (err) return err;
+      } else {
+        const p = P.store.get(pid);
+        if (p) P.enroller?.forget(p);
       }
       P.store.remove(pid);
       P.notify();

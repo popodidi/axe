@@ -85,6 +85,7 @@ function rig(opts: { prepare?: (p: Profile) => Promise<Profile>; removeFails?: b
             removed.push(p.node.enrollment!.name);
             store.dropEnrollment(p.id);
           },
+          forget: (p) => void log.push(`forget ${p.id}`),
         },
         pairing: { get: () => ({ server: "https://me.axe-os.app", host: "me.axe-os.app", code: "PAIR-1234" }), clear: () => log.push("pairing cleared") },
       },
@@ -163,6 +164,15 @@ describe("turning the node off (decision D)", () => {
       error: "macbook-pro-2 was not removed on me.axe-os.app: node has bound bots",
     });
     expect(t.store.get(id)!.node).toMatchObject({ enabled: false, enrollment: { name: "macbook-pro-2" } });
+    // Tried again once the node is off: nothing to stop, just the removal.
+    const ok = rig();
+    const pid = await ok.remote();
+    await ok.call(CH.updateProfile, pid, { nodeEnabled: false });
+    await ok.activator.whenIdle();
+    ok.log.length = 0;
+    expect(await ok.call(CH.updateProfile, pid, { nodeEnabled: false, removeNode: true })).toMatchObject({ ok: true });
+    expect(ok.log).toEqual([]);
+    expect(ok.removed).toEqual(["macbook-pro-2"]);
   });
 
   it("deleting the profile keeps the node enrolled unless asked; a refused removal keeps the profile", async () => {
@@ -171,6 +181,8 @@ describe("turning the node off (decision D)", () => {
     const keep = await t.remote();
     expect(await t.call(CH.deleteProfile, keep)).toEqual({ ok: true, value: null });
     expect(t.removed).toEqual([]);
+    // Its key leaves this Mac's disk with the profile.
+    expect(t.log).toContain(`forget ${keep}`);
     const gone = await t.remote();
     expect(await t.call(CH.deleteProfile, gone, { removeNode: true })).toEqual({ ok: true, value: null });
     expect(t.removed).toEqual(["macbook-pro-2"]);

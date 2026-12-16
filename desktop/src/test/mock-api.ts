@@ -543,8 +543,10 @@ export class MockApi implements AxeApi {
         if (patch.url) v.server.url = patch.url;
         if (patch.apiKey) v.server.hasKey = true;
       } else if (patch.listen) v.server.listen = patch.listen;
-      const enrollment = v.node.enrollment ?? (v.server.mode === "remote" ? this.enroll(v.server.url) : undefined);
-      if (patch.nodeEnabled === true && !v.node.enabled) v.node = { enabled: true, dir: `/profiles/${id}/node`, hasKey: false, ...(enrollment ? { enrollment } : {}) };
+      if (patch.nodeEnabled === true && !v.node.enabled) {
+        const enrollment = v.node.enrollment ?? (v.server.mode === "remote" ? this.enroll(v.server.url) : undefined);
+        v.node = { enabled: true, dir: `/profiles/${id}/node`, hasKey: false, ...(enrollment ? { enrollment } : {}) };
+      }
       if (patch.nodeEnabled === false) {
         const kept = v.node.enrollment;
         if (patch.removeNode && kept) this.removedNodes.push(kept.name);

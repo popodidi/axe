@@ -27,3 +27,14 @@
 .mono {
   font-family: var(--font-mono);
 }
+.server {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.warn {
+  margin: 0;
+  color: var(--status-warning);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}

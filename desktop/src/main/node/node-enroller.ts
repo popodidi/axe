@@ -17,10 +17,15 @@
  * and the node reads its working copy, `node/node-identity.json` (0600,
  * `AXE_NODE_IDENTITY`).
  *
- * An enrolled node is never enrolled again: each start puts the sealed
- * identity back if its file is gone (at the highest reconnect epoch Desktop
- * saw, so the node's next epoch is above the server's), and records the
- * file's epoch otherwise. The file exists only for an enrollment: it is
+ * An enrolled node is never enrolled again: each start records the file's
+ * reconnect epoch, or puts the sealed identity back if its file is gone, at
+ * the highest epoch Desktop saw plus [`RESTORE_MARGIN`] (launchd may have
+ * restarted the node, raising its epoch, while Desktop was not looking; the
+ * server takes any epoch at or above the one it holds). A joined identity
+ * file left by an interrupted enrollment for this server is adopted, not
+ * thrown away (that would orphan its slot). A remote profile with neither
+ * an API key nor a pairing code, or a server without join codes (404), runs
+ * its node as before, without an identity. The file exists only for an enrollment: it is
  * deleted once the node is removed on its server (`remove`, the "Also
  * remove" choice when the node is turned off or its profile deleted).
  */
@@ -53,6 +58,9 @@ export type NodeEnrollerDeps = {
 };
 
 export class EnrollError extends Error {}
+
+/** How far above the last seen epoch a restored identity starts. */
+export const RESTORE_MARGIN = 1000;
 
 /** The host name as crates/axe-core/src/node_identity.rs `host_name` makes
  * it: the first label, letters, digits, `-` and `_`, lower case. */
@@ -138,9 +146,17 @@ export class NodeEnroller {
       this.materialize(p, file);
       return this.d.store.get(p.id) ?? p;
     }
+    const left = readIdentity(file);
+    if (p.server.mode === "remote" && !p.node.tokenRef && left?.name && left.server && origin(left.server) === origin(p.server.url) && this.d.store.keyStore() !== "unavailable") {
+      // An enrollment interrupted after the server took it: keep its slot.
+      const text = readFileSync(file, "utf8");
+      return this.d.store.enroll(p.id, { name: left.name, requested: (this.d.hostName ?? nodeHostName)(), pubkey: publicKeyOf(left.key), server: p.server.url, identity: text, epoch: left.epoch ?? 0 });
+    }
     // Only an enrollment has an identity file (a removed one's is gone).
     rmSync(file, { force: true });
     if (p.server.mode !== "remote" || p.node.tokenRef) return p;
+    // No way to get a join code: the node runs as before (an open LAN server).
+    if (!this.codes.has(p.id) && !p.server.tokenRef) return p;
     return this.enroll(p, p.server.url, file);
   }
 
@@ -155,15 +171,20 @@ export class NodeEnroller {
       if (typeof have.epoch === "number") this.d.store.setEpoch(p.id, have.epoch);
       return;
     }
-    writeSecret(file, JSON.stringify({ ...want, epoch: Math.max(e.epoch, want.epoch ?? 0) }, null, 2));
+    writeSecret(file, JSON.stringify({ ...want, epoch: Math.max(e.epoch, want.epoch ?? 0) + RESTORE_MARGIN }, null, 2));
   }
 
   private async enroll(p: Profile, server: string, file: string): Promise<Profile> {
     if (!this.d.axe) throw new EnrollError("this build has no bundled axe to enroll it with");
-    const code = this.codes.get(p.id) ?? (await this.mintCode(p, server));
+    // Its key could not be kept: joining would take a slot it never uses.
+    if (this.d.store.keyStore() === "unavailable") throw new EnrollError("no secure key storage on this system to keep its key");
+    const offered = this.codes.get(p.id);
+    // A link's code works once (or has expired): the next try mints its own.
+    this.codes.delete(p.id);
+    const code = offered ?? (await this.mintCode(p, server));
+    if (code === null) return p;
     const requested = (this.d.hostName ?? nodeHostName)();
     await this.join({ axe: this.d.axe, server, code, name: requested, file, env: await this.d.env() });
-    this.codes.delete(p.id);
     const text = existsSync(file) ? readFileSync(file, "utf8") : "";
     const id = readIdentity(file);
     if (!id?.name) throw new EnrollError("axe node join wrote no identity");
@@ -193,13 +214,22 @@ export class NodeEnroller {
     return { status: res.status, value, error: typeof error === "string" ? error : `HTTP ${res.status}` };
   }
 
-  private async mintCode(p: Profile, server: string): Promise<string> {
+  /** A join code, or null from a server without join codes (it runs as before). */
+  private async mintCode(p: Profile, server: string): Promise<string | null> {
     if (p.server.mode === "remote" && !p.server.tokenRef) throw new EnrollError("enrolling it needs the server's API key (Settings → Server)");
     const r = await this.call(p, "POST", "/api/nodes/join-codes", {});
+    if (r.status === 404) return null;
     const code = (r.value as { code?: unknown } | null)?.code;
     if (r.status !== 201 && r.status !== 200) throw new EnrollError(`${new URL(server).host} gave no join code: ${r.error}`);
     if (typeof code !== "string") throw new EnrollError(`${new URL(server).host} sent a malformed join code`);
     return code;
+  }
+
+  /** Forgets the identity file of a profile deleted without removing its
+   * node (its slot stays on the server; the private key leaves this Mac's
+   * disk with the sealed copy). */
+  forget(p: Profile) {
+    if (p.node.dir) rmSync(identityFile(p.node.dir), { force: true });
   }
 
   /** Removes the profile's enrolled node on its server (`DELETE
@@ -209,6 +239,10 @@ export class NodeEnroller {
   async remove(p: Profile): Promise<void> {
     const e = p.node.enrollment;
     if (!e) return;
+    // Only the server it joined, with that server's key: never a node of the
+    // same name elsewhere.
+    if (p.server.mode !== "remote" || origin(e.server) !== origin(p.server.url))
+      throw new EnrollError(`${e.name} is enrolled on ${new URL(e.server).host}, not this profile's server: remove it there (Portal → Nodes)`);
     const r = await this.call(p, "DELETE", `/api/nodes/${encodeURIComponent(e.name)}`);
     if (r.status !== 200 && r.status !== 204 && r.status !== 404) throw new EnrollError(`${e.name} was not removed on ${new URL(e.server).host}: ${r.error}`);
     this.d.store.dropEnrollment(p.id);

@@ -63,6 +63,11 @@ describe("Settings → Local Node on a remote profile", () => {
     await eventually(() => expect(api.calls.find((c) => c.method === "updateProfile")?.args).toEqual(["axe-cloud", ["nodeEnabled"]]));
     expect(api.removedNodes).toEqual([]);
     await eventually(() => expect(within(dialog).getByTestId("local-node").textContent).toContain("Off · stays enrolled on changhao.axe-os.app"));
+    // Removing it later (or again after a refusal) needs no node to stop.
+    await user.click(within(dialog).getByRole("button", { name: "Remove from server…" }));
+    const rm = await screen.findByRole("alertdialog", { name: "Remove macbook-pro-2 from changhao.axe-os.app?" });
+    await user.click(within(rm).getByRole("button", { name: "Remove from server" }));
+    await eventually(() => expect(api.removedNodes).toEqual(["macbook-pro-2"]));
   });
 
   it("“Also remove” removes it on the server", async () => {
@@ -87,7 +92,7 @@ describe("Settings → Local Node on a remote profile", () => {
     const dialog = await openSettings(user);
     await user.click(within(dialog).getByRole("button", { name: "Delete Profile" }));
     const ask = await screen.findByRole("alertdialog", { name: "Delete Axe Cloud?" });
-    expect(ask.textContent).toContain("Its local node macbook-pro-2 is drained and stays enrolled on changhao.axe-os.app unless you remove it.");
+    expect(ask.textContent).toContain("Its local node macbook-pro-2 is drained and stays on changhao.axe-os.app (its bots wait for it) unless you remove it.");
     await user.click(within(ask).getByRole("checkbox", { name: /Also remove macbook-pro-2/ }));
     await user.click(within(ask).getByRole("button", { name: "Delete Profile" }));
     await eventually(() => expect(api.calls.find((c) => c.method === "deleteProfile")?.args).toEqual(["axe-cloud", { removeNode: true }]));
@@ -143,9 +148,13 @@ describe("axe-desktop://connect", () => {
     expect(node.checked).toBe(true);
     // The code never shows.
     expect(document.body.textContent).not.toContain(LINK.code);
-    await eventually(() => expect(api.calls.find((c) => c.method === "testConnection")?.args).toEqual([LINK.server, undefined]));
+    expect(within(dialog).getByText(LINK.server)).toBeTruthy();
+    expect(within(dialog).queryByRole("note")).toBeNull();
+    // Nothing reaches the server before the click.
+    expect(api.calls.map((c) => c.method)).not.toContain("testConnection");
     expect(within(dialog).queryByLabelText(/API key/)).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Connect profile" }));
+    expect(api.calls.find((c) => c.method === "testConnection")?.args).toEqual([LINK.server, undefined]);
     await eventually(() => expect(screen.queryByRole("dialog", { name: /Connect to/ })).toBeNull());
     expect(api.calls.find((c) => c.method === "createProfile")?.args).toEqual(["remote", true, true]);
     expect(api.keysSent).toEqual([LINK.code]);
@@ -162,8 +171,10 @@ describe("axe-desktop://connect", () => {
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     await act(async () => api.pushPairing(LINK));
     const dialog = await screen.findByRole("dialog", { name: "Connect to changhao.axe-os.app?" });
-    const key = (await within(dialog).findByLabelText("API key for changhao.axe-os.app")) as HTMLInputElement;
     const connect = within(dialog).getByRole("button", { name: "Connect profile" }) as HTMLButtonElement;
+    await user.click(connect);
+    const key = (await within(dialog).findByLabelText("API key for changhao.axe-os.app")) as HTMLInputElement;
+    expect(api.calls.map((c) => c.method)).not.toContain("createProfile");
     expect(connect.disabled).toBe(true);
     await user.type(key, "axe_live_SECRET");
     expect(connect.disabled).toBe(false);
@@ -171,6 +182,16 @@ describe("axe-desktop://connect", () => {
     await eventually(() => expect(screen.queryByRole("dialog", { name: /Connect to/ })).toBeNull());
     expect(api.pairing).toBeNull();
     expect(api.calls.map((c) => c.method)).not.toContain("createProfile");
+  });
+
+  it("another host: warns, and the node starts off", async () => {
+    const api = new MockApi();
+    mountApp(api);
+    await act(async () => api.pushPairing({ server: "https://axe.example.com", host: "axe.example.com", code: "ABCD-EFGH" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect to axe.example.com?" });
+    expect(within(dialog).getByRole("note").textContent).toMatch(/Not an Axe Cloud address\. Connect only to a server you trust/);
+    expect((within(dialog).getByRole("checkbox", { name: /Also run a local node/ }) as HTMLInputElement).checked).toBe(false);
+    expect(dialog.textContent).not.toContain("from Cloud Console");
   });
 
   it("shows a link that arrived before the window opened", async () => {

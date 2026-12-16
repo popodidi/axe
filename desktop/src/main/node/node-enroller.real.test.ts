@@ -14,7 +14,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { fakeBox } from "../../test/fake-box";
 import { ProfileStore } from "../profile/profile-store";
 import { nodeConfig } from "./node-controller";
-import { identityFile, NodeEnroller } from "./node-enroller";
+import { identityFile, NodeEnroller, RESTORE_MARGIN } from "./node-enroller";
 
 const AXE = process.env.AXE_DESKTOP_TEST_AXE;
 const PORT = 18000 + Math.floor(Math.random() * 1000);
@@ -91,7 +91,7 @@ describe.skipIf(!AXE)("NodeEnroller with a real axe", () => {
     expect(epoch).toBeGreaterThanOrEqual(1);
     rmSync(identityFile(dirN));
     await enroller.prepare(store.get(p.id)!);
-    expect((JSON.parse(readFileSync(identityFile(dirN), "utf8")) as { epoch: number }).epoch).toBe(epoch);
+    expect((JSON.parse(readFileSync(identityFile(dirN), "utf8")) as { epoch: number }).epoch).toBe(epoch + RESTORE_MARGIN);
     n = run();
     await connected(true);
     await stop(n);

@@ -139,6 +139,8 @@ function ProfileForm({
   /** Turning the node off: drained and stopped; also removed on the server when checked. */
   const [confirmOff, setConfirmOff] = useState(false);
   const [removeNode, setRemoveNode] = useState(false);
+  /** A node already off and still enrolled: remove it on the server now. */
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const setBusy = (b: boolean) => {
     setBusyState(b);
     onBusy(b);
@@ -366,7 +368,12 @@ function ProfileForm({
             )}
             {!p.node.enabled && enrolled && (
               <Row label="Status">
-                Off · stays enrolled on <code className={styles.mono}>{host(enrolled.server)}</code>
+                <span>
+                  Off · stays enrolled on <code className={styles.mono}>{host(enrolled.server)}</code>
+                </span>
+                <Button variant="ghost" onClick={() => setConfirmRemove(true)}>
+                  Remove from server…
+                </Button>
               </Row>
             )}
             {p.server.mode === "remote" && (form.nodeEnabled || enrolled) && (
@@ -457,6 +464,23 @@ function ProfileForm({
           </label>
         )}
       </AlertDialog>
+      {enrolled && (
+        <AlertDialog
+          open={confirmRemove}
+          onOpenChange={setConfirmRemove}
+          title={
+            <>
+              Remove <code>{enrolled.name}</code> from {host(enrolled.server)}?
+            </>
+          }
+          description="Its key is revoked on the server and forgotten on this Mac. Turning the local node on again enrolls a new node."
+          confirmLabel="Remove from server"
+          onConfirm={async () => {
+            await unwrap(api.updateProfile(p.id, { nodeEnabled: false, removeNode: true }));
+            setNote({ text: "The node was removed on the server", error: false });
+          }}
+        />
+      )}
       <AlertDialog
         open={confirmDelete}
         onOpenChange={(o) => {
@@ -468,7 +492,7 @@ function ProfileForm({
           (isActive
             ? "This disconnects from its server and forgets its keys. Its folders on this Mac stay."
             : "This forgets the profile and its keys. Its folders on this Mac stay.") +
-          (enrolled ? ` Its local node ${enrolled.name} is drained and stays enrolled on ${host(enrolled.server)} unless you remove it.` : "")
+          (enrolled ? ` Its local node ${enrolled.name} is drained and stays on ${host(enrolled.server)} (its bots wait for it) unless you remove it.` : "")
         }
         confirmLabel="Delete Profile"
         onConfirm={async () => {

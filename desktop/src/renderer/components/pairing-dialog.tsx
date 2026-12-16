@@ -4,8 +4,12 @@
  * asks "Connect to <host>?". Connecting creates a remote profile for that
  * server and, with "Also run a local node" (on by default), enrolls this
  * Mac as a node with its own Ed25519 key, using the link's one-time join
- * code. The server's API key is asked for only when the server wants one
- * (the connection test answers 401). Cancel forgets the link.
+ * code. Any web page can open such a link, so nothing reaches the server
+ * before the click: Connect tests the server first and asks for its API key
+ * only when it answers 401. The dialog names the full address, warns that a
+ * node runs that server's work on this Mac, and starts "Also run a local
+ * node" on only for an Axe Cloud host (`*.axe-os.app`). Cancel forgets the
+ * link.
  */
 import { Alert, Button, Dialog, Input } from "@axe-os/ui";
 import { useEffect, useId, useState } from "react";
@@ -14,6 +18,9 @@ import { unwrap, useAxe } from "../api";
 import { keyStoreText } from "../profiles";
 import { probeMessage } from "./profile-setup";
 import styles from "./pairing-dialog.module.css";
+
+/** Axe Cloud tenant hosts: the node is on by default only for these. */
+export const cloudHost = (host: string) => /(^|\.)axe-os\.app$/i.test(host.replace(/:\d+$/, ""));
 
 /** The link waiting for an answer, as Main pushes it. */
 export function usePairing(): [PairingRequest | null, () => void] {
@@ -34,20 +41,12 @@ export function usePairing(): [PairingRequest | null, () => void] {
 export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; keyStore: KeyStore; onDone: () => void }) {
   const api = useAxe();
   const id = useId();
-  const [node, setNode] = useState(true);
+  const cloud = cloudHost(req.host);
+  const [node, setNode] = useState(cloud);
   const [apiKey, setApiKey] = useState("");
   const [probe, setProbe] = useState<ProbeResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Does the server want a key? Ask it once (the link carries none).
-  useEffect(() => {
-    let live = true;
-    void api.testConnection({ url: req.server }).then((r) => live && r.ok && setProbe(r.value));
-    return () => {
-      live = false;
-    };
-  }, [api, req.server]);
   const needsKey = probe?.status === "unauthorized";
   const keyPlace = keyStore === "keychain" ? "Keychain" : "the key store";
 
@@ -59,6 +58,13 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
     setBusy(true);
     setError(null);
     try {
+      // The first contact with the server, after the click. It wants a key: ask.
+      const t = await unwrap(api.testConnection({ url: req.server, ...(apiKey ? { apiKey } : {}) }));
+      setProbe(t);
+      if (t.status === "unauthorized") {
+        if (apiKey) setError("The server rejected this API key");
+        return;
+      }
       await unwrap(
         api.createProfile(
           {
@@ -85,8 +91,8 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
       title={`Connect to ${req.host}?`}
       description={
         <>
-          Opened from Cloud Console via <code className={styles.mono}>axe-desktop://connect</code>. Creates a remote profile and optionally enrolls this
-          Mac as a BYO node.
+          Opened {cloud ? "from Cloud Console " : ""}via <code className={styles.mono}>axe-desktop://connect</code>. Creates a remote profile and optionally
+          enrolls this Mac as a BYO node.
         </>
       }
       footer={
@@ -101,6 +107,14 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
       }
     >
       <div className={styles.body} data-testid="pairing">
+        <p className={styles.server}>
+          <code className={styles.mono}>{req.server}</code>
+        </p>
+        {!cloud && (
+          <p className={styles.warn} role="note">
+            Not an Axe Cloud address. Connect only to a server you trust: a local node runs that server&apos;s work on this Mac.
+          </p>
+        )}
         <label className={styles.check}>
           <input type="checkbox" checked={node} onChange={(e) => setNode(e.target.checked)} />
           <span>Also run a local node on this Mac (generates Ed25519 key in {keyPlace})</span>
