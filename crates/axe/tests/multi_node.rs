@@ -349,7 +349,7 @@ fn pause_wakes(srv: &Server, bot: &str) -> Vec<String> {
     let w: Vec<Value> = serde_json::from_value(srv.get(&format!("/api/bots/{bot}/wakes"))).unwrap();
     w.into_iter()
         .filter_map(|w| w["body"].as_str().map(String::from))
-        .filter(|b| b.starts_with("Task admission on node "))
+        .filter(|b| b.starts_with("Task admission paused for "))
         .collect()
 }
 
@@ -399,7 +399,7 @@ fn a_pause_on_one_node_wakes_only_its_bots_and_samples_stay_per_node() {
     let w = pause_wakes(&srv, "y");
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(
-        w[0].starts_with("Task admission on node b paused for 0 min")
+        w[0].starts_with("Task admission paused for 0 min on node b ")
             && w[0].contains("no healthy runtime (claude-1 needs_login, codex-1 limited)"),
         "{w:?}"
     );
@@ -414,7 +414,7 @@ fn a_pause_on_one_node_wakes_only_its_bots_and_samples_stay_per_node() {
     });
     let w = pause_wakes(&srv, "x");
     assert!(
-        w[0].starts_with("Task admission on node a paused") && w[0].contains("cpu 97% over 90%"),
+        w[0].contains(" on node a ") && w[0].contains("cpu 97% over 90%"),
         "{w:?}"
     );
     assert_eq!(pause_wakes(&srv, "y").len(), 1, "one wake per episode");

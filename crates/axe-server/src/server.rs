@@ -3597,7 +3597,7 @@ fn watch_pause(st: &State, node: &str) -> Result<()> {
             continue;
         }
         let note = format!(
-            "Task admission on node {node} paused for {} min (since {since_at}): {cause}. Your ready tasks are not starting: {}. They start by themselves when it clears; act only if one cannot wait. One wake per pause.",
+            "Task admission paused for {} min on node {node} (since {since_at}): {cause}. Your ready tasks are not starting: {}. They start by themselves when it clears; act only if one cannot wait. One wake per pause.",
             secs / 60,
             db::ids(&ids)
         );
