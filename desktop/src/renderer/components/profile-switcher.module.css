@@ -1,6 +1,7 @@
 /* The profile pill, top right, clear of the macOS traffic lights. */
 .anchor {
   position: fixed;
+  -webkit-app-region: no-drag;
   top: var(--space-12px);
   right: var(--hud-edge);
   z-index: var(--z-popover);

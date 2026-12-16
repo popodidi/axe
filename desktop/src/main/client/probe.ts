@@ -6,7 +6,9 @@
  * `GET /api/chats` with the key (401: the key is wrong). A compatible
  * server that lacks some capabilities is `connected` with them listed as
  * `missing`: those features degrade, nothing blocks. The key is used for
- * the requests and appears in no result.
+ * the requests and appears in no result. A request that fails names its
+ * reason (`networkReason`: Chromium's `net::ERR_*`, Node's `ECONNREFUSED`,
+ * ...), so "can't reach" says why.
  */
 import type { ServerVersion } from "../../shared/api-types";
 import type { ProbeResult } from "../../shared/profiles";
@@ -23,6 +25,34 @@ const hostOf = (url: string) => {
     return url;
   }
 };
+
+/**
+ * Why a request failed, from the error and its causes: a code (Node's
+ * `ECONNREFUSED`, `ENOTFOUND`, `EHOSTUNREACH`) and the innermost message
+ * (Chromium's `net::ERR_NAME_NOT_RESOLVED`, `net::ERR_ADDRESS_UNREACHABLE`),
+ * without repeats. "fetch failed" alone says nothing: it is kept only when
+ * there is nothing else.
+ */
+export function networkReason(e: unknown): string {
+  const parts: string[] = [];
+  const add = (s: unknown) => {
+    if (typeof s === "string" && s && !parts.some((p) => p.includes(s))) parts.push(s);
+  };
+  let cur: unknown = e;
+  for (let depth = 0; cur && depth < 5; depth++) {
+    if (typeof cur !== "object") {
+      add(String(cur));
+      break;
+    }
+    const x = cur as { code?: unknown; errno?: unknown; message?: unknown; cause?: unknown; errors?: unknown };
+    add(x.code);
+    if (x.message !== "fetch failed" || !x.cause) add(x.message);
+    // Node's happy-eyeballs: one AggregateError over each address tried.
+    if (Array.isArray(x.errors)) for (const inner of x.errors) add((inner as { code?: unknown }).code);
+    cur = x.cause;
+  }
+  return parts.join(": ") || "unknown error";
+}
 
 export async function probeServer(cfg: BridgeConfig, fetch: typeof globalThis.fetch, timeoutMs = 8000): Promise<ProbeResult> {
   const host = hostOf(cfg.serverUrl);
@@ -42,7 +72,9 @@ export async function probeServer(cfg: BridgeConfig, fetch: typeof globalThis.fe
     const h = await get("/healthz");
     if (!h.ok) return { ...out, detail: `${host} answered HTTP ${h.status}` };
   } catch (e) {
-    return { ...out, detail: e instanceof Error && e.name === "TimeoutError" ? `${host} did not answer in time` : `Can't reach ${host}` };
+    if (e instanceof Error && e.name === "TimeoutError") return { ...out, detail: `${host} did not answer in time` };
+    console.warn(`axe-desktop: GET ${cfg.serverUrl}/healthz failed:`, e);
+    return { ...out, detail: `Can't reach ${host} (${networkReason(e)})` };
   }
   try {
     const v = await get("/api/version");
@@ -63,8 +95,9 @@ export async function probeServer(cfg: BridgeConfig, fetch: typeof globalThis.fe
     if (chats.status === 401) return { ...out, status: "unauthorized", detail: "The server rejected this API key" };
     if (chats.status === 426) return { ...out, status: "client_too_old", detail: await errorOf(chats) };
     if (!chats.ok) return { ...out, detail: `${host} answered HTTP ${chats.status}` };
-  } catch {
-    return { ...out, detail: `${host} stopped answering` };
+  } catch (e) {
+    console.warn(`axe-desktop: probing ${cfg.serverUrl} failed:`, e);
+    return { ...out, detail: `${host} stopped answering (${networkReason(e)})` };
   }
   return { ...out, status: "connected", missing: WANTED.filter((c) => !out.capabilities.includes(c)) };
 }

@@ -3,7 +3,8 @@
  * 820px)` layout (thread beside the primary chat when wide, in place of it
  * when narrow, switching live without losing the thread or the draft),
  * focus return after the thread and ⌘K close, and reduced motion (no
- * transition time, a static canvas).
+ * transition time, a static canvas), and the macOS title bar: a drag strip
+ * across the top whose controls cut themselves out (`-webkit-app-region`).
  */
 import { expect, test, type Page } from "@playwright/test";
 
@@ -112,4 +113,35 @@ test("with motion, the HUD glides for 250 ms and the canvas animates", async ({ 
   await expect(page.getByTestId("dot-canvas")).toHaveAttribute("data-motion", "animated");
   const radius = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="hud-card"]')!).borderTopLeftRadius);
   expect(radius).toBe("24px");
+});
+
+/** Each element's `-webkit-app-region` (Chromium computes it; Electron drags by it). */
+const regions = (page: Page, sels: string[]) =>
+  page.evaluate((sels) => sels.map((s) => getComputedStyle(document.querySelector(s)!).getPropertyValue("-webkit-app-region")), sels);
+
+test("title bar: the top strip drags the window, its controls do not (main window)", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("hud-card").waitFor();
+  const bar = (await page.getByTestId("title-bar").boundingBox())!;
+  expect(bar).toMatchObject({ x: 0, y: 0, width: 1440, height: 40 });
+  const pill = page.getByRole("button", { name: /This Mac/ });
+  expect(await regions(page, ['[data-testid="title-bar"]', '[data-testid="hud-card"]'])).toEqual(["drag", "no-drag"]);
+  expect(await pill.evaluate((el) => getComputedStyle(el).getPropertyValue("-webkit-app-region"))).toBe("no-drag");
+  // The pill sits inside the strip: it stays clickable.
+  const p = (await pill.boundingBox())!;
+  expect(p.y).toBeLessThan(bar.height);
+  await pill.click();
+  await expect(page.getByRole("menu")).toBeVisible();
+});
+
+test("title bar: First-Run drags by the top strip too, the card does not", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => (window as unknown as { lab: { api: { noProfiles(): void } } }).lab.api.noProfiles());
+  await page.getByTestId("profile-setup").waitFor();
+  expect(await regions(page, ['[data-testid="title-bar"]', '[data-testid="profile-setup"]', '[data-testid="profile-setup"] input'])).toEqual([
+    "drag",
+    "no-drag",
+    "no-drag",
+  ]);
+  expect((await page.getByTestId("title-bar").boundingBox())!.y).toBe(0);
 });

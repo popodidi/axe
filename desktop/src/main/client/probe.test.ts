@@ -5,17 +5,17 @@
  */
 import { describe, expect, it } from "vitest";
 import { CAP } from "../../shared/protocol";
-import { probeServer } from "./probe";
+import { networkReason, probeServer } from "./probe";
 
 const KEY = "axe_live_SECRET_probe";
 
-function server(opts: { down?: boolean; version?: Response; chats?: number; slow?: boolean }) {
+function server(opts: { down?: unknown; version?: Response; chats?: number; slow?: boolean }) {
   const seen: { path: string; headers: Record<string, string> }[] = [];
   const fetch = (async (input: string, init: RequestInit) => {
     const path = new URL(input).pathname;
     seen.push({ path, headers: init.headers as Record<string, string> });
     if (opts.slow) await new Promise((_, rej) => init.signal?.addEventListener("abort", () => rej(Object.assign(new Error("t"), { name: "TimeoutError" }))));
-    if (opts.down) throw new TypeError("fetch failed");
+    if (opts.down) throw opts.down === true ? new TypeError("fetch failed") : opts.down;
     const auth = (init.headers as Record<string, string>).authorization === `Bearer ${KEY}`;
     if (path === "/healthz") return new Response("ok");
     if (!auth) return Response.json({ error: "unauthorized" }, { status: 401 });
@@ -37,12 +37,34 @@ describe("probeServer", () => {
     expect(ok.seen.map((q) => q.path)).toEqual(["/healthz", "/api/version", "/api/chats"]);
 
     expect(await probe(server({}), "wrong")).toMatchObject({ status: "unauthorized" });
-    expect(await probe(server({ down: true }))).toMatchObject({ status: "offline", detail: "Can't reach axe.example.com" });
+    expect(await probe(server({ down: true }))).toMatchObject({ status: "offline", detail: "Can't reach axe.example.com (fetch failed)" });
     expect(await probe(server({ slow: true }), KEY, 5)).toMatchObject({ status: "offline", detail: "axe.example.com did not answer in time" });
     expect(await probe(server({ version: Response.json({ code: "upgrade_required", error: "upgrade required" }, { status: 426 }) }))).toMatchObject({ status: "client_too_old" });
     expect(await probe(server({ version: Response.json({ version: "0.13.0", protocol: 4, min_protocol: 3 }) }))).toMatchObject({ status: "client_too_old", detail: expect.stringContaining("requires protocol ≥ 3") });
     expect(await probe(server({ version: Response.json({ version: "0.10.0", protocol: 1, min_protocol: 0 }) }))).toMatchObject({ status: "server_too_old", detail: expect.stringContaining("axe upgrade") });
     expect(await probe(server({ chats: 426 }))).toMatchObject({ status: "client_too_old" });
+  });
+
+  it("names why a request failed instead of a bare can't reach", async () => {
+    // Electron's net.fetch (Chromium): the net error is the message.
+    const chromium = new Error("net::ERR_ADDRESS_UNREACHABLE");
+    expect(await probe(server({ down: chromium }))).toMatchObject({ status: "offline", detail: "Can't reach axe.example.com (net::ERR_ADDRESS_UNREACHABLE)" });
+    // Node's fetch (undici): "fetch failed" with the socket error as its cause.
+    const node = new TypeError("fetch failed", { cause: Object.assign(new Error("connect EHOSTUNREACH 192.168.1.20:80"), { code: "EHOSTUNREACH" }) });
+    expect(await probe(server({ down: node }))).toMatchObject({ detail: "Can't reach axe.example.com (EHOSTUNREACH: connect EHOSTUNREACH 192.168.1.20:80)" });
+    const dns = new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND axe.lan"), { code: "ENOTFOUND" }) });
+    expect(networkReason(dns)).toBe("ENOTFOUND: getaddrinfo ENOTFOUND axe.lan");
+    const both = new TypeError("fetch failed", { cause: Object.assign(new AggregateError([Object.assign(new Error("a"), { code: "ECONNREFUSED" }), Object.assign(new Error("b"), { code: "ENETUNREACH" })], ""), { code: "ECONNREFUSED" }) });
+    expect(networkReason(both)).toBe("ECONNREFUSED: ENETUNREACH");
+    expect(networkReason("boom")).toBe("boom");
+    expect(networkReason(undefined)).toBe("unknown error");
+    // A failure after /healthz answered says why too.
+    let n = 0;
+    const flaky = (async () => {
+      if (n++ === 0) return new Response("ok");
+      throw new Error("net::ERR_CONNECTION_RESET");
+    }) as unknown as typeof globalThis.fetch;
+    expect(await probeServer({ serverUrl: "http://axe.example.com", bearerToken: KEY }, flaky)).toMatchObject({ detail: "axe.example.com stopped answering (net::ERR_CONNECTION_RESET)" });
   });
 
   it("connects a compatible server with fewer capabilities, listing what degrades", async () => {

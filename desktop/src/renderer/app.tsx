@@ -14,6 +14,7 @@ import { Hud } from "./components/hud";
 import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
 import { SettingsDialog } from "./components/settings-dialog";
+import { TitleBar } from "./components/title-bar";
 import { UpdateBanner, useUpdates } from "./components/update-banner";
 import banners from "./components/activation-banner.module.css";
 import { createHud, HudContext, type HudStore } from "./hud-store";
@@ -83,6 +84,7 @@ export function App(props: { api: AxeApi; hud?: HudStore; qc?: QueryClient; reco
   return (
     <Providers {...props}>
       <DotCanvas />
+      <TitleBar />
       <Shell />
     </Providers>
   );

@@ -3,6 +3,7 @@
 /* The First-Run picker: one calm card centered over the canvas. */
 .card {
   position: fixed;
+  -webkit-app-region: no-drag;
   top: 50%;
   left: 50%;
   z-index: var(--z-sticky);
