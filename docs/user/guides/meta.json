@@ -2,6 +2,7 @@
   "title": "Guides",
   "pages": [
     "progressive-setup",
+    "desktop",
     "telegram",
     "axe-chat",
     "runtimes-from-telegram",
