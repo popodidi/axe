@@ -17,9 +17,11 @@ code gains no branches for them.
   snapshot by the node (`dispatch/pre_check.rs`,
   [skills/axe/references/routines.md](../../../skills/axe/references/routines.md)).
 - **Bots** (`axe bot`, `bot.rs`, `dispatch/bots.rs`) are persistent
-  identities with one agent session resumed on every wake. Wakes come from the
-  bot itself, named cron schedules (`schedule.rs`), task-event subscriptions
-  (`subscription.rs`) and the Telegram gateway (`telegram.rs`, `board.rs`).
+  identities with one agent session per context, resumed on every wake there
+  ([Contexts](../primitives/bot.md#contexts)). Wakes come from the bot itself,
+  named cron schedules (`schedule.rs`), task-event subscriptions
+  (`subscription.rs`), the Telegram gateway (`telegram.rs`, `board.rs`) and
+  [axe_chat](../guides/axe-chat.md).
   A voice message reaches the bot as a local transcript marked
   `[voice message, auto-transcribed, may contain errors]`: the node runs
   SenseVoice-Small (sherpa-onnx) in a child process before the run, or, while

@@ -11,9 +11,11 @@ npm install --prefix /tmp/vite --no-save vite@8.4.1 &&   # tunnels through a rea
 ```
 
 CI (`.github/workflows/ci.yml`) runs these on pull requests, plus the `web`
-job when `scripts/ci_scope.py` says the dashboard is affected; the release
-gate first builds the dashboard (`web/out`), so the same checks run on the
-embedded dashboard. Dashboard checks: [web/README.md](../../../web/README.md).
+and `desktop` jobs when `scripts/ci_scope.py` says the dashboard or Axe
+Desktop is affected; the release gate first builds the dashboard (`web/out`),
+so the same checks run on the embedded dashboard. Dashboard checks:
+[web/README.md](../../../web/README.md); Desktop checks:
+[desktop/README.md](../../../desktop/README.md).
 
 ## Node and CLI protocol
 
