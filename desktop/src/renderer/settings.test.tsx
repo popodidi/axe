@@ -8,7 +8,7 @@
  * settings.mbt.test.tsx; each moved control's own behaviour is in
  * profiles/cli/updates/multi-node tests.
  */
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
@@ -100,5 +100,23 @@ describe("Settings sheet", () => {
     await eventually(() => expect(api.calls.find((c) => c.method === "updateProfile")?.args).toEqual(["this-mac", ["listen", "name"]]));
     await eventually(() => expect(within(dialog).getByRole("status").textContent).toBe("Saved. Reconnecting…"));
     expect(within(dialog).queryByRole("button", { name: /^Save/ })).toBeNull();
+  });
+
+  it("keeps the profile shown while its save is in flight", async () => {
+    const api = twoProfiles();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const dialog = await openSettings(user);
+    const name = within(dialog).getByLabelText("Profile name");
+    await user.clear(name);
+    await user.type(name, "Studio");
+    api.holding.add("updateProfile");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await inspect(user, dialog, "hlab");
+    expect(within(dialog).getByTestId("settings-scope").textContent).toBe("Profile · This Mac");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    act(() => api.release());
+    await eventually(() => expect(within(dialog).getByRole("status").textContent).toBe("Saved"));
+    expect(within(dialog).getByTestId("settings-scope").textContent).toBe("Profile · Studio");
   });
 });

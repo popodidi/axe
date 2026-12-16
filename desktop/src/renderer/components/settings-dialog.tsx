@@ -120,7 +120,8 @@ export function SettingsDialog({
   const [cliBusy, setCliBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
   const [probe, setProbe] = useState<ProbeResult | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  /** The profile to delete, fixed when asked (the sheet moves on before the prompt fades). */
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string; active: boolean; node?: { name: string; server: string } } | null>(null);
   /** Turning the node off: drained and stopped; also removed on the server when checked. */
   const [confirmOff, setConfirmOff] = useState(false);
   const [removeNode, setRemoveNode] = useState(false);
@@ -129,11 +130,17 @@ export function SettingsDialog({
   /** Unsaved profile edits and a pick or close: what to do once discarded. */
   const [discard, setDiscard] = useState<(() => void) | null>(null);
   if (!p) return null;
-  // The inspected profile went away (deleted elsewhere): start over on the one shown.
+  // The inspected profile went away (deleted elsewhere) or none was pinned:
+  // pin the one shown and start over on it.
   const f = formFor === p.id && form ? form : formOf(p);
-  if (formFor !== p.id) {
+  if (formFor !== p.id || pid !== p.id) {
+    setPid(p.id);
     setFormFor(p.id);
     setForm(f);
+    if (formFor !== p.id) {
+      setProbe(null);
+      setNote(null);
+    }
   }
 
   const a = state.activation;
@@ -162,7 +169,8 @@ export function SettingsDialog({
   };
   const guard = (then: () => void) => (dirty ? setDiscard(() => then) : then());
   const pick = (id: string) => {
-    if (id === p.id) return;
+    // A write in flight belongs to the profile shown: pick after it settles.
+    if (id === p.id || working) return;
     guard(() => {
       setPid(id);
       reset(state.profiles.find((x) => x.id === id));
@@ -273,7 +281,9 @@ export function SettingsDialog({
       <Panel aria-label="Danger zone">
         <PanelHead label="Danger zone" />
         <Row label="Delete this profile" hint="Forgets its keys; its folders on this Mac stay.">
-          <Button variant="danger" onClick={() => setConfirmDelete(true)}>
+          <Button variant="danger" onClick={() =>
+              setConfirmDelete({ id: p.id, name: p.name, active: isActive, node: enrolled ? { name: enrolled.name, server: enrolled.server } : undefined })
+            }>
             Delete Profile…
           </Button>
         </Row>
@@ -578,33 +588,38 @@ export function SettingsDialog({
         />
       )}
       <AlertDialog
-        open={confirmDelete}
+        open={confirmDelete !== null}
         onOpenChange={(o) => {
-          setConfirmDelete(o);
-          if (!o) setRemoveNode(false);
+          if (!o) {
+            setConfirmDelete(null);
+            setRemoveNode(false);
+          }
         }}
-        title={`Delete ${p.name}?`}
+        title={`Delete ${confirmDelete?.name ?? p.name}?`}
         description={
-          (isActive
+          (confirmDelete?.active
             ? "This disconnects from its server and forgets its keys. Its folders on this Mac stay."
             : "This forgets the profile and its keys. Its folders on this Mac stay.") +
-          (enrolled ? ` Its local node ${enrolled.name} is drained and stays on ${host(enrolled.server)} (its bots wait for it) unless you remove it.` : "")
+          (confirmDelete?.node
+            ? ` Its local node ${confirmDelete.node.name} is drained and stays on ${host(confirmDelete.node.server)} (its bots wait for it) unless you remove it.`
+            : "")
         }
         confirmLabel="Delete Profile"
         onConfirm={async () => {
-          await unwrap(api.deleteProfile(p.id, enrolled && removeNode ? { removeNode: true } : undefined));
-          const rest = state.profiles.filter((x) => x.id !== p.id);
+          const d = confirmDelete!;
+          await unwrap(api.deleteProfile(d.id, d.node && removeNode ? { removeNode: true } : undefined));
+          const rest = state.profiles.filter((x) => x.id !== d.id);
           if (!rest.length) return onOpenChange(false);
           const next = rest.find((x) => x.id === a.activeId) ?? rest[0];
           setPid(next!.id);
           reset(next);
         }}
       >
-        {enrolled ? (
+        {confirmDelete?.node ? (
           <label className={styles.toggle}>
             <input type="checkbox" checked={removeNode} onChange={(e) => setRemoveNode(e.target.checked)} />
             <span>
-              Also remove <code>{enrolled.name}</code> from the server and revoke its key
+              Also remove <code>{confirmDelete.node.name}</code> from the server and revoke its key
             </span>
           </label>
         ) : undefined}
