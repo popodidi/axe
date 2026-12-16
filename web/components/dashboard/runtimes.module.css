@@ -1,4 +1,4 @@
-@value bp-phone from "@axe-os/ui/styles/breakpoints.module.css";
+@value bp-phone, bp-list-narrow from "@axe-os/ui/styles/breakpoints.module.css";
 
 /* Runtimes section of Settings: its header with Add runtime, the runtime
    table (cards on a phone) with its row actions, the Add runtime dialog
@@ -204,5 +204,17 @@
 
   .card .actions > button {
     min-height: var(--control-height-touch);
+  }
+}
+
+/* A narrow container (a node's Runtimes tab in the item pane, task 3644)
+   lists cards too: the table's six columns do not fit there. */
+@container bp-list-narrow {
+  .table {
+    display: none;
+  }
+
+  .cards {
+    display: grid;
   }
 }

@@ -10,7 +10,7 @@ only the steps you need (store doc
 
 | Step | Unlocks | Set up in |
 |---|---|---|
-| Node | services, and running anything | `axe mono` (or `axe node`) |
+| Node | services, and running anything | `axe mono` (or `axe node`); more nodes from **Nodes** → **Add node** ([Nodes from the portal](nodes-from-the-portal.md)) |
 | Runtime | running tasks, routines' tasks, bots | **Settings** → **Runtimes** ([Runtimes from the portal](runtimes-from-the-portal.md)) |
 | Bot | tasks, routines and services (each owned by a bot), an agent that works on its own | **Bots** → **New bot** ([Bots and Telegram from the portal](bots-from-the-portal.md)) |
 | Telegram | chatting with a bot from your phone (optional) | the bot's **Settings** tab |

@@ -58,6 +58,7 @@ describe("node view model", () => {
     expect(nodeRange(new URLSearchParams("range=2h"))).toBe("6h");
     expect(nodeRange(new URLSearchParams())).toBe("6h");
     expect(nodePath("1h")).toBe("/api/node/metrics?range=1h");
+    expect(nodePath("6h", "gpu box")).toBe("/api/node/metrics?range=6h&node=gpu%20box");
   });
 
   it("splits lines at outages, not at one empty bucket", () => {
