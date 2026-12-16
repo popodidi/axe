@@ -5,3 +5,5 @@
  */
 @value chatWide: (min-width: 820px);
 @value narrow: (max-width: 560px);
+/* Settings stacks its rail above the pane below the sheet's width. */
+@value settingsStack: (max-width: 820px);

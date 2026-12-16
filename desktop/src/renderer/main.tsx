@@ -13,7 +13,7 @@ declare global {
   }
 }
 
-// Before the first paint: the system theme. Settings' choice (App & Client) applies once profiles load.
+// Before the first paint: the system theme. Settings' choice (Axe Desktop → General) applies once profiles load.
 if (matchMedia("(prefers-color-scheme: light)").matches) document.documentElement.dataset.theme = "light";
 
 createRoot(document.getElementById("root")!).render(
