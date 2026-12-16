@@ -151,7 +151,12 @@ kind's fields (a task's `title`, `state`, `owner`; a doc's `title`,
 
 ## API
 
-`GET/POST /api/chats` (`?bot=`, `?archived=1`), `GET/PATCH /api/chats/<id>`
+`GET/POST /api/chats` (`?bot=`, `?archived=1`; with none of `q`, `limit`
+and `cursor`, every chat by latest message; with any of them, one page by
+last activity (`updated_at`, newest first) of at most `limit` chats (default
+50, 1 to 200) whose title, bot member or (a thread's) parent title contains
+`q` (ASCII letters match either case), and `next`: the `cursor` of the following page, or
+`null` on the last), `GET/PATCH /api/chats/<id>`
 (`title`, `bot_wake`, `archived`), `GET/POST /api/chats/<id>/messages`
 (`?after=<id>` is the sync cursor, `?before=`, `?limit=`),
 `GET/PATCH /api/chats/<id>/messages/<msg>` (`text`, `buttons`, `react`,

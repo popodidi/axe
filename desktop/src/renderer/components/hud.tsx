@@ -29,7 +29,7 @@ import { useConnection } from "../use-connection";
 import { BotPicker } from "./bot-picker";
 import { botState, STATE_LABEL, StateDot, WorkingGlyph } from "./bot-status";
 import { chatTitle, ChatSurface } from "./chat-surface";
-import { Cmdk, cmdkItems } from "./cmdk";
+import { Cmdk } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
 import { Lightbox } from "./lightbox";
 import { Onboarding } from "./onboarding";
@@ -339,7 +339,8 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
       </div>
       {cmdk && (
         <Cmdk
-          items={cmdkItems(list, me, fresh)}
+          me={me}
+          fresh={fresh}
           onPick={(i) => {
             const s = store.getState();
             s.setCmdk(false);

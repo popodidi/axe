@@ -1,13 +1,19 @@
 /**
- * The global ⌘K hot search: bots' primary chats, bots with no chat yet
- * (picking one opens it), threads and read-only bot-to-bot chats, filtered
- * as typed; ↑/↓ and Enter jump, Esc closes (the
- * HUD's layer stack). Focus returns to where it was. Each row shows the
- * bot's activity there: the working glyph while it runs, unread messages
- * and the time of the last activity (the chat's `updated_at`).
+ * The global ⌘K hot search: bots' primary chats, threads and read-only
+ * bot-to-bot chats in one list by last activity (newest first), then bots
+ * with no chat yet (picking one opens it). The list is the server's
+ * (`GET /api/chats?q=&cursor=&limit=`): the first page on open, the next
+ * as the list nears its end, and a new search ~200 ms after typing stops
+ * (a reply to an older query is dropped). ↑/↓ and Enter jump, Esc closes
+ * (the HUD's layer stack). Focus returns to where it was. Each row is one
+ * line (label and hint end in an ellipsis) and shows the bot's activity
+ * there: the working glyph while it runs, unread messages and the time of
+ * the last activity (the chat's `updated_at`).
  */
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { botsOf, isReadOnly, isThread, type BotSummary, type Chat } from "../../shared/api-types";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { botsOf, isReadOnly, isThread, type BotSummary, type Chat, type ChatPage, type ChatQuery } from "../../shared/api-types";
+import type { AxeApi, Result } from "../../shared/ipc";
+import { useAxe } from "../api";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { chatTitle } from "./chat-surface";
 import styles from "./cmdk.module.css";
@@ -26,6 +32,15 @@ export type CmdkItem = {
   at: string | null;
 };
 
+/** Chats per page. */
+export const CMDK_PAGE = 50;
+/** The pause after typing before the server is asked. */
+export const CMDK_DEBOUNCE_MS = 200;
+/** Within this many px of the list's end, the next page loads. */
+const NEAR_END_PX = 120;
+/** ↓ within this many rows of the end loads the next page too. */
+const NEAR_END_ROWS = 5;
+
 /** "now", "5m", "3h", "2d": how long ago, short. */
 export function ago(at: string | null, now = Date.now()): string {
   const t = at ? Date.parse(at) : NaN;
@@ -37,18 +52,18 @@ export function ago(at: string | null, now = Date.now()): string {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
-/** `fresh`: bots without a primary chat (`unchatted`). */
 const activity = (c: Chat) => ({ state: botState(c.status), unread: c.unread, at: c.updated_at });
 
+/** `chats` in the server's order (last activity first), then `fresh`: bots
+ * without a primary chat (`unchatted`). A thread's members are its parent
+ * chat's, so its hint names the parent's bot. */
 export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = []): CmdkItem[] {
-  const byId = new Map(chats.map((c) => [c.id, c]));
   const out: CmdkItem[] = [];
   for (const c of chats) {
     if (c.archived_at) continue;
     if (isThread(c)) {
-      const parent = c.parent_chat_id ? byId.get(c.parent_chat_id) : undefined;
-      if (!parent) continue;
-      out.push({ id: `t${c.id}`, label: c.title || `Thread ${c.id}`, hint: `Thread · ${chatTitle(parent, me)}`, chat: parent.id, thread: c.id, bot: null, ...activity(c) });
+      if (!c.parent_chat_id) continue;
+      out.push({ id: `t${c.id}`, label: c.title || `Thread ${c.id}`, hint: `Thread · ${chatTitle(c, me)}`, chat: c.parent_chat_id, thread: c.id, bot: null, ...activity(c) });
     } else if (isReadOnly(c, me)) {
       if (botsOf(c).length < 2) continue;
       out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: "Read-only", chat: c.id, thread: null, bot: null, ...activity(c), unread: 0 });
@@ -58,18 +73,93 @@ export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = []): 
   }
   for (const b of fresh)
     out.push({ id: `b${b.name}`, label: b.name, hint: "Start a chat", chat: 0, thread: null, bot: b.name, state: b.live_run !== null ? "working" : "idle", unread: 0, at: null });
-  const rank = (i: CmdkItem) => (i.hint === "Read-only" ? 3 : i.thread ? 2 : i.bot ? 1 : 0);
-  return out.sort((a, b) => rank(a) - rank(b));
+  return out;
 }
 
-export function Cmdk({ items, onPick }: { items: CmdkItem[]; onPick: (i: CmdkItem) => void }) {
+type Pages = {
+  /** The query these chats answer (trimmed). */
+  q: string;
+  chats: Chat[];
+  next: string | null;
+  /** The first page for `q` has arrived. */
+  loaded: boolean;
+  error: string | null;
+};
+
+/** One page; a rejected call reads as a failed result. */
+const ask = (api: AxeApi, q: ChatQuery): Promise<Result<ChatPage>> =>
+  api.pageChats(q).catch((e: unknown) => ({ ok: false as const, status: 0, error: e instanceof Error ? e.message : String(e) }));
+
+/** The server's chats for `query`, page by page: the first page at once
+ * for an empty query, else after `CMDK_DEBOUNCE_MS` of no typing; `more()`
+ * loads the next. A reply for anything but the latest query is dropped, and
+ * the shown list stays until the new one arrives. A page that fails ends
+ * the list with its error (no retry loop); reopening ⌘K starts over. */
+export function useChatPages(query: string) {
+  const api = useAxe();
+  const q = query.trim();
+  const [s, setS] = useState<Pages>({ q, chats: [], next: null, loaded: false, error: null });
+  /** The latest query's ticket; a reply holding an older one is stale. */
+  const ticket = useRef(0);
+  const busy = useRef(false);
+  useEffect(() => {
+    const mine = ++ticket.current;
+    const run = () => {
+      busy.current = true;
+      void ask(api, { q: q || undefined, limit: CMDK_PAGE }).then((r) => {
+        if (mine !== ticket.current) return;
+        busy.current = false;
+        setS(r.ok ? { q, chats: r.value.chats, next: r.value.next, loaded: true, error: null } : { q, chats: [], next: null, loaded: true, error: r.error });
+      });
+    };
+    if (!q) {
+      run();
+      return;
+    }
+    const t = setTimeout(run, CMDK_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [api, q]);
+  const more = useCallback(() => {
+    // Not while a page is on its way, nor while a new query waits for its
+    // first page: the shown list answers an older query.
+    if (busy.current || !s.next || !s.loaded || s.q !== q) return;
+    const mine = ticket.current;
+    busy.current = true;
+    void ask(api, { q: s.q || undefined, cursor: s.next, limit: CMDK_PAGE }).then((r) => {
+      if (mine !== ticket.current) return;
+      busy.current = false;
+      setS((p) => {
+        if (!r.ok) return { ...p, next: null, error: r.error };
+        const seen = new Set(p.chats.map((c) => c.id));
+        return { ...p, chats: [...p.chats, ...r.value.chats.filter((c) => !seen.has(c.id))], next: r.value.next, error: null };
+      });
+    });
+  }, [api, s, q]);
+  return { ...s, more };
+}
+
+export function Cmdk({ me, fresh = [], onPick }: { me: string; fresh?: BotSummary[]; onPick: (i: CmdkItem) => void }) {
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const pages = useChatPages(q);
+  const done = pages.loaded && pages.next === null && pages.error === null;
   const shown = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    return s ? items.filter((i) => `${i.label} ${i.hint}`.toLowerCase().includes(s)) : items;
-  }, [items, q]);
+    // Bots with no chat come after the last page, matched as the server
+    // matches a bot member.
+    const term = pages.q.toLowerCase();
+    const bots = done ? fresh.filter((b) => b.name.toLowerCase().includes(term)) : [];
+    return cmdkItems(pages.chats, me, bots);
+  }, [pages.chats, pages.q, me, fresh, done]);
+  const { more } = pages;
+  /** Loads the next page when the list's end is in (or near) view: on
+   * scroll, and after a page that does not fill the list. */
+  const nearEnd = useCallback(() => {
+    const el = list.current;
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_END_PX) more();
+  }, [more]);
+  useEffect(nearEnd, [nearEnd, shown.length]);
   useLayoutEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     input.current?.focus();
@@ -77,6 +167,10 @@ export function Cmdk({ items, onPick }: { items: CmdkItem[]; onPick: (i: CmdkIte
       if (prev?.isConnected) prev.focus();
     };
   }, []);
+  const active = shown[sel];
+  useEffect(() => {
+    if (active) document.getElementById(`cmdk-${active.id}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [active]);
   const pick = (i: CmdkItem | undefined) => i && onPick(i);
   return (
     <div className={styles.scrim} data-axe-layer="" data-hud-layer="" data-testid="cmdk">
@@ -87,7 +181,7 @@ export function Cmdk({ items, onPick }: { items: CmdkItem[]; onPick: (i: CmdkIte
           role="combobox"
           aria-expanded="true"
           aria-controls="cmdk-list"
-          aria-activedescendant={shown[sel] ? `cmdk-${shown[sel].id}` : undefined}
+          aria-activedescendant={active ? `cmdk-${active.id}` : undefined}
           placeholder="Search bots, threads and chats…"
           value={q}
           onChange={(e) => {
@@ -98,17 +192,18 @@ export function Cmdk({ items, onPick }: { items: CmdkItem[]; onPick: (i: CmdkIte
             if (e.key === "ArrowDown") {
               e.preventDefault();
               setSel((s) => Math.min(s + 1, shown.length - 1));
+              if (sel + 1 >= shown.length - NEAR_END_ROWS) more();
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               setSel((s) => Math.max(s - 1, 0));
             } else if (e.key === "Enter") {
               e.preventDefault();
-              pick(shown[sel]);
+              pick(active);
             }
           }}
         />
-        <ul id="cmdk-list" role="listbox" className={styles.list} aria-label="Results">
-          {shown.length === 0 && <li className={styles.empty}>No matches</li>}
+        <ul id="cmdk-list" ref={list} role="listbox" className={styles.list} aria-label="Results" aria-busy={!pages.loaded} onScroll={nearEnd}>
+          {pages.loaded && pages.error === null && shown.length === 0 && <li className={styles.empty}>No matches</li>}
           {shown.map((i, n) => (
             <li
               key={i.id}
@@ -116,6 +211,7 @@ export function Cmdk({ items, onPick }: { items: CmdkItem[]; onPick: (i: CmdkIte
               role="option"
               aria-selected={n === sel}
               className={styles.item}
+              title={`${i.label} · ${i.hint}`}
               onMouseEnter={() => setSel(n)}
               onClick={() => pick(i)}
             >
@@ -131,7 +227,9 @@ export function Cmdk({ items, onPick }: { items: CmdkItem[]; onPick: (i: CmdkIte
                     {i.unread}
                   </span>
                 )}
-                <span className={styles.hint}>{i.hint}</span>
+                <span className={styles.hint} data-hint="">
+                  {i.hint}
+                </span>
                 {ago(i.at) && (
                   <time className={styles.ago} dateTime={i.at ?? undefined}>
                     {ago(i.at)}
@@ -140,6 +238,7 @@ export function Cmdk({ items, onPick }: { items: CmdkItem[]; onPick: (i: CmdkIte
               </span>
             </li>
           ))}
+          {pages.error !== null && <li className={styles.empty}>Could not load chats: {pages.error}</li>}
         </ul>
       </div>
     </div>

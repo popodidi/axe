@@ -25,6 +25,8 @@ import {
   type BotSummary,
   type Chat,
   type ChatMessage,
+  type ChatPage,
+  type ChatQuery,
   type FormState,
   type FormSubmitted,
   type NewBot,
@@ -397,6 +399,18 @@ export class ClientBridge {
   async listChats(): Promise<Result<Chat[]>> {
     const r = await this.request<{ chats: Chat[] }>("GET", "/api/chats");
     return r.ok ? { ok: true, value: Array.isArray(r.value?.chats) ? r.value.chats : [] } : r;
+  }
+
+  /** `GET /api/chats` with `q`/`cursor`/`limit`: one page by last activity. */
+  async pageChats(q: ChatQuery): Promise<Result<ChatPage>> {
+    const p = new URLSearchParams();
+    if (q.q?.trim()) p.set("q", q.q.trim());
+    if (q.cursor) p.set("cursor", q.cursor);
+    p.set("limit", String(q.limit ?? 50));
+    const r = await this.request<{ chats?: unknown; next?: unknown }>("GET", `/api/chats?${p}`);
+    if (!r.ok) return r;
+    const chats = Array.isArray(r.value?.chats) ? (r.value.chats as Chat[]) : [];
+    return { ok: true, value: { chats, next: typeof r.value?.next === "string" ? r.value.next : null } };
   }
 
   pairChat(bot: string) {

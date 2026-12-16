@@ -2382,3 +2382,184 @@ fn a_bot_pair_chat_caps_a_wake_loop_but_not_the_next_ask() {
     assert_eq!(answer.hops, 2, "{answer:?}");
     assert_eq!(answer.flags["woke"], json!(["bot:a"]), "{answer:?}");
 }
+
+/// Every page of `chat::page` for `who` and `q`, `limit` at a time: the
+/// chat ids in order, and how many pages it took.
+fn all_pages(c: &Connection, who: &str, q: &str, archived: bool, limit: i64) -> (Vec<i64>, usize) {
+    let (mut ids, mut pages, mut after) = (vec![], 0, None);
+    loop {
+        let p = chat::page(c, who, None, archived, q, after.as_ref(), limit).unwrap();
+        assert!(p.chats.len() as i64 <= limit);
+        pages += 1;
+        ids.extend(p.chats.iter().map(|c| c.id));
+        match p.next {
+            Some(n) => after = Some(chat::Cursor::decode(&n).expect("a cursor round-trips")),
+            None => return (ids, pages),
+        }
+    }
+}
+
+/// The switcher's page (`GET /api/chats?q=&cursor=&limit=`): chats by last
+/// activity (`updated_at`, ties by id: newest first) across direct chats,
+/// threads and bot-to-bot chats; the cursor walks every chat exactly once
+/// at any page size; `q` matches a title, a bot member's name or a thread's
+/// parent title, case-insensitively; archived chats and other bots' chats
+/// stay out as in `list`.
+#[test]
+fn chat_pages_go_by_last_activity_and_search_titles_and_bots() {
+    let (_d, mut c) = rig();
+    for n in ["cy", "dz"] {
+        bot::create(&mut c, &Actor::new("human"), &new_bot(n), T0).unwrap();
+    }
+    c.execute("DELETE FROM bot_wakes", []).unwrap();
+    link(&c, "a", "b");
+    let mk = |c: &mut Connection, who: &str, with: &str, at: i64| {
+        chat::create(
+            c,
+            &chat::NoopSink,
+            who,
+            &NewChat {
+                title: None,
+                with: vec![with.into()],
+                bot_wake: None,
+            },
+            at,
+        )
+        .unwrap()
+        .id
+    };
+    let ca = mk(&mut c, "owner", "bot:a", T0);
+    let ab = mk(&mut c, "bot:a", "bot:b", T0 + 5);
+    let cb = mk(&mut c, "owner", "bot:b", T0 + 10);
+    let ccy = mk(&mut c, "owner", "bot:cy", T0 + 20);
+    let cdz = mk(&mut c, "owner", "bot:dz", T0 + 20); // same second: by id
+    chat::set(
+        &mut c,
+        &chat::NoopSink,
+        "owner",
+        ca,
+        &ChatEdit {
+            title: Some("Alpha Room".into()),
+            ..ChatEdit::default()
+        },
+        T0 + 30,
+    )
+    .unwrap();
+    let root = post(
+        &mut c,
+        "owner",
+        ca,
+        "Deploy plan for Friday",
+        (T0 + 40) * 1000,
+    );
+    let (th, _) = chat::thread(&mut c, &chat::NoopSink, "owner", ca, root, T0 + 50).unwrap();
+    post(&mut c, "owner", cb, "hi", (T0 + 60) * 1000);
+
+    let newest = vec![cb, th.id, ca, cdz, ccy, ab];
+    for limit in [1, 2, 4, 6, 50] {
+        let (ids, pages) = all_pages(&c, "owner", "", false, limit);
+        assert_eq!(ids, newest, "limit {limit}");
+        assert_eq!(
+            pages,
+            newest.len().div_ceil(limit as usize).max(1),
+            "limit {limit}"
+        );
+    }
+    // A page ends with a cursor only when more follow.
+    let p = chat::page(&c, "owner", None, false, "", None, 6).unwrap();
+    assert_eq!(p.next, None);
+
+    // Search: a title (any case), a bot member, a thread's parent title.
+    assert_eq!(all_pages(&c, "owner", "DEPLOY", false, 50).0, vec![th.id]);
+    assert_eq!(all_pages(&c, "owner", "b", false, 50).0, vec![cb, ab]);
+    assert_eq!(
+        all_pages(&c, "owner", "alpha", false, 50).0,
+        vec![th.id, ca]
+    );
+    assert_eq!(all_pages(&c, "owner", " Z ", false, 50).0, vec![cdz]);
+    assert_eq!(
+        all_pages(&c, "owner", "bot", false, 50).0,
+        Vec::<i64>::new()
+    );
+    assert_eq!(all_pages(&c, "owner", "%", false, 50).0, Vec::<i64>::new());
+
+    // Archived stay out unless asked for; a bot sees only its own chats.
+    chat::set(
+        &mut c,
+        &chat::NoopSink,
+        "owner",
+        ccy,
+        &ChatEdit {
+            archived: Some(true),
+            ..ChatEdit::default()
+        },
+        T0 + 70,
+    )
+    .unwrap();
+    assert!(!all_pages(&c, "owner", "", false, 2).0.contains(&ccy));
+    assert_eq!(all_pages(&c, "owner", "", true, 2).0[0], ccy);
+    assert_eq!(all_pages(&c, "bot:a", "", false, 2).0, vec![th.id, ca, ab]);
+
+    // The cursor form.
+    let k = chat::Cursor {
+        updated_at: "2027-01-15T08:00:00Z".into(),
+        id: 7,
+    };
+    assert_eq!(chat::Cursor::decode(&k.encode()), Some(k));
+    for bad in ["", "7", "x@2027-01-15T08:00:00Z", "@"] {
+        assert_eq!(chat::Cursor::decode(bad), None, "{bad:?}");
+    }
+}
+
+/// `GET /api/chats` with no parameters answers as before (every chat, no
+/// `next`); `limit`/`cursor`/`q` page it, and a bad cursor or limit is a
+/// 400.
+#[test]
+fn the_chat_list_api_pages_only_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    let mut made = vec![];
+    for n in ["p1", "p2", "p3"] {
+        add_bot(&srv, dir.path(), n);
+        made.push(owner_chat(&srv, n));
+    }
+    let all = srv.get("/api/chats");
+    assert_eq!(
+        all.as_object().unwrap().keys().collect::<Vec<_>>(),
+        vec!["chats"],
+        "{all}"
+    );
+    assert_eq!(all["chats"].as_array().unwrap().len(), 3);
+
+    let ids = |v: &Value| -> Vec<i64> {
+        v["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_i64().unwrap())
+            .collect()
+    };
+    let first = srv.get("/api/chats?limit=2");
+    assert_eq!(ids(&first).len(), 2, "{first}");
+    let next = first["next"].as_str().unwrap().to_string();
+    let rest = srv.get(&format!("/api/chats?limit=2&cursor={next}"));
+    assert_eq!(ids(&rest).len(), 1);
+    assert_eq!(rest["next"], Value::Null);
+    let mut seen = [ids(&first), ids(&rest)].concat();
+    seen.sort();
+    let mut want = made.clone();
+    want.sort();
+    assert_eq!(seen, want);
+
+    let found = srv.get("/api/chats?q=P2");
+    assert_eq!(ids(&found), vec![made[1]], "{found}");
+    assert_eq!(found["next"], Value::Null);
+
+    for bad in ["?cursor=nope", "?limit=0", "?limit=201", "?limit=x"] {
+        assert_eq!(
+            status(&srv, "GET", &format!("/api/chats{bad}")),
+            400,
+            "{bad}"
+        );
+    }
+}

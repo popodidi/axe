@@ -7,6 +7,9 @@
 // node that signs forms and opens sealed replies.
 // `?state=bot`: Step 2, a node online with one signed-in runtime and no
 // bot yet (an archived `ops` holds its name).
+// `?state=many`: 240 more chats (direct, threads, bot-to-bot) with long
+// titles and bot names, by staggered activity, and bots with no chat: the
+// ⌘K switcher's paging and one-line rows.
 // `?state=forms`: sealed form cards in chat (see below).
 // `?state=multinode`: the multi-node contract's screens: a local profile
 // whose node has no signed-in runtime (the HUD's banner), and a remote
@@ -19,7 +22,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../../src/renderer/app";
 import { createHud } from "../../src/renderer/hud-store";
 import type { Field } from "@axe/sealed-form";
-import { MockApi, botOf, fakeRecorder, runtimeOf } from "../../src/test/mock-api";
+import { MockApi, botOf, chatOf, fakeRecorder, runtimeOf } from "../../src/test/mock-api";
 
 const state = new URLSearchParams(location.search).get("state");
 const api = new MockApi(new Map(), state !== "d" && state !== "setup" && state !== "bot");
@@ -33,6 +36,20 @@ if (state === "setup") {
   api.nodes = [];
   api.runtimes = [];
   api.notInstalled = new Set(["opencode"]);
+}
+if (state === "many") {
+  const at = (i: number) => new Date(Date.parse("2026-12-14T00:00:00Z") + i * 60_000).toISOString().replace(".000Z", "Z");
+  const name = (i: number) => (i % 3 === 0 ? `research-assistant-for-quarterly-planning-and-hiring-${i}` : `bot-${i}`);
+  for (let i = 4; i < 244; i++) {
+    const kind = i % 5;
+    const id = i;
+    if (kind === 0 && i > 4)
+      api.chats.push(chatOf(id, ["owner", `bot:${name(i - 2)}`], { kind: "thread", parent_chat_id: i - 2, root_message_id: 1, title: `Follow-up on the deploy plan for the staging cluster, the database migration window and the rollback checklist #${i}`, updated_at: at(i) }));
+    else if (kind === 4) api.chats.push(chatOf(id, [`bot:${name(i)}`, `bot:${name(i + 7)}`], { updated_at: at(i) }));
+    else api.chats.push(chatOf(id, ["owner", `bot:${name(i)}`], { updated_at: at(i) }));
+    api.messages.set(id, []);
+  }
+  api.bots.push(botOf("night-shift-incident-responder-with-a-very-long-name"), botOf("tn"));
 }
 if (state === "bot") api.bots = [botOf("ops", { archived: true })];
 if (state === "multinode") {

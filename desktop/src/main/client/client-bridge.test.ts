@@ -166,3 +166,21 @@ describe("ClientBridge onboarding calls", () => {
     expect(await b.loginRuntime("claude-9", { method: "device" })).toEqual({ ok: false, status: 404, error: "no runtime claude-9" });
   });
 });
+
+describe("ClientBridge.pageChats", () => {
+  it("asks for one page with the trimmed query and cursor, and reads next", async () => {
+    const chat = { id: 7, title: "ops", kind: "direct", members: [] };
+    const { b, seen } = recorder(() => Response.json({ chats: [chat], next: "7@2026-12-16T09:00:00Z" }));
+    expect(await b.pageChats({ q: "  deploy plan ", cursor: "9@2026-12-16T10:00:00Z", limit: 50 })).toEqual({
+      ok: true,
+      value: { chats: [chat], next: "7@2026-12-16T09:00:00Z" },
+    });
+    expect(seen[0]).toMatchObject({ method: "GET", path: "/api/chats?q=deploy+plan&cursor=9%402026-12-16T10%3A00%3A00Z&limit=50" });
+  });
+
+  it("always sends a limit (a page, never the full list) and reads a last page", async () => {
+    const { b, seen } = recorder(() => Response.json({ chats: [], next: null }));
+    expect(await b.pageChats({ q: "  " })).toEqual({ ok: true, value: { chats: [], next: null } });
+    expect(seen[0].path).toBe("/api/chats?limit=50");
+  });
+});

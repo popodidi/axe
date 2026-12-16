@@ -28,6 +28,7 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
     serverUrl,
     state: { principal: "owner", maxBlobBytes: 100 },
     listChats: vi.fn(async () => ok),
+    pageChats: vi.fn(async () => ok),
     sendMessage: vi.fn(async () => ok),
     editMessage: vi.fn(async () => ok),
     pressButton: vi.fn(async () => ok),
@@ -80,11 +81,19 @@ describe("IPC boundary", () => {
       [CH.editMessage, [1, 2, { delete: false }]],
       [CH.pressButton, [1, 2, "x".repeat(65), "k"]],
       [CH.listMessages, [1, { limit: 501 }]],
+      [CH.pageChats, [{ limit: 201 }]],
+      [CH.pageChats, [{ limit: 0 }]],
+      [CH.pageChats, [{ q: 3 }]],
+      [CH.pageChats, [{ q: "x".repeat(201) }]],
+      [CH.pageChats, [{ cursor: "x".repeat(129) }]],
       [CH.uploadBlob, [{ name: "f", mime: "text/plain", bytes: new Uint8Array(101) }]],
       [CH.uploadBlob, [{ name: "f", mime: "text/plain", bytes: "not bytes" }]],
     ];
     for (const [ch, args] of bad) expect(await call(ch, APP, ...args), ch).toMatchObject({ ok: false, status: 400 });
     expect(bridge.sendMessage).not.toHaveBeenCalled();
+    expect(bridge.pageChats).not.toHaveBeenCalled();
+    await call(CH.pageChats, APP, { q: "ops", cursor: "7@2026-12-16T09:00:00Z", limit: 50, extra: 1 });
+    expect(bridge.pageChats).toHaveBeenCalledWith({ q: "ops", cursor: "7@2026-12-16T09:00:00Z", limit: 50 });
     expect(bridge.editMessage).not.toHaveBeenCalled();
     expect(bridge.uploadBlob).not.toHaveBeenCalled();
     await call(CH.sendMessage, APP, { chatId: 1, text: "hi", idempotencyKey: "k1", attachments: [{ sha256: sha, name: "f.png", mime: "image/png", size: 3 }] });

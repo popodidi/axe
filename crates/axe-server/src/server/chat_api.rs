@@ -142,9 +142,38 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
         ("GET", ["api", "chats"]) => {
             let who = principal(st, req, None)?;
             let archived = matches!(req.query("archived"), Some("1" | "true"));
+            let (q, cursor, limit) = (req.query("q"), req.query("cursor"), num(req, "limit")?);
+            if q.is_none() && cursor.is_none() && limit.is_none() {
+                let all = messaging::list(&st.conn(), &who, req.query("bot"), archived)?;
+                return Ok(Some(ok(200, &json!({ "chats": all }))?));
+            }
+            // A page (any of `q`, `cursor`, `limit`): by last activity, with
+            // the next page's cursor.
+            let after = cursor
+                .map(|c| {
+                    messaging::Cursor::decode(c)
+                        .ok_or_else(|| HttpError(400, format!("invalid cursor {c:?}")))
+                })
+                .transpose()?;
+            let limit = limit.unwrap_or(50);
+            if !(1..=messaging::PAGE_MAX).contains(&limit) {
+                return Err(HttpError(
+                    400,
+                    format!("limit: 1 to {} (got {limit})", messaging::PAGE_MAX),
+                )
+                .into());
+            }
             ok(
                 200,
-                &json!({"chats": messaging::list(&st.conn(), &who, req.query("bot"), archived)?}),
+                &messaging::page(
+                    &st.conn(),
+                    &who,
+                    req.query("bot"),
+                    archived,
+                    q.unwrap_or(""),
+                    after.as_ref(),
+                    limit,
+                )?,
             )
         }
         ("POST", ["api", "chats"]) => {

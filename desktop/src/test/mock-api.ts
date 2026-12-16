@@ -8,7 +8,7 @@
  * test can "restart" the app on the same disk.
  */
 import type { Field } from "@axe/sealed-form";
-import type { Attachment, BotSummary, Chat, ChatMessage, FormState, FormSubmitted, Member, NewBot, NodeSummary, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
+import type { Attachment, BotSummary, Chat, ChatMessage, ChatPage, ChatQuery, FormState, FormSubmitted, Member, NewBot, NodeSummary, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
 import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
@@ -213,6 +213,7 @@ export class MockApi implements AxeApi {
     this.messages.get(chat)!.push(m);
     const c = this.chats.find((x) => x.id === chat)!;
     c.last_message = m.id;
+    c.updated_at = m.at.replace(/\.\d{3}Z$/, "Z"); // the server's whole seconds
     const tag = c.kind === "thread" ? { parent_chat_id: c.parent_chat_id!, root_message_id: c.root_message_id! } : {};
     if (c.kind === "thread") {
       const root = this.messages.get(c.parent_chat_id!)!.find((x) => x.id === c.root_message_id);
@@ -281,6 +282,28 @@ export class MockApi implements AxeApi {
   }
   listChats() {
     return this.reply("listChats", [], () => ({ ok: true as const, value: structuredClone(this.chats) }));
+  }
+  /** As the server's page (`messaging::page`): unarchived chats by
+   * `updated_at` then id, newest first, whose title, bot member or parent
+   * title contains `q`; `next` is `<id>@<updated_at>` of the page's last. */
+  pageChats(q: ChatQuery) {
+    return this.reply("pageChats", [q], (): Result<ChatPage> => {
+      const term = (q.q ?? "").trim().toLowerCase();
+      const has = (c: Chat | undefined) =>
+        !!c && (c.title.toLowerCase().includes(term) || c.members.some((m) => m.principal.startsWith("bot:") && m.principal.slice(4).toLowerCase().includes(term)));
+      const key = (c: Chat) => `${c.updated_at}#${String(c.id).padStart(12, "0")}`;
+      const [id, at] = q.cursor ? q.cursor.split("@") : [];
+      const after = q.cursor ? `${at}#${id.padStart(12, "0")}` : null;
+      const all = this.chats
+        .filter((c) => !c.archived_at)
+        .filter((c) => !term || has(c) || (c.kind === "thread" && this.chats.find((p) => p.id === c.parent_chat_id)?.title.toLowerCase().includes(term)))
+        .sort((a, b) => (key(a) < key(b) ? 1 : -1))
+        .filter((c) => after === null || key(c) < after);
+      const limit = q.limit ?? 50;
+      const page = all.slice(0, limit);
+      const last = page[page.length - 1];
+      return { ok: true, value: { chats: structuredClone(page), next: all.length > limit && last ? `${last.id}@${last.updated_at}` : null } };
+    });
   }
   /** Idempotent, as the server's: the owner's direct chat with the bot, opened on first use. */
   pairChat(bot: string) {
