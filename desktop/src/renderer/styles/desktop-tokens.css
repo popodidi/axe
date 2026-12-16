@@ -15,6 +15,8 @@
   --hud-expanded-height: 86vh;
   --hud-edge: 24px;
   --hud-top: 60px;
+  /* The macOS title bar strip: the traffic lights' band (hiddenInset). */
+  --titlebar-height: 40px;
   --hud-header-height: 52px;
   --hud-reading-width: 680px;
   --pill-width: 430px;

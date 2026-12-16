@@ -1,0 +1,20 @@
+/* The window's title bar on macOS (titleBarStyle "hiddenInset"): an
+   invisible strip across the top, level with the traffic lights, that drags
+   the window. It comes first in the document, so every control drawn over
+   it later (the profile pill, the banners, the First-Run card, dialogs)
+   cuts itself out with `no-drag` (Electron applies regions in document
+   order). */
+.bar {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 0;
+  height: var(--titlebar-height);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+:global(:is(button, input, select, textarea, a, label, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], [data-axe-layer], [data-no-drag])) {
+  -webkit-app-region: no-drag;
+}

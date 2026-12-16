@@ -1,9 +1,13 @@
 # Axe Desktop for macOS on Apple Silicon (axe-desktop-app.md §3.4, §3.7):
 # an arm64 .dmg to install and a .zip (the signed auto-update feed).
 #
-# Unsigned by default: `dist:mac` sets CSC_IDENTITY_AUTO_DISCOVERY=false,
-# so no identity is looked up and nothing is signed (Apple Silicon runs it
-# ad-hoc signed by the linker). The release workflows
+# Unsigned by default: `dist:mac` sets CSC_IDENTITY_AUTO_DISCOVERY=false
+# and `mac.identity` "-", so no identity is looked up and the whole bundle is
+# ad-hoc signed (every helper and framework, the resources sealed,
+# `codesign --verify --deep --strict` passes). Left to the linker's ad-hoc
+# signature alone, the app has no sealed resources and no bound Info.plist,
+# which macOS privacy checks such as Local Network do not track reliably.
+# The release workflows
 # (.github/workflows/build-desktop.yml) sign when the Developer ID secrets
 # exist: CSC_LINK / CSC_KEY_PASSWORD (from MAC_CSC_LINK /
 # MAC_CSC_KEY_PASSWORD) with discovery on, Hardened Runtime (electron-builder's
@@ -42,6 +46,10 @@ mac:
       arch: arm64
   hardenedRuntime: true
   minimumSystemVersion: "13.0"
+  extendInfo:
+    # Shown when macOS asks to allow Local Network access (macOS 15+): a
+    # server on the LAN (http://<host>.lan, 192.168.x.x) needs it.
+    NSLocalNetworkUsageDescription: Axe Desktop connects to axe servers on your local network.
   # The .zip; the .dmg names itself below.
   artifactName: Axe-Desktop-${version}-${arch}-mac.${ext}
 dmg:

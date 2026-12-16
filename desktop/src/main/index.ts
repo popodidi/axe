@@ -21,6 +21,7 @@ import WebSocket from "ws";
 import { BLOB_SCHEME, CH } from "../shared/ipc";
 import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
+import { lanFetch } from "./client/lan-fetch";
 import { probeServer } from "./client/probe";
 import { envProfile } from "./config";
 import { DraftStore } from "./drafts";
@@ -56,7 +57,8 @@ const devServer = process.env.ELECTRON_RENDERER_URL;
 const rendererFile = join(import.meta.dirname, "../renderer/index.html");
 const appRef = { rendererFile, devServer };
 
-const fetcher: typeof fetch = (input, init) => net.fetch(input as string, init);
+// Axe servers, a LAN one too: Chromium's stack, then Main's (lan-fetch.ts).
+const fetcher = lanFetch((input, init) => net.fetch(input as string, init), globalThis.fetch, (msg) => console.warn(`axe-desktop: ${msg}`));
 // The client starts with no server: the active profile configures it.
 const bridge = new ClientBridge(
   { serverUrl: "" },

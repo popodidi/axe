@@ -84,6 +84,7 @@
 /* 2 and 3. The card: Compact (default) and Expanded. */
 .card {
   position: relative;
+  -webkit-app-region: no-drag;
   display: flex;
   flex-direction: column;
   width: min(var(--hud-compact-width), calc(100vw - 2 * var(--hud-edge)));

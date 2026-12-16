@@ -2,6 +2,7 @@
    centre, one under another. */
 .stack {
   position: fixed;
+  -webkit-app-region: no-drag;
   top: var(--space-12px);
   left: 50%;
   z-index: var(--z-sticky);

@@ -15,7 +15,7 @@
     "test:browser": "playwright test",
     "test:electron": "electron-vite build && playwright test --config playwright.electron.config.ts",
     "test:macos": "electron-vite build && playwright test --config playwright.macos.config.ts",
-    "dist:mac": "electron-vite build && CSC_IDENTITY_AUTO_DISCOVERY=${CSC_IDENTITY_AUTO_DISCOVERY:-false} electron-builder --mac --arm64 --config electron-builder.yml"
+    "dist:mac": "electron-vite build && node scripts/dist_mac.mjs"
   },
   "dependencies": {
     "@axe-os/ui": "*",
