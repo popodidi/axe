@@ -2,11 +2,14 @@
  * Message text as safe Markdown (GFM): headings, emphasis, lists, quotes,
  * tables, inline code and fenced code with a stable-width Copy. Raw HTML is
  * never rendered (`skipHtml`), images in text are shown as links, and every
- * link opens through Main's allow-list, never in the app.
+ * link opens through Main's allow-list, never in the app. A `kind:id` word
+ * that names one of the message's stored refs (`refs`) renders as an inline
+ * ref chip (`renderRef`); inside a link or code it stays text.
  */
 import { useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { refWords } from "../../shared/refs";
 import { useAxe } from "../api";
 import styles from "./markdown.module.css";
 
@@ -39,7 +42,35 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
-export function Markdown({ text }: { text: string }) {
+type MdNode = { type: string; value?: string; children?: MdNode[]; data?: Record<string, unknown> };
+
+/** A remark plugin: text `kind:id` words naming a ref in `known` become
+ * `<span data-axe-ref>` nodes; link text and code are left alone. */
+function remarkRefs(known: ReadonlySet<string>) {
+  const walk = (node: MdNode) => {
+    if (!node.children || node.type === "link" || node.type === "linkReference") return;
+    node.children = node.children.flatMap((c): MdNode[] => {
+      if (c.type !== "text" || !c.value) {
+        walk(c);
+        return [c];
+      }
+      const hits = refWords(c.value, known);
+      if (!hits.length) return [c];
+      const out: MdNode[] = [];
+      let at = 0;
+      for (const h of hits) {
+        if (h.start > at) out.push({ type: "text", value: c.value.slice(at, h.start) });
+        out.push({ type: "text", value: c.value.slice(h.start, h.end), data: { hName: "span", hProperties: { dataAxeRef: h.ref } } });
+        at = h.end;
+      }
+      if (at < c.value.length) out.push({ type: "text", value: c.value.slice(at) });
+      return out;
+    });
+  };
+  return () => (tree: MdNode) => walk(tree);
+}
+
+export function Markdown({ text, refs, renderRef }: { text: string; refs?: ReadonlySet<string>; renderRef?: (ref: string) => ReactNode }) {
   const api = useAxe();
   const components: Components = {
     a: ({ href, children }) => (
@@ -65,10 +96,16 @@ export function Markdown({ text }: { text: string }) {
       </a>
     ),
     pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+    span: ({ node, children, ...rest }) => {
+      const ref = node?.properties?.dataAxeRef;
+      if (typeof ref === "string" && renderRef) return <>{renderRef(ref)}</>;
+      return <span {...rest}>{children}</span>;
+    },
   };
+  const plugins = refs?.size && renderRef ? [remarkGfm, remarkRefs(refs)] : [remarkGfm];
   return (
     <div className={styles.prose}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={components}>
+      <ReactMarkdown remarkPlugins={plugins} skipHtml components={components}>
         {text}
       </ReactMarkdown>
     </div>

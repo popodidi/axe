@@ -5,7 +5,7 @@
  * Main runs on every payload before it touches the network or the disk.
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
-import { botNameProblem, type Attachment, type BotSummary, type Chat, type ChatMessage, type FormSubmitted, type NewBot, type NodeSummary, type RuntimesView, type WebLogin } from "./api-types";
+import { botNameProblem, RESOLVE_CAP, type Attachment, type ResolvedRef, type BotSummary, type Chat, type ChatMessage, type FormSubmitted, type NewBot, type NodeSummary, type RuntimesView, type WebLogin } from "./api-types";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { Activation, AppSettings, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
@@ -74,6 +74,8 @@ export type AxeApi = {
   uploadBlob(f: { name: string; mime: string; bytes: Uint8Array }): Promise<Result<Attachment>>;
   getDraft(chatId: number): Promise<string>;
   setDraft(chatId: number, text: string): void;
+  /** Resolves typed refs (`GET /api/refs?ids=`) for chips and cards. */
+  resolveRefs(refs: string[]): Promise<Result<ResolvedRef[]>>;
   /** Opens a typed ref (`task:42`) in the Portal, or the Portal home. */
   openPortal(ref?: string): Promise<Result<null>>;
   openExternal(url: string): Promise<Result<null>>;
@@ -153,6 +155,7 @@ export const CH = {
   uploadBlob: "axe:upload-blob",
   getDraft: "axe:get-draft",
   setDraft: "axe:set-draft",
+  resolveRefs: "axe:resolve-refs",
   openPortal: "axe:open-portal",
   openExternal: "axe:open-external",
   getProfiles: "axe:get-profiles",
@@ -328,6 +331,10 @@ export const validate = {
   },
   setDraft(chatId: unknown, t: unknown) {
     return [id(chatId, "chatId"), text(t, "draft", TEXT_CAP)] as const;
+  },
+  refs(refs: unknown) {
+    if (!Array.isArray(refs) || refs.length === 0 || refs.length > RESOLVE_CAP) throw new InvalidPayload(`refs: 1 to ${RESOLVE_CAP} refs`);
+    return [refs.map((r) => text(r, "ref", 300))] as const;
   },
   ref(ref: unknown) {
     return [ref === undefined ? undefined : text(ref, "ref", 300)] as const;

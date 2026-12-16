@@ -144,6 +144,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     await d.openExternal(url);
     return { ok: true, value: null };
   };
+  handle(CH.resolveRefs, guard((r: unknown) => b.resolveRefs(...validate.refs(r))));
   handle(
     CH.openPortal,
     guard(async (ref: unknown) => {

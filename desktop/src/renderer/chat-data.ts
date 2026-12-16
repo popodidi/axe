@@ -4,8 +4,8 @@
  * socket's events (`applyEvent`). A message is never listed twice (ids
  * are global); a `resync` refetches everything shown.
  */
-import { QueryClient, useQuery } from "@tanstack/react-query";
-import type { Chat, ChatMessage } from "../shared/api-types";
+import { QueryClient, useQueries, useQuery } from "@tanstack/react-query";
+import { RESOLVE_CAP, type Chat, type ChatMessage, type ResolvedRef } from "../shared/api-types";
 import type { BridgeEvent } from "../shared/frames";
 import type { AxeApi } from "../shared/ipc";
 import { unwrap, useAxe } from "./api";
@@ -16,6 +16,7 @@ export const keys = {
   nodes: ["nodes"] as const,
   runtimes: ["runtimes"] as const,
   messages: (chat: number) => ["messages", chat] as const,
+  ref: (ref: string) => ["ref", ref] as const,
 };
 
 export const newQueryClient = () =>
@@ -57,6 +58,64 @@ export function useMessages(chat: number | null) {
     queryFn: () => unwrap(api.listMessages(chat!, { limit: 100 })),
     enabled: chat !== null,
   });
+}
+
+/** How long a resolved ref is shown before a chip that mounts reads it again. */
+export const REF_STALE_MS = 60_000;
+
+/**
+ * Collects the refs every chip asks for in one tick into one
+ * `GET /api/refs` (at most [`RESOLVE_CAP`] per call), so a chat of many
+ * messages resolves in one or two requests, each ref cached on its own.
+ */
+class RefLoader {
+  private wanted = new Map<string, { resolve: (r: ResolvedRef) => void; reject: (e: unknown) => void }[]>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  constructor(private api: AxeApi) {}
+  load(ref: string): Promise<ResolvedRef> {
+    return new Promise((resolve, reject) => {
+      const waiting = this.wanted.get(ref) ?? [];
+      waiting.push({ resolve, reject });
+      this.wanted.set(ref, waiting);
+      this.timer ??= setTimeout(() => void this.flush(), 0);
+    });
+  }
+  private async flush() {
+    this.timer = null;
+    const batch = this.wanted;
+    this.wanted = new Map();
+    const refs = [...batch.keys()];
+    for (let i = 0; i < refs.length; i += RESOLVE_CAP) {
+      const part = refs.slice(i, i + RESOLVE_CAP);
+      try {
+        const got = new Map((await unwrap(this.api.resolveRefs(part))).map((r) => [r.ref, r]));
+        // A ref the server named differently (`task:#7`) or skipped: not found.
+        for (const ref of part) for (const w of batch.get(ref) ?? []) w.resolve(got.get(ref) ?? { ref, found: false, error: "not resolved" });
+      } catch (e) {
+        for (const ref of part) for (const w of batch.get(ref) ?? []) w.reject(e);
+      }
+    }
+  }
+}
+const loaders = new WeakMap<AxeApi, RefLoader>();
+const loaderFor = (api: AxeApi) => {
+  let l = loaders.get(api);
+  if (!l) loaders.set(api, (l = new RefLoader(api)));
+  return l;
+};
+
+/** Each ref's `/api/refs` entry: undefined while it loads, null when the
+ * request failed (an older server, offline). */
+export function useRefs(refs: string[]): Map<string, ResolvedRef | null | undefined> {
+  const api = useAxe();
+  const results = useQueries({
+    queries: refs.map((ref) => ({
+      queryKey: keys.ref(ref),
+      queryFn: () => loaderFor(api).load(ref),
+      staleTime: REF_STALE_MS,
+    })),
+  });
+  return new Map(refs.map((ref, i) => [ref, results[i]?.isError ? null : results[i]?.data]));
 }
 
 const upsert = <T extends { id: number }>(list: T[] | undefined, item: T): T[] | undefined => {

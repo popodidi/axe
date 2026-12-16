@@ -3,7 +3,7 @@
  * where each opens in the Portal. `chat:N` is not a Portal link: Desktop
  * switches to that chat itself.
  */
-export const REF_KINDS = ["task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat"] as const;
+export const REF_KINDS = ["task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat", "routine"] as const;
 export type RefKind = (typeof REF_KINDS)[number];
 
 export function parseRef(ref: string): { kind: RefKind; id: string } | null {
@@ -30,6 +30,8 @@ export function portalPath(ref: string): string | null {
   switch (r.kind) {
     case "task":
       return /^\d+$/.test(r.id) ? `/tasks/${r.id}` : null;
+    case "routine":
+      return /^\d+$/.test(r.id) ? `/routines/${r.id}` : null;
     case "doc":
       return `/d/${seg(r.id)}`;
     case "goal":
@@ -44,4 +46,41 @@ export function portalPath(ref: string): string | null {
     case "chat":
       return null;
   }
+}
+
+/**
+ * The stored ref a `kind:id` word in message text names, as the server
+ * stores it (crates/axe-core/src/refs.rs `parse`): kind lower case, no `#`
+ * before a number, a doc without `#anchor`, `?query` or `:line`, a blob in
+ * lower case. Trailing punctuation is the sentence's. Null when it is not
+ * a ref word.
+ */
+export function normalizeRef(word: string): string | null {
+  const w = word.replace(/[.,;:!?)\]}'"’”]+$/, "");
+  const i = w.indexOf(":");
+  if (i <= 0) return null;
+  const kind = w.slice(0, i).toLowerCase();
+  let id = w.slice(i + 1);
+  if (!(REF_KINDS as readonly string[]).includes(kind) || !id || id.startsWith("//")) return null;
+  if (kind === "task" || kind === "chat" || kind === "routine") {
+    id = id.replace(/^#/, "");
+    if (!/^\d{1,18}$/.test(id) || /^0+$/.test(id)) return null;
+    id = String(BigInt(id));
+  } else if (kind === "doc") {
+    id = (id.split(/[#?]/)[0] ?? "").replace(/:[\d-]+$/, "").replace(/^\/+/, "");
+  } else if (kind === "blob") id = id.toLowerCase();
+  return id ? `${kind}:${id}` : null;
+}
+
+/** The `kind:id` words of `text` that name a ref in `known` (stored refs),
+ * each with where it starts and ends: the parts inline chips replace. */
+export function refWords(text: string, known: ReadonlySet<string>): { start: number; end: number; ref: string }[] {
+  const out: { start: number; end: number; ref: string }[] = [];
+  const re = new RegExp(`(?<![\\w/:.-])(?:${REF_KINDS.join("|")}):[^\\s<>()\\[\\]{}"'\`]+`, "gi");
+  for (const m of text.matchAll(re)) {
+    const word = m[0].replace(/[.,;:!?'"’”]+$/, "");
+    const ref = normalizeRef(word);
+    if (ref && known.has(ref)) out.push({ start: m.index, end: m.index + word.length, ref });
+  }
+  return out;
 }
