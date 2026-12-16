@@ -106,18 +106,96 @@
   color: var(--status-danger);
   font-size: var(--text-label);
 }
+/* The lane: the messages span the card, with side padding. Its bottom edge
+   fades into the dock so text scrolling under it never hard-clips. */
+.lane {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.lane::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--dock-fade);
+  background: linear-gradient(to bottom, transparent, var(--surface-overlay));
+  pointer-events: none;
+}
 .stream {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-2) var(--space-2) 0;
+  padding: var(--space-2) var(--lane-pad) var(--dock-fade);
+}
+.thread .stream {
+  padding-inline: var(--space-2);
 }
 .column {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  max-width: var(--hud-reading-width);
-  margin: 0 auto;
+  gap: var(--space-12px);
+}
+.dock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  background: var(--surface-overlay);
+}
+.dock > [data-testid="bot-status"] {
+  margin: 0 var(--lane-pad);
+}
+.dock[data-variant="thread"] > [data-testid="bot-status"] {
+  margin: 0 var(--space-2);
+}
+/* Scrolled up: back to the latest, with a count of what arrived meanwhile. */
+.toEnd {
+  position: absolute;
+  bottom: var(--space-1);
+  left: 50%;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  height: var(--icon-button);
+  min-width: var(--icon-button);
+  padding: 0 var(--space-1);
+  border: var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-composer);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-label);
+  cursor: pointer;
+  transform: translateX(-50%);
+}
+.toEnd:hover {
+  border: var(--border-control);
+}
+.toEnd:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+.unseen {
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+.arrow {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+/* The wide layout's boundary: a hairline with a generous hit area that
+   brightens on hover and focus. */
+.resizer {
+  display: none;
 }
 .note {
   display: flex;
@@ -160,8 +238,31 @@
     display: flex;
   }
   .thread {
-    flex: 0 0 var(--thread-width);
+    flex: 0 0 clamp(var(--thread-min), var(--thread-chosen, var(--thread-width)), min(var(--thread-max), calc(100% - var(--primary-min))));
+  }
+  .resizer {
+    position: relative;
+    z-index: 2;
+    display: block;
+    flex: 0 0 var(--resizer-hit);
+    margin: 0 calc(var(--resizer-hit) / -2);
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .resizer::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 50%;
     border-left: var(--border-subtle);
+    transition: border-color var(--duration-fast) var(--ease-standard);
+  }
+  .resizer:hover::before,
+  .resizer:focus-visible::before,
+  .resizer:active::before {
+    border-left: var(--border-control);
+  }
+  .resizer:focus-visible {
+    outline: 0;
   }
   .back {
     display: none;

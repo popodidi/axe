@@ -27,6 +27,7 @@ import { runtimeReady } from "../../shared/api-types";
 import { useHud, useHudStore } from "../hud-store";
 import { useConnection } from "../use-connection";
 import { BotPicker } from "./bot-picker";
+import { botState, STATE_LABEL, StateDot, WorkingGlyph } from "./bot-status";
 import { chatTitle, ChatSurface } from "./chat-surface";
 import { Cmdk, cmdkItems } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
@@ -209,16 +210,15 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
   };
 
   const bot = chat ? chatTitle(chat, me) : (botsOf(list[0] ?? { members: [] })[0] ?? "axe");
+  // What the bot is doing shows above the composer (and on the pill); the
+  // header keeps only the connection.
   const status =
     conn.status === "reconnecting" ? (
       <span className={styles.meta} data-tone="warning" role="status">
         Reconnecting…
       </span>
-    ) : chat?.status === "working" ? (
-      <span className={styles.meta}>
-        <span className={styles.ring} aria-hidden="true" /> Working…
-      </span>
     ) : null;
+  const state = botState(chat?.status);
 
   const actions = (
     <>
@@ -310,9 +310,15 @@ export function Hud({ onSettings, local = false, nodeRunning = false }: { onSett
         }}
         data-testid="hud-pill"
       >
-        <span className={styles.dot} data-status={chat?.status} aria-hidden="true" />
+        <StateDot state={state} />
         <span className={styles.pillBot}>{bot}</span>
         <span className={styles.pillPlaceholder}>Message {bot}…</span>
+        {chat && (
+          <span className={styles.pillStatus} data-state={state} data-testid="pill-status">
+            {STATE_LABEL[state]}
+            {state === "working" && <WorkingGlyph />}
+          </span>
+        )}
         {unread > 0 && (
           <span className={styles.unread} aria-label={`${unread} unread`}>
             {unread}
