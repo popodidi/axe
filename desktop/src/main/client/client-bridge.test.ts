@@ -44,6 +44,25 @@ function recorder(reply: (path: string) => Response) {
   return { b, seen };
 }
 
+describe("ClientBridge.createBot", () => {
+  it("posts the bot with no node and reads the created one", async () => {
+    const { b, seen } = recorder(() => Response.json({ name: "cos", agent: "claude-1", state: "active", archived: false, identity: "x", node: "node:mac" }, { status: 201 }));
+    expect(await b.createBot({ name: "cos", agent: "claude-1", identity: "  Chief of staff  " })).toEqual({
+      ok: true,
+      value: { name: "cos", agent: "claude-1", state: "active", archived: false, live_run: null },
+    });
+    expect(seen).toEqual([{ method: "POST", path: "/api/bots", body: { bot: { name: "cos", agent: "claude-1", identity: "Chief of staff" } } }]);
+  });
+
+  it("sends no empty role, keeps a refusal's status, refuses a malformed reply", async () => {
+    const { b, seen } = recorder(() => Response.json({ error: "bot cos already exists" }, { status: 409 }));
+    expect(await b.createBot({ name: "cos", agent: "claude-1", identity: " " })).toEqual({ ok: false, status: 409, error: "bot cos already exists" });
+    expect(seen[0].body).toEqual({ bot: { name: "cos", agent: "claude-1" } });
+    const bad = recorder(() => Response.json({ ok: true }, { status: 201 }));
+    expect(await bad.b.createBot({ name: "cos", agent: "claude-1", identity: "" })).toMatchObject({ ok: false, status: 502 });
+  });
+});
+
 describe("ClientBridge onboarding calls", () => {
   it("reads nodes, dropping removed and malformed ones", async () => {
     const { b, seen } = recorder(() =>

@@ -5,6 +5,8 @@
 // `?state=setup`: no bot and no node online yet (a remote server; the
 // spec connects one through `window.lab.api`), then Step 1 with a mock
 // node that signs forms and opens sealed replies.
+// `?state=bot`: Step 2, a node online with one signed-in runtime and no
+// bot yet (an archived `ops` holds its name).
 import "@axe-os/ui/styles/brand-tokens.css";
 import "@axe-os/ui/styles/accent-tokens.css";
 import "@axe-os/ui/styles/app-tokens.css";
@@ -15,7 +17,7 @@ import { createHud } from "../../src/renderer/hud-store";
 import { MockApi, botOf, fakeRecorder } from "../../src/test/mock-api";
 
 const state = new URLSearchParams(location.search).get("state");
-const api = new MockApi(new Map(), state !== "d" && state !== "setup");
+const api = new MockApi(new Map(), state !== "d" && state !== "setup" && state !== "bot");
 if (state === "d") api.bots = [botOf("cos"), botOf("axe-os", { agent: "codex-1" }), botOf("ops", { state: "paused" }), botOf("old", { archived: true })];
 if (state === "setup") {
   api.setProfiles({
@@ -27,6 +29,7 @@ if (state === "setup") {
   api.runtimes = [];
   api.notInstalled = new Set(["opencode"]);
 }
+if (state === "bot") api.bots = [botOf("ops", { archived: true })];
 const hud = createHud();
 Object.assign(window, { lab: { api, hud } });
 createRoot(document.getElementById("root")!).render(<App api={api} hud={hud} recorder={fakeRecorder} />);

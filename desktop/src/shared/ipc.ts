@@ -5,7 +5,7 @@
  * Main runs on every payload before it touches the network or the disk.
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
-import type { Attachment, BotSummary, Chat, ChatMessage, FormSubmitted, NodeSummary, RuntimesView, WebLogin } from "./api-types";
+import { botNameProblem, type Attachment, type BotSummary, type Chat, type ChatMessage, type FormSubmitted, type NewBot, type NodeSummary, type RuntimesView, type WebLogin } from "./api-types";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { Activation, AppSettings, NewProfile, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
@@ -47,6 +47,8 @@ export type AxeApi = {
   pairChat(bot: string): Promise<Result<Chat>>;
   /** The server's bots (`GET /api/bots`), archived ones included. */
   listBots(): Promise<Result<BotSummary[]>>;
+  /** Creates a bot (`POST /api/bots`); the server places it on a node. */
+  createBot(bot: NewBot): Promise<Result<BotSummary>>;
   // Onboarding (a server with no bot yet): read the nodes and runtimes, add
   // and install a runtime, log it in. A login's secret never crosses as
   // text: the renderer seals it to the node's key and sends the sealed reply.
@@ -124,6 +126,7 @@ export const CH = {
   listChats: "axe:list-chats",
   pairChat: "axe:pair-chat",
   listBots: "axe:list-bots",
+  createBot: "axe:create-bot",
   listNodes: "axe:list-nodes",
   getRuntimes: "axe:get-runtimes",
   addRuntime: "axe:add-runtime",
@@ -187,6 +190,8 @@ const record = (v: unknown, what: string): Record<string, unknown> => {
 
 export const TEXT_CAP = 32 * 1024;
 export const KEY_CAP = 128;
+/** A new bot's role (its identity): one calm line, with room to spare. */
+export const ROLE_CAP = 2000;
 const SHA = /^[0-9a-f]{64}$/;
 const MIME = /^[a-z0-9.+-]+\/[a-z0-9.+-]+(;[ a-z0-9=._+-]+)*$/i;
 
@@ -266,6 +271,13 @@ export const validate = {
     const b = text(bot, "bot", 80);
     if (!/^(bot:)?[a-z0-9][a-z0-9_-]*$/i.test(b)) throw new InvalidPayload("bot: a bot name");
     return [b] as const;
+  },
+  createBot(bot: unknown) {
+    const r = record(bot, "bot");
+    const n = text(r.name, "name", 40);
+    if (botNameProblem(n)) throw new InvalidPayload("name: a bot name");
+    const identity = r.identity === undefined ? "" : text(r.identity, "identity", ROLE_CAP);
+    return [{ name: n, agent: name(r.agent, "agent"), identity }] as const;
   },
   harness(h: unknown) {
     return [name(h, "harness")] as const;

@@ -39,6 +39,7 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
     installRuntime: vi.fn(async () => ok),
     loginRuntime: vi.fn(async () => ok),
     submitForm: vi.fn(async () => ok),
+    createBot: vi.fn(async () => ok),
   } as unknown as ClientBridge;
   const opened: string[] = [];
   const drafts = new DraftStore(join(mkdtempSync(join(tmpdir(), "axe-ipc-")), "drafts.json"));
@@ -121,6 +122,29 @@ describe("IPC boundary", () => {
     expect(bridge.installRuntime).toHaveBeenCalledWith("codex");
     expect(bridge.loginRuntime).toHaveBeenCalledWith("opencode-1", { method: "api_key", provider: "openrouter" });
     expect(bridge.submitForm).toHaveBeenCalledWith(form, `sealed.v1.${form}.AbC_-9`);
+  });
+
+  it("checks a new bot: a server bot name, a runtime name, a bounded role", async () => {
+    const { call, bridge } = setup();
+    const bad: unknown[] = [
+      null,
+      "cos",
+      { name: "Cos", agent: "claude-1" },
+      { name: "-x", agent: "claude-1" },
+      { name: "a_b", agent: "claude-1" },
+      { name: "x".repeat(41), agent: "claude-1" },
+      { name: "cos", agent: "../nodes" },
+      { name: "cos" },
+      { name: "cos", agent: "claude-1", identity: 7 },
+      { name: "cos", agent: "claude-1", identity: "r".repeat(2001) },
+    ];
+    for (const b of bad) expect(await call(CH.createBot, APP, b), JSON.stringify(b).slice(0, 80)).toMatchObject({ ok: false, status: 400 });
+    expect(bridge.createBot).not.toHaveBeenCalled();
+    await call(CH.createBot, APP, { name: "cos", agent: "claude-1", node: "vm", extra: 1 });
+    await call(CH.createBot, APP, { name: "ops-2", agent: "codex-1", identity: "Chief of staff" });
+    // No node crosses: the server places the bot.
+    expect(bridge.createBot).toHaveBeenNthCalledWith(1, { name: "cos", agent: "claude-1", identity: "" });
+    expect(bridge.createBot).toHaveBeenNthCalledWith(2, { name: "ops-2", agent: "codex-1", identity: "Chief of staff" });
   });
 
   it("opens only allowed URLs outside the app", async () => {

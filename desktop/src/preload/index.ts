@@ -22,6 +22,7 @@ const api: AxeApi = {
   listChats: () => ipcRenderer.invoke(CH.listChats),
   pairChat: (bot) => ipcRenderer.invoke(CH.pairChat, bot),
   listBots: () => ipcRenderer.invoke(CH.listBots),
+  createBot: (bot) => ipcRenderer.invoke(CH.createBot, bot),
   listNodes: () => ipcRenderer.invoke(CH.listNodes),
   getRuntimes: () => ipcRenderer.invoke(CH.getRuntimes),
   addRuntime: (harness) => ipcRenderer.invoke(CH.addRuntime, harness),

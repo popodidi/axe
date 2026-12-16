@@ -68,6 +68,19 @@ export function botsFrom(v: unknown): BotSummary[] {
   return out;
 }
 
+/** Bot names the server takes (`bot::check_name`): 1–40 of a-z, 0-9 and `-`, not starting with `-`. */
+export function botNameProblem(name: string): string | null {
+  if (!name) return "Give the bot a name.";
+  if (name.length > 40) return "At most 40 characters.";
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return "Lowercase letters, digits and -, not starting with -.";
+  return null;
+}
+
+/** A new bot as `POST /api/bots` takes it (`bot::NewBot`): its name, the
+ * runtime it runs on (`agent`) and an optional role (`identity`). The
+ * server places it on a node itself. */
+export type NewBot = { name: string; agent: string; identity: string };
+
 /** A blob already uploaded, as a message carries it. */
 export type Attachment = {
   sha256: string;

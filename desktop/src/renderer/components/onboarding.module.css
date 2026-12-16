@@ -193,6 +193,14 @@
   font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-wordmark);
 }
+/* Step 2's one ready runtime: read-only, as metadata. */
+.badge {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--text-body);
+}
 .chip {
   padding: 0 var(--space-4px);
   border: var(--border-subtle);
