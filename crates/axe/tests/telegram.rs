@@ -5134,6 +5134,75 @@ fn node_command_shows_the_reported_sample() {
     assert!(rig.message_wakes().is_empty(), "the command wakes no bot");
 }
 
+/// With two nodes, a bot's `/runtimes` shows the runtimes of the node it
+/// lives on, not the first node's (store doc
+/// harvis/docs/decisions/axe-multi-node-ux.md); `axe runtimes list` with
+/// no `--node` shows every node's, grouped.
+#[test]
+fn runtimes_command_shows_the_bots_own_nodes_runtimes() {
+    let rig = Rig::new();
+    let report = |id: &str, list: Value| {
+        let g = post(
+            &rig,
+            "/api/dispatcher/register",
+            json!({"id": id, "generation": ""}),
+        );
+        let g = g["generation"].as_str().unwrap().to_string();
+        post(
+            &rig,
+            "/api/dispatcher/admission",
+            json!({"id": id, "generation": g,
+                "admission": {"runtimes": {"managed": true, "list": list}}}),
+        );
+    };
+    let rt = |name: &str, harness: &str| {
+        json!({"name": name, "agent": "claude", "harness": harness, "plan": null,
+            "state": "ok", "healthy": true, "until": null, "last_failure": null,
+            "quota": null, "in_use": 0})
+    };
+    report("d1", json!([rt("codex-1", "codex")]));
+    report("d2", json!([rt("claude-9", "claude-code")]));
+    rig.srv()
+        .ok(&["bot", "set", "cos", "--node", "d2", "--why", "lives on d2"]);
+
+    rig.stub.push(text_msg(100, 200, OWNER, OWNER, "/runtimes"));
+    rig.stub.wait_confirmed(100);
+    wait_for("the /runtimes reply", 20, || !rig.sent_to(OWNER).is_empty());
+    let reply = rig.sent_to(OWNER)[0]["text"].as_str().unwrap().to_string();
+    assert!(reply.contains("Claude 9"), "{reply}");
+    assert!(!reply.contains("Codex 1"), "d1's runtime: {reply}");
+
+    let cli = rig.srv().ok(&["runtimes", "list"]);
+    let d1 = cli.find("== node d1").expect(&cli);
+    let d2 = cli.find("== node d2").expect(&cli);
+    assert!(d1 < d2, "{cli}");
+    assert!(
+        cli[d1..d2].contains("codex-1") && !cli[d1..d2].contains("claude-9"),
+        "{cli}"
+    );
+    assert!(
+        cli[d2..].contains("claude-9") && !cli[d2..].contains("codex-1"),
+        "{cli}"
+    );
+    let one = rig.srv().ok(&["runtimes", "list", "--node", "d2"]);
+    assert!(
+        one.contains("claude-9") && !one.contains("== node"),
+        "{one}"
+    );
+    let all: Value = serde_json::from_str(&rig.srv().ok(&["runtimes", "list", "--json"])).unwrap();
+    let nodes: Vec<&str> = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["node"].as_str().unwrap())
+        .collect();
+    assert_eq!(nodes, ["d1", "d2"], "{all}");
+    assert_eq!(
+        all[1]["runtimes"]["runtimes"][0]["name"], "claude-9",
+        "{all}"
+    );
+}
+
 #[test]
 fn runtimes_command_and_one_card_per_runtime_alert() {
     let rig = Rig::new();

@@ -179,7 +179,14 @@ pub fn readiness(inputs: &Inputs, dismissed: Vec<String>) -> Setup {
     } else {
         Step {
             unlocks: strs(&["run tasks", "services"]),
-            ..step("node", TODO, "no node has connected: run `axe node`".into())
+            ..step(
+                "node",
+                TODO,
+                "no node has connected: on this machine run `axe mono` (server and node in \
+                 one) or `axe node`; for another machine, mint a code with `axe node code` and \
+                 run the `axe node join` line it prints there"
+                    .into(),
+            )
         }
     };
     // Runtime.

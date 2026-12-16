@@ -53,7 +53,7 @@ another machine gets its own key (`axe token create --label <device>`) and
 `$AXE_SERVER` pointing at the server.
 
 More nodes, on this machine or others, each get a key of their own.
-A join code is the simplest: `POST /api/nodes/join-codes` (the owner)
+A join code is the simplest: `axe node code` (`POST /api/nodes/join-codes`, the owner)
 returns a 10-minute code and the command to run on the new host,
 `axe node join <server> <code>`, which makes the node's own key there (it
 never leaves the host); `axe node` then starts it with no key to copy.
@@ -63,7 +63,11 @@ laptop` (or `axe bot set NAME --node laptop --why …`) puts a bot's work
 there ([Nodes](../reference/api.md#nodes)). With one node, `bot add` and
 `runtimes add` need no `--node`; with several, they name the node, and a
 bot uses only the runtimes of its own node
-([Node binding](../reference/api.md#node-binding)).
+([Node binding](../reference/api.md#node-binding)). `axe bot list`,
+`axe service list` and `axe tunnel list` show each one's node and take
+`--node ID`; `axe runtimes list` shows every node's runtimes, grouped.
+Replacing a machine is `axe node migrate OLD NEW --why …` (`--dry-run`
+first): it checks every bot's runtimes on the new node before moving any.
 
 On one machine `axe mono` also takes the other addresses:
 `axe mono --auth` requires a sign-in on loopback (it writes an owner API key

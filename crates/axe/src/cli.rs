@@ -277,7 +277,7 @@ enum Cmd {
         #[command(subcommand)]
         command: RuntimesCmd,
         /// The node (default: the only connected one; with several, changes name one and
-        /// reads show the first enrolled; `axe node list`). `add --bot B` goes to B's node
+        /// `list` shows every node, grouped; `axe node list`). `add --bot B` goes to B's node
         #[arg(long, global = true)]
         node: Option<String>,
     },
@@ -1783,6 +1783,10 @@ enum FormCmd {
         /// node's clones and fetches (fields token and, optionally, username)
         #[arg(long, value_name = "HOST")]
         git: Option<String>,
+        /// With --git: the node whose clones use it (required while 2+
+        /// nodes are connected; `axe node list`)
+        #[arg(long, requires = "git", value_name = "ID")]
+        node: Option<String>,
         /// The task the values go to
         #[arg(long, env = "AXE_TASK")]
         task: Option<i64>,
@@ -2130,9 +2134,10 @@ fn run_access(c: &Client, command: AccessCmd) -> Result<()> {
 /// harvis/docs/decisions/axe-principal-isolation.md §3.6). The owner's.
 #[derive(Subcommand, Clone)]
 enum NodeCmd {
-    /// Enroll a node: mints its key (shown once) and prints how to start it.
-    /// Existing bots stay where they are; bind one with `axe bot add|set
-    /// --node <name>`
+    /// Enroll a node with a static key (legacy and scripted setups; prefer
+    /// `axe node code` + `axe node join`): mints its key (shown once) and
+    /// prints how to start it. Existing bots stay where they are; bind one
+    /// with `axe bot add|set --node <name>`
     Add {
         /// Its id: letters, digits, `-`, `_`, `.` (its principal is node:<name>)
         name: String,
@@ -2164,6 +2169,55 @@ enum NodeCmd {
         /// bots); they start again when it is undrained
         #[arg(long)]
         stop_services: bool,
+        /// Then wait until its task runs have finished (and, with
+        /// --stop-services, its services have stopped)
+        #[arg(long)]
+        wait: bool,
+        /// How long --wait waits (default 30m); exit 1 past it
+        #[arg(long, requires = "wait")]
+        timeout: Option<String>,
+    },
+    /// Set the node's labels: informational (`gpu`, `lan=office`), shown in
+    /// `axe node list`; placement stays yours (`axe bot set --node`)
+    Set {
+        name: String,
+        /// KEY or KEY=VALUE; replaces the label with the same key (repeat)
+        #[arg(long, value_name = "K[=V]")]
+        label: Vec<String>,
+        /// A key (or KEY=VALUE) to remove (repeat)
+        #[arg(long, value_name = "K")]
+        unlabel: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Move every bot of node FROM to node TO (replacing a machine): first
+    /// checks each bot's runtimes on TO, and moves none unless all can run
+    /// there. Each moved bot starts a fresh session on TO and is told; its
+    /// services follow it, its tunnels close
+    Migrate {
+        from: String,
+        to: String,
+        /// Only check and print what would move
+        #[arg(long)]
+        dry_run: bool,
+        /// Stop the bots' live runs to move them (else a live run blocks)
+        #[arg(long)]
+        stop: bool,
+        /// Why, for each bot's history and the audit log
+        #[arg(long)]
+        why: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Mint a 10-minute join code and print the `axe node join` line to run
+    /// on the new host
+    Code {
+        /// The node name it enrolls as (default: the joining host's name; a
+        /// taken name gets a -2 suffix)
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
     /// Let a drained node claim again
     Undrain { name: String },
@@ -2185,7 +2239,7 @@ enum NodeCmd {
     /// default 200)
     Logs {
         name: String,
-        #[arg(long, default_value_t = 200)]
+        #[arg(short = 'n', long, default_value_t = 200)]
         lines: usize,
     },
     /// Mint a new key for the node (shown once); its old keys keep working
@@ -2229,7 +2283,13 @@ fn node_line(n: &Value) -> String {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    format!(
+    let labels: Vec<&str> = n["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut line = format!(
         "{}\t{}\t{}\tlast seen {}\tbots {}\truns {}+{}\tservices {}\ttunnels {}",
         s("name"),
         s("state"),
@@ -2248,7 +2308,66 @@ fn node_line(n: &Value) -> String {
         n["live_bot_runs"].as_i64().unwrap_or(0),
         n["services"].as_array().map_or(0, Vec::len),
         n["tunnels"].as_i64().unwrap_or(0),
-    )
+    );
+    if !labels.is_empty() {
+        line.push_str(&format!("\tlabels {}", labels.join(",")));
+    }
+    line
+}
+
+/// `axe node drain --wait`: polls node `name` until its task runs have
+/// ended and, with `services`, its services report stopped; false past
+/// `secs`.
+fn wait_drained(c: &Client, name: &str, services: bool, secs: i64) -> Result<bool> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs.max(0) as u64);
+    let mut said = String::new();
+    loop {
+        let n: Value = c.get(&format!("/api/nodes/{name}"), &[])?;
+        let runs = n["live_runs"].as_i64().unwrap_or(0);
+        let mut up: Vec<String> = vec![];
+        if services {
+            let names: Vec<&str> = n["services"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            for s in names {
+                let v: Value = c.get(&format!("/api/services/{s}"), &[])?;
+                let state = v["status"]["state"].as_str().unwrap_or_default();
+                if v["schedule"].is_null()
+                    && v["enabled"] == true
+                    && matches!(state, "starting" | "running" | "backoff" | "stopping")
+                {
+                    up.push(s.to_string());
+                }
+            }
+        }
+        if runs == 0 && up.is_empty() {
+            println!(
+                "node {name} drained: no task run left{}",
+                if services { ", services stopped" } else { "" }
+            );
+            return Ok(true);
+        }
+        let now = format!(
+            "waiting: {runs} task run(s){}",
+            if up.is_empty() {
+                String::new()
+            } else {
+                format!(", services up: {}", up.join(", "))
+            }
+        );
+        if now != said {
+            eprintln!("{now}");
+            said = now;
+        }
+        if std::time::Instant::now() >= deadline {
+            eprintln!("node {name} is not drained after {secs} s");
+            return Ok(false);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
 }
 
 /// How to start node `name` with its new key `secret` against `server`.
@@ -2261,7 +2380,9 @@ fn node_start_hint(name: &str, server: Option<&str>, secret: &str) -> String {
         "key for node {name} (shown once; keep it only on that host):\n{secret}\n\n\
          On the node's host, save it 0600 and start the node with it:\n  \
          install -m 600 /dev/stdin ~/.config/axe/node.token   # paste the key, then Ctrl-D\n  \
-         AXE_SERVER={server} AXE_TOKEN_FILE=~/.config/axe/node.token axe node"
+         AXE_SERVER={server} AXE_TOKEN_FILE=~/.config/axe/node.token axe node\n\n\
+         A copied static key is the legacy way: `axe node code` and `axe node join` make a \
+         key that never leaves the node's host."
     )
 }
 
@@ -2332,6 +2453,8 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
         NodeCmd::Drain {
             name,
             stop_services,
+            wait,
+            timeout,
         } => {
             let v: Value = c.send(
                 "POST",
@@ -2339,6 +2462,124 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
                 json!({"stop_services": stop_services}),
             )?;
             println!("{}", node_line(&v));
+            if wait {
+                let secs = match timeout.as_deref() {
+                    Some(t) => crate::bot::parse_duration(t)?,
+                    None => 30 * 60,
+                };
+                if !wait_drained(c, &name, stop_services, secs)? {
+                    std::process::exit(1);
+                }
+            }
+        }
+        NodeCmd::Set {
+            name,
+            label,
+            unlabel,
+            json,
+        } => {
+            if label.is_empty() && unlabel.is_empty() {
+                anyhow::bail!("nothing to set: pass --label K[=V] or --unlabel K");
+            }
+            let v: Value = c.send(
+                "PATCH",
+                &path(&name),
+                json!({"label": label, "unlabel": unlabel}),
+            )?;
+            if json {
+                return print_json(&v);
+            }
+            println!("{}", node_line(&v));
+        }
+        NodeCmd::Migrate {
+            from,
+            to,
+            dry_run,
+            stop,
+            why,
+            json,
+        } => {
+            let to = axe_core::node_bind::name(&to)?;
+            let v: Value = c.send(
+                "POST",
+                &format!("{}/migrate", path(&from)),
+                json!({"to": to, "dry_run": dry_run, "stop": stop, "why": why}),
+            )?;
+            if json {
+                return print_json(&v);
+            }
+            let bots = v["bots"].as_array().cloned().unwrap_or_default();
+            if bots.is_empty() {
+                println!("node {from} has no bots to move");
+            }
+            for b in &bots {
+                let rts: Vec<&str> = b["runtimes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let problems: Vec<&str> = b["problems"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                println!(
+                    "{}\truntimes {}\t{}",
+                    b["bot"].as_str().unwrap_or("?"),
+                    if rts.is_empty() {
+                        "-".to_string()
+                    } else {
+                        rts.join(",")
+                    },
+                    if problems.is_empty() {
+                        "ok".to_string()
+                    } else {
+                        problems.join("; ")
+                    }
+                );
+            }
+            let blocked = bots.iter().any(|b| b["ok"] != true);
+            if dry_run {
+                println!(
+                    "dry run: {}",
+                    if blocked {
+                        "blocked, nothing would move"
+                    } else {
+                        "every bot can move"
+                    }
+                );
+                if blocked {
+                    std::process::exit(1);
+                }
+            } else {
+                let moved: Vec<&str> = v["moved"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                println!(
+                    "moved {} bot(s) from {from} to {to}{}",
+                    moved.len(),
+                    if moved.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", moved.join(", "))
+                    }
+                );
+            }
+        }
+        NodeCmd::Code { name, json } => {
+            let v: Value = c.send("POST", "/api/nodes/join-codes", json!({"name": name}))?;
+            if json {
+                return print_json(&v);
+            }
+            println!(
+                "join code (one use, 10 minutes); on the new host run:\n  {}",
+                v["command"].as_str().unwrap_or_default()
+            );
         }
         NodeCmd::Undrain { name } => {
             let v: Value = c.send("POST", &format!("{}/undrain", path(&name)), json!({}))?;
@@ -2743,6 +2984,7 @@ fn run_form(c: &Client, command: FormCmd) -> Result<()> {
             purpose,
             fields,
             git,
+            node,
             task,
             for_bot,
             ttl,
@@ -2752,6 +2994,7 @@ fn run_form(c: &Client, command: FormCmd) -> Result<()> {
             timeout,
             json,
         } => {
+            let node = node.map(|n| axe_core::node_bind::name(&n)).transpose()?;
             let fields = fields
                 .iter()
                 .map(|f| crate::sealed::Field::parse(f))
@@ -2784,7 +3027,7 @@ fn run_form(c: &Client, command: FormCmd) -> Result<()> {
                 ttl,
                 from,
             };
-            let v: Value = c.send(
+            let v: Value = c.clone().with_node(node).send(
                 "POST",
                 "/api/forms",
                 json!({"request": request, "telegram": !no_telegram, "bot": bot}),
@@ -3350,6 +3593,9 @@ enum ServiceCmd {
         /// Only long-running (daemon) or scheduled (cron) services
         #[arg(long, value_parser = PossibleValuesParser::new(crate::service::KINDS))]
         kind: Option<String>,
+        /// Only services on this node (their owner bot's)
+        #[arg(long, value_name = "ID")]
+        node: Option<String>,
         /// Every service, not only $AXE_BOT's
         #[arg(long)]
         all: bool,
@@ -3385,17 +3631,49 @@ fn parse_service_timeout(s: &str) -> std::result::Result<u64, String> {
     u64::try_from(secs).map_err(|_| "must be positive".to_string())
 }
 
+/// The node id a `--node` filter names (`mac` or `node:mac`).
+fn node_filter(node: &Option<String>) -> Result<Option<String>> {
+    node.as_deref().map(axe_core::node_bind::name).transpose()
+}
+
+/// The node id a bot's `node` (`node:<id>`) or a tunnel's (`<id>`) names;
+/// `-` for none (unbound, or not placed yet).
+fn node_id(node: Option<&str>) -> String {
+    let id = node.map(|n| n.strip_prefix("node:").unwrap_or(n));
+    match id {
+        Some(id) if !id.is_empty() && id != "none" && id != "default" => id.to_string(),
+        _ => "-".to_string(),
+    }
+}
+
+/// Each bot's node id ([`node_id`]), archived bots too: where its services
+/// run.
+fn bot_nodes(c: &Client) -> Result<std::collections::BTreeMap<String, String>> {
+    let bots: Vec<Value> = c.get("/api/bots", &[])?;
+    Ok(bots
+        .iter()
+        .filter_map(|b| {
+            let name = b["name"].as_str()?;
+            Some((name.to_string(), node_id(b["node"].as_str())))
+        })
+        .collect())
+}
+
 /// `$AXE_BOT`, when set.
 fn env_bot() -> Option<String> {
     std::env::var("AXE_BOT").ok().filter(|b| !b.is_empty())
 }
 
 /// [`crate::service::Service::summary`], then the command, its owner (`-`
-/// for none), its tunnel's address and its labels, if it has them.
-fn format_service(s: &crate::service::Service) -> String {
+/// for none), its node (its owner bot's, when known), its tunnel's address
+/// and its labels, if it has them.
+fn format_service(s: &crate::service::Service, node: Option<&str>) -> String {
     let now = crate::remote::epoch();
     let owner = s.owner().unwrap_or_else(|| "-".into());
     let mut line = format!("{}\t{}\towner {owner}", s.summary(now), s.spec.command);
+    if let Some(n) = node {
+        line.push_str(&format!("\tnode {n}"));
+    }
     if let Some(url) = &s.tunnel_url {
         let public = if s.spec.tunnel_public { " public" } else { "" };
         line.push_str(&format!("\ttunnel {url}{public}"));
@@ -3473,15 +3751,17 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             {
                 anyhow::bail!("the server did not apply the label change");
             }
-            println!("{}", format_service(&s));
+            println!("{}", format_service(&s, None));
         }
         ServiceCmd::List {
             owner,
             label,
             kind,
+            node,
             all,
             json,
         } => {
+            let node = node_filter(&node)?;
             let owner = owner.or_else(|| env_bot().filter(|_| !all).map(|b| format!("bot:{b}")));
             let labels = label.join(",");
             let mut q: Vec<(&str, &str)> = Vec::new();
@@ -3494,14 +3774,24 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             if let Some(k) = &kind {
                 q.push(("kind", k));
             }
-            let services: Vec<Service> = c.get("/api/services", &q)?;
+            let mut services: Vec<Service> = c.get("/api/services", &q)?;
+            // Placement is informational: a reader without the bot list
+            // still gets its services (`-` nodes), unless it filters by node.
+            let nodes = match &node {
+                Some(_) => bot_nodes(c)?,
+                None => bot_nodes(c).unwrap_or_default(),
+            };
+            let node_of = |s: &Service| nodes.get(&s.bot).cloned().unwrap_or_else(|| "-".into());
+            if let Some(n) = &node {
+                services.retain(|s| node_of(s) == *n);
+            }
             if json {
                 println!("{}", serde_json::to_string_pretty(&services)?);
             } else if services.is_empty() {
                 println!("no services: declare one with `axe service set <name> --command <cmd>`");
             } else {
                 for s in &services {
-                    println!("{}", format_service(s));
+                    println!("{}", format_service(s, Some(&node_of(s))));
                 }
             }
         }
@@ -3513,6 +3803,11 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             }
             println!("{}", s.summary(crate::remote::epoch()));
             println!("owner\t{}", s.owner().unwrap_or_else(|| "none".into()));
+            if !s.bot.is_empty() {
+                let b: Option<Value> = c.get(&format!("/api/bots/{}", s.bot), &[]).ok();
+                let n = b.as_ref().and_then(|b| b["node"].as_str());
+                println!("node\t{}", node_id(n));
+            }
             println!("command\t{}", s.spec.command);
             let folder = format!("<run_root>/bot-{}/", s.home);
             match &s.spec.cwd {
@@ -3530,11 +3825,11 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
         }
         ServiceCmd::Start { name } => {
             let s: Service = c.send("POST", &format!("{}/start", path(&name)?), json!({}))?;
-            println!("{}", format_service(&s));
+            println!("{}", format_service(&s, None));
         }
         ServiceCmd::Stop { name } => {
             let s: Service = c.send("POST", &format!("{}/stop", path(&name)?), json!({}))?;
-            println!("{}", format_service(&s));
+            println!("{}", format_service(&s, None));
         }
         ServiceCmd::Log { name, lines } => {
             let v: Value = c.get(
@@ -3595,6 +3890,9 @@ enum TunnelCmd {
     List {
         #[arg(long)]
         all: bool,
+        /// Only tunnels bound to this node
+        #[arg(long, value_name = "ID")]
+        node: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -3625,11 +3923,12 @@ fn parse_tunnel_ttl(s: &str) -> std::result::Result<i64, String> {
 fn format_tunnel(t: &Value) -> String {
     let s = |k: &str| t[k].as_str().unwrap_or("-").to_string();
     format!(
-        "{}\t{}\t{}\t{}\t{}\texpires {}\t{}\t{}",
+        "{}\t{}\t{}\t{}\tnode {}\t{}\texpires {}\t{}\t{}",
         s("id"),
         s("state"),
         t["visibility"].as_str().unwrap_or("private"),
         s("owner"),
+        node_id(t["node"].as_str()),
         s("target"),
         s("expires_at"),
         s("name"),
@@ -3698,9 +3997,13 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
                 println!("{}", t["url"].as_str().unwrap_or_default());
             }
         }
-        TunnelCmd::List { all, json } => {
+        TunnelCmd::List { all, node, json } => {
+            let node = node_filter(&node)?;
             let all = if all { "1" } else { "" };
-            let list: Vec<Value> = c.get("/api/tunnels", &[("all", all)])?;
+            let mut list: Vec<Value> = c.get("/api/tunnels", &[("all", all)])?;
+            if let Some(n) = &node {
+                list.retain(|t| node_id(t["node"].as_str()) == *n);
+            }
             if json {
                 println!("{}", serde_json::to_string_pretty(&list)?);
             } else if list.is_empty() {
@@ -3960,6 +4263,9 @@ enum BotCmd {
         /// Only bots working in this repo
         #[arg(long)]
         repo: Option<String>,
+        /// Only bots living on this node
+        #[arg(long, value_name = "ID")]
+        node: Option<String>,
         #[arg(long)]
         json: bool,
         /// Include archived bots
@@ -6740,9 +7046,11 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
         BotCmd::List {
             label,
             repo,
+            node,
             json,
             all,
         } => {
+            let node = node_filter(node)?;
             let labels = label.join(",");
             let mut q: Vec<(&str, &str)> = Vec::new();
             if !labels.is_empty() {
@@ -6756,12 +7064,15 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             if !*all {
                 bots.retain(|b| b["archived"] != true);
             }
+            if let Some(n) = &node {
+                bots.retain(|b| node_id(b["node"].as_str()) == *n);
+            }
             if *json {
                 return print_json(&bots);
             }
             println!(
-                "{:<20} {:<12} {:<8} {:<8} {:<6} {:<6} NEXT_WAKE",
-                "NAME", "LABELS", "AGENT", "STATE", "LIVE", "QUEUED"
+                "{:<20} {:<12} {:<8} {:<12} {:<8} {:<6} {:<6} NEXT_WAKE",
+                "NAME", "LABELS", "AGENT", "NODE", "STATE", "LIVE", "QUEUED"
             );
             for b in bots {
                 let state = if b["archived"] == true {
@@ -6772,7 +7083,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                     b["state"].as_str().unwrap_or("?")
                 };
                 println!(
-                    "{:<20} {:<12} {:<8} {:<8} {:<6} {:<6} {}",
+                    "{:<20} {:<12} {:<8} {:<12} {:<8} {:<6} {:<6} {}",
                     b["name"].as_str().unwrap_or("?"),
                     match b["labels"].as_array().filter(|l| !l.is_empty()) {
                         Some(l) => l
@@ -6783,6 +7094,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                         None => "-".into(),
                     },
                     b["agent"].as_str().unwrap_or("?"),
+                    node_id(b["node"].as_str()),
                     state,
                     b["live_run"].as_i64().map_or("-".into(), |r| r.to_string()),
                     b["queued"],
@@ -7974,6 +8286,10 @@ fn setup_text(s: axe_core::setup::Setup) -> String {
              `axe runtimes add` and `axe bot channel telegram connect`.\n",
         );
     }
+    out.push_str(
+        "More machines: `axe node code` mints a 10-minute join code; run the `axe node join \
+         <server> <code>` line it prints on the new host (`axe node list` shows every node).\n",
+    );
     out
 }
 
@@ -8388,6 +8704,11 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             );
             println!("  axe node --once");
             println!("  axe task list --all");
+            println!(
+                "one machine: `axe mono` runs server and node in one process instead; another \
+                 machine joins with `axe node code` here, then the `axe node join <server> \
+                 <code>` line it prints, run there"
+            );
         }
         Cmd::Label {
             command:
@@ -8496,6 +8817,60 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Runtimes { command, node } => {
             let client = || client().with_node(node.clone());
             match command {
+                RuntimesCmd::List { json } if node.is_none() => {
+                    // Every enrolled node, grouped: never one node's list
+                    // standing in for all (a server from before node
+                    // lifecycle has one node and no node list).
+                    let nodes: Vec<Value> = client().get("/api/nodes", &[]).unwrap_or_default();
+                    let one = || -> Result<()> {
+                        let v: Value = client().get("/api/runtimes", &[])?;
+                        if *json {
+                            print_json(&v)
+                        } else {
+                            println!("{}", crate::runtime_views::render(&v));
+                            Ok(())
+                        }
+                    };
+                    if nodes.len() <= 1 {
+                        return one();
+                    }
+                    let mut groups = vec![];
+                    for n in &nodes {
+                        let id = n["name"].as_str().unwrap_or_default().to_string();
+                        let v = client()
+                            .with_node(Some(id.clone()))
+                            .get::<Value>("/api/runtimes", &[]);
+                        groups.push((id, n, v));
+                    }
+                    if *json {
+                        let all: Vec<Value> = groups
+                            .iter()
+                            .map(|(id, n, v)| match v {
+                                Ok(v) => json!({"node": id, "connected": n["connected"], "runtimes": v}),
+                                Err(e) => json!({"node": id, "connected": n["connected"], "error": format!("{e:#}")}),
+                            })
+                            .collect();
+                        return print_json(&all);
+                    }
+                    for (i, (id, n, v)) in groups.iter().enumerate() {
+                        if i > 0 {
+                            println!();
+                        }
+                        let link = if n["connected"] == true {
+                            "connected"
+                        } else {
+                            "offline"
+                        };
+                        println!(
+                            "== node {id} ({}, {link})",
+                            n["state"].as_str().unwrap_or("?")
+                        );
+                        match v {
+                            Ok(v) => println!("{}", crate::runtime_views::render(v)),
+                            Err(e) => println!("not available: {e:#}"),
+                        }
+                    }
+                }
                 RuntimesCmd::List { json } => {
                     let v: Value = client().get("/api/runtimes", &[])?;
                     if *json {

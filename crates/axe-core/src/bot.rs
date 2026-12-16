@@ -567,6 +567,7 @@ pub fn summary(b: &Bot) -> Value {
         "next_wake": b.next_wake, "queued": b.queued, "last_run_end": b.last_run_end,
         "heartbeat_seconds": b.heartbeat_seconds, "archived": b.archived,
         "archived_at": b.archived_at, "labels": b.labels, "repos": b.repos,
+        "node": b.node,
     })
 }
 
