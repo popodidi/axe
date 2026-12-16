@@ -4620,6 +4620,8 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     "auto_upgrade": b["auto_upgrade"],
                     // It echoes relay request ids: its link is multiplexed.
                     "relay_ids": b["relay_ids"] == true,
+                    // Its host name (an older node sends none).
+                    "host": b["host"].as_str().filter(|h| !h.is_empty()),
                     "registered_at": db::now(),
                 }),
             );

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  sparkPaths,
   age,
   coreCount,
   cores,
@@ -176,5 +177,20 @@ describe("node view model", () => {
     expect(niceMax(3)).toBe(5);
     expect(niceMax(12)).toBe(20);
     expect(niceMax(17 * 2 ** 30)).toBeGreaterThanOrEqual(17 * 2 ** 30);
+  });
+});
+
+describe("sparkline paths (task 3724)", () => {
+  it("scales values to the box, breaks at gaps and closes each run", () => {
+    const { line, area } = sparkPaths([0, 50, null, 100, 100], 100, 100, 24);
+    expect(line).toBe("M0 24L25 12M75 0L100 0");
+    expect(area).toBe("M0 24L0 24L25 12L25 24ZM75 24L75 0L100 0L100 24Z");
+  });
+  it("draws nothing with no values or no capacity", () => {
+    expect(sparkPaths([], 100)).toEqual({ line: "", area: "" });
+    expect(sparkPaths([1, 2], 0)).toEqual({ line: "", area: "" });
+  });
+  it("clamps past capacity and shows a lone point", () => {
+    expect(sparkPaths([null, 200, null], 100, 100, 24).line).toBe("M25 0L50 0");
   });
 });

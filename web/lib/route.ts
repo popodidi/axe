@@ -67,7 +67,8 @@ export const viewParams: Record<string, string[]> = {
   // `node`: the node filter pills (task 3644), as on Bots.
   tasks: [...stacked, "q", "owner", "label", "state", "sort", "page", "focus", "node"],
   routines: [...stacked, "routine", "q", "owner", "label", "status"],
-  services: [...stacked, "service", "q", "owner", "label", "sstate"],
+  // `node`: the node filter pills (task 3724), as on Tasks.
+  services: [...stacked, "service", "q", "owner", "label", "sstate", "node"],
   // `range` is its requests chart's.
   tunnels: [...scroll, "tunnel", "q", "owner", "range"],
   // `tab` is also the bot pane's tab; `days` its activity range; `context`

@@ -1108,6 +1108,7 @@ export default function Dashboard() {
                 onOpen={openItem}
                 onOpenRoutines={() => update({ view: "routines", service: null })}
                 onClearFilters={clearFilters}
+                onNodeFilter={(node) => update({ node })}
               />
             ) : view === "tunnels" ? (
               <TunnelList
@@ -1145,7 +1146,6 @@ export default function Dashboard() {
                 setup={setup}
                 section={p.get("section")}
                 onOpen={(v) => update({ view: v, task: null, routine: null, service: null, bot: null, goal: null })}
-                onNavigate={(patch) => update({ task: null, ...patch })}
               />
             ) : !data ? (
               <Skeleton label="Loading tasks…" lines={6} />

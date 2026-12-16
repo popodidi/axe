@@ -296,7 +296,7 @@ export function sealedFor(text: string, form: string): string | null {
 }
 
 /** An enrolled node as `GET /api/nodes` lists it (the fields the portal reads). */
-export type NodeRow = { name: string; state: string; connected?: boolean };
+export type NodeRow = { name: string; state: string; connected?: boolean; host?: string | null };
 
 /**
  * `path` addressed to node `node` (`?node=`, task 3574): runtimes are a
@@ -312,4 +312,12 @@ export function onNode(path: string, node?: string | null): string {
 export function botNodeId(node?: string | null): string | null {
   const id = node?.startsWith("node:") ? node.slice("node:".length) : null;
   return id && id !== "default" && id !== "none" ? id : null;
+}
+
+/** A key fingerprint shortened for a heading: `SHA256:171b 9d5f 2429 … a331` → `171b 9d5f…a331`. */
+export function shortFingerprint(fp: string | null | undefined): string | null {
+  if (!fp) return null;
+  const groups = fp.replace(/^SHA256:/i, "").trim().split(/\s+/).filter(Boolean);
+  if (groups.length <= 3) return groups.join(" ");
+  return `${groups.slice(0, 2).join(" ")}…${groups[groups.length - 1]}`;
 }

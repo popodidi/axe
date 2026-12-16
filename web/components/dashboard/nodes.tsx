@@ -18,18 +18,31 @@ import {
   drifted,
   enrolled,
   fleetAlerts,
+  isGeneratedName,
   keyText,
   lastSeen,
   liveRuns,
   nodeList,
   nodeStatus,
+  nodeTitle,
   platform,
   release,
+  shortVersion,
   skewed,
   type NodeView,
   type ServerLevels,
 } from "../../lib/nodes";
-import { age, cores, currentCores, gib, load as loadText, pct, type NodeSeries } from "../../lib/node";
+import {
+  age,
+  cores,
+  currentCores,
+  diskUsedBytes,
+  gib,
+  load as loadText,
+  pct,
+  sparkPaths,
+  type NodeSeries,
+} from "../../lib/node";
 import { localDateTime } from "../../lib/local-time";
 import {
   Alert,
@@ -407,8 +420,8 @@ export function NodeList({
                   >
                     <Td data-label="Node">
                       {/* Keyboard target; clicks bubble to the row. */}
-                      <button type="button" className={styles.rowButton} title={n.name}>
-                        {n.name}
+                      <button type="button" className={cx(styles.rowButton, isGeneratedName(nodeTitle(n)) && styles.mono)} title={n.name}>
+                        {nodeTitle(n)}
                       </button>
                       {platform(n) && <div className={cx(styles.sub, styles.mono)}>{platform(n)}</div>}
                     </Td>
@@ -452,13 +465,13 @@ const tabOf = (p: NodeParams) => {
   return i < 0 ? 0 : i;
 };
 
-/** The node's metrics now (`GET /api/node/metrics?node=`): the Stats Node tab has its charts. */
-function Metrics({ base, node, onOpenCharts }: { base: string; node: NodeView; onOpenCharts: () => void }) {
+/** Node `name`'s last hour of samples (`GET /api/node/metrics?range=1h&node=`), read again every few seconds. */
+function useNodeHour(base: string, name: string) {
   const [state, setState] = useState<{ data?: NodeSeries; error?: string } | null>(null);
   useEffect(() => {
     const c = new AbortController();
     const load = () =>
-      getJson<NodeSeries>(`${base}/api/node/metrics?range=1h&node=${encodeURIComponent(node.name)}`, { signal: c.signal })
+      getJson<NodeSeries>(`${base}/api/node/metrics?range=1h&node=${encodeURIComponent(name)}`, { signal: c.signal })
         .then((data) => setState({ data }))
         .catch((e) => {
           if (!c.signal.aborted) setState((s) => ({ data: s?.data, error: readError(e) }));
@@ -469,7 +482,88 @@ function Metrics({ base, node, onOpenCharts }: { base: string; node: NodeView; o
       c.abort();
       clearInterval(t);
     };
-  }, [base, node.name]);
+  }, [base, name]);
+  return state;
+}
+
+/** One glance cell: label and value, the last hour as a filled sparkline against capacity, then of what. */
+function GlanceMeter({
+  label,
+  value,
+  detail,
+  values,
+  max,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+  values: (number | null | undefined)[];
+  max: number | null;
+}) {
+  const { line, area } = max ? sparkPaths(values, max) : { line: "", area: "" };
+  return (
+    <div className={styles.meter} data-glance={label}>
+      <span className={styles.meterLabel}>{label}</span>
+      <span className={styles.meterValue}>{value}</span>
+      <svg
+        className={styles.spark}
+        viewBox="0 0 100 24"
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={`${label}, the last hour`}
+      >
+        <path className={styles.sparkArea} d={area} />
+        <path className={styles.sparkLine} d={line} vectorEffect="non-scaling-stroke" />
+      </svg>
+      <span className={styles.meterDetail}>{detail}</span>
+    </div>
+  );
+}
+
+/**
+ * The Overview's live glance (task 3724): CPU, memory and disk now, each
+ * with its last hour against the host's capacity, from the node's own
+ * samples (the Metrics tab and Stats → Node read the same).
+ */
+function Glance({ base, node }: { base: string; node: NodeView }) {
+  const state = useNodeHour(base, node.name);
+  const s = state?.data;
+  const cur = s?.current ?? null;
+  if (!s) return state?.error ? null : <Skeleton label="Loading its load…" lines={1} />;
+  if (!cur) return null;
+  const memTotal = cur.mem_total_bytes ?? null;
+  const diskTotal = cur.disk_total_bytes ?? null;
+  const diskUsed = diskUsedBytes(cur.disk_free_bytes ?? null, diskTotal);
+  return (
+    <section className={styles.glance} aria-label="Load now">
+      <GlanceMeter
+        label="CPU"
+        value={pct(cur.cpu_percent)}
+        detail={cur.cpu_cores ? `${cores(currentCores(cur))} of ${cur.cpu_cores} cores` : "of the host"}
+        values={s.points.map((p) => p.cpu_avg)}
+        max={100}
+      />
+      <GlanceMeter
+        label="Memory"
+        value={memTotal && cur.mem_used_bytes !== null && cur.mem_used_bytes !== undefined ? pct((100 * cur.mem_used_bytes) / memTotal) : gib(cur.mem_used_bytes)}
+        detail={`${gib(cur.mem_used_bytes)} of ${gib(memTotal)}`}
+        values={s.points.map((p) => p.mem_used_avg)}
+        max={memTotal}
+      />
+      <GlanceMeter
+        label="Disk"
+        value={diskTotal && diskUsed !== null ? pct((100 * diskUsed) / diskTotal) : gib(diskUsed)}
+        detail={`${gib(diskUsed)} of ${gib(diskTotal)}`}
+        values={diskTotal ? s.points.map((p) => diskUsedBytes(p.disk_free_min, diskTotal)) : []}
+        max={diskTotal}
+      />
+    </section>
+  );
+}
+
+/** The node's metrics now (`GET /api/node/metrics?node=`): the Stats Node tab has its charts. */
+function Metrics({ base, node, onOpenCharts }: { base: string; node: NodeView; onOpenCharts: () => void }) {
+  const state = useNodeHour(base, node.name);
   const s = state?.data;
   const cur = s?.current ?? null;
   return (
@@ -693,6 +787,7 @@ export function NodePane({
 }) {
   const node = fleet.nodes?.find((n) => n.name === name);
   const toast = useToast();
+  const copy = useCopy();
   const [act, setAct] = useState<Act>(null);
   const [stopServices, setStopServices] = useState(false);
   const [note, setNote] = useState("");
@@ -724,24 +819,41 @@ export function NodePane({
         {fleet.nodes ? <EmptyState>Node {name} is not enrolled (it may have been removed).</EmptyState> : <Skeleton label="Loading node…" lines={3} />}
       </ItemPane>
     );
-  const status = nodeStatus(node);
   const removed = node.state === "removed";
   const offline = !node.connected && !removed;
   const runs = liveRuns(node);
   const bots = node.bots ?? [];
+  const archived = node.archived_bots ?? [];
+  const title = nodeTitle(node);
+  const services = (node.services ?? []).length;
+  const version = shortVersion(buildVersion(node));
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   return (
     <ItemPane
       id="node-detail"
       label="Node detail"
       kind="Node"
       badge={<NodeState node={node} />}
-      title={<span className={styles.mono}>{node.name}</span>}
+      title={title}
       onClose={onClose}
     >
-      <p className={styles.seen}>
-        {node.connected ? "Connected now" : `Last seen ${lastSeen(node)}`}
-        {platform(node) ? ` · ${platform(node)}` : ""}
-      </p>
+      <div className={styles.meta}>
+        {title !== node.name && (
+          <button
+            type="button"
+            className={styles.idLine}
+            title="Copy the node id"
+            aria-label={`Node id ${node.name}: copy`}
+            onClick={() => void copy(node.name)}
+          >
+            {node.name}
+          </button>
+        )}
+        <p className={styles.seen}>
+          {node.connected ? "Connected now" : `Last seen ${lastSeen(node)}`}
+          {platform(node) ? ` · ${platform(node)}` : ""}
+        </p>
+      </div>
       {!removed && (
         <div className={styles.actions} role="group" aria-label="Node actions">
           {offline && (
@@ -781,37 +893,84 @@ export function NodePane({
       />
       {tab === 0 ? (
         <>
+          {node.connected && <Glance base={base} node={node} />}
           <Facts
             items={[
-              { label: "State", value: status.word },
-              { label: "OS / Arch", value: platform(node) ?? "–", mono: true },
               {
-                label: "Build / Protocol",
-                value: `${buildVersion(node) ?? "–"} · ${typeof node.protocol === "number" ? `v${node.protocol}` : "–"}`,
-                mono: true,
+                label: "Version",
+                value: version ? (
+                  <span title={buildVersion(node) ?? undefined}>
+                    {release(version)}
+                    {version.includes("(") && <span className={styles.mono}> {version.slice(version.indexOf("("))}</span>}
+                  </span>
+                ) : (
+                  "–"
+                ),
               },
-              { label: "Identity key", value: keyText(node), mono: true },
-              { label: "Reconnect epoch", value: `#${node.reconnect_epoch ?? 0}`, mono: true },
-              { label: "Labels", value: <Chips items={node.labels ?? []} /> },
-              { label: "Live runs", value: `${node.live_runs ?? 0} task · ${node.live_bot_runs ?? 0} bot` },
-              { label: "Services · tunnels", value: `${(node.services ?? []).length} · ${node.tunnels ?? 0}` },
+              {
+                label: "Live runs",
+                value: (
+                  <span className={styles.links}>
+                    <Button
+                      variant="link"
+                      title={`Tasks in progress on ${title}`}
+                      onClick={() => onChange({ view: "tasks", node: node.name, state: "in_progress", ntab: null })}
+                    >
+                      {count(node.live_runs ?? 0, "task", "tasks")}
+                    </Button>
+                    <span className={styles.muted}>·</span>
+                    <Button
+                      variant="link"
+                      title={`Bots on ${title}`}
+                      onClick={() => onChange({ view: "bots", node: node.name, ntab: null })}
+                    >
+                      {count(node.live_bot_runs ?? 0, "bot run", "bot runs")}
+                    </Button>
+                  </span>
+                ),
+              },
+              {
+                label: "Services",
+                value: (
+                  <span className={styles.links}>
+                    <Button
+                      variant="link"
+                      title={`Services on ${title}`}
+                      onClick={() => onChange({ view: "services", node: node.name, ntab: null })}
+                    >
+                      {count(services, "service", "services")}
+                    </Button>
+                    <span className={styles.muted}>· {count(node.tunnels ?? 0, "tunnel", "tunnels")}</span>
+                  </span>
+                ),
+              },
               !!node.created_at && { label: "Enrolled", value: localDateTime(Date.parse(node.created_at)) },
+              (node.labels ?? []).length > 0 && { label: "Labels", value: <Chips items={node.labels ?? []} /> },
             ]}
           />
+          <p className={styles.quiet} aria-label="Identity">
+            <span>Protocol {typeof node.protocol === "number" ? `v${node.protocol}` : "–"}</span>
+            <span title={node.pubkey ? `Ed25519 public key ${node.pubkey}` : "A key file, not a pinned Ed25519 key"}>
+              {node.pubkey ? `Key ${keyText(node)}` : node.keys ? `Legacy key (${node.keys} live)` : "No key"}
+            </span>
+            <span title="Rises each time the node reconnects from a new start">Reconnect #{node.reconnect_epoch ?? 0}</span>
+          </p>
           <PaneSection title={`Bound bots (${bots.length})`} label="Bound bots">
             {bots.length ? (
               <span className={styles.botChips}>
                 {bots.map((b) => (
-                  <Button key={b} variant="ghost" className={styles.botChip} onClick={() => onOpenBot(b)}>
+                  <button key={b} type="button" className={styles.botChip} title={`Open bot ${b}`} onClick={() => onOpenBot(b)}>
                     {b}
-                  </Button>
+                  </button>
                 ))}
               </span>
             ) : (
               <p className={styles.muted}>No bot lives here. Move one in its Settings → Placement.</p>
             )}
-            {(node.archived_bots ?? []).length > 0 && (
-              <p className={styles.muted}>Archived here: {(node.archived_bots ?? []).join(", ")}</p>
+            {archived.length > 0 && (
+              <p className={styles.archived} title={archived.join(", ")}>
+                {count(archived.length, "archived bot", "archived bots")}: {archived.join(", ")}
+              </p>
             )}
           </PaneSection>
         </>

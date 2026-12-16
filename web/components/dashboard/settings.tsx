@@ -9,7 +9,7 @@ import type { Setup } from "../../lib/setup";
 import { Alert, AlertDialog, Button, EmptyState, Panel, PanelHead, Skeleton, useToast } from "../ui";
 import { PageHeader } from "./page-header";
 import { Runtimes, type RuntimesControls } from "./runtimes";
-import { RuntimesMatrix, Rules } from "./fleet-settings";
+import { RuntimesByNode, Rules } from "./fleet-settings";
 import { useBotNodes, useFleet, useNodeRuntimes } from "./nodes";
 import { enrolled } from "../../lib/nodes";
 import { Checklist, ChecklistTitle } from "./start-panel";
@@ -35,22 +35,13 @@ export function Settings({
   setup,
   section,
   onOpen,
-  onNavigate,
 }: {
   base: string;
   revision: number;
   setup: { value?: Setup | null; error?: string | null };
   section: string | null;
   onOpen: (view: string) => void;
-  /** Opens another view with its state (Manage → a node's Runtimes tab). */
-  onNavigate: (patch: Record<string, string | null>) => void;
 }) {
-  useEffect(() => {
-    if (!section) return;
-    const h = document.getElementById(`settings-${section}`);
-    h?.scrollIntoView({ block: "start" });
-    h?.focus({ preventScroll: true });
-  }, [section]);
   const [tick, setTick] = useState(0);
   const live = useLive<Identity[]>(
     async (signal) =>
@@ -62,13 +53,22 @@ export function Settings({
   const toast = useToast();
   const runtimes = useRef<RuntimesControls>(null);
   const owner = live.value?.find((i) => i.kind === "telegram");
-  // Two nodes or more (task 3644): Runtimes is the cross-node matrix, and
-  // Rules checks each rule on its node.
+  // Runtimes are grouped by node (task 3724), and Rules checks each rule
+  // on its node (task 3644).
   const fleet = useFleet(base, true, revision);
   const nodes = enrolled(fleet.nodes ?? []);
   const views = useNodeRuntimes(base, nodes.map((n) => n.name));
   const placed = useBotNodes(base, true, revision);
-  const matrix = nodes.length > 1;
+  // No node listed (none enrolled yet, or the list unreadable): the server's
+  // default node's runtimes, ungrouped.
+  const ungrouped = fleet.nodes ? !nodes.length : !!fleet.error;
+  // Focus the asked section, again once Runtimes settles on its layout.
+  useEffect(() => {
+    if (!section) return;
+    const h = document.getElementById(`settings-${section}`);
+    h?.scrollIntoView({ block: "start" });
+    h?.focus({ preventScroll: true });
+  }, [section, ungrouped]);
   const reset = async () => {
     try {
       await portalWrite(base, "DELETE", "/api/owner/identities/telegram");
@@ -109,16 +109,10 @@ export function Settings({
           )}
         </Panel>
       )}
-      {matrix ? (
-        <RuntimesMatrix
-          base={base}
-          fleet={fleet}
-          views={views}
-          controls={runtimes}
-          onManage={(node) => onNavigate({ view: "nodes", node, ntab: "runtimes" })}
-        />
-      ) : (
+      {ungrouped ? (
         <Runtimes base={base} controls={runtimes} />
+      ) : (
+        <RuntimesByNode base={base} fleet={fleet} controls={runtimes} />
       )}
       <Rules base={base} revision={revision} fleet={fleet} views={views} botNodes={placed} />
       <Panel aria-label="Owner">

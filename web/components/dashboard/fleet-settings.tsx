@@ -1,20 +1,18 @@
 "use client";
 // Settings' cross-node sections (multi-node phase 3, task 3644; store doc
-// harvis/docs/decisions/axe-multi-node-ux.md and the signed-off Quiet
-// mockup): the Runtimes matrix (nodes x harnesses, each node's admission,
-// an add or login in place, Manage in the node's Runtimes tab) and Rules
+// harvis/docs/decisions/axe-multi-node-ux.md): Runtimes grouped by node
+// (task 3724, replacing the nodes x harnesses matrix) and Rules
 // (each selection rule's match, what it selects, the bot and node it runs
 // on and whether that node has a ready runtime for it).
-import { useImperativeHandle, useState, type RefObject } from "react";
+import { useImperativeHandle, useRef, useState, type RefObject } from "react";
 import { useLive } from "../../lib/live-load";
 import { getJson } from "../../lib/store";
 import {
+  byOwnFirst,
   enrolled,
   matchText,
-  matrixHarnesses,
-  needsAttention,
   nodeStatus,
-  platform,
+  nodeTitle,
   ready,
   ruleBot,
   ruleCheck,
@@ -23,94 +21,49 @@ import {
   type Rule,
   type RuleCheck,
 } from "../../lib/nodes";
-import type { RuntimeReport, RuntimesView } from "../../lib/runtimes";
-import { Alert, Button, EmptyState, Panel, PanelHead, Skeleton, Table, Td, Th } from "../ui";
+import type { RuntimesView } from "../../lib/runtimes";
+import { Alert, Button, Dialog, EmptyState, Panel, PanelHead, Skeleton, Table, Td, Th } from "../ui";
 import { NodeChip, type Fleet } from "./nodes";
-import { Runtimes, type RuntimesControls, type RuntimesRequest } from "./runtimes";
+import { Runtimes, useOwnNode, type RuntimesControls } from "./runtimes";
 import styles from "./fleet-settings.module.css";
-
-/** A runtime's state in a cell: `ready`, `needs login`. */
-const word = (r: RuntimeReport) => (r.state === "ok" ? "ready" : r.state.replace(/_/g, " "));
+import choice from "./runtimes.module.css";
 
 /**
- * Settings → Runtimes with two nodes or more: one row per node, one column
- * per harness any node runs. A missing harness offers Add on that node, a
- * runtime that needs its login offers it, in the same dialogs as a node's
- * own Runtimes (a headless `Runtimes` on that node); Manage opens the
- * node's Runtimes tab in Nodes.
+ * Settings → Runtimes (task 3724, owner #219): the runtimes grouped by the
+ * node they live on (a runtime belongs to exactly one node, so the groups
+ * partition them), the server's own node first. Each group is headed by the
+ * node's name, state and key fingerprint and manages that node's runtimes
+ * in place (`Runtimes` with `group`: every read and change names the node).
+ * Add runtime asks which node when more than one can take it, the server's
+ * own by default. One node: the same layout, one group.
  */
-export function RuntimesMatrix({
+export function RuntimesByNode({
   base,
   fleet,
-  views,
   controls,
-  onManage,
 }: {
   base: string;
   fleet: Fleet;
-  views: Record<string, RuntimesView | undefined>;
   controls?: RefObject<RuntimesControls | null>;
-  onManage: (node: string) => void;
 }) {
-  const nodes = enrolled(fleet.nodes ?? []);
-  const [target, setTarget] = useState<{ node: string; request: RuntimesRequest } | null>(null);
-  const harnesses = matrixHarnesses(nodes.map((n) => views[n.name]));
-  const live = nodes.filter((n) => n.connected && views[n.name]?.managed !== false);
-  const ask = (node: string, request: RuntimesRequest) => setTarget({ node, request });
-  useImperativeHandle(controls, () => ({
-    add: () => {
-      const n = live.find((x) => x.state === "active") ?? live[0];
-      if (!n) return false;
-      ask(n.name, { kind: "add" });
-      return true;
-    },
-  }));
-  const attention = nodes.flatMap((n) =>
-    n.connected ? (views[n.name]?.runtimes ?? []).filter(needsAttention).map((r) => ({ node: n.name, r })) : [],
-  );
-  const first = attention[0];
-  const addOn = live.find((x) => x.state === "active") ?? live[0];
-  const cell = (n: NodeView, harness: string) => {
-    const v = views[n.name];
-    const mine = (v?.runtimes ?? []).filter((r) => r.harness === harness && !r.pending);
-    if (!mine.length) {
-      if (!n.connected || !v?.managed) return <span className={styles.none}>–</span>;
-      return (
-        <Button variant="ghost" size="sm" onClick={() => ask(n.name, { kind: "add", harness })}>
-          Add
-        </Button>
-      );
-    }
-    return (
-      <span className={styles.cell}>
-        {mine.map((r) =>
-          !n.connected ? (
-            <span key={r.name} className={styles.bad}>
-              {r.name} · offline
-            </span>
-          ) : ready(r) ? (
-            <span key={r.name} className={styles.ok} data-runtime-cell={`${n.name}/${r.name}`}>
-              {r.name} · ready
-            </span>
-          ) : r.state === "needs_login" ? (
-            <Button
-              key={r.name}
-              size="sm"
-              className={styles.warnButton}
-              data-runtime-cell={`${n.name}/${r.name}`}
-              onClick={() => ask(n.name, { kind: "login", runtime: r.name })}
-            >
-              {r.name} · needs login
-            </Button>
-          ) : (
-            <span key={r.name} className={styles.warn} data-runtime-cell={`${n.name}/${r.name}`}>
-              {r.name} · {word(r)}
-            </span>
-          ),
-        )}
-      </span>
-    );
+  const own = useOwnNode(base);
+  const nodes = byOwnFirst(enrolled(fleet.nodes ?? []), own);
+  // Each group's add control, set by its callback ref (outside render).
+  const [groups] = useState(() => new Map<string, RuntimesControls | null>());
+  const addable = nodes.filter((n) => n.connected);
+  const fallback = addable.find((n) => n.name === own) ?? addable.find((n) => n.state === "active") ?? addable[0];
+  const [asking, setAsking] = useState(false);
+  const [pick, setPick] = useState("");
+  const chosen = useRef<string | null>(null);
+  const addOn = (name: string) => groups.get(name)?.add() ?? false;
+  const startAdd = () => {
+    if (!fallback) return false;
+    if (addable.length === 1) return addOn(fallback.name);
+    setPick(fallback.name);
+    setAsking(true);
+    return true;
   };
+  useImperativeHandle(controls, () => ({ add: startAdd }));
   return (
     <Panel aria-label="Runtimes">
       <PanelHead
@@ -119,90 +72,73 @@ export function RuntimesMatrix({
             Runtimes
           </span>
         }
-        meta={`${nodes.length} nodes`}
+        meta={nodes.length > 1 ? `${nodes.length} nodes` : undefined}
       >
-        {addOn && (
-          <Button variant="primary" onClick={() => ask(addOn.name, { kind: "add" })}>
+        {fallback && (
+          <Button variant="primary" onClick={startAdd}>
             Add runtime
           </Button>
         )}
       </PanelHead>
       <p className={styles.lede}>
-        Each runtime (a tool and its login) lives on one node and serves the bots there. Secrets go through a sealed
-        form encrypted to that node&apos;s key. Manage opens a node&apos;s own runtimes.
+        Each node has its own runtimes (a tool and its login) for the tasks and bots it runs. Secrets go through a
+        sealed form encrypted to each node&apos;s key; the server never sees them.
       </p>
-      {first && (
-        <div className={styles.banner} role="status" aria-label="Runtime attention">
-          <p>
-            <strong>
-              {attention.length} runtime{attention.length === 1 ? " needs" : "s need"} attention
-            </strong>{" "}
-            — <code>{first.r.name}</code> on <code>{first.node}</code> {first.r.state === "needs_login" ? "needs its login" : `is ${word(first.r)}`}
-            {attention.length > 1 ? ` (and ${attention.length - 1} more)` : ""}.
-          </p>
-          <Button
-            onClick={() =>
-              first.r.state === "needs_login"
-                ? ask(first.node, { kind: "login", runtime: first.r.name })
-                : onManage(first.node)
-            }
-          >
-            Fix on {first.node}
-          </Button>
-        </div>
-      )}
-      {!fleet.nodes ? (
-        <Skeleton label="Loading runtimes…" lines={3} />
-      ) : (
-        <div className={styles.scroll}>
-          <Table>
-            <thead>
-              <tr>
-                <Th>Node</Th>
-                <Th>Admission</Th>
-                {harnesses.map((h) => (
-                  <Th key={h.harness}>{h.display}</Th>
-                ))}
-                <Th>Actions</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {nodes.map((n) => {
-                const s = nodeStatus(n);
-                return (
-                  <tr key={n.name} data-matrix-node={n.name}>
-                    <Td>
-                      <span className={styles.mono}>{n.name}</span>
-                      {platform(n) && <span className={styles.sub}> ({platform(n)})</span>}
-                    </Td>
-                    <Td>
-                      <span className={s.tone === "ok" ? undefined : s.tone === "warn" ? styles.warn : styles.bad}>{s.word}</span>
-                    </Td>
-                    {harnesses.map((h) => (
-                      <Td key={h.harness}>{cell(n, h.harness)}</Td>
-                    ))}
-                    <Td>
-                      <Button variant="ghost" size="sm" onClick={() => onManage(n.name)}>
-                        Manage →
-                      </Button>
-                    </Td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </Table>
-          {!harnesses.length && <EmptyState>No runtime on any node yet. Add one to run tasks and bots.</EmptyState>}
-        </div>
-      )}
-      {target && (
+      {!fleet.nodes && <Skeleton label="Loading runtimes…" lines={2} />}
+      {nodes.map((n) => (
         <Runtimes
-          key={target.node}
+          key={n.name}
           base={base}
-          node={target.node}
-          headless
-          request={target.request}
+          node={n.name}
+          group={{ node: n, own: n.name === own }}
+          controls={(c) => {
+            groups.set(n.name, c);
+          }}
         />
-      )}
+      ))}
+      <Dialog
+        open={asking}
+        onOpenChange={setAsking}
+        title="Add runtime"
+        description="Which node runs it? Its login stays on that node."
+        onClosed={() => {
+          // The node's own Add runtime dialog opens once this one is gone.
+          const name = chosen.current;
+          chosen.current = null;
+          if (name) requestAnimationFrame(() => addOn(name));
+        }}
+        footer={
+          <>
+            <Button size="md" onClick={() => setAsking(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="md"
+              variant="primary"
+              disabled={!pick}
+              onClick={() => {
+                chosen.current = pick;
+                setAsking(false);
+              }}
+            >
+              Continue
+            </Button>
+          </>
+        }
+      >
+        <div className={choice.choices} role="radiogroup" aria-label="Node">
+          {addable.map((n) => (
+            <label key={n.name} className={choice.choice} data-checked={pick === n.name || undefined}>
+              <input type="radio" name="runtime-node" value={n.name} checked={pick === n.name} onChange={() => setPick(n.name)} />
+              <span className={choice.choiceName}>{nodeTitle(n)}</span>
+              <span className={choice.choiceNote}>
+                {nodeStatus(n).word}
+                {n.name === own ? " · this server's node" : ""}
+              </span>
+            </label>
+          ))}
+        </div>
+      </Dialog>
     </Panel>
   );
 }

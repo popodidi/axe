@@ -448,9 +448,9 @@ test("runtimes on a node without a registry", async ({ page }) => {
   await expect(addButton).toHaveCount(0);
 });
 
-// With several nodes Settings shows the cross-node matrix (task 3644;
-// one node's view with a Node picker before, task 3574): every node's
-// runtimes are read with `?node=`, and an add from a cell names its node.
+// With several nodes Settings groups the runtimes by node (task 3724; the
+// cross-node matrix before, task 3644): every node's runtimes are read
+// with `?node=`, and an add names the node it was asked for.
 test("runtimes with several nodes name the node", async ({ page }) => {
   await mockDesk(page);
   const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, DELETE", "Access-Control-Allow-Headers": "Content-Type" };
@@ -473,17 +473,20 @@ test("runtimes with several nodes name the node", async ({ page }) => {
   });
   await page.goto("/settings?server=http://axe.test");
   const { section, dialog } = settings(page);
-  const nodeRow = (n: string) => section.locator(`tr[data-matrix-node="${n}"]`);
-  await expect(nodeRow("a")).toContainText("claude-1 · ready");
-  await expect(nodeRow("b")).toContainText("codex-2 · ready");
+  const group = (n: string) => section.locator(`[data-runtime-node="${n}"]`);
+  await expect(group("a").locator("[data-runtime]:visible")).toHaveText(/Claude 1/);
+  await expect(group("b").locator("[data-runtime]:visible")).toHaveText(/Codex 2/);
   expect(seen).toContain("GET /api/runtimes?node=a");
   expect(seen).toContain("GET /api/runtimes?node=b");
-  // Node a has no Codex: its cell adds one there.
-  await nodeRow("a").getByRole("button", { name: "Add" }).click();
-  await expect(dialog).toHaveAccessibleName("Add runtime on a");
-  await expect(dialog.getByRole("radio", { name: /^Codex/ })).toBeChecked();
+  // Add runtime asks which node; a Codex added on b goes to b.
+  await section.getByRole("button", { name: "Add runtime" }).click();
+  await expect(dialog.getByRole("radio", { name: /^a/ })).toBeChecked();
+  await dialog.getByRole("radio", { name: /^b/ }).check();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog).toHaveAccessibleName("Add runtime on b");
+  await dialog.getByRole("radio", { name: /^Codex/ }).check();
   await dialog.getByRole("button", { name: "Add Codex" }).click();
-  await expect.poll(() => seen).toContain("POST /api/runtimes?node=a");
+  await expect.poll(() => seen).toContain("POST /api/runtimes?node=b");
 });
 
 // Every runtime action waits visibly on the server: the pressed

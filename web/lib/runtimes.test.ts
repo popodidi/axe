@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  shortFingerprint,
   addChoices,
   botNodeId,
   onNode,
@@ -253,5 +254,13 @@ describe("node addressing (task 3574)", () => {
     expect(botNodeId("node:default")).toBeNull();
     expect(botNodeId("node:none")).toBeNull();
     expect(botNodeId(undefined)).toBeNull();
+  });
+});
+
+describe("key fingerprints (task 3724)", () => {
+  it("shortens a fingerprint for a group heading", () => {
+    expect(shortFingerprint("SHA256:171b 9d5f 2429 4445 fba9 0e53 3b44 a331")).toBe("171b 9d5f…a331");
+    expect(shortFingerprint("SHA256:ab12cd34")).toBe("ab12cd34");
+    expect(shortFingerprint(null)).toBe(null);
   });
 });

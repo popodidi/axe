@@ -1,12 +1,12 @@
 import { test, expect, type Page } from "@playwright/test";
 import { choose, notice, taskListAnswer, tasks } from "./fixtures";
 import { openView } from "./nav";
-import { mockFleet } from "./nodes-fixture";
+import { fleet, mockFleet } from "./nodes-fixture";
 
 // Multi-node phase 3 (task 3644; store doc
 // harvis/docs/decisions/axe-multi-node-ux.md, the signed-off Quiet mockup):
 // the Nodes view (fleet, alert, node pane, its actions and Add node),
-// Settings' Runtimes matrix and Rules, node badges and filters on Bots and
+// Settings' Runtimes by node and Rules, node badges and filters on Bots and
 // Tasks, and Bot settings' Placement. Synthetic fixtures; each write is
 // recorded.
 const server = "server=http://axe.test";
@@ -51,10 +51,21 @@ test("a node's tabs: overview, metrics, runtimes with Upgrade, daemon logs", asy
   await page.goto(`/nodes/cloud?${server}`);
   const p = pane(page);
   await expect(p.getByRole("heading", { name: "cloud" })).toBeVisible();
-  await expect(p).toContainText("ed25519:3a9fQw…12d4");
-  await expect(p).toContainText("#42");
+  // Named by a person or its host: no id line under the title.
+  await expect(p.getByRole("button", { name: /^Node id/ })).toHaveCount(0);
   await expect(p).toContainText("linux/amd64");
-  await expect(p).toContainText("0.19.4 (5437bf3602b8) · v6");
+  // One version, its commit short (task 3724).
+  await expect(p).toContainText("0.19.4 (5437bf3)");
+  await expect(p).not.toContainText("5437bf3602b8");
+  // The live glance: CPU, memory and disk, each with its last hour.
+  const glance = p.getByRole("region", { name: "Load now" });
+  for (const m of ["CPU", "Memory", "Disk"]) await expect(glance.getByRole("img", { name: `${m}, the last hour` })).toBeVisible();
+  await expect(glance.locator('[data-glance="CPU"]')).toContainText("23%");
+  // Protocol, key and reconnects on one quiet line.
+  const quiet = p.getByLabel("Identity");
+  await expect(quiet).toContainText("Protocol v6");
+  await expect(quiet).toContainText("Key ed25519:3a9fQw…12d4");
+  await expect(quiet).toContainText("Reconnect #42");
   await page.screenshot({ path: info.outputPath("node-overview.png") });
   // No Reconcile on a live node.
   await expect(p.getByRole("button", { name: "Reconcile…" })).toHaveCount(0);
@@ -76,6 +87,68 @@ test("a node's tabs: overview, metrics, runtimes with Upgrade, daemon logs", asy
   await p.getByRole("button", { name: "ops-bot" }).click();
   await expect(page).toHaveURL(/\/bots\/ops-bot/);
 });
+
+// Live runs and services open their lists filtered to the node (task 3724).
+test("a node's counts open its lists filtered to it", async ({ page }) => {
+  await mockFleet(page);
+  await page.goto(`/nodes/cloud?${server}`);
+  const p = pane(page);
+  await expect(p).toContainText("1 bot run");
+  await p.getByRole("button", { name: "1 service" }).click();
+  await expect(page).toHaveURL(/\/services\?.*node=cloud/);
+  await page.goto(`/nodes/cloud?${server}`);
+  await pane(page).getByRole("button", { name: "0 tasks" }).click();
+  await expect(page).toHaveURL(/\/tasks\?.*node=cloud/);
+  await expect(page).toHaveURL(/state=in_progress/);
+  await page.goto(`/nodes/cloud?${server}`);
+  await pane(page).getByRole("button", { name: "1 bot run" }).click();
+  await expect(page).toHaveURL(/\/bots\?.*node=cloud/);
+});
+
+// A node enrolled before it had a name is titled by its host (task 3724):
+// its id moves to a muted line that copies on a press.
+for (const theme of ["dark", "light"])
+  for (const width of [1440, 390])
+    test(`a node with a generated id is titled by its host ${theme} ${width}`, async ({ page, context }, info) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await mockFleet(page);
+      const id = "0b7c1e52-4f3a-4c2d-9e1f-5a6b7c8d9e0f";
+      await page.route(/^http:\/\/axe\.test\/api\/nodes$/, (route) =>
+        route.fulfill({
+          headers: { "Access-Control-Allow-Origin": "*" },
+          json: [
+            {
+              ...fleet[0],
+              name: id,
+              host: "build-box",
+              labels: [],
+              pubkey: null,
+              keys: 1,
+              reconnect_epoch: 0,
+              archived_bots: ["old-1", "old-2", "old-3"],
+              bots: ["ops-bot", "watch-bot"],
+            },
+          ],
+        }),
+      );
+      await page.goto(`/nodes/${id}?${server}`);
+      const p = pane(page);
+      await expect(p.getByRole("heading", { name: "build-box" })).toBeVisible();
+      const idLine = p.getByRole("button", { name: `Node id ${id}: copy` });
+      await expect(idLine).toHaveText(id);
+      // No empty labels cell; the legacy key on the quiet line.
+      await expect(p.locator("dt", { hasText: "Labels" })).toHaveCount(0);
+      await expect(p.getByLabel("Identity")).toContainText("Legacy key (1 live)");
+      await expect(p).toContainText("3 archived bots: old-1, old-2, old-3");
+      await page.screenshot({ path: info.outputPath(`node-host-${theme}-${width}.png`) });
+      // Nothing overflows the pane sideways.
+      expect(await p.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+      await idLine.click();
+      await expect(notice(page, "Copied")).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
+    });
 
 test("drain, undrain, rotate key and remove a node", async ({ page }) => {
   const writes = await mockFleet(page);
@@ -148,21 +221,37 @@ for (const theme of ["dark", "light"])
   });
 
 for (const theme of ["dark", "light"])
-  test(`settings runtimes matrix and rules ${theme}`, async ({ page }, info) => {
+  test(`settings runtimes by node and rules ${theme}`, async ({ page }, info) => {
     await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
     const writes = await mockFleet(page);
-    await page.goto(`/settings?${server}`);
-    const matrix = page.locator('section[aria-label="Runtimes"]');
-    for (const n of ["cloud", "macbook-pro", "hlab-vm", "old-box"])
-      await expect(matrix.locator(`tr[data-matrix-node="${n}"]`)).toBeVisible();
-    await expect(matrix.locator("thead")).toContainText("Claude Code");
-    await expect(matrix.locator("thead")).toContainText("Codex");
-    await expect(matrix.locator('tr[data-matrix-node="cloud"]')).toContainText("claude-1 · ready");
-    await expect(matrix.locator('tr[data-matrix-node="hlab-vm"]')).toContainText("Draining");
-    await expect(matrix.locator('tr[data-matrix-node="old-box"]')).toContainText("claude-1 · offline");
-    await expect(matrix.getByRole("status", { name: "Runtime attention" })).toContainText(
-      "1 runtime needs attention — codex-1 on hlab-vm needs its login",
+    // The server's own node is listed first (`GET /api/node`).
+    await page.route("http://axe.test/api/node", (route) =>
+      route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { id: "macbook-pro" } }),
     );
+    await page.goto(`/settings?${server}`);
+    const section = page.locator('section[aria-label="Runtimes"]');
+    // One group per node (task 3724, owner #219): own node first, then by name.
+    const groups = section.locator("[data-runtime-node]");
+    await expect(groups).toHaveCount(4);
+    expect(await groups.evaluateAll((l) => l.map((e) => e.getAttribute("data-runtime-node")))).toEqual([
+      "macbook-pro",
+      "cloud",
+      "hlab-vm",
+      "old-box",
+    ]);
+    const group = (n: string) => section.locator(`[data-runtime-node="${n}"]`);
+    await expect(group("macbook-pro")).toContainText("this server's node");
+    await expect(group("cloud")).toContainText("Active");
+    await expect(group("hlab-vm")).toContainText("Draining");
+    await expect(group("old-box")).toContainText("Offline");
+    await expect(group("old-box")).toContainText("old-box is offline");
+    // Each group carries its own node's key fingerprint, copyable.
+    await expect(group("cloud")).toContainText("Key ab12cd34");
+    await expect(group("cloud").getByRole("button", { name: "Copy cloud's key fingerprint" })).toBeVisible();
+    // Every runtime row sits in its node's group (a partition).
+    await expect(group("cloud").locator('[data-runtime="claude-1"]:visible')).toHaveCount(1);
+    await expect(group("hlab-vm").locator('[data-runtime="codex-1"]:visible')).toContainText("needs login");
+    await expect(section).toContainText("each node");
     // Get started's node step counts the fleet and opens Nodes.
     await expect(page.locator('[data-step="node"]')).toContainText("4 enrolled (2 active)");
     // Rules: each rule's target bot and node and its runtime check there.
@@ -173,18 +262,32 @@ for (const theme of ["dark", "light"])
     await expect(rules.locator('tr[data-rule="3"]')).toContainText("Ready on macbook-pro");
     await expect(rules.locator('tr[data-rule="4"]')).toContainText("Any bot's pinned node");
     await expect(rules.locator('tr[data-rule="4"]')).toContainText("ready on 2 of 4");
-    await page.screenshot({ path: info.outputPath(`settings-matrix-${theme}.png`), fullPage: true });
-    // A cell's login opens in place, on that node.
-    await matrix.getByRole("button", { name: "codex-1 · needs login" }).click();
+    await page.screenshot({ path: info.outputPath(`settings-runtimes-${theme}.png`), fullPage: true });
+    // A row's login acts on its node.
+    await group("hlab-vm").locator('[data-runtime="codex-1"]:visible').getByRole("button", { name: "Log in" }).click();
     await expect(dialog(page)).toHaveAccessibleName("Sign in to Codex 1 on hlab-vm");
     await expect.poll(() => writes.map((w) => w.path)).toContain("/api/runtimes/codex-1/login?node=hlab-vm");
-    await expect(dialog(page).getByRole("link", { name: "sealed form" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog(page)).toHaveCount(0);
-    // Manage opens the node's Runtimes tab.
-    await matrix.locator('tr[data-matrix-node="macbook-pro"]').getByRole("button", { name: "Manage →" }).click();
-    await expect(page).toHaveURL(/\/nodes\/macbook-pro\?.*ntab=runtimes/);
-    await expect(pane(page).getByRole("tab", { name: "Runtimes" })).toHaveAttribute("aria-selected", "true");
+    // Upgrade and Remove too.
+    await group("cloud").locator('[data-runtime="codex-1"]:visible').getByRole("button", { name: "Upgrade" }).click();
+    await expect.poll(() => writes).toContainEqual({ method: "POST", path: "/api/runtimes/upgrade?node=cloud", body: { runtime: "codex-1" } });
+    await group("cloud").locator('[data-runtime="codex-1"]:visible').getByRole("button", { name: "Remove…" }).click();
+    await dialog(page).getByRole("button", { name: "Remove Codex 1" }).click();
+    await expect.poll(() => writes.map((w) => `${w.method} ${w.path}`)).toContain("DELETE /api/runtimes/codex-1?node=cloud");
+    // Add runtime asks which node, the server's own by default.
+    await section.getByRole("button", { name: "Add runtime" }).click();
+    await expect(dialog(page)).toHaveAccessibleName("Add runtime");
+    const which = dialog(page).getByRole("radiogroup", { name: "Node" });
+    await expect(which.getByRole("radio")).toHaveCount(3);
+    await expect(which.getByRole("radio", { name: /^macbook-pro/ })).toBeChecked();
+    await dialog(page).screenshot({ path: info.outputPath(`add-runtime-which-${theme}.png`) });
+    await which.getByRole("radio", { name: /^cloud/ }).check();
+    await dialog(page).getByRole("button", { name: "Continue" }).click();
+    await expect(dialog(page)).toHaveAccessibleName("Add runtime on cloud");
+    await dialog(page).getByRole("radio", { name: /^Codex/ }).check();
+    await dialog(page).getByRole("button", { name: "Add Codex" }).click();
+    await expect.poll(() => writes.map((w) => `${w.method} ${w.path}`)).toContain("POST /api/runtimes?node=cloud");
   });
 
 test("bots show their node and filter by it", async ({ page }) => {

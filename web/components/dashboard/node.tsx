@@ -39,8 +39,9 @@ import {
 } from "../../lib/node-tunnels";
 import { label as tunnelLabel, openTunnels } from "../../lib/tunnels";
 import { useTunnels, useTunnelStats } from "./tunnels";
-import { onNode, runtimeRows, type RuntimesView } from "../../lib/runtimes";
-import { QuotaCell, useNodes } from "./runtimes";
+import { onNode, runtimeRows, type NodeRow, type RuntimesView } from "../../lib/runtimes";
+import { byOwnFirst, nodeStatus, nodeTitle, type NodeView } from "../../lib/nodes";
+import { QuotaCell, useNodes, useOwnNode } from "./runtimes";
 import { timeZone } from "../../lib/local-time";
 import { Alert, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th, cx } from "../ui";
 import { TimeChart } from "./node-chart";
@@ -62,16 +63,16 @@ function Kpi({ label, value, detail }: { label: string; value: string; detail: s
 }
 
 function useNodeSeries(base: string, range: NodeRange, node: string | null) {
-  const [state, setState] = useState<{ range: NodeRange; data?: NodeSeries; error?: string } | null>(
+  const [state, setState] = useState<{ range: NodeRange; node: string | null; data?: NodeSeries; error?: string } | null>(
     null,
   );
   useEffect(() => {
     const c = new AbortController();
     const load = () =>
       getJson<NodeSeries>(base + nodePath(range, node), { signal: c.signal })
-        .then((data) => setState({ range, data }))
+        .then((data) => setState({ range, node, data }))
         .catch((e) => {
-          if (!c.signal.aborted) setState((s) => ({ range, data: s?.data, error: String(e) }));
+          if (!c.signal.aborted) setState((s) => ({ range, node, data: s?.data, error: String(e) }));
         });
     void load();
     const timer = setInterval(load, REFRESH_MS);
@@ -154,6 +155,16 @@ function Runtimes({ base, node }: { base: string; node: string | null }) {
       )}
     </Panel>
   );
+}
+
+/**
+ * The node picker's options (task 3724): every enrolled node by its title
+ * and state, the server's own node first; a node the URL names that is not
+ * enrolled stays listed so the choice still reads.
+ */
+function pickerOptions(nodes: NodeRow[], own: string | null, shown: string | null) {
+  const list = byOwnFirst(nodes, own).map((n) => ({ value: n.name, label: `${nodeTitle(n)} · ${nodeStatus(n as NodeView).word}` }));
+  return shown && !nodes.some((n) => n.name === shown) ? [{ value: shown, label: shown }, ...list] : list;
 }
 
 /** Open tunnels in the running chart and table: after the run kinds, in slot 4. */
@@ -262,14 +273,18 @@ export function Node({
   onRange: (patch: Record<string, string | null>) => void;
 }) {
   const range = nodeRange(params);
-  // With several nodes, one is picked (`?node=`, task 3644; the Nodes view's
-  // Metrics tab links here); else the server's primary.
+  // The picked node (`?node=`, task 3724; the Nodes view's Metrics tab
+  // links here), else the server's own node, the one the metrics API
+  // answers for without one (its answer's `node`).
   const nodes = useNodes(base);
-  const node = params.get("node") || (nodes.length > 1 ? nodes[0].name : null);
+  const own = useOwnNode(base);
+  const node = params.get("node") || null;
   const state = useNodeSeries(base, range, node);
-  // While a new range loads, the previous charts stay at reduced opacity.
+  // While a new range or node loads, the previous charts stay at reduced opacity.
   const s = state?.data;
-  const loading = state?.range !== range;
+  const loading = state?.range !== range || state?.node !== node;
+  const shown = node ?? s?.node ?? own;
+  const several = nodes.length > 1;
   const cur = s?.current ?? null;
   const memTotal = cur?.mem_total_bytes ?? null;
   // Null from a node older than cores: the CPU tile and chart fall back to percent.
@@ -303,7 +318,7 @@ export function Node({
               Node
             </h1>
             <p className={stats.lede}>
-              Host load and what runs on the axe node. Times are local ({timeZone()}).
+              Host load and what runs on {several ? "the picked node" : "the axe node"}. Times are local ({timeZone()}).
             </p>
             {s && (
               <p className={styles.versions} aria-label="Versions">
@@ -317,13 +332,13 @@ export function Node({
           </div>
         </div>
         <div className={stats.filters}>
-          {nodes.length > 1 && node && (
+          {nodes.length > 0 && (
             <Select
               label="Node"
               ariaLabel="Node"
-              value={node}
+              value={shown ?? ""}
               onChange={(v) => onRange({ node: v })}
-              options={nodes.map((n) => ({ value: n.name, label: n.name }))}
+              options={pickerOptions(nodes, own, shown)}
             />
           )}
           <Select
@@ -475,7 +490,7 @@ export function Node({
               <Panel>
                 <TimeChart
                   title="Tunnel traffic"
-                  subtitle={`Bytes through tunnels, averaged per ${stepText(ts.step_seconds)}; ingress and egress stacked${trafficNote ? `. ${trafficNote}` : ""}`}
+                  subtitle={`Bytes through tunnels${several ? " on every node" : ""}, averaged per ${stepText(ts.step_seconds)}; ingress and egress stacked${trafficNote ? `. ${trafficNote}` : ""}`}
                   points={ts.points}
                   step={ts.step_seconds}
                   from={ts.from}

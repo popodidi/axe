@@ -29,67 +29,81 @@ const stateWord: Record<SetupStep["state"], string> = {
   attention: "Needs attention",
 };
 
-/** One step's row: its symbol, its name and a few words; the next step
- * also says what it unlocks and carries the one primary action. */
+/** Where a step's own quiet link goes, as it reads (`Nodes →`). */
+const stepPlace: Record<SetupStep["id"], string> = {
+  node: "Nodes",
+  runtime: "Runtimes",
+  bot: "Bots",
+  channel: "Bots",
+  owners: "Tasks",
+};
+
+/**
+ * One step on one line (task 3724): its symbol, its name, a few muted
+ * words, then its action at the end. The next step says what it unlocks
+ * in the same line and carries the one primary action; another open step
+ * a quiet Set up or Fix; a done step a quiet link to its place, shown on
+ * hover or focus (always on touch).
+ */
 function StepRow({
   s,
   next,
   fleet,
   onAct,
+  onOpen,
 }: {
   s: SetupStep;
   next: boolean;
   fleet?: { enrolled: number; active: number };
   onAct: (s: SetupStep) => void;
+  onOpen: (s: SetupStep) => void;
 }) {
   const detail = stepDetail(s, fleet);
   const unlocks = next ? unlocksText(s) : null;
   const open = s.state === "todo" || s.state === "attention";
+  const words = [detail, unlocks].filter(Boolean).join(" · ");
   return (
     <li className={styles.step} data-step={s.id} data-state={s.state} data-next={next || undefined}>
       <span className={styles.mark} data-state={s.state}>
         <StatusIcon state={icon[s.state]} />
       </span>
-      <span className={styles.text}>
-        <span className={styles.name}>
-          {stepLabel[s.id]}
-          <span className={styles.srOnly}>: {stateWord[s.state]}</span>
-          {next && <Tag className={styles.nextTag}>Next step</Tag>}
-        </span>
-        {detail && <span className={styles.detail}>{detail}</span>}
-        {unlocks && <span className={styles.unlocks}>{unlocks}</span>}
+      <span className={styles.name}>
+        {stepLabel[s.id]}
+        <span className={styles.srOnly}>: {stateWord[s.state]}</span>
+        {next && <Tag className={styles.nextTag}>Next step</Tag>}
       </span>
-      {!open && s.id === "node" && s.state === "done" && (
-        <span className={styles.act}>
-          <Button variant="link" onClick={() => onAct(s)}>
-            Open Nodes →
-          </Button>
-        </span>
-      )}
-      {open && (
-        <span className={styles.act}>
-          {next ? (
-            <Button variant="primary" onClick={() => onAct(s)}>
+      <span className={styles.detail} title={words || undefined}>
+        {words}
+      </span>
+      <span className={styles.act} data-quiet={!open || undefined}>
+        {open ? (
+          next ? (
+            <Button variant="primary" size="sm" onClick={() => onAct(s)}>
               {s.state === "attention" && s.id === "runtime" ? "Fix runtime" : stepAction[s.id]}
             </Button>
           ) : (
             <Button variant="link" onClick={() => onAct(s)}>
               {s.state === "attention" ? "Fix" : "Set up"}
             </Button>
-          )}
-        </span>
-      )}
+          )
+        ) : (
+          <Button variant="link" aria-label={`Open ${stepPlace[s.id]}`} onClick={() => onOpen(s)}>
+            {stepPlace[s.id]} →
+          </Button>
+        )}
+      </span>
     </li>
   );
 }
 
 /**
- * Get started (task 3495, store doc axe-settings-ux.md option A; before:
- * goals, task 2996): the setup steps once each, a thin progress bar, one
- * next step with what it unlocks and its action, and a one-line summary
- * once every step is done (Show details opens the list again). No wizard:
- * any open step can be done first. `onAddRuntime` opens the Add runtime
- * dialog (the runtime step's action); the other steps open their view.
+ * Get started (task 3495, store doc axe-settings-ux.md option A; compact
+ * since task 3724): each step on one line with its own action, a thin
+ * progress bar while steps remain, and one next step with what it unlocks.
+ * Once every step is done it is one quiet line, "All set", that opens the
+ * steps again. No wizard: any open step can be done first. `onAddRuntime`
+ * opens the Add runtime dialog (the runtime step's action); the other
+ * steps open their view.
  */
 export function Checklist({
   setup,
@@ -111,46 +125,48 @@ export function Checklist({
   const act = (s: SetupStep) =>
     s.id === "runtime" && s.state === "todo" ? onAddRuntime() : onOpen(stepView[s.id]);
   return (
-    <Panel aria-label="Get started">
+    <Panel aria-label="Get started" data-all-set={all || undefined}>
       <PanelHead label={<ChecklistTitle />}>
         <span className={styles.headEnd}>
           <span className={styles.count} data-testid="setup-count">
-            {all ? `All ${steps.length} steps ready` : `${done} of ${steps.length} done`}
+            {all ? `All set · ${steps.length} of ${steps.length} done` : `${done} of ${steps.length} done`}
           </span>
           {all && (
-            <Button variant="ghost" aria-expanded={shown} aria-controls="setup-steps" onClick={() => setShown((v) => !v)}>
-              {shown ? "Hide details" : "Show details"}
+            <Button variant="ghost" size="sm" aria-expanded={shown} aria-controls="setup-steps" onClick={() => setShown((v) => !v)}>
+              {shown ? "Hide steps" : "Show steps"}
             </Button>
           )}
         </span>
       </PanelHead>
-      <div
-        className={styles.bar}
-        role="progressbar"
-        aria-label="Setup progress"
-        aria-valuemin={0}
-        aria-valuemax={steps.length}
-        aria-valuenow={done}
-        aria-valuetext={`${done} of ${steps.length} steps done`}
-      >
-        {/* SVG geometry, not an inline style (as BudgetBar). */}
-        <svg aria-hidden="true" viewBox="0 0 100 1" preserveAspectRatio="none" className={styles.track}>
-          <rect className={styles.fill} width={steps.length ? (done / steps.length) * 100 : 0} height="1" />
-        </svg>
-      </div>
+      {!all && (
+        <div
+          className={styles.bar}
+          role="progressbar"
+          aria-label="Setup progress"
+          aria-valuemin={0}
+          aria-valuemax={steps.length}
+          aria-valuenow={done}
+          aria-valuetext={`${done} of ${steps.length} steps done`}
+        >
+          {/* SVG geometry, not an inline style (as BudgetBar). */}
+          <svg aria-hidden="true" viewBox="0 0 100 1" preserveAspectRatio="none" className={styles.track}>
+            <rect className={styles.fill} width={steps.length ? (done / steps.length) * 100 : 0} height="1" />
+          </svg>
+        </div>
+      )}
       {(!all || shown) && (
-        <>
-          {!all && (
-            <p className={styles.lede}>
-              The store and docs work now. Each step adds more; do them in any order.
-            </p>
-          )}
-          <ol className={styles.steps} id="setup-steps">
-            {steps.map((s) => (
-              <StepRow key={s.id} s={s} next={next?.id === s.id} fleet={fleet} onAct={act} />
-            ))}
-          </ol>
-        </>
+        <ol className={styles.steps} id="setup-steps">
+          {steps.map((s) => (
+            <StepRow
+              key={s.id}
+              s={s}
+              next={next?.id === s.id}
+              fleet={fleet}
+              onAct={act}
+              onOpen={(x) => onOpen(stepView[x.id])}
+            />
+          ))}
+        </ol>
       )}
     </Panel>
   );

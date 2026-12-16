@@ -279,7 +279,10 @@ remove nodes and nothing else of IAM:
 
 A node's row keeps what it said at its last register (`last_build`,
 `last_protocol`, `os`, `arch`), its `labels`, its pinned `pubkey` and
-`machine_id`, its `reconnect_epoch` and `removed_at`. A joined node is
+`machine_id`, its `reconnect_epoch` and `removed_at`. `GET /api/nodes` also
+gives what its register since the server started said: `build`,
+`protocol` and its `host` name (the portal's title for a node whose name is
+a generated id; `null` from an older node). A joined node is
 fenced: a request signed with an epoch below the one held (a cloned VM or
 a restored backup) is refused, as is a register from another machine, and
 a second control link while the live one answers a probe is refused (409)
@@ -371,7 +374,7 @@ is level 0, every build from before the header. The node also sends
 `protocol`, `build` and its `[node] auto_upgrade` mode in `POST /api/dispatcher/register`, whose reply's
 `server` object carries the server's `build`, `protocol` and `min_protocol`;
 `GET /api/node` returns what the node last registered with (`id`,
-`protocol`, `build`, `auto_upgrade`, `registered_at`), or `null`. A node
+`protocol`, `build`, `auto_upgrade`, `host`, `registered_at`), or `null`. A node
 reports each self-upgrade step with `POST /api/dispatcher/upgrade`
 `{"state": "upgrading" | "failed" | "done", "from": "<artifact>", "to": "<artifact>", "error": "..."}`;
 the step holds until the next one, or until the node registers with
