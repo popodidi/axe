@@ -60,6 +60,7 @@ step by step.
   - While the node drains for a restart or upgrade, the Telegram status line says "Queued: node restarting…". (#464)
   - Chart colors are back to the soft teal theme. (#437)
   - A task artifact that links a store doc (`/d/<path>`, `/doc?path=`, `doc:<path>`) previews the doc instead of saying it is not in the store. (#492)
+  - The portal's search boxes keep up with fast typing: no more dropped keys, the list filters and the server search run once typing pauses (or on Enter), and a search no longer adds a Back step per key. (#511)
 
 ## v0.11.0
 
