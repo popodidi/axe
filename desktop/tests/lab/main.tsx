@@ -7,6 +7,7 @@
 // node that signs forms and opens sealed replies.
 // `?state=bot`: Step 2, a node online with one signed-in runtime and no
 // bot yet (an archived `ops` holds its name).
+// `?state=forms`: sealed form cards in chat (see below).
 // `?state=multinode`: the multi-node contract's screens: a local profile
 // whose node has no signed-in runtime (the HUD's banner), and a remote
 // profile whose node enrolled as `macbook-pro-2`.
@@ -17,6 +18,7 @@ import "../../src/renderer/styles/desktop-tokens.css";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/renderer/app";
 import { createHud } from "../../src/renderer/hud-store";
+import type { Field } from "@axe/sealed-form";
 import { MockApi, botOf, fakeRecorder, runtimeOf } from "../../src/test/mock-api";
 
 const state = new URLSearchParams(location.search).get("state");
@@ -43,6 +45,27 @@ if (state === "multinode") {
     ],
     activation: { ...api.profiles.activation, node: "running" },
   });
+}
+// `?state=forms`: sealed form cards in cos's chat, one per state (open,
+// many fields behind Fill form, delivered, expired, forged), and one in the
+// read-only bot-to-bot chat; `&only=<state>` keeps one of them.
+if (state === "forms") {
+  const only = new URLSearchParams(location.search).get("only");
+  api.messages.set(1, []);
+  api.messages.set(3, []);
+  const fields: Field[] = [
+    { name: "token", label: "API token", type: "secret", required: true, check: { chars: "nospace" } },
+    { name: "cert", label: "Signing certificate", type: "file", required: true, max: 64 * 1024 },
+    { name: "note", type: "text" },
+  ];
+  const many: Field[] = ["key_id", "issuer_id", "team_id", "bundle_id", "profile", "p8_key"].map((name, i) => ({ name, type: i === 5 ? "file" : "code", required: true }));
+  const want = (s: string) => !only || only === s;
+  if (want("delivered")) await api.askForm(1, "bot:cos", fields.slice(0, 1), { purpose: "Staging DB password", state: "delivered" });
+  if (want("expired")) await api.askForm(1, "bot:cos", fields.slice(0, 1), { purpose: "Deploy token", expiresIn: -5 * 60_000, state: "expired" });
+  if (want("invalid")) await api.askForm(1, "bot:cos", fields.slice(0, 1), { purpose: "Forged form", forge: true });
+  if (want("many")) await api.askForm(1, "bot:cos", many, { purpose: "App Store Connect API" });
+  if (want("open")) await api.askForm(1, "bot:cos", fields, { purpose: "Apple signing certificate" });
+  if (want("readonly")) await api.askForm(3, "bot:cos", fields.slice(0, 2), { purpose: "Token for ops" });
 }
 const hud = createHud();
 Object.assign(window, { lab: { api, hud } });

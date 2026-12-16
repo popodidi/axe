@@ -718,6 +718,7 @@ function SignIn({
             labelOf={pasteBack ? () => "2. Paste the code here" : undefined}
             placeholderOf={pasteBack ? () => "Paste the code from your browser…" : undefined}
             masked={() => !pasteBack}
+            multiline={false}
           />
           <p className={styles.hint} data-testid="sealed-note">
             Sealed locally to the node&apos;s key <code className={styles.chip}>{form.fingerprint}</code> before sending. The server never sees it.

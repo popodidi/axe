@@ -32,6 +32,8 @@ export type SealedFormFieldsProps = {
   placeholderOf?: (f: Field) => string | undefined;
   /** Whether a secret gets the mask and its Show/Hide toggle (default: yes). */
   masked?: (f: Field) => boolean;
+  /** `text` fields as a multi-line box (default); single-line where a text is a URL or name (runtime sign-in). */
+  multiline?: boolean;
 };
 
 function FilePicker({ f, label, value, disabled, onChange, describedBy }: { f: Field; label: string; value: File | undefined; disabled?: boolean; onChange: (v: File | undefined) => void; describedBy?: string }) {
@@ -79,7 +81,7 @@ function FilePicker({ f, label, value, disabled, onChange, describedBy }: { f: F
   );
 }
 
-export function SealedFormFields({ fields, values, onChange, disabled, labelOf = fieldLabel, placeholderOf, masked = () => true }: SealedFormFieldsProps) {
+export function SealedFormFields({ fields, values, onChange, disabled, labelOf = fieldLabel, placeholderOf, masked = () => true, multiline = true }: SealedFormFieldsProps) {
   const id = useId();
   const [shown, setShown] = useState<Record<string, boolean>>({});
   return (
@@ -104,7 +106,7 @@ export function SealedFormFields({ fields, values, onChange, disabled, labelOf =
               ))}
             </select>
           );
-        else if (f.type === "text")
+        else if (f.type === "text" && multiline)
           control = (
             <textarea
               aria-label={label}

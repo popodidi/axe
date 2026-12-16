@@ -5,7 +5,7 @@
  * also speak as a bot over HTTP (`actor`), the way an open server allows.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, openSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -39,7 +39,9 @@ export class LocalAxe {
     const home = join(this.dir, "home");
     mkdirSync(home, { recursive: true });
     this.env = { HOME: home, PATH: "/usr/bin:/bin", AXE_SERVER: this.url };
-    this.proc = spawn(axeBinary(), ["mono", "--listen", `127.0.0.1:${port}`], { env: this.env, stdio: "ignore" });
+    // Its log, for checks that nothing secret is logged.
+    const log = openSync(join(this.dir, "mono.log"), "a");
+    this.proc = spawn(axeBinary(), ["mono", "--listen", `127.0.0.1:${port}`], { env: this.env, stdio: ["ignore", log, log] });
     const deadline = Date.now() + 30_000;
     for (;;) {
       try {
@@ -53,7 +55,12 @@ export class LocalAxe {
   }
 
   cli(...args: string[]) {
-    const r = spawnSync(axeBinary(), args, { env: this.env, encoding: "utf8" });
+    return this.cliAs({}, ...args);
+  }
+
+  /** The CLI with `env` added (`AXE_ACTOR=bot:cos`: a bot, on this open loopback server). */
+  cliAs(env: Record<string, string>, ...args: string[]) {
+    const r = spawnSync(axeBinary(), args, { env: { ...this.env, ...env }, encoding: "utf8" });
     if (r.status !== 0) throw new Error(`axe ${args.join(" ")}: ${r.stderr}`);
     return r.stdout;
   }

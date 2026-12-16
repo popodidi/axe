@@ -229,7 +229,7 @@ export class MockApi implements AxeApi {
     const expiresAt = Date.now() + (o.expiresIn ?? 15 * 60_000);
     const expires = new Date(expiresAt).toISOString().replace(/\.\d{3}Z$/, "Z");
     const purpose = o.purpose ?? "Deploy token";
-    const link = await node.link(form, fields, { expiresAt, forge: o.forge, purpose });
+    const link = await node.link(form, fields, { expiresAt, forge: o.forge, purpose, target: { kind: "task", task: 7 } });
     const state = o.state ?? "open";
     const m = this.say(chat, sender, `Sealed form: ${purpose} (${fields.length} field${fields.length === 1 ? "" : "s"}; open it in axe Desktop)`, {
       flags: { form: { id: form, link, purpose, expires, state } },
