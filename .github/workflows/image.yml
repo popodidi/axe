@@ -36,7 +36,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: image-${{ github.sha }}
+  group: image-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 env:
@@ -190,7 +190,10 @@ jobs:
 
   edge:
     # One edge update at a time; a newer push replaces a waiting older one.
+    # A failed Desktop build does not hold back Axe Core: edge then carries
+    # Core only until the next build.
     needs: [image, macos, desktop-version, desktop]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -201,6 +204,7 @@ jobs:
     env:
       DIGEST: ${{ needs.image.outputs.digest }}
       DESKTOP_VERSION: ${{ needs.desktop-version.outputs.version }}
+      DESKTOP: ${{ needs.desktop.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -214,6 +218,7 @@ jobs:
           name: axe-macos-aarch64
           path: ${{ runner.temp }}/macos
       - uses: actions/download-artifact@v4
+        if: env.DESKTOP == 'true'
         with:
           name: axe-desktop-edge
           path: ${{ runner.temp }}/desktop
@@ -247,7 +252,8 @@ jobs:
             assets+=("$dist/$bin" "$dist/$bin.sha256")
           done
           # Axe Desktop (job desktop), built for this commit.
-          desktop=(Axe-Desktop-"$DESKTOP_VERSION"-arm64.dmg Axe-Desktop-"$DESKTOP_VERSION"-arm64-mac.zip Axe-Desktop-"$DESKTOP_VERSION"-arm64-mac.zip.blockmap edge-mac.yml)
+          desktop=()
+          [ "$DESKTOP" = true ] && desktop=(Axe-Desktop-"$DESKTOP_VERSION"-arm64.dmg Axe-Desktop-"$DESKTOP_VERSION"-arm64-mac.zip Axe-Desktop-"$DESKTOP_VERSION"-arm64-mac.zip.blockmap edge-mac.yml)
           for f in "${desktop[@]}"; do
             cp "$RUNNER_TEMP/desktop/$f" "$dist/$f"
             assets+=("$dist/$f")
@@ -267,11 +273,15 @@ jobs:
             echo
             echo "## Axe Desktop"
             echo
-            echo "Axe Desktop $DESKTOP_VERSION for macOS on Apple Silicon, on the **edge** update channel: open \`Axe-Desktop-$DESKTOP_VERSION-arm64.dmg\` and drag Axe Desktop into Applications. Axe Desktop on the Edge channel (Settings → Updates) finds newer builds by itself."
-            echo
-            echo '```'
-            (cd "$dist" && sha256sum "${desktop[@]}")
-            echo '```'
+            if [ "$DESKTOP" = true ]; then
+              echo "Axe Desktop $DESKTOP_VERSION for macOS on Apple Silicon, on the **edge** update channel: open \`Axe-Desktop-$DESKTOP_VERSION-arm64.dmg\` and drag Axe Desktop into Applications. Axe Desktop on the Edge channel (Settings → Updates) finds newer builds by itself."
+              echo
+              echo '```'
+              (cd "$dist" && sha256sum "${desktop[@]}")
+              echo '```'
+            else
+              echo "No Axe Desktop build for this commit (its build failed); the next \`main\` push brings one."
+            fi
             echo
             echo "Built by run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
           } > "$RUNNER_TEMP/notes.md"
@@ -288,4 +298,4 @@ jobs:
           gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/edge" --silent 2>/dev/null || true
           gh release create edge "${assets[@]}" --target "$GITHUB_SHA" --title "Axe edge" \
             --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
-          echo "edge -> $GITHUB_SHA ($image, Axe Desktop $DESKTOP_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "edge -> $GITHUB_SHA ($image, Axe Desktop built: $DESKTOP $DESKTOP_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"
