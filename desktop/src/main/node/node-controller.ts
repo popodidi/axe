@@ -18,11 +18,24 @@
  * exits cleanly) and waits; `force` stops it at once (SIGTERM: its runs
  * end as "dispatcher stopped").
  *
+ * A node enrolled with its own key (node-enroller.ts) signs its requests
+ * with `AXE_NODE_IDENTITY` (`node/node-identity.json`), which wins over the
+ * token file; without that file the node uses its key file.
+ *
  * Without a supervisor or a bundled `axe` an enabled node is `unmanaged`.
+ *
+ * The bundled `axe` never replaces itself (`auto_upgrade = "off"`, and the
+ * node refuses a swap inside the app bundle): when the server's
+ * `min_protocol` passes the node's level ([`nodeSkew`]) the node pauses
+ * and Desktop's update banner asks for a Desktop update.
  */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ConnState } from "../../shared/ipc";
 import type { PartStatus } from "../../shared/profiles";
+import { NODE_PROTOCOL } from "../../shared/protocol";
+import type { NodeSkew } from "../../shared/updates";
+import { identityFile } from "./node-enroller";
 import type { NodePart, StopHow } from "../profile/parts";
 import type { Profile } from "../profile/profile-store";
 import { realClock, tomlStr, writeOnce, writeSecret, type BaseEnv, type Clock } from "../supervisor/daemon-files";
@@ -65,6 +78,15 @@ auto_upgrade = "off"
 `;
 }
 
+/** Whether the active profile's local node is below its server's
+ * `min_protocol` (the server answers its work with HTTP 426 and it
+ * pauses): only Desktop's update brings a newer node. */
+export function nodeSkew(node: PartStatus, conn: Pick<ConnState, "host" | "minProtocol">, version: string): NodeSkew | null {
+  if (node !== "running" && node !== "failed") return null;
+  if (conn.minProtocol <= NODE_PROTOCOL) return null;
+  return { host: conn.host, need: conn.minProtocol, have: NODE_PROTOCOL, version };
+}
+
 /** Unfinished task and bot runs in a node journal. */
 export function journalRuns(file: string): number {
   if (!existsSync(file)) return 0;
@@ -95,6 +117,8 @@ export class NodeController implements NodePart {
       // Always the profile's own key file: absent (no key) means no key,
       // never the user's ~/.config/axe/token.
       AXE_TOKEN_FILE: join(n.dir, "token"),
+      // Its own key, once enrolled (the file exists only then).
+      AXE_NODE_IDENTITY: identityFile(n.dir),
     };
     return {
       name: "node",

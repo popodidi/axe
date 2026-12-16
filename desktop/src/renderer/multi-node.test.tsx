@@ -1,0 +1,234 @@
+// @vitest-environment jsdom
+/**
+ * The multi-node contract in the real renderer on a MockApi (store doc
+ * harvis/docs/decisions/axe-multi-node-ux.md, decisions D and E, and the
+ * signed-off Quiet mockup): a remote profile's local node enrolled under a
+ * suffixed name, turning it off (drain and keep enrolled, or also remove),
+ * deleting its profile, the 426 "Update Axe Desktop required" banner, the
+ * `axe-desktop://connect` pairing dialog, and the local profile's "No
+ * runtime connected on this Mac" banner in the HUD.
+ */
+import { act, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { MockApi, runtimeOf } from "../test/mock-api";
+import { eventually, mountApp } from "../test/render";
+
+async function openSettings(user: ReturnType<typeof mountApp>["user"]) {
+  await user.click(screen.getByRole("button", { name: /^Profile: / }));
+  await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
+  return screen.findByRole("dialog", { name: "Settings" });
+}
+
+/** A remote profile whose node enrolled as macbook-pro-2 (macbook-pro was taken). */
+async function enrolledRemote() {
+  const api = new MockApi();
+  await act(async () => void (await api.createProfile({ name: "Axe Cloud", server: { mode: "remote", url: "https://changhao.axe-os.app", apiKey: "k" }, node: { enabled: true } }, true)));
+  api.setProfiles({ activation: { ...api.profiles.activation, node: "running", runs: 0 } });
+  api.calls.length = 0;
+  return api;
+}
+
+describe("Settings → Local Node on a remote profile", () => {
+  it("shows the enrolled node: suffixed name, Keychain identity, status and the one-profile note", async () => {
+    const api = await enrolledRemote();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const node = within(await openSettings(user)).getByTestId("local-node");
+    expect((within(node).getByRole("switch", { name: "Also run a local node on this Mac" }) as HTMLInputElement).checked).toBe(true);
+    expect(node.textContent).toContain("Auto-enrolls with a local Ed25519 key stored in macOS Keychain.");
+    expect(within(node).getByRole("note").textContent).toBe(
+      "Collision handled safely: macbook-pro already existed on this server, so this Mac enrolled as macbook-pro-2 to prevent context mix.",
+    );
+    expect(node.textContent).toContain("macbook-pro-2auto-suffixed");
+    expect(node.textContent).toMatch(/ed25519:[0-9a-f]{4}…[0-9a-f]{4} \(Keychain\)/);
+    expect(node.textContent).toContain("Connected · 0 active runs");
+    expect(node.textContent).toContain("Switching to another Desktop profile pauses this local node (1 active profile in v1).");
+    // Enrolled with its own key: no node key to paste.
+    expect(within(node).queryByLabelText("Node key")).toBeNull();
+  });
+
+  it("turning it off drains and keeps it enrolled by default", async () => {
+    const api = await enrolledRemote();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const dialog = await openSettings(user);
+    await user.click(within(dialog).getByRole("switch", { name: "Also run a local node on this Mac" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(api.calls.find((c) => c.method === "updateProfile")).toBeUndefined();
+    const ask = await screen.findByRole("alertdialog", { name: "Stop local node macbook-pro-2?" });
+    expect(ask.textContent).toContain("By default, Desktop drains and stops the local node while keeping it enrolled on changhao.axe-os.app");
+    const remove = within(ask).getByRole("checkbox", { name: "Also remove macbook-pro-2 from the server and revoke its key" }) as HTMLInputElement;
+    expect(remove.checked).toBe(false);
+    await user.click(within(ask).getByRole("button", { name: "Drain & stop" }));
+    await eventually(() => expect(api.calls.find((c) => c.method === "updateProfile")?.args).toEqual(["axe-cloud", ["nodeEnabled"]]));
+    expect(api.removedNodes).toEqual([]);
+    await eventually(() => expect(within(dialog).getByTestId("local-node").textContent).toContain("Off · stays enrolled on changhao.axe-os.app"));
+    // Removing it later (or again after a refusal) needs no node to stop.
+    await user.click(within(dialog).getByRole("button", { name: "Remove from server…" }));
+    const rm = await screen.findByRole("alertdialog", { name: "Remove macbook-pro-2 from changhao.axe-os.app?" });
+    await user.click(within(rm).getByRole("button", { name: "Remove from server" }));
+    await eventually(() => expect(api.removedNodes).toEqual(["macbook-pro-2"]));
+  });
+
+  it("“Also remove” removes it on the server", async () => {
+    const api = await enrolledRemote();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const dialog = await openSettings(user);
+    await user.click(within(dialog).getByRole("switch", { name: "Also run a local node on this Mac" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Stop local node macbook-pro-2?" });
+    await user.click(within(ask).getByRole("checkbox", { name: /Also remove/ }));
+    await user.click(within(ask).getByRole("button", { name: "Drain & stop" }));
+    await eventually(() => expect(api.calls.find((c) => c.method === "updateProfile")?.args).toEqual(["axe-cloud", ["nodeEnabled", "removeNode"]]));
+    expect(api.removedNodes).toEqual(["macbook-pro-2"]);
+    await eventually(() => expect(within(dialog).getByTestId("local-node").textContent).not.toContain("macbook-pro-2"));
+  });
+
+  it("deleting the profile keeps the node enrolled unless asked to remove it", async () => {
+    const api = await enrolledRemote();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const dialog = await openSettings(user);
+    await user.click(within(dialog).getByRole("button", { name: "Delete Profile" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Delete Axe Cloud?" });
+    expect(ask.textContent).toContain("Its local node macbook-pro-2 is drained and stays on changhao.axe-os.app (its bots wait for it) unless you remove it.");
+    await user.click(within(ask).getByRole("checkbox", { name: /Also remove macbook-pro-2/ }));
+    await user.click(within(ask).getByRole("button", { name: "Delete Profile" }));
+    await eventually(() => expect(api.calls.find((c) => c.method === "deleteProfile")?.args).toEqual(["axe-cloud", { removeNode: true }]));
+    expect(api.removedNodes).toEqual(["macbook-pro-2"]);
+  });
+});
+
+describe("426: the local node below its server's protocol", () => {
+  it("asks for a Desktop update, then checks and downloads it", async () => {
+    const api = new MockApi();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await act(async () => void api.setUpdates({ nodeSkew: { host: "changhao.axe-os.app", need: 6, have: 2, version: "axe 0.19.4" } }));
+    const banner = await screen.findByTestId("update-banner");
+    expect(banner.getAttribute("role")).toBe("alert");
+    expect(banner.textContent).toBe(
+      "Update Axe Desktop required (426)changhao.axe-os.app needs protocol v6; this Mac's local node (axe 0.19.4, v2) is paused until Axe Desktop updates." +
+        "The node never upgrades itself inside the app; Axe Desktop updates it.Update Axe Desktop",
+    );
+    // Nothing newer yet: it says so.
+    await user.click(within(banner).getByRole("button", { name: "Update Axe Desktop" }));
+    await eventually(() => expect(banner.textContent).toContain("No newer Axe Desktop on the beta channel yet"));
+    expect(api.calls.map((c) => c.method)).not.toContain("downloadUpdate");
+    // A release appears: the same button downloads it.
+    api.nextRelease = { version: "0.20.0", channel: "beta", page: "https://github.com/popodidi/axe/releases/tag/v0.20.0", schema: 53 };
+    await user.click(within(screen.getByTestId("update-banner")).getByRole("button", { name: "Update Axe Desktop" }));
+    await eventually(() => expect(api.calls.map((c) => c.method)).toContain("downloadUpdate"));
+  });
+
+  it("installs a downloaded update at once (signed)", async () => {
+    const api = new MockApi();
+    api.setUpdates({ mode: "signed", phase: "ready", release: { version: "0.20.0", channel: "beta", page: "https://x", schema: 53 }, nodeSkew: { host: "h", need: 3, have: 2, version: "0.19.4" } });
+    const { user } = mountApp(api);
+    const banner = await screen.findByTestId("update-banner");
+    await user.click(within(banner).getByRole("button", { name: "Update Axe Desktop" }));
+    await eventually(() => expect(api.calls.map((c) => c.method)).toContain("installUpdate"));
+    expect(api.calls.map((c) => c.method)).not.toContain("checkUpdates");
+  });
+});
+
+describe("axe-desktop://connect", () => {
+  const LINK = { server: "https://changhao.axe-os.app", host: "changhao.axe-os.app", code: "PAIR-8X2M-QQQQ" };
+
+  it("creates a remote profile and enrolls this Mac with the link's code", async () => {
+    const api = new MockApi();
+    api.probe = { status: "connected", host: LINK.host, serverVersion: "0.12.0", serverProtocol: 2, capabilities: [], missing: [] };
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await act(async () => api.pushPairing(LINK));
+    const dialog = await screen.findByRole("dialog", { name: "Connect to changhao.axe-os.app?" });
+    expect(dialog.textContent).toContain("Opened from Cloud Console via axe-desktop://connect. Creates a remote profile and optionally enrolls this Mac as a BYO node.");
+    const node = within(dialog).getByRole("checkbox", { name: "Also run a local node on this Mac (generates Ed25519 key in Keychain)" }) as HTMLInputElement;
+    expect(node.checked).toBe(true);
+    // The code never shows.
+    expect(document.body.textContent).not.toContain(LINK.code);
+    expect(within(dialog).getByText(LINK.server)).toBeTruthy();
+    expect(within(dialog).queryByRole("note")).toBeNull();
+    // Nothing reaches the server before the click.
+    expect(api.calls.map((c) => c.method)).not.toContain("testConnection");
+    expect(within(dialog).queryByLabelText(/API key/)).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Connect profile" }));
+    expect(api.calls.find((c) => c.method === "testConnection")?.args).toEqual([LINK.server, undefined]);
+    await eventually(() => expect(screen.queryByRole("dialog", { name: /Connect to/ })).toBeNull());
+    expect(api.calls.find((c) => c.method === "createProfile")?.args).toEqual(["remote", true, true]);
+    expect(api.keysSent).toEqual([LINK.code]);
+    expect(api.calls.map((c) => c.method)).toContain("dismissPairing");
+    const p = api.profiles.profiles.at(-1)!;
+    expect(api.profiles.activation.activeId).toBe(p.id);
+    expect(p.node.enrollment?.name).toBe("macbook-pro-2");
+  });
+
+  it("asks for the API key only when the server wants one; Cancel forgets the link", async () => {
+    const api = new MockApi();
+    api.probe = { status: "unauthorized", host: LINK.host, serverVersion: "", serverProtocol: 0, capabilities: [], missing: [] };
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await act(async () => api.pushPairing(LINK));
+    const dialog = await screen.findByRole("dialog", { name: "Connect to changhao.axe-os.app?" });
+    const connect = within(dialog).getByRole("button", { name: "Connect profile" }) as HTMLButtonElement;
+    await user.click(connect);
+    const key = (await within(dialog).findByLabelText("API key for changhao.axe-os.app")) as HTMLInputElement;
+    expect(api.calls.map((c) => c.method)).not.toContain("createProfile");
+    expect(connect.disabled).toBe(true);
+    await user.type(key, "axe_live_SECRET");
+    expect(connect.disabled).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await eventually(() => expect(screen.queryByRole("dialog", { name: /Connect to/ })).toBeNull());
+    expect(api.pairing).toBeNull();
+    expect(api.calls.map((c) => c.method)).not.toContain("createProfile");
+  });
+
+  it("another host: warns, and the node starts off", async () => {
+    const api = new MockApi();
+    mountApp(api);
+    await act(async () => api.pushPairing({ server: "https://axe.example.com", host: "axe.example.com", code: "ABCD-EFGH" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect to axe.example.com?" });
+    expect(within(dialog).getByRole("note").textContent).toMatch(/Not an Axe Cloud address\. Connect only to a server you trust/);
+    expect((within(dialog).getByRole("checkbox", { name: /Also run a local node/ }) as HTMLInputElement).checked).toBe(false);
+    expect(dialog.textContent).not.toContain("from Cloud Console");
+  });
+
+  it("shows a link that arrived before the window opened", async () => {
+    const api = new MockApi();
+    api.pairing = LINK;
+    mountApp(api);
+    expect(await screen.findByRole("dialog", { name: "Connect to changhao.axe-os.app?" })).toBeTruthy();
+  });
+});
+
+describe("HUD: no runtime on this Mac", () => {
+  it("a local profile's chat says so and links to the Portal's Runtimes", async () => {
+    const api = new MockApi();
+    api.runtimes = [runtimeOf("claude", "claude-1", false)];
+    api.setProfiles({ activation: { ...api.profiles.activation, node: "running" } });
+    const { user } = mountApp(api);
+    const banner = await screen.findByTestId("runtime-banner");
+    expect(banner.textContent).toBe(
+      "No runtime connected on this MacYour local node is running, but bots cannot execute until Claude Code or Codex is logged in.Connect runtime ↗",
+    );
+    await user.click(within(banner).getByRole("button", { name: "Connect runtime ↗" }));
+    expect(api.calls.find((c) => c.method === "openPortal")?.args).toEqual(["page:runtimes"]);
+  });
+
+  it("not with a runtime that can run work, nor on a remote profile", async () => {
+    const api = new MockApi();
+    mountApp(api);
+    await eventually(() => expect(api.calls.map((c) => c.method)).toContain("getRuntimes"));
+    expect(screen.queryByTestId("runtime-banner")).toBeNull();
+
+    const remote = new MockApi();
+    remote.runtimes = [];
+    await act(async () => void (await remote.createProfile({ server: { mode: "remote", url: "https://axe.example.com" }, node: { enabled: false } }, true)));
+    mountApp(remote);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await eventually(() => expect(remote.calls.map((c) => c.method)).toContain("listChats"));
+    expect(remote.calls.map((c) => c.method)).not.toContain("getRuntimes");
+    expect(screen.queryByTestId("runtime-banner")).toBeNull();
+  });
+});

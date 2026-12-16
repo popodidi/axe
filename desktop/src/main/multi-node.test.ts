@@ -1,0 +1,254 @@
+/**
+ * The multi-node contract in Main (store doc
+ * harvis/docs/decisions/axe-multi-node-ux.md, decisions D and E): the
+ * activator enrolls a node before it starts it (a failed enrollment is a
+ * failed node, the profile stays usable), IPC turns a node off as drain and
+ * keep enrolled or also removes it, a pairing link's code goes to the
+ * enroller, a 426 tells the client the server's `min_protocol`, and the
+ * update service carries the node's skew.
+ */
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { CH } from "../shared/ipc";
+import { CAP } from "../shared/protocol";
+import { fakeBox } from "../test/fake-box";
+import { ClientBridge, type BridgeDeps } from "./client/client-bridge";
+import { DraftStore } from "./drafts";
+import { registerIpc } from "./ipc";
+import type { StopHow } from "./profile/parts";
+import { ProfileActivator } from "./profile/profile-activator";
+import { ProfileStore, type Profile } from "./profile/profile-store";
+import { AppSettingsStore } from "./settings";
+import { UpdateService } from "./updater/update-service";
+
+const rendererFile = "/app/out/renderer/index.html";
+const APP = { url: `file://${rendererFile}` };
+
+function rig(opts: { prepare?: (p: Profile) => Promise<Profile>; removeFails?: boolean; answer?: StopHow | "cancel" } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "axe-multinode-"));
+  const store = new ProfileStore({ file: join(dir, "profiles.json"), root: join(dir, "profiles"), box: fakeBox() });
+  const log: string[] = [];
+  let running: string | null = null;
+  const activator = new ProfileActivator({
+    store,
+    server: { start: async () => "remote", stop: async () => {}, status: async () => "remote", stale: async () => false },
+    node: {
+      start: async (p, s) => {
+        log.push(`start ${p.id} ${p.node.enrollment?.name ?? "-"} key=${s.nodeKey ?? "-"}`);
+        running = p.id;
+        return "running";
+      },
+      stop: async (p, how?: StopHow) => {
+        log.push(`stop ${p.id} ${how ?? "drain"}`);
+        running = null;
+      },
+      status: async () => (running ? "running" : "stopped"),
+      stale: async () => false,
+      activeRuns: async () => 1,
+    },
+    client: { disconnect: () => {}, connect: async () => {} },
+    pointers: () => {},
+    // Turning off never asks (the user chose Drain & stop): "cancel" would show it.
+    confirmDrain: async (q) => (log.push(`asked ${q.action}`), opts.answer ?? "cancel"),
+    enroll: {
+      prepare:
+        opts.prepare ??
+        (async (p) => {
+          log.push(`prepare ${p.id}`);
+          if (p.node.enrollment || p.server.mode !== "remote") return p;
+          return store.enroll(p.id, { name: "macbook-pro-2", requested: "macbook-pro", pubkey: "k", server: p.server.url, identity: "{}", epoch: 0 });
+        }),
+    },
+  });
+  const offered: [string, string][] = [];
+  const removed: string[] = [];
+  const handlers = new Map<string, (e: never, ...a: unknown[]) => unknown>();
+  registerIpc(
+    { handle: (c, fn) => void handlers.set(c, fn), on: () => {} },
+    {
+      bridge: { serverUrl: "https://me.axe-os.app", state: { principal: "owner" } } as unknown as ClientBridge,
+      drafts: new DraftStore(join(dir, "drafts.json")),
+      profiles: {
+        store,
+        activator,
+        settings: new AppSettingsStore(join(dir, "settings.json")),
+        probe: async () => ({ status: "connected", host: "h", serverVersion: "1", serverProtocol: 2, capabilities: [], missing: [] }),
+        detectLocal: async () => false,
+        reveal: () => {},
+        notify: () => {},
+        enroller: {
+          offerCode: (id, code) => void offered.push([id, code]),
+          remove: async (p) => {
+            if (opts.removeFails) throw new Error(`${p.node.enrollment!.name} was not removed on me.axe-os.app: node has bound bots`);
+            removed.push(p.node.enrollment!.name);
+            store.dropEnrollment(p.id);
+          },
+          forget: (p) => void log.push(`forget ${p.id}`),
+        },
+        pairing: { get: () => ({ server: "https://me.axe-os.app", host: "me.axe-os.app", code: "PAIR-1234" }), clear: () => log.push("pairing cleared") },
+      },
+      app: { rendererFile },
+      openExternal: async () => {},
+    },
+  );
+  const call = (ch: string, ...args: unknown[]) => handlers.get(ch)!({ senderFrame: APP } as never, ...args) as Promise<{ ok: boolean; status?: number; error?: string; value?: unknown }>;
+  const remote = async (joinCode?: string) => {
+    const r = await call(CH.createProfile, { name: "Cloud", server: { mode: "remote", url: "https://me.axe-os.app", apiKey: "axe_k_key" }, node: { enabled: true, ...(joinCode ? { joinCode } : {}) } }, true);
+    const id = (r.value as { id: string }).id;
+    await activator.whenIdle();
+    return id;
+  };
+  return { store, activator, call, log, offered, removed, remote };
+}
+
+describe("enrolling before the node starts", () => {
+  it("prepares the node, then starts it on its enrollment", async () => {
+    const t = rig();
+    const id = await t.remote();
+    expect(t.log).toEqual([`prepare ${id}`, `start ${id} macbook-pro-2 key=-`]);
+    expect(t.activator.state).toMatchObject({ phase: "ready", node: "running" });
+    expect(t.store.views()[0]!.node.enrollment).toEqual({ name: "macbook-pro-2", requested: "macbook-pro", pubkey: "k", server: "https://me.axe-os.app" });
+  });
+
+  it("a failed enrollment is a failed node; the profile stays usable", async () => {
+    const t = rig({ prepare: async () => Promise.reject(new Error("enrolling it needs the server's API key (Settings → Server)")) });
+    await t.remote();
+    expect(t.activator.state).toMatchObject({ phase: "ready", node: "failed", error: "Local node: enrolling it needs the server's API key (Settings → Server)" });
+    expect(t.log.filter((l) => l.startsWith("start"))).toEqual([]);
+  });
+
+  it("hands a pairing link's join code to the enroller, and the link to the renderer", async () => {
+    const t = rig();
+    const id = await t.remote("PAIR-1234");
+    expect(t.offered).toEqual([[id, "PAIR-1234"]]);
+    expect(await t.call(CH.getPairing)).toEqual({ ok: true, value: { server: "https://me.axe-os.app", host: "me.axe-os.app", code: "PAIR-1234" } });
+    await t.call(CH.dismissPairing);
+    expect(t.log).toContain("pairing cleared");
+  });
+});
+
+describe("turning the node off (decision D)", () => {
+  it("drains and stops it without asking again, and keeps it enrolled", async () => {
+    const t = rig();
+    const id = await t.remote();
+    t.log.length = 0;
+    expect(await t.call(CH.updateProfile, id, { nodeEnabled: false })).toMatchObject({ ok: true, value: { node: { enabled: false, enrollment: { name: "macbook-pro-2" } } } });
+    await t.activator.whenIdle();
+    expect(t.log).toEqual([`stop ${id} drain`]);
+    expect(t.activator.runningIds.node).toBeNull();
+    expect(t.removed).toEqual([]);
+    // On again: the same enrollment, never a new slot.
+    await t.call(CH.updateProfile, id, { nodeEnabled: true });
+    await t.activator.whenIdle();
+    expect(t.log.at(-1)).toBe(`start ${id} macbook-pro-2 key=-`);
+  });
+
+  it("with removeNode: stops it first, then removes it on the server", async () => {
+    const t = rig();
+    const id = await t.remote();
+    t.log.length = 0;
+    expect(await t.call(CH.updateProfile, id, { nodeEnabled: false, removeNode: true })).toMatchObject({ ok: true, value: { node: { enabled: false } } });
+    expect(t.log).toEqual([`stop ${id} drain`]);
+    expect(t.removed).toEqual(["macbook-pro-2"]);
+    expect(t.store.get(id)!.node.enrollment).toBeUndefined();
+  });
+
+  it("a refused removal says why and keeps the enrollment", async () => {
+    const t = rig({ removeFails: true });
+    const id = await t.remote();
+    expect(await t.call(CH.updateProfile, id, { nodeEnabled: false, removeNode: true })).toEqual({
+      ok: false,
+      status: 502,
+      error: "macbook-pro-2 was not removed on me.axe-os.app: node has bound bots",
+    });
+    expect(t.store.get(id)!.node).toMatchObject({ enabled: false, enrollment: { name: "macbook-pro-2" } });
+    // Tried again once the node is off: nothing to stop, just the removal.
+    const ok = rig();
+    const pid = await ok.remote();
+    await ok.call(CH.updateProfile, pid, { nodeEnabled: false });
+    await ok.activator.whenIdle();
+    ok.log.length = 0;
+    expect(await ok.call(CH.updateProfile, pid, { nodeEnabled: false, removeNode: true })).toMatchObject({ ok: true });
+    expect(ok.log).toEqual([]);
+    expect(ok.removed).toEqual(["macbook-pro-2"]);
+  });
+
+  it("deleting the profile keeps the node enrolled unless asked; a refused removal keeps the profile", async () => {
+    // Deleting the active profile asks Drain / Force / Cancel for its runs, as before.
+    const t = rig({ answer: "drain" });
+    const keep = await t.remote();
+    expect(await t.call(CH.deleteProfile, keep)).toEqual({ ok: true, value: null });
+    expect(t.removed).toEqual([]);
+    // Its key leaves this Mac's disk with the profile.
+    expect(t.log).toContain(`forget ${keep}`);
+    const gone = await t.remote();
+    expect(await t.call(CH.deleteProfile, gone, { removeNode: true })).toEqual({ ok: true, value: null });
+    expect(t.removed).toEqual(["macbook-pro-2"]);
+    expect(await t.call(CH.deleteProfile, "nope", { removeNode: "yes" })).toMatchObject({ ok: false, status: 400 });
+
+    expect(t.log.filter((l) => l.startsWith("asked"))).toEqual(["asked switch", "asked switch"]);
+    const f = rig({ removeFails: true, answer: "drain" });
+    const id = await f.remote();
+    expect(await f.call(CH.deleteProfile, id, { removeNode: true })).toMatchObject({ ok: false, status: 502 });
+    expect(f.store.get(id)).toBeDefined();
+  });
+});
+
+describe("426 and the update service", () => {
+  it("the client learns the server's min_protocol from a 426 and from /api/version", async () => {
+    let min = 2;
+    let refuse = false;
+    const fetch: BridgeDeps["fetch"] = async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === "/healthz") return new Response("ok");
+      if (refuse) return Response.json({ code: "upgrade_required", error: "server needs protocol >= 6, this client is 2: run axe upgrade", min_protocol: 6 }, { status: 426 });
+      if (path === "/api/version") return Response.json({ version: "0.19.4", protocol: 6, min_protocol: min, capabilities: [CAP.chatWs] });
+      return Response.json([]);
+    };
+    const b = new ClientBridge(
+      { serverUrl: "https://me.axe-os.app" },
+      { fetch, openWs: () => ({ close: () => {}, send: () => {}, on: () => {}, once: () => {}, readyState: 0 }) as never },
+    );
+    await b.configure({ serverUrl: "https://me.axe-os.app" });
+    expect(b.state.minProtocol).toBe(2);
+    min = 3;
+    refuse = true;
+    const r = await b.listChats();
+    expect(r).toMatchObject({ ok: false, status: 426 });
+    expect(b.state).toMatchObject({ status: "client_too_old", minProtocol: 6 });
+    b.stop();
+  });
+
+  it("a node skew is kept, checks at once, and survives a channel switch", async () => {
+    let checks = 0;
+    let channel: "beta" | "edge" = "beta";
+    const svc = new UpdateService({
+      mode: "unsigned",
+      current: "0.19.4",
+      channel: () => ({ channel, from: "settings" }),
+      feed: { newest: async () => (checks++, null) },
+      localSchema: () => null,
+      openExternal: () => {},
+      clock: { now: () => 0, setTimeout: () => 0, clearTimeout: () => {} },
+    });
+    const seen: unknown[] = [];
+    svc.onChange((s) => seen.push(s.nodeSkew));
+    const skew = { host: "me.axe-os.app", need: 6, have: 2, version: "axe 0.19.4" };
+    svc.setNodeSkew(skew);
+    await svc.whenIdle();
+    expect(checks).toBe(1);
+    expect(svc.state).toMatchObject({ phase: "up_to_date", nodeSkew: skew });
+    svc.setNodeSkew({ ...skew });
+    await svc.whenIdle();
+    expect(checks).toBe(1);
+    channel = "edge";
+    svc.channelChanged();
+    await svc.whenIdle();
+    expect(svc.state.nodeSkew).toEqual(skew);
+    svc.setNodeSkew(null);
+    expect(svc.state.nodeSkew).toBeNull();
+    expect(seen.at(-1)).toBeNull();
+  });
+});

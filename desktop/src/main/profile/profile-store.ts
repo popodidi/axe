@@ -10,6 +10,14 @@
  * Deleting a profile drops its keys but leaves those directories (a local
  * server's database lives there).
  *
+ * A local node that enrolled with its own key keeps its `enrollment`: the
+ * name the server gave it, its public key, and its identity (the Ed25519
+ * private key and the node's reconnect epoch, `node-identity.json` as
+ * `axe node join` writes it) sealed like the other keys. It stays when the
+ * node is turned off (drained and kept enrolled) and goes only when the
+ * node is removed on the server (`dropEnrollment`) or the profile is
+ * deleted.
+ *
  * `file: null` keeps everything in memory (the `AXE_SERVER` development
  * profile).
  *
@@ -24,6 +32,7 @@ import {
   DEFAULT_LISTEN,
   PROFILE_ID,
   type HudMode,
+  type NodeEnrollment,
   type NewProfile,
   type ProfilePatch,
   type ProfileView,
@@ -37,9 +46,17 @@ export interface Profile {
   server:
     | { mode: "local"; dir: string; listen: string; auth: boolean; tokenRef?: string }
     | { mode: "remote"; url: string; tokenRef?: string };
-  node: { enabled: false; dir?: string; tokenRef?: string } | { enabled: true; dir: string; tokenRef?: string };
+  node:
+    | { enabled: false; dir?: string; tokenRef?: string; enrollment?: Enrollment }
+    | { enabled: true; dir: string; tokenRef?: string; enrollment?: Enrollment };
   client: { lastChatId?: string; hudMode?: HudMode };
 }
+
+/** A node enrolled with its own key: what the server knows it as, and
+ * its identity file's content under `identityRef` (sealed). `epoch`: the
+ * reconnect epoch its identity file held when the node last started (a
+ * restored file starts above it, never below what the server holds). */
+export type Enrollment = NodeEnrollment & { identityRef: string; epoch: number };
 
 type File = {
   version: 1;
@@ -225,8 +242,9 @@ export class ProfileStore {
         p.server.auth = true;
       }
     }
-    if (patch.nodeEnabled === true && !p.node.enabled) p.node = { enabled: true, dir: this.dir(id, "node"), tokenRef: p.node.tokenRef };
-    if (patch.nodeEnabled === false && p.node.enabled) p.node = { enabled: false, dir: p.node.dir, tokenRef: p.node.tokenRef };
+    if (patch.nodeEnabled === true && !p.node.enabled) p.node = { enabled: true, dir: this.dir(id, "node"), tokenRef: p.node.tokenRef, enrollment: p.node.enrollment };
+    if (patch.nodeEnabled === false && p.node.enabled) p.node = { enabled: false, dir: p.node.dir, tokenRef: p.node.tokenRef, enrollment: p.node.enrollment };
+    if (!p.node.enrollment) delete p.node.enrollment;
     if (patch.nodeKey !== undefined) p.node.tokenRef = this.seal(d, patch.nodeKey, p.node.tokenRef);
     this.save(d);
     return structuredClone(p);
@@ -237,9 +255,40 @@ export class ProfileStore {
     const d = this.draft();
     const p = d.profiles.find((x) => x.id === id);
     if (!p) throw new ProfileStoreError(`no profile ${id}`);
-    for (const ref of [p.server.tokenRef, p.node.tokenRef]) if (ref) delete d.secrets[ref];
+    for (const ref of [p.server.tokenRef, p.node.tokenRef, p.node.enrollment?.identityRef]) if (ref) delete d.secrets[ref];
     d.profiles = d.profiles.filter((x) => x.id !== id);
     if (d.active === id) d.active = null;
+    this.save(d);
+  }
+
+  /** Records the node's enrollment: `identity` (the identity file, with
+   * its private key) is sealed; a previous one is replaced. */
+  enroll(id: string, e: NodeEnrollment & { identity: string; epoch: number }): Profile {
+    const d = this.draft();
+    const p = d.profiles.find((x) => x.id === id);
+    if (!p) throw new ProfileStoreError(`no profile ${id}`);
+    const identityRef = this.seal(d, e.identity, p.node.enrollment?.identityRef);
+    p.node.enrollment = { name: e.name, requested: e.requested, pubkey: e.pubkey, server: e.server, identityRef, epoch: e.epoch };
+    this.save(d);
+    return structuredClone(p);
+  }
+
+  /** The highest reconnect epoch seen in the node's identity file. */
+  setEpoch(id: string, epoch: number) {
+    const p = this.data.profiles.find((x) => x.id === id);
+    if (!p?.node.enrollment || epoch <= p.node.enrollment.epoch) return;
+    const d = this.draft();
+    d.profiles.find((x) => x.id === id)!.node.enrollment!.epoch = epoch;
+    this.save(d);
+  }
+
+  /** Forgets the node's enrollment and its sealed identity (removed on the server). */
+  dropEnrollment(id: string) {
+    const d = this.draft();
+    const p = d.profiles.find((x) => x.id === id);
+    if (!p?.node.enrollment) return;
+    delete d.secrets[p.node.enrollment.identityRef];
+    delete p.node.enrollment;
     this.save(d);
   }
 
@@ -257,10 +306,15 @@ export function view(p: Profile, has: (ref: string | undefined) => boolean): Pro
       p.server.mode === "local"
         ? { mode: "local", dir: p.server.dir, listen: p.server.listen, auth: p.server.auth, hasKey: has(p.server.tokenRef) }
         : { mode: "remote", url: p.server.url, hasKey: has(p.server.tokenRef) },
-    node: p.node.enabled ? { enabled: true, dir: p.node.dir, hasKey: has(p.node.tokenRef) } : { enabled: false },
+    node: {
+      ...(p.node.enabled ? { enabled: true, dir: p.node.dir, hasKey: has(p.node.tokenRef) } : { enabled: false }),
+      ...(p.node.enrollment ? { enrollment: enrollmentView(p.node.enrollment) } : {}),
+    } as ProfileView["node"],
     client: p.client.hudMode ? { hudMode: p.client.hudMode } : {},
   };
 }
+
+const enrollmentView = (e: Enrollment): NodeEnrollment => ({ name: e.name, requested: e.requested, pubkey: e.pubkey, server: e.server });
 
 /** The URL the client reaches a profile's server at. */
 export function serverUrlOf(p: Profile): string {

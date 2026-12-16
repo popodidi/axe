@@ -39,6 +39,11 @@ export type UpdateRelease = {
   schema: number | null;
 };
 
+/** The local node is below its server's `min_protocol` (HTTP 426): it is
+ * paused until Desktop updates (the node never replaces the bundled
+ * `axe`). `version`: the bundled `axe` it runs. */
+export type NodeSkew = { host: string; need: number; have: number; version: string };
+
 export type UpdateState = {
   mode: UpdateMode;
   channel: UpdateChannel;
@@ -55,6 +60,8 @@ export type UpdateState = {
   error: string | null;
   checkedAt: string | null;
   nextCheckAt: string | null;
+  /** The local node waits for this update (shown even with nothing offered). */
+  nodeSkew: NodeSkew | null;
 };
 
 export const UPDATE_IDLE = (mode: UpdateMode, channel: UpdateChannel, current: string): UpdateState => ({
@@ -68,7 +75,8 @@ export const UPDATE_IDLE = (mode: UpdateMode, channel: UpdateChannel, current: s
   error: null,
   checkedAt: null,
   nextCheckAt: null,
+  nodeSkew: null,
 });
 
 /** Whether the menu bar shows its badge: something to download or install. */
-export const updateBadge = (s: Pick<UpdateState, "phase">) => s.phase === "available" || s.phase === "ready";
+export const updateBadge = (s: Pick<UpdateState, "phase"> & { nodeSkew?: NodeSkew | null }) => s.phase === "available" || s.phase === "ready" || !!s.nodeSkew;

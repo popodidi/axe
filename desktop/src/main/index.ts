@@ -9,6 +9,12 @@
  * `UpdateService` (Desktop's own updates from GitHub Releases on the
  * channel in `settings.json`).
  *
+ * A remote profile's local node enrolls with its own key
+ * (`NodeEnroller`); a server whose `min_protocol` passes the bundled
+ * node's level makes the update banner ask for a Desktop update.
+ * `axe-desktop://connect?server=…&code=…` links (Cloud Console, the
+ * Portal) open the pairing dialog.
+ *
  * Closing the window hides it (the menu bar item stays); Quit Desktop
  * (⌘Q) leaves the local daemons running; Quit Desktop & Stop Local
  * Daemons drains and stops them first.
@@ -26,7 +32,8 @@ import { probeServer } from "./client/probe";
 import { envProfile } from "./config";
 import { DraftStore } from "./drafts";
 import { profilesState, registerIpc } from "./ipc";
-import { NodeController } from "./node/node-controller";
+import { NodeController, nodeSkew } from "./node/node-controller";
+import { NodeEnroller } from "./node/node-enroller";
 import type { StopHow } from "./profile/parts";
 import { filePointers } from "./profile/pointers";
 import { ProfileActivator, type DrainAction, type DrainQuestion } from "./profile/profile-activator";
@@ -45,6 +52,7 @@ import { ReleaseFeed } from "./updater/release-feed";
 import { electronSignedUpdater } from "./updater/signed-updater";
 import { UpdateService, type SignedUpdater } from "./updater/update-service";
 import type { CliStatus } from "../shared/cli";
+import { PAIRING_SCHEME, pairingLink, type PairingRequest } from "../shared/profiles";
 
 protocol.registerSchemesAsPrivileged([
   { scheme: BLOB_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -52,6 +60,7 @@ protocol.registerSchemesAsPrivileged([
 
 // Tests and parallel runs keep their state apart.
 if (process.env.AXE_DESKTOP_USER_DATA) app.setPath("userData", process.env.AXE_DESKTOP_USER_DATA);
+
 
 const devServer = process.env.ELECTRON_RENDERER_URL;
 const rendererFile = join(import.meta.dirname, "../renderer/index.html");
@@ -117,6 +126,25 @@ const send = (channel: string, v: unknown) => {
   win?.webContents.send(channel, v);
 };
 
+/** The `axe-desktop://connect` link waiting for the user (one at a time:
+ * a newer link replaces it). macOS hands links over with `open-url`, also
+ * before the app is ready; elsewhere they come as an argument. */
+let pairing: PairingRequest | null = null;
+function takeLink(url: string) {
+  const p = pairingLink(url);
+  if (!p) return console.warn("axe-desktop: ignored a link that is not axe-desktop://connect?server=…&code=…");
+  pairing = p;
+  send(CH.pairing, p);
+  if (app.isReady()) showWindow();
+}
+app.on("open-url", (e, url) => {
+  e.preventDefault();
+  takeLink(url);
+});
+// Packaged: Info.plist names the scheme (electron-builder.yml protocols).
+if (app.isPackaged) app.setAsDefaultProtocolClient(PAIRING_SCHEME);
+for (const a of process.argv.slice(1)) if (a.startsWith(`${PAIRING_SCHEME}:`)) takeLink(a);
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280,
@@ -180,6 +208,7 @@ app.whenReady().then(async () => {
     (daemonEnv ??= loginShellPath().then((dirs) => ({ HOME: homedir(), PATH: [...(axe ? [dirname(axe)] : []), ...dirs.filter((d) => d !== (axe && dirname(axe)))].join(delimiter) })));
   const servers = new ServerController({ fetch: fetcher, supervisor, axe, core: coreOf, env: envOf });
   const nodes = new NodeController({ supervisor, axe, core: coreOf, env: envOf });
+  const enroller = new NodeEnroller({ store, axe, env: envOf, fetch: (u, init) => fetcher(u, init) });
   activator = new ProfileActivator({
     store,
     server: servers,
@@ -188,6 +217,7 @@ app.whenReady().then(async () => {
     pointers: env ? () => {} : filePointers(join(userData, "active")),
     beforeSwitch: () => drafts.flush(),
     confirmDrain,
+    enroll: enroller,
   });
   if (hooks) hooks.activator = activator;
   // Desktop's own updates (§3.7). Tests point a development build at a
@@ -227,7 +257,14 @@ app.whenReady().then(async () => {
     send(CH.updates, s);
     updateTray();
   });
-  activator.onChange(notify);
+  // The local node below its server's min_protocol (426): only a Desktop
+  // update brings a newer node.
+  const checkSkew = () =>
+    void coreOf().then((version) => updates.setNodeSkew(activator.state.phase === "ready" ? nodeSkew(activator.state.node, bridge.state, version) : null));
+  activator.onChange(() => {
+    notify();
+    checkSkew();
+  });
   session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
     cb({ responseHeaders: { ...details.responseHeaders, "Content-Security-Policy": [csp(devServer)] } });
   });
@@ -266,6 +303,8 @@ app.whenReady().then(async () => {
       detectLocal: (listen) => healthy(fetcher, `http://${listen}`),
       reveal: (dir) => shell.showItemInFolder(dir),
       notify,
+      enroller,
+      pairing: { get: () => pairing, clear: () => (pairing = null) },
     },
     app: appRef,
     openExternal: (url) => shell.openExternal(url),
@@ -274,6 +313,7 @@ app.whenReady().then(async () => {
   bridge.onState((s) => {
     send(CH.state, s);
     updateTray();
+    checkSkew();
   });
   bridge.onEvent((e) => send(CH.event, e));
 

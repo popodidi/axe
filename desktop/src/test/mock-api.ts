@@ -13,7 +13,7 @@ import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from ".
 import type { BridgeEvent } from "../shared/frames";
 import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
-import type { Activation, AppSettings, NewProfile, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "../shared/profiles";
+import type { Activation, AppSettings, NewProfile, NodeEnrollment, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "../shared/profiles";
 import { CAP } from "../shared/protocol";
 import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
 import { MockNode } from "./mock-node";
@@ -100,6 +100,15 @@ export class MockApi implements AxeApi {
   updates: UpdateState = { ...UPDATE_IDLE("unsigned", "beta", "0.12.0"), phase: "up_to_date" };
   /** What the next update check finds (null: nothing newer). */
   nextRelease: UpdateRelease | null = null;
+  /** The `axe-desktop://connect` link waiting for an answer. */
+  pairing: PairingRequest | null = null;
+  /** Node names the server already has: a new local node gets a suffix. */
+  takenNodes = new Set<string>(["macbook-pro"]);
+  /** This Mac's host name (the name a new local node asks for). */
+  hostName = "macbook-pro";
+  /** Nodes removed on the server through Desktop. */
+  removedNodes: string[] = [];
+  private pairingCbs = new Set<(p: PairingRequest) => void>();
   private updateCbs = new Set<(s: UpdateState) => void>();
   private profileCbs = new Set<(s: ProfilesState) => void>();
   private stateCbs = new Set<(s: ConnState) => void>();
@@ -116,6 +125,7 @@ export class MockApi implements AxeApi {
       capabilities: [CAP.chatWs, CAP.threads, CAP.press, CAP.voiceWebm],
       serverVersion: "0.12.0",
       serverProtocol: 2,
+      minProtocol: 0,
       maxBlobBytes: 20 << 20,
     };
     this.profiles = {
@@ -490,9 +500,18 @@ export class MockApi implements AxeApi {
     this.profileCbs.add(cb);
     return () => void this.profileCbs.delete(cb);
   }
+  /** What enrolling a remote profile's node gives: the host name, suffixed
+   * past every taken one (never a taken slot). */
+  enroll(server: string): NodeEnrollment {
+    let name = this.hostName;
+    for (let i = 2; this.takenNodes.has(name); i++) name = `${this.hostName}-${i}`;
+    this.takenNodes.add(name);
+    return { name, requested: this.hostName, pubkey: "fE6RnQo3vQv8XhG0E0a8mXqL3bA2s1QW9t9wQk5RmRs", server };
+  }
   createProfile(p: NewProfile, activate: boolean) {
     if (p.server.mode === "remote" && p.server.apiKey) this.keysSent.push(p.server.apiKey);
     if (p.node.nodeKey) this.keysSent.push(p.node.nodeKey);
+    if (p.node.joinCode) this.keysSent.push(p.node.joinCode);
     return this.reply("createProfile", [p.server.mode, p.node.enabled, activate], () => {
       const name = p.name ?? (p.server.mode === "local" ? "This Mac" : new URL(p.server.url).host);
       let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -504,7 +523,9 @@ export class MockApi implements AxeApi {
               id,
               name,
               server: { mode: "remote", url: p.server.url, hasKey: !!p.server.apiKey },
-              node: p.node.enabled ? { enabled: true, dir: `/profiles/${id}/node`, hasKey: !!p.node.nodeKey } : { enabled: false },
+              node: p.node.enabled
+                ? { enabled: true, dir: `/profiles/${id}/node`, hasKey: !!p.node.nodeKey, ...(p.node.nodeKey ? {} : { enrollment: this.enroll(p.server.url) }) }
+                : { enabled: false },
               client: {},
             };
       this.setProfiles({ profiles: [...this.profiles.profiles, v] });
@@ -522,15 +543,24 @@ export class MockApi implements AxeApi {
         if (patch.url) v.server.url = patch.url;
         if (patch.apiKey) v.server.hasKey = true;
       } else if (patch.listen) v.server.listen = patch.listen;
-      if (patch.nodeEnabled === true && !v.node.enabled) v.node = { enabled: true, dir: `/profiles/${id}/node`, hasKey: false };
-      if (patch.nodeEnabled === false) v.node = { enabled: false };
+      if (patch.nodeEnabled === true && !v.node.enabled) {
+        const enrollment = v.node.enrollment ?? (v.server.mode === "remote" ? this.enroll(v.server.url) : undefined);
+        v.node = { enabled: true, dir: `/profiles/${id}/node`, hasKey: false, ...(enrollment ? { enrollment } : {}) };
+      }
+      if (patch.nodeEnabled === false) {
+        const kept = v.node.enrollment;
+        if (patch.removeNode && kept) this.removedNodes.push(kept.name);
+        v.node = { enabled: false, ...(kept && !patch.removeNode ? { enrollment: kept } : {}) };
+      }
       if (patch.nodeKey && v.node.enabled) v.node.hasKey = true;
       this.setProfiles({ profiles: this.profiles.profiles.map((x) => (x.id === id ? v : x)) });
       return { ok: true as const, value: v };
     });
   }
-  deleteProfile(id: string) {
-    return this.reply("deleteProfile", [id], () => {
+  deleteProfile(id: string, o: NodeLeave = {}) {
+    return this.reply("deleteProfile", [id, o], () => {
+      const e = this.profiles.profiles.find((x) => x.id === id)?.node.enrollment;
+      if (o.removeNode && e) this.removedNodes.push(e.name);
       if (this.profiles.activation.activeId === id) this.activate(null);
       this.setProfiles({ profiles: this.profiles.profiles.filter((x) => x.id !== id) });
       return { ok: true as const, value: null };
@@ -548,6 +578,24 @@ export class MockApi implements AxeApi {
       if (id) this.activate(id);
       return { ok: true as const, value: this.profiles.activation };
     });
+  }
+  getPairing() {
+    return this.reply("getPairing", [], () => ({ ok: true as const, value: this.pairing && { ...this.pairing } }));
+  }
+  onPairing(cb: (p: PairingRequest) => void) {
+    this.pairingCbs.add(cb);
+    return () => void this.pairingCbs.delete(cb);
+  }
+  dismissPairing() {
+    return this.reply("dismissPairing", [], () => {
+      this.pairing = null;
+      return { ok: true as const, value: null };
+    });
+  }
+  /** An `axe-desktop://connect` link arrives (Main parsed it). */
+  pushPairing(p: PairingRequest) {
+    this.pairing = p;
+    for (const cb of this.pairingCbs) cb({ ...p });
   }
   testConnection(t: { url?: string; apiKey?: string; profileId?: string }) {
     if (t.apiKey) this.keysSent.push(t.apiKey);

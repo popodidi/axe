@@ -13,12 +13,17 @@
  * no bot at all the card shows first-run onboarding (`Onboarding`): wait
  * for a node, sign in to a runtime, then create the first bot, which opens
  * its chat with the composer focused.
+ *
+ * On a local profile (`local`), past onboarding, a server whose node has
+ * no runtime that can run work shows "No runtime connected on this Mac"
+ * above the chat, with "Connect runtime ↗" to the Portal's Runtimes.
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import { unwrap, useAxe } from "../api";
-import { keys, putChat, useBots, useChats } from "../chat-data";
+import { keys, putChat, useBots, useChats, useRuntimes } from "../chat-data";
+import { runtimeReady } from "../../shared/api-types";
 import { useHud, useHudStore } from "../hud-store";
 import { useConnection } from "../use-connection";
 import { BotPicker } from "./bot-picker";
@@ -35,7 +40,28 @@ function pickDefault(chats: Chat[], me: string): number | null {
   return (own[0] ?? chats.find((c) => !isThread(c)))?.id ?? null;
 }
 
-export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
+/** How often the runtime banner rereads the runtimes. */
+export const RUNTIME_BANNER_POLL_MS = 30_000;
+
+/** A local profile's chat with no runtime to run it. */
+function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
+  const api = useAxe();
+  return (
+    <div className={styles.notice} role="status" data-testid="runtime-banner">
+      <div>
+        <strong className={styles.noticeTitle}>No runtime connected on this Mac</strong>
+        <p className={styles.noticeText}>
+          {nodeRunning ? "Your local node is running, but bots" : "Bots"} cannot execute until Claude Code or Codex is logged in.
+        </p>
+      </div>
+      <button type="button" className={styles.noticeAction} onClick={() => void api.openPortal("page:runtimes")}>
+        Connect runtime ↗
+      </button>
+    </div>
+  );
+}
+
+export function Hud({ onSettings, local = false, nodeRunning = false }: { onSettings?: () => void; local?: boolean; nodeRunning?: boolean } = {}) {
   const api = useAxe();
   const qc = useQueryClient();
   const conn = useConnection();
@@ -67,6 +93,9 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
    * the auto-pair takes over while it does. */
   const [creating, setCreating] = useState(false);
   const focusNext = useRef(false);
+  // A local profile in a chat: is there a runtime to run its bots?
+  const runtimes = useRuntimes(local && conn.status === "connected" && !!chat, RUNTIME_BANNER_POLL_MS);
+  const noRuntime = local && !!chat && !!runtimes.data && !runtimes.data.runtimes.some(runtimeReady);
 
   const focusComposer = () =>
     (card.current?.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea') ?? null)?.focus();
@@ -217,6 +246,7 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
   );
 
   let body;
+  let showsChat = false;
   if (blocking(conn.status) || (!connected && !chats.data)) body = <ConnStateView state={conn} onSettings={onSettings} />;
   else if (chats.isError)
     body = (
@@ -245,7 +275,8 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
         <p>Loading…</p>
       </div>
     );
-  else
+  else {
+    showsChat = true;
     body = (
       <ChatSurface
         chat={chat}
@@ -263,6 +294,7 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
         actions={actions}
       />
     );
+  }
 
   return (
     <div className={styles.stage} data-mode={mode} data-testid="hud">
@@ -296,6 +328,7 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
         role="region"
         aria-label="Chat"
       >
+        {noRuntime && showsChat && <RuntimeBanner nodeRunning={nodeRunning} />}
         {body}
       </div>
       {cmdk && (

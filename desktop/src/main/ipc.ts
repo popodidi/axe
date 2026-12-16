@@ -7,7 +7,7 @@
  */
 import { validateInstall } from "../shared/cli";
 import { CH, InvalidPayload, validate, type Result } from "../shared/ipc";
-import { validateProfile, type ProbeResult, type ProfilesState } from "../shared/profiles";
+import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesState } from "../shared/profiles";
 import { portalPath } from "../shared/refs";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
 import { shellEnv } from "./cli/shell-env";
@@ -15,7 +15,7 @@ import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
 import type { DraftStore } from "./drafts";
 import { draftKey } from "./drafts";
 import type { ProfileActivator } from "./profile/profile-activator";
-import { ProfileStoreError, serverUrlOf, type ProfileStore } from "./profile/profile-store";
+import { ProfileStoreError, serverUrlOf, type Profile, type ProfileStore } from "./profile/profile-store";
 import { KeyStoreUnavailable } from "./profile/secrets";
 import { allowedExternal, validSender } from "./security";
 import type { AppSettingsStore } from "./settings";
@@ -40,6 +40,11 @@ export type ProfileDeps = {
   reveal: (dir: string) => void;
   /** Pushes the profiles state to the renderer after a change. */
   notify: () => void;
+  /** Node enrollment: a pairing link's join code for a new profile, and
+   * removing an enrolled node on its server. */
+  enroller?: { offerCode(id: string, code: string): void; remove(p: Profile): Promise<void>; forget(p: Profile): void };
+  /** The `axe-desktop://connect` link waiting for the user's answer. */
+  pairing?: { get(): PairingRequest | null; clear(): void };
 };
 
 export type CliDeps = {
@@ -162,6 +167,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     guard((p: unknown, activate: unknown) => {
       const [input] = validateProfile.create(p);
       const created = P.store.create(input);
+      if (input.node.joinCode) P.enroller?.offerCode(created.id, input.node.joinCode);
       P.notify();
       if (activate === true) void P.activator.switchTo(created.id);
       return ok(viewOf(created.id));
@@ -169,28 +175,65 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   );
   handle(
     CH.updateProfile,
-    guard((id: unknown, patch: unknown) => {
+    guard(async (id: unknown, patch: unknown) => {
       const [pid, pt] = validateProfile.update(id, patch);
       const cur = P.store.get(pid);
       // A stored key never follows a profile to another server.
       if (cur?.server.mode === "remote" && pt.url !== undefined && !sameOrigin(pt.url, cur.server.url) && pt.apiKey === undefined && cur.server.tokenRef)
         return refused(400, "apiKey: enter the API key for the new server");
-      P.store.update(pid, pt);
+      const { removeNode, ...fields } = pt;
+      const wasOn = P.store.get(pid)?.node.enabled === true;
+      P.store.update(pid, fields);
       P.notify();
       const reconnect = pt.url !== undefined || pt.apiKey !== undefined || pt.listen !== undefined || pt.nodeEnabled !== undefined || pt.nodeKey !== undefined;
-      if (reconnect && P.activator.state.activeId === pid) void P.activator.reload();
+      const active = P.activator.state.activeId === pid;
+      // Turned off: drained and stopped (the user chose it), kept enrolled
+      // unless they also asked to remove it on the server.
+      const off = pt.nodeEnabled === false;
+      if (reconnect && active && !(off && removeNode)) void P.activator.reload(off ? "drain" : undefined);
+      if (off && removeNode) {
+        // Already off (a removal tried again): nothing to stop.
+        if (active && wasOn) await P.activator.reload("drain");
+        if (P.activator.runningIds.node === pid) return refused(409, P.activator.state.error ?? "the local node is still running");
+        const err = await leave(pid);
+        if (err) return err;
+      }
       return ok(viewOf(pid));
     }),
   );
+  /** Removes the profile's enrolled node on its server (its node stopped);
+   * a refusal comes back as the reply. */
+  const leave = async (pid: string): Promise<Result<never> | null> => {
+    const p = P.store.get(pid);
+    if (!p?.node.enrollment) return null;
+    if (!P.enroller) return refused(404, "No node enrollment in this build");
+    try {
+      await P.enroller.remove(p);
+    } catch (e) {
+      P.notify();
+      return refused(502, e instanceof Error ? e.message : String(e));
+    }
+    P.notify();
+    return null;
+  };
   handle(
     CH.deleteProfile,
-    guard(async (id: unknown) => {
+    guard(async (id: unknown, o: unknown) => {
       const [pid] = validateProfile.id(id);
+      const [opts] = validateProfile.leave(o);
       if (!P.store.get(pid)) return refused(404, `no profile ${pid}`);
       if (P.activator.state.activeId === pid || P.activator.state.target === pid) {
         const a = await P.activator.deactivate();
         // Its daemons would not stop: keep the profile rather than orphan them.
         if (a.activeId === pid) return refused(409, a.error ?? "the profile is still running");
+      }
+      // Removing it on the server failed: keep the profile (and its key) to try again.
+      if (opts.removeNode) {
+        const err = await leave(pid);
+        if (err) return err;
+      } else {
+        const p = P.store.get(pid);
+        if (p) P.enroller?.forget(p);
       }
       P.store.remove(pid);
       P.notify();
@@ -206,6 +249,8 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     }),
   );
   handle(CH.restartDaemons, guard(async () => ok(await P.activator.reload())));
+  handle(CH.getPairing, guard(() => ok(P.pairing?.get() ?? null)));
+  handle(CH.dismissPairing, guard(() => (P.pairing?.clear(), ok(null))));
   handle(
     CH.testConnection,
     guard(async (t: unknown) => {

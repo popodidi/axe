@@ -5,7 +5,13 @@
  * 1. Server: a local server's directory (Reveal), listen address and
  *    status, or a remote server's URL, its API key (write-only: the field
  *    is empty and says whether a key is stored) and a connection test.
- * 2. Local Node: on or off, its directory (Reveal), status and node key.
+ * 2. Local Node: on or off, its directory (Reveal), status and node key
+ *    (a local server). A remote profile's node enrolls with its own
+ *    Ed25519 key (decision D, store doc
+ *    harvis/docs/decisions/axe-multi-node-ux.md): its name on the server
+ *    (`-2` when the host name was taken), key and status. Turning it off
+ *    asks first: it is drained and stopped, and stays enrolled unless
+ *    "Also remove" is checked; deleting the profile asks the same.
  * 3. App & Client (global): theme, the Portal, and the `axe` command in
  *    PATH with Copy Shell Env (cli-path.tsx).
  * 4. Updates (global): the update channel and Desktop's own updates
@@ -17,7 +23,7 @@
  */
 import { AlertDialog, Alert, Button, Dialog, Input } from "@axe-os/ui";
 import { useId, useState } from "react";
-import type { PartStatus, ProbeResult, ProfilePatch, ProfilesState, ProfileView, Theme } from "../../shared/profiles";
+import { shortKey, type PartStatus, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView, type Theme } from "../../shared/profiles";
 import type { UpdateState } from "../../shared/updates";
 import { unwrap, useAxe } from "../api";
 import { keyStoreText } from "../profiles";
@@ -130,6 +136,11 @@ function ProfileForm({
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const [probe, setProbe] = useState<ProbeResult | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Turning the node off: drained and stopped; also removed on the server when checked. */
+  const [confirmOff, setConfirmOff] = useState(false);
+  const [removeNode, setRemoveNode] = useState(false);
+  /** A node already off and still enrolled: remove it on the server now. */
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const setBusy = (b: boolean) => {
     setBusyState(b);
     onBusy(b);
@@ -147,6 +158,9 @@ function ProfileForm({
   const dirty = Object.keys(patch).length > 0;
   // Main sends a stored key only to its own server: a new one needs its key.
   const newServer = p.server.mode === "remote" && patch.url !== undefined && originOf(patch.url) !== originOf(p.server.url);
+
+  const enrolled = p.node.enrollment;
+  const turningOff = patch.nodeEnabled === false;
 
   const save = async () => {
     setBusy(true);
@@ -189,7 +203,18 @@ function ProfileForm({
   );
 
   const keyHint = keyStoreText(state.keyStore);
+  const keyPlace = state.keyStore === "keychain" ? "macOS Keychain" : state.keyStore === "keyring" ? "the system keyring" : "this Mac's key store";
+  const host = (u: string) => {
+    try {
+      return new URL(u).host;
+    } catch {
+      return u;
+    }
+  };
+
   const status = (part: "server" | "node") => (isActive ? partText(part === "server" ? a.server : a.node, part) : "Idle: nothing runs for an inactive profile");
+  const runs = a.runs ?? 0;
+  const nodeStatus = isActive && a.node === "running" ? `Connected · ${runs} active run${runs === 1 ? "" : "s"}` : status("node");
 
   return (
     <>
@@ -263,16 +288,54 @@ function ProfileForm({
             <Row label="Status">{status("server")}</Row>
           </section>
 
-          <section className={styles.section} aria-labelledby={`${uid}-node`}>
+          <section className={styles.section} aria-labelledby={`${uid}-node`} data-testid="local-node">
             <h3 id={`${uid}-node`} className={styles.heading}>
               Local Node
             </h3>
-            <Row label="Enabled">
-              <label className={styles.toggle}>
-                <input type="checkbox" checked={form.nodeEnabled} onChange={(e) => set({ nodeEnabled: e.target.checked })} />
-                Run a local node on this Mac
-              </label>
-            </Row>
+            {p.server.mode === "remote" ? (
+              <div className={styles.switchRow}>
+                <div>
+                  <div className={styles.switchLabel} id={`${uid}-node-switch`}>
+                    Also run a local node on this Mac
+                  </div>
+                  <p className={styles.hint}>Auto-enrolls with a local Ed25519 key stored in {keyPlace}.</p>
+                </div>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className={styles.switch}
+                  aria-labelledby={`${uid}-node-switch`}
+                  checked={form.nodeEnabled}
+                  onChange={(e) => set({ nodeEnabled: e.target.checked })}
+                />
+              </div>
+            ) : (
+              <Row label="Enabled">
+                <label className={styles.toggle}>
+                  <input type="checkbox" checked={form.nodeEnabled} onChange={(e) => set({ nodeEnabled: e.target.checked })} />
+                  Run a local node on this Mac
+                </label>
+              </Row>
+            )}
+            {enrolled && enrolled.name !== enrolled.requested && (
+              <div className={styles.notice} role="note">
+                <strong>Collision handled safely:</strong> <code>{enrolled.requested}</code> already existed on this server, so this Mac enrolled as{" "}
+                <code>{enrolled.name}</code> to prevent context mix.
+              </div>
+            )}
+            {enrolled && (
+              <>
+                <Row label="Node name">
+                  <code className={styles.mono}>{enrolled.name}</code>
+                  {enrolled.name !== enrolled.requested && <span className={styles.chip}>auto-suffixed</span>}
+                </Row>
+                <Row label="Identity">
+                  <code className={styles.mono}>
+                    {shortKey(enrolled.pubkey)} ({state.keyStore === "keychain" ? "Keychain" : "key store"})
+                  </code>
+                </Row>
+              </>
+            )}
             {p.node.enabled && (
               <Row label="Directory">
                 <code className={styles.path}>{p.node.dir}</code>
@@ -281,7 +344,7 @@ function ProfileForm({
                 </Button>
               </Row>
             )}
-            {form.nodeEnabled && (
+            {form.nodeEnabled && (p.server.mode === "local" || (p.node.enabled && p.node.hasKey)) && (
               <Row label="Node key">
                 <Input
                   type="password"
@@ -296,7 +359,26 @@ function ProfileForm({
                 />
               </Row>
             )}
-            {p.node.enabled && <Row label="Status">{status("node")}</Row>}
+            {p.node.enabled && (
+              <Row label="Status">
+                <span className={styles.status} data-state={isActive ? a.node : "idle"}>
+                  {nodeStatus}
+                </span>
+              </Row>
+            )}
+            {!p.node.enabled && enrolled && (
+              <Row label="Status">
+                <span>
+                  Off · stays enrolled on <code className={styles.mono}>{host(enrolled.server)}</code>
+                </span>
+                <Button variant="ghost" onClick={() => setConfirmRemove(true)}>
+                  Remove from server…
+                </Button>
+              </Row>
+            )}
+            {p.server.mode === "remote" && (form.nodeEnabled || enrolled) && (
+              <p className={styles.hint}>Switching to another Desktop profile pauses this local node (1 active profile in v1).</p>
+            )}
           </section>
 
           <section className={styles.section} aria-labelledby={`${uid}-app`}>
@@ -332,26 +414,101 @@ function ProfileForm({
             <Button variant="danger" onClick={() => setConfirmDelete(true)}>
               Delete Profile
             </Button>
-            <Button variant="primary" onClick={() => void save()} disabled={!dirty || (newServer && p.server.hasKey && !form.apiKey)} busy={busy}>
+            <Button
+              variant="primary"
+              onClick={() => {
+                if (turningOff) {
+                  setRemoveNode(false);
+                  setConfirmOff(true);
+                } else void save();
+              }}
+              disabled={!dirty || (newServer && p.server.hasKey && !form.apiKey)}
+              busy={busy}
+            >
               Save
             </Button>
           </footer>
         </div>
       <AlertDialog
+        open={confirmOff}
+        onOpenChange={setConfirmOff}
+        title={
+          <>
+            Stop local node{enrolled ? <> <code>{enrolled.name}</code></> : null}?
+          </>
+        }
+        description={
+          enrolled ? (
+            <>
+              By default, Desktop drains and stops the local node while keeping it enrolled on <code>{host(enrolled.server)}</code> so bots aren&apos;t orphaned if
+              you turn it back on.
+            </>
+          ) : (
+            "Desktop drains and stops the local node: its runs finish first, and it takes no new work."
+          )
+        }
+        confirmLabel="Drain & stop"
+        danger={false}
+        onConfirm={async () => {
+          await unwrap(api.updateProfile(p.id, removeNode ? { ...patch, removeNode: true } : patch));
+          setForm((f) => f && { ...f, apiKey: "", nodeKey: "" });
+          setNote({ text: removeNode ? "Saved. The node was removed on the server" : "Saved. The local node is draining and stays enrolled", error: false });
+        }}
+      >
+        {enrolled && (
+          <label className={styles.toggle}>
+            <input type="checkbox" checked={removeNode} onChange={(e) => setRemoveNode(e.target.checked)} />
+            <span>
+              Also remove <code>{enrolled.name}</code> from the server and revoke its key
+            </span>
+          </label>
+        )}
+      </AlertDialog>
+      {enrolled && (
+        <AlertDialog
+          open={confirmRemove}
+          onOpenChange={setConfirmRemove}
+          title={
+            <>
+              Remove <code>{enrolled.name}</code> from {host(enrolled.server)}?
+            </>
+          }
+          description="Its key is revoked on the server and forgotten on this Mac. Turning the local node on again enrolls a new node."
+          confirmLabel="Remove from server"
+          onConfirm={async () => {
+            await unwrap(api.updateProfile(p.id, { nodeEnabled: false, removeNode: true }));
+            setNote({ text: "The node was removed on the server", error: false });
+          }}
+        />
+      )}
+      <AlertDialog
         open={confirmDelete}
-        onOpenChange={setConfirmDelete}
+        onOpenChange={(o) => {
+          setConfirmDelete(o);
+          if (!o) setRemoveNode(false);
+        }}
         title={`Delete ${p.name}?`}
         description={
-          isActive
+          (isActive
             ? "This disconnects from its server and forgets its keys. Its folders on this Mac stay."
-            : "This forgets the profile and its keys. Its folders on this Mac stay."
+            : "This forgets the profile and its keys. Its folders on this Mac stay.") +
+          (enrolled ? ` Its local node ${enrolled.name} is drained and stays on ${host(enrolled.server)} (its bots wait for it) unless you remove it.` : "")
         }
         confirmLabel="Delete Profile"
         onConfirm={async () => {
-          await unwrap(api.deleteProfile(p.id));
+          await unwrap(api.deleteProfile(p.id, enrolled && removeNode ? { removeNode: true } : undefined));
           onDeleted();
         }}
-      />
+      >
+        {enrolled ? (
+          <label className={styles.toggle}>
+            <input type="checkbox" checked={removeNode} onChange={(e) => setRemoveNode(e.target.checked)} />
+            <span>
+              Also remove <code>{enrolled.name}</code> from the server and revoke its key
+            </span>
+          </label>
+        ) : undefined}
+      </AlertDialog>
     </>
   );
 }

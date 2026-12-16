@@ -7,6 +7,9 @@
 // node that signs forms and opens sealed replies.
 // `?state=bot`: Step 2, a node online with one signed-in runtime and no
 // bot yet (an archived `ops` holds its name).
+// `?state=multinode`: the multi-node contract's screens: a local profile
+// whose node has no signed-in runtime (the HUD's banner), and a remote
+// profile whose node enrolled as `macbook-pro-2`.
 import "@axe-os/ui/styles/brand-tokens.css";
 import "@axe-os/ui/styles/accent-tokens.css";
 import "@axe-os/ui/styles/app-tokens.css";
@@ -14,7 +17,7 @@ import "../../src/renderer/styles/desktop-tokens.css";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/renderer/app";
 import { createHud } from "../../src/renderer/hud-store";
-import { MockApi, botOf, fakeRecorder } from "../../src/test/mock-api";
+import { MockApi, botOf, fakeRecorder, runtimeOf } from "../../src/test/mock-api";
 
 const state = new URLSearchParams(location.search).get("state");
 const api = new MockApi(new Map(), state !== "d" && state !== "setup" && state !== "bot");
@@ -30,6 +33,17 @@ if (state === "setup") {
   api.notInstalled = new Set(["opencode"]);
 }
 if (state === "bot") api.bots = [botOf("ops", { archived: true })];
+if (state === "multinode") {
+  api.runtimes = [runtimeOf("claude", "claude-1", false)];
+  const cloud = api.enroll("https://changhao.axe-os.app");
+  api.setProfiles({
+    profiles: [
+      ...api.profiles.profiles,
+      { id: "axe-cloud", name: "Axe Cloud", server: { mode: "remote", url: "https://changhao.axe-os.app", hasKey: true }, node: { enabled: true, dir: "/Users/me/Library/Application Support/Axe Desktop/profiles/axe-cloud/node", hasKey: false, enrollment: cloud }, client: {} },
+    ],
+    activation: { ...api.profiles.activation, node: "running" },
+  });
+}
 const hud = createHud();
 Object.assign(window, { lab: { api, hud } });
 createRoot(document.getElementById("root")!).render(<App api={api} hud={hud} recorder={fakeRecorder} />);

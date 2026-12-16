@@ -11,6 +11,7 @@ import { ActivationBanner } from "./components/activation-banner";
 import { CliBanner } from "./components/cli-path";
 import { DotCanvas } from "./components/dot-canvas";
 import { Hud } from "./components/hud";
+import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
 import { SettingsDialog } from "./components/settings-dialog";
@@ -50,6 +51,7 @@ export function Providers({
 function Shell() {
   const state = useProfiles();
   const updates = useUpdates();
+  const [pairing, donePairing] = usePairing();
   const [settings, setSettings] = useState(false);
   // Settings mounts afresh on each open, on the active profile.
   const [opened, setOpened] = useState(0);
@@ -62,7 +64,14 @@ function Shell() {
   useTheme(state?.app.theme);
   useProfileReset(activeId);
   if (!state) return null;
-  if (!state.profiles.length) return <ProfileSetup keyStore={state.keyStore} first />;
+  const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.code}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;
+  if (!state.profiles.length)
+    return (
+      <>
+        <ProfileSetup keyStore={state.keyStore} first />
+        {pair}
+      </>
+    );
   return (
     <>
       <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />
@@ -71,8 +80,16 @@ function Shell() {
         {!state.activation.error && <CliBanner />}
         <UpdateBanner state={updates} />
       </div>
-      {activeId && <Hud key={activeId} onSettings={openSettings} />}
+      {activeId && (
+        <Hud
+          key={activeId}
+          onSettings={openSettings}
+          local={state.profiles.find((p) => p.id === activeId)?.server.mode === "local"}
+          nodeRunning={state.activation.node === "running"}
+        />
+      )}
       <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} />
+      {pair}
       <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
         <ProfileSetup keyStore={state.keyStore} first={false} onDone={() => setAdding(false)} />
       </Dialog>

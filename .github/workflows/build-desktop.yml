@@ -161,6 +161,8 @@ jobs:
           test "$("$app/Contents/Resources/bin/axe" --version)" = "$(target/release/axe --version)"
           # macOS asks for Local Network access with this text (a LAN server).
           /usr/libexec/PlistBuddy -c 'Print :NSLocalNetworkUsageDescription' "$app/Contents/Info.plist"
+          # axe-desktop://connect links open the pairing dialog.
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$app/Contents/Info.plist")" = axe-desktop
           # Signed or ad-hoc, the whole bundle is sealed (not the linker's
           # bare ad-hoc signature: "code has no resources").
           codesign --verify --deep --strict --verbose=2 "$app"

@@ -369,24 +369,7 @@ pub struct Options {
     pub cargo: bool,
 }
 
-/// What `axe upgrade` prints for a binary inside an app bundle.
-pub const DESKTOP_MANAGED: &str =
-    "axe is managed by Axe Desktop; update via Axe Desktop \u{2192} Check for Updates";
-
-/// Whether `exe` (canonical) is a binary an app bundle ships, under
-/// `<name>.app/Contents/Resources/` (Axe Desktop's `Contents/Resources/bin/axe`):
-/// replacing it would break the bundle and its signature, and the app
-/// updates it. A symlink into the bundle canonicalizes there too.
-pub fn desktop_managed(exe: &Path) -> bool {
-    let parts: Vec<_> = exe.components().map(|c| c.as_os_str()).collect();
-    parts.windows(3).any(|w| {
-        Path::new(w[0])
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("app"))
-            && w[1] == "Contents"
-            && w[2] == "Resources"
-    })
-}
+pub use axe_node::self_upgrade::{desktop_managed, DESKTOP_MANAGED};
 
 pub fn upgrade(opts: &Options) -> Result<()> {
     if desktop_managed(&current_exe()?) {
@@ -988,27 +971,6 @@ pub mod image {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn app_bundle_binaries_are_desktop_managed() {
-        for managed in [
-            "/Applications/Axe Desktop.app/Contents/Resources/bin/axe",
-            "/Users/me/Applications/Axe Desktop.APP/Contents/Resources/bin/axe",
-            "/Volumes/Axe/Axe Desktop.app/Contents/Resources/axe",
-        ] {
-            assert!(desktop_managed(Path::new(managed)), "{managed}");
-        }
-        for manual in [
-            "/usr/local/bin/axe",
-            "/Users/me/.local/bin/axe",
-            "/Users/me/.cargo/bin/axe",
-            "/Applications/Axe Desktop.app/Contents/MacOS/axe",
-            "/opt/my.app/bin/axe",
-            "/opt/Resources/Contents/axe.app",
-        ] {
-            assert!(!desktop_managed(Path::new(manual)), "{manual}");
-        }
-    }
 
     #[test]
     fn versions_compare_by_semver_precedence() {

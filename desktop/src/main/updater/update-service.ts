@@ -21,6 +21,10 @@
  * than this Mac's data (`localSchema`, e.g. `edge` → `beta`) is `held`,
  * never offered: axe migrations run forward only.
  *
+ * A local node paused by its server's `min_protocol` (HTTP 426,
+ * `setNodeSkew`) makes the update required: the banner says so and checks
+ * at once, and keeps saying so until the skew is gone.
+ *
  * A failed check (offline, GitHub's rate limit, a bad feed) keeps an offer
  * already made, says what failed and tries again: after the rate limit
  * resets, or in 30 minutes.
@@ -138,6 +142,14 @@ export class UpdateService {
     this.set({ nextCheckAt: new Date(at).toISOString() });
   }
 
+  /** The local node's 426 skew (null: none). A new skew checks now. */
+  setNodeSkew(skew: UpdateState["nodeSkew"]) {
+    const cur = this.s.nodeSkew;
+    if (JSON.stringify(cur) === JSON.stringify(skew)) return;
+    this.set({ nodeSkew: skew });
+    if (skew && !cur && this.s.phase !== "checking" && this.s.phase !== "downloading" && this.s.phase !== "ready") void this.check();
+  }
+
   /** The channel setting (or its override) changed: start over on the new channel. */
   channelChanged() {
     const c = this.d.channel();
@@ -146,7 +158,7 @@ export class UpdateService {
     this.inflight = null;
     this.offer = null;
     this.stop();
-    this.set({ ...UPDATE_IDLE(this.d.mode, c.channel, this.d.current), channelFrom: c.from });
+    this.set({ ...UPDATE_IDLE(this.d.mode, c.channel, this.d.current), channelFrom: c.from, nodeSkew: this.s.nodeSkew });
     if (this.d.mode !== "off") void this.check();
   }
 

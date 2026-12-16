@@ -18,7 +18,7 @@ describe("preload", () => {
     expect(Object.keys(api).sort()).toEqual(
       ["blobUrl", "editMessage", "getDraft", "getState", "listBots", "listChats", "listMessages", "markRead", "onChatEvent", "onState", "openExternal", "openPortal", "openThread", "pairChat", "pressButton", "retry", "sendMessage", "setDraft", "uploadBlob",
        "createBot", "listNodes", "getRuntimes", "addRuntime", "installRuntime", "loginRuntime", "submitForm",
-       "getProfiles", "onProfiles", "createProfile", "updateProfile", "deleteProfile", "switchProfile", "restartDaemons", "testConnection", "detectLocalServer", "setAppSettings", "revealDir",
+       "getProfiles", "onProfiles", "createProfile", "updateProfile", "deleteProfile", "switchProfile", "restartDaemons", "getPairing", "onPairing", "dismissPairing", "testConnection", "detectLocalServer", "setAppSettings", "revealDir",
        "getCli", "installCli", "repairCli", "copyShellEnv", "copyPathLine",
        "getUpdates", "onUpdates", "checkUpdates", "downloadUpdate", "installUpdate"].sort(),
     );

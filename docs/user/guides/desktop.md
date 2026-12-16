@@ -60,7 +60,8 @@ The picker asks **Where does your axe server run?** and offers two modes
 - **Remote Server:** enter **Server URL** and **API Key** (from
   `axe token create`). Keys are encrypted via Electron `safeStorage` (the field
   hint reads **Stored in macOS Keychain · main process only**). Optionally
-  check **Also run a local node on this Mac** and provide **Node key (optional)**.
+  check **Also run a local node on this Mac**: leave **Node key (optional)**
+  empty and the node enrolls itself (see [Step 5b](#5b-a-local-node-on-a-remote-server)).
 
 Choose a mode, decide whether to leave **Install `axe` command in PATH** checked
 in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
@@ -187,6 +188,46 @@ launchctl print "gui/$(id -u)/io.axe-os.node" | head -n 20
 - After **Quit Desktop** (`⌘Q`): the app exits, the menu bar icon disappears,
   and `launchctl print` still shows the daemons running; relaunching Axe
   Desktop adopts them without restarting.
+
+## 5b. A local node on a remote server
+
+A remote profile with **Also run a local node on this Mac** enrolls this Mac
+as a node of that server before the node first starts
+(`desktop/src/main/node/node-enroller.ts`): Desktop gets a 10-minute join code
+with the profile's API key and runs the bundled `axe node join` for it, so the
+node makes its own Ed25519 key on this Mac and the server pins it. The key is
+kept encrypted with the other keys (`safeStorage`, the macOS Keychain); the
+node reads its working copy, `profiles/<id>/node/node-identity.json` (`0600`).
+The node asks for this Mac's host name; when the server already has a node of
+that name, it enrolls as `<name>-2` (then `-3`, …): an existing node is never
+taken over.
+
+Turning the node off (**Settings** → **Local Node**, then **Save**) asks
+**Stop local node `<name>`?**: **Drain & stop** lets its runs finish, stops it
+and keeps it enrolled, so its bots wait for it and turning it on again uses
+the same node. Check **Also remove `<name>` from the server and revoke its
+key** to remove it on the server instead (a node with bots on it is refused:
+move them first). Deleting the profile offers the same choice. Only one
+profile is active at a time: switching to another profile stops this node.
+
+**Connect from Axe Cloud:** an `axe-desktop://connect?server=<host>&code=<join code>`
+link (from the Cloud Console or the Portal) opens **Connect to `<host>`?** in
+Desktop. **Connect profile** creates a remote profile for that server and,
+with **Also run a local node on this Mac** checked, enrolls this Mac with the
+link's join code. Desktop asks for the server's API key only when the server
+needs one.
+
+**What you should see:** **Settings** → **Local Node** shows **Node name**
+(with **auto-suffixed** when it got a suffix), **Identity**
+`ed25519:xxxx…xxxx (Keychain)` and **Status** `Connected · N active runs`;
+the node is listed by `axe node list` on the server.
+
+**When the server is newer than this Desktop:** the bundled `axe` never
+replaces itself inside the app (`crates/axe-node/src/self_upgrade.rs`). When
+the server needs a newer protocol than the local node speaks (HTTP 426), the
+node pauses and a banner says **Update Axe Desktop required (426)**; its
+**Update Axe Desktop** button checks, downloads or installs the Desktop
+update, and the menu bar shows `Local node paused: <host> needs protocol N`.
 
 ## 6. Update channel and Check for Updates
 
