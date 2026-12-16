@@ -2170,8 +2170,10 @@ fn a_bot_runs_only_on_its_own_nodes_runtimes() {
     let explained = srv.ok(&["rule", "explain", "--bot", "y"]);
     assert!(explained.contains("node: b (runtimes: "), "{explained}");
     srv.ok(&["task", "add", "--title", "routed", "--owner", "bot:y"]);
+    // Claimed first, then refused: wait for the refusal itself.
     wait("b to refuse the routed task", 60, || {
-        srv.get("/api/tasks/1")["state"] != "pending"
+        srv.ok(&["task", "log", "1"])
+            .contains("no configured agent for any use entry")
     });
     let log = srv.ok(&["task", "log", "1"]);
     assert!(
