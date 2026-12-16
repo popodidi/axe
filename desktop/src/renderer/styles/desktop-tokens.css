@@ -50,6 +50,8 @@
   --message-radius: 12px;
   --media-max-height: 320px;
   --media-max-width: 420px;
+  /* A sealed form card in chat (sealed-form-card.tsx). */
+  --form-card-width: 420px;
   --cmdk-width: 540px;
   --cmdk-radius: 20px;
   --cmdk-top: 18vh;

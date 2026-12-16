@@ -602,6 +602,9 @@ fn the_cli_shows_filters_and_moves_work_across_nodes() {
     assert!(rts.contains("== node pc (active, connected)"), "{rts}");
 
     // A git credential names its node: refused unnamed, sealed by pc named.
+    // A chat with bot y (on pc, so the move below stays x's alone).
+    let made = srv.ok(&["chat", "new", "--with", "y", "--json"]);
+    let chat = serde_json::from_str::<Value>(&made).unwrap()["id"].to_string();
     let ask = |node: Option<&str>| {
         let mut args = vec![
             "form",
@@ -612,7 +615,10 @@ fn the_cli_shows_filters_and_moves_work_across_nodes() {
             "token:secret:required",
             "--git",
             "github.com",
-            "--no-telegram",
+            "--channel",
+            "chat",
+            "--chat",
+            &chat,
             "--json",
         ];
         if let Some(n) = node {

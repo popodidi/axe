@@ -10,7 +10,8 @@ text, code, choice and file fields) that only the node can read, for
 any task or bot session:
 
 ```sh
-axe form ask --bot ops --purpose "Deploy token" --field token:secret:required:env=DEPLOY_TOKEN --wait
+axe form ask --channel chat --purpose "Deploy token" --field token:secret:required:env=DEPLOY_TOKEN --wait
+axe form ask --channel tg --bot ops --purpose "Deploy token" --field token:secret:required:env=DEPLOY_TOKEN --wait
 ```
 
 - A field can declare a format: `prefix=TEXT`, `len=MIN..MAX` (characters)
@@ -26,10 +27,15 @@ axe form ask --bot ops --purpose "Deploy token" --field token:secret:required:en
   storing it. A runtime login form signed before forms named a `provider`
   reads and delivers as before; one a node cannot read (an older node given a
   `provider`) is refused whole, so a node and server upgrade together.
-- `--bot` names the Telegram bot that sends the owner the prompt; it must be
-  able to write to the owner's private chat. It is required unless
-  `--no-telegram`, which only prints the link. `/runtimes` login forms come
-  from the bot the owner typed `/runtimes` in.
+- `--channel` (required, no default) names where the owner answers:
+  - `chat`: a form card in an axe chat, which axe Desktop fills in
+    ([Forms in chat](#forms-in-chat)). The chat is the run's own
+    (`$AXE_BOT_CONTEXT` = `axe_chat:<id>`) or `--chat ID`; the card goes from
+    the caller (a bot run's bot, a task run's owner bot), which must be a
+    member of the chat.
+  - `tg`: a Telegram prompt from `--bot`, which must be able to write to the
+    owner's private chat. `/runtimes` login forms come from the bot the
+    owner typed `/runtimes` in.
 - The prompt's "Open sealed form" button is a reply keyboard. A chat shows
   only its latest one, so while several forms are open in a chat the
   keyboard holds one button per form, labelled with its purpose. Once a form
@@ -37,12 +43,13 @@ axe form ask --bot ops --purpose "Deploy token" --field token:secret:required:en
   outcome in that chat with a keyboard of the forms still open there, or
   removes it (`form_keyboard` and `form_reply` in `telegram.rs`,
   `Forms::take_closing` in `form.rs`).
-- To test forms (CI, post-deploy checks), do not prompt the owner: use
-  `axe form ask --no-telegram`, then submit a reply sealed to the printed
-  link's spec with `axe form submit` (or through the link's page). No
-  message reaches Telegram; the test in `crates/axe/tests/telegram.rs`
-  (`a_finished_form_removes_its_button_and_no_telegram_forms_send_nothing`)
-  pins this.
+- To test forms (CI, post-deploy checks), do not prompt the owner on
+  Telegram: post the form to a test chat (`--channel chat --chat ID`), then
+  submit a reply sealed to the printed link's spec with `axe form submit`
+  (or through the link's page or the card). No message reaches Telegram;
+  the test in `crates/axe/tests/telegram.rs`
+  (`a_finished_form_removes_its_button_and_chat_forms_send_nothing`) pins
+  this.
 
 - The node signs the form with its key (`dispatcher.key`, P-256, 0600,
   made on first start next to the config file; `axe form key` prints its
@@ -72,6 +79,43 @@ axe form ask --bot ops --purpose "Deploy token" --field token:secret:required:en
   owner's reply key), from its own bot: another bot's secrets and
   `--git` are the owner's to ask for (403; see
   [Security config](../reference/api.md#security-config)).
+
+## Forms in chat
+
+`axe form ask --channel chat` posts one chat message whose `flags.form`
+holds the form's card: `{id, link, purpose, expires, state}`
+(`Form::card` in `form.rs`, `form_post` in `server.rs`,
+`messaging::post_form`). Its text is a one-line summary for clients that do
+not render cards (`axe chat log`). The card wakes no bot. The server keeps
+`state` current: `open`, `submitted` (a reply held for an offline node),
+`delivered` or `expired`, written to the message (no `edited_at`) and sent
+as `message_updated` (`Forms::take_chat_updates`, `form_chat_sync`). A
+server restart keeps the card of an open form; the response to `POST
+/api/forms` carries the message as `chat` (`{chat, message}`).
+
+axe Desktop renders the card in chat
+(`desktop/src/renderer/components/sealed-form-card.tsx`), with the same
+field controls as runtime sign-in (`sealed-form-fields.tsx`):
+
+- It verifies the link's signed spec in the app and seals the values there
+  to the node's key (`desktop/src/renderer/sealing.ts`, the shared
+  [`packages/sealed-form`](../../../packages/sealed-form/README.md)); only the
+  sealed reply crosses to the app's main process (up to 256 KiB, the
+  server's cap) and to `POST /api/forms/<id>/submit`. A file is read in the
+  app and sealed with the rest; it is never uploaded as a blob.
+- The node key is trusted on first use per node, as the form page does; a
+  changed key is shown and must be accepted before anything is sent.
+- Up to 5 fields, an open card is expanded inline; with more, it shows
+  **Fill form**. Delivered and expired cards are one row; a forged or
+  tampered link shows why and takes no input. The app reads `GET
+  /api/forms/<id>` once per card, so a form the server no longer holds
+  (finished over an hour ago) shows as finished.
+- In a chat you read but are not a member of (two bots' chat), the card
+  shows the purpose and fields, with no inputs.
+- A form link pasted as text (`…/form/#f=…`) is shown as a card too.
+
+The portal has no chat view: it never shows inputs for a form or submits
+one.
 
 The reverse, sealed messages to the owner (sealed messages in `sealed.rs`):
 
@@ -127,9 +171,10 @@ page = "auto"        # default; or "instance", "public"
 - `page_url`: a page you host yourself (a copy of the same files); it cannot
   be combined with `page`.
 
-Axe Desktop needs no page: when it signs a runtime in during first-run setup,
-it checks the node's signed spec and seals the code or key in the app with
-the same code the page runs
+Axe Desktop needs no page: when it signs a runtime in during first-run setup
+or fills in a form card in chat ([Forms in chat](#forms-in-chat)), it checks
+the node's signed spec and seals the values in the app with the same code
+the page runs
 ([`packages/sealed-form`](../../../packages/sealed-form/README.md)), then
 sends only the sealed reply.
 

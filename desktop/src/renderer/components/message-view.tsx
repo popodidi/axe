@@ -18,6 +18,7 @@ import { useState, type ComponentProps, type KeyboardEvent, type ReactElement, t
 import {
   attachmentsOf,
   flagsOf,
+  formLinksIn,
   isVoice,
   refsOf,
   type Attachment,
@@ -28,6 +29,7 @@ import { parseRef } from "../../shared/refs";
 import { newKey, unwrap, useAxe } from "../api";
 import { useHud } from "../hud-store";
 import { Markdown as MarkdownText } from "./markdown";
+import { SealedFormCard } from "./sealed-form-card";
 import styles from "./message-view.module.css";
 
 export const QUICK_REACTIONS = ["👍", "👀", "✅", "❤️"];
@@ -295,11 +297,18 @@ export function MessageView({ chat, m, me, inThread, readOnly, canThread, enteri
         onKeyDown={onEditKey}
       />
     );
+  else if (f.form) body = <SealedFormCard card={f.form} readOnly={readOnly} />;
   else {
     const transcript = voice && f.transcript;
+    // A form link pasted as text (before `--channel chat`): a card in its place.
+    const links = formLinksIn(m.text);
+    const prose = links.reduce((t, l) => t.replace(l, ""), m.text);
     const text = (
       <>
-        {m.text.trim() && <MarkdownText text={m.text} />}
+        {prose.trim() && <MarkdownText text={prose} />}
+        {links.map((l) => (
+          <SealedFormCard key={l} card={{ id: "", link: l, purpose: "", expires: "", state: "open" }} readOnly={readOnly} />
+        ))}
         {voice && (
           <p className={styles.transcript} aria-live="polite">
             {transcript
@@ -316,7 +325,7 @@ export function MessageView({ chat, m, me, inThread, readOnly, canThread, enteri
 
   const showThreadAction = !inThread && !readOnly && !f.deleted && m.kind !== "button";
   const more: ActionItem[] = [];
-  if (own && !readOnly && m.kind === "text") more.push({ label: "Edit", onSelect: () => setEditing(m.text) });
+  if (own && !readOnly && m.kind === "text" && !f.form) more.push({ label: "Edit", onSelect: () => setEditing(m.text) });
   if (own && !readOnly) more.push({ label: "Delete…", danger: true, onSelect: () => setConfirmDelete(true) });
   const copy = () =>
     void navigator.clipboard

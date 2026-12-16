@@ -5,7 +5,7 @@
  * Main runs on every payload before it touches the network or the disk.
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
-import { botNameProblem, type Attachment, type BotSummary, type Chat, type ChatMessage, type FormSubmitted, type NewBot, type NodeSummary, type RuntimesView, type WebLogin } from "./api-types";
+import { botNameProblem, type Attachment, type BotSummary, type Chat, type ChatMessage, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type RuntimesView, type WebLogin } from "./api-types";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { Activation, AppSettings, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
@@ -65,6 +65,8 @@ export type AxeApi = {
   loginRuntime(name: string, how: { method: string; provider?: string }): Promise<Result<WebLogin>>;
   /** `POST /api/forms/<form>/submit` with a `sealed.v1.<form>.…` reply. */
   submitForm(form: string, sealed: string): Promise<Result<FormSubmitted>>;
+  /** `GET /api/forms/<form>`: its state, or `null` once the server forgot it. */
+  getForm(form: string): Promise<Result<FormState>>;
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }): Promise<Result<ChatMessage[]>>;
   sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string }): Promise<Result<ChatMessage>>;
   editMessage(chatId: number, msgId: number, body: MessageEditBody): Promise<Result<ChatMessage>>;
@@ -144,6 +146,7 @@ export const CH = {
   installRuntime: "axe:install-runtime",
   loginRuntime: "axe:login-runtime",
   submitForm: "axe:submit-form",
+  getForm: "axe:get-form",
   listMessages: "axe:list-messages",
   sendMessage: "axe:send-message",
   editMessage: "axe:edit-message",
@@ -231,8 +234,8 @@ const name = (v: unknown, what: string) => {
   return n;
 };
 const FORM_ID = /^[0-9a-f]{32}$/;
-/** A sealed reply: a runtime login's few fields, sealed, stay far below this. */
-export const SEALED_CAP = 64 * 1024;
+/** A sealed reply: the server's whole-reply cap (`MAX_SEALED`, `sealed.rs`), files included. */
+export const SEALED_CAP = 256 * 1024;
 
 const key = (v: unknown) => {
   const k = text(v, "idempotencyKey", KEY_CAP);
@@ -314,6 +317,11 @@ export const validate = {
     if (!s.startsWith(`sealed.v1.${f}.`) || !/^[A-Za-z0-9_-]+$/.test(s.slice(`sealed.v1.${f}.`.length)))
       throw new InvalidPayload("sealed: a sealed reply to this form");
     return [f, s] as const;
+  },
+  form(form: unknown) {
+    const f = text(form, "form", 32);
+    if (!FORM_ID.test(f)) throw new InvalidPayload("form: 32 hex digits");
+    return [f] as const;
   },
   uploadBlob(f: unknown, maxBytes: number) {
     const r = record(f, "file");
