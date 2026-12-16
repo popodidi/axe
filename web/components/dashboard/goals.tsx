@@ -38,7 +38,7 @@ import {
 } from "../../lib/goals";
 import { useGoalTaskFilter, type GoalTaskFilter } from "../../lib/goal-task-filter";
 import { BudgetBar } from "./budget-bar";
-import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Tone } from "./side-pane";
+import { Chips, Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Tone } from "./side-pane";
 import styles from "./goals.module.css";
 // Goals: durable outcomes bots share (docs/design/goals.md). Read-only; the
 // owner and bots change goals outside the portal.
@@ -249,7 +249,7 @@ export function GoalPane({
         <>
           <Facts
             items={[
-              { label: "Labels", value: goalLabels(g).join(", ") || "-" },
+              { label: "Labels", value: <Chips items={goalLabels(g)} /> },
               { label: "Bots", value: g.bots.length ? g.bots.join(", ") : "None" },
               {
                 label: `Budget (last ${g.budget?.window.days ?? 7} days)`,

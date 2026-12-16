@@ -137,6 +137,17 @@ test("dependency waits and holds retain status and bidirectional links", async (
   await page.screenshot({
     path: test.info().outputPath("dependencies-detail-dark-desktop.png"),
   });
+  // One type scale: the reason and row titles are body text, section labels
+  // a step below; row titles align down the list whatever the state's width.
+  const px = (l: ReturnType<typeof page.locator>) =>
+    l.evaluate((e) => getComputedStyle(e).fontSize);
+  const rows = blockedBy.getByRole("button");
+  const titles = rows.locator("span[title]:not([data-state])");
+  expect(await px(deps.locator("p"))).toBe("13px");
+  expect(await px(titles.first())).toBe("13px");
+  expect(await px(deps.getByText("Blocked by", { exact: true }))).toBe("12px");
+  const [a, b] = await Promise.all([titles.nth(0).boundingBox(), titles.nth(1).boundingBox()]);
+  expect(a!.x).toBe(b!.x);
   await blockedBy.getByRole("button", { name: "#21" }).click();
   await expect(detail.locator("h2").first()).toHaveText(
     "Build dependency dashboard",

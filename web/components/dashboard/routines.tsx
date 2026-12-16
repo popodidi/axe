@@ -20,7 +20,7 @@ import {
 } from "../ui";
 import { nextRuns, runLabel } from "../../lib/cron";
 import type { Task } from "../../lib/model";
-import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Tone } from "./side-pane";
+import { Chips, Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Tone } from "./side-pane";
 import styles from "./routines.module.css";
 import { labelsOf, matchesScope, scopeOf } from "../../lib/scope";
 type Routine = {
@@ -319,8 +319,8 @@ export function RoutinePane({
               { label: "Schedule", value: <Schedule r={r} />, mono: true },
               { label: "Timezone", value: r.timezone },
               { label: "Next trigger", value: next(r) },
-              { label: "Owner", value: r.owner || "-" },
-              { label: "Labels", value: labelsOf(r.labels).join(", ") || "-" },
+              { label: "Owner", value: <Chips items={r.owner ? [r.owner] : []} /> },
+              { label: "Labels", value: <Chips items={labelsOf(r.labels)} /> },
               { label: "Task title", value: r.title, wide: true },
             ]}
           />

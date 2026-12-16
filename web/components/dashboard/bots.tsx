@@ -52,7 +52,7 @@ import type { Board, BoardGoal, BoardLine } from "../../lib/api";
 import { budgetMeter, usd } from "../../lib/goals";
 import { BudgetBar } from "./budget-bar";
 import { Tunnels } from "./tunnels";
-import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge } from "./side-pane";
+import { Chips, Facts, ItemPane, ListEmpty, PaneSection, StateBadge } from "./side-pane";
 import { BotSettings } from "./bot-settings";
 import { NewBot } from "./new-bot";
 import { badgeText, stateLabel, type ChannelBadge } from "../../lib/channels";
@@ -446,7 +446,7 @@ export function BotPane({
         <>
           <Facts
             items={[
-              { label: "Labels", value: botLabels(d.bot).join(", ") || "-" },
+              { label: "Labels", value: <Chips items={botLabels(d.bot)} /> },
               { label: "Runtime", value: d.bot.agent },
               { label: "Live run", value: d.bot.live_run ? `#${d.bot.live_run}` : "Idle" },
               { label: "Next wake", value: `${wakeTitle(d.bot)} · ${d.bot.queued} queued` },

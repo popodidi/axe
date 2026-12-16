@@ -1,9 +1,10 @@
 import type { DepRef, Task, TaskRow } from "../../lib/model";
-import { waitReason, taskStatusTitle } from "../../lib/model";
-import { Button, SectionLabel, StatusPill, Tag } from "../ui";
+import { waitReason, taskStatus, taskStatusTitle } from "../../lib/model";
+import { SectionLabel, StatusIcon, StatusPill } from "../ui";
 import styles from "./dependencies.module.css";
-// Task detail: prerequisites (blocked_by) and dependents (blocks) as links with
-// their status, plus why the task cannot be claimed yet.
+// Task detail: prerequisites (blocked_by) and dependents (blocks) as aligned
+// rows (state, title, id; the whole row opens the task), plus why the task
+// cannot be claimed yet. An empty side reads "None" beside its label.
 function DepList({
   label,
   refs,
@@ -16,31 +17,30 @@ function DepList({
   onOpen: (id: number) => void;
 }) {
   return (
-    <div className={styles.list} aria-label={label} role="list">
-      <SectionLabel>{label}</SectionLabel>
-      {refs.length ? (
-        refs.map((d) => {
-          const t = tasks.find((x) => x.id === d.id);
-          const label = t?.labels?.[0];
-          return (
-            <div className={styles.row} key={d.id} role="listitem">
-              <Button
-                variant="link"
-                className={styles.id}
-                onClick={() => onOpen(d.id)}
-              >
-                #{d.id}
-              </Button>
-              <StatusPill task={t || d} />
-              <span className={styles.title} title={d.title}>
-                {d.title}
-              </span>
-              {label && <Tag>{label}</Tag>}
-            </div>
-          );
-        })
-      ) : (
-        <span className={styles.none}>none</span>
+    <div className={styles.group}>
+      <div className={styles.head}>
+        <SectionLabel>{label}</SectionLabel>
+        <span className={styles.count}>{refs.length ? refs.length : "None"}</span>
+      </div>
+      {refs.length > 0 && (
+        <div className={styles.list} aria-label={label} role="list">
+          {refs.map((d) => {
+            const t = tasks.find((x) => x.id === d.id);
+            return (
+              <div className={styles.item} key={d.id} role="listitem">
+                <button type="button" className={styles.row} onClick={() => onOpen(d.id)}>
+                  <span className={styles.state}>
+                    <StatusPill task={t || d} />
+                  </span>
+                  <span className={styles.title} title={d.title}>
+                    {d.title}
+                  </span>
+                  <span className={styles.id}>#{d.id}</span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );
@@ -59,7 +59,12 @@ export function Dependencies({
   if (!reason && !deps.blocked_by.length && !deps.blocks.length) return null;
   return (
     <section className={styles.deps} aria-label="Dependencies">
-      {reason && <p className={styles.reason} title={taskStatusTitle(task)}>{reason}</p>}
+      {reason && (
+        <p className={styles.reason} title={taskStatusTitle(task)}>
+          <StatusIcon state={taskStatus(task)} />
+          <span>{reason}</span>
+        </p>
+      )}
       {deps.blocked_by.length || deps.blocks.length ? (
         <>
           <DepList label="Blocked by" tasks={tasks} refs={deps.blocked_by} onOpen={onOpen} />
