@@ -4,7 +4,8 @@
  * attachment chips (an image shows a thumbnail, any other file its name,
  * remove releases the preview), one bot status for the status line and the
  * Collapsed Pill, the ⌘K activity (working, unread, last activity), the
- * thread pane's remembered width and the scroll-to-latest button.
+ * thread pane's remembered width and the scroll-to-latest button; and of
+ * task 3697: the thread root scrolls with the replies, then "N replies".
  */
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -167,6 +168,48 @@ describe("thread pane width", () => {
     localStorage.setItem(THREAD_WIDTH_KEY, "5000");
     await openThread(new MockApi());
     expect(screen.getByTestId("thread-resizer").getAttribute("aria-valuenow")).toBe(String(THREAD_MAX));
+  });
+});
+
+describe("thread root and separator", () => {
+  afterEach(() => localStorage.clear());
+
+  it("the root is the first message in the thread's scroll, then one N-replies row", async () => {
+    const api = new MockApi();
+    const app = mountApp(api);
+    await eventually(() => expect(document.querySelector("article")).toBeTruthy());
+    const msg = [...document.querySelectorAll("article")].find((a) => a.textContent?.includes("Hello, I am"))!;
+    const rootId = msg.dataset.messageId;
+    await app.user.click(within(msg).getByRole("button", { name: "Reply in thread" }));
+    await eventually(() => expect(screen.getByRole("log", { name: "Thread messages" })).toBeTruthy());
+    const log = () => screen.getByRole("log", { name: "Thread messages" });
+    // No replies yet: the root, then the empty note, no separator.
+    await eventually(() => expect(log().querySelector("article")?.dataset.messageId).toBe(rootId));
+    expect(screen.queryByTestId("thread-replies")).toBeNull();
+    expect(log().textContent).toContain("No replies yet");
+    // Nothing outside the scroll repeats the root (no pinned block).
+    const pane = document.querySelector('[data-pane="thread"]')!;
+    expect(pane.querySelector("blockquote")).toBeNull();
+    expect([...pane.querySelectorAll("article")].every((a) => log().contains(a))).toBe(true);
+
+    const thread = api.chats.find((c) => c.kind === "thread")!;
+    act(() => void api.say(thread.id, "bot:cos", "first reply"));
+    await eventually(() => expect(screen.getByRole("separator", { name: "1 reply" })).toBeTruthy());
+    act(() => void api.say(thread.id, "bot:cos", "second reply"));
+    await eventually(() => expect(screen.getByRole("separator", { name: "2 replies" })).toBeTruthy());
+    const column = log().firstElementChild!;
+    const kids = [...column.children];
+    expect(kids.map((k) => (k.tagName === "ARTICLE" ? (k as HTMLElement).dataset.messageId : k.getAttribute("role")))).toEqual([
+      rootId,
+      "separator",
+      expect.any(String),
+      expect.any(String),
+    ]);
+    expect(kids[2].textContent).toContain("first reply");
+    expect(kids[3].textContent).toContain("second reply");
+    expect(column.querySelectorAll('[data-testid="thread-replies"]')).toHaveLength(1);
+    // The root has no Reply in thread action inside the thread.
+    expect(within(kids[0] as HTMLElement).queryByRole("button", { name: "Reply in thread" })).toBeNull();
   });
 });
 

@@ -202,18 +202,21 @@
   color: var(--text-secondary);
   text-align: center;
 }
-.root {
-  margin: var(--space-12px) var(--space-2) 0;
-  padding: var(--space-1) var(--space-12px);
-  border-left: var(--space-2px) solid var(--border-control-color);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
+/* A thread's "N replies" row: label at left, then a hairline to the edge. */
+.replies {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   color: var(--text-secondary);
+  font-size: var(--text-label);
 }
-.rootSender {
-  display: block;
-  font-weight: var(--weight-semibold);
-  color: var(--text-primary);
+.replies::after {
+  content: "";
+  flex: 1;
+  border-top: var(--border-subtle);
+}
+.repliesLabel {
+  flex-shrink: 0;
 }
 .readOnly {
   padding: var(--space-12px) var(--space-2) var(--space-2);
