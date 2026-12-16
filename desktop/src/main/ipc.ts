@@ -122,6 +122,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(CH.installRuntime, guard((t: unknown) => b.installRuntime(...validate.runtime(t))));
   handle(CH.loginRuntime, guard((n: unknown, how: unknown) => b.loginRuntime(...validate.loginRuntime(n, how))));
   handle(CH.submitForm, guard((f: unknown, sealed: unknown) => b.submitForm(...validate.submitForm(f, sealed))));
+  handle(CH.getForm, guard((f: unknown) => b.getForm(...validate.form(f))));
   handle(CH.listMessages, guard((c: unknown, q: unknown) => b.listMessages(...validate.listMessages(c, q))));
   handle(CH.sendMessage, guard((m: unknown) => b.sendMessage(...validate.sendMessage(m))));
   handle(CH.editMessage, guard((c: unknown, m: unknown, body: unknown) => b.editMessage(...validate.editMessage(c, m, body))));

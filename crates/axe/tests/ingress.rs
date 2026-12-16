@@ -265,12 +265,16 @@ fn a_slow_core_call_does_not_stall_other_clients() {
         "blocked",
     ]);
     let deadline = Instant::now() + Duration::from_secs(30);
+    let chat = srv.form_chat();
     let form = loop {
         let out = srv.run(&[
             "form",
             "ask",
             "--json",
-            "--no-telegram",
+            "--channel",
+            "chat",
+            "--chat",
+            &chat,
             "--task",
             "1",
             "--purpose",

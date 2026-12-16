@@ -31,6 +31,14 @@ const KEEP_FINISHED: i64 = 3600;
 /// channel that took the reply can close it first (with its outcome reply).
 const CLOSE_AFTER: i64 = 2;
 
+/// The axe chat message that carries a form's card (`flags.form`), so the
+/// server can update its state on delivery and expiry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ChatPost {
+    pub chat: i64,
+    pub message: i64,
+}
+
 /// Where a form's Telegram prompt went, so the reply can be answered there.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Prompt {
@@ -52,6 +60,10 @@ pub struct Form {
     /// The last rejected reply's reason (the form stays open).
     pub error: Option<String>,
     pub prompt: Option<Prompt>,
+    /// The chat message carrying the form's card, if it went to an axe chat.
+    pub chat: Option<ChatPost>,
+    /// The state last written to that message's `flags.form`.
+    chat_state: Option<&'static str>,
     pub finished: Option<i64>,
     /// The prompt's keyboard was dealt with once the form finished.
     closed: bool,
@@ -91,6 +103,19 @@ impl Form {
             "link": sealed::link(page, &self.signed),
             "delivered": self.delivered,
             "error": self.error,
+            "chat": self.chat,
+        })
+    }
+
+    /// The card an axe chat message carries for this form (`flags.form`):
+    /// what a client shows before (or without) opening the signed link.
+    pub fn card(&self, page: &str) -> Value {
+        json!({
+            "id": self.spec.form,
+            "link": sealed::link(page, &self.signed),
+            "purpose": self.spec.purpose,
+            "expires": self.spec.expires,
+            "state": self.state,
         })
     }
 }
@@ -149,6 +174,8 @@ impl Forms {
                             delivered: None,
                             error: None,
                             prompt: s.prompt,
+                            chat: s.chat,
+                            chat_state: None,
                             finished: None,
                             closed: false,
                             seq,
@@ -205,6 +232,8 @@ impl Forms {
             delivered: None,
             error: None,
             prompt: None,
+            chat: None,
+            chat_state: None,
             finished: None,
             closed: false,
             seq: self.next.fetch_add(1, Ordering::Relaxed),
@@ -394,6 +423,33 @@ impl Forms {
         out
     }
 
+    /// Records the chat message that carries the form's card, posted with
+    /// the form's state then.
+    pub fn post_at(&self, form: &str, at: ChatPost) {
+        let mut forms = self.lock();
+        if let Some(f) = forms.get_mut(form) {
+            f.chat = Some(at);
+            f.chat_state = Some(f.state);
+            self.save(&forms);
+        }
+    }
+
+    /// Forms whose chat card shows another state than theirs now (delivered,
+    /// expired, a reply held or refused), each with its message and the new
+    /// state. Marks them updated: the caller writes each card once.
+    pub fn take_chat_updates(&self) -> Vec<(ChatPost, &'static str)> {
+        let mut forms = self.lock();
+        let mut out = vec![];
+        for f in forms.values_mut() {
+            let Some(at) = f.chat else { continue };
+            if f.chat_state != Some(f.state) {
+                f.chat_state = Some(f.state);
+                out.push((at, f.state));
+            }
+        }
+        out
+    }
+
     /// Forgets a prompt that could not be sent.
     pub fn clear_prompt(&self, form: &str) {
         let mut forms = self.lock();
@@ -421,8 +477,8 @@ impl Forms {
     /// Finished forms whose prompt nobody closed yet (expired, rejected for
     /// good, or delivered through the browser or `axe form submit`), each
     /// with the forms still open in its prompt's chat (as `claim_close`).
-    /// Marks them closed. Forms asked without a prompt (`--no-telegram`) are
-    /// never returned.
+    /// Marks them closed. Forms asked without a Telegram prompt (`--channel chat`)
+    /// are never returned.
     pub fn take_closing(&self, now: i64) -> Vec<(Form, Vec<Form>)> {
         let mut forms = self.lock();
         let mut out = vec![];
@@ -477,6 +533,8 @@ struct Saved {
     created: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prompt: Option<Prompt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chat: Option<ChatPost>,
 }
 
 /// The saved open forms, oldest first; none when there is no file yet.
@@ -503,6 +561,7 @@ fn save(path: &Path, forms: &HashMap<String, Form>) -> Result<()> {
             signed: f.signed.clone(),
             created: f.created,
             prompt: f.prompt.clone(),
+            chat: f.chat,
         })
         .collect();
     sealed::write_private(path, &serde_json::to_vec(&saved)?)
@@ -776,6 +835,44 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_card_is_updated_once_per_state_and_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("forms.json");
+        let forms = Forms::open(path.clone(), 0);
+        let key = crate::sealed::Key::random();
+        let (spec, s) = key.sign("d", &req(), 0).unwrap();
+        let f = forms.add(&req(), s, 0).unwrap();
+        let at = ChatPost {
+            chat: 3,
+            message: 40,
+        };
+        // Posted open: nothing to update yet.
+        forms.post_at(&f.spec.form, at);
+        assert!(forms.take_chat_updates().is_empty());
+        assert_eq!(f.card("https://p/form/")["state"], OPEN);
+        let sealed = crate::sealed::seal(&spec, &json!({"token": "v"})).unwrap();
+        forms.submit(&sealed.text(), 1).unwrap();
+        assert_eq!(forms.take_chat_updates(), [(at, SUBMITTED)]);
+        forms.finish(&f.spec.form, &Delivery::Done(json!({"files": []})), 1);
+        assert_eq!(forms.take_chat_updates(), [(at, DELIVERED)]);
+        assert!(forms.take_chat_updates().is_empty(), "once");
+
+        // An open form's card is kept across a restart, and expires there.
+        let (spec, s) = key.sign("d", &req(), 0).unwrap();
+        forms.add(&req(), s, 0).unwrap();
+        let other = ChatPost {
+            chat: 3,
+            message: 41,
+        };
+        forms.post_at(&spec.form, other);
+        let again = Forms::open(path, 2);
+        assert_eq!(again.get(&spec.form, 2).unwrap().chat, Some(other));
+        again.take_chat_updates();
+        again.sweep(121);
+        assert_eq!(again.take_chat_updates(), [(other, EXPIRED)]);
+    }
+
+    #[test]
     fn expiry_drops_a_held_reply() {
         let forms = Forms::default();
         let key = crate::sealed::Key::random();
@@ -808,7 +905,7 @@ mod tests {
             let open: Vec<String> = open.into_iter().map(|f| f.spec.form).collect();
             assert_eq!(open, ids, "each prompt lists every open form, in order");
         }
-        // No prompt (--no-telegram): never closed.
+        // No prompt (--channel chat): never closed.
         let (_, s) = key.sign("d", &req(), 0).unwrap();
         forms.add(&req(), s, 0).unwrap();
         assert!(forms.take_closing(100).is_empty(), "all open");

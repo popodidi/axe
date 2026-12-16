@@ -506,6 +506,31 @@ impl Server {
         self.request(path).call().unwrap().into_json().unwrap()
     }
 
+    /// The owner's chat with the paused fixture bot ([`OWNER`]), created on
+    /// first use: an `axe form ask --channel chat` target that wakes no one.
+    pub fn form_chat(&self) -> String {
+        seed_owner_bot(&self.db, OWNER);
+        let name = OWNER.trim_start_matches("bot:");
+        let chats = self.get("/api/chats");
+        let found = chats["chats"].as_array().and_then(|a| {
+            a.iter().find(|c| {
+                c["members"]
+                    .as_array()
+                    .is_some_and(|m| m.iter().any(|m| m["principal"] == OWNER))
+            })
+        });
+        let id = match found {
+            Some(c) => c["id"].as_i64().unwrap(),
+            None => {
+                let made = self.ok(&["chat", "new", "--with", name, "--json"]);
+                serde_json::from_str::<serde_json::Value>(&made).unwrap()["id"]
+                    .as_i64()
+                    .unwrap()
+            }
+        };
+        id.to_string()
+    }
+
     /// Stops the server (SIGTERM) and returns its stdout and stderr.
     pub fn wait_stop(self) -> String {
         unsafe {

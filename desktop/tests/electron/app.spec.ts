@@ -59,7 +59,7 @@ test("handshake, send, live reply, thread, quit and reopen", async () => {
     process: typeof (window as unknown as { process?: unknown }).process,
     axe: Object.keys((window as unknown as { axe: object }).axe).length,
   }));
-  expect(surface).toEqual({ require: "undefined", process: "undefined", axe: 50 });
+  expect(surface).toEqual({ require: "undefined", process: "undefined", axe: 51 });
   const prefs = await app.evaluate(({ BrowserWindow }) => {
     // Present at runtime, missing from Electron's typings.
     const wc = BrowserWindow.getAllWindows()[0].webContents as unknown as { getLastWebPreferences(): Record<string, unknown> };

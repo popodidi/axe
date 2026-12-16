@@ -1,0 +1,104 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+  width: var(--form-card-width);
+  max-width: 100%;
+  padding: var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12px);
+}
+.lock {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-compact);
+  height: var(--control-height-compact);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+.lock svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.purpose {
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.meta {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.chip {
+  padding: 0 var(--space-4px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+}
+.actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.names {
+  margin: 0;
+  padding-left: var(--space-3);
+  color: var(--text-secondary);
+}
+.row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  width: var(--form-card-width);
+  max-width: 100%;
+  padding: var(--space-1) var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+}
+.row[data-state="expired"] {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+.status {
+  flex-shrink: 0;
+  font-weight: var(--weight-semibold);
+}
+.row[data-state="delivered"] .status {
+  color: var(--status-success);
+}
+.rowText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

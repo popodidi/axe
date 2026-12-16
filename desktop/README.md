@@ -205,4 +205,6 @@ administrator script under `/bin/sh`). `test:electron` runs the app against a re
 `axe mono`: from the environment (`app.spec.ts`), and through the First-Run
 picker over HTTPS with a test CA trusted only in its scratch HOME
 (`profiles.spec.ts`, which also checks no key reaches the renderer or the
-IPC trace). `npm run dev` starts the app: saved profiles, or `AXE_SERVER`.
+IPC trace), and a bot's sealed form card filled in, sealed in the app and
+delivered to the task's secrets folder with no plaintext anywhere else
+(`forms.spec.ts`). `npm run dev` starts the app: saved profiles, or `AXE_SERVER`.

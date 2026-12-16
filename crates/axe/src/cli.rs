@@ -1763,12 +1763,27 @@ fn format_admission(a: &Value) -> String {
     s
 }
 
+/// Where `axe form ask` puts a form (`--channel`): more can come later.
+const FORM_CHANNELS: [&str; 2] = ["chat", "tg"];
+
 #[derive(Subcommand, Clone)]
 enum FormCmd {
-    /// Ask for a form: prints its one-off link and sends the owner a Telegram
-    /// Mini App button. The values go to this task ($AXE_TASK) or bot
-    /// ($AXE_BOT) as files in $AXE_SECRETS_DIR, or to a git credential
+    /// Ask for a form: prints its one-off link and puts it where the owner
+    /// answers (--channel): a form card in an axe chat (axe Desktop fills it
+    /// in) or a Telegram Mini App button. The values go to this task
+    /// ($AXE_TASK) or bot ($AXE_BOT) as files in $AXE_SECRETS_DIR, or to a
+    /// git credential
     Ask {
+        /// Where the owner answers: chat (a form card in an axe chat: the
+        /// run's chat, $AXE_BOT_CONTEXT, or --chat) or tg (a Telegram button
+        /// from --bot)
+        #[arg(long, value_name = "CHANNEL", value_parser = FORM_CHANNELS)]
+        channel: String,
+        /// With --channel chat: the chat that gets the card (7, c7 or
+        /// axe_chat:7; default: the run's axe_chat context). The sender
+        /// (this bot, or the task's owner bot) must be a member
+        #[arg(long, value_name = "CHAT")]
+        chat: Option<String>,
         /// What the values are for, shown to the owner
         #[arg(long)]
         purpose: String,
@@ -1796,13 +1811,10 @@ enum FormCmd {
         /// How long the form stays open: 1m to 1h (default 15m)
         #[arg(long)]
         ttl: Option<String>,
-        /// The Telegram bot that sends the prompt (required unless
-        /// --no-telegram); it must be able to write to the owner's private chat
-        #[arg(long, required_unless_present = "no_telegram")]
+        /// With --channel tg (required): the Telegram bot that sends the
+        /// prompt; it must be able to write to the owner's private chat
+        #[arg(long, required_if_eq("channel", "tg"))]
         bot: Option<String>,
-        /// Send no Telegram prompt; share the link yourself
-        #[arg(long)]
-        no_telegram: bool,
         /// Then wait for the reply (as `axe form wait`)
         #[arg(long)]
         wait: bool,
@@ -2988,13 +3000,34 @@ fn run_form(c: &Client, command: FormCmd) -> Result<()> {
             task,
             for_bot,
             ttl,
+            channel,
+            chat,
             bot,
-            no_telegram,
             wait,
             timeout,
             json,
         } => {
             let node = node.map(|n| axe_core::node_bind::name(&n)).transpose()?;
+            let surface = match channel.as_str() {
+                "chat" => {
+                    if bot.is_some() {
+                        anyhow::bail!("--bot is for --channel tg; a chat card goes from the caller (this bot, or the task's owner bot)");
+                    }
+                    let chat = match chat.as_deref() {
+                        Some(c) => chat_id(c)?,
+                        None => context_chat().context(
+                            "--channel chat: name the chat (--chat ID); there is no axe_chat context ($AXE_BOT_CONTEXT)",
+                        )?,
+                    };
+                    json!({"channel": "chat", "chat": chat})
+                }
+                _ => {
+                    if chat.is_some() {
+                        anyhow::bail!("--chat is for --channel chat");
+                    }
+                    json!({"channel": "tg", "bot": bot})
+                }
+            };
             let fields = fields
                 .iter()
                 .map(|f| crate::sealed::Field::parse(f))
@@ -3027,11 +3060,16 @@ fn run_form(c: &Client, command: FormCmd) -> Result<()> {
                 ttl,
                 from,
             };
-            let v: Value = c.clone().with_node(node).send(
-                "POST",
-                "/api/forms",
-                json!({"request": request, "telegram": !no_telegram, "bot": bot}),
-            )?;
+            let v: Value = c.clone().with_node(node).send("POST", "/api/forms", {
+                let mut b = surface;
+                b["request"] = json!(request);
+                b
+            })?;
+            if channel == "chat" && v["chat"].is_null() {
+                anyhow::bail!(
+                    "this server posts no form cards to chats (--channel chat); upgrade it, or use --channel tg"
+                );
+            }
             if json && !wait {
                 return print_json(&v);
             }
@@ -3039,15 +3077,22 @@ fn run_form(c: &Client, command: FormCmd) -> Result<()> {
                 println!("{}", form_line(&v));
                 println!("key {}", v["fingerprint"].as_str().unwrap_or("?"));
                 println!("link {}", v["link"].as_str().unwrap_or("?"));
-                match v["telegram"]["sent"].as_bool() {
-                    Some(true) => println!(
-                        "telegram: prompt sent by bot {}",
-                        v["telegram"]["bot"].as_str().unwrap_or("?")
-                    ),
-                    _ => println!(
-                        "telegram: not sent ({})",
-                        v["telegram"]["reason"].as_str().unwrap_or("?")
-                    ),
+                if channel == "chat" {
+                    println!(
+                        "chat: card posted to chat {} (message {})",
+                        v["chat"]["chat"], v["chat"]["message"]
+                    );
+                } else {
+                    match v["telegram"]["sent"].as_bool() {
+                        Some(true) => println!(
+                            "telegram: prompt sent by bot {}",
+                            v["telegram"]["bot"].as_str().unwrap_or("?")
+                        ),
+                        _ => println!(
+                            "telegram: not sent ({})",
+                            v["telegram"]["reason"].as_str().unwrap_or("?")
+                        ),
+                    }
                 }
             }
             if wait {
