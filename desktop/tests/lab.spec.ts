@@ -790,6 +790,10 @@ for (const scheme of ["dark", "light"] as const) {
 
     // Nothing scrolls sideways.
     expect(await log.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  });
+}
+
+/**
  * Voice input in Dark and Light (task 3671): idle (microphone and its
  * options), the options menu, recording (red dot, the field's red edge, a
  * moving meter, the time, Cancel and Done), transcribing, and the
