@@ -686,3 +686,129 @@ fn no_auth_still_attributes_bot_runs() {
     );
     assert_eq!(s, 201);
 }
+
+/// Redeems pairing code `code` with no credential: status and body.
+fn redeem(srv: &Server, code: &str) -> (u16, Value, Option<String>) {
+    let r = ureq::post(&format!("{}/api/tokens/pairing/redeem", srv.url))
+        .send_json(json!({"code": code, "label": "Axe Desktop (test mac)"}));
+    match r {
+        Ok(r) => (r.status(), r.into_json().unwrap_or(Value::Null), None),
+        Err(ureq::Error::Status(c, r)) => {
+            let retry = r.header("retry-after").map(str::to_string);
+            (c, r.into_json().unwrap_or(Value::Null), retry)
+        }
+        Err(e) => panic!("redeem: {e}"),
+    }
+}
+
+/// Connect Axe Desktop (task 3715): the owner mints a 10-minute,
+/// single-use pairing code (`axe token pair`, or the owner's portal
+/// session); anyone holding it trades it once, with no credential, for an
+/// API key of the owner, as `axe token create` mints one. A used, expired
+/// or unknown code gets the same refusal; nobody but the owner mints one;
+/// failed redeems are rate-limited; mint and redeem are audited.
+#[test]
+fn a_pairing_code_trades_once_for_an_owner_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let out = cli_as(&srv, TOKEN, None, &["token", "pair", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let minted: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let code = minted["code"].as_str().unwrap().to_string();
+    assert!(code.starts_with("axe_p_"), "{minted}");
+    let link = minted["link"].as_str().unwrap();
+    assert!(
+        link.starts_with("axe-desktop://connect?server=") && link.ends_with(&format!("&pair={code}")),
+        "{link}"
+    );
+    assert!(minted["expires_at"].is_string(), "{minted}");
+    // The code is no bearer.
+    assert_eq!(call(&srv, "GET", "/api/tasks", &code, None).0, 401);
+    let (s, v, _) = redeem(&srv, &code);
+    assert_eq!(s, 201, "{v}");
+    let key = v["secret"].as_str().unwrap().to_string();
+    assert!(key.starts_with("axe_k_"));
+    assert_eq!(v["token"]["principal"], "owner", "{v}");
+    assert_eq!(v["token"]["kind"], "api_key", "{v}");
+    assert_eq!(v["token"]["label"], "Axe Desktop (test mac)", "{v}");
+    assert!(v["token"]["role_override"].is_null(), "{v}");
+    assert_eq!(call(&srv, "GET", "/api/tasks", &key, None).0, 200);
+    // Once: a reuse, an unknown and an expired code read the same.
+    let refused = |c: &str| {
+        let (s, v, _) = redeem(&srv, c);
+        assert_eq!((s, v["error"].as_str()), (400, Some("invalid pairing code")), "{c}: {v}");
+    };
+    refused(&code);
+    refused("axe_p_not-a-real-code-0123456789abcdefghijklmnopq");
+    let (s, late) = call(&srv, "POST", "/api/tokens/pairing", TOKEN, Some(json!({})));
+    assert_eq!(s, 201, "{late}");
+    rusqlite::Connection::open(&srv.db)
+        .unwrap()
+        .execute(
+            "UPDATE tokens SET expires_at = expires_at - 601 WHERE id = ?1",
+            [late["id"].as_i64().unwrap()],
+        )
+        .unwrap();
+    refused(late["code"].as_str().unwrap());
+    // The owner's portal session mints one too.
+    let (_, l) = call(&srv, "POST", "/api/login-links", TOKEN, Some(json!({})));
+    let owner = sign_in(&srv, l["path"].as_str().unwrap());
+    let host = srv.url.trim_start_matches("http://").to_string();
+    let r = ureq::post(&format!("{}/api/tokens/pairing", srv.url))
+        .set("Cookie", &owner)
+        .set("Origin", &srv.url)
+        .set("Host", &host)
+        .send_json(json!({}))
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let fresh = r.into_json::<Value>().unwrap()["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Nobody else mints one: a bot, a task run, the ops token.
+    let ops = std::fs::read_to_string(dir.path().join("ops.token"))
+        .unwrap()
+        .trim()
+        .to_string();
+    for who in [
+        common::key_for(&srv.db, "bot:cos"),
+        common::key_for(&srv.db, "agent"),
+        ops,
+    ] {
+        let (s, v) = call(&srv, "POST", "/api/tokens/pairing", &who, Some(json!({})));
+        assert_eq!(s, 403, "{v}");
+    }
+    let out = cli_as(&srv, &common::key_for(&srv.db, "bot:cos"), None, &["token", "pair"]);
+    assert!(!out.status.success(), "{out:?}");
+    // Failed redeems are limited server-wide: 3 so far, 7 more, and then
+    // even a valid code waits.
+    for i in 0..7 {
+        refused(&format!("guess-{i}"));
+    }
+    let (s, v, retry) = redeem(&srv, &fresh);
+    assert_eq!(s, 429, "{v}");
+    assert!(retry.is_some_and(|r| r.parse::<i64>().unwrap() > 0), "{v}");
+    // Audited: who minted, each redeem and each refusal.
+    let c = rusqlite::Connection::open(&srv.db).unwrap();
+    let count = |kind: &str| -> i64 {
+        c.query_row(
+            "SELECT count(*) FROM iam_events WHERE kind=?1",
+            [kind],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(count("pair_mint"), 3);
+    assert_eq!(count("pair_redeem"), 1);
+    assert_eq!(count("pair_refuse"), 10);
+    // Codes are not in the key list; they are by kind.
+    let (_, listed) = call(&srv, "GET", "/api/tokens", TOKEN, None);
+    assert!(
+        listed["tokens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["kind"] != "pairing"),
+        "{listed}"
+    );
+}

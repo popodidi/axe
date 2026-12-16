@@ -106,6 +106,11 @@ export type AxeApi = {
   onPairing(cb: (p: PairingRequest) => void): () => void;
   /** Done with the link (connected or cancelled). */
   dismissPairing(): Promise<Result<null>>;
+  /** Connects the waiting link's server in one step: Main trades its
+   * pairing code for this Mac's own API key and creates (and activates) the
+   * remote profile, with a local node when `node`. A refusal (used or
+   * expired code, an older server) leaves the link for a typed key. */
+  connectPairing(o: { node: boolean }): Promise<Result<ProfileView>>;
   /** A connection test against a typed URL and key, or a saved profile's (its key stays in Main). */
   testConnection(t: { url?: string; apiKey?: string; profileId?: string }): Promise<Result<ProbeResult>>;
   /** Whether an axe server already answers on a loopback address. */
@@ -176,6 +181,7 @@ export const CH = {
   getPairing: "axe:get-pairing",
   pairing: "axe:pairing",
   dismissPairing: "axe:dismiss-pairing",
+  connectPairing: "axe:connect-pairing",
   testConnection: "axe:test-connection",
   detectLocalServer: "axe:detect-local-server",
   setAppSettings: "axe:set-app-settings",
@@ -368,5 +374,11 @@ export const validate = {
   },
   url(u: unknown) {
     return [text(u, "url", 2048)] as const;
+  },
+  connectPairing(o: unknown) {
+    const r = record(o, "connectPairing");
+    for (const k of Object.keys(r)) if (k !== "node") throw new InvalidPayload(`connectPairing: unknown field ${k}`);
+    if (typeof r.node !== "boolean") throw new InvalidPayload("node: true or false");
+    return [r.node] as const;
   },
 };

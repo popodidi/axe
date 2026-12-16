@@ -110,10 +110,12 @@ export type ProfilePatch = {
   removeNode?: boolean;
 };
 
-/** An `axe-desktop://connect?server=…&code=…` link (Cloud Console or the
+/** An `axe-desktop://connect?server=…&pair=…` link (`axe token pair`, the
  * Portal's Connect Axe Desktop): the server to add as a remote profile and
- * a one-time node join code to enroll this Mac with. */
-export type PairingRequest = { server: string; host: string; code: string };
+ * a one-time pairing code that Main trades for this Mac's own API key. An
+ * older link carries `code=…`, a one-time node join code to enroll this
+ * Mac with (the API key is then typed). */
+export type PairingRequest = { server: string; host: string; code?: string; pair?: string };
 
 export type ProbeStatus = "connected" | "offline" | "unauthorized" | "client_too_old" | "server_too_old";
 export type ProbeResult = {
@@ -197,6 +199,13 @@ export function joinCode(v: unknown): string {
   return c;
 }
 
+/** A pairing code (`POST /api/tokens/pairing`): `axe_p_` and 43
+ * base64url characters. */
+export function pairCode(v: unknown): string {
+  if (typeof v !== "string" || !/^axe_p_[A-Za-z0-9_-]{43}$/.test(v.trim())) throw new InvalidPayload("pair: a pairing code");
+  return v.trim();
+}
+
 /** A node's public key as Settings shows it: `ed25519:7c4e…a91b` (the
  * first and last two bytes of the base64url key, in hex). */
 export function shortKey(pubkey: string): string {
@@ -212,9 +221,10 @@ export function shortKey(pubkey: string): string {
 
 export const PAIRING_SCHEME = "axe-desktop";
 
-/** An `axe-desktop://connect?server=<url or host>&code=<join code>` link,
- * checked like anything typed: a bare host means `https://`; the URL
- * passes `serverUrl`; nothing else in the link is used. Null: not one. */
+/** An `axe-desktop://connect?server=<url or host>&pair=<pairing code>`
+ * link (or `&code=<join code>`, or both), checked like anything typed: a
+ * bare host means `https://`; the URL passes `serverUrl`; nothing else in
+ * the link is used. Null: not one. */
 export function pairingLink(link: string): PairingRequest | null {
   let u: URL;
   try {
@@ -225,10 +235,11 @@ export function pairingLink(link: string): PairingRequest | null {
   if (u.protocol !== `${PAIRING_SCHEME}:` || u.hostname !== "connect" || link.length > 4096) return null;
   const raw = u.searchParams.get("server")?.trim();
   const code = u.searchParams.get("code");
-  if (!raw || !code) return null;
+  const pair = u.searchParams.get("pair");
+  if (!raw || (!code && !pair)) return null;
   try {
     const server = serverUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
-    return { server, host: new URL(server).host, code: joinCode(code) };
+    return { server, host: new URL(server).host, ...(code ? { code: joinCode(code) } : {}), ...(pair ? { pair: pairCode(pair) } : {}) };
   } catch {
     return null;
   }

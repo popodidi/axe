@@ -10,6 +10,7 @@ import { CH, InvalidPayload, validate, type Result } from "../shared/ipc";
 import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesState } from "../shared/profiles";
 import { parseRef, portalPath } from "../shared/refs";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
+import { PairingError } from "./client/pairing";
 import { shellEnv } from "./cli/shell-env";
 import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
 import type { DraftStore } from "./drafts";
@@ -46,6 +47,9 @@ export type ProfileDeps = {
   enroller?: { offerCode(id: string, code: string): void; remove(p: Profile): Promise<void>; forget(p: Profile): void };
   /** The `axe-desktop://connect` link waiting for the user's answer. */
   pairing?: { get(): PairingRequest | null; clear(): void };
+  /** Trades a link's pairing code for an API key on its server
+   * (`client/pairing.ts`); throws a `PairingError`. */
+  redeemPairing?: (serverUrl: string, code: string) => Promise<string>;
 };
 
 export type CliDeps = {
@@ -99,7 +103,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       } catch (err) {
         if (err instanceof InvalidPayload || err instanceof ProfileStoreError) return refused(400, err.message);
         if (err instanceof KeyStoreUnavailable) return refused(503, err.message);
-        if (err instanceof CliError || err instanceof UpdateError) return refused(err.status, err.message);
+        if (err instanceof CliError || err instanceof UpdateError || err instanceof PairingError) return refused(err.status, err.message);
         return refused(500, err instanceof Error ? err.message : "failed");
       }
     };
@@ -269,6 +273,31 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(CH.restartDaemons, guard(async () => ok(await P.activator.reload())));
   handle(CH.getPairing, guard(() => ok(P.pairing?.get() ?? null)));
   handle(CH.dismissPairing, guard(() => (P.pairing?.clear(), ok(null))));
+  // One step from the link: Main trades its pairing code for a key, stores
+  // it like a typed one and connects. The renderer names only whether to
+  // run a node: the server and code are the link Main parsed. Any refusal
+  // leaves the link open for the typed-key fallback.
+  handle(
+    CH.connectPairing,
+    guard(async (o: unknown) => {
+      const [node] = validate.connectPairing(o);
+      const req = P.pairing?.get();
+      if (!req?.pair) return refused(409, "No pairing link is waiting");
+      if (!P.redeemPairing) return refused(404, "Pairing by link is not available in this build");
+      const apiKey = await P.redeemPairing(req.server, req.pair);
+      const [input] = validateProfile.create({
+        name: req.host,
+        server: { mode: "remote", url: req.server, apiKey },
+        node: node ? { enabled: true, ...(req.code ? { joinCode: req.code } : {}) } : { enabled: false },
+      });
+      const created = P.store.create(input);
+      if (input.node.joinCode) P.enroller?.offerCode(created.id, input.node.joinCode);
+      P.pairing?.clear();
+      P.notify();
+      void P.activator.switchTo(created.id);
+      return ok(viewOf(created.id));
+    }),
+  );
   handle(
     CH.testConnection,
     guard(async (t: unknown) => {

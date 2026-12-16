@@ -190,6 +190,52 @@ describe("axe-desktop://connect", () => {
     expect(dialog.textContent).not.toContain("from Cloud Console");
   });
 
+  const PAIR = { server: "https://changhao.axe-os.app", host: "changhao.axe-os.app", pair: `axe_p_${"k".repeat(43)}` };
+
+  it("a pairing link connects in one step: Main trades the code, no key is typed", async () => {
+    const api = new MockApi();
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await act(async () => api.pushPairing(PAIR));
+    const dialog = await screen.findByRole("dialog", { name: "Connect to changhao.axe-os.app?" });
+    expect(document.body.textContent).not.toContain(PAIR.pair);
+    expect(within(dialog).queryByLabelText(/API key/)).toBeNull();
+    expect(api.calls.map((c) => c.method)).not.toContain("connectPairing");
+    await user.click(within(dialog).getByRole("button", { name: "Connect profile" }));
+    await eventually(() => expect(screen.queryByRole("dialog", { name: /Connect to/ })).toBeNull());
+    expect(api.calls.find((c) => c.method === "connectPairing")?.args).toEqual([true]);
+    // No probe, no typed key, no key through the renderer.
+    expect(api.calls.map((c) => c.method)).not.toContain("testConnection");
+    expect(api.calls.map((c) => c.method)).not.toContain("createProfile");
+    expect(api.keysSent).toEqual([]);
+    const p = api.profiles.profiles.at(-1)!;
+    expect(p.server).toMatchObject({ mode: "remote", url: PAIR.server, hasKey: true });
+    expect(api.profiles.activation.activeId).toBe(p.id);
+  });
+
+  it("a used or expired pairing code falls back to the API key", async () => {
+    const api = new MockApi();
+    api.failing.set("connectPairing", { status: 400, error: "This pairing link was already used or has expired" });
+    api.probe = { status: "connected", host: PAIR.host, serverVersion: "0.12.0", serverProtocol: 2, capabilities: [], missing: [] };
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await act(async () => api.pushPairing(PAIR));
+    const dialog = await screen.findByRole("dialog", { name: "Connect to changhao.axe-os.app?" });
+    const connect = within(dialog).getByRole("button", { name: "Connect profile" }) as HTMLButtonElement;
+    await user.click(connect);
+    expect((await within(dialog).findByRole("alert")).textContent).toContain(
+      "This pairing link was already used or has expired. Enter an API key for changhao.axe-os.app instead.",
+    );
+    const key = within(dialog).getByLabelText("API key for changhao.axe-os.app") as HTMLInputElement;
+    expect(connect.disabled).toBe(true);
+    await user.type(key, "axe_k_TYPED");
+    await user.click(connect);
+    await eventually(() => expect(screen.queryByRole("dialog", { name: /Connect to/ })).toBeNull());
+    expect(api.calls.filter((c) => c.method === "connectPairing")).toHaveLength(1);
+    expect(api.calls.find((c) => c.method === "createProfile")?.args).toEqual(["remote", true, true]);
+    expect(api.keysSent).toEqual(["axe_k_TYPED", "axe_k_TYPED"]);
+  });
+
   it("shows a link that arrived before the window opened", async () => {
     const api = new MockApi();
     api.pairing = LINK;

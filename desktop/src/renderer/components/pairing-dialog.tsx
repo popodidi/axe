@@ -5,8 +5,11 @@
  * server and, with "Also run a local node" (on by default), enrolls this
  * Mac as a node with its own Ed25519 key, using the link's one-time join
  * code. Any web page can open such a link, so nothing reaches the server
- * before the click: Connect tests the server first and asks for its API key
- * only when it answers 401. The dialog names the full address, warns that a
+ * before the click. A link with a pairing code (`pair=`, `axe token pair`)
+ * connects in one step: Main trades the code for this Mac's own API key
+ * (`connectPairing`), so no key is typed. Without one, or when the trade
+ * fails (used or expired code, an older server), Connect tests the server
+ * and asks for its API key when it answers 401. The dialog names the full address, warns that a
  * node runs that server's work on this Mac, and starts "Also run a local
  * node" on only for an Axe Cloud host (`*.axe-os.app`). Cancel forgets the
  * link.
@@ -47,7 +50,9 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
   const [probe, setProbe] = useState<ProbeResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const needsKey = probe?.status === "unauthorized";
+  // The pairing code is tried once; after a refusal the dialog is the typed-key one.
+  const [paired, setPaired] = useState(!req.pair);
+  const needsKey = probe?.status === "unauthorized" || (paired && !!req.pair);
   const keyPlace = keyStore === "keychain" ? "Keychain" : "the key store";
 
   const close = () => {
@@ -58,6 +63,13 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
     setBusy(true);
     setError(null);
     try {
+      if (!paired) {
+        setPaired(true);
+        const r = await api.connectPairing({ node });
+        if (r.ok) return close();
+        setError(`${r.error}. Enter an API key for ${req.host} instead.`);
+        return;
+      }
       // The first contact with the server, after the click. It wants a key: ask.
       const t = await unwrap(api.testConnection({ url: req.server, ...(apiKey ? { apiKey } : {}) }));
       setProbe(t);
@@ -70,7 +82,7 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
           {
             name: req.host,
             server: { mode: "remote", url: req.server, ...(apiKey ? { apiKey } : {}) },
-            node: node ? { enabled: true, joinCode: req.code } : { enabled: false },
+            node: node ? { enabled: true, ...(req.code ? { joinCode: req.code } : {}) } : { enabled: false },
           },
           true,
         ),

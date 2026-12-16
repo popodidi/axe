@@ -65,7 +65,13 @@ pub const API_KEY: &str = "api_key";
 pub const SESSION: &str = "session";
 pub const LOGIN_LINK: &str = "login_link";
 pub const RUN: &str = "run";
-pub const KINDS: [&str; 4] = [API_KEY, SESSION, LOGIN_LINK, RUN];
+/// A Desktop pairing code (task 3715): the owner's one-time code that
+/// [`redeem_pairing`] trades for an API key. Never a bearer.
+pub const PAIRING: &str = "pairing";
+pub const KINDS: [&str; 5] = [API_KEY, SESSION, LOGIN_LINK, RUN, PAIRING];
+
+/// How long a pairing code lives: 10 minutes.
+pub const PAIRING_TTL: i64 = 600;
 
 /// A run token outlives no run, and no run lives past this anyway.
 pub const RUN_TTL: i64 = 7 * 86_400;
@@ -828,6 +834,7 @@ pub fn new_secret(kind: &str) -> String {
         API_KEY => "k",
         SESSION => "s",
         LOGIN_LINK => "l",
+        PAIRING => "p",
         _ => "r",
     };
     format!("axe_{tag}_{}", B64.encode(raw))
@@ -928,10 +935,10 @@ pub fn mint(conn: &Connection, t: &NewToken, by: &By, now: i64) -> Result<(Token
         ],
     )?;
     let id = conn.last_insert_rowid();
-    let event = if t.kind == LOGIN_LINK {
-        "login_mint"
-    } else {
-        "token_mint"
+    let event = match t.kind.as_str() {
+        LOGIN_LINK => "login_mint",
+        PAIRING => "pair_mint",
+        _ => "token_mint",
     };
     // Run tokens come and go with every run: the run's own events say so.
     if t.kind != RUN {
@@ -1000,8 +1007,9 @@ fn run_live(conn: &Connection, run: i64, context: Option<&str>) -> Result<bool> 
 }
 
 /// The live token `secret` names: not revoked, not expired, and for a run
-/// token its run not finished. Login links never authenticate a request
-/// (they are redeemed, [`redeem_login`]).
+/// token its run not finished. Login links and pairing codes never
+/// authenticate a request (they are redeemed, [`redeem_login`],
+/// [`redeem_pairing`]).
 pub fn resolve(conn: &Connection, secret: &str, now: i64) -> Result<Option<Resolved>> {
     if !looks_like_token(secret) {
         return Ok(None);
@@ -1010,7 +1018,8 @@ pub fn resolve(conn: &Connection, secret: &str, now: i64) -> Result<Option<Resol
         .query_row(
             "SELECT id, principal_id, kind, role_override, run_id, context_id, expires_at,
               last_used_at FROM tokens WHERE hash=?1 AND revoked_at IS NULL
-              AND (expires_at IS NULL OR expires_at > ?2) AND kind != 'login_link'",
+              AND (expires_at IS NULL OR expires_at > ?2)
+              AND kind NOT IN ('login_link', 'pairing')",
             params![hash(secret), now],
             |r| {
                 Ok(Resolved {
@@ -1124,6 +1133,99 @@ pub fn redeem_login(
     )?;
     tx.commit()?;
     Ok(Some(session))
+}
+
+/// Mints the owner's Desktop pairing code ([`PAIRING`], [`PAIRING_TTL`]):
+/// stored hashed, redeemed once by [`redeem_pairing`]. Only the owner
+/// pairs (the server checks the caller is the owner principal): the key it
+/// becomes is the owner's, as `axe token create` mints it.
+pub fn mint_pairing(conn: &Connection, by: &By, now: i64) -> Result<(Token, String)> {
+    mint(
+        conn,
+        &NewToken {
+            principal: OWNER.into(),
+            kind: PAIRING.into(),
+            label: Some("Desktop pairing code".into()),
+            ttl: Some(PAIRING_TTL),
+            ..Default::default()
+        },
+        by,
+        now,
+    )
+}
+
+/// Redeems a pairing code once: revokes it and mints an API key for the
+/// code's principal and role, labelled `label` (else "Axe Desktop"), with
+/// no expiry, the same key `axe token create` gives. Both are audited
+/// (`pair_redeem`, `token_mint`). `None` for a code that is unknown, used or
+/// expired, with nothing to tell them apart.
+pub fn redeem_pairing(
+    conn: &Connection,
+    secret: &str,
+    label: Option<&str>,
+    now: i64,
+) -> Result<Option<(Token, String)>> {
+    if !looks_like_token(secret) {
+        return Ok(None);
+    }
+    let label = label
+        .map(|l| {
+            l.chars()
+                .filter(|c| !c.is_control())
+                .take(100)
+                .collect::<String>()
+        })
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .unwrap_or_else(|| "Axe Desktop".into());
+    let tx = conn.unchecked_transaction()?;
+    let code: Option<(i64, String, Option<String>)> = tx
+        .query_row(
+            "SELECT id, principal_id, role_override FROM tokens WHERE hash=?1 AND kind='pairing'
+              AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2)",
+            params![hash(secret), now],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((id, principal, role)) = code else {
+        return Ok(None);
+    };
+    // Used up in the same write that mints the key: a second redeem finds
+    // nothing.
+    let used = tx.execute(
+        "UPDATE tokens SET revoked_at=?2, last_used_at=?2 WHERE id=?1 AND revoked_at IS NULL",
+        params![id, now],
+    )?;
+    if used != 1 {
+        return Ok(None);
+    }
+    let by = By {
+        token_id: Some(id),
+        actor: principal.clone(),
+    };
+    let key = mint(
+        &tx,
+        &NewToken {
+            principal: principal.clone(),
+            kind: API_KEY.into(),
+            label: Some(label),
+            role_override: role,
+            ..Default::default()
+        },
+        &by,
+        now,
+    )?;
+    record(
+        &tx,
+        &by,
+        "pair_redeem",
+        &format!("token:{id}"),
+        &serde_json::json!({"principal": principal, "key": key.0.id}),
+        None,
+        now,
+    )?;
+    tx.commit()?;
+    Ok(Some(key))
 }
 
 /// Revokes token `id`. Revoking a revoked token changes nothing.
@@ -1547,6 +1649,59 @@ mod tests {
         assert!(redeem_login(&conn, &late, 3600, now + 61)
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn a_pairing_code_redeems_once_into_an_owner_key() {
+        let conn = db();
+        let now = 1_000_000;
+        let by = By {
+            token_id: None,
+            actor: OWNER.into(),
+        };
+        let (code, secret) = mint_pairing(&conn, &by, now).unwrap();
+        assert_eq!(code.kind, PAIRING);
+        assert!(secret.starts_with("axe_p_") && looks_like_token(&secret));
+        assert!(
+            resolve(&conn, &secret, now).unwrap().is_none(),
+            "a code is not a bearer"
+        );
+        assert!(
+            redeem_login(&conn, &secret, 3600, now).unwrap().is_none(),
+            "nor a login link"
+        );
+        let (key, k) = redeem_pairing(&conn, &secret, Some("Axe Desktop (mac)\n"), now + 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(key.kind, API_KEY);
+        assert_eq!(key.principal, OWNER);
+        assert_eq!(key.role_override, None);
+        assert_eq!(key.expires_at, None);
+        assert_eq!(key.label.as_deref(), Some("Axe Desktop (mac)"));
+        let r = resolve(&conn, &k, now + 2).unwrap().unwrap();
+        assert_eq!(r.principal, OWNER);
+        assert!(
+            redeem_pairing(&conn, &secret, None, now + 2)
+                .unwrap()
+                .is_none(),
+            "once"
+        );
+        let events: Vec<String> = conn
+            .prepare("SELECT kind FROM iam_events ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(events, ["pair_mint", "token_mint", "pair_redeem"]);
+        // Expired: 10 minutes, then nothing.
+        let (_, late) = mint_pairing(&conn, &by, now).unwrap();
+        assert!(redeem_pairing(&conn, &late, None, now + PAIRING_TTL)
+            .unwrap()
+            .is_none());
+        // Unknown, or a key of another kind.
+        assert!(redeem_pairing(&conn, &k, None, now).unwrap().is_none());
+        assert!(redeem_pairing(&conn, "nope", None, now).unwrap().is_none());
     }
 
     #[test]

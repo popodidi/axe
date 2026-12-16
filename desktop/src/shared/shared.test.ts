@@ -64,6 +64,12 @@ describe("multi-node contract (decision D, axe-multi-node-ux.md)", () => {
   it("reads only well-formed axe-desktop://connect links", () => {
     expect(pairingLink("axe-desktop://connect?server=changhao.axe-os.app&code=pr_8x2m")).toEqual({ server: "https://changhao.axe-os.app", host: "changhao.axe-os.app", code: "pr_8x2m" });
     expect(pairingLink("axe-desktop://connect?server=https%3A%2F%2Faxe.example.com%2F&code=ABCD-EFGH-JKLM-NPQR")).toEqual({ server: "https://axe.example.com", host: "axe.example.com", code: "ABCD-EFGH-JKLM-NPQR" });
+    // A pairing code (`axe token pair`), alone or beside a join code.
+    const pair = `axe_p_${"A".repeat(42)}-`;
+    expect(pairingLink(`axe-desktop://connect?server=axe.example.com&pair=${pair}`)).toEqual({ server: "https://axe.example.com", host: "axe.example.com", pair });
+    expect(pairingLink(`axe-desktop://connect?server=axe.example.com&pair=${pair}&code=ABCD`)).toEqual({ server: "https://axe.example.com", host: "axe.example.com", pair, code: "ABCD" });
+    expect(pairingLink("axe-desktop://connect?server=axe.example.com&pair=axe_k_notapaircode")).toBeNull();
+    expect(pairingLink(`axe-desktop://connect?server=axe.example.com&pair=${pair}x`)).toBeNull();
     // A LAN server may be plain http; the internet may not.
     expect(pairingLink("axe-desktop://connect?server=http://axe.hlab&code=abcd")?.server).toBe("http://axe.hlab");
     for (const bad of [

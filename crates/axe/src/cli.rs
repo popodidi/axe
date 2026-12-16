@@ -2726,7 +2726,7 @@ enum TokenCmd {
         /// Also revoked and expired ones
         #[arg(long)]
         all: bool,
-        /// Only this kind: api_key, session, login_link or run
+        /// Only this kind: api_key, session, login_link, run or pairing
         #[arg(long)]
         kind: Option<String>,
         #[arg(long)]
@@ -2745,6 +2745,13 @@ enum TokenCmd {
         /// How long it works, e.g. 30d or 12h (default: until revoked)
         #[arg(long)]
         ttl: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Connect Axe Desktop: print a one-time `axe-desktop://connect` link
+    /// whose pairing code Desktop trades for its own API key (the owner's
+    /// only; 10 minutes, single use)
+    Pair {
         #[arg(long)]
         json: bool,
     },
@@ -2822,6 +2829,30 @@ fn run_token(c: &Client, command: TokenCmd) -> Result<()> {
                 "API key {} created; the secret above is shown once. Use it as AXE_TOKEN (or in \
                  the token file); revoke it with `axe token revoke {}`",
                 v["token"]["id"], v["token"]["id"]
+            );
+        }
+        TokenCmd::Pair { json } => {
+            let mut v: Value = c.send("POST", "/api/tokens/pairing", json!({}))?;
+            // A server without `[server] domain` names no address: the one
+            // this CLI reaches it on goes in the link.
+            if v["link"].is_null() {
+                let code = v["code"].as_str().context("no code in the reply")?.to_string();
+                v["server"] = json!(c.base());
+                v["link"] = json!(format!(
+                    "axe-desktop://connect?server={}&pair={code}",
+                    crate::channel::pct_encode(c.base())
+                ));
+            }
+            if json {
+                return print_json(&v);
+            }
+            println!("{}", v["link"].as_str().unwrap_or_default());
+            eprintln!(
+                "Open this link on the Mac with Axe Desktop (until {}, once): Desktop connects \
+                 to {} and gets its own API key. Revoke an unused code with `axe token revoke {}`",
+                v["expires_at"].as_str().unwrap_or("-"),
+                v["server"].as_str().unwrap_or("-"),
+                v["id"]
             );
         }
         TokenCmd::Revoke { id, why } => {

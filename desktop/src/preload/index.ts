@@ -54,6 +54,7 @@ const api: AxeApi = {
   getPairing: () => ipcRenderer.invoke(CH.getPairing),
   onPairing: (cb) => listen<PairingRequest>(CH.pairing, cb),
   dismissPairing: () => ipcRenderer.invoke(CH.dismissPairing),
+  connectPairing: (o) => ipcRenderer.invoke(CH.connectPairing, o),
   testConnection: (t) => ipcRenderer.invoke(CH.testConnection, t),
   detectLocalServer: (listen) => ipcRenderer.invoke(CH.detectLocalServer, listen),
   setAppSettings: (patch) => ipcRenderer.invoke(CH.setAppSettings, patch),

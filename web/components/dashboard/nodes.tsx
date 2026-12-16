@@ -334,6 +334,83 @@ function AddNode({ base, open, onOpenChange, onCreated }: { base: string; open: 
   );
 }
 
+/** A pairing code as `POST /api/tokens/pairing` answers it. */
+type PairingCode = { id: number; code: string; expires_at: string | number; server?: string | null; link?: string | null };
+
+/**
+ * Connect Axe Desktop (task 3715): the owner's single-use, 10-minute
+ * `axe-desktop://connect` link. Desktop trades its pairing code for its
+ * own API key, so no key is typed or copied.
+ */
+function ConnectDesktop({ base, open, onOpenChange }: { base: string; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const [code, setCode] = useState<PairingCode | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const copy = useCopy();
+  const create = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setCode(await portalWrite<PairingCode>(base, "POST", "/api/tokens/pairing", {}));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // Without `[server] domain` the server names no address: the one this page reaches it on.
+  const link = code && (code.link ?? `axe-desktop://connect?server=${encodeURIComponent(base || window.location.origin)}&pair=${code.code}`);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Connect Axe Desktop"
+      description="A one-time link for Axe Desktop on your Mac: it connects to this server and gets its own API key. The link works once and expires in 10 minutes."
+      busy={busy}
+      onClosed={() => {
+        setCode(null);
+        setError(null);
+      }}
+      footer={
+        link ? (
+          <>
+            <Button size="md" onClick={() => onOpenChange(false)}>
+              Done
+            </Button>
+            <Button size="md" variant="primary" onClick={() => window.location.assign(link)}>
+              Open in Axe Desktop
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button size="md" disabled={busy} onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button size="md" variant="primary" busy={busy} onClick={create}>
+              Create link
+            </Button>
+          </>
+        )
+      }
+    >
+      <div className={styles.dialogBody}>
+        {code && link && (
+          <div className={styles.join} role="group" aria-label="Desktop link">
+            <div className={styles.command}>
+              <code data-desktop-link="">{link}</code>
+              <CopyButton text={link} label="Copy the Desktop link" onCopy={copy} />
+            </div>
+            <p className={styles.hint}>
+              Single use, expires {expiry(code.expires_at)}. Opened on another Mac, copy it there; anyone holding it until then can connect as you.
+            </p>
+          </div>
+        )}
+        {error && <Alert>{error}</Alert>}
+      </div>
+    </Dialog>
+  );
+}
+
 /** The Nodes view's list: the alert, the fleet table and Add node. */
 export function NodeList({
   base,
@@ -349,6 +426,7 @@ export function NodeList({
   onClearFilters?: () => void;
 }) {
   const [adding, setAdding] = useState(false);
+  const [desktop, setDesktop] = useState(false);
   const selected = params.get("node");
   const q = (params.get("q") || "").toLowerCase();
   const all = fleet.nodes ? enrolled(fleet.nodes) : null;
@@ -367,6 +445,7 @@ export function NodeList({
       ) : (
         <Panel aria-label="Nodes">
           <PanelHead label="Fleet" meta={`${all.length} enrolled · ${active} active`}>
+            <Button onClick={() => setDesktop(true)}>Connect Axe Desktop</Button>
             <Button variant="primary" onClick={() => setAdding(true)}>
               Add node
             </Button>
@@ -438,6 +517,7 @@ export function NodeList({
         </Panel>
       )}
       <AddNode base={base} open={adding} onOpenChange={setAdding} onCreated={fleet.refresh} />
+      <ConnectDesktop base={base} open={desktop} onOpenChange={setDesktop} />
     </div>
   );
 }

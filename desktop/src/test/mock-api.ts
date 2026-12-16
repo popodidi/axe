@@ -584,7 +584,10 @@ export class MockApi implements AxeApi {
     if (p.server.mode === "remote" && p.server.apiKey) this.keysSent.push(p.server.apiKey);
     if (p.node.nodeKey) this.keysSent.push(p.node.nodeKey);
     if (p.node.joinCode) this.keysSent.push(p.node.joinCode);
-    return this.reply("createProfile", [p.server.mode, p.node.enabled, activate], () => {
+    return this.reply("createProfile", [p.server.mode, p.node.enabled, activate], () => this.createProfileNow(p, activate));
+  }
+  private createProfileNow(p: NewProfile, activate: boolean) {
+    {
       const name = p.name ?? (p.server.mode === "local" ? "This Mac" : new URL(p.server.url).host);
       let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
       if (this.profiles.profiles.some((x) => x.id === id)) id = `${id}-${this.profiles.profiles.length + 1}`;
@@ -603,7 +606,7 @@ export class MockApi implements AxeApi {
       this.setProfiles({ profiles: [...this.profiles.profiles, v] });
       if (activate) this.activate(id);
       return { ok: true as const, value: v };
-    });
+    }
   }
   updateProfile(id: string, patch: ProfilePatch) {
     for (const k of [patch.apiKey, patch.nodeKey]) if (k) this.keysSent.push(k);
@@ -662,6 +665,17 @@ export class MockApi implements AxeApi {
     return this.reply("dismissPairing", [], () => {
       this.pairing = null;
       return { ok: true as const, value: null };
+    });
+  }
+  /** Main trades the link's code for a key (a refusal: `failing`). */
+  connectPairing(o: { node: boolean }) {
+    return this.reply("connectPairing", [o.node], () => {
+      const p = this.pairing;
+      if (!p?.pair) return { ok: false as const, status: 409, error: "No pairing link is waiting" };
+      // Main trades the code; the key it gets never crosses to the renderer.
+      const created = this.createProfileNow({ name: p.host, server: { mode: "remote", url: p.server, apiKey: "axe_k_from_pairing" }, node: o.node ? { enabled: true } : { enabled: false } }, true);
+      this.pairing = null;
+      return created;
     });
   }
   /** An `axe-desktop://connect` link arrives (Main parsed it). */

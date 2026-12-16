@@ -58,7 +58,8 @@ The picker asks **Where does your axe server run?** and offers two modes
     Desktop attaches read-only and never stops or restarts it.
   - Otherwise it says **A server and a node on this Mac**.
 - **Remote Server:** enter **Server URL** and **API Key** (from
-  `axe token create`). Keys are encrypted via Electron `safeStorage` (the field
+  `axe token create`), or skip both with a pairing link (`axe token pair`,
+  see [Connect from a link](#5b-a-local-node-on-a-remote-server)). Keys are encrypted via Electron `safeStorage` (the field
   hint reads **Stored in macOS Keychain · main process only**). Optionally
   check **Also run a local node on this Mac**: leave **Node key (optional)**
   empty and the node enrolls itself (see [Step 5b](#5b-a-local-node-on-a-remote-server)).
@@ -235,12 +236,20 @@ key** to remove it on the server instead (a node with bots on it is refused:
 move them first). Deleting the profile offers the same choice. Only one
 profile is active at a time: switching to another profile stops this node.
 
-**Connect from Axe Cloud:** an `axe-desktop://connect?server=<host>&code=<join code>`
-link (from the Cloud Console or the Portal) opens **Connect to `<host>`?** in
-Desktop. **Connect profile** creates a remote profile for that server and,
-with **Also run a local node on this Mac** checked, enrolls this Mac with the
-link's join code. Desktop asks for the server's API key only when the server
-needs one.
+**Connect from a link:** `axe token pair` on the server's owner CLI (or
+**Nodes** > **Connect Axe Desktop** in the portal) prints a one-time
+`axe-desktop://connect?server=<url>&pair=<pairing code>` link: open it on
+the Mac. It opens **Connect to `<host>`?** in Desktop; **Connect profile**
+trades the pairing code for this Mac's own API key (`POST
+/api/tokens/pairing/redeem`, [API](../reference/api.md#credentials-and-permissions)),
+stores it like a typed key, creates a remote profile for that server and,
+with **Also run a local node on this Mac** checked, enrolls this Mac with
+that key. No key is typed. The code works once and only for 10 minutes;
+when it is used, expired or the server is older, the dialog says so and
+asks for an API key instead (`axe token create`). The key appears in
+`axe token list` as `Axe Desktop (<host name>)`; revoke it there to unpair.
+An older link with `code=<join code>` (Axe Cloud's Console) enrolls the
+node with that code and asks for the API key when the server needs one.
 
 **What you should see:** **Settings** → **Local Node** shows **Node name**
 (with **auto-suffixed** when it got a suffix), **Identity**

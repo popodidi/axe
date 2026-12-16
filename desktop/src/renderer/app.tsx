@@ -64,7 +64,7 @@ function Shell() {
   useTheme(state?.app.theme);
   useProfileReset(activeId);
   if (!state) return null;
-  const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.code}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;
+  const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.pair ?? pairing.code ?? ""}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;
   if (!state.profiles.length)
     return (
       <>

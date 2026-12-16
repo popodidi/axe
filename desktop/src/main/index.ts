@@ -12,8 +12,8 @@
  * A remote profile's local node enrolls with its own key
  * (`NodeEnroller`); a server whose `min_protocol` passes the bundled
  * node's level makes the update banner ask for a Desktop update.
- * `axe-desktop://connect?server=…&code=…` links (Cloud Console, the
- * Portal) open the pairing dialog.
+ * `axe-desktop://connect?server=…&pair=…` links (`axe token pair`, the
+ * Portal; older ones `&code=…`) open the pairing dialog.
  *
  * Closing the window hides it (the menu bar item stays); Quit Desktop
  * (⌘Q) leaves the local daemons running; Quit Desktop & Stop Local
@@ -21,13 +21,14 @@
  */
 import { appendFileSync, existsSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { BrowserWindow, app, clipboard, dialog, ipcMain, net, protocol, safeStorage, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
 import { BLOB_SCHEME, CH } from "../shared/ipc";
 import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
 import { lanFetch } from "./client/lan-fetch";
+import { redeemPairing } from "./client/pairing";
 import { probeServer } from "./client/probe";
 import { envProfile } from "./config";
 import { DraftStore } from "./drafts";
@@ -312,6 +313,7 @@ app.whenReady().then(async () => {
       notify,
       enroller,
       pairing: { get: () => pairing, clear: () => (pairing = null) },
+      redeemPairing: (server, code) => redeemPairing(server, code, `Axe Desktop (${hostname()})`, fetcher),
     },
     app: appRef,
     openExternal: (url) => shell.openExternal(url),

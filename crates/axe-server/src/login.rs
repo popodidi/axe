@@ -190,3 +190,56 @@ mod tests {
         }
     }
 }
+
+/// Failed pairing-code redeems allowed in [`ATTEMPT_WINDOW`] seconds
+/// (`POST /api/tokens/pairing/redeem`, task 3715).
+pub const PAIR_FAILURES: usize = 10;
+pub const ATTEMPT_WINDOW: i64 = 60;
+
+/// A server-wide limit on failed pairing-code redeems: past
+/// [`PAIR_FAILURES`] in the last [`ATTEMPT_WINDOW`] seconds every redeem is
+/// refused, valid or not, until the oldest failure leaves the window. A
+/// code is 256 random bits, so this only bounds the noise; the redeem
+/// route has no credential to limit by.
+#[derive(Default)]
+pub struct Attempts(Mutex<std::collections::VecDeque<i64>>);
+
+impl Attempts {
+    /// `Err(seconds to wait)` while over the limit at `now`.
+    pub fn check(&self, now: i64) -> Result<(), i64> {
+        let mut q = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        while q.front().is_some_and(|t| *t <= now - ATTEMPT_WINDOW) {
+            q.pop_front();
+        }
+        match q.front() {
+            Some(first) if q.len() >= PAIR_FAILURES => Err((first + ATTEMPT_WINDOW - now).max(1)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Counts a failed redeem at `now`.
+    pub fn failed(&self, now: i64) {
+        let mut q = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        q.push_back(now);
+        while q.len() > PAIR_FAILURES {
+            q.pop_front();
+        }
+    }
+}
+
+#[cfg(test)]
+mod attempts_tests {
+    use super::*;
+
+    #[test]
+    fn failures_past_the_limit_refuse_until_the_window_moves() {
+        let a = Attempts::default();
+        for i in 0..PAIR_FAILURES as i64 {
+            assert_eq!(a.check(100 + i), Ok(()));
+            a.failed(100 + i);
+        }
+        assert_eq!(a.check(110), Err(50));
+        assert_eq!(a.check(159), Err(1));
+        assert_eq!(a.check(160), Ok(()), "the first failure left the window");
+    }
+}

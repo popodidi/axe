@@ -1,6 +1,6 @@
 ---
 title: "Nodes from the portal"
-description: "The portal's Nodes view (the fleet, its alerts, a node's overview, metrics, runtimes and daemon log; Add node, drain, rotate key, reconcile, remove), Settings' cross-node Runtimes matrix and Rules, moving a bot to another node, and node filters on Bots and Tasks."
+description: "The portal's Nodes view (the fleet, its alerts, a node's overview, metrics, runtimes and daemon log; Add node, Connect Axe Desktop, drain, rotate key, reconcile, remove), Settings' cross-node Runtimes matrix and Rules, moving a bot to another node, and node filters on Bots and Tasks."
 ---
 
 Paths in `web/` unless noted. Every action here is a portal write on the
@@ -27,6 +27,13 @@ v4 < min v5 with 1 unresolved run`); **Inspect** opens it.
 with a copy button, to run on the new host within 10 minutes. The host
 makes its own Ed25519 key; no key is shown or copied. A taken name gets a
 `-2` suffix. Then start the node there with `axe node`.
+
+**Connect Axe Desktop** makes the owner's one-time Desktop link
+(`POST /api/tokens/pairing`, the same as `axe token pair`): an
+`axe-desktop://connect?server=<url>&pair=<code>` line with a copy button and
+**Open in Axe Desktop**. Desktop trades the code for its own API key, so no
+key is typed; the link works once and expires in 10 minutes
+([Axe Desktop](desktop.md#5b-a-local-node-on-a-remote-server)).
 
 ## A node
 

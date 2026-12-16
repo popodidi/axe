@@ -199,6 +199,9 @@ struct State {
     tunnel_slots: tunnel_proxy::Slots,
     /// Tunnel access lines queued for one group commit.
     tunnel_log: tunnel_proxy::AccessLog,
+    /// Failed Desktop pairing-code redeems, for the rate limit
+    /// (`access.rs` `tokens_route`).
+    pair_attempts: crate::login::Attempts,
 }
 
 impl State {
@@ -1047,6 +1050,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         upgrade: Mutex::default(),
         watch: Mutex::default(),
         conflicts: Mutex::default(),
+        pair_attempts: crate::login::Attempts::default(),
     });
     {
         let st = Arc::clone(&state);
@@ -1423,6 +1427,8 @@ fn portal_write(req: &Request) -> bool {
                 | ["api", "bots", _, "channels", _, "pair"]
                 | ["api", "setup", "dismissals"]
                 | ["api", "tokens"]
+                // Connect Axe Desktop (task 3715): a pairing code.
+                | ["api", "tokens", "pairing"]
                 | ["api", "docs", "comments"]
                 | [
                     "api",
@@ -1832,14 +1838,22 @@ fn allowed(st: &State, req: &Request) -> bool {
 /// lacks the route's permission (`access.rs`). A session's role, when its
 /// login link named one, narrows what it may do on top of the session
 /// rules.
+/// `POST /api/tokens/pairing`: the owner mints a Desktop pairing code.
+const PAIR_MINT: [&str; 3] = ["api", "tokens", "pairing"];
+/// `POST /api/tokens/pairing/redeem`: no credential, the code is one.
+const PAIR_REDEEM: [&str; 4] = ["api", "tokens", "pairing", "redeem"];
+
 fn gate(st: &State, req: &Request) -> access::Gate {
     let read = req.method == "GET";
     if read && probe_path(st, &req.path) {
         return access::Gate::Ok;
     }
     // A node joining has no credential yet: its join code is one
-    // (`nodes_api.rs`).
-    if req.method == "POST" && req.path == ["api", "nodes", "join"] {
+    // (`nodes_api.rs`). Nor has a Desktop pairing: its code is one
+    // (`access.rs` `tokens_route`).
+    if req.method == "POST"
+        && (req.path == ["api", "nodes", "join"] || req.path == PAIR_REDEEM)
+    {
         return access::Gate::Ok;
     }
     match access::bearer_gate(st, req) {
@@ -2425,10 +2439,13 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         }
     }
     // A login code is never stored: a retried mint just mints another one.
-    let request_id = req
-        .headers
-        .get(REQUEST_ID_HEADER)
-        .filter(|_| !read && req.path != ["api", "login-links"]);
+    // Nor is a pairing code or the key it becomes.
+    let request_id = req.headers.get(REQUEST_ID_HEADER).filter(|_| {
+        !read
+            && req.path != ["api", "login-links"]
+            && req.path != PAIR_MINT
+            && req.path != PAIR_REDEEM
+    });
     let resp = match request_id {
         Some(id) => replayable(st, req, id),
         None if read => read_route(st, req),
@@ -7848,6 +7865,7 @@ mod tests {
             // API keys and sessions (task 3275): the owner's session only,
             // its role checked after (`gate`).
             ("POST", "/api/tokens"),
+            ("POST", "/api/tokens/pairing"),
             ("DELETE", "/api/tokens/7"),
             // Doc comments and Ask a bot from the doc page (task 3489).
             ("POST", "/api/docs/comments"),

@@ -209,6 +209,22 @@ export async function mockFleet(page: Page) {
       key: { fingerprint: "SHA256:ab12cd34" },
     });
   });
+  await page.route("http://axe.test/api/tokens/pairing", async (route) => {
+    const req = route.request();
+    if (req.method() === "OPTIONS") return reply(route, {});
+    writes.push({ method: req.method(), path: "/api/tokens/pairing", body: req.postData() ? req.postDataJSON() : {} });
+    return reply(
+      route,
+      {
+        id: 41,
+        code: "axe_p_TESTCODE",
+        expires_at: new Date(Date.now() + 600e3).toISOString(),
+        server: "http://axe.test",
+        link: "axe-desktop://connect?server=http%3A%2F%2Faxe.test&pair=axe_p_TESTCODE",
+      },
+      201,
+    );
+  });
   await page.route(/^http:\/\/axe\.test\/api\/nodes(\/.*)?(\?.*)?$/, async (route) => {
     const req = route.request();
     const url = new URL(req.url());

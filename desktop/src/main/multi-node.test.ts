@@ -26,11 +26,15 @@ import { UpdateService } from "./updater/update-service";
 const rendererFile = "/app/out/renderer/index.html";
 const APP = { url: `file://${rendererFile}` };
 
-function rig(opts: { prepare?: (p: Profile) => Promise<Profile>; removeFails?: boolean; answer?: StopHow | "cancel" } = {}) {
+type Link = { server: string; host: string; code?: string; pair?: string };
+const LINK: Link = { server: "https://me.axe-os.app", host: "me.axe-os.app", code: "PAIR-1234" };
+
+function rig(opts: { prepare?: (p: Profile) => Promise<Profile>; removeFails?: boolean; answer?: StopHow | "cancel"; link?: Link; redeem?: (server: string, code: string) => Promise<string> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "axe-multinode-"));
   const store = new ProfileStore({ file: join(dir, "profiles.json"), root: join(dir, "profiles"), box: fakeBox() });
   const log: string[] = [];
   let running: string | null = null;
+  let link: Link | null = opts.link ?? LINK;
   const activator = new ProfileActivator({
     store,
     server: { start: async () => "remote", stop: async () => {}, status: async () => "remote", stale: async () => false },
@@ -87,7 +91,8 @@ function rig(opts: { prepare?: (p: Profile) => Promise<Profile>; removeFails?: b
           },
           forget: (p) => void log.push(`forget ${p.id}`),
         },
-        pairing: { get: () => ({ server: "https://me.axe-os.app", host: "me.axe-os.app", code: "PAIR-1234" }), clear: () => log.push("pairing cleared") },
+        pairing: { get: () => link, clear: () => (log.push("pairing cleared"), (link = null)) },
+        redeemPairing: opts.redeem,
       },
       app: { rendererFile },
       openExternal: async () => {},
@@ -126,6 +131,44 @@ describe("enrolling before the node starts", () => {
     expect(await t.call(CH.getPairing)).toEqual({ ok: true, value: { server: "https://me.axe-os.app", host: "me.axe-os.app", code: "PAIR-1234" } });
     await t.call(CH.dismissPairing);
     expect(t.log).toContain("pairing cleared");
+  });
+});
+
+describe("one-step pairing (task 3715)", () => {
+  const pair = `axe_p_${"x".repeat(43)}`;
+
+  it("trades the link's pairing code for a key, stores it, enrolls with it and clears the link", async () => {
+    const redeemed: [string, string][] = [];
+    const t = rig({ link: { server: "https://me.axe-os.app", host: "me.axe-os.app", pair }, redeem: async (s, c) => (redeemed.push([s, c]), "axe_k_PAIRED") });
+    const r = await t.call(CH.connectPairing, { node: true });
+    expect(r).toMatchObject({ ok: true, value: { name: "me.axe-os.app", server: { mode: "remote", url: "https://me.axe-os.app", hasKey: true }, node: { enabled: true } } });
+    expect(redeemed).toEqual([["https://me.axe-os.app", pair]]);
+    const id = (r.value as { id: string }).id;
+    expect(t.store.secret(t.store.get(id)!.server.tokenRef)).toBe("axe_k_PAIRED");
+    // The key is nowhere in what the renderer gets.
+    expect(JSON.stringify(r)).not.toContain("axe_k_PAIRED");
+    expect(t.offered).toEqual([]);
+    expect(t.log).toContain("pairing cleared");
+    await t.activator.whenIdle();
+    expect(t.activator.state.activeId).toBe(id);
+    // Used: a second press has no link.
+    expect(await t.call(CH.connectPairing, { node: true })).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("a refused code creates nothing and keeps the link for the typed key", async () => {
+    const { PairingError } = await import("./client/pairing");
+    const t = rig({ link: { server: "https://me.axe-os.app", host: "me.axe-os.app", pair }, redeem: async () => Promise.reject(new PairingError(400, "This pairing link was already used or has expired")) });
+    expect(await t.call(CH.connectPairing, { node: false })).toEqual({ ok: false, status: 400, error: "This pairing link was already used or has expired" });
+    expect(t.store.views()).toEqual([]);
+    expect(t.log).not.toContain("pairing cleared");
+    expect((await t.call(CH.getPairing)).value).toMatchObject({ pair });
+  });
+
+  it("a join-code link has nothing to trade; payloads are checked", async () => {
+    const t = rig({ redeem: async () => "never" });
+    expect(await t.call(CH.connectPairing, { node: true })).toMatchObject({ ok: false, status: 409 });
+    expect(await t.call(CH.connectPairing, { node: "yes" })).toMatchObject({ ok: false, status: 400 });
+    expect(await t.call(CH.connectPairing, { node: true, server: "https://evil.example.com" })).toMatchObject({ ok: false, status: 400 });
   });
 });
 

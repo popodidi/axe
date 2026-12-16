@@ -1596,9 +1596,10 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
                 }
             }
             let mut list = iam::list(&st.conn(), all, kind, now)?;
-            // Run tokens are the node's, one per live run: listed only by kind.
+            // Run tokens are the node's, one per live run, and one-time
+            // codes are not keys: listed only by kind.
             if kind.is_none() {
-                list.retain(|t| t.kind != iam::RUN && t.kind != iam::LOGIN_LINK);
+                list.retain(|t| ![iam::RUN, iam::LOGIN_LINK, iam::PAIRING].contains(&t.kind.as_str()));
             }
             // The caller's own credential, so a page can mark "this session".
             let current = match &req.auth(st).cred {
@@ -1661,6 +1662,75 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
             let (token, secret) = iam::mint(&st.conn(), &new, &by, now)
                 .map_err(|e| HttpError(400, format!("{e:#}")))?;
             ok(201, &json!({"token": token, "secret": secret}))
+        }
+        // Connect Axe Desktop (task 3715): the owner's 10-minute,
+        // single-use pairing code, as a code and an `axe-desktop://` link.
+        // Only the owner pairs: an operator or a bot holding `iam.admin`
+        // still gets 403.
+        ("POST", ["api", "tokens", "pairing"]) => {
+            let owner = match &req.auth(st).cred {
+                Cred::Open => true,
+                Cred::Token { t, .. } => t.principal == iam::OWNER,
+                Cred::Ops => false,
+                Cred::None => super::session_token(st, req)
+                    .is_none_or(|t| t.principal == iam::OWNER),
+            };
+            if !owner {
+                return Err(HttpError(403, "only the owner mints a pairing code".into()).into());
+            }
+            let by = super::request_by(st, req);
+            let (code, secret) = iam::mint_pairing(&st.conn(), &by, now)?;
+            let server = st.links().portal();
+            let link = server.as_deref().map(|s| {
+                format!(
+                    "axe-desktop://connect?server={}&pair={secret}",
+                    crate::channel::pct_encode(s)
+                )
+            });
+            ok(
+                201,
+                &json!({"id": code.id, "code": secret, "expires_at": code.expires_at,
+                    "server": server, "link": link}),
+            )
+        }
+        // No credential: the code is one (`server::gate`). Every refusal
+        // says the same; failures are rate-limited server-wide.
+        ("POST", ["api", "tokens", "pairing", "redeem"]) => {
+            #[derive(Deserialize)]
+            struct Redeem {
+                code: String,
+                label: Option<String>,
+            }
+            if let Err(retry) = st.pair_attempts.check(now) {
+                let body = json!({"error": "too many pairing attempts: retry later",
+                    "retry_after": retry});
+                return Ok(Some(Response {
+                    status: 429,
+                    body: serde_json::to_vec(&body)?,
+                }));
+            }
+            let b: Redeem = match req.json() {
+                Ok(b) => b,
+                Err(_) => {
+                    st.pair_attempts.failed(now);
+                    return Err(HttpError(400, "a pairing code is needed".into()).into());
+                }
+            };
+            match iam::redeem_pairing(&st.conn(), b.code.trim(), b.label.as_deref(), now)? {
+                Some((token, secret)) => {
+                    axe_core::info!("axe server: pairing code redeemed (key {})", token.id);
+                    ok(201, &json!({"token": token, "secret": secret}))
+                }
+                None => {
+                    st.pair_attempts.failed(now);
+                    let by = iam::By {
+                        token_id: None,
+                        actor: "pairing".into(),
+                    };
+                    iam::record(&st.conn(), &by, "pair_refuse", "token:*", &json!({}), None, now)?;
+                    Err(HttpError(400, "invalid pairing code".into()).into())
+                }
+            }
         }
         ("DELETE", ["api", "tokens", id]) => {
             #[derive(Deserialize, Default)]
