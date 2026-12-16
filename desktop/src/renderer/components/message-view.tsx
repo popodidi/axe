@@ -3,8 +3,11 @@
  * files, voice notes with their transcript, audio, video (never
  * autoplays), bot buttons (locked on the first press: no double submit),
  * reactions, edits and deletes of one's own messages (a tombstone keeps
- * the place), typed ref chips (Portal ↗; `chat:N` switches view) and the
- * thread pill. No quote-reply: replying to a message is Reply in thread,
+ * the place), typed refs (Direction A, `@axe-os/ui` RefChip/RefDock: a ref
+ * the text names is an inline chip with a hover preview; the others dock
+ * under the text, 1-2 as compact cards, more as chips with "+N more"; a
+ * click opens the Portal, a blob by a fresh signed link, `chat:N` switches
+ * view) and the thread pill. No quote-reply: replying to a message is Reply in thread,
  * which a thread's own messages never offer (one layer only).
  *
  * Every message sits in a solid bubble. Hovered or focused, a small bar
@@ -13,8 +16,8 @@
  * Reply in thread and Copy, and an overflow menu for Edit and Delete
  * (Delete asks first).
  */
-import { ActionMenu, AlertDialog, Tooltip, type ActionItem } from "@axe-os/ui";
-import { useState, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { ActionMenu, AlertDialog, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
+import { useMemo, useState, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import {
   attachmentsOf,
   flagsOf,
@@ -25,8 +28,9 @@ import {
   type Chat,
   type ChatMessage,
 } from "../../shared/api-types";
-import { parseRef } from "../../shared/refs";
+import { parseRef, refWords } from "../../shared/refs";
 import { newKey, unwrap, useAxe } from "../api";
+import { useRefs } from "../chat-data";
 import { useHud } from "../hud-store";
 import { Markdown as MarkdownText } from "./markdown";
 import { SealedFormCard } from "./sealed-form-card";
@@ -163,28 +167,57 @@ function Reactions({ chat, m, me, readOnly }: { chat: Chat; m: ChatMessage; me: 
   );
 }
 
-function RefChips({ m, onChat }: { m: ChatMessage; onChat: (id: number) => void }) {
+/** The words a ref's open action shows: in-app for a chat, the signed
+ * file for a blob, the Portal for the rest. */
+const refAction = (v: RefView) => (v.kind === "chat" ? "Switch →" : v.kind === "blob" ? "Open ↗" : "↗");
+const refHint = (v: RefView) => (v.kind === "chat" ? "Click to switch to this chat" : v.kind === "blob" ? "Click to open the file ↗" : "Click to open in Portal ↗");
+
+/** A message's refs as views, and how to open one. */
+function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
   const api = useAxe();
   const refs = refsOf(m);
-  if (!refs.length) return null;
-  return (
-    <div className={styles.refs}>
-      {refs.map((r) => {
-        const p = parseRef(r);
-        return (
-          <button
-            key={r}
-            type="button"
-            className={styles.ref}
-            onClick={() => (p?.kind === "chat" ? onChat(Number(p.id)) : void api.openPortal(r))}
-          >
-            {r}
-            {p?.kind !== "chat" && <span aria-hidden="true"> ↗</span>}
-          </button>
-        );
-      })}
-    </div>
-  );
+  const got = useRefs(refs);
+  const views = new Map<string, RefView>();
+  for (const r of refs) {
+    const e = got.get(r);
+    // A failed request shows the plain ref, clickable, never "loading" forever.
+    views.set(r, e === null ? { ...refView(r, undefined), status: "found" } : refView(r, e));
+  }
+  const open = (ref: string) => {
+    const p = parseRef(ref);
+    if (p?.kind === "chat") onChat(Number(p.id));
+    else void api.openPortal(ref);
+  };
+  return { refs, views, open };
+}
+
+/** Message text without code and link text, where a `kind:id` word stays
+ * text (markdown.tsx): a ref named only there still docks. */
+const proseOf = (text: string) =>
+  text
+    .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/`[^`\n]*`/g, " ")
+    .replace(/\[[^\]\n]*\]\([^)\n]*\)/g, " ");
+
+/** The refs the text names inline (`known`), and the dock of the rest. */
+function useRefParts(m: ChatMessage, text: string, onChat: (id: number) => void) {
+  const { refs, views, open } = useRefViews(m, onChat);
+  const key = JSON.stringify(refs);
+  const known = useMemo(() => new Set<string>(JSON.parse(key)), [key]);
+  const inline = useMemo(() => new Set(refWords(proseOf(text), known).map((w) => w.ref)), [text, known]);
+  return {
+    known,
+    renderRef: (ref: string) => {
+      const v = views.get(ref);
+      return v ? <RefChip view={v} onOpen={open} openHint={refHint} className={styles.inlineRef} /> : ref;
+    },
+    dock: (
+      <div className={styles.refs}>
+        <RefDock views={refs.filter((r) => !inline.has(r)).map((r) => views.get(r)!)} onOpen={open} openHint={refHint} action={refAction} />
+      </div>
+    ),
+    hasDock: refs.some((r) => !inline.has(r)),
+  };
 }
 
 /** 16px stroke icons for the action bar. */
@@ -254,6 +287,7 @@ export function MessageView({ chat, m, me, inThread, readOnly, canThread, enteri
   const [error, setError] = useState("");
   const atts = attachmentsOf(m);
   const voice = atts.find(isVoice);
+  const refs = useRefParts(m, m.text, onChat);
 
   const act = async (p: Promise<unknown>) => {
     setError("");
@@ -305,7 +339,7 @@ export function MessageView({ chat, m, me, inThread, readOnly, canThread, enteri
     const prose = links.reduce((t, l) => t.replace(l, ""), m.text);
     const text = (
       <>
-        {prose.trim() && <MarkdownText text={prose} />}
+        {prose.trim() && <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} />}
         {links.map((l) => (
           <SealedFormCard key={l} card={{ id: "", link: l, purpose: "", expires: "", state: "open" }} readOnly={readOnly} />
         ))}
@@ -356,7 +390,7 @@ export function MessageView({ chat, m, me, inThread, readOnly, canThread, enteri
       <div className={styles.body}>{body}</div>
       {!f.deleted && <Buttons chat={chat} m={m} readOnly={readOnly} />}
       {!f.deleted && <Reactions chat={chat} m={m} me={me} readOnly={readOnly} />}
-      {!f.deleted && <RefChips m={m} onChat={onChat} />}
+      {!f.deleted && refs.hasDock && refs.dock}
       {!inThread && m.thread && m.thread.reply_count >= 0 && (
         <button type="button" className={styles.threadPill} onClick={(e) => onOpenThread(m, e.currentTarget)}>
           ↳ {m.thread.reply_count} {m.thread.reply_count === 1 ? "reply" : "replies"}

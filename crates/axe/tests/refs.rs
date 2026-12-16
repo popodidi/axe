@@ -2,7 +2,7 @@
 //! harvis/docs/decisions/axe-chat-channel.md §8, §13 P6): every primitive's
 //! ref parses from a message and is stored with it, a bot's wake line names
 //! the refs without inlining what they hold, and a real server resolves all
-//! eight kinds in one `GET /api/refs?ids=` (found, not found, invalid,
+//! nine kinds in one `GET /api/refs?ids=` (found, not found, invalid,
 //! deduplicated, a chat per membership). Telegram's link fallback
 //! (`axe tg send --ref`) is in `tests/telegram.rs`.
 mod common;
@@ -61,7 +61,7 @@ fn messages_store_typed_refs_and_wake_lines_name_them() {
     .unwrap();
     let text = format!(
         "look at task:3089 and doc:harvis/docs/decisions/axe-chat-channel.md:452, \
-         blob:{SHA}, service:feed, tunnel:k3x9q2m7pa, goal:7, bot:a and chat:{}. \
+         blob:{SHA}, service:feed, tunnel:k3x9q2m7pa, goal:7, bot:a, routine:25 and chat:{}. \
          Not refs: #12, task 5, a/b.md, card:3.",
         ch.id
     );
@@ -88,6 +88,7 @@ fn messages_store_typed_refs_and_wake_lines_name_them() {
         "tunnel:k3x9q2m7pa".into(),
         "goal:7".into(),
         "bot:a".into(),
+        "routine:25".into(),
         format!("chat:{}", ch.id),
     ];
     assert_eq!(refs_of(&m), all);
@@ -105,7 +106,7 @@ fn messages_store_typed_refs_and_wake_lines_name_them() {
     let line = bot::wake_line(&wakes[0]);
     assert!(
         line.ends_with(&format!(
-            " (refs: {} +1 more)",
+            " (refs: {} +2 more)",
             all[..axe::refs::WAKE_CAP].join(" ")
         )),
         "{line}"
@@ -228,6 +229,15 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
         srv.ok(&["chat", "new", "--with", b]);
     }
     srv.ok(&["task", "add", "--title", "Ship refs", "--owner", "bot:a"]);
+    let f = d.join("routine.json");
+    std::fs::write(
+        &f,
+        json!({"name": "docs-check", "cron": "0 9 * * *", "title": "Check docs",
+            "detail": "d", "owner": "bot:a", "labels": ["docs"]})
+        .to_string(),
+    )
+    .unwrap();
+    srv.ok(&["routine", "add", "--file", f.to_str().unwrap()]);
     let f = d.join("grow.json");
     std::fs::write(
         &f,
@@ -311,13 +321,13 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
 
     let ids = format!(
         "task:1,doc:team/refs.md,blob:{sha},service:feed,tunnel:{t},goal:grow,bot:a,chat:{ca},\
-         task:1,task:%231,task:999,doc:team/none.md,blob:{SHA},service:nope,tunnel:zz9,goal:99,\
-         bot:ghost,chat:999,nonsense,task:abc",
+         routine:1,task:1,task:%231,task:999,doc:team/none.md,blob:{SHA},service:nope,tunnel:zz9,\
+         goal:99,bot:ghost,chat:999,routine:999,nonsense,task:abc",
         t = tunnel.id
     );
     let list = refs(&srv, &ids);
     // task:1 three ways resolves once; every other id once, in order.
-    assert_eq!(list.len(), 18, "{list:#?}");
+    assert_eq!(list.len(), 20, "{list:#?}");
     assert_eq!(list[0]["ref"], "task:1");
     let web = "http://axe.example";
 
@@ -373,6 +383,25 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
     );
     assert!(bv["contexts"].as_u64().unwrap() >= 1, "{bv}");
     assert_eq!(bv["url"], format!("{web}/bots/a"));
+    let rv = by_ref(&list, "routine:1");
+    assert_eq!(
+        (&rv["found"], &rv["name"], &rv["title"], &rv["schedule"]),
+        (
+            &json!(true),
+            &json!("docs-check"),
+            &json!("Check docs"),
+            &json!("0 9 * * *")
+        )
+    );
+    assert_eq!(
+        (&rv["enabled"], &rv["owner"], &rv["labels"]),
+        (&json!(true), &json!("bot:a"), &json!(["docs"]))
+    );
+    assert!(
+        rv["next_at"].as_str().is_some_and(|t| t.ends_with('Z')),
+        "{rv}"
+    );
+    assert_eq!(rv["url"], format!("{web}/routines/1"));
     let cv = by_ref(&list, &format!("chat:{ca}"));
     assert_eq!(cv["members"], json!(["owner", "bot:a"]));
     assert_eq!(cv["chat_kind"], "direct");
@@ -386,6 +415,7 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
         "goal:99",
         "bot:ghost",
         "chat:999",
+        "routine:999",
     ] {
         let v = by_ref(&list, missing);
         assert_eq!(v["found"], false, "{v}");

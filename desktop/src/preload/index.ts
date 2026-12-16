@@ -40,6 +40,7 @@ const api: AxeApi = {
   uploadBlob: (f) => ipcRenderer.invoke(CH.uploadBlob, f),
   getDraft: (chatId) => ipcRenderer.invoke(CH.getDraft, chatId),
   setDraft: (chatId, text) => ipcRenderer.send(CH.setDraft, chatId, text),
+  resolveRefs: (refs) => ipcRenderer.invoke(CH.resolveRefs, refs),
   transcribe: (a) => ipcRenderer.invoke(CH.transcribe, a),
   openPortal: (ref) => ipcRenderer.invoke(CH.openPortal, ref),
   openExternal: (url) => ipcRenderer.invoke(CH.openExternal, url),

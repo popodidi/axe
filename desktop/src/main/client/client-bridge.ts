@@ -19,6 +19,7 @@
 import {
   botsFrom,
   nodesFrom,
+  resolvedFrom,
   runtimesFrom,
   webLoginFrom,
   type Attachment,
@@ -31,6 +32,7 @@ import {
   type FormSubmitted,
   type NewBot,
   type NodeSummary,
+  type ResolvedRef,
   type RuntimesView,
   type ServerVersion,
   type WebLogin,
@@ -536,6 +538,14 @@ export class ClientBridge {
     if (!res.ok) return fail(res.status, typeof v.error === "string" ? v.error : `HTTP ${res.status}`);
     if (typeof v.sha256 !== "string") return fail(502, "the server sent no blob id");
     return { ok: true, value: { sha256: v.sha256, name: f.name, mime: f.mime, size: typeof v.size === "number" ? v.size : f.bytes.byteLength } };
+  }
+
+  /** Typed refs resolved in one batch (`GET /api/refs?ids=`), their links
+   * dropped: what chips and cards show. */
+  async resolveRefs(refs: string[]): Promise<Result<ResolvedRef[]>> {
+    const ids = refs.map(encodeURIComponent).join(",");
+    const r = await this.request<unknown>("GET", `/api/refs?ids=${ids}`);
+    return r.ok ? { ok: true, value: resolvedFrom(r.value) } : r;
   }
 
   /** A signed link path to a blob (`/b/<sha>?exp=..&sig=..`, valid

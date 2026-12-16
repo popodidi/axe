@@ -43,6 +43,7 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
     getForm: vi.fn(async () => ok),
     createBot: vi.fn(async () => ok),
     blobLink: vi.fn(async (sha: string) => ({ ok: true, value: `/b/${sha}?exp=9&sig=ab` })),
+    resolveRefs: vi.fn(async (refs: string[]) => ({ ok: true, value: refs.map((ref) => ({ ref, found: false })) })),
   } as unknown as ClientBridge;
   const opened: string[] = [];
   const drafts = new DraftStore(join(mkdtempSync(join(tmpdir(), "axe-ipc-")), "drafts.json"));
@@ -184,6 +185,20 @@ describe("IPC boundary", () => {
     expect(opened).toEqual(["http://axe.hlab/tasks/42", "http://axe.hlab/d/harvis/docs/a.md", "http://axe.hlab/bots/cos"]);
     // A LAN server's own Portal over http opens; another http host does not.
     expect(await call(CH.openExternal, APP, "http://other.hlab/")).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("resolves refs only as a list of 1 to 100 strings", async () => {
+    const { call, bridge } = setup("http://axe.hlab");
+    expect(await call(CH.resolveRefs, APP, ["task:1", "routine:2"])).toEqual({ ok: true, value: [{ ref: "task:1", found: false }, { ref: "routine:2", found: false }] });
+    for (const bad of [[], "task:1", [1], Array.from({ length: 101 }, (_, i) => `task:${i + 1}`), ["x".repeat(301)]])
+      expect(await call(CH.resolveRefs, APP, bad)).toMatchObject({ ok: false, status: 400 });
+    expect(bridge.resolveRefs).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a routine ref on its Portal page", async () => {
+    const { call, opened } = setup("http://axe.hlab");
+    await call(CH.openPortal, APP, "routine:9");
+    expect(opened).toEqual(["http://axe.hlab/routines/9"]);
   });
 
   it("opens a blob ref through a server-signed link, never a bare /b/<sha>", async () => {

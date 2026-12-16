@@ -131,9 +131,9 @@ channel when the bot has it; every run learns to ask another bot with
 
 A message's `refs` are typed references to axe primitives: `task:N`,
 `doc:PATH`, `blob:SHA`, `service:NAME`, `tunnel:ID`, `goal:N` (or its name),
-`bot:NAME` and `chat:ID`. They come from `--ref` (checked; a bad one is
-refused) and from the text: `kind:id` words and portal or blob links
-(`/tasks/N`, `/d/PATH`, `/b/SHA`, ...). A bare `#N` or path is not a ref.
+`bot:NAME`, `chat:ID` and `routine:N`. They come from `--ref` (checked; a bad
+one is refused) and from the text: `kind:id` words and portal or blob links
+(`/tasks/N`, `/routines/N`, `/d/PATH`, `/b/SHA`, ...). A bare `#N` or path is not a ref.
 Each is stored once as `{"kind": "task", "id": "3089"}`, at most 32 per
 message; an edit reads the text's refs again. A bot's wake line lists them,
 `(refs: task:3089 doc:a/b.md)`, without inlining what they hold.
@@ -146,8 +146,17 @@ call for preview cards: per distinct ref, `found`, its portal `url` and its
 kind's fields (a task's `title`, `state`, `owner`; a doc's `title`,
 `description`; a blob's `name`, `size`; a service's `state`; a tunnel's
 `address`, `expires_at`; a goal's `objective`; a bot's `state`,
-`active_contexts`; a chat's `title`, `members`), or `found: false` with an
-`error`. A chat resolves only for its members and the owner.
+`active_contexts`; a chat's `title`, `members`; a routine's `name`,
+`title`, `schedule` (its cron), `enabled`, `owner` and `next_at`), or
+`found: false` with an `error`. A chat resolves only for its members and the
+owner.
+
+Axe Desktop shows them with the shared `@axe-os/ui` ref components
+(`packages/ui/src/components/ref-chip.tsx`): a ref the text names is an
+inline chip (state dot, id, title), the others sit under the text as one or
+two compact cards or, past two, as chips (the first four, then **+N more**);
+hovering a chip for 400 ms shows its preview card
+([Desktop](desktop.md)).
 
 ## API
 

@@ -176,6 +176,22 @@ export function refsOf(m: Pick<ChatMessage, "refs">): string[] {
   return out;
 }
 
+/** One `GET /api/refs?ids=` entry (crates/axe-core/src/refs.rs `resolve`):
+ * `ref`, `found`, and its kind's fields. Main drops the server's `url`: a
+ * ref opens through `openPortal` (a blob only by a fresh signed link). */
+export type ResolvedRef = { ref: string; kind?: string; id?: string; found: boolean; error?: string; [field: string]: unknown };
+
+/** Refs one `resolveRefs` call takes at most (the server's RESOLVE_CAP). */
+export const RESOLVE_CAP = 100;
+
+/** Well-formed `/api/refs` entries, without their links. */
+export function resolvedFrom(v: unknown): ResolvedRef[] {
+  const list = isObject(v) && Array.isArray(v.refs) ? v.refs : [];
+  return list
+    .filter((r): r is Record<string, unknown> => isObject(r) && typeof r.ref === "string" && typeof r.found === "boolean")
+    .map(({ url: _url, ...r }) => r as ResolvedRef);
+}
+
 export const OWNER = "owner";
 
 /** A bot-to-bot chat: a `direct` chat the owner reads but is not in. */

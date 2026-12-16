@@ -6,6 +6,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { afterEach } from "vitest";
 import { App } from "../renderer/app";
 import { createHud } from "../renderer/hud-store";
 import { FakeMic, type MockApi } from "./mock-api";
@@ -15,6 +16,15 @@ HTMLCanvasElement.prototype.getContext = (() => null) as typeof HTMLCanvasElemen
 
 export const SEED = 20261215;
 export const COMMAND = "npm -w axe-desktop test";
+
+// Unmount the last App of each test and let its pending query
+// notifications (TanStack's setTimeout batches) run while the document
+// still exists: one firing after jsdom's teardown is an unhandled
+// "window is not defined" that fails the run with every test green.
+afterEach(async () => {
+  cleanup();
+  await act(() => new Promise((r) => setTimeout(r, 0)));
+});
 
 export function mountApp(api: MockApi, mic: FakeMic = new FakeMic()) {
   cleanup();

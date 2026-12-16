@@ -8,7 +8,7 @@
  * test can "restart" the app on the same disk.
  */
 import type { Field } from "@axe/sealed-form";
-import type { Attachment, BotSummary, Chat, ChatMessage, ChatPage, ChatQuery, FormState, FormSubmitted, Member, NewBot, NodeSummary, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
+import type { Attachment, BotSummary, Chat, ChatMessage, ChatPage, ChatQuery, FormState, FormSubmitted, Member, NewBot, NodeSummary, ResolvedRef, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
 import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
@@ -170,6 +170,7 @@ export class MockApi implements AxeApi {
     this.bots = [botOf("cos"), botOf("ops")];
     this.chats = [chatOf(1, ["owner", "bot:cos"]), chatOf(2, ["owner", "bot:ops"]), chatOf(3, ["bot:cos", "bot:ops"])];
     for (const c of this.chats) this.messages.set(c.id, []);
+    this.refs.set("task:42", { ref: "task:42", kind: "task", id: "42", found: true, title: "Ship the chat refs", state: "in_progress", owner: "bot:cos", labels: ["desktop"] });
     this.say(1, "bot:cos", "Hello, I am **cos**. See task:42.", { refs: ["task:42"], buttons: [["Approve", "approve:42"], ["Later", "later:42"]] });
     this.say(3, "bot:cos", "ops, can you check the deploy?");
     this.say(3, "bot:ops", "On it.");
@@ -552,6 +553,14 @@ export class MockApi implements AxeApi {
     this.calls.push({ method: "setDraft", args: [chatId, text] });
     if (text) this.disk.set(this.draftKey(chatId), text);
     else this.disk.delete(this.draftKey(chatId));
+  }
+  /** What `GET /api/refs` answers per ref; others are not found. */
+  refs = new Map<string, ResolvedRef>();
+  resolveRefs(refs: string[]) {
+    return this.reply("resolveRefs", [refs], () => ({
+      ok: true as const,
+      value: [...new Set(refs)].map((r) => this.refs.get(r) ?? { ref: r, found: false, error: `${r} not found` }),
+    }));
   }
   openPortal(ref?: string) {
     return this.reply("openPortal", [ref], () => ({ ok: true as const, value: null }));

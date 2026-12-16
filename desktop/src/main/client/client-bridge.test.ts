@@ -80,6 +80,32 @@ describe("ClientBridge.blobLink", () => {
   });
 });
 
+describe("ClientBridge.resolveRefs", () => {
+  it("reads GET /api/refs in one batch and drops the server's links", async () => {
+    const { b, seen } = recorder(() =>
+      Response.json({
+        refs: [
+          { ref: "task:1", kind: "task", id: "1", found: true, title: "T", url: "https://axe.example.com/tasks/1" },
+          { ref: "doc:a b.md", found: false, error: "not found" },
+          { nope: 1 },
+        ],
+      }),
+    );
+    expect(await b.resolveRefs(["task:1", "doc:a b.md"])).toEqual({
+      ok: true,
+      value: [
+        { ref: "task:1", kind: "task", id: "1", found: true, title: "T" },
+        { ref: "doc:a b.md", found: false, error: "not found" },
+      ],
+    });
+    expect(seen).toEqual([{ method: "GET", path: "/api/refs?ids=task%3A1,doc%3Aa%20b.md", body: undefined }]);
+  });
+
+  it("keeps a refusal", async () => {
+    expect(await recorder(() => Response.json({ error: "no ids" }, { status: 400 })).b.resolveRefs(["x"])).toEqual({ ok: false, status: 400, error: "no ids" });
+  });
+});
+
 describe("ClientBridge onboarding calls", () => {
   it("reads nodes, dropping removed and malformed ones", async () => {
     const { b, seen } = recorder(() =>

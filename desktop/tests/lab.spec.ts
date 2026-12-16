@@ -696,6 +696,104 @@ for (const scheme of ["dark", "light"] as const) {
 }
 
 /**
+ * Typed refs (task 3704, Direction A) in a real browser, Dark and Light: a
+ * ref the text names is an inline chip, one docked ref is a compact card,
+ * five dock as chips, seven as four and "+3 more"; a 400ms hover opens the
+ * preview card. Nothing scrolls sideways. The screenshots are the gallery.
+ */
+type RefLab = {
+  lab: {
+    api: {
+      refs: Map<string, unknown>;
+      say(chat: number, sender: string, text: string, opts?: { refs?: string[] }): unknown;
+    };
+  };
+};
+const LAB_SHA = "914d6d909879d783c64a9530837ab8555fd1baf576115308c84ed116b17db907";
+const LAB_REFS = [
+  { ref: "task:3674", kind: "task", id: "3674", found: true, title: "Remove focus ring everywhere", state: "in_progress", owner: "bot:cos", labels: ["ui", "desktop"] },
+  { ref: "task:3675", kind: "task", id: "3675", found: true, title: "Chat primitive components: visual design proposal", state: "escalated", owner: "bot:cos", labels: ["desktop", "writing"] },
+  { ref: "routine:14", kind: "routine", id: "14", found: true, name: "oss-pr-intake", title: "OSS PR hourly intake", schedule: "0 * * * *", enabled: true, archived: false, owner: "bot:cos", labels: ["oss"], next_at: null },
+  { ref: `blob:${LAB_SHA}`, kind: "blob", id: LAB_SHA, found: true, name: "62-image.png", size: 18_841, content_type: "image/png" },
+  { ref: "doc:team/decisions/chat-primitive-components.md", kind: "doc", id: "team/decisions/chat-primitive-components.md", found: true, title: "Chat Primitive Components", description: "Visual component design for every axe primitive in chat", version: "4c1e0a9", size: 14_300 },
+  { ref: "bot:ops", kind: "bot", id: "ops", found: true, state: "active", archived: false, live_runs: 2, contexts: 4, active_contexts: ["a", "b"] },
+  { ref: "goal:desktop-v1", kind: "goal", id: "desktop-v1", found: true, goal_id: 3, name: "desktop-v1", state: "active", objective: "Ship Quiet chat and settings UX", deadline: "2026-12-20T00:00:00Z" },
+];
+
+for (const scheme of ["dark", "light"] as const) {
+  test(`chat refs: inline chips, cards, dock overflow, hover preview (${scheme})`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/");
+    if (scheme === "light") await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await expect(page.locator('[data-pane="primary"] textarea[data-composer="primary"]')).toBeVisible();
+    await page.keyboard.press(`${mod}+Shift+F`);
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-mode", "expanded");
+    const shot = (name: string) => page.screenshot({ path: info.outputPath(`${scheme}-refs-${name}.png`) });
+    const say = (text: string, refs: string[]) =>
+      page.evaluate(
+        ({ text, refs, all }) => {
+          const { api } = (window as unknown as RefLab).lab;
+          for (const r of all) api.refs.set(r.ref, r);
+          api.say(1, "bot:cos", text, { refs });
+        },
+        { text, refs, all: LAB_REFS },
+      );
+    const msg = (text: string) => page.locator("article").filter({ hasText: text });
+
+    // 1 ref: named inline as a chip, a second ref (the doc) docked as a card.
+    await say("Queued task:3674 across Desktop and portal, and drafted the component proposal for visual review:", ["task:3674", LAB_REFS[4]!.ref]);
+    const one = msg("Queued");
+    await expect(one.getByRole("button", { name: "task:3674 Remove focus ring everywhere" })).toBeVisible();
+    await expect(one.getByRole("group", { name: "References" }).getByRole("button", { name: /^doc:team\/decisions/ })).toBeVisible();
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(300);
+    await shot("1-one-ref");
+
+    // 5 refs: five chips, no overflow toggle.
+    const five = LAB_REFS.slice(1, 6).map((r) => r.ref);
+    await say("Status: five open items.", five);
+    const dock5 = msg("Status: five").getByRole("group", { name: "References" });
+    await expect(dock5.locator("button[data-kind]")).toHaveCount(5);
+    await expect(dock5.locator("button[data-status=found]")).toHaveCount(5);
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(300);
+    await shot("2-five-refs");
+
+    // Hover preview on a chip after 400ms.
+    await dock5.getByRole("button", { name: /^task:3675 / }).hover();
+    const preview = page.getByRole("dialog", { name: "Preview of task:3675" });
+    await expect(preview).toBeVisible();
+    await expect(preview).toContainText("Chat primitive components: visual design proposal");
+    await expect(preview).toContainText("Click to open in Portal ↗");
+    await page.waitForTimeout(300);
+    await shot("3-hover-preview");
+    await page.keyboard.press("Escape");
+    await expect(preview).toBeHidden();
+
+    // 7 refs: four chips and "+3 more", which expands in place.
+    await page.mouse.move(5, 5);
+    await say("Weekly digest: every ref this week.", LAB_REFS.map((r) => r.ref));
+    const dock7 = msg("Weekly digest").getByRole("group", { name: "References" });
+    await expect(dock7.locator("button[data-kind]")).toHaveCount(4);
+    const log = page.locator('[data-pane="primary"] [role="log"]');
+    const toEnd = () => log.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+    await page.waitForTimeout(300);
+    await toEnd();
+    await page.waitForTimeout(300);
+    await shot("4-overflow");
+    await dock7.getByRole("button", { name: "+3 more" }).click();
+    await expect(dock7.locator("button[data-kind]")).toHaveCount(7);
+    await page.mouse.move(5, 5);
+    await toEnd();
+    await page.waitForTimeout(300);
+    await shot("5-overflow-expanded");
+
+    // Nothing scrolls sideways.
+    expect(await log.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  });
+}
+
+/**
  * Voice input in Dark and Light (task 3671): idle (microphone and its
  * options), the options menu, recording (red dot, the field's red edge, a
  * moving meter, the time, Cancel and Done), transcribing, and the

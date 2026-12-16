@@ -9,7 +9,7 @@
 //!
 //! | Ref | Id |
 //! |---|---|
-//! | `task:N`, `chat:N` | a positive number (`task:#N` too) |
+//! | `task:N`, `chat:N`, `routine:N` | a positive number (`task:#N` too) |
 //! | `goal:N` | a goal id, or its name |
 //! | `doc:PATH` | a doc or folder path (`#anchor` and `:line` dropped) |
 //! | `blob:SHA` | 64 hex digits (lower case) |
@@ -18,7 +18,7 @@
 //!
 //! Text is read for refs ([`cited`]) only where they are typed: `kind:id`
 //! words and the portal and blob links that name one (`/tasks/N`,
-//! `/goals/NAME`, `/bots/NAME`, `/services/NAME`, `/tunnels/ID`, `/d/PATH`,
+//! `/routines/N`, `/goals/NAME`, `/bots/NAME`, `/services/NAME`, `/tunnels/ID`, `/d/PATH`,
 //! `/doc?path=PATH`, `/b/SHA`). Unlike a task's board marks
 //! ([`crate::task_refs::cited`]) a bare `#N`, `task N` or path-like word
 //! is not a ref: in a chat `#N` is a message.
@@ -33,8 +33,8 @@ use crate::hosts::Links;
 use crate::task_refs::{decode, number, until, words};
 
 /// The kinds a ref may have.
-pub const KINDS: [&str; 8] = [
-    "task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat",
+pub const KINDS: [&str; 9] = [
+    "task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat", "routine",
 ];
 /// Refs one message stores at most: explicit ones past it are refused,
 /// ones read from the text dropped.
@@ -94,7 +94,9 @@ pub fn parse(s: &str) -> Result<Ref> {
     let kind = kind.to_ascii_lowercase();
     let bad = |why: String| anyhow!("ref {s:?}: {why}");
     let id = match kind.as_str() {
-        "task" | "chat" => positive(id).ok_or_else(|| bad("want a positive number".into()))?,
+        "task" | "chat" | "routine" => {
+            positive(id).ok_or_else(|| bad("want a positive number".into()))?
+        }
         "goal" => goal_id(id).ok_or_else(|| bad("want a goal id or name".into()))?,
         "doc" => doc_id(id).map_err(|e| bad(format!("{e}")))?,
         "blob" => {
@@ -137,6 +139,8 @@ fn from_link(w: &str) -> Option<Ref> {
     let seg = |rest: &str| decode(until(rest, &['/', '?', '#']));
     let (kind, id) = if let Some((_, rest)) = w.split_once("/tasks/") {
         ("task", number(rest)?.to_string())
+    } else if let Some((_, rest)) = w.split_once("/routines/") {
+        ("routine", number(rest)?.to_string())
     } else if let Some((_, rest)) = w.split_once("/goals/") {
         ("goal", seg(rest))
     } else if let Some((_, rest)) = w.split_once("/bots/") {
@@ -239,7 +243,7 @@ fn goal_name(conn: &Connection, id: &str) -> Option<String> {
 }
 
 /// The link a ref has, built by [`Links`] (none without `[server]
-/// domain`): the portal page of a task, doc, goal, bot or service, a
+/// domain`): the portal page of a task, routine, doc, goal, bot or service, a
 /// tunnel's address, a blob link signed for [`crate::blob::MAX_LINK_SECS`]
 /// when `blobs` is given. A chat has no page yet.
 pub fn link(
@@ -252,6 +256,7 @@ pub fn link(
     let enc = crate::channel::pct_encode;
     match r.kind.as_str() {
         "task" => links.page(&format!("/tasks/{}", r.id)),
+        "routine" => links.page(&format!("/routines/{}", r.id)),
         "doc" => links.doc(&r.id),
         "goal" => links.page(&format!("/goals/{}", enc(&goal_name(conn, &r.id)?))),
         "bot" => links.page(&format!("/bots/{}", enc(&r.id))),
@@ -322,6 +327,18 @@ fn meta(src: &Sources, r: &Ref) -> Result<Value> {
         "task" => {
             let t = crate::db::get_task(conn, r.id.parse()?)?;
             json!({"title": t.title, "state": t.state, "owner": t.owner, "labels": t.labels})
+        }
+        "routine" => {
+            let rt = crate::routine::get(conn, r.id.parse()?)?;
+            let next_at = (rt.enabled && !rt.archived)
+                .then(|| chrono::DateTime::from_timestamp(rt.next_at, 0))
+                .flatten()
+                .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+            json!({"name": rt.template.name, "title": rt.template.title,
+                "schedule": rt.template.cron, "timezone": rt.template.timezone,
+                "enabled": rt.enabled, "archived": rt.archived,
+                "owner": crate::routine::owner(conn, &rt).ok(), "labels": rt.template.labels,
+                "next_at": next_at, "latest_task": rt.latest_task})
         }
         "doc" => {
             let docs = src.docs.ok_or_else(|| anyhow!("no doc store"))?;
@@ -485,6 +502,7 @@ mod tests {
             ("task:3089", "task:3089"),
             ("Task:#12", "task:12"),
             ("chat:7", "chat:7"),
+            ("routine:#25", "routine:25"),
             ("goal:4", "goal:4"),
             ("goal:grow", "goal:grow"),
             ("doc:harvis/docs/x.md:12-20", "doc:harvis/docs/x.md"),
@@ -504,6 +522,7 @@ mod tests {
             "task:0",
             "task:x",
             "chat:-1",
+            "routine:docs",
             "doc:",
             "doc:a/../b",
             "blob:abc",
@@ -522,8 +541,8 @@ mod tests {
     fn text_cites_typed_refs_and_links_only() {
         let text = format!(
             "see task:3089, doc:harvis/docs/x.md:12 and (bot:axe-os). Re #12, task 7, a/b.md; \
-             goal:grow service:feed tunnel:k3x9 chat:3 blob:{SHA} again task:3089 \
-             http://axe.hlab/tasks/41 http://axe.hlab/d/a/b.md http://axe.hlab/goals/ship \
+             goal:grow service:feed tunnel:k3x9 chat:3 blob:{SHA} again task:3089 routine:25 \
+             http://axe.hlab/tasks/41 http://axe.hlab/routines/9?q=x http://axe.hlab/d/a/b.md http://axe.hlab/goals/ship \
              http://axe.hlab/bots/tn-cos http://axe.hlab/services/trader http://axe.hlab/tunnels/q1 \
              https://b.axe.hlab/b/{}/r.pdf?exp=1&sig=2 http://x/doc?path=c%2Fd.md card:4 https://x.io/y",
             "b".repeat(64)
@@ -539,7 +558,9 @@ mod tests {
                 "tunnel:k3x9",
                 "chat:3",
                 &format!("blob:{SHA}"),
+                "routine:25",
                 "task:41",
+                "routine:9",
                 "doc:a/b.md",
                 "goal:ship",
                 "bot:tn-cos",
