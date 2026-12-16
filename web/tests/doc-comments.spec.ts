@@ -650,18 +650,16 @@ for (const [width, height] of [
   });
 }
 
-// A focused comment box's ring is never clipped (owner msg #9828): the ring
-// (outline offset + width) sits inside every clipping ancestor (a scroller
-// or a clip-path, e.g. the metadata rail) and the viewport. The empty text
-// names the chosen filter.
-async function ringClip(box: ReturnType<Page["locator"]>) {
+// A focused comment box draws no focus ring (owner msg #118, task 3674) and
+// its edge is never clipped (owner msg #9828): the box sits inside every
+// clipping ancestor (a scroller or a clip-path, e.g. the metadata rail) and
+// the viewport. The empty text names the chosen filter.
+async function edgeClip(box: ReturnType<Page["locator"]>) {
   return box.evaluate((el) => {
     const s = getComputedStyle(el);
-    const ring = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth);
-    const r = el.getBoundingClientRect();
-    const out = { left: r.left - ring, right: r.right + ring, top: r.top - ring, bottom: r.bottom + ring };
+    const out = el.getBoundingClientRect();
     const bad: string[] = [];
-    if (s.outlineStyle === "none" || !(ring > 0)) bad.push(`no ring (${s.outline})`);
+    if (s.outlineStyle !== "none") bad.push(`ring (${s.outline})`);
     const check = (name: string, c: { left: number; right: number; top: number; bottom: number }) => {
       for (const side of ["left", "top"] as const)
         if (out[side] < c[side] - 0.5) bad.push(`${name} ${side} ${out[side]} < ${c[side]}`);
@@ -699,7 +697,7 @@ for (const [width, height] of [
   [1024, 900],
   [390, 844],
 ]) {
-  test(`the focused comment box shows its whole ring; the empty text names the filter (${width}px)`, async ({
+  test(`the focused comment box shows its whole edge and no ring; the empty text names the filter (${width}px)`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height });
@@ -719,7 +717,7 @@ for (const [width, height] of [
     const box = pane.getByRole("textbox", { name: "Comment on this doc" });
     await box.focus();
     await expect(box).toBeFocused();
-    expect(await ringClip(box)).toEqual([]);
+    expect(await edgeClip(box)).toEqual([]);
     // A reply box in a thread, with the doc scrolled (the rail is sticky).
     await box.fill("Add a diagram.");
     await pane.getByRole("button", { name: "Comment", exact: true }).click();
@@ -727,19 +725,19 @@ for (const [width, height] of [
     await pane.locator("[data-comment='1']").getByRole("button", { name: "Reply" }).click();
     const reply = pane.getByRole("textbox", { name: "Reply" });
     await expect(reply).toBeFocused();
-    expect(await ringClip(reply)).toEqual([]);
+    expect(await edgeClip(reply)).toEqual([]);
     await reply.press("Escape");
     // Every other focusable control in the pane (tabs, buttons), focused
-    // from the keyboard so each shows its ring.
+    // from the keyboard (:focus-visible), still without a ring.
     await page.keyboard.press("Shift");
-    let rings = 0;
+    let stops = 0;
     for (const el of await pane.locator("button:visible, [role=tab]:visible").all()) {
       await el.focus();
       if (!(await el.evaluate((e) => e.matches(":focus-visible")))) continue;
-      rings++;
-      expect(await ringClip(el), await el.evaluate((e) => e.outerHTML.slice(0, 80))).toEqual([]);
+      stops++;
+      expect(await edgeClip(el), await el.evaluate((e) => e.outerHTML.slice(0, 80))).toEqual([]);
     }
-    expect(rings).toBeGreaterThan(3);
+    expect(stops).toBeGreaterThan(3);
   });
 }
 

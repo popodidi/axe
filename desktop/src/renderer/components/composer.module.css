@@ -16,8 +16,6 @@
 }
 .row:focus-within {
   border: var(--border-control);
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
 }
 .input {
   flex: 1;
@@ -25,15 +23,11 @@
   max-height: var(--composer-max-height);
   padding: var(--space-4px);
   border: 0;
-  outline: 0;
   background: transparent;
   color: var(--text-primary);
   font: inherit;
   line-height: var(--lh-body);
   resize: none;
-}
-.input:focus-visible {
-  outline: 0;
 }
 .input::placeholder {
   color: var(--text-tertiary);

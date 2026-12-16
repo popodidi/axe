@@ -14,7 +14,6 @@
   white-space: nowrap;
   color: var(--text-primary);
   cursor: default;
-  outline: 0;
 }
 
 /* Keyboard and pointer highlight are one state inside a menu. */

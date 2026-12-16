@@ -298,13 +298,4 @@
     padding-top: var(--doc-bar-clear);
     clip-path: inset(var(--doc-bar-clear) 0 0);
   }
-  /* The metadata rail scrolls, so it clips at its edges: a gutter the
-     width of a focus ring (offset + its 2px outline) keeps a focused box's
-     ring inside it. */
-  .meta {
-    --doc-rail-ring: calc(var(--focus-offset) + var(--space-quarter));
-
-    padding-inline: var(--doc-rail-ring);
-    padding-bottom: var(--doc-rail-ring);
-  }
 }

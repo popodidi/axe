@@ -1,6 +1,6 @@
-/* Inputs: stable neutral inset with a 3:1 control edge and clear focus.
-   Inputs and wells take the input radius; the global :focus-visible ring
-   follows it. One-line text and placeholders sit on the vertical center:
+/* Inputs: stable neutral inset with a 3:1 control edge; focus draws no
+   ring (brand-tokens.css), the caret marks it. Inputs and wells take the
+   input radius. One-line text and placeholders sit on the vertical center:
    equal block padding around a fixed line box, at least a control tall. */
 .field {
   font-family: var(--font-body);
@@ -31,9 +31,8 @@
 }
 
 /* InputBox: a rounded composite input (a bare input or textarea plus icons
-   or buttons). The box draws the one focus boundary, at its outer edge
-   (:focus-within); the bare field inside never draws its own rectangular
-   ring inside the rounded box. */
+   or buttons). The bare field inside is borderless; the box draws the one
+   rounded edge. */
 .box {
   display: flex;
   align-items: center;
@@ -46,11 +45,6 @@
   background: var(--card-bg);
   border: var(--border-control);
   border-radius: var(--radius-md);
-}
-
-.box:focus-within {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
 }
 
 .box > input,
@@ -66,7 +60,6 @@
   background: transparent;
   border: 0;
   border-radius: 0;
-  outline: none;
   box-shadow: none;
   resize: none;
 }
