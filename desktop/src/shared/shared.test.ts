@@ -46,7 +46,8 @@ describe("wire helpers", () => {
     expect(portalPath("task:42")).toBe("/tasks/42");
     expect(portalPath("task:#42")).toBe("/tasks/42");
     expect(portalPath("doc:harvis/docs/x.md")).toBe("/d/harvis/docs/x.md");
-    expect(portalPath(`blob:${"a".repeat(64)}`)).toBe(`/b/${"a".repeat(64)}`);
+    // A blob has no unsigned page: Main signs a link for it.
+    expect(portalPath(`blob:${"a".repeat(64)}`)).toBeNull();
     expect(portalPath("chat:3")).toBeNull();
     expect(portalPath("task:abc")).toBeNull();
     expect(portalPath("javascript:alert(1)")).toBeNull();
