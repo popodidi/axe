@@ -11,14 +11,10 @@ import { describe, expect, it } from "vitest";
 import type { UpdateRelease } from "../shared/updates";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
+import { openSettings } from "../test/settings";
 
 const BETA: UpdateRelease = { version: "0.13.0", channel: "beta", page: "https://github.com/popodidi/axe/releases/tag/v0.13.0", schema: 53 };
 
-async function openSettings(user: ReturnType<typeof mountApp>["user"]) {
-  await user.click(screen.getByRole("button", { name: /^Profile: / }));
-  await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
-  return screen.findByRole("dialog", { name: "Settings" });
-}
 
 describe("update banner", () => {
   it("unsigned: shows the newer release and opens its DMG through Main", async () => {
@@ -67,7 +63,7 @@ describe("Settings → Updates", () => {
     const api = new MockApi();
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const dialog = await openSettings(user);
+    const dialog = await openSettings(user, "Updates");
     expect(within(dialog).getByTestId("update-status").textContent).toBe("Up to date (v0.12.0)");
     await user.click(within(dialog).getByRole("radio", { name: "Edge" }));
     expect(api.profiles.app.updateChannel).toBe("edge");
@@ -86,7 +82,7 @@ describe("Settings → Updates", () => {
     api.setUpdates({ channel: "edge", channelFrom: "env", phase: "held", release: BETA, held: { local: 55, remote: 53 } });
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const dialog = await openSettings(user);
+    const dialog = await openSettings(user, "Updates");
     expect((within(dialog).getByRole("radio", { name: "Edge" }) as HTMLInputElement).checked).toBe(true);
     expect((within(dialog).getByRole("radio", { name: "Beta" }) as HTMLInputElement).disabled).toBe(true);
     expect(within(dialog).getByText("Set by AXE_DESKTOP_CHANNEL for this launch")).toBeTruthy();
@@ -99,7 +95,7 @@ describe("Settings → Updates", () => {
     api.setUpdates({ mode: "off", phase: "idle" });
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const dialog = await openSettings(user);
+    const dialog = await openSettings(user, "Updates");
     expect(within(dialog).getByTestId("update-status").textContent).toBe("Updates are checked in the installed app");
     expect((within(dialog).getByRole("button", { name: "Check Now" }) as HTMLButtonElement).disabled).toBe(true);
   });

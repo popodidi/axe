@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { CAP } from "../shared/protocol";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp, settle } from "../test/render";
+import { goTo, inspect, openSettings, rail } from "../test/settings";
 
 const KEY = "axe_live_SECRET_typed_in_renderer";
 
@@ -136,36 +137,35 @@ describe("Profile Switcher", () => {
   });
 });
 
-async function openSettings(user: ReturnType<typeof mountApp>["user"]) {
-  await user.click(screen.getByRole("button", { name: /^Profile: / }));
-  await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
-  return screen.findByRole("dialog", { name: "Settings" });
-}
 
 describe("Settings", () => {
-  it("has the three sections and edits a remote profile without showing its key", async () => {
+  it("edits a remote profile's connection without showing its key", async () => {
     const api = twoProfiles();
     await act(async () => void (await api.switchProfile("hlab")));
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     const dialog = await openSettings(user);
-    expect(within(dialog).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Server", "Local Node", "App & Client", "Updates"]);
+    expect(within(dialog).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Profile", "Server", "Danger zone"]);
     const key = within(dialog).getByLabelText("API Key") as HTMLInputElement;
     expect(key.value).toBe("");
     expect(key.placeholder).toBe("A key is stored; type a new one to replace it");
-    expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    // Nothing edited: no Save bar.
+    expect(within(dialog).queryByRole("button", { name: /^Save/ })).toBeNull();
 
     api.probe = { status: "connected", host: "axe.example.com", serverVersion: "0.12.0", serverProtocol: 2, capabilities: [CAP.chatWs], missing: [CAP.threads] };
     await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
     await eventually(() => expect(within(dialog).getByText(/Connected to axe.example.com \(0.12.0\) · not on this server: chat_threads/)).toBeTruthy());
     expect(api.calls.find((c) => c.method === "testConnection")?.args).toEqual([undefined, "hlab"]);
 
+    // Edits on Connection and Local Node save together.
     await user.type(key, KEY);
+    await goTo(user, dialog, "Local Node");
     await user.click(within(dialog).getByRole("switch", { name: "Also run a local node on this Mac" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save & Reconnect" }));
     await eventually(() => expect(within(dialog).getByText("Saved. Reconnecting…")).toBeTruthy());
     expect(api.calls.find((c) => c.method === "updateProfile")?.args).toEqual(["hlab", ["apiKey", "nodeEnabled"]]);
-    expect(key.value).toBe("");
+    await goTo(user, dialog, "Connection");
+    expect((within(dialog).getByLabelText("API Key") as HTMLInputElement).value).toBe("");
     keyNowhere(api);
   });
 
@@ -176,11 +176,16 @@ describe("Settings", () => {
     const dialog = await openSettings(user);
     expect(within(dialog).getByText("/profiles/this-mac/server")).toBeTruthy();
     expect(within(dialog).getByText("Running (started outside Desktop, which never stops it)")).toBeTruthy();
-    expect(within(dialog).getByText("Not managed by Desktop")).toBeTruthy();
-    await user.click(within(dialog).getAllByRole("button", { name: "Reveal" })[0]!);
+    await user.click(within(dialog).getByRole("button", { name: "Reveal" }));
     expect(api.calls.find((c) => c.method === "revealDir")?.args).toEqual(["this-mac", "server"]);
+    await goTo(user, dialog, "Local Node");
+    expect(within(dialog).getByText("Not managed by Desktop")).toBeTruthy();
+    // The local profile's node uses the same switch as a remote one's.
+    expect((within(dialog).getByRole("switch", { name: "Run a local node on this Mac" }) as HTMLInputElement).checked).toBe(true);
+    await goTo(user, dialog, "General");
     await user.click(within(dialog).getByRole("radio", { name: "Light" }));
     await eventually(() => expect(document.documentElement.dataset.theme).toBe("light"));
+    await goTo(user, dialog, "Updates");
     await user.click(within(dialog).getByRole("radio", { name: "Edge" }));
     expect(api.profiles.app).toEqual({ theme: "light", updateChannel: "edge" });
     // Esc closes the dialog, not the HUD under it.
@@ -197,11 +202,13 @@ describe("Settings", () => {
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     const dialog = await openSettings(user);
-    await user.click(within(dialog).getByRole("radio", { name: "Home Lab" }));
-    await user.click(within(dialog).getByRole("button", { name: "Delete Profile" }));
+    await inspect(user, dialog, "hlab");
+    await user.click(within(dialog).getByRole("button", { name: "Delete Profile…" }));
     const confirm = await screen.findByRole("alertdialog", { name: "Delete Home Lab?" });
     await user.click(within(confirm).getByRole("button", { name: "Delete Profile" }));
     await eventually(() => expect(api.profiles.profiles.map((p) => p.id)).toEqual(["this-mac"]));
+    // Back on the remaining profile.
+    await eventually(() => expect(within(rail(dialog)).getByTestId("settings-profile").textContent).toBe("This MacLocal · Active"));
   });
 });
 

@@ -71,9 +71,9 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
 - The picker closes and the top-right profile switcher pill shows the active
   profile name with an active indicator (`desktop/src/renderer/components/profile-switcher.tsx`).
 - For **This Mac (Local)**, opening **Settings** from the top-right pill shows
-  **Server** → **Status**: **Running** (or **Running (started outside Desktop,
-  which never stops it)** if attached to an external server) and **Local Node**
-  → **Status**: **Running**.
+  **Connection** → **Server** → **Status**: **Running** (or **Running (started
+  outside Desktop, which never stops it)** if attached to an external server),
+  and **Local Node** → **Status**: **Running**.
 - A **Remote Server** on your local network (for example `http://axe.lan` or
   `http://192.168.1.20`): macOS 15 and later asks once whether **Axe Desktop**
   may find and connect to devices on your local network. Click **Allow**; it
@@ -96,8 +96,26 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   signature as `axe blob add --link`), so no portal sign-in is needed. A `chat:` chip
   switches to that chat in Desktop (`desktop/src/main/ipc.ts`).
 - Clicking **Open Portal in Browser ↗** from the menu bar (or **Open Portal ↗**
-  in **Settings** → **App & Client**) opens the portal in your browser, the
-  other route to [What to set up next](progressive-setup.md).
+  at the top of **Settings** → **Connection**) opens the portal in your
+  browser, the other route to [What to set up next](progressive-setup.md).
+
+### Settings
+
+Open the top-right profile pill → **Settings**
+(`desktop/src/renderer/components/settings-dialog.tsx`). The left rail has two
+groups:
+
+| Group | Sections | Saves |
+|---|---|---|
+| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node** | Together: once you edit a field, a bar shows **Discard** and **Save** (**Save & Reconnect** when the change restarts the active profile) |
+| **Axe Desktop** (this Mac) | **General** (theme), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-update-channel-and-check-for-updates)) | At once |
+
+The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
+for the profile shown. Picking another profile in the rail only shows its
+settings: it stays **Idle** until you click **Switch to this profile** (or
+switch from the pill or the menu bar), and **Open Portal ↗** works for the
+active profile only. Picking another profile or closing Settings with unsaved
+edits asks **Discard unsaved changes?** first.
 
 ## 4. Install axe in PATH
 
@@ -111,15 +129,16 @@ if `~/.local/bin` is not on your login shell's `PATH`, it displays the
   existing `axe` is already on your `PATH`, the checkbox starts unchecked
   (**(your own axe stays first)**) so Desktop does not overwrite it.
 - **After first run:** open the top-right profile pill → **Settings** →
-  **App & Client** → **CLI PATH** (`desktop/src/renderer/components/cli-path.tsx`):
+  **CLI** (`desktop/src/renderer/components/cli-path.tsx`):
   - Click **Install axe in PATH** when no link is installed.
   - If your own `axe` is active, click **Use Desktop's axe…** and confirm
     **Use Desktop's axe** to move your existing `/usr/local/bin/axe` or
     `~/.local/bin/axe` to `axe.bak` and link Desktop's binary.
   - If the app moved or was replaced, click **Repair** on the top banner or
     **Repair Link** in Settings.
-  - Click **Copy Shell Env** to copy `export AXE_SERVER=…`, `AXE_CONFIG=…`, and
-    `AXE_TOKEN_FILE=…` for the active profile (`desktop/src/main/cli/shell-env.ts`;
+  - Click **Copy Shell Env** at the top of **Settings** → **Connection** (or
+    **Local Node**) to copy `export AXE_SERVER=…`, `AXE_CONFIG=…`, and
+    `AXE_TOKEN_FILE=…` for the profile shown (`desktop/src/main/cli/shell-env.ts`;
     the key is written to a `0600` file, never copied to the clipboard).
 
 Verify in a new terminal:
@@ -132,7 +151,7 @@ axe upgrade
 ```
 
 **What you should see:**
-- **Settings** → **App & Client** → **CLI PATH** shows **Desktop's axe** with
+- **Settings** → **CLI** → **CLI PATH** shows **Desktop's axe** with
   the symlink path, and the menu bar shows `CLI: /usr/local/bin/axe` (or
   `CLI: ~/.local/bin/axe`).
 - `readlink "$(which axe)"` points to
@@ -207,7 +226,8 @@ The node asks for this Mac's host name; when the server already has a node of
 that name, it enrolls as `<name>-2` (then `-3`, …): an existing node is never
 taken over.
 
-Turning the node off (**Settings** → **Local Node**, then **Save**) asks
+Turning the node off (**Settings** → **Local Node**, then **Save & Reconnect**,
+or **Save** on an idle profile) asks
 **Stop local node `<name>`?**: **Drain & stop** lets its runs finish, stops it
 and keeps it enrolled, so its bots wait for it and turning it on again uses
 the same node. Check **Also remove `<name>` from the server and revoke its

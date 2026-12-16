@@ -12,12 +12,8 @@ import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MockApi, runtimeOf } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
+import { openSettings } from "../test/settings";
 
-async function openSettings(user: ReturnType<typeof mountApp>["user"]) {
-  await user.click(screen.getByRole("button", { name: /^Profile: / }));
-  await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
-  return screen.findByRole("dialog", { name: "Settings" });
-}
 
 /** A remote profile whose node enrolled as macbook-pro-2 (macbook-pro was taken). */
 async function enrolledRemote() {
@@ -33,7 +29,7 @@ describe("Settings → Local Node on a remote profile", () => {
     const api = await enrolledRemote();
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const node = within(await openSettings(user)).getByTestId("local-node");
+    const node = within(await openSettings(user, "Local Node")).getByTestId("local-node");
     expect((within(node).getByRole("switch", { name: "Also run a local node on this Mac" }) as HTMLInputElement).checked).toBe(true);
     expect(node.textContent).toContain("Auto-enrolls with a local Ed25519 key stored in macOS Keychain.");
     expect(within(node).getByRole("note").textContent).toBe(
@@ -51,9 +47,9 @@ describe("Settings → Local Node on a remote profile", () => {
     const api = await enrolledRemote();
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const dialog = await openSettings(user);
+    const dialog = await openSettings(user, "Local Node");
     await user.click(within(dialog).getByRole("switch", { name: "Also run a local node on this Mac" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save & Reconnect" }));
     expect(api.calls.find((c) => c.method === "updateProfile")).toBeUndefined();
     const ask = await screen.findByRole("alertdialog", { name: "Stop local node macbook-pro-2?" });
     expect(ask.textContent).toContain("By default, Desktop drains and stops the local node while keeping it enrolled on changhao.axe-os.app");
@@ -74,9 +70,9 @@ describe("Settings → Local Node on a remote profile", () => {
     const api = await enrolledRemote();
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const dialog = await openSettings(user);
+    const dialog = await openSettings(user, "Local Node");
     await user.click(within(dialog).getByRole("switch", { name: "Also run a local node on this Mac" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save & Reconnect" }));
     const ask = await screen.findByRole("alertdialog", { name: "Stop local node macbook-pro-2?" });
     await user.click(within(ask).getByRole("checkbox", { name: /Also remove/ }));
     await user.click(within(ask).getByRole("button", { name: "Drain & stop" }));
@@ -90,7 +86,7 @@ describe("Settings → Local Node on a remote profile", () => {
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     const dialog = await openSettings(user);
-    await user.click(within(dialog).getByRole("button", { name: "Delete Profile" }));
+    await user.click(within(dialog).getByRole("button", { name: "Delete Profile…" }));
     const ask = await screen.findByRole("alertdialog", { name: "Delete Axe Cloud?" });
     expect(ask.textContent).toContain("Its local node macbook-pro-2 is drained and stays on changhao.axe-os.app (its bots wait for it) unless you remove it.");
     await user.click(within(ask).getByRole("checkbox", { name: /Also remove macbook-pro-2/ }));
