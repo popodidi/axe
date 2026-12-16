@@ -14,6 +14,7 @@ import {
 } from "../../lib/channels";
 import { archiveSummary, type ArchiveChange, type Bot } from "../../lib/bots";
 import { botNodeId, onNode, type RuntimesView } from "../../lib/runtimes";
+import { enrolled, nodeList, nodeStatus, platform, type NodeView } from "../../lib/nodes";
 import {
   Alert,
   AlertDialog,
@@ -54,6 +55,7 @@ export function BotSettings({
   return (
     <>
       <TelegramCard base={base} bot={bot.name} revision={revision} now={now} />
+      <PlacementCard key={`placement ${bot.name}`} base={base} bot={bot} />
       <RuntimeCard key={bot.name} base={base} bot={bot} onOpenRuntimes={onOpenRuntimes} />
       <ArchiveCard key={`archive ${bot.name}`} base={base} bot={bot} />
     </>
@@ -687,6 +689,174 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
             </Button>
           )}
         </div>
+        <Status note={note} />
+      </form>
+    </Panel>
+  );
+}
+
+/** A node as the Pinned node select names it: `cloud (active · linux/amd64)`. */
+function nodeOption(n: NodeView) {
+  const s = nodeStatus(n);
+  const p = platform(n);
+  return { value: n.name, label: `${n.name} (${s.word.toLowerCase()}${p ? ` · ${p}` : ""})` };
+}
+
+/** Whether the bot's runtime `agent` is ready on a node, from its runtimes (`GET /api/runtimes?node=`). */
+function runtimeOn(agent: string, v: RuntimesView | null | undefined) {
+  const list = (v?.runtimes ?? []).filter((r) => !r.pending);
+  const r = list.find((x) => x.name === agent) ?? list.find((x) => x.harness === agent || x.harness.startsWith(`${agent}-`));
+  return r ? { name: r.name, ok: r.state === "ok", state: r.state.replace(/_/g, " ") } : null;
+}
+
+/**
+ * Placement (multi-node phase 3, task 3644; decision F: one bot, one
+ * pinned node): move the bot to another node with `PATCH /api/bots/<name>`
+ * `{node, stop, why}`. Before the move it shows what follows: the runtime
+ * check on the target (the server refuses a target without the runtime), the
+ * session reset and fresh workspace, and its services and tunnels moving.
+ */
+function PlacementCard({ base, bot }: { base: string; bot: Bot }) {
+  const current = botNodeId(bot.node);
+  const [nodes, setNodes] = useState<NodeView[] | null>(null);
+  const [target, setTarget] = useState(current ?? "");
+  const [why, setWhy] = useState("");
+  const [stop, setStop] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+  const [check, setCheck] = useState<{ node: string; view: RuntimesView | null } | null>(null);
+  const toast = useToast();
+  useEffect(() => {
+    const c = new AbortController();
+    getJson<unknown>(`${base}/api/nodes`, { signal: c.signal })
+      .then((v) => setNodes(enrolled(nodeList(v))))
+      .catch(() => setNodes([]));
+    return () => c.abort();
+  }, [base, bot.node]);
+  const moving = !!target && target !== current;
+  useEffect(() => {
+    if (!moving) return;
+    const c = new AbortController();
+    getJson<RuntimesView>(`${base}${onNode("/api/runtimes", target)}`, { signal: c.signal })
+      .then((view) => setCheck({ node: target, view }))
+      .catch(() => {
+        if (!c.signal.aborted) setCheck({ node: target, view: null });
+      });
+    return () => c.abort();
+  }, [base, target, moving]);
+  // One node: nothing to move between; the card says where it lives.
+  if (!nodes || (nodes.length < 2 && !moving)) {
+    return current ? (
+      <Panel aria-label="Placement" className={styles.card}>
+        <PanelHead label="Placement" meta={current} />
+        <p className={styles.note}>It runs on node {current}, the only node. Add another in Nodes to move it.</p>
+      </Panel>
+    ) : null;
+  }
+  const to = nodes.find((n) => n.name === target);
+  const from = current ?? "no node";
+  const rt = check?.node === target ? runtimeOn(bot.agent, check.view) : undefined;
+  const offline = !!to && !to.connected;
+  const draining = to?.state === "draining";
+  const options = [
+    ...(current && !nodes.some((n) => n.name === current) ? [{ value: current, label: `${current} (removed)` }] : []),
+    ...nodes.map(nodeOption),
+  ];
+  const reset = () => {
+    setTarget(current ?? "");
+    setWhy("");
+    setStop(false);
+    setNote(null);
+  };
+  return (
+    <Panel aria-label="Placement" className={styles.card}>
+      <PanelHead label="Placement" meta={current ?? "unplaced"} />
+      <form
+        className={styles.form}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (busy || !moving) return;
+          setBusy(true);
+          setNote(null);
+          try {
+            await portalWrite(base, "PATCH", `/api/bots/${enc(bot.name)}`, {
+              node: target,
+              stop,
+              why: why.trim() || "moved in the portal",
+            });
+            toast.success(`Moved ${bot.name} to ${target}.`);
+            setWhy("");
+            setStop(false);
+          } catch (err) {
+            setNote({ text: errorText(err), error: true });
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <div className={styles.field}>
+          <span>Pinned node</span>
+          <Select ariaLabel="Pinned node" value={target} options={options} onChange={(v) => {
+            setTarget(v);
+            setNote(null);
+          }} />
+        </div>
+        {moving ? (
+          <div className={styles.move} role="group" aria-label="Move preview">
+            <p className={styles.moveHead}>
+              Moving <strong>{bot.name}</strong>: {from} → {target}
+            </p>
+            <ul className={styles.moveList}>
+              <li data-check={rt === undefined ? "pending" : rt?.ok ? "ok" : "bad"}>
+                Runtime check:{" "}
+                {rt === undefined
+                  ? `checking ${bot.agent} on ${target}…`
+                  : rt
+                    ? rt.ok
+                      ? `${rt.name} ready on ${target}`
+                      : `${rt.name} is ${rt.state} on ${target}`
+                    : check?.view
+                      ? `no ${bot.agent} runtime on ${target}; add one there first (the move is refused without it)`
+                      : `${target} has not reported its runtimes; checked when it does`}
+              </li>
+              {(offline || draining) && (
+                <li data-check="warn">
+                  {target} is {offline ? "offline" : "draining"}: the bot waits there until it {offline ? "connects" : "is undrained"}.
+                </li>
+              )}
+              <li>Its session resets; a fresh workspace is built on {target}. Notes and history stay.</li>
+              <li>
+                Its services and tunnels on {from} stop{" "}
+                and start again on {target}.
+              </li>
+            </ul>
+            <label className={styles.field}>
+              <span>Reason (logged with the move and told to the bot)</span>
+              <Input value={why} autoComplete="off" placeholder="closer to the data" onChange={(e) => setWhy(e.target.value)} />
+            </label>
+            <label className={styles.toggle}>
+              <input type="checkbox" checked={stop} onChange={(e) => setStop(e.target.checked)} />
+              <span>
+                Stop its live run if it is busy (<code>--stop</code>)
+                <span className={styles.hint}>
+                  {bot.live_run ? `Run #${bot.live_run} is live now; without this the move is refused.` : "It has no live run now."}
+                </span>
+              </span>
+            </label>
+            <div className={styles.actions}>
+              <Button type="submit" variant="primary" busy={busy}>
+                Move bot
+              </Button>
+              <Button variant="ghost" disabled={busy} onClick={reset}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <p className={styles.note}>
+            One bot runs on one node: its sessions, workspaces, secrets and services live there. Pick another node to move it.
+          </p>
+        )}
         <Status note={note} />
       </form>
     </Panel>

@@ -100,8 +100,11 @@ describe("runtimes view", () => {
       { method: "token", label: "setup-token token" },
     ];
     const acts = (r: Partial<RuntimeReport>, managed = true) => runtimeActions(rt({ logins, ...r }), managed);
-    expect(acts({ state: "needs_login" })).toEqual({ install: false, login: "Log in", check: false, retry: false, remove: true });
+    expect(acts({ state: "needs_login" })).toEqual({ install: false, login: "Log in", check: false, retry: false, upgrade: false, remove: true });
     expect(acts({ state: "ok" }).login).toBe("Re-login");
+    // Only a working CLI is upgraded (the Nodes view's Runtimes tab, task 3644).
+    expect(acts({ state: "ok" }).upgrade).toBe(true);
+    expect(acts({ state: "ok", pending: true }).upgrade).toBe(false);
     expect(acts({ state: "not_installed" })).toMatchObject({ install: true, login: null });
     expect(acts({ state: "installing" })).toMatchObject({ install: false, login: null });
     expect(acts({ state: "degraded" }).retry).toBe(true);
@@ -114,7 +117,7 @@ describe("runtimes view", () => {
     expect(acts({ state: "ok", logins: [], login_providers }).login).toBe("Add provider");
     // No login at all, or an unmanaged node: no actions.
     expect(acts({ state: "needs_login", logins: [] }).login).toBe(null);
-    expect(acts({ state: "degraded" }, false)).toEqual({ install: false, login: null, check: false, retry: false, remove: false });
+    expect(acts({ state: "degraded" }, false)).toEqual({ install: false, login: null, check: false, retry: false, upgrade: false, remove: false });
   });
 
   it("adds every harness the server lists, noting a missing CLI", () => {

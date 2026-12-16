@@ -208,6 +208,11 @@
 }
 
 /* Wide enough for the longest state, "Needs attention". */
+/* A node id chip (task 3644), shown with two nodes or more. */
+.colNode {
+  width: calc(var(--space-8) + var(--space-3));
+}
+
 .colStatus {
   width: var(--space-8);
 }

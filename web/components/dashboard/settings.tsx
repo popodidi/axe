@@ -9,6 +9,9 @@ import type { Setup } from "../../lib/setup";
 import { Alert, AlertDialog, Button, EmptyState, Panel, PanelHead, Skeleton, useToast } from "../ui";
 import { PageHeader } from "./page-header";
 import { Runtimes, type RuntimesControls } from "./runtimes";
+import { RuntimesMatrix, Rules } from "./fleet-settings";
+import { useBotNodes, useFleet, useNodeRuntimes } from "./nodes";
+import { enrolled } from "../../lib/nodes";
 import { Checklist, ChecklistTitle } from "./start-panel";
 import styles from "./bot-settings.module.css";
 import stats from "./stats.module.css";
@@ -32,12 +35,15 @@ export function Settings({
   setup,
   section,
   onOpen,
+  onNavigate,
 }: {
   base: string;
   revision: number;
   setup: { value?: Setup | null; error?: string | null };
   section: string | null;
   onOpen: (view: string) => void;
+  /** Opens another view with its state (Manage → a node's Runtimes tab). */
+  onNavigate: (patch: Record<string, string | null>) => void;
 }) {
   useEffect(() => {
     if (!section) return;
@@ -56,6 +62,13 @@ export function Settings({
   const toast = useToast();
   const runtimes = useRef<RuntimesControls>(null);
   const owner = live.value?.find((i) => i.kind === "telegram");
+  // Two nodes or more (task 3644): Runtimes is the cross-node matrix, and
+  // Rules checks each rule on its node.
+  const fleet = useFleet(base, true, revision);
+  const nodes = enrolled(fleet.nodes ?? []);
+  const views = useNodeRuntimes(base, nodes.map((n) => n.name));
+  const placed = useBotNodes(base, true, revision);
+  const matrix = nodes.length > 1;
   const reset = async () => {
     try {
       await portalWrite(base, "DELETE", "/api/owner/identities/telegram");
@@ -70,13 +83,22 @@ export function Settings({
         title="Settings"
         lede={
           <>
-            Getting started, the runtimes the node runs on and this axe&apos;s owner. Each
+            Getting started, the runtimes each node runs on, the rules that pick them and this axe&apos;s owner. Each
             bot&apos;s Telegram connection is in the bot&apos;s Settings tab.
           </>
         }
       />
       {setup.value ? (
-        <Checklist setup={setup.value} onOpen={onOpen} onAddRuntime={() => runtimes.current?.add() || onOpen("runtimes")} />
+        <Checklist
+          setup={setup.value}
+          fleet={
+            fleet.nodes
+              ? { enrolled: nodes.length, active: nodes.filter((n) => n.connected && n.state === "active").length }
+              : undefined
+          }
+          onOpen={onOpen}
+          onAddRuntime={() => runtimes.current?.add() || onOpen("runtimes")}
+        />
       ) : (
         <Panel aria-label="Get started">
           <PanelHead label={<ChecklistTitle />} />
@@ -87,7 +109,18 @@ export function Settings({
           )}
         </Panel>
       )}
-      <Runtimes base={base} controls={runtimes} />
+      {matrix ? (
+        <RuntimesMatrix
+          base={base}
+          fleet={fleet}
+          views={views}
+          controls={runtimes}
+          onManage={(node) => onNavigate({ view: "nodes", node, ntab: "runtimes" })}
+        />
+      ) : (
+        <Runtimes base={base} controls={runtimes} />
+      )}
+      <Rules base={base} revision={revision} fleet={fleet} views={views} botNodes={placed} />
       <Panel aria-label="Owner">
         <PanelHead
           label={

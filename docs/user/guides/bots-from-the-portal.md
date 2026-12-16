@@ -49,13 +49,17 @@ and opens on its **Settings** tab.
   out; a refusal, such as open work the bot still owns, shows in the
   dialog); **Unarchive** needs no confirm. The outcome shows as a
   notification. See [Archiving a bot](../primitives/bot.md#archiving-a-bot).
+- **Placement**, with two nodes or more: move the bot to another node, with
+  a runtime check on the target first ([Moving a
+  bot](nodes-from-the-portal.md#moving-a-bot)).
 - **Runtime**: the bot's runtime, saved with `PATCH /api/bots/{name}`
   (changing it starts a fresh session; refused while a run is live). Labels,
   identity and conduct show on the bot page and change through the CLI or
   API.
 
 The bots list shows each bot's Telegram `@handle`, with its state when it is
-not active (`GET /api/bots` `telegram`).
+not active (`GET /api/bots` `telegram`), and, when the bots live on two
+nodes or more, each bot's node with filter pills.
 
 ## A bot's Wakes and Runs tabs
 

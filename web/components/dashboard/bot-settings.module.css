@@ -134,3 +134,36 @@
 .text::placeholder {
   color: var(--text-tertiary);
 }
+
+/* Placement (task 3644): the move preview under the Pinned node select. */
+.move {
+  display: grid;
+  gap: var(--space-snug);
+  padding: var(--space-snug) var(--space-2);
+  border-radius: var(--card-radius);
+  background: var(--surface-2);
+}
+
+.moveHead {
+  margin: 0;
+}
+
+.moveList {
+  display: grid;
+  gap: var(--space-half);
+  margin: 0;
+  padding-inline-start: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.moveList [data-check="ok"] {
+  color: var(--status-success);
+}
+
+.moveList [data-check="bad"] {
+  color: var(--status-danger);
+}
+
+.moveList [data-check="warn"] {
+  color: var(--status-warning);
+}

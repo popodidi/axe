@@ -34,13 +34,15 @@ const stateWord: Record<SetupStep["state"], string> = {
 function StepRow({
   s,
   next,
+  fleet,
   onAct,
 }: {
   s: SetupStep;
   next: boolean;
+  fleet?: { enrolled: number; active: number };
   onAct: (s: SetupStep) => void;
 }) {
-  const detail = stepDetail(s);
+  const detail = stepDetail(s, fleet);
   const unlocks = next ? unlocksText(s) : null;
   const open = s.state === "todo" || s.state === "attention";
   return (
@@ -57,6 +59,13 @@ function StepRow({
         {detail && <span className={styles.detail}>{detail}</span>}
         {unlocks && <span className={styles.unlocks}>{unlocks}</span>}
       </span>
+      {!open && s.id === "node" && s.state === "done" && (
+        <span className={styles.act}>
+          <Button variant="link" onClick={() => onAct(s)}>
+            Open Nodes →
+          </Button>
+        </span>
+      )}
       {open && (
         <span className={styles.act}>
           {next ? (
@@ -84,10 +93,13 @@ function StepRow({
  */
 export function Checklist({
   setup,
+  fleet,
   onOpen,
   onAddRuntime,
 }: {
   setup: Setup;
+  /** Enrolled and active nodes (task 3644): the node step says how many. */
+  fleet?: { enrolled: number; active: number };
   onOpen: (view: string) => void;
   onAddRuntime: () => void;
 }) {
@@ -135,7 +147,7 @@ export function Checklist({
           )}
           <ol className={styles.steps} id="setup-steps">
             {steps.map((s) => (
-              <StepRow key={s.id} s={s} next={next?.id === s.id} onAct={act} />
+              <StepRow key={s.id} s={s} next={next?.id === s.id} fleet={fleet} onAct={act} />
             ))}
           </ol>
         </>

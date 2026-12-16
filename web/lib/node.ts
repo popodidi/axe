@@ -20,7 +20,9 @@ export const nodeRange = (p: URLSearchParams): NodeRange =>
   (NODE_RANGES as readonly string[]).includes(p.get("range") || "")
     ? (p.get("range") as NodeRange)
     : "6h";
-export const nodePath = (range: NodeRange) => `/api/node/metrics?range=${range}`;
+/** One node's series (`?node=`, task 3644); without, the primary node's. */
+export const nodePath = (range: NodeRange, node?: string | null) =>
+  `/api/node/metrics?range=${range}${node ? `&node=${encodeURIComponent(node)}` : ""}`;
 
 /**
  * Run kinds in stacking order, bottom first, with their label and series

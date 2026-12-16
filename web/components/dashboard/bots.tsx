@@ -54,6 +54,9 @@ import { BudgetBar } from "./budget-bar";
 import { Tunnels } from "./tunnels";
 import { Chips, Facts, ItemPane, ListEmpty, PaneSection, StateBadge } from "./side-pane";
 import { BotSettings } from "./bot-settings";
+import { NodeChip, NodePills } from "./nodes";
+import { nodePills } from "../../lib/nodes";
+import { botNodeId } from "../../lib/runtimes";
 import { NewBot } from "./new-bot";
 import { badgeText, stateLabel, type ChannelBadge } from "../../lib/channels";
 import { SetupPrompt } from "./start-panel";
@@ -173,10 +176,13 @@ export function BotList({
   onClearFilters,
   onCreated,
   onOpenRuntimes,
+  onNodeFilter,
 }: {
   base: string;
   state: BotListData;
   params: URLSearchParams;
+  /** The node filter pills' choice (`?node=`, task 3644); none: all. */
+  onNodeFilter?: (node: string | null) => void;
   onOpen: (name: string, keyboard: boolean) => void;
   onClearFilters?: () => void;
   onCreated: (name: string) => void;
@@ -188,8 +194,15 @@ export function BotList({
   const q = (params.get("q") || "").toLowerCase();
   const archived = (bots ?? []).filter((b) => b.archived).length;
   const chosen = filterValues(params, "label");
+  // Each bot's node (task 3644): a column and filter pills once the bots
+  // live on two nodes or more.
+  const shown = bots ? visibleBots(bots, showArchived) : [];
+  const pills = nodePills(shown.map((b) => botNodeId(b.node)));
+  const multi = pills.length > 0;
+  const nodeChoice = multi ? params.get("node") || "" : "";
   const filtered = (bots && visibleBots(bots, showArchived))?.filter(
     (b) =>
+      (!nodeChoice || botNodeId(b.node) === nodeChoice) &&
       (!chosen.length || chosen.some((l) => botLabels(b).includes(l))) &&
       `${b.name} ${botLabels(b).join(" ")} ${b.agent}`.toLowerCase().includes(q),
   );
@@ -237,6 +250,7 @@ export function BotList({
           {botHold(admission) && (
             <Alert>New bot runs held at the resource floor: {botHold(admission)}</Alert>
           )}
+          <NodePills pills={pills} value={nodeChoice} onChange={(v) => onNodeFilter?.(v || null)} />
           {/* Fixed column widths: live run updates never move the columns.
               Cells keep one line (full text on hover); narrow lists drop
               Last message, then Next wake, and scroll inside the table. */}
@@ -244,6 +258,7 @@ export function BotList({
             <thead>
               <tr>
                 <Th className={styles.colBot}>Bot</Th>
+                {multi && <Th className={cx(styles.colNode, styles.optional)}>Node</Th>}
                 <Th className={styles.colStatus}>Status</Th>
                 <Th>Live run</Th>
                 <Th className={cx(styles.colWake, styles.optional)}>Next wake</Th>
@@ -295,6 +310,11 @@ export function BotList({
                         </div>
                       )}
                     </Td>
+                    {multi && (
+                      <Td className={styles.optional}>
+                        {botNodeId(b.node) ? <NodeChip name={botNodeId(b.node)!} /> : <span className={styles.sub}>none</span>}
+                      </Td>
+                    )}
                     <Td>
                       <Status bot={b} />
                     </Td>

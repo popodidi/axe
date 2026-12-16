@@ -1093,6 +1093,18 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
         (200, &json!("codex"), &json!(["p"])),
         "{v}"
     );
+    // Or only its node (Bot settings' Placement, task 3644): here the
+    // node it is on already, which changes nothing.
+    let node = rig.get("/api/bots/web")["node"].clone();
+    let (status, v) = portal(
+        &rig,
+        &cookie,
+        "PATCH",
+        "/api/bots/web",
+        me,
+        json!({"node": node, "stop": false, "why": "edited in the portal"}),
+    );
+    assert_eq!((status, &v["node"]), (200, &node), "{v}");
     let events = rig.get("/api/bots/web/events?limit=50");
     let actors: Vec<&str> = events
         .as_array()
