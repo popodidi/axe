@@ -398,6 +398,11 @@ const TWINS: &[(&str, &str)] = &[
     ("bot_runs", r#"("GET", ["api", "bot-runs"])"#),
     ("add_wake", r#"("POST", ["api", "bots", name, "wakes"])"#),
     ("runtimes", r#"("GET", ["api", "runtimes"])"#),
+    // A bot's node as the runtime routes' target: their `?node=`.
+    (
+        "on_bot_node",
+        r#"["api", "runtimes" | "runtime-config" | "admission" | "node" | "setup", ..]"#,
+    ),
     ("node_restarting", r#"("GET", ["api", "admission"])"#),
     ("routing", r#"("GET", ["api", "routing"])"#),
     (
