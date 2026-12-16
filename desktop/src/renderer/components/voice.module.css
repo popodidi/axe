@@ -22,10 +22,14 @@
   width: calc(var(--icon-button) * 0.6);
   margin-left: calc(var(--space-6px) * -1);
 }
+/* Keyboard focus shows as the hover fill (no focus rings, #525). */
 .tool:hover,
+.tool:focus-visible,
 .chevron:hover,
+.chevron:focus-visible,
 .chevron[data-popup-open],
-.done:hover {
+.done:hover,
+.done:focus-visible {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
@@ -38,7 +42,8 @@
   background: var(--text-primary);
   color: var(--surface-1);
 }
-.done:hover {
+.done:hover,
+.done:focus-visible {
   background: var(--text-secondary);
   color: var(--surface-1);
 }
