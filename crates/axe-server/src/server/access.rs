@@ -1719,7 +1719,10 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
                     return Err(HttpError(400, "a pairing code is needed".into()).into());
                 }
             };
-            match iam::redeem_pairing(&st.conn(), b.code.trim(), b.label.as_deref(), now)? {
+            // Bound first: the connection guard must not outlive this line
+            // (the refusal below writes its audit row on the same one).
+            let redeemed = iam::redeem_pairing(&st.conn(), b.code.trim(), b.label.as_deref(), now)?;
+            match redeemed {
                 Some((token, secret)) => {
                     axe_core::info!("axe server: pairing code redeemed (key {})", token.id);
                     ok(201, &json!({"token": token, "secret": secret}))
