@@ -395,6 +395,9 @@ impl Store {
                             "os": std::env::consts::OS,
                             "arch": std::env::consts::ARCH,
                             "machine_id": axe_core::node_identity::machine_id(),
+                            // Its host name, the portal's title for it
+                            // (held in memory, not on its row).
+                            "host": axe_core::node_identity::host_name(),
                             "instance": instance,
                         }),
                     )?;

@@ -591,12 +591,15 @@ fn the_protocol_is_synthesized_per_context() {
         "{s}"
     );
     assert!(s.contains("`axe chat send 'text'`"), "{s}");
-    // Threads: how to start or answer one and how a wake names it, no
-    // rule on when.
+    // Threads: how to start or answer one, how a wake names it, and a
+    // high-level guideline on when (the bot's judgement, conduct wins).
     for t in [
         "`axe chat send --thread <id> 'text'`",
         "A wake line `in thread <T>`",
         "`axe chat log <T>`",
+        "When to thread is your judgement",
+        "keep the main chat for short answers and decisions",
+        "The owner's preferences in your conduct win.",
     ] {
         assert!(s.contains(t), "{t}: {s}");
     }
@@ -615,6 +618,8 @@ fn the_protocol_is_synthesized_per_context() {
         s.contains(TG) && s.contains(TO_CHAT) && !s.contains(CHAT),
         "{s}"
     );
+    // Telegram has no threads: no thread guideline there.
+    assert!(!s.contains("When to thread"), "{s}");
     // Background answers on Telegram (the home stays Telegram, store doc
     // harvis/docs/decisions/axe-chat-model.md §4.1, W2), never in a chat.
     let s = system(&facts(true).in_context(Some("background"), None));

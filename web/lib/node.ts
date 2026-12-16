@@ -219,3 +219,33 @@ export function netSeries(s: NodeSeries, banded: boolean) {
     },
   ];
 }
+
+/**
+ * A sparkline's SVG paths in a `w` x `h` box: `line` through each value
+ * scaled to `max` (0 at the bottom), broken at nulls, and `area` closing
+ * each run of values down to the bottom. Empty strings with no value.
+ */
+export function sparkPaths(values: (number | null | undefined)[], max: number, w = 100, h = 24): { line: string; area: string } {
+  const n = values.length;
+  if (!n || !(max > 0)) return { line: "", area: "" };
+  const x = (i: number) => (n === 1 ? w : (i / (n - 1)) * w);
+  const y = (v: number) => h - Math.min(1, Math.max(0, v / max)) * h;
+  const f = (v: number) => Math.round(v * 100) / 100;
+  let line = "";
+  let area = "";
+  let run: [number, number][] = [];
+  const flush = () => {
+    if (!run.length) return;
+    // A lone point draws as a short flat step so it shows.
+    const pts = run.length === 1 ? [[Math.max(0, run[0][0] - w / Math.max(1, n - 1) / 2), run[0][1]], run[0]] : run;
+    line += pts.map(([px, py], i) => `${i ? "L" : "M"}${f(px)} ${f(py)}`).join("");
+    area += `M${f(pts[0][0])} ${h}` + pts.map(([px, py]) => `L${f(px)} ${f(py)}`).join("") + `L${f(pts[pts.length - 1][0])} ${h}Z`;
+    run = [];
+  };
+  values.forEach((v, i) => {
+    if (v === null || v === undefined || !Number.isFinite(v)) flush();
+    else run.push([x(i), y(v)]);
+  });
+  flush();
+  return { line, area };
+}

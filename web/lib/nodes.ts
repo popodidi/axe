@@ -31,6 +31,8 @@ export type NodeView = {
   /** Its pinned Ed25519 key (base64url), when it joined with one. */
   pubkey?: string | null;
   machine_id?: string | null;
+  /** Its host name as its last register said it (held in memory; older nodes send none). */
+  host?: string | null;
   reconnect_epoch?: number;
   removed_at?: string | null;
   /** Its drain stops its services too (`--stop-services`). */
@@ -63,6 +65,28 @@ export function buildVersion(n: NodeView): string | null {
   if (!b) return null;
   if (typeof b === "string") return b || null;
   return b.version || null;
+}
+
+/** A version with its commit cut to 7 characters, as git shows it: `0.19.4 (1a2b3c4)`. */
+export const shortVersion = (v: string | null | undefined): string | null =>
+  v ? v.replace(/\(([0-9a-f]{7})[0-9a-f]+\)/, "($1)") : null;
+
+/** A node id the server made (a UUID) rather than a name someone gave or its host had. */
+export const isGeneratedName = (name: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(name);
+
+/**
+ * What people call the node: its name, or its host name when the name is a
+ * generated id and the host is known (`hlab-vm` for `9bdededb-…`).
+ */
+export const nodeTitle = (n: Pick<NodeView, "name" | "host">): string =>
+  isGeneratedName(n.name) && n.host ? n.host : n.name;
+
+/** Nodes with the server's own (`own`) first, then by title. */
+export function byOwnFirst<T extends Pick<NodeView, "name" | "host">>(nodes: T[], own: string | null | undefined): T[] {
+  return [...nodes].sort(
+    (a, b) => Number(b.name === own) - Number(a.name === own) || nodeTitle(a).localeCompare(nodeTitle(b)),
+  );
 }
 
 /** The release part of a version string: `0.19.4` of `0.19.4 (1a2b3c4d5e6f)`. */
@@ -161,20 +185,6 @@ export function nodePills(items: (string | null)[]): { value: string; label: str
 
 /** A runtime is ready to take a run. */
 export const ready = (r: RuntimeReport) => !r.pending && r.state === "ok";
-
-/** A runtime needs the owner: a login, credit, or it fails. */
-export const needsAttention = (r: RuntimeReport) =>
-  !r.pending && ["needs_login", "limited", "degraded", "not_installed"].includes(r.state);
-
-/** The harnesses the matrix shows: each one a node runs, in the server's harness order. */
-export function matrixHarnesses(views: (RuntimesView | undefined)[]): { harness: string; display: string }[] {
-  const seen = new Set<string>();
-  for (const v of views) for (const r of v?.runtimes ?? []) if (!r.pending) seen.add(r.harness);
-  const table = views.find((v) => v?.harnesses?.length)?.harnesses ?? [];
-  const known = table.filter((h) => seen.has(h.harness));
-  const rest = [...seen].filter((h) => !table.some((t) => t.harness === h)).sort();
-  return [...known, ...rest.map((h) => ({ harness: h, display: h }))];
-}
 
 /** A selection rule (`GET /api/rules`, `rule::Rule`). */
 export type Rule = {

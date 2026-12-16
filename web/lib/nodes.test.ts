@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   alertTitle,
+  byOwnFirst,
+  isGeneratedName,
+  nodeTitle,
+  shortVersion,
   botNodes,
   buildVersion,
   drifted,
@@ -8,7 +12,6 @@ import {
   keyText,
   lastSeen,
   matchText,
-  matrixHarnesses,
   nodeList,
   nodePills,
   nodeStatus,
@@ -98,21 +101,6 @@ describe("nodes", () => {
     ]);
   });
 
-  it("lists the matrix's harnesses in the server's order", () => {
-    const views: RuntimesView[] = [
-      {
-        harnesses: [
-          { harness: "claude-code", display: "Claude Code" },
-          { harness: "codex", display: "Codex" },
-          { harness: "pi", display: "Pi" },
-        ],
-        runtimes: [rt({ name: "codex-1", harness: "codex" }), rt({ name: "pi-1", harness: "pi", pending: true })],
-      },
-      { runtimes: [rt({ name: "claude-1", harness: "claude-code" }), rt({ name: "x-1", harness: "x" })] },
-    ];
-    expect(matrixHarnesses(views).map((h) => h.display)).toEqual(["Claude Code", "Codex", "x"]);
-  });
-
   it("checks a rule on the node its bot lives on", () => {
     const r: Rule = { id: 1, match: { bot: "cos", workload: "review" }, use: [{ harness: "claude-code", model: "opus", effort: "high" }], priority: 10 };
     expect(matchText(r)).toBe("bot=cos workload=review");
@@ -133,5 +121,26 @@ describe("nodes", () => {
     expect(ruleCheck(r, node({ name: "old", connected: false }), ok).text).toBe("old offline");
     expect(ruleCheck(r, null, ok).text).toBe("Checked per node");
     expect(ruleCheck(r, undefined, ok).text).toBe("Bot has no node");
+  });
+});
+
+describe("node titles and versions (task 3724)", () => {
+  const id = "9bdededb-e942-4ba2-9821-1e0082f2832b";
+  it("titles a node by its host only when its name is a generated id", () => {
+    expect(isGeneratedName(id)).toBe(true);
+    expect(isGeneratedName("hlab-vm")).toBe(false);
+    expect(nodeTitle({ name: id, host: "build-box" })).toBe("build-box");
+    expect(nodeTitle({ name: id, host: null })).toBe(id);
+    expect(nodeTitle({ name: "gpu-1", host: "box" })).toBe("gpu-1");
+  });
+  it("shortens a version's commit to 7 characters, once", () => {
+    expect(shortVersion("0.12.0 (476a351332e8)")).toBe("0.12.0 (476a351)");
+    expect(shortVersion("0.12.0")).toBe("0.12.0");
+    expect(shortVersion(null)).toBe(null);
+  });
+  it("puts the server's own node first, then by title", () => {
+    const nodes = [{ name: "b" }, { name: id, host: "a-host" }, { name: "c" }];
+    expect(byOwnFirst(nodes, "c").map((n) => n.name)).toEqual(["c", id, "b"]);
+    expect(byOwnFirst(nodes, null).map((n) => n.name)).toEqual([id, "b", "c"]);
   });
 });

@@ -51,7 +51,6 @@
   background: none;
   color: var(--text-primary);
   font: inherit;
-  font-family: var(--font-mono);
   font-weight: var(--weight-medium);
   text-align: left;
   cursor: pointer;
@@ -190,8 +189,25 @@
   gap: var(--space-half);
 }
 
+/* A bound bot: a chip that opens the bot. */
 .botChip {
-  font-family: var(--font-mono);
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min-height);
+  padding: 0 var(--space-snug);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  cursor: pointer;
+  transition: background var(--transition-hover);
+}
+
+.botChip:hover {
+  background: var(--surface-hover);
 }
 
 .log {
@@ -262,4 +278,123 @@
   background: var(--surface-2);
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
+}
+
+/* The node pane's header meta (task 3724): its generated id, copied on a
+   press, then when it was seen; one quiet block under the title. */
+.meta {
+  display: grid;
+  gap: var(--space-quarter);
+  margin-top: calc(-1 * var(--space-1));
+}
+
+.idLine {
+  justify-self: start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: copy;
+  transition: color var(--transition-hover);
+}
+
+.idLine:hover {
+  color: var(--text-secondary);
+}
+
+/* The live glance: three meters, each value over its last hour. */
+.glance {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-snug);
+}
+
+.meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-quarter) var(--space-1);
+  min-width: 0;
+}
+
+.meterLabel {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.meterValue {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.spark {
+  grid-column: 1 / -1;
+  display: block;
+  width: 100%;
+  height: var(--space-3);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+}
+
+.sparkArea {
+  fill: var(--series-0);
+  fill-opacity: 0.2;
+}
+
+.sparkLine {
+  fill: none;
+  stroke: var(--series-0);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.meterDetail {
+  grid-column: 1 / -1;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Two counts that each open their list, a dot between. */
+.links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-half);
+}
+
+/* What only the curious need (protocol, key, reconnects): one quiet line. */
+.quiet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  margin: calc(-1 * var(--space-1)) 0 0;
+  padding: 0 var(--space-2);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.archived {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

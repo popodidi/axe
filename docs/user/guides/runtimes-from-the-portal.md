@@ -7,9 +7,10 @@ Paths in `crates/axe-server/src/` or `web/` unless noted.
 
 **The Runtimes section of Settings** (`/settings?section=runtimes`, `g u`;
 older `/runtimes` links land there; `components/dashboard/runtimes.tsx`)
-lists every runtime the node reports (with several nodes, a matrix of
-nodes and tools instead, each node's own runtimes in its Runtimes tab in
-**Nodes**: [Nodes from the portal](nodes-from-the-portal.md); [Node
+lists every runtime each node reports, grouped by node (each group headed
+by the node's name, state and key fingerprint; each node's runtimes are
+also in its Runtimes tab in **Nodes**: [Nodes from the
+portal](nodes-from-the-portal.md); [Node
 binding](../reference/api.md#node-binding)): its tool, state (working, not logged
 in, waiting for its first login, needs login, out until a time, out of
 credit, failing, CLI not installed, installing CLI; as a state label),
