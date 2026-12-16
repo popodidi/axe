@@ -44,9 +44,11 @@ pub struct Upgrade {
     pub error: Option<String>,
 }
 
-/// What the server knows of its node at one moment.
+/// What the server knows of one node at one moment.
 #[derive(Debug, Clone, Default)]
 pub struct Seen {
+    /// The node's id; alerts name it.
+    pub node: String,
     /// When the node last reported (epoch seconds); `None`: no node has
     /// ever connected (no lease and no report), so nothing is watched.
     pub last_report: Option<u64>,
@@ -142,7 +144,7 @@ impl Watch {
                 _ => 0,
             };
             if due > sent {
-                out.push(silent_text(age, sent));
+                out.push(silent_text(&seen.node, age, sent));
                 self.told = true;
             }
             self.silence = Some((last, due.max(sent)));
@@ -163,7 +165,7 @@ impl Watch {
         }
         match seen.failed() {
             Some(u) if self.failed_told.as_ref() != Some(u) => {
-                out.push(failed_text(u));
+                out.push(failed_text(&seen.node, u));
                 self.failed_told = Some(u.clone());
                 self.told = true;
             }
@@ -171,7 +173,7 @@ impl Watch {
             None => self.failed_told = None,
         }
         if self.told && out.is_empty() && state(seen, now, silent_after) == Some("ok") {
-            out.push(back_text(silence));
+            out.push(back_text(&seen.node, silence));
             *self = Watch::default();
         }
         out
@@ -187,42 +189,55 @@ fn span(secs: u64) -> String {
     }
 }
 
-fn silent_text(age: u64, sent: u64) -> String {
+/// `axe node` or `axe node <id>`: how an alert names its node.
+fn who(node: &str) -> String {
+    if node.is_empty() {
+        "axe node".into()
+    } else {
+        format!("axe node {node}")
+    }
+}
+
+fn silent_text(node: &str, age: u64, sent: u64) -> String {
     let again = if sent > 0 { " (still)" } else { "" };
     format!(
-        "axe node silent{again}: no report for {}. No task or bot runs until it is back. \
+        "{} silent{again}: no report for {}. No task or bot runs on it until it is back. \
          Check the node on its host (is `axe node` running? its log names the error).",
+        who(node),
         span(age)
     )
 }
 
 fn below_min_text(seen: &Seen) -> String {
     format!(
-        "axe node needs an upgrade: it speaks protocol {}, this server needs {} or newer, \
+        "{} needs an upgrade: it speaks protocol {}, this server needs {} or newer, \
          and it does not upgrade itself (auto_upgrade off). It takes no new work; what it \
          runs finishes. Run `axe upgrade` on the node's host, then restart the node.",
+        who(&seen.node),
         seen.protocol.unwrap_or(0),
         seen.min_protocol
     )
 }
 
-fn failed_text(u: &Upgrade) -> String {
+fn failed_text(node: &str, u: &Upgrade) -> String {
     let from = u.from.as_deref().unwrap_or("its build");
     let to = u.to.as_deref().unwrap_or("the server's build");
     let why = u.error.as_deref().unwrap_or("no reason given");
     format!(
-        "axe node self-upgrade failed ({from} -> {to}): {why}. It stays paused on {from}. \
-         Upgrade it by hand (`axe upgrade` on its host), then restart the node."
+        "{} self-upgrade failed ({from} -> {to}): {why}. It stays paused on {from}. \
+         Upgrade it by hand (`axe upgrade` on its host), then restart the node.",
+        who(node)
     )
 }
 
-fn back_text(silence: Option<u64>) -> String {
+fn back_text(node: &str, silence: Option<u64>) -> String {
     match silence {
         Some(s) => format!(
-            "axe node back: reporting again after {} of silence.",
+            "{} back: reporting again after {} of silence.",
+            who(node),
             span(s)
         ),
-        None => "axe node back: reporting normally again.".into(),
+        None => format!("{} back: reporting normally again.", who(node)),
     }
 }
 

@@ -1260,19 +1260,25 @@ fn archive_stops_telegram_and_unarchive_restores_it() {
 /// A node as the server sees it: `register`, then admission reports.
 struct FakeNode<'a> {
     srv: &'a Server,
+    id: String,
     generation: String,
 }
 
 impl<'a> FakeNode<'a> {
     fn register(srv: &'a Server, protocol: u32, artifact: &str) -> FakeNode<'a> {
+        FakeNode::register_as(srv, "node-a", protocol, artifact)
+    }
+
+    fn register_as(srv: &'a Server, id: &str, protocol: u32, artifact: &str) -> FakeNode<'a> {
         let v = FakeNode::post(
             srv,
             "/api/dispatcher/register",
-            json!({"id": "node-a", "generation": "", "protocol": protocol,
+            json!({"id": id, "generation": "", "protocol": protocol,
                    "build": {"version": "0.0.0", "commit": null, "artifact": artifact}}),
         );
         FakeNode {
             srv,
+            id: id.into(),
             generation: v["generation"].as_str().unwrap().into(),
         }
     }
@@ -1290,7 +1296,7 @@ impl<'a> FakeNode<'a> {
         FakeNode::post(
             self.srv,
             "/api/dispatcher/admission",
-            json!({"id": "node-a", "generation": self.generation,
+            json!({"id": self.id, "generation": self.generation,
                    "admission": {"enabled": false}}),
         );
     }
@@ -1301,14 +1307,20 @@ impl<'a> FakeNode<'a> {
 }
 
 fn node_state(srv: &Server) -> String {
+    node_state_of(srv, "node-a")
+}
+
+/// Node `node`'s `axe_node_state{node=...}`; `none` without a series.
+fn node_state_of(srv: &Server, node: &str) -> String {
     let body = ureq::get(&format!("{}/metrics", srv.url))
         .call()
         .unwrap()
         .into_string()
         .unwrap();
+    let label = format!(",node=\"{node}\"}}");
     let on: Vec<&str> = body
         .lines()
-        .filter(|l| l.starts_with("axe_node_state{") && l.ends_with(" 1"))
+        .filter(|l| l.starts_with("axe_node_state{") && l.ends_with(" 1") && l.contains(&label))
         .collect();
     assert!(on.len() <= 1, "{on:?}");
     on.first()
@@ -1361,13 +1373,13 @@ fn silent_node_alerts_the_owner_once_and_once_back() {
     let alerts = node_alerts(&rig);
     assert_eq!(alerts.len(), 1, "{alerts:?}");
     assert!(
-        alerts[0].starts_with("axe node silent: no report for"),
+        alerts[0].starts_with("axe node node-a silent: no report for"),
         "{alerts:?}"
     );
     // Back: one message.
     node.report();
     wait_for("back", 10, || node_alerts(&rig).len() == 2);
-    assert!(node_alerts(&rig)[1].starts_with("axe node back: reporting again after"));
+    assert!(node_alerts(&rig)[1].starts_with("axe node node-a back: reporting again after"));
     assert_eq!(node_state(rig.srv()), "ok");
     for _ in 0..4 {
         node.report();
@@ -1426,7 +1438,7 @@ fn below_min_and_failed_upgrade_alert_once_each() {
     let fixed = FakeNode::register(rig.srv(), 1, "sha-b");
     fixed.report();
     wait_for("back", 15, || node_alerts(&rig).len() == 3);
-    assert!(node_alerts(&rig)[2].starts_with("axe node back"));
+    assert!(node_alerts(&rig)[2].starts_with("axe node node-a back"));
     assert_eq!(node_state(rig.srv()), "ok");
 }
 
@@ -1443,4 +1455,298 @@ fn node_alerts_off_sends_nothing() {
     wait_for("silent", 15, || node_state(rig.srv()) == "silent");
     std::thread::sleep(Duration::from_secs(2));
     assert!(node_alerts(&rig).is_empty(), "{:?}", node_alerts(&rig));
+}
+
+/// Every active node is watched on its own (store doc
+/// harvis/docs/decisions/axe-multi-node-ux.md): a second node going silent
+/// or failing its self-upgrade alerts the owner by its name while the
+/// first, still reporting, stays `ok` and says nothing; each has its own
+/// `axe_node_state{node=...}`. A drained node is no longer watched.
+#[test]
+fn a_second_node_alerts_by_name_while_the_first_stays_ok() {
+    let rig = Rig::with("[server]\nnode_silent_seconds = 2\n", &[]);
+    connect_ops(&rig);
+    let a = FakeNode::register_as(rig.srv(), "node-a", 1, "sha-a");
+    let b = FakeNode::register_as(rig.srv(), "node-b", 1, "sha-a");
+    for _ in 0..6 {
+        a.report();
+        b.report();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    assert_eq!(node_state_of(rig.srv(), "node-a"), "ok");
+    assert_eq!(node_state_of(rig.srv(), "node-b"), "ok");
+    assert!(node_alerts(&rig).is_empty());
+    // b goes quiet; a keeps reporting.
+    wait_for("node-b silence alert", 15, || {
+        a.report();
+        node_alerts(&rig)
+            .iter()
+            .any(|t| t.starts_with("axe node node-b silent: no report for"))
+    });
+    assert_eq!(node_state_of(rig.srv(), "node-b"), "silent");
+    assert_eq!(node_state_of(rig.srv(), "node-a"), "ok");
+    // b's self-upgrade fails: told by name.
+    b.report();
+    wait_for("node-b back", 15, || {
+        a.report();
+        node_alerts(&rig)
+            .iter()
+            .any(|t| t.starts_with("axe node node-b back"))
+    });
+    let failed = json!({"id": "node-b", "state": "failed", "from": "sha-a", "to": "sha-b",
+                        "error": "sha256 mismatch"});
+    assert_eq!(b.upgrade(failed)["ok"], true);
+    wait_for("node-b upgrade alert", 15, || {
+        a.report();
+        b.report();
+        node_alerts(&rig).iter().any(|t| {
+            t.starts_with("axe node node-b self-upgrade failed (sha-a -> sha-b): sha256 mismatch")
+        })
+    });
+    assert_eq!(node_state_of(rig.srv(), "node-b"), "upgrade_required");
+    assert_eq!(node_state_of(rig.srv(), "node-a"), "ok");
+    let alerts = node_alerts(&rig);
+    assert!(
+        alerts.iter().all(|t| t.starts_with("axe node node-b ")),
+        "{alerts:?}"
+    );
+    // Drained, it may go away on purpose: no series, no watch.
+    let r = ureq::post(&format!("{}/api/nodes/node-b/drain", rig.srv().url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({}));
+    assert!(r.is_ok(), "{r:?}");
+    wait_for("node-b unwatched", 15, || {
+        node_state_of(rig.srv(), "node-b") == "none"
+    });
+    assert_eq!(node_state_of(rig.srv(), "node-a"), "ok");
+}
+
+/// A second node below `min_protocol` that does not upgrade itself alerts
+/// by its name; the first, on the current level, says nothing.
+#[test]
+fn a_second_node_below_min_protocol_alerts_by_name() {
+    let mut rig = Rig::new();
+    connect_ops(&rig);
+    rig.stop();
+    rig.env = vec![("AXE_MIN_PROTOCOL".into(), "1".into())];
+    rig.start();
+    wait_for("cos polls again", 15, || rig.stub.polls(COS) > 1);
+    let a = FakeNode::register_as(rig.srv(), "node-a", 1, "sha-b");
+    a.report();
+    let b = FakeNode::register_as(rig.srv(), "node-b", 0, "sha-a");
+    b.report();
+    wait_for("node-b below-min alert", 15, || {
+        a.report();
+        b.report();
+        !node_alerts(&rig).is_empty()
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    let alerts = node_alerts(&rig);
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert!(
+        alerts[0].starts_with("axe node node-b needs an upgrade: it speaks protocol 0"),
+        "{alerts:?}"
+    );
+    assert_eq!(node_state_of(rig.srv(), "node-b"), "upgrade_required");
+    assert_eq!(node_state_of(rig.srv(), "node-a"), "ok");
+}
+
+/// A request signed by node identity `id` (a fresh token).
+fn signed(
+    srv: &Server,
+    method: &str,
+    path: &str,
+    id: &axe::node_identity::Identity,
+    body: Option<Value>,
+) -> (u16, Value) {
+    let token = id.token(axe::remote::epoch()).unwrap();
+    let r = ureq::request(method, &format!("{}{path}", srv.url))
+        .set("Authorization", &format!("Bearer {token}"));
+    let r = match body {
+        Some(b) => r.send_json(b),
+        None => r.call(),
+    };
+    match r {
+        Ok(r) => (r.status(), r.into_json().unwrap_or(Value::Null)),
+        Err(ureq::Error::Status(c, r)) => (c, r.into_json().unwrap_or(Value::Null)),
+        Err(e) => panic!("{method} {path}: {e}"),
+    }
+}
+
+/// Node `id`'s control link (`GET /api/dispatcher/connect`) as process
+/// `instance`: the WebSocket, or the refusal's status.
+fn link(
+    srv: &Server,
+    id: &axe::node_identity::Identity,
+    generation: &str,
+    instance: &str,
+) -> Result<tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>, u16> {
+    use tungstenite::client::IntoClientRequest;
+    let url = format!(
+        "{}/api/dispatcher/connect?id={}&generation={generation}&instance={instance}",
+        srv.url.replacen("http", "ws", 1),
+        id.name.as_deref().unwrap()
+    );
+    let mut req = url.into_client_request().unwrap();
+    let token = id.token(axe::remote::epoch()).unwrap();
+    req.headers_mut()
+        .insert("Authorization", format!("Bearer {token}").parse().unwrap());
+    match tungstenite::client::connect(req) {
+        Ok((ws, _)) => Ok(ws),
+        Err(tungstenite::Error::Http(r)) => Err(r.status().as_u16()),
+        Err(e) => panic!("link: {e}"),
+    }
+}
+
+/// A node that joined with its own Ed25519 key (decision C of store doc
+/// harvis/docs/decisions/axe-multi-node-ux.md): a 10-minute code pins its
+/// public key and machine; a signed register raises its reconnect epoch.
+/// A copy of it with an older epoch (a clone or a restored backup) is
+/// refused on every request and told to the owner once; so is a register
+/// from another machine; and a second link while its live one answers is
+/// refused and told (the live link is never kicked).
+#[test]
+fn a_joined_node_fences_stale_copies_other_machines_and_second_links() {
+    let rig = Rig::new();
+    connect_ops(&rig);
+    let srv = rig.srv();
+    let owner = |method: &str, path: &str, body: Value| -> Value {
+        ureq::request(method, &format!("{}{path}", srv.url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .send_json(body)
+            .unwrap_or_else(|e| panic!("{path}: {e}"))
+            .into_json()
+            .unwrap()
+    };
+    let code = owner("POST", "/api/nodes/join-codes", json!({"name": "mac"}));
+    let expires = code["expires_at"].as_i64().unwrap();
+    let left = expires - axe::remote::epoch();
+    assert!((590..=600).contains(&left), "{code}");
+    let mut id = axe::node_identity::Identity::generate().unwrap();
+    // (status, body) of a join.
+    let join = |code: &str, pubkey: &str| -> (u16, Value) {
+        let r = ureq::post(&format!("{}/api/nodes/join", srv.url)).send_json(json!({
+            "code": code, "pubkey": pubkey, "machine_id": "machine-1", "name": "laptop"
+        }));
+        match r {
+            Ok(r) => (r.status(), r.into_json().unwrap()),
+            Err(ureq::Error::Status(c, r)) => (c, r.into_json().unwrap_or(Value::Null)),
+            Err(e) => panic!("join: {e}"),
+        }
+    };
+    let (s, j) = join(code["code"].as_str().unwrap(), &id.pubkey());
+    assert_eq!(s, 201, "{j}");
+    // The code's name wins; no secret comes back.
+    assert_eq!(j["name"], "mac", "{j}");
+    assert!(j.get("secret").is_none(), "{j}");
+    // A code works once.
+    let (s, again) = join(code["code"].as_str().unwrap(), &id.pubkey());
+    assert_eq!(s, 403, "{again}");
+    id.name = Some("mac".into());
+    id.epoch = 2;
+    let (s, v) = signed(srv, "GET", "/api/node/identity", &id, None);
+    assert_eq!((s, &v["node"]), (200, &json!("node:mac")), "{v}");
+    let (s, reg) = signed(
+        srv,
+        "POST",
+        "/api/dispatcher/register",
+        &id,
+        Some(
+            json!({"id": "mac", "generation": "", "protocol": 1, "machine_id": "machine-1",
+                    "os": "linux", "arch": "x86_64", "instance": "i-1"}),
+        ),
+    );
+    assert_eq!(s, 200, "{reg}");
+    assert_eq!(
+        reg["drain"],
+        json!({"draining": false, "stop_services": false})
+    );
+    let generation = reg["generation"].as_str().unwrap().to_string();
+    let n = owner("GET", "/api/nodes/mac", Value::Null);
+    assert_eq!(n["reconnect_epoch"], 2, "{n}");
+    assert_eq!(n["pubkey"], id.pubkey(), "{n}");
+    assert_eq!((&n["os"], &n["arch"]), (&json!("linux"), &json!("x86_64")));
+    assert_eq!(n["machine_id"], "machine-1");
+
+    // A stale copy: every request refused, the owner told once.
+    let mut stale = id.clone();
+    stale.epoch = 1;
+    let (s, _) = signed(srv, "GET", "/api/node/identity", &stale, None);
+    assert_eq!(s, 401);
+    wait_for("clone alert", 15, || {
+        node_alerts(&rig).iter().any(|t| {
+            t.starts_with(
+                "axe node mac conflict: a copy of it connected with reconnect epoch 1, but the server holds 2",
+            )
+        })
+    });
+    let (s, _) = signed(
+        srv,
+        "POST",
+        "/api/dispatcher/register",
+        &stale,
+        Some(json!({"id": "mac", "generation": generation, "machine_id": "machine-1"})),
+    );
+    assert_eq!(s, 401);
+    // Another machine with the key: refused, told once.
+    let (s, v) = signed(
+        srv,
+        "POST",
+        "/api/dispatcher/register",
+        &id,
+        Some(json!({"id": "mac", "generation": generation, "machine_id": "machine-2"})),
+    );
+    assert_eq!(s, 409, "{v}");
+    wait_for("machine alert", 15, || {
+        node_alerts(&rig)
+            .iter()
+            .any(|t| t.contains("axe node mac conflict: it connected from another machine"))
+    });
+
+    // The live link answers every query.
+    let mut ws = link(srv, &id, &generation, "i-1").expect("first link");
+    let live = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let answering = Arc::clone(&live);
+    let server = std::thread::spawn(move || {
+        while answering.load(std::sync::atomic::Ordering::SeqCst) {
+            let Ok(m) = ws.read() else { return };
+            if !m.is_text() {
+                continue;
+            }
+            let q: Value = serde_json::from_str(m.to_text().unwrap()).unwrap();
+            let mut reply = json!({"ok": true});
+            if let Some(rid) = q.get("rid") {
+                reply["rid"] = rid.clone();
+            }
+            if ws
+                .send(tungstenite::Message::text(reply.to_string()))
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+    wait_for("connected", 10, || {
+        owner("GET", "/api/nodes/mac", Value::Null)["connected"] == true
+    });
+    // A second process: refused, the live one stays, the owner told once.
+    assert_eq!(link(srv, &id, &generation, "i-2").err(), Some(409));
+    wait_for("second link alert", 15, || {
+        node_alerts(&rig).iter().any(|t| {
+            t.starts_with("axe node mac conflict: a second process (instance i-2) tried to connect while its live link (instance i-1) answers")
+        })
+    });
+    assert_eq!(link(srv, &id, &generation, "i-2").err(), Some(409));
+    assert_eq!(
+        owner("GET", "/api/nodes/mac", Value::Null)["connected"],
+        true
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    let conflicts: Vec<String> = node_alerts(&rig)
+        .into_iter()
+        .filter(|t| t.contains(" conflict: "))
+        .collect();
+    assert_eq!(conflicts.len(), 3, "one alert each: {conflicts:?}");
+    live.store(false, std::sync::atomic::Ordering::SeqCst);
+    drop(server);
 }

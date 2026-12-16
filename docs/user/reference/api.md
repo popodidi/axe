@@ -266,10 +266,20 @@ remove nodes and nothing else of IAM:
 |---|---|---|
 | `axe node add ID` | `POST /api/nodes` | Enrolls node `ID` and mints its key (shown once) with how to start it. Started with that key (`AXE_TOKEN` or `AXE_TOKEN_FILE`), the node takes `ID` as its id (`GET /api/node/identity`). Existing bots stay where they are |
 | `axe node list` / `axe node show ID` | `GET /api/nodes`, `/api/nodes/<id>` | State, connected, last seen, build, bound bots, live runs, services, open tunnels and live keys (`--all`: removed nodes too) |
-| `axe node drain ID` / `axe node undrain ID` | `POST /api/nodes/<id>/drain`, `/undrain` | A draining node claims no new task or wake; its live runs finish. Its bots do not move |
+| `axe node join SERVER CODE [--name N]` | `POST /api/nodes/join-codes` (the code, `node.manage`), `POST /api/nodes/join` (no credential: the code is one) | On the new host, within 10 minutes: makes the node's own Ed25519 key (`node-identity.json` beside the config, `0600`, or `$AXE_NODE_IDENTITY`) and pins its public key and machine id on a new node; a taken name gets `-2`, `-3`, ... (a slot is never reused). `axe node` then signs every request with it (short-lived tokens, no static secret) and raises its reconnect epoch at each start |
+| `axe node drain ID [--stop-services]` / `axe node undrain ID` | `POST /api/nodes/<id>/drain` (`{"stop_services": true}`), `/undrain` | Soft drain: the node claims no new task and holds scheduled service runs; its live runs finish, its bots keep answering (each is told once) and its long-running services and tunnels stay up. `--stop-services` also stops its services after a warning to their bots; undrained, they start again. The node hears of it on its control link and reports `draining: true` |
+| `axe node logs ID [--lines N]` | `GET /api/nodes/<id>/logs?lines=N` | The node's own process log, relayed from it (the last N lines, default 200, at most 2000; 503 when it is not connected) |
 | `axe node rotate-key ID --grace 10m` | `POST /api/nodes/<id>/rotate-key` | A new key (shown once); the old ones work for the grace (default 1 h; `0` revokes them now) |
 | `axe node reconcile ID --note …` | `POST /api/nodes/<id>/reconcile` | For a dead node: its claimed tasks are escalated (`runtime`), its runs and bot runs end. Refused while its lease is held |
-| `axe node rm ID --note …` | `DELETE /api/nodes/<id>` | Revokes its keys, ends its link, closes its tunnels, drops its lease; archived bots on it are unbound. Refused while a bot (not archived) lives on it or it holds open runs. `--force` (a dead or compromised host) reconciles its runs, pauses and unbinds its bots (`node:none`, no node runs them) and alerts the owner |
+| `axe node rm ID --note …` | `DELETE /api/nodes/<id>` | Revokes its keys and pinned identity, ends its link, closes its tunnels and the sealed forms it signed that are still open (`closed_forms`), drops its lease and its samples; archived bots on it are unbound. Refused while a bot (not archived) lives on it or it holds open runs. `--force` (a dead or compromised host) reconciles its runs, pauses and unbinds its bots (`node:none`, no node runs them) and alerts the owner |
+
+A node's row keeps what it said at its last register (`last_build`,
+`last_protocol`, `os`, `arch`), its `labels`, its pinned `pubkey` and
+`machine_id`, its `reconnect_epoch` and `removed_at`. A joined node is
+fenced: a request signed with an epoch below the one held (a cloned VM or
+a restored backup) is refused, as is a register from another machine, and
+a second control link while the live one answers a probe is refused (409)
+instead of replacing it; each conflict is told to the owner once.
 
 A bot never moves by itself: it waits on a drained or offline node. The
 owner moves it with `axe bot set NAME --node ID --why …` (to an active node

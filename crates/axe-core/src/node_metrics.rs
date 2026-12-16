@@ -57,27 +57,32 @@ use crate::admission::{self, CpuTimes, Memory};
 use crate::config::NodeMetrics as Cfg;
 
 /// Schema v24: additive tables only; v38 adds the network columns
-/// (`net_rx`, `net_tx`, [`migrate`]) and `node_net_rollups`.
+/// (`net_rx`, `net_tx`, [`migrate`]) and `node_net_rollups`. v53 keys every
+/// table by node ([`migrate_per_node`]): `node_samples` by `(node, at)`,
+/// the rollups by `(node, bucket)`, so two nodes' samples never collide.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS node_samples (
- at INTEGER PRIMARY KEY, node TEXT NOT NULL,
+ at INTEGER NOT NULL, node TEXT NOT NULL,
  cpu REAL, mem_used INTEGER, mem_total INTEGER,
  load1 REAL, load5 REAL, load15 REAL, disk_free INTEGER, disk_total INTEGER,
  runs_task INTEGER NOT NULL, runs_bot INTEGER NOT NULL,
  runs_service INTEGER NOT NULL, runs_scheduled INTEGER NOT NULL,
- sample TEXT NOT NULL, net_rx REAL, net_tx REAL
+ sample TEXT NOT NULL, net_rx REAL, net_tx REAL,
+ PRIMARY KEY (node, at)
 );
 CREATE TABLE IF NOT EXISTS node_net_rollups (
- bucket INTEGER PRIMARY KEY,
- rx_avg REAL, rx_max REAL, tx_avg REAL, tx_max REAL
+ node TEXT NOT NULL, bucket INTEGER NOT NULL,
+ rx_avg REAL, rx_max REAL, tx_avg REAL, tx_max REAL,
+ PRIMARY KEY (node, bucket)
 );
 CREATE TABLE IF NOT EXISTS node_rollups (
- bucket INTEGER PRIMARY KEY, n INTEGER NOT NULL,
+ node TEXT NOT NULL, bucket INTEGER NOT NULL, n INTEGER NOT NULL,
  cpu_avg REAL, cpu_max REAL, mem_used_avg REAL, mem_used_max REAL, mem_total REAL,
  load1_avg REAL, load1_max REAL, disk_free_min REAL,
  task_avg REAL NOT NULL, task_max REAL NOT NULL, bot_avg REAL NOT NULL, bot_max REAL NOT NULL,
  service_avg REAL NOT NULL, service_max REAL NOT NULL,
- scheduled_avg REAL NOT NULL, scheduled_max REAL NOT NULL
+ scheduled_avg REAL NOT NULL, scheduled_max REAL NOT NULL,
+ PRIMARY KEY (node, bucket)
 );
 ";
 
@@ -94,6 +99,63 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             "ALTER TABLE node_samples ADD COLUMN net_rx REAL;
              ALTER TABLE node_samples ADD COLUMN net_tx REAL;",
         )?;
+    }
+    Ok(())
+}
+
+/// v53: rebuilds the three tables keyed by node. Raw samples keep their
+/// node; a rollup from before (it has none) goes to the node of the newest
+/// sample, else the first enrolled node, and is dropped when there is
+/// neither. A v52 binary's positional rollup insert no longer fits, so
+/// going back below v53 means restoring a backup (its sample inserts name
+/// their columns and still work; its rollups fail and are logged).
+pub fn migrate_per_node(conn: &Connection) -> Result<()> {
+    let has_node = |table: &str| -> Result<bool> {
+        Ok(conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name='node' AND pk > 0)",
+            [table],
+            |r| r.get(0),
+        )?)
+    };
+    let owner: Option<String> = conn
+        .query_row(
+            "SELECT node FROM node_samples ORDER BY at DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let owner = match owner {
+        Some(n) => Some(n),
+        None => conn
+            .query_row(
+                "SELECT name FROM nodes ORDER BY created_at, name LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?,
+    };
+    for table in ["node_samples", "node_rollups", "node_net_rollups"] {
+        if has_node(table)? {
+            continue;
+        }
+        conn.execute_batch(&format!("ALTER TABLE {table} RENAME TO {table}_v52"))?;
+        conn.execute_batch(SCHEMA)?;
+        if table == "node_samples" {
+            conn.execute_batch(
+                "INSERT OR REPLACE INTO node_samples (at, node, cpu, mem_used, mem_total, load1,
+                  load5, load15, disk_free, disk_total, runs_task, runs_bot, runs_service,
+                  runs_scheduled, sample, net_rx, net_tx)
+                 SELECT at, node, cpu, mem_used, mem_total, load1, load5, load15, disk_free,
+                  disk_total, runs_task, runs_bot, runs_service, runs_scheduled, sample, net_rx,
+                  net_tx FROM node_samples_v52",
+            )?;
+        } else if let Some(node) = &owner {
+            conn.execute(
+                &format!("INSERT INTO {table} SELECT ?1, * FROM {table}_v52"),
+                [node],
+            )?;
+        }
+        conn.execute_batch(&format!("DROP TABLE {table}_v52"))?;
     }
     Ok(())
 }
@@ -622,30 +684,38 @@ pub fn record(conn: &Connection, node: &str, at: i64, s: Sample, cfg: &Cfg) -> R
         ],
     )?;
     let width = cfg.rollup_seconds.max(1) as i64;
-    rollup(&tx, at.div_euclid(width) * width, width)?;
+    rollup(&tx, node, at.div_euclid(width) * width, width)?;
     tx.commit()?;
     Ok(())
 }
 
-/// Recomputes the rollup of bucket `[start, start + width)` from raw samples;
-/// a bucket with no raw samples keeps its stored rollup.
-pub fn rollup(conn: &Connection, start: i64, width: i64) -> Result<()> {
+/// Recomputes node `node`'s rollup of bucket `[start, start + width)` from
+/// its raw samples; a bucket with no raw samples keeps its stored rollup.
+pub fn rollup(conn: &Connection, node: &str, start: i64, width: i64) -> Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO node_rollups
-         SELECT ?1, count(*), avg(cpu), max(cpu), avg(mem_used), max(mem_used), max(mem_total),
+         SELECT ?3, ?1, count(*), avg(cpu), max(cpu), avg(mem_used), max(mem_used), max(mem_total),
           avg(load1), max(load1), min(disk_free),
           avg(runs_task), max(runs_task), avg(runs_bot), max(runs_bot),
           avg(runs_service), max(runs_service), avg(runs_scheduled), max(runs_scheduled)
-         FROM node_samples WHERE at >= ?1 AND at < ?1 + ?2 HAVING count(*) > 0",
-        params![start, width],
+         FROM node_samples WHERE node = ?3 AND at >= ?1 AND at < ?1 + ?2 HAVING count(*) > 0",
+        params![start, width, node],
     )?;
     conn.execute(
         "INSERT OR REPLACE INTO node_net_rollups
-         SELECT ?1, avg(net_rx), max(net_rx), avg(net_tx), max(net_tx)
-         FROM node_samples WHERE at >= ?1 AND at < ?1 + ?2 HAVING count(*) > 0",
-        params![start, width],
+         SELECT ?3, ?1, avg(net_rx), max(net_rx), avg(net_tx), max(net_tx)
+         FROM node_samples WHERE node = ?3 AND at >= ?1 AND at < ?1 + ?2 HAVING count(*) > 0",
+        params![start, width, node],
     )?;
     Ok(())
+}
+
+/// Drops every sample and rollup of node `node` (`axe node rm`).
+pub fn forget(conn: &Connection, node: &str) -> Result<usize> {
+    let n = conn.execute("DELETE FROM node_samples WHERE node=?1", [node])?;
+    conn.execute("DELETE FROM node_rollups WHERE node=?1", [node])?;
+    conn.execute("DELETE FROM node_net_rollups WHERE node=?1", [node])?;
+    Ok(n)
 }
 
 /// Drops raw samples and rollups past their retention at `now`; returns the
@@ -661,12 +731,25 @@ pub fn prune(conn: &Connection, now: i64, cfg: &Cfg) -> Result<(usize, usize)> {
     Ok((raw, rolled))
 }
 
-/// The newest stored sample.
-pub fn latest(conn: &Connection) -> Result<Option<Sample>> {
+/// The newest stored sample of any node (Telegram's `/node`).
+pub fn latest_any(conn: &Connection) -> Result<Option<Sample>> {
     let row: Option<String> = conn
         .query_row(
             "SELECT sample FROM node_samples ORDER BY at DESC LIMIT 1",
             [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    row.map(|s| serde_json::from_str(&s).context("stored node sample"))
+        .transpose()
+}
+
+/// The newest stored sample of node `node`.
+pub fn latest(conn: &Connection, node: &str) -> Result<Option<Sample>> {
+    let row: Option<String> = conn
+        .query_row(
+            "SELECT sample FROM node_samples WHERE node=?1 ORDER BY at DESC LIMIT 1",
+            [node],
             |r| r.get(0),
         )
         .optional()?;
@@ -729,6 +812,8 @@ pub struct Point {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "NodeSeries"))]
 pub struct Series {
+    /// The node the series is of (`?node=`, else the primary node).
+    pub node: String,
     pub range: String,
     /// `raw` or `rollup`.
     pub source: String,
@@ -779,8 +864,8 @@ pub fn grid(range: &str, now: i64, cfg: &Cfg) -> Result<Grid> {
     })
 }
 
-/// The points of `range` (one of [`RANGES`]) ending at `now`.
-pub fn query(conn: &Connection, range: &str, now: i64, cfg: &Cfg) -> Result<Series> {
+/// Node `node`'s points of `range` (one of [`RANGES`]) ending at `now`.
+pub fn query(conn: &Connection, node: &str, range: &str, now: i64, cfg: &Cfg) -> Result<Series> {
     let Grid {
         name,
         source,
@@ -795,7 +880,7 @@ pub fn query(conn: &Connection, range: &str, now: i64, cfg: &Cfg) -> Result<Seri
               avg(runs_task), max(runs_task), avg(runs_bot), max(runs_bot),
               avg(runs_service), max(runs_service), avg(runs_scheduled), max(runs_scheduled),
               avg(net_rx), max(net_rx), avg(net_tx), max(net_tx)
-             FROM node_samples WHERE at >= ?1 AND at < ?2 GROUP BY b ORDER BY b"
+             FROM node_samples WHERE node = ?4 AND at >= ?1 AND at < ?2 GROUP BY b ORDER BY b"
         }
         // Averages weighted by each bucket's sample count.
         Source::Rollup => {
@@ -810,13 +895,13 @@ pub fn query(conn: &Connection, range: &str, now: i64, cfg: &Cfg) -> Result<Seri
               sum(scheduled_avg * n) / sum(n), max(scheduled_max),
               sum(rx_avg * n) / sum(CASE WHEN rx_avg IS NOT NULL THEN n END), max(rx_max),
               sum(tx_avg * n) / sum(CASE WHEN tx_avg IS NOT NULL THEN n END), max(tx_max)
-             FROM node_rollups LEFT JOIN node_net_rollups USING (bucket)
-             WHERE bucket >= ?1 AND bucket < ?2 GROUP BY b ORDER BY b"
+             FROM node_rollups LEFT JOIN node_net_rollups USING (node, bucket)
+             WHERE node = ?4 AND bucket >= ?1 AND bucket < ?2 GROUP BY b ORDER BY b"
         }
     };
     let mut stmt = conn.prepare(sql)?;
     let points = stmt
-        .query_map(params![from, to, step], |r| {
+        .query_map(params![from, to, step, node], |r| {
             Ok(Point {
                 t: r.get(0)?,
                 n: r.get(1)?,
@@ -844,6 +929,7 @@ pub fn query(conn: &Connection, range: &str, now: i64, cfg: &Cfg) -> Result<Seri
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(Series {
+        node: node.to_string(),
         range: name.into(),
         source: match source {
             Source::Raw => "raw",
@@ -856,7 +942,7 @@ pub fn query(conn: &Connection, range: &str, now: i64, cfg: &Cfg) -> Result<Seri
         now,
         sample_seconds: cfg.sample_seconds,
         points,
-        current: latest(conn)?,
+        current: latest(conn, node)?,
         server_version: crate::version::version().version,
     })
 }
@@ -1143,7 +1229,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(next, 1);
-        let last = latest(&c).unwrap().unwrap();
+        let last = latest(&c, "n1").unwrap().unwrap();
         assert_eq!((last.at, last.cpu_percent), (t0 + 300, Some(50.0)));
     }
 
@@ -1170,7 +1256,7 @@ mod tests {
             .unwrap();
         assert_eq!(row, (200.0, 300.0, 10.0, 10.0));
         let now = t0 + 60;
-        let h = query(&c, "1h", now, &cfg).unwrap();
+        let h = query(&c, "n1", "1h", now, &cfg).unwrap();
         let p = |t: i64| h.points.iter().find(|p| p.t == t).unwrap();
         assert_eq!(
             (p(t0).net_rx_avg, p(t0).net_tx_max),
@@ -1181,14 +1267,14 @@ mod tests {
             (Some(300.0), None)
         );
         assert_eq!(p(t0 + 30).net_rx_avg, None);
-        let day = query(&c, "24h", now, &cfg).unwrap();
+        let day = query(&c, "n1", "24h", now, &cfg).unwrap();
         let b = day.points.iter().find(|p| p.t == t0).unwrap();
         // Weighted by the samples that had a value.
         assert_eq!((b.net_rx_avg, b.net_rx_max), (Some(200.0), Some(300.0)));
         assert_eq!((b.net_tx_avg, b.net_tx_max), (Some(10.0), Some(10.0)));
         // A bucket rolled up by an older binary has no network row.
         c.execute("DELETE FROM node_net_rollups", []).unwrap();
-        let day = query(&c, "24h", now, &cfg).unwrap();
+        let day = query(&c, "n1", "24h", now, &cfg).unwrap();
         let b = day.points.iter().find(|p| p.t == t0).unwrap();
         assert_eq!((b.n, b.net_rx_avg), (3, None));
         // Pruned with the rollups.
@@ -1212,14 +1298,14 @@ mod tests {
         s.load1 = Some(f64::NAN);
         s.load5 = Some(-1.0);
         record(&c, "n1", 1000, s, &cfg()).unwrap();
-        let last = latest(&c).unwrap().unwrap();
+        let last = latest(&c, "n1").unwrap().unwrap();
         assert_eq!(last.cpu_percent, Some(100.0));
         assert_eq!((last.load1, last.load5), (None, None));
         let mut s = sample(50.0, 1);
         s.cpu_cores = Some(4.0);
         s.cpu_used_cores = Some(9.0);
         record(&c, "n1", 1001, s, &cfg()).unwrap();
-        let last = latest(&c).unwrap().unwrap();
+        let last = latest(&c, "n1").unwrap().unwrap();
         assert_eq!(
             (last.cpu_cores, last.cpu_used_cores),
             (Some(4.0), Some(4.0))
@@ -1227,7 +1313,7 @@ mod tests {
         let mut s = sample(50.0, 1);
         s.cpu_cores = Some(f64::INFINITY);
         record(&c, "n1", 1002, s, &cfg()).unwrap();
-        assert_eq!(latest(&c).unwrap().unwrap().cpu_cores, None);
+        assert_eq!(latest(&c, "n1").unwrap().unwrap().cpu_cores, None);
     }
 
     #[test]
@@ -1268,7 +1354,7 @@ mod tests {
         let c = db();
         record(&c, "n1", 600, sample(40.0, 2), &cfg()).unwrap();
         c.execute("DELETE FROM node_samples", []).unwrap();
-        rollup(&c, 600, 300).unwrap();
+        rollup(&c, "n1", 600, 300).unwrap();
         let n: i64 = c
             .query_row("SELECT n FROM node_rollups WHERE bucket=600", [], |r| {
                 r.get(0)
@@ -1291,36 +1377,67 @@ mod tests {
             record(&c, "n1", at, sample(busy, 1), &cfg).unwrap();
             at += 15;
         }
-        let h = query(&c, "1h", now, &cfg).unwrap();
+        let h = query(&c, "n1", "1h", now, &cfg).unwrap();
         assert_eq!((h.source.as_str(), h.step_seconds), ("raw", 15));
         assert!((240..=242).contains(&h.points.len()), "{}", h.points.len());
         assert!(h.points.iter().all(|p| p.t >= h.from && p.t < h.to));
         assert_eq!(h.points.last().unwrap().cpu_avg, Some(80.0));
-        let six = query(&c, "6h", now, &cfg).unwrap();
+        let six = query(&c, "n1", "6h", now, &cfg).unwrap();
         assert_eq!((six.source.as_str(), six.step_seconds), ("raw", 60));
         assert_eq!(six.points[1].n, 4);
-        let day = query(&c, "24h", now, &cfg).unwrap();
+        let day = query(&c, "n1", "24h", now, &cfg).unwrap();
         assert_eq!((day.source.as_str(), day.step_seconds), ("rollup", 300));
         assert!((288..=290).contains(&day.points.len()));
         assert_eq!(day.points[1].n, 20);
-        let week = query(&c, "7d", now, &cfg).unwrap();
+        let week = query(&c, "n1", "7d", now, &cfg).unwrap();
         assert_eq!((week.source.as_str(), week.step_seconds), ("rollup", 1800));
         // A full 30-minute point: 120 samples, weighted mean of its buckets.
         let full = &week.points[week.points.len() - 5];
         assert_eq!(full.n, 120);
         assert_eq!(full.cpu_avg, Some(20.0));
         assert_eq!(full.task_max, 1.0);
-        let fortnight = query(&c, "14d", now, &cfg).unwrap();
+        let fortnight = query(&c, "n1", "14d", now, &cfg).unwrap();
         assert_eq!(
             (fortnight.source.as_str(), fortnight.step_seconds),
             ("rollup", 3600)
         );
         assert_eq!(fortnight.points.last().unwrap().cpu_max, Some(80.0));
         // The last hour is busier: its max shows in the 2 h point.
-        let month = query(&c, "30d", now, &cfg).unwrap();
+        let month = query(&c, "n1", "30d", now, &cfg).unwrap();
         assert_eq!(month.step_seconds, 7200);
         assert_eq!(month.points.last().unwrap().cpu_max, Some(80.0));
         assert_eq!(month.current.unwrap().at, last);
-        assert!(query(&c, "2h", now, &cfg).is_err());
+        assert!(query(&c, "n1", "2h", now, &cfg).is_err());
+    }
+
+    #[test]
+    fn two_nodes_at_the_same_second_keep_their_own_samples_and_rollups() {
+        let c = db();
+        let cfg = cfg();
+        let t0 = 1_800_000_000;
+        record(&c, "a", t0, sample(10.0, 1), &cfg).unwrap();
+        record(&c, "b", t0, sample(90.0, 4), &cfg).unwrap();
+        let n: i64 = c
+            .query_row("SELECT count(*) FROM node_samples", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2, "the same second on two nodes is two samples");
+        let cpu = |node: &str| -> f64 {
+            c.query_row(
+                "SELECT cpu_avg FROM node_rollups WHERE node=?1 AND bucket=?2",
+                params![node, t0],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!((cpu("a"), cpu("b")), (10.0, 90.0));
+        let a = query(&c, "a", "1h", t0 + 60, &cfg).unwrap();
+        let b = query(&c, "b", "24h", t0 + 60, &cfg).unwrap();
+        assert_eq!(a.node, "a");
+        assert_eq!(a.points.iter().map(|p| p.task_max).sum::<f64>(), 1.0);
+        assert_eq!(b.points.iter().map(|p| p.task_max).sum::<f64>(), 4.0);
+        assert_eq!(latest(&c, "b").unwrap().unwrap().cpu_percent, Some(90.0));
+        assert_eq!(forget(&c, "a").unwrap(), 1);
+        assert!(latest(&c, "a").unwrap().is_none());
+        assert!(latest(&c, "b").unwrap().is_some());
     }
 }

@@ -50,15 +50,71 @@ impl std::error::Error for NoReport {}
 pub const STATES: [&str; 3] = ["active", "draining", "removed"];
 
 /// The `nodes` table (v47): enrolled nodes by id (`name`, the dispatcher id
-/// its key speaks for, without `node:`).
+/// its key speaks for, without `node:`). v53 ([`migrate_meta`], store doc
+/// harvis/docs/decisions/axe-multi-node-ux.md) adds what the node said of
+/// itself at its last register (`last_build`, `last_protocol`, `os`,
+/// `arch`), the owner's `labels`, its pinned identity (`pubkey`,
+/// `machine_id`, the highest `reconnect_epoch` it proved), when it was
+/// removed and whether its drain stops services too.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS nodes (
  name TEXT PRIMARY KEY,
  state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','draining','removed')),
  created_at TEXT NOT NULL,
- last_seen_at TEXT
+ last_seen_at TEXT,
+ last_build TEXT,
+ last_protocol INTEGER,
+ os TEXT,
+ arch TEXT,
+ labels TEXT NOT NULL DEFAULT '[]',
+ pubkey TEXT,
+ machine_id TEXT,
+ reconnect_epoch INTEGER NOT NULL DEFAULT 0,
+ removed_at TEXT,
+ drain_stop_services INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS node_join_codes (
+ code_hash TEXT PRIMARY KEY,
+ name TEXT,
+ created_at TEXT NOT NULL,
+ expires_at INTEGER NOT NULL,
+ created_by TEXT NOT NULL,
+ used_at TEXT,
+ used_by TEXT
 );
 ";
+
+/// The columns v53 adds to a v47-v52 `nodes` ([`migrate_meta`]).
+const META_COLUMNS: [(&str, &str); 10] = [
+    ("last_build", "TEXT"),
+    ("last_protocol", "INTEGER"),
+    ("os", "TEXT"),
+    ("arch", "TEXT"),
+    ("labels", "TEXT NOT NULL DEFAULT '[]'"),
+    ("pubkey", "TEXT"),
+    ("machine_id", "TEXT"),
+    ("reconnect_epoch", "INTEGER NOT NULL DEFAULT 0"),
+    ("removed_at", "TEXT"),
+    ("drain_stop_services", "INTEGER NOT NULL DEFAULT 0"),
+];
+
+/// v53: the node metadata and identity columns and `node_join_codes`
+/// (additive: a v52 binary names its columns on every write). Runs after
+/// [`migrate_nodes`].
+pub fn migrate_meta(tx: &Transaction) -> Result<()> {
+    tx.execute_batch(SCHEMA)?;
+    for (col, decl) in META_COLUMNS {
+        let has: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('nodes') WHERE name=?1)",
+            [col],
+            |r| r.get(0),
+        )?;
+        if !has {
+            tx.execute_batch(&format!("ALTER TABLE nodes ADD COLUMN {col} {decl}"))?;
+        }
+    }
+    Ok(())
+}
 
 /// The node principal of dispatcher `id`.
 pub fn of_dispatcher(id: &str) -> String {
@@ -154,13 +210,23 @@ impl Scope {
         !self.enforce || runs_on(work, &self.node)
     }
 
-    /// Whether the caller's node takes new work: not while it drains or
+    /// Whether the caller's node takes new tasks: not while it drains or
     /// after it was removed (`axe node drain`, `axe node rm`).
     pub fn claims(&self, conn: &Connection) -> Result<bool> {
         let Some(id) = dispatcher_of(&self.node) else {
             return Ok(true);
         };
         Ok(state(conn, id)?.is_none_or(|s| s == "active"))
+    }
+
+    /// Whether the caller's node runs bot wakes: also while it drains (a
+    /// soft drain keeps its bots answering, so they hear of it), not after
+    /// it was removed.
+    pub fn claims_bots(&self, conn: &Connection) -> Result<bool> {
+        let Some(id) = dispatcher_of(&self.node) else {
+            return Ok(true);
+        };
+        Ok(state(conn, id)?.is_none_or(|s| s != "removed"))
     }
 }
 
@@ -367,6 +433,33 @@ pub struct Node {
     /// Live API keys bound to it.
     #[serde(default)]
     pub keys: i64,
+    /// What it said of itself at its last register (v53): its build
+    /// (`version::build()`), protocol level, OS and CPU architecture.
+    #[serde(default)]
+    pub last_build: Option<serde_json::Value>,
+    #[serde(default)]
+    pub last_protocol: Option<i64>,
+    #[serde(default)]
+    pub os: Option<String>,
+    #[serde(default)]
+    pub arch: Option<String>,
+    /// The owner's labels (`gpu`, `lan`): informational.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// Its pinned Ed25519 public key (base64url), when it joined with one
+    /// (`axe node join`); `None`: a legacy key node.
+    #[serde(default)]
+    pub pubkey: Option<String>,
+    #[serde(default)]
+    pub machine_id: Option<String>,
+    /// The highest reconnect epoch it proved.
+    #[serde(default)]
+    pub reconnect_epoch: i64,
+    #[serde(default)]
+    pub removed_at: Option<String>,
+    /// Its drain stops its services too (`axe node drain --stop-services`).
+    #[serde(default)]
+    pub stop_services: bool,
 }
 
 /// Node `name`'s lifecycle state; `None` for a node never enrolled.
@@ -426,6 +519,7 @@ fn view(conn: &Connection, name: &str, bots: &[crate::bot::Bot]) -> Result<Node>
         [name],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
+    let meta = meta(conn, name)?;
     let now = crate::remote::epoch();
     let lease: Option<i64> = conn
         .query_row("SELECT expires FROM dispatcher WHERE id=?1", [name], |r| {
@@ -487,6 +581,108 @@ fn view(conn: &Connection, name: &str, bots: &[crate::bot::Bot]) -> Result<Node>
             params![principal, now],
             |r| r.get(0),
         )?,
+        last_build: meta
+            .build
+            .as_deref()
+            .and_then(|b| serde_json::from_str(b).ok()),
+        last_protocol: meta.protocol,
+        os: meta.os,
+        arch: meta.arch,
+        labels: meta.labels,
+        pubkey: meta.pubkey,
+        machine_id: meta.machine_id,
+        reconnect_epoch: meta.reconnect_epoch,
+        removed_at: meta.removed_at,
+        stop_services: meta.stop_services,
+    })
+}
+
+/// A node's v53 columns.
+#[derive(Debug, Clone, Default)]
+pub struct Meta {
+    /// `version::build()` as JSON text.
+    pub build: Option<String>,
+    pub protocol: Option<i64>,
+    pub os: Option<String>,
+    pub arch: Option<String>,
+    pub labels: Vec<String>,
+    pub pubkey: Option<String>,
+    pub machine_id: Option<String>,
+    pub reconnect_epoch: i64,
+    pub removed_at: Option<String>,
+    pub stop_services: bool,
+}
+
+/// Node `name`'s v53 columns.
+pub fn meta(conn: &Connection, name: &str) -> Result<Meta> {
+    Ok(conn.query_row(
+        "SELECT last_build, last_protocol, os, arch, labels, pubkey, machine_id,
+          reconnect_epoch, removed_at, drain_stop_services FROM nodes WHERE name=?1",
+        [name],
+        |r| {
+            let labels: String = r.get(4)?;
+            Ok(Meta {
+                build: r.get(0)?,
+                protocol: r.get(1)?,
+                os: r.get(2)?,
+                arch: r.get(3)?,
+                labels: serde_json::from_str(&labels).unwrap_or_default(),
+                pubkey: r.get(5)?,
+                machine_id: r.get(6)?,
+                reconnect_epoch: r.get(7)?,
+                removed_at: r.get(8)?,
+                stop_services: r.get(9)?,
+            })
+        },
+    )?)
+}
+
+/// What a node says of itself at register, kept on its row so it outlives
+/// a server restart (`axe node list`).
+#[derive(Debug, Clone, Default)]
+pub struct Said {
+    pub build: Option<serde_json::Value>,
+    pub protocol: Option<i64>,
+    pub os: Option<String>,
+    pub arch: Option<String>,
+}
+
+/// Records what node `id` said at register ([`Said`]); fields it did not
+/// send keep their stored value.
+pub fn record_said(tx: &Transaction, id: &str, said: &Said) -> Result<()> {
+    let short = |v: &Option<String>| v.as_deref().map(|s| s.chars().take(40).collect::<String>());
+    tx.execute(
+        "UPDATE nodes SET last_build=COALESCE(?2, last_build), last_protocol=COALESCE(?3, last_protocol),
+          os=COALESCE(?4, os), arch=COALESCE(?5, arch) WHERE name=?1",
+        params![
+            id,
+            said.build
+                .as_ref()
+                .filter(|b| !b.is_null())
+                .map(|b| b.to_string()),
+            said.protocol,
+            short(&said.os),
+            short(&said.arch)
+        ],
+    )?;
+    Ok(())
+}
+
+/// The drain a node is told of (register, admission replies and every
+/// control-socket query): whether it drains and whether services stop too.
+pub fn drain_of(conn: &Connection, id: &str) -> Result<serde_json::Value> {
+    let row: Option<(String, bool)> = conn
+        .query_row(
+            "SELECT state, drain_stop_services FROM nodes WHERE name=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(match row {
+        Some((s, stop)) if s == "draining" => {
+            serde_json::json!({"draining": true, "stop_services": stop})
+        }
+        _ => serde_json::json!({"draining": false, "stop_services": false}),
     })
 }
 
@@ -639,7 +835,10 @@ pub fn add(tx: &Transaction, name: &str) -> Result<()> {
             )?;
         }
         Some("removed") => {
-            tx.execute("UPDATE nodes SET state='active' WHERE name=?1", [name])?;
+            tx.execute(
+                "UPDATE nodes SET state='active', removed_at=NULL WHERE name=?1",
+                [name],
+            )?;
         }
         Some(s) => bail!(
             "node {name} is already enrolled ({s}); `axe node rotate-key {name}` gives it a new key"
@@ -723,8 +922,12 @@ pub fn rotate_key(
 }
 
 /// `axe node drain` (`draining`) and `undrain` (`active`): a draining node
-/// claims no new task or wake; its live runs finish.
-pub fn set_state(tx: &Transaction, name: &str, to: &str) -> Result<String> {
+/// claims no new task and runs no scheduled service; its live runs finish,
+/// its bots keep answering and its long-running services and tunnels stay
+/// up, unless `stop_services` (decision A of store doc
+/// harvis/docs/decisions/axe-multi-node-ux.md). The node hears of it on its
+/// control socket (`drain_of`).
+pub fn set_state(tx: &Transaction, name: &str, to: &str, stop_services: bool) -> Result<String> {
     let Some(from) = state(tx, name)? else {
         bail!("node {name} not found");
     };
@@ -734,7 +937,10 @@ pub fn set_state(tx: &Transaction, name: &str, to: &str) -> Result<String> {
     if !matches!(to, "active" | "draining") {
         bail!("a node is drained or made active here, not {to}");
     }
-    tx.execute("UPDATE nodes SET state=?2 WHERE name=?1", params![name, to])?;
+    tx.execute(
+        "UPDATE nodes SET state=?2, drain_stop_services=?3 WHERE name=?1",
+        params![name, to, to == "draining" && stop_services],
+    )?;
     Ok(from)
 }
 
@@ -838,7 +1044,12 @@ pub fn remove(
     out.closed_tunnels =
         crate::tunnel::close_on_node(&tx, &actor, name, &format!("node {name} removed"))?;
     tx.execute("DELETE FROM dispatcher WHERE id=?1", [name])?;
-    tx.execute("UPDATE nodes SET state='removed' WHERE name=?1", [name])?;
+    // Its pinned identity goes with it: re-enrolled, it joins anew.
+    tx.execute(
+        "UPDATE nodes SET state='removed', removed_at=?2, pubkey=NULL, machine_id=NULL,
+          drain_stop_services=0 WHERE name=?1",
+        params![name, crate::db::now()],
+    )?;
     tx.commit()?;
     Ok(out)
 }

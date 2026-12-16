@@ -1040,6 +1040,31 @@ pub fn resolve(conn: &Connection, secret: &str, now: i64) -> Result<Option<Resol
     Ok(Some(t))
 }
 
+/// The live API key row `id` as [`resolve`] returns one: what a node's
+/// signed token stands for (`node_identity::resolve`).
+pub fn resolve_key(conn: &Connection, id: i64, now: i64) -> Result<Option<Resolved>> {
+    Ok(conn
+        .query_row(
+            "SELECT id, principal_id, kind, role_override, run_id, context_id, expires_at,
+              last_used_at FROM tokens WHERE id=?1 AND kind=?3 AND revoked_at IS NULL
+              AND (expires_at IS NULL OR expires_at > ?2)",
+            params![id, now, API_KEY],
+            |r| {
+                Ok(Resolved {
+                    id: r.get(0)?,
+                    principal: r.get(1)?,
+                    kind: r.get(2)?,
+                    role_override: r.get(3)?,
+                    run_id: r.get(4)?,
+                    context_id: r.get(5)?,
+                    expires_at: r.get(6)?,
+                    last_used_at: r.get(7)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
 /// How stale `last_used_at` may get before a use writes it again.
 pub const TOUCH_SECS: i64 = 60;
 

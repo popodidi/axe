@@ -38,6 +38,7 @@ pub mod log_format;
 pub mod messaging;
 pub mod metrics;
 pub mod node_bind;
+pub mod node_identity;
 pub mod node_metrics;
 pub mod node_watch;
 pub mod owner_views;

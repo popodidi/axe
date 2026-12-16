@@ -371,6 +371,29 @@ impl Forms {
         out
     }
 
+    /// Closes every open or submitted form node `node` (its id) signed:
+    /// it was removed (`axe node rm`), so no reply can reach it. Returns
+    /// their ids.
+    pub fn invalidate_node(&self, node: &str, now: i64) -> Vec<String> {
+        let mut forms = self.lock();
+        let mut out = vec![];
+        for f in forms.values_mut() {
+            if f.spec.dispatcher != node || !matches!(f.state, OPEN | SUBMITTED) {
+                continue;
+            }
+            f.state = EXPIRED;
+            f.sealed = None;
+            f.error = Some(format!("node {node} was removed"));
+            f.finished = Some(now);
+            out.push(f.spec.form.clone());
+        }
+        if !out.is_empty() {
+            self.save(&forms);
+            self.cv.notify_all();
+        }
+        out
+    }
+
     /// Forgets a prompt that could not be sent.
     pub fn clear_prompt(&self, form: &str) {
         let mut forms = self.lock();

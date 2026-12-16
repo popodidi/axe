@@ -392,7 +392,7 @@ fn migrates_v21_to_the_services_table_and_keeps_it_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 52);
+    assert_eq!(v, 53);
     let new: axe::service::NewService =
         serde_json::from_value(json!({"command":"sleep 1"})).unwrap();
     axe::service::put(&mut c, &db::Actor::new("t"), "b", "s", &new, None).unwrap();
@@ -424,7 +424,7 @@ fn migrates_v22_to_the_schedule_column_and_keeps_it_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 52);
+    assert_eq!(v, 53);
     assert_eq!(axe::service::get(&c, "long").unwrap().spec.schedule, None);
     // A scheduled service is stored `restart never`, whatever it was sent with.
     let new: axe::service::NewService = serde_json::from_value(
@@ -886,7 +886,7 @@ fn migrates_v29_to_the_service_tunnel_columns_and_keeps_them_after_downgrade() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 52);
+    assert_eq!(v, 53);
     assert_eq!(axe::service::get(&c, "long").unwrap().spec.tunnel, None);
     let on = axe::service::Tunnels {
         ttl: 100,
@@ -941,7 +941,7 @@ fn migrates_v32_bot_services_to_owners_and_globally_unique_names() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 52);
+    assert_eq!(v, 53);
     let all = axe::service::list(&c, None).unwrap();
     let got: Vec<(String, String, String)> = all
         .iter()
@@ -1218,6 +1218,121 @@ fn cli_runs_services_of_bots_by_name_with_unique_names_and_filters() {
         .contains("service solo\twake=failed,crash_loop"));
 
     assert!(human(&["service", "rm", "nightly"]).contains("service nightly removed"));
+    signal(&d, libc::SIGTERM);
+    assert!(d.0.wait().unwrap().success());
+}
+
+/// A server-side drain (`axe node drain`, decision A of store doc
+/// harvis/docs/decisions/axe-multi-node-ux.md) reaches the node: it says
+/// `draining: true` and why, holds scheduled (cron) runs and keeps its
+/// long-running service up; its bot is told and keeps answering. With
+/// `--stop-services` the service stops after a warning to its bot; undrained,
+/// it starts again and the held cron run catches up.
+#[test]
+fn a_server_drain_holds_cron_runs_keeps_daemons_and_stop_services_stops_them() {
+    let r = Rig::new("stop_warn_seconds = 2\nstop_grace_seconds = 5");
+    let starts = r.path("starts");
+    let terms = r.path("terms");
+    r.add(&format!(
+        "echo $$ >> {starts}; trap 'echo term >> {terms}; exit 0' TERM; while :; do sleep 0.1; done",
+        starts = starts.display(),
+        terms = terms.display()
+    ));
+    let mut d = r.dispatcher();
+    wait_for("service start", 20, || lines(&starts).len() == 1);
+    wait_for("running", 10, || r.state() == "running");
+    let nodes = r.srv.get("/api/nodes");
+    let node = nodes[0]["name"].as_str().unwrap().to_string();
+    let admission = || r.srv.get(&format!("/api/admission?node={node}"));
+    assert_ne!(admission()["draining"], true);
+
+    // Soft drain: the node says so; the daemon stays up; the bot is told.
+    r.srv.ok(&["node", "drain", &node]);
+    wait_for("the node reports draining", 20, || {
+        admission()["draining"] == true
+    });
+    let a = admission();
+    assert_eq!(a["admitting"], false, "{a}");
+    assert!(
+        a["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("node drained (axe node drain; long-running services keep running)"),
+        "{a}"
+    );
+    let drain_wakes = || -> Vec<String> {
+        let w: Vec<Value> = serde_json::from_value(r.srv.get("/api/bots/b/wakes")).unwrap();
+        w.into_iter()
+            .filter_map(|w| w["body"].as_str().map(String::from))
+            .filter(|b| b.contains("is draining (axe node drain)"))
+            .collect()
+    };
+    let w = drain_wakes();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(
+        w[0].contains("long-running services and tunnels keep running"),
+        "{w:?}"
+    );
+    // Its bot keeps answering while the node drains: it takes the wake.
+    wait_for("the bot takes the drain wake", 20, || {
+        let w: Vec<Value> = serde_json::from_value(r.srv.get("/api/bots/b/wakes")).unwrap();
+        w.iter().any(|w| {
+            w["body"].as_str().unwrap_or("").contains("is draining") && w["run_id"].is_i64()
+        })
+    });
+    // A scheduled service declared now would catch up at once: held.
+    let runs = r.path("cron-runs");
+    r.srv.ok(&[
+        "service",
+        "set",
+        "c",
+        "--owner",
+        "bot:b",
+        "--command",
+        &format!("echo run >> {}", runs.display()),
+        "--cron",
+        "0 0 1 1 *",
+    ]);
+    {
+        let c = rusqlite::Connection::open(&r.srv.db).unwrap();
+        c.busy_timeout(Duration::from_secs(5)).unwrap();
+        c.execute(
+            "UPDATE services SET updated_at='2024-06-01T00:00:00Z' WHERE name='c'",
+            [],
+        )
+        .unwrap();
+    }
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(
+        lines(&runs).is_empty(),
+        "a cron run started on a drained node"
+    );
+    assert_eq!(r.state(), "running");
+    assert!(lines(&terms).is_empty());
+
+    // --stop-services: the bot is warned, then the service stops.
+    r.srv.ok(&["node", "drain", &node, "--stop-services"]);
+    wait_for("the stop warning", 20, || {
+        r.service_wakes().iter().any(|w| {
+            w["body"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("Services stop in 2 s: s. The owner drained this node")
+        })
+    });
+    wait_for("the service stops", 20, || lines(&terms).len() == 1);
+    wait_for("stopped", 10, || r.state() == "stopped");
+    assert!(admission()["reason"]
+        .as_str()
+        .unwrap()
+        .contains("services stopped"));
+    assert_eq!(lines(&starts).len(), 1, "it stays stopped while drained");
+
+    // Undrained: it starts again and the held cron run catches up.
+    r.srv.ok(&["node", "undrain", &node]);
+    wait_for("the service starts again", 30, || lines(&starts).len() == 2);
+    wait_for("the cron catch-up", 30, || lines(&runs).len() == 1);
+    wait_for("admitting again", 20, || admission()["draining"] != true);
     signal(&d, libc::SIGTERM);
     assert!(d.0.wait().unwrap().success());
 }

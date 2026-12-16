@@ -12,9 +12,9 @@
 use axe_core::{
     admission, ask, attention, blob, blob_refs, board, bot, bot_archive, bot_context, channel,
     channels, config, core, db, doc, doc_comment, flow, form, goal, harness, hosts, iam, label,
-    messaging, metrics, node_bind, node_metrics, node_watch, provider, refs, remote, repo, routine,
-    rule, run_meta, runtime, runtime_config, schedule, sealed, service, setup, subscription, topic,
-    tunnel, tunnel_wire, url, usage, version,
+    messaging, metrics, node_bind, node_identity, node_metrics, node_watch, provider, refs, remote,
+    repo, routine, rule, run_meta, runtime, runtime_config, schedule, sealed, service, setup,
+    subscription, topic, tunnel, tunnel_wire, url, usage, version,
 };
 use axe_telegram::telegram;
 

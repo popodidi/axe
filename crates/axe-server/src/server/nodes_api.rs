@@ -10,8 +10,11 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::access::Cred;
-use super::{node_link, ok, owner_alert, request_by, HttpError, Request, Response, State};
-use crate::{iam, node_bind, remote};
+use super::{
+    first_conflict, node_link, ok, owner_alert, relay_job, request_by, HttpError, Request,
+    Response, State,
+};
+use crate::{iam, node_bind, node_identity, node_metrics, remote};
 
 /// A node as the API returns it: its row ([`node_bind::Node`]) and what the
 /// server holds in memory of it.
@@ -30,8 +33,54 @@ fn view(st: &State, n: node_bind::Node) -> serde_json::Value {
         v["build"] = r["build"].clone();
         v["protocol"] = r["protocol"].clone();
         v["registered_at"] = r["registered_at"].clone();
+    } else {
+        // Not registered since this server started: what it said last time.
+        v["build"] = n.last_build.clone().unwrap_or_default();
+        v["protocol"] = json!(n.last_protocol);
     }
     v
+}
+
+/// The checks a node's register passes first, for a node that joined with
+/// its own key ([`node_identity`]): its signed token's reconnect epoch is
+/// the highest one held now, and it runs on the machine it joined from.
+/// A changed machine is refused and told to the owner once.
+pub(super) fn check_register(st: &State, req: &Request, b: &serde_json::Value) -> Result<()> {
+    let Some(claims) = req.auth(st).signed.clone() else {
+        return Ok(());
+    };
+    let id = remote::field(b, "id")?;
+    if claims.node != id {
+        return Err(HttpError(
+            403,
+            format!("this node's key speaks for {}, not {id}", claims.node),
+        )
+        .into());
+    }
+    let meta = super::reading(|| node_bind::meta(&st.conn(), id))?;
+    let given = b["machine_id"].as_str().map(str::trim).unwrap_or_default();
+    if let Some(pinned) = meta.machine_id.as_deref() {
+        if !given.is_empty() && given != pinned {
+            let key = format!("machine:{id}:{given}");
+            if first_conflict(st, &key) {
+                let text = format!(
+                    "axe node {id} conflict: it connected from another machine (machine id \
+                     {given}, joined from {pinned}): a cloned or moved disk. It was refused. \
+                     If the move is yours, `axe node rm {id}` and join the new host again."
+                );
+                let told = owner_alert(st, "", &text);
+                axe_core::warn!("axe server: node {id}: machine changed: {told}");
+            }
+            return Err(HttpError(
+                409,
+                format!("node {id} joined from another machine; join this host as a new node"),
+            )
+            .into());
+        }
+    }
+    node_identity::advance_epoch(&st.conn(), id, claims.epoch)
+        .map_err(|e| HttpError(409, format!("{e:#}")))?;
+    Ok(())
 }
 
 /// The bare node id a path or body names (`<id>` or `node:<id>`).
@@ -95,7 +144,129 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                     "server": st.links().portal()}),
             )
         }
+        // A join code (decision C of store doc
+        // harvis/docs/decisions/axe-multi-node-ux.md): `axe node join
+        // <server> <code>` on the new host within 10 minutes.
+        ("POST", ["api", "nodes", "join-codes"]) => {
+            #[derive(Deserialize, Default)]
+            struct Code {
+                name: Option<String>,
+            }
+            let b: Code = if req.body.is_empty() {
+                Code::default()
+            } else {
+                req.json()?
+            };
+            let by = request_by(st, req);
+            let (code, expires) = {
+                let mut conn = st.conn();
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let r = node_identity::create_code(&tx, b.name.as_deref(), &by.actor, now)
+                    .map_err(|e| HttpError(400, format!("{e:#}")))?;
+                iam::record(
+                    &tx,
+                    &by,
+                    "node_join_code",
+                    "node:*",
+                    &json!({"name": b.name, "expires_at": r.1}),
+                    None,
+                    now,
+                )?;
+                tx.commit()?;
+                r
+            };
+            let server = st.links().portal();
+            let command = format!(
+                "axe node join {} {code}",
+                server.as_deref().unwrap_or("<server>")
+            );
+            ok(
+                201,
+                &json!({"code": code, "expires_at": expires, "name": b.name,
+                    "server": server, "command": command}),
+            )
+        }
+        // No credential: the code is the credential (`server::gate`).
+        ("POST", ["api", "nodes", "join"]) => {
+            let b: node_identity::JoinRequest = req.json()?;
+            let by = iam::By {
+                token_id: None,
+                actor: "node-join".into(),
+            };
+            let joined = {
+                let mut conn = st.conn();
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let j = node_identity::join(&tx, &b, &by, now)
+                    .map_err(|e| HttpError(403, format!("{e:#}")))?;
+                iam::record(
+                    &tx,
+                    &by,
+                    "node_join",
+                    &node_bind::of_dispatcher(&j.name),
+                    &json!({"token": j.token, "machine_id": b.machine_id, "pubkey": b.pubkey}),
+                    None,
+                    now,
+                )?;
+                tx.commit()?;
+                j
+            };
+            axe_core::info!(
+                "axe server: node {} joined with its own key (key row {})",
+                joined.name,
+                joined.token
+            );
+            st.changes.bump(&super::Topics::all());
+            ok(
+                201,
+                &json!({"name": joined.name, "principal": node_bind::of_dispatcher(&joined.name)}),
+            )
+        }
+        // The node's own process log (`axe_core::log::recent`), relayed:
+        // the last `lines` (default 200, at most 2000).
+        ("GET", ["api", "nodes", name, "logs"]) => {
+            let name = named(name)?;
+            super::reading(|| node_bind::get(&st.conn(), &name))?;
+            let lines = match req.query("lines") {
+                Some(l) => l
+                    .parse::<usize>()
+                    .map_err(|_| HttpError(400, format!("invalid lines {l:?}")))?,
+                None => 200,
+            }
+            .clamp(1, axe_core::log::RECENT_LINES);
+            if !node_link::is_connected(st, &name) {
+                return Err(HttpError(503, format!("node {name} is not connected")).into());
+            }
+            let v = relay_job(
+                st,
+                json!({"kind": "daemon_log", "lines": lines}),
+                Some(&name),
+                super::FORM_RELAY_TIMEOUT,
+            )
+            .map_err(|e| HttpError(503, format!("node {name}: {e}")))?;
+            if v.get("ok").is_some() || !v["lines"].is_array() {
+                return Err(HttpError(
+                    501,
+                    format!("node {name} is too old to relay its log; upgrade it"),
+                )
+                .into());
+            }
+            ok(200, &json!({"node": name, "lines": v["lines"]}))
+        }
         ("POST", ["api", "nodes", name, action @ ("drain" | "undrain")]) => {
+            #[derive(Deserialize, Default)]
+            struct Drain {
+                /// Stop its long-running services too (they start again
+                /// when it is undrained).
+                #[serde(default)]
+                stop_services: bool,
+            }
+            let b: Drain = if req.body.is_empty() {
+                Drain::default()
+            } else {
+                serde_json::from_slice(&req.body).unwrap_or_default()
+            };
             let name = named(name)?;
             let to = if *action == "drain" {
                 "draining"
@@ -103,28 +274,46 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 "active"
             };
             let by = request_by(st, req);
-            let from = {
+            let (from, was_stopping) = {
                 let mut conn = st.conn();
                 let tx =
                     conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-                let from = node_bind::set_state(&tx, &name, to)?;
-                if from != to {
+                let was = node_bind::meta(&tx, &name)
+                    .map(|m| m.stop_services)
+                    .unwrap_or(false);
+                let from = node_bind::set_state(&tx, &name, to, b.stop_services)?;
+                if from != to || was != (to == "draining" && b.stop_services) {
                     iam::record(
                         &tx,
                         &by,
                         &format!("node_{action}"),
                         &node_bind::of_dispatcher(&name),
-                        &json!({"from": from, "to": to}),
+                        &json!({"from": from, "to": to, "stop_services": b.stop_services}),
                         None,
                         now,
                     )?;
                 }
                 tx.commit()?;
-                from
+                (from, was)
             };
-            if from != to {
-                axe_core::info!("axe server: node {name}: {from} -> {to}");
+            if from != to || was_stopping != b.stop_services {
+                axe_core::info!(
+                    "axe server: node {name}: {from} -> {to}{}",
+                    if to == "draining" && b.stop_services {
+                        " (services stop too)"
+                    } else {
+                        ""
+                    }
+                );
             }
+            // Its bots hear of it now (they keep answering while it drains):
+            // one keyed wake each per drain.
+            if to == "draining" && (from != to || was_stopping != b.stop_services) {
+                warn_bots(st, &name, b.stop_services, now);
+            }
+            // The node hears of it on its next control-socket query (at most
+            // a heartbeat away); bots and the board see it now.
+            st.changes.bump(&super::Topics::all());
             let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
             ok(200, &view(st, n))
         }
@@ -238,6 +427,26 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&name);
+            st.upgrade
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&name);
+            st.pause
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&name);
+            // Its sealed forms can never be delivered now, and its samples
+            // describe a machine that is gone.
+            let forms = st.forms.invalidate_node(&name, now);
+            if !forms.is_empty() {
+                axe_core::info!(
+                    "axe server: node {name} removed: {} open form(s) closed",
+                    forms.len()
+                );
+            }
+            if let Err(e) = node_metrics::forget(&st.conn(), &name) {
+                axe_core::warn!("axe server: node {name} removed: its samples: {e:#}");
+            }
             st.changes.bump(&super::Topics::all());
             if b.force {
                 let bots = if removed.paused_bots.is_empty() {
@@ -254,11 +463,48 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
             } else {
                 axe_core::info!("axe server: node {name} removed");
             }
-            ok(200, &removed)
+            let mut v = serde_json::to_value(&removed)?;
+            v["closed_forms"] = json!(forms);
+            ok(200, &v)
         }
         _ => return Ok(None),
     }?;
     Ok(Some(r))
+}
+
+/// Wakes every bot that lives on node `name` (not archived) once: the
+/// owner drained it (`stop_services`: its services stop too).
+fn warn_bots(st: &State, name: &str, stop_services: bool, now: i64) {
+    let principal = node_bind::of_dispatcher(name);
+    let bots: Vec<String> = match super::reading(|| crate::bot::list(&st.conn())) {
+        Ok(list) => list
+            .into_iter()
+            .filter(|b| !b.archived && b.node.as_deref() == Some(principal.as_str()))
+            .map(|b| b.name)
+            .collect(),
+        Err(e) => {
+            axe_core::warn!("axe server: node {name} drained: its bots: {e:#}");
+            return;
+        }
+    };
+    let services = if stop_services {
+        "its services stop after a short warning and its tunnels with them"
+    } else {
+        "your long-running services and tunnels keep running"
+    };
+    let note = format!(
+        "Node {name}, where you live, is draining (axe node drain): no new task starts on it and \
+         scheduled service runs are paused; {services}. You keep answering. Work that must run \
+         now needs another node (the owner moves bots with `axe bot set <bot> --node <id>`)."
+    );
+    let key = format!("node-drain:{name}:{now}:{stop_services}");
+    let actor = crate::db::Actor::new("server");
+    for bot in bots {
+        let r = crate::bot::add_wake(&mut st.conn(), &actor, &bot, now, &note, Some(&key), now);
+        if let Err(e) = r {
+            axe_core::warn!("axe server: node {name} drained: wake {bot}: {e:#}");
+        }
+    }
 }
 
 /// How long a rotated-out node key keeps working by default: time to

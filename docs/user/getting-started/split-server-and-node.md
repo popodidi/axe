@@ -52,9 +52,13 @@ A browser signs in later with a link from `axe web login-link`; a CLI on
 another machine gets its own key (`axe token create --label <device>`) and
 `$AXE_SERVER` pointing at the server.
 
-More nodes, on this machine or others, each get a key of their own:
-`axe node add laptop` prints it once with the command that starts that
-node; `axe node list` shows each node, and `axe bot add --file F --node
+More nodes, on this machine or others, each get a key of their own.
+A join code is the simplest: `POST /api/nodes/join-codes` (the owner)
+returns a 10-minute code and the command to run on the new host,
+`axe node join <server> <code>`, which makes the node's own key there (it
+never leaves the host); `axe node` then starts it with no key to copy.
+`axe node add laptop` still prints a key once with the command that starts
+that node; `axe node list` shows each node, and `axe bot add --file F --node
 laptop` (or `axe bot set NAME --node laptop --why …`) puts a bot's work
 there ([Nodes](../reference/api.md#nodes)). With one node, `bot add` and
 `runtimes add` need no `--node`; with several, they name the node, and a

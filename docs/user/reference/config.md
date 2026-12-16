@@ -110,12 +110,14 @@ max_connections = 4096
 # workers = 2
 db_cache_mib = 16
 ```
-`axe_node_state{state="ok|upgrade_required|upgrading|silent"}` is 1 for the
-node's state and 0 for the others (all 0 until a node has connected):
+`axe_node_state{state="ok|upgrade_required|upgrading|silent",node="<id>"}`
+is 1 for each active node's state and 0 for the others (no series until a
+node has connected; a draining or removed node has none):
 `silent` when it has not reported for 60 s (or `[server]
 node_silent_seconds`, if shorter), `upgrading` while it reports a
 self-upgrade, `upgrade_required` when it registered below the server's
-`min_protocol` or its self-upgrade failed.
+`min_protocol` or its self-upgrade failed. Owner alerts name the node
+(`axe node <id> silent: ...`).
 `axe_replay_rows` counts the replay cache (node operation replies and CLI
 request ids, each kept 1 h and then deleted by the server; no setting), and
 `axe_db_size_bytes` / `axe_db_free_bytes` give the database file's size and

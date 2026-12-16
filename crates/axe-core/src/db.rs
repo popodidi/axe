@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 52;
+const SCHEMA_VERSION: i64 = 53;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -518,6 +518,10 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     crate::bot::migrate_wake_client(tx)?;
     // v51: every bot lives on a node (task 3574).
     crate::node_bind::migrate_place_bots(tx)?;
+    // v53: node metadata and identity, per-node metrics (store doc
+    // harvis/docs/decisions/axe-multi-node-ux.md).
+    crate::node_bind::migrate_meta(tx)?;
+    crate::node_metrics::migrate_per_node(tx)?;
     Ok(())
 }
 
@@ -682,7 +686,11 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// insert), so a v51 database lowered to 50 does too. v52 rebuilds `chats`
 /// with the nullable thread columns and kind `thread` (`messaging::migrate`);
 /// a v51 binary never names them, so a v52 database lowered to 51 still
-/// opens with it.
+/// opens with it. v53 adds node metadata and identity columns and
+/// `node_join_codes` (additive) and rebuilds the node metrics tables keyed
+/// by node (`node_metrics::migrate_per_node`): a v52 binary still opens a
+/// v53 database lowered to 52, but its rollup writes fail (logged, node
+/// samples are best effort), so going back means restoring a backup.
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }

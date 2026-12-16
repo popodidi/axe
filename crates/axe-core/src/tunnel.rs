@@ -929,7 +929,12 @@ pub struct Stats {
 /// Tunnel use over `grid`: open tunnels from their lives (closed and
 /// expired ones end at `closed_at`, open ones at `expires_at`), requests
 /// and bytes from the kept access log lines.
-pub fn stats(conn: &Connection, grid: &crate::node_metrics::Grid, now: i64) -> Result<Stats> {
+pub fn stats(
+    conn: &Connection,
+    grid: &crate::node_metrics::Grid,
+    now: i64,
+    node: Option<&str>,
+) -> Result<Stats> {
     let (from, to, step) = (grid.from, grid.to, grid.step.max(1));
     let n = usize::try_from((to - from) / step).unwrap_or(0);
     let mut points: Vec<StatsPoint> = (0..n)
@@ -945,9 +950,10 @@ pub fn stats(conn: &Connection, grid: &crate::node_metrics::Grid, now: i64) -> R
     {
         let mut stmt = conn.prepare(
             "SELECT created_at, COALESCE(closed_at, expires_at) FROM tunnels
-             WHERE created_at < ?1 AND COALESCE(closed_at, expires_at) > ?2",
+             WHERE created_at < ?1 AND COALESCE(closed_at, expires_at) > ?2
+              AND (?3 IS NULL OR node = ?3)",
         )?;
-        let rows = stmt.query_map(params![at(to), at(from)], |r| {
+        let rows = stmt.query_map(params![at(to), at(from), node], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?;
         for row in rows {
@@ -985,9 +991,10 @@ pub fn stats(conn: &Connection, grid: &crate::node_metrics::Grid, now: i64) -> R
     {
         let mut stmt = conn.prepare(
             "SELECT tunnel_id, at, bytes_in, bytes_out FROM tunnel_requests
-             WHERE at >= ?1 AND at < ?2",
+             WHERE at >= ?1 AND at < ?2
+              AND (?3 IS NULL OR tunnel_id IN (SELECT id FROM tunnels WHERE node = ?3))",
         )?;
-        let rows = stmt.query_map(params![at(from), at(to)], |r| {
+        let rows = stmt.query_map(params![at(from), at(to), node], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -1522,7 +1529,7 @@ mod tests {
         ] {
             log_request(&mut c, id, &line(t, i, o)).unwrap();
         }
-        let s = stats(&c, &grid, 6_290).unwrap();
+        let s = stats(&c, &grid, 6_290, None).unwrap();
         assert_eq!(s.step_seconds, 60);
         let ts: Vec<i64> = s.points.iter().map(|p| p.t).collect();
         assert_eq!(ts, [6_000, 6_060, 6_120, 6_180, 6_240]);
@@ -1539,6 +1546,21 @@ mod tests {
         assert_eq!(s.tunnels[1].requests, [2, 0, 1, 0, 0]);
         assert!(s.tunnels.iter().all(|t| t.id != old.id));
         assert_eq!(s.complete_since, None);
+        // One node's tunnels (`?node=`): web on a, api on b.
+        c.execute("UPDATE tunnels SET node='a' WHERE id=?1", [&web.id])
+            .unwrap();
+        c.execute("UPDATE tunnels SET node='b' WHERE id=?1", [&api.id])
+            .unwrap();
+        let on_a = stats(&c, &grid, 6_290, Some("a")).unwrap();
+        let col_a = |f: fn(&StatsPoint) -> i64| on_a.points.iter().map(f).collect::<Vec<_>>();
+        assert_eq!(col_a(|p| p.open), [1, 1, 1, 0, 0]);
+        assert_eq!(col_a(|p| p.requests), [2, 0, 1, 0, 0]);
+        let names: Vec<_> = on_a.tunnels.iter().map(|t| t.name.as_deref()).collect();
+        assert_eq!(names, [Some("web")]);
+        assert!(stats(&c, &grid, 6_290, Some("c"))
+            .unwrap()
+            .tunnels
+            .is_empty());
 
         // A tunnel that dropped lines: complete from its first kept one.
         let busy = add(
@@ -1554,7 +1576,7 @@ mod tests {
         for i in 0..REQUESTS_KEPT + 3 {
             log_request(&mut c, &busy.id, &line(6_010 + i / 5, 1, 1)).unwrap();
         }
-        let s = stats(&c, &grid, 6_290).unwrap();
+        let s = stats(&c, &grid, 6_290, None).unwrap();
         assert_eq!(s.complete_since, Some(6_010));
         assert_eq!(s.tunnels[0].name.as_deref(), Some("api"));
         assert_eq!(s.tunnels.len(), STATS_TOP);

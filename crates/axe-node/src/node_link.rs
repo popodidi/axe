@@ -50,6 +50,47 @@ pub struct Store {
     _lock: std::fs::File,
     pub stop: Arc<AtomicBool>,
     pub draining: Arc<AtomicBool>,
+    /// The drain the server holds for this node (`axe node drain`, store
+    /// doc harvis/docs/decisions/axe-multi-node-ux.md decision A), as its
+    /// register, admission replies and control-socket queries say.
+    pub server_drain: Arc<Mutex<ServerDrain>>,
+    /// This process's id on the control socket: the server refuses a
+    /// second process for the node while this one answers.
+    pub instance: String,
+}
+
+/// A server-side drain ([`Store::server_drain`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServerDrain {
+    pub draining: bool,
+    /// Its long-running services stop too (`--stop-services`).
+    pub stop_services: bool,
+}
+
+impl ServerDrain {
+    /// The drain a server reply or query carries (`"drain"`); `None` when
+    /// it carries none (an older server).
+    pub fn of(v: &Value) -> Option<ServerDrain> {
+        let d = v.get("drain")?;
+        Some(ServerDrain {
+            draining: d["draining"] == true,
+            stop_services: d["stop_services"] == true,
+        })
+    }
+}
+
+/// Records drain `d` (when the reply said one), logging a change.
+pub fn set_drain(slot: &Mutex<ServerDrain>, d: Option<ServerDrain>) {
+    let Some(d) = d else { return };
+    let mut cur = slot.lock().unwrap();
+    if *cur != d {
+        match (d.draining, d.stop_services) {
+            (true, true) => axe_core::info!("axe node: drained by the server; services stop too"),
+            (true, false) => axe_core::info!("axe node: drained by the server (soft drain)"),
+            _ => axe_core::info!("axe node: undrained by the server"),
+        }
+        *cur = d;
+    }
 }
 pub fn save(path: &Path, journal: &Journal) -> Result<()> {
     use std::io::Write;
@@ -202,6 +243,8 @@ impl Store {
             _lock: lock,
             stop,
             draining: Arc::new(AtomicBool::new(false)),
+            server_drain: Arc::default(),
+            instance: uuid::Uuid::new_v4().to_string(),
         })
     }
     pub fn request<T: serde::de::DeserializeOwned>(&self, op: &str, body: Value) -> Result<T> {
@@ -288,15 +331,16 @@ impl Store {
         let path = self.path.clone();
         let log_root = cfg.log_dir();
         let base = self.client.base().to_owned();
-        let token = self.client.token()?;
         let control = self.client.clone();
+        let server_drain = Arc::clone(&self.server_drain);
+        let instance = self.instance.clone();
         let node_jobs = Arc::clone(&self.runtime_jobs);
         let auto_upgrade = cfg.node.auto_upgrade.as_str();
         // Tunnels: the node's own target policy, and how it dials back.
         let tunnel_policy = Arc::new(crate::tunnel::Policy::new(&cfg.tunnels.allow, &base));
         let tunnel_server = crate::tunnel::Server {
             base: base.clone(),
-            token: token.clone(),
+            client: self.client.clone(),
             idle: Duration::from_secs(
                 cfg.tunnels
                     .websocket_idle_seconds
@@ -346,8 +390,15 @@ impl Store {
                             // It echoes each query's `rid`: the server
                             // may multiplex the control socket (P7).
                             "relay_ids": true,
+                            // What the server keeps on the node's row and
+                            // checks a joined node against.
+                            "os": std::env::consts::OS,
+                            "arch": std::env::consts::ARCH,
+                            "machine_id": axe_core::node_identity::machine_id(),
+                            "instance": instance,
                         }),
                     )?;
+                    set_drain(&server_drain, ServerDrain::of(&registered));
                     let generation = field(&registered, "generation")?.to_owned();
                     *server.lock().unwrap() = crate::bot::ServerInfo::from_register(&registered);
                     {
@@ -383,9 +434,11 @@ impl Store {
                         json!({"id":id,"generation":generation,"runs":adopted}),
                     )?;
                     let url = format!(
-                        "{}/api/dispatcher/connect?id={id}&generation={generation}",
+                        "{}/api/dispatcher/connect?id={id}&generation={generation}&instance={instance}",
                         base.replacen("http", "ws", 1)
                     );
+                    // Made per connection: a node identity's token is short-lived.
+                    let token = client.token()?;
                     let mut request = url.into_client_request()?;
                     request.headers_mut().insert(
                         crate::version::PROTOCOL_HEADER,
@@ -435,6 +488,7 @@ impl Store {
                             continue;
                         }
                         let q: Value = serde_json::from_str(message.to_text()?)?;
+                        set_drain(&server_drain, ServerDrain::of(&q));
                         if q["dispatcher_generation"] == generation {
                             if let Some(ids) = q["aborts"].as_array() {
                                 *aborts.lock().unwrap() =
@@ -499,6 +553,10 @@ impl Store {
                                     json!({"unavailable":"Log not registered on this node"})
                                 }
                             }
+                        } else if q["kind"] == "daemon_log" {
+                            // This process's own log (`GET /api/nodes/<name>/logs`).
+                            let n = q["lines"].as_u64().unwrap_or(200) as usize;
+                            json!({"lines": axe_core::log::recent(n.clamp(1, axe_core::log::RECENT_LINES))})
                         } else if q["kind"] == "tunnel_open" {
                             crate::tunnel::open(&tunnel_policy, &tunnel_server, &q)
                         } else if q["kind"] == "service_log" {

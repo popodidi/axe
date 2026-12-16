@@ -138,12 +138,14 @@ fn split_url(url: &str) -> Option<(String, u16)> {
 }
 
 /// How the node reaches the server for reverse connections.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Server {
     /// The server URL (`http://host:port`): v1 reverse connections are
     /// plain TCP, so an `https://` server takes no tunnels.
     pub base: String,
-    pub token: Option<String>,
+    /// The node's client: each dial carries its credential, made fresh (a
+    /// node identity's signed token is short-lived).
+    pub client: crate::client::Client,
     /// How long a spliced connection may move no byte: the longest of the
     /// server's idle times (a WebSocket's); the server enforces its own.
     pub idle: Duration,
@@ -237,8 +239,8 @@ fn dial_server(
         None => String::new(),
     };
     let auth = server
-        .token
-        .as_ref()
+        .client
+        .token()?
         .map(|t| format!("Authorization: Bearer {t}\r\n"))
         .unwrap_or_default();
     let authority = if port == 80 {

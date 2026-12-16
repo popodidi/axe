@@ -373,9 +373,11 @@ pub fn operation_as(
         Ok(run)
     };
     let result = match op {
-        // A draining (or removed) node takes no new work (`axe node drain`).
-        "bot_ready" | "ready" if !scope.claims(&tx)? => json!([]),
-        "bot_claim" if !scope.claims(&tx)? => Value::Null,
+        // A draining (or removed) node takes no new task (`axe node drain`);
+        // a removed one no bot wake either (a draining node's bots answer).
+        "ready" if !scope.claims(&tx)? => json!([]),
+        "bot_ready" if !scope.claims_bots(&tx)? => json!([]),
+        "bot_claim" if !scope.claims_bots(&tx)? => Value::Null,
         "bot_ready" => {
             let mut ready = Vec::new();
             for name in crate::bot::ready_ms(&tx, epoch_ms())? {

@@ -260,6 +260,9 @@ pub struct Dispatcher {
     service_sync_failed: bool,
     /// A drain woke the owning bots: services keep running until then.
     services_warned_until: Option<Instant>,
+    /// A server drain with `--stop-services` stopped the services; they
+    /// start again at the next sync once it is lifted.
+    services_stopped_by_drain: bool,
     /// Node observability samples (`node_metrics.rs`).
     node_sampler: node_metrics::Sampler,
     /// When the next sample is due.
@@ -522,6 +525,7 @@ impl Dispatcher {
             service_sync: None,
             service_sync_failed: false,
             services_warned_until: None,
+            services_stopped_by_drain: false,
             node_sampler: node_metrics::Sampler::new(cfg.run_root()),
             next_sample: Instant::now(),
             up: crate::self_upgrade::Upgrader::new(
@@ -1115,10 +1119,32 @@ impl Dispatcher {
         self.ready.take()
     }
 
-    /// Draining: for a rollout (SIGUSR1) or for a self-upgrade.
-    fn draining(&self) -> bool {
+    /// Draining to exit: for a rollout (SIGUSR1) or for a self-upgrade.
+    /// The node stops once its runs are done.
+    fn exiting(&self) -> bool {
         self.store.draining.load(Ordering::SeqCst)
             || matches!(self.skew, crate::self_upgrade::Step::Drain(_))
+    }
+
+    /// The drain the server holds for this node (`axe node drain`): the
+    /// node keeps running, claims no new task and holds scheduled service
+    /// runs; its bots keep answering; its long-running services stay up
+    /// unless `stop_services`.
+    fn server_drain(&self) -> crate::node_link::ServerDrain {
+        *self.store.server_drain.lock().unwrap()
+    }
+
+    /// Draining: to exit ([`Dispatcher::exiting`]) or by the server
+    /// ([`Dispatcher::server_drain`]). No new task session starts.
+    fn draining(&self) -> bool {
+        self.exiting() || self.server_drain().draining
+    }
+
+    /// Services are kept stopped: an exit drain, or a server drain that
+    /// stops them.
+    fn services_held(&self) -> bool {
+        let d = self.server_drain();
+        self.exiting() || (d.draining && d.stop_services)
     }
 
     /// One self-upgrade tick: poll the server's build when due, decide, and
@@ -1184,7 +1210,9 @@ impl Dispatcher {
     /// Sends queued self-upgrade reports, oldest first; best effort.
     fn send_upgrade_reports(&mut self) {
         while let Some(r) = self.up.reports.first() {
-            let body = serde_json::to_value(r).expect("report serializes");
+            let mut body = serde_json::to_value(r).expect("report serializes");
+            // Which node upgrades: the server tracks each one's own.
+            body["id"] = json!(self.store.journal.lock().unwrap().id.clone());
             match self
                 .store
                 .client
@@ -1366,7 +1394,13 @@ impl Dispatcher {
                 Some(w.clone())
             }
         };
-        let held = json!([hold.json(), runtimes, draining, skew]);
+        let held = json!([
+            hold.json(),
+            runtimes,
+            draining,
+            skew,
+            self.server_drain().stop_services
+        ]);
         // A due node sample rides on the report (`node_metrics.rs`).
         let sample = self.node_sample();
         if sample.is_none()
@@ -1392,6 +1426,14 @@ impl Dispatcher {
             // the unit and since when, so it is not taken for pressure.
             let since = self.drain_since.get_or_insert_with(db::now).clone();
             let why = match (&self.skew, self.store.draining.load(Ordering::SeqCst)) {
+                (_, false) if !self.exiting() => {
+                    let services = if self.server_drain().stop_services {
+                        "services stopped"
+                    } else {
+                        "long-running services keep running"
+                    };
+                    format!("node drained (axe node drain; {services}) since {since}")
+                }
                 (crate::self_upgrade::Step::Drain(w), false) => format!("{w} since {since}"),
                 _ => drain_reason(node_unit().as_deref(), &since),
             };
@@ -1414,11 +1456,21 @@ impl Dispatcher {
         if let Some(s) = sample {
             body["sample"] = json!(s);
         }
-        let failed = self
-            .store
-            .client
-            .send::<serde_json::Value>("POST", "/api/dispatcher/admission", body)
-            .err();
+        let sent =
+            self.store
+                .client
+                .send::<serde_json::Value>("POST", "/api/dispatcher/admission", body);
+        // The server's drain rides on its reply.
+        if let Ok(v) = &sent {
+            crate::node_link::set_drain(
+                &self.store.server_drain,
+                crate::node_link::ServerDrain::of(v),
+            );
+        }
+        if !self.draining() {
+            self.drain_since = None;
+        }
+        let failed = sent.err();
         // Log the first failure of a streak only, so an unreachable server
         // cannot flood the journal every sample.
         if let Some(e) = &failed {
@@ -1491,7 +1543,7 @@ impl Dispatcher {
                 }
             }
             self.report_admission();
-            if self.draining() {
+            if self.exiting() {
                 if self.drain_step()? {
                     // Deferred fallbacks hold claims without a process and bots
                     // past their grace are still live: release them as a stop
@@ -1539,6 +1591,9 @@ impl Dispatcher {
             }
             // Paused on skew: no claim and no new bot run; what runs goes on.
             let mut paused = matches!(self.skew, crate::self_upgrade::Step::Pause(_));
+            // Drained by the server: no new task (the server lists none
+            // either); bot wakes go on, so its bots hear of the drain.
+            let drained = self.server_drain().draining;
             if rules_pending && !paused {
                 let r = self.init_rules();
                 rules_pending = r.is_err();
@@ -1546,7 +1601,7 @@ impl Dispatcher {
                 paused = matches!(self.skew, crate::self_upgrade::Step::Pause(_));
             }
             if reopened || Instant::now() >= next_poll {
-                if !paused {
+                if !paused && !drained {
                     let r = self.schedule();
                     self.tolerate_skew(r)?;
                 }
@@ -2305,11 +2360,28 @@ impl Dispatcher {
     }
 }
 
+/// Why services stop, in a notice: the node drains to restart or upgrade.
+const DRAIN_RESTART: &str =
+    "The node is draining for a restart or upgrade; they start again when it is back.";
+/// Why services stop, in a notice: the owner drained the node with them.
+const DRAIN_STOP: &str = "The owner drained this node with its services (axe node drain --stop-services); they start again when it is undrained.";
+
 /// The wake that tells bot `bot` its services `names` stop in `secs` seconds.
 fn stop_notice(bot: &str, names: &[String], secs: u64, key: &str) -> crate::service::Notice {
+    stop_notice_for(bot, names, secs, key, DRAIN_RESTART)
+}
+
+/// [`stop_notice`], saying `why` the node drains.
+fn stop_notice_for(
+    bot: &str,
+    names: &[String],
+    secs: u64,
+    key: &str,
+    why: &str,
+) -> crate::service::Notice {
     let list = names.join(", ");
     let text = if secs > 0 {
-        format!("Services stop in {secs} s: {list}. The node is draining for a restart or upgrade; they start again when it is back. Prepare now if they hold state.")
+        format!("Services stop in {secs} s: {list}. {why} Prepare now if they hold state.")
     } else {
         format!("Services stopped: {list}. The node is stopping; they start again when it is back.")
     };
@@ -2460,9 +2532,10 @@ impl Dispatcher {
                         axe_core::info!("axe node: services synced again");
                     }
                     self.service_sync_failed = false;
-                    // A draining node starts no new service and
+                    // A node draining to exit, or drained with its
+                    // services stopped, starts no new service and
                     // restarts none for a changed definition.
-                    if !self.draining() {
+                    if !self.services_held() {
                         self.services.apply(&decls, now);
                     }
                 }
@@ -2476,11 +2549,39 @@ impl Dispatcher {
                 }
             }
         }
+        // Every drain holds scheduled (cron) runs.
         let draining = self.draining();
         self.services.hold_runs(draining);
+        self.drain_services(now);
         let notices = self.services.tick(now);
         self.service_notices.extend(notices);
         self.send_service_notices();
+    }
+
+    /// A server drain with `--stop-services`: warns the owning bots, then
+    /// stops every service after the warning window. Lifted (undrained, or
+    /// a soft drain again), they start again at the next sync.
+    fn drain_services(&mut self, now: Instant) {
+        if self.exiting() {
+            return;
+        }
+        let d = self.server_drain();
+        if d.draining && d.stop_services {
+            let until = self.warn_services_stop_for(now, DRAIN_STOP);
+            if now >= until && !self.services_stopped_by_drain {
+                axe_core::info!("axe node: drained with --stop-services: stopping its services");
+                self.services.terminate_long_running(now);
+                self.services_stopped_by_drain = true;
+            }
+        } else if self.services_stopped_by_drain || self.services_warned_until.is_some() {
+            if self.services_stopped_by_drain {
+                axe_core::info!("axe node: drain lifted: services start again");
+            }
+            self.services_stopped_by_drain = false;
+            self.services_warned_until = None;
+            // Sync now: the declarations start them again.
+            self.service_sync = None;
+        }
     }
 
     /// Sends queued notices, oldest first; a failure keeps the rest queued.
@@ -2518,6 +2619,12 @@ impl Dispatcher {
     /// On the first drain tick with live services: wakes each owning bot
     /// ("services stop in N s"). Returns when the services may stop.
     fn warn_services_stop(&mut self, now: Instant) -> Instant {
+        self.warn_services_stop_for(now, DRAIN_RESTART)
+    }
+
+    /// [`Dispatcher::warn_services_stop`], the notice saying `why` the node
+    /// drains.
+    fn warn_services_stop_for(&mut self, now: Instant, why: &str) -> Instant {
         if let Some(t) = self.services_warned_until {
             return t;
         }
@@ -2530,7 +2637,7 @@ impl Dispatcher {
         let key = self.generation_key();
         for (bot, names) in &alive {
             self.service_notices
-                .push(stop_notice(bot, names, secs, &key));
+                .push(stop_notice_for(bot, names, secs, &key, why));
         }
         axe_core::info!(
             "axe node: draining; services stop in {secs}s ({} bots warned)",

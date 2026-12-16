@@ -25,6 +25,7 @@ use serde_json::json;
 use super::{ok, HttpError, Request, Response, State};
 use crate::iam;
 use crate::node_bind;
+use crate::node_identity;
 
 /// What the bearer header proves.
 #[derive(Debug, Clone)]
@@ -44,6 +45,8 @@ pub(super) enum Cred {
 #[derive(Debug, Clone)]
 pub(super) struct Auth {
     pub cred: Cred,
+    /// A node's signed token ([`node_identity`]): what it claimed, checked.
+    pub signed: Option<node_identity::Claims>,
 }
 
 impl Auth {
@@ -239,6 +242,22 @@ fn bearer(req: &Request) -> Option<&str> {
 pub(super) fn resolve(st: &State, req: &Request) -> Auth {
     let open = st.no_auth;
     let given = bearer(req);
+    if let Some(signed) = given.filter(|g| node_identity::is_token(g)) {
+        return match resolve_signed(st, signed) {
+            Some((t, claims)) => Auth {
+                cred: Cred::Token { t, enforce: !open },
+                signed: Some(claims),
+            },
+            None if open => Auth {
+                cred: Cred::Open,
+                signed: None,
+            },
+            None => Auth {
+                cred: Cred::None,
+                signed: None,
+            },
+        };
+    }
     let token = given.and_then(|secret| resolve_token(st, secret));
     let cred = match (given, token) {
         (_, Some(t)) => {
@@ -260,7 +279,73 @@ pub(super) fn resolve(st: &State, req: &Request) -> Auth {
         }
         _ => Cred::None,
     };
-    Auth { cred }
+    Auth { cred, signed: None }
+}
+
+/// A node's signed token ([`node_identity`]): checked against the public
+/// key its node pinned at join, it stands for the node's key row. A token
+/// whose reconnect epoch is below the one the server holds comes from a
+/// clone or a stale backup of the node: refused (no claim, no request
+/// goes through), recorded and told to the owner once per epoch.
+fn resolve_signed(st: &State, token: &str) -> Option<(iam::Resolved, node_identity::Claims)> {
+    let now = crate::remote::epoch();
+    let verified = match super::reading(|| node_identity::resolve(&st.conn(), token, now)) {
+        Ok(v) => v?,
+        Err(e) => {
+            axe_core::warn!("axe server: resolving a node token: {e:#}");
+            return None;
+        }
+    };
+    let c = &verified.claims;
+    if c.epoch < verified.pinned_epoch {
+        let why = node_identity::StaleEpoch {
+            held: verified.pinned_epoch,
+            given: c.epoch,
+        };
+        let key = format!("epoch:{}:{}", c.node, c.epoch);
+        if super::first_conflict(st, &key) {
+            let by = iam::By {
+                token_id: Some(verified.token_id),
+                actor: node_bind::of_dispatcher(&c.node),
+            };
+            let detail = json!({"node": c.node, "epoch": c.epoch, "held": verified.pinned_epoch,
+                "class": "node_clone"});
+            if let Err(e) = iam::record(
+                &st.conn(),
+                &by,
+                "deny",
+                &node_bind::of_dispatcher(&c.node),
+                &detail,
+                Some(&why.to_string()),
+                now,
+            ) {
+                axe_core::warn!("axe server: node clone record: {e:#}");
+            }
+            let text = format!(
+                "axe node {} conflict: a copy of it connected with reconnect epoch {}, but the \
+                 server holds {}: a cloned VM or a restored backup. Its requests and claims are \
+                 refused. If that host is the real node, remove the stale copy; else stop the \
+                 copy and `axe node rm {}` then join the real host again.",
+                c.node, c.epoch, verified.pinned_epoch, c.node
+            );
+            let told = super::owner_alert(st, "", &text);
+            axe_core::warn!("axe server: {why} (node {}): {told}", c.node);
+        }
+        return None;
+    }
+    let t = match super::reading(|| iam::resolve_key(&st.conn(), verified.token_id, now)) {
+        Ok(t) => t?,
+        Err(e) => {
+            axe_core::warn!("axe server: node key {}: {e:#}", verified.token_id);
+            return None;
+        }
+    };
+    if t.last_used_at.is_none_or(|at| now - at >= iam::TOUCH_SECS) {
+        if let Err(e) = iam::touch(&st.conn(), t.id, now) {
+            axe_core::warn!("axe server: token {} last use: {e:#}", t.id);
+        }
+    }
+    Some((t, verified.claims))
 }
 
 /// The live `tokens` row `secret` names, its use recorded.

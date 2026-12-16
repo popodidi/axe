@@ -113,9 +113,13 @@ the oldest ready task, so one owner's backlog never holds back another's
 Its run limits come from the node's `[[rule]]` matching the task's labels
 and owner. `axe admission show`, `axe task show` and
 `axe task list` show why; a pause or hold lasting past `[server]
-pause_wake_seconds` (10 min) wakes the owning bot of each ready task once per
-episode, naming the cause (`server.rs` `watch_pause`). A draining node reports
-`node draining for a restart (<unit>) since <time>`; a node that just started
+pause_wake_seconds` (10 min) wakes the owning bot of each ready task on that
+node once per episode, naming the node and the cause (`server.rs`
+`watch_pause`, per node); a node whose runtimes are all down (out of quota,
+needing a login) counts as paused too. A node draining for a restart reports
+`node draining for a restart (<unit>) since <time>`, one drained by the
+server (`axe node drain`) `node drained (axe node drain; ...) since <time>`;
+a node that just started
 waits one CPU window, reported as `node restarting`, which is not a pressure
 pause and wakes no bot.
 
@@ -126,8 +130,10 @@ volume's free disk, network bytes per second received and sent on the
 host's default-route interfaces (`/proc/net/route`, `/proc/net/dev`: the
 whole host's traffic, not only axe's), and its running runs by kind (task runs per task owner, bot
 runs per bot, services and scheduled service runs per bot) and sends them
-with its admission report; the server keeps raw samples and 5-minute rollups,
-pruned hourly (`[node_metrics]`, `node_metrics.rs`). Sampling is always on;
+with its admission report; the server keeps raw samples and 5-minute rollups
+per node, pruned hourly (`[node_metrics]`, `node_metrics.rs`); `?node=<id>`
+picks a node on `GET /api/node/metrics` (else the primary node) and
+`GET /api/node/tunnels` (else every node). Sampling is always on;
 `sample_seconds` (default 15) sets its interval and `0` is refused. The web Stats › Node tab
 shows CPU in cores, memory and disk used in GiB and network in bytes per second and charts them in the viewer's local time (`GET /api/node/metrics`); when the server has [tunnels](../primitives/tunnel.md) on, a Tunnel traffic chart sits next to Network and open tunnels join the Running by kind chart and the Running now by kind table (`GET /api/node/tunnels`, `GET /api/tunnels`; tunnel requests are charted in the Tunnels view), then the runtimes; the Telegram owner command `/node`
 shows the latest sample.

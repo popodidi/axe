@@ -260,7 +260,8 @@ pub struct Metrics {
     /// Telegram board passes by bot name.
     board_passes: Mutex<BTreeMap<String, u64>>,
     /// The node's state (`node_watch::state`); `None`: no node known.
-    node_state: Mutex<Option<&'static str>>,
+    /// Each watched node's `axe_node_state`, by node id.
+    node_state: Mutex<std::collections::BTreeMap<String, &'static str>>,
 }
 
 /// The route label of every request to a tunnel's host `t-<id>{sep}D`
@@ -780,9 +781,26 @@ impl Metrics {
 
     /// The scrape: the last snapshot, open `connections`, tunnelled
     /// connections in flight and the HTTP histograms.
-    /// Sets the `axe_node_state` gauge (`node_watch::STATES`, or `None`).
-    pub fn set_node_state(&self, state: Option<&'static str>) {
-        *self.node_state.lock().unwrap_or_else(|e| e.into_inner()) = state;
+    /// Sets node `node`'s `axe_node_state` gauge (`node_watch::STATES`);
+    /// `None` drops its series.
+    pub fn set_node_state(&self, node: &str, state: Option<&'static str>) {
+        let mut m = self.node_state.lock().unwrap_or_else(|e| e.into_inner());
+        match state {
+            Some(s) => {
+                m.insert(node.to_string(), s);
+            }
+            None => {
+                m.remove(node);
+            }
+        }
+    }
+
+    /// Keeps only the series of nodes `keep` (removed nodes drop out).
+    pub fn retain_node_states(&self, keep: &[String]) {
+        self.node_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|n, _| keep.contains(n));
     }
 
     pub fn render(&self, connections: usize, tunnel_connections: usize) -> String {
@@ -809,12 +827,18 @@ impl Metrics {
             &mut out,
             "node_state",
             "gauge",
-            "1 for the node's current state, 0 for the others; all 0 when no node has connected.",
+            "1 for each node's current state, 0 for the others; no series before a node connects.",
         );
-        let node = *self.node_state.lock().unwrap_or_else(|e| e.into_inner());
-        for s in crate::node_watch::STATES {
-            let v = u8::from(node == Some(s));
-            writeln!(out, "axe_node_state{{state=\"{s}\"}} {v}").unwrap();
+        let nodes = self
+            .node_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        for (node, state) in &nodes {
+            for s in crate::node_watch::STATES {
+                let v = u8::from(*state == s);
+                writeln!(out, "axe_node_state{{state=\"{s}\",node=\"{node}\"}} {v}").unwrap();
+            }
         }
         header(
             &mut out,

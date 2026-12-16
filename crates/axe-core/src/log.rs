@@ -65,11 +65,46 @@ pub fn init(cfg: &Log, process: &str) -> Result<()> {
     Ok(())
 }
 
+/// Lines [`recent`] keeps.
+pub const RECENT_LINES: usize = 2000;
+
+/// The newest lines this process logged, oldest first, whatever `[log]`
+/// says: a node relays them to the server (`GET /api/nodes/<name>/logs`).
+static RECENT: Mutex<std::collections::VecDeque<String>> =
+    Mutex::new(std::collections::VecDeque::new());
+
+/// The last `n` (at most [`RECENT_LINES`]) lines this process logged,
+/// oldest first, each `<time> <LEVEL> <message>`.
+pub fn recent(n: usize) -> Vec<String> {
+    let r = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    let skip = r.len().saturating_sub(n);
+    r.iter().skip(skip).cloned().collect()
+}
+
+fn remember(level: Level, msg: &str) {
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    // A line is capped, so the ring is bounded in bytes too.
+    let mut line = format!("{at} {} {msg}", level.text());
+    if line.len() > 2000 {
+        let cut = (0..=2000)
+            .rev()
+            .find(|i| line.is_char_boundary(*i))
+            .unwrap_or(0);
+        line.truncate(cut);
+    }
+    let mut r = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    if r.len() >= RECENT_LINES {
+        r.pop_front();
+    }
+    r.push_back(line);
+}
+
 /// Writes one line; the macros call it. A file that cannot be written
 /// sends the line to stderr instead.
 pub fn write(level: Level, target: &str, args: fmt::Arguments) {
     // Format before locking: a `Display` impl may log too.
     let msg = args.to_string();
+    remember(level, &msg);
     let mut guard = SINK.lock().unwrap_or_else(|e| e.into_inner());
     match guard.as_mut() {
         Some(sink) => sink.write(level, target, &msg),

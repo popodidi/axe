@@ -153,8 +153,8 @@ struct State {
     relay: node_link::Relay,
     /// Each node's last admission report and when it arrived, by node id.
     admission: Mutex<HashMap<String, (serde_json::Value, Instant)>>,
-    /// The current pause episode of task admission, if any.
-    pause: Mutex<Option<PauseEpisode>>,
+    /// Each node's current pause episode of task admission, by node id.
+    pause: Mutex<HashMap<String, PauseEpisode>>,
     /// The Telegram gateway; its channels come from the database.
     telegram: Option<Arc<Gateway>>,
     blobs: blob::Store,
@@ -184,12 +184,16 @@ struct State {
     /// What each node said of itself on its last `register`, by node id:
     /// id, protocol level, build and when (`GET /api/node`, `/api/nodes`).
     node: Mutex<HashMap<String, serde_json::Value>>,
-    /// The node's last reported self-upgrade step (`POST
-    /// /api/dispatcher/upgrade`), until it reports another or registers on
-    /// the target build.
-    upgrade: Mutex<Option<crate::node_watch::Upgrade>>,
-    /// What the owner has been told about the node (`node_watch_loop`).
-    watch: Mutex<crate::node_watch::Watch>,
+    /// Each node's last reported self-upgrade step (`POST
+    /// /api/dispatcher/upgrade`), by node id, until it reports another or
+    /// registers on the target build.
+    upgrade: Mutex<HashMap<String, crate::node_watch::Upgrade>>,
+    /// What the owner has been told about each node (`node_watch_loop`).
+    watch: Mutex<HashMap<String, crate::node_watch::Watch>>,
+    /// Node identity conflicts already told the owner (a second link while
+    /// one answers, a stale reconnect epoch, a changed machine), by key:
+    /// one alert each.
+    conflicts: Mutex<std::collections::HashSet<String>>,
     /// Tunnelled connections in flight, per tunnel and in all.
     tunnel_slots: tunnel_proxy::Slots,
     /// Tunnel access lines queued for one group commit.
@@ -1010,7 +1014,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         max_connections: cfg.server.max_connections,
         relay: Mutex::default(),
         admission: Mutex::default(),
-        pause: Mutex::new(None),
+        pause: Mutex::default(),
         telegram: Some(Arc::new(Gateway::new(
             &channel_api::api_base(),
             channel_api::poll_timeout(),
@@ -1030,8 +1034,9 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         tunnel_log: tunnel_proxy::AccessLog::default(),
         min_protocol: min_protocol()?,
         node: Mutex::default(),
-        upgrade: Mutex::new(None),
-        watch: Mutex::new(crate::node_watch::Watch::default()),
+        upgrade: Mutex::default(),
+        watch: Mutex::default(),
+        conflicts: Mutex::default(),
     });
     {
         let st = Arc::clone(&state);
@@ -1798,6 +1803,11 @@ fn allowed(st: &State, req: &Request) -> bool {
 fn gate(st: &State, req: &Request) -> access::Gate {
     let read = req.method == "GET";
     if read && probe_path(st, &req.path) {
+        return access::Gate::Ok;
+    }
+    // A node joining has no credential yet: its join code is one
+    // (`nodes_api.rs`).
+    if req.method == "POST" && req.path == ["api", "nodes", "join"] {
         return access::Gate::Ok;
     }
     match access::bearer_gate(st, req) {
@@ -3502,22 +3512,51 @@ struct PauseEpisode {
 /// How often a long pause looks for newly ready bot-owned tasks.
 const PAUSE_RECHECK: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Tracks the pause episode from the latest admission view; once it has
-/// lasted `pause_wake_seconds`, wakes the owning bot of each ready pending
-/// task once for the episode (a keyed wake), naming the cause.
-fn watch_pause(st: &State) -> Result<()> {
-    let view = st.admission();
+/// Why node `view`'s runtimes hold its work: it has runtimes and none is
+/// healthy (each limited by its quota, needing a login, degraded or not
+/// installed). `None`: one can run.
+fn runtimes_down(view: &serde_json::Value) -> Option<String> {
+    let rts = view["runtimes"].as_array()?;
+    let live: Vec<&serde_json::Value> = rts.iter().filter(|r| r["state"] != "disabled").collect();
+    if live.is_empty() || live.iter().any(|r| r["healthy"] == true) {
+        return None;
+    }
+    let states: Vec<String> = live
+        .iter()
+        .map(|r| {
+            format!(
+                "{} {}",
+                r["name"].as_str().unwrap_or("?"),
+                r["state"].as_str().unwrap_or("unhealthy")
+            )
+        })
+        .collect();
+    Some(format!("no healthy runtime ({})", states.join(", ")))
+}
+
+/// Tracks node `node`'s pause episode from its latest admission report
+/// (admission paused, or no healthy runtime); once it has lasted
+/// `pause_wake_seconds`, wakes the owning bot of each ready pending task
+/// bound to that node once for the episode (a keyed wake), naming the
+/// node and the cause.
+fn watch_pause(st: &State, node: &str) -> Result<()> {
+    let view = {
+        let report = st.admission.lock().unwrap_or_else(|e| e.into_inner());
+        admission::reported(report.get(node))
+    };
     // A node that just started has no CPU window yet ("node restarting"): it
     // is not a pressure pause, so it neither starts nor continues an episode
     // (a drain's episode ends there instead of waking with the warm-up text).
-    let paused = view["admitting"] == false && view["restarting"] != true;
+    let admission_paused = view["admitting"] == false && view["restarting"] != true;
+    let runtimes = runtimes_down(&view);
+    let paused = admission_paused || runtimes.is_some();
     let due = {
         let mut p = st.pause.lock().unwrap_or_else(|e| e.into_inner());
         if !paused {
-            *p = None;
+            p.remove(node);
             return Ok(());
         }
-        let e = p.get_or_insert_with(|| PauseEpisode {
+        let e = p.entry(node.to_string()).or_insert_with(|| PauseEpisode {
             since: Instant::now(),
             since_at: db::now(),
             checked: None,
@@ -3531,15 +3570,26 @@ fn watch_pause(st: &State) -> Result<()> {
         (e.since_at.clone(), e.since.elapsed().as_secs())
     };
     let (since_at, secs) = due;
-    let cause = view["reason"].as_str().unwrap_or("unknown").to_string();
+    let cause = match (admission_paused, runtimes) {
+        (true, Some(r)) => format!("{}; {r}", view["reason"].as_str().unwrap_or("unknown")),
+        (true, None) => view["reason"].as_str().unwrap_or("unknown").to_string(),
+        (false, Some(r)) => r,
+        (false, None) => "unknown".into(),
+    };
+    let principal = node_bind::of_dispatcher(node);
     let mut by_bot: std::collections::BTreeMap<String, Vec<i64>> = Default::default();
-    for (bot, id) in db::ready_bot_owned(&st.conn())? {
-        by_bot.entry(bot).or_default().push(id);
+    {
+        let conn = st.conn();
+        for (bot, id) in db::ready_bot_owned(&conn)? {
+            if node_bind::bot_node(&conn, &bot)? == principal {
+                by_bot.entry(bot).or_default().push(id);
+            }
+        }
     }
     if by_bot.is_empty() {
         return Ok(());
     }
-    let key = format!("admission-pause:{since_at}");
+    let key = format!("admission-pause:{node}:{since_at}");
     let mut woke = false;
     for (bot, ids) in by_bot {
         let mut conn = st.conn();
@@ -3547,7 +3597,7 @@ fn watch_pause(st: &State) -> Result<()> {
             continue;
         }
         let note = format!(
-            "Task admission paused for {} min (since {since_at}): {cause}. Your ready tasks are not starting: {}. They start by themselves when it clears; act only if one cannot wait. One wake per pause.",
+            "Task admission on node {node} paused for {} min (since {since_at}): {cause}. Your ready tasks are not starting: {}. They start by themselves when it clears; act only if one cannot wait. One wake per pause.",
             secs / 60,
             db::ids(&ids)
         );
@@ -4414,7 +4464,7 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             if runtimes_changed {
                 st.changes.bump(&Topics::of([Topic::Runtimes]));
             }
-            if let Err(e) = watch_pause(st) {
+            if let Err(e) = watch_pause(st, remote::field(&b, "id")?) {
                 axe_core::warn!("axe server: pause watch: {e:#}");
             }
             // A node sample (`node_metrics.rs`); a bad one never fails the report.
@@ -4434,7 +4484,9 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     axe_core::warn!("axe server: node sample: {e:#}");
                 }
             }
-            ok(200, &json!({"ok":true}))
+            // The node's drain rides on the reply (`node_bind::drain_of`).
+            let drain = node_bind::drain_of(&st.conn(), remote::field(&b, "id")?)?;
+            ok(200, &json!({"ok":true, "drain": drain}))
         }
         ("POST", ["api", "dispatcher", "adopt-logs"]) => {
             let b: serde_json::Value = req.json()?;
@@ -4461,15 +4513,39 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 )
                 .into());
             }
-            *st.upgrade.lock().unwrap_or_else(|e| e.into_inner()) =
-                (u.state != "done").then_some(u);
+            // The node it is: its body's id (nodes since multi-node
+            // phase 1), else its key's, else the default node.
+            let id = match req.json::<serde_json::Value>()?["id"].as_str() {
+                Some(id) => Some(id.to_string()),
+                None => match &req.auth(st).cred {
+                    access::Cred::Token { t, .. } => {
+                        reading(|| node_bind::key_node(&st.conn(), t.id))?
+                            .as_deref()
+                            .and_then(node_bind::dispatcher_of)
+                            .map(str::to_string)
+                    }
+                    _ => None,
+                }
+                .or_else(|| st.report_node()),
+            };
+            let Some(id) = id else {
+                return Err(HttpError(409, "no node to record the upgrade of".into()).into());
+            };
+            {
+                let mut up = st.upgrade.lock().unwrap_or_else(|e| e.into_inner());
+                if u.state == "done" {
+                    up.remove(&id);
+                } else {
+                    up.insert(id.clone(), u);
+                }
+            }
             // The gauge at once; any message goes out on the watch's next
             // tick, never on the node's request.
             let now = remote::epoch() as u64;
-            let seen = node_seen(st, now);
+            let seen = node_seen(st, &id, now);
             let after = st.cfg.server.node_silent_seconds;
             st.metrics
-                .set_node_state(crate::node_watch::state(&seen, now, after));
+                .set_node_state(&id, crate::node_watch::state(&seen, now, after));
             ok(200, &json!({"ok": true}))
         }
         ("POST", ["api", "dispatcher", "reconcile"]) => ok(
@@ -4478,6 +4554,7 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         ),
         ("POST", ["api", "dispatcher", "register"]) => {
             let b: serde_json::Value = req.json()?;
+            nodes_api::check_register(st, req, &b)?;
             let mut v = remote::register(&st.conn(), &b)?;
             // The level the node speaks: its body's, else its header's (missing: 0).
             let protocol = b["protocol"].as_u64().unwrap_or_else(|| {
@@ -4486,8 +4563,23 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     .into()
             });
             let id = remote::field(&b, "id")?.to_string();
+            // What it says of itself outlives a server restart (`nodes`).
+            {
+                let said = node_bind::Said {
+                    build: Some(b["build"].clone()),
+                    protocol: Some(protocol as i64),
+                    os: b["os"].as_str().map(String::from),
+                    arch: b["arch"].as_str().map(String::from),
+                };
+                let mut conn = st.conn();
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                node_bind::record_said(&tx, &id, &said)?;
+                tx.commit()?;
+            }
+            v["drain"] = node_bind::drain_of(&st.conn(), &id)?;
             st.node.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                id,
+                id.clone(),
                 json!({
                     "id": b["id"],
                     "protocol": protocol,
@@ -4500,10 +4592,10 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             );
             // On the build it was upgrading to: that upgrade is over.
             let mut up = st.upgrade.lock().unwrap_or_else(|e| e.into_inner());
-            if up.as_ref().is_some_and(|u| {
+            if up.get(&id).is_some_and(|u| {
                 u.to.is_some() && u.to.as_deref() == b["build"]["artifact"].as_str()
             }) {
-                *up = None;
+                up.remove(&id);
             }
             drop(up);
             // What the node gates its prompts on, and the build and levels it
@@ -4597,16 +4689,21 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             200,
             &node_admission_job(st, json!({"kind": "admission_release"}))?,
         ),
-        ("GET", ["api", "node", "metrics"]) => ok(
-            200,
-            &node_metrics::query(
-                &st.conn(),
-                req.query("range").unwrap_or("1h"),
-                remote::epoch(),
-                &st.cfg.node_metrics,
+        // One node's series: `?node=`, else the primary node.
+        ("GET", ["api", "node", "metrics"]) => {
+            let node = st.report_node().unwrap_or_default();
+            ok(
+                200,
+                &node_metrics::query(
+                    &st.conn(),
+                    &node,
+                    req.query("range").unwrap_or("1h"),
+                    remote::epoch(),
+                    &st.cfg.node_metrics,
+                )
+                .map_err(|e| HttpError(400, format!("{e:#}")))?,
             )
-            .map_err(|e| HttpError(400, format!("{e:#}")))?,
-        ),
+        }
         // The Node view's tunnel charts, on its time grid; 404 like every
         // tunnel route when tunnels are off.
         ("GET", ["api", "node", "tunnels"]) => {
@@ -4621,7 +4718,12 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             )
             .map_err(|e| HttpError(400, format!("{e:#}")))?;
             tunnel_proxy::settle(st);
-            ok(200, &tunnel::stats(&st.conn(), &grid, now)?)
+            // One node's tunnels with `?node=`; all of them without.
+            let node = node_link::named();
+            ok(
+                200,
+                &tunnel::stats(&st.conn(), &grid, now, node.as_deref())?,
+            )
         }
         ("GET", ["api", "runtimes"]) => ok(200, &runtimes_view(st)),
         ("GET", ["api", "setup"]) => ok(200, &setup_view(st)?),
@@ -6795,65 +6897,83 @@ const GOAL_IDLE_EVERY: Duration = Duration::from_secs(60);
 /// snapshot. They take the shared DB connection, so they run here and not on
 /// the accept loop: a slow commit must never delay `accept()` (and with it
 /// `/healthz`, which needs no DB).
-/// What the server knows of its primary node now (`node_watch::Seen`,
-/// `State::report_node`): the last report this process received, else the
-/// lease's last heartbeat (a node silent since before a server restart).
-fn node_seen(st: &State, now: u64) -> crate::node_watch::Seen {
-    let id = st.report_node();
-    let in_memory = id.as_ref().and_then(|i| {
-        st.admission
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(i)
-            .map(|(_, at)| now.saturating_sub(at.elapsed().as_secs()))
-    });
+/// What the server knows of node `id` now (`node_watch::Seen`): the last
+/// report this process received, else its lease's last heartbeat (a node
+/// silent since before a server restart).
+fn node_seen(st: &State, id: &str, now: u64) -> crate::node_watch::Seen {
+    let in_memory = st
+        .admission
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(id)
+        .map(|(_, at)| now.saturating_sub(at.elapsed().as_secs()));
     let last_report = in_memory.or_else(|| {
         let leases = remote::leases(&st.conn()).unwrap_or_default();
-        let lease = match &id {
-            Some(i) => leases.into_iter().find(|(l, _)| l == i),
-            None => leases.into_iter().next(),
-        };
         // The lease runs 60 s from the node's last heartbeat (`remote::heartbeat`).
-        lease.map(|(_, expires)| (expires.max(60) - 60) as u64)
+        leases
+            .into_iter()
+            .find(|(l, _)| l == id)
+            .map(|(_, expires)| (expires.max(60) - 60) as u64)
     });
-    let node = id
-        .and_then(|i| {
-            st.node
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&i)
-                .cloned()
-        })
+    let node = st
+        .node
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(id)
+        .cloned()
         .unwrap_or_default();
     crate::node_watch::Seen {
+        node: id.to_string(),
         last_report,
         protocol: node["protocol"].as_u64().map(|p| p as u32),
         min_protocol: st.min_protocol,
         self_upgrades: matches!(node["auto_upgrade"].as_str(), Some("breaking" | "match")),
-        upgrade: st.upgrade.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        upgrade: st
+            .upgrade
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .cloned(),
     }
 }
 
-/// One pass of the node watch: the `axe_node_state` gauge, and each owner
-/// message due sent by the gateway (unless `[server] node_alerts = false`).
+/// One pass of the node watch over every active node: its
+/// `axe_node_state{node=...}` gauge, and each owner message due sent by
+/// the gateway (unless `[server] node_alerts = false`). A draining or
+/// removed node is not watched: it may go away on purpose.
 fn node_watch_tick(st: &State) {
     let now = remote::epoch() as u64;
-    let seen = node_seen(st, now);
-    let after = st.cfg.server.node_silent_seconds;
-    st.metrics
-        .set_node_state(crate::node_watch::state(&seen, now, after));
-    let due = st
-        .watch
+    let active: Vec<String> = reading(|| node_bind::list(&st.conn(), false))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|n| n.state == "active")
+        .map(|n| n.name)
+        .collect();
+    st.metrics.retain_node_states(&active);
+    st.watch
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .step(&seen, now, after);
-    for text in due {
-        if !st.cfg.server.node_alerts {
-            axe_core::info!("axe server: node alert (off by [server] node_alerts): {text}");
-            continue;
+        .retain(|n, _| active.contains(n));
+    let after = st.cfg.server.node_silent_seconds;
+    for id in &active {
+        let seen = node_seen(st, id, now);
+        st.metrics
+            .set_node_state(id, crate::node_watch::state(&seen, now, after));
+        let due = st
+            .watch
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(id.clone())
+            .or_default()
+            .step(&seen, now, after);
+        for text in due {
+            if !st.cfg.server.node_alerts {
+                axe_core::info!("axe server: node alert (off by [server] node_alerts): {text}");
+                continue;
+            }
+            let told = owner_alert(st, "", &text);
+            axe_core::info!("axe server: node alert: {text} ({told})");
         }
-        let told = owner_alert(st, "", &text);
-        axe_core::info!("axe server: node alert: {text} ({told})");
     }
 }
 
@@ -6865,6 +6985,15 @@ fn node_watch_loop(st: &State) {
         node_watch_tick(st);
         std::thread::sleep(every);
     }
+}
+
+/// Whether conflict `key` is new (then it is remembered): an identity
+/// conflict alerts the owner once.
+fn first_conflict(st: &State, key: &str) -> bool {
+    st.conflicts
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key.to_string())
 }
 
 /// Expires the replay cache (`remote::expire_replays`) in batches, taking

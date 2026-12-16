@@ -917,7 +917,11 @@ commit: string | null,
  */
 artifact: string, };
 
-export type NodeSeries = { range: string, 
+export type NodeSeries = { 
+/**
+ * The node the series is of (`?node=`, else the primary node).
+ */
+node: string, range: string, 
 /**
  * `raw` or `rollup`.
  */

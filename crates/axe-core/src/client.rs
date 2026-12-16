@@ -30,6 +30,11 @@ pub struct Client {
     /// The node node-wide requests (runtimes, admission) target: `?node=`
     /// on each request ([`Client::with_node`]).
     node: Option<String>,
+    /// A node's own identity: each request carries a fresh signed token
+    /// ([`crate::node_identity`]) instead of a static secret.
+    identity: Option<std::sync::Arc<crate::node_identity::Identity>>,
+    /// Sends no credential at all ([`Client::anonymous`]).
+    anonymous: bool,
 }
 
 /// `$AXE_RETRY_SECS`, else [`DEFAULT_RETRY_SECS`]; `0` disables retries.
@@ -60,7 +65,23 @@ impl Client {
             token: None,
             retry: Duration::ZERO,
             node: None,
+            identity: None,
+            anonymous: false,
         }
+    }
+
+    /// Signs every request with node identity `id` (a fresh token each
+    /// time) instead of `$AXE_TOKEN` or the token file.
+    pub fn with_identity(mut self, id: crate::node_identity::Identity) -> Client {
+        self.identity = Some(std::sync::Arc::new(id));
+        self
+    }
+
+    /// Sends no credential (`POST /api/nodes/join`: the code is the
+    /// credential).
+    pub fn anonymous(mut self) -> Client {
+        self.anonymous = true;
+        self
     }
 
     /// Sends `?node=<node>` with every request: node-wide routes
@@ -133,10 +154,17 @@ impl Client {
         self
     }
 
-    /// `$AXE_TOKEN`, else the token file.
+    /// `$AXE_TOKEN`, else the token file; a signed token for a node
+    /// identity ([`Client::with_identity`]).
     pub fn token(&self) -> Result<Option<String>> {
+        if self.anonymous {
+            return Ok(None);
+        }
         if let Some(t) = &self.token {
             return Ok(Some(t.clone()));
+        }
+        if let Some(id) = &self.identity {
+            return id.token(crate::remote::epoch()).map(Some);
         }
         match env_nonempty("AXE_TOKEN") {
             Some(t) => Ok(Some(t.trim().to_string())),

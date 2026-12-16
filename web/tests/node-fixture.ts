@@ -53,6 +53,7 @@ export function nodeSeries(range: string, now: number) {
     });
   }
   return {
+    node: "default",
     range,
     source,
     step_seconds: step,

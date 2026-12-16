@@ -36,8 +36,19 @@ use super::{
     access, error, error_response, parse_target, write_response, Request, State, IO_TIMEOUT,
 };
 
-/// Connected nodes by node id: (connection id, job sender).
-pub(super) type Relay = std::sync::Mutex<HashMap<String, (String, mpsc::Sender<Job>)>>;
+/// Connected nodes by node id.
+pub(super) type Relay = std::sync::Mutex<HashMap<String, Slot>>;
+
+/// A node's live link.
+pub(super) struct Slot {
+    /// This connection's id: a link that ends frees the slot only if it
+    /// still holds it.
+    connection: String,
+    /// The node process that dialled (`?instance=`, a random id per
+    /// start); `None` for a node from before multi-node phase 1.
+    instance: Option<String>,
+    sender: mpsc::Sender<Job>,
+}
 
 /// A query relayed to the node and what to do with its reply.
 pub(super) struct Job {
@@ -146,7 +157,7 @@ pub(super) fn submit(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(node)
-        .map(|(_, s)| s.clone())
+        .map(|s| s.sender.clone())
         .ok_or(Refused::Unavailable)?;
     sender
         .try_send(Job {
@@ -254,6 +265,10 @@ pub(super) async fn serve(
             return buffered(move |w| write_response(w, &resp, None)).await;
         }
     };
+    if let Some(resp) = duplicate(&st, &link).await {
+        st.metrics.observe(&method, route, resp.status, start, cpu);
+        return buffered(move |w| write_response(w, &resp, None)).await;
+    }
     st.metrics.observe(&method, route, 101, start, cpu);
     let held = req.extensions().get::<Held>().cloned();
     let accept = link.accept.clone();
@@ -284,7 +299,76 @@ pub(super) async fn serve(
 struct Link {
     id: String,
     generation: String,
+    /// The dialling process (`?instance=`).
+    instance: Option<String>,
     accept: String,
+}
+
+/// How long a live link has to answer the probe a second connection for
+/// its node sends: a lockstep link answers its query in flight first.
+const PROBE: Duration = Duration::from_secs(12);
+
+/// A second link for a node that already has one from another process
+/// (store doc harvis/docs/decisions/axe-multi-node-ux.md: no silent kick):
+/// the live link is probed with a heartbeat. If it answers, the new one is
+/// refused (409) and the owner told once; if not, its peer is gone and the
+/// new link takes the slot. `None`: go on.
+async fn duplicate(st: &Arc<State>, link: &Link) -> Option<super::Response> {
+    let (instance, sender) = {
+        let relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = relay.get(&link.id)?;
+        (slot.instance.clone(), slot.sender.clone())
+    };
+    // The same process reconnecting (or a node that cannot say): replace.
+    let (Some(live), Some(new)) = (instance, link.instance.clone()) else {
+        return None;
+    };
+    if live == new {
+        return None;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let job = Job {
+        query: json!({"kind": "heartbeat"}),
+        reply: Box::new(move |v| {
+            let _ = tx.send(v);
+        }),
+    };
+    let answered = match sender.try_send(job) {
+        // A full queue is a busy link, not a dead one.
+        Err(mpsc::error::TrySendError::Full(_)) => true,
+        Err(mpsc::error::TrySendError::Closed(_)) => false,
+        Ok(()) => matches!(tokio::time::timeout(PROBE, rx).await, Ok(Ok(_))),
+    };
+    if !answered {
+        axe_core::info!(
+            "axe server: node {}: its link (instance {live}) did not answer; instance {new} takes over",
+            link.id
+        );
+        return None;
+    }
+    let id = link.id.clone();
+    let key = format!("link:{id}:{new}");
+    let gate = Arc::clone(st);
+    let text = format!(
+        "axe node {id} conflict: a second process (instance {new}) tried to connect while its \
+         live link (instance {live}) answers. It was refused; the live one keeps running. If \
+         you did not start a second node with this identity, it may be a clone: stop it, or \
+         `axe node rm {id}` and join the real host again."
+    );
+    let told = tokio::task::spawn_blocking(move || {
+        super::first_conflict(&gate, &key).then(|| super::owner_alert(&gate, "", &text))
+    })
+    .await
+    .ok()
+    .flatten();
+    axe_core::warn!(
+        "axe server: node {id}: refused a second link (instance {new}; live {live}){}",
+        told.map(|t| format!(": {t}")).unwrap_or_default()
+    );
+    Some(error(
+        409,
+        &format!("node {id} is already connected from another process (instance {live}); refused"),
+    ))
 }
 
 /// The node's credential (and that it speaks for the node it names), its
@@ -328,13 +412,15 @@ fn handshake(st: &State, req: &Request) -> Result<Link> {
     Ok(Link {
         id,
         generation,
+        instance: req.query("instance").map(str::to_string),
         accept: tungstenite::handshake::derive_accept_key(key.as_bytes()),
     })
 }
 
 /// The link: takes its node's relay slot (registration already fenced
-/// ownership, so a new connection replaces one whose peer died before its
-/// heartbeat noticed), then relays jobs and heartbeats, lockstep or multiplexed,
+/// ownership and [`duplicate`] refused a second live process, so a new
+/// connection replaces only one whose peer died before its heartbeat
+/// noticed), then relays jobs and heartbeats, lockstep or multiplexed,
 /// until the server stops, a newer connection replaces this one, or the
 /// node fails to answer.
 async fn run<S>(
@@ -349,17 +435,24 @@ where
     let mux = relay_ids(st, &link.id);
     let (sender, receiver) = mpsc::channel::<Job>(if mux { MUX_QUEUE } else { QUEUE });
     let connection = uuid::Uuid::new_v4().to_string();
-    st.relay
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(link.id.clone(), (connection.clone(), sender));
+    st.relay.lock().unwrap_or_else(|e| e.into_inner()).insert(
+        link.id.clone(),
+        Slot {
+            connection: connection.clone(),
+            instance: link.instance.clone(),
+            sender,
+        },
+    );
     let result = if mux {
         multiplexed(st, ws, link, receiver, stop).await
     } else {
         lockstep(st, ws, link, receiver, stop).await
     };
     let mut relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
-    if relay.get(&link.id).is_some_and(|(c, _)| c == &connection) {
+    if relay
+        .get(&link.id)
+        .is_some_and(|s| s.connection == connection)
+    {
         relay.remove(&link.id);
     }
     result
@@ -392,6 +485,7 @@ where
             .unwrap_or_else(|| json!({"kind":"heartbeat"}));
         let aborts = db(|| remote::pending_aborts(&st.conn(), &link.id, &link.generation))?;
         query["aborts"] = json!(aborts);
+        query["drain"] = db(|| axe_core::node_bind::drain_of(&st.conn(), &link.id))?;
         query["dispatcher_generation"] = json!(link.generation);
         tokio::time::timeout(IO_TIMEOUT, ws.send(Message::text(query.to_string())))
             .await
@@ -475,6 +569,8 @@ where
         if job.is_none() || read.is_none_or(|t| t.elapsed() >= REFRESH) {
             let aborts = db(|| remote::pending_aborts(&st.conn(), &link.id, &link.generation))?;
             query["aborts"] = json!(aborts);
+            // The node's drain (`node_bind::drain_of`) rides along.
+            query["drain"] = db(|| axe_core::node_bind::drain_of(&st.conn(), &link.id))?;
             read = Some(Instant::now());
         }
         query["dispatcher_generation"] = json!(link.generation);

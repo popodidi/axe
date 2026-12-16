@@ -2154,12 +2154,40 @@ enum NodeCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Stop the node claiming new tasks and wakes; its live runs finish.
-    /// Its bots do not move: their work waits until it is undrained or
-    /// they are moved
-    Drain { name: String },
+    /// Soft-drain the node: it claims no new task and holds scheduled
+    /// service runs; its live runs finish, its bots keep answering (each is
+    /// told) and its long-running services and tunnels stay up. Its bots do
+    /// not move: their tasks wait until it is undrained or they are moved
+    Drain {
+        name: String,
+        /// Also stop its long-running services (after a warning to their
+        /// bots); they start again when it is undrained
+        #[arg(long)]
+        stop_services: bool,
+    },
     /// Let a drained node claim again
     Undrain { name: String },
+    /// Join this host to a server as a new node with a 10-minute code (from
+    /// `POST /api/nodes/join-codes`): makes this node's own Ed25519 key
+    /// (0600, beside the config; it never leaves the host) and pins it on
+    /// the server. Then `axe node` starts it, no key to copy
+    Join {
+        /// The server URL, e.g. https://axe.example.com
+        server: String,
+        /// The join code
+        code: String,
+        /// The node name to ask for (default: the host name; the code's
+        /// name wins; a taken name gets a -2 suffix)
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// The node's own process log, relayed from it (the last --lines,
+    /// default 200)
+    Logs {
+        name: String,
+        #[arg(long, default_value_t = 200)]
+        lines: usize,
+    },
     /// Mint a new key for the node (shown once); its old keys keep working
     /// for --grace (default 1h, 0: revoked now) so it can restart on the new one
     RotateKey {
@@ -2301,15 +2329,40 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
                 }
             }
         }
-        NodeCmd::Drain { ref name } | NodeCmd::Undrain { ref name } => {
-            let action = if matches!(command, NodeCmd::Drain { .. }) {
-                "drain"
-            } else {
-                "undrain"
-            };
-            let name = name.clone();
-            let v: Value = c.send("POST", &format!("{}/{action}", path(&name)), json!({}))?;
+        NodeCmd::Drain {
+            name,
+            stop_services,
+        } => {
+            let v: Value = c.send(
+                "POST",
+                &format!("{}/drain", path(&name)),
+                json!({"stop_services": stop_services}),
+            )?;
             println!("{}", node_line(&v));
+        }
+        NodeCmd::Undrain { name } => {
+            let v: Value = c.send("POST", &format!("{}/undrain", path(&name)), json!({}))?;
+            println!("{}", node_line(&v));
+        }
+        NodeCmd::Join { server, code, name } => {
+            let at = axe_core::node_identity::path();
+            let id = axe_core::node_identity::join_server(&at, &server, &code, name.as_deref())?;
+            println!(
+                "joined {} as node {} (identity {}); start it with:\n  AXE_SERVER={} axe node",
+                id.server.as_deref().unwrap_or(&server),
+                id.name.as_deref().unwrap_or("?"),
+                at.display(),
+                id.server.as_deref().unwrap_or(&server)
+            );
+        }
+        NodeCmd::Logs { name, lines } => {
+            let v: Value = c.get(
+                &format!("{}/logs", path(&name)),
+                &[("lines", &lines.to_string())],
+            )?;
+            for l in v["lines"].as_array().into_iter().flatten() {
+                println!("{}", l.as_str().unwrap_or_default());
+            }
         }
         NodeCmd::RotateKey { name, grace, json } => {
             let grace = match grace.as_deref().map(str::trim) {
@@ -7670,6 +7723,38 @@ struct NodeExe {
     handoff: Option<crate::self_upgrade::Handoff>,
 }
 
+/// The client `axe node` works with: a node that joined with its own key
+/// (`axe node join`, `node_identity::path()`) signs each request with it
+/// and raises its reconnect epoch for this start; else `$AXE_TOKEN` or the
+/// token file. `$AXE_TOKEN` set wins over the identity.
+fn node_client() -> Result<Client> {
+    let client = Client::from_env("dispatcher".into());
+    if std::env::var("AXE_TOKEN").is_ok_and(|t| !t.trim().is_empty()) {
+        return Ok(client);
+    }
+    let at = axe_core::node_identity::path();
+    let Some(mut id) = axe_core::node_identity::Identity::load(&at)? else {
+        return Ok(client);
+    };
+    if id.name.is_none() {
+        return Ok(client);
+    }
+    let epoch = id.next_epoch(&at)?;
+    let client = match (
+        &id.server,
+        std::env::var("AXE_SERVER").ok().filter(|s| !s.is_empty()),
+    ) {
+        (Some(server), None) => Client::at(server.clone(), "dispatcher".into()),
+        _ => client,
+    };
+    axe_core::info!(
+        "axe node: node {} by its own key ({}), reconnect epoch {epoch}",
+        id.name.as_deref().unwrap_or_default(),
+        at.display()
+    );
+    Ok(client.with_identity(id))
+}
+
 /// `axe node`'s body, until `stop` (or, with `once`, one pass). `client`
 /// is the server to work for; `None` is `$AXE_SERVER`. `exe`: the node may
 /// re-exec itself (not `axe mono`).
@@ -7688,7 +7773,10 @@ fn run_node(
     config::deprecated::warn(cfg, "axe node");
     let path = exe.as_ref().map(|e| e.exe.clone());
     let handoff = exe.as_ref().and_then(|e| e.handoff.clone());
-    let client = client.unwrap_or_else(|| Client::from_env("dispatcher".into()));
+    let client = match client {
+        Some(c) => c,
+        None => node_client()?,
+    };
     // The node owns the runtime registry: a broken `[runtimes] dir`
     // stops it here, not the server or the CLI.
     let opened = crate::runtime::Registry::load(cfg)

@@ -821,7 +821,7 @@ fn node_gauges(s: &crate::node_metrics::Sample) -> String {
 /// ([`node_versions`]). From the node's newest sample (`node_metrics.rs`).
 pub fn node(conn: &Connection, web: Option<&str>, now: i64) -> Result<String> {
     let link = view_link(web, "node", "Open node");
-    let Some(s) = crate::node_metrics::latest(conn)? else {
+    let Some(s) = crate::node_metrics::latest_any(conn)? else {
         return Ok(format!(
             "<b>Node · no samples yet</b>\nThe node reports every <code>[node_metrics] sample_seconds</code>.\n{}{link}",
             node_versions(None)

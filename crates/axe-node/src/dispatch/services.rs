@@ -739,6 +739,17 @@ impl Supervisor {
         }
     }
 
+    /// Sends SIGTERM to every long-running service (none restarts after
+    /// it until the declarations start it again); scheduled services keep
+    /// their schedule (a drain holds their runs, `hold_runs`).
+    pub fn terminate_long_running(&mut self, now: Instant) {
+        for p in self.procs.values_mut().filter(|p| !p.scheduled()) {
+            p.want = false;
+            p.pending = None;
+            p.terminate(now);
+        }
+    }
+
     /// Sends SIGTERM to every service (none restarts after it).
     pub fn terminate_all(&mut self, now: Instant) {
         for p in self.procs.values_mut() {
