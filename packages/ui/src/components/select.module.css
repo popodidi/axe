@@ -44,7 +44,7 @@
   transition: background-color var(--transition-hover);
 }
 
-.trigger:hover {
+.trigger:is(:hover, :focus-visible) {
   background: var(--surface-hover);
 }
 

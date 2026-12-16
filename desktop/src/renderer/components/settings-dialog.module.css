@@ -104,10 +104,6 @@
   background: var(--surface-selected);
   color: var(--text-primary);
 }
-.segment:focus-within {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
 .segment input {
   position: absolute;
   opacity: 0;
@@ -185,10 +181,6 @@
 .switch:checked::after {
   background: var(--action-fg);
   transform: translateX(var(--space-2));
-}
-.switch:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
 }
 .notice {
   padding: var(--space-2) var(--space-12px);

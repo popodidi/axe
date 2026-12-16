@@ -25,10 +25,6 @@
 .pill:hover {
   background: var(--surface-hover);
 }
-.pill:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
 .row {
   display: flex;
   align-items: center;

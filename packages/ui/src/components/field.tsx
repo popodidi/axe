@@ -35,8 +35,8 @@ export function Search({
 }
 /**
  * A rounded composite input: put one bare `<input>` or `<textarea>` plus
- * icons or buttons inside. The box draws the focus ring at its outer edge
- * (:focus-within), never a rectangle around the inner field.
+ * icons or buttons inside. The box draws the one rounded edge; the inner
+ * field has none.
  */
 export function InputBox({ className, ...props }: ComponentProps<"div">) {
   return <div className={cx(styles.box, className)} {...props} />;

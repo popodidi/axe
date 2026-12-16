@@ -1,7 +1,7 @@
 .scroll {
   overflow-x: auto;
   min-width: 0;
-  /* Room for the inset focus ring and selected-row radius. */
+  /* Room for the selected-row radius. */
   padding-block: var(--space-quarter);
 }
 
@@ -69,10 +69,10 @@
   font-weight: var(--weight-semibold);
 }
 
-/* Keyboard focus is a separate row ring, so focus and selection can differ. */
-.table tbody tr[data-focused="true"] {
-  outline: var(--focus-ring);
-  outline-offset: calc(var(--space-quarter) * -1);
+/* Keyboard focus (j/k) takes the hover fill, never a ring; selection's own
+   fill wins, so focus and selection still differ. */
+.table tbody tr[data-focused="true"]:not([aria-selected="true"]) td {
+  background: var(--row-hover-bg);
 }
 
 .num {

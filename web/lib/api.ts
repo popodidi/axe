@@ -221,7 +221,13 @@ refs?: Array<string>,
  * channel message's channel (`telegram`); none on chat rows from before
  * v48 and from servers before it.
  */
-client?: string, };
+client?: string, 
+/**
+ * The root message of a chat message's thread when [`Message::chat`]
+ * is a thread (`messaging::THREAD`): its wake line reads `in thread
+ * <chat>`; none outside threads.
+ */
+thread_root?: number, };
 
 export type Wake = { id: number, kind: string, body: string, due_at: string, created_at: string, actor: string, run_id: number | null, delivered_via: string | null, redelivered: boolean, message: Message | null, 
 /**

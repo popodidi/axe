@@ -11,7 +11,7 @@ test("run disclosure preserves full results with mouse and keyboard, and no comm
   const toggle = run.getByRole("button", { name: "Run #10 details" });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.focus();
-  await expect(toggle).toHaveCSS("outline-style", "solid");
+  await expect(toggle).toHaveCSS("outline-style", "none");
   await page.keyboard.press("Enter");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await expect(run.locator("p")).toHaveText(

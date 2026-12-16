@@ -42,8 +42,13 @@ A thread is a chat off one message of a direct chat: `POST
 /api/chats/<id>/messages/<msg>/thread` opens it on first use (201) and
 returns the same one after (200). It has its parent's members, wakes its
 bots on every message, and is its own context of each bot
-(`axe_chat:<thread>`): a separate session, whose wake lines name the root
-message (`re #<root>` with its first words). Threads are one layer: a thread
+(`axe_chat:<thread>`): a separate session, whose wake lines name the thread
+and its root message (`[message #820 re #812 in thread 9 ...]`, with the
+root's first words). `axe chat send --thread 812 'text'` posts in the thread
+on message 812 (opening it on first use); `axe chat log` marks a message
+that has one (`[thread 9: 3 replies]`) and `axe chat log 9` reads it. A
+bot's protocol in a chat says how to use threads, not when: that is its own
+call and its conduct's. Threads are one layer: a thread
 on a thread, or on any chat that is not `direct`, is a 400. Opening one is a
 write (members only); anyone who reads the parent gets an existing thread.
 A parent's messages carry `thread: {chat_id, reply_count, last_at,
@@ -60,6 +65,7 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 |---|---|
 | `axe chat new --with bot:cos --title Release` | Start a direct chat with one other member (`--bot-wake all\|mention`; two or more is refused: groups are disabled) |
 | `axe chat send 7 'text'` | Send a message (`--reply-to ID`, `--file PATH` attaches a file, `--blob SHA`, `--buttons "Yes=yes,No=no"`, `--ref task:3089`, `--text-file F`) |
+| `axe chat send --thread 812 7 'text'` | Post in the thread on message 812 of chat 7, opened on first use ([Threads](#threads)) |
 | `axe chat send ops 'text'` | Send to your chat with bot `ops`, created on first use (how a bot asks another) |
 | `axe chat log 7 --after 812` | Read a chat, oldest first (`--before`, `--limit`, `--json`) |
 | `axe chat edit 7 812 'new text'` | Edit one of your messages (`--buttons`, `--clear-buttons`) |

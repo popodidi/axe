@@ -69,10 +69,6 @@
   overflow-wrap: anywhere;
 }
 
-.title:focus-visible {
-  outline-offset: var(--space-quarter);
-}
-
 /* State labels share one shape; tone picks the state accent. */
 .badge {
   display: inline-block;
