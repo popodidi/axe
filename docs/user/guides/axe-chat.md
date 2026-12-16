@@ -68,7 +68,7 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 | `axe chat send --thread 812 7 'text'` | Post in the thread on message 812 of chat 7, opened on first use ([Threads](#threads)) |
 | `axe chat send ops 'text'` | Send to your chat with bot `ops`, created on first use (how a bot asks another) |
 | `axe chat log 7 --after 812` | Read a chat, oldest first (`--before`, `--limit`, `--json`) |
-| `axe chat edit 7 812 'new text'` | Edit one of your messages (`--buttons`, `--clear-buttons`) |
+| `axe chat edit 7 812 'new text'` | Edit one of your messages (`--buttons`, `--clear-buttons`; with either, the text is optional: `axe chat edit 7 812 --clear-buttons`). Two values are `ID TEXT` (`axe chat edit 812 'new text'` in an `axe_chat` run), or `CHAT ID` with a button flag when the second is a number |
 | `axe chat react 7 812 👍` / `axe chat rm 7 812` | React to a message; delete one of yours (its record is kept) |
 | `axe chat file 7 812` | Download a message's attachment (`812/2` for the second) |
 | `axe chat list` / `axe chat show 7` | Your chats (you see all of them; a bot only its own) with status (`idle`, `queued`, `working`, `archived`) and unread count; one chat with its members |
