@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
-import { choose, mockDesk, notice } from "./fixtures";
+import { mockDesk, notice } from "./fixtures";
 import { openView } from "./nav";
 import { expectBusy, expectSettled, holdWrites } from "./pending";
 
