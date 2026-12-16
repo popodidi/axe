@@ -27,6 +27,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { SlidePane, usePaneMotion, type PanePhase } from "./slide-pane";
 import { AlertDialog, Button, Dialog, Select, Tabs, cx } from "@axe-os/ui";
 import {
   COMMENT_TABS,
@@ -170,6 +171,8 @@ export function DocComments({
   );
   // Focus goes back to the button without scrolling: it sits in the sticky
   // top bar, and a plain focus() scrolled the page to it (owner msg #9811).
+  // The drawer opens and closes like the task pane (slide-pane.tsx).
+  const drawerMotion = usePaneMotion(drawer ? "drawer" : null, true, "", "overlay");
   const close = () => {
     setDrawer(false);
     trigger.current?.focus({ preventScroll: true });
@@ -242,8 +245,9 @@ export function DocComments({
           }}
         />
       )}
-      {drawer && (
+      {drawerMotion.shown && (
         <Drawer
+          phase={drawerMotion.phase}
           comments={comments}
           open={open}
           active={active}
@@ -271,6 +275,7 @@ export function DocComments({
 // --- the review drawer ---
 
 function Drawer({
+  phase,
   comments,
   open,
   active,
@@ -280,6 +285,7 @@ function Drawer({
   onAdd,
   thread,
 }: {
+  phase: PanePhase;
   comments: DocComment[];
   open: number;
   active: number | null;
@@ -325,10 +331,14 @@ function Drawer({
     };
   }, []);
   return (
-    <aside
+    <SlidePane
+      as="aside"
+      variant="overlay"
+      phase={phase}
       ref={ref}
       id="doc-comments-drawer"
       className={styles.drawer}
+      innerClassName={styles.drawerInner}
       aria-label="Comments"
       data-comment-ui
     >
@@ -351,7 +361,7 @@ function Drawer({
       <div className={styles.drawerFoot}>
         <Composer onAdd={onAdd} />
       </div>
-    </aside>
+    </SlidePane>
   );
 }
 

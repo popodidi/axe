@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { statsFixture } from "./stats-fixture";
 import { choose } from "./fixtures";
 import { openView } from "./nav";
+import { expectSlide } from "./slide-pane";
 const base = "/?server=http://axe.test&view=stats";
 test("completion ranges, custom dates and filters survive Back and reload", async ({
   page,
@@ -176,3 +177,21 @@ for (const width of [1440, 390])
       await page.keyboard.press("Escape");
       await expect(list).toHaveCount(0);
     });
+
+// Task 3640: a scatter dot's cluster pane opens and closes with the task
+// pane's motion.
+test("the cluster pane slides like the task pane", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1600 });
+  await page.clock.install();
+  await statsFixture(page);
+  await page.goto("/?server=http://axe.test");
+  await openView(page, "Stats");
+  const dots = page.getByRole("figure", { name: "Runs and escalations", exact: true }).getByRole("button");
+  await expect(dots).toHaveCount(3);
+  await expectSlide(
+    page,
+    page.locator("#cluster-detail"),
+    () => dots.first().click(),
+    () => page.getByRole("button", { name: /^Close Esc/ }).click(),
+  );
+});

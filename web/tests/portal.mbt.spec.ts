@@ -128,6 +128,7 @@ const cov = new Coverage("portal", {
     "rows_match_server",
     "no_horizontal_overflow",
     "phone_detail_replaces_list",
+    "pane_is_shared_slide_pane",
     "esc_closes_topmost_only",
     "focus_returns_to_opener",
     "column_stable_on_confirm",
@@ -224,6 +225,15 @@ async function check(m: Model, { page }: Real) {
     }
   }
 
+  // Every open side pane is the one shared SlidePane, at rest once the
+  // step's motion ran out (task 3640).
+  if (paneOpen(m) && !m.overlay) {
+    const pane = m.view === "tasks" ? page.locator("#task-detail") : botPane(page);
+    await expect(pane).toHaveAttribute("data-slide-pane", "inline");
+    await expect(pane).not.toHaveAttribute("data-phase", /.+/);
+    cov.invariant("pane_is_shared_slide_pane");
+  }
+
   const spill = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(spill).toBeLessThanOrEqual(0);
   cov.invariant("no_horizontal_overflow");
@@ -301,6 +311,9 @@ async function openBotPane(m: Model, page: Page) {
     if ((await toggle.textContent())?.startsWith("Archived")) await toggle.click();
   }
   await list.locator("#bot-ops-bot").click();
+  // The pane slides in like the task pane (slide-pane.tsx) on the page's
+  // clock: run its motion only once it has mounted, or it stays closed.
+  await expect(botPane(page)).toHaveAttribute("data-slide-pane", "inline");
   await motion();
   await botPane(page).getByRole("tab", { name: /settings/i }).click();
   await expect(archiveCard(page)).toBeVisible();

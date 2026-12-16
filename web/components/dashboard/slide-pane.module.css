@@ -1,0 +1,64 @@
+@value bp-wide from "@axe-os/ui/styles/breakpoints.module.css";
+
+/* The one side-panel motion (slide-pane.tsx). The panel's own class sizes
+   it; these rules only move it, and only while data-phase is set (never
+   while resizing). The duration and distance tokens zero themselves under
+   reduced motion. */
+
+/* Inline (desktop): the workspace boundary moves (275ms) and content enters
+   by at most 4px (160ms). Content keeps the panel's minimum width
+   (--slide-min-width) so text does not reflow every frame. */
+@media bp-wide {
+  .inline[data-phase] {
+    overflow: hidden;
+    transition:
+      width var(--transition-layout),
+      min-width var(--transition-layout),
+      padding var(--transition-layout);
+  }
+
+  .inline[data-phase] > .inner {
+    min-width: calc(var(--slide-min-width, 0px) - var(--space-2) * 2);
+  }
+
+  .inline:is([data-phase="enter"], [data-phase="closing"]) {
+    width: 0;
+    min-width: 0;
+    padding-inline: 0;
+  }
+
+  .inline[data-phase="opening"] > .inner {
+    animation: content-in var(--transition-feedback) both;
+  }
+
+  .inline[data-phase="closing"] > .inner {
+    opacity: 0;
+    transition: opacity var(--transition-feedback);
+  }
+}
+
+/* Overlay: the drawer's edge slides in from the right (275ms) at every
+   width; its content enters the same way. */
+.overlay[data-phase] {
+  transition: transform var(--transition-layout);
+}
+
+.overlay:is([data-phase="enter"], [data-phase="closing"]) {
+  transform: translateX(100%);
+}
+
+.overlay[data-phase="opening"] > .inner {
+  animation: content-in var(--transition-feedback) both;
+}
+
+.overlay[data-phase="closing"] > .inner {
+  opacity: 0;
+  transition: opacity var(--transition-feedback);
+}
+
+@keyframes content-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--motion-distance));
+  }
+}
