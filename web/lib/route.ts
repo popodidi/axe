@@ -14,7 +14,8 @@ import { costFilters } from "./cost";
 // parameter is dropped (`routeUrl`), and switching views starts the target
 // view clean (`navigate`).
 // Bots first: the owner's main touch point (owner #8758, task 3127).
-export const views = ["bots", "tasks", "routines", "services", "tunnels", "goals", "store", "stats", "access", "settings"];
+// Nodes third (multi-node phase 3, task 3644): the fleet beside the work.
+export const views = ["bots", "tasks", "nodes", "routines", "services", "tunnels", "goals", "store", "stats", "access", "settings"];
 /** Stats' inner tabs (`section`, the `/stats/<tab>` path segment); the first,
  * the task delivery report, is the default and has no segment. */
 export const statsTabs = ["delivery", "cost", "attention", "node"];
@@ -51,6 +52,7 @@ export const pathParams: Record<string, string> = {
   tunnels: "tunnel",
   bots: "bot",
   goals: "goal",
+  nodes: "node",
   stats: "section",
 };
 /** Kept on every view and across view switches: `?server=` points a
@@ -62,14 +64,17 @@ const scroll = ["listY", "detailY"];
 const stacked = [...scroll, "task", "tab", "run"];
 /** The query parameters each view reads; any other is dropped from its URL. */
 export const viewParams: Record<string, string[]> = {
-  tasks: [...stacked, "q", "owner", "label", "state", "sort", "page", "focus"],
+  // `node`: the node filter pills (task 3644), as on Bots.
+  tasks: [...stacked, "q", "owner", "label", "state", "sort", "page", "focus", "node"],
   routines: [...stacked, "routine", "q", "owner", "label", "status"],
   services: [...stacked, "service", "q", "owner", "label", "sstate"],
   // `range` is its requests chart's.
   tunnels: [...scroll, "tunnel", "q", "owner", "range"],
   // `tab` is also the bot pane's tab; `days` its activity range; `context`
   // its Wakes and Runs filter.
-  bots: [...stacked, "bot", "botrun", "days", "context", "q", "label"],
+  bots: [...stacked, "bot", "botrun", "days", "context", "q", "label", "node"],
+  // `node` is the open node, `ntab` its pane's tab.
+  nodes: [...scroll, "node", "ntab", "q"],
   goals: [...stacked, "goal", "q", "owner", "label", "goalstate"],
   store: [...stacked, "kind", "q", "blob", "doc"],
   // Stats' tabs each own theirs (`stats/<tab>`); switching tabs starts the
@@ -77,7 +82,7 @@ export const viewParams: Record<string, string[]> = {
   "stats/delivery": [...stacked, "cluster", "clabel", "owner", "label", "type", "days", "start", "end"],
   "stats/cost": [...scroll, "section", "days", "start", "end", "breakdown", ...costFilters.map((f) => f.param)],
   "stats/attention": [...scroll, "section", "days", "start", "end", "abot"],
-  "stats/node": [...scroll, "section", "range"],
+  "stats/node": [...scroll, "section", "range", "node"],
   // `section` scrolls to one of its sections (`runtimes`, `start`).
   settings: [...scroll, "section"],
   // `section` scrolls to `iam` or `keys`.

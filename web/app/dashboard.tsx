@@ -78,6 +78,8 @@ import { Stats } from "../components/dashboard/stats";
 import { ClusterList } from "../components/dashboard/cluster-list";
 import { clusterIds } from "../lib/scatter-cluster";
 import { BotList, BotPane, useBots } from "../components/dashboard/bots";
+import { NodeChip, NodeList, NodePane, NodePills, useBotNodes, useFleet } from "../components/dashboard/nodes";
+import { nodePills, taskNode } from "../lib/nodes";
 import { botLabels, visibleBots } from "../lib/bots";
 import { GoalList, GoalPane, useGoals } from "../components/dashboard/goals";
 import { Chips, Facts, PaneHeader } from "../components/dashboard/side-pane";
@@ -122,12 +124,13 @@ const host = (base: string) => {
     return base;
   }
 };
-const labels = ["Bots", "Tasks", "Routines", "Services", "Tunnels", "Goals", "Store", "Stats", "Access", "Settings"];
+const labels = ["Bots", "Tasks", "Nodes", "Routines", "Services", "Tunnels", "Goals", "Store", "Stats", "Access", "Settings"];
 // Each list view's title section (components/dashboard/page-header.tsx):
 // one line on what it lists, above its search and filters.
 const ledes: Record<string, string> = {
   bots: "Your agents: what each is doing now, its board, schedules and runs.",
   tasks: "Work handed to agents, each carried by one session from spec to done.",
+  nodes: "Enrolled execution hosts. Each bot runs on one pinned node.",
   routines: "Tasks queued on a schedule, and the tasks each has run.",
   services: "Long-running programs and scheduled commands the node runs for their owners.",
   tunnels: "Services reachable through the portal while their tunnel is open, behind the owner sign-in.",
@@ -137,7 +140,7 @@ const ledes: Record<string, string> = {
 // the former Cost, Attention and Node views (task 3033).
 const statsLabels = ["Delivery", "Cost", "Attention", "Node"];
 // Views (and Stats tabs) that never read the full task list.
-const tasklessViews = ["store", "access", "settings", "tunnels"];
+const tasklessViews = ["store", "access", "settings", "tunnels", "nodes"];
 const tasklessTabs = ["cost", "attention", "node"];
 // The current view's name: its label, or a Stats tab's past the first.
 function viewLabel(p: URLSearchParams) {
@@ -154,7 +157,7 @@ function setTabTitle(label: string, item: string | null) {
 // "g c", "g a" and "g d" (the former Cost, Attention and Node views) open
 // their Stats tab, and "g u" (the former Runtimes view) Settings' Runtimes
 // section.
-const keys = ["b", "t", "r", "n", "l", "o", "e", "s", "i", "p"];
+const keys = ["b", "t", "m", "r", "n", "l", "o", "e", "s", "i", "p"];
 // The list views whose selected item opens in the item pane, by the URL
 // parameter that names it; the list row id is `<param>-<key>`.
 const itemParams: Record<string, string> = {
@@ -163,6 +166,7 @@ const itemParams: Record<string, string> = {
   tunnels: "tunnel",
   bots: "bot",
   goals: "goal",
+  nodes: "node",
 };
 type Snapshot = {
   tasks: TaskRow[];
@@ -405,7 +409,15 @@ export default function Dashboard() {
   }, [base, taskQuery, tasksNeeded, listTasks]);
   const searchHits = hits?.q === taskQuery ? hits.ids : null;
   const sorting = taskSort(p.get("sort"));
-  const filtered = selectTasks(data?.tasks || [], p, searchHits);
+  // Each task's node is its owner bot's (task 3644): Tasks show it and
+  // filter by it once the work spans two nodes.
+  const placed = useBotNodes(base, view === "tasks", revision);
+  const taskNodes = (data?.tasks || []).map((t) => (placed ? taskNode(t.owner, placed) : null));
+  const taskPills = nodePills(taskNodes);
+  const nodeFilter = taskPills.length ? p.get("node") || "" : "";
+  const filtered = selectTasks(data?.tasks || [], p, searchHits).filter(
+    (t) => !nodeFilter || (placed && taskNode(t.owner, placed)) === nodeFilter,
+  );
   const page = pageNumber(p);
   const pages = Math.max(1, Math.ceil(filtered.length / 25));
   const rows = filtered.slice((page - 1) * 25, page * 25);
@@ -525,6 +537,7 @@ export default function Dashboard() {
   const routines = useRoutines(base, view === "routines");
   const services = useServices(base, view === "services");
   const bots = useBots(base, view === "bots", revision);
+  const fleet = useFleet(base, view === "nodes", revision);
   // Progressive setup (task 2996): the checklist is in Settings (task 3031);
   // on first onboarding the views hint at it until Settings is opened or the
   // hint hidden (lib/setup.ts `settingsHintShown`).
@@ -556,7 +569,7 @@ export default function Dashboard() {
   }, [visitedSettings]);
   const waiting = runtimeMissing(setup.value);
   const openRuntimes = () =>
-    update({ view: waiting?.state === "blocked" ? "node" : "runtimes", task: null, routine: null, bot: null });
+    update({ view: waiting?.state === "blocked" ? "nodes" : "runtimes", task: null, routine: null, bot: null });
   const goals = useGoals(base, view === "goals", revision);
   // Closing returns focus to the item's row when focus was in the pane (or
   // nowhere), before the pane unmounts.
@@ -624,6 +637,7 @@ export default function Dashboard() {
           n: "services",
           l: "tunnels",
           b: "bots",
+          m: "nodes",
           o: "goals",
           e: "store",
         };
@@ -722,7 +736,7 @@ export default function Dashboard() {
   const openTask = (id: number) => update({ task: String(id) });
   // An item list's "Clear filters": its search and filters, not the view.
   const clearFilters = () =>
-    update({ q: null, owner: null, label: null, status: null, sstate: null, goalstate: null });
+    update({ q: null, owner: null, label: null, status: null, sstate: null, goalstate: null, node: null });
   const [collapsed, toggleNav] = useNavCollapsed();
   // Phones show the views as one menu under a button naming the current
   // view (task 3033); it closes on a pick, Escape or a press outside it.
@@ -935,13 +949,15 @@ export default function Dashboard() {
                 id="list-search"
                 ref={searchRef}
                 className={styles.search}
-                aria-label={`Search ${["routines", "services", "tunnels", "bots", "goals"].includes(view) ? view : "tasks"}`}
-                placeholder={`Search ${["routines", "services", "tunnels", "bots", "goals"].includes(view) ? view : "tasks"}…  /`}
+                aria-label={`Search ${["routines", "services", "tunnels", "bots", "goals", "nodes"].includes(view) ? view : "tasks"}`}
+                placeholder={`Search ${["routines", "services", "tunnels", "bots", "goals", "nodes"].includes(view) ? view : "tasks"}…  /`}
                 value={p.get("q") || ""}
                 onCommit={changeSearch}
               />
               {(view === "tasks"
                 ? ["owner", "label", "state"]
+                : view === "nodes"
+                  ? []
                 : view === "tunnels"
                   ? ["owner"]
                   : view === "bots"
@@ -1057,6 +1073,15 @@ export default function Dashboard() {
                   reload.current();
                 }}
                 onOpenRuntimes={() => update({ view: "runtimes", bot: null, task: null })}
+                onNodeFilter={(node) => update({ node })}
+              />
+            ) : view === "nodes" ? (
+              <NodeList
+                base={base}
+                fleet={fleet}
+                params={p}
+                onOpen={openItem}
+                onClearFilters={() => update({ q: null })}
               />
             ) : view === "routines" ? (
               <>
@@ -1119,6 +1144,7 @@ export default function Dashboard() {
                 setup={setup}
                 section={p.get("section")}
                 onOpen={(v) => update({ view: v, task: null, routine: null, service: null, bot: null, goal: null })}
+                onNavigate={(patch) => update({ task: null, ...patch })}
               />
             ) : !data ? (
               <Skeleton label="Loading tasks…" lines={6} />
@@ -1147,6 +1173,11 @@ export default function Dashboard() {
                       : "Pending tasks are waiting for a runtime."}
                   </SetupPrompt>
                 )}
+                <NodePills
+                  pills={taskPills}
+                  value={nodeFilter}
+                  onChange={(v) => update({ node: v || null, page: null, focus: null })}
+                />
                 <Table>
                   <thead>
                     <tr>
@@ -1155,7 +1186,12 @@ export default function Dashboard() {
                         // Labels sit beside Owner as their own column (not sortable).
                         const labels =
                           key === "owner"
-                            ? [<Th key="labels" scope="col" className={styles.optional}>Labels</Th>]
+                            ? [
+                                <Th key="labels" scope="col" className={styles.optional}>Labels</Th>,
+                                ...(taskPills.length
+                                  ? [<Th key="node" scope="col" className={styles.optional}>Node</Th>]
+                                  : []),
+                              ]
                             : [];
                         return [
                           <Th key={key} scope="col"
@@ -1209,6 +1245,11 @@ export default function Dashboard() {
                         <Td className={styles.optional} data-label="Labels">
                           <LabelChips labels={taskScope(t).labels} />
                         </Td>
+                        {taskPills.length > 0 && (
+                          <Td className={styles.optional} data-label="Node">
+                            {placed && taskNode(t.owner, placed) ? <NodeChip name={taskNode(t.owner, placed)!} /> : "-"}
+                          </Td>
+                        )}
                         <Td>
                           <StatusPill task={t} />
                         </Td>
@@ -1231,6 +1272,7 @@ export default function Dashboard() {
                               q: null,
                               owner: null,
                               label: null,
+                              node: null,
                               state: "all",
                               page: null,
                               focus: null,
@@ -1317,6 +1359,17 @@ export default function Dashboard() {
               onClose={closeItem}
               onChange={(patch) => update(patch)}
               onWatch={(id) => update({ botrun: String(id) })}
+            />
+          ) : shownKey && view === "nodes" ? (
+            <NodePane
+              key={base + shownKey}
+              base={base}
+              name={shownKey}
+              fleet={fleet}
+              params={p}
+              onChange={(patch) => update(patch)}
+              onClose={closeItem}
+              onOpenBot={(bot) => update({ view: "bots", bot, node: null, ntab: null })}
             />
           ) : shownKey && view === "goals" ? (
             <GoalPane

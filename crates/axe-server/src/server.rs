@@ -1391,7 +1391,7 @@ fn store_read(req: &Request) -> bool {
 fn portal_write(req: &Request) -> bool {
     let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
     if let ("PATCH", ["api", "bots", _]) = (req.method.as_str(), p.as_slice()) {
-        return runtime_only_edit(&req.body);
+        return runtime_only_edit(&req.body) || move_only_edit(&req.body);
     }
     matches!(
         (req.method.as_str(), p.as_slice()),
@@ -1405,6 +1405,16 @@ fn portal_write(req: &Request) -> bool {
                     "runtimes",
                     _,
                     "login" | "install" | "check" | "retry"
+                ]
+                | ["api", "runtimes", "upgrade"]
+                // The Nodes view (multi-node phase 3, task 3644): a join
+                // code, drain, undrain, re-key and reconcile.
+                | ["api", "nodes", "join-codes"]
+                | [
+                    "api",
+                    "nodes",
+                    _,
+                    "drain" | "undrain" | "rotate-key" | "reconcile"
                 ]
                 | ["api", "forms", _, "submit"]
                 | ["api", "bots"]
@@ -1430,6 +1440,7 @@ fn portal_write(req: &Request) -> bool {
                     | ["api", "owner", "identities", _]
                     | ["api", "setup", "dismissals", _]
                     | ["api", "tokens", _]
+                    | ["api", "nodes", _]
             )
     )
 }
@@ -1439,6 +1450,17 @@ fn portal_write(req: &Request) -> bool {
 fn runtime_only_edit(body: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(body).is_ok_and(|m| {
         m.contains_key("agent") && m.keys().all(|k| matches!(k.as_str(), "agent" | "why"))
+    })
+}
+
+/// A bot edit body that moves it to another node (`node`, with `stop` to
+/// stop its live runs first) and nothing else but its `why`: Bot settings'
+/// Placement (task 3644).
+fn move_only_edit(body: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(body).is_ok_and(|m| {
+        m.contains_key("node")
+            && m.keys()
+                .all(|k| matches!(k.as_str(), "node" | "stop" | "why"))
     })
 }
 
@@ -7742,14 +7764,25 @@ mod tests {
             // Remove a comment or a reply (task 3500, owner msg #9771).
             ("POST", "/api/docs/comments/7/rm"),
             ("POST", "/api/bots/cos/wakes"),
+            // The Nodes view and runtime upgrades (task 3644).
+            ("POST", "/api/runtimes/upgrade"),
+            ("POST", "/api/nodes/join-codes"),
+            ("POST", "/api/nodes/gpu-1/drain"),
+            ("POST", "/api/nodes/gpu-1/undrain"),
+            ("POST", "/api/nodes/gpu-1/rotate-key"),
+            ("POST", "/api/nodes/gpu-1/reconcile"),
+            ("DELETE", "/api/nodes/gpu-1"),
         ] {
             assert!(portal_write(&req(m, p)), "{m} {p}");
         }
         for (m, p) in [
             ("POST", "/api/bots/cos/board/items/3/drop"),
             ("POST", "/api/bots/cos/board/items"),
-            ("POST", "/api/runtimes/upgrade"),
             ("GET", "/api/runtimes/claude-1/login"),
+            // Enrolling a node by key and joining stay off the portal.
+            ("POST", "/api/nodes"),
+            ("POST", "/api/nodes/join"),
+            ("DELETE", "/api/nodes"),
             ("DELETE", "/api/runtimes"),
             ("POST", "/api/forms"),
             ("POST", "/api/tasks"),
@@ -7783,7 +7816,15 @@ mod tests {
         };
         assert!(edit(r#"{"agent":"codex-1","why":"edited in the portal"}"#));
         assert!(edit(r#"{"agent":"codex-1"}"#));
+        // Or only its node (Placement, task 3644).
+        assert!(edit(
+            r#"{"node":"gpu-1","stop":true,"why":"closer to the data"}"#
+        ));
+        assert!(edit(r#"{"node":"node:gpu-1"}"#));
         for body in [
+            r#"{"node":"gpu-1","agent":"codex-1","why":"w"}"#,
+            r#"{"node":"gpu-1","identity":"x","why":"w"}"#,
+            r#"{"stop":true,"why":"w"}"#,
             r#"{"glossary":"DeepSeek","why":"edited in the portal"}"#,
             r#"{"glossary":"x","agent":"codex-1","why":"w"}"#,
             r#"{"glossary":"x","identity":"x","why":"w"}"#,

@@ -7,8 +7,10 @@ Paths in `crates/axe-server/src/` or `web/` unless noted.
 
 **The Runtimes section of Settings** (`/settings?section=runtimes`, `g u`;
 older `/runtimes` links land there; `components/dashboard/runtimes.tsx`)
-lists every runtime the node reports (with several nodes, pick the node
-first; [Node binding](../reference/api.md#node-binding)): its tool, state (working, not logged
+lists every runtime the node reports (with several nodes, a matrix of
+nodes and tools instead, each node's own runtimes in its Runtimes tab in
+**Nodes**: [Nodes from the portal](nodes-from-the-portal.md); [Node
+binding](../reference/api.md#node-binding)): its tool, state (working, not logged
 in, waiting for its first login, needs login, out until a time, out of
 credit, failing, CLI not installed, installing CLI; as a state label),
 quota where its harness reports one, last error (a column only while a
@@ -46,6 +48,9 @@ a phone each runtime is a card with the same facts and actions:
   --provider`.
 - *Check* when it is out of credit, *Retry* when it is limited or degraded
   (see [Runtimes](../concepts/runtimes.md), Retrying).
+- *Upgrade* when it is working (`POST /api/runtimes/upgrade` with
+  `{"runtime": <name>}`, as `axe runtimes upgrade <runtime>`): its CLI moves
+  to the newest release in axe's pinned line.
 - *Remove…*, confirmed in a dialog; the node refuses a runtime with live runs.
 
 Each action's outcome shows as a notification (bottom right, at the top on

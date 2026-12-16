@@ -1,59 +1,249 @@
-@value narrow from "../styles/breakpoints.module.css";
+@value settingsStack from "../styles/breakpoints.module.css";
 
-/* Settings: three labelled sections in the dialog body. */
-.body {
+/* Settings (option A): a fixed sheet with a grouped rail (Profile, then Axe
+   Desktop) and a pane of Panel cards whose header and footer never scroll. */
+.sheet {
+  width: min(100%, var(--settings-width));
+  height: min(calc(100dvh - var(--space-5)), var(--settings-height));
+}
+.layout {
+  display: grid;
+  grid-template-columns: var(--settings-rail-width) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+
+/* The rail */
+.rail {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-12px);
+  border-right: var(--border-subtle);
+  background: var(--surface-nav);
 }
-.picker {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4px);
+.title {
+  margin: 0;
+  padding: 0 var(--space-1);
+  font-size: var(--text-h3);
+  line-height: var(--lh-h3);
+  font-weight: var(--weight-semibold);
 }
-.section {
+.group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-12px);
+  gap: var(--space-2px);
+}
+.group + .group {
   padding-top: var(--space-2);
   border-top: var(--border-subtle);
 }
-.heading {
-  margin: 0;
+.groupHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding: 0 var(--space-1) var(--space-4px);
   font-size: var(--text-label);
   line-height: var(--lh-label);
   font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
   color: var(--text-secondary);
 }
-.row {
-  display: grid;
-  grid-template-columns: var(--settings-label-width) 1fr;
+.groupHint {
+  font-weight: var(--weight-regular);
+  color: var(--text-tertiary);
+}
+.profileCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  margin-bottom: var(--space-4px);
+  padding: var(--space-1);
+  border: var(--card-border);
+  border-radius: var(--radius-md);
+  background: var(--card-bg);
+}
+.profileSelect {
+  width: 100%;
+}
+.profileName {
+  overflow: hidden;
+  padding: 0 var(--space-4px);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profileMeta {
+  display: flex;
   align-items: center;
-  gap: var(--space-12px);
+  gap: var(--space-6px);
+  padding: 0 var(--space-4px);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
 }
-.label {
+.dot {
+  width: var(--status-dot);
+  height: var(--status-dot);
+  border-radius: 50%;
+  background: var(--text-disabled);
+}
+.dot[data-active] {
+  background: var(--status-success);
+}
+.item {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-height-default);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.item:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.item[aria-current="page"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+/* The pane */
+.pane {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-overlay);
+}
+.paneHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-12px) var(--space-3);
+  border-bottom: var(--border-subtle);
+}
+.paneTitle {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.paneTitle h2 {
+  margin: 0;
+  font-size: var(--text-h3);
+  line-height: var(--lh-h3);
+  font-weight: var(--weight-semibold);
+}
+.scope {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paneActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4px);
+}
+.tipWrap {
+  display: inline-flex;
+}
+.scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3);
+}
+.idle {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+}
+.footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: calc(var(--control-height-default) + var(--space-3));
+  padding: var(--space-12px) var(--space-3);
+  border-top: var(--border-subtle);
+}
+.footer[data-dirty] {
+  background: var(--surface-2);
+}
+.footerNote {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Rows inside a Panel: label (and hint) on the left, control on the right. */
+.row,
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--control-height-default);
+}
+.row + .row,
+.switchRow + .row,
+.row + .switchRow {
+  padding-top: var(--space-1);
+  border-top: var(--border-subtle);
+}
+.labelCell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2px);
+  min-width: 0;
+}
+.label,
+.switchLabel {
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
 }
 .value {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-1);
   min-width: 0;
 }
-.value > input {
+.row[data-wide] .value {
   flex: 1;
 }
-.keyField {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--space-4px);
+.row[data-wide] .labelCell {
+  flex: none;
+  width: var(--settings-label-width);
+}
+.input {
+  width: var(--settings-input-width);
+  max-width: 100%;
 }
 .key {
-  background: var(--surface-2);
   font-family: var(--font-mono);
 }
 .hint,
@@ -63,16 +253,21 @@
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
 }
+.saved {
+  color: var(--text-secondary);
+}
 .path {
   overflow: hidden;
   min-width: 0;
   flex: 1;
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
+  font-size: var(--text-label);
+  text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .probe {
+  margin: 0;
   color: var(--text-secondary);
 }
 .probe[data-status="connected"] {
@@ -95,6 +290,7 @@
   background: var(--surface-2);
 }
 .segment {
+  position: relative;
   padding: var(--space-4px) var(--space-12px);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
@@ -109,20 +305,11 @@
   opacity: 0;
   pointer-events: none;
 }
-
-@media narrow {
-  .row {
-    grid-template-columns: 1fr;
-  }
+.segmented[aria-disabled] .segment {
+  cursor: default;
 }
-.actions {
-  display: flex;
-  gap: var(--space-1);
-  padding-top: var(--space-2);
-  border-top: var(--border-subtle);
-}
-.actions > :last-child {
-  margin-left: auto;
+.cliActive {
+  text-align: right;
 }
 .cliActive[data-kind="stale"] {
   color: var(--status-warning);
@@ -132,26 +319,28 @@
   flex-direction: column;
   gap: var(--space-4px);
   margin: 0;
-  padding: 0 0 0 calc(var(--settings-label-width) + var(--space-12px));
+  padding: 0;
   list-style: none;
 }
 .cliList > li {
   display: flex;
   align-items: baseline;
+  justify-content: flex-end;
   gap: var(--space-1);
   min-width: 0;
 }
-/* The remote profile's local node: a label, its hint, and a switch. */
-.switchRow {
+.actionsRow {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
 }
-.switchLabel {
-  color: var(--text-primary);
-  font-weight: var(--weight-semibold);
+.actionsRow:empty {
+  display: none;
 }
+
+/* The pill switch, the same for a local and a remote profile's node. */
 .switch {
   position: relative;
   flex: none;
@@ -183,29 +372,104 @@
   transform: translateX(var(--space-2));
 }
 .notice {
-  padding: var(--space-2) var(--space-12px);
+  padding: var(--space-1) var(--space-12px);
   border: var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--surface-2);
   color: var(--text-secondary);
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
 }
 .notice code,
 .mono {
   font-family: var(--font-mono);
 }
 .chip {
-  margin-left: var(--space-1);
   padding: 0 var(--space-6px);
   border: var(--border-subtle);
   border-radius: var(--radius-pill);
   color: var(--text-tertiary);
   font-size: var(--text-caption);
 }
-.status[data-state="running"] {
+.status[data-state="running"],
+.status[data-state="external"] {
   color: var(--status-success);
 }
 .status[data-state="failed"] {
   color: var(--status-danger);
+}
+
+/* A narrow window: the rail becomes a strip above the pane. */
+@media settingsStack {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4px) var(--space-2);
+    padding: var(--space-1) var(--space-12px);
+    border-right: 0;
+    border-bottom: var(--border-subtle);
+  }
+  .rail > .title {
+    display: none;
+  }
+  .group {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .group + .group {
+    padding-top: 0;
+    border-top: 0;
+  }
+  .groupHead {
+    padding: 0 var(--space-4px) 0 0;
+  }
+  .groupHint {
+    display: none;
+  }
+  .profileCard {
+    flex-direction: row;
+    align-items: center;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .item {
+    min-height: var(--control-height-compact);
+  }
+  .paneHead {
+    padding-top: var(--space-12px);
+    padding-bottom: var(--space-1);
+  }
+  .profileSelect {
+    width: auto;
+  }
+  .paneHead,
+  .scroll,
+  .footer {
+    padding-left: var(--space-2);
+    padding-right: var(--space-2);
+  }
+  .row:not(.switchRow) {
+    flex-wrap: wrap;
+  }
+  .row[data-wide] .labelCell {
+    width: auto;
+  }
+  .input {
+    width: 100%;
+  }
+  .value {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+  .path {
+    text-align: left;
+  }
 }

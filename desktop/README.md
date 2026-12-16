@@ -71,7 +71,8 @@ reported as not run by Desktop.
 
 With no profile saved, the window opens on the First-Run picker (This Mac,
 or Remote Server with an optional local node). The pill at the top right
-switches profiles and opens Settings (Server, Local Node, App & Client).
+switches profiles and opens Settings (Profile: Connection, Local Node; Axe
+Desktop: General, CLI, Updates).
 
 Development and the Electron check: with `AXE_SERVER` set, Desktop talks to
 that server alone (a profile kept in memory, never saved), with a key from

@@ -81,7 +81,9 @@ const opened = (app: ElectronApplication) => app.evaluate(() => (globalThis as {
 async function settings(page: Page) {
   await page.getByRole("button", { name: /^Profile: / }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  return page.getByRole("dialog", { name: "Settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Updates" }).click();
+  return dialog;
 }
 
 test("an unsigned build finds a newer release, prompts, and opens its DMG", async () => {
@@ -107,7 +109,6 @@ test("an unsigned build finds a newer release, prompts, and opens its DMG", asyn
   // Settings → Updates: Edge sees the newer edge build.
   const dialog = await settings(page);
   await expect(dialog.getByTestId("update-status")).toHaveText("v0.13.0 is available: download the DMG and drag Axe Desktop into Applications");
-  await dialog.getByRole("heading", { name: "Updates" }).scrollIntoViewIfNeeded();
   if (shots) await page.screenshot({ path: join(shots, "settings-updates.png") });
   const channel = (name: string) => dialog.getByRole("radiogroup", { name: "Update channel" }).getByText(name, { exact: true }).click();
   await channel("Edge");

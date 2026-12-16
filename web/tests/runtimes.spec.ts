@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
-import { choose, mockDesk, notice } from "./fixtures";
+import { mockDesk, notice } from "./fixtures";
 import { openView } from "./nav";
 import { expectBusy, expectSettled, holdWrites } from "./pending";
 
@@ -448,14 +448,15 @@ test("runtimes on a node without a registry", async ({ page }) => {
   await expect(addButton).toHaveCount(0);
 });
 
-// With several nodes the view is one node's (task 3574): a Node picker,
-// and every read and change names the node (`?node=`).
+// With several nodes Settings shows the cross-node matrix (task 3644;
+// one node's view with a Node picker before, task 3574): every node's
+// runtimes are read with `?node=`, and an add from a cell names its node.
 test("runtimes with several nodes name the node", async ({ page }) => {
   await mockDesk(page);
   const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, DELETE", "Access-Control-Allow-Headers": "Content-Type" };
   const seen: string[] = [];
   await page.route(/^http:\/\/axe\.test\/api\/nodes$/, (route) =>
-    route.fulfill({ headers: cors, json: [{ name: "a", state: "active" }, { name: "b", state: "active" }] }),
+    route.fulfill({ headers: cors, json: [{ name: "a", state: "active", connected: true }, { name: "b", state: "active", connected: true }] }),
   );
   await page.route(/^http:\/\/axe\.test\/api\/runtimes(\/.*)?(\?.*)?$/, (route) => {
     const req = route.request();
@@ -471,13 +472,18 @@ test("runtimes with several nodes name the node", async ({ page }) => {
     });
   });
   await page.goto("/settings?server=http://axe.test");
-  const { section, row } = settings(page);
-  await expect(row("Claude 1")).toHaveCount(1);
-  await choose(section.getByLabel("Node", { exact: true }), "b");
-  await expect(row("Codex 2")).toHaveCount(1);
-  await expect(row("Claude 1")).toHaveCount(0);
+  const { section, dialog } = settings(page);
+  const nodeRow = (n: string) => section.locator(`tr[data-matrix-node="${n}"]`);
+  await expect(nodeRow("a")).toContainText("claude-1 · ready");
+  await expect(nodeRow("b")).toContainText("codex-2 · ready");
   expect(seen).toContain("GET /api/runtimes?node=a");
   expect(seen).toContain("GET /api/runtimes?node=b");
+  // Node a has no Codex: its cell adds one there.
+  await nodeRow("a").getByRole("button", { name: "Add" }).click();
+  await expect(dialog).toHaveAccessibleName("Add runtime on a");
+  await expect(dialog.getByRole("radio", { name: /^Codex/ })).toBeChecked();
+  await dialog.getByRole("button", { name: "Add Codex" }).click();
+  await expect.poll(() => seen).toContain("POST /api/runtimes?node=a");
 });
 
 // Every runtime action waits visibly on the server: the pressed

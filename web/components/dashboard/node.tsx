@@ -39,8 +39,8 @@ import {
 } from "../../lib/node-tunnels";
 import { label as tunnelLabel, openTunnels } from "../../lib/tunnels";
 import { useTunnels, useTunnelStats } from "./tunnels";
-import { runtimeRows, type RuntimesView } from "../../lib/runtimes";
-import { QuotaCell } from "./runtimes";
+import { onNode, runtimeRows, type RuntimesView } from "../../lib/runtimes";
+import { QuotaCell, useNodes } from "./runtimes";
 import { timeZone } from "../../lib/local-time";
 import { Alert, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th, cx } from "../ui";
 import { TimeChart } from "./node-chart";
@@ -61,14 +61,14 @@ function Kpi({ label, value, detail }: { label: string; value: string; detail: s
   );
 }
 
-function useNodeSeries(base: string, range: NodeRange) {
+function useNodeSeries(base: string, range: NodeRange, node: string | null) {
   const [state, setState] = useState<{ range: NodeRange; data?: NodeSeries; error?: string } | null>(
     null,
   );
   useEffect(() => {
     const c = new AbortController();
     const load = () =>
-      getJson<NodeSeries>(base + nodePath(range), { signal: c.signal })
+      getJson<NodeSeries>(base + nodePath(range, node), { signal: c.signal })
         .then((data) => setState({ range, data }))
         .catch((e) => {
           if (!c.signal.aborted) setState((s) => ({ range, data: s?.data, error: String(e) }));
@@ -79,16 +79,16 @@ function useNodeSeries(base: string, range: NodeRange) {
       c.abort();
       clearInterval(timer);
     };
-  }, [base, range]);
+  }, [base, range, node]);
   return state;
 }
 
-function useRuntimes(base: string) {
+function useRuntimes(base: string, node: string | null) {
   const [state, setState] = useState<{ data?: RuntimesView; error?: string } | null>(null);
   useEffect(() => {
     const c = new AbortController();
     const load = () =>
-      getJson<RuntimesView>(`${base}/api/runtimes`, { signal: c.signal })
+      getJson<RuntimesView>(`${base}${onNode("/api/runtimes", node)}`, { signal: c.signal })
         .then((data) => setState({ data }))
         .catch((e) => {
           if (!c.signal.aborted) setState((s) => ({ data: s?.data, error: String(e) }));
@@ -99,7 +99,7 @@ function useRuntimes(base: string) {
       c.abort();
       clearInterval(timer);
     };
-  }, [base]);
+  }, [base, node]);
   return state;
 }
 
@@ -108,8 +108,8 @@ function useRuntimes(base: string) {
  * (share of the week, or the week's spend for a runtime billed per use).
  * Runtimes are set up and changed in the Runtimes view (or Telegram /runtimes).
  */
-function Runtimes({ base }: { base: string }) {
-  const state = useRuntimes(base);
+function Runtimes({ base, node }: { base: string; node: string | null }) {
+  const state = useRuntimes(base, node);
   const v = state?.data;
   const rows = v ? runtimeRows(v) : [];
   const meta = v?.stale
@@ -262,7 +262,11 @@ export function Node({
   onRange: (patch: Record<string, string | null>) => void;
 }) {
   const range = nodeRange(params);
-  const state = useNodeSeries(base, range);
+  // With several nodes, one is picked (`?node=`, task 3644; the Nodes view's
+  // Metrics tab links here); else the server's primary.
+  const nodes = useNodes(base);
+  const node = params.get("node") || (nodes.length > 1 ? nodes[0].name : null);
+  const state = useNodeSeries(base, range, node);
   // While a new range loads, the previous charts stay at reduced opacity.
   const s = state?.data;
   const loading = state?.range !== range;
@@ -313,6 +317,15 @@ export function Node({
           </div>
         </div>
         <div className={stats.filters}>
+          {nodes.length > 1 && node && (
+            <Select
+              label="Node"
+              ariaLabel="Node"
+              value={node}
+              onChange={(v) => onRange({ node: v })}
+              options={nodes.map((n) => ({ value: n.name, label: n.name }))}
+            />
+          )}
           <Select
             label="Range"
             ariaLabel="Time range"
@@ -526,7 +539,7 @@ export function Node({
           </Panel>
         </div>
       )}
-      <Runtimes base={base} />
+      <Runtimes base={base} node={node} />
     </div>
   );
 }

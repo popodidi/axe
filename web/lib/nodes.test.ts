@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import {
+  alertTitle,
+  botNodes,
+  buildVersion,
+  drifted,
+  fleetAlerts,
+  keyText,
+  lastSeen,
+  matchText,
+  matrixHarnesses,
+  nodeList,
+  nodePills,
+  nodeStatus,
+  ruleBot,
+  ruleCheck,
+  skewed,
+  taskNode,
+  useText,
+  type NodeView,
+  type Rule,
+} from "./nodes";
+import type { RuntimeReport, RuntimesView } from "./runtimes";
+
+const NOW = Date.parse("2026-12-16T12:00:00Z");
+const node = (n: Partial<NodeView> & { name: string }): NodeView => ({ state: "active", connected: true, ...n });
+const server = { version: "0.19.4 (abc)", protocol: 6, min_protocol: 5 };
+const rt = (r: Partial<RuntimeReport> & { name: string; harness: string }): RuntimeReport => ({ state: "ok", ...r });
+
+describe("nodes", () => {
+  it("reads only a list of named nodes", () => {
+    expect(nodeList(undefined)).toEqual([]);
+    expect(nodeList({ error: "x" })).toEqual([]);
+    expect(nodeList([{ name: "a", state: "active" }, null, { state: "x" }])).toEqual([{ name: "a", state: "active" }]);
+  });
+
+  it("says a node's state: removed, offline, draining, active", () => {
+    expect(nodeStatus(node({ name: "a" }))).toEqual({ word: "Active", tone: "ok" });
+    expect(nodeStatus(node({ name: "a", state: "draining" })).word).toBe("Draining");
+    expect(nodeStatus(node({ name: "a", state: "draining", connected: false })).word).toBe("Offline");
+    expect(nodeStatus(node({ name: "a", state: "removed", connected: false })).word).toBe("Removed");
+  });
+
+  it("finds protocol skew and build drift against the server", () => {
+    const old = node({ name: "old", protocol: 4, build: { version: "0.18.0 (def)" } });
+    expect(skewed(old, server)).toBe(true);
+    expect(skewed(node({ name: "a", protocol: 5 }), server)).toBe(false);
+    expect(skewed(node({ name: "a" }), server)).toBe(false);
+    expect(drifted(old, server)).toBe(true);
+    expect(drifted(node({ name: "a", build: { version: "0.19.4 (xyz)" } }), server)).toBe(false);
+    expect(buildVersion(node({ name: "a", build: "0.1.0" }))).toBe("0.1.0");
+    expect(buildVersion(node({ name: "a", build: {} }))).toBe(null);
+  });
+
+  it("raises an alert for each offline or skewed node with its open runs", () => {
+    const nodes = [
+      node({ name: "cloud" }),
+      node({ name: "old-box", connected: false, last_seen_at: "2026-12-16T10:00:00Z", protocol: 4, live_runs: 1 }),
+      node({ name: "gone", state: "removed", connected: false }),
+    ];
+    expect(fleetAlerts(nodes, server, NOW)).toEqual([
+      { node: "old-box", text: "disconnected 2h ago, protocol v4 < min v5 with 1 unresolved run" },
+    ]);
+    expect(alertTitle(nodes, server)).toBe("1 node offline with version skew");
+    expect(alertTitle([node({ name: "x", connected: false }), node({ name: "y", connected: false })], server)).toBe(
+      "2 nodes offline",
+    );
+    expect(fleetAlerts([node({ name: "new", connected: false })], server, NOW)[0].text).toBe("has not connected yet");
+  });
+
+  it("says when it was last seen and its key", () => {
+    expect(lastSeen(node({ name: "a" }), NOW)).toBe("now");
+    expect(lastSeen(node({ name: "a", connected: false, last_seen_at: "2026-12-16T11:59:55Z" }), NOW)).toBe("just now");
+    expect(lastSeen(node({ name: "a", connected: false, last_seen_at: "2026-12-16T11:56:00Z" }), NOW)).toBe("4m ago");
+    expect(lastSeen(node({ name: "a", connected: false }), NOW)).toBe("never");
+    expect(keyText(node({ name: "a", pubkey: "3a9fQwErTyUiOp12d4" }))).toBe("ed25519:3a9fQw…12d4");
+    expect(keyText(node({ name: "a", keys: 1 }))).toBe("legacy key (1 live)");
+  });
+
+  it("places tasks on their owner bot's node and makes pills only for two nodes or more", () => {
+    const m = botNodes([
+      { name: "cos", node: "node:cloud" },
+      { name: "ci", node: "node:mac" },
+      { name: "new", node: "node:default" },
+    ]);
+    expect([...m]).toEqual([
+      ["cos", "cloud"],
+      ["ci", "mac"],
+    ]);
+    expect(taskNode("bot:ci", m)).toBe("mac");
+    expect(taskNode("human", m)).toBe(null);
+    expect(taskNode("bot:new", m)).toBe(null);
+    expect(nodePills(["cloud", "cloud", null])).toEqual([]);
+    expect(nodePills(["mac", "cloud", "cloud", null])).toEqual([
+      { value: "", label: "All", count: 4 },
+      { value: "cloud", label: "cloud", count: 2 },
+      { value: "mac", label: "mac", count: 1 },
+    ]);
+  });
+
+  it("lists the matrix's harnesses in the server's order", () => {
+    const views: RuntimesView[] = [
+      {
+        harnesses: [
+          { harness: "claude-code", display: "Claude Code" },
+          { harness: "codex", display: "Codex" },
+          { harness: "pi", display: "Pi" },
+        ],
+        runtimes: [rt({ name: "codex-1", harness: "codex" }), rt({ name: "pi-1", harness: "pi", pending: true })],
+      },
+      { runtimes: [rt({ name: "claude-1", harness: "claude-code" }), rt({ name: "x-1", harness: "x" })] },
+    ];
+    expect(matrixHarnesses(views).map((h) => h.display)).toEqual(["Claude Code", "Codex", "x"]);
+  });
+
+  it("checks a rule on the node its bot lives on", () => {
+    const r: Rule = { id: 1, match: { bot: "cos", workload: "review" }, use: [{ harness: "claude-code", model: "opus", effort: "high" }], priority: 10 };
+    expect(matchText(r)).toBe("bot=cos workload=review");
+    expect(matchText({ ...r, match: {} })).toBe("* (default)");
+    expect(useText(r.use[0])).toBe("claude-code:opus:high");
+    expect(useText({ harness: "codex" })).toBe("codex");
+    expect(useText({ harness: "codex", effort: "low" })).toBe("codex::low");
+    expect(ruleBot(r)).toBe("cos");
+    expect(ruleBot({ ...r, match: { owner: "bot:ci" } })).toBe("ci");
+    expect(ruleBot({ ...r, match: { label: "x" } })).toBe(null);
+    const ok: RuntimesView = { runtimes: [rt({ name: "claude-1", harness: "claude-code" })] };
+    const login: RuntimesView = { runtimes: [rt({ name: "claude-1", harness: "claude-code", state: "needs_login" })] };
+    const cloud = node({ name: "cloud" });
+    expect(ruleCheck(r, cloud, ok)).toEqual({ tone: "ok", text: "Ready on cloud" });
+    expect(ruleCheck(r, cloud, login)).toEqual({ tone: "warn", text: "claude-1 needs login on cloud" });
+    expect(ruleCheck(r, cloud, { runtimes: [] })).toEqual({ tone: "bad", text: "No claude-code on cloud" });
+    expect(ruleCheck(r, node({ name: "vm", state: "draining" }), ok).text).toBe("vm draining");
+    expect(ruleCheck(r, node({ name: "old", connected: false }), ok).text).toBe("old offline");
+    expect(ruleCheck(r, null, ok).text).toBe("Checked per node");
+    expect(ruleCheck(r, undefined, ok).text).toBe("Bot has no node");
+  });
+});
