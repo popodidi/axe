@@ -540,6 +540,41 @@ test.describe("reduced motion: the working glyph", () => {
   });
 });
 
+test("thread: the root scrolls away with the replies; one N-replies row sits between", async ({ page }) => {
+  await openThread(page);
+  await page.evaluate(() => {
+    type Api = { chats: { id: number; kind: string }[]; say(chat: number, sender: string, text: string): void };
+    const api = (window as unknown as { lab: { api: Api } }).lab.api;
+    const t = api.chats.find((c) => c.kind === "thread")!;
+    for (let i = 1; i <= 14; i++) api.say(t.id, "bot:cos", `Reply ${i}: ${"a longer line of text to fill the pane. ".repeat(3)}`);
+  });
+  const log = page.getByRole("log", { name: "Thread messages" });
+  const sep = log.getByRole("separator", { name: "14 replies" });
+  await expect(sep).toBeVisible();
+  const root = log.locator("article").first();
+  await expect(root).toContainText("Hello, I am");
+  // A normal message: styled like a reply (no accent border, tint or sticky).
+  const look = (el: Element) => {
+    const s = getComputedStyle(el);
+    return [s.borderLeftWidth, s.backgroundColor, s.position, s.paddingLeft];
+  };
+  expect(await root.evaluate(look)).toEqual(await log.locator("article").nth(1).evaluate(look));
+  expect(await root.evaluate((el) => getComputedStyle(el).position)).not.toBe("sticky");
+  // The separator's rule is a hairline right of the label.
+  const rule = await sep.evaluate((el) => {
+    const s = getComputedStyle(el, "::after");
+    return { top: s.borderTopWidth, grow: s.flexGrow };
+  });
+  expect(rule).toEqual({ top: "1px", grow: "1" });
+  // At the end (where a thread opens) the root has scrolled out of view.
+  const area = (await log.boundingBox())!;
+  await expect.poll(async () => (await root.boundingBox())!.y + (await root.boundingBox())!.height).toBeLessThan(area.y);
+  // Scrolled to the top it is back, first, with the separator below it.
+  await log.evaluate((el) => (el.scrollTop = 0));
+  await expect.poll(async () => (await root.boundingBox())!.y).toBeGreaterThanOrEqual(area.y - 1);
+  expect((await sep.boundingBox())!.y).toBeGreaterThan((await root.boundingBox())!.y);
+});
+
 /**
  * The Settings sheet (option A, store doc
  * harvis/docs/decisions/axe-desktop-settings-design.md) in a real browser,

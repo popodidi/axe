@@ -16,6 +16,10 @@
  * end and counts messages that arrived meanwhile. One's own new message
  * rises into place while the list glides to it (instant under reduced
  * motion). Above the composer, a status line shows what the bot is doing.
+ *
+ * A thread lists its root message first, as a normal message in the same
+ * scroll (not pinned, no accent), then one "N replies" separator row with a
+ * hairline rule, then the replies (the Slack pattern).
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
@@ -25,8 +29,7 @@ import { ApiError, useAxe } from "../api";
 import { threadOf, useMessages } from "../chat-data";
 import { StatusLine } from "./bot-status";
 import { Composer } from "./composer";
-import { MessageView, who } from "./message-view";
-import { Markdown } from "./markdown";
+import { MessageView } from "./message-view";
 import styles from "./chat-surface.module.css";
 
 export function chatTitle(chat: Chat, me: string) {
@@ -55,6 +58,7 @@ function MessageList({
   onOpenThread,
   onChat,
   empty,
+  root,
 }: {
   chat: Chat;
   me: string;
@@ -64,6 +68,8 @@ function MessageList({
   onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
   onChat: (id: number) => void;
   empty: ReactNode;
+  /** A thread's root message: first in the scroll, before the replies separator. */
+  root?: { chat: Chat; m: ChatMessage; readOnly: boolean };
 }) {
   const api = useAxe();
   const q = useMessages(chat.id);
@@ -139,7 +145,22 @@ function MessageList({
           if (atEnd.current) setUnseen(0);
         }}
       >
-        <div className={styles.column}>{content}</div>
+        <div className={styles.column}>
+          {root && (
+            <MessageView
+              chat={root.chat}
+              m={root.m}
+              me={me}
+              inThread
+              readOnly={root.readOnly}
+              canThread={false}
+              onOpenThread={() => {}}
+              onChat={onChat}
+            />
+          )}
+          {root && !!list?.length && <RepliesSeparator count={list.length} />}
+          {content}
+        </div>
       </div>
       {away && (
         <button
@@ -162,6 +183,16 @@ function MessageList({
           </svg>
         </button>
       )}
+    </div>
+  );
+}
+
+/** Between a thread's root and its replies: "N replies" and a hairline rule. */
+function RepliesSeparator({ count }: { count: number }) {
+  const label = `${count} ${count === 1 ? "reply" : "replies"}`;
+  return (
+    <div className={styles.replies} role="separator" aria-label={label} data-testid="thread-replies">
+      <span className={styles.repliesLabel}>{label}</span>
     </div>
   );
 }
@@ -349,12 +380,6 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
               ×
             </button>
           </header>
-          {root && (
-            <blockquote className={styles.root} aria-label="Thread root">
-              <span className={styles.rootSender}>{who(root.sender, me)}</span>
-              {root.text.trim() ? <Markdown text={root.text} /> : null}
-            </blockquote>
-          )}
           <MessageList
             chat={thread}
             me={me}
@@ -364,6 +389,7 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
             onOpenThread={() => {}}
             onChat={onChat}
             empty="No replies yet"
+            root={root && { chat, m: root, readOnly }}
           />
           <div className={styles.dock} data-variant="thread">
             {!threadReadOnly && <StatusLine chat={thread} bot={title} />}
