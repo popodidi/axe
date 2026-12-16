@@ -5,7 +5,7 @@
  * Main runs on every payload before it touches the network or the disk.
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
-import { botNameProblem, type Attachment, type BotSummary, type Chat, type ChatMessage, type FormSubmitted, type NewBot, type NodeSummary, type RuntimesView, type WebLogin } from "./api-types";
+import { botNameProblem, CHAT_PAGE_MAX, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type FormSubmitted, type NewBot, type NodeSummary, type RuntimesView, type WebLogin } from "./api-types";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { Activation, AppSettings, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
@@ -48,6 +48,8 @@ export type AxeApi = {
   onChatEvent(cb: (e: BridgeEvent) => void): () => void;
   retry(): Promise<Result<null>>;
   listChats(): Promise<Result<Chat[]>>;
+  /** A page of chats by last activity whose title or bot matches `q`. */
+  pageChats(q: ChatQuery): Promise<Result<ChatPage>>;
   pairChat(bot: string): Promise<Result<Chat>>;
   /** The server's bots (`GET /api/bots`), archived ones included. */
   listBots(): Promise<Result<BotSummary[]>>;
@@ -135,6 +137,7 @@ export const CH = {
   event: "axe:event",
   retry: "axe:retry",
   listChats: "axe:list-chats",
+  pageChats: "axe:page-chats",
   pairChat: "axe:pair-chat",
   listBots: "axe:list-bots",
   createBot: "axe:create-bot",
@@ -242,6 +245,15 @@ const key = (v: unknown) => {
 
 /** Validators per invoke channel: each returns the checked arguments. */
 export const validate = {
+  pageChats(q: unknown) {
+    const r = q === undefined ? {} : record(q, "query");
+    const limit = optId(r.limit, "limit");
+    if (limit !== undefined && limit > CHAT_PAGE_MAX) throw new InvalidPayload(`limit: at most ${CHAT_PAGE_MAX}`);
+    const out: ChatQuery = { limit };
+    if (r.q !== undefined) out.q = text(r.q, "q", 200);
+    if (r.cursor !== undefined) out.cursor = text(r.cursor, "cursor", 128);
+    return [out] as const;
+  },
   listMessages(chatId: unknown, q: unknown) {
     const r = q === undefined ? {} : record(q, "query");
     const limit = r.limit === undefined ? undefined : id(r.limit, "limit");
