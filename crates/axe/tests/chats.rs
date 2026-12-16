@@ -829,6 +829,51 @@ fn axe_chat_works_through_the_cli() {
         .parse()
         .unwrap();
     as_b(&["chat", "edit", &mine.to_string(), "green (edited)"]);
+    // --clear-buttons, with and without the text and the chat: the buttons
+    // go, the text changes only when given.
+    let card_of = |m: &str| {
+        let v: serde_json::Value =
+            serde_json::from_str(&srv.ok(&["chat", "log", &gid, "--json"])).unwrap();
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"].as_i64() == m.parse().ok())
+            .cloned()
+            .unwrap()
+    };
+    let with_buttons = |text: &str| -> String {
+        let s = as_b(&["chat", "send", text, "--buttons", "Yes=y,No=n"]);
+        let id = s.trim_start_matches("sent #").split_whitespace().next();
+        let id = id.unwrap().to_string();
+        assert_eq!(card_of(&id)["flags"]["buttons"][0][0], "Yes");
+        id
+    };
+    for (n, edit) in [
+        vec!["{id}"],
+        vec!["{chat}", "{id}"],
+        vec!["{id}", "decided: yes"],
+        vec!["{chat}", "{id}", "decided: yes"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = with_buttons(&format!("ship {n}?"));
+        let mut args = vec!["chat".to_string(), "edit".to_string()];
+        args.extend(
+            edit.iter()
+                .map(|a| a.replace("{id}", &id).replace("{chat}", &gid)),
+        );
+        args.push("--clear-buttons".into());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        assert!(as_b(&args).starts_with("edited #"), "{args:?}");
+        let m = card_of(&id);
+        assert!(m["flags"].get("buttons").is_none(), "{args:?}: {m}");
+        let text = match edit.last() {
+            Some(&"decided: yes") => "decided: yes".to_string(),
+            _ => format!("ship {n}?"),
+        };
+        assert_eq!(m["text"], text.as_str(), "{args:?}");
+    }
     srv.ok(&["chat", "react", &gid, &mine.to_string(), "👍"]);
     let got = as_b(&[
         "chat",

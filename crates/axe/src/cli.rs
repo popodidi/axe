@@ -9635,14 +9635,12 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             buttons,
             clear_buttons,
         } => {
-            // [CHAT] ID [TEXT]: two values are ID TEXT unless a button flag
-            // stands in for the text.
-            let need = if buttons.is_some() || *clear_buttons {
-                if args.len() >= 3 {
-                    2
-                } else {
-                    1
-                }
+            // [CHAT] ID [TEXT]: two values are ID TEXT, except with a button
+            // flag (the text is optional) when the second is a message id:
+            // then they are CHAT ID.
+            let flag = buttons.is_some() || *clear_buttons;
+            let need = if flag && args.len() == 2 && msg_id(&args[1]).is_ok() {
+                1
             } else {
                 2
             };
