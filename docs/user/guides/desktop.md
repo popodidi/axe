@@ -81,9 +81,14 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   host, for example **Can't reach axe.lan (net::ERR_ADDRESS_UNREACHABLE)**
   (blocked by Local Network privacy) or **(net::ERR_NAME_NOT_RESOLVED)** (the
   name does not resolve on this Mac).
-- With no bot yet, the chat window shows a **Set up** card: **Sign in to a
-  runtime**, then **Create your first bot**; with bots but no chat, it shows a
-  bot picker (`desktop/src/renderer/components/hud.tsx`, `onboarding.tsx`).
+- With no chat yet, the chat window shows a **Set up** card that walks you to
+  the first one (`desktop/src/renderer/components/hud.tsx`, `onboarding.tsx`):
+  it waits for a node to come online, then **Sign in to a runtime** (step 1),
+  then **Create your first bot** (step 2: the name `cos` is filled in, the
+  ready runtime is picked, a role is optional) and **Create & Start
+  Chatting** opens the chat. With bots but no chat, it opens the chat (one
+  bot) or shows a bot picker. Each step reads the server, so quitting midway
+  resumes where it stopped.
 - Clicking **Open Portal in Browser ↗** from the menu bar (or **Open Portal ↗**
   in **Settings** → **App & Client**) opens the portal in your browser, the
   other route to [What to set up next](progressive-setup.md).

@@ -196,6 +196,63 @@ for (const scheme of ["dark", "light"] as const) {
   });
 }
 
+/**
+ * Step 2 in Dark and Light: the pre-filled `cos`, the one ready runtime as
+ * a badge (a dropdown once a second one is ready), no node picker, a taken
+ * name on the field with the inputs kept, then Create & Start Chatting
+ * lands in the live chat with the composer focused.
+ */
+for (const scheme of ["dark", "light"] as const) {
+  test(`onboarding: Step 2, create the first bot and start chatting (${scheme})`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/?state=bot");
+    const card = page.locator('[data-testid="hud-card"]');
+    const ob = card.locator('[data-testid="onboarding"]');
+    const shot = async (name: string) => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const c = (await card.boundingBox())!;
+      const o = (await ob.boundingBox())!;
+      expect(o.x).toBeGreaterThanOrEqual(c.x - 1);
+      expect(o.x + o.width).toBeLessThanOrEqual(c.x + c.width + 1);
+      await page.screenshot({ path: info.outputPath(`${scheme}-${name}.png`) });
+    };
+    await expect(ob.getByRole("heading", { name: "Create your first bot" })).toBeVisible();
+    await expect(ob.getByLabel("Name")).toHaveValue("cos");
+    await expect(ob.getByTestId("runtime-badge")).toHaveText("Claude claude-1");
+    await expect(ob.getByRole("combobox")).toHaveCount(0);
+    await expect(ob.getByLabel(/node/i)).toHaveCount(0);
+    await shot("7-first-bot");
+    // A taken name: on the field, nothing cleared.
+    await ob.getByLabel("Name").fill("ops");
+    await ob.getByLabel("Role (optional)").fill("Chief of staff");
+    await ob.getByRole("button", { name: "Create & Start Chatting" }).click();
+    await expect(ob.getByTestId("name-problem")).toHaveText("A bot named ops already exists. Pick another name.");
+    await expect(ob.getByLabel("Role (optional)")).toHaveValue("Chief of staff");
+    await expect(ob.getByRole("button", { name: "Create & Start Chatting" })).toBeDisabled();
+    await shot("8-name-taken");
+    // A second ready runtime: the dropdown, on the next 3 s poll.
+    await page.evaluate(() => {
+      const api = (window as unknown as { lab: { api: { runtimes: unknown[] } } }).lab.api;
+      api.runtimes = [...api.runtimes, { name: "codex-1", harness: "codex", state: "ok", pending: false, healthy: true, never_logged_in: false, last_failure: null, logins: [], login_providers: [] }];
+    });
+    await expect(ob.getByRole("combobox", { name: "Runtime" })).toBeVisible({ timeout: 8000 });
+    await ob.getByRole("combobox", { name: "Runtime" }).click();
+    await page.getByRole("option", { name: "Codex · codex-1" }).click();
+    await expect(ob.getByRole("combobox", { name: "Runtime" })).toHaveAttribute("data-value", "codex-1");
+    await ob.getByLabel("Name").fill("cos");
+    await expect(ob.getByRole("button", { name: "Create & Start Chatting" })).toBeEnabled();
+    await shot("9-two-runtimes");
+    await ob.getByRole("button", { name: "Create & Start Chatting" }).click();
+    await expect(ob).toHaveCount(0);
+    const composer = card.locator('[data-pane="primary"] textarea[data-composer="primary"]');
+    await expect(composer).toBeFocused();
+    await expect(page.getByRole("button", { name: /^Switch chat/ })).toContainText("cos");
+    const created = await page.evaluate(() => (window as unknown as { lab: { api: { created: unknown[] } } }).lab.api.created);
+    expect(created).toEqual([{ name: "cos", agent: "codex-1", identity: "Chief of staff" }]);
+    await page.screenshot({ path: info.outputPath(`${scheme}-10-chat.png`) });
+  });
+}
+
 /** Each element's `-webkit-app-region` (Chromium computes it; Electron drags by it). */
 const regions = (page: Page, sels: string[]) =>
   page.evaluate((sels) => sels.map((s) => getComputedStyle(document.querySelector(s)!).getPropertyValue("-webkit-app-region")), sels);

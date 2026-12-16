@@ -11,13 +11,14 @@
  * /api/chats/pair`) and lands in the chat with the composer focused; with
  * more it shows the Bot Picker. ⌘K also lists bots without a chat. With
  * no bot at all the card shows first-run onboarding (`Onboarding`): wait
- * for a node, sign in to a runtime, then the first bot.
+ * for a node, sign in to a runtime, then create the first bot, which opens
+ * its chat with the composer focused.
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { botsOf, isReadOnly, isThread, unchatted, type Chat } from "../../shared/api-types";
+import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import { unwrap, useAxe } from "../api";
-import { putChat, useBots, useChats } from "../chat-data";
+import { keys, putChat, useBots, useChats } from "../chat-data";
 import { useHud, useHudStore } from "../hud-store";
 import { useConnection } from "../use-connection";
 import { BotPicker } from "./bot-picker";
@@ -62,6 +63,9 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
   const [pairing, setPairing] = useState<string | null>(null);
   const [pairError, setPairError] = useState<string | null>(null);
   const autoPaired = useRef<string | null>(null);
+  /** Onboarding Step 2 is creating the first bot: neither the picker nor
+   * the auto-pair takes over while it does. */
+  const [creating, setCreating] = useState(false);
   const focusNext = useRef(false);
 
   const focusComposer = () =>
@@ -88,14 +92,32 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
     [api, qc, store],
   );
 
+  /** Step 2: creates the first bot (`POST /api/bots`), then opens its
+   * chat like a pick. A refused create throws for the step to show; a
+   * failed pair leaves the bot in the picker with the error. */
+  const createBot = useCallback(
+    async (b: NewBot) => {
+      setCreating(true);
+      try {
+        const made = await unwrap(api.createBot(b));
+        autoPaired.current = made.name;
+        await openBot(made.name);
+        void qc.invalidateQueries({ queryKey: keys.bots });
+      } finally {
+        setCreating(false);
+      }
+    },
+    [api, qc, openBot],
+  );
+
   // One bot and no chat: pair on our own, once per bot.
   useEffect(() => {
-    if (!noChat || conn.status !== "connected" || active.length !== 1) return;
+    if (!noChat || creating || conn.status !== "connected" || active.length !== 1) return;
     const only = active[0].name;
     if (autoPaired.current === only) return;
     autoPaired.current = only;
     void openBot(only);
-  }, [noChat, conn.status, active, openBot]);
+  }, [noChat, creating, conn.status, active, openBot]);
 
   useEffect(() => {
     if (!focusNext.current || !chat) return;
@@ -214,9 +236,9 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
         </button>
       </div>
     );
-  else if (!chat && noChat && active.length > 0)
+  else if (!chat && noChat && active.length > 0 && !creating)
     body = <BotPicker bots={active} host={conn.host} pairing={pairing} error={pairError} onPick={(b) => void openBot(b)} actions={actions} />;
-  else if (!chat && noChat && bots.data) body = <Onboarding actions={actions} />;
+  else if (!chat && noChat && bots.data) body = <Onboarding actions={actions} onCreate={createBot} />;
   else if (!chat)
     body = (
       <div className={styles.empty}>

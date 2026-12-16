@@ -26,6 +26,7 @@ import {
   type Chat,
   type ChatMessage,
   type FormSubmitted,
+  type NewBot,
   type NodeSummary,
   type RuntimesView,
   type ServerVersion,
@@ -394,6 +395,15 @@ export class ClientBridge {
   async listBots(): Promise<Result<BotSummary[]>> {
     const r = await this.request<unknown>("GET", "/api/bots");
     return r.ok ? { ok: true, value: botsFrom(r.value) } : r;
+  }
+
+  /** Creates a bot; the server places it on a node (no node is named). */
+  async createBot(bot: NewBot): Promise<Result<BotSummary>> {
+    const body = { bot: { name: bot.name, agent: bot.agent, ...(bot.identity.trim() ? { identity: bot.identity.trim() } : {}) } };
+    const r = await this.request<unknown>("POST", "/api/bots", body);
+    if (!r.ok) return r;
+    const [made] = botsFrom([r.value]);
+    return made ? { ok: true, value: made } : fail(502, "the server sent a malformed bot");
   }
 
   // ---- onboarding: nodes, runtimes, their logins -------------------------

@@ -10,7 +10,7 @@
  * - more: the Bot Picker inside the HUD card lists exactly the unarchived
  *   bots; a click pairs and opens that bot's chat, composer focused; a
  *   failed pair shows an alert and stays on the picker;
- * - none: a calm empty state, no picker;
+ * - none: Step 2, Create your first bot, no picker;
  * - ⌘K lists every unarchived bot without a chat ("Start a chat"); picking
  *   one pairs and opens it, picking a bot whose chat exists only switches;
  * - the pair calls are exactly the model's; no CLI command text shows.
@@ -77,7 +77,7 @@ async function check(m: Model, r: Real) {
     expect(screen.getByTestId("hud-card").contains(picker)).toBe(true);
     cov.invariant("picker_lists_active");
   } else {
-    await eventually(() => expect(screen.getByText("No bots on this server yet")).toBeTruthy());
+    await eventually(() => expect(screen.getByRole("heading", { name: "Create your first bot" })).toBeTruthy());
     expect(screen.queryByTestId("bot-picker")).toBeNull();
   }
   if (m.cmdk) {

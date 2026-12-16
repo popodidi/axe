@@ -4,10 +4,11 @@
  * read of `GET /api/bots`, the bots without a chat, and their ⌘K entries.
  */
 import { describe, expect, it } from "vitest";
-import { botsFrom, unchatted } from "../shared/api-types";
+import { botNameProblem, botsFrom, unchatted } from "../shared/api-types";
 import { CLI_TEXT } from "../test/cli-text";
 import { botOf, chatOf } from "../test/mock-api";
 import { cmdkItems } from "./components/cmdk";
+import { createProblem } from "./components/onboarding";
 import { partText } from "./components/settings-dialog";
 
 describe("CLI-free copy", () => {
@@ -49,5 +50,29 @@ describe("bots (State d)", () => {
       ["ops", "Start a chat", "ops"],
       ["cos ↔ ops", "Read-only", null],
     ]);
+  });
+});
+
+describe("Step 2: the first bot", () => {
+  it("checks a bot name as the server does (bot::check_name)", () => {
+    for (const ok of ["cos", "ops-2", "a", "x".repeat(40), "9lives"]) expect(botNameProblem(ok), ok).toBeNull();
+    for (const bad of ["", "Cos", "-x", "a_b", "a b", "x".repeat(41), "bot:cos"]) expect(botNameProblem(bad), bad).not.toBeNull();
+  });
+
+  it("words a refused create calmly, without the server's command hints", () => {
+    expect(createProblem(409, "bot cos already exists")).toEqual({ kind: "taken" });
+    // Today's servers answer a taken name with 400.
+    expect(createProblem(400, "bot cos already exists")).toEqual({ kind: "taken" });
+    const offline = [
+      [400, 'bot cos: unknown runtime "claude-1": no node has reported its runtimes since the server started, so only [agents.*] entries can be checked; start the node and retry'],
+      [400, "node mac is draining: a bot moves only to an active node"],
+      [503, "the node did not answer"],
+      [0, "fetch failed"],
+    ] as const;
+    for (const [status, error] of offline) expect(createProblem(status, error).kind, error).toBe("offline");
+    expect(createProblem(400, 'this server has 2 nodes (mac, vm): name the one the bot lives on with --node ID (`"node"` on POST /api/bots)').kind).toBe("nodes");
+    const other = createProblem(400, 'bot cos: unknown runtime "x-1": node mac has claude-1 (a bot uses only its own node\'s runtimes; add one there with `axe runtimes add HARNESS --node ID`)');
+    expect(other).toEqual({ kind: "other", text: 'Could not create the bot: bot cos: unknown runtime "x-1": node mac has claude-1.' });
+    for (const p of [other, ...offline.map(([s, e]) => createProblem(s, e))]) if (p.kind !== "taken") expect(p.text).not.toMatch(CLI_TEXT);
   });
 });

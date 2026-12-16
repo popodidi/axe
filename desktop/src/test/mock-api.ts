@@ -8,7 +8,7 @@
  * test can "restart" the app on the same disk.
  */
 import type { Field } from "@axe/sealed-form";
-import type { Attachment, BotSummary, Chat, ChatMessage, FormSubmitted, Member, NodeSummary, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
+import type { Attachment, BotSummary, Chat, ChatMessage, FormSubmitted, Member, NewBot, NodeSummary, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
 import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
@@ -51,6 +51,10 @@ export class MockApi implements AxeApi {
   chats: Chat[] = [];
   /** The server's bots (`GET /api/bots`); pairing with one opens its chat. */
   bots: BotSummary[] = [];
+  /** Every bot `createBot` made, as sent. */
+  created: NewBot[] = [];
+  /** The status a taken bot name answers (409, or 400 as servers do today). */
+  nameTakenStatus = 400;
   messages = new Map<number, ChatMessage[]>();
   calls: Call[] = [];
   state: ConnState;
@@ -251,6 +255,25 @@ export class MockApi implements AxeApi {
   }
   listBots() {
     return this.reply("listBots", [], () => ({ ok: true as const, value: structuredClone(this.bots) }));
+  }
+  /** As the server's `POST /api/bots`: a taken name, no node online or an
+   * unknown runtime is refused (with `nameTakenStatus`: today's server
+   * answers 400 for a taken name), else the bot is placed on the node. */
+  createBot(bot: NewBot) {
+    return this.reply("createBot", [bot], (): Result<BotSummary> => {
+      if (this.bots.some((b) => b.name === bot.name)) return { ok: false, status: this.nameTakenStatus, error: `bot ${bot.name} already exists` };
+      if (!this.nodes.some((n) => n.connected))
+        return {
+          ok: false,
+          status: 400,
+          error: `bot ${bot.name}: unknown runtime "${bot.agent}": no node has reported its runtimes since the server started, so only [agents.*] entries can be checked; start the node and retry`,
+        };
+      if (!this.runtimes.some((r) => r.name === bot.agent)) return { ok: false, status: 400, error: `bot ${bot.name}: unknown runtime "${bot.agent}"` };
+      const made = botOf(bot.name, { agent: bot.agent });
+      this.bots.push(made);
+      this.created.push(structuredClone(bot));
+      return { ok: true, value: structuredClone(made) };
+    });
   }
   // ---- onboarding: nodes, runtimes, logins ---------------------------------
 

@@ -9,15 +9,16 @@
  *   remote server it waits for one to connect. It moves on by itself.
  * - a node, no ready runtime: Step 1, sign in to a runtime
  *   (`RuntimeStep`).
- * - a ready runtime: Step 2, the first bot.
+ * - a ready runtime: Step 2, the first bot (`FirstBotStep`); creating it
+ *   opens its chat, and the HUD leaves onboarding.
  *
  * A two-step strip (Runtime → First bot) shows once a node is online.
  */
-import { Alert, Button, Input } from "@axe-os/ui";
+import { Alert, Button, Input, Select } from "@axe-os/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { runtimeReady, type Harness, type LoginMethod, type LoginProvider, type RuntimeReport, type RuntimesView, type WebLogin } from "../../shared/api-types";
-import { unwrap, useAxe } from "../api";
+import { botNameProblem, runtimeReady, type Harness, type LoginMethod, type LoginProvider, type NewBot, type RuntimeReport, type RuntimesView, type WebLogin } from "../../shared/api-types";
+import { ApiError, unwrap, useAxe } from "../api";
 import { keys, useNodes, useRuntimes } from "../chat-data";
 import { useProfiles } from "../profiles";
 import { openLoginForm, sealLogin, typedProblem, type LoginForm } from "../sealing";
@@ -73,7 +74,7 @@ function Card({
   );
 }
 
-export function Onboarding({ actions }: { actions?: ReactNode }) {
+export function Onboarding({ actions, onCreate }: { actions?: ReactNode; onCreate: (bot: NewBot) => Promise<void> }) {
   const nodes = useNodes(true);
   const online = (nodes.data ?? []).filter((n) => n.connected);
   const runtimes = useRuntimes(online.length > 0);
@@ -112,7 +113,7 @@ export function Onboarding({ actions }: { actions?: ReactNode }) {
       </Card>
     );
   if (!ready) return <RuntimeStep view={view} actions={actions} />;
-  return <FirstBotStep runtime={ready} actions={actions} />;
+  return <FirstBotStep view={view} actions={actions} onCreate={onCreate} />;
 }
 
 /** States (a) and (b): no node online yet. Node setup itself comes later. */
@@ -162,19 +163,138 @@ function WaitingForNode({ actions }: { actions?: ReactNode }) {
   );
 }
 
-/** Step 2: PR 3 builds bot creation here; until then the Portal makes one. */
-function FirstBotStep({ runtime, actions }: { runtime: RuntimeReport; actions?: ReactNode }) {
+// ---- Step 2: the first bot ---------------------------------------------------
+
+/** Why `POST /api/bots` refused, in the card's words (never the server's
+ * command hints): a taken name stays on the name field; a node that went
+ * away offers Retry (and the gate shows again once no node is online). */
+export type CreateProblem = { kind: "taken" } | { kind: "offline" | "nodes" | "other"; text: string };
+
+export function createProblem(status: number, error: string): CreateProblem {
+  if (status === 409 || /already exists/i.test(error)) return { kind: "taken" };
+  if (/this server has \d+ nodes|name the one the bot lives on/i.test(error))
+    return { kind: "nodes", text: "This server has more than one node. Create the first bot in the Portal for now; it shows up here to chat with." };
+  if (status === 0 || status >= 500 || /no node|reported its runtimes|start the node|offline|not connected|node \S+ is \w+:/i.test(error))
+    return { kind: "offline", text: "The node went offline before the bot was created. Retry once it is back." };
+  // The server's reason up to its first hint (a parenthesis, `;` or a command).
+  const plain = error.split(/`| \(|;/)[0].replace(/[\s:,.]+$/, "");
+  return { kind: "other", text: `Could not create the bot: ${plain || "the server refused it"}.` };
+}
+
+const ROLE_HINT = "Chief of staff — coordinates tasks and answers questions";
+
+/**
+ * Step 2 (State c2): a node is online, a runtime is ready, no bot yet. The
+ * name comes pre-filled (`cos`), the runtime is the ready one (a dropdown
+ * only with several), the role is optional, and there is no node picker:
+ * `POST /api/bots` places the bot itself. **Create & Start Chatting** hands
+ * the bot to `onCreate`, which creates it, pairs (`POST /api/chats/pair`)
+ * and opens the chat with the composer focused.
+ */
+export function FirstBotStep({ view, actions, onCreate }: { view: RuntimesView; actions?: ReactNode; onCreate: (bot: NewBot) => Promise<void> }) {
+  const qc = useQueryClient();
+  const id = useId();
+  const ready = view.runtimes.filter(runtimeReady);
+  const [name, setName] = useState("cos");
+  const [role, setRole] = useState("");
+  const [picked, setPicked] = useState("");
+  const [busy, setBusy] = useState(false);
+  /** A name the server said is taken. */
+  const [taken, setTaken] = useState<string | null>(null);
+  const [error, setError] = useState<Exclude<CreateProblem, { kind: "taken" }> | null>(null);
+  const runtime = ready.find((r) => r.name === picked) ?? ready[0];
+  const problem = botNameProblem(name) ?? (taken === name ? `A bot named ${name} already exists. Pick another name.` : null);
+
+  const create = async () => {
+    if (problem || !runtime || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onCreate({ name, agent: runtime.name, identity: role.trim() });
+    } catch (e) {
+      const p = e instanceof ApiError ? createProblem(e.status, e.message) : createProblem(0, message(e));
+      if (p.kind === "taken") setTaken(name);
+      else setError(p);
+      // A node that went away shows as the waiting gate on the next read.
+      void qc.invalidateQueries({ queryKey: keys.nodes });
+      void qc.invalidateQueries({ queryKey: keys.runtimes });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card title="Create your first bot" actions={actions} step={2} status={runtime ? `${runtime.name} is ready` : undefined}>
+      <p className={styles.lead}>A bot is who you chat with. Name it, and start chatting.</p>
+      <form
+        className={styles.fields}
+        aria-label="First bot"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void create();
+        }}
+      >
+        <label className={styles.field}>
+          <span className={styles.label}>Name</span>
+          <Input
+            aria-label="Name"
+            aria-invalid={problem ? true : undefined}
+            aria-describedby={problem ? `${id}-name-problem` : undefined}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            data-testid="bot-name"
+          />
+          {problem && (
+            <span id={`${id}-name-problem`} className={styles.problem} data-testid="name-problem">
+              {problem}
+            </span>
+          )}
+        </label>
+        {ready.length > 1 ? (
+          <div className={styles.field}>
+            <span className={styles.label}>Runtime</span>
+            <Select
+              ariaLabel="Runtime"
+              value={runtime?.name ?? ""}
+              options={ready.map((r) => ({ value: r.name, label: `${displayOf(view, r.harness)} · ${r.name}` }))}
+              onChange={setPicked}
+            />
+          </div>
+        ) : (
+          runtime && (
+            <div className={styles.field}>
+              <span className={styles.label}>Runtime</span>
+              <span className={styles.badge} data-testid="runtime-badge">
+                {displayOf(view, runtime.harness)} <code className={styles.chip}>{runtime.name}</code>
+              </span>
+            </div>
+          )
+        )}
+        <label className={styles.field}>
+          <span className={styles.label}>Role (optional)</span>
+          <Input aria-label="Role (optional)" placeholder={ROLE_HINT} value={role} onChange={(e) => setRole(e.target.value)} autoComplete="off" />
+        </label>
+        <p className={styles.hint}>This server picks the node it runs on.</p>
+        {error && <Alert>{error.text}</Alert>}
+        <div className={styles.row}>
+          <Button type="submit" variant="primary" size="md" busy={busy} disabled={!!problem || !runtime}>
+            {error?.kind === "offline" ? "Retry" : "Create & Start Chatting"}
+          </Button>
+          {error?.kind === "nodes" && <OpenPortal />}
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+function OpenPortal() {
   const api = useAxe();
   return (
-    <Card title="Create your first bot" actions={actions} step={2} status={`${runtime.name} is ready`}>
-      <p className={styles.lead}>No bots on this server yet</p>
-      <p className={styles.hint}>Create one in the Portal; it shows up here to chat with.</p>
-      <div className={styles.row}>
-        <Button variant="primary" onClick={() => void api.openPortal()}>
-          Open Portal
-        </Button>
-      </div>
-    </Card>
+    <Button variant="ghost" onClick={() => void api.openPortal()}>
+      Open Portal
+    </Button>
   );
 }
 
