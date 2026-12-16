@@ -16,7 +16,7 @@ describe("preload", () => {
     expect(Object.keys(exposed)).toEqual(["axe"]);
     const api = exposed.axe as Record<string, (...a: unknown[]) => unknown>;
     expect(Object.keys(api).sort()).toEqual(
-      ["blobUrl", "editMessage", "getDraft", "getState", "listChats", "listMessages", "markRead", "onChatEvent", "onState", "openExternal", "openPortal", "openThread", "pairChat", "pressButton", "retry", "sendMessage", "setDraft", "uploadBlob",
+      ["blobUrl", "editMessage", "getDraft", "getState", "listBots", "listChats", "listMessages", "markRead", "onChatEvent", "onState", "openExternal", "openPortal", "openThread", "pairChat", "pressButton", "retry", "sendMessage", "setDraft", "uploadBlob",
        "getProfiles", "onProfiles", "createProfile", "updateProfile", "deleteProfile", "switchProfile", "restartDaemons", "testConnection", "detectLocalServer", "setAppSettings", "revealDir",
        "getCli", "installCli", "repairCli", "copyShellEnv", "copyPathLine",
        "getUpdates", "onUpdates", "checkUpdates", "downloadUpdate", "installUpdate"].sort(),

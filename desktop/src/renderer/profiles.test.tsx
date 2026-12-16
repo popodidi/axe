@@ -44,6 +44,9 @@ describe("First-Run picker", () => {
     await eventually(() => expect(screen.getByRole("radio", { name: /Remote Server/ })).toBeTruthy());
     await user.click(screen.getByRole("radio", { name: /Remote Server/ }));
     expect(screen.getByText("Stored in macOS Keychain · main process only")).toBeTruthy();
+    // No CLI in the copy: where to get a key, in the Portal.
+    expect((screen.getByLabelText("API Key") as HTMLInputElement).placeholder).toBe("Paste your API key");
+    expect(screen.getByText("Create one in Portal → Access")).toBeTruthy();
     await user.type(screen.getByLabelText("Server URL"), "https://axe.example.com");
     await user.type(screen.getByLabelText("API Key"), KEY);
     expect((screen.getByLabelText("API Key") as HTMLInputElement).type).toBe("password");
@@ -173,7 +176,7 @@ describe("Settings", () => {
     const dialog = await openSettings(user);
     expect(within(dialog).getByText("/profiles/this-mac/server")).toBeTruthy();
     expect(within(dialog).getByText("Running (started outside Desktop, which never stops it)")).toBeTruthy();
-    expect(within(dialog).getByText("Not run by Desktop: start it with axe node")).toBeTruthy();
+    expect(within(dialog).getByText("Not managed by Desktop")).toBeTruthy();
     await user.click(within(dialog).getAllByRole("button", { name: "Reveal" })[0]!);
     expect(api.calls.find((c) => c.method === "revealDir")?.args).toEqual(["this-mac", "server"]);
     await user.click(within(dialog).getByRole("radio", { name: "Light" }));

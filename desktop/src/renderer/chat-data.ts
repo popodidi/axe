@@ -12,6 +12,7 @@ import { unwrap, useAxe } from "./api";
 
 export const keys = {
   chats: ["chats"] as const,
+  bots: ["bots"] as const,
   messages: (chat: number) => ["messages", chat] as const,
 };
 
@@ -21,6 +22,13 @@ export const newQueryClient = () =>
 export function useChats() {
   const api = useAxe();
   return useQuery({ queryKey: keys.chats, queryFn: () => unwrap(api.listChats()) });
+}
+
+/** The server's bots, read once connected; `poll` rereads them every 5 s
+ * (an empty server waits for its first bot). */
+export function useBots(enabled: boolean, poll = false) {
+  const api = useAxe();
+  return useQuery({ queryKey: keys.bots, queryFn: () => unwrap(api.listBots()), enabled, refetchInterval: poll ? 5000 : false });
 }
 
 export function useMessages(chat: number | null) {

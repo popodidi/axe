@@ -1,16 +1,19 @@
 /**
- * The global ⌘K hot search: bots' primary chats, threads and read-only
- * bot-to-bot chats, filtered as typed; ↑/↓ and Enter jump, Esc closes (the
+ * The global ⌘K hot search: bots' primary chats, bots with no chat yet
+ * (picking one opens it), threads and read-only bot-to-bot chats, filtered
+ * as typed; ↑/↓ and Enter jump, Esc closes (the
  * HUD's layer stack). Focus returns to where it was.
  */
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { botsOf, isReadOnly, isThread, type Chat } from "../../shared/api-types";
+import { botsOf, isReadOnly, isThread, type BotSummary, type Chat } from "../../shared/api-types";
 import { chatTitle } from "./chat-surface";
 import styles from "./cmdk.module.css";
 
-export type CmdkItem = { id: string; label: string; hint: string; chat: number; thread: number | null };
+/** A chat (and thread) to show, or a bot (`bot`) whose chat to open first. */
+export type CmdkItem = { id: string; label: string; hint: string; chat: number; thread: number | null; bot: string | null };
 
-export function cmdkItems(chats: Chat[], me: string): CmdkItem[] {
+/** `fresh`: bots without a primary chat (`unchatted`). */
+export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = []): CmdkItem[] {
   const byId = new Map(chats.map((c) => [c.id, c]));
   const out: CmdkItem[] = [];
   for (const c of chats) {
@@ -18,15 +21,16 @@ export function cmdkItems(chats: Chat[], me: string): CmdkItem[] {
     if (isThread(c)) {
       const parent = c.parent_chat_id ? byId.get(c.parent_chat_id) : undefined;
       if (!parent) continue;
-      out.push({ id: `t${c.id}`, label: c.title || `Thread ${c.id}`, hint: `Thread · ${chatTitle(parent, me)}`, chat: parent.id, thread: c.id });
+      out.push({ id: `t${c.id}`, label: c.title || `Thread ${c.id}`, hint: `Thread · ${chatTitle(parent, me)}`, chat: parent.id, thread: c.id, bot: null });
     } else if (isReadOnly(c, me)) {
       if (botsOf(c).length < 2) continue;
-      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: "Read-only", chat: c.id, thread: null });
+      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: "Read-only", chat: c.id, thread: null, bot: null });
     } else if (c.kind === "direct") {
-      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: c.unread ? `${c.unread} unread` : "Bot", chat: c.id, thread: null });
+      out.push({ id: `c${c.id}`, label: chatTitle(c, me), hint: c.unread ? `${c.unread} unread` : "Bot", chat: c.id, thread: null, bot: null });
     }
   }
-  const rank = (i: CmdkItem) => (i.hint === "Read-only" ? 2 : i.thread ? 1 : 0);
+  for (const b of fresh) out.push({ id: `b${b.name}`, label: b.name, hint: "Start a chat", chat: 0, thread: null, bot: b.name });
+  const rank = (i: CmdkItem) => (i.hint === "Read-only" ? 3 : i.thread ? 2 : i.bot ? 1 : 0);
   return out.sort((a, b) => rank(a) - rank(b));
 }
 

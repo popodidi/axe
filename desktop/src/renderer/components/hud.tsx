@@ -5,12 +5,20 @@
  * ⌘⇧F toggles Expanded, Esc closes only the topmost layer
  * (hud-store.ts). Connection trouble shows inside the card; a reconnect
  * keeps what is on screen readable.
+ *
+ * With no chat yet but bots on the server (onboarding State d), the card
+ * opens one: with one unarchived bot it pairs on its own (`POST
+ * /api/chats/pair`) and lands in the chat with the composer focused; with
+ * more it shows the Bot Picker. ⌘K also lists bots without a chat.
  */
-import { useEffect, useMemo, useRef } from "react";
-import { botsOf, isReadOnly, isThread, type Chat } from "../../shared/api-types";
-import { useChats } from "../chat-data";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { botsOf, isReadOnly, isThread, unchatted, type Chat } from "../../shared/api-types";
+import { unwrap, useAxe } from "../api";
+import { putChat, useBots, useChats } from "../chat-data";
 import { useHud, useHudStore } from "../hud-store";
 import { useConnection } from "../use-connection";
+import { BotPicker } from "./bot-picker";
 import { chatTitle, ChatSurface } from "./chat-surface";
 import { Cmdk, cmdkItems } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
@@ -24,6 +32,8 @@ function pickDefault(chats: Chat[], me: string): number | null {
 }
 
 export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
+  const api = useAxe();
+  const qc = useQueryClient();
   const conn = useConnection();
   const me = conn.principal;
   const store = useHudStore();
@@ -41,9 +51,54 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
   const pill = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const unread = list.filter((c) => !isReadOnly(c, me)).reduce((n, c) => n + c.unread, 0);
+  /** State (d): chats loaded, none to show. */
+  const noChat = !!chats.data && pickDefault(list, me) === null;
+  const bots = useBots(conn.status === "connected", noChat);
+  const active = useMemo(() => (bots.data ?? []).filter((b) => !b.archived), [bots.data]);
+  const fresh = useMemo(() => unchatted(bots.data ?? [], list, me), [bots.data, list, me]);
+  const [pairing, setPairing] = useState<string | null>(null);
+  const [pairError, setPairError] = useState<string | null>(null);
+  const autoPaired = useRef<string | null>(null);
+  const focusNext = useRef(false);
 
   const focusComposer = () =>
     (card.current?.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea') ?? null)?.focus();
+
+  /** Opens (or finds) the owner's chat with `name` and shows it, composer focused. */
+  const openBot = useCallback(
+    async (name: string) => {
+      setPairing(name);
+      setPairError(null);
+      try {
+        const c = await unwrap(api.pairChat(name));
+        putChat(qc, c);
+        focusNext.current = true;
+        const s = store.getState();
+        s.open();
+        s.setChat(c.id);
+      } catch (e) {
+        setPairError(`Could not open a chat with ${name}: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        setPairing(null);
+      }
+    },
+    [api, qc, store],
+  );
+
+  // One bot and no chat: pair on our own, once per bot.
+  useEffect(() => {
+    if (!noChat || conn.status !== "connected" || active.length !== 1) return;
+    const only = active[0].name;
+    if (autoPaired.current === only) return;
+    autoPaired.current = only;
+    void openBot(only);
+  }, [noChat, conn.status, active, openBot]);
+
+  useEffect(() => {
+    if (!focusNext.current || !chat) return;
+    focusNext.current = false;
+    requestAnimationFrame(focusComposer);
+  }, [chat]);
 
   useEffect(() => {
     if (chatId === null && list.length) store.getState().setChat(pickDefault(list, me));
@@ -51,7 +106,10 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
 
   // A data load after a (re)connect.
   useEffect(() => {
-    if (conn.status === "connected") void chats.refetch();
+    if (conn.status === "connected") {
+      void chats.refetch();
+      void bots.refetch();
+    }
     // Only on the status change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conn.status]);
@@ -108,6 +166,31 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
       </span>
     ) : null;
 
+  const actions = (
+    <>
+      <button
+        type="button"
+        className={styles.icon}
+        aria-label={mode === "expanded" ? "Compact (⌘⇧F)" : "Expand (⌘⇧F)"}
+        aria-pressed={mode === "expanded"}
+        onClick={() => store.getState().toggleExpand()}
+      >
+        {mode === "expanded" ? "⤡" : "⤢"}
+      </button>
+      <button
+        type="button"
+        className={styles.icon}
+        aria-label="Collapse (Esc)"
+        onClick={() => {
+          store.getState().collapse();
+          requestAnimationFrame(() => pill.current?.focus());
+        }}
+      >
+        —
+      </button>
+    </>
+  );
+
   let body;
   if (blocking(conn.status) || (!connected && !chats.data)) body = <ConnStateView state={conn} onSettings={onSettings} />;
   else if (chats.isError)
@@ -119,10 +202,31 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
         </button>
       </div>
     );
+  else if (!chat && noChat && bots.isError)
+    body = (
+      <div className={styles.empty} role="alert">
+        <p>{bots.error instanceof Error ? bots.error.message : "Could not load bots"}</p>
+        <button type="button" onClick={() => void bots.refetch()}>
+          Retry
+        </button>
+      </div>
+    );
+  else if (!chat && noChat && active.length > 0)
+    body = <BotPicker bots={active} host={conn.host} pairing={pairing} error={pairError} onPick={(b) => void openBot(b)} actions={actions} />;
   else if (!chat)
     body = (
       <div className={styles.empty}>
-        <p>{chats.isPending ? "Loading chats…" : "No chats yet. Message a bot with axe chat send <bot>."}</p>
+        {noChat && bots.data ? (
+          <>
+            <p>No bots on this server yet</p>
+            <p className={styles.hint}>Create one in the Portal; it shows up here to chat with.</p>
+            <button type="button" onClick={() => void api.openPortal()}>
+              Open Portal
+            </button>
+          </>
+        ) : (
+          <p>Loading…</p>
+        )}
       </div>
     );
   else
@@ -140,30 +244,7 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
         }}
         onCloseThread={closeThread}
         onChat={(id) => store.getState().setChat(id)}
-        actions={
-          <>
-            <button
-              type="button"
-              className={styles.icon}
-              aria-label={mode === "expanded" ? "Compact (⌘⇧F)" : "Expand (⌘⇧F)"}
-              aria-pressed={mode === "expanded"}
-              onClick={() => store.getState().toggleExpand()}
-            >
-              {mode === "expanded" ? "⤡" : "⤢"}
-            </button>
-            <button
-              type="button"
-              className={styles.icon}
-              aria-label="Collapse (Esc)"
-              onClick={() => {
-                store.getState().collapse();
-                requestAnimationFrame(() => pill.current?.focus());
-              }}
-            >
-              —
-            </button>
-          </>
-        }
+        actions={actions}
       />
     );
 
@@ -203,11 +284,12 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
       </div>
       {cmdk && (
         <Cmdk
-          items={cmdkItems(list, me)}
+          items={cmdkItems(list, me, fresh)}
           onPick={(i) => {
             const s = store.getState();
             s.setCmdk(false);
             s.open();
+            if (i.bot !== null) return void openBot(i.bot);
             s.setChat(i.chat);
             if (i.thread !== null) s.openThread(i.thread);
           }}

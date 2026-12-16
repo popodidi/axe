@@ -58,7 +58,7 @@ export async function probeServer(cfg: BridgeConfig, fetch: typeof globalThis.fe
     if (!c.ok)
       return c.reason === "client_too_old"
         ? { ...out, status: "client_too_old", detail: `Server ${host} requires protocol ≥ ${c.need} (Desktop speaks ${DESKTOP_PROTOCOL})` }
-        : { ...out, status: "server_too_old", detail: `Server ${host} runs older protocol ${c.have} (${ver.version}); Desktop needs ≥ ${DESKTOP_PROTOCOL}. Run axe upgrade on the server.` };
+        : { ...out, status: "server_too_old", detail: `Server ${host} runs older protocol ${c.have} (${ver.version}); Desktop needs ≥ ${DESKTOP_PROTOCOL}. Update the server to continue.` };
     const chats = await get("/api/chats");
     if (chats.status === 401) return { ...out, status: "unauthorized", detail: "The server rejected this API key" };
     if (chats.status === 426) return { ...out, status: "client_too_old", detail: await errorOf(chats) };

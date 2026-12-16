@@ -113,3 +113,19 @@ test("with motion, the HUD glides for 250 ms and the canvas animates", async ({ 
   const radius = await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="hud-card"]')!).borderTopLeftRadius);
   expect(radius).toBe("24px");
 });
+
+test("State (d): the Bot Picker sits in the HUD card and opens a chat with the composer focused", async ({ page }) => {
+  await page.goto("/?state=d");
+  const card = page.locator('[data-testid="hud-card"]');
+  const picker = card.locator('[data-testid="bot-picker"]');
+  await expect(picker).toBeVisible();
+  await expect(picker.getByRole("button", { name: /^Open chat with / })).toHaveCount(3);
+  await page.keyboard.press(`${mod}+k`);
+  await expect(page.getByRole("option").filter({ hasText: "Start a chat" })).toHaveCount(3);
+  await page.keyboard.press("Escape");
+  await picker.getByRole("button", { name: "Open chat with axe-os" }).click();
+  await expect(page.getByRole("button", { name: /^Switch chat \(current: axe-os\)/ })).toBeVisible();
+  await expect(page.locator('[data-pane="primary"] textarea[data-composer="primary"]')).toBeFocused();
+  await page.keyboard.press(`${mod}+k`);
+  await expect(page.getByRole("option").filter({ hasText: "Start a chat" })).toHaveCount(2);
+});

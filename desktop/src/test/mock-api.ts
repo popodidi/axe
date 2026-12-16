@@ -7,7 +7,7 @@
  * failing method. Drafts go to a `disk` map that outlives the API, so a
  * test can "restart" the app on the same disk.
  */
-import type { Attachment, Chat, ChatMessage, Member } from "../shared/api-types";
+import type { Attachment, BotSummary, Chat, ChatMessage, Member } from "../shared/api-types";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
 import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
@@ -43,8 +43,12 @@ export function chatOf(id: number, members: string[], extra: Partial<Chat> = {})
   };
 }
 
+export const botOf = (name: string, extra: Partial<BotSummary> = {}): BotSummary => ({ name, agent: "claude-1", state: "active", archived: false, live_run: null, ...extra });
+
 export class MockApi implements AxeApi {
   chats: Chat[] = [];
+  /** The server's bots (`GET /api/bots`); pairing with one opens its chat. */
+  bots: BotSummary[] = [];
   messages = new Map<number, ChatMessage[]>();
   calls: Call[] = [];
   state: ConnState;
@@ -122,6 +126,7 @@ export class MockApi implements AxeApi {
   }
 
   seed() {
+    this.bots = [botOf("cos"), botOf("ops")];
     this.chats = [chatOf(1, ["owner", "bot:cos"]), chatOf(2, ["owner", "bot:ops"]), chatOf(3, ["bot:cos", "bot:ops"])];
     for (const c of this.chats) this.messages.set(c.id, []);
     this.say(1, "bot:cos", "Hello, I am **cos**. See task:42.", { refs: ["task:42"], buttons: [["Approve", "approve:42"], ["Later", "later:42"]] });
@@ -207,11 +212,22 @@ export class MockApi implements AxeApi {
   listChats() {
     return this.reply("listChats", [], () => ({ ok: true as const, value: structuredClone(this.chats) }));
   }
+  /** Idempotent, as the server's: the owner's direct chat with the bot, opened on first use. */
   pairChat(bot: string) {
     return this.reply("pairChat", [bot], () => {
-      const c = this.chats.find((x) => x.kind === "direct" && x.members.some((m) => m.principal === `bot:${bot.replace(/^bot:/, "")}`) && this.isMember(x));
-      return c ? { ok: true as const, value: structuredClone(c) } : { ok: false as const, status: 404, error: "no such bot" };
+      const name = bot.replace(/^bot:/, "");
+      let c = this.chats.find((x) => x.kind === "direct" && x.members.some((m) => m.principal === `bot:${name}`) && this.isMember(x));
+      if (!c) {
+        if (!this.bots.some((b) => b.name === name)) return { ok: false as const, status: 404, error: `bot ${name} not found` };
+        c = chatOf(Math.max(0, ...this.chats.map((x) => x.id)) + 1, [this.state.principal, `bot:${name}`]);
+        this.chats.push(c);
+        this.messages.set(c.id, []);
+      }
+      return { ok: true as const, value: structuredClone(c) };
     });
+  }
+  listBots() {
+    return this.reply("listBots", [], () => ({ ok: true as const, value: structuredClone(this.bots) }));
   }
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }) {
     return this.reply("listMessages", [chatId, q], () => {

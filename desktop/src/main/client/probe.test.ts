@@ -41,7 +41,7 @@ describe("probeServer", () => {
     expect(await probe(server({ slow: true }), KEY, 5)).toMatchObject({ status: "offline", detail: "axe.example.com did not answer in time" });
     expect(await probe(server({ version: Response.json({ code: "upgrade_required", error: "upgrade required" }, { status: 426 }) }))).toMatchObject({ status: "client_too_old" });
     expect(await probe(server({ version: Response.json({ version: "0.13.0", protocol: 4, min_protocol: 3 }) }))).toMatchObject({ status: "client_too_old", detail: expect.stringContaining("requires protocol ≥ 3") });
-    expect(await probe(server({ version: Response.json({ version: "0.10.0", protocol: 1, min_protocol: 0 }) }))).toMatchObject({ status: "server_too_old", detail: expect.stringContaining("axe upgrade") });
+    expect(await probe(server({ version: Response.json({ version: "0.10.0", protocol: 1, min_protocol: 0 }) }))).toMatchObject({ status: "server_too_old", detail: expect.stringContaining("Update the server to continue") });
     expect(await probe(server({ chats: 426 }))).toMatchObject({ status: "client_too_old" });
   });
 

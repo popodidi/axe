@@ -107,6 +107,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(CH.retry, guard(async () => (await b.retry(), { ok: true, value: null })));
   handle(CH.listChats, guard(() => b.listChats()));
   handle(CH.pairChat, guard((bot: unknown) => b.pairChat(...validate.pairChat(bot))));
+  handle(CH.listBots, guard(() => b.listBots()));
   handle(CH.listMessages, guard((c: unknown, q: unknown) => b.listMessages(...validate.listMessages(c, q))));
   handle(CH.sendMessage, guard((m: unknown) => b.sendMessage(...validate.sendMessage(m))));
   handle(CH.editMessage, guard((c: unknown, m: unknown, body: unknown) => b.editMessage(...validate.editMessage(c, m, body))));

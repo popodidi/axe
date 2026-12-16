@@ -144,13 +144,14 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
               type="password"
               aria-label="API Key"
               className={styles.key}
-              placeholder="from axe token create"
+              placeholder="Paste your API key"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               autoComplete="off"
               spellCheck={false}
               disabled={noKeys}
             />
+            <span className={styles.hint}>Create one in Portal → Access</span>
             <span className={styles.hint}>{keyStoreText(keyStore)}</span>
           </label>
           <label className={styles.toggle}>

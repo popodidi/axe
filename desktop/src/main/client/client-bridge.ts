@@ -16,7 +16,7 @@
  * `blob()` (the `axe-blob:` protocol handler) and everything else through
  * the result envelopes below.
  */
-import type { Attachment, Chat, ChatMessage, ServerVersion } from "../../shared/api-types";
+import { botsFrom, type Attachment, type BotSummary, type Chat, type ChatMessage, type ServerVersion } from "../../shared/api-types";
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import type { ConnState, MessageEditBody, Result } from "../../shared/ipc";
 import { CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "../../shared/protocol";
@@ -300,7 +300,7 @@ export class ClientBridge {
         c.reason,
         c.reason === "client_too_old"
           ? `Server ${this.state.host} requires protocol ≥ ${c.need} (Desktop speaks ${DESKTOP_PROTOCOL})`
-          : `Server ${this.state.host} runs older protocol ${c.have} (${ver.version}); Desktop needs ≥ ${DESKTOP_PROTOCOL}. Run axe upgrade on the server.`,
+          : `Server ${this.state.host} runs older protocol ${c.have} (${ver.version}); Desktop needs ≥ ${DESKTOP_PROTOCOL}. Update the server to continue.`,
       );
     }
     this.openSocket(epoch);
@@ -375,6 +375,11 @@ export class ClientBridge {
 
   pairChat(bot: string) {
     return this.request<Chat>("POST", "/api/chats/pair", { with: bot });
+  }
+
+  async listBots(): Promise<Result<BotSummary[]>> {
+    const r = await this.request<unknown>("GET", "/api/bots");
+    return r.ok ? { ok: true, value: botsFrom(r.value) } : r;
   }
 
   async listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }): Promise<Result<ChatMessage[]>> {

@@ -37,7 +37,7 @@ export function partText(s: PartStatus, part: "server" | "node"): string {
     case "stopped":
       return "Stopped: Restart Local Daemons from the menu bar";
     case "unmanaged":
-      return part === "server" ? "Not running: start it with axe server or axe mono" : "Not run by Desktop: start it with axe node";
+      return part === "server" ? "Not running on this Mac" : "Not managed by Desktop";
     case "failed":
       return "Failed to start";
     default:

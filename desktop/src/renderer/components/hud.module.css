@@ -170,3 +170,8 @@
   font: inherit;
   cursor: pointer;
 }
+.hint {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-label);
+}

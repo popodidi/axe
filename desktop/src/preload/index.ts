@@ -21,6 +21,7 @@ const api: AxeApi = {
   retry: () => ipcRenderer.invoke(CH.retry),
   listChats: () => ipcRenderer.invoke(CH.listChats),
   pairChat: (bot) => ipcRenderer.invoke(CH.pairChat, bot),
+  listBots: () => ipcRenderer.invoke(CH.listBots),
   listMessages: (chatId, q) => ipcRenderer.invoke(CH.listMessages, chatId, q),
   sendMessage: (m) => ipcRenderer.invoke(CH.sendMessage, m),
   editMessage: (chatId, msgId, body) => ipcRenderer.invoke(CH.editMessage, chatId, msgId, body),

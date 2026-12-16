@@ -38,6 +38,36 @@ export type ServerVersion = Omit<WireVersion, "capabilities" | "max_blob_bytes">
   max_blob_bytes?: number;
 };
 
+/**
+ * A bot as `GET /api/bots` lists it (`bot::summary`): metadata only, read
+ * defensively (`botsFrom`). `state` is `active` or `paused`.
+ */
+export type BotSummary = {
+  name: string;
+  agent: string;
+  state: string;
+  archived: boolean;
+  live_run: number | null;
+};
+
+/** The well-formed bots of a `GET /api/bots` reply. */
+export function botsFrom(v: unknown): BotSummary[] {
+  if (!Array.isArray(v)) return [];
+  const out: BotSummary[] = [];
+  for (const b of v) {
+    if (typeof b !== "object" || b === null || typeof (b as { name?: unknown }).name !== "string") continue;
+    const r = b as Record<string, unknown>;
+    out.push({
+      name: r.name as string,
+      agent: typeof r.agent === "string" ? r.agent : "",
+      state: typeof r.state === "string" ? r.state : "",
+      archived: r.archived === true,
+      live_run: typeof r.live_run === "number" ? r.live_run : null,
+    });
+  }
+  return out;
+}
+
 /** A blob already uploaded, as a message carries it. */
 export type Attachment = {
   sha256: string;
@@ -122,6 +152,14 @@ export const isThread = (chat: Pick<Chat, "kind">) => chat.kind === "thread";
 /** The bot members of a chat, by name. */
 export const botsOf = (chat: Pick<Chat, "members">) =>
   chat.members.map((m) => m.principal).filter((p) => p.startsWith("bot:")).map((p) => p.slice(4));
+
+/** The owner's primary chat with `bot`, if one is listed. */
+export const chatWith = (chats: Chat[], bot: string, principal = OWNER) =>
+  chats.find((c) => c.kind === "direct" && !c.archived_at && !isReadOnly(c, principal) && botsOf(c).includes(bot)) ?? null;
+
+/** Unarchived bots the owner has no primary chat with yet (State d, ⌘K). */
+export const unchatted = (bots: BotSummary[], chats: Chat[], principal = OWNER) =>
+  bots.filter((b) => !b.archived && !chatWith(chats, b.name, principal));
 
 /** A voice note: Opus in WebM or Ogg (what push-to-talk records). */
 export function isVoice(a: Attachment): boolean {

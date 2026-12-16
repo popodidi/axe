@@ -5,7 +5,7 @@
  * Main runs on every payload before it touches the network or the disk.
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
-import type { Attachment, Chat, ChatMessage } from "./api-types";
+import type { Attachment, BotSummary, Chat, ChatMessage } from "./api-types";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { Activation, AppSettings, NewProfile, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
@@ -45,6 +45,8 @@ export type AxeApi = {
   retry(): Promise<Result<null>>;
   listChats(): Promise<Result<Chat[]>>;
   pairChat(bot: string): Promise<Result<Chat>>;
+  /** The server's bots (`GET /api/bots`), archived ones included. */
+  listBots(): Promise<Result<BotSummary[]>>;
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }): Promise<Result<ChatMessage[]>>;
   sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string }): Promise<Result<ChatMessage>>;
   editMessage(chatId: number, msgId: number, body: MessageEditBody): Promise<Result<ChatMessage>>;
@@ -109,6 +111,7 @@ export const CH = {
   retry: "axe:retry",
   listChats: "axe:list-chats",
   pairChat: "axe:pair-chat",
+  listBots: "axe:list-bots",
   listMessages: "axe:list-messages",
   sendMessage: "axe:send-message",
   editMessage: "axe:edit-message",
