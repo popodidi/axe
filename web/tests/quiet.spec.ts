@@ -49,8 +49,9 @@ test("pointer opening keeps row focus and shows selection separately", async ({
   // Keyboard focus shows as the hover fill, not a ring; selection keeps its own.
   const fill = (id: number) =>
     page.locator(`#task-${id} td`).first().evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(await fill(3)).not.toBe(await fill(4));
-  expect(await fill(3)).not.toBe(await fill(2));
+  // Polled: the fill eases in (its hover transition), so a first read can
+  // still be the unfocused row's.
+  await expect.poll(async () => (await fill(3)) !== (await fill(4)) && (await fill(3)) !== (await fill(2))).toBe(true);
   await expect(page.locator("#task-3")).toHaveCSS("outline-style", "none");
 });
 
