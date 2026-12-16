@@ -161,7 +161,7 @@ describe("Settings", () => {
     expect(api.calls.find((c) => c.method === "testConnection")?.args).toEqual([undefined, "hlab"]);
 
     await user.type(key, KEY);
-    await user.click(within(dialog).getByRole("checkbox", { name: "Run a local node on this Mac" }));
+    await user.click(within(dialog).getByRole("switch", { name: "Also run a local node on this Mac" }));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await eventually(() => expect(within(dialog).getByText("Saved. Reconnecting…")).toBeTruthy());
     expect(api.calls.find((c) => c.method === "updateProfile")?.args).toEqual(["hlab", ["apiKey", "nodeEnabled"]]);

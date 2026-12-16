@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { flagsOf, isReadOnly, isVoice, refsOf } from "./api-types";
 import { parseFrame } from "./frames";
-import { compat, maxBlobBytes } from "./protocol";
+import { nodeSkew } from "../main/node/node-controller";
+import { joinCode, pairingLink, shortKey, validateProfile } from "./profiles";
+import { compat, maxBlobBytes, NODE_PROTOCOL } from "./protocol";
 import { portalPath } from "./refs";
 
 const msg = { id: 5, chat_id: 2, sender: "bot:cos", kind: "text", text: "hi", at: "t", refs: [], attachments: [], flags: {}, hops: 0, client: "" };
@@ -48,5 +50,62 @@ describe("wire helpers", () => {
     expect(portalPath("chat:3")).toBeNull();
     expect(portalPath("task:abc")).toBeNull();
     expect(portalPath("javascript:alert(1)")).toBeNull();
+  });
+});
+
+describe("multi-node contract (decision D, axe-multi-node-ux.md)", () => {
+  it("pins the bundled node's protocol to axe's own", async () => {
+    const { readFileSync } = await import("node:fs");
+    const rust = readFileSync(new URL("../../../crates/axe-core/src/version.rs", import.meta.url), "utf8");
+    expect(Number(/pub const PROTOCOL: u32 = (\d+);/.exec(rust)?.[1])).toBe(NODE_PROTOCOL);
+  });
+
+  it("reads only well-formed axe-desktop://connect links", () => {
+    expect(pairingLink("axe-desktop://connect?server=changhao.axe-os.app&code=pr_8x2m")).toEqual({ server: "https://changhao.axe-os.app", host: "changhao.axe-os.app", code: "pr_8x2m" });
+    expect(pairingLink("axe-desktop://connect?server=https%3A%2F%2Faxe.example.com%2F&code=ABCD-EFGH-JKLM-NPQR")).toEqual({ server: "https://axe.example.com", host: "axe.example.com", code: "ABCD-EFGH-JKLM-NPQR" });
+    // A LAN server may be plain http; the internet may not.
+    expect(pairingLink("axe-desktop://connect?server=http://axe.hlab&code=abcd")?.server).toBe("http://axe.hlab");
+    for (const bad of [
+      "axe-desktop://connect?server=http://evil.example.com&code=abcd",
+      "axe-desktop://connect?server=https://u:p@axe.example.com&code=abcd",
+      "axe-desktop://connect?server=javascript:alert(1)&code=abcd",
+      "axe-desktop://connect?server=axe.example.com&code=a",
+      "axe-desktop://connect?server=axe.example.com&code=has space",
+      "axe-desktop://connect?code=abcd",
+      "axe-desktop://disconnect?server=axe.example.com&code=abcd",
+      "https://connect?server=axe.example.com&code=abcd",
+      "not a url",
+    ])
+      expect(pairingLink(bad), bad).toBeNull();
+  });
+
+  it("validates join codes and node leave options at the boundary", () => {
+    expect(joinCode(" ABCD-EFGH ")).toBe("ABCD-EFGH");
+    expect(() => joinCode("../x")).toThrow();
+    expect(validateProfile.create({ server: { mode: "remote", url: "https://a.example.com" }, node: { enabled: true, joinCode: "ABCD-EFGH" } })[0].node).toEqual({ enabled: true, joinCode: "ABCD-EFGH" });
+    expect(() => validateProfile.create({ server: { mode: "local" }, node: { enabled: true, joinCode: "ABCD-EFGH" } })).toThrow(/only for a remote server/);
+    expect(validateProfile.update("p", { nodeEnabled: false, removeNode: true })[1]).toEqual({ nodeEnabled: false, removeNode: true });
+    expect(() => validateProfile.update("p", { removeNode: true })).toThrow(/only with nodeEnabled false/);
+    expect(validateProfile.leave(undefined)[0]).toEqual({});
+    expect(validateProfile.leave({ removeNode: true })[0]).toEqual({ removeNode: true });
+    expect(() => validateProfile.leave({ removeNode: "yes" })).toThrow();
+    expect(() => validateProfile.leave({ other: 1 })).toThrow();
+  });
+
+  it("shows a node key short, and names Portal pages", () => {
+    const key = Buffer.from("7c4e" + "00".repeat(28) + "a91b", "hex").toString("base64url");
+    expect(shortKey(key)).toBe("ed25519:7c4e…a91b");
+    expect(portalPath("page:runtimes")).toBe("/runtimes");
+    expect(portalPath("page:nodes")).toBe("/nodes");
+    expect(portalPath("page:../admin")).toBeNull();
+    expect(portalPath("page:constructor")).toBeNull();
+  });
+
+  it("finds the local node below its server's min_protocol", () => {
+    const conn = { host: "changhao.axe-os.app", minProtocol: NODE_PROTOCOL + 1 };
+    expect(nodeSkew("running", conn, "0.12.0")).toEqual({ host: "changhao.axe-os.app", need: NODE_PROTOCOL + 1, have: NODE_PROTOCOL, version: "0.12.0" });
+    expect(nodeSkew("running", { ...conn, minProtocol: NODE_PROTOCOL }, "0.12.0")).toBeNull();
+    expect(nodeSkew("off", conn, "0.12.0")).toBeNull();
+    expect(nodeSkew("unmanaged", conn, "0.12.0")).toBeNull();
   });
 });

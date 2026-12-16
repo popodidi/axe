@@ -22,6 +22,11 @@
 //! and re-execs it, which reports the failure (an owner alert from the
 //! server) and does not try that build again. Each step is reported with
 //! `POST /api/dispatcher/upgrade`.
+//!
+//! A binary inside an app bundle ([`desktop_managed`], Axe Desktop's
+//! `Contents/Resources/bin/axe`) never replaces itself: the app updates it,
+//! and a swap would break the bundle and its signature. Such a node only
+//! pauses on skew, and [`swap`] refuses it.
 use crate::bot::ServerInfo;
 use crate::config::AutoUpgrade;
 use crate::version::{Build, PROTOCOL};
@@ -118,6 +123,30 @@ impl Handoff {
     }
 }
 
+/// What a node or `axe upgrade` says for a binary inside an app bundle.
+pub const DESKTOP_MANAGED: &str =
+    "axe is managed by Axe Desktop; update via Axe Desktop \u{2192} Check for Updates";
+
+/// Whether `exe` (canonical) is a binary an app bundle ships, under
+/// `<name>.app/Contents/Resources/` (Axe Desktop's `Contents/Resources/bin/axe`):
+/// replacing it would break the bundle and its signature, and the app
+/// updates it. A symlink into the bundle canonicalizes there too.
+pub fn desktop_managed(exe: &Path) -> bool {
+    let parts: Vec<_> = exe.components().map(|c| c.as_os_str()).collect();
+    parts.windows(3).any(|w| {
+        Path::new(w[0])
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+            && w[1] == "Contents"
+            && w[2] == "Resources"
+    })
+}
+
+/// [`desktop_managed`] for a path that may not be canonical yet.
+fn in_app_bundle(exe: &Path) -> bool {
+    desktop_managed(exe) || exe.canonicalize().is_ok_and(|c| desktop_managed(&c))
+}
+
 /// `<exe>.previous`: the binary an upgrade replaced.
 pub fn previous(exe: &Path) -> PathBuf {
     let mut name = exe.file_name().unwrap_or_default().to_os_string();
@@ -127,8 +156,12 @@ pub fn previous(exe: &Path) -> PathBuf {
 
 /// Moves `staged` over `exe`, keeping the old binary as `<exe>.previous`.
 /// `exe` is never missing: the old one is linked (or copied) aside first,
-/// then the rename replaces it in one step.
+/// then the rename replaces it in one step. Refuses a binary inside an app
+/// bundle ([`desktop_managed`]).
 pub fn swap(exe: &Path, staged: &Path) -> Result<()> {
+    if in_app_bundle(exe) {
+        bail!("{DESKTOP_MANAGED}");
+    }
     let prev = previous(exe);
     let _ = std::fs::remove_file(&prev);
     if std::fs::hard_link(exe, &prev).is_err() {
@@ -284,8 +317,16 @@ impl Upgrader {
         }
     }
 
-    /// Lets it replace `exe` with what `fetch` returns.
+    /// Lets it replace `exe` with what `fetch` returns; not a binary inside
+    /// an app bundle, which only pauses on skew (the app updates it).
     pub fn with_exec(mut self, exe: PathBuf, fetch: Fetch) -> Self {
+        if in_app_bundle(&exe) {
+            axe_core::info!(
+                "axe node: auto_upgrade is off for {}: {DESKTOP_MANAGED}",
+                exe.display()
+            );
+            return self;
+        }
         self.exe = Some(exe);
         self.fetch = Some(fetch);
         self
@@ -823,6 +864,61 @@ mod tests {
         assert_eq!(u.tick(&s, far), Step::Run);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert_eq!(u.reports[0].state, "failed");
+    }
+
+    #[test]
+    fn app_bundle_binaries_are_desktop_managed() {
+        for managed in [
+            "/Applications/Axe Desktop.app/Contents/Resources/bin/axe",
+            "/Users/me/Applications/Axe Desktop.APP/Contents/Resources/bin/axe",
+            "/Volumes/Axe/Axe Desktop.app/Contents/Resources/axe",
+        ] {
+            assert!(desktop_managed(Path::new(managed)), "{managed}");
+        }
+        for manual in [
+            "/usr/local/bin/axe",
+            "/Users/me/.local/bin/axe",
+            "/Users/me/.cargo/bin/axe",
+            "/Applications/Axe Desktop.app/Contents/MacOS/axe",
+            "/opt/my.app/bin/axe",
+            "/opt/Resources/Contents/axe.app",
+        ] {
+            assert!(!desktop_managed(Path::new(manual)), "{manual}");
+        }
+    }
+
+    /// The bundled binary is never swapped, also through a symlink, and
+    /// the node never fetches for it: it pauses below `min_protocol`.
+    #[test]
+    fn a_binary_inside_an_app_bundle_is_never_swapped_or_fetched() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("Axe Desktop.app/Contents/Resources/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("axe");
+        std::fs::write(&exe, "old").unwrap();
+        let staged = dir.path().join("new");
+        std::fs::write(&staged, "new").unwrap();
+        let e = swap(&exe, &staged).unwrap_err();
+        assert!(format!("{e:#}").contains("managed by Axe Desktop"), "{e:#}");
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("axe");
+            std::os::unix::fs::symlink(&exe, &link).unwrap();
+            assert!(swap(&link, &staged).is_err());
+        }
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old");
+        assert!(staged.is_file() && !previous(&exe).exists());
+
+        let fetched = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let f = Arc::clone(&fetched);
+        let fetch: Fetch = Arc::new(move |_: &str| {
+            f.store(true, std::sync::atomic::Ordering::SeqCst);
+            bail!("never")
+        });
+        let mut u = Upgrader::new(AutoUpgrade::Breaking, false).with_exec(exe, fetch);
+        let step = settle(&mut u, &server(Some(build("b")), PROTOCOL + 1));
+        assert!(matches!(step, Step::Pause(_)), "{step:?}");
+        assert!(!fetched.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[test]

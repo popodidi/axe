@@ -20,7 +20,16 @@ export const DEFAULT_LISTEN = "127.0.0.1:8790";
 export type ServerView =
   | { mode: "local"; dir: string; listen: string; auth: boolean; hasKey: boolean }
   | { mode: "remote"; url: string; hasKey: boolean };
-export type NodeView = { enabled: false } | { enabled: true; dir: string; hasKey: boolean };
+/** A local node enrolled with its own Ed25519 key (decision D of store doc
+ * harvis/docs/decisions/axe-multi-node-ux.md): the name the server gave it
+ * (`requested` plus a `-2`… suffix when that name was taken), the name it
+ * asked for, its public key and the server it joined. Kept after the node
+ * is turned off (drained and kept enrolled) until it is removed on the
+ * server. */
+export type NodeEnrollment = { name: string; requested: string; pubkey: string; server: string };
+export type NodeView =
+  | { enabled: false; enrollment?: NodeEnrollment }
+  | { enabled: true; dir: string; hasKey: boolean; enrollment?: NodeEnrollment };
 
 export type ProfileView = {
   id: string;
@@ -79,8 +88,16 @@ export type ProfilesState = {
 export type NewProfile = {
   name?: string;
   server: { mode: "local"; listen?: string } | { mode: "remote"; url: string; apiKey?: string };
-  node: { enabled: boolean; nodeKey?: string };
+  /** `joinCode`: a node join code to enroll with (an `axe-desktop://connect`
+   * link's); without one Desktop mints its own with the API key. */
+  node: { enabled: boolean; nodeKey?: string; joinCode?: string };
 };
+
+/** How a local node that is turned off (or whose profile is deleted)
+ * leaves its server: always drained and stopped; kept enrolled unless
+ * `removeNode` (then removed on the server, its key revoked, and its
+ * identity on this Mac forgotten). */
+export type NodeLeave = { removeNode?: boolean };
 
 export type ProfilePatch = {
   name?: string;
@@ -89,7 +106,14 @@ export type ProfilePatch = {
   listen?: string;
   nodeEnabled?: boolean;
   nodeKey?: string;
+  /** With `nodeEnabled: false`: also remove the node on its server. */
+  removeNode?: boolean;
 };
+
+/** An `axe-desktop://connect?server=…&code=…` link (Cloud Console or the
+ * Portal's Connect Axe Desktop): the server to add as a remote profile and
+ * a one-time node join code to enroll this Mac with. */
+export type PairingRequest = { server: string; host: string; code: string };
 
 export type ProbeStatus = "connected" | "offline" | "unauthorized" | "client_too_old" | "server_too_old";
 export type ProbeResult = {
@@ -164,6 +188,52 @@ export function serverUrl(v: unknown): string {
   return (u.origin + u.pathname).replace(/\/+$/, "");
 }
 
+/** A node join code (`POST /api/nodes/join-codes`: four groups of four,
+ * dashes optional) or a pairing link's code. */
+export function joinCode(v: unknown): string {
+  if (typeof v !== "string") throw new InvalidPayload("joinCode: a join code");
+  const c = v.trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{3,63}$/.test(c)) throw new InvalidPayload("joinCode: 4 to 64 letters, digits, - or _");
+  return c;
+}
+
+/** A node's public key as Settings shows it: `ed25519:7c4e…a91b` (the
+ * first and last two bytes of the base64url key, in hex). */
+export function shortKey(pubkey: string): string {
+  let bin = "";
+  try {
+    bin = atob(pubkey.replace(/-/g, "+").replace(/_/g, "/"));
+  } catch {
+    return "ed25519:?";
+  }
+  const hex = [...bin].map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+  return `ed25519:${hex.slice(0, 4)}…${hex.slice(-4)}`;
+}
+
+export const PAIRING_SCHEME = "axe-desktop";
+
+/** An `axe-desktop://connect?server=<url or host>&code=<join code>` link,
+ * checked like anything typed: a bare host means `https://`; the URL
+ * passes `serverUrl`; nothing else in the link is used. Null: not one. */
+export function pairingLink(link: string): PairingRequest | null {
+  let u: URL;
+  try {
+    u = new URL(link);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== `${PAIRING_SCHEME}:` || u.hostname !== "connect" || link.length > 4096) return null;
+  const raw = u.searchParams.get("server")?.trim();
+  const code = u.searchParams.get("code");
+  if (!raw || !code) return null;
+  try {
+    const server = serverUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+    return { server, host: new URL(server).host, code: joinCode(code) };
+  } catch {
+    return null;
+  }
+}
+
 /** A loopback `host:port` for a local server. */
 export function listen(v: unknown): string {
   if (typeof v !== "string") throw new InvalidPayload("listen: host:port");
@@ -190,17 +260,21 @@ export const validateProfile = {
       server = { mode: "remote", url: serverUrl(s.url), apiKey: s.apiKey === undefined || s.apiKey === "" ? undefined : key(s.apiKey, "apiKey") };
     } else throw new InvalidPayload("server.mode: local or remote");
     const n = r.node === undefined ? { enabled: false } : record(r.node, "node");
-    only(n, "node", ["enabled", "nodeKey"]);
+    only(n, "node", ["enabled", "nodeKey", "joinCode"]);
     if (typeof n.enabled !== "boolean") throw new InvalidPayload("node.enabled: a boolean");
     const node: NewProfile["node"] = { enabled: n.enabled };
     if (n.enabled && n.nodeKey !== undefined && n.nodeKey !== "") node.nodeKey = key(n.nodeKey, "nodeKey");
+    if (n.enabled && n.joinCode !== undefined && n.joinCode !== "") {
+      if (server.mode !== "remote") throw new InvalidPayload("node.joinCode: only for a remote server");
+      node.joinCode = joinCode(n.joinCode);
+    }
     const out: NewProfile = { server, node };
     if (r.name !== undefined && r.name !== "") out.name = name(r.name);
     return [out] as const;
   },
   update(id: unknown, v: unknown) {
     const r = record(v, "patch");
-    only(r, "patch", ["name", "url", "apiKey", "listen", "nodeEnabled", "nodeKey"]);
+    only(r, "patch", ["name", "url", "apiKey", "listen", "nodeEnabled", "nodeKey", "removeNode"]);
     const p: ProfilePatch = {};
     if (r.name !== undefined) p.name = name(r.name);
     if (r.url !== undefined) p.url = serverUrl(r.url);
@@ -211,6 +285,11 @@ export const validateProfile = {
       p.nodeEnabled = r.nodeEnabled;
     }
     if (r.nodeKey !== undefined) p.nodeKey = key(r.nodeKey, "nodeKey");
+    if (r.removeNode !== undefined) {
+      if (typeof r.removeNode !== "boolean") throw new InvalidPayload("removeNode: a boolean");
+      if (r.removeNode && p.nodeEnabled !== false) throw new InvalidPayload("removeNode: only with nodeEnabled false");
+      p.removeNode = r.removeNode;
+    }
     return [profileId(id), p] as const;
   },
   /** A connection test: a URL and key the user typed, or a saved profile
@@ -242,6 +321,13 @@ export const validateProfile = {
       p.updateChannel = r.updateChannel;
     }
     return [p] as const;
+  },
+  leave(v: unknown) {
+    if (v === undefined) return [{} as NodeLeave] as const;
+    const r = record(v, "options");
+    only(r, "options", ["removeNode"]);
+    if (r.removeNode !== undefined && typeof r.removeNode !== "boolean") throw new InvalidPayload("removeNode: a boolean");
+    return [{ removeNode: r.removeNode === true } as NodeLeave] as const;
   },
   part(id: unknown, part: unknown) {
     if (part !== "server" && part !== "node") throw new InvalidPayload("part: server or node");

@@ -5,6 +5,12 @@
  * with fewer capabilities degrades the features that need them.
  */
 export const DESKTOP_PROTOCOL = 2;
+/** The protocol level of the bundled `axe` (crates/axe-core/src/version.rs
+ * `PROTOCOL`; shared.test.ts pins them): the local node speaks it, so a
+ * server whose `min_protocol` is above it pauses the node (HTTP 426) until
+ * Desktop updates. The node never replaces its own binary inside the app
+ * (crates/axe-node/src/self_upgrade.rs `desktop_managed`). */
+export const NODE_PROTOCOL = 2;
 /** The oldest server protocol Desktop talks to. */
 export const DESKTOP_MIN_SERVER_PROTOCOL = 2;
 export const PROTOCOL_HEADER = "x-axe-protocol";

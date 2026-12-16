@@ -162,6 +162,7 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
             <label className={styles.field}>
               <span className={styles.label}>Node key (optional)</span>
               <Input type="password" aria-label="Node key (optional)" className={styles.key} value={nodeKey} onChange={(e) => setNodeKey(e.target.value)} autoComplete="off" spellCheck={false} disabled={noKeys} />
+              <span className={styles.hint}>Leave empty: this Mac enrolls with its own Ed25519 key (a taken name gets -2)</span>
             </label>
           )}
         </div>

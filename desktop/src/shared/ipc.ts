@@ -8,7 +8,7 @@
 import { botNameProblem, type Attachment, type BotSummary, type Chat, type ChatMessage, type FormSubmitted, type NewBot, type NodeSummary, type RuntimesView, type WebLogin } from "./api-types";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
-import type { Activation, AppSettings, NewProfile, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
+import type { Activation, AppSettings, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
@@ -31,6 +31,10 @@ export type ConnState = {
   capabilities: string[];
   serverVersion: string;
   serverProtocol: number;
+  /** The oldest protocol the server serves (`min_protocol`; a 426's own
+   * when the server refused this client): a bundled local node below it is
+   * paused until Desktop updates. 0 when unknown. */
+  minProtocol: number;
   maxBlobBytes: number | null;
   /** Plain-language detail for a non-happy state. */
   detail?: string;
@@ -82,11 +86,18 @@ export type AxeApi = {
   /** Saves a profile (its keys encrypted in Main) and, with `activate`, switches to it. */
   createProfile(p: NewProfile, activate: boolean): Promise<Result<ProfileView>>;
   updateProfile(id: string, patch: ProfilePatch): Promise<Result<ProfileView>>;
-  deleteProfile(id: string): Promise<Result<null>>;
+  /** Deletes a profile; its enrolled local node stays enrolled on the
+   * server unless `removeNode`. */
+  deleteProfile(id: string, o?: NodeLeave): Promise<Result<null>>;
   switchProfile(id: string): Promise<Result<Activation>>;
   /** Restarts the active profile's local daemons (asking first when its
    * node has active runs): the core-update banner's "Restart now". */
   restartDaemons(): Promise<Result<Activation>>;
+  /** The `axe-desktop://connect` link waiting for an answer (pushed with `onPairing`). */
+  getPairing(): Promise<Result<PairingRequest | null>>;
+  onPairing(cb: (p: PairingRequest) => void): () => void;
+  /** Done with the link (connected or cancelled). */
+  dismissPairing(): Promise<Result<null>>;
   /** A connection test against a typed URL and key, or a saved profile's (its key stays in Main). */
   testConnection(t: { url?: string; apiKey?: string; profileId?: string }): Promise<Result<ProbeResult>>;
   /** Whether an axe server already answers on a loopback address. */
@@ -151,6 +162,9 @@ export const CH = {
   deleteProfile: "axe:delete-profile",
   switchProfile: "axe:switch-profile",
   restartDaemons: "axe:restart-daemons",
+  getPairing: "axe:get-pairing",
+  pairing: "axe:pairing",
+  dismissPairing: "axe:dismiss-pairing",
   testConnection: "axe:test-connection",
   detectLocalServer: "axe:detect-local-server",
   setAppSettings: "axe:set-app-settings",

@@ -29,6 +29,10 @@
  * restarted at once; with runs, the restart waits (`core.runs`) until they
  * finish, or until the user restarts now.
  *
+ * A remote profile's local node enrolls with its own key before its first
+ * start (`enroll.prepare`, node-enroller.ts); a failed enrollment is a
+ * node that failed to start.
+ *
  * Keys are decrypted here, in Main, only to hand to the client's
  * `Authorization` header and the node's start; states and errors carry no
  * key.
@@ -47,6 +51,8 @@ export type ActivatorDeps = {
   beforeSwitch?: () => void;
   /** Each step as it starts, for tests and the trace. */
   onStep?: (step: SwitchStep, profile: string | null) => void;
+  /** Enrolls the node and puts its identity in place before it starts. */
+  enroll?: { prepare(p: Profile): Promise<Profile> };
   /** Asks what to do with a local node's active runs before it stops
    * (absent: drain). */
   confirmDrain?: (q: DrainQuestion) => Promise<StopHow | "cancel">;
@@ -258,7 +264,9 @@ export class ProfileActivator {
       this.step("start_node", target.id);
       try {
         this.running.node = target;
-        const node = await this.d.node.start(target, { url: serverUrlOf(target), nodeKey: this.d.store.secret(target.node.tokenRef) });
+        const ready = this.d.enroll ? await this.d.enroll.prepare(target) : target;
+        this.running.node = ready;
+        const node = await this.d.node.start(ready, { url: serverUrlOf(ready), nodeKey: this.d.store.secret(ready.node.tokenRef) });
         this.set({ node });
       } catch (e) {
         await this.stopNode();

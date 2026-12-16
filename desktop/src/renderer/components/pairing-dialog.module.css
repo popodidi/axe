@@ -1,0 +1,40 @@
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+}
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  cursor: pointer;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+}
+.key {
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+}
+.hint {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.server {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.warn {
+  margin: 0;
+  color: var(--status-warning);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}

@@ -16,6 +16,16 @@ key). Everything lives in `<userData>/profiles.json` (mode 0600,
 the client's `Authorization` header and the node. The renderer sees redacted
 views (`hasKey`), never a key.
 
+A remote profile's local node enrolls with its own Ed25519 key before it
+first starts (`src/main/node/node-enroller.ts`; decision D of store doc
+`harvis/docs/decisions/axe-multi-node-ux.md`): a join code minted with the
+API key (or an `axe-desktop://connect` link's), then the bundled
+`axe node join`; a taken host name comes back as `-2`. Its identity is sealed
+with the keys; `node/node-identity.json` (0600) is the node's working copy.
+Turning the node off drains it and keeps it enrolled unless the user also
+removes it on the server. `src/main/node/node-enroller.real.test.ts` runs the
+whole flow against a real `axe` when `AXE_DESKTOP_TEST_AXE` names one.
+
 `ProfileActivator` (`src/main/profile/profile-activator.ts`) runs every
 switch as one serialized sequence: disconnect client, stop node, stop server,
 swap `<userData>/active/{server,node}.toml`, start server, start node,
