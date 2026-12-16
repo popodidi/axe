@@ -110,6 +110,7 @@ export class ClientBridge {
       capabilities: [],
       serverVersion: "",
       serverProtocol: 0,
+      minProtocol: 0,
       maxBlobBytes: null,
     };
   }
@@ -246,7 +247,11 @@ export class ClientBridge {
           ? (parsed as { error: string }).error
           : `HTTP ${res.status}`;
       if (res.status === 401) this.toState("unauthorized", error);
-      if (res.status === 426) this.toState("client_too_old", error);
+      if (res.status === 426) {
+        const min = (parsed as { min_protocol?: unknown } | null)?.min_protocol;
+        if (typeof min === "number" && Number.isSafeInteger(min)) this.set({ minProtocol: min });
+        this.toState("client_too_old", error);
+      }
       return fail(res.status, error);
     }
     return { ok: true, value: parsed as T };
@@ -306,6 +311,7 @@ export class ClientBridge {
     this.set({
       serverVersion: ver.version,
       serverProtocol: ver.protocol ?? 0,
+      minProtocol: ver.min_protocol ?? 0,
       capabilities: Array.isArray(ver.capabilities) ? ver.capabilities.filter((c) => typeof c === "string") : [],
       maxBlobBytes: maxBlobBytes(ver),
     });

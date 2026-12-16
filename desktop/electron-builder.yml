@@ -37,6 +37,12 @@ asar: true
 extraResources:
   - from: ../target/release/axe
     to: bin/axe
+# `axe-desktop://connect?server=…&code=…` (Cloud Console, the Portal's
+# Connect Axe Desktop) opens the pairing dialog (src/main/index.ts).
+protocols:
+  - name: Axe Desktop
+    schemes:
+      - axe-desktop
 mac:
   category: public.app-category.developer-tools
   target:

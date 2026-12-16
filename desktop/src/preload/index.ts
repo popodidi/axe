@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { BridgeEvent } from "../shared/frames";
 import { CH, blobUrl, type AxeApi, type ConnState } from "../shared/ipc";
-import type { ProfilesState } from "../shared/profiles";
+import type { PairingRequest, ProfilesState } from "../shared/profiles";
 import type { UpdateState } from "../shared/updates";
 
 const listen = <T>(channel: string, cb: (v: T) => void) => {
@@ -45,9 +45,12 @@ const api: AxeApi = {
   onProfiles: (cb) => listen<ProfilesState>(CH.profiles, cb),
   createProfile: (p, activate) => ipcRenderer.invoke(CH.createProfile, p, activate),
   updateProfile: (id, patch) => ipcRenderer.invoke(CH.updateProfile, id, patch),
-  deleteProfile: (id) => ipcRenderer.invoke(CH.deleteProfile, id),
+  deleteProfile: (id, o) => ipcRenderer.invoke(CH.deleteProfile, id, o),
   switchProfile: (id) => ipcRenderer.invoke(CH.switchProfile, id),
   restartDaemons: () => ipcRenderer.invoke(CH.restartDaemons),
+  getPairing: () => ipcRenderer.invoke(CH.getPairing),
+  onPairing: (cb) => listen<PairingRequest>(CH.pairing, cb),
+  dismissPairing: () => ipcRenderer.invoke(CH.dismissPairing),
   testConnection: (t) => ipcRenderer.invoke(CH.testConnection, t),
   detectLocalServer: (listen) => ipcRenderer.invoke(CH.detectLocalServer, listen),
   setAppSettings: (patch) => ipcRenderer.invoke(CH.setAppSettings, patch),

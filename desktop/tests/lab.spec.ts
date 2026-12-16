@@ -283,3 +283,73 @@ test("title bar: First-Run drags by the top strip too, the card does not", async
   ]);
   expect((await page.getByTestId("title-bar").boundingBox())!.y).toBe(0);
 });
+
+/**
+ * The multi-node contract's Desktop screens (signed-off Quiet mockup, store
+ * doc harvis/docs/decisions/axe-multi-node-ux.md §5), Dark and Light: the
+ * local profile's "No runtime connected on this Mac" banner inside the HUD
+ * card, the 426 "Update Axe Desktop required" banner, the remote profile's
+ * enrolled node in Settings and its toggle-off prompt, and the
+ * axe-desktop://connect pairing dialog. Screenshots in test-results/.
+ */
+for (const scheme of ["dark", "light"] as const) {
+  test(`multi-node: runtime banner, 426, enrolled node, toggle-off and pairing (${scheme})`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/?state=multinode");
+    const shot = async (name: string) => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      // Dialogs fade in: shoot them settled.
+      await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running"));
+      await page.screenshot({ path: info.outputPath(`${scheme}-mn-${name}.png`) });
+    };
+    type Lab = { lab: { api: { setUpdates(p: unknown): void; pushPairing(p: unknown): void; switchProfile(id: string): Promise<unknown>; probe: unknown } } };
+
+    // 1. The banner sits inside the card, above the chat.
+    const card = page.locator('[data-testid="hud-card"]');
+    const banner = card.getByTestId("runtime-banner");
+    await expect(banner).toContainText("No runtime connected on this Mac");
+    const c = (await card.boundingBox())!;
+    const b = (await banner.boundingBox())!;
+    expect(b.x).toBeGreaterThan(c.x);
+    expect(b.x + b.width).toBeLessThan(c.x + c.width);
+    expect(b.y).toBeGreaterThan(c.y);
+    await expect(card.locator('[data-pane="primary"] textarea')).toBeVisible();
+    await shot("1-runtime-banner");
+
+    // 2. The node's 426: the update is required.
+    await page.evaluate(() => (window as unknown as Lab).lab.api.setUpdates({ nodeSkew: { host: "changhao.axe-os.app", need: 6, have: 2, version: "axe 0.19.4" } }));
+    await expect(page.getByTestId("update-banner")).toContainText("Update Axe Desktop required (426)");
+    await shot("2-skew-banner");
+    await page.evaluate(() => (window as unknown as Lab).lab.api.setUpdates({ nodeSkew: null }));
+
+    // 3. Settings of the remote profile: its enrolled node.
+    await page.evaluate(async () => {
+      const api = (window as unknown as Lab).lab.api as Lab["lab"]["api"] & { setProfiles(p: unknown): void; profiles: { activation: object } };
+      await api.switchProfile("axe-cloud");
+      api.setProfiles({ activation: { ...api.profiles.activation, node: "running", runs: 0 } });
+    });
+    await page.getByRole("button", { name: /^Profile: / }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    const node = settings.getByTestId("local-node");
+    await node.scrollIntoViewIfNeeded();
+    await expect(node.getByRole("note")).toContainText("macbook-pro already existed on this server");
+    await shot("3-enrolled-node");
+
+    // 4. Turning it off asks first.
+    await node.getByRole("switch", { name: "Also run a local node on this Mac" }).click();
+    await settings.getByRole("button", { name: "Save" }).click();
+    const ask = page.getByRole("alertdialog", { name: "Stop local node macbook-pro-2?" });
+    await expect(ask.getByRole("button", { name: "Drain & stop" })).toBeVisible();
+    await shot("4-toggle-off");
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+
+    // 5. A pairing link from Axe Cloud.
+    await page.evaluate(() => (window as unknown as Lab).lab.api.pushPairing({ server: "https://changhao.axe-os.app", host: "changhao.axe-os.app", code: "PAIR-8X2M" }));
+    const pair = page.getByRole("dialog", { name: "Connect to changhao.axe-os.app?" });
+    await expect(pair.getByRole("checkbox", { name: /Also run a local node on this Mac/ })).toBeChecked();
+    await shot("5-pairing");
+  });
+}

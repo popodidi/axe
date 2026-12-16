@@ -43,10 +43,11 @@ export function useNodes(enabled: boolean) {
   return useQuery({ queryKey: keys.nodes, queryFn: () => unwrap(api.listNodes()), enabled, refetchInterval: enabled ? ONBOARDING_POLL_MS : false });
 }
 
-/** The node's runtimes, reread every 3 s while onboarding shows. */
-export function useRuntimes(enabled: boolean) {
+/** The node's runtimes, reread every 3 s while onboarding shows (`pollMs`:
+ * another pace, e.g. the HUD's runtime banner). */
+export function useRuntimes(enabled: boolean, pollMs = ONBOARDING_POLL_MS) {
   const api = useAxe();
-  return useQuery({ queryKey: keys.runtimes, queryFn: () => unwrap(api.getRuntimes()), enabled, refetchInterval: enabled ? ONBOARDING_POLL_MS : false });
+  return useQuery({ queryKey: keys.runtimes, queryFn: () => unwrap(api.getRuntimes()), enabled, refetchInterval: enabled ? pollMs : false });
 }
 
 export function useMessages(chat: number | null) {

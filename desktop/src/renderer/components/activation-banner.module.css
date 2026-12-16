@@ -47,3 +47,57 @@
 .action:hover {
   background: var(--surface-hover);
 }
+/* A required update (the local node's 426): a notice card, not a pill. */
+.notice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  width: min(var(--hud-compact-width), 100%);
+  padding: var(--space-12px) var(--space-2);
+  border: var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-pill);
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+  pointer-events: auto;
+}
+.title {
+  color: var(--status-danger);
+  font-weight: var(--weight-semibold);
+}
+.detail {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.detail code {
+  font-family: var(--font-mono);
+}
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12px);
+  margin-top: var(--space-6px);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.primary {
+  flex: none;
+  height: var(--control-height-compact);
+  padding: 0 var(--space-12px);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--action-bg);
+  color: var(--action-fg);
+  font: inherit;
+  font-size: var(--text-control);
+  cursor: pointer;
+}
+.primary:hover {
+  background: var(--action-hover);
+}
+.primary:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}

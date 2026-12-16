@@ -15,8 +15,13 @@ export function parseRef(ref: string): { kind: RefKind; id: string } | null {
   return { kind, id };
 }
 
-/** The Portal path of a ref (no origin), or null for `chat:` and unknown refs. */
+/** Portal pages Desktop links to by name (`page:runtimes`). */
+export const PORTAL_PAGES: Record<string, string> = { runtimes: "/runtimes", nodes: "/nodes" };
+
+/** The Portal path of a ref (no origin), or null for `chat:` and unknown
+ * refs. `page:<name>` names a Portal page ([`PORTAL_PAGES`]). */
 export function portalPath(ref: string): string | null {
+  if (ref.startsWith("page:")) return Object.hasOwn(PORTAL_PAGES, ref.slice(5)) ? PORTAL_PAGES[ref.slice(5)] : null;
   const r = parseRef(ref);
   if (!r) return null;
   const seg = (s: string) => s.split("/").filter(Boolean).map(encodeURIComponent).join("/");

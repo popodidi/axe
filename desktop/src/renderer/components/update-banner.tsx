@@ -5,7 +5,13 @@
  *   the `.dmg` in the browser; the user drags the new app over the old);
  * - signed build: "Update ready (vX) — Restart to install".
  *
- * Nothing shows while checking, downloading, up to date or after a failed
+ * When the server paused the local node below its `min_protocol` (HTTP
+ * 426, `nodeSkew`), the update is required: "Update Axe Desktop required
+ * (426)" with "Update Axe Desktop", which installs a ready update,
+ * downloads an offered one, or checks first. The bundled node never
+ * upgrades itself inside the app.
+ *
+ * Otherwise nothing shows while checking, downloading, up to date or after a failed
  * check (Settings → Updates says why). `useUpdates` follows Main's state.
  */
 import { useEffect, useState } from "react";
@@ -31,6 +37,7 @@ export function useUpdates(): UpdateState | null {
 export function UpdateBanner({ state }: { state: UpdateState | null }) {
   const api = useAxe();
   const [error, setError] = useState<string | null>(null);
+  if (state?.nodeSkew) return <SkewBanner state={state} />;
   const r = state?.release;
   if (!state || !r || (state.phase !== "available" && state.phase !== "ready")) return null;
   const ready = state.phase === "ready";
@@ -43,6 +50,57 @@ export function UpdateBanner({ state }: { state: UpdateState | null }) {
       <button type="button" className={styles.action} onClick={act}>
         {ready ? "Restart to install" : "Download DMG ↗"}
       </button>
+    </div>
+  );
+}
+
+/** The local node paused by its server's protocol (426): update Desktop. */
+function SkewBanner({ state }: { state: UpdateState }) {
+  const api = useAxe();
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const skew = state.nodeSkew!;
+  const act = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      let s: UpdateState = state;
+      if (s.phase !== "ready" && s.phase !== "available") {
+        const r = await api.checkUpdates();
+        if (!r.ok) return setNote(r.error);
+        s = r.value;
+      }
+      if (s.phase === "ready") {
+        const r = await api.installUpdate();
+        if (!r.ok) setNote(r.error);
+      } else if (s.phase === "available") {
+        const r = await api.downloadUpdate();
+        if (!r.ok) setNote(r.error);
+      } else if (s.phase === "downloading") setNote("Downloading the update…");
+      else setNote(s.error ?? `No newer Axe Desktop on the ${s.channel} channel yet`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={styles.notice} role="alert" data-testid="update-banner" data-phase="node_skew">
+      <strong className={styles.title}>Update Axe Desktop required (426)</strong>
+      <span className={styles.detail}>
+        {note ?? (
+          <>
+            <code>{skew.host}</code> needs protocol v{skew.need}; this Mac&apos;s local node (<code>{skew.version}</code>, v{skew.have}) is paused until Axe
+            Desktop updates.
+          </>
+        )}
+      </span>
+      <div className={styles.foot}>
+        <span>
+          The node never upgrades itself inside the app; Axe Desktop updates it.
+        </span>
+        <button type="button" className={styles.primary} onClick={() => void act()} disabled={busy}>
+          Update Axe Desktop
+        </button>
+      </div>
     </div>
   );
 }

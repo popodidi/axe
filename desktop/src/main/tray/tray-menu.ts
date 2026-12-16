@@ -27,7 +27,7 @@ export type TrayModel = {
   activation: Activation;
   conn: Pick<ConnState, "status" | "host" | "serverVersion">;
   cli: CliStatus | null;
-  update: Pick<UpdateState, "channel" | "phase" | "release" | "mode">;
+  update: Pick<UpdateState, "channel" | "phase" | "release" | "mode"> & { nodeSkew?: UpdateState["nodeSkew"] };
   home: string;
 };
 
@@ -176,6 +176,7 @@ export function trayMenu(m: TrayModel, act: TrayActions): MenuItemConstructorOpt
       click: () => act.checkUpdates(),
     },
   );
+  if (u.nodeSkew) items.push(info("node-skew", `Local node paused: ${u.nodeSkew.host} needs protocol ${u.nodeSkew.need} — update Axe Desktop`));
   if (u.phase === "available" && u.release)
     items.push({ id: "update-download", label: `Update Available (v${u.release.version}) — Download DMG ↗`, click: () => act.downloadUpdate() });
   if (u.phase === "ready" && u.release)

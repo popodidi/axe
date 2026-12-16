@@ -14,6 +14,7 @@ export const INITIAL: ConnState = {
   capabilities: [],
   serverVersion: "",
   serverProtocol: 0,
+  minProtocol: 0,
   maxBlobBytes: null,
 };
 

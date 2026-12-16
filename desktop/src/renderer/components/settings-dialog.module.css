@@ -145,3 +145,75 @@
   gap: var(--space-1);
   min-width: 0;
 }
+/* The remote profile's local node: a label, its hint, and a switch. */
+.switchRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+.switchLabel {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.switch {
+  position: relative;
+  flex: none;
+  width: var(--space-4);
+  height: calc(var(--space-12px) + 2 * var(--space-2px));
+  margin: 0;
+  border-radius: var(--radius-pill);
+  appearance: none;
+  background: var(--surface-3);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-standard);
+}
+.switch::after {
+  position: absolute;
+  top: var(--space-2px);
+  left: var(--space-2px);
+  width: var(--space-12px);
+  height: var(--space-12px);
+  border-radius: 50%;
+  background: var(--text-primary);
+  content: "";
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+.switch:checked {
+  background: var(--action-bg);
+}
+.switch:checked::after {
+  background: var(--action-fg);
+  transform: translateX(var(--space-2));
+}
+.switch:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+.notice {
+  padding: var(--space-2) var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.notice code,
+.mono {
+  font-family: var(--font-mono);
+}
+.chip {
+  margin-left: var(--space-1);
+  padding: 0 var(--space-6px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.status[data-state="running"] {
+  color: var(--status-success);
+}
+.status[data-state="failed"] {
+  color: var(--status-danger);
+}
