@@ -177,6 +177,7 @@ at another GitHub API (the end-to-end check's fake), prompting only.
 | `src/main/settings.ts` | App settings (`settings.json`): theme, update channel |
 | `src/preload/` | Exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else |
 | `src/renderer/` | React 19: canvas, HUD, `<ChatSurface />`, TanStack Query (server data), Zustand (HUD state) |
+| `build/` | The app icon (`icon.icns` on Apple's grid, `icon.ico`, `icons/` for Linux and the window icon), drawn from the Axe OS mark `web/app/icon.svg` by `node scripts/make_icons.mjs`; `src/main/app-icon.test.ts` fails when they drift |
 | `src/shared/` | Wire types (type-only from `web/lib/api.ts`), frame parsing, IPC validators, profile views and validators, protocol levels, refs |
 
 ## Checks

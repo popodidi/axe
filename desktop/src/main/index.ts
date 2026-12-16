@@ -24,6 +24,7 @@ import { delimiter, dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { BrowserWindow, app, clipboard, dialog, ipcMain, net, protocol, safeStorage, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
+import appIcon from "../../build/icons/512x512.png?asset";
 import { BLOB_SCHEME, CH } from "../shared/ipc";
 import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
@@ -154,6 +155,9 @@ function createWindow() {
     minHeight: 480,
     show: false,
     backgroundColor: "#181818",
+    // Linux and Windows take the window's icon from here (taskbar, window
+    // switcher); macOS from the bundle's icon.icns (scripts/make_icons.mjs).
+    ...(process.platform === "darwin" ? {} : { icon: appIcon }),
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     webPreferences: { ...WEB_PREFERENCES, preload: join(import.meta.dirname, "../preload/index.cjs") },
   });

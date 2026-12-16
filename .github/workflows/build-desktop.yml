@@ -167,6 +167,10 @@ jobs:
           codesign -d --entitlements - "$app" 2>&1 | grep -q 'com.apple.security.device.audio-input'
           # axe-desktop://connect links open the pairing dialog.
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$app/Contents/Info.plist")" = axe-desktop
+          # The app icon (Dock, ⌘Tab, Finder, About) is the Axe OS mark
+          # (desktop/scripts/make_icons.mjs), not Electron's default.
+          icon="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")"
+          cmp "$app/Contents/Resources/${icon%.icns}.icns" desktop/build/icon.icns
           # Signed or ad-hoc, the whole bundle is sealed (not the linker's
           # bare ad-hoc signature: "code has no resources").
           codesign --verify --deep --strict --verbose=2 "$app"

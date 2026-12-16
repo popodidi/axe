@@ -13,7 +13,7 @@
     "skipLibCheck": true,
     "allowJs": true,
     "noFallthroughCasesInSwitch": true,
-    "types": ["node", "vite/client"]
+    "types": ["node", "vite/client", "electron-vite/node"]
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts", "tests/**/*.tsx", "*.ts", "*.mjs"],
   "exclude": ["node_modules", "out"]
