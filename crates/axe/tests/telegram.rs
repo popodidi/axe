@@ -5778,6 +5778,10 @@ fn form_ask(rig: &Rig, args: &[&str]) -> Value {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let mut a = vec!["form", "ask", "--json"];
+        // A sender bot means Telegram, unless the test names the channel.
+        if args.contains(&"--bot") && !args.contains(&"--channel") {
+            a.extend(["--channel", "tg"]);
+        }
         a.extend_from_slice(args);
         let out = rig.srv().run(&a);
         if out.status.success() {
@@ -5959,10 +5963,14 @@ fn form_ask_sends_its_prompt_only_from_the_named_bot() {
     // No sender, an unknown one, or one that cannot reach the owner's
     // private chat: refused, and no form is made.
     let err = fails(&[]);
+    assert!(err.contains("--channel"), "{err}");
+    let err = fails(&["--channel", "telegram"]);
+    assert!(err.contains("chat, tg"), "{err}");
+    let err = fails(&["--channel", "tg"]);
     assert!(err.contains("--bot"), "{err}");
-    let err = fails(&["--bot", "nope"]);
+    let err = fails(&["--channel", "tg", "--bot", "nope"]);
     assert!(err.contains("not connected for bot nope"), "{err}");
-    let err = fails(&["--bot", "grp"]);
+    let err = fails(&["--channel", "tg", "--bot", "grp"]);
     assert!(
         err.contains("bot grp cannot write to the owner's private chat"),
         "{err}"
@@ -5996,16 +6004,18 @@ fn form_ask_sends_its_prompt_only_from_the_named_bot() {
     assert_eq!(calls[0].params["chat_id"], OWNER);
     assert!(calls[0].params["reply_markup"]["keyboard"].is_array());
 
-    // --no-telegram needs no sender.
-    let mut a = vec!["--no-telegram"];
+    // --channel chat sends no Telegram prompt and needs no --bot.
+    let chat = rig.srv().form_chat();
+    let mut a = vec!["--channel", "chat", "--chat", &chat];
     a.extend_from_slice(&ask);
     let v = form_ask(&rig, &a);
     assert_eq!(v["telegram"]["sent"], false, "{v}");
+    assert!(v["chat"]["message"].is_i64(), "{v}");
     assert_eq!(rig.stub.calls("sendMessage").len(), 1);
 }
 
 #[test]
-fn a_finished_form_removes_its_button_and_no_telegram_forms_send_nothing() {
+fn a_finished_form_removes_its_button_and_chat_forms_send_nothing() {
     let rig = Rig::new();
     rig.srv().ok(&["bot", "pause", "cos"]);
     let _disp = rig.srv().dispatcher(&[], &[]);
@@ -6026,9 +6036,10 @@ fn a_finished_form_removes_its_button_and_no_telegram_forms_send_nothing() {
         rig.srv().ok(&["form", "submit", &sealed.text()]);
     };
 
-    // A test form with --no-telegram, submitted outside Telegram (as the
-    // browser page or `axe form submit` does): nothing reaches the chat.
-    let quiet = ask(&["--no-telegram"]);
+    // A form card in an axe chat, submitted outside Telegram (as Desktop,
+    // the browser page or `axe form submit` does): nothing reaches Telegram.
+    let chat = rig.srv().form_chat();
+    let quiet = ask(&["--channel", "chat", "--chat", &chat]);
     assert_eq!(quiet["telegram"]["sent"], false, "{quiet}");
     submit(&quiet);
     // Past the server's form loop (5 s) and the close delay.

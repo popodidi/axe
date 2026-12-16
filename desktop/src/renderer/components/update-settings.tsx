@@ -1,5 +1,5 @@
 /**
- * Settings → Updates (axe-desktop-app.md §3.7): the update channel (Beta:
+ * Settings → Axe Desktop → Updates (axe-desktop-app.md §3.7): the update channel (Beta:
  * `v*` releases; Edge: every `main` build too), where it comes from
  * (`AXE_DESKTOP_CHANNEL` locks it), what the last check found, Check Now,
  * and the update's action (Download DMG ↗, or Restart to install on a
@@ -11,6 +11,7 @@ import { useState } from "react";
 import type { UpdateChannel } from "../../shared/profiles";
 import type { UpdateState } from "../../shared/updates";
 import { useAxe } from "../api";
+import { Row, Segmented } from "./settings-parts";
 import styles from "./settings-dialog.module.css";
 
 const time = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "");
@@ -38,17 +39,7 @@ export function updateText(s: UpdateState): string {
   }
 }
 
-export function UpdateSettings({
-  state,
-  channel,
-  radio,
-  Row,
-}: {
-  state: UpdateState | null;
-  channel: UpdateChannel;
-  radio: (name: string, value: UpdateChannel, options: [UpdateChannel, string][], on: (v: UpdateChannel) => void, disabled?: boolean) => React.ReactNode;
-  Row: (p: { label: string; children: React.ReactNode }) => React.ReactNode;
-}) {
+export function UpdateSettings({ state, channel }: { state: UpdateState | null; channel: UpdateChannel }) {
   const api = useAxe();
   const [error, setError] = useState<string | null>(null);
   const locked = state?.channelFrom === "env";
@@ -56,12 +47,20 @@ export function UpdateSettings({
   const run = (p: Promise<{ ok: boolean; error?: string }>) => void p.then((r) => setError(r.ok ? null : (r.error ?? "failed")));
   return (
     <>
-      <Row label="Channel">
-        {radio("Update channel", state?.channel ?? channel, [["beta", "Beta"], ["edge", "Edge"]], (updateChannel) => run(api.setAppSettings({ updateChannel })), locked)}
-        <span className={styles.hint}>{locked ? "Set by AXE_DESKTOP_CHANNEL for this launch" : "Beta: releases. Edge: every main build too."}</span>
+      <Row label="Channel" hint={locked ? "Set by AXE_DESKTOP_CHANNEL for this launch" : "Beta: releases. Edge: every main build too."}>
+        <Segmented<UpdateChannel>
+          name="Update channel"
+          value={state?.channel ?? channel}
+          options={[
+            ["beta", "Beta"],
+            ["edge", "Edge"],
+          ]}
+          onChange={(updateChannel) => run(api.setAppSettings({ updateChannel }))}
+          disabled={locked}
+        />
       </Row>
       {state && (
-        <Row label="Status">
+        <Row label="Status" wide>
           <span className={styles.probe} data-status={state.phase === "error" || state.phase === "held" ? "warning" : "connected"} data-testid="update-status">
             {updateText(state)}
           </span>

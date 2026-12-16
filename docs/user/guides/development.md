@@ -17,6 +17,17 @@ so the same checks run on the embedded dashboard. Dashboard checks:
 [web/README.md](../../../web/README.md); Desktop checks:
 [desktop/README.md](../../../desktop/README.md).
 
+## Many checkouts on one machine
+
+Each checkout's `target/` grows to 8-15 GiB. Agents running tasks in
+parallel checkouts build through `scripts/cargo_shared.sh` instead
+(`scripts/cargo_shared.sh test --locked`, any cargo arguments): one target
+dir for every checkout, one command at a time, capped at 30 GiB. A plain
+shared `CARGO_TARGET_DIR` would hand one checkout another's build; the
+script's header says why and how it prevents that. Copy `axe` out of the
+shared dir before running it outside the script, and point `AXE_BIN` at it
+for the Desktop tests.
+
 ## Node and CLI protocol
 
 Nodes and CLIs may lag the server down to its `min_protocol`, so the server

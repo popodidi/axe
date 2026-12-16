@@ -23,6 +23,8 @@ export type BotSummary = {
   /** Archived (task 3032): hidden from lists unless asked; absent from older servers. */
   archived?: boolean;
   archived_at?: string | null;
+  /** The node it lives on (`node:<id>`, task 3574; the list shows it, task 3644); absent from servers before v45. */
+  node?: string;
 };
 export type Bot = BotSummary & {
   id: number;
@@ -35,8 +37,6 @@ export type Bot = BotSummary & {
   resume_count: number;
   created_at: string;
   updated_at: string;
-  /** The node it lives on (`node:<id>`, task 3574); absent from servers before v45. */
-  node?: string;
 };
 export type Wake = {
   id: number;

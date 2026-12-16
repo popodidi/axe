@@ -4,7 +4,7 @@
  * bots reach the renderer.
  */
 import { describe, expect, it } from "vitest";
-import { ClientBridge } from "./client-bridge";
+import { BLOB_LINK_TTL, ClientBridge } from "./client-bridge";
 
 function bridge(reply: () => Response) {
   const seen: { url: string; method?: string; headers: Record<string, string> }[] = [];
@@ -63,6 +63,23 @@ describe("ClientBridge.createBot", () => {
   });
 });
 
+describe("ClientBridge.blobLink", () => {
+  const sha = "d".repeat(64);
+  it("asks the server to sign a short-lived link and returns its path", async () => {
+    const path = `/b/${sha}?exp=123&sig=ff`;
+    const { b, seen } = recorder(() => Response.json({ path, url: `https://b.axe.example.com${path}`, expires_at: "x" }, { status: 201 }));
+    expect(await b.blobLink(sha)).toEqual({ ok: true, value: path });
+    expect(seen).toEqual([{ method: "POST", path: `/api/blobs/${sha}/link`, body: { ttl: BLOB_LINK_TTL } }]);
+  });
+
+  it("keeps a refusal and rejects a path that is not this blob's signed link", async () => {
+    expect(await recorder(() => Response.json({ error: "blob not found" }, { status: 404 })).b.blobLink(sha)).toEqual({ ok: false, status: 404, error: "blob not found" });
+    for (const path of [undefined, `/b/${sha}`, `/b/${"e".repeat(64)}?exp=1&sig=2`, `//evil.example/b/${sha}?x`]) {
+      expect(await recorder(() => Response.json({ path }, { status: 201 })).b.blobLink(sha), String(path)).toMatchObject({ ok: false, status: 502 });
+    }
+  });
+});
+
 describe("ClientBridge onboarding calls", () => {
   it("reads nodes, dropping removed and malformed ones", async () => {
     const { b, seen } = recorder(() =>
@@ -117,6 +134,7 @@ describe("ClientBridge onboarding calls", () => {
     const { b, seen } = recorder((path) => {
       if (path === "/api/runtimes") return Response.json({ runtime: "claude-1", primary_of: null }, { status: 201 });
       if (path.endsWith("/install")) return Response.json({ ok: true });
+      if (path === `/api/forms/${"0".repeat(32)}`) return Response.json({ error: "no form" }, { status: 404 });
       if (path.endsWith("/login"))
         return Response.json({ runtime: "claude-1", text: "…", via: "web", form: { form, link: `https://x/form/#f=a.b`, state: "open" }, device: { url: "https://claude.ai/oauth/authorize", code: null, output: "o" } });
       return Response.json({ form, state: "submitted", error: null });
@@ -129,12 +147,17 @@ describe("ClientBridge onboarding calls", () => {
     });
     expect(await b.loginRuntime("opencode-1", { method: "api_key", provider: "openrouter" })).toMatchObject({ ok: true });
     expect(await b.submitForm(form, `sealed.v1.${form}.abc`)).toEqual({ ok: true, value: { state: "submitted", error: null } });
+    expect(await b.getForm(form)).toEqual({ ok: true, value: { state: "submitted", error: null } });
+    // Finished over an hour ago: the server forgot it.
+    expect(await b.getForm("0".repeat(32))).toEqual({ ok: true, value: null });
     expect(seen).toEqual([
       { method: "POST", path: "/api/runtimes", body: { harness: "claude" } },
       { method: "POST", path: "/api/runtimes/codex/install", body: {} },
       { method: "POST", path: "/api/runtimes/claude-1/login", body: { method: "device", via: "web" } },
       { method: "POST", path: "/api/runtimes/opencode-1/login", body: { method: "api_key", provider: "openrouter", via: "web" } },
       { method: "POST", path: `/api/forms/${form}/submit`, body: { sealed: `sealed.v1.${form}.abc` } },
+      { method: "GET", path: `/api/forms/${form}`, body: undefined },
+      { method: "GET", path: `/api/forms/${"0".repeat(32)}`, body: undefined },
     ]);
   });
 

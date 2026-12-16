@@ -351,13 +351,25 @@ export type RuntimesControls = { add: () => boolean };
  * table without the section's header (the New Bot dialog's runtime step,
  * task 2996), already inside a dialog.
  */
+/** What the Runtimes matrix asks a headless Runtimes to open (task 3644). */
+export type RuntimesRequest = { kind: "add"; harness?: string } | { kind: "login"; runtime: string };
+
 export function Runtimes({
   base,
   inline = false,
   controls,
   node,
+  headless = false,
+  request,
+  onRequestDone,
 }: {
   base: string;
+  /** Only its dialogs, opened by `request` (Settings' runtimes matrix opens
+   * an add or a login on one node in place, task 3644). */
+  headless?: boolean;
+  request?: RuntimesRequest | null;
+  /** The request was opened (or cannot be: the node answered no such runtime). */
+  onRequestDone?: () => void;
   /** The node whose runtimes these are (the New bot form's node); without
    * it, the only node, or with several the one picked here (task 3574). */
   node?: string | null;
@@ -461,6 +473,33 @@ export function Runtimes({
       return true;
     },
   }));
+  // The matrix's request, once the node's runtimes are read: opened after a
+  // frame, by the latest handlers.
+  const asked = useRef<RuntimesRequest | null>(null);
+  const handle = useRef<(r: RuntimesRequest) => void>(() => {});
+  useEffect(() => {
+    handle.current = (r) => {
+      const from = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (r.kind === "add") {
+        if (canAdd) {
+          openAdd(from);
+          if (r.harness && choices.some((c) => c.value === r.harness)) setHarness(r.harness);
+        }
+      } else {
+        const row = rows.find((x) => x.report.name === r.runtime);
+        if (row?.actions.login) openLogin(row.report, from);
+      }
+      onRequestDone?.();
+    };
+  });
+  useEffect(() => {
+    if (!request || !v || asked.current === request) return;
+    const f = requestAnimationFrame(() => {
+      asked.current = request;
+      handle.current(request);
+    });
+    return () => cancelAnimationFrame(f);
+  }, [request, v]);
   const chosen = choices.find((c) => c.value === harness);
   const addChosen = async () => {
     if (!chosen) return;
@@ -604,6 +643,20 @@ export function Runtimes({
           Retry
         </Button>
       )}
+      {row.actions.upgrade && (
+        <Button
+          variant="ghost"
+          {...pressed(!!busy, busy === `upgrade:${r.name}`)}
+          onClick={() =>
+            act(`upgrade:${r.name}`, async () => {
+              await write(base, "POST", onNode("/api/runtimes/upgrade", at), { runtime: r.name });
+              return `Upgrading ${display(r.name)}'s CLI within its pinned line; it updates here.`;
+            })
+          }
+        >
+          Upgrade
+        </Button>
+      )}
       {row.actions.remove && (
         <Button
           variant="ghost"
@@ -740,52 +793,17 @@ export function Runtimes({
       </div>
     );
   }
+  // A named node's dialog says which node (the matrix and the Nodes view, task 3644).
+  const onWhich = node ? ` on ${node}` : "";
   const dialogTitle =
-    stage?.stage === "login" ? `Sign in to ${display(stage.name)}` : "Add runtime";
+    stage?.stage === "login" ? `Sign in to ${display(stage.name)}${onWhich}` : `Add runtime${onWhich}`;
   const dialogDescription =
     stage?.stage === "login"
       ? loginPending
         ? `${display(stage.name)} is added once this sign-in passes. Cancel add removes it.`
         : "Its secrets go through a sealed form encrypted to the node's key; the server never sees them."
       : "Pick the tool the node runs tasks and bots with. You sign in to it next.";
-  return (
-    <Panel aria-label="Runtimes">
-      <PanelHead
-        label={
-          <span id="settings-runtimes" tabIndex={-1}>
-            Runtimes
-          </span>
-        }
-      >
-        <div className={styles.headActions}>
-          {several && (
-            <Select
-              ariaLabel="Node"
-              value={at ?? ""}
-              options={nodes.map((n) => ({ value: n.name, label: `Node ${n.name}` }))}
-              onChange={setPicked}
-            />
-          )}
-          {meta && <span className={styles.meta}>{meta}</span>}
-          {canAdd && (
-            <Button ref={addButton} variant="primary" onClick={(e) => openAdd(e.currentTarget)}>
-              Add runtime
-            </Button>
-          )}
-        </div>
-      </PanelHead>
-      <p className={styles.lede}>
-        The logins the node runs tasks and bots on. Secrets go through a sealed form encrypted to the node&apos;s key
-        {v?.key?.fingerprint ? (
-          <>
-            {" "}
-            (<code>{v.key.fingerprint}</code>)
-          </>
-        ) : null}
-        ; the server never sees them.
-      </p>
-      {cancelling}
-      {list}
+  const addDialog = (
       <Dialog
         open={dialogOpen}
         onOpenChange={(next) => (next ? setDialogOpen(true) : closeDialog())}
@@ -869,6 +887,53 @@ export function Runtimes({
           ) : null}
         </div>
       </Dialog>
+  );
+  if (headless)
+    return (
+      <>
+        {addDialog}
+        {removeDialog}
+      </>
+    );
+  return (
+    <Panel aria-label="Runtimes">
+      <PanelHead
+        label={
+          <span id="settings-runtimes" tabIndex={-1}>
+            Runtimes
+          </span>
+        }
+      >
+        <div className={styles.headActions}>
+          {several && (
+            <Select
+              ariaLabel="Node"
+              value={at ?? ""}
+              options={nodes.map((n) => ({ value: n.name, label: `Node ${n.name}` }))}
+              onChange={setPicked}
+            />
+          )}
+          {meta && <span className={styles.meta}>{meta}</span>}
+          {canAdd && (
+            <Button ref={addButton} variant="primary" onClick={(e) => openAdd(e.currentTarget)}>
+              Add runtime
+            </Button>
+          )}
+        </div>
+      </PanelHead>
+      <p className={styles.lede}>
+        The logins the node runs tasks and bots on. Secrets go through a sealed form encrypted to the node&apos;s key
+        {v?.key?.fingerprint ? (
+          <>
+            {" "}
+            (<code>{v.key.fingerprint}</code>)
+          </>
+        ) : null}
+        ; the server never sees them.
+      </p>
+      {cancelling}
+      {list}
+      {addDialog}
       {removeDialog}
     </Panel>
   );

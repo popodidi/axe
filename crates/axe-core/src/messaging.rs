@@ -1372,6 +1372,54 @@ pub fn post_from(
     post_kind(conn, sink, who, chat, p, now_ms, chain, "text", json!({}))
 }
 
+/// [`post_from`] of a sealed form's card: a message whose `flags.form`
+/// (`form::Form::card`) clients render as the form. The sender must be a
+/// member of the chat, as for any post; the card wakes no bot.
+#[allow(clippy::too_many_arguments)]
+pub fn post_form(
+    conn: &mut Connection,
+    sink: &dyn EventSink,
+    who: &str,
+    chat: i64,
+    p: &Post,
+    now_ms: i64,
+    chain: Chain,
+    card: Value,
+) -> Result<ChatMessage> {
+    post_kind(
+        conn,
+        sink,
+        who,
+        chat,
+        p,
+        now_ms,
+        chain,
+        "text",
+        json!({"form": card}),
+    )
+}
+
+/// Sets the state of the form card message `id` of chat `chat` carries
+/// (`flags.form.state`) and tells the sink. The server's own update: no
+/// member check, no `edited_at`. A message with no card is left alone.
+pub fn set_form_state(
+    conn: &Connection,
+    sink: &dyn EventSink,
+    chat: i64,
+    id: i64,
+    state: &str,
+) -> Result<()> {
+    let n = conn.execute(
+        "UPDATE chat_messages SET flags=json_set(flags,'$.form.state',?3)
+         WHERE id=?1 AND chat_id=?2 AND json_type(flags,'$.form')='object'",
+        params![id, chat, state],
+    )?;
+    if n > 0 {
+        sink.emit(CoreEvent::MessageUpdated { chat, id });
+    }
+    Ok(())
+}
+
 /// [`post_from`] of a message of kind `kind` with `extra` merged into its
 /// flags.
 #[allow(clippy::too_many_arguments)]
@@ -1455,7 +1503,9 @@ fn post_kind(
     let mut wake: Vec<(i64, String)> = Vec::new();
     let mut suppressed: Vec<String> = Vec::new();
     let mut throttled: Option<&str> = None;
-    if hops < MAX_HOPS {
+    // A form card is for the person who fills it in: it wakes no bot.
+    let card = extra.get("form").is_some();
+    if hops < MAX_HOPS && !card {
         for m in &c.members {
             let Some(name) = bot_name(&m.principal) else {
                 continue;

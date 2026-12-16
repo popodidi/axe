@@ -8,7 +8,7 @@
 import { validateInstall } from "../shared/cli";
 import { CH, InvalidPayload, validate, type Result } from "../shared/ipc";
 import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesState } from "../shared/profiles";
-import { portalPath } from "../shared/refs";
+import { parseRef, portalPath } from "../shared/refs";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
 import { shellEnv } from "./cli/shell-env";
 import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
@@ -77,6 +77,8 @@ export function profilesState(store: ProfileStore, activator: ProfileActivator, 
   return { profiles: store.views(), activation: activator.state, app: settings.app, keyStore: store.keyStore() };
 }
 
+const SHA256 = /^[0-9a-f]{64}$/;
+
 const refused = (status: number, error: string): Result<never> => ({ ok: false, status, error });
 
 const sameOrigin = (a: string, b: string) => {
@@ -123,6 +125,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(CH.installRuntime, guard((t: unknown) => b.installRuntime(...validate.runtime(t))));
   handle(CH.loginRuntime, guard((n: unknown, how: unknown) => b.loginRuntime(...validate.loginRuntime(n, how))));
   handle(CH.submitForm, guard((f: unknown, sealed: unknown) => b.submitForm(...validate.submitForm(f, sealed))));
+  handle(CH.getForm, guard((f: unknown) => b.getForm(...validate.form(f))));
   handle(CH.listMessages, guard((c: unknown, q: unknown) => b.listMessages(...validate.listMessages(c, q))));
   handle(CH.sendMessage, guard((m: unknown) => b.sendMessage(...validate.sendMessage(m))));
   handle(CH.editMessage, guard((c: unknown, m: unknown, body: unknown) => b.editMessage(...validate.editMessage(c, m, body))));
@@ -151,8 +154,15 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   };
   handle(
     CH.openPortal,
-    guard((ref: unknown) => {
+    guard(async (ref: unknown) => {
       const [r] = validate.ref(ref);
+      const blob = r === undefined ? null : parseRef(r);
+      if (blob?.kind === "blob") {
+        // A blob opens only through a signed link, never `/b/<sha>` bare.
+        if (!SHA256.test(blob.id)) return refused(400, `no blob for ${r}`);
+        const link = await b.blobLink(blob.id);
+        return link.ok ? open(b.serverUrl + link.value) : link;
+      }
       const path = r === undefined ? "/" : portalPath(r);
       if (path === null) return refused(400, `no Portal page for ${r}`);
       return open(b.serverUrl + path);

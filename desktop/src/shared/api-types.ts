@@ -99,7 +99,12 @@ export type MessageFlags = {
   hop_capped?: boolean;
   throttled?: string;
   press?: { message: number; data: string };
+  /** A sealed form's card (`axe form ask --channel chat`): the server keeps `state` current. */
+  form?: FormCard;
 };
+
+/** The sealed form a chat message carries (`flags.form`, `form::Form::card`). */
+export type FormCard = { id: string; link: string; purpose: string; expires: string; state: string };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -130,6 +135,17 @@ export function flagsOf(m: Pick<ChatMessage, "flags">): MessageFlags {
   if (typeof f.throttled === "string") out.throttled = f.throttled;
   if (isObject(f.press) && typeof f.press.message === "number" && typeof f.press.data === "string")
     out.press = { message: f.press.message, data: f.press.data };
+  if (isObject(f.form)) {
+    const c = f.form;
+    if (typeof c.id === "string" && /^[0-9a-f]{32}$/.test(c.id) && typeof c.link === "string")
+      out.form = {
+        id: c.id,
+        link: c.link,
+        purpose: typeof c.purpose === "string" ? c.purpose : "",
+        expires: typeof c.expires === "string" ? c.expires : "",
+        state: typeof c.state === "string" ? c.state : "open",
+      };
+  }
   return out;
 }
 
@@ -299,3 +315,14 @@ export function webLoginFrom(v: unknown): WebLogin | null {
 
 /** A submitted form (`POST /api/forms/<id>/submit`): its state and any delivery error. */
 export type FormSubmitted = { state: string; error: string | null };
+
+/** A form's state as `GET /api/forms/<id>` shows it; `null` when the server no longer holds it (404). */
+export type FormState = FormSubmitted | null;
+
+/**
+ * Sealed form links pasted in a message's text (the page's `…#f=<token>`
+ * links, before `--channel chat`): each whole URL, for a card in its place.
+ */
+export function formLinksIn(text: string): string[] {
+  return [...text.matchAll(/https?:\/\/[^\s<>()]+#f=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g)].map((m) => m[0]);
+}

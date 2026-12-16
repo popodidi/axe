@@ -11,18 +11,13 @@ import { describe, expect, it } from "vitest";
 import type { CliEntry } from "../shared/cli";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
+import { goTo, openSettings } from "../test/settings";
 
 const SYS = "/usr/local/bin/axe";
 const USER = "/Users/me/.local/bin/axe";
 const BREW = "/opt/homebrew/bin/axe";
 const APPBIN = "/Applications/Axe Desktop.app/Contents/Resources/bin/axe";
 const manual = (path: string): CliEntry => ({ path, kind: "manual", onPath: true });
-
-async function openSettings(user: ReturnType<typeof mountApp>["user"]) {
-  await user.click(await screen.findByRole("button", { name: /^Profile:/ }));
-  await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
-  return screen.findByRole("dialog", { name: "Settings" });
-}
 
 describe("First run: Install axe command in PATH", () => {
   it("is checked with no axe of the user's own, and installs before saving the profile", async () => {
@@ -70,7 +65,7 @@ describe("Settings: CLI PATH", () => {
   it("keeps a manual axe by default and switches only after confirming", async () => {
     const api = new MockApi().setCli([manual(SYS)]);
     const { user } = mountApp(api);
-    const dialog = await openSettings(user);
+    const dialog = await openSettings(user, "CLI");
     const row = await within(dialog).findByTestId("cli");
     expect(row.textContent).toBe(`Your own axe (${SYS})`);
     expect(within(dialog).getByText("Keeping yours (Desktop runs its own for local daemons)")).toBeTruthy();
@@ -87,7 +82,7 @@ describe("Settings: CLI PATH", () => {
   it("warns when another axe shadows Desktop's", async () => {
     const api = new MockApi().setCli([manual(BREW), { path: SYS, kind: "bundled", target: APPBIN, onPath: true }]);
     const { user } = mountApp(api);
-    const dialog = await openSettings(user);
+    const dialog = await openSettings(user, "CLI");
     await eventually(() => expect(within(dialog).getByText(`${BREW} comes first on your PATH and shadows Desktop's ${SYS}: a new terminal runs ${BREW}.`)).toBeTruthy());
     expect(within(dialog).getByRole("list", { name: "axe commands found" }).textContent).toContain("yours");
   });
@@ -95,9 +90,12 @@ describe("Settings: CLI PATH", () => {
   it("installs, and copies the shell env by name only", async () => {
     const api = new MockApi();
     const { user } = mountApp(api);
-    const dialog = await openSettings(user);
+    const dialog = await openSettings(user, "CLI");
     await user.click(await within(dialog).findByRole("button", { name: "Install axe in PATH" }));
     await eventually(() => expect(within(dialog).getByRole("status").textContent).toBe(`Linked axe at ${SYS}`));
+    // Copy Shell Env is a profile tool: in the profile views' header.
+    expect(within(dialog).queryByRole("button", { name: "Copy Shell Env" })).toBeNull();
+    await goTo(user, dialog, "Connection");
     await user.click(within(dialog).getByRole("button", { name: "Copy Shell Env" }));
     await eventually(() => expect(within(dialog).getByRole("status").textContent).toBe("Copied AXE_SERVER, AXE_CONFIG: paste it in a terminal to point axe at this profile"));
     expect(api.calls.find((c) => c.method === "copyShellEnv")?.args).toEqual(["this-mac"]);
@@ -128,7 +126,7 @@ describe("Settings: off PATH", () => {
     };
     // Shadowed by the manual axe in /usr/local/bin; Desktop's lands in ~/.local/bin.
     const { user } = mountApp(api);
-    const dialog = await openSettings(user);
+    const dialog = await openSettings(user, "CLI");
     await user.click(await within(dialog).findByRole("button", { name: "Install axe in PATH" }));
     await eventually(() => expect(within(dialog).getByRole("status").textContent).toContain(`Linked axe at ${USER}. /Users/me/.local/bin is not on your PATH: add this line to your shell profile`));
     expect(within(dialog).getByRole("status").textContent).toContain('export PATH="$HOME/.local/bin:$PATH"');

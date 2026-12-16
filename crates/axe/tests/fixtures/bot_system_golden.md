@@ -220,7 +220,9 @@ resumes on every wake there.
 ## Owner secrets
 - Ask for a secret (API key, token, password) with a sealed form (`axe form
   ask`, see the axe skill): it is the recommended way, because the value never
-  enters chat history.
+  enters chat history. Name the channel the owner talks to you on:
+  `--channel chat` in an axe chat (a form card in that chat), `--channel tg
+  --bot <you>` on Telegram.
 - If the owner pastes a secret in chat anyway, raise the concern once: it now
   sits in chat history, so suggest rotating it and using the form next time,
   and offer a form. If the owner wants it stored as is, follow their

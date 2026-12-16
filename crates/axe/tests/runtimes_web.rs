@@ -176,9 +176,12 @@ fn a_portal_session_manages_runtimes_with_no_telegram() {
         assert_eq!(status, 401, "{origin:?} {v}");
     }
     assert_eq!(srv.get("/api/runtimes")["runtimes"], json!([]));
-    // Writes outside the allowlist stay refused from the portal's own pages.
-    let (status, _) = p.write("POST", "/api/runtimes/upgrade", json!({}));
+    // Writes outside the allowlist stay refused from the portal's own pages
+    // (Upgrade is on it since task 3644: a node's Runtimes tab).
+    let (status, _) = p.write("POST", "/api/admission/hold", json!({}));
     assert_eq!(status, 401);
+    let (status, v) = p.write("POST", "/api/runtimes/upgrade", json!({}));
+    assert_ne!(status, 401, "{v}");
 
     // Add Codex: recorded as the owner, waiting for its first login, with
     // the login methods the portal offers.

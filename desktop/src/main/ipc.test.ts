@@ -39,7 +39,9 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
     installRuntime: vi.fn(async () => ok),
     loginRuntime: vi.fn(async () => ok),
     submitForm: vi.fn(async () => ok),
+    getForm: vi.fn(async () => ok),
     createBot: vi.fn(async () => ok),
+    blobLink: vi.fn(async (sha: string) => ({ ok: true, value: `/b/${sha}?exp=9&sig=ab` })),
   } as unknown as ClientBridge;
   const opened: string[] = [];
   const drafts = new DraftStore(join(mkdtempSync(join(tmpdir(), "axe-ipc-")), "drafts.json"));
@@ -106,22 +108,30 @@ describe("IPC boundary", () => {
       [CH.submitForm, [form, "sk-ant-oat01-secret"]],
       [CH.submitForm, [form, `sealed.v1.${"1".repeat(32)}.abc`]],
       [CH.submitForm, [form, `sealed.v1.${form}.has space`]],
-      [CH.submitForm, [form, `sealed.v1.${form}.${"a".repeat(64 * 1024)}`]],
+      // Over the server's whole-reply cap (256 KiB: files fit below it).
+      [CH.submitForm, [form, `sealed.v1.${form}.${"a".repeat(256 * 1024)}`]],
+      [CH.getForm, ["../tasks"]],
+      [CH.getForm, [form.toUpperCase()]],
     ];
     for (const [ch, args] of bad) expect(await call(ch, APP, ...args), `${ch} ${JSON.stringify(args).slice(0, 80)}`).toMatchObject({ ok: false, status: 400 });
-    for (const fn of ["addRuntime", "installRuntime", "loginRuntime", "submitForm"] as const) expect(bridge[fn]).not.toHaveBeenCalled();
+    for (const fn of ["addRuntime", "installRuntime", "loginRuntime", "submitForm", "getForm"] as const) expect(bridge[fn]).not.toHaveBeenCalled();
     await call(CH.listNodes, APP);
     await call(CH.getRuntimes, APP);
     await call(CH.addRuntime, APP, "claude");
     await call(CH.installRuntime, APP, "codex");
     await call(CH.loginRuntime, APP, "opencode-1", { method: "api_key", provider: "openrouter", extra: "dropped" });
     await call(CH.submitForm, APP, form, `sealed.v1.${form}.AbC_-9`);
+    // A file field's reply (well over the old 64 KiB) still crosses.
+    await call(CH.submitForm, APP, form, `sealed.v1.${form}.${"A".repeat(200 * 1024)}`);
+    await call(CH.getForm, APP, form);
     expect(bridge.listNodes).toHaveBeenCalledTimes(1);
     expect(bridge.getRuntimes).toHaveBeenCalledTimes(1);
     expect(bridge.addRuntime).toHaveBeenCalledWith("claude");
     expect(bridge.installRuntime).toHaveBeenCalledWith("codex");
     expect(bridge.loginRuntime).toHaveBeenCalledWith("opencode-1", { method: "api_key", provider: "openrouter" });
     expect(bridge.submitForm).toHaveBeenCalledWith(form, `sealed.v1.${form}.AbC_-9`);
+    expect(bridge.submitForm).toHaveBeenCalledTimes(2);
+    expect(bridge.getForm).toHaveBeenCalledWith(form);
   });
 
   it("checks a new bot: a server bot name, a runtime name, a bounded role", async () => {
@@ -165,6 +175,20 @@ describe("IPC boundary", () => {
     expect(opened).toEqual(["http://axe.hlab/tasks/42", "http://axe.hlab/d/harvis/docs/a.md", "http://axe.hlab/bots/cos"]);
     // A LAN server's own Portal over http opens; another http host does not.
     expect(await call(CH.openExternal, APP, "http://other.hlab/")).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("opens a blob ref through a server-signed link, never a bare /b/<sha>", async () => {
+    const { call, opened, bridge } = setup("http://axe.hlab");
+    const sha = "c".repeat(64);
+    expect(await call(CH.openPortal, APP, `blob:${sha}`)).toEqual({ ok: true, value: null });
+    expect(bridge.blobLink).toHaveBeenCalledWith(sha);
+    expect(opened).toEqual([`http://axe.hlab/b/${sha}?exp=9&sig=ab`]);
+    // A malformed sha never reaches the server; a refused signing opens nothing.
+    expect(await call(CH.openPortal, APP, "blob:abc")).toMatchObject({ ok: false, status: 400 });
+    vi.mocked(bridge.blobLink).mockResolvedValueOnce({ ok: false, status: 404, error: "blob not found" });
+    expect(await call(CH.openPortal, APP, `blob:${sha}`)).toEqual({ ok: false, status: 404, error: "blob not found" });
+    expect(bridge.blobLink).toHaveBeenCalledTimes(2);
+    expect(opened).toHaveLength(1);
   });
 
   it("keeps drafts per profile, principal and chat, ignoring other senders", async () => {

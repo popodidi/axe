@@ -8,7 +8,7 @@
  * test can "restart" the app on the same disk.
  */
 import type { Field } from "@axe/sealed-form";
-import type { Attachment, BotSummary, Chat, ChatMessage, FormSubmitted, Member, NewBot, NodeSummary, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
+import type { Attachment, BotSummary, Chat, ChatMessage, FormState, FormSubmitted, Member, NewBot, NodeSummary, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
 import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
@@ -91,7 +91,7 @@ export class MockApi implements AxeApi {
   /** The next submitted sign-in fails the node's login check. */
   probeFails = false;
   /** Open forms by id: what the node signed, for opening the reply. */
-  forms = new Map<string, { runtime: string; expires: string; expiresAt: number }>();
+  forms = new Map<string, { runtime: string; expires: string; expiresAt: number; card?: { chat: number; message: number }; state?: string }>();
   /** Every sealed reply the node opened: its form, runtime and values. */
   submitted: { form: string; runtime: string; values: Record<string, unknown> }[] = [];
   /** Every sealed reply as it crossed (to check no secret went in clear). */
@@ -193,7 +193,7 @@ export class MockApi implements AxeApi {
   }
 
   /** A message from `sender`, delivered as a live event. */
-  say(chat: number, sender: string, text: string, opts: { buttons?: [string, string][]; refs?: string[]; attachments?: Attachment[]; kind?: string } = {}) {
+  say(chat: number, sender: string, text: string, opts: { buttons?: [string, string][]; refs?: string[]; attachments?: Attachment[]; kind?: string; flags?: Record<string, unknown> } = {}) {
     const m: ChatMessage = {
       id: ++this.next,
       chat_id: chat,
@@ -206,7 +206,7 @@ export class MockApi implements AxeApi {
       edit_of: null,
       cause: null,
       hops: 0,
-      flags: opts.buttons ? { buttons: opts.buttons } : {},
+      flags: { ...(opts.buttons ? { buttons: opts.buttons } : {}), ...opts.flags },
       at: new Date(T0 + this.next * 1000).toISOString(),
       client: "test",
     };
@@ -220,6 +220,35 @@ export class MockApi implements AxeApi {
     }
     this.emit({ type: "message", chat_id: chat, message: m, ...tag });
     return m;
+  }
+
+  /**
+   * `axe form ask --channel chat` from `sender`: the node signs a form and
+   * the chat gets one message with its card (`flags.form`). `expiresIn`
+   * (ms, default 15 min) may be negative; `forge` breaks the signature.
+   */
+  async askForm(chat: number, sender: string, fields: Field[], o: { purpose?: string; expiresIn?: number; forge?: boolean; state?: string } = {}) {
+    const node = await this.mockNode();
+    const form = (this.formSeq++).toString(16).padStart(32, "0");
+    const expiresAt = Date.now() + (o.expiresIn ?? 15 * 60_000);
+    const expires = new Date(expiresAt).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const purpose = o.purpose ?? "Deploy token";
+    const link = await node.link(form, fields, { expiresAt, forge: o.forge, purpose, target: { kind: "task", task: 7 } });
+    const state = o.state ?? "open";
+    const m = this.say(chat, sender, `Sealed form: ${purpose} (${fields.length} field${fields.length === 1 ? "" : "s"}; open it in axe Desktop)`, {
+      flags: { form: { id: form, link, purpose, expires, state } },
+    });
+    this.forms.set(form, { runtime: "", expires, expiresAt, card: { chat, message: m.id }, state });
+    return { form, link, message: m };
+  }
+  /** The server moves a chat form to `state` (delivered, expired): its card follows, live. */
+  setFormState(form: string, state: string) {
+    const f = this.forms.get(form);
+    if (!f?.card) return;
+    f.state = state;
+    const m = this.messages.get(f.card.chat)!.find((x) => x.id === f.card!.message)!;
+    (m.flags as { form: { state: string } }).form.state = state;
+    this.emit({ type: "message_updated", chat_id: f.card.chat, message: structuredClone(m) });
   }
 
   // ---- AxeApi -------------------------------------------------------------
@@ -375,11 +404,24 @@ export class MockApi implements AxeApi {
       if (!f) return { ok: false, status: 404, error: `no form ${form}` };
       if (Date.now() > f.expiresAt) return { ok: false, status: 409, error: `form ${form} expired` };
       if (!opened) return { ok: false, status: 409, error: "the node could not open the sealed reply" };
-      this.forms.delete(form);
       this.submitted.push({ form, runtime: f.runtime, values: opened });
+      if (f.card) {
+        if (f.state !== "open") return { ok: false, status: 409, error: f.state === "delivered" ? "this form was already used" : "this form expired" };
+        this.setFormState(form, "delivered");
+        return { ok: true, value: { state: "delivered", error: null } };
+      }
+      this.forms.delete(form);
       this.settleLogin(f.runtime, !this.probeFails);
       this.probeFails = false;
       return { ok: true, value: { state: "submitted", error: null } };
+    });
+  }
+  getForm(form: string) {
+    return this.reply("getForm", [form], (): Result<FormState> => {
+      const f = this.forms.get(form);
+      if (!f) return { ok: true, value: null };
+      const state = f.state ?? (Date.now() > f.expiresAt ? "expired" : "open");
+      return { ok: true, value: { state, error: null } };
     });
   }
   /** The node's login check of `name` passed (or failed): what the next read shows. */

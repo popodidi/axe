@@ -169,7 +169,8 @@ On top of the route table (`security_denial` in
 - ask for a [sealed form](../concepts/sealed-forms.md) for anything but its
   own bot's or task's secrets (a task run: its own task, or its task owner
   bot's) or the owner's reply key: never another bot's, a git credential
-  or a runtime login; and a bot's form goes from its own bot (`--bot`).
+  or a runtime login; and a bot's form goes from its own bot (`--bot` with
+  `--channel tg`; a `--channel chat` card goes from the caller itself).
 
 Each refusal is a 403 `{"error", "missing_perm": "iam.admin"}` and an
 `iam_events` row of kind `deny` (no owner alert).
@@ -301,7 +302,10 @@ task's owner bot) answers 403 with the `axe chat send <name>` hint and an
 ([Asking another bot](../guides/axe-chat.md#asking-another-bot)). `POST /api/chats/<id>/messages`
 requires `client`, the sending interface (`headless_cli`, `telegram`,
 `axe_desktop_app`, ...): missing or empty, it answers 400
-([Client](../guides/axe-chat.md#client)). `GET /api/refs?ids=`
+([Client](../guides/axe-chat.md#client)). `POST /api/forms` takes
+`channel`: `chat` (with `chat`, a chat id the caller is a member of, else
+403) posts the form's card there as `flags.form`; `tg` (with `bot`) sends
+the Telegram prompt ([Forms in chat](../concepts/sealed-forms.md#forms-in-chat)). `GET /api/refs?ids=`
 resolves typed refs in one batch
 ([Refs](../guides/axe-chat.md#refs)).
 

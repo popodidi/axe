@@ -86,7 +86,11 @@ test("a manual axe on PATH: the checkbox starts off and Settings keeps it", asyn
   await page.getByRole("button", { name: /^Profile:/ }).click({ timeout: 30_000 });
   await page.getByRole("menuitem", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
+  const rail = dialog.getByRole("navigation", { name: "Settings sections" });
+  await rail.getByRole("button", { name: "CLI" }).click();
   await expect(dialog.getByTestId("cli")).toHaveText(`Your own axe (${manual})`);
+  // Copy Shell Env is a profile tool.
+  await rail.getByRole("button", { name: "Connection" }).click();
   await dialog.getByRole("button", { name: "Copy Shell Env" }).click();
   await expect(dialog.getByRole("status")).toHaveText("Copied AXE_SERVER, AXE_CONFIG: paste it in a terminal to point axe at this profile");
   const clip = await app.evaluate(({ clipboard }) => clipboard.readText());

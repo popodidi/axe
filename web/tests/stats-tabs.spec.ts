@@ -26,7 +26,7 @@ test("Stats has Delivery, Cost, Attention and Node tabs, each with its own URL",
   const nav = page.getByRole("navigation", { name: "Views" });
   // Cost, Attention and Node are no longer views of their own.
   await expect(nav.getByRole("button")).toHaveText(
-    ["Bots", "Tasks", "Routines", "Services", "Goals", "Store", "Stats", "Access", "Settings"].map((v) => new RegExp(`^${v}`)),
+    ["Bots", "Tasks", "Nodes", "Routines", "Services", "Goals", "Store", "Stats", "Access", "Settings"].map((v) => new RegExp(`^${v}`)),
   );
   await openView(page, "Stats");
   await expect(page).toHaveURL(/\/stats\?/);
@@ -107,7 +107,8 @@ test("old Cost, Attention and Node links and shortcuts open their Stats tab", as
   await expect(statsTab(page, "Delivery")).toHaveAttribute("aria-selected", "true");
 });
 
-test("a blocked runtime's Open Node opens the Node tab", async ({ page }) => {
+// The Nodes view (task 3644) is where a node is connected and inspected.
+test("a blocked runtime's Open Nodes opens the Nodes view", async ({ page }) => {
   await mock(page);
   await page.route(/^http:\/\/axe\.test\/api\/(setup|routines)(\?.*)?$/, (route) =>
     route.fulfill({
@@ -123,9 +124,9 @@ test("a blocked runtime's Open Node opens the Node tab", async ({ page }) => {
     }),
   );
   await page.goto(`/routines?${server}`);
-  await page.getByRole("button", { name: "Open Node" }).click();
-  await expect.poll(() => path(page)).toBe("/stats/node");
-  await expect(heading(page, "Node")).toBeVisible();
+  await page.getByRole("button", { name: "Open Nodes" }).click();
+  await expect.poll(() => path(page)).toBe("/nodes");
+  await expect(heading(page, "Nodes")).toBeVisible();
 });
 
 for (const width of [390, 320])
@@ -153,7 +154,7 @@ for (const width of [390, 320])
     await menu.click();
     await expect(menu).toHaveAttribute("aria-expanded", "true");
     await expect(nav).toBeVisible();
-    await expect(nav.getByRole("button")).toHaveCount(9);
+    await expect(nav.getByRole("button")).toHaveCount(10);
     await expect(nav.getByRole("button", { name: "Stats", exact: true })).toHaveAttribute("aria-current", "page");
     for (const b of await nav.getByRole("button").all()) await expect(b).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: info.outputPath(`phone-open-${width}.png`) });

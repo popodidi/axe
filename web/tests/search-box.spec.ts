@@ -68,9 +68,14 @@ test("an older search's late reply does not replace the newer one's", async ({ p
   await expect(rows(page)).toHaveCount(list.length);
   const box = page.getByLabel("Search tasks");
   await box.click();
+  // The first search must be in flight before the second replaces it: the
+  // URL changes before the read starts, and a read aborted before it starts
+  // never fails on the network.
+  const first = page.waitForRequest((r) => new URL(r.url()).searchParams.get("q") === "zebra");
   await page.keyboard.type("zebra");
   await box.press("Enter");
   await expect(page).toHaveURL(/q=zebra/);
+  await first;
   await page.keyboard.type("-other");
   await box.press("Enter");
   await expect(rows(page)).toHaveCount(1);

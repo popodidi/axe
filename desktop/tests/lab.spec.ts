@@ -331,19 +331,21 @@ for (const scheme of ["dark", "light"] as const) {
     await page.getByRole("button", { name: /^Profile: / }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Local Node" }).click();
     const node = settings.getByTestId("local-node");
-    await node.scrollIntoViewIfNeeded();
     await expect(node.getByRole("note")).toContainText("macbook-pro already existed on this server");
     await shot("3-enrolled-node");
 
     // 4. Turning it off asks first.
     await node.getByRole("switch", { name: "Also run a local node on this Mac" }).click();
-    await settings.getByRole("button", { name: "Save" }).click();
+    await settings.getByRole("button", { name: "Save & Reconnect" }).click();
     const ask = page.getByRole("alertdialog", { name: "Stop local node macbook-pro-2?" });
     await expect(ask.getByRole("button", { name: "Drain & stop" })).toBeVisible();
     await shot("4-toggle-off");
     await ask.getByRole("button", { name: "Cancel" }).click();
+    // The switch is still edited: closing asks to discard it.
     await page.keyboard.press("Escape");
+    await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard" }).click();
     await expect(settings).toHaveCount(0);
 
     // 5. A pairing link from Axe Cloud.
@@ -537,6 +539,161 @@ test.describe("reduced motion: the working glyph", () => {
     expect(o[0]).toBeGreaterThan(o[7]);
   });
 });
+
+test("thread: the root scrolls away with the replies; one N-replies row sits between", async ({ page }) => {
+  await openThread(page);
+  await page.evaluate(() => {
+    type Api = { chats: { id: number; kind: string }[]; say(chat: number, sender: string, text: string): void };
+    const api = (window as unknown as { lab: { api: Api } }).lab.api;
+    const t = api.chats.find((c) => c.kind === "thread")!;
+    for (let i = 1; i <= 14; i++) api.say(t.id, "bot:cos", `Reply ${i}: ${"a longer line of text to fill the pane. ".repeat(3)}`);
+  });
+  const log = page.getByRole("log", { name: "Thread messages" });
+  const sep = log.getByRole("separator", { name: "14 replies" });
+  await expect(sep).toBeVisible();
+  const root = log.locator("article").first();
+  await expect(root).toContainText("Hello, I am");
+  // A normal message: styled like a reply (no accent border, tint or sticky).
+  const look = (el: Element) => {
+    const s = getComputedStyle(el);
+    return [s.borderLeftWidth, s.backgroundColor, s.position, s.paddingLeft];
+  };
+  expect(await root.evaluate(look)).toEqual(await log.locator("article").nth(1).evaluate(look));
+  expect(await root.evaluate((el) => getComputedStyle(el).position)).not.toBe("sticky");
+  // The separator's rule is a hairline right of the label.
+  const rule = await sep.evaluate((el) => {
+    const s = getComputedStyle(el, "::after");
+    return { top: s.borderTopWidth, grow: s.flexGrow };
+  });
+  expect(rule).toEqual({ top: "1px", grow: "1" });
+  // At the end (where a thread opens) the root has scrolled out of view.
+  const area = (await log.boundingBox())!;
+  await expect.poll(async () => (await root.boundingBox())!.y + (await root.boundingBox())!.height).toBeLessThan(area.y);
+  // Scrolled to the top it is back, first, with the separator below it.
+  await log.evaluate((el) => (el.scrollTop = 0));
+  await expect.poll(async () => (await root.boundingBox())!.y).toBeGreaterThanOrEqual(area.y - 1);
+  expect((await sep.boundingBox())!.y).toBeGreaterThan((await root.boundingBox())!.y);
+});
+
+/**
+ * Sealed form cards in chat, in Dark and Light (`?state=forms`): open with
+ * a secret, a file and a multi-line text field; more than 5 fields behind
+ * Fill form; delivered and expired as one row; a forged link refused; the
+ * send in flight (submitting); and the read-only card in two bots' chat.
+ * Each card fits its bubble; the screenshots are the visual check.
+ */
+for (const scheme of ["dark", "light"] as const) {
+  test(`sealed form cards in chat, every state (${scheme})`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/?state=forms");
+    const card = (purpose: string) => page.locator(`[aria-label="Sealed form: ${purpose}"]`);
+    const shot = async (name: string, purpose: string) => {
+      const c = card(purpose);
+      await c.scrollIntoViewIfNeeded();
+      const b = (await c.boundingBox())!;
+      const bubble = (await c.locator("xpath=ancestor::article").boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(bubble.x + bubble.width + 1);
+      await page.mouse.move(0, 0);
+      await c.screenshot({ path: info.outputPath(`${scheme}-${name}.png`) });
+    };
+    await expect(card("Apple signing certificate")).toHaveAttribute("data-state", "open");
+    await expect(card("App Store Connect API")).toHaveAttribute("data-state", "open");
+    await expect(card("Staging DB password")).toHaveAttribute("data-state", "delivered");
+    await expect(card("Deploy token")).toHaveAttribute("data-state", "expired");
+    await expect(card("Forged form")).toHaveAttribute("data-state", "invalid");
+    await expect(card("App Store Connect API").getByRole("button", { name: "Fill form" })).toBeVisible();
+    await shot("1-open", "Apple signing certificate");
+    await shot("2-collapsed", "App Store Connect API");
+    await shot("3-delivered", "Staging DB password");
+    await shot("4-expired", "Deploy token");
+    await shot("5-invalid", "Forged form");
+    // Filled in, then sent: held while the send is in flight.
+    const open = card("Apple signing certificate");
+    await open.getByLabel("API token").fill("dummy-token-1234");
+    await open.locator('input[type="file"]').setInputFiles({ name: "signing.p12", mimeType: "application/x-pkcs12", buffer: Buffer.alloc(1500, 1) });
+    await open.getByLabel("Note").fill("Team: Example Inc.\nExpires 2027-12");
+    await shot("6-filled", "Apple signing certificate");
+    await page.evaluate(() => (window as unknown as { lab: { api: { holding: Set<string> } } }).lab.api.holding.add("submitForm"));
+    await open.getByRole("button", { name: "Seal and send" }).click();
+    await expect(open).toHaveAttribute("data-state", "submitting");
+    await shot("7-submitting", "Apple signing certificate");
+    await page.evaluate(() => (window as unknown as { lab: { api: { release(): void } } }).lab.api.release());
+    await expect(open).toHaveAttribute("data-state", "delivered");
+    await shot("8-delivered-after-send", "Apple signing certificate");
+    // Two bots' chat: the owner reads it; the card has no inputs.
+    await page.getByRole("button", { name: /^Switch chat/ }).click();
+    await page.getByRole("option", { name: /cos ↔ ops/ }).click();
+    await expect(card("Token for ops")).toHaveAttribute("data-state", "open");
+    await expect(card("Token for ops").locator("input, textarea, select")).toHaveCount(0);
+    await shot("9-read-only", "Token for ops");
+  });
+}
+
+/**
+ * The Settings sheet (option A, store doc
+ * harvis/docs/decisions/axe-desktop-settings-design.md) in a real browser,
+ * Dark and Light, wide and at the window's minimum size: every section of
+ * both scopes, an idle profile and the Save bar. The sheet fits the window
+ * (no page overflow), its header and footer stay in view while the pane
+ * scrolls. Screenshots in test-results/.
+ */
+for (const scheme of ["dark", "light"] as const) {
+  for (const [size, viewport] of [
+    ["wide", { width: 1440, height: 900 }],
+    ["narrow", { width: 560, height: 480 }],
+  ] as const) {
+    test(`settings sheet: sections, idle profile and Save bar (${scheme}, ${size})`, async ({ page }, info) => {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto("/?state=multinode");
+      await page.evaluate(async () => {
+        const api = (window as unknown as { lab: { api: { switchProfile(id: string): Promise<unknown>; setProfiles(p: unknown): void; profiles: { activation: object } } } }).lab.api;
+        await api.switchProfile("axe-cloud");
+        api.setProfiles({ activation: { ...api.profiles.activation, node: "running", runs: 2 } });
+      });
+      await page.getByRole("button", { name: /^Profile: / }).click();
+      await page.getByRole("menuitem", { name: "Settings" }).click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      const rail = settings.getByRole("navigation", { name: "Settings sections" });
+      const shot = async (name: string, file = name) => {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        const box = (await settings.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.y).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+        expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+        // The pane's title and footer never scroll away.
+        for (const part of [settings.getByRole("heading", { level: 2, name }), settings.locator("footer").last()]) {
+          const b = (await part.boundingBox())!;
+          expect(b.y).toBeGreaterThanOrEqual(box.y);
+          expect(b.y + b.height).toBeLessThanOrEqual(box.y + box.height + 1);
+        }
+        await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running"));
+        await page.screenshot({ path: info.outputPath(`${scheme}-${size}-settings-${file.toLowerCase().replace(/ /g, "-")}.png`) });
+      };
+      for (const name of ["Connection", "Local Node", "General", "CLI", "Updates"]) {
+        await rail.getByRole("button", { name }).click();
+        await expect(rail.getByRole("button", { name })).toHaveAttribute("aria-current", "page");
+        await shot(name);
+      }
+      // An idle profile, inspected without switching.
+      await rail.getByRole("button", { name: "Connection" }).click();
+      await rail.getByRole("combobox", { name: "Profile" }).click();
+      await page.getByRole("option", { name: "This Mac" }).click();
+      await expect(settings.getByTestId("settings-scope")).toHaveText("Profile · This Mac (idle)");
+      await expect(settings.getByRole("button", { name: "Open Portal ↗" })).toBeDisabled();
+      await page.mouse.move(0, 0);
+      await shot("Connection", "idle profile");
+      // An edit: the Save bar.
+      await settings.getByLabel("Profile name").fill("Studio Mac");
+      await expect(settings.getByRole("button", { name: "Save" })).toBeVisible();
+      await shot("Connection", "save bar");
+      await settings.getByRole("button", { name: "Discard" }).click();
+      await page.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+    });
+  }
+}
 
 /**
  * Voice input in Dark and Light (task 3671): idle (microphone and its

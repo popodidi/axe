@@ -29,6 +29,7 @@ const api: AxeApi = {
   installRuntime: (target) => ipcRenderer.invoke(CH.installRuntime, target),
   loginRuntime: (name, how) => ipcRenderer.invoke(CH.loginRuntime, name, how),
   submitForm: (form, sealed) => ipcRenderer.invoke(CH.submitForm, form, sealed),
+  getForm: (form) => ipcRenderer.invoke(CH.getForm, form),
   listMessages: (chatId, q) => ipcRenderer.invoke(CH.listMessages, chatId, q),
   sendMessage: (m) => ipcRenderer.invoke(CH.sendMessage, m),
   editMessage: (chatId, msgId, body) => ipcRenderer.invoke(CH.editMessage, chatId, msgId, body),

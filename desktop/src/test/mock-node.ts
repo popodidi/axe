@@ -36,7 +36,7 @@ export class MockNode {
   }
 
   /** A form link (`<page>#f=<spec>.<sig>`) for `fields`; `forge` breaks the signature. */
-  async link(form: string, fields: Field[], o: { expiresAt: number; purpose?: string; forge?: boolean }): Promise<string> {
+  async link(form: string, fields: Field[], o: { expiresAt: number; purpose?: string; forge?: boolean; target?: Record<string, unknown> }): Promise<string> {
     const spec: Spec = {
       v: 1,
       form,
@@ -45,6 +45,7 @@ export class MockNode {
       expires: new Date(o.expiresAt).toISOString().replace(/\.\d{3}Z$/, "Z"),
       purpose: o.purpose ?? "Log in a runtime",
       from: "portal",
+      ...(o.target ? { target: o.target } : {}),
       fields,
     };
     const bytes = enc.encode(JSON.stringify(spec));

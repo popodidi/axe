@@ -71,7 +71,8 @@ reported as not run by Desktop.
 
 With no profile saved, the window opens on the First-Run picker (This Mac,
 or Remote Server with an optional local node). The pill at the top right
-switches profiles and opens Settings (Server, Local Node, App & Client).
+switches profiles and opens Settings (Profile: Connection, Local Node; Axe
+Desktop: General, CLI, Updates).
 
 Development and the Electron check: with `AXE_SERVER` set, Desktop talks to
 that server alone (a profile kept in memory, never saved), with a key from
@@ -204,4 +205,6 @@ administrator script under `/bin/sh`). `test:electron` runs the app against a re
 `axe mono`: from the environment (`app.spec.ts`), and through the First-Run
 picker over HTTPS with a test CA trusted only in its scratch HOME
 (`profiles.spec.ts`, which also checks no key reaches the renderer or the
-IPC trace). `npm run dev` starts the app: saved profiles, or `AXE_SERVER`.
+IPC trace), and a bot's sealed form card filled in, sealed in the app and
+delivered to the task's secrets folder with no plaintext anywhere else
+(`forms.spec.ts`). `npm run dev` starts the app: saved profiles, or `AXE_SERVER`.
