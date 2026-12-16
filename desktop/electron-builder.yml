@@ -51,11 +51,17 @@ mac:
     - target: zip
       arch: arm64
   hardenedRuntime: true
+  # electron-builder's default entitlements plus the microphone (voice
+  # input); the helpers inherit them.
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
   minimumSystemVersion: "13.0"
   extendInfo:
     # Shown when macOS asks to allow Local Network access (macOS 15+): a
     # server on the LAN (http://<host>.lan, 192.168.x.x) needs it.
     NSLocalNetworkUsageDescription: Axe Desktop connects to axe servers on your local network.
+    # Shown when macOS asks to allow the microphone (voice input).
+    NSMicrophoneUsageDescription: Axe Desktop records your voice input and turns it into text on this Mac.
   # The .zip; the .dmg names itself below.
   artifactName: Axe-Desktop-${version}-${arch}-mac.${ext}
 dmg:

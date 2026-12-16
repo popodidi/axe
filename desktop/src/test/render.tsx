@@ -8,7 +8,7 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "../renderer/app";
 import { createHud } from "../renderer/hud-store";
-import { fakeRecorder, type MockApi } from "./mock-api";
+import { FakeMic, type MockApi } from "./mock-api";
 
 // jsdom has no canvas: the dot grid draws nothing there.
 HTMLCanvasElement.prototype.getContext = (() => null) as typeof HTMLCanvasElement.prototype.getContext;
@@ -16,14 +16,14 @@ HTMLCanvasElement.prototype.getContext = (() => null) as typeof HTMLCanvasElemen
 export const SEED = 20261215;
 export const COMMAND = "npm -w axe-desktop test";
 
-export function mountApp(api: MockApi) {
+export function mountApp(api: MockApi, mic: FakeMic = new FakeMic()) {
   cleanup();
   document.body.innerHTML = "";
   const hud = createHud();
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   const user = userEvent.setup({ delay: null });
-  const view = render(<App api={api} hud={hud} qc={qc} recorder={fakeRecorder} />);
-  return { user, hud, qc, ...view };
+  const view = render(<App api={api} hud={hud} qc={qc} recorder={mic} />);
+  return { user, hud, qc, mic, ...view };
 }
 
 export async function settle() {

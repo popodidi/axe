@@ -537,3 +537,72 @@ test.describe("reduced motion: the working glyph", () => {
     expect(o[0]).toBeGreaterThan(o[7]);
   });
 });
+
+/**
+ * Voice input in Dark and Light (task 3671): idle (microphone and its
+ * options), the options menu, recording (red dot, the field's red edge, a
+ * moving meter, the time, Cancel and Done), transcribing, and the
+ * transcript in the field, unsent until Enter. The screenshots are the
+ * visual check (`test-results/`).
+ */
+type VoiceLab = { lab: { api: { calls: { method: string }[]; transcript: string; holding: Set<string>; release(): void } } };
+for (const scheme of ["dark", "light"] as const) {
+  test(`voice input: recording state, review before send (${scheme})`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/");
+    const card = page.locator('[data-testid="hud-card"]');
+    const shot = (name: string) => card.screenshot({ path: info.outputPath(`${scheme}-voice-${name}.png`) });
+    const calls = (m: string) => page.evaluate((m) => (window as unknown as VoiceLab).lab.api.calls.filter((c) => c.method === m).length, m);
+    const composer = page.getByLabel("Message", { exact: true });
+    await composer.fill("Quick note:");
+    await expect(page.getByRole("button", { name: "Start voice input" })).toBeVisible();
+    await shot("1-idle");
+
+    await page.getByRole("button", { name: "Voice input options" }).click();
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitemradio", { name: "System default" })).toHaveAttribute("aria-checked", "true");
+    const m = (await menu.boundingBox())!;
+    expect(m.y).toBeGreaterThanOrEqual(0);
+    expect(m.x + m.width).toBeLessThanOrEqual((page.viewportSize()?.width ?? 0) + 1);
+    await shot("2-options");
+    await menu.getByRole("menuitemradio", { name: "English" }).click();
+    await expect(menu).toHaveCount(0);
+
+    await page.evaluate(() => {
+      const api = (window as unknown as VoiceLab).lab.api;
+      api.transcript = "please ship the voice input fix today";
+      api.holding.add("transcribe");
+    });
+    await page.getByRole("button", { name: "Start voice input" }).click();
+    const strip = page.getByTestId("voice-strip");
+    await expect(strip).toHaveAttribute("data-voice", "recording");
+    await expect(composer).toBeHidden();
+    // Unmistakable: the red dot and the field's red edge, a meter that moves.
+    const danger = await page.evaluate(() => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--status-danger)";
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    });
+    expect(await strip.locator("[data-live]").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(danger);
+    await expect.poll(() => strip.evaluate((e) => getComputedStyle(e.parentElement!).borderTopColor)).toBe(danger);
+    const bars = () => page.getByTestId("voice-meter").evaluate((e) => [...e.children].map((b) => getComputedStyle(b).transform).join("|"));
+    const first = await bars();
+    await expect.poll(bars).not.toBe(first);
+    await expect(strip.getByRole("status")).toHaveAttribute("aria-label", /^Recording 0:0[1-9]$/, { timeout: 4000 });
+    await shot("3-recording");
+
+    await strip.getByRole("button", { name: "Stop and transcribe" }).click();
+    await expect(strip).toHaveAttribute("data-voice", "transcribing");
+    await shot("4-transcribing");
+    await page.evaluate(() => (window as unknown as VoiceLab).lab.api.release());
+    await expect(composer).toHaveValue("Quick note: please ship the voice input fix today");
+    await expect(composer).toBeFocused();
+    expect(await calls("sendMessage")).toBe(0);
+    await shot("5-transcribed");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => calls("sendMessage")).toBe(1);
+  });
+}

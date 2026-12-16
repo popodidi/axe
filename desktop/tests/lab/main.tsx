@@ -44,6 +44,8 @@ if (state === "multinode") {
     activation: { ...api.profiles.activation, node: "running" },
   });
 }
+// A voice-like level, so the recording meter moves as it does on a Mac.
+setInterval(() => (fakeRecorder.level = 0.15 + 0.7 * Math.abs(Math.sin(Date.now() / 170)) * (0.5 + Math.random() / 2)), 50);
 const hud = createHud();
-Object.assign(window, { lab: { api, hud } });
+Object.assign(window, { lab: { api, hud, mic: fakeRecorder } });
 createRoot(document.getElementById("root")!).render(<App api={api} hud={hud} recorder={fakeRecorder} />);

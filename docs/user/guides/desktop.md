@@ -229,6 +229,39 @@ node pauses and a banner says **Update Axe Desktop required (426)**; its
 **Update Axe Desktop** button checks, downloads or installs the Desktop
 update, and the menu bar shows `Local node paused: <host> needs protocol N`.
 
+## 5c. Voice input
+
+The microphone button in the chat composer (or holding **⌥Space** in the
+field) dictates a message. Nothing is sent by voice input itself: you review
+the text and send it like typed text
+(`desktop/src/renderer/components/composer.tsx`, `voice.tsx`).
+
+1. Click the microphone. The first time, macOS asks to allow the
+   microphone for Axe Desktop.
+2. While it records, the field is replaced by a strip: a red dot and red
+   edge, a live level meter, the elapsed time, **✕** (cancel) and **✓**
+   (stop and transcribe). **Esc** cancels too; releasing **⌥Space** stops.
+3. **✓** transcribes the recording on this Mac and puts the text in the
+   field after anything you already typed. Edit it, then press **Enter** to
+   send.
+
+**What you should see:**
+- **Cancel** or **Esc** drops the recording: no text, no message.
+- A recording under one second shows **Too short to transcribe** and one
+  with no sound shows **No sound from the microphone**; neither is
+  transcribed. A recording with no speech adds nothing.
+- The chevron beside the microphone opens **Voice input options**: the
+  **Microphone** (System default or a connected input) and the
+  **Language** (Detect automatically, English, 中文, 粵語, 日本語, 한국어).
+  The choice is remembered. An unplugged microphone falls back to the
+  system default, with a note.
+
+Transcription runs the bundled `axe transcribe` (SenseVoice-Small, the
+engine a node uses for voice messages; `desktop/src/main/voice/transcriber.ts`).
+The first use downloads the engine and model (about 180 MB) into
+`~/.cache/axe/stt`, so it takes longer once. The audio never leaves the Mac,
+and only the text you send is posted.
+
 ## 6. Update channel and Check for Updates
 
 Update settings live in `~/Library/Application Support/Axe Desktop/settings.json`

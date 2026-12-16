@@ -20,19 +20,19 @@ import { UpdateBanner, useUpdates } from "./components/update-banner";
 import banners from "./components/activation-banner.module.css";
 import { createHud, HudContext, type HudStore } from "./hud-store";
 import { useProfileReset, useProfiles, useTheme } from "./profiles";
-import { RecorderContext, startMicrophone, type StartRecording } from "./recorder";
+import { microphone, RecorderContext, type Recorder } from "./recorder";
 
 export function Providers({
   api,
   hud,
   qc,
-  recorder = startMicrophone,
+  recorder = microphone,
   children,
 }: {
   api: AxeApi;
   hud?: HudStore;
   qc?: QueryClient;
-  recorder?: StartRecording;
+  recorder?: Recorder;
   children: React.ReactNode;
 }) {
   const [store] = useState(() => hud ?? createHud());
@@ -97,7 +97,7 @@ function Shell() {
   );
 }
 
-export function App(props: { api: AxeApi; hud?: HudStore; qc?: QueryClient; recorder?: StartRecording }) {
+export function App(props: { api: AxeApi; hud?: HudStore; qc?: QueryClient; recorder?: Recorder }) {
   return (
     <Providers {...props}>
       <DotCanvas />

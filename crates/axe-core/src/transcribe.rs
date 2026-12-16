@@ -574,7 +574,13 @@ pub struct SenseVoice {
     pub cache: PathBuf,
     pub threads: usize,
     pub timeout: Duration,
+    /// The spoken language, one of [`LANGUAGES`]; `None` detects it.
+    pub language: Option<&'static str>,
 }
+
+/// The languages SenseVoice-Small takes (`--sense-voice-language`); without
+/// one it detects the language itself.
+pub const LANGUAGES: [&str; 5] = ["zh", "en", "ja", "ko", "yue"];
 
 impl SenseVoice {
     pub fn new(cache: PathBuf) -> SenseVoice {
@@ -583,6 +589,7 @@ impl SenseVoice {
             cache,
             threads,
             timeout: ENGINE_TIMEOUT,
+            language: None,
         }
     }
 
@@ -617,7 +624,14 @@ impl Engine for SenseVoice {
             .cache
             .join(format!(".voice-{}.wav", uuid::Uuid::new_v4()));
         write_wav(&wav, pcm, RATE)?;
-        let r = run_engine(&bin, &model, &wav, self.threads, self.timeout);
+        let r = run_engine(
+            &bin,
+            &model,
+            &wav,
+            self.threads,
+            self.timeout,
+            self.language,
+        );
         let _ = std::fs::remove_file(&wav);
         r
     }
@@ -630,6 +644,7 @@ fn run_engine(
     wav: &Path,
     threads: usize,
     timeout: Duration,
+    language: Option<&str>,
 ) -> Result<Heard> {
     let lib = bin
         .parent()
@@ -644,6 +659,7 @@ fn run_engine(
         .arg(format!("--tokens={}", model.join("tokens.txt").display()))
         .arg("--sense-voice-use-itn=1")
         .arg(format!("--num-threads={threads}"))
+        .args(language.map(|l| format!("--sense-voice-language={l}")))
         .arg(wav)
         .env("LD_LIBRARY_PATH", &lib)
         .env("DYLD_LIBRARY_PATH", &lib)
@@ -1066,6 +1082,46 @@ mod tests {
             std::fs::read_dir(&cache).unwrap().next().is_none(),
             "no leftovers"
         );
+    }
+
+    /// A stand-in `sherpa-onnx-offline` that records its arguments and
+    /// prints one result line.
+    #[cfg(unix)]
+    fn stub_engine(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = dir.join("bin").join("sherpa-onnx-offline");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        let args = dir.join("args");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\necho '{{\"lang\": \"<|en|>\", \"text\": \"hello\"}}'\n",
+                args.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chosen_language_reaches_the_engine_and_auto_passes_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = stub_engine(dir.path());
+        let wav = dir.path().join("a.wav");
+        let t = Duration::from_secs(10);
+        let h = run_engine(&bin, dir.path(), &wav, 1, t, Some("yue")).unwrap();
+        assert_eq!((h.text.as_str(), h.lang.as_deref()), ("hello", Some("en")));
+        let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
+        assert!(
+            args.lines().any(|l| l == "--sense-voice-language=yue"),
+            "{args}"
+        );
+        run_engine(&bin, dir.path(), &wav, 1, t, None).unwrap();
+        let args = std::fs::read_to_string(dir.path().join("args")).unwrap();
+        assert!(!args.contains("--sense-voice-language"), "{args}");
+        assert!(LANGUAGES.contains(&"yue") && LANGUAGES.contains(&"en"));
     }
 
     #[test]

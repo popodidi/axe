@@ -16,6 +16,8 @@ import { blobUrl } from "../shared/ipc";
 import type { Activation, AppSettings, NewProfile, NodeEnrollment, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "../shared/profiles";
 import { CAP } from "../shared/protocol";
 import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
+import type { Transcribed, VoiceAudio } from "../shared/voice";
+import type { Microphone, Recorder, Recording } from "../renderer/recorder";
 import { MockNode } from "./mock-node";
 
 const T0 = Date.parse("2026-12-15T09:00:00Z");
@@ -108,6 +110,8 @@ export class MockApi implements AxeApi {
   hostName = "macbook-pro";
   /** Nodes removed on the server through Desktop. */
   removedNodes: string[] = [];
+  /** What the next voice transcription hears ("" : no speech). */
+  transcript = "Hello from voice input";
   private pairingCbs = new Set<(p: PairingRequest) => void>();
   private updateCbs = new Set<(s: UpdateState) => void>();
   private profileCbs = new Set<(s: ProfilesState) => void>();
@@ -473,6 +477,9 @@ export class MockApi implements AxeApi {
   private draftKey(chat: number) {
     return `${this.profiles.activation.activeId ?? "none"}\u0000${this.state.principal}\u0000${chat}`;
   }
+  transcribe(a: VoiceAudio) {
+    return this.reply<Transcribed>("transcribe", [a.mime, a.bytes.byteLength, a.language], () => ({ ok: true, value: { text: this.transcript, lang: "en", audioSecs: 2 } }));
+  }
   async getDraft(chatId: number) {
     return this.disk.get(this.draftKey(chatId)) ?? "";
   }
@@ -787,8 +794,50 @@ function localView(id: string, name: string, node = true): ProfileView {
   };
 }
 
-/** A microphone that records nothing, instantly. */
-export const fakeRecorder = async () => ({
-  stop: async () => ({ bytes: new Uint8Array([1, 2, 3]), mime: "audio/webm;codecs=opus" }),
-  cancel: () => {},
-});
+/** A microphone that "hears" a fixed level, with a list of inputs to pick
+ * from; it records every start and how each recording ended. */
+export class FakeMic implements Recorder {
+  level = 0.5;
+  mics: Microphone[] = [
+    { id: "mic-builtin", label: "MacBook Pro Microphone" },
+    { id: "mic-usb", label: "USB Audio Interface" },
+  ];
+  /** The device each start asked for. */
+  starts: (string | undefined)[] = [];
+  ended: ("stopped" | "cancelled")[] = [];
+  /** Starts fail with this (e.g. a NotAllowedError). */
+  fail: Error | null = null;
+  private cbs = new Set<() => void>();
+  async start({ deviceId }: { deviceId?: string }): Promise<Recording> {
+    this.starts.push(deviceId);
+    if (this.fail) throw this.fail;
+    const fellBack = !!deviceId && !this.mics.some((m) => m.id === deviceId);
+    let done = false;
+    return {
+      fellBack,
+      level: () => this.level,
+      stop: async () => {
+        if (!done) this.ended.push("stopped");
+        done = true;
+        return { bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3]), mime: "audio/webm;codecs=opus" };
+      },
+      cancel: () => {
+        if (!done) this.ended.push("cancelled");
+        done = true;
+      },
+    };
+  }
+  async devices() {
+    return this.mics;
+  }
+  onDevicesChange(cb: () => void) {
+    this.cbs.add(cb);
+    return () => this.cbs.delete(cb);
+  }
+  /** Plugs in or removes inputs. */
+  setMics(m: Microphone[]) {
+    this.mics = m;
+    this.cbs.forEach((f) => f());
+  }
+}
+export const fakeRecorder = new FakeMic();
