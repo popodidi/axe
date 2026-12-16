@@ -906,7 +906,7 @@ export default function Dashboard() {
               className={cx(styles.serverLine, styles.hideNarrow)}
               data-testid="server-version"
             >
-              axe <span className={styles.mono}>{build.release}</span>
+              Axe Core <span className={styles.mono}>{build.release}</span>
               {build.short && (
                 <>
                   {" ("}

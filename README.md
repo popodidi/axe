@@ -6,6 +6,9 @@ in its own session from spec to verified done, bots keep the loop going
 between tasks, and only decisions come back to you. Self-hosted: one binary,
 one SQLite file, one command to start.
 
+axe ships as **Axe Core**, the `axe` binary (server, node and CLI) for Linux
+and macOS, and **Axe Desktop**, the macOS app that bundles it.
+
 <p align="center">
   <img src="docs/assets/first-run.svg" alt="Install, axe mono, the portal's start panel, then a first doc written and a first task queued" width="760">
 </p>
@@ -36,8 +39,9 @@ HTTP clients of the server.
 
 ## Install
 
-Other platforms, a build from source, release verification, `main` builds
-and upgrades: [Install](docs/user/getting-started/install.md).
+Axe Core's GitHub releases are titled `Axe Core vX.Y.Z`, and the build of
+`main` is `Axe Core edge`. Other platforms, a build from source, release
+verification, `main` builds and upgrades: [Install](docs/user/getting-started/install.md).
 
 ## Docs
 

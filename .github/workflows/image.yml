@@ -155,7 +155,7 @@ jobs:
             assets+=("$dist/$bin" "$dist/$bin.sha256")
           done
           {
-            echo "The build of \`main\`'s head, commit $GITHUB_SHA (axe $version), moved on every \`main\` push. Not a release: \`axe upgrade --channel edge\` (or \`[upgrade] channel = \"edge\"\` in the config file) installs it; a default \`axe upgrade\` installs v* releases only."
+            echo "The build of \`main\`'s head, commit $GITHUB_SHA (Axe Core $version), moved on every \`main\` push. Not a release: \`axe upgrade --channel edge\` (or \`[upgrade] channel = \"edge\"\` in the config file) installs it; a default \`axe upgrade\` installs v* releases only."
             echo
             echo '```'
             echo "$IMAGE:sha-$GITHUB_SHA@$digest"
@@ -169,6 +169,6 @@ jobs:
           # with GITHUB_TOKEN can be refused for commits that change workflows.
           gh release delete edge --cleanup-tag --yes 2>/dev/null || true
           gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/edge" --silent 2>/dev/null || true
-          gh release create edge "${assets[@]}" --target "$GITHUB_SHA" --title edge \
+          gh release create edge "${assets[@]}" --target "$GITHUB_SHA" --title "Axe Core edge" \
             --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
           echo "edge -> $GITHUB_SHA ($IMAGE:sha-$GITHUB_SHA@$digest)" | tee -a "$GITHUB_STEP_SUMMARY"

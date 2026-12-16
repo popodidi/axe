@@ -103,7 +103,7 @@ test("the page reloads when the server comes back on another commit", async ({ p
       })
       .toBe(false);
     await expect(page).toHaveURL(/\/tasks\?server=/);
-    await expect(page.getByTestId("server-version")).toHaveText("axe 0.5.4 (0123456789ab)");
+    await expect(page.getByTestId("server-version")).toHaveText("Axe Core 0.5.4 (0123456789ab)");
   } finally {
     for (const s of streams) s.destroy();
     api.closeAllConnections();

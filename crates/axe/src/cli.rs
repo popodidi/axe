@@ -17,7 +17,7 @@ use crate::server;
 #[command(
     name = "axe",
     version = crate::version::VERSION,
-    about = "Personal agent task queue and agent node"
+    about = "Axe Core: personal agent task queue and agent node"
 )]
 pub struct Cli {
     /// Actor recorded on events (human, agent, ...)

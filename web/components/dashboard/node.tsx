@@ -185,7 +185,7 @@ const seriesMax = (series: { values: (number | null)[]; peaks?: (number | null)[
 /** The server, the node binary and the CLI on the node host (`node_metrics.rs`). */
 function versions(s: NodeSeries): [string, string | null][] {
   return [
-    ["axe server", s.server_version],
+    ["Axe Core server", s.server_version],
     ["node", s.current?.node_version ?? null],
     ["CLI", s.current?.cli_version ?? null],
   ];

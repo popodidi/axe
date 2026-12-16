@@ -208,7 +208,7 @@ jobs:
           sha256sum -c SHA256SUMS
           {
             cat "$RUNNER_TEMP/whats-new.md"
-            echo "axe $VERSION, commit $GITHUB_SHA."
+            echo "Axe Core $VERSION, commit $GITHUB_SHA."
             echo
             echo "## Image"
             echo
@@ -243,7 +243,7 @@ jobs:
         run: |
           set -euo pipefail
           pre=(); case "$TAG" in *-*) pre=(--prerelease) ;; esac
-          python3 scripts/github_release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+          python3 scripts/github_release.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" --title "Axe Core $TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" "${pre[@]}" "$DIST"/*
           echo "image: $IMAGE:$TAG@$IMAGE_DIGEST" >> "$GITHUB_STEP_SUMMARY"
       - name: Log out

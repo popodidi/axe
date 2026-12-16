@@ -12,6 +12,10 @@ one headless coding-agent session (Claude Code, Codex, or any command you
 configure) per ready task. The commands that work on tasks,
 bots and the store, `node` included, are HTTP clients of the server.
 
+The `axe` binary (server, node and CLI) is the product **Axe Core**;
+**Axe Desktop** is the macOS app that bundles it
+([Install](getting-started/install.md)).
+
 These pages explain the concepts and where each lives in the code. The code
 is the source of truth: `axe --help` lists the commands by primitive (task,
 bot, goal, ...), store and ops, `axe <command> --help` lists every flag, `axe

@@ -25,7 +25,7 @@ test("the nav footer shows the server's version and links its commit", async ({
   await mockDesk(page);
   await page.goto(base);
   const line = page.getByTestId("server-version");
-  await expect(line).toHaveText("axe 0.5.3 (dfe3a939ab12)");
+  await expect(line).toHaveText("Axe Core 0.5.3 (dfe3a939ab12)");
   const commit = line.getByRole("link", { name: "dfe3a939ab12" });
   await expect(commit).toHaveAttribute(
     "href",

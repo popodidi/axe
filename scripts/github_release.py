@@ -43,6 +43,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--repo", required=True)
     p.add_argument("--tag", required=True)
+    p.add_argument("--title", help="release title (default: the tag)")
     p.add_argument("--notes-file", required=True)
     p.add_argument("--prerelease", action="store_true")
     p.add_argument("assets", nargs="+")
@@ -56,7 +57,7 @@ def main():
 
     body = {
         "tag_name": a.tag,
-        "name": a.tag,
+        "name": a.title or a.tag,
         "body": Path(a.notes_file).read_text(),
         "draft": True,
         "prerelease": a.prerelease,
