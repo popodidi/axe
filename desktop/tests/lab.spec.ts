@@ -131,6 +131,71 @@ test("State (d): the Bot Picker sits in the HUD card and opens a chat with the c
   await expect(page.getByRole("option").filter({ hasText: "Start a chat" })).toHaveCount(2);
 });
 
+/**
+ * Onboarding before the first bot, in Dark and Light: the calm Waiting-for-
+ * node card, the harness picker once a node connects, and the three sign-in
+ * shapes (browser code, device code, masked key with its format check).
+ * Each stays inside the HUD card with no sideways scroll; the screenshots
+ * are the visual check (`test-results/`).
+ */
+for (const scheme of ["dark", "light"] as const) {
+  test(`onboarding: waiting for a node, then Step 1 sign-in shapes (${scheme})`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/?state=setup");
+    const card = page.locator('[data-testid="hud-card"]');
+    const ob = card.locator('[data-testid="onboarding"]');
+    const shot = async (name: string) => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const c = (await card.boundingBox())!;
+      const o = (await ob.boundingBox())!;
+      expect(o.x).toBeGreaterThanOrEqual(c.x - 1);
+      expect(o.x + o.width).toBeLessThanOrEqual(c.x + c.width + 1);
+      await page.screenshot({ path: info.outputPath(`${scheme}-${name}.png`) });
+    };
+    if (scheme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    else await expect(page.locator("html")).not.toHaveAttribute("data-theme", /./);
+    await expect(ob.getByRole("heading", { name: "No node is online on this server yet" })).toBeVisible();
+    await expect(ob.locator('[data-testid="waiting-for-node"]')).toBeVisible();
+    await shot("1-waiting");
+    // A node connects: the next 3 s poll moves on by itself.
+    await page.evaluate(() => {
+      (window as unknown as { lab: { api: { nodes: unknown[] } } }).lab.api.nodes = [{ name: "mac", state: "active", connected: true }];
+    });
+    await expect(ob.getByRole("radiogroup", { name: "Runtime" })).toBeVisible({ timeout: 8000 });
+    await expect(ob.getByRole("list", { name: "Setup steps" })).toContainText("Runtime");
+    await shot("2-picker");
+    // Shape 1: browser sign-in, code pasted back, sealed here.
+    await ob.getByRole("button", { name: "Continue" }).click();
+    await ob.getByRole("button", { name: "Web sign-in" }).click();
+    await expect(ob.getByRole("button", { name: "Open Sign-In ↗" })).toBeVisible();
+    await expect(ob.getByTestId("sealed-note")).toContainText("SHA256:");
+    await ob.getByPlaceholder("Paste the code from your browser…").fill("authcode-123#state");
+    await expect(ob.getByRole("button", { name: "Finish sign-in" })).toBeEnabled();
+    await shot("3-browser-code");
+    // Shape 2: a device code to enter in the browser.
+    await ob.getByRole("button", { name: "Back to runtimes" }).click();
+    await ob.getByRole("radio", { name: /^Codex/ }).check({ force: true });
+    await ob.getByRole("button", { name: "Continue" }).click();
+    await ob.getByRole("button", { name: "Device code" }).click();
+    await expect(ob.getByTestId("device-code")).toHaveText("WDXJ-9K4P");
+    await shot("4-device-code");
+    // Shape 3: a masked key with a live format check.
+    await ob.getByRole("button", { name: "Back to runtimes" }).click();
+    await ob.getByRole("radio", { name: /^Claude/ }).check({ force: true });
+    await ob.getByRole("button", { name: "Continue" }).click();
+    await ob.getByRole("button", { name: "API key" }).click();
+    await ob.getByLabel("API key").fill("sk-ant-api03 wrapped");
+    await expect(ob.getByTestId("format-problem")).toHaveText("API key contains 1 space: likely a wrapped line");
+    await expect(ob.getByRole("button", { name: "Seal and send" })).toBeDisabled();
+    await shot("5-api-key");
+    await ob.getByLabel("API key").fill("sk-ant-" + "k".repeat(48));
+    await ob.getByRole("button", { name: "Seal and send" }).click();
+    // Sealed, sent, checked: Step 2.
+    await expect(ob.getByRole("heading", { name: "Create your first bot" })).toBeVisible();
+    await shot("6-first-bot");
+  });
+}
+
 /** Each element's `-webkit-app-region` (Chromium computes it; Electron drags by it). */
 const regions = (page: Page, sels: string[]) =>
   page.evaluate((sels) => sels.map((s) => getComputedStyle(document.querySelector(s)!).getPropertyValue("-webkit-app-region")), sels);

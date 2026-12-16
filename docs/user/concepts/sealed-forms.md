@@ -124,6 +124,12 @@ page = "auto"        # default; or "instance", "public"
 - `page_url`: a page you host yourself (a copy of the same files); it cannot
   be combined with `page`.
 
+Axe Desktop needs no page: when it signs a runtime in during first-run setup,
+it checks the node's signed spec and seals the code or key in the app with
+the same code the page runs
+([`packages/sealed-form`](../../../packages/sealed-form/README.md)), then
+sends only the sealed reply.
+
 The server logs the resolved page at startup ("form links open ...").
 Changing it applies to links made afterwards; a form already sent keeps its
 link. Trust: the page is the code that sees the owner's values before

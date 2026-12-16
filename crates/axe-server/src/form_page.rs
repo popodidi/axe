@@ -6,6 +6,10 @@
 //! spec or message rides in the URL fragment, which browsers never send, so
 //! it reaches neither this server nor its logs. The same files are published
 //! to the axe repository's GitHub Pages (`.github/workflows/form-page.yml`).
+//! Its `sealed.js` is the shared `packages/sealed-form` module (Axe Desktop
+//! seals runtime logins with it too); `form/sealed.js` is a symlink to it,
+//! which keeps the embed inside the crate, so `cargo package` ships the file
+//! itself.
 
 use axe_core::config::FORM_PATH;
 
@@ -102,6 +106,18 @@ mod tests {
         ] {
             assert_eq!(answer(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn embeds_the_shared_sealed_form_module() {
+        let shared = include_bytes!("../../../packages/sealed-form/sealed.js");
+        let Some(Answer::File(_, body)) = answer("/form/sealed.js") else {
+            panic!("no sealed.js");
+        };
+        assert_eq!(body, &shared[..]);
+        assert!(std::str::from_utf8(body)
+            .unwrap()
+            .contains("export async function seal("));
     }
 
     #[test]

@@ -16,7 +16,21 @@
  * `blob()` (the `axe-blob:` protocol handler) and everything else through
  * the result envelopes below.
  */
-import { botsFrom, type Attachment, type BotSummary, type Chat, type ChatMessage, type ServerVersion } from "../../shared/api-types";
+import {
+  botsFrom,
+  nodesFrom,
+  runtimesFrom,
+  webLoginFrom,
+  type Attachment,
+  type BotSummary,
+  type Chat,
+  type ChatMessage,
+  type FormSubmitted,
+  type NodeSummary,
+  type RuntimesView,
+  type ServerVersion,
+  type WebLogin,
+} from "../../shared/api-types";
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import type { ConnState, MessageEditBody, Result } from "../../shared/ipc";
 import { CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "../../shared/protocol";
@@ -380,6 +394,47 @@ export class ClientBridge {
   async listBots(): Promise<Result<BotSummary[]>> {
     const r = await this.request<unknown>("GET", "/api/bots");
     return r.ok ? { ok: true, value: botsFrom(r.value) } : r;
+  }
+
+  // ---- onboarding: nodes, runtimes, their logins -------------------------
+
+  async listNodes(): Promise<Result<NodeSummary[]>> {
+    const r = await this.request<unknown>("GET", "/api/nodes");
+    return r.ok ? { ok: true, value: nodesFrom(r.value) } : r;
+  }
+
+  async getRuntimes(): Promise<Result<RuntimesView>> {
+    const r = await this.request<unknown>("GET", "/api/runtimes");
+    return r.ok ? { ok: true, value: runtimesFrom(r.value) } : r;
+  }
+
+  /** Adds a runtime of `harness` on the node; answers its name. */
+  async addRuntime(harness: string): Promise<Result<{ runtime: string }>> {
+    const r = await this.request<{ runtime?: unknown }>("POST", "/api/runtimes", { harness });
+    if (!r.ok) return r;
+    return typeof r.value?.runtime === "string" ? { ok: true, value: { runtime: r.value.runtime } } : fail(502, "the server named no runtime");
+  }
+
+  /** Has the node install a harness's (or a runtime's) CLI, in the background. */
+  async installRuntime(target: string): Promise<Result<null>> {
+    const r = await this.request<unknown>("POST", `/api/runtimes/${encodeURIComponent(target)}/install`, {});
+    return r.ok ? { ok: true, value: null } : r;
+  }
+
+  /** Starts a web login: a device sign-in and/or the node-signed sealed form. */
+  async loginRuntime(name: string, how: { method: string; provider?: string }): Promise<Result<WebLogin>> {
+    const body = { method: how.method, ...(how.provider ? { provider: how.provider } : {}), via: "web" };
+    const r = await this.request<unknown>("POST", `/api/runtimes/${encodeURIComponent(name)}/login`, body);
+    if (!r.ok) return r;
+    const l = webLoginFrom(r.value);
+    return l ? { ok: true, value: l } : fail(502, "the server sent a malformed login");
+  }
+
+  /** Sends a sealed reply (sealed in the renderer; the server relays it to the node). */
+  async submitForm(form: string, sealed: string): Promise<Result<FormSubmitted>> {
+    const r = await this.request<{ state?: unknown; error?: unknown }>("POST", `/api/forms/${form}/submit`, { sealed });
+    if (!r.ok) return r;
+    return { ok: true, value: { state: typeof r.value?.state === "string" ? r.value.state : "", error: typeof r.value?.error === "string" ? r.value.error : null } };
   }
 
   async listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }): Promise<Result<ChatMessage[]>> {

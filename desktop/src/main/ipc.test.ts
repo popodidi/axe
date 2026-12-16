@@ -33,6 +33,12 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
     pressButton: vi.fn(async () => ok),
     uploadBlob: vi.fn(async () => ok),
     listMessages: vi.fn(async () => ok),
+    listNodes: vi.fn(async () => ok),
+    getRuntimes: vi.fn(async () => ok),
+    addRuntime: vi.fn(async () => ok),
+    installRuntime: vi.fn(async () => ok),
+    loginRuntime: vi.fn(async () => ok),
+    submitForm: vi.fn(async () => ok),
   } as unknown as ClientBridge;
   const opened: string[] = [];
   const drafts = new DraftStore(join(mkdtempSync(join(tmpdir(), "axe-ipc-")), "drafts.json"));
@@ -82,6 +88,39 @@ describe("IPC boundary", () => {
     expect(bridge.sendMessage).toHaveBeenCalledWith({ chatId: 1, text: "hi", attachments: [{ sha256: sha, name: "f.png", mime: "image/png", size: 3 }], idempotencyKey: "k1" });
     await call(CH.uploadBlob, APP, { name: "../../etc/passwd", mime: "text/plain", bytes: new Uint8Array(3) });
     expect(bridge.uploadBlob).toHaveBeenCalledWith({ name: ".._.._etc_passwd", mime: "text/plain", bytes: new Uint8Array(3) });
+  });
+
+  it("checks onboarding payloads: names as path segments, only a sealed reply to its own form", async () => {
+    const { call, bridge } = setup();
+    const form = "0123456789abcdef0123456789abcdef";
+    const bad: [string, unknown[]][] = [
+      [CH.addRuntime, ["../nodes"]],
+      [CH.addRuntime, [""]],
+      [CH.installRuntime, ["codex/../../x"]],
+      [CH.loginRuntime, ["claude-1", { method: "device; rm" }]],
+      [CH.loginRuntime, ["claude-1", { method: "api_key", provider: "a/b" }]],
+      [CH.loginRuntime, ["claude 1", { method: "device" }]],
+      [CH.submitForm, ["nothex", `sealed.v1.nothex.abc`]],
+      // A plain secret never crosses: only a sealed reply to this form.
+      [CH.submitForm, [form, "sk-ant-oat01-secret"]],
+      [CH.submitForm, [form, `sealed.v1.${"1".repeat(32)}.abc`]],
+      [CH.submitForm, [form, `sealed.v1.${form}.has space`]],
+      [CH.submitForm, [form, `sealed.v1.${form}.${"a".repeat(64 * 1024)}`]],
+    ];
+    for (const [ch, args] of bad) expect(await call(ch, APP, ...args), `${ch} ${JSON.stringify(args).slice(0, 80)}`).toMatchObject({ ok: false, status: 400 });
+    for (const fn of ["addRuntime", "installRuntime", "loginRuntime", "submitForm"] as const) expect(bridge[fn]).not.toHaveBeenCalled();
+    await call(CH.listNodes, APP);
+    await call(CH.getRuntimes, APP);
+    await call(CH.addRuntime, APP, "claude");
+    await call(CH.installRuntime, APP, "codex");
+    await call(CH.loginRuntime, APP, "opencode-1", { method: "api_key", provider: "openrouter", extra: "dropped" });
+    await call(CH.submitForm, APP, form, `sealed.v1.${form}.AbC_-9`);
+    expect(bridge.listNodes).toHaveBeenCalledTimes(1);
+    expect(bridge.getRuntimes).toHaveBeenCalledTimes(1);
+    expect(bridge.addRuntime).toHaveBeenCalledWith("claude");
+    expect(bridge.installRuntime).toHaveBeenCalledWith("codex");
+    expect(bridge.loginRuntime).toHaveBeenCalledWith("opencode-1", { method: "api_key", provider: "openrouter" });
+    expect(bridge.submitForm).toHaveBeenCalledWith(form, `sealed.v1.${form}.AbC_-9`);
   });
 
   it("opens only allowed URLs outside the app", async () => {

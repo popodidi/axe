@@ -108,6 +108,12 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(CH.listChats, guard(() => b.listChats()));
   handle(CH.pairChat, guard((bot: unknown) => b.pairChat(...validate.pairChat(bot))));
   handle(CH.listBots, guard(() => b.listBots()));
+  handle(CH.listNodes, guard(() => b.listNodes()));
+  handle(CH.getRuntimes, guard(() => b.getRuntimes()));
+  handle(CH.addRuntime, guard((h: unknown) => b.addRuntime(...validate.harness(h))));
+  handle(CH.installRuntime, guard((t: unknown) => b.installRuntime(...validate.runtime(t))));
+  handle(CH.loginRuntime, guard((n: unknown, how: unknown) => b.loginRuntime(...validate.loginRuntime(n, how))));
+  handle(CH.submitForm, guard((f: unknown, sealed: unknown) => b.submitForm(...validate.submitForm(f, sealed))));
   handle(CH.listMessages, guard((c: unknown, q: unknown) => b.listMessages(...validate.listMessages(c, q))));
   handle(CH.sendMessage, guard((m: unknown) => b.sendMessage(...validate.sendMessage(m))));
   handle(CH.editMessage, guard((c: unknown, m: unknown, body: unknown) => b.editMessage(...validate.editMessage(c, m, body))));

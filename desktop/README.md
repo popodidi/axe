@@ -71,6 +71,19 @@ that server alone (a profile kept in memory, never saved), with a key from
 `AXE_DESKTOP_IPC_TRACE=<file>` writes every IPC reply and push as JSON lines
 (the end-to-end check greps it for keys).
 
+## First run
+
+With no chat and no bot on the server, the HUD card guides setup
+(`src/renderer/components/onboarding.tsx`, design: store doc
+`harvis/docs/decisions/axe-desktop-onboarding.md`), every step derived from
+the server and reread every 3 s: wait for a node to come online (a local
+node's failure shows its reason, Retry and View Logs), then sign in to a
+runtime. A runtime login's form is verified and its secret sealed to the
+node's key in the renderer with the shared `@axe/sealed-form` module
+(`packages/sealed-form`, `src/renderer/sealing.ts`); only the sealed reply
+crosses IPC (`validate.submitForm`). With bots but no chat, the HUD opens one
+(one bot) or shows the Bot Picker.
+
 ## The `axe` command
 
 The app bundles its own `axe` at `Contents/Resources/bin/axe`

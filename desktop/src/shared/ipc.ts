@@ -5,7 +5,7 @@
  * Main runs on every payload before it touches the network or the disk.
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
-import type { Attachment, BotSummary, Chat, ChatMessage } from "./api-types";
+import type { Attachment, BotSummary, Chat, ChatMessage, FormSubmitted, NodeSummary, RuntimesView, WebLogin } from "./api-types";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { Activation, AppSettings, NewProfile, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
@@ -47,6 +47,18 @@ export type AxeApi = {
   pairChat(bot: string): Promise<Result<Chat>>;
   /** The server's bots (`GET /api/bots`), archived ones included. */
   listBots(): Promise<Result<BotSummary[]>>;
+  // Onboarding (a server with no bot yet): read the nodes and runtimes, add
+  // and install a runtime, log it in. A login's secret never crosses as
+  // text: the renderer seals it to the node's key and sends the sealed reply.
+  /** The enrolled nodes (`GET /api/nodes`) and whether each is connected. */
+  listNodes(): Promise<Result<NodeSummary[]>>;
+  getRuntimes(): Promise<Result<RuntimesView>>;
+  addRuntime(harness: string): Promise<Result<{ runtime: string }>>;
+  installRuntime(target: string): Promise<Result<null>>;
+  /** `POST /api/runtimes/<name>/login` with `"via": "web"`. */
+  loginRuntime(name: string, how: { method: string; provider?: string }): Promise<Result<WebLogin>>;
+  /** `POST /api/forms/<form>/submit` with a `sealed.v1.<form>.…` reply. */
+  submitForm(form: string, sealed: string): Promise<Result<FormSubmitted>>;
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }): Promise<Result<ChatMessage[]>>;
   sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string }): Promise<Result<ChatMessage>>;
   editMessage(chatId: number, msgId: number, body: MessageEditBody): Promise<Result<ChatMessage>>;
@@ -112,6 +124,12 @@ export const CH = {
   listChats: "axe:list-chats",
   pairChat: "axe:pair-chat",
   listBots: "axe:list-bots",
+  listNodes: "axe:list-nodes",
+  getRuntimes: "axe:get-runtimes",
+  addRuntime: "axe:add-runtime",
+  installRuntime: "axe:install-runtime",
+  loginRuntime: "axe:login-runtime",
+  submitForm: "axe:submit-form",
   listMessages: "axe:list-messages",
   sendMessage: "axe:send-message",
   editMessage: "axe:edit-message",
@@ -187,6 +205,16 @@ function attachment(v: unknown): Attachment {
   return out;
 }
 
+/** A harness, runtime or provider name, as a URL path segment. */
+const name = (v: unknown, what: string) => {
+  const n = text(v, what, 64);
+  if (!/^[a-z0-9][a-z0-9._-]*$/i.test(n)) throw new InvalidPayload(`${what}: a name`);
+  return n;
+};
+const FORM_ID = /^[0-9a-f]{32}$/;
+/** A sealed reply: a runtime login's few fields, sealed, stay far below this. */
+export const SEALED_CAP = 64 * 1024;
+
 const key = (v: unknown) => {
   const k = text(v, "idempotencyKey", KEY_CAP);
   if (!k) throw new InvalidPayload("idempotencyKey: 1 to 128 characters");
@@ -238,6 +266,28 @@ export const validate = {
     const b = text(bot, "bot", 80);
     if (!/^(bot:)?[a-z0-9][a-z0-9_-]*$/i.test(b)) throw new InvalidPayload("bot: a bot name");
     return [b] as const;
+  },
+  harness(h: unknown) {
+    return [name(h, "harness")] as const;
+  },
+  runtime(n: unknown) {
+    return [name(n, "runtime")] as const;
+  },
+  loginRuntime(n: unknown, how: unknown) {
+    const r = record(how, "login");
+    const method = text(r.method, "method", 32);
+    if (!/^[a-z][a-z0-9_]*$/.test(method)) throw new InvalidPayload("method: a login method");
+    const out: { method: string; provider?: string } = { method };
+    if (r.provider !== undefined) out.provider = name(r.provider, "provider");
+    return [name(n, "runtime"), out] as const;
+  },
+  submitForm(form: unknown, sealed: unknown) {
+    const f = text(form, "form", 32);
+    if (!FORM_ID.test(f)) throw new InvalidPayload("form: 32 hex digits");
+    const s = text(sealed, "sealed", SEALED_CAP);
+    if (!s.startsWith(`sealed.v1.${f}.`) || !/^[A-Za-z0-9_-]+$/.test(s.slice(`sealed.v1.${f}.`.length)))
+      throw new InvalidPayload("sealed: a sealed reply to this form");
+    return [f, s] as const;
   },
   uploadBlob(f: unknown, maxBytes: number) {
     const r = record(f, "file");

@@ -1,7 +1,8 @@
 name: form-page
 
 # Publishes the sealed form page (crates/axe-server/form: only the files
-# `axe server` serves at /form/, form_page.rs) to this repository's GitHub
+# `axe server` serves at /form/, form_page.rs, with sealed.js from the shared
+# packages/sealed-form module that Axe Desktop runs too) to this repository's GitHub
 # Pages at https://popodidi.github.io/axe/form/, the page form links open
 # when `[forms] page` resolves to `public` (config.rs `PUBLIC_FORM_PAGE`).
 # Nothing else of the repository is published. Runs on a `main` push that
@@ -11,6 +12,7 @@ on:
     branches: [main]
     paths:
       - crates/axe-server/form/**
+      - packages/sealed-form/**
       - .github/workflows/form-page.yml
   workflow_dispatch:
 
@@ -47,7 +49,10 @@ jobs:
         run: |
           mkdir -p _site/form
           cd crates/axe-server/form
-          cp index.html app.js sealed.js device.js passkey.js style.css "$GITHUB_WORKSPACE/_site/form/"
+          cp index.html app.js device.js passkey.js style.css "$GITHUB_WORKSPACE/_site/form/"
+          # The page's sealed.js is a symlink to the shared module: stage the file itself.
+          cp "$GITHUB_WORKSPACE/packages/sealed-form/sealed.js" "$GITHUB_WORKSPACE/_site/form/sealed.js"
+          test ! -L "$GITHUB_WORKSPACE/_site/form/sealed.js"
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

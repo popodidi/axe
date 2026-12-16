@@ -55,10 +55,12 @@ them to <https://popodidi.github.io/axe/form/>. Which one a link opens is
   Telegram Mini App on iOS) offer to open the message in the system browser.
 
 Everything is in [`sealed.js`](sealed.js) (crypto) and [`app.js`](app.js)
-(page). There is no build step and no third-party script, and the CSP allows
+(page). `sealed.js` is a symlink to the shared
+[`packages/sealed-form`](../../../packages/sealed-form) module, which Axe
+Desktop runs too, so every client verifies and seals with the same code. There is no build step and no third-party script, and the CSP allows
 no network connections.
 
-`node test/unit.mjs` runs the checks that need no issuer (CI's `form-page`
-job).
+`node test/unit.mjs` runs the checks that need no issuer against the shared
+module (CI's `form-page` job).
 
 Licensed under MIT or Apache-2.0, at your option.
