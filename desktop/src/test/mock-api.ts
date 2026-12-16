@@ -301,8 +301,9 @@ export class MockApi implements AxeApi {
     const r = this.runtimes.find((x) => x.name === name);
     const h = r && HARNESSES.find((x) => x.harness === r.harness);
     const form = (this.formSeq++).toString(16).padStart(32, "0");
-    const shape = this.nextForm;
-    this.nextForm = "ok";
+    // A refused login (no such runtime) leaves the armed fault for the next.
+    const shape = r ? this.nextForm : "ok";
+    if (r) this.nextForm = "ok";
     let fields: Field[] | null = null;
     let device: WebLogin["device"] = null;
     if (h && how.method === "device") {
@@ -318,7 +319,8 @@ export class MockApi implements AxeApi {
     const expiresAt = shape === "expired" ? Date.now() - 60_000 : Date.now() + 20 * 60_000;
     const link = fields ? await node.link(form, fields, { expiresAt, forge: shape === "forged", purpose: `Log in runtime ${name}` }) : null;
     return this.reply("loginRuntime", [name, how], (): Result<WebLogin> => {
-      if (!r || !h) return { ok: false, status: 404, error: `no runtime ${name}` };
+      // As the server words it (a 400): the node's report lacks the runtime.
+      if (!r || !h) return { ok: false, status: 400, error: `the node reports no runtime ${name}` };
       if (!(how.method === "device" ? h.device.url : true)) return { ok: false, status: 400, error: `${name} has no device login` };
       if (link) {
         const expires = new Date(expiresAt).toISOString().replace(/\.\d{3}Z$/, "Z");

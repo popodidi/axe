@@ -251,8 +251,9 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
     run(async () => {
       let name = runtime;
       let r = await api.loginRuntime(name, { method: how.method, provider: how.provider });
-      // The server dropped the unfinished runtime meanwhile: add it again.
-      if (!r.ok && r.status === 404) {
+      // The node dropped the unfinished runtime meanwhile ("the node reports
+      // no runtime …"): add it again.
+      if (!r.ok && (r.status === 404 || /no runtime/.test(r.error))) {
         name = (await unwrap(api.addRuntime(harness))).runtime;
         refresh();
         r = await api.loginRuntime(name, { method: how.method, provider: how.provider });

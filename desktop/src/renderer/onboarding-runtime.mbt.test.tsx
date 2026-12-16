@@ -69,6 +69,8 @@ type Model = {
   armed: "ok" | "forged" | "expired";
   badReason: "forged" | "expired" | null;
   probeFails: boolean;
+  /** The node dropped the unfinished runtime: the next login adds it again. */
+  purged: boolean;
   typed: Value | null;
   adds: number;
   installs: number;
@@ -80,10 +82,10 @@ type Real = { api: MockApi; app: ReturnType<typeof mountApp> };
 const config = mbtConfig({ cases: 60, seed: SEED });
 const cov = new Coverage("onboarding-runtime", {
   states: ["wait", "local_failed", "pick", "install", "install_failed", "method", "signin_code", "signin_device", "signin_key", "bad_form", "failed", "bot"],
-  transitions: ["node_online", "node_fails", "retry_node", "view_logs", "pick", "install_done", "install_retry", "method", "arm_form", "type", "submit", "device_done", "arm_probe", "start_again", "back", "open_sign_in", "toggle_show"],
+  transitions: ["node_online", "node_fails", "retry_node", "view_logs", "pick", "install_done", "install_retry", "method", "arm_form", "type", "submit", "device_done", "arm_probe", "start_again", "back", "open_sign_in", "toggle_show", "purge"],
   guards: ["submit:valid_value"],
   invariants: ["stage", "strip", "no_duplicate_add", "sealed_to_node", "fingerprint_shown", "no_cli_text", "no_external_form", "polls_3s"],
-  faults: ["form_forged", "form_expired", "probe_failed", "install_failed", "local_node_failed"],
+  faults: ["form_forged", "form_expired", "probe_failed", "install_failed", "local_node_failed", "runtime_purged"],
 });
 
 const DISPLAY = Object.fromEntries(HARNESSES.map((h) => [h.harness, h.display]));
@@ -119,6 +121,13 @@ const problem = (m: Model) => !!m.typed && m.typed !== "valid" && m.stage === "s
 function login(m: Model, how: How) {
   m.how = how;
   m.logins++;
+  if (m.purged) {
+    // Refused for the missing runtime, added again, logged in again.
+    m.purged = false;
+    m.runtime = fresh(m, m.harness!).name;
+    m.logins++;
+    cov.fault("runtime_purged", true);
+  }
   m.typed = null;
   const shape = shapeOf(m.harness!, how);
   const armed = m.armed;
@@ -134,16 +143,19 @@ function login(m: Model, how: How) {
 }
 
 /** The runtime of `harness` is added (or an unfinished one reused); then its sign-in. */
+/** A new runtime of `harness`, named as the node names it. */
+function fresh(m: Model, harness: string): Rt {
+  let n = 1;
+  while (m.runtimes.some((x) => x.name === `${harness}-${n}`)) n++;
+  const r = { name: `${harness}-${n}`, harness, ready: false };
+  m.runtimes.push(r);
+  m.adds++;
+  return r;
+}
+
 function added(m: Model, harness: string) {
   m.harness = harness;
-  let r = m.runtimes.find((x) => x.harness === harness && !x.ready);
-  if (!r) {
-    let n = 1;
-    while (m.runtimes.some((x) => x.name === `${harness}-${n}`)) n++;
-    r = { name: `${harness}-${n}`, harness, ready: false };
-    m.runtimes.push(r);
-    m.adds++;
-  }
+  const r = m.runtimes.find((x) => x.harness === harness && !x.ready) ?? fresh(m, harness);
   m.runtime = r.name;
   const hows = howsOf(harness);
   if (hows.length === 1) login(m, hows[0]);
@@ -421,6 +433,8 @@ class Type extends Cmd {
       await r.app.user.type(el, base ? "https://llm.example.com" : valueOf(this.kind, check));
     }
     m.typed = this.kind;
+    // Seal and send / Finish sign-in is enabled exactly for a valid value (check()).
+    cov.guard("submit:valid_value", !problem(m));
   }
   toString = () => `type(${this.kind})`;
 }
@@ -506,6 +520,16 @@ class StartAgain extends Cmd {
   }
 }
 
+class Purge extends Cmd {
+  name = "purge";
+  check = (m: Readonly<Model>) => m.stage === "bad_form" && !m.purged;
+  async apply(m: Model, r: Real) {
+    r.api.runtimes = r.api.runtimes.filter((x) => x.name !== m.runtime);
+    m.runtimes = m.runtimes.filter((x) => x.name !== m.runtime);
+    m.purged = true;
+  }
+}
+
 class OpenSignIn extends Cmd {
   name = "open_sign_in";
   check = (m: Readonly<Model>) => m.stage === "signin_code" || m.stage === "signin_device";
@@ -521,6 +545,7 @@ class Back extends Cmd {
   async apply(m: Model, r: Real) {
     await r.app.user.click(within(card()).getByRole("button", { name: m.stage === "failed" ? "Pick another runtime" : "Back to runtimes" }));
     m.stage = "pick";
+    m.purged = false;
   }
 }
 
@@ -560,6 +585,7 @@ const options = [
   fc.constant(new ArmProbe()),
   fc.constant(new StartAgain()),
   fc.constant(new OpenSignIn()),
+  fc.constant(new Purge()),
   fc.constant(new Back()),
   // Progress moves twice over: sequences reach a signed-in runtime often.
   fc.constant(new Type("valid")),
@@ -617,6 +643,7 @@ describe("Onboarding: waiting for a node and Step 1, runtime sign-in (MBT)", () 
             armed: "ok",
             badReason: null,
             probeFails: false,
+            purged: false,
             typed: null,
             adds: 0,
             installs: 0,
