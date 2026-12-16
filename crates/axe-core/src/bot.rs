@@ -4030,6 +4030,11 @@ pub fn messaging_section(facts: &Facts) -> String {
                  came from thread T; answer there with `axe chat send 'text'` (or `axe chat \
                  send <T> ...`) and read it with `axe chat log <T>`. `axe chat log` marks a \
                  message that has one `[thread <T>: N replies]`.\n\
+                 - When to thread is your judgement: a thread is a chat of its own, searchable \
+                 in ⌘K and tracked for unread. Open one on a message when the topic will carry \
+                 its own follow-ups (a request that became a task, a doc you review or write, a \
+                 long investigation) and post its progress and result there; keep the main chat \
+                 for short answers and decisions. The owner's preferences in your conduct win.\n\
                  - `axe chat list` shows your chats; write in another one (`axe chat send \
                  <chat> ...`) only when asked. Anything that waits on the owner is an \
                  escalated task or a message with `--buttons`.\n",

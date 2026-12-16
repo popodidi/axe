@@ -47,8 +47,10 @@ and its root message (`[message #820 re #812 in thread 9 ...]`, with the
 root's first words). `axe chat send --thread 812 'text'` posts in the thread
 on message 812 (opening it on first use); `axe chat log` marks a message
 that has one (`[thread 9: 3 replies]`) and `axe chat log 9` reads it. A
-bot's protocol in a chat says how to use threads, not when: that is its own
-call and its conduct's. Threads are one layer: a thread
+bot's protocol in a chat (axe_chat only; Telegram has no threads) leaves
+when to its judgement: open a thread for a topic with its own follow-ups (a
+request that became a task, a doc, a long investigation) and keep the main
+chat for short answers and decisions; its conduct overrides. Threads are one layer: a thread
 on a thread, or on any chat that is not `direct`, is a 400. Opening one is a
 write (members only); anyone who reads the parent gets an existing thread.
 A parent's messages carry `thread: {chat_id, reply_count, last_at,
