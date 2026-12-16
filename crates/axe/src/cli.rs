@@ -5757,6 +5757,9 @@ enum ChatCmd {
         /// Message id to reply to
         #[arg(long)]
         reply_to: Option<i64>,
+        /// Post in the thread on this message of CHAT (opened on first use)
+        #[arg(long, value_name = "MSG")]
+        thread: Option<String>,
         /// A typed reference (task:3089, doc:PATH, ...); repeat
         #[arg(long = "ref")]
         refs: Vec<String>,
@@ -9471,6 +9474,13 @@ fn chat_message_line(m: &Value) -> String {
     if let Some(r) = m["reply_to"].as_i64() {
         line.push_str(&format!(" re #{r}"));
     }
+    // A message with a thread names it: `axe chat log <thread>` reads it.
+    if let Some(t) = m["thread"]["chat_id"].as_i64() {
+        line.push_str(&format!(
+            " [thread {t}: {} replies]",
+            m["thread"]["reply_count"]
+        ));
+    }
     if m["flags"]["deleted"] == true {
         line.push_str(" (deleted)");
         return line;
@@ -9513,6 +9523,7 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
         ChatCmd::Send {
             args,
             reply_to,
+            thread,
             refs,
             file,
             blob,
@@ -9535,6 +9546,19 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                     (id, rest.to_vec())
                 }
                 _ => chat_and_rest(args, need)?,
+            };
+            // `--thread MSG`: the thread on that message of the chat,
+            // opened on first use (`messaging::thread`).
+            let chat = match thread {
+                Some(m) => {
+                    let v: Value = c.send(
+                        "POST",
+                        &format!("{}/messages/{}/thread", base(chat), msg_id(m)?),
+                        json!({}),
+                    )?;
+                    v["id"].as_i64().context("the server sent no thread id")?
+                }
+                None => chat,
             };
             let text = match text_file {
                 Some(f) => read_file(f)?,
@@ -9576,7 +9600,8 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             if *json {
                 return print_json(&v);
             }
-            println!("sent #{} in chat {chat}", v["id"]);
+            let kind = if thread.is_some() { "thread" } else { "chat" };
+            println!("sent #{} in {kind} {chat}", v["id"]);
         }
         ChatCmd::Log {
             chat,
