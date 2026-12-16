@@ -1231,8 +1231,16 @@ fn chat_status_follows_the_run_on_the_socket() {
         match frame(ws) {
             Frame::Json(v) if v["type"] == "context_state_changed" => {
                 assert_eq!(
-                    (v["chat_id"].as_i64(), v["bot"].as_str(), v["context"].as_str()),
-                    (Some(chat), Some("b"), Some(format!("axe_chat:{chat}").as_str())),
+                    (
+                        v["chat_id"].as_i64(),
+                        v["bot"].as_str(),
+                        v["context"].as_str()
+                    ),
+                    (
+                        Some(chat),
+                        Some("b"),
+                        Some(format!("axe_chat:{chat}").as_str())
+                    ),
                     "{v}"
                 );
                 return read();

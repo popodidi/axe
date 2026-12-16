@@ -4651,10 +4651,9 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             let start = Instant::now();
             let v = req.json::<serde_json::Value>()?;
             let scope = access::node_scope(st, req, remote::field(&v, "dispatcher")?)?;
-            let (result, used) =
-                crate::metrics::with_thread_cpu(|| {
-                    remote::operation_to(&st.conn(), &v, &scope, &st.chat_sink())
-                });
+            let (result, used) = crate::metrics::with_thread_cpu(|| {
+                remote::operation_to(&st.conn(), &v, &scope, &st.chat_sink())
+            });
             let op = v["op"].as_str().unwrap_or("");
             st.metrics.observe_op(op, start, used);
             let result = result?;
