@@ -73,6 +73,14 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   **Server** → **Status**: **Running** (or **Running (started outside Desktop,
   which never stops it)** if attached to an external server) and **Local Node**
   → **Status**: **Running**.
+- A **Remote Server** on your local network (for example `http://axe.lan` or
+  `http://192.168.1.20`): macOS 15 and later asks once whether **Axe Desktop**
+  may find and connect to devices on your local network. Click **Allow**; it
+  is listed under **System Settings** → **Privacy & Security** → **Local
+  Network**. If Connect still fails, the message names the reason after the
+  host, for example **Can't reach axe.lan (net::ERR_ADDRESS_UNREACHABLE)**
+  (blocked by Local Network privacy) or **(net::ERR_NAME_NOT_RESOLVED)** (the
+  name does not resolve on this Mac).
 - Clicking **Open Portal in Browser ↗** from the menu bar (or **Open Portal ↗**
   in **Settings** → **App & Client**) opens the portal in your browser. From
   there, follow [What to set up next](progressive-setup.md) to add a runtime
