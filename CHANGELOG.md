@@ -41,7 +41,7 @@ step by step.
 ### Breaking & upgrade notes
 
 - **Upgrade steps** ([Upgrade to v0.12](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.12.md)):
-  - Back up first (`axe backup`, and keep `channel.key`). Schema v38 becomes v51 in place, one way: v0.11.0 refuses the upgraded database, so going back means restoring that backup. Rehearse on a copy of it first.
+  - Back up first (`axe backup`, and keep `channel.key`). Schema v38 becomes v52 in place, one way: v0.11.0 refuses the upgraded database, so going back means restoring that backup. Rehearse on a copy of it first.
   - No instance token: the server ignores `~/.config/axe/token` and `AXE_TOKEN_FILE`, and the old token gets 401. Sign in with the ops token (`AXE_TOKEN_FILE=<db dir>/ops.token axe web login-link`), create an owner API key on **Access** and save it as `~/.config/axe/token`. Give each node its own key (`axe node rotate-key <id>`) and start it with `AXE_TOKEN_FILE` set to it. `axe mono` is not affected.
   - Upgrade the server and its nodes together: a v0.11.0 node does not work with this server.
 - **Behaviour changes:**

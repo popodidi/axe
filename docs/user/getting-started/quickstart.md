@@ -105,7 +105,7 @@ To work on a Git repo, register it first: `axe repo set <name> <url>`, then
 
 ## 6. An agent that works on its own
 
-A [bot](../primitives/bot.md) is an agent that stays: one resumed session,
+A [bot](../primitives/bot.md) is an agent that stays: one resumed session per chat,
 woken by your messages, schedules and task events, that turns requests into
 tasks and reports back. Its runs need a runtime (section 5).
 

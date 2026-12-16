@@ -13,7 +13,7 @@ lists them and `axe <noun> --help` every flag.
 | [Task](task.md) | A unit of work with a spec and a state, carried by one agent session from spec to done | Work outlives the conversation that started it, with evidence and a clear hold for your decisions |
 | [Routine](routine.md) | A cron template that creates an ordinary task each time it fires | Recurring work happens without anyone remembering it |
 | [Goal](goal.md) | A durable outcome with an intent, a deadline, weekly budgets and a trajectory | Agents can pursue an outcome, not just finish a job, within limits you set |
-| [Bot](bot.md) | A persistent agent identity with one session, woken by messages, schedules and task events | Someone owns the operational loop between tasks, so you do not |
+| [Bot](bot.md) | A persistent agent identity with one session per context, woken by messages, schedules and task events | Someone owns the operational loop between tasks, so you do not |
 | [Service](service.md) | A long-running or scheduled process a bot declares and the node keeps running | Things that must stay up live next to the bot that needs them, with restarts and crash alerts |
 | [Tunnel](tunnel.md) | A local web app opened to you on its own private host, signed in through the portal | You can look at what an agent built while it runs, without exposing it to anyone else |
 | [Store](store.md) | Versioned docs and skills attached to scopes, plus content-addressed files (blobs) | Every run starts with the right context, and evidence has a durable home |

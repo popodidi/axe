@@ -5,10 +5,10 @@ description: "A persistent agent identity with one session per conversation cont
 
 A bot is an agent that stays. It has a name, labels (what it works on), an
 identity and a code of conduct, and one agent session per conversation context
-(each Telegram chat, and `background`) that is resumed on every wake there
+(each Telegram chat, each axe_chat chat, and `background`) that is resumed on every wake there
 (see [Contexts](#contexts)). Wakes
-come from the bot itself, named cron schedules, task-event subscriptions and,
-optionally, Telegram messages. A bot keeps notes and its own board: the
+come from the bot itself, named cron schedules, task-event subscriptions and
+messages (Telegram, optional, and [axe_chat](../guides/axe-chat.md)). A bot keeps notes and its own board: the
 lines it writes for you, with what needs your decision first. Heavy work it hands off to [tasks](task.md).
 
 ## When to use it

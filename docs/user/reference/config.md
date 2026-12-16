@@ -16,11 +16,10 @@ Telegram is not configured here: each bot's channel (token, chats, ops bot,
 `axe bot channel telegram` ([Telegram](../guides/telegram.md)). A
 `[telegram]` section from an earlier release is an error: import it with
 the previous release first ([Telegram](../guides/telegram.md)).
-Removed switches whose behaviour is now always on (`[defaults]
-transcribe_voice`, `[services] enabled`, `[dispatcher]`/`[node] housekeep`
-and the whole `[cli]` section) still load for one release: `axe server` and
-`axe node` print a warning per key to remove; the release after refuses
-them as unknown keys. `[node_metrics] sample_seconds = 0` is refused.
+Removed keys (`REMOVED` in `crates/axe-core/src/config.rs`) still load
+for one release: `axe server` and `axe node` print a warning per key to
+remove and the key does nothing; the release after refuses them as unknown
+keys. `[node_metrics] sample_seconds = 0` is refused.
 A `[[rule]]`'s run limits (`max_runs`, `max_resumes`) match a task by
 `match = { label = "...", owner = "..." }` (either or both; `project` is the
 old name of `label` and still loads): catch-all rules apply first, then
@@ -231,9 +230,6 @@ max_body_bytes = 67108864
 ```
 
 `[experimental]`: features off until you turn them on; none at the moment.
-`voice_fix` (voice correction) was removed: a config that still sets it
-starts with a one-line warning and the key does nothing (so do
-`--experimental-voice-fix` and `AXE_EXPERIMENTAL_VOICE_FIX`); remove it.
 
 `[node]` (node): whether the node replaces itself with its server's build
 ([Install](../getting-started/install.md#node-self-upgrade)).

@@ -81,16 +81,17 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   host, for example **Can't reach axe.lan (net::ERR_ADDRESS_UNREACHABLE)**
   (blocked by Local Network privacy) or **(net::ERR_NAME_NOT_RESOLVED)** (the
   name does not resolve on this Mac).
-- With no chat yet, the HUD card walks you to the first one
-  (`desktop/src/renderer/components/onboarding.tsx`): it waits for a node to
-  come online, then **Sign in to a runtime** (step 1), then **Create your
-  first bot** (step 2: the name `cos` is filled in, the ready runtime is
-  picked, a role is optional) and **Create & Start Chatting** opens the chat.
-  A server that already has bots skips to the chat (one bot) or a bot list.
-  Each step reads the server, so quitting midway resumes where it stopped.
+- With no chat yet, the chat window shows a **Set up** card that walks you to
+  the first one (`desktop/src/renderer/components/hud.tsx`, `onboarding.tsx`):
+  it waits for a node to come online, then **Sign in to a runtime** (step 1),
+  then **Create your first bot** (step 2: the name `cos` is filled in, the
+  ready runtime is picked, a role is optional) and **Create & Start
+  Chatting** opens the chat. With bots but no chat, it opens the chat (one
+  bot) or shows a bot picker. Each step reads the server, so quitting midway
+  resumes where it stopped.
 - Clicking **Open Portal in Browser ↗** from the menu bar (or **Open Portal ↗**
-  in **Settings** → **App & Client**) opens the portal in your browser; see
-  [What to set up next](progressive-setup.md) for what else to set up.
+  in **Settings** → **App & Client**) opens the portal in your browser, the
+  other route to [What to set up next](progressive-setup.md).
 
 ## 4. Install axe in PATH
 
@@ -131,9 +132,9 @@ axe upgrade
 - `readlink "$(which axe)"` points to
   `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
 - `axe --version` prints the bundled binary's version and commit.
-- `axe upgrade` leaves the binary untouched and prints
-  "axe is managed by Axe Desktop; update via Axe Desktop → Check for Updates"
-  (`crates/axe/src/upgrade.rs`).
+- `axe upgrade` leaves the binary untouched and exits 1 with
+  "Error: axe is managed by Axe Desktop; update via Axe Desktop → Check for
+  Updates" (`crates/axe/src/upgrade.rs`).
 
 ## 5. Menu bar tray and launchd daemons
 
@@ -262,9 +263,6 @@ To remove Axe Desktop and all local state from a Mac:
    ```sh
    rm -rf ~/Library/Application\ Support/Axe\ Desktop
    ```
-
-   This removes `profiles.json`, `settings.json`, `drafts.json`, `active/`, and
-   all `profiles/<id>/{server,node}/` directories.
 
 **What you should see:**
 - `launchctl print "gui/$(id -u)/io.axe-os.server"` and

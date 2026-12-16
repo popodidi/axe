@@ -68,7 +68,7 @@ human owner's (every rule from before schema v49, and any the owner adds)
 or a bot's. A bot, or a task run of a task it owns, adds a rule for its
 own work only: its match must include `owner=bot:<itself>` and may add
 `label`, `workload` or `repo` (`rule::check_bot_rule`), and each `--use`
-entry needs a runtime in the node's last report that serves it and is
+entry needs a runtime in its node's last report that serves it and is
 neither disabled nor still being added (`bot_rule_runtimes_ok` in
 `crates/axe-server/src/server.rs`); anything else is a 403 naming what to
 ask the owner. It removes only its own rules; the owner removes any.
@@ -78,8 +78,8 @@ specificity, then priority, then age like any other, so
 `owner=bot:x,label=writing` (two keys) beats the owner's `label=writing`
 for x's writing tasks, the owner's rule still decides every other bot's,
 and an owner rule with more keys (or as many and a higher priority, or
-newer) wins over the bot's. `axe rule list` and `explain` and the
-Routing view show each rule's owner.
+newer) wins over the bot's. `axe rule list` and `explain` and
+Telegram's `/runtimes` › Routing show each rule's owner.
 
 **Session continuity.** Every later run resumes the first run's session with
 the agent's `resume_cmd`. A failed resume with no axe change
