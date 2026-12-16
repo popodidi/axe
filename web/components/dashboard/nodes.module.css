@@ -1,0 +1,265 @@
+@value bp-list-narrow from "@axe-os/ui/styles/breakpoints.module.css";
+
+/* The Nodes view (task 3644): fleet table, alert, node pane and its dialogs;
+   node chips and filter pills shared with Bots, Tasks and Settings. */
+.stack {
+  display: grid;
+  gap: var(--section-gap);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.muted {
+  color: var(--text-secondary);
+}
+
+.sub {
+  margin-top: var(--space-quarter);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.bad {
+  color: var(--status-danger);
+}
+
+.warn {
+  color: var(--status-warning);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.rowButton {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+@container bp-list-narrow {
+  .optional {
+    display: none;
+  }
+}
+
+/* Offline or skewed nodes: one danger band above the fleet, Inspect on the right. */
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-snug) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--status-danger-bg);
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+.bannerText {
+  display: grid;
+  gap: var(--space-quarter);
+  margin: 0;
+  min-width: 0;
+}
+
+.bannerText strong {
+  color: var(--status-danger);
+  font-weight: var(--weight-semibold);
+}
+
+.bannerLine code {
+  font-family: var(--font-mono);
+}
+
+.bannerActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-half);
+}
+
+/* A node id as a small subtle chip. */
+.chip {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 var(--space-half);
+  border-radius: var(--radius-xs);
+  background: var(--surface-selected);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  vertical-align: middle;
+}
+
+/* Node filter pills: `Node: All (5) cloud (2)`, the pressed one selected. */
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-quarter);
+  min-width: 0;
+}
+
+.pillsLabel {
+  margin-inline-end: var(--space-half);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+
+.pill {
+  min-height: var(--control-min-height);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+  transition: color var(--transition-hover);
+}
+
+.pill:hover {
+  color: var(--text-primary);
+}
+
+.pill[aria-pressed="true"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.pillCount {
+  color: var(--text-tertiary);
+  font-weight: var(--weight-regular);
+}
+
+/* The node pane. */
+.seen {
+  margin: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  color: var(--text-secondary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-half);
+}
+
+.note {
+  margin: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  color: var(--text-secondary);
+}
+
+.kpis {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--space-8) + var(--space-2))), 1fr));
+}
+
+.botChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-half);
+}
+
+.botChip {
+  font-family: var(--font-mono);
+}
+
+.log {
+  margin: 0;
+  max-height: calc(var(--space-8) * 4);
+  overflow: auto;
+  padding: var(--space-snug) var(--space-2);
+  border-radius: var(--card-radius);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Dialogs. */
+.dialogBody {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.field {
+  display: grid;
+  gap: var(--space-half);
+  min-width: 0;
+  color: var(--text-secondary);
+}
+
+.hint {
+  display: block;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+
+.toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  cursor: pointer;
+}
+
+.toggle input {
+  margin-block-start: var(--space-quarter);
+}
+
+.join {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.command code {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-half) var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}

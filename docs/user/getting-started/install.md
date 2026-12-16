@@ -47,7 +47,8 @@ Builds of `main` are not releases. Each `main` commit's build is the image
 and the one prerelease `edge` (titled `Axe edge`) holds the build of `main`'s head for every
 platform a release has (`axe-edge-<os>-<arch>.tar.gz`, each with its
 `.sha256`, and Axe Desktop's edge build; `.github/workflows/image.yml`),
-replaced on every `main` push and
+replaced on every `main` push whose build has both products (a build
+missing Axe Desktop leaves the previous `edge` in place) and
 never marked latest: `install.sh` and a default `axe upgrade` install `v*`
 releases only ([Edge channel](#edge-channel) follows it). Its notes open with
 its one version, `<next minor>-edge.<run>.<sha>` (`0.12.0-edge.121.2307b5b`

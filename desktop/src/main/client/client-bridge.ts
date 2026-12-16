@@ -80,6 +80,10 @@ function hostOf(url: string) {
 
 const fail = <T>(status: number, error: string): Result<T> => ({ ok: false, status, error });
 
+/** How long a blob link a ref chip opens stays valid: an hour, enough to
+ * open and reload it, short-lived in the browser's history. */
+export const BLOB_LINK_TTL = 3600;
+
 export class ClientBridge {
   private cfg: BridgeConfig;
   private readonly deps: Required<BridgeDeps>;
@@ -510,6 +514,17 @@ export class ClientBridge {
     if (!res.ok) return fail(res.status, typeof v.error === "string" ? v.error : `HTTP ${res.status}`);
     if (typeof v.sha256 !== "string") return fail(502, "the server sent no blob id");
     return { ok: true, value: { sha256: v.sha256, name: f.name, mime: f.mime, size: typeof v.size === "number" ? v.size : f.bytes.byteLength } };
+  }
+
+  /** A signed link path to a blob (`/b/<sha>?exp=..&sig=..`, valid
+   * [`BLOB_LINK_TTL`] seconds) from the server's own signer
+   * (`POST /api/blobs/<sha>/link`, the same signature `axe blob add --link`
+   * and a message's blob links carry): what a `blob:` ref chip opens. */
+  async blobLink(sha256: string): Promise<Result<string>> {
+    const r = await this.request<{ path?: unknown }>("POST", `/api/blobs/${sha256}/link`, { ttl: BLOB_LINK_TTL });
+    if (!r.ok) return r;
+    const path = r.value?.path;
+    return typeof path === "string" && path.startsWith(`/b/${sha256}?`) ? { ok: true, value: path } : fail(502, "the server sent no blob link");
   }
 
   /** A blob's bytes with the token attached (the `axe-blob:` handler). */

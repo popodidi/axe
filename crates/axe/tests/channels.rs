@@ -1093,6 +1093,35 @@ fn portal_session_creates_a_bot_and_manages_its_channel_same_origin_only() {
         (200, &json!("codex"), &json!(["p"])),
         "{v}"
     );
+    // Or only its node (Bot settings' Placement, task 3644): the portal
+    // may send it (the bot's own checks answer, not the allowlist's 401);
+    // this rig has no node to move to, so the move is refused as from the
+    // CLI. A node edit with anything else is not a portal write.
+    let (status, v) = portal(
+        &rig,
+        &cookie,
+        "PATCH",
+        "/api/bots/web",
+        me,
+        json!({"node": "default", "stop": false, "why": "edited in the portal"}),
+    );
+    assert_eq!(status, 400, "{v}");
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("lives on one node"),
+        "{v}"
+    );
+    let (status, _) = portal(
+        &rig,
+        &cookie,
+        "PATCH",
+        "/api/bots/web",
+        me,
+        json!({"node": "default", "add_labels": ["q"], "why": "w"}),
+    );
+    assert_eq!(status, 401);
     let events = rig.get("/api/bots/web/events?limit=50");
     let actors: Vec<&str> = events
         .as_array()

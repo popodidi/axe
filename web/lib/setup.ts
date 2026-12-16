@@ -24,7 +24,7 @@ export type Setup = { steps: SetupStep[]; dismissed: string[] };
 
 /** What a step is, for people. */
 export const stepLabel: Record<StepId, string> = {
-  node: "Node online",
+  node: "Connect a node",
   runtime: "Connect a runtime",
   bot: "Create a bot",
   channel: "Connect Telegram",
@@ -38,7 +38,8 @@ export const stepOrder: StepId[] = ["node", "bot", "runtime", "channel", "owners
 
 /** Where each step is acted on. */
 export const stepView: Record<StepId, string> = {
-  node: "node",
+  // The Nodes view (task 3644): its fleet, Add node and each node's health.
+  node: "nodes",
   // Settings' Runtimes section (lib/route.ts `movedViews`).
   runtime: "runtimes",
   bot: "bots",
@@ -48,7 +49,7 @@ export const stepView: Record<StepId, string> = {
 
 /** The step's action as its button says it. */
 export const stepAction: Record<StepId, string> = {
-  node: "Open Node",
+  node: "Open Nodes",
   runtime: "Add runtime",
   bot: "Create a bot",
   channel: "Open bots",
@@ -81,13 +82,13 @@ const sentence = (d: string) => (d ? d[0].toUpperCase() + d.slice(1) : d);
  * and every name; the portal says the same in a few words, with no CLI
  * hint. Empty when the label says it all.
  */
-export function stepDetail(s: SetupStep): string {
+export function stepDetail(s: SetupStep, fleet?: { enrolled: number; active: number }): string {
   const d = (s.detail ?? "").trim();
   if (s.state === "blocked")
     return `After ${(s.needs ?? []).map((n) => stepLabel[n].toLowerCase()).join(" and ")}`;
   switch (s.id) {
     case "node":
-      if (s.state === "done") return "";
+      if (s.state === "done") return fleet ? `${fleet.enrolled} enrolled (${fleet.active} active)` : "";
       if (d.includes("starting")) return "Starting: waiting for its first report";
       if (s.state === "todo") return "No node has connected yet. The node runs on the machine that does the work.";
       return sentence(d);
@@ -181,4 +182,4 @@ export function runtimeWaitText(r: SetupStep): string {
 
 /** The prompt's action: connect one, or fix the one that broke. */
 export const runtimeWaitAction = (r: SetupStep) =>
-  r.state === "attention" ? "Fix in Runtimes" : r.state === "blocked" ? "Open Node" : "Connect a runtime";
+  r.state === "attention" ? "Fix in Runtimes" : r.state === "blocked" ? "Open Nodes" : "Connect a runtime";

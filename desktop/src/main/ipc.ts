@@ -8,7 +8,7 @@
 import { validateInstall } from "../shared/cli";
 import { CH, InvalidPayload, validate, type Result } from "../shared/ipc";
 import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesState } from "../shared/profiles";
-import { portalPath } from "../shared/refs";
+import { parseRef, portalPath } from "../shared/refs";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
 import { shellEnv } from "./cli/shell-env";
 import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
@@ -73,6 +73,8 @@ export type IpcDeps = {
 export function profilesState(store: ProfileStore, activator: ProfileActivator, settings: AppSettingsStore): ProfilesState {
   return { profiles: store.views(), activation: activator.state, app: settings.app, keyStore: store.keyStore() };
 }
+
+const SHA256 = /^[0-9a-f]{64}$/;
 
 const refused = (status: number, error: string): Result<never> => ({ ok: false, status, error });
 
@@ -144,8 +146,15 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   };
   handle(
     CH.openPortal,
-    guard((ref: unknown) => {
+    guard(async (ref: unknown) => {
       const [r] = validate.ref(ref);
+      const blob = r === undefined ? null : parseRef(r);
+      if (blob?.kind === "blob") {
+        // A blob opens only through a signed link, never `/b/<sha>` bare.
+        if (!SHA256.test(blob.id)) return refused(400, `no blob for ${r}`);
+        const link = await b.blobLink(blob.id);
+        return link.ok ? open(b.serverUrl + link.value) : link;
+      }
       const path = r === undefined ? "/" : portalPath(r);
       if (path === null) return refused(400, `no Portal page for ${r}`);
       return open(b.serverUrl + path);

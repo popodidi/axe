@@ -65,6 +65,12 @@
   --profile-pill-height: 32px;
   --profile-pill-max: 240px;
   --settings-label-width: 132px;
+  /* Settings (option A, axe-desktop-settings-design.md): a fixed sheet, a
+     grouped rail on the left, inputs capped and right-aligned. */
+  --settings-width: 860px;
+  --settings-height: 610px;
+  --settings-rail-width: 224px;
+  --settings-input-width: 272px;
   --shadow-pill: 0 12px 32px #00000080, 0 1px 4px #0000004d;
   --shadow-hud: 0 24px 64px #00000094, 0 2px 12px #0000005c;
   --scrim: #00000085;

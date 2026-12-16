@@ -4,6 +4,10 @@ User-facing changes per release, newest first. Each `## vX.Y.Z` section is
 written in the release's version-bump pull request and opens that release's
 GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
+## Unreleased
+
+- **The portal manages nodes.** A **Nodes** page lists every node's state, release (an old protocol flagged), labels, bots, runs and last seen, with an alert for an offline or outdated node, and per node its metrics, runtimes and own log. Add node gives the 10-minute `axe node join` line to copy; Drain, Undrain, Rotate key, Reconcile and Remove are buttons. With several nodes, Settings → Runtimes is a nodes-by-tools matrix, Settings → Rules shows each rule's bot, node and whether a runtime is ready there, Bots and Tasks show and filter by node, and a bot's Settings → Placement moves it to another node after a runtime check. (#519)
+
 ## v0.12.0
 
 Upgrading from v0.11.0 needs new keys and a backup first: follow

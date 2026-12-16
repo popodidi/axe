@@ -218,12 +218,14 @@ export type RuntimeActions = {
   login: "Log in" | "Re-login" | "Add provider" | null;
   check: boolean;
   retry: boolean;
+  /** Moves its CLI to the newest release in axe's pinned line (`axe runtimes upgrade`, task 3644). */
+  upgrade: boolean;
   remove: boolean;
 };
 
 /** A runtime's actions; none on a node without a runtime registry. */
 export function runtimeActions(r: RuntimeReport, managed: boolean): RuntimeActions {
-  const none = { install: false, login: null, check: false, retry: false, remove: false };
+  const none = { install: false, login: null, check: false, retry: false, upgrade: false, remove: false };
   if (!managed) return none;
   const credit = !!r.out_of_credit || (r.providers ?? []).some((p) => p.state === "out_of_credit");
   const cliMissing = r.state === "not_installed" || r.state === "installing";
@@ -235,6 +237,8 @@ export function runtimeActions(r: RuntimeReport, managed: boolean): RuntimeActio
     login: canLogin ? (r.state === "needs_login" ? "Log in" : again) : null,
     check: credit,
     retry: !credit && (r.state === "limited" || r.state === "degraded"),
+    // Upgrade a working CLI; a broken one is fixed by its login or install first.
+    upgrade: r.state === "ok" && !r.pending,
     remove: true,
   };
 }
