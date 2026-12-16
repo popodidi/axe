@@ -27,13 +27,13 @@ import {
   Filter,
   Panel,
   PanelHead,
-  Search,
   Skeleton,
   Table,
   Td,
   Th,
 } from "../ui";
 import { PageHeader } from "./page-header";
+import { SearchBox } from "./search-box";
 import { BlobViewer, DocViewer, StoreUnlock } from "./store-viewer";
 import { Kpi } from "./stats";
 import kpi from "./stats.module.css";
@@ -146,7 +146,7 @@ export function Store({
   base: string;
   params: URLSearchParams;
   state: StoreState;
-  onChange: (patch: Record<string, string | null>) => void;
+  onChange: (patch: Record<string, string | null>, replace?: boolean) => void;
   onOpenTask: (id: number) => void;
 }) {
   const session = useStoreSession(base);
@@ -197,13 +197,13 @@ export function Store({
     <div className={kpi.desk}>
       <PageHeader title="Store" lede={lede}>
         <div className={styles.toolbar}>
-          <Search
+          <SearchBox
             compact
             id="list-search"
             aria-label={`Search ${kind}`}
             placeholder={kind === "blobs" ? "Name, sha256, type or #task" : "Path or label"}
             value={query}
-            onChange={(e) => onChange({ q: e.target.value || null })}
+            onCommit={(q) => onChange({ q: q || null }, true)}
           />
           <Filter
             label="kind"

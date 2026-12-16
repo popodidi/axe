@@ -21,7 +21,6 @@ import {
   LabelChips,
   OneLine,
   Panel,
-  Search,
   Skeleton,
   StatusPill,
   Table,
@@ -56,6 +55,7 @@ import {
 } from "../components/dashboard/routines";
 import { Node } from "../components/dashboard/node";
 import { PageHeader } from "../components/dashboard/page-header";
+import { SearchBox } from "../components/dashboard/search-box";
 import { Access } from "../components/dashboard/access";
 import { Settings } from "../components/dashboard/settings";
 import { SettingsHint, SetupPrompt } from "../components/dashboard/start-panel";
@@ -387,26 +387,24 @@ export default function Dashboard() {
   }, [base]);
   // The list rows carry no detail, so the task search asks the server which
   // details hold it (task 3549); ids and titles match at once meanwhile.
+  // `q` reaches the URL once typing pauses (SearchBox), so this asks once per
+  // pause; a newer query aborts the older read, and a reply only counts for
+  // the query it answers (task 3628).
   const taskQuery = p.get("q") || "";
   const [hits, setHits] = useState<{ q: string; ids: Set<number> } | null>(null);
   const listTasks = data?.tasks;
   useEffect(() => {
     if (!taskQuery || !tasksNeeded) return;
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      fetch(base + "/api/tasks?all=1&fields=id&q=" + encodeURIComponent(taskQuery), {
-        signal: controller.signal,
+    fetch(base + "/api/tasks?all=1&fields=id&q=" + encodeURIComponent(taskQuery), {
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? (r.json() as Promise<number[]>) : null))
+      .then((ids) => {
+        if (ids && !controller.signal.aborted) setHits({ q: taskQuery, ids: new Set(ids) });
       })
-        .then((r) => (r.ok ? (r.json() as Promise<number[]>) : null))
-        .then((ids) => {
-          if (ids) setHits({ q: taskQuery, ids: new Set(ids) });
-        })
-        .catch(() => {});
-    }, 250);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
+      .catch(() => {});
+    return () => controller.abort();
   }, [base, taskQuery, tasksNeeded, listTasks]);
   const searchHits = hits?.q === taskQuery ? hits.ids : null;
   const sorting = taskSort(p.get("sort"));
@@ -754,6 +752,9 @@ export default function Dashboard() {
               : (data?.tasks || []).map(taskScope);
   const changeFilter = (k: string, v: string) =>
     update({ [k]: v, page: null, focus: null });
+  // Search text replaces the current history entry: Back leaves the view,
+  // not the search one word at a time (task 3628).
+  const changeSearch = (v: string) => update({ q: v || null, page: null, focus: null }, true);
   const openTask = (id: number) => update({ task: String(id) });
   // An item list's "Clear filters": its search and filters, not the view.
   const clearFilters = () =>
@@ -964,7 +965,8 @@ export default function Dashboard() {
             {view !== "stats" && view !== "store" && view !== "settings" && view !== "access" && (
             <PageHeader title={labels[views.indexOf(view)]} lede={ledes[view]} className={styles.pageHeader}>
             <div className={styles.filters}>
-              <Search
+              <SearchBox
+                key={view}
                 compact
                 id="list-search"
                 ref={searchRef}
@@ -972,7 +974,7 @@ export default function Dashboard() {
                 aria-label={`Search ${["routines", "services", "tunnels", "bots", "goals"].includes(view) ? view : "tasks"}`}
                 placeholder={`Search ${["routines", "services", "tunnels", "bots", "goals"].includes(view) ? view : "tasks"}…  /`}
                 value={p.get("q") || ""}
-                onChange={(e) => changeFilter("q", e.target.value)}
+                onCommit={changeSearch}
               />
               {(view === "tasks"
                 ? ["owner", "label", "state"]
@@ -1133,8 +1135,8 @@ export default function Dashboard() {
                 params={p}
                 state={store}
                 // Selecting a store item replaces a task opened over it.
-                onChange={(patch) =>
-                  update(patch.blob || patch.doc ? { ...patch, task: null, tab: null } : patch)
+                onChange={(patch, replace) =>
+                  update(patch.blob || patch.doc ? { ...patch, task: null, tab: null } : patch, replace)
                 }
                 onOpenTask={(id) => update({ task: String(id), tab: "artifacts" })}
               />

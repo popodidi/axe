@@ -1538,3 +1538,39 @@ test("the doc page draws callouts and KaTeX math in the theme, safely", async ({
   expect(await page.evaluate(() => document.body.dataset.pwned)).toBeUndefined();
   expect(await body.locator("script").count()).toBe(0);
 });
+
+// Task 3628: the store filters on every key used to re-render the view per
+// key and drop keys typed meanwhile; the box now keeps every key and the URL
+// takes the text once typing pauses, in place.
+test("store search keeps every typed key and writes the URL once", async ({ page }) => {
+  await mockDesk(page);
+  await mockStore(page, true);
+  await page.goto("/?server=http://axe.test&view=store&kind=docs");
+  const tree = page.getByRole("list", { name: "Docs" });
+  await expect(tree).toBeVisible();
+  const entries = await page.evaluate(() => history.length);
+  const urls: string[] = [];
+  page.on("framenavigated", (f) => {
+    if (f === page.mainFrame()) urls.push(f.url());
+  });
+  await page.evaluate(() => {
+    const w = window as unknown as { writes: number };
+    w.writes = 0;
+    for (const k of ["pushState", "replaceState"] as const) {
+      const orig = history[k].bind(history);
+      history[k] = (...a: Parameters<History["pushState"]>) => {
+        w.writes++;
+        return orig(...a);
+      };
+    }
+  });
+  const box = page.getByLabel("Search docs");
+  await box.click();
+  await page.keyboard.type("label:harvis brand", { delay: 15 });
+  await expect(box).toHaveValue("label:harvis brand");
+  await expect(page).toHaveURL(/q=label%3Aharvis(\+|%20)brand/);
+  await expect(tree.getByRole("button", { name: "brand-guide.md" })).toBeVisible();
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => (window as unknown as { writes: number }).writes)).toBeLessThanOrEqual(2);
+  expect(await page.evaluate(() => history.length)).toBe(entries);
+});
