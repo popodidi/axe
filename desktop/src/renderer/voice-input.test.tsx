@@ -130,7 +130,7 @@ describe("voice input: nothing is sent without review", () => {
     advance(2_000);
     fireEvent.click(screen.getByRole("button", { name: "Stop and transcribe" }));
     await eventually(() => expect(strip()?.dataset.voice).toBe("transcribing"));
-    expect(screen.getByRole("status").textContent).toContain("Transcribing…");
+    expect(within(strip()!).getByRole("status").textContent).toContain("Transcribing…");
     fireEvent.click(screen.getByRole("button", { name: "Cancel transcription" }));
     await eventually(() => expect(strip()).toBeNull());
     await act(async () => api.release());
