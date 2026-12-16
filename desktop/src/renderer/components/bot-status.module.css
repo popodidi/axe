@@ -1,0 +1,101 @@
+.glyph {
+  width: var(--working-glyph);
+  height: var(--working-glyph);
+  flex-shrink: 0;
+  color: var(--text-primary);
+  overflow: visible;
+}
+.orbit {
+  fill: currentcolor;
+  opacity: 0.16;
+  animation: orbit var(--working-cycle) linear infinite;
+  animation-delay: calc(var(--working-cycle) / 8 * var(--i) - var(--working-cycle));
+}
+.orbit:nth-child(1) {
+  --i: 0;
+}
+.orbit:nth-child(2) {
+  --i: 1;
+}
+.orbit:nth-child(3) {
+  --i: 2;
+}
+.orbit:nth-child(4) {
+  --i: 3;
+}
+.orbit:nth-child(5) {
+  --i: 4;
+}
+.orbit:nth-child(6) {
+  --i: 5;
+}
+.orbit:nth-child(7) {
+  --i: 6;
+}
+.orbit:nth-child(8) {
+  --i: 7;
+}
+.core {
+  fill: currentcolor;
+  opacity: 0.4;
+}
+/* The light arrives at full strength and fades over most of a turn: a short
+   comet running clockwise. */
+@keyframes orbit {
+  0% {
+    opacity: 1;
+  }
+
+  45% {
+    opacity: 0.32;
+  }
+
+  100% {
+    opacity: 0.16;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Standing still: a fixed fading trail reads as busy without motion. */
+  .orbit {
+    animation: none;
+    opacity: calc(1 - var(--i) * 0.11);
+  }
+}
+.dot {
+  width: var(--status-dot);
+  height: var(--status-dot);
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.dot[data-state="working"] {
+  background: var(--text-primary);
+}
+.dot[data-state="idle"],
+.dot[data-state="archived"] {
+  border: var(--border-control);
+  border-color: var(--text-tertiary);
+  background: transparent;
+}
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6px);
+  min-height: var(--chip-height);
+  padding: 0 var(--space-4px);
+  color: var(--text-tertiary);
+  font-size: var(--text-label);
+  line-height: var(--lh-caption);
+  white-space: nowrap;
+}
+.line[data-state="working"] {
+  color: var(--text-secondary);
+}
+.bot {
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -6,8 +6,15 @@
  * the place), typed ref chips (Portal ↗; `chat:N` switches view) and the
  * thread pill. No quote-reply: replying to a message is Reply in thread,
  * which a thread's own messages never offer (one layer only).
+ *
+ * Every message sits in a solid bubble. Hovered or focused, a small bar
+ * floats beside the bubble's top corner (left of one's own, right of
+ * others'), never over a neighbour: icon buttons with tooltips for React,
+ * Reply in thread and Copy, and an overflow menu for Edit and Delete
+ * (Delete asks first).
  */
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { ActionMenu, AlertDialog, Tooltip, type ActionItem } from "@axe-os/ui";
+import { useState, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import {
   attachmentsOf,
   flagsOf,
@@ -178,6 +185,49 @@ function RefChips({ m, onChat }: { m: ChatMessage; onChat: (id: number) => void 
   );
 }
 
+/** 16px stroke icons for the action bar. */
+const ICONS = {
+  react: (
+    <>
+      <circle cx="7.5" cy="8.5" r="5.5" />
+      <path d="M5.5 10.2c.5.7 1.2 1 2 1s1.5-.3 2-1M5.7 6.8h.01M9.3 6.8h.01M13 1.5v4M11 3.5h4" />
+    </>
+  ),
+  reply: <path d="M6 4 2.5 7.5 6 11M2.5 7.5H9a4.5 4.5 0 0 1 4.5 4.5v1" />,
+  copy: (
+    <>
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+      <path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5" />
+    </>
+  ),
+  check: <path d="m3 8.5 3.2 3L13 4.5" />,
+  more: (
+    <>
+      <circle cx="3.5" cy="8" r=".6" />
+      <circle cx="8" cy="8" r=".6" />
+      <circle cx="12.5" cy="8" r=".6" />
+    </>
+  ),
+};
+
+function Icon({ name }: { name: keyof typeof ICONS }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true" className={styles.icon}>
+      {ICONS[name]}
+    </svg>
+  );
+}
+
+/** An icon button with its name as a tooltip (and as its accessible name). */
+function BarButton({ label, tip, children, ...rest }: { label: string; tip?: string; children: ReactNode } & Omit<ComponentProps<"button">, "children">) {
+  const button: ReactElement = (
+    <button type="button" className={styles.barButton} aria-label={label} {...rest}>
+      {children}
+    </button>
+  );
+  return <Tooltip content={tip ?? label}>{button}</Tooltip>;
+}
+
 export type MessageViewProps = {
   chat: Chat;
   m: ChatMessage;
@@ -185,17 +235,20 @@ export type MessageViewProps = {
   inThread: boolean;
   readOnly: boolean;
   canThread: boolean;
+  /** One's own just-sent message: it rises into place. */
+  entering?: boolean;
   onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
   onChat: (id: number) => void;
 };
 
-export function MessageView({ chat, m, me, inThread, readOnly, canThread, onOpenThread, onChat }: MessageViewProps) {
+export function MessageView({ chat, m, me, inThread, readOnly, canThread, entering = false, onOpenThread, onChat }: MessageViewProps) {
   const api = useAxe();
   const f = flagsOf(m);
   const own = m.sender === me;
   const [editing, setEditing] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [picker, setPicker] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   const atts = attachmentsOf(m);
   const voice = atts.find(isVoice);
@@ -262,10 +315,23 @@ export function MessageView({ chat, m, me, inThread, readOnly, canThread, onOpen
   }
 
   const showThreadAction = !inThread && !readOnly && !f.deleted && m.kind !== "button";
+  const more: ActionItem[] = [];
+  if (own && !readOnly && m.kind === "text") more.push({ label: "Edit", onSelect: () => setEditing(m.text) });
+  if (own && !readOnly) more.push({ label: "Delete…", danger: true, onSelect: () => setConfirmDelete(true) });
+  const copy = () =>
+    void navigator.clipboard
+      ?.writeText(m.text)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => {});
   return (
     <article
       className={styles.message}
       data-own={own || undefined}
+      data-entering={entering || undefined}
+      data-bar={picker || undefined}
       data-message-id={m.id}
       aria-label={`${who(m.sender, me)} ${time(m.at)}`}
     >
@@ -294,61 +360,71 @@ export function MessageView({ chat, m, me, inThread, readOnly, canThread, onOpen
       )}
       {!f.deleted && editing === null && (
         <div className={styles.actions} role="toolbar" aria-label="Message actions">
-          {showThreadAction && (
-            <button
-              type="button"
-              disabled={!canThread}
-              title={canThread ? undefined : "This server does not support threads"}
-              onClick={(e) => onOpenThread(m, e.currentTarget)}
-            >
-              Reply in thread
-            </button>
-          )}
-          {m.text && (
-            <button type="button" onClick={() => void navigator.clipboard?.writeText(m.text).catch(() => {})}>
-              Copy
-            </button>
-          )}
-          {!readOnly && (
-            <button type="button" aria-expanded={picker} onClick={() => setPicker((p) => !p)}>
-              React
-            </button>
-          )}
-          {picker &&
-            QUICK_REACTIONS.map((e) => (
-              <button
-                key={e}
-                type="button"
-                aria-label={`React ${e}`}
-                onClick={() => {
-                  setPicker(false);
-                  void act(unwrap(api.editMessage(chat.id, m.id, { react: e })));
-                }}
-              >
-                {e}
+          {picker ? (
+            <>
+              {QUICK_REACTIONS.map((e) => (
+                <button
+                  key={e}
+                  type="button"
+                  className={styles.barButton}
+                  aria-label={`React ${e}`}
+                  onClick={() => {
+                    setPicker(false);
+                    void act(unwrap(api.editMessage(chat.id, m.id, { react: e })));
+                  }}
+                >
+                  {e}
+                </button>
+              ))}
+              <button type="button" className={styles.barButton} aria-label="Close reactions" onClick={() => setPicker(false)}>
+                ×
               </button>
-            ))}
-          {own && !readOnly && m.kind === "text" && (
-            <button type="button" onClick={() => setEditing(m.text)}>
-              Edit
-            </button>
-          )}
-          {own && !readOnly && (
-            <button
-              type="button"
-              className={confirmDelete ? styles.danger : undefined}
-              onBlur={() => setConfirmDelete(false)}
-              onClick={() => {
-                if (!confirmDelete) return setConfirmDelete(true);
-                setConfirmDelete(false);
-                void act(unwrap(api.editMessage(chat.id, m.id, { delete: true })));
-              }}
-            >
-              {confirmDelete ? "Confirm delete" : "Delete"}
-            </button>
+            </>
+          ) : (
+            <>
+              {!readOnly && (
+                <BarButton label="React" onClick={() => setPicker(true)}>
+                  <Icon name="react" />
+                </BarButton>
+              )}
+              {showThreadAction && (
+                <BarButton
+                  label="Reply in thread"
+                  tip={canThread ? "Reply in thread" : "This server does not support threads"}
+                  disabled={!canThread}
+                  onClick={(e) => onOpenThread(m, e.currentTarget)}
+                >
+                  <Icon name="reply" />
+                </BarButton>
+              )}
+              {m.text && (
+                <BarButton label={copied ? "Copied" : "Copy"} onClick={copy}>
+                  <Icon name={copied ? "check" : "copy"} />
+                </BarButton>
+              )}
+              {more.length > 0 && (
+                <ActionMenu
+                  label="More actions"
+                  items={more}
+                  trigger={
+                    <button type="button" className={styles.barButton}>
+                      <Icon name="more" />
+                    </button>
+                  }
+                />
+              )}
+            </>
           )}
         </div>
       )}
+      <AlertDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title="Delete this message?"
+        description="It is replaced by “Message deleted” for everyone in the chat."
+        confirmLabel="Delete"
+        onConfirm={() => unwrap(api.editMessage(chat.id, m.id, { delete: true }))}
+      />
     </article>
   );
 }

@@ -7,13 +7,23 @@
  * place with a back header. Either way the primary chat stays mounted, so
  * its scroll and draft survive. A bot-to-bot chat (the owner reads but is
  * not a member) has no composer.
+ *
+ * Wide, the boundary between the two is a separator: drag it, or focus it
+ * and use the arrows (Home/End for the limits, double-click for the
+ * default); the width is kept across restarts (`THREAD_WIDTH_KEY`).
+ *
+ * The message lane spans the card. Scrolled up, a ↓ button returns to the
+ * end and counts messages that arrived meanwhile. One's own new message
+ * rises into place while the list glides to it (instant under reduced
+ * motion). Above the composer, a status line shows what the bot is doing.
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { botsOf, isReadOnly, isThread, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
 import { threadOf, useMessages } from "../chat-data";
+import { StatusLine } from "./bot-status";
 import { Composer } from "./composer";
 import { MessageView, who } from "./message-view";
 import { Markdown } from "./markdown";
@@ -23,6 +33,17 @@ export function chatTitle(chat: Chat, me: string) {
   const bots = botsOf(chat);
   if (isReadOnly(chat, me) && bots.length >= 2) return `${bots[0]} ↔ ${bots[1]}`;
   return bots[0] ?? chat.title ?? `chat ${chat.id}`;
+}
+
+/** Within this of the end, the list counts as at the end (and follows). */
+const AT_END_PX = 32;
+
+const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function toEnd(el: HTMLElement, smooth: boolean) {
+  const top = el.scrollHeight;
+  if (smooth && !reduced() && typeof el.scrollTo === "function") el.scrollTo({ top, behavior: "smooth" });
+  else el.scrollTop = top;
 }
 
 function MessageList({
@@ -48,12 +69,31 @@ function MessageList({
   const q = useMessages(chat.id);
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  const [away, setAway] = useState(false);
+  const [unseen, setUnseen] = useState(0);
+  /** Ids already on screen: only messages after the first load are new. */
+  const seen = useRef<Set<number> | null>(null);
+  const [entering, setEntering] = useState<number | null>(null);
   const list = q.data;
   const last = list?.[list.length - 1];
   useLayoutEffect(() => {
     const el = box.current;
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [list?.length, last?.id]);
+    if (!list) return;
+    const known = seen.current;
+    const fresh = known ? list.filter((m) => !known.has(m.id)) : [];
+    seen.current = new Set(list.map((m) => m.id));
+    if (!el) return;
+    const mine = fresh.some((m) => m.sender === me);
+    if (mine) {
+      // One's own send: it rises into place while the list glides to it.
+      setEntering(fresh.findLast((m) => m.sender === me)!.id);
+      atEnd.current = true;
+      setAway(false);
+      setUnseen(0);
+      toEnd(el, true);
+    } else if (atEnd.current) toEnd(el, false);
+    else if (fresh.length) setUnseen((n) => n + fresh.length);
+  }, [list, me]);
   useEffect(() => {
     if (!last || readOnly || last.sender === me) return;
     void api.markRead(chat.id, last.id);
@@ -80,23 +120,124 @@ function MessageList({
         inThread={inThread}
         readOnly={readOnly}
         canThread={canThread}
+        entering={m.id === entering}
         onOpenThread={onOpenThread}
         onChat={onChat}
       />
     ));
   return (
-    <div
-      ref={box}
-      className={styles.stream}
-      role="log"
-      aria-label={inThread ? "Thread messages" : "Messages"}
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
-      }}
-    >
-      <div className={styles.column}>{content}</div>
+    <div className={styles.lane}>
+      <div
+        ref={box}
+        className={styles.stream}
+        role="log"
+        aria-label={inThread ? "Thread messages" : "Messages"}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX;
+          setAway(!atEnd.current);
+          if (atEnd.current) setUnseen(0);
+        }}
+      >
+        <div className={styles.column}>{content}</div>
+      </div>
+      {away && (
+        <button
+          type="button"
+          className={styles.toEnd}
+          data-unseen={unseen > 0 || undefined}
+          aria-label={unseen ? `${unseen} new ${unseen === 1 ? "message" : "messages"}, scroll to the latest` : "Scroll to the latest message"}
+          onClick={() => {
+            const el = box.current;
+            if (!el) return;
+            atEnd.current = true;
+            setAway(false);
+            setUnseen(0);
+            toEnd(el, true);
+          }}
+        >
+          {unseen > 0 && <span className={styles.unseen}>{unseen} new</span>}
+          <svg viewBox="0 0 16 16" aria-hidden="true" className={styles.arrow}>
+            <path d="M8 3v10M3.5 8.5 8 13l4.5-4.5" />
+          </svg>
+        </button>
+      )}
     </div>
+  );
+}
+
+/** The thread pane's width range and step (px); desktop-tokens.css mirrors the range. */
+export const THREAD_MIN = 280;
+export const THREAD_MAX = 720;
+export const THREAD_DEFAULT = 400;
+const THREAD_STEP = 16;
+/** Where the chosen width lives (renderer localStorage, kept across restarts). */
+export const THREAD_WIDTH_KEY = "axe-desktop.thread-width";
+
+const clampWidth = (w: number) => Math.round(Math.min(THREAD_MAX, Math.max(THREAD_MIN, w)));
+
+function storedWidth(): number {
+  try {
+    const v = Number(localStorage.getItem(THREAD_WIDTH_KEY));
+    return Number.isFinite(v) && v > 0 ? clampWidth(v) : THREAD_DEFAULT;
+  } catch {
+    return THREAD_DEFAULT;
+  }
+}
+
+function keepWidth(w: number) {
+  try {
+    localStorage.setItem(THREAD_WIDTH_KEY, String(w));
+  } catch {
+    // Storage off: the width lasts for this session only.
+  }
+}
+
+/** The wide layout's separator: drag (follows the pointer, no easing), arrows, Home/End, double-click resets. */
+function ThreadResizer({ width, onWidth }: { width: number; onWidth: (w: number, keep: boolean) => void }) {
+  const drag = useRef<{ x: number; w: number } | null>(null);
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    drag.current = { x: e.clientX, w: width };
+  };
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    // Leftwards widens the thread (it sits on the right).
+    if (d) onWidth(clampWidth(d.w + d.x - e.clientX), false);
+  };
+  const end = (e: PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    drag.current = null;
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+    onWidth(width, true);
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const next =
+      e.key === "ArrowLeft" ? width + THREAD_STEP : e.key === "ArrowRight" ? width - THREAD_STEP : e.key === "Home" ? THREAD_MIN : e.key === "End" ? THREAD_MAX : null;
+    if (next === null) return;
+    e.preventDefault();
+    onWidth(clampWidth(next), true);
+  };
+  return (
+    <div
+      className={styles.resizer}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize thread"
+      aria-valuemin={THREAD_MIN}
+      aria-valuemax={THREAD_MAX}
+      aria-valuenow={width}
+      tabIndex={0}
+      data-testid="thread-resizer"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onKeyDown={onKeyDown}
+      onDoubleClick={() => onWidth(THREAD_DEFAULT, true)}
+    />
   );
 }
 
@@ -136,6 +277,16 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
   const title = chatTitle(chat, me);
   const root = useMessages(thread ? chat.id : null).data?.find((m) => m.id === thread?.root_message_id);
   const threadReadOnly = thread ? isReadOnly(thread, me) : false;
+  const [threadWidth, setThreadWidth] = useState(storedWidth);
+  const surface = useRef<HTMLElement>(null);
+  // The chosen width as a custom property; CSS clamps it to the card.
+  useLayoutEffect(() => {
+    surface.current?.style.setProperty("--thread-chosen", `${threadWidth}px`);
+  }, [threadWidth]);
+  const resize = (w: number, keep: boolean) => {
+    setThreadWidth(w);
+    if (keep) keepWidth(w);
+  };
 
   const openThread = async (m: ChatMessage, opener: HTMLElement) => {
     setError("");
@@ -147,7 +298,12 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
   };
 
   return (
-    <section className={styles.surface} data-thread={thread ? "open" : "closed"} data-testid="chat-surface">
+    <section
+      className={styles.surface}
+      data-thread={thread ? "open" : "closed"}
+      data-testid="chat-surface"
+      ref={surface}
+    >
       <div className={styles.primary} data-pane="primary">
         <header className={styles.header}>
           <div className={styles.headerLeft}>
@@ -174,8 +330,12 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
           onChat={onChat}
           empty={readOnly ? "No messages yet" : `Start a conversation with ${title}`}
         />
-        {readOnly ? <ReadOnlyFooter chat={chat} /> : <Composer chatId={chat.id} variant="primary" placeholder={`Message ${title}…`} />}
+        <div className={styles.dock} data-variant="primary">
+          {!readOnly && <StatusLine chat={chat} bot={title} />}
+          {readOnly ? <ReadOnlyFooter chat={chat} /> : <Composer chatId={chat.id} variant="primary" placeholder={`Message ${title}…`} />}
+        </div>
       </div>
+      {thread && <ThreadResizer width={threadWidth} onWidth={resize} />}
       {thread && (
         <div className={styles.thread} data-pane="thread" role="region" aria-label="Thread">
           <header className={styles.header}>
@@ -205,7 +365,10 @@ export function ChatSurface({ chat, thread, me, capabilities, actions, status, o
             onChat={onChat}
             empty="No replies yet"
           />
-          {threadReadOnly ? <ReadOnlyFooter chat={thread} /> : <Composer chatId={thread.id} variant="thread" placeholder="Reply in thread…" />}
+          <div className={styles.dock} data-variant="thread">
+            {!threadReadOnly && <StatusLine chat={thread} bot={title} />}
+            {threadReadOnly ? <ReadOnlyFooter chat={thread} /> : <Composer chatId={thread.id} variant="thread" placeholder="Reply in thread…" />}
+          </div>
         </div>
       )}
     </section>
