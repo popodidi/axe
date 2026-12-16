@@ -34,7 +34,7 @@ type Real = { api: MockApi; app: ReturnType<typeof mountApp> };
 const config = mbtConfig({ cases: 100, seed: SEED });
 const cov = new Coverage("chat-surface", {
   states: ["collapsed", "compact", "expanded", "thread", "cmdk", "lightbox", "recording", "blocked"],
-  transitions: ["esc", "pill", "expand", "thread", "cmdk", "pick", "type", "send", "restart", "press", "lightbox", "record", "conn", "html"],
+  transitions: ["esc", "pill", "expand", "thread", "cmdk", "pick", "type", "send", "restart", "press", "lightbox", "record", "stop_voice", "conn", "html"],
   guards: ["press:single_submit", "composer:writable"],
   invariants: ["mode", "layers", "drafts_on_disk", "readonly_no_composer", "thread_no_reply_action", "no_raw_html", "composer_shows_draft"],
   faults: ["offline", "unauthorized", "client_too_old", "server_too_old", "reconnecting"],
@@ -62,7 +62,7 @@ async function check(m: Model, r: Real) {
   await eventually(() => {
     expect(!!screen.queryByTestId("cmdk")).toBe(m.cmdk);
     expect(!!document.querySelector('[role="dialog"][aria-label="shot.png"]')).toBe(m.lightbox);
-    expect(!!screen.queryByText(/^Recording…/)).toBe(m.recording);
+    expect(!!screen.queryByTestId("voice-strip")).toBe(m.recording);
     if (!blocked(m)) expect(!!document.querySelector('[data-pane="thread"]')).toBe(m.thread);
     expect(document.querySelectorAll("[data-axe-layer]").length).toBe(+m.cmdk + +m.lightbox + +m.recording);
   });
@@ -262,6 +262,22 @@ class Record extends Cmd {
   }
 }
 
+/** Done right away: under a second, so nothing is transcribed or sent and
+ * the draft stays as it was. */
+class StopVoice extends Cmd {
+  name = "stop_voice";
+  check = (m: Readonly<Model>) => surface(m) && m.recording && !m.cmdk && !m.lightbox;
+  async apply(m: Model, r: Real) {
+    const before = r.api.calls.filter((c) => c.method === "sendMessage" || c.method === "transcribe").length;
+    await eventually(() => expect(screen.getByRole("button", { name: "Stop and transcribe" }).hasAttribute("disabled")).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Stop and transcribe" }));
+    m.recording = false;
+    await settle();
+    expect(r.api.calls.filter((c) => c.method === "sendMessage" || c.method === "transcribe").length).toBe(before);
+    expect(screen.getByText(/^Too short to transcribe/)).toBeTruthy();
+  }
+}
+
 class Conn extends Cmd {
   name = "conn";
   constructor(readonly status: ConnStatus) {
@@ -317,7 +333,8 @@ const commands = [
   fc.constant(new Restart()),
   fc.integer({ min: 1, max: 3 }).map((n) => new Press(n)),
   fc.constant(new OpenLightbox()),
-  fc.constant(new Record()),
+  // One slot for both voice steps keeps the other commands' odds as they were.
+  fc.constantFrom<Cmd>(new Record(), new StopVoice()),
   fc
     .constantFrom<ConnStatus>("offline", "unauthorized", "client_too_old", "server_too_old", "reconnecting", "connected", "connected")
     .map((s) => new Conn(s)),

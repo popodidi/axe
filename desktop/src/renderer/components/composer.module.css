@@ -108,7 +108,13 @@
 .fileStatus {
   color: var(--text-tertiary);
 }
-.recording {
+.row[data-voice="recording"] {
+  border-color: var(--status-danger);
+}
+.input[hidden] {
+  display: none;
+}
+.note {
   font-size: var(--text-label);
   color: var(--text-secondary);
 }

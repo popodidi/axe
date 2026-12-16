@@ -22,7 +22,7 @@
 import { appendFileSync, existsSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { BrowserWindow, app, clipboard, dialog, ipcMain, net, protocol, safeStorage, session, shell } from "electron";
+import { BrowserWindow, app, clipboard, dialog, ipcMain, net, protocol, safeStorage, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
 import { BLOB_SCHEME, CH } from "../shared/ipc";
 import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
@@ -51,6 +51,7 @@ import { localSchema } from "./updater/local-schema";
 import { ReleaseFeed } from "./updater/release-feed";
 import { electronSignedUpdater } from "./updater/signed-updater";
 import { UpdateService, type SignedUpdater } from "./updater/update-service";
+import { Transcriber } from "./voice/transcriber";
 import type { CliStatus } from "../shared/cli";
 import { PAIRING_SCHEME, pairingLink, type PairingRequest } from "../shared/profiles";
 
@@ -269,8 +270,13 @@ app.whenReady().then(async () => {
     cb({ responseHeaders: { ...details.responseHeaders, "Content-Security-Policy": [csp(devServer)] } });
   });
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) => {
-    // The microphone, for push-to-talk; nothing else.
-    cb(permission === "media" && isAppUrl(details.requestingUrl, appRef));
+    // The microphone, for voice input; nothing else (no camera).
+    const media = details as { mediaTypes?: string[] };
+    const ok = permission === "media" && isAppUrl(details.requestingUrl, appRef) && !(media.mediaTypes ?? []).includes("video");
+    if (!ok || process.platform !== "darwin") return cb(ok);
+    // macOS asks once (NSMicrophoneUsageDescription); a refusal there
+    // would otherwise record silence.
+    void systemPreferences.askForMediaAccess("microphone").then(cb, () => cb(false));
   });
   protocol.handle(BLOB_SCHEME, async (req) => {
     const sha = new URL(req.url).pathname.replace(/^\/+/, "");
@@ -294,6 +300,7 @@ app.whenReady().then(async () => {
     drafts,
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
     updates,
+    transcriber: new Transcriber({ axe }),
     profiles: {
       store,
       activator,

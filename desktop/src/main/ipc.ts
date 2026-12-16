@@ -20,6 +20,7 @@ import { KeyStoreUnavailable } from "./profile/secrets";
 import { allowedExternal, validSender } from "./security";
 import type { AppSettingsStore } from "./settings";
 import { UpdateError, type UpdateService } from "./updater/update-service";
+import type { Transcriber } from "./voice/transcriber";
 
 type Frame = { url: string; parent?: unknown } | null | undefined;
 type InvokeEvent = { senderFrame: Frame };
@@ -63,6 +64,8 @@ export type IpcDeps = {
   cli?: CliDeps;
   /** Desktop's own updates; absent: the update calls answer 404. */
   updates?: UpdateService;
+  /** Voice input's speech-to-text; absent: `transcribe` answers 404. */
+  transcriber?: Transcriber;
   app: { rendererFile: string; devServer?: string };
   openExternal: (url: string) => Promise<void>;
   /** Every reply as it leaves Main (the IPC trace, `AXE_DESKTOP_IPC_TRACE`). */
@@ -132,6 +135,10 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(CH.markRead, guard((c: unknown, s: unknown) => b.markRead(...validate.markRead(c, s))));
   handle(CH.uploadBlob, guard((f: unknown) => b.uploadBlob(...validate.uploadBlob(f, b.state.maxBlobBytes ?? 1 << 30))));
   handle(CH.getDraft, guard((c: unknown) => d.drafts.get(key(...validate.chatId(c)))));
+  handle(
+    CH.transcribe,
+    guard((a: unknown) => (d.transcriber ? d.transcriber.transcribe(...validate.transcribe(a)) : refused(404, "Voice input is not available in this build"))),
+  );
   ipc.on(CH.setDraft, (e, c, t) => {
     if (!validSender(e.senderFrame, d.app)) return;
     try {

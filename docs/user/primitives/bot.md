@@ -230,7 +230,10 @@ A Telegram voice note, or an [axe_chat](../guides/axe-chat.md) message with
 an audio attachment, reaches the bot as a local transcript marked
 `[voice message, auto-transcribed, may contain errors]`; the audio stays the
 message's attachment. On Telegram the server replies "Transcribing…" at once
-and edits that reply into the transcript.
+and edits that reply into the transcript. `axe transcribe voice.ogg` runs the
+same engine on a file on your machine (`--language zh|en|ja|ko|yue`, default
+auto; `--json` for the language and length too); Axe Desktop's voice input
+uses it to put dictated text in the composer before you send it.
 
 ## Example
 

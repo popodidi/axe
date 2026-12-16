@@ -1,0 +1,193 @@
+/* Voice input (voice.tsx). The only color is the live dot and the field's
+ * edge while the microphone is on: a meaningful, local status (Quiet's
+ * color budget); everything else stays neutral. */
+.tool,
+.chevron,
+.done {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  height: var(--icon-button);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.tool,
+.done {
+  width: var(--icon-button);
+}
+.chevron {
+  width: calc(var(--icon-button) * 0.6);
+  margin-left: calc(var(--space-6px) * -1);
+}
+/* Keyboard focus shows as the hover fill (no focus rings, #525). */
+.tool:hover,
+.tool:focus-visible,
+.chevron:hover,
+.chevron:focus-visible,
+.chevron[data-popup-open],
+.done:hover,
+.done:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.tool:disabled,
+.done:disabled {
+  color: var(--text-disabled);
+  cursor: default;
+}
+.done {
+  background: var(--text-primary);
+  color: var(--surface-1);
+}
+.done:hover,
+.done:focus-visible {
+  background: var(--text-secondary);
+  color: var(--surface-1);
+}
+.done:disabled {
+  background: var(--surface-3);
+}
+.icon {
+  width: var(--voice-icon);
+  height: var(--voice-icon);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.strip {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: var(--icon-button);
+}
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  white-space: nowrap;
+}
+.strip[data-voice="transcribing"] .status {
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+}
+.dot {
+  width: var(--status-dot);
+  height: var(--status-dot);
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background: var(--text-tertiary);
+}
+.dot[data-live] {
+  background: var(--status-danger);
+}
+.time {
+  min-width: calc(var(--space-1) * 4);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.meter {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--voice-bar);
+  height: var(--voice-meter-height);
+  min-width: 0;
+  overflow: hidden;
+}
+.bar {
+  width: var(--voice-bar);
+  height: 100%;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background: var(--text-secondary);
+  transform: scaleY(max(0.12, var(--level, 0)));
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    transition: none;
+  }
+}
+
+.positioner {
+  z-index: var(--z-popover);
+  outline: 0;
+}
+.menu {
+  width: var(--voice-menu-width);
+  padding: var(--space-half);
+  border: var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
+  outline: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.menu[data-starting-style],
+.menu[data-ending-style] {
+  opacity: 0;
+}
+.label {
+  padding: var(--space-compact) var(--space-cozy) var(--space-quarter);
+  color: var(--text-tertiary);
+  font-size: var(--text-label);
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6px);
+  padding: var(--space-compact) var(--space-cozy);
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+  outline: 0;
+}
+.item[data-highlighted] {
+  background: var(--surface-hover);
+}
+.check {
+  display: inline-grid;
+  flex-shrink: 0;
+  width: var(--icon-size);
+  visibility: hidden;
+}
+.check .icon {
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+.check[data-checked] {
+  visibility: visible;
+}
+.separator {
+  height: 1px;
+  margin: var(--space-half) 0;
+  background: var(--border-color);
+}
+.foot {
+  padding: var(--space-compact) var(--space-cozy);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}

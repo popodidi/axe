@@ -2,19 +2,39 @@
  * The composer. Enter sends, Shift+Enter is a newline, the draft is saved
  * per chat as it is typed (Main debounces it to disk) and deleted on send.
  * Files arrive by paste or drag and drop (and the Attach picker in the
- * primary chat); Hold Alt+Space records a voice note, released to send, Esc
- * to cancel. The thread variant is buttonless; the keys and drops still
- * work there. A failed send keeps the text and its idempotency key, so a
- * retry never posts twice. An attached image shows a small local preview
- * in its chip (an object URL, released on remove, send and leave); other
- * files show their name.
+ * primary chat). Voice input never sends: the microphone button (or
+ * holding Alt+Space) records, Done (or releasing the keys) transcribes the
+ * recording on this Mac and puts the text in the field to edit, and the
+ * user sends it as typed text; Cancel or Esc drops it. A recording under a
+ * second, or with no sound, is dropped before transcription. The thread
+ * variant is buttonless; the keys and drops still work there. A failed send
+ * keeps the text and its idempotency key, so a retry never posts twice. An
+ * attached image shows a small local preview in its chip (an object URL,
+ * released on remove, send and leave); other files show their name.
  */
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { Attachment } from "../../shared/api-types";
 import { newKey, unwrap, useAxe } from "../api";
 import { useHud, useHudStore } from "../hud-store";
 import { useRecorder, type Recording } from "../recorder";
+import { voicePrefs } from "../voice-prefs";
+import { AUTO_STOP_MS, MIN_VOICE_MS } from "../../shared/voice";
 import styles from "./composer.module.css";
+import { MicButton, VoiceMenu, VoiceStrip, type VoicePhase } from "./voice";
+
+/** A recording whose loudest moment stays under this level heard nothing. */
+export const SILENT_LEVEL = 0.02;
+export const TOO_SHORT = "Too short to transcribe: hold for at least a second";
+export const NO_SOUND = "No sound from the microphone: check it in the voice options or in System Settings > Privacy & Security > Microphone";
+export const NO_SPEECH = "No speech heard: nothing was added";
+const now = () => Date.now();
+const bump = (run: { current: number }) => ++run.current;
+
+function micError(e: unknown) {
+  if (e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "SecurityError"))
+    return "Microphone access is off: allow Axe Desktop in System Settings > Privacy & Security > Microphone";
+  return e instanceof Error ? e.message : "No microphone";
+}
 
 type Pending = { id: string; name: string; status: "uploading" | "ready" | "failed"; att?: Attachment; error?: string; preview?: string };
 
@@ -41,15 +61,35 @@ export function AttachmentChip({ file, onRemove }: { file: Pending; onRemove: ()
 
 export function Composer({ chatId, variant, placeholder }: { chatId: number; variant: "primary" | "thread"; placeholder: string }) {
   const api = useAxe();
-  const start = useRecorder();
+  const recorder = useRecorder();
   const hud = useHudStore();
   const cancelled = useHud((s) => s.cancelRecording);
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Pending[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const [recording, setRecording] = useState(false);
+  const [note, setNote] = useState("");
+  const [voice, setVoiceState] = useState<VoicePhase | null>(null);
+  const voiceRef = useRef<VoicePhase | null>(null);
+  const setVoice = (v: VoicePhase | null) => {
+    voiceRef.current = v;
+    setVoiceState(v);
+    hud.getState().setRecording(!!v);
+  };
   const rec = useRef<Recording | null>(null);
+  /** Bumped on cancel and on leaving: a late transcript is dropped. */
+  const voiceRun = useRef(0);
+  const peak = useRef(0);
+  const held = useRef(false);
+  /** Back to the field (caret at the end) once it shows again. */
+  const refocus = useRef(false);
+  useEffect(() => {
+    const el = area.current;
+    if (voice || !refocus.current || !el) return;
+    refocus.current = false;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [voice]);
   const touched = useRef(false);
   const key = useRef<{ key: string; text: string } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -72,26 +112,33 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
     });
     return () => {
       live = false;
-      // Leaving the chat drops a recording in progress.
-      if (rec.current) {
-        rec.current.cancel();
-        rec.current = null;
+      // Leaving the chat drops a recording or a transcription in progress.
+      bump(voiceRun);
+      rec.current?.cancel();
+      rec.current = null;
+      if (voiceRef.current) {
+        voiceRef.current = null;
+        setVoiceState(null);
         hud.getState().setRecording(false);
       }
     };
   }, [api, chatId, hud]);
 
-  // Esc (the HUD's layer stack) cancelled the recording.
+  // Esc (the HUD's layer stack) cancelled voice input; the HUD already
+  // cleared its flag.
   useEffect(() => {
-    if (!rec.current) return;
-    rec.current.cancel();
+    if (!voiceRef.current) return;
+    voiceRun.current++;
+    rec.current?.cancel();
     rec.current = null;
-    setRecording(false);
+    voiceRef.current = null;
+    setVoiceState(null);
     // Only on a new cancel count.
   }, [cancelled]);
 
   const change = (t: string) => {
     touched.current = true;
+    setNote("");
     setText(t);
     api.setDraft(chatId, t);
   };
@@ -110,14 +157,14 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
     }
   };
 
-  const send = async (extra: Attachment[] = []) => {
+  const send = async () => {
     if (sending) return;
     const ready = files.filter((f) => f.status === "ready").map((f) => f.att!);
-    const attachments = [...ready, ...extra];
+    const attachments = ready;
     if (!text.trim() && !attachments.length) return;
     if (files.some((f) => f.status === "uploading")) return setError("Wait for the upload to finish");
     // The same text retried keeps its key: the server returns the first post.
-    if (!key.current || key.current.text !== text || extra.length) key.current = { key: newKey(), text };
+    if (!key.current || key.current.text !== text) key.current = { key: newKey(), text };
     setSending(true);
     setError("");
     try {
@@ -134,56 +181,114 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
     }
   };
 
-  const startVoice = async () => {
-    if (rec.current || recording) return;
+  const startVoice = async (hold = false) => {
+    if (voiceRef.current) return;
+    held.current = hold;
     setError("");
-    setRecording(true);
-    hud.getState().setRecording(true);
+    setNote("");
+    peak.current = 0;
+    const run = ++voiceRun.current;
+    setVoice({ phase: "starting" });
     try {
-      rec.current = await start();
-      if (!hud.getState().recording) {
-        rec.current.cancel();
-        rec.current = null;
-        setRecording(false);
-      }
+      const r = await recorder.start({ deviceId: voicePrefs().deviceId ?? undefined });
+      if (run !== voiceRun.current) return r.cancel();
+      rec.current = r;
+      if (r.fellBack) setNote("The chosen microphone is not connected: recording from the system default");
+      const level = () => {
+        const l = r.level();
+        peak.current = Math.max(peak.current, l);
+        return l;
+      };
+      setVoice({ phase: "recording", started: now(), level });
     } catch (e) {
-      rec.current = null;
-      setRecording(false);
-      hud.getState().setRecording(false);
-      setError(e instanceof Error ? e.message : "No microphone");
+      if (run !== voiceRun.current) return;
+      setVoice(null);
+      setError(micError(e));
     }
   };
 
-  const stopVoice = async () => {
-    const r = rec.current;
+  const cancelVoice = () => {
+    voiceRun.current++;
+    rec.current?.cancel();
     rec.current = null;
-    setRecording(false);
-    hud.getState().setRecording(false);
-    if (!r) return;
+    refocus.current = true;
+    setVoice(null);
+  };
+
+  /** Stops the recording and puts its transcript in the field; sends nothing. */
+  const stopVoice = async () => {
+    const v = voiceRef.current;
+    const r = rec.current;
+    if (v?.phase !== "recording" || !r) return;
+    rec.current = null;
+    const run = voiceRun.current;
+    // The meter may not have sampled yet: read the level once more.
+    v.level();
+    if (now() - v.started < MIN_VOICE_MS) {
+      r.cancel();
+      refocus.current = true;
+      setVoice(null);
+      return setNote(TOO_SHORT);
+    }
+    refocus.current = true;
+    setVoice({ phase: "transcribing", since: now() });
     try {
       const { bytes, mime } = await r.stop();
-      const att = await unwrap(api.uploadBlob({ name: `voice-${Date.now()}.webm`, mime, bytes }));
-      await send([att]);
+      if (run !== voiceRun.current) return;
+      if (peak.current < SILENT_LEVEL || bytes.byteLength === 0) {
+        setVoice(null);
+        return setNote(NO_SOUND);
+      }
+      const heard = await unwrap(api.transcribe({ bytes, mime, language: voicePrefs().language }));
+      if (run !== voiceRun.current) return;
+      setVoice(null);
+      if (!heard.text) setNote(NO_SPEECH);
+      else {
+        const cur = area.current?.value ?? text;
+        change(cur && !/\s$/.test(cur) ? `${cur} ${heard.text}` : cur + heard.text);
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "The voice note was not sent");
+      if (run !== voiceRun.current) return;
+      setVoice(null);
+      setError(e instanceof Error ? e.message : "Transcription failed");
     }
   };
+
+  // The engine takes at most five minutes: Done is pressed for the user a
+  // little before that (checked on the clock, so a sleep counts too).
+  const stopLatest = useRef(stopVoice);
+  stopLatest.current = stopVoice;
+  const started = voice?.phase === "recording" ? voice.started : null;
+  useEffect(() => {
+    if (started === null) return;
+    const t = setInterval(() => now() - started >= AUTO_STOP_MS && void stopLatest.current(), 500);
+    return () => clearInterval(t);
+  }, [started]);
+
+  // Releasing Alt+Space after holding it stops the recording.
+  useEffect(() => {
+    if (!voice || !held.current) return;
+    const up = (e: globalThis.KeyboardEvent) => {
+      if (e.code !== "Space") return;
+      e.preventDefault();
+      held.current = false;
+      // Let go before the microphone even started: too short.
+      if (voiceRef.current?.phase === "starting") return cancelVoice(), setNote(TOO_SHORT);
+      void stopVoice();
+    };
+    window.addEventListener("keyup", up);
+    return () => window.removeEventListener("keyup", up);
+  });
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.code === "Space" && e.altKey) {
       e.preventDefault();
-      if (!e.repeat) void startVoice();
+      if (!e.repeat) void startVoice(true);
       return;
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void send();
-    }
-  };
-  const onKeyUp = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.code === "Space" && (rec.current || recording)) {
-      e.preventDefault();
-      void stopVoice();
     }
   };
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -231,13 +336,9 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
           ))}
         </ul>
       )}
-      {recording && (
-        <p className={styles.recording} data-axe-layer="" data-hud-layer="" role="status">
-          Recording… release Space to send, Esc to cancel
-        </p>
-      )}
-      <div className={styles.row}>
-        {variant === "primary" && (
+      <div className={styles.row} data-voice={voice?.phase}>
+        {voice && <VoiceStrip voice={voice} now={now} onCancel={cancelVoice} onDone={() => void stopVoice()} />}
+        {variant === "primary" && !voice && (
           <>
             <button type="button" className={styles.tool} aria-label="Attach files" onClick={() => picker.current?.click()}>
               +
@@ -256,6 +357,7 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
         )}
         <textarea
           ref={area}
+          hidden={!!voice}
           className={styles.input}
           rows={1}
           value={text}
@@ -264,21 +366,20 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
           data-composer={variant}
           onChange={(e) => change(e.target.value)}
           onKeyDown={onKeyDown}
-          onKeyUp={onKeyUp}
           onPaste={onPaste}
         />
-        {variant === "primary" && (
-          <button
-            type="button"
-            className={styles.tool}
-            aria-label={recording ? "Stop and send voice note" : "Record a voice note"}
-            aria-pressed={recording}
-            onClick={() => void (recording ? stopVoice() : startVoice())}
-          >
-            {recording ? "■" : "●"}
-          </button>
+        {variant === "primary" && !voice && (
+          <>
+            <MicButton onClick={() => void startVoice()} />
+            <VoiceMenu />
+          </>
         )}
       </div>
+      {note && !error && (
+        <p role="status" className={styles.note}>
+          {note}
+        </p>
+      )}
       {error && (
         <p role="alert" className={styles.error}>
           {error}

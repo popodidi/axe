@@ -84,6 +84,8 @@ if (state === "forms") {
   if (want("open")) await api.askForm(1, "bot:cos", fields, { purpose: "Apple signing certificate" });
   if (want("readonly")) await api.askForm(3, "bot:cos", fields.slice(0, 2), { purpose: "Token for ops" });
 }
+// A voice-like level, so the recording meter moves as it does on a Mac.
+setInterval(() => (fakeRecorder.level = 0.15 + 0.7 * Math.abs(Math.sin(Date.now() / 170)) * (0.5 + Math.random() / 2)), 50);
 const hud = createHud();
-Object.assign(window, { lab: { api, hud } });
+Object.assign(window, { lab: { api, hud, mic: fakeRecorder } });
 createRoot(document.getElementById("root")!).render(<App api={api} hud={hud} recorder={fakeRecorder} />);

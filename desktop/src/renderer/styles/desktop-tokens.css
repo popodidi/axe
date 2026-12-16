@@ -97,6 +97,14 @@
   --dot-hover-alpha: 0.32;
 }
 
+/* Voice input (components/voice.tsx): the live meter and the menu. */
+:root {
+  --voice-meter-height: 16px;
+  --voice-bar: 2px;
+  --voice-menu-width: 248px;
+  --voice-icon: 16px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --hud-duration: 0ms;

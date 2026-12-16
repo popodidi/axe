@@ -1,0 +1,110 @@
+/**
+ * Voice input end to end (task 3671): the sandboxed renderer hands a
+ * recording to Main over `window.axe.transcribe`, Main runs the bundled
+ * `axe transcribe` (here the built axe, as `AXE_DESKTOP_BUNDLED_AXE`) and
+ * the text comes back, while nothing reaches the server: the chat has no
+ * new message. The audio is a public FLEURS clip from the repo's fixtures.
+ *
+ * The first run downloads the speech engine and model (~180 MB) into
+ * `$XDG_CACHE_HOME/axe/stt` (default `~/.cache/axe/stt`): pass the real one
+ * to reuse it. Needs a display: under `xvfb-run -a` on headless Linux.
+ */
+import { _electron as electron, expect, test } from "@playwright/test";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { axeBinary, LocalAxe } from "./axe-server";
+
+const axe = new LocalAxe();
+let chat: { id: number };
+const clip = readFileSync(resolve(import.meta.dirname, "../../../crates/axe/tests/fixtures/voice/en-fleurs.ogg"));
+
+test.beforeAll(async () => {
+  await axe.start();
+  axe.cli("bot", "add", "cos");
+  chat = await axe.api<{ id: number }>("POST", "/api/chats/pair", { with: "cos" });
+});
+test.afterAll(() => axe.stop());
+
+test("a recording is transcribed on this machine and nothing is sent", async () => {
+  test.setTimeout(15 * 60_000);
+  const app = await electron.launch({
+    args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      HOME: join(axe.dir, "desktop-home"),
+      XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"),
+      DISPLAY: process.env.DISPLAY ?? "",
+      XAUTHORITY: process.env.XAUTHORITY ?? "",
+      AXE_SERVER: axe.url,
+      AXE_TOKEN_FILE: join(axe.dir, "no-token"),
+      AXE_DESKTOP_USER_DATA: mkdtempSync(join(tmpdir(), "axe-desktop-voice-")),
+      AXE_DESKTOP_BUNDLED_AXE: axeBinary(),
+    },
+  });
+  const page = await app.firstWindow();
+  await expect(page.getByRole("button", { name: "Start voice input" })).toBeVisible({ timeout: 30_000 });
+  type Api = { axe: { transcribe(a: unknown): Promise<{ ok: boolean; value?: { text: string; lang?: string }; status?: number }> } };
+  const heard = await page.evaluate(
+    (bytes) => (window as unknown as Api).axe.transcribe({ bytes: new Uint8Array(bytes), mime: "audio/ogg;codecs=opus", language: "auto" }),
+    [...clip],
+  );
+  expect(heard.ok).toBe(true);
+  expect(heard.value?.text).toMatch(/satellite/i);
+  expect(heard.value?.lang).toBe("en");
+  // The validator stands in front of the engine.
+  const refused = await page.evaluate(() => (window as unknown as Api).axe.transcribe({ bytes: new Uint8Array([1]), mime: "text/plain", language: "auto" }));
+  expect(refused).toMatchObject({ ok: false, status: 400 });
+  // Nothing was posted.
+  const { messages } = await axe.api<{ messages: { sender: string }[] }>("GET", `/api/chats/${chat.id}/messages`);
+  expect(messages.filter((m) => m.sender === "owner")).toEqual([]);
+  await app.close();
+});
+
+test("the composer records from a (fake) microphone, transcribes, and sends only on Enter", async () => {
+  test.setTimeout(15 * 60_000);
+  // Chromium's fake capture device: a beeping tone, allowed without a prompt.
+  const app = await electron.launch({
+    args: [
+      resolve(import.meta.dirname, "../.."),
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+      ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+    ],
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      HOME: join(axe.dir, "desktop-home"),
+      XDG_CACHE_HOME: process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"),
+      DISPLAY: process.env.DISPLAY ?? "",
+      XAUTHORITY: process.env.XAUTHORITY ?? "",
+      AXE_SERVER: axe.url,
+      AXE_TOKEN_FILE: join(axe.dir, "no-token"),
+      AXE_DESKTOP_USER_DATA: mkdtempSync(join(tmpdir(), "axe-desktop-voice-")),
+      AXE_DESKTOP_BUNDLED_AXE: axeBinary(),
+    },
+  });
+  const page = await app.firstWindow();
+  const composer = page.getByLabel("Message", { exact: true });
+  await composer.fill("Beep test:");
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  const strip = page.getByTestId("voice-strip");
+  await expect(strip).toHaveAttribute("data-voice", "recording", { timeout: 15_000 });
+  await expect(strip.getByRole("status")).toHaveAttribute("aria-label", "Recording 0:02", { timeout: 10_000 });
+  await strip.getByRole("button", { name: "Stop and transcribe" }).click();
+  // The tone is not speech: the WebM decodes and the engine runs, but adds
+  // no words (or a few); either way the field keeps the draft and nothing
+  // is sent.
+  await expect(strip).toHaveCount(0, { timeout: 120_000 });
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(composer).toHaveValue(/^Beep test:/);
+  let { messages } = await axe.api<{ messages: { sender: string; text: string }[] }>("GET", `/api/chats/${chat.id}/messages`);
+  expect(messages.filter((m) => m.sender === "owner")).toEqual([]);
+  const draft = await composer.inputValue();
+  await composer.press("Enter");
+  await expect
+    .poll(async () => (await axe.api<{ messages: { sender: string; text: string }[] }>("GET", `/api/chats/${chat.id}/messages`)).messages.filter((m) => m.sender === "owner").map((m) => m.text))
+    .toEqual([draft]);
+  ({ messages } = await axe.api<{ messages: { sender: string; text: string }[] }>("GET", `/api/chats/${chat.id}/messages`));
+  expect(messages.filter((m) => m.sender === "owner").length).toBe(1);
+  await app.close();
+});

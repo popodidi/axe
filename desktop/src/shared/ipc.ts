@@ -10,6 +10,7 @@ import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { Activation, AppSettings, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
+import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
 
@@ -80,6 +81,9 @@ export type AxeApi = {
   setDraft(chatId: number, text: string): void;
   /** Resolves typed refs (`GET /api/refs?ids=`) for chips and cards. */
   resolveRefs(refs: string[]): Promise<Result<ResolvedRef[]>>;
+  /** Transcribes a voice recording on this Mac (the bundled `axe
+   * transcribe`); sends nothing. 404 without a bundled axe. */
+  transcribe(a: VoiceAudio): Promise<Result<Transcribed>>;
   /** Opens a typed ref (`task:42`) in the Portal, or the Portal home. */
   openPortal(ref?: string): Promise<Result<null>>;
   openExternal(url: string): Promise<Result<null>>;
@@ -162,6 +166,7 @@ export const CH = {
   getDraft: "axe:get-draft",
   setDraft: "axe:set-draft",
   resolveRefs: "axe:resolve-refs",
+  transcribe: "axe:transcribe",
   openPortal: "axe:open-portal",
   openExternal: "axe:open-external",
   getProfiles: "axe:get-profiles",
@@ -345,6 +350,15 @@ export const validate = {
     const mime = typeof r.mime === "string" && MIME.test(r.mime) ? r.mime : "application/octet-stream";
     const name = text(r.name, "name", 255).replace(/[/\\\u0000-\u001f]/g, "_") || "file";
     return [{ name, mime, bytes: r.bytes }] as const;
+  },
+  transcribe(a: unknown) {
+    const r = record(a, "audio");
+    if (!(r.bytes instanceof Uint8Array) || r.bytes.byteLength === 0) throw new InvalidPayload("bytes: a non-empty Uint8Array");
+    if (r.bytes.byteLength > MAX_VOICE_BYTES) throw new InvalidPayload(`audio is over the ${MAX_VOICE_BYTES} byte limit`);
+    if (typeof r.mime !== "string" || !/^audio\/(webm|ogg)(;\s*codecs=opus)?$/i.test(r.mime)) throw new InvalidPayload("mime: audio/webm or audio/ogg (Opus)");
+    const language = VOICE_LANGUAGES.find((l) => l.id === r.language)?.id;
+    if (!language) throw new InvalidPayload("language: one of the voice languages");
+    return [{ bytes: r.bytes, mime: r.mime, language: language as VoiceLanguage }] as const;
   },
   chatId(chatId: unknown) {
     return [id(chatId, "chatId")] as const;

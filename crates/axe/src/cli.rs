@@ -12,6 +12,7 @@ use crate::config::{self, Config};
 use crate::db;
 use crate::dispatch;
 use crate::server;
+use crate::transcribe;
 
 #[derive(Parser)]
 #[command(
@@ -314,6 +315,22 @@ enum Cmd {
     Iam {
         #[command(subcommand)]
         command: IamCmd,
+    },
+    /// Transcribe a voice file on this machine, with the node's speech engine
+    ///
+    /// Ogg/Opus (a Telegram voice note) or WebM/Opus (a browser or Axe
+    /// Desktop recording), up to 300 s. SenseVoice-Small runs locally, with
+    /// no API or key; the engine and model are fetched once, on first use,
+    /// into ~/.cache/axe/stt. Needs no server. Axe Desktop's voice input runs it
+    Transcribe {
+        file: PathBuf,
+        /// The spoken language: auto (detect it), zh, en, ja, ko or yue
+        #[arg(long, default_value = "auto", value_parser = ["auto", "zh", "en", "ja", "ko", "yue"])]
+        language: String,
+        /// Print the transcript as JSON (`text` or `error`, `lang`,
+        /// `audio_secs`, ...) and exit 0 even when transcription failed
+        #[arg(long)]
+        json: bool,
     },
     /// Download a consistent server-side snapshot of the database to a new file
     Backup { to: PathBuf },
@@ -1587,6 +1604,29 @@ fn detail_arg(detail: Option<String>, file: Option<PathBuf>) -> Result<Option<St
         (None, Some(f)) => read_file(&f).map(Some),
         (None, None) => Ok(None),
     }
+}
+
+/// `axe transcribe`: reads voice file `file` (bounded like a voice
+/// message) and runs the node's engine on it in `language` (`auto`
+/// detects it).
+fn transcribe_file(file: &std::path::Path, language: &str) -> Result<transcribe::Transcript> {
+    use std::io::Read;
+    let f = std::fs::File::open(file).with_context(|| format!("open {}", file.display()))?;
+    let mut audio = Vec::new();
+    f.take(transcribe::MAX_AUDIO_BYTES as u64 + 1)
+        .read_to_end(&mut audio)
+        .with_context(|| format!("read {}", file.display()))?;
+    if audio.len() > transcribe::MAX_AUDIO_BYTES {
+        anyhow::bail!(
+            "{} is over the {} byte limit",
+            file.display(),
+            transcribe::MAX_AUDIO_BYTES
+        );
+    }
+    let cache = transcribe::default_dir().context("no cache folder for the speech engine")?;
+    let mut engine = transcribe::SenseVoice::new(cache);
+    engine.language = transcribe::LANGUAGES.into_iter().find(|l| *l == language);
+    Ok(transcribe::transcribe(&engine, &audio))
 }
 
 fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
@@ -7818,7 +7858,10 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "form",
         ],
     ),
-    ("Store", &["blob", "doc", "context", "workspace", "repo"]),
+    (
+        "Store",
+        &["blob", "doc", "context", "workspace", "repo", "transcribe"],
+    ),
     (
         "Ops and admin",
         &[
@@ -8781,6 +8824,25 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             }
             for w in r["warnings"].as_array().into_iter().flatten() {
                 eprintln!("warning: {}", w.as_str().unwrap_or_default());
+            }
+        }
+        Cmd::Transcribe {
+            file,
+            language,
+            json,
+        } => {
+            let t = transcribe_file(file, language)?;
+            if *json {
+                print_json(&serde_json::to_value(&t)?)?;
+            } else {
+                match (t.shown(), &t.text, &t.error) {
+                    (Some(text), _, _) => println!("{text}"),
+                    (None, Some(_), _) => anyhow::bail!("no speech recognized"),
+                    (None, None, e) => anyhow::bail!(
+                        "transcription failed: {}",
+                        e.as_deref().unwrap_or("unknown error")
+                    ),
+                }
             }
         }
         Cmd::Backup { to } => {
