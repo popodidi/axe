@@ -189,12 +189,20 @@ function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
   return { refs, views, open };
 }
 
+/** Message text without code and link text, where a `kind:id` word stays
+ * text (markdown.tsx): a ref named only there still docks. */
+const proseOf = (text: string) =>
+  text
+    .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/`[^`\n]*`/g, " ")
+    .replace(/\[[^\]\n]*\]\([^)\n]*\)/g, " ");
+
 /** The refs the text names inline (`known`), and the dock of the rest. */
 function useRefParts(m: ChatMessage, text: string, onChat: (id: number) => void) {
   const { refs, views, open } = useRefViews(m, onChat);
-  const key = refs.join(" ");
-  const known = useMemo(() => new Set(key ? key.split(" ") : []), [key]);
-  const inline = useMemo(() => new Set(refWords(text, known).map((w) => w.ref)), [text, known]);
+  const key = JSON.stringify(refs);
+  const known = useMemo(() => new Set<string>(JSON.parse(key)), [key]);
+  const inline = useMemo(() => new Set(refWords(proseOf(text), known).map((w) => w.ref)), [text, known]);
   return {
     known,
     renderRef: (ref: string) => {

@@ -78,6 +78,13 @@ describe("refs in a message", () => {
     expect(card.textContent).toContain("Quiet tokens");
   });
 
+  it("docks a ref the text names only in code or a link", async () => {
+    setup("Run `axe task show task:3674` or see [the doc](doc:team/brand.md).", ["task:3674", "doc:team/brand.md"]);
+    const m = await eventually(() => expect(message("Run")).toBeTruthy()).then(() => message("Run"));
+    await eventually(() => expect(within(dock(m)!).getAllByRole("button")).toHaveLength(2));
+    expect(m.querySelector("p button")).toBeNull();
+  });
+
   it("words every kind: task, routine, blob, doc, bot, chat", async () => {
     const refs = RESOLVED.map((r) => r.ref);
     setup("Status update.", refs);
