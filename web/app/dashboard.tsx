@@ -80,7 +80,7 @@ import { clusterIds } from "../lib/scatter-cluster";
 import { BotList, BotPane, useBots } from "../components/dashboard/bots";
 import { botLabels, visibleBots } from "../lib/bots";
 import { GoalList, GoalPane, useGoals } from "../components/dashboard/goals";
-import { Facts, PaneHeader } from "../components/dashboard/side-pane";
+import { Chips, Facts, PaneHeader } from "../components/dashboard/side-pane";
 import { ItemPanePhase, SlidePane, usePaneMotion } from "../components/dashboard/slide-pane";
 import { goalScope, goalStateFilters } from "../lib/goals";
 import { Dependencies } from "../components/dashboard/dependencies";
@@ -1464,8 +1464,8 @@ export default function Dashboard() {
                   )}
                   <Facts
                     items={[
-                      { label: "Owner", value: activeDetail.task.owner || "-" },
-                      { label: "Labels", value: taskScope(activeDetail.task).labels.join(", ") || "-" },
+                      { label: "Owner", value: <Chips items={activeDetail.task.owner ? [activeDetail.task.owner] : []} /> },
+                      { label: "Labels", value: <Chips items={taskScope(activeDetail.task).labels} /> },
                       { label: "Runs", value: activeDetail.runs.length },
                       { label: "Created", value: when(activeDetail.task.created_at) },
                       { label: "Updated", value: when(activeDetail.task.updated_at) },

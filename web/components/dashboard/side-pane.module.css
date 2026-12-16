@@ -111,15 +111,20 @@
   background: var(--state-pending-bg);
 }
 
-/* Key facts in one inset grid: label above value. */
+/* Detail type scale, shared by every pane: title 18/24 600 (h2 above),
+   section label 12/16 600 secondary, body 13/20, meta 11/15 tertiary.
+
+   Key facts in one grid, label above value, on a hairline-edged well that
+   lifts from the pane by its edge, not by a flat grey fill. */
 .facts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--space-8) + var(--space-3))), 1fr));
-  gap: var(--space-1) var(--space-2);
-  padding: var(--space-1) var(--space-snug);
+  gap: var(--space-snug) var(--space-2);
+  padding: var(--space-snug) var(--space-2);
   margin: 0 0 var(--space-2);
-  background: var(--surface-2);
-  border-radius: var(--radius-md);
+  background: var(--bg);
+  border: var(--border-subtle);
+  border-radius: var(--radius-lg);
 }
 
 /* Item panes space their blocks with the body's gap. */
@@ -128,6 +133,7 @@
 }
 
 .facts dt {
+  margin-bottom: var(--space-quarter);
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
   color: var(--text-tertiary);
@@ -137,7 +143,29 @@
   margin: 0;
   font-size: var(--text-control);
   line-height: var(--lh-control);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+
+/* Chips: caption-size values on a neutral inset fill; they wrap. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-half);
+}
+
+.chip {
+  padding: 0 var(--space-6px);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-label);
+  line-height: var(--lh-control);
+  font-variant-numeric: normal;
+  color: var(--text-secondary);
+  background: var(--surface-2);
+}
+
+.empty {
+  color: var(--text-tertiary);
 }
 
 .wide {
@@ -155,8 +183,10 @@
 }
 
 .sectionTitle {
-  font-size: var(--text-h3);
-  line-height: var(--lh-h3);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-semibold);
+  color: var(--text-secondary);
 }
 
 .note {

@@ -1,41 +1,108 @@
+/* Detail type scale (side-pane.module.css): section label 12/16 600, body
+   13/20, meta 11/15 tertiary. */
 .deps {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-snug);
   margin: 0 0 var(--space-2);
 }
 
+/* Why the task cannot be claimed: body text beside its state symbol. */
 .reason {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   margin: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
   color: var(--text-secondary);
 }
 
-.list {
-  display: grid;
-  gap: var(--space-half);
+.reason svg {
+  color: var(--text-tertiary);
 }
 
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+.group {
+  display: grid;
   gap: var(--space-half);
   min-width: 0;
 }
 
-.id {
-  font-family: var(--font-mono);
+/* Label, then a quiet count, or "None" for an empty side. */
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+
+.count {
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Rows share one grid so states, titles and ids align down the list. The
+   row's hover fill bleeds into the gutter; its text stays on the label's
+   edge. */
+.list {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  margin: 0 calc(-1 * var(--space-1));
+}
+
+.item {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  min-width: 0;
+}
+
+.row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  column-gap: var(--space-1);
+  min-width: 0;
+  min-height: var(--control-height-compact);
+  padding: var(--space-quarter) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--transition-hover);
+}
+
+.row:hover {
+  background: var(--row-hover-bg);
+}
+
+.row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-offset));
+}
+
+.state {
+  display: flex;
 }
 
 .title {
-  flex: 1 1 12ch;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.none {
-  color: var(--text-tertiary);
+.id {
+  font-family: var(--font-mono);
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
+

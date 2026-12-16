@@ -121,6 +121,20 @@ export function Facts({
   );
 }
 
+// Short values (owner, labels) as subtle chips that wrap; "-" when none.
+export function Chips({ items }: { items: string[] }) {
+  if (!items.length) return <span className={styles.empty}>-</span>;
+  return (
+    <span className={styles.chips}>
+      {items.map((i) => (
+        <span key={i} className={styles.chip}>
+          {i}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 // A titled pane section (logs, history, intent…): a region named by its title.
 export function PaneSection({
   title,
