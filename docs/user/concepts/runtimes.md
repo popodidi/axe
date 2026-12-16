@@ -61,7 +61,10 @@ node runs in the runtime's home after each run (`Registry::start_usage`,
 5-hour and weekly; Antigravity: each model group's 5-hour and weekly) the
 node keeps the most used, so a used-up window holds the runtime as Claude's
 does. `axe runtimes list`, `GET /api/runtimes` and the
-Telegram owner command `/runtimes` show them, and a runtime turning limited
+Telegram owner command `/runtimes` show them (with several nodes, `axe
+runtimes list` shows every enrolled node's, grouped under `== node ID`,
+and `--json` gives `[{"node", "connected", "runtimes"}]`; `--node ID` shows
+one; a bot's `/runtimes` shows and manages its own node's), and a runtime turning limited
 or needs_login, or its weekly quota reaching 80%, sends the owner one card
 (the ops bot: the channel set with `axe bot channel telegram set BOT --ops`,
 default the oldest connected one; see

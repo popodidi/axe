@@ -944,6 +944,73 @@ pub fn set_state(tx: &Transaction, name: &str, to: &str, stop_services: bool) ->
     Ok(from)
 }
 
+/// The most labels a node keeps.
+pub const LABELS_MAX: usize = 32;
+
+/// A node label: `KEY` or `KEY=VALUE` (`gpu`, `gpu=a100`, `lan=office`);
+/// the key is lowercase letters, digits, `-`, `_`, `.` (up to 32), the
+/// value any 1-64 characters but whitespace and `,`.
+pub fn check_label(label: &str) -> Result<()> {
+    let (key, value) = match label.split_once('=') {
+        Some((k, v)) => (k, Some(v)),
+        None => (label, None),
+    };
+    let key_ok = !key.is_empty()
+        && key.len() <= 32
+        && key
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.'));
+    let value_ok = value.is_none_or(|v| {
+        !v.is_empty()
+            && v.chars().count() <= 64
+            && !v.chars().any(|c| c.is_whitespace() || c == ',')
+    });
+    if !key_ok || !value_ok {
+        bail!(
+            "invalid node label {label:?}: KEY or KEY=VALUE (key: lowercase letters, digits, -, _, .; value: no spaces or commas)"
+        );
+    }
+    Ok(())
+}
+
+/// Sets node `name`'s labels (informational: placement stays the owner's,
+/// decision F of store doc harvis/docs/decisions/axe-multi-node-ux.md):
+/// each of `add` replaces a label with the same key; each of `remove` (a
+/// key, or a whole `KEY=VALUE`) drops it. Returns the labels after.
+pub fn set_labels(
+    tx: &Transaction,
+    name: &str,
+    add: &[String],
+    remove: &[String],
+) -> Result<Vec<String>> {
+    match state(tx, name)?.as_deref() {
+        None => bail!("node {name} not found"),
+        Some("removed") => bail!("node {name} was removed"),
+        Some(_) => {}
+    }
+    let key = |l: &str| l.split_once('=').map_or(l, |(k, _)| k).to_string();
+    let mut labels = meta(tx, name)?.labels;
+    for r in remove {
+        let k = key(r.trim());
+        labels.retain(|l| key(l) != k);
+    }
+    for a in add {
+        let a = a.trim();
+        check_label(a)?;
+        let k = key(a);
+        labels.retain(|l| key(l) != k);
+        labels.push(a.to_string());
+    }
+    if labels.len() > LABELS_MAX {
+        bail!("a node keeps at most {LABELS_MAX} labels");
+    }
+    tx.execute(
+        "UPDATE nodes SET labels=?2 WHERE name=?1",
+        params![name, serde_json::to_string(&labels)?],
+    )?;
+    Ok(labels)
+}
+
 /// Whether bot `bot` may move to node `to` (`axe bot set --node`):
 /// [`DEFAULT`], or an enrolled `active` node.
 pub fn check_target(conn: &Connection, to: &str) -> Result<()> {

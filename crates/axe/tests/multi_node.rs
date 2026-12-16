@@ -462,3 +462,296 @@ fn a_pause_on_one_node_wakes_only_its_bots_and_samples_stay_per_node() {
     };
     assert_eq!((drained("x"), drained("y")), (0, 1));
 }
+
+/// The CLI across nodes (multi-node phase 2, store doc
+/// harvis/docs/decisions/axe-multi-node-ux.md): two hosts join with codes
+/// from `axe node code` (a host already joined is refused); `bot list`,
+/// `service list/show` and `tunnel list` show each one's node and filter
+/// by it; `runtimes list` groups every node; a git form must name its node
+/// and goes to it; labels; logs `-n`; `migrate` checks the target first and
+/// moves every bot; `drain --wait --stop-services` returns once the node's
+/// services stopped.
+#[test]
+fn the_cli_shows_filters_and_moves_work_across_nodes() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let cfg = node_config(&base, "server");
+    // Tunnels need a domain; the test dials loopback, which any host takes.
+    let mut text = std::fs::read_to_string(&cfg).unwrap();
+    text.push_str("domain = \"axe.lan\"\n");
+    std::fs::write(&cfg, text).unwrap();
+    let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
+
+    let code = |name: &str| -> String {
+        let v: Value =
+            serde_json::from_str(&srv.ok(&["node", "code", "--name", name, "--json"])).unwrap();
+        assert!(
+            v["command"].as_str().unwrap().starts_with("axe node join "),
+            "{v}"
+        );
+        v["code"].as_str().unwrap().to_string()
+    };
+    let shown = srv.ok(&["node", "code"]);
+    assert!(
+        shown.contains("on the new host run:\n  axe node join "),
+        "{shown}"
+    );
+    for n in ["mac", "pc"] {
+        let out = join(&srv, &base, n, &code(n), n);
+        assert!(out.status.success(), "{out:?}");
+    }
+    // This host already is node mac: joining again would make a second slot.
+    let again = join(&srv, &base, "mac", &code("mac"), "mac");
+    assert!(!again.status.success());
+    assert!(
+        String::from_utf8_lossy(&again.stderr).contains("already holds the identity of node mac"),
+        "{again:?}"
+    );
+
+    for (bot, node) in [("x", "mac"), ("y", "pc")] {
+        let spec = bot_spec(&base, bot);
+        srv.ok(&[
+            "bot",
+            "add",
+            "--file",
+            spec.to_str().unwrap(),
+            "--node",
+            node,
+        ]);
+    }
+    let mut mac = start_joined(&srv, &base, "mac");
+    let mut pc = start_joined(&srv, &base, "pc");
+    for n in ["mac", "pc"] {
+        wait("both nodes to connect and report runtimes", 60, || {
+            ok(&srv, "GET", &format!("/api/nodes/{n}"), None)["connected"] == true
+                && !ok(&srv, "GET", &format!("/api/runtimes?node={n}"), None)["report_age_seconds"]
+                    .is_null()
+        });
+    }
+
+    // Bots: a NODE column and --node.
+    let list = srv.ok(&["bot", "list"]);
+    assert!(list.lines().next().unwrap().contains(" NODE "), "{list}");
+    let row = |out: &str, name: &str| -> String {
+        out.lines()
+            .find(|l| l.split_whitespace().next() == Some(name))
+            .unwrap_or_else(|| panic!("no {name} in {out}"))
+            .to_string()
+    };
+    assert!(row(&list, "x").contains(" mac "), "{list}");
+    assert!(row(&list, "y").contains(" pc "), "{list}");
+    let on_pc = srv.ok(&["bot", "list", "--node", "pc"]);
+    assert!(on_pc.contains("\ny ") && !on_pc.contains("\nx "), "{on_pc}");
+    assert_eq!(
+        srv.ok(&["bot", "list", "--node", "node:mac"])
+            .lines()
+            .count(),
+        2
+    );
+
+    // Services: their owner bot's node.
+    srv.ok(&[
+        "service",
+        "set",
+        "sx",
+        "--command",
+        "sleep 600",
+        "--owner",
+        "bot:x",
+    ]);
+    srv.ok(&[
+        "service",
+        "set",
+        "sy",
+        "--command",
+        "sleep 600",
+        "--owner",
+        "bot:y",
+    ]);
+    let services = srv.ok(&["service", "list"]);
+    assert!(
+        services
+            .lines()
+            .any(|l| l.starts_with("sx") && l.contains("\tnode mac")),
+        "{services}"
+    );
+    assert!(
+        services
+            .lines()
+            .any(|l| l.starts_with("sy") && l.contains("\tnode pc")),
+        "{services}"
+    );
+    let on_mac = srv.ok(&["service", "list", "--node", "mac"]);
+    assert!(on_mac.contains("sx") && !on_mac.contains("sy"), "{on_mac}");
+    assert!(srv.ok(&["service", "show", "sy"]).contains("node\tpc"));
+
+    // Tunnels: the node that binds them.
+    srv.ok(&["tunnel", "add", "4567", "--owner", "bot:y"]);
+    let tunnels = srv.ok(&["tunnel", "list"]);
+    assert!(tunnels.contains("\tnode pc\t"), "{tunnels}");
+    assert!(srv
+        .ok(&["tunnel", "list", "--node", "mac"])
+        .contains("no open tunnels"));
+    assert!(srv
+        .ok(&["tunnel", "list", "--node", "pc"])
+        .contains("\tnode pc\t"));
+
+    // Runtimes: every node, grouped.
+    let rts = srv.ok(&["runtimes", "list"]);
+    assert!(rts.contains("== node mac (active, connected)"), "{rts}");
+    assert!(rts.contains("== node pc (active, connected)"), "{rts}");
+
+    // A git credential names its node: refused unnamed, sealed by pc named.
+    let ask = |node: Option<&str>| {
+        let mut args = vec![
+            "form",
+            "ask",
+            "--purpose",
+            "git",
+            "--field",
+            "token:secret:required",
+            "--git",
+            "github.com",
+            "--no-telegram",
+            "--json",
+        ];
+        if let Some(n) = node {
+            args.extend(["--node", n]);
+        }
+        srv.run(&args)
+    };
+    let unnamed = ask(None);
+    assert!(!unnamed.status.success());
+    assert!(
+        String::from_utf8_lossy(&unnamed.stderr).contains("name the node this changes with --node"),
+        "{unnamed:?}"
+    );
+    let named = ask(Some("pc"));
+    assert!(named.status.success(), "{named:?}");
+    let form: Value = serde_json::from_slice(&named.stdout).unwrap();
+    let id = form["form"].as_str().unwrap();
+    // The signed request in its link names the node that signed it.
+    let f = ok(&srv, "GET", &format!("/api/forms/{id}"), None);
+    let link = f["link"].as_str().unwrap();
+    let payload = link.split("#f=").nth(1).unwrap().split('.').next().unwrap();
+    let signed: Value = {
+        use base64::Engine as _;
+        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(payload)
+            .unwrap();
+        serde_json::from_slice(&raw).unwrap()
+    };
+    assert_eq!(signed["dispatcher"], "pc", "{f}");
+    let (s, _) = call(
+        &srv,
+        "POST",
+        "/api/forms?node=nowhere",
+        Some(json!({"telegram": false, "request": {"purpose": "git",
+            "target": {"kind": "git", "host": "github.com"},
+            "fields": [{"name": "token", "type": "secret", "required": true}]}})),
+    );
+    assert_eq!(s, 404, "an unknown node");
+
+    // Labels: one per key, informational.
+    srv.ok(&[
+        "node",
+        "set",
+        "mac",
+        "--label",
+        "gpu",
+        "--label",
+        "lan=office",
+    ]);
+    let shown = srv.ok(&[
+        "node",
+        "set",
+        "mac",
+        "--label",
+        "lan=home",
+        "--unlabel",
+        "gpu",
+    ]);
+    assert!(shown.contains("\tlabels lan=home"), "{shown}");
+    assert_eq!(
+        ok(&srv, "GET", "/api/nodes/mac", None)["labels"],
+        json!(["lan=home"])
+    );
+    let bad = srv.run(&["node", "set", "mac", "--label", "GPU type"]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("invalid node label"));
+    assert!(srv.ok(&["node", "list"]).contains("labels lan=home"));
+
+    // Logs: -n lines.
+    assert_eq!(
+        srv.ok(&["node", "logs", "mac", "-n", "3"]).lines().count(),
+        3
+    );
+
+    // Migrate: a target that never reported its runtimes moves nobody.
+    srv.ok(&["node", "add", "spare"]);
+    let blocked = srv.run(&["node", "migrate", "mac", "spare", "--why", "replace"]);
+    assert!(!blocked.status.success());
+    assert!(
+        String::from_utf8_lossy(&blocked.stderr)
+            .contains("no bot moved: x: node spare has not reported"),
+        "{blocked:?}"
+    );
+    assert_eq!(ok(&srv, "GET", "/api/bots/x", None)["node"], "node:mac");
+    let dry = srv.run(&[
+        "node",
+        "migrate",
+        "mac",
+        "pc",
+        "--dry-run",
+        "--why",
+        "replace",
+    ]);
+    assert!(dry.status.success(), "{dry:?}");
+    let said = String::from_utf8_lossy(&dry.stdout);
+    assert!(
+        said.contains("x\truntimes botrun\tok") && said.contains("every bot can move"),
+        "{said}"
+    );
+    assert_eq!(ok(&srv, "GET", "/api/bots/x", None)["node"], "node:mac");
+    let moved = srv.ok(&["node", "migrate", "mac", "pc", "--why", "replace the mac"]);
+    assert!(
+        moved.contains("moved 1 bot(s) from mac to pc: x"),
+        "{moved}"
+    );
+    assert_eq!(ok(&srv, "GET", "/api/bots/x", None)["node"], "node:pc");
+    assert!(srv.ok(&["service", "list", "--node", "pc"]).contains("sx"));
+    assert!(ok(&srv, "GET", "/api/nodes/mac", None)["bots"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let same = srv.run(&["node", "migrate", "pc", "pc", "--why", "noop"]);
+    assert!(!same.status.success());
+
+    // Drain and wait: pc's services stop, then it returns.
+    wait("pc to run sx and sy", 60, || {
+        ["sx", "sy"].iter().all(|s| {
+            ok(&srv, "GET", &format!("/api/services/{s}"), None)["status"]["state"] == "running"
+        })
+    });
+    let drained = srv.run(&[
+        "node",
+        "drain",
+        "pc",
+        "--stop-services",
+        "--wait",
+        "--timeout",
+        "90s",
+    ]);
+    assert!(drained.status.success(), "{drained:?}");
+    assert!(
+        String::from_utf8_lossy(&drained.stdout).contains("node pc drained"),
+        "{drained:?}"
+    );
+    for s in ["sx", "sy"] {
+        let st = ok(&srv, "GET", &format!("/api/services/{s}"), None);
+        assert_ne!(st["status"]["state"], "running", "{st}");
+    }
+    srv.ok(&["node", "undrain", "pc"]);
+    sigterm(&mut mac);
+    sigterm(&mut pc);
+}

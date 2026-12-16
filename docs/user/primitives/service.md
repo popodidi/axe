@@ -40,8 +40,9 @@ text.
 | `axe service set NAME --command CMD --api-token` | A service that calls the axe API: it gets its own `AXE_TOKEN`, acting as its owner bot |
 | `axe service list` | Each service's state, restarts, uptime or last run, and owner |
 | `axe service list --owner bot:ops --kind cron --label web` | Only one bot's, one kind (`daemon` or `cron`), or those with every label |
+| `axe service list --node mac` | Only services on node `mac` (their owner bot's node, `node ID` on each line) |
 | `axe service set NAME --command CMD --label web` | Label a service (`--unlabel` removes; a redeclare keeps them) |
-| `axe service show NAME` | One service: state, owner, command, working directory, labels |
+| `axe service show NAME` | One service: state, owner, node, command, working directory, labels |
 | `axe service log NAME` | The tail of its log, read from the node running it |
 | `axe service stop NAME` / `start NAME` / `rm NAME` | Turn it off or on, or delete it |
 

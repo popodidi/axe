@@ -317,6 +317,111 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
             let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
             ok(200, &view(st, n))
         }
+        // The owner's informational labels (`axe node set --label`).
+        ("PATCH", ["api", "nodes", name]) => {
+            #[derive(Deserialize)]
+            struct Set {
+                #[serde(default)]
+                label: Vec<String>,
+                #[serde(default)]
+                unlabel: Vec<String>,
+            }
+            let b: Set = req.json()?;
+            let name = named(name)?;
+            let by = request_by(st, req);
+            {
+                let mut conn = st.conn();
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let before = node_bind::meta(&tx, &name).map(|m| m.labels).ok();
+                let after = node_bind::set_labels(&tx, &name, &b.label, &b.unlabel)
+                    .map_err(|e| HttpError(400, format!("{e:#}")))?;
+                if before.as_ref() != Some(&after) {
+                    iam::record(
+                        &tx,
+                        &by,
+                        "node_set",
+                        &node_bind::of_dispatcher(&name),
+                        &json!({"labels": {"from": before, "to": after}}),
+                        None,
+                        now,
+                    )?;
+                }
+                tx.commit()?;
+            }
+            st.changes.bump(&super::Topics::all());
+            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
+            ok(200, &view(st, n))
+        }
+        // Every bot of `name` to another node at once (`axe node migrate`,
+        // decision F of store doc harvis/docs/decisions/axe-multi-node-ux.md),
+        // after checking each one's runtimes on the target: one bot that
+        // could not run there (or still runs, without `stop`) moves none.
+        ("POST", ["api", "nodes", name, "migrate"]) => {
+            let b: Migrate = req.json()?;
+            let from = named(name)?;
+            let to = named(&b.to)?;
+            let why = b.why.trim().to_string();
+            if why.is_empty() {
+                return Err(HttpError(400, "why must not be empty".into()).into());
+            }
+            let actor = super::writer(st, req, b.who);
+            let plan = migrate_plan(st, &from, &to, b.stop)?;
+            let blocked = plan.iter().any(|p| p["ok"] != true);
+            let mut out = json!({"from": from, "to": to, "dry_run": b.dry_run,
+                "bots": plan, "moved": []});
+            if b.dry_run {
+                return Ok(Some(ok(200, &out)?));
+            }
+            if blocked {
+                return Err(HttpError(
+                    409,
+                    format!(
+                        "no bot moved: {}",
+                        migrate_problems(&out["bots"]).join("; ")
+                    ),
+                )
+                .into());
+            }
+            let mut moved = vec![];
+            for p in out["bots"].as_array().cloned().unwrap_or_default() {
+                let bot = p["bot"].as_str().unwrap_or_default().to_string();
+                let e = crate::bot::Edit {
+                    node: Some(to.clone()),
+                    stop: b.stop,
+                    ..Default::default()
+                };
+                let why = format!("axe node migrate {from} {to}: {why}");
+                if let Err(err) = crate::core::Axe::bot_edit(st, &actor, &bot, &e, &why) {
+                    let done = if moved.is_empty() {
+                        "none moved".to_string()
+                    } else {
+                        format!("moved before it: {}", moved.join(", "))
+                    };
+                    return Err(HttpError(
+                        409,
+                        format!("bot {bot} did not move ({done}): {err:#}"),
+                    )
+                    .into());
+                }
+                moved.push(bot);
+            }
+            out["moved"] = json!(moved);
+            iam::record(
+                &st.conn(),
+                &request_by(st, req),
+                "node_migrate",
+                &node_bind::of_dispatcher(&from),
+                &json!({"to": to, "bots": out["moved"], "stop": b.stop}),
+                Some(&why),
+                now,
+            )?;
+            axe_core::info!(
+                "axe server: node {from}: {} bot(s) moved to {to}",
+                out["moved"].as_array().map_or(0, Vec::len)
+            );
+            ok(200, &out)
+        }
         ("POST", ["api", "nodes", name, "rotate-key"]) => {
             #[derive(Deserialize, Default)]
             struct Rotate {
@@ -470,6 +575,118 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
         _ => return Ok(None),
     }?;
     Ok(Some(r))
+}
+
+/// `POST /api/nodes/<from>/migrate`.
+#[derive(Deserialize)]
+struct Migrate {
+    to: String,
+    why: String,
+    /// Check only: report what would move and what blocks it.
+    #[serde(default)]
+    dry_run: bool,
+    /// Stop the bots' live runs to move them (else a live run blocks).
+    #[serde(default)]
+    stop: bool,
+    #[serde(flatten)]
+    who: super::Who,
+}
+
+/// What moving every bot of node `from` to node `to` meets, one entry per
+/// bot (not archived: an archived bot stays, as `axe node rm` allows):
+/// the runtimes its config names and those `to` lacks (the same check a
+/// single move makes, `runtimes_on_node`), its live run, and `ok`.
+fn migrate_plan(st: &State, from: &str, to: &str, stop: bool) -> Result<Vec<serde_json::Value>> {
+    use crate::runtime_config::{Layers, Limits, RuntimeConfig};
+    if from == to {
+        return Err(HttpError(400, format!("{from} is already where its bots live")).into());
+    }
+    let target = node_bind::of_dispatcher(to);
+    // Read under the connection, checked after it is released (the
+    // runtime checks read the node reports and config).
+    let bots: Vec<(crate::bot::Bot, RuntimeConfig)> = {
+        let conn = st.conn();
+        node_bind::get(&conn, from).map_err(|e| HttpError(404, format!("{e:#}")))?;
+        node_bind::check_target(&conn, &target).map_err(|e| HttpError(409, format!("{e:#}")))?;
+        let principal = node_bind::of_dispatcher(from);
+        let mut out = vec![];
+        for b in crate::bot::list(&conn)? {
+            if b.archived || b.node.as_deref() != Some(principal.as_str()) {
+                continue;
+            }
+            let layers = Layers::of_bot(&conn, &b.name)?;
+            out.push((
+                b,
+                RuntimeConfig::resolve(&layers, Limits::of(&st.cfg, &[], None)),
+            ));
+        }
+        out
+    };
+    let mut plan = vec![];
+    for (b, config) in bots {
+        let on = super::runtimes_on_node(st, &target, &config);
+        let wants: Vec<String> = config
+            .runtime
+            .iter()
+            .chain(config.backup.iter())
+            .cloned()
+            .collect();
+        let mut problems: Vec<String> = vec![];
+        let mut missing: Vec<String> = vec![];
+        if on["runtimes"].is_null() {
+            problems.push(format!(
+                "node {to} has not reported its runtimes since the server started: start it first"
+            ));
+        } else {
+            // Its primary and backup as a single move checks them; with
+            // neither, the rule `use` entries it routes by.
+            for r in &wants {
+                if let Err(e) = super::bot_runtime_ok(st, &target, r) {
+                    missing.push(r.clone());
+                    problems.push(format!("{e:#}"));
+                }
+            }
+            if config.runtime.is_none() {
+                for m in on["missing"].as_array().into_iter().flatten() {
+                    let m = m.as_str().unwrap_or("?").to_string();
+                    problems.push(format!(
+                        "node {to} has no runtime for {m} (axe runtimes add HARNESS --node {to})"
+                    ));
+                    missing.push(m);
+                }
+            }
+        }
+        if let (Some(run), false) = (b.live_run, stop) {
+            problems.push(format!("live run {run} (pass --stop to stop it and move)"));
+        }
+        plan.push(json!({
+            "bot": b.name,
+            "runtimes": wants,
+            "missing": missing,
+            "live_run": b.live_run,
+            "ok": problems.is_empty(),
+            "problems": problems,
+        }));
+    }
+    Ok(plan)
+}
+
+/// Each blocked bot of a [`migrate_plan`] with its problems.
+fn migrate_problems(plan: &serde_json::Value) -> Vec<String> {
+    plan.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["ok"] != true)
+        .map(|p| {
+            let why: Vec<&str> = p["problems"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x.as_str())
+                .collect();
+            format!("{}: {}", p["bot"].as_str().unwrap_or("?"), why.join(", "))
+        })
+        .collect()
 }
 
 /// Wakes every bot that lives on node `name` (not archived) once: the

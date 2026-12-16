@@ -64,7 +64,10 @@ axe form ask --bot ops --purpose "Deploy token" --field token:secret:required:en
   `$AXE_SECRETS_DIR` (`<run_root>/task-<id>/.secrets`, outside `repos/`;
   `env=VAR` fields are also set on its later runs), or a git credential for
   `--git <host>` that the node's clones fall back to
-  (`[forms] git_credentials`).
+  (`[forms] git_credentials`). A git credential lands on one node: with
+  several connected, name it (`axe form ask --git HOST --node ID`, which
+  sends `?node=ID` to `POST /api/forms`); unnamed, the request is refused
+  rather than sealed to a guess.
 - A bot or task run asks only for its own bot's or task's secrets (or the
   owner's reply key), from its own bot: another bot's secrets and
   `--git` are the owner's to ask for (403; see
