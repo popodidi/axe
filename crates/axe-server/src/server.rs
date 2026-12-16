@@ -237,6 +237,15 @@ impl crate::core::Axe for State {
     fn runtimes(&self) -> serde_json::Value {
         runtimes_view(self)
     }
+    fn on_bot_node(&self, bot: &str, f: &mut dyn FnMut()) {
+        let node = node_bind::bot_node(&self.conn(), bot)
+            .ok()
+            .and_then(|n| node_bind::dispatcher_of(&n).map(str::to_string));
+        match node {
+            Some(id) => node_link::with_target(Some(id), &mut *f),
+            None => f(),
+        }
+    }
     fn node_restarting(&self) -> bool {
         self.admission()["draining"] == true
     }
@@ -3794,7 +3803,8 @@ fn route(st: &State, req: &Request) -> Result<Response> {
     // Node-wide jobs and reports (runtimes, admission, the node's own
     // views) go to the node `?node=` names (`--node`), else the default.
     let node = match path.as_slice() {
-        ["api", "runtimes" | "runtime-config" | "admission" | "node" | "setup", ..] => req
+        ["api", "runtimes" | "runtime-config" | "admission" | "node" | "setup", ..]
+        | ["api", "forms"] => req
             .query("node")
             .filter(|n| !n.is_empty())
             .map(node_bind::name)
@@ -7264,6 +7274,15 @@ fn sign_form(st: &State, req: &crate::sealed::Request, now: i64) -> Result<form:
         match &req.target {
             Target::Task { task } => node_link::for_work(st, &node_bind::task_node(&conn, *task)?),
             Target::Bot { bot } => node_link::for_work(st, &node_bind::bot_node(&conn, bot)?),
+            // A git credential lands on one node's clones: the one the
+            // request names (`form ask --git --node`, `?node=`), never a
+            // guess among several connected.
+            Target::Git { .. } => {
+                if let Some(n) = node_link::named() {
+                    node_bind::get(&conn, &n).map_err(|e| HttpError(404, format!("{e:#}")))?;
+                }
+                node_wide(st).map_err(|e| HttpError(400, format!("{e:#}")))?
+            }
             _ => node_link::target(st),
         }
     };

@@ -37,7 +37,7 @@ digits (never a `-`).
 | Command | What it does |
 |---|---|
 | `axe tunnel add PORT` | Open a tunnel to `127.0.0.1:PORT` on the node and print its address (`HOST:PORT` for another host; `--name`, `--ttl 8h`, `--task N`, `--owner bot:<name>` outside a task or bot, `--public`) |
-| `axe tunnel list` | Open tunnels, each `private` or `public` (`--all` adds closed and expired ones) |
+| `axe tunnel list` | Open tunnels, each `private` or `public`, with its node (`--all` adds closed and expired ones; `--node ID` only that node's) |
 | `axe tunnel show ID` | One tunnel: visibility, owner, target, expiry, its events (add, extend, close, expire, with who did it), bytes in and out, and its recent requests |
 | `axe tunnel extend ID --ttl 3d` | Keep it open for that long from now |
 | `axe tunnel rm ID` | Close it now |

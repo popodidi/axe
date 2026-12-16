@@ -2066,7 +2066,13 @@ impl Gateway {
             if self.retro_press(b, store, &actor, chat, t, &data, q)? {
                 return Ok(());
             }
-            if self.runtimes_press(b, store, &actor, chat, t, &data, q)? {
+            // A bot's runtime screens show and change the runtimes of the
+            // node it lives on.
+            let mut pressed = Ok(false);
+            store.on_bot_node(&b.name(), &mut || {
+                pressed = self.runtimes_press(b, store, &actor, chat, t, &data, q);
+            });
+            if pressed? {
                 return Ok(());
             }
             if self.cost_press(b, store, chat, t, &data, q)? {
@@ -3171,7 +3177,10 @@ impl Gateway {
             axe_core::warn!("telegram: bot {}: record /{cmd}: {e:#}", b.name());
         }
         if cmd == "runtimes" {
-            self.runtimes_reply(b, store, chat, Some(tg_id), m["message_thread_id"].as_i64());
+            let thread = m["message_thread_id"].as_i64();
+            store.on_bot_node(&b.name(), &mut || {
+                self.runtimes_reply(b, store, chat, Some(tg_id), thread)
+            });
             return Ok(());
         }
         if cmd == WEB_COMMAND {

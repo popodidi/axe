@@ -47,6 +47,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot access audit-wakes --days 30` | The cross-bot wakes of the last 30 days, each with the `allow` that would keep it working |
 | `axe bot list --all` | Include archived bots (hidden by default) |
 | `axe bot list --label web --label ops --repo axe` | Only bots with every label (repeat `--label`) and, with `--repo`, working in that repo |
+| `axe bot list --node mac` | Only bots living on node `mac` (the `NODE` column) |
 | `axe context explain --bot NAME` | What its runs get from the doc store and why: its repos, `owner:bot:NAME`, its labels in order, `global` |
 
 ## Board lines and task events
