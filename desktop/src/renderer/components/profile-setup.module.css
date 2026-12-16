@@ -64,10 +64,6 @@
   border-color: var(--focus-color);
   background: var(--surface-selected);
 }
-.choice:focus-within {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
 .choice input {
   position: absolute;
   opacity: 0;

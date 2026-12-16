@@ -18,8 +18,10 @@ export function parseRef(ref: string): { kind: RefKind; id: string } | null {
 /** Portal pages Desktop links to by name (`page:runtimes`). */
 export const PORTAL_PAGES: Record<string, string> = { runtimes: "/runtimes", nodes: "/nodes" };
 
-/** The Portal path of a ref (no origin), or null for `chat:` and unknown
- * refs. `page:<name>` names a Portal page ([`PORTAL_PAGES`]). */
+/** The Portal path of a ref (no origin), or null for `chat:`, `blob:` and
+ * unknown refs. `page:<name>` names a Portal page ([`PORTAL_PAGES`]). A
+ * blob has no unsigned page: Main asks the server to sign a link for it
+ * (`ClientBridge.blobLink`). */
 export function portalPath(ref: string): string | null {
   if (ref.startsWith("page:")) return Object.hasOwn(PORTAL_PAGES, ref.slice(5)) ? PORTAL_PAGES[ref.slice(5)] : null;
   const r = parseRef(ref);
@@ -30,8 +32,6 @@ export function portalPath(ref: string): string | null {
       return /^\d+$/.test(r.id) ? `/tasks/${r.id}` : null;
     case "doc":
       return `/d/${seg(r.id)}`;
-    case "blob":
-      return /^[0-9a-f]{64}$/.test(r.id) ? `/b/${r.id}` : null;
     case "goal":
       return `/goals/${encodeURIComponent(r.id)}`;
     case "bot":
@@ -40,6 +40,7 @@ export function portalPath(ref: string): string | null {
       return `/services/${encodeURIComponent(r.id)}`;
     case "tunnel":
       return `/tunnels/${encodeURIComponent(r.id)}`;
+    case "blob":
     case "chat":
       return null;
   }

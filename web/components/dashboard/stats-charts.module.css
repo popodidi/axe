@@ -93,10 +93,6 @@
   box-shadow: inset 0 0 0 1px var(--border-control-color);
 }
 
-.hit:focus-visible {
-  outline-offset: 0;
-}
-
 .popNote {
   margin-top: var(--space-half);
   color: var(--text-tertiary);
@@ -167,7 +163,6 @@
 /* A dot or cluster: a group holding its circle and, for clusters, a count. */
 .dot {
   cursor: pointer;
-  outline: none;
 }
 
 .dot circle {

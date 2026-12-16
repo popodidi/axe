@@ -172,12 +172,8 @@
   cursor: pointer;
   transform: translateX(-50%);
 }
-.toEnd:hover {
+.toEnd:is(:hover, :focus-visible) {
   border: var(--border-control);
-}
-.toEnd:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
 }
 .unseen {
   font-weight: var(--weight-medium);
@@ -260,9 +256,6 @@
   .resizer:focus-visible::before,
   .resizer:active::before {
     border-left: var(--border-control);
-  }
-  .resizer:focus-visible {
-    outline: 0;
   }
   .back {
     display: none;

@@ -81,9 +81,6 @@
   line-height: var(--lh-label);
   font-weight: var(--weight-semibold);
 }
-.drawerTitle:focus {
-  outline: none;
-}
 .icon {
   width: var(--icon-size);
   height: var(--icon-size);
@@ -201,10 +198,6 @@
   line-height: var(--lh-body);
   resize: vertical;
 }
-.input:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
 .error {
   margin: 0;
   color: var(--status-danger);
@@ -258,10 +251,6 @@
   line-height: var(--lh-caption);
   font-weight: var(--weight-medium);
   cursor: pointer;
-}
-.pill:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
 }
 .popover {
   position: absolute;

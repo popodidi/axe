@@ -40,10 +40,6 @@
   background: transparent;
 }
 
-.resizer:focus-visible {
-  outline: none;
-}
-
 .resizer:focus-visible::after {
   background: var(--focus-color);
 }

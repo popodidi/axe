@@ -9,7 +9,8 @@ run-name: image ${{ github.ref_name }}${{ github.ref != 'refs/heads/main' && ' (
 #   only sha-* are kept.
 # - the one rolling GitHub prerelease `edge`, titled "Axe edge" (job edge),
 #   replaced by one at the commit (tag edge) when the commit is still main's
-#   head. Like a v* release (release.yml) it holds both products:
+#   head and both products built (otherwise the previous edge stays). Like a
+#   v* release (release.yml) it holds both products:
 #   - Axe Core: a binary tarball for every platform a v* release has,
 #     axe-edge-linux-x86_64.tar.gz (the image's `axe` binary) and
 #     axe-edge-macos-aarch64.tar.gz (job macos, build-macos.yml, as
@@ -195,8 +196,9 @@ jobs:
 
   edge:
     # One edge update at a time; a newer push replaces a waiting older one.
-    # A failed Desktop build does not hold back Axe Core: edge then carries
-    # Core only until the next build.
+    # Edge always holds both products: when the Desktop build did not succeed
+    # (failed, or cancelled because no macOS arm64 runner picked it up), this
+    # job fails and leaves the previous edge as it is; rerun the failed jobs.
     needs: [image, macos, edge-version, desktop]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.macos.result == 'success' && needs.edge-version.result == 'success' }}
     runs-on: ubuntu-latest
@@ -210,6 +212,7 @@ jobs:
       DIGEST: ${{ needs.image.outputs.digest }}
       EDGE_VERSION: ${{ needs.edge-version.outputs.version }}
       DESKTOP: ${{ needs.desktop.result == 'success' }}
+      DESKTOP_RESULT: ${{ needs.desktop.result }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -239,6 +242,11 @@ jobs:
               exit 0
             fi
           fi
+          if [ "$DESKTOP" != true ]; then
+            echo "::error::Axe Desktop build $DESKTOP_RESULT, not success: edge is left as it is (both products), not replaced by Axe Core alone. Rerun the failed jobs."
+            echo "Axe Desktop build $DESKTOP_RESULT: edge not replaced" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/axe/Cargo.toml", "rb"))["package"]["version"])')
           dist="$RUNNER_TEMP/dist" stage="$RUNNER_TEMP/stage"
           mkdir -p "$dist" "$stage/linux" "$stage/macos"
@@ -257,8 +265,7 @@ jobs:
             assets+=("$dist/$bin" "$dist/$bin.sha256")
           done
           # Axe Desktop (job desktop), built for this commit.
-          desktop=()
-          [ "$DESKTOP" = true ] && desktop=(Axe-Desktop-"$EDGE_VERSION"-arm64.dmg Axe-Desktop-"$EDGE_VERSION"-arm64-mac.zip Axe-Desktop-"$EDGE_VERSION"-arm64-mac.zip.blockmap edge-mac.yml)
+          desktop=(Axe-Desktop-"$EDGE_VERSION"-arm64.dmg Axe-Desktop-"$EDGE_VERSION"-arm64-mac.zip Axe-Desktop-"$EDGE_VERSION"-arm64-mac.zip.blockmap edge-mac.yml)
           for f in "${desktop[@]}"; do
             cp "$RUNNER_TEMP/desktop/$f" "$dist/$f"
             assets+=("$dist/$f")
@@ -278,15 +285,11 @@ jobs:
             echo
             echo "## Axe Desktop"
             echo
-            if [ "$DESKTOP" = true ]; then
-              echo "Axe Desktop for macOS on Apple Silicon, on the **edge** update channel: open \`Axe-Desktop-$EDGE_VERSION-arm64.dmg\` and drag Axe Desktop into Applications. Axe Desktop on the Edge channel (Settings → Updates) finds newer builds by itself."
-              echo
-              echo '```'
-              (cd "$dist" && sha256sum "${desktop[@]}")
-              echo '```'
-            else
-              echo "No Axe Desktop build for this commit (its build failed); the next \`main\` push brings one."
-            fi
+            echo "Axe Desktop for macOS on Apple Silicon, on the **edge** update channel: open \`Axe-Desktop-$EDGE_VERSION-arm64.dmg\` and drag Axe Desktop into Applications. Axe Desktop on the Edge channel (Settings → Updates) finds newer builds by itself."
+            echo
+            echo '```'
+            (cd "$dist" && sha256sum "${desktop[@]}")
+            echo '```'
             echo
             echo "Built by run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
           } > "$RUNNER_TEMP/notes.md"
@@ -303,4 +306,4 @@ jobs:
           gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/edge" --silent 2>/dev/null || true
           gh release create edge "${assets[@]}" --target "$GITHUB_SHA" --title "Axe edge" \
             --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
-          echo "edge -> $GITHUB_SHA ($image, Axe Desktop built: $DESKTOP $EDGE_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "edge -> $GITHUB_SHA ($image, Axe Desktop $EDGE_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"
