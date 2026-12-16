@@ -1,0 +1,262 @@
+---
+title: "Axe Desktop (macOS)"
+description: "Install, verify, operate, update and cleanly remove Axe Desktop on Apple Silicon Macs."
+---
+
+Axe Desktop is a macOS (Apple Silicon, macOS 13.0+) Electron app that wraps the
+chat HUD, manages saved server profiles, bundles `axe` inside the app bundle,
+and runs a profile's local `axe server` and `axe node` as per-user `launchd`
+agents (`desktop/`). The web Portal stays the control plane in your browser.
+
+Use the checklist below on a Mac — step by step, in order. Each step notes what
+you should see so a person or an agent can verify the install end to end.
+
+## 1. Download and install the DMG
+
+Builds live on [GitHub Releases](https://github.com/popodidi/axe/releases) in
+two channels (`desktop/electron-builder.yml`, `.github/workflows/build-desktop.yml`):
+
+| Channel | GitHub release | Asset |
+|---|---|---|
+| **Beta** | `vX.Y.Z` release | `Axe-Desktop-X.Y.Z-arm64.dmg` |
+| **Edge** | `desktop-v…-edge…` prerelease (builds of `main`) | `Axe-Desktop-<version>-arm64.dmg` |
+
+1. Download the `.dmg` for your chosen channel (Beta for tested releases; Edge
+   for the latest `main` build).
+2. Open the `.dmg` and drag **Axe Desktop** into `/Applications`.
+3. Eject the mounted disk image.
+
+**What you should see:** `/Applications/Axe Desktop.app` exists and contains the
+bundled binary at `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
+
+## 2. First open (unsigned builds)
+
+Until builds are signed with a Developer ID and notarized, macOS Gatekeeper
+blocks a double-click on first launch:
+
+1. In Finder, right-click (or Control-click) `/Applications/Axe Desktop.app`
+   and choose **Open**, then confirm **Open** in the dialog.
+2. If macOS still blocks it without an **Open** button, open **System Settings**
+   → **Privacy & Security**, scroll to the Security section, and click
+   **Open Anyway** next to the Axe Desktop notice, then authenticate.
+
+**What you should see:** Axe Desktop opens its main window over the canvas, a
+template icon appears in the macOS menu bar, and the first-run picker shows
+**Welcome to Axe Desktop** (`desktop/src/renderer/components/profile-setup.tsx`).
+
+## 3. First-run profile picker
+
+The picker asks **Where does your axe server run?** and offers two modes
+(`desktop/src/renderer/components/profile-setup.tsx`,
+`desktop/src/main/profile/profile-store.ts`):
+
+- **This Mac (Local):** starts a local `axe server` (default listen
+  `127.0.0.1:8790`) and local `axe node` under `launchd`, each in its own
+  directory under `~/Library/Application Support/Axe Desktop/profiles/<id>/`.
+  - If an `axe` server is already answering `/healthz` on `127.0.0.1:8790`, the
+    card says **Existing local server detected — attach without restarting**;
+    Desktop attaches read-only and never stops or restarts it.
+  - Otherwise it says **A server and a node on this Mac**.
+- **Remote Server:** enter **Server URL** and **API Key** (from
+  `axe token create`). Keys are encrypted via Electron `safeStorage` (the field
+  hint reads **Stored in macOS Keychain · main process only**). Optionally
+  check **Also run a local node on this Mac** and provide **Node key (optional)**.
+
+Choose a mode, decide whether to leave **Install `axe` command in PATH** checked
+in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
+(or **Connect** for a remote server; Desktop probes the server before saving).
+
+**What you should see:**
+- The picker closes and the top-right profile switcher pill shows the active
+  profile name with an active indicator (`desktop/src/renderer/components/profile-switcher.tsx`).
+- For **This Mac (Local)**, opening **Settings** from the top-right pill shows
+  **Server** → **Status**: **Running** (or **Running (started outside Desktop,
+  which never stops it)** if attached to an external server) and **Local Node**
+  → **Status**: **Running**.
+- Clicking **Open Portal in Browser ↗** from the menu bar (or **Open Portal ↗**
+  in **Settings** → **App & Client**) opens the portal in your browser. From
+  there, follow [What to set up next](progressive-setup.md) to add a runtime
+  and your first bot.
+
+## 4. Install axe in PATH
+
+Desktop links its bundled `Contents/Resources/bin/axe` into `/usr/local/bin/axe`
+first, falling back to `~/.local/bin/axe` when `/usr/local/bin` is not writable
+(`desktop/src/main/cli/cli-installer.ts`). Desktop never edits shell profiles:
+if `~/.local/bin` is not on your login shell's `PATH`, it displays the
+`export PATH=…` line with a **Copy** button.
+
+- **During first run:** leave **Install `axe` command in PATH** checked. If an
+  existing `axe` is already on your `PATH`, the checkbox starts unchecked
+  (**(your own axe stays first)**) so Desktop does not overwrite it.
+- **After first run:** open the top-right profile pill → **Settings** →
+  **App & Client** → **CLI PATH** (`desktop/src/renderer/components/cli-path.tsx`):
+  - Click **Install axe in PATH** when no link is installed.
+  - If your own `axe` is active, click **Use Desktop's axe…** and confirm
+    **Use Desktop's axe** to move your existing `/usr/local/bin/axe` or
+    `~/.local/bin/axe` to `axe.bak` and link Desktop's binary.
+  - If the app moved or was replaced, click **Repair** on the top banner or
+    **Repair Link** in Settings.
+  - Click **Copy Shell Env** to copy `export AXE_SERVER=…`, `AXE_CONFIG=…`, and
+    `AXE_TOKEN_FILE=…` for the active profile (`desktop/src/main/cli/shell-env.ts`;
+    the key is written to a `0600` file, never copied to the clipboard).
+
+Verify in a new terminal:
+
+```sh
+which axe
+readlink "$(which axe)"
+axe --version
+axe upgrade
+```
+
+**What you should see:**
+- **Settings** → **App & Client** → **CLI PATH** shows **Desktop's axe** with
+  the symlink path, and the menu bar shows `CLI: /usr/local/bin/axe` (or
+  `CLI: ~/.local/bin/axe`).
+- `readlink "$(which axe)"` points to
+  `/Applications/Axe Desktop.app/Contents/Resources/bin/axe`.
+- `axe --version` prints the bundled binary's version and commit.
+- `axe upgrade` leaves the binary untouched and prints
+  "axe is managed by Axe Desktop; update via Axe Desktop → Check for Updates"
+  (`crates/axe/src/upgrade.rs`).
+
+## 5. Menu bar tray and launchd daemons
+
+Closing the Desktop window hides it; the menu bar item stays active
+(`desktop/src/main/tray/tray-menu.ts`, `desktop/src/main/supervisor/launchctl-supervisor.ts`).
+
+Click the Axe icon in the macOS menu bar.
+
+**What you should see in the menu:**
+- Status header: `Axe OS — <profile> · Connected` (or `Connecting…`,
+  `Offline`, `Switching…`, `Failed`).
+- `Server: Local 127.0.0.1:8790 · v…` (or `External …` / `Remote …`).
+- `Local Node: Running` (or `Running · N active runs`, `Stopped`, `Off`).
+- `CLI: /usr/local/bin/axe` (or `~/.local/bin/axe`, `Manual …`, `Not in PATH`).
+- Navigation: **Open Axe Desktop**, **Open Portal in Browser ↗**,
+  **Switch Profile…** (switching stops the previous profile's daemons before
+  starting the next; only one profile is active at a time).
+- Daemon controls (when Desktop manages a local server or node):
+  - **Restart Local Daemons**
+  - **Stop Local Daemons**
+  - **View Logs** → **Server Log** / **Local Node Log**
+- Quit actions:
+  - **Quit Desktop** (`⌘Q`): quits the Electron app while leaving the `launchd`
+    daemons running.
+  - **Quit Desktop & Stop Local Daemons**: stops and unloads the `launchd`
+    agents before quitting.
+
+If a local node has active runs when you switch profiles, restart, stop, or
+quit-and-stop, Desktop asks before stopping (`desktop/src/main/index.ts`):
+**Drain & Switch** / **Drain & Restart** / **Drain & Stop** / **Drain & Quit**
+(sends `SIGUSR1` so active runs finish first), the corresponding **Force …**
+action, or **Cancel**.
+
+Verify `launchd` state from a terminal:
+
+```sh
+ls -la ~/Library/LaunchAgents/io.axe-os.*.plist
+launchctl print "gui/$(id -u)/io.axe-os.server" | head -n 20
+launchctl print "gui/$(id -u)/io.axe-os.node" | head -n 20
+```
+
+**What you should see:**
+- While running: `io.axe-os.server.plist` and `io.axe-os.node.plist` exist in
+  `~/Library/LaunchAgents/`, and `launchctl print` reports `state = running`
+  with a live `pid`.
+- After clicking **Stop Local Daemons** in the menu bar: the menu shows
+  `Local Node: Stopped` (and `Server: Local … · Stopped`), the plists are
+  removed, and `launchctl print` reports the service is not found. Clicking
+  **Restart Local Daemons** brings them back to `Running`.
+- After **Quit Desktop** (`⌘Q`): the app exits, the menu bar icon disappears,
+  and `launchctl print` still shows the daemons running; relaunching Axe
+  Desktop adopts them without restarting.
+
+## 6. Update channel and Check for Updates
+
+Update settings live in `~/Library/Application Support/Axe Desktop/settings.json`
+(`updateChannel`, default `beta`; `desktop/src/main/settings.ts`,
+`desktop/src/main/updater/update-service.ts`). `AXE_DESKTOP_CHANNEL=beta|edge`
+overrides the channel for a single launch.
+
+1. Open the top-right profile pill → **Settings** → **Updates**
+   (`desktop/src/renderer/components/update-settings.tsx`).
+2. Under **Channel**, choose **Beta** (`v*` releases) or **Edge** (releases
+   plus every `main` build).
+3. Click **Check Now** — or click **Check for Updates (Beta)…** /
+   **Check for Updates (Edge)…** in the menu bar.
+
+**What you should see:**
+- **Settings** → **Updates** → **Status** transitions through **Checking…** to
+  one of:
+  - **Up to date (v…)** when you are on the newest build for that channel.
+  - **v… is available: download the DMG and drag Axe Desktop into Applications**
+    on an unsigned build, with a **Download DMG ↗** button in Settings, an
+    **Update available (v…)** — **Download DMG ↗** banner above the HUD, a `•`
+    badge beside the menu bar icon, and **Update Available (v…) — Download DMG ↗**
+    in the menu bar. Clicking it opens the `.dmg` download in your browser.
+  - **v… is ready: restart to install** on a signed build, with
+    **Restart to install** in Settings and the banner, and
+    **Update Ready (v…) — Restart to Install** in the menu bar.
+  - A schema-hold message if you switch **Edge** → **Beta** and the latest Beta
+    has an older database schema than your local `axe.db` (axe databases only
+    migrate forward, so Desktop keeps the current build until a newer release
+    ships).
+- After upgrading the app while local daemons are running on an older bundled
+  `axe`, idle daemons restart automatically; if the local node has active runs,
+  a banner shows **Core update ready** with a **Restart now** button
+  (`desktop/src/renderer/components/activation-banner.tsx`).
+
+## 7. Uninstall and cleanup
+
+To remove Axe Desktop and all local state from a Mac:
+
+1. **Stop local daemons and quit:** click the menu bar icon →
+   **Quit Desktop & Stop Local Daemons**.
+2. **Verify no `launchd` agents remain** (and boot out if any were left behind):
+
+   ```sh
+   launchctl bootout "gui/$(id -u)/io.axe-os.node" 2>/dev/null || true
+   launchctl bootout "gui/$(id -u)/io.axe-os.server" 2>/dev/null || true
+   rm -f ~/Library/LaunchAgents/io.axe-os.server.plist \
+         ~/Library/LaunchAgents/io.axe-os.node.plist
+   ```
+
+3. **Remove the `axe` PATH symlink** (only if it points into `Axe Desktop.app`;
+   restore `axe.bak` if you previously switched from your own `axe`):
+
+   ```sh
+   for p in /usr/local/bin/axe ~/.local/bin/axe; do
+     if [ -L "$p" ] && readlink "$p" | grep -q "Axe Desktop.app"; then
+       rm -f "$p"
+       [ -e "${p}.bak" ] && mv "${p}.bak" "$p"
+     fi
+   done
+   ```
+
+4. **Remove the app bundle:**
+
+   ```sh
+   rm -rf "/Applications/Axe Desktop.app"
+   ```
+
+5. **Remove app data** (optional — delete only if you do not want to keep local
+   profile databases, blobs, configs, logs, or settings; back up
+   `profiles/<id>/server/axe.db` first if needed):
+
+   ```sh
+   rm -rf ~/Library/Application\ Support/Axe\ Desktop
+   ```
+
+   This removes `profiles.json`, `settings.json`, `drafts.json`, `active/`, and
+   all `profiles/<id>/{server,node}/` directories.
+
+**What you should see:**
+- `launchctl print "gui/$(id -u)/io.axe-os.server"` and
+  `launchctl print "gui/$(id -u)/io.axe-os.node"` both report the service is
+  not found, and `~/Library/LaunchAgents/io.axe-os.*.plist` does not exist.
+- `which axe` either returns nothing or resolves to your own manually installed
+  `axe` (restored from `axe.bak` if applicable).
+- `/Applications/Axe Desktop.app` and (if step 5 was run)
+  `~/Library/Application Support/Axe Desktop` no longer exist.
