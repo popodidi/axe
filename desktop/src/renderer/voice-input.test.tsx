@@ -15,6 +15,7 @@ import { eventually, mountApp, settle } from "../test/render";
 import { NO_SOUND, NO_SPEECH, TOO_SHORT } from "./components/composer";
 import { elapsedText } from "./components/voice";
 import { reloadVoicePrefs, VOICE_PREFS_KEY } from "./voice-prefs";
+import { AUTO_STOP_MS, MAX_VOICE_MS } from "../shared/voice";
 
 const composer = () => document.querySelector<HTMLTextAreaElement>('[data-pane="primary"] textarea[data-composer="primary"]')!;
 const strip = () => screen.queryByTestId("voice-strip");
@@ -136,6 +137,18 @@ describe("voice input: nothing is sent without review", () => {
     await act(async () => api.release());
     await settle();
     expect(composer().value).toBe("");
+    expect(sends(api)).toEqual([]);
+  });
+
+  it("stops by itself before the engine's five-minute limit and still sends nothing", async () => {
+    const { api, mic } = await ready();
+    api.transcript = "a long one";
+    await startRecording();
+    advance(AUTO_STOP_MS + 100);
+    await eventually(() => expect(composer().value).toBe("a long one"));
+    expect(mic.ended).toEqual(["stopped"]);
+    expect(AUTO_STOP_MS).toBeLessThan(MAX_VOICE_MS);
+    await settle();
     expect(sends(api)).toEqual([]);
   });
 

@@ -18,7 +18,7 @@ import { newKey, unwrap, useAxe } from "../api";
 import { useHud, useHudStore } from "../hud-store";
 import { useRecorder, type Recording } from "../recorder";
 import { voicePrefs } from "../voice-prefs";
-import { MAX_VOICE_MS, MIN_VOICE_MS } from "../../shared/voice";
+import { AUTO_STOP_MS, MIN_VOICE_MS } from "../../shared/voice";
 import styles from "./composer.module.css";
 import { MicButton, VoiceMenu, VoiceStrip, type VoicePhase } from "./voice";
 
@@ -254,12 +254,16 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
     }
   };
 
-  // The engine takes at most five minutes: Done is pressed for the user.
+  // The engine takes at most five minutes: Done is pressed for the user a
+  // little before that (checked on the clock, so a sleep counts too).
+  const stopLatest = useRef(stopVoice);
+  stopLatest.current = stopVoice;
+  const started = voice?.phase === "recording" ? voice.started : null;
   useEffect(() => {
-    if (voice?.phase !== "recording") return;
-    const t = setTimeout(() => void stopVoice(), MAX_VOICE_MS - (now() - voice.started));
-    return () => clearTimeout(t);
-  });
+    if (started === null) return;
+    const t = setInterval(() => now() - started >= AUTO_STOP_MS && void stopLatest.current(), 500);
+    return () => clearInterval(t);
+  }, [started]);
 
   // Releasing Alt+Space after holding it stops the recording.
   useEffect(() => {

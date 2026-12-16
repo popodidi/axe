@@ -21,6 +21,9 @@ export type VoiceLanguage = (typeof VOICE_LANGUAGES)[number]["id"];
 export const MIN_VOICE_MS = 1000;
 /** The engine's limit (crates/axe-core/src/transcribe.rs MAX_AUDIO_SECS). */
 export const MAX_VOICE_MS = 300_000;
+/** Recording stops by itself this early, so the audio (which starts a
+ * little before the clock) stays under the engine's limit. */
+export const AUTO_STOP_MS = MAX_VOICE_MS - 3_000;
 /** `transcribe::MAX_AUDIO_BYTES`. */
 export const MAX_VOICE_BYTES = 20 << 20;
 

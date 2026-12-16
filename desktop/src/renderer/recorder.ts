@@ -65,8 +65,16 @@ export const microphone: Recorder = {
   async start({ deviceId }) {
     if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) throw new Error("No microphone is available");
     const { stream, fellBack } = await open(deviceId);
-    const rec = new MediaRecorder(stream, MediaRecorder.isTypeSupported(VOICE_MIME) ? { mimeType: VOICE_MIME } : undefined);
-    const level = meter(stream);
+    let rec: MediaRecorder;
+    let level: ReturnType<typeof meter>;
+    try {
+      rec = new MediaRecorder(stream, MediaRecorder.isTypeSupported(VOICE_MIME) ? { mimeType: VOICE_MIME } : undefined);
+      level = meter(stream);
+    } catch (e) {
+      // Never leave the microphone on.
+      stream.getTracks().forEach((t) => t.stop());
+      throw e;
+    }
     const chunks: Blob[] = [];
     rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     rec.start();
@@ -74,15 +82,21 @@ export const microphone: Recorder = {
       level.close();
       stream.getTracks().forEach((t) => t.stop());
     };
+    const collect = async () => {
+      const blob = new Blob(chunks, { type: rec.mimeType || VOICE_MIME });
+      return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: rec.mimeType || VOICE_MIME };
+    };
     return {
       fellBack,
       level: level.level,
       stop: () =>
         new Promise((resolve) => {
-          rec.onstop = async () => {
+          // Already stopped by itself (the input was unplugged): stop() is
+          // a no-op there and onstop never fires.
+          if (rec.state === "inactive") return end(), void collect().then(resolve);
+          rec.onstop = () => {
             end();
-            const blob = new Blob(chunks, { type: rec.mimeType || VOICE_MIME });
-            resolve({ bytes: new Uint8Array(await blob.arrayBuffer()), mime: rec.mimeType || VOICE_MIME });
+            void collect().then(resolve);
           };
           rec.stop();
         }),
