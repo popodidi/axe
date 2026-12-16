@@ -7,7 +7,8 @@
  * failing method. Drafts go to a `disk` map that outlives the API, so a
  * test can "restart" the app on the same disk.
  */
-import type { Attachment, BotSummary, Chat, ChatMessage, Member } from "../shared/api-types";
+import type { Field } from "@axe/sealed-form";
+import type { Attachment, BotSummary, Chat, ChatMessage, FormSubmitted, Member, NodeSummary, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
 import type { AxeApi, ConnState, MessageEditBody, Result } from "../shared/ipc";
@@ -15,6 +16,7 @@ import { blobUrl } from "../shared/ipc";
 import type { Activation, AppSettings, NewProfile, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "../shared/profiles";
 import { CAP } from "../shared/protocol";
 import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
+import { MockNode } from "./mock-node";
 
 const T0 = Date.parse("2026-12-15T09:00:00Z");
 
@@ -69,6 +71,27 @@ export class MockApi implements AxeApi {
   cli: CliStatus = cliStatus([]);
   /** Every key the renderer handed over (it must never show one again). */
   keysSent: string[] = [];
+  /** The enrolled nodes (`GET /api/nodes`): one connected node by default. */
+  nodes: NodeSummary[] = [{ name: "mac", state: "active", connected: true }];
+  /** The node's runtimes: one signed in by default. */
+  runtimes: RuntimeReport[] = [runtimeOf("claude", "claude-1", true)];
+  /** Harnesses whose CLI the node lacks; `installing` ones were asked for. */
+  notInstalled = new Set<string>();
+  installing = new Set<string>();
+  /** A failed CLI install's error, by harness (the view's `clis`). */
+  installErrors = new Map<string, string>();
+  /** The next login's form: a forged signature, or already expired. */
+  nextForm: "ok" | "forged" | "expired" = "ok";
+  /** The next submitted sign-in fails the node's login check. */
+  probeFails = false;
+  /** Open forms by id: what the node signed, for opening the reply. */
+  forms = new Map<string, { runtime: string; expires: string; expiresAt: number }>();
+  /** Every sealed reply the node opened: its form, runtime and values. */
+  submitted: { form: string; runtime: string; values: Record<string, unknown> }[] = [];
+  /** Every sealed reply as it crossed (to check no secret went in clear). */
+  sealedSent: string[] = [];
+  private node: Promise<MockNode> | null = null;
+  private formSeq = 0;
   /** Desktop's own updates: a packaged unsigned build, nothing newer yet. */
   updates: UpdateState = { ...UPDATE_IDLE("unsigned", "beta", "0.12.0"), phase: "up_to_date" };
   /** What the next update check finds (null: nothing newer). */
@@ -228,6 +251,107 @@ export class MockApi implements AxeApi {
   }
   listBots() {
     return this.reply("listBots", [], () => ({ ok: true as const, value: structuredClone(this.bots) }));
+  }
+  // ---- onboarding: nodes, runtimes, logins ---------------------------------
+
+  /** The node's key (made on first use). */
+  mockNode() {
+    this.node ??= MockNode.create();
+    return this.node;
+  }
+  listNodes() {
+    return this.reply("listNodes", [], () => ({ ok: true as const, value: structuredClone(this.nodes) }));
+  }
+  getRuntimes() {
+    return this.reply("getRuntimes", [], (): Result<RuntimesView> => {
+      const clis: RuntimesView["clis"] = {};
+      for (const h of this.installing) clis[h] = { state: "installing", error: null };
+      for (const [h, error] of this.installErrors) clis[h] = { state: "missing", error };
+      return {
+        ok: true as const,
+        value: { runtimes: structuredClone(this.runtimes), harnesses: HARNESSES.map(({ harness, display }) => ({ harness, display })), not_installed: [...this.notInstalled], clis },
+      };
+    });
+  }
+  addRuntime(harness: string) {
+    return this.reply("addRuntime", [harness], (): Result<{ runtime: string }> => {
+      if (!HARNESSES.some((h) => h.harness === harness)) return { ok: false, status: 400, error: `unknown harness ${harness}` };
+      if (this.notInstalled.has(harness)) return { ok: false, status: 400, error: `${harness}: its CLI is not installed` };
+      let n = 1;
+      while (this.runtimes.some((r) => r.name === `${harness}-${n}`)) n++;
+      this.runtimes.push(runtimeOf(harness, `${harness}-${n}`, false));
+      return { ok: true, value: { runtime: `${harness}-${n}` } };
+    });
+  }
+  installRuntime(target: string) {
+    return this.reply("installRuntime", [target], (): Result<null> => {
+      this.installErrors.delete(target);
+      if (this.notInstalled.has(target)) this.installing.add(target);
+      return { ok: true, value: null };
+    });
+  }
+  /** The node finished installing `harness`'s CLI (or failed with `error`). */
+  finishInstall(harness: string, error?: string) {
+    this.installing.delete(harness);
+    if (error) this.installErrors.set(harness, error);
+    else this.notInstalled.delete(harness);
+  }
+  async loginRuntime(name: string, how: { method: string; provider?: string }) {
+    const node = await this.mockNode();
+    const r = this.runtimes.find((x) => x.name === name);
+    const h = r && HARNESSES.find((x) => x.harness === r.harness);
+    const form = (this.formSeq++).toString(16).padStart(32, "0");
+    // A refused login (no such runtime) leaves the armed fault for the next.
+    const shape = r ? this.nextForm : "ok";
+    if (r) this.nextForm = "ok";
+    let fields: Field[] | null = null;
+    let device: WebLogin["device"] = null;
+    if (h && how.method === "device") {
+      device = { url: h.device.url, code: h.device.code, output: `Open ${h.device.url}` };
+      if (!h.device.code) fields = [{ name: "secret", label: "code from the sign-in page", type: "secret", required: true }];
+    } else if (h) {
+      const m = h.methods.find((x) => x.method === how.method);
+      const p = h.providers.find((x) => x.id === how.provider);
+      const label = p ? `${p.label} API key` : (m?.label ?? "API key");
+      fields = [{ name: "secret", label, type: "secret", required: true, ...(m?.check ? { check: { ...m.check, chars: "nospace" as const } } : {}) }];
+      if (p?.custom) fields.push({ name: "base_url", label: "Base URL (https://…)", type: "text", required: true, max: 512 });
+    }
+    const expiresAt = shape === "expired" ? Date.now() - 60_000 : Date.now() + 20 * 60_000;
+    const link = fields ? await node.link(form, fields, { expiresAt, forge: shape === "forged", purpose: `Log in runtime ${name}` }) : null;
+    return this.reply("loginRuntime", [name, how], (): Result<WebLogin> => {
+      // As the server words it (a 400): the node's report lacks the runtime.
+      if (!r || !h) return { ok: false, status: 400, error: `the node reports no runtime ${name}` };
+      if (!(how.method === "device" ? h.device.url : true)) return { ok: false, status: 400, error: `${name} has no device login` };
+      if (link) {
+        const expires = new Date(expiresAt).toISOString().replace(/\.\d{3}Z$/, "Z");
+        this.forms.set(form, { runtime: name, expires, expiresAt });
+      }
+      return { ok: true, value: { runtime: name, form: link ? { form, link } : null, device } };
+    });
+  }
+  async submitForm(form: string, sealed: string) {
+    this.sealedSent.push(sealed);
+    const f = this.forms.get(form);
+    let opened: Record<string, unknown> | null = null;
+    if (f) opened = await (await this.mockNode()).open(sealed, { form, expires: f.expires }).catch(() => null);
+    return this.reply("submitForm", [form], (): Result<FormSubmitted> => {
+      if (!f) return { ok: false, status: 404, error: `no form ${form}` };
+      if (Date.now() > f.expiresAt) return { ok: false, status: 409, error: `form ${form} expired` };
+      if (!opened) return { ok: false, status: 409, error: "the node could not open the sealed reply" };
+      this.forms.delete(form);
+      this.submitted.push({ form, runtime: f.runtime, values: opened });
+      this.settleLogin(f.runtime, !this.probeFails);
+      this.probeFails = false;
+      return { ok: true, value: { state: "submitted", error: null } };
+    });
+  }
+  /** The node's login check of `name` passed (or failed): what the next read shows. */
+  settleLogin(name: string, ok: boolean) {
+    const r = this.runtimes.find((x) => x.name === name);
+    if (!r) return;
+    if (ok) Object.assign(r, { state: "ok", healthy: true, pending: false, never_logged_in: false, last_failure: null });
+    // Node timestamps are seconds; keep each failure distinct in a fast test.
+    else Object.assign(r, { state: "needs_login", healthy: false, last_failure: { class: "auth", message: "invalid credentials", at: Math.max(Math.ceil(Date.now() / 1000), (r.last_failure?.at ?? 0) + 1) } });
   }
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }) {
     return this.reply("listMessages", [chatId, q], () => {
@@ -494,6 +618,71 @@ export class MockApi implements AxeApi {
   installUpdate() {
     return this.reply("installUpdate", [], () => ({ ok: true as const, value: null }));
   }
+}
+
+/** The harness table as `GET /api/runtimes` and the logins answer it (a subset of `harness.rs`). */
+type MockHarness = {
+  harness: string;
+  display: string;
+  methods: { method: string; label: string; check?: { prefix: string; min: number; max: number } }[];
+  providers: { id: string; label: string; custom: boolean }[];
+  device: { url: string | null; code: string | null };
+};
+export const HARNESSES: MockHarness[] = [
+  {
+    harness: "claude",
+    display: "Claude",
+    methods: [
+      { method: "device", label: "web sign-in" },
+      { method: "token", label: "setup-token token", check: { prefix: "sk-ant-oat01-", min: 90, max: 256 } },
+      { method: "api_key", label: "API key", check: { prefix: "sk-ant-", min: 40, max: 256 } },
+    ],
+    providers: [],
+    device: { url: "https://claude.ai/oauth/authorize?code=true&client_id=test", code: null },
+  },
+  {
+    harness: "codex",
+    display: "Codex",
+    methods: [
+      { method: "device", label: "device code" },
+      { method: "api_key", label: "API key", check: { prefix: "sk-", min: 20, max: 512 } },
+    ],
+    providers: [],
+    device: { url: "https://auth.openai.com/codex/device", code: "WDXJ-9K4P" },
+  },
+  {
+    harness: "antigravity",
+    display: "Antigravity",
+    methods: [{ method: "device", label: "Google sign-in" }],
+    providers: [],
+    device: { url: "https://accounts.google.com/o/oauth2/auth?client_id=test", code: null },
+  },
+  {
+    harness: "opencode",
+    display: "OpenCode",
+    methods: [],
+    providers: [
+      { id: "openrouter", label: "OpenRouter", custom: false },
+      { id: "custom", label: "Other", custom: true },
+    ],
+    device: { url: null, code: null },
+  },
+];
+
+/** A runtime as the node reports it: signed in, or just added. */
+export function runtimeOf(harness: string, name: string, ready: boolean): RuntimeReport {
+  const h = HARNESSES.find((x) => x.harness === harness);
+  return {
+    name,
+    harness,
+    state: ready ? "ok" : "needs_login",
+    pending: !ready,
+    healthy: ready,
+    never_logged_in: !ready,
+    last_failure: null,
+    logins: (h?.methods ?? []).map(({ method, label }) => ({ method, label })),
+    login_providers: h?.providers ?? [],
+  };
 }
 
 const BUNDLED = "/Applications/Axe Desktop.app/Contents/Resources/bin/axe";

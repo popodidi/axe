@@ -166,3 +166,123 @@ export function isVoice(a: Attachment): boolean {
   const mime = (a.mime ?? "").toLowerCase();
   return (mime.startsWith("audio/webm") || mime.startsWith("audio/ogg")) && (mime.includes("opus") || /^voice/i.test(a.name));
 }
+
+// ---- onboarding: nodes, runtimes and their logins ------------------------
+
+/** An enrolled node as `GET /api/nodes` lists it (the fields Desktop reads). */
+export type NodeSummary = { name: string; state: string; connected: boolean };
+
+/** The well-formed, not removed nodes of a `GET /api/nodes` reply. */
+export function nodesFrom(v: unknown): NodeSummary[] {
+  if (!Array.isArray(v)) return [];
+  const out: NodeSummary[] = [];
+  for (const n of v) {
+    if (!isObject(n) || typeof n.name !== "string") continue;
+    const state = typeof n.state === "string" ? n.state : "";
+    if (state === "removed") continue;
+    out.push({ name: n.name, state, connected: n.connected === true });
+  }
+  return out;
+}
+
+/** A login method `POST /api/runtimes/<name>/login` takes (`{method, label}`). */
+export type LoginMethod = { method: string; label: string };
+/** A provider whose API key a runtime takes (`"method": "api_key", "provider": id`). */
+export type LoginProvider = { id: string; label: string; custom: boolean };
+
+/** One runtime as the node reports it (`GET /api/runtimes` `runtimes[]`). */
+export type RuntimeReport = {
+  name: string;
+  harness: string;
+  state: string;
+  pending: boolean;
+  healthy: boolean | null;
+  never_logged_in: boolean;
+  last_failure: { class: string; message: string; at: number } | null;
+  logins: LoginMethod[];
+  login_providers: LoginProvider[];
+};
+
+export type Harness = { harness: string; display: string };
+
+/** `GET /api/runtimes`, read defensively (`runtimesFrom`). */
+export type RuntimesView = {
+  runtimes: RuntimeReport[];
+  harnesses: Harness[];
+  /** Harnesses whose CLI the node lacks: Add needs an install first. */
+  not_installed: string[];
+  /** CLI installs by harness: `state` is `ready`, `installing` or `missing`. */
+  clis: Record<string, { state: string; error: string | null }>;
+};
+
+const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+export function runtimesFrom(v: unknown): RuntimesView {
+  const r = isObject(v) ? v : {};
+  const runtimes: RuntimeReport[] = [];
+  for (const x of Array.isArray(r.runtimes) ? r.runtimes : []) {
+    if (!isObject(x) || typeof x.name !== "string") continue;
+    const f = isObject(x.last_failure) ? x.last_failure : null;
+    runtimes.push({
+      name: x.name,
+      harness: typeof x.harness === "string" ? x.harness : "",
+      state: typeof x.state === "string" ? x.state : "",
+      pending: x.pending === true,
+      healthy: typeof x.healthy === "boolean" ? x.healthy : null,
+      never_logged_in: x.never_logged_in === true,
+      last_failure:
+        f && typeof f.at === "number"
+          ? { class: typeof f.class === "string" ? f.class : "", message: typeof f.message === "string" ? f.message : "", at: f.at }
+          : null,
+      logins: (Array.isArray(x.logins) ? x.logins : [])
+        .filter((m): m is Record<string, unknown> => isObject(m) && typeof m.method === "string")
+        .map((m) => ({ method: m.method as string, label: typeof m.label === "string" ? m.label : (m.method as string) })),
+      login_providers: (Array.isArray(x.login_providers) ? x.login_providers : [])
+        .filter((p): p is Record<string, unknown> => isObject(p) && typeof p.id === "string")
+        .map((p) => ({ id: p.id as string, label: typeof p.label === "string" ? p.label : (p.id as string), custom: p.custom === true })),
+    });
+  }
+  const harnesses = (Array.isArray(r.harnesses) ? r.harnesses : [])
+    .filter((h): h is Record<string, unknown> => isObject(h) && typeof h.harness === "string")
+    .map((h) => ({ harness: h.harness as string, display: typeof h.display === "string" ? h.display : (h.harness as string) }));
+  const clis: RuntimesView["clis"] = {};
+  if (isObject(r.clis))
+    for (const [k, c] of Object.entries(r.clis))
+      if (isObject(c) && typeof c.state === "string") {
+        const last = isObject(c.last) ? c.last : {};
+        clis[k] = { state: c.state, error: typeof last.error === "string" ? last.error : null };
+      }
+  return { runtimes, harnesses, not_installed: strs(r.not_installed), clis };
+}
+
+/** A runtime that can run work now (as the server's own check reads it). */
+export const runtimeReady = (r: RuntimeReport) => !r.pending && (r.healthy ?? r.state === "ok");
+
+/** A started web login (`POST /api/runtimes/<name>/login`, `"via": "web"`). */
+export type WebLogin = {
+  runtime: string;
+  /** The sealed form the reply goes to: `link` carries the node-signed spec. */
+  form: { form: string; link: string; expires?: string } | null;
+  /** A device sign-in: the provider's page and, for a device code, the code. */
+  device: { url: string | null; code: string | null; output: string } | null;
+};
+
+export function webLoginFrom(v: unknown): WebLogin | null {
+  if (!isObject(v) || typeof v.runtime !== "string") return null;
+  const f = isObject(v.form) && typeof v.form.form === "string" && typeof v.form.link === "string" ? v.form : null;
+  const d = isObject(v.device) ? v.device : null;
+  return {
+    runtime: v.runtime,
+    form: f ? { form: f.form as string, link: f.link as string, expires: typeof f.expires === "string" ? f.expires : undefined } : null,
+    device: d
+      ? {
+          url: typeof d.url === "string" && d.url ? d.url : null,
+          code: typeof d.code === "string" && d.code ? d.code : null,
+          output: typeof d.output === "string" ? d.output : "",
+        }
+      : null,
+  };
+}
+
+/** A submitted form (`POST /api/forms/<id>/submit`): its state and any delivery error. */
+export type FormSubmitted = { state: string; error: string | null };

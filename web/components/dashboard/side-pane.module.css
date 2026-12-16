@@ -1,10 +1,13 @@
 @value bp-phone from "@axe-os/ui/styles/breakpoints.module.css";
 
-/* Item side pane: a surface-1 column beside the list, like the task pane.
+/* Item side pane: a surface-1 column beside the list, like the task pane,
+   with its motion (slide-pane.tsx).
    The resizer before it sets --item-size, up to all but the list's minimum
    width; a task pane may stack right. */
 .pane {
   --cell-padding: var(--cell-padding-compact);
+  /* Content keeps this width while the pane slides (slide-pane.module.css). */
+  --slide-min-width: var(--item-min-width);
 
   flex-shrink: 0;
   width: var(--item-size, var(--item-width));
@@ -15,17 +18,9 @@
   padding: var(--pane-padding);
   background: var(--surface-1);
   border-left: var(--border-subtle);
-  animation: pane-in var(--transition-feedback) both;
 
   /* Tables inside drop optional columns by the pane's width, like the list. */
   container-type: inline-size;
-}
-
-@keyframes pane-in {
-  from {
-    opacity: 0;
-    transform: translateX(var(--motion-distance));
-  }
 }
 
 .body {

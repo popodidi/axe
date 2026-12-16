@@ -9,7 +9,9 @@
  * With no chat yet but bots on the server (onboarding State d), the card
  * opens one: with one unarchived bot it pairs on its own (`POST
  * /api/chats/pair`) and lands in the chat with the composer focused; with
- * more it shows the Bot Picker. ⌘K also lists bots without a chat.
+ * more it shows the Bot Picker. ⌘K also lists bots without a chat. With
+ * no bot at all the card shows first-run onboarding (`Onboarding`): wait
+ * for a node, sign in to a runtime, then the first bot.
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -23,6 +25,7 @@ import { chatTitle, ChatSurface } from "./chat-surface";
 import { Cmdk, cmdkItems } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
 import { Lightbox } from "./lightbox";
+import { Onboarding } from "./onboarding";
 import styles from "./hud.module.css";
 
 /** The chat to show first: the newest the owner can write in. */
@@ -213,20 +216,11 @@ export function Hud({ onSettings }: { onSettings?: () => void } = {}) {
     );
   else if (!chat && noChat && active.length > 0)
     body = <BotPicker bots={active} host={conn.host} pairing={pairing} error={pairError} onPick={(b) => void openBot(b)} actions={actions} />;
+  else if (!chat && noChat && bots.data) body = <Onboarding actions={actions} />;
   else if (!chat)
     body = (
       <div className={styles.empty}>
-        {noChat && bots.data ? (
-          <>
-            <p>No bots on this server yet</p>
-            <p className={styles.hint}>Create one in the Portal; it shows up here to chat with.</p>
-            <button type="button" onClick={() => void api.openPortal()}>
-              Open Portal
-            </button>
-          </>
-        ) : (
-          <p>Loading…</p>
-        )}
+        <p>Loading…</p>
       </div>
     );
   else

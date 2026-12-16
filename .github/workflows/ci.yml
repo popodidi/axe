@@ -116,8 +116,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      # The sealed form page (crates/axe-server/form) with WebCrypto,
-      # including the sealed message vector sealed.rs opens too.
+      # The sealed form page (crates/axe-server/form) and its shared crypto
+      # module (packages/sealed-form) with WebCrypto, including the sealed message vector sealed.rs opens too.
       - name: Form page unit tests
         run: node crates/axe-server/form/test/unit.mjs
 

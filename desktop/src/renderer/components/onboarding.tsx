@@ -1,0 +1,659 @@
+/**
+ * First-run onboarding inside the HUD card (the In-HUD Adaptive Checklist):
+ * shown when the server has no chat and no bot. Every step is derived from
+ * live server state, reread every 3 s (`ONBOARDING_POLL_MS`), so quitting
+ * midway or finishing a step in the Portal never desyncs it:
+ *
+ * - no node online: a calm waiting card. On this Mac (a local profile) the
+ *   node is starting, or failed with its reason, Retry and View Logs; on a
+ *   remote server it waits for one to connect. It moves on by itself.
+ * - a node, no ready runtime: Step 1, sign in to a runtime
+ *   (`RuntimeStep`).
+ * - a ready runtime: Step 2, the first bot.
+ *
+ * A two-step strip (Runtime → First bot) shows once a node is online.
+ */
+import { Alert, Button, Input } from "@axe-os/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { runtimeReady, type Harness, type LoginMethod, type LoginProvider, type RuntimeReport, type RuntimesView, type WebLogin } from "../../shared/api-types";
+import { unwrap, useAxe } from "../api";
+import { keys, useNodes, useRuntimes } from "../chat-data";
+import { useProfiles } from "../profiles";
+import { openLoginForm, sealLogin, typedProblem, type LoginForm } from "../sealing";
+import styles from "./onboarding.module.css";
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** The card: header, the step strip, the step's body and a footer line. */
+function Card({
+  title,
+  actions,
+  step,
+  status,
+  children,
+}: {
+  title: string;
+  actions?: ReactNode;
+  /** 1 or 2: the strip and "Step n of 2"; none before a node is online. */
+  step?: 1 | 2;
+  status?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className={styles.card} data-testid="onboarding" data-step={step ?? 0} aria-label="Set up">
+      <header className={styles.header}>
+        <span className={styles.headerTitle}>Set up</span>
+        <div className={styles.headerRight}>{actions}</div>
+      </header>
+      <div className={styles.body}>
+        {step && (
+          <ol className={styles.strip} aria-label="Setup steps">
+            {(["Runtime", "First bot"] as const).map((label, i) => (
+              <li key={label} className={styles.stripStep} data-state={i + 1 < step ? "done" : i + 1 === step ? "current" : "next"} aria-current={i + 1 === step ? "step" : undefined}>
+                <span className={styles.stripNum} aria-hidden="true">
+                  {i + 1}
+                </span>
+                {label}
+              </li>
+            ))}
+          </ol>
+        )}
+        <h2 className={styles.title}>{title}</h2>
+        {children}
+      </div>
+      <footer className={styles.footer}>
+        <span role="status" data-testid="onboarding-status">
+          {status}
+        </span>
+        {step && <span>Step {step} of 2</span>}
+      </footer>
+    </section>
+  );
+}
+
+export function Onboarding({ actions }: { actions?: ReactNode }) {
+  const nodes = useNodes(true);
+  const online = (nodes.data ?? []).filter((n) => n.connected);
+  const runtimes = useRuntimes(online.length > 0);
+  const view = runtimes.data;
+  const ready = view?.runtimes.find(runtimeReady) ?? null;
+
+  if (nodes.isError && !nodes.data)
+    return (
+      <Card title="Could not reach the server" actions={actions}>
+        <Alert>{message(nodes.error)}</Alert>
+        <div className={styles.row}>
+          <Button onClick={() => void nodes.refetch()}>Retry</Button>
+        </div>
+      </Card>
+    );
+  if (!nodes.data)
+    return (
+      <Card title="Checking this server…" actions={actions}>
+        <p className={styles.lead}>Looking for its nodes and runtimes.</p>
+      </Card>
+    );
+  if (online.length === 0) return <WaitingForNode actions={actions} />;
+  if (!view)
+    return (
+      <Card title="Checking runtimes…" actions={actions} step={1}>
+        {runtimes.isError ? (
+          <>
+            <Alert>{message(runtimes.error)}</Alert>
+            <div className={styles.row}>
+              <Button onClick={() => void runtimes.refetch()}>Retry</Button>
+            </div>
+          </>
+        ) : (
+          <p className={styles.lead}>Reading the node&apos;s runtimes.</p>
+        )}
+      </Card>
+    );
+  if (!ready) return <RuntimeStep view={view} actions={actions} />;
+  return <FirstBotStep runtime={ready} actions={actions} />;
+}
+
+/** States (a) and (b): no node online yet. Node setup itself comes later. */
+function WaitingForNode({ actions }: { actions?: ReactNode }) {
+  const api = useAxe();
+  const state = useProfiles();
+  const a = state?.activation;
+  const profile = state?.profiles.find((p) => p.id === a?.activeId);
+  const local = profile?.server.mode === "local" && profile.node.enabled;
+  const [busy, setBusy] = useState(false);
+  if (local && a?.node === "failed")
+    return (
+      <Card title="The local node did not start" actions={actions} status="Waiting for a node">
+        <Alert>{a.error ?? "The node on this Mac stopped."}</Alert>
+        <div className={styles.row}>
+          <Button
+            variant="primary"
+            busy={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await api.restartDaemons();
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Retry
+          </Button>
+          <Button variant="ghost" onClick={() => profile && void api.revealDir(profile.id, "node")}>
+            View Logs
+          </Button>
+        </div>
+      </Card>
+    );
+  return (
+    <Card title={local ? "Starting the local node on this Mac…" : "No node is online on this server yet"} actions={actions} status="Checking every few seconds">
+      <div className={styles.waiting} data-testid="waiting-for-node" data-where={local ? "local" : "remote"}>
+        <span className={styles.ring} aria-hidden="true" />
+        <p className={styles.lead}>
+          {local
+            ? "Desktop continues on its own once it is online."
+            : "Waiting for a node to connect before setting up a runtime and bot. Desktop continues on its own once one is online."}
+        </p>
+      </div>
+    </Card>
+  );
+}
+
+/** Step 2: PR 3 builds bot creation here; until then the Portal makes one. */
+function FirstBotStep({ runtime, actions }: { runtime: RuntimeReport; actions?: ReactNode }) {
+  const api = useAxe();
+  return (
+    <Card title="Create your first bot" actions={actions} step={2} status={`${runtime.name} is ready`}>
+      <p className={styles.lead}>No bots on this server yet</p>
+      <p className={styles.hint}>Create one in the Portal; it shows up here to chat with.</p>
+      <div className={styles.row}>
+        <Button variant="primary" onClick={() => void api.openPortal()}>
+          Open Portal
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+// ---- Step 1: sign in to a runtime -------------------------------------------
+
+/** A way to log in: one of the runtime's methods, or a provider's API key. */
+type How = { method: string; provider?: string; label: string };
+
+const hows = (r: RuntimeReport): How[] => [
+  ...r.logins.map((m: LoginMethod) => ({ method: m.method, label: cap(m.label) })),
+  ...r.login_providers.map((p: LoginProvider) => ({ method: "api_key", provider: p.id, label: p.custom ? `${p.label}…` : `${p.label} API key` })),
+];
+
+type Stage =
+  | { k: "pick" }
+  | { k: "install"; harness: string }
+  | { k: "method"; harness: string; runtime: string }
+  | { k: "signin"; harness: string; runtime: string; how: How; login: WebLogin; form: LoginForm | null; bad: string | null; prior: number | null }
+  | { k: "checking"; harness: string; runtime: string; how: How; prior: number | null };
+
+const displayOf = (view: RuntimesView, harness: string) => view.harnesses.find((h) => h.harness === harness)?.display ?? cap(harness);
+
+/** A sign-in that did not take: the node recorded a new login failure
+ * since it started (`prior`: the failure it had then), compared by the
+ * node's own timestamp, so no clock skew matters. */
+const failedSince = (r: RuntimeReport | undefined, prior: number | null) =>
+  !!r && !runtimeReady(r) && !!r.last_failure && r.last_failure.at !== prior;
+
+export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: ReactNode }) {
+  const api = useAxe();
+  const qc = useQueryClient();
+  const id = useId();
+  // Resume: a runtime added earlier and not signed in yet is picked again.
+  const unfinished = view.runtimes.find((r) => !runtimeReady(r));
+  const [picked, setPicked] = useState<string>(unfinished?.harness ?? view.harnesses[0]?.harness ?? "");
+  const [stage, setStage] = useState<Stage>({ k: "pick" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = () => void qc.invalidateQueries({ queryKey: keys.runtimes });
+  const report = (name: string) => view.runtimes.find((r) => r.name === name);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Adds (or reuses) the harness's runtime, then shows its sign-in choices. */
+  const addFor = async (harness: string) => {
+    const existing = view.runtimes.find((r) => r.harness === harness && !runtimeReady(r));
+    const runtime = existing?.name ?? (await unwrap(api.addRuntime(harness))).runtime;
+    refresh();
+    setStage({ k: "method", harness, runtime });
+  };
+
+  const choose = (harness: string) =>
+    run(async () => {
+      if (view.not_installed.includes(harness)) {
+        await unwrap(api.installRuntime(harness));
+        refresh();
+        setStage({ k: "install", harness });
+        return;
+      }
+      await addFor(harness);
+    });
+
+  const start = (harness: string, runtime: string, how: How) =>
+    run(async () => {
+      let name = runtime;
+      let r = await api.loginRuntime(name, { method: how.method, provider: how.provider });
+      // The node dropped the unfinished runtime meanwhile ("the node reports
+      // no runtime …"): add it again.
+      if (!r.ok && (r.status === 404 || /no runtime/.test(r.error))) {
+        name = (await unwrap(api.addRuntime(harness))).runtime;
+        refresh();
+        r = await api.loginRuntime(name, { method: how.method, provider: how.provider });
+      }
+      const login = await unwrap(Promise.resolve(r));
+      let form: LoginForm | null = null;
+      let bad: string | null = null;
+      if (login.form) {
+        try {
+          form = await openLoginForm(login.form.link, login.form.form);
+        } catch (e) {
+          bad = message(e);
+        }
+      }
+      const prior = view.runtimes.find((x) => x.name === name)?.last_failure?.at ?? null;
+      setStage({ k: "signin", harness, runtime: name, how, login, form, bad, prior });
+    });
+
+  // The CLI install finished on the node: add the runtime.
+  const installing = stage.k === "install" ? stage.harness : null;
+  const installDone = installing !== null && !view.not_installed.includes(installing);
+  const installError = installing ? view.clis[installing]?.error ?? null : null;
+  useEffect(() => {
+    if (!installDone || !installing) return;
+    // The poll saw it: continue from a callback, once per finished install.
+    let live = true;
+    void Promise.resolve().then(() => {
+      if (live) void run(() => addFor(installing));
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [installDone, installing]);
+
+  // One way to sign in: start it without asking.
+  const methodRuntime = stage.k === "method" ? report(stage.runtime) : undefined;
+  const only = methodRuntime && hows(methodRuntime).length === 1 ? hows(methodRuntime)[0] : null;
+  useEffect(() => {
+    if (stage.k !== "method" || !only || busy || error) return;
+    // On reaching the method stage (the node may report the runtime a poll
+    // later), once nothing else is in flight.
+    const { harness, runtime } = stage;
+    let live = true;
+    void Promise.resolve().then(() => {
+      if (live) void start(harness, runtime, only);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage.k, stage.k === "method" ? stage.runtime : null, only?.method, only?.provider, busy, error]);
+
+  const back = (
+    <Button variant="link" onClick={() => (setStage({ k: "pick" }), setError(null))}>
+      Back to runtimes
+    </Button>
+  );
+
+  if (stage.k === "pick") {
+    return (
+      <Card title="Sign in to a runtime" actions={actions} step={1}>
+        <p className={styles.lead}>Pick the agent your bots run on. You sign in once on this server.</p>
+        <div className={styles.choices} role="radiogroup" aria-label="Runtime">
+          {view.harnesses.map((h: Harness) => (
+            <label key={h.harness} className={styles.choice} data-checked={picked === h.harness || undefined}>
+              <input type="radio" name={`${id}-harness`} value={h.harness} checked={picked === h.harness} onChange={() => setPicked(h.harness)} />
+              <span className={styles.choiceTitle}>{h.display}</span>
+              <span className={styles.choiceSub}>{view.not_installed.includes(h.harness) ? "Installs its CLI first" : "Ready to sign in"}</span>
+            </label>
+          ))}
+        </div>
+        {error && <Alert>{error}</Alert>}
+        <div className={styles.row}>
+          <Button variant="primary" size="md" busy={busy} disabled={!picked} onClick={() => void choose(picked)}>
+            Continue
+          </Button>
+        </div>
+      </Card>
+    );
+  }
+
+  const display = displayOf(view, stage.harness);
+
+  if (stage.k === "install") {
+    return (
+      <Card title={`Installing the ${display} CLI…`} actions={actions} step={1} status={installError ? "Install failed" : `Installing ${display} CLI…`}>
+        {installError ? (
+          <>
+            <Alert>{`The ${display} CLI did not install: ${installError}`}</Alert>
+            <div className={styles.row}>
+              <Button variant="primary" busy={busy} onClick={() => void choose(stage.harness)}>
+                Try again
+              </Button>
+              {back}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className={styles.waiting} data-testid="installing">
+              <span className={styles.ring} aria-hidden="true" />
+              <p className={styles.lead}>The node is installing it. Sign-in starts on its own once it is done.</p>
+            </div>
+            {error && <Alert>{error}</Alert>}
+            <div className={styles.row}>{back}</div>
+          </>
+        )}
+      </Card>
+    );
+  }
+
+  const r = report(stage.runtime);
+
+  if (stage.k === "method") {
+    const list = r ? hows(r) : [];
+    return (
+      <Card title={`Sign in to ${display}`} actions={actions} step={1} status={r ? `${display} CLI ready` : `Adding ${stage.runtime}…`}>
+        <p className={styles.lead}>Choose how to sign in.</p>
+        {list.length > 0 && (
+          <div className={styles.methods} role="group" aria-label="Sign-in method">
+            {list.map((h, i) => (
+              <Button key={`${h.method}:${h.provider ?? ""}`} variant={i === 0 ? "primary" : "secondary"} size="md" disabled={busy} onClick={() => void start(stage.harness, stage.runtime, h)}>
+                {h.label}
+              </Button>
+            ))}
+          </div>
+        )}
+        {error && <Alert>{error}</Alert>}
+        <div className={styles.row}>{back}</div>
+      </Card>
+    );
+  }
+
+  const failed = failedSince(r, stage.prior);
+  const again = (
+    <Button variant="primary" busy={busy} onClick={() => void start(stage.harness, stage.runtime, stage.how)}>
+      {failed ? "Try again" : "Start sign-in again"}
+    </Button>
+  );
+  const otherWays = r && hows(r).length > 1 && (
+    <Button variant="link" onClick={() => (setStage({ k: "method", harness: stage.harness, runtime: stage.runtime }), setError(null))}>
+      Other ways to sign in
+    </Button>
+  );
+
+  if (failed) {
+    return (
+      <Card title={`Sign in to ${display}`} actions={actions} step={1} status="Sign-in did not work">
+        <Alert>{`${display} did not accept the sign-in${r?.last_failure?.message ? `: ${r.last_failure.message}` : "."}`}</Alert>
+        <div className={styles.row}>
+          {again}
+          <Button variant="link" onClick={() => (setStage({ k: "pick" }), setError(null))}>
+            Pick another runtime
+          </Button>
+        </div>
+      </Card>
+    );
+  }
+
+  if (stage.k === "checking") {
+    return (
+      <Card title={`Sign in to ${display}`} actions={actions} step={1} status="Checking the sign-in…">
+        <div className={styles.waiting} data-testid="checking">
+          <span className={styles.ring} aria-hidden="true" />
+          <p className={styles.lead}>Sent to the node, sealed. It checks the sign-in now; Desktop continues once {display} is ready.</p>
+        </div>
+      </Card>
+    );
+  }
+
+  return (
+    <SignIn
+      key={`${stage.runtime}:${stage.login.form?.form ?? stage.login.device?.url ?? ""}`}
+      display={display}
+      login={stage.login}
+      form={stage.form}
+      bad={stage.bad}
+      actions={actions}
+      busy={busy}
+      error={error}
+      again={again}
+      footer={
+        <>
+          {otherWays}
+          {back}
+        </>
+      }
+      onSent={() => {
+        refresh();
+        setStage({ k: "checking", harness: stage.harness, runtime: stage.runtime, how: stage.how, prior: stage.prior });
+      }}
+    />
+  );
+}
+
+/** Where a sign-in link goes, as shown: host and path, no query. */
+function shortUrl(url: string) {
+  try {
+    const u = new URL(url);
+    return u.host + (u.pathname === "/" ? "" : u.pathname);
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Stage 1b, by the login's shape:
+ * 1. `device.url` + `form` (Claude, Antigravity): open the sign-in page,
+ *    paste its code back here.
+ * 2. `device.url` + `device.code`, no form (Codex): copy the code, enter
+ *    it on the sign-in page; the node finishes on its own.
+ * 3. `form` alone (API keys, setup tokens): masked inputs.
+ * A form's values are checked as typed and sealed here.
+ */
+function SignIn({
+  display,
+  login,
+  form,
+  bad,
+  actions,
+  busy,
+  error,
+  again,
+  footer,
+  onSent,
+}: {
+  display: string;
+  login: WebLogin;
+  form: LoginForm | null;
+  bad: string | null;
+  actions?: ReactNode;
+  busy: boolean;
+  error: string | null;
+  again: ReactNode;
+  footer: ReactNode;
+  onSent: () => void;
+}) {
+  const api = useAxe();
+  const id = useId();
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [shown, setShown] = useState<Record<string, boolean>>({});
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const device = login.device;
+  const url = device?.url ?? null;
+  const pasteBack = !!url && !!login.form;
+  const deviceCode = !login.form && device?.code ? device.code : null;
+
+  if (login.form && (bad || !form)) {
+    return (
+      <Card title={`Sign in to ${display}`} actions={actions} step={1} status="Nothing was sent">
+        <Alert>{`This sign-in form could not be verified: ${bad ?? "no form"}. Nothing was sent.`}</Alert>
+        {error && <Alert>{error}</Alert>}
+        <div className={styles.row}>
+          {again}
+          {footer}
+        </div>
+      </Card>
+    );
+  }
+
+  const fields = form?.spec.fields ?? [];
+  const problems = Object.fromEntries(fields.map((f) => [f.name, typedProblem(f, values[f.name] ?? "")]));
+  const complete = fields.every((f) => !f.required || (values[f.name] ?? "") !== "") && fields.every((f) => !problems[f.name]);
+
+  const send = async () => {
+    if (!form || !login.form || !complete) return;
+    setSending(true);
+    setSendError(null);
+    try {
+      const sealed = await sealLogin(form, values);
+      const done = await unwrap(api.submitForm(login.form.form, sealed));
+      if (done.error) throw new Error(done.error);
+      setValues({});
+      onSent();
+    } catch (e) {
+      setSendError(message(e));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const openButton = url && (
+    <Button variant={deviceCode ? "primary" : "secondary"} onClick={() => void api.openExternal(url)}>
+      Open Sign-In ↗
+    </Button>
+  );
+
+  const subtitle = deviceCode
+    ? "Copy this one-time code and enter it in your browser. Desktop continues automatically."
+    : pasteBack
+      ? "Sign in once so your bots can run on this server."
+      : `Paste your ${display} key. It is sealed on this Mac before it leaves.`;
+
+  return (
+    <Card title={`Sign in to ${display}`} actions={actions} step={1} status={deviceCode || (!login.form && url) ? "Waiting for browser confirmation…" : `${display} CLI ready`}>
+      <p className={styles.lead}>{subtitle}</p>
+      {deviceCode && (
+        <div className={styles.panel}>
+          <div className={styles.panelText}>
+            <span className={styles.panelTitle}>1. Copy your device code</span>
+            <code className={styles.deviceCode} data-testid="device-code">
+              {deviceCode}
+            </code>
+          </div>
+          <Button
+            onClick={() => {
+              void navigator.clipboard?.writeText(deviceCode).then(
+                () => setCopied(true),
+                () => {},
+              );
+            }}
+          >
+            {copied ? "Copied" : "Copy code"}
+          </Button>
+        </div>
+      )}
+      {url && (
+        <div className={styles.panel}>
+          <div className={styles.panelText}>
+            <span className={styles.panelTitle}>{deviceCode ? "2. Enter it in your browser" : "1. Sign in in your browser"}</span>
+            <span className={styles.panelSub}>
+              Opens <code className={styles.chip}>{shortUrl(url)}</code> {deviceCode ? "to authorize this runtime." : "to sign in and get your code."}
+            </span>
+          </div>
+          {openButton}
+        </div>
+      )}
+      {device && !url && <pre className={styles.output}>{device.output}</pre>}
+      {form && (
+        <form
+          className={styles.fields}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
+        >
+          {fields.map((f) => {
+            const label = f.label ? cap(f.label) : cap(f.name);
+            const masked = !pasteBack && f.type === "secret" && !shown[f.name];
+            const p = problems[f.name];
+            return (
+              <label key={f.name} className={styles.field}>
+                <span className={styles.label}>{pasteBack ? "2. Paste the code here" : label}</span>
+                <span className={styles.inputRow}>
+                  {f.type === "choice" ? (
+                    <select aria-label={label} className={styles.select} value={values[f.name] ?? ""} onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}>
+                      <option value="">Choose…</option>
+                      {(f.choices ?? []).map((c) => (
+                        <option key={c}>{c}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <Input
+                      aria-label={label}
+                      aria-invalid={p ? true : undefined}
+                      aria-describedby={p ? `${id}-${f.name}-problem` : undefined}
+                      className={styles.secret}
+                      type={masked ? "password" : "text"}
+                      placeholder={pasteBack ? "Paste the code from your browser…" : f.check?.prefix ? `${f.check.prefix}…` : undefined}
+                      value={values[f.name] ?? ""}
+                      onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  )}
+                  {!pasteBack && f.type === "secret" && (
+                    <Button variant="ghost" aria-pressed={!!shown[f.name]} onClick={() => setShown((s) => ({ ...s, [f.name]: !s[f.name] }))}>
+                      {shown[f.name] ? "Hide" : "Show"}
+                    </Button>
+                  )}
+                </span>
+                {p && (
+                  <span id={`${id}-${f.name}-problem`} className={styles.problem} data-testid="format-problem">
+                    {p}
+                  </span>
+                )}
+              </label>
+            );
+          })}
+          <p className={styles.hint} data-testid="sealed-note">
+            Sealed locally to the node&apos;s key <code className={styles.chip}>{form.fingerprint}</code> before sending. The server never sees it.
+          </p>
+          {(sendError || error) && <Alert>{sendError ?? error}</Alert>}
+          <div className={styles.row}>
+            <Button type="submit" variant="primary" size="md" busy={sending} disabled={!complete || busy}>
+              {pasteBack ? "Finish sign-in" : "Seal and send"}
+            </Button>
+            {sendError && again}
+            {footer}
+          </div>
+        </form>
+      )}
+      {!form && (
+        <>
+          {error && <Alert>{error}</Alert>}
+          <div className={styles.row}>{footer}</div>
+        </>
+      )}
+    </Card>
+  );
+}

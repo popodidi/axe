@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@axe-os/ui": "*",
+    "@axe/sealed-form": "*",
     "@tanstack/react-query": "^5.108.7",
     "electron-updater": "^6.8.11",
     "react": "^19.2.0",

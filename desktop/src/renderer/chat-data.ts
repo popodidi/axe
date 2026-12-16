@@ -13,6 +13,8 @@ import { unwrap, useAxe } from "./api";
 export const keys = {
   chats: ["chats"] as const,
   bots: ["bots"] as const,
+  nodes: ["nodes"] as const,
+  runtimes: ["runtimes"] as const,
   messages: (chat: number) => ["messages", chat] as const,
 };
 
@@ -29,6 +31,22 @@ export function useChats() {
 export function useBots(enabled: boolean, poll = false) {
   const api = useAxe();
   return useQuery({ queryKey: keys.bots, queryFn: () => unwrap(api.listBots()), enabled, refetchInterval: poll ? 5000 : false });
+}
+
+/** How often onboarding rereads the server: a node connecting, a CLI install
+ * or a login finishing on the node shows up within this. */
+export const ONBOARDING_POLL_MS = 3000;
+
+/** The enrolled nodes, reread every 3 s while onboarding shows. */
+export function useNodes(enabled: boolean) {
+  const api = useAxe();
+  return useQuery({ queryKey: keys.nodes, queryFn: () => unwrap(api.listNodes()), enabled, refetchInterval: enabled ? ONBOARDING_POLL_MS : false });
+}
+
+/** The node's runtimes, reread every 3 s while onboarding shows. */
+export function useRuntimes(enabled: boolean) {
+  const api = useAxe();
+  return useQuery({ queryKey: keys.runtimes, queryFn: () => unwrap(api.getRuntimes()), enabled, refetchInterval: enabled ? ONBOARDING_POLL_MS : false });
 }
 
 export function useMessages(chat: number | null) {

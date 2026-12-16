@@ -162,7 +162,7 @@ pub struct Check {
 }
 
 /// How a whitespace problem reads: "contains 2 spaces: likely a wrapped
-/// line". The page words it the same (`formatProblem` in `crates/axe-server/form/sealed.js`).
+/// line". The page words it the same (`formatProblem` in `packages/sealed-form/sealed.js`).
 fn whitespace_problem(s: &str) -> Option<String> {
     let n = s.chars().filter(|c| c.is_whitespace()).count();
     if n == 0 {

@@ -1,6 +1,7 @@
-// Unit checks that need no dispatcher: node test/unit.mjs
+// Unit checks that need no dispatcher: node test/unit.mjs. sealed.js is the
+// shared packages/sealed-form module (the page's sealed.js links to it).
 import assert from "node:assert/strict";
-import { tokenFrom, b64urlEncode, b64urlDecode, openSpec, checkValues, fingerprint } from "../sealed.js";
+import { tokenFrom, b64urlEncode, b64urlDecode, openSpec, checkValues, fingerprint } from "../../../../packages/sealed-form/sealed.js";
 
 assert.equal(tokenFrom("#f=abc.def", ""), "abc.def");
 assert.equal(tokenFrom("#f=abc.def&tgWebAppData=x", ""), "abc.def");
@@ -36,7 +37,7 @@ assert.match(checkValues(spec, { token: "x", plan: "b" }), /choice/);
 assert.equal(checkValues(spec, { token: "x", plan: "a" }), null);
 // Format checks: the same words as the dispatcher's (axe sealed.rs
 // `field_checks_name_the_problem`), never the value.
-import { formatProblem, fieldProblem } from "../sealed.js";
+import { formatProblem, fieldProblem } from "../../../../packages/sealed-form/sealed.js";
 const c = { prefix: "sk-", min: 10, max: 20, chars: "nospace" };
 assert.equal(formatProblem(c, "sk-abcdefgh"), null);
 assert.equal(formatProblem(c, "sk-abc  defgh"), "contains 2 spaces: likely a wrapped line");
@@ -80,7 +81,7 @@ console.log("unit: ok");
 // sealed-message-vector.txt; passphrase "correct horse battery", 1000
 // iterations, expires 2096).
 import { readFileSync } from "node:fs";
-import { messageFrom, parseMessage, replyKey, openMessage } from "../sealed.js";
+import { messageFrom, parseMessage, replyKey, openMessage } from "../../../../packages/sealed-form/sealed.js";
 const vector = readFileSync(new URL("../../../axe-core/tests/fixtures/sealed-message-vector.txt", import.meta.url), "utf8").trim();
 assert.equal(messageFrom("#m=" + vector + "&tgWebAppData=x"), vector);
 assert.equal(messageFrom("#f=abc.def"), null);
@@ -102,7 +103,7 @@ console.log("messages: ok");
 
 // Passkey unlock (device.js): a fake passkey whose PRF output is
 // HMAC-SHA256(secret, PRF input), as an authenticator's hmac-secret.
-import { replyKeyBits, importReplyKey, wrapReplyKey, unwrapReplyKey } from "../sealed.js";
+import { replyKeyBits, importReplyKey, wrapReplyKey, unwrapReplyKey } from "../../../../packages/sealed-form/sealed.js";
 import { keyId, newPrfSalt, saveWrapped, passkeyState, unlock, discard, forget, memoryStore } from "../device.js";
 const fakePasskey = async (secret) => {
   const k = await s.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);

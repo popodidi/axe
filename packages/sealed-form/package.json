@@ -1,0 +1,18 @@
+{
+  "name": "@axe/sealed-form",
+  "version": "0.1.0",
+  "description": "Sealed form crypto and field checks: verify a signed form spec, check values, seal them to the form's key (WebCrypto, no dependencies)",
+  "license": "MIT OR Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./sealed.d.ts",
+      "default": "./sealed.js"
+    }
+  },
+  "scripts": {
+    "test": "node ../../crates/axe-server/form/test/unit.mjs"
+  }
+}

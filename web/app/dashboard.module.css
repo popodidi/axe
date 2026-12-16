@@ -293,6 +293,8 @@
 /* Detail sits on the canvas; the resizer hairline marks the boundary. */
 .detailPane {
   --cell-padding: var(--cell-padding-compact);
+  /* Content keeps this width while the pane slides (slide-pane.module.css). */
+  --slide-min-width: var(--detail-min-width);
 
   /* A saved width, clamped so the list keeps its minimum at any viewport */
   flex-shrink: 0;
@@ -315,45 +317,6 @@
 
 .storeInner > [data-store-viewer] {
   flex: 1;
-}
-
-/* Desktop open/close: the workspace boundary moves (275ms) and content enters
-   by at most 4px (160ms). Only during a transition, never while resizing.
-   Content keeps its minimum width so text does not reflow every frame. */
-@media bp-wide {
-  .detailPane[data-phase] {
-    overflow: hidden;
-    transition:
-      width var(--transition-layout),
-      min-width var(--transition-layout),
-      padding var(--transition-layout);
-  }
-
-  .detailPane[data-phase] .detailInner {
-    min-width: calc(var(--detail-min-width) - var(--space-2) * 2);
-  }
-
-  .detailPane:is([data-phase="enter"], [data-phase="closing"]) {
-    width: 0;
-    min-width: 0;
-    padding-inline: 0;
-  }
-
-  .detailPane[data-phase="opening"] .detailInner {
-    animation: detail-content-in var(--transition-feedback) both;
-  }
-
-  .detailPane[data-phase="closing"] .detailInner {
-    opacity: 0;
-    transition: opacity var(--transition-feedback);
-  }
-}
-
-@keyframes detail-content-in {
-  from {
-    opacity: 0;
-    transform: translateX(var(--motion-distance));
-  }
 }
 
 .detailId {

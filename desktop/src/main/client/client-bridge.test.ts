@@ -31,3 +31,96 @@ describe("ClientBridge.listBots", () => {
     expect(await b.listBots()).toEqual({ ok: false, status: 403, error: "forbidden" });
   });
 });
+
+/** A bridge recording each request's method, path and JSON body. */
+function recorder(reply: (path: string) => Response) {
+  const seen: { method?: string; path: string; body: unknown }[] = [];
+  const fetch = (async (url: string, init: RequestInit) => {
+    const path = url.slice("https://axe.example.com".length);
+    seen.push({ method: init.method, path, body: typeof init.body === "string" ? JSON.parse(init.body) : init.body });
+    return reply(path);
+  }) as unknown as typeof globalThis.fetch;
+  const b = new ClientBridge({ serverUrl: "https://axe.example.com", bearerToken: "t" }, { fetch, openWs: () => { throw new Error("no socket"); } });
+  return { b, seen };
+}
+
+describe("ClientBridge onboarding calls", () => {
+  it("reads nodes, dropping removed and malformed ones", async () => {
+    const { b, seen } = recorder(() =>
+      Response.json([{ name: "mac", state: "active", connected: true }, { name: "old", state: "removed", connected: false }, { name: "vm", state: "active" }, { nope: 1 }]),
+    );
+    expect(await b.listNodes()).toEqual({
+      ok: true,
+      value: [
+        { name: "mac", state: "active", connected: true },
+        { name: "vm", state: "active", connected: false },
+      ],
+    });
+    expect(seen).toEqual([{ method: "GET", path: "/api/nodes", body: undefined }]);
+  });
+
+  it("reads the runtimes view defensively", async () => {
+    const { b } = recorder(() =>
+      Response.json({
+        managed: true,
+        runtimes: [
+          { name: "claude-1", harness: "claude", state: "needs_login", pending: true, healthy: false, never_logged_in: true, logins: [{ method: "device", label: "web sign-in" }, { bad: 1 }], login_providers: [] },
+          { harness: "codex" },
+        ],
+        harnesses: [{ harness: "claude", display: "Claude" }],
+        not_installed: ["codex", 3],
+        clis: { codex: { state: "missing", last: { error: "no network" } } },
+      }),
+    );
+    const r = await b.getRuntimes();
+    expect(r.ok && r.value).toEqual({
+      runtimes: [
+        {
+          name: "claude-1",
+          harness: "claude",
+          state: "needs_login",
+          pending: true,
+          healthy: false,
+          never_logged_in: true,
+          last_failure: null,
+          logins: [{ method: "device", label: "web sign-in" }],
+          login_providers: [],
+        },
+      ],
+      harnesses: [{ harness: "claude", display: "Claude" }],
+      not_installed: ["codex"],
+      clis: { codex: { state: "missing", error: "no network" } },
+    });
+  });
+
+  it("adds, installs, logs in via the web and submits a sealed reply", async () => {
+    const form = "f".repeat(32);
+    const { b, seen } = recorder((path) => {
+      if (path === "/api/runtimes") return Response.json({ runtime: "claude-1", primary_of: null }, { status: 201 });
+      if (path.endsWith("/install")) return Response.json({ ok: true });
+      if (path.endsWith("/login"))
+        return Response.json({ runtime: "claude-1", text: "…", via: "web", form: { form, link: `https://x/form/#f=a.b`, state: "open" }, device: { url: "https://claude.ai/oauth/authorize", code: null, output: "o" } });
+      return Response.json({ form, state: "submitted", error: null });
+    });
+    expect(await b.addRuntime("claude")).toEqual({ ok: true, value: { runtime: "claude-1" } });
+    expect(await b.installRuntime("codex")).toEqual({ ok: true, value: null });
+    expect(await b.loginRuntime("claude-1", { method: "device" })).toEqual({
+      ok: true,
+      value: { runtime: "claude-1", form: { form, link: "https://x/form/#f=a.b", expires: undefined }, device: { url: "https://claude.ai/oauth/authorize", code: null, output: "o" } },
+    });
+    expect(await b.loginRuntime("opencode-1", { method: "api_key", provider: "openrouter" })).toMatchObject({ ok: true });
+    expect(await b.submitForm(form, `sealed.v1.${form}.abc`)).toEqual({ ok: true, value: { state: "submitted", error: null } });
+    expect(seen).toEqual([
+      { method: "POST", path: "/api/runtimes", body: { harness: "claude" } },
+      { method: "POST", path: "/api/runtimes/codex/install", body: {} },
+      { method: "POST", path: "/api/runtimes/claude-1/login", body: { method: "device", via: "web" } },
+      { method: "POST", path: "/api/runtimes/opencode-1/login", body: { method: "api_key", provider: "openrouter", via: "web" } },
+      { method: "POST", path: `/api/forms/${form}/submit`, body: { sealed: `sealed.v1.${form}.abc` } },
+    ]);
+  });
+
+  it("keeps a refused login's error", async () => {
+    const { b } = recorder(() => Response.json({ error: "no runtime claude-9" }, { status: 404 }));
+    expect(await b.loginRuntime("claude-9", { method: "device" })).toEqual({ ok: false, status: 404, error: "no runtime claude-9" });
+  });
+});
