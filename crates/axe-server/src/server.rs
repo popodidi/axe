@@ -4583,7 +4583,11 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         }
         ("POST", ["api", "dispatcher", "reconcile"]) => ok(
             200,
-            &remote::reconcile(&st.conn(), &req.json::<serde_json::Value>()?)?,
+            &remote::reconcile_to(
+                &st.conn(),
+                &req.json::<serde_json::Value>()?,
+                &st.chat_sink(),
+            )?,
         ),
         ("POST", ["api", "dispatcher", "register"]) => {
             let b: serde_json::Value = req.json()?;
@@ -4649,8 +4653,9 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             let start = Instant::now();
             let v = req.json::<serde_json::Value>()?;
             let scope = access::node_scope(st, req, remote::field(&v, "dispatcher")?)?;
-            let (result, used) =
-                crate::metrics::with_thread_cpu(|| remote::operation_as(&st.conn(), &v, &scope));
+            let (result, used) = crate::metrics::with_thread_cpu(|| {
+                remote::operation_to(&st.conn(), &v, &scope, &st.chat_sink())
+            });
             let op = v["op"].as_str().unwrap_or("");
             st.metrics.observe_op(op, start, used);
             let result = result?;

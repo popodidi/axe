@@ -198,7 +198,9 @@ visible message after `<msg_id>` as
 `{"type":"ready","last":N}`, then live frames, each naming its `chat_id`
 (a thread's also `parent_chat_id` and `root_message_id`): new messages,
 `message_updated`, `message_deleted`, `read_cursor_updated`,
-`context_state_changed`, `chat_changed`, `thread_created` (with the
+`context_state_changed` (a bot's `status` in the chat moved: a message
+queued it, its run started or ended; re-read the chat), `chat_changed`,
+`thread_created` (with the
 `thread` chat and its `root_message_id`) and `chat_removed` when the caller
 stops seeing a chat (the socket stays). Without `after` it starts from the
 newest message. Message ids are global, so messages come once each, in id

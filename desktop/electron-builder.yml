@@ -43,7 +43,10 @@ protocols:
   - name: Axe Desktop
     schemes:
       - axe-desktop
+# The app icon from the Axe OS mark: `node scripts/make_icons.mjs` draws
+# build/icon.icns (Apple's icon grid), icon.ico and icons/ (Linux).
 mac:
+  icon: build/icon.icns
   category: public.app-category.developer-tools
   target:
     - target: dmg
@@ -64,6 +67,10 @@ mac:
     NSMicrophoneUsageDescription: Axe Desktop records your voice input and turns it into text on this Mac.
   # The .zip; the .dmg names itself below.
   artifactName: Axe-Desktop-${version}-${arch}-mac.${ext}
+win:
+  icon: build/icon.ico
+linux:
+  icon: build/icons
 dmg:
   artifactName: Axe-Desktop-${version}-${arch}.${ext}
 # The release workflows set the version, the update feed (a generic
