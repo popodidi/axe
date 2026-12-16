@@ -7810,7 +7810,10 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "form",
         ],
     ),
-    ("Store", &["blob", "doc", "context", "workspace", "repo"]),
+    (
+        "Store",
+        &["blob", "doc", "context", "workspace", "repo", "transcribe"],
+    ),
     (
         "Ops and admin",
         &[
