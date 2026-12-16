@@ -449,6 +449,18 @@ for (const scheme of ["dark", "light"] as const) {
     const thumb = page.getByTestId("attachment-thumb");
     await expect(thumb).toBeVisible();
     await expect.poll(() => thumb.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(64);
+    // The expanded composer has the Collapsed Pill's shape, and no focus ring.
+    const shape = (sel: string) =>
+      page.locator(sel).evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return { radius: cs.borderTopLeftRadius, bg: cs.backgroundColor, border: cs.borderTopWidth, outline: cs.outlineStyle };
+      });
+    const rowShape = await shape('[data-pane="primary"] textarea[data-composer="primary"] >> xpath=..');
+    const pillShape = await shape('[data-testid="hud-pill"]');
+    expect(rowShape.radius).toBe(pillShape.radius);
+    expect(rowShape.bg).toBe(pillShape.bg);
+    expect(rowShape.border).toBe(pillShape.border);
+    expect(rowShape.outline).toBe("none");
     const chips = await box(page, '[aria-label="Attachments"]');
     const row = (await input.locator("..").boundingBox())!;
     expect(row.y - (chips.y + chips.height)).toBeGreaterThanOrEqual(8);
