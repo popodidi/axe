@@ -45,10 +45,9 @@
   padding: var(--space-1);
   resize: vertical;
 }
-.select:focus-visible,
-.textarea:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
+.select:is(:hover, :focus-visible):not(:disabled),
+.textarea:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--surface-hover);
 }
 .file {
   display: flex;
