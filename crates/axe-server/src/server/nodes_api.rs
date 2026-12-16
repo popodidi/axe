@@ -33,6 +33,7 @@ fn view(st: &State, n: node_bind::Node) -> serde_json::Value {
         v["build"] = r["build"].clone();
         v["protocol"] = r["protocol"].clone();
         v["registered_at"] = r["registered_at"].clone();
+        v["host"] = r["host"].clone();
     } else {
         // Not registered since this server started: what it said last time.
         v["build"] = n.last_build.clone().unwrap_or_default();

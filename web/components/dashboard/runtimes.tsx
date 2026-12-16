@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import {
   addChoices,
   display,
@@ -9,6 +9,7 @@ import {
   type NodeRow,
   providerLabel,
   sealedFor,
+  shortFingerprint,
   type RuntimeLogin,
   type RuntimeReport,
   type RuntimesView,
@@ -23,6 +24,7 @@ import {
   Alert,
   AlertDialog,
   Button,
+  CopyButton,
   Dialog,
   EmptyState,
   Panel,
@@ -35,6 +37,9 @@ import {
   useToast,
 } from "../ui";
 import { BudgetBar } from "./budget-bar";
+import { useCopy } from "./copy-actions";
+import { StateBadge } from "./side-pane";
+import { nodeStatus, nodeTitle, type NodeView } from "../../lib/nodes";
 import stats from "./stats.module.css";
 import styles from "./runtimes.module.css";
 
@@ -43,10 +48,11 @@ const REFRESH_MS = 5000;
 
 const write = portalWrite;
 
-function useRuntimes(base: string, node: string | null) {
+function useRuntimes(base: string, node: string | null, enabled = true) {
   const [state, setState] = useState<{ data?: RuntimesView; error?: string } | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     const c = new AbortController();
     const load = () =>
       getJson<RuntimesView>(`${base}${onNode("/api/runtimes", node)}`, { signal: c.signal })
@@ -60,7 +66,7 @@ function useRuntimes(base: string, node: string | null) {
       c.abort();
       clearInterval(timer);
     };
-  }, [base, node, tick]);
+  }, [base, node, tick, enabled]);
   return { state, reload: useCallback(() => setTick((n) => n + 1), []) };
 }
 
@@ -76,6 +82,22 @@ export function useNodes(base: string, skip = false): NodeRow[] {
     return () => c.abort();
   }, [base, skip]);
   return nodes;
+}
+
+/**
+ * The server's own node (`GET /api/node`: the one it reports for and runs
+ * on when a request names none); null while loading or with none.
+ */
+export function useOwnNode(base: string): string | null {
+  const [id, setId] = useState<string | null>(null);
+  useEffect(() => {
+    const c = new AbortController();
+    getJson<{ id?: string } | null>(`${base}/api/node`, { signal: c.signal })
+      .then((v) => setId(typeof v?.id === "string" ? v.id : null))
+      .catch(() => {});
+    return () => c.abort();
+  }, [base]);
+  return id;
 }
 
 /**
@@ -351,41 +373,39 @@ export type RuntimesControls = { add: () => boolean };
  * table without the section's header (the New Bot dialog's runtime step,
  * task 2996), already inside a dialog.
  */
-/** What the Runtimes matrix asks a headless Runtimes to open (task 3644). */
-export type RuntimesRequest = { kind: "add"; harness?: string } | { kind: "login"; runtime: string };
+/** A node's group in Settings → Runtimes (task 3724): the node and whether it is the server's own. */
+export type RuntimesGroup = { node: NodeView; own: boolean };
 
 export function Runtimes({
   base,
   inline = false,
   controls,
   node,
-  headless = false,
-  request,
-  onRequestDone,
+  group,
 }: {
   base: string;
-  /** Only its dialogs, opened by `request` (Settings' runtimes matrix opens
-   * an add or a login on one node in place, task 3644). */
-  headless?: boolean;
-  request?: RuntimesRequest | null;
-  /** The request was opened (or cannot be: the node answered no such runtime). */
-  onRequestDone?: () => void;
+  /** One node's group in Settings → Runtimes (task 3724): headed by the
+   * node's name, state and key fingerprint; `node` names it too. */
+  group?: RuntimesGroup;
   /** The node whose runtimes these are (the New bot form's node); without
    * it, the only node, or with several the one picked here (task 3574). */
   node?: string | null;
   /** Only the add control and the table (the New bot form); otherwise the
    * Runtimes section of Settings (task 3031). */
   inline?: boolean;
-  controls?: RefObject<RuntimesControls | null>;
+  controls?: Ref<RuntimesControls | null>;
 }) {
   const nodes = useNodes(base, node !== undefined);
   const [picked, setPicked] = useState<string | null>(null);
   const several = node === undefined && nodes.length > 1;
   // Runtimes are each node's own: with several nodes every read and change names one.
   const at = node !== undefined ? node : several ? (picked ?? nodes[0].name) : null;
-  const { state, reload } = useRuntimes(base, at);
+  // An offline node's runtimes cannot be read; its group says so.
+  const offline = !!group && !group.node.connected;
+  const { state, reload } = useRuntimes(base, at, !offline);
   // Outcomes go to the app-wide toast stack (errors assertively).
   const toast = useToast();
+  const copy = useCopy();
   const setNote = useCallback(
     (n: { text: string; error?: boolean } | null) => {
       if (n) toast.show(n.error ? "error" : "success", n.text);
@@ -473,33 +493,6 @@ export function Runtimes({
       return true;
     },
   }));
-  // The matrix's request, once the node's runtimes are read: opened after a
-  // frame, by the latest handlers.
-  const asked = useRef<RuntimesRequest | null>(null);
-  const handle = useRef<(r: RuntimesRequest) => void>(() => {});
-  useEffect(() => {
-    handle.current = (r) => {
-      const from = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      if (r.kind === "add") {
-        if (canAdd) {
-          openAdd(from);
-          if (r.harness && choices.some((c) => c.value === r.harness)) setHarness(r.harness);
-        }
-      } else {
-        const row = rows.find((x) => x.report.name === r.runtime);
-        if (row?.actions.login) openLogin(row.report, from);
-      }
-      onRequestDone?.();
-    };
-  });
-  useEffect(() => {
-    if (!request || !v || asked.current === request) return;
-    const f = requestAnimationFrame(() => {
-      asked.current = request;
-      handle.current(request);
-    });
-    return () => cancelAnimationFrame(f);
-  }, [request, v]);
   const chosen = choices.find((c) => c.value === harness);
   const addChosen = async () => {
     if (!chosen) return;
@@ -793,8 +786,8 @@ export function Runtimes({
       </div>
     );
   }
-  // A named node's dialog says which node (the matrix and the Nodes view, task 3644).
-  const onWhich = node ? ` on ${node}` : "";
+  // A named node's dialog says which node (a Settings group and the Nodes view, tasks 3644, 3724).
+  const onWhich = group ? ` on ${nodeTitle(group.node)}` : node ? ` on ${node}` : "";
   const dialogTitle =
     stage?.stage === "login" ? `Sign in to ${display(stage.name)}${onWhich}` : `Add runtime${onWhich}`;
   const dialogDescription =
@@ -888,13 +881,41 @@ export function Runtimes({
         </div>
       </Dialog>
   );
-  if (headless)
+  if (group) {
+    const n = group.node;
+    const status = nodeStatus(n);
+    const fp = v?.key?.fingerprint ?? null;
     return (
-      <>
+      <section className={styles.group} aria-label={`Runtimes on ${nodeTitle(n)}`} data-runtime-node={n.name}>
+        <div className={styles.groupHead}>
+          <span className={styles.groupName} title={n.name}>
+            {nodeTitle(n)}
+          </span>
+          <StateBadge tone={status.tone}>{status.word}</StateBadge>
+          {group.own && <span className={styles.meta}>this server&apos;s node</span>}
+          <span className={styles.groupEnd}>
+            {fp && (
+              <span className={styles.key} title={`Sealed forms encrypt to this node's key, ${fp}`}>
+                Key <code>{shortFingerprint(fp)}</code>
+                <CopyButton text={fp} label={`Copy ${nodeTitle(n)}'s key fingerprint`} onCopy={copy} />
+              </span>
+            )}
+            {!offline && meta && <span className={styles.meta}>{meta}</span>}
+          </span>
+        </div>
+        {offline ? (
+          <EmptyState>{nodeTitle(n)} is offline: its runtimes are listed and changed once it connects.</EmptyState>
+        ) : (
+          <>
+            {cancelling}
+            {list}
+          </>
+        )}
         {addDialog}
         {removeDialog}
-      </>
+      </section>
     );
+  }
   return (
     <Panel aria-label="Runtimes">
       <PanelHead
@@ -922,7 +943,7 @@ export function Runtimes({
         </div>
       </PanelHead>
       <p className={styles.lede}>
-        The logins the node runs tasks and bots on. Secrets go through a sealed form encrypted to the node&apos;s key
+        The logins this node runs tasks and bots on. Secrets go through a sealed form encrypted to its key
         {v?.key?.fingerprint ? (
           <>
             {" "}

@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { choose } from "./fixtures";
 import { mockNode, tunnelList } from "./node-fixture";
+import { mockFleet } from "./nodes-fixture";
 import { openView } from "./nav";
 
 for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
@@ -156,4 +157,46 @@ test("node view hides tunnels when the server has them off", async ({ page }) =>
   await expect(now.getByRole("row")).toHaveCount(5);
   await expect(page.getByRole("region", { name: "Current values" })).not.toContainText("tunnels");
   await expect(page.getByText(/Could not load tunnel/)).toHaveCount(0);
+});
+
+// Stats → Node picks the node (task 3724, owner #216): every enrolled node
+// by name and state, the choice in the URL; cards and charts follow it.
+for (const theme of ["dark", "light"])
+  test(`the node picker lists every node and keeps the choice ${theme}`, async ({ page }, info) => {
+    await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
+    await mockFleet(page);
+    const asked: (string | null)[] = [];
+    page.on("request", (r) => {
+      const u = new URL(r.url());
+      if (u.pathname === "/api/node/metrics") asked.push(u.searchParams.get("node"));
+    });
+    await page.goto("/stats/node?server=http://axe.test");
+    const picker = page.getByRole("combobox", { name: "Node" });
+    // No choice yet: the server's own node, as the metrics API answers.
+    await expect(picker).toHaveText(/cloud · Active/);
+    await expect(page.getByLabel("Versions")).toBeVisible();
+    await picker.click();
+    const options = page.locator('[role="listbox"] [role="option"]');
+    await expect(options).toHaveText([/cloud · Active/, /hlab-vm · Draining/, /macbook-pro · Active/, /old-box · Offline/]);
+    await page.screenshot({ path: info.outputPath(`stats-node-picker-${theme}.png`) });
+    await page.keyboard.press("Escape");
+    await choose(picker, "macbook-pro");
+    await expect(page).toHaveURL(/\/stats\/node\?.*node=macbook-pro/);
+    await expect.poll(() => asked.at(-1)).toBe("macbook-pro");
+    await expect(page.getByRole("region", { name: "Current values" })).toBeVisible();
+    // Shareable: a reload keeps it.
+    await page.reload();
+    await expect(page.getByRole("combobox", { name: "Node" })).toHaveText(/macbook-pro · Active/);
+  });
+
+test("with one node the picker still shows it", async ({ page }) => {
+  await mockNode(page);
+  await page.route(/^http:\/\/axe\.test\/api\/nodes$/, (route) =>
+    route.fulfill({ json: [{ name: "default", state: "active", connected: true }] }),
+  );
+  await page.goto("/stats/node?server=http://axe.test");
+  const picker = page.getByRole("combobox", { name: "Node" });
+  await expect(picker).toHaveText(/default · Active/);
+  await picker.click();
+  await expect(page.locator('[role="listbox"] [role="option"]')).toHaveCount(1);
 });

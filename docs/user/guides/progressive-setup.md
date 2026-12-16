@@ -51,20 +51,23 @@ The only thing stored is whether the first-onboarding hint is over
 
 The portal's **Settings** opens with a **Get started** section
 (`web/components/dashboard/start-panel.tsx`): the steps above, each once
-(node, bot, runtime, Telegram, and *Give work a bot* when the server lists
-it), with a thin progress bar (`2 of 4 done`). One step is the next step:
+and each on one line (node, bot, runtime, Telegram, and *Give work a bot*
+when the server lists it), with a thin progress bar (`2 of 4 done`) while
+steps remain. One step is the next step:
 the first that needs attention, else the first still to do. It says what it
 unlocks and has the one action: *Create a bot* opens Bots, *Add runtime*
 opens the Runtimes section's Add runtime dialog
 ([Runtimes from the portal](runtimes-from-the-portal.md)). Other open steps
-have a *Set up* or *Fix* link. Any open step can be done first; the store and
-docs work with none of them.
+have a *Set up* or *Fix* link; a done step has a quiet link to its place
+(*Nodes →*, *Bots →*), shown on hover. Any open step can be done first; the
+store and docs work with none of them.
 
 The portal says each step in a few words (`stepDetail` in
 `web/lib/setup.ts`): counts instead of every name (`3 bots`, `2 runtimes
 ready`) and no terminal commands; `axe setup` in the terminal shows the
-server's full text. Once every step is done, Get started is one line
-(`All 4 steps ready`) with *Show details* to open the list again.
+server's full text. Once every step is done, Get started is one quiet line
+(`All set · 4 of 4 done`) with no progress bar and *Show steps* to open the
+list again.
 
 On first onboarding, while a step is still open, every view shows one quiet
 line pointing to Settings. Opening Settings, or hiding the line, ends it for

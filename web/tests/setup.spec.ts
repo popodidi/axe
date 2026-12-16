@@ -157,19 +157,25 @@ test("a finished checklist never shows the hint", async ({ page }) => {
   await page.goto("/tasks?server=http://axe.test");
   await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
   await expect(page.getByRole("note", { name: "Getting started" })).toHaveCount(0);
-  // Done: one line, the details one press away (task 3495).
+  // Done: one quiet line, "All set", with no progress bar; the steps one
+  // press away (tasks 3495, 3724).
   await openView(page, "Settings");
   const panel = page.getByRole("region", { name: "Get started" });
-  await expect(panel.getByTestId("setup-count")).toHaveText("All 4 steps ready");
+  await expect(panel.getByTestId("setup-count")).toHaveText("All set · 4 of 4 done");
   await expect(panel.locator("[data-step]")).toHaveCount(0);
-  const toggle = panel.getByRole("button", { name: "Show details" });
+  await expect(panel.getByRole("progressbar")).toHaveCount(0);
+  const toggle = panel.getByRole("button", { name: "Show steps" });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
   await expect(panel.locator("[data-step]")).toHaveCount(4);
   await expect(panel.locator("[data-step=channel]")).toContainText("3 bots connected");
-  await expect(panel.getByRole("button", { name: "Hide details" })).toHaveAttribute("aria-expanded", "true");
-  await expect(panel.getByRole("button", { name: "Hide details" })).toBeFocused();
+  await expect(panel.getByRole("button", { name: "Hide steps" })).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.getByRole("button", { name: "Hide steps" })).toBeFocused();
   await expect(panel).not.toContainText("@tn_cos_bot");
+  // Each done step has its own quiet link to its place.
+  await panel.locator("[data-step=node]").hover();
+  await panel.locator("[data-step=node]").getByRole("button", { name: "Open Nodes" }).click();
+  await expect(page).toHaveURL(/\/nodes(\?|$)/);
 });
 
 test("old Runtimes links and g u land on Settings' Runtimes section", async ({ page }) => {
@@ -224,11 +230,22 @@ for (const width of [1440, 390]) {
     // details too (every step done).
     st.done = true;
     await page.getByRole("button", { name: "Refresh now" }).click();
-    await page.getByRole("region", { name: "Get started" }).getByRole("button", { name: "Show details" }).click();
-    const line = page.getByRole("region", { name: "Get started" }).locator("[data-step=channel]");
+    await page.getByRole("region", { name: "Get started" }).getByRole("button", { name: "Show steps" }).click();
+    const steps = page.getByRole("region", { name: "Get started" }).locator("[data-step]");
+    const line = steps.and(page.locator("[data-step=channel]"));
     await expect(line).toContainText("3 bots connected");
-    const [mark, text] = await Promise.all([line.locator("span").nth(0).boundingBox(), line.locator("span").nth(1).boundingBox()]);
-    expect(Math.abs(mark!.y - text!.y)).toBeLessThan(4);
+    // Each step is one line (task 3724): its mark centred on its name, and
+    // the marks and names line up down the list.
+    for (const step of await steps.all()) {
+      const [mark, name] = await Promise.all([step.locator("span").nth(0).boundingBox(), step.locator("span").nth(1).boundingBox()]);
+      expect(Math.abs(mark!.y + mark!.height / 2 - (name!.y + name!.height / 2))).toBeLessThan(3);
+    }
+    const lefts = await steps.evaluateAll((l) => l.map((e) => (e.children[1] as HTMLElement).getBoundingClientRect().left));
+    expect(new Set(lefts).size).toBe(1);
+    if (width > 600) {
+      const heights = await steps.evaluateAll((l) => l.map((e) => e.getBoundingClientRect().height));
+      expect(Math.max(...heights)).toBeLessThan(40);
+    }
     // Nothing overflows the page sideways.
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     // The panes scroll on their own: a tall viewport shows every section.

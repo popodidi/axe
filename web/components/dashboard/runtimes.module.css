@@ -218,3 +218,54 @@
     display: grid;
   }
 }
+
+/* Settings → Runtimes, one group per node (task 3724): a header line with
+   the node's name, state and key fingerprint, then its runtimes. */
+.group {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.group + .group {
+  padding-top: var(--space-2);
+  border-top: var(--border-subtle);
+}
+
+.groupHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half) var(--space-1);
+  min-width: 0;
+}
+
+.groupName {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.groupEnd {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half) var(--space-2);
+  margin-left: auto;
+}
+
+.key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-half);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.key code {
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}

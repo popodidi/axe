@@ -1,4 +1,4 @@
-/* Settings' Runtimes matrix and Rules (task 3644). */
+/* Settings' Runtimes by node (task 3724) and Rules (task 3644). */
 .lede {
   margin: 0;
   font-size: var(--text-control);
@@ -15,10 +15,6 @@
   color: var(--text-tertiary);
 }
 
-.none {
-  color: var(--text-tertiary);
-}
-
 .ok {
   color: var(--status-success);
 }
@@ -31,17 +27,6 @@
   color: var(--status-danger);
 }
 
-.warnButton {
-  color: var(--status-warning);
-}
-
-.cell {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-half);
-}
-
 .target {
   display: inline-flex;
   flex-wrap: wrap;
@@ -49,7 +34,7 @@
   gap: var(--space-half);
 }
 
-/* Wide matrices scroll inside the panel instead of widening the page. */
+/* Wide tables scroll inside the panel instead of widening the page. */
 .scroll {
   min-width: 0;
   overflow-x: auto;
@@ -60,29 +45,3 @@ td.wrap {
   overflow-wrap: anywhere;
 }
 
-/* A runtime that needs the owner: one warning band with its fix. */
-.banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-2);
-  padding: var(--space-snug) var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--status-warning-bg);
-  font-size: var(--text-control);
-  line-height: var(--lh-control);
-}
-
-.banner p {
-  margin: 0;
-}
-
-.banner strong {
-  color: var(--status-warning);
-  font-weight: var(--weight-semibold);
-}
-
-.banner code {
-  font-family: var(--font-mono);
-}

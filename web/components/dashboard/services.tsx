@@ -38,6 +38,8 @@ import {
   serviceScope,
 } from "../../lib/services";
 import { matchesScope } from "../../lib/scope";
+import { nodePills } from "../../lib/nodes";
+import { NodePills } from "./nodes";
 import { StoreUnlock } from "./store-viewer";
 import { Facts, ItemPane, ListEmpty, PaneSection, StateBadge, type Fact } from "./side-pane";
 import styles from "./services.module.css";
@@ -96,6 +98,7 @@ export function ServiceList({
   onOpen,
   onOpenRoutines,
   onClearFilters,
+  onNodeFilter,
 }: {
   state: ServicesState;
   params: URLSearchParams;
@@ -103,14 +106,19 @@ export function ServiceList({
   onOpen: (key: string, keyboard: boolean) => void;
   onOpenRoutines: () => void;
   onClearFilters?: () => void;
+  onNodeFilter?: (node: string | null) => void;
 }) {
   const selected = params.get("service");
   const q = (params.get("q") || "").toLowerCase();
   const wanted = params.get("sstate");
   const secs = Math.floor(now / 1000);
+  // Node pills once the services span two nodes (task 3724; the node pane links here).
+  const pills = nodePills((rows ?? []).map((s) => s.status.dispatcher || null));
+  const node = pills.length ? params.get("node") || "" : "";
   const filtered = rows?.filter(
     (s) =>
       (!wanted || serviceState(s) === wanted) &&
+      (!node || s.status.dispatcher === node) &&
       matchesScope(serviceScope(s), params) &&
       `${serviceOwner(s)} ${s.name} ${s.command} ${s.status.dispatcher || ""}`
         .toLowerCase()
@@ -138,6 +146,7 @@ export function ServiceList({
               </>
             }
           />
+          <NodePills pills={pills} value={node} onChange={(v) => onNodeFilter?.(v || null)} />
           {!filtered?.length && (
             <ListEmpty
               total={rows.length}

@@ -1,6 +1,6 @@
 ---
 title: "Nodes from the portal"
-description: "The portal's Nodes view (the fleet, its alerts, a node's overview, metrics, runtimes and daemon log; Add node, drain, rotate key, reconcile, remove), Settings' cross-node Runtimes matrix and Rules, moving a bot to another node, and node filters on Bots and Tasks."
+description: "The portal's Nodes view (the fleet, its alerts, a node's overview, metrics, runtimes and daemon log; Add node, drain, rotate key, reconcile, remove), Settings' Runtimes grouped by node and Rules, Stats' node picker, moving a bot to another node, and node filters on Bots, Tasks and Services."
 ---
 
 Paths in `web/` unless noted. Every action here is a portal write on the
@@ -10,7 +10,9 @@ the same call as its CLI command ([Nodes](../reference/api.md#nodes)).
 ## The Nodes view
 
 **Nodes** (`/nodes`, `g m`; `components/dashboard/nodes.tsx`,
-`lib/nodes.ts`) lists every enrolled node (`GET /api/nodes`): its state as
+`lib/nodes.ts`) lists every enrolled node (`GET /api/nodes`) by its name,
+or by its host name when its name is a generated id (a node enrolled
+before it had a name; the node sends its host name when it registers): its state as
 text (*Active*, *Draining*, *Offline* when it is not connected), its
 release (in the danger color when its protocol is below the server's
 `min_protocol`, so the server refuses it until it upgrades; in the warning
@@ -30,16 +32,22 @@ makes its own Ed25519 key; no key is shown or copied. A taken name gets a
 
 ## A node
 
-A row opens the node's pane (`/nodes/<id>`, its tab in `?ntab=`):
+A row opens the node's pane (`/nodes/<id>`, its tab in `?ntab=`). Its
+title is the node's name, or its host name when the name is a generated id;
+the id is then a muted line under the title that copies itself when pressed.
 
-- **Overview**: state, OS and architecture, build and protocol, its pinned
-  Ed25519 key (shortened; *legacy key* for a node started with a key file),
-  reconnect epoch, labels, live task and bot runs, services and tunnels,
-  and the bots bound to it (each opens the bot).
+- **Overview**: a live glance at CPU, memory and disk (each now, with its
+  last hour drawn against the host's capacity, from the node's own
+  samples), then its version (`0.19.4 (5437bf3)`), live task and bot runs,
+  services and tunnels (the counts open Tasks in progress, Bots and
+  Services filtered to the node), when it enrolled and its labels (when it
+  has any). One quiet line holds its protocol, its pinned Ed25519 key
+  (shortened, the full key on hover; *Legacy key* for a node started with
+  a key file) and its reconnect epoch. The bots bound to it are chips that
+  open the bot; archived bots are one muted line.
 - **Metrics**: its CPU, memory, disk and load now
   (`GET /api/node/metrics?node=<id>`); **Open charts** opens the Stats Node
-  tab on that node (`/stats/node?node=<id>`, which picks among nodes when
-  there are several).
+  tab on that node (`/stats/node?node=<id>`).
 - **Runtimes**: that node's runtimes with every action of
   [Runtimes from the portal](runtimes-from-the-portal.md), each call naming
   the node (`?node=<id>`). Listed once the node is connected.
@@ -66,16 +74,17 @@ Its actions, each confirmed in a dialog (a refusal stays in the dialog):
 
 ## Settings: Runtimes and Rules
 
-With two nodes or more, **Settings** → **Runtimes**
-(`components/dashboard/fleet-settings.tsx`) is a matrix: one row per node
-with its admission state (*Active*, *Draining*, *Offline*), one column per
-tool any node runs. A cell lists that node's runtimes of the tool
-(`claude-1 · ready`); one that needs its login opens the login there, and
-an empty cell's **Add** adds that tool on that node, in the same dialogs
-(*Add runtime on <node>*, *Sign in to <runtime> on <node>*). A runtime that
-needs attention raises one line above the matrix with its fix. **Manage →**
-opens the node's Runtimes tab. With one node, the section is that node's
-runtimes table, as before.
+**Settings** → **Runtimes** (`components/dashboard/fleet-settings.tsx`)
+groups the runtimes by the node they live on: a runtime belongs to exactly
+one node, so the groups partition them. The server's own node comes first
+(`GET /api/node`), then the others by name. Each group is headed by the
+node's name, its state (*Active*, *Draining*, *Offline*) and its key
+fingerprint (short, with a copy button and the full fingerprint on hover),
+then that node's runtimes table with every action, each call naming the
+node (`?node=<id>`); an offline node's group says it is offline. **Add
+runtime** asks which node when more than one is connected (the server's own
+by default), then opens that node's *Add runtime on <node>* dialog. With one
+node the section is the same, with one group.
 
 **Rules** lists the selection rules (`GET /api/rules`, read only; change
 them with `axe rule add` and `axe rule rm`) by priority: what each matches
@@ -87,6 +96,16 @@ hlab-vm*, *hlab-vm draining*; for any bot's node, on how many nodes).
 
 **Get started**'s node step is *Connect a node*: it counts the enrolled
 and active nodes and opens Nodes.
+
+## Stats: Node
+
+**Stats** → **Node** (`/stats/node`, `components/dashboard/node.tsx`) has a
+**Node** picker next to **Range**: every enrolled node by name and state,
+the server's own first. The choice is in the URL (`?node=<id>`), so a link
+or a reload keeps it; with none it shows the server's own node, the one the
+metrics API answers for. The cards, the charts, the versions line and the
+runtimes follow the picked node; tunnel traffic is the server's, across
+every node. With one node the picker lists just that node.
 
 ## Moving a bot
 

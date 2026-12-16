@@ -35,29 +35,25 @@
   fill: var(--state-done-fg);
 }
 
-.lede {
-  margin: 0;
-  font-size: var(--text-control);
-  line-height: var(--lh-control);
-  color: var(--text-secondary);
-}
-
+/* The steps share one grid (rows are subgrids), so every mark, name,
+   status and action lines up down the list (task 3724). */
 .steps {
   margin: 0;
   padding: 0;
   list-style: none;
   display: grid;
-  gap: var(--space-half);
+  grid-template-columns: auto max-content minmax(0, 1fr) auto;
+  column-gap: var(--space-snug);
 }
 
-/* A step: symbol, text (name, a few words, what it unlocks) and its action.
-   The symbol stays on the name's line; the text wraps, never the row. */
+/* A step: symbol, name, a few muted words and its action, on one line. */
 .step {
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: start;
-  gap: var(--space-1) var(--space-snug);
-  padding: var(--space-1) var(--space-snug);
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-height: var(--control-min-height);
+  padding: var(--space-half) var(--space-1);
   border-radius: var(--radius-md);
   font-size: var(--text-control);
   line-height: var(--lh-control);
@@ -71,7 +67,6 @@
 .mark {
   display: inline-flex;
   align-items: center;
-  height: calc(var(--text-control) * var(--lh-control));
   color: var(--text-secondary);
 }
 
@@ -79,20 +74,13 @@
   color: var(--state-escalated-fg);
 }
 
-.text {
-  display: grid;
-  gap: var(--space-quarter);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
 .name {
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
   font-weight: var(--weight-medium);
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .step[data-state="done"] .name {
@@ -101,18 +89,31 @@
 }
 
 .detail {
-  color: var(--text-secondary);
-}
-
-.unlocks {
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
+  min-width: 0;
   color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .act {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
+}
+
+/* A done step's link stays out of the way until its row is pointed at or
+   focused; touch screens always show it. */
+@media (hover: hover) {
+  .act[data-quiet] {
+    opacity: 0;
+    transition: opacity var(--transition-hover);
+  }
+
+  .step:hover .act[data-quiet],
+  .act[data-quiet]:focus-within {
+    opacity: 1;
+  }
 }
 
 .srOnly {
@@ -124,18 +125,35 @@
   white-space: nowrap;
 }
 
-/* Phone: the action drops under the text, full width for the next step. */
+/* Phone: the words drop under the name and wrap; the action stays at the end. */
 @media bp-phone {
+  .steps {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
   .step {
-    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .name {
+    grid-column: 2;
+    white-space: normal;
+    flex-wrap: wrap;
+  }
+
+  .detail {
+    grid-column: 2;
+    grid-row: 2;
+    white-space: normal;
   }
 
   .act {
-    grid-column: 2;
+    grid-column: 3;
+    grid-row: 1 / span 2;
   }
 
-  .step[data-next] .act > button {
-    width: 100%;
+  .mark {
+    height: var(--lh-control);
   }
 }
 
