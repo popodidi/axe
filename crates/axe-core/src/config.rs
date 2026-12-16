@@ -1315,8 +1315,9 @@ impl Resources {
 pub struct Pool {
     #[serde(default = "default_pool_total")]
     pub total: usize,
-    /// Concurrent bot runs; omitted means one slot per active bot (a bot has
-    /// at most one live run, so bots are never capped).
+    /// Concurrent bot runs on this node; omitted means no node-wide cap (each
+    /// bot still runs at most one live run per context, up to its
+    /// `max_concurrent_runs` contexts at once).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bots: Option<usize>,
 }

@@ -4713,9 +4713,9 @@ enum BotCmd {
         #[command(subcommand)]
         command: ScheduleCmd,
     },
-    /// The bot's board: what the owner should see, derived from tasks,
-    /// cards and goals plus the bot's own small items (one pin per chat on
-    /// Telegram, and the Board tab on the web)
+    /// The bot's board: what the owner should see, the lines the bot keeps
+    /// plus its goals, rendered as written (one pin per chat on Telegram,
+    /// and the Board tab on the web)
     Board {
         /// Bot name (default $AXE_BOT)
         #[arg(long, env = "AXE_BOT", global = true)]
@@ -5924,8 +5924,8 @@ enum ChatCmd {
         with: Vec<String>,
         #[arg(long)]
         title: Option<String>,
-        /// Which messages wake bot members: all (direct default) or mention
-        /// (group default: `@name` or a reply)
+        /// Which messages wake bot members: all (the default) or mention
+        /// (`@name` or a reply)
         #[arg(long, value_parser = PossibleValuesParser::new(["all", "mention"]))]
         bot_wake: Option<String>,
         #[arg(long)]
