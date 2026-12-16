@@ -86,7 +86,7 @@ jobs:
       # binary from a local release fixture under dash (no network).
       - name: Install script
         run: |
-          shellcheck install.sh scripts/test_install.sh
+          shellcheck install.sh scripts/test_install.sh scripts/cargo_shared.sh
           cargo build --locked -p axe-os
           scripts/test_install.sh target/debug/axe
 
