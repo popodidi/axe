@@ -279,7 +279,9 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
     if (!installDone || !installing) return;
     // The poll saw it: continue from a callback, once per finished install.
     let live = true;
-    void Promise.resolve().then(() => live && run(() => addFor(installing)));
+    void Promise.resolve().then(() => {
+      if (live) void run(() => addFor(installing));
+    });
     return () => {
       live = false;
     };
@@ -295,7 +297,9 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
     // later), once nothing else is in flight.
     const { harness, runtime } = stage;
     let live = true;
-    void Promise.resolve().then(() => live && start(harness, runtime, only));
+    void Promise.resolve().then(() => {
+      if (live) void start(harness, runtime, only);
+    });
     return () => {
       live = false;
     };
