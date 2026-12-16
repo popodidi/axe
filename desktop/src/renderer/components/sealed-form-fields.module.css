@@ -1,0 +1,92 @@
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+}
+.label {
+  color: var(--text-primary);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-medium);
+}
+.inputRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.inputRow > input,
+.select,
+.textarea {
+  flex: 1;
+  min-width: 0;
+}
+.secret {
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+}
+.select,
+.textarea {
+  border: var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font: inherit;
+}
+.select {
+  height: var(--control-height-default);
+  padding: 0 var(--space-1);
+}
+.textarea {
+  padding: var(--space-1);
+  resize: vertical;
+}
+.select:is(:hover, :focus-visible):not(:disabled),
+.textarea:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--surface-hover);
+}
+.file {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-12px);
+  min-width: 0;
+  padding: var(--space-1) var(--space-12px);
+  border: var(--border-subtle);
+  border-style: dashed;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.file[data-over] {
+  border: var(--border-control);
+  background: var(--surface-selected);
+}
+.fileText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.fileName {
+  overflow: hidden;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fileMeta {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.hidden {
+  display: none;
+}
+.problem {
+  color: var(--status-danger);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}

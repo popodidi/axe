@@ -576,6 +576,60 @@ test("thread: the root scrolls away with the replies; one N-replies row sits bet
 });
 
 /**
+ * Sealed form cards in chat, in Dark and Light (`?state=forms`): open with
+ * a secret, a file and a multi-line text field; more than 5 fields behind
+ * Fill form; delivered and expired as one row; a forged link refused; the
+ * send in flight (submitting); and the read-only card in two bots' chat.
+ * Each card fits its bubble; the screenshots are the visual check.
+ */
+for (const scheme of ["dark", "light"] as const) {
+  test(`sealed form cards in chat, every state (${scheme})`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/?state=forms");
+    const card = (purpose: string) => page.locator(`[aria-label="Sealed form: ${purpose}"]`);
+    const shot = async (name: string, purpose: string) => {
+      const c = card(purpose);
+      await c.scrollIntoViewIfNeeded();
+      const b = (await c.boundingBox())!;
+      const bubble = (await c.locator("xpath=ancestor::article").boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(bubble.x + bubble.width + 1);
+      await page.mouse.move(0, 0);
+      await c.screenshot({ path: info.outputPath(`${scheme}-${name}.png`) });
+    };
+    await expect(card("Apple signing certificate")).toHaveAttribute("data-state", "open");
+    await expect(card("App Store Connect API")).toHaveAttribute("data-state", "open");
+    await expect(card("Staging DB password")).toHaveAttribute("data-state", "delivered");
+    await expect(card("Deploy token")).toHaveAttribute("data-state", "expired");
+    await expect(card("Forged form")).toHaveAttribute("data-state", "invalid");
+    await expect(card("App Store Connect API").getByRole("button", { name: "Fill form" })).toBeVisible();
+    await shot("1-open", "Apple signing certificate");
+    await shot("2-collapsed", "App Store Connect API");
+    await shot("3-delivered", "Staging DB password");
+    await shot("4-expired", "Deploy token");
+    await shot("5-invalid", "Forged form");
+    // Filled in, then sent: held while the send is in flight.
+    const open = card("Apple signing certificate");
+    await open.getByLabel("API token").fill("dummy-token-1234");
+    await open.locator('input[type="file"]').setInputFiles({ name: "signing.p12", mimeType: "application/x-pkcs12", buffer: Buffer.alloc(1500, 1) });
+    await open.getByLabel("Note").fill("Team: Example Inc.\nExpires 2027-12");
+    await shot("6-filled", "Apple signing certificate");
+    await page.evaluate(() => (window as unknown as { lab: { api: { holding: Set<string> } } }).lab.api.holding.add("submitForm"));
+    await open.getByRole("button", { name: "Seal and send" }).click();
+    await expect(open).toHaveAttribute("data-state", "submitting");
+    await shot("7-submitting", "Apple signing certificate");
+    await page.evaluate(() => (window as unknown as { lab: { api: { release(): void } } }).lab.api.release());
+    await expect(open).toHaveAttribute("data-state", "delivered");
+    await shot("8-delivered-after-send", "Apple signing certificate");
+    // Two bots' chat: the owner reads it; the card has no inputs.
+    await page.getByRole("button", { name: /^Switch chat/ }).click();
+    await page.getByRole("option", { name: /cos ↔ ops/ }).click();
+    await expect(card("Token for ops")).toHaveAttribute("data-state", "open");
+    await expect(card("Token for ops").locator("input, textarea, select")).toHaveCount(0);
+    await shot("9-read-only", "Token for ops");
+  });
+}
+
+/**
  * The Settings sheet (option A, store doc
  * harvis/docs/decisions/axe-desktop-settings-design.md) in a real browser,
  * Dark and Light, wide and at the window's minimum size: every section of

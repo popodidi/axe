@@ -134,6 +134,7 @@ describe("ClientBridge onboarding calls", () => {
     const { b, seen } = recorder((path) => {
       if (path === "/api/runtimes") return Response.json({ runtime: "claude-1", primary_of: null }, { status: 201 });
       if (path.endsWith("/install")) return Response.json({ ok: true });
+      if (path === `/api/forms/${"0".repeat(32)}`) return Response.json({ error: "no form" }, { status: 404 });
       if (path.endsWith("/login"))
         return Response.json({ runtime: "claude-1", text: "…", via: "web", form: { form, link: `https://x/form/#f=a.b`, state: "open" }, device: { url: "https://claude.ai/oauth/authorize", code: null, output: "o" } });
       return Response.json({ form, state: "submitted", error: null });
@@ -146,12 +147,17 @@ describe("ClientBridge onboarding calls", () => {
     });
     expect(await b.loginRuntime("opencode-1", { method: "api_key", provider: "openrouter" })).toMatchObject({ ok: true });
     expect(await b.submitForm(form, `sealed.v1.${form}.abc`)).toEqual({ ok: true, value: { state: "submitted", error: null } });
+    expect(await b.getForm(form)).toEqual({ ok: true, value: { state: "submitted", error: null } });
+    // Finished over an hour ago: the server forgot it.
+    expect(await b.getForm("0".repeat(32))).toEqual({ ok: true, value: null });
     expect(seen).toEqual([
       { method: "POST", path: "/api/runtimes", body: { harness: "claude" } },
       { method: "POST", path: "/api/runtimes/codex/install", body: {} },
       { method: "POST", path: "/api/runtimes/claude-1/login", body: { method: "device", via: "web" } },
       { method: "POST", path: "/api/runtimes/opencode-1/login", body: { method: "api_key", provider: "openrouter", via: "web" } },
       { method: "POST", path: `/api/forms/${form}/submit`, body: { sealed: `sealed.v1.${form}.abc` } },
+      { method: "GET", path: `/api/forms/${form}`, body: undefined },
+      { method: "GET", path: `/api/forms/${"0".repeat(32)}`, body: undefined },
     ]);
   });
 

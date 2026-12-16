@@ -6,6 +6,11 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ## Unreleased
 
+Upgrading: `axe form ask` now needs `--channel chat` or `--channel tg`, and `--no-telegram` is gone. Add `--channel tg` where you pass `--bot`; a test form that used `--no-telegram` goes to a test chat with `--channel chat --chat ID`.
+
+### Highlights
+
+- **Sealed forms in axe Desktop chat.** `axe form ask --channel chat` posts the form as a card in your chat with the bot (or `--chat ID`); axe Desktop verifies it, you fill it in (secrets, multi-line text, files) and it is sealed on your Mac, so the server sees only ciphertext. The card shows when the form is delivered or expires, and form links pasted in chat show as cards too. `--channel tg --bot NAME` sends the Telegram button as before.
 - **The portal manages nodes.** A **Nodes** page lists every node's state, release (an old protocol flagged), labels, bots, runs and last seen, with an alert for an offline or outdated node, and per node its metrics, runtimes and own log. Add node gives the 10-minute `axe node join` line to copy; Drain, Undrain, Rotate key, Reconcile and Remove are buttons. With several nodes, Settings → Runtimes is a nodes-by-tools matrix, Settings → Rules shows each rule's bot, node and whether a runtime is ready there, Bots and Tasks show and filter by node, and a bot's Settings → Placement moves it to another node after a runtime check. (#519)
 
 ## v0.12.0

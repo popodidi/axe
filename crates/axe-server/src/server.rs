@@ -28,6 +28,7 @@ use crate::form;
 use crate::goal;
 use crate::hosts::{HostKind, Hosts, Links};
 use crate::iam;
+use crate::messaging;
 use crate::node_bind;
 use crate::node_metrics;
 use crate::remote;
@@ -6898,6 +6899,7 @@ fn deliver_form(st: &State, id: &str) -> Option<form::Form> {
         form::Delivery::Refused(e) => axe_core::warn!("axe server: form {id}: refused: {e}"),
         form::Delivery::Unavailable(e) => axe_core::warn!("axe server: form {id}: held: {e}"),
     }
+    form_chat_sync(st);
     st.changes.bump(&Topics::all());
     Some(f)
 }
@@ -7148,6 +7150,7 @@ fn form_loop(st: &State) {
             let buttons = form::buttons(&open, &st.form_page);
             form_notify(st, &f, Some(&buttons));
         }
+        form_chat_sync(st);
         for _ in 0..50 {
             if st.stop.load(Ordering::SeqCst) {
                 return;
@@ -7170,10 +7173,23 @@ fn form_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
     #[derive(Deserialize)]
     struct Ask {
         request: crate::sealed::Request,
-        /// Send the owner a Telegram prompt (default true).
+        /// Where the owner answers: `chat` (a card in an axe chat) or `tg`
+        /// (a Telegram prompt). Clients before `channel` send `telegram`.
+        channel: Option<String>,
+        /// Before `channel`: send a Telegram prompt (default true).
         telegram: Option<bool>,
-        /// The Telegram bot that sends it: required unless `telegram` is false.
+        /// With `tg`: the Telegram bot that sends the prompt.
         bot: Option<String>,
+        /// With `chat`: the chat that gets the card.
+        chat: Option<i64>,
+        /// The body actor (an open server's chat sender).
+        actor: Option<String>,
+    }
+    enum Channel {
+        Chat(i64, String),
+        Tg(String),
+        /// An older client's `telegram: false`: only the link.
+        Link,
     }
     #[derive(Deserialize)]
     struct Submit {
@@ -7192,26 +7208,50 @@ fn form_route(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 )
                 .into());
             }
-            let bot =
-                match (b.telegram, b.bot.as_deref()) {
-                    (Some(false), _) => None,
-                    (_, None) => return Err(HttpError(
+            let tg = |bot: Option<String>| -> Result<Channel> {
+                let bot = bot.ok_or_else(|| {
+                    HttpError(
                         400,
-                        "name the Telegram bot that sends the prompt (bot), or set telegram false"
-                            .into(),
+                        "name the Telegram bot that sends the prompt (bot)".into(),
                     )
-                    .into()),
-                    (_, Some(bot)) => {
-                        form_sender(st, bot).map_err(|e| HttpError(400, format!("{e:#}")))?;
-                        Some(bot)
+                })?;
+                form_sender(st, &bot).map_err(|e| HttpError(400, format!("{e:#}")))?;
+                Ok(Channel::Tg(bot))
+            };
+            let channel = match (b.channel.as_deref(), b.telegram) {
+                (Some("chat"), _) => {
+                    let chat = b.chat.ok_or_else(|| {
+                        HttpError(400, "name the chat that gets the form (chat)".into())
+                    })?;
+                    let who = chat_api::principal(st, req, b.actor.as_deref())?;
+                    // Refused before the node signs: the sender must be able
+                    // to post there.
+                    let c = messaging::get(&st.conn(), &who, chat)?;
+                    if !c.members.iter().any(|m| m.principal == who) {
+                        return Err(HttpError(
+                            403,
+                            format!("{who} is not a member of chat {chat}: a form goes only to a chat its sender is in"),
+                        )
+                        .into());
                     }
-                };
+                    Channel::Chat(chat, who)
+                }
+                (Some("tg"), _) => tg(b.bot)?,
+                (Some(c), _) => {
+                    return Err(HttpError(400, format!("channel {c:?}: use chat or tg")).into())
+                }
+                (None, Some(false)) => Channel::Link,
+                (None, _) => tg(b.bot)?,
+            };
             let f = sign_form(st, &b.request, now)?;
             let mut out = f.view(page);
-            out["telegram"] = match bot {
-                Some(bot) => form_prompt(st, &f, bot),
-                None => json!({"sent": false, "reason": "not asked"}),
+            out["telegram"] = match &channel {
+                Channel::Tg(bot) => form_prompt(st, &f, bot),
+                _ => json!({"sent": false, "reason": "not asked"}),
             };
+            if let Channel::Chat(chat, who) = &channel {
+                out["chat"] = form_post(st, req, &f, *chat, who)?;
+            }
             let fields: Vec<String> = f
                 .spec
                 .fields
@@ -7600,6 +7640,59 @@ fn login_form(
             "the form could not be sent: {}",
             sent["reason"].as_str().unwrap_or("unknown")
         ),
+    }
+}
+
+/// Posts form `f`'s card to chat `chat` as `who` and records it; the
+/// chat message, as `{chat, message}`.
+fn form_post(
+    st: &State,
+    req: &Request,
+    f: &form::Form,
+    chat: i64,
+    who: &str,
+) -> Result<serde_json::Value> {
+    let n = f.spec.fields.len();
+    let p = messaging::Post {
+        text: format!(
+            "Sealed form: {} ({n} field{}; open it in axe Desktop)",
+            f.spec.purpose.trim(),
+            if n == 1 { "" } else { "s" }
+        ),
+        client: "axe_forms".into(),
+        ..Default::default()
+    };
+    let m = messaging::post_form(
+        &mut st.conn(),
+        &st.chat_sink(),
+        who,
+        chat,
+        &p,
+        remote::epoch_ms(),
+        chat_api::chain(&req.auth(st).cred),
+        f.card(&st.form_page),
+    )?;
+    let at = form::ChatPost {
+        chat,
+        message: m.id,
+    };
+    st.forms.post_at(&f.spec.form, at);
+    crate::core::Axe::changed(st);
+    Ok(json!(at))
+}
+
+/// Writes each form card whose form changed state since (delivered,
+/// expired, held, refused) to its chat message.
+fn form_chat_sync(st: &State) {
+    let sink = st.chat_sink();
+    for (at, state) in st.forms.take_chat_updates() {
+        if let Err(e) = messaging::set_form_state(&st.conn(), &sink, at.chat, at.message, state) {
+            axe_core::warn!(
+                "axe server: form card in chat {} message {}: {e:#}",
+                at.chat,
+                at.message
+            );
+        }
     }
 }
 

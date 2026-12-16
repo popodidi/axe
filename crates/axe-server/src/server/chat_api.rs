@@ -114,7 +114,7 @@ struct PressBody {
 /// The hop chain of a post by `cred` (`messaging::Chain`): a bot run's
 /// token continues the chain that woke its run; a task run's token or an
 /// API key was woken by nothing in the chat; an open server does not know.
-fn chain(cred: &Cred) -> messaging::Chain {
+pub(super) fn chain(cred: &Cred) -> messaging::Chain {
     match cred {
         Cred::Token { t, .. } => match t.run_id {
             Some(run)

@@ -55,7 +55,16 @@ cmd = ["sh", "-c", "printf '%s|%s' \"$AXE_SECRETS_DIR\" \"$DEPLOY_TOKEN\" > {out
 fn ask(srv: &Server, args: &[&str]) -> Value {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let mut a = vec!["form", "ask", "--json", "--no-telegram"];
+        let chat = srv.form_chat();
+        let mut a = vec![
+            "form",
+            "ask",
+            "--json",
+            "--channel",
+            "chat",
+            "--chat",
+            &chat,
+        ];
         a.extend_from_slice(args);
         let out = srv.run(&a);
         if out.status.success() {
@@ -144,7 +153,10 @@ fn a_sealed_reply_reaches_only_the_requesting_task() {
     let bad = srv.run(&[
         "form",
         "ask",
-        "--no-telegram",
+        "--channel",
+        "tg",
+        "--bot",
+        "cos",
         "--task",
         &task_s,
         "--purpose",
@@ -411,4 +423,152 @@ fn an_open_form_survives_a_server_restart() {
     // The file kept only the signed spec, and drops the form once used.
     assert!(!contains(&dir.path().join("forms.json"), DUMMY));
     assert!(!contains(&dir.path().join("forms.json"), &spec.form));
+}
+
+/// The chat's messages, oldest first.
+fn chat_messages(srv: &Server, chat: &str) -> Vec<Value> {
+    srv.get(&format!("/api/chats/{chat}/messages"))["messages"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+/// Waits until `f` holds (polls every 200 ms).
+fn wait_until(what: &str, secs: u64, f: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while !f() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// `--channel chat`: one message in the chat carries the form's card
+/// (`flags.form`), wakes no bot, and follows the form to delivered and to
+/// expired. `--channel` is required; the sender is the caller, which must
+/// be a member of the chat.
+#[test]
+fn a_chat_form_is_one_card_that_follows_its_form() {
+    let (_dir, srv) = setup();
+    let task = srv.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--project",
+        "a",
+        "--title",
+        "t",
+        "--state",
+        "blocked",
+    ]);
+    let task = task.trim().trim_start_matches("added ").to_string();
+    let _disp = srv.dispatcher(&[], &[]);
+    let fields = [
+        "--purpose",
+        "Deploy token",
+        "--field",
+        "token:secret:required",
+    ];
+
+    // No channel: refused by the CLI, before anything is asked.
+    let mut a = vec!["form", "ask", "--task", &task];
+    a.extend_from_slice(&fields);
+    let out = srv.run(&a);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--channel <CHANNEL>"), "{err}");
+    // --channel chat with no chat and no axe_chat context.
+    let mut a = vec!["form", "ask", "--channel", "chat", "--task", &task];
+    a.extend_from_slice(&fields);
+    let err = String::from_utf8_lossy(&srv.run(&a).stderr).to_string();
+    assert!(err.contains("name the chat (--chat ID)"), "{err}");
+
+    let chat = srv.form_chat();
+    let mut a = vec!["--task", &task, "--ttl", "1m"];
+    a.extend_from_slice(&fields);
+    let v = ask(&srv, &a);
+    let form = v["form"].as_str().unwrap().to_string();
+    assert_eq!(v["telegram"]["sent"], false, "{v}");
+    assert_eq!(v["chat"]["chat"].to_string(), chat, "{v}");
+    let msgs = chat_messages(&srv, &chat);
+    assert_eq!(msgs.len(), 1, "one message: {msgs:?}");
+    let m = &msgs[0];
+    assert_eq!(m["id"], v["chat"]["message"]);
+    assert_eq!(m["sender"], "owner");
+    assert_eq!(m["client"], "axe_forms");
+    assert_eq!(
+        m["text"],
+        "Sealed form: Deploy token (1 field; open it in axe Desktop)"
+    );
+    let card = &m["flags"]["form"];
+    assert_eq!(card["id"], form.as_str());
+    assert_eq!(card["state"], "open");
+    assert_eq!(card["purpose"], "Deploy token");
+    assert_eq!(card["link"], v["link"]);
+    assert_eq!(card["expires"], v["expires"]);
+    assert!(m["flags"].get("woke").is_none(), "a card wakes no bot: {m}");
+    let state = |id: &Value| -> Value {
+        chat_messages(&srv, &chat)
+            .into_iter()
+            .find(|m| m["id"] == *id)
+            .unwrap()["flags"]["form"]["state"]
+            .clone()
+    };
+
+    // Delivered: the card says so (the server's update, not an edit).
+    let spec = signed(v["link"].as_str().unwrap()).decode().unwrap();
+    let reply = sealed::seal(&spec, &json!({"token": DUMMY})).unwrap();
+    srv.ok(&["form", "submit", &reply.text()]);
+    wait_until("the delivered card", 10, || {
+        state(&v["chat"]["message"]) == "delivered"
+    });
+    let m = chat_messages(&srv, &chat).remove(0);
+    assert!(m["flags"].get("edited_at").is_none(), "{m}");
+    assert!(!m.to_string().contains(DUMMY));
+
+    // Expired: a form nobody answers.
+    let mut a = vec!["--task", &task, "--ttl", "1m"];
+    a.extend_from_slice(&fields);
+    let late = ask(&srv, &a);
+    assert_eq!(chat_messages(&srv, &chat).len(), 2);
+    wait_until("the expired card", 90, || {
+        state(&late["chat"]["message"]) == "expired"
+    });
+
+    // The bot in the chat posts as itself; a bot outside it is refused and
+    // no form is made.
+    let ask_as = |who: &str, bot: &str| {
+        srv.run_as(
+            who,
+            &[
+                "form",
+                "ask",
+                "--json",
+                "--channel",
+                "chat",
+                "--chat",
+                &chat,
+                "--for-bot",
+                bot,
+                "--purpose",
+                "p",
+                "--field",
+                "k:secret:required",
+            ],
+        )
+    };
+    let out = ask_as(common::OWNER, "fixture");
+    assert!(out.status.success(), "{out:?}");
+    let mine: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let m = chat_messages(&srv, &chat).pop().unwrap();
+    assert_eq!(m["id"], mine["chat"]["message"]);
+    assert_eq!(m["sender"], common::OWNER);
+    common::seed_bot(&srv.db, "outsider");
+    let before = srv.ok(&["form", "list", "--json"]);
+    let out = ask_as("bot:outsider", "outsider");
+    assert!(!out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(&format!("chat {chat}")), "{err}");
+    assert_eq!(srv.ok(&["form", "list", "--json"]), before, "no form made");
+    assert_eq!(chat_messages(&srv, &chat).len(), 3);
 }

@@ -21,7 +21,8 @@ import { botNameProblem, runtimeReady, type Harness, type LoginMethod, type Logi
 import { ApiError, unwrap, useAxe } from "../api";
 import { keys, useNodes, useRuntimes } from "../chat-data";
 import { useProfiles } from "../profiles";
-import { openLoginForm, sealLogin, typedProblem, type LoginForm } from "../sealing";
+import { complete as allValid, openLoginForm, sealForm, type FormValue, type LoginForm } from "../sealing";
+import { SealedFormFields } from "./sealed-form-fields";
 import styles from "./onboarding.module.css";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -612,9 +613,7 @@ function SignIn({
   onSent: () => void;
 }) {
   const api = useAxe();
-  const id = useId();
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [shown, setShown] = useState<Record<string, boolean>>({});
+  const [values, setValues] = useState<Record<string, FormValue>>({});
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -637,15 +636,15 @@ function SignIn({
   }
 
   const fields = form?.spec.fields ?? [];
-  const problems = Object.fromEntries(fields.map((f) => [f.name, typedProblem(f, values[f.name] ?? "")]));
-  const complete = fields.every((f) => !f.required || (values[f.name] ?? "") !== "") && fields.every((f) => !problems[f.name]);
+  const complete = allValid(fields, values);
 
   const send = async () => {
     if (!form || !login.form || !complete) return;
     setSending(true);
     setSendError(null);
     try {
-      const sealed = await sealLogin(form, values);
+      if (Date.now() > form.expires) throw new Error(`this sign-in form expired at ${form.spec.expires}`);
+      const sealed = await sealForm(form, values);
       const done = await unwrap(api.submitForm(login.form.form, sealed));
       if (done.error) throw new Error(done.error);
       setValues({});
@@ -712,49 +711,15 @@ function SignIn({
             void send();
           }}
         >
-          {fields.map((f) => {
-            const label = f.label ? cap(f.label) : cap(f.name);
-            const masked = !pasteBack && f.type === "secret" && !shown[f.name];
-            const p = problems[f.name];
-            return (
-              <label key={f.name} className={styles.field}>
-                <span className={styles.label}>{pasteBack ? "2. Paste the code here" : label}</span>
-                <span className={styles.inputRow}>
-                  {f.type === "choice" ? (
-                    <select aria-label={label} className={styles.select} value={values[f.name] ?? ""} onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}>
-                      <option value="">Choose…</option>
-                      {(f.choices ?? []).map((c) => (
-                        <option key={c}>{c}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <Input
-                      aria-label={label}
-                      aria-invalid={p ? true : undefined}
-                      aria-describedby={p ? `${id}-${f.name}-problem` : undefined}
-                      className={styles.secret}
-                      type={masked ? "password" : "text"}
-                      placeholder={pasteBack ? "Paste the code from your browser…" : f.check?.prefix ? `${f.check.prefix}…` : undefined}
-                      value={values[f.name] ?? ""}
-                      onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                  )}
-                  {!pasteBack && f.type === "secret" && (
-                    <Button variant="ghost" aria-pressed={!!shown[f.name]} onClick={() => setShown((s) => ({ ...s, [f.name]: !s[f.name] }))}>
-                      {shown[f.name] ? "Hide" : "Show"}
-                    </Button>
-                  )}
-                </span>
-                {p && (
-                  <span id={`${id}-${f.name}-problem`} className={styles.problem} data-testid="format-problem">
-                    {p}
-                  </span>
-                )}
-              </label>
-            );
-          })}
+          <SealedFormFields
+            fields={fields}
+            values={values}
+            onChange={(name, v) => setValues((x) => ({ ...x, [name]: v ?? "" }))}
+            labelOf={pasteBack ? () => "2. Paste the code here" : undefined}
+            placeholderOf={pasteBack ? () => "Paste the code from your browser…" : undefined}
+            masked={() => !pasteBack}
+            multiline={false}
+          />
           <p className={styles.hint} data-testid="sealed-note">
             Sealed locally to the node&apos;s key <code className={styles.chip}>{form.fingerprint}</code> before sending. The server never sees it.
           </p>

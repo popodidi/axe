@@ -233,7 +233,9 @@ synthesized per run after this file (`bot::messaging_section`). -->
 ## Owner secrets
 - Ask for a secret (API key, token, password) with a sealed form (`axe form
   ask`, see the axe skill): it is the recommended way, because the value never
-  enters chat history.
+  enters chat history. Name the channel the owner talks to you on:
+  `--channel chat` in an axe chat (a form card in that chat), `--channel tg
+  --bot <you>` on Telegram.
 <!-- if telegram -->
 - If the owner pastes a secret in chat anyway, raise the concern once: it now
   sits in chat history, so suggest rotating it and using the form next time,

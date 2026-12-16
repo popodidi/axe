@@ -27,6 +27,7 @@ import {
   type ChatMessage,
   type ChatPage,
   type ChatQuery,
+  type FormState,
   type FormSubmitted,
   type NewBot,
   type NodeSummary,
@@ -468,6 +469,13 @@ export class ClientBridge {
   async submitForm(form: string, sealed: string): Promise<Result<FormSubmitted>> {
     const r = await this.request<{ state?: unknown; error?: unknown }>("POST", `/api/forms/${form}/submit`, { sealed });
     if (!r.ok) return r;
+    return { ok: true, value: { state: typeof r.value?.state === "string" ? r.value.state : "", error: typeof r.value?.error === "string" ? r.value.error : null } };
+  }
+
+  /** A form's state; `null` once the server no longer holds it (finished over an hour ago). */
+  async getForm(form: string): Promise<Result<FormState>> {
+    const r = await this.request<{ state?: unknown; error?: unknown }>("GET", `/api/forms/${form}`);
+    if (!r.ok) return r.status === 404 ? { ok: true, value: null } : r;
     return { ok: true, value: { state: typeof r.value?.state === "string" ? r.value.state : "", error: typeof r.value?.error === "string" ? r.value.error : null } };
   }
 
