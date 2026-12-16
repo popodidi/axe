@@ -72,7 +72,7 @@ describe("Settings → Updates", () => {
     await user.click(within(dialog).getByRole("radio", { name: "Edge" }));
     expect(api.profiles.app.updateChannel).toBe("edge");
     await eventually(() => expect(api.updates.channel).toBe("edge"));
-    api.nextRelease = { version: "0.13.0-edge.42.ab12cd3", channel: "edge", page: "https://github.com/popodidi/axe/releases/tag/desktop-v0.13.0-edge.42.ab12cd3", schema: 53 };
+    api.nextRelease = { version: "0.13.0-edge.42.ab12cd3", channel: "edge", page: "https://github.com/popodidi/axe/releases/tag/edge", schema: 53 };
     await user.click(within(dialog).getByRole("button", { name: "Check Now" }));
     await eventually(() =>
       expect(within(dialog).getByTestId("update-status").textContent).toBe("v0.13.0-edge.42.ab12cd3 is available: download the DMG and drag Axe Desktop into Applications"),

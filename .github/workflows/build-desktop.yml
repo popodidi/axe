@@ -11,7 +11,7 @@ name: build-desktop
 # checked (version, sha512, the mounted .dmg's app and its `axe`, the
 # signature when signed) and uploaded as the artifact `axe-desktop-<channel>`
 # for the caller to publish. Called by release.yml (beta: v* tags and dry
-# runs) and desktop-edge.yml (edge).
+# runs) and image.yml (edge: the rolling `edge` prerelease and dry runs).
 #
 # Unsigned (the default): nothing is signed and the app only prompts
 # ("Update available — Download DMG"). Signed, automatically, once the

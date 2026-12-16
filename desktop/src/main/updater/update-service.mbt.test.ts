@@ -228,6 +228,8 @@ class Publish implements Cmd {
     }
     const schema = this.schema === "unknown" ? null : m.local + (this.schema === "higher" ? 1 : this.schema === "lower" ? -1 : 0);
     const rel: FakeRelease = { version, channel: this.older ? "beta" : this.channel, schema };
+    // A new edge build replaces the `edge` prerelease.
+    if (rel.channel === "edge") m.published = m.published.filter((x) => x.channel !== "edge");
     m.published.unshift(rel);
     r.gh.publish(rel);
     cov.transition(m.phase, "publish", m.phase);

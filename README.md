@@ -39,9 +39,10 @@ HTTP clients of the server.
 
 ## Install
 
-Axe Core's GitHub releases are titled `Axe Core vX.Y.Z`, and the build of
-`main` is `Axe Core edge`. Other platforms, a build from source, release
-verification, `main` builds and upgrades: [Install](docs/user/getting-started/install.md).
+Both ship on one release cycle: each GitHub release (`Axe vX.Y.Z`, and the
+rolling build of `main`, `Axe edge`) holds Axe Core and Axe Desktop. Other
+platforms, a build from source, release verification, `main` builds and
+upgrades: [Install](docs/user/getting-started/install.md).
 
 ## Docs
 

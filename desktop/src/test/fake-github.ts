@@ -5,7 +5,8 @@
  * `x-ratelimit-remaining: 0`, or 429 with `retry-after`), a server error,
  * a dropped connection, an unreadable list (`fault`), and a
  * `<channel>-mac.yml` for another version (`ymlMismatch`). The releases look like the workflows publish them
- * (.github/workflows/release.yml, desktop-edge.yml).
+ * (.github/workflows/release.yml, image.yml): one `edge` prerelease at a
+ * time, replaced by the next edge build.
  */
 import type { UpdateChannel } from "../shared/profiles";
 
@@ -15,7 +16,7 @@ export const DL = "https://github.test/popodidi/axe/releases/download";
 export type FakeRelease = { version: string; channel: UpdateChannel; schema: number | null; draft?: boolean };
 export type GithubFault = "ok" | "rate_limited_403" | "rate_limited_429" | "server_error" | "network" | "malformed";
 
-export const tagOf = (r: Pick<FakeRelease, "version" | "channel">) => (r.channel === "beta" ? `v${r.version}` : `desktop-v${r.version}`);
+export const tagOf = (r: Pick<FakeRelease, "version" | "channel">) => (r.channel === "beta" ? `v${r.version}` : "edge");
 
 export class FakeGithub {
   releases: FakeRelease[] = [];
@@ -48,7 +49,9 @@ export class FakeGithub {
     };
   }
 
+  /** A new edge build replaces the `edge` prerelease. */
   publish(r: FakeRelease) {
+    if (r.channel === "edge") this.releases = this.releases.filter((x) => x.channel !== "edge");
     this.releases.unshift(r);
     this.rev++;
   }
@@ -77,7 +80,7 @@ export class FakeGithub {
           { name: `Axe-Desktop-${r.version}-arm64.dmg`, browser_download_url: `${base}/Axe-Desktop-${r.version}-arm64.dmg` },
           { name: `Axe-Desktop-${r.version}-arm64-mac.zip`, browser_download_url: `${base}/Axe-Desktop-${r.version}-arm64-mac.zip` },
           { name: `${r.channel}-mac.yml`, browser_download_url: `${base}/${r.channel}-mac.yml` },
-          // The CLI's own assets ride along on v* releases.
+          // Axe Core's assets ride along on every release.
           { name: `axe-${tag}-macos-aarch64.tar.gz`, browser_download_url: `${base}/axe-${tag}-macos-aarch64.tar.gz` },
         ],
       };

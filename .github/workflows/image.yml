@@ -1,4 +1,5 @@
 name: image
+run-name: image ${{ github.ref_name }}${{ github.ref != 'refs/heads/main' && ' (dry run)' || '' }}
 
 # Every push to main publishes that commit's build:
 # - image ghcr.io/popodidi/axe:sha-<full commit>, the Dockerfile image,
@@ -6,19 +7,30 @@ name: image
 #   matching their server's commit take its `axe` binary (axe upgrade.rs
 #   `image`) instead of building. Only the newest KEEP image versions tagged
 #   only sha-* are kept.
-# - the one rolling GitHub prerelease `edge` (job edge), replaced by one at the
-#   commit (tag edge) when the commit is still main's head, with a binary
-#   tarball for every platform a v* release has (release.yml):
-#   axe-edge-linux-x86_64.tar.gz (the image's `axe` binary) and
-#   axe-edge-macos-aarch64.tar.gz (job macos, build-macos.yml, as release.yml
-#   builds it), each with its .sha256. Never marked latest: install.sh and a
-#   default `axe upgrade` keep to v* releases; `axe upgrade --channel edge`
-#   (or `[upgrade] channel = "edge"`) installs it (crates/axe/src/upgrade.rs).
+# - the one rolling GitHub prerelease `edge`, titled "Axe edge" (job edge),
+#   replaced by one at the commit (tag edge) when the commit is still main's
+#   head. Like a v* release (release.yml) it holds both products:
+#   - Axe Core: a binary tarball for every platform a v* release has,
+#     axe-edge-linux-x86_64.tar.gz (the image's `axe` binary) and
+#     axe-edge-macos-aarch64.tar.gz (job macos, build-macos.yml, as
+#     release.yml builds it), each with its .sha256. Never marked latest:
+#     install.sh and a default `axe upgrade` keep to v* releases; `axe
+#     upgrade --channel edge` (or `[upgrade] channel = "edge"`) installs it
+#     (crates/axe/src/upgrade.rs).
+#   - Axe Desktop on the edge update channel (job desktop,
+#     build-desktop.yml, around the macos job's binary): the .dmg, the .zip
+#     and its .blockmap, edge-mac.yml (desktop/src/main/updater/). Its
+#     version is `<next minor>-edge.<run>.<sha>` (job desktop-version).
 # An image that already exists for the commit is not rebuilt. Release tags
 # are published by release.yml.
+#
+# Pushing a `release-dry-run/<name>` branch is a dry run of the same path at
+# that commit: the image build and its smoke test, both products' edge
+# assets and notes, with nothing pushed or published. Delete the branch
+# afterwards.
 on:
   push:
-    branches: [main]
+    branches: [main, "release-dry-run/**"]
 
 permissions:
   contents: read
@@ -31,6 +43,8 @@ env:
   CARGO_TERM_COLOR: never
   IMAGE: ghcr.io/popodidi/axe
   KEEP: 30
+  # Push and publish only from main; a dry-run branch publishes nothing.
+  PUBLISH: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
   image:
@@ -40,6 +54,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.bin.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,7 +68,8 @@ jobs:
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/axe/Cargo.toml", "rb"))["package"]["version"])')
           echo "VERSION=$version" >> "$GITHUB_ENV"
           # Anonymous: the package is public.
-          image=false; docker manifest inspect "$IMAGE:sha-$GITHUB_SHA" >/dev/null 2>&1 && image=true
+          image=false
+          [ "$PUBLISH" = true ] && docker manifest inspect "$IMAGE:sha-$GITHUB_SHA" >/dev/null 2>&1 && image=true
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "sha-$GITHUB_SHA: image exists $image" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build
@@ -72,7 +89,7 @@ jobs:
         if: steps.have.outputs.image != 'true'
         run: scripts/smoke_image.sh "$REF" "$GITHUB_SHA" "$VERSION"
       - name: Push the image
-        if: steps.have.outputs.image != 'true'
+        if: steps.have.outputs.image != 'true' && env.PUBLISH == 'true'
         env:
           REGISTRY_TOKEN: ${{ github.token }}
           REGISTRY_USER: ${{ github.actor }}
@@ -81,7 +98,29 @@ jobs:
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$REGISTRY_USER" --password-stdin
           trap 'docker logout ghcr.io' EXIT
           docker push --quiet "$REF"
+      - name: The image's axe binary, for the edge prerelease
+        id: bin
+        run: |
+          set -euo pipefail
+          [ "${{ steps.have.outputs.image }}" = true ] && docker pull --quiet "$REF"
+          digest=
+          if [ "$PUBLISH" = true ]; then
+            digest=$(docker image inspect --format '{{json .RepoDigests}}' "$REF" \
+              | python3 -c 'import json,sys; print(next(d.split("@")[1] for d in json.load(sys.stdin) if d.startswith(sys.argv[1] + "@")))' "$IMAGE")
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/linux"
+          cid=$(docker create "$REF")
+          docker cp "$cid:/usr/local/bin/axe" "$RUNNER_TEMP/linux/axe"
+          docker rm "$cid" >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axe-linux-x86_64
+          path: ${{ runner.temp }}/linux/axe
+          if-no-files-found: error
+          retention-days: 3
       - name: Keep the newest ${{ env.KEEP }} sha-* image versions
+        if: env.PUBLISH == 'true'
         # Only versions whose tags are all sha-<commit>: v* release images and
         # untagged versions are never deleted. Images are single-platform (no
         # index children). Deleting needs the repo's admin access to the package.
@@ -103,49 +142,102 @@ jobs:
     if: github.repository == 'popodidi/axe'
     uses: ./.github/workflows/build-macos.yml
 
+  # Axe Desktop's edge version, `<next minor>-edge.<run>.<sha>`:
+  # - <next minor>: the axe-os crate's version with the minor bumped (crate
+  #   0.11.0 gives 0.12.0-edge.…), so an edge build ranks above the release
+  #   it follows and below the next one (which edge users then get);
+  # - <run>: this workflow's run number, monotonic, so later builds rank
+  #   higher (SemVer compares it as a number);
+  # - <sha>: the commit's 7-character short sha (a `g` in front when it is
+  #   all digits, as `git describe` does: SemVer forbids a numeric
+  #   identifier with a leading zero).
+  desktop-version:
+    if: github.repository == 'popodidi/axe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: v
+        run: |
+          set -euo pipefail
+          crate=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/axe/Cargo.toml", "rb"))["package"]["version"])')
+          sha=${GITHUB_SHA:0:7}
+          [[ $sha =~ ^[0-9]+$ ]] && sha="g$sha"
+          version=$(python3 - "$crate" "$GITHUB_RUN_NUMBER" "$sha" <<'PY'
+          import sys
+          crate, run, sha = sys.argv[1:]
+          major, minor, _ = crate.split("-")[0].split(".")
+          print(f"{major}.{int(minor) + 1}.0-edge.{run}.{sha}")
+          PY
+          )
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Axe Desktop $version" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Axe Desktop on the edge channel, around the macos job's binary; its feed
+  # is the `edge` prerelease.
+  desktop:
+    needs: [desktop-version, macos]
+    uses: ./.github/workflows/build-desktop.yml
+    with:
+      channel: edge
+      version: ${{ needs.desktop-version.outputs.version }}
+      tag: edge
+    secrets: inherit
+
   edge:
     # One edge update at a time; a newer push replaces a waiting older one.
-    needs: [image, macos]
+    needs: [image, macos, desktop-version, desktop]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: image-edge
+      group: image-edge-${{ github.ref }}
       cancel-in-progress: false
     permissions:
       contents: write
+    env:
+      DIGEST: ${{ needs.image.outputs.digest }}
+      DESKTOP_VERSION: ${{ needs.desktop-version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
+          name: axe-linux-x86_64
+          path: ${{ runner.temp }}/linux
+      - uses: actions/download-artifact@v4
+        with:
           name: axe-macos-aarch64
           path: ${{ runner.temp }}/macos
+      - uses: actions/download-artifact@v4
+        with:
+          name: axe-desktop-edge
+          path: ${{ runner.temp }}/desktop
       - name: Move the edge prerelease to this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if [ "$head" != "$GITHUB_SHA" ]; then
-            echo "main is at $head now, not $GITHUB_SHA: edge is left to that commit's run" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
+          if [ "$PUBLISH" = true ]; then
+            head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+            if [ "$head" != "$GITHUB_SHA" ]; then
+              echo "main is at $head now, not $GITHUB_SHA: edge is left to that commit's run" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           fi
-          ref="$IMAGE:sha-$GITHUB_SHA"
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/axe/Cargo.toml", "rb"))["package"]["version"])')
-          # Anonymous: the package is public.
-          docker pull --quiet "$ref"
-          digest=$(docker image inspect --format '{{json .RepoDigests}}' "$ref" \
-            | python3 -c 'import json,sys; print(next(d.split("@")[1] for d in json.load(sys.stdin) if d.startswith(sys.argv[1] + "@")))' "$IMAGE")
           dist="$RUNNER_TEMP/dist" stage="$RUNNER_TEMP/stage"
           mkdir -p "$dist" "$stage/linux" "$stage/macos"
-          cid=$(docker create "$ref")
-          docker cp "$cid:/usr/local/bin/axe" "$stage/linux/axe"
-          docker rm "$cid" >/dev/null
-          test "$("$stage/linux/axe" --version)" = "axe $version (${GITHUB_SHA:0:12})"
-          # The macos job's binary, checked there (an artifact loses the mode bits).
+          # The image job's and the macos job's binaries, checked there (an
+          # artifact loses the mode bits).
+          install -m 755 "$RUNNER_TEMP/linux/axe" "$stage/linux/axe"
           install -m 755 "$RUNNER_TEMP/macos/axe" "$stage/macos/axe"
-          # Asset names as upgrade.rs `asset_name("edge", <os>-<arch>)`.
+          test "$("$stage/linux/axe" --version)" = "axe $version (${GITHUB_SHA:0:12})"
+          # Axe Core: asset names as upgrade.rs `asset_name("edge", <os>-<arch>)`.
           assets=()
           for p in linux:linux-x86_64 macos:macos-aarch64; do
             dir=${p%%:*} bin="axe-edge-${p#*:}.tar.gz"
@@ -154,21 +246,46 @@ jobs:
             (cd "$dist" && sha256sum "$bin" > "$bin.sha256")
             assets+=("$dist/$bin" "$dist/$bin.sha256")
           done
+          # Axe Desktop (job desktop), built for this commit.
+          desktop=(Axe-Desktop-"$DESKTOP_VERSION"-arm64.dmg Axe-Desktop-"$DESKTOP_VERSION"-arm64-mac.zip Axe-Desktop-"$DESKTOP_VERSION"-arm64-mac.zip.blockmap edge-mac.yml)
+          for f in "${desktop[@]}"; do
+            cp "$RUNNER_TEMP/desktop/$f" "$dist/$f"
+            assets+=("$dist/$f")
+          done
+          image="$IMAGE:sha-$GITHUB_SHA${DIGEST:+@$DIGEST}"
           {
-            echo "The build of \`main\`'s head, commit $GITHUB_SHA (Axe Core $version), moved on every \`main\` push. Not a release: \`axe upgrade --channel edge\` (or \`[upgrade] channel = \"edge\"\` in the config file) installs it; a default \`axe upgrade\` installs v* releases only."
+            echo "The build of \`main\`'s head, commit $GITHUB_SHA, moved on every \`main\` push. Not a release."
+            echo
+            echo "## Axe Core"
+            echo
+            echo "Axe Core $version: \`axe upgrade --channel edge\` (or \`[upgrade] channel = \"edge\"\` in the config file) installs it; a default \`axe upgrade\` installs v* releases only."
             echo
             echo '```'
-            echo "$IMAGE:sha-$GITHUB_SHA@$digest"
+            echo "$image"
             cat "$dist"/*.sha256
+            echo '```'
+            echo
+            echo "## Axe Desktop"
+            echo
+            echo "Axe Desktop $DESKTOP_VERSION for macOS on Apple Silicon, on the **edge** update channel: open \`Axe-Desktop-$DESKTOP_VERSION-arm64.dmg\` and drag Axe Desktop into Applications. Axe Desktop on the Edge channel (Settings → Updates) finds newer builds by itself."
+            echo
+            echo '```'
+            (cd "$dist" && sha256sum "${desktop[@]}")
             echo '```'
             echo
             echo "Built by run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."
           } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+          (cd "$dist" && ls -l) | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$PUBLISH" != true ]; then
+            echo "dry run: would publish \"Axe edge\" (tag edge) with the assets above" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # Replaced, not edited: a new release with --target creates the tag at
           # the commit (as the sha-* prereleases did), where moving a tag ref
           # with GITHUB_TOKEN can be refused for commits that change workflows.
           gh release delete edge --cleanup-tag --yes 2>/dev/null || true
           gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/edge" --silent 2>/dev/null || true
-          gh release create edge "${assets[@]}" --target "$GITHUB_SHA" --title "Axe Core edge" \
+          gh release create edge "${assets[@]}" --target "$GITHUB_SHA" --title "Axe edge" \
             --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
-          echo "edge -> $GITHUB_SHA ($IMAGE:sha-$GITHUB_SHA@$digest)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "edge -> $GITHUB_SHA ($image, Axe Desktop $DESKTOP_VERSION)" | tee -a "$GITHUB_STEP_SUMMARY"

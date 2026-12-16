@@ -25,8 +25,11 @@ describe("release feed", () => {
     const asset = (name: string) => ({ name, browser_download_url: `https://x/${name}` });
     const beta = { tag_name: "v0.12.0", html_url: "p", assets: [asset("Axe-Desktop-0.12.0-arm64.dmg"), asset("beta-mac.yml")] };
     expect(classify(beta)).toMatchObject({ version: "0.12.0", channel: "beta", tag: "v0.12.0", yml: "https://x/beta-mac.yml" });
-    // The CLI's rolling edge, a CLI-only release, a draft, a mislabelled edge.
+    const edge = { tag_name: "edge", html_url: "e", assets: [asset("axe-edge-macos-aarch64.tar.gz"), asset("Axe-Desktop-0.13.0-edge.42.ab12cd3-arm64.dmg"), asset("edge-mac.yml")] };
+    expect(classify(edge)).toMatchObject({ version: "0.13.0-edge.42.ab12cd3", channel: "edge", tag: "edge", yml: "https://x/edge-mac.yml" });
+    // An edge with Core only, a CLI-only release, a draft, an old desktop-v edge, a mislabelled feed.
     expect(classify({ tag_name: "edge", assets: [asset("axe-edge-linux-x86_64.tar.gz")] })).toBeNull();
+    expect(classify({ tag_name: "edge", assets: [asset("Axe-Desktop-0.13.0-arm64.dmg"), asset("edge-mac.yml")] })).toBeNull();
     expect(classify({ tag_name: "v0.11.0", assets: [asset("axe-v0.11.0-macos-aarch64.tar.gz")] })).toBeNull();
     expect(classify({ ...beta, draft: true })).toBeNull();
     expect(classify({ tag_name: "desktop-v0.12.0", assets: [asset("Axe-Desktop-0.12.0-arm64.dmg"), asset("edge-mac.yml")] })).toBeNull();

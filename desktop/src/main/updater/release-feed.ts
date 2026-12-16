@@ -1,13 +1,14 @@
 /**
  * The Desktop release feed on GitHub Releases (`popodidi/axe`, no other
- * host; axe-desktop-app.md §3.7), read with the public REST API:
+ * host; axe-desktop-app.md §3.7), read with the public REST API. Each
+ * release holds both products, Axe Core and Axe Desktop:
  *
  * - `beta`: a `v*` release (`.github/workflows/release.yml`) carrying
  *   `Axe-Desktop-<version>-arm64.dmg` and `beta-mac.yml`; its version is
  *   the tag's.
- * - `edge`: a `desktop-v<version>` prerelease
- *   (`.github/workflows/desktop-edge.yml`), version
- *   `<next minor>-edge.<run>.<sha>`, carrying the `.dmg` and `edge-mac.yml`.
+ * - `edge`: the one rolling `edge` prerelease (`.github/workflows/image.yml`)
+ *   carrying `Axe-Desktop-<version>-arm64.dmg` and `edge-mac.yml`; its
+ *   version, `<next minor>-edge.<run>.<sha>`, is the `.dmg`'s.
  *
  * The `beta` channel sees beta releases; `edge` sees both (a release
  * outranks the edge builds before it). The newest one above the running
@@ -72,10 +73,11 @@ export function classify(r: GhRelease): FeedRelease | null {
   if (/^v\d/.test(tag)) {
     channel = "beta";
     version = tag.slice(1);
-  } else if (tag.startsWith("desktop-v")) {
+  } else if (tag === "edge") {
     channel = "edge";
-    version = tag.slice("desktop-v".length);
-    if (!/^\d+\.\d+\.\d+-edge\./.test(version)) return null;
+    const dmgs = assets.map((a) => /^Axe-Desktop-(\d+\.\d+\.\d+-edge\..+)-arm64\.dmg$/.exec(str(a.name))?.[1]).filter((v): v is string => !!v);
+    if (dmgs.length !== 1) return null;
+    version = dmgs[0];
   } else return null;
   if (!parseSemver(version)) return null;
   const dmg = url((n) => n === `Axe-Desktop-${version}-arm64.dmg`);

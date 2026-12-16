@@ -27,7 +27,7 @@ step by step.
 ### Changes
 
 - **More changes.**
-  - The `axe` binary (server, node and CLI) is now called **Axe Core**, beside **Axe Desktop**: releases are titled `Axe Core vX.Y.Z` and the rolling `main` build `Axe Core edge`. The command, crates, tags, asset names and install URLs are unchanged.
+  - The `axe` binary (server, node and CLI) is now called **Axe Core**, beside **Axe Desktop**. Both share one release cycle: each GitHub release, `Axe vX.Y.Z` and the rolling `main` build `Axe edge`, holds both, one notes section each. Desktop's edge builds move from separate `desktop-v…` prereleases into `edge`; an Edge-channel Desktop installed before this finds no newer build: install the `.dmg` from `edge` once. The command, crates, `v*` tags, Axe Core asset names and install URLs are unchanged.
   - Faster, lighter server: it runs on tokio, browsers keep their connections, reads never wait on writes, and slow downloads no longer tie up a thread. New `[server] max_connections` and `workers` settings; `[server] db_cache_mib` sizes the database caches, now 48 MiB in all instead of 192 MiB. The portal's task list reads about a tenth of the bytes (no task details) and then only the tasks that changed. (#419, #420, #422, #424, #426, #430, #432, #485, #487)
   - The sealed form page is served by your own axe on HTTPS (`[forms] page`). (#418)
   - `axe tg` replaces `axe bot tg` (the old name works for one release); `axe tg send --ref task:N` adds links. (#429, #433)

@@ -33,9 +33,10 @@ portal is not built), each view at its own path (`web/lib/route.ts`, which
 also moves older links). The Cargo feature `ts`
 (`crates/axe/Cargo.toml`) generates the dashboard's TypeScript API types.
 
-Releases (`.github/workflows/release.yml`), titled `Axe Core vX.Y.Z`, publish a server image, Linux
-x86_64 and macOS arm64 binary tarballs and the `skills/axe` tarball from a
-`vX.Y.Z` tag, with sha256 sums; verify with `gh release download <tag> -R popodidi/axe && sha256sum -c
+Axe Core and Axe Desktop share one release cycle: each GitHub release holds
+both. Releases (`.github/workflows/release.yml`), titled `Axe vX.Y.Z`, publish
+a server image, Linux x86_64 and macOS arm64 Axe Core tarballs, the
+`skills/axe` tarball and Axe Desktop from a `vX.Y.Z` tag, with sha256 sums; verify with `gh release download <tag> -R popodidi/axe && sha256sum -c
 SHA256SUMS`, or without a GitHub login `curl -LO
 https://github.com/popodidi/axe/releases/download/<tag>/<asset>`. Other
 platforms install from source with `--tag <tag>`. Each release's notes open
@@ -43,9 +44,10 @@ with its "What's new" section from [CHANGELOG.md](../../../CHANGELOG.md).
 
 Builds of `main` are not releases. Each `main` commit's build is the image
 `ghcr.io/popodidi/axe:sha-<commit>` (Linux x86_64, newest 30 commits kept),
-and the one prerelease `edge` (titled `Axe Core edge`) holds the build of `main`'s head for every
+and the one prerelease `edge` (titled `Axe edge`) holds the build of `main`'s head for every
 platform a release has (`axe-edge-<os>-<arch>.tar.gz`, each with its
-`.sha256`; `.github/workflows/image.yml`), replaced on every `main` push and
+`.sha256`, and Axe Desktop's edge build; `.github/workflows/image.yml`),
+replaced on every `main` push and
 never marked latest: `install.sh` and a default `axe upgrade` install `v*`
 releases only ([Edge channel](#edge-channel) follows it).
 
@@ -80,7 +82,7 @@ Linux) and print a hint when it is newer; never in an agent session
 `skill.rs` and `upgrade.rs` hold the rules. The skill refresh is always on.
 Axe Desktop (macOS on Apple Silicon) ships on the same GitHub Releases: a
 `vX.Y.Z` release carries `Axe-Desktop-X.Y.Z-arm64.dmg` (the Beta update
-channel), and `desktop-v…-edge…` prereleases (titled `Axe Desktop <version> (edge)`) carry builds of `main` (Edge;
+channel), and the `edge` prerelease carries Desktop's build of `main` (Edge;
 Settings → Updates switches). Open the `.dmg` and drag Axe Desktop into
 Applications. Until builds are signed, macOS blocks the first launch: open
 System Settings → Privacy & Security and choose Open Anyway. Desktop then

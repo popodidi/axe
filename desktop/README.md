@@ -98,14 +98,14 @@ two update channels:
 
 | Channel | Built by | GitHub release | Version | Feed |
 |---|---|---|---|---|
-| `beta` | `.github/workflows/release.yml` on a `v*` tag (job `desktop`, around the `macos` job's `axe-macos-aarch64`) | the `vX.Y.Z` release, beside the CLI's assets | the tag's | `beta-mac.yml` |
-| `edge` | `.github/workflows/desktop-edge.yml`: every `main` push, nightly, manual dispatch | prerelease `desktop-v<version>` (newest 10 kept) | `<crate minor + 1>.0-edge.<run>.<sha>` | `edge-mac.yml` |
+| `beta` | `.github/workflows/release.yml` on a `v*` tag (job `desktop`, around the `macos` job's `axe-macos-aarch64`) | the `Axe vX.Y.Z` release, beside Axe Core's assets | the tag's | `beta-mac.yml` |
+| `edge` | `.github/workflows/image.yml` on every `main` push (job `desktop`) | the rolling prerelease `edge` (`Axe edge`), beside Axe Core's edge assets, replaced by each build | `<crate minor + 1>.0-edge.<run>.<sha>` (the `.dmg`'s name) | `edge-mac.yml` |
 
 Both build with `.github/workflows/build-desktop.yml`: the `.dmg`, the
 `.zip` (+ `.blockmap`) and `<channel>-mac.yml`, which also carries
 `axeSchemaVersion` (axe-core `SCHEMA_VERSION` of the bundled `axe`). A
-`release-dry-run/<name>` branch builds and checks both channels without
-publishing.
+`release-dry-run/<name>` branch builds and checks both channels (release.yml
+and image.yml) without publishing.
 
 The channel is an app setting in `<userData>/settings.json`
 (`updateChannel`, beside `theme`; `src/main/settings.ts`), chosen in
