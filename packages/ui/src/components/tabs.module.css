@@ -30,7 +30,7 @@
   font-weight: var(--weight-semibold);
 }
 
-.tab:hover {
+.tab:is(:hover, :focus-visible) {
   color: var(--text-primary);
 }
 

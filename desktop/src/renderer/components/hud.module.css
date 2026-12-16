@@ -204,7 +204,3 @@
 .noticeAction:hover {
   background: var(--action-hover);
 }
-.noticeAction:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}

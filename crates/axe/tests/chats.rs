@@ -591,6 +591,15 @@ fn the_protocol_is_synthesized_per_context() {
         "{s}"
     );
     assert!(s.contains("`axe chat send 'text'`"), "{s}");
+    // Threads: how to start or answer one and how a wake names it, no
+    // rule on when.
+    for t in [
+        "`axe chat send --thread <id> 'text'`",
+        "A wake line `in thread <T>`",
+        "`axe chat log <T>`",
+    ] {
+        assert!(s.contains(t), "{t}: {s}");
+    }
     assert!(s.contains(TO_TG), "{s}");
     assert!(!s.contains(TG), "{s}");
     let block = s.split(CHAT).nth(1).unwrap();
@@ -820,6 +829,51 @@ fn axe_chat_works_through_the_cli() {
         .parse()
         .unwrap();
     as_b(&["chat", "edit", &mine.to_string(), "green (edited)"]);
+    // --clear-buttons, with and without the text and the chat: the buttons
+    // go, the text changes only when given.
+    let card_of = |m: &str| {
+        let v: serde_json::Value =
+            serde_json::from_str(&srv.ok(&["chat", "log", &gid, "--json"])).unwrap();
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"].as_i64() == m.parse().ok())
+            .cloned()
+            .unwrap()
+    };
+    let with_buttons = |text: &str| -> String {
+        let s = as_b(&["chat", "send", text, "--buttons", "Yes=y,No=n"]);
+        let id = s.trim_start_matches("sent #").split_whitespace().next();
+        let id = id.unwrap().to_string();
+        assert_eq!(card_of(&id)["flags"]["buttons"][0][0], "Yes");
+        id
+    };
+    for (n, edit) in [
+        vec!["{id}"],
+        vec!["{chat}", "{id}"],
+        vec!["{id}", "decided: yes"],
+        vec!["{chat}", "{id}", "decided: yes"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = with_buttons(&format!("ship {n}?"));
+        let mut args = vec!["chat".to_string(), "edit".to_string()];
+        args.extend(
+            edit.iter()
+                .map(|a| a.replace("{id}", &id).replace("{chat}", &gid)),
+        );
+        args.push("--clear-buttons".into());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        assert!(as_b(&args).starts_with("edited #"), "{args:?}");
+        let m = card_of(&id);
+        assert!(m["flags"].get("buttons").is_none(), "{args:?}: {m}");
+        let text = match edit.last() {
+            Some(&"decided: yes") => "decided: yes".to_string(),
+            _ => format!("ship {n}?"),
+        };
+        assert_eq!(m["text"], text.as_str(), "{args:?}");
+    }
     srv.ok(&["chat", "react", &gid, &mine.to_string(), "👍"]);
     let got = as_b(&[
         "chat",
@@ -1462,6 +1516,52 @@ fn threads_are_one_layer_and_presses_wake_the_bot() {
         json!({}),
     );
     assert_eq!(s, 400, "{v}");
+    // The bot's wake line names the thread it came from.
+    let tok = run_token(&c, "a");
+    let wake = c
+        .query_row(
+            "SELECT w.id FROM bot_wakes w WHERE w.chat_message_ref=?1",
+            [reply["id"].as_i64().unwrap()],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap();
+    let w = bot::wakes(&c, "a", false, 50)
+        .unwrap()
+        .into_iter()
+        .find(|w| w.id == wake)
+        .unwrap();
+    assert!(
+        bot::wake_line(&w).starts_with(&format!(
+            "[message #{} re #{root} in thread {tid} via ",
+            reply["id"]
+        )),
+        "{}",
+        bot::wake_line(&w)
+    );
+    // The CLI: `send --thread MSG` posts in the thread on MSG (the same
+    // one), and `log` marks the root with it; `log <thread>` reads it.
+    let out = send_as(
+        &srv,
+        "a",
+        &tok,
+        &["--thread", &root.to_string(), &chat.to_string(), "on it"],
+    );
+    assert!(
+        out.starts_with("sent #") && out.trim_end().ends_with(&format!("in thread {tid}")),
+        "{out}"
+    );
+    let parent = srv.ok(&["chat", "log", &chat.to_string()]);
+    assert!(
+        parent.contains(&format!("[thread {tid}: 2 replies]: plan the release")),
+        "{parent}"
+    );
+    let thread_log = srv.ok(&["chat", "log", &tid.to_string()]);
+    assert!(
+        thread_log.contains("step one?")
+            && thread_log.contains("bot:a via headless_cli")
+            && thread_log.contains("on it"),
+        "{thread_log}"
+    );
     let mut seen = Vec::new();
     while seen
         .last()

@@ -2357,6 +2357,12 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub client: Option<String>,
+    /// The root message of a chat message's thread when [`Message::chat`]
+    /// is a thread (`messaging::THREAD`): its wake line reads `in thread
+    /// <chat>`; none outside threads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub thread_root: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2399,7 +2405,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
            cm.id, cm.kind, cm.text, COALESCE(cm.reply_to, ch.root_message_id), cm.edit_of,
            cm.attachments, cm.flags, cm.at,
            COALESCE(ct.text, rt.text), cm.chat_id, cm.sender, cm.refs, m.channel, cm.client,
-           w.client
+           w.client, ch.root_message_id
          FROM bot_wakes w LEFT JOIN bot_messages m ON m.id=w.message_ref
            LEFT JOIN bot_messages t ON t.id=m.reply_to AND t.bot_id=m.bot_id
            LEFT JOIN bot_contexts c ON c.id=w.context_id
@@ -2441,6 +2447,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
                     sender: None,
                     refs: Vec::new(),
                     client: r.get::<_, Option<String>>(32)?.filter(|c| !c.is_empty()),
+                    thread_root: None,
                 }),
                 None => match chat_msg {
                     Some(id) => Some(Message {
@@ -2460,6 +2467,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
                             .map(ToString::to_string)
                             .collect(),
                         client: r.get::<_, Option<String>>(33)?.filter(|c| !c.is_empty()),
+                        thread_root: r.get(35)?,
                     }),
                     None => None,
                 },
@@ -3560,6 +3568,12 @@ pub fn wake_line(w: &Wake) -> String {
     if let Some(s) = m.sender.as_deref().filter(|s| s.starts_with("bot:")) {
         text = format!("(from {s}, not the owner) {text}");
     }
+    // A thread's message names its thread (the chat to answer in) before
+    // `re #<root>`, its root message in the parent chat.
+    let at_msg = match (m.thread_root, m.chat) {
+        (Some(_), Some(t)) => format!("in thread {t} {at_msg}"),
+        _ => at_msg,
+    };
     let mut line = match m.kind.as_str() {
         "edit" => format!(
             "[edit of #{} {at_msg}] {text}",
@@ -4010,6 +4024,12 @@ pub fn messaging_section(facts: &Facts) -> String {
                  with `axe chat react <id> <emoji>`.\n\
                  - Pass message text in single quotes or with `--text-file`, never in \
                  double quotes: the shell expands `$VAR` there.\n\
+                 - Threads: a message of a direct chat can have a thread, a chat of its own \
+                 and your separate session. `axe chat send --thread <id> 'text'` posts in the \
+                 thread on message <id>, opening it on first use. A wake line `in thread <T>` \
+                 came from thread T; answer there with `axe chat send 'text'` (or `axe chat \
+                 send <T> ...`) and read it with `axe chat log <T>`. `axe chat log` marks a \
+                 message that has one `[thread <T>: N replies]`.\n\
                  - `axe chat list` shows your chats; write in another one (`axe chat send \
                  <chat> ...`) only when asked. Anything that waits on the owner is an \
                  escalated task or a message with `--buttons`.\n",
@@ -4631,6 +4651,7 @@ mod wake_line_tests {
                 sender: chat.map(|_| "owner".into()),
                 refs: Vec::new(),
                 client: client.map(Into::into),
+                thread_root: None,
             }),
             uses: None,
             context: None,

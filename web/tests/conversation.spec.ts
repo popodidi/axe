@@ -98,7 +98,7 @@ for (const agent of ["claude", "codex"])
         await expect(summary).toBeFocused();
         expect(
           await summary.evaluate((el) => getComputedStyle(el).outlineStyle),
-        ).not.toBe("none");
+        ).toBe("none");
         await page.keyboard.press("Enter");
         await expect(tool.locator("details")).toHaveAttribute("open", "");
         const output = tool.locator("pre").last();

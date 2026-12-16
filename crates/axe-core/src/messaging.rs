@@ -2010,15 +2010,17 @@ pub fn change(
     }
     if let Some(b) = &e.buttons {
         check_buttons(b)?;
-        let set = if b.is_empty() {
-            "json_remove(flags,'$.buttons')".to_string()
+        if b.is_empty() {
+            tx.execute(
+                "UPDATE chat_messages SET flags=json_remove(flags,'$.buttons') WHERE id=?1",
+                [id],
+            )?;
         } else {
-            "json_set(flags,'$.buttons',json(?2))".to_string()
-        };
-        tx.execute(
-            &format!("UPDATE chat_messages SET flags={set} WHERE id=?1"),
-            params![id, json!(b).to_string()],
-        )?;
+            tx.execute(
+                "UPDATE chat_messages SET flags=json_set(flags,'$.buttons',json(?2)) WHERE id=?1",
+                params![id, json!(b).to_string()],
+            )?;
+        }
     }
     if let Some(r) = &e.react {
         let r = r.trim();

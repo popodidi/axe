@@ -2,9 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 /**
  * The soft rounded scale on the lab page (task 3590), in both themes: each
- * tier's computed radius, one focus boundary on a composite InputBox at its
- * rounded outer edge (the bare field inside draws none), and one-line text
- * and placeholders on the vertical center of Input, Search and InputBox.
+ * tier's computed radius, no focus ring anywhere (owner msg #118, task 3674:
+ * mouse or keyboard, fields, boxes and buttons), and one-line text and
+ * placeholders on the vertical center of Input, Search and InputBox.
  */
 
 const radius = (page: Page, selector: string) =>
@@ -22,7 +22,7 @@ const offCenter = (page: Page, selector: string) =>
   });
 
 for (const theme of ["dark", "light"] as const)
-  test(`rounded tiers, InputBox focus and centered fields (${theme})`, async ({ page }) => {
+  test(`rounded tiers, no focus ring and centered fields (${theme})`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/");
     if (theme === "light") await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
@@ -50,22 +50,33 @@ for (const theme of ["dark", "light"] as const)
     const [b, i] = [await box.boundingBox(), await inner.boundingBox()];
     expect(Math.abs(b!.y + b!.height / 2 - (i!.y + i!.height / 2))).toBeLessThanOrEqual(1);
 
-    // Focus: the box draws the ring on its rounded edge; the inner field none.
-    await inner.focus();
-    const ring = await box.evaluate((el) => {
-      const s = getComputedStyle(el);
-      return { style: s.outlineStyle, width: s.outlineWidth, radius: s.borderTopLeftRadius };
-    });
-    expect(ring).toEqual({ style: "solid", width: "2px", radius: "12px" });
-    expect(await inner.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
+    // No focus ring: neither the box nor the field inside, by mouse or keyboard.
+    const outline = (el: Element) => getComputedStyle(el).outlineStyle;
+    await inner.click();
+    expect(await box.evaluate(outline)).toBe("none");
+    expect(await inner.evaluate(outline)).toBe("none");
     expect(await inner.evaluate((el) => getComputedStyle(el).boxShadow)).toBe("none");
     await page.keyboard.press("Tab");
-    // Focus moved to the Send button: the box still contains focus.
+    // Focus moved to the Send button: the box still contains focus, no ring.
     expect(await box.evaluate((el) => el.matches(":focus-within"))).toBe(true);
-    await page.getByLabel("Plain").focus();
-    expect(await box.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
-    // A plain Input's own ring follows its 12px radius (outline traces it).
-    expect(await page.getByLabel("Plain").evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
+    expect(await box.evaluate(outline)).toBe("none");
+    await page.getByLabel("Plain").click();
+    expect(await page.getByLabel("Plain").evaluate(outline)).toBe("none");
+    // Every keyboard stop on the page: focus-visible, and still no ring.
+    await page.locator("body").focus();
+    let stops = 0;
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press("Tab");
+      const seen = await page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el || el === document.body) return null;
+        return { visible: el.matches(":focus-visible"), style: getComputedStyle(el).outlineStyle };
+      });
+      if (!seen) continue;
+      stops++;
+      expect(seen).toEqual({ visible: true, style: "none" });
+    }
+    expect(stops).toBeGreaterThan(3);
 
     // Overlays: popovers 16, dialogs 20.
     await page.getByRole("button", { name: "Cron" }).first().click();

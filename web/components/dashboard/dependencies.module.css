@@ -78,13 +78,8 @@
   transition: background-color var(--transition-hover);
 }
 
-.row:hover {
+.row:is(:hover, :focus-visible) {
   background: var(--row-hover-bg);
-}
-
-.row:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: calc(-1 * var(--focus-offset));
 }
 
 .state {

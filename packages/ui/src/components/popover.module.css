@@ -4,7 +4,6 @@
    disclosure duration; reduced motion zeroes it. */
 .positioner {
   z-index: var(--z-popover);
-  outline: 0;
 }
 
 .float {
@@ -13,7 +12,6 @@
   border: var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-popover);
-  outline: 0;
   transition: opacity var(--transition-disclosure);
 }
 

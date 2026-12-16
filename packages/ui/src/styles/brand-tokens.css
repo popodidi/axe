@@ -107,8 +107,6 @@
   --radius-pill: 99px;
   --border-subtle: 1px solid var(--border-color);
   --border-control: 1px solid var(--border-control-color);
-  --focus-ring: 2px solid var(--focus-color);
-  --focus-offset: 2px;
   --shadow-overlay: 0 8px 32px #00000040;
   --shadow-popover: 0 4px 16px #00000033;
   --backdrop: #00000066;
@@ -194,5 +192,8 @@ a { color: var(--link); text-decoration: underline; text-underline-offset: 0.18e
 a:hover { text-decoration-thickness: 2px; }
 code, pre { font-family: var(--font-mono); font-size: var(--text-control); }
 pre { background: var(--surface-2); border: 0; border-radius: var(--radius-md); padding: var(--space-2); overflow-x: auto; }
-:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+/* No focus ring on any element, mouse or keyboard (owner msg #118, task 3674):
+   an owner call that trades off WCAG 2.4.7 focus-visible. Keyboard focus
+   shows only through non-ring cues (row and control backgrounds). */
+:focus, :focus-visible { outline: none; }
 ::selection { background: var(--selection-bg); color: var(--selection-fg); }

@@ -48,7 +48,6 @@
   border: var(--border-subtle);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-overlay);
-  outline: 0;
   transition:
     opacity var(--transition-disclosure),
     transform var(--transition-disclosure);

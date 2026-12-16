@@ -258,12 +258,6 @@
   cursor: pointer;
 }
 
-/* The focused row draws the ring (tables: data-focused), so focus and
-   selection stay distinguishable without a second ring on the title. */
-.taskButton:focus-visible {
-  outline: none;
-}
-
 @container bp-list-narrow {
   .optional {
     display: none;
