@@ -2836,7 +2836,10 @@ fn run_token(c: &Client, command: TokenCmd) -> Result<()> {
             // A server without `[server] domain` names no address: the one
             // this CLI reaches it on goes in the link.
             if v["link"].is_null() {
-                let code = v["code"].as_str().context("no code in the reply")?.to_string();
+                let code = v["code"]
+                    .as_str()
+                    .context("no code in the reply")?
+                    .to_string();
                 v["server"] = json!(c.base());
                 v["link"] = json!(format!(
                     "axe-desktop://connect?server={}&pair={code}",

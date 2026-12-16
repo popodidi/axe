@@ -1851,9 +1851,7 @@ fn gate(st: &State, req: &Request) -> access::Gate {
     // A node joining has no credential yet: its join code is one
     // (`nodes_api.rs`). Nor has a Desktop pairing: its code is one
     // (`access.rs` `tokens_route`).
-    if req.method == "POST"
-        && (req.path == ["api", "nodes", "join"] || req.path == PAIR_REDEEM)
-    {
+    if req.method == "POST" && (req.path == ["api", "nodes", "join"] || req.path == PAIR_REDEEM) {
         return access::Gate::Ok;
     }
     match access::bearer_gate(st, req) {

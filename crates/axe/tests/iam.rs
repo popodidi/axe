@@ -718,7 +718,8 @@ fn a_pairing_code_trades_once_for_an_owner_key() {
     assert!(code.starts_with("axe_p_"), "{minted}");
     let link = minted["link"].as_str().unwrap();
     assert!(
-        link.starts_with("axe-desktop://connect?server=") && link.ends_with(&format!("&pair={code}")),
+        link.starts_with("axe-desktop://connect?server=")
+            && link.ends_with(&format!("&pair={code}")),
         "{link}"
     );
     assert!(minted["expires_at"].is_string(), "{minted}");
@@ -736,7 +737,11 @@ fn a_pairing_code_trades_once_for_an_owner_key() {
     // Once: a reuse, an unknown and an expired code read the same.
     let refused = |c: &str| {
         let (s, v, _) = redeem(&srv, c);
-        assert_eq!((s, v["error"].as_str()), (400, Some("invalid pairing code")), "{c}: {v}");
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (400, Some("invalid pairing code")),
+            "{c}: {v}"
+        );
     };
     refused(&code);
     refused("axe_p_not-a-real-code-0123456789abcdefghijklmnopq");
@@ -778,7 +783,12 @@ fn a_pairing_code_trades_once_for_an_owner_key() {
         let (s, v) = call(&srv, "POST", "/api/tokens/pairing", &who, Some(json!({})));
         assert_eq!(s, 403, "{v}");
     }
-    let out = cli_as(&srv, &common::key_for(&srv.db, "bot:cos"), None, &["token", "pair"]);
+    let out = cli_as(
+        &srv,
+        &common::key_for(&srv.db, "bot:cos"),
+        None,
+        &["token", "pair"],
+    );
     assert!(!out.status.success(), "{out:?}");
     // Failed redeems are limited server-wide: 3 so far, 7 more, and then
     // even a valid code waits.

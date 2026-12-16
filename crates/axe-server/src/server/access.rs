@@ -1599,7 +1599,9 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
             // Run tokens are the node's, one per live run, and one-time
             // codes are not keys: listed only by kind.
             if kind.is_none() {
-                list.retain(|t| ![iam::RUN, iam::LOGIN_LINK, iam::PAIRING].contains(&t.kind.as_str()));
+                list.retain(|t| {
+                    ![iam::RUN, iam::LOGIN_LINK, iam::PAIRING].contains(&t.kind.as_str())
+                });
             }
             // The caller's own credential, so a page can mark "this session".
             let current = match &req.auth(st).cred {
@@ -1672,8 +1674,9 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
                 Cred::Open => true,
                 Cred::Token { t, .. } => t.principal == iam::OWNER,
                 Cred::Ops => false,
-                Cred::None => super::session_token(st, req)
-                    .is_none_or(|t| t.principal == iam::OWNER),
+                Cred::None => {
+                    super::session_token(st, req).is_none_or(|t| t.principal == iam::OWNER)
+                }
             };
             if !owner {
                 return Err(HttpError(403, "only the owner mints a pairing code".into()).into());
@@ -1727,7 +1730,15 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
                         token_id: None,
                         actor: "pairing".into(),
                     };
-                    iam::record(&st.conn(), &by, "pair_refuse", "token:*", &json!({}), None, now)?;
+                    iam::record(
+                        &st.conn(),
+                        &by,
+                        "pair_refuse",
+                        "token:*",
+                        &json!({}),
+                        None,
+                        now,
+                    )?;
                     Err(HttpError(400, "invalid pairing code".into()).into())
                 }
             }
