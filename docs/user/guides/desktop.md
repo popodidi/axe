@@ -90,6 +90,11 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Chatting** opens the chat. With bots but no chat, it opens the chat (one
   bot) or shows a bot picker. Each step reads the server, so quitting midway
   resumes where it stopped.
+- The ref chips under a message (`task:42 ↗`, `doc:… ↗`, `blob:… ↗`) open
+  in your browser: a task, doc or bot opens its portal page; a blob opens
+  a link the server signs for it (valid one hour, the same
+  signature as `axe blob add --link`), so no portal sign-in is needed. A `chat:` chip
+  switches to that chat in Desktop (`desktop/src/main/ipc.ts`).
 - Clicking **Open Portal in Browser ↗** from the menu bar (or **Open Portal ↗**
   in **Settings** → **App & Client**) opens the portal in your browser, the
   other route to [What to set up next](progressive-setup.md).
