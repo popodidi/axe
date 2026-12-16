@@ -4,7 +4,7 @@ User-facing changes per release, newest first. Each `## vX.Y.Z` section is
 written in the release's version-bump pull request and opens that release's
 GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
-## Unreleased
+## v0.12.0
 
 Upgrading from v0.11.0 needs new keys and a backup first: follow
 [Upgrade to v0.12](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.12.md)
@@ -24,12 +24,16 @@ step by step.
   - `axe tunnel add PORT --public` opens a tunnel that needs no sign-in. (#445)
   - A node joins with a 10-minute code: `axe node join <server> <code>` on the new host makes the node's own Ed25519 key there (it never leaves the host), so no key is copied; a taken name gets `-2`. The server refuses and tells you about a clone or restored backup of a node (an older reconnect epoch), a node's key used from another machine, and a second connection while the node's live one answers (it no longer replaces it). Every node is watched on its own: alerts and `axe_node_state{node=…}` name the node, and a paused node (or one with no healthy runtime) wakes only its own bots. `axe node logs ID` shows a node's own log; `?node=` picks a node's metrics and tunnel charts, and nodes keep their build, protocol, OS and architecture across server restarts.
   - Multi-node from the CLI: `axe node code` prints the `axe node join` line for a new host; `axe node migrate OLD NEW --why …` moves every bot of a node after checking each one's runtimes on the new node (`--dry-run`, `--stop`); `axe node set ID --label gpu --label lan=office` labels a node; `axe node drain ID --wait` waits for its runs to finish; `axe node logs ID -n 50`. `axe bot list`, `axe service list|show` and `axe tunnel list` show each one's node and take `--node ID`; `axe runtimes list` shows every node's runtimes, grouped; `axe form ask --git HOST --node ID` picks the node a git credential lands on (refused unnamed while several are connected); a bot's Telegram `/runtimes` shows and manages its own node's runtimes. `axe setup` and `axe init` point to `axe mono` on one machine and `axe node join` for more.
-- **Axe Desktop runs a local node on a remote server without a key to copy.** Turning on **Also run a local node on this Mac** for a remote profile enrolls the Mac with its own Ed25519 key (kept with the other keys in the Keychain); a taken host name gets `-2`. Turning it off drains it and keeps it enrolled unless you also remove it on the server. An `axe-desktop://connect?server=…&code=…` link opens **Connect to …?** and enrolls the Mac with the link's join code. A local profile's chat says when no runtime is signed in, with a link to Runtimes. A node inside the app never replaces its own binary: when the server needs a newer protocol, Desktop shows **Update Axe Desktop required (426)**.
+- **Axe Desktop, a new macOS app (arm64) beside Axe Core.** Download the `.dmg` from the release.
+  - It keeps profiles for your local axe and remote servers (keys in the Keychain), chats with your bots in a HUD with threads, and lives in the menu bar; its local server and node run under launchd. (#500, #501, #504)
+  - First run walks you through picking a profile, signing in a runtime and creating your first bot; with bots but no chat, it opens one. (#510, #512, #517)
+  - It bundles `axe` and links it into your PATH; that copy updates with the app, which checks GitHub Releases for new builds and offers them. (#503, #505, #509)
+  - It runs a local node for a remote server without a key to copy. Turning on **Also run a local node on this Mac** for a remote profile enrolls the Mac with its own Ed25519 key (kept with the other keys in the Keychain); a taken host name gets `-2`. Turning it off drains it and keeps it enrolled unless you also remove it on the server. An `axe-desktop://connect?server=…&code=…` link opens **Connect to …?** and enrolls the Mac with the link's join code. A local profile's chat says when no runtime is signed in, with a link to Runtimes. A node inside the app never replaces its own binary: when the server needs a newer protocol, Desktop shows **Update Axe Desktop required (426)**. (#520)
 - **Bots talk in chat.** A bot asks another with `axe chat send <bot> '…'` in their own chat, with loop guards and rate limits; bots no longer wake each other. The loop guard's hop count follows what woke each bot run, so an exchange stops after 4 hops but the next ask in the same chat gets through. `axe chat list` and `axe chat log` show every chat, live over a WebSocket; your Telegram chats are unchanged. The `[experimental] axe_chat` flag is gone: chat is always on. A chat has two members: two bots' chat no longer includes you (you read it, and cannot post in it), group chats are disabled, and a message can open one thread (`POST /api/chats/<id>/messages/<msg>/thread`) that is its own bot session. One WebSocket (`GET /api/chat/ws`, protocol 2) streams every chat you see; `GET /api/version` lists the server's `capabilities`. Chat buttons can be pressed over the API, and WebM voice notes are transcribed. (#428, #429, #431, #433, #457, #460, #458)
 
-### Changes
+### Changes and fixes
 
-- **More changes.**
+- **More changes and fixes.**
   - The `axe` binary (server, node and CLI) is now called **Axe Core**, beside **Axe Desktop**. Both share one release cycle: each GitHub release, `Axe vX.Y.Z` and the rolling `main` build `Axe edge`, holds both, one notes section each. Desktop's edge builds move from separate `desktop-v…` prereleases into `edge`; an Edge-channel Desktop installed before this finds no newer build: install the `.dmg` from `edge` once. The command, crates, `v*` tags, Axe Core asset names and install URLs are unchanged.
   - Faster, lighter server: it runs on tokio, browsers keep their connections, reads never wait on writes, and slow downloads no longer tie up a thread. New `[server] max_connections` and `workers` settings; `[server] db_cache_mib` sizes the database caches, now 48 MiB in all instead of 192 MiB. The portal's task list reads about a tenth of the bytes (no task details) and then only the tasks that changed. (#419, #420, #422, #424, #426, #430, #432, #485, #487)
   - The sealed form page is served by your own axe on HTTPS (`[forms] page`). (#418)
@@ -40,6 +44,14 @@ step by step.
   - The portal's confirms, New bot, new API keys and the run page open as dialogs (Esc closes only the topmost layer); outcomes and copies show as notifications; long owners and labels show tooltips; chart bars and routine schedules open popovers with their figures and next runs. (#471)
   - `axe upgrade` can follow `main`: `[upgrade] channel = "edge"` in the config file (or `axe upgrade --channel edge` for one run) installs the rolling `edge` prerelease for your platform, checked against its sha256, and the daily hint announces a newer `main`. The `edge` prerelease now has a macOS arm64 binary too, like releases. `axe upgrade --channel stable` goes back to the latest release.
   - The portal's Services, Tunnels and Goals panes copy a link, name, command or address from their menu; goal budgets, a public tunnel and a stale node explain themselves in tooltips; a crash-looping service says so first. Failed loads and saves say what went wrong and what to do ("Could not reach the server. Check the connection, then try again.") instead of raw errors, keeping the server's message and status code. (#490)
+  - The portal's side panels slide in like the task pane, the task panel has one type scale, Settings sections sit in Panels, every control that waits on the server shows it is busy, and the doc rail's focus rings and width are fixed. (#452, #498, #513, #515, #482)
+  - `axe backup` works on a busy server and reports errors. (#417)
+  - Telegram `/cost` has Done on every screen; a model used only inside runs (Claude Code's Haiku sub-calls) shows its amount marked `sub-calls` instead of `?`. (#450, #464)
+  - `axe tg send` and `axe tg set` turn a literal `\n` in their text argument into a line break. (#464)
+  - While the node drains for a restart or upgrade, the Telegram status line says "Queued: node restarting…". (#464)
+  - Chart colors are back to the soft teal theme. (#437)
+  - A task artifact that links a store doc (`/d/<path>`, `/doc?path=`, `doc:<path>`) previews the doc instead of saying it is not in the store. (#492)
+  - The portal's search boxes keep up with fast typing: no more dropped keys, the list filters and the server search run once typing pauses (or on Enter), and a search no longer adds a Back step per key. (#511)
 
 ### Breaking & upgrade notes
 
@@ -54,17 +66,6 @@ step by step.
   - Metrics: `axe_thread_cpu_seconds_total{thread="axe-bridge"}` is now `thread="axe-wait"`. `axe_node_state` has a `node` label, one series set per active node.
   - `axe node drain` is a soft drain the node now follows: no new task, scheduled service runs held, bots keep answering (each is told), long-running services and tunnels stay up; `--stop-services` stops them too until `axe node undrain`. A drained node's bots now take wakes (before: none).
   - Every bot lives on one node and uses only that node's runtimes. `axe bot add` puts a bot on the only node; with several it needs `--node ID` (the portal's New bot asks for the node), and `--node default` is refused. A primary, backup or bot-owned rule naming a runtime the bot's node lacks is refused with the node and what it has, also when moving a bot (`axe bot set --node`). With several nodes connected, `axe runtimes add|login|install|retry|rm` and `axe admission hold|release` need `--node` (before: the first enrolled node); `axe runtimes add --bot B` goes to B's node. `axe rule explain` prints the node and the entries it cannot serve. The upgrade binds bots on no node to the only node; with several it stops and names them ([Bots on no node](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.12.md#bots-on-no-node)).
-
-### Fixes
-
-- **Smaller fixes.**
-  - `axe backup` works on a busy server and reports errors. (#417)
-  - Telegram `/cost` has Done on every screen; a model used only inside runs (Claude Code's Haiku sub-calls) shows its amount marked `sub-calls` instead of `?`. (#450, #464)
-  - `axe tg send` and `axe tg set` turn a literal `\n` in their text argument into a line break. (#464)
-  - While the node drains for a restart or upgrade, the Telegram status line says "Queued: node restarting…". (#464)
-  - Chart colors are back to the soft teal theme. (#437)
-  - A task artifact that links a store doc (`/d/<path>`, `/doc?path=`, `doc:<path>`) previews the doc instead of saying it is not in the store. (#492)
-  - The portal's search boxes keep up with fast typing: no more dropped keys, the list filters and the server search run once typing pauses (or on Enter), and a search no longer adds a Back step per key. (#511)
 
 ## v0.11.0
 
