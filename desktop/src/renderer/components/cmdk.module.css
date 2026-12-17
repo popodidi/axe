@@ -1,3 +1,6 @@
+/* The scrim covers the workspace and the companion; the palette centers on
+   the workspace (the shell's --ws-left/--ws-right, never inside a docked
+   companion), 16% down from its top, whatever form the companion is in. */
 .scrim {
   position: fixed;
   inset: 0;
@@ -5,20 +8,33 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: var(--cmdk-top);
+  padding: calc(var(--titlebar-height) + var(--cmdk-top)) var(--ws-right, var(--frame)) 0 var(--ws-left, var(--frame));
   background: var(--scrim);
   pointer-events: auto;
+  animation: scrim-in var(--duration-disclosure) var(--ease-standard);
 }
 /* As tall as its content (useFitHeight sets --cmdk-height), easing to a new
    height when the list grows or shrinks; never a fixed tall box. */
 .modal {
-  width: min(var(--cmdk-width), calc(100vw - 2 * var(--hud-edge)));
+  width: min(var(--cmdk-width), calc(100% - 2 * var(--hud-edge)));
   height: var(--cmdk-height, auto);
   border: var(--border-subtle);
   border-radius: var(--cmdk-radius);
   background: var(--surface-overlay);
   box-shadow: var(--shadow-hud);
   overflow: hidden;
+  animation: palette-in var(--duration-disclosure) var(--ease-standard);
+}
+@keyframes scrim-in {
+  from {
+    background: transparent;
+  }
+}
+@keyframes palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-1));
+  }
 }
 .modal[data-fit] {
   transition: height var(--transition-disclosure);

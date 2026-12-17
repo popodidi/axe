@@ -13,6 +13,8 @@ test("⌘K with 240+ chats: one line per row, newest first, the next page on scr
   await page.keyboard.press(`${mod}+K`);
   const options = page.getByRole("option");
   await expect(options).toHaveCount(50);
+  // The palette rises in: measure once it has settled.
+  await page.getByTestId("cmdk").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
   // The seeded writable chats were active last; then the many, newest
   // first; read-only bot-to-bot chats rank after every writable one.
   await expect(options.first()).toContainText("cos");
