@@ -5418,7 +5418,7 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
         .unwrap()
         .2
         .starts_with("Remove Codex 1?"));
-    // Routing: read only, one way back.
+    // Routing: current-bot recovery entry plus Back and Done.
     rig.stub.push(press(104, list_tg, "rtroute"));
     rig.stub.wait_confirmed(104);
     let routing = edit_of(&rig, list_tg, 3);
@@ -5433,7 +5433,10 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
     );
     assert_eq!(
         keyboard_of(&routing),
-        kb(&[&[("← Runtimes", "runtimes"), ("Done", "rtdone")]])
+        kb(&[
+            &[("Change cos…", "rtbot")],
+            &[("← Runtimes", "runtimes"), ("Done", "rtdone")]
+        ])
     );
     assert_eq!(rig.sent_to(OWNER).len(), 3, "screens edit, never add");
     assert!(rig.message_wakes().is_empty(), "the press wakes no bot");
