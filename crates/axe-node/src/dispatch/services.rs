@@ -187,13 +187,25 @@ impl Proc {
     /// First sight of `svc` at `now` (wall `epoch`): a long-running service
     /// starts at once, a scheduled one waits for its next run time, or runs
     /// once at once to catch up ([`catch_up`]). A scheduled service keeps
-    /// its last run as the server stored it.
+    /// its last run as the server stored it. A long-running service the
+    /// server stored as `exited` (it ended and its policy did not restart
+    /// it) stays exited, unless its policy is `always`: a node restart or
+    /// upgrade never runs a finished service again by itself.
     fn new(svc: Service, now: Instant, epoch: i64) -> Self {
         let want = svc.enabled;
         let mut status = Status {
             state: if want { "starting" } else { "stopped" }.into(),
             ..Status::default()
         };
+        let finished = want
+            && svc.spec.schedule.is_none()
+            && svc.status.state == "exited"
+            && svc.spec.restart != "always";
+        if finished {
+            status.state = "exited".into();
+            status.started_at = svc.status.started_at.clone();
+            status.last_exit = svc.status.last_exit.clone();
+        }
         if svc.spec.schedule.is_some() {
             status.started_at = svc.status.started_at.clone();
             status.finished_at = svc.status.finished_at.clone();
@@ -214,7 +226,7 @@ impl Proc {
             timed_out: false,
             svc,
         };
-        if want {
+        if want && !finished {
             p.arm(now, epoch);
             if catch_up(&p.svc, epoch) {
                 p.next_run = Some(epoch);
@@ -263,6 +275,13 @@ impl Proc {
 
     fn alive(&self) -> bool {
         self.child.is_some()
+    }
+
+    /// A long-running service that ended and was not restarted by its
+    /// policy (`exited`): a node-wide stop leaves it so, and the next node
+    /// start does not run it again ([`Proc::new`]).
+    fn finished(&self) -> bool {
+        !self.alive() && !self.scheduled() && self.status.state == "exited"
     }
 
     fn signal(&self, sig: i32) {
@@ -742,20 +761,30 @@ impl Supervisor {
     /// Sends SIGTERM to every long-running service (none restarts after
     /// it until the declarations start it again); scheduled services keep
     /// their schedule (a drain holds their runs, `hold_runs`).
+    /// A finished service ([`Proc::finished`]) is left as it is, so the
+    /// drain lifted does not run it again.
     pub fn terminate_long_running(&mut self, now: Instant) {
-        for p in self.procs.values_mut().filter(|p| !p.scheduled()) {
+        for p in self
+            .procs
+            .values_mut()
+            .filter(|p| !p.scheduled() && !p.finished())
+        {
             p.want = false;
             p.pending = None;
             p.terminate(now);
         }
     }
 
-    /// Sends SIGTERM to every service (none restarts after it).
+    /// Sends SIGTERM to every service (none restarts after it). A finished
+    /// service keeps its state `exited` ([`Proc::finished`]), which the node
+    /// reports as it stops.
     pub fn terminate_all(&mut self, now: Instant) {
         for p in self.procs.values_mut() {
             p.want = false;
             p.pending = None;
-            p.terminate(now);
+            if !p.finished() {
+                p.terminate(now);
+            }
         }
     }
 
@@ -1292,6 +1321,71 @@ mod tests {
         r.sup.apply(&[svc("s", "exit 0", "always")], r.at(0.0));
         r.until(0.0, |s| s.state == "backoff");
         r.until(1.0, |s| s.restarts == 1);
+    }
+
+    /// A node restart (a new supervisor fed the status the server stored)
+    /// and a lifted drain leave a long-running service that exited, and
+    /// that its policy did not restart, exited; `always` runs it again.
+    #[test]
+    fn a_node_restart_or_lifted_drain_does_not_rerun_an_exited_service() {
+        for (restart, code, rerun) in [
+            ("never", 0, false),
+            ("never", 2, false),
+            ("on-failure", 0, false),
+            ("always", 0, true),
+        ] {
+            let mut r = Rig::new(cfg());
+            let runs = r.dir.path().join("runs.txt");
+            let cmd = format!("echo run >> {}; exit {code}", runs.display());
+            let count = || {
+                std::fs::read_to_string(&runs)
+                    .unwrap_or_default()
+                    .lines()
+                    .count()
+            };
+            let decl = svc("s", &cmd, restart);
+            r.sup.apply(std::slice::from_ref(&decl), r.at(0.0));
+            r.until(0.0, |s| s.started_at.is_some() && s.pid.is_none());
+            let settled = if rerun { "backoff" } else { "exited" };
+            assert_eq!(r.state("s").state, settled, "{restart} exit {code}");
+            // Ticks `sup` at `at` for half a second.
+            let settle = |sup: &mut Supervisor, at: Instant| {
+                let deadline = Instant::now() + Duration::from_millis(500);
+                while Instant::now() < deadline {
+                    sup.tick(at);
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            };
+            // A drain stops the long-running services, then lifts.
+            r.sup.terminate_long_running(r.at(0.5));
+            r.sup.apply(std::slice::from_ref(&decl), r.at(0.5));
+            let at = r.at(0.5);
+            settle(&mut r.sup, at);
+            let ran = if rerun { 2 } else { 1 };
+            assert_eq!(count(), ran, "{restart} exit {code}: lifted drain");
+            // The node stops: the status it reports is what the server keeps.
+            r.sup.stop_all();
+            let stored = r.state("s");
+            let want = if rerun { "stopped" } else { "exited" };
+            assert_eq!(stored.state, want, "{restart} exit {code}");
+            assert!(stored.last_exit.is_some());
+            // The next node start sees that status.
+            let mut next = Rig::new(cfg());
+            let mut decl = decl.clone();
+            decl.status = stored.clone();
+            next.sup.apply(&[decl], next.at(0.0));
+            let at = next.at(0.0);
+            settle(&mut next.sup, at);
+            let after = next.state("s");
+            if rerun {
+                assert_eq!(count(), 3, "always: runs again");
+            } else {
+                assert_eq!(count(), 1, "{restart} exit {code}: not run again");
+                assert_eq!(after.state, "exited");
+                assert_eq!(after.last_exit, stored.last_exit);
+                assert_eq!(after.started_at, stored.started_at);
+            }
+        }
     }
 
     #[test]

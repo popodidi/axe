@@ -69,6 +69,16 @@ another bot's service also had: the oldest keeps the name, each other becomes
 `<bot>-<name>` (or `<name>-<id>` when that is taken), recorded in its bot's
 events. Its subscriptions stay.
 
+## Restart policy
+
+`--restart` says what happens when a long-running service's process exits
+by itself: `always` starts it again, `on-failure` only after a non-zero
+exit or a signal, `never` not at all. A service the policy does not start
+again is `exited`, with its last exit (`exit 0`). It stays exited across a
+node restart, upgrade or drain: the node starts every other enabled service
+again, but not an exited one. To run an exited service again, `axe service
+stop NAME`, then `axe service start NAME`.
+
 ## A service with a tunnel
 
 `--tunnel PORT` gives a long-running service (a dashboard, a dev server) a
