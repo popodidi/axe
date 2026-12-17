@@ -210,3 +210,17 @@ describe("ClientBridge.pageChats", () => {
     expect(seen[0].path).toBe("/api/chats?limit=50");
   });
 });
+
+describe("ClientBridge.sendMessage", () => {
+  it("names the quoted message as reply_to, and sends none without a reply", async () => {
+    const { b, seen } = recorder(() => Response.json({ id: 9 }, { status: 201 }));
+    await b.sendMessage({ chatId: 3, text: "yes", attachments: [], idempotencyKey: "k1", replyTo: 7 });
+    await b.sendMessage({ chatId: 3, text: "plain", attachments: [], idempotencyKey: "k2" });
+    expect(seen.map((s) => [s.method, s.path])).toEqual([
+      ["POST", "/api/chats/3/messages"],
+      ["POST", "/api/chats/3/messages"],
+    ]);
+    expect(seen[0].body).toMatchObject({ text: "yes", reply_to: 7, idempotency_key: "k1" });
+    expect(seen[1].body).not.toHaveProperty("reply_to");
+  });
+});

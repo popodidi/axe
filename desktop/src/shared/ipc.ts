@@ -72,7 +72,8 @@ export type AxeApi = {
   /** `GET /api/forms/<form>`: its state, or `null` once the server forgot it. */
   getForm(form: string): Promise<Result<FormState>>;
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }): Promise<Result<ChatMessage[]>>;
-  sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string }): Promise<Result<ChatMessage>>;
+  /** `replyTo`: a message of the same chat this one quotes (`reply_to`). */
+  sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }): Promise<Result<ChatMessage>>;
   editMessage(chatId: number, msgId: number, body: MessageEditBody): Promise<Result<ChatMessage>>;
   openThread(chatId: number, msgId: number): Promise<Result<Chat>>;
   pressButton(chatId: number, msgId: number, data: string, idempotencyKey: string): Promise<Result<ChatMessage>>;
@@ -320,7 +321,8 @@ export const validate = {
     const body = text(r.text, "text", TEXT_CAP);
     const attachments = atts.map(attachment);
     if (!body.trim() && attachments.length === 0) throw new InvalidPayload("text must not be empty");
-    return [{ chatId: id(r.chatId, "chatId"), text: body, attachments, idempotencyKey: key(r.idempotencyKey) }] as const;
+    const replyTo = optId(r.replyTo, "replyTo");
+    return [{ chatId: id(r.chatId, "chatId"), text: body, attachments, idempotencyKey: key(r.idempotencyKey), ...(replyTo ? { replyTo } : {}) }] as const;
   },
   editMessage(chatId: unknown, msgId: unknown, body: unknown) {
     const b = record(body, "edit");
