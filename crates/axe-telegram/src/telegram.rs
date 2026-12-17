@@ -126,7 +126,7 @@ const UPDATE_ATTEMPTS: u32 = 3;
 /// characters. `/web` is listed only when the control plane is on
 /// (`[server] domain` set; [`WEB_COMMAND`]). Typed by habit but not in the menu:
 /// [`HIDDEN_COMMANDS`].
-pub const OWNER_COMMANDS: [(&str, &str); 10] = [
+pub const OWNER_COMMANDS: [(&str, &str); 11] = [
     (
         "status",
         "This bot: state, live run, wakes, services, schedules",
@@ -144,6 +144,7 @@ pub const OWNER_COMMANDS: [(&str, &str); 10] = [
     ("routines", "Routines this bot owns, next fire"),
     ("cancel", "Abort the current run; your messages are kept"),
     ("runtimes", "Runtimes, their logins, and routing"),
+    ("stt", "Each node's speech-to-text model"),
     (
         "board",
         "This chat's board pin: /board pin on|off, /board repost off|CRON",
@@ -3226,7 +3227,7 @@ impl Gateway {
     }
 
     /// `/status`, `/node`, `/cost`, `/goals`, `/services`, `/routines`,
-    /// `/cancel`, `/runtimes`, `/board`, `/web` (and the hidden `/stop`,
+    /// `/stt`, `/cancel`, `/runtimes`, `/board`, `/web` (and the hidden `/stop`,
     /// `/pause`, `/resume`): handled here, never waking the bot, so they
     /// work with no agent runtime logged in. The reply is recorded.
     #[allow(clippy::too_many_arguments)]

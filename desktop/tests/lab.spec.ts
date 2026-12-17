@@ -294,6 +294,111 @@ test("title bar: First-Run drags by the top strip too, the card does not", async
 });
 
 /**
+ * The top band as Electron drags it (task 3820): every `drag`/`no-drag` box
+ * in document order, a drag box adds, a later no-drag box cuts (a real
+ * macOS drag on the same lab screens agreed point for point). Sampled every
+ * 8 px at three heights in the strip. Returns the share that drags and
+ * what cuts out a point without being (or holding there) a control (a
+ * button, link, field or menu): a scrim, a banner's text, a card.
+ */
+const band = (page: Page) =>
+  page.evaluate(() => {
+    const bar = document.querySelector('[data-testid="title-bar"]')!.getBoundingClientRect();
+    const boxes = [...document.querySelectorAll("*")].flatMap((el) => {
+      const reg = getComputedStyle(el).getPropertyValue("-webkit-app-region");
+      const r = el.getBoundingClientRect();
+      return (reg === "drag" || reg === "no-drag") && r.width > 0 && r.height > 0 ? [{ el, r, drag: reg === "drag" }] : [];
+    });
+    const control = 'button, a, input, select, textarea, [role="button"], [role="menu"], [role="menuitem"], [role="listbox"]';
+    const inside = (r: DOMRect, x: number, y: number) => x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+    let total = 0;
+    let drags = 0;
+    const blocked = new Set<string>();
+    for (const y of [bar.top + 8, bar.top + bar.height / 2, bar.bottom - 8])
+      for (let x = 4; x < innerWidth; x += 8) {
+        total++;
+        let drag = false;
+        let cut: Element | null = null;
+        for (const b of boxes)
+          if (inside(b.r, x, y)) [drag, cut] = [b.drag, b.drag ? null : b.el];
+        if (drag) drags++;
+        else if (!(cut && [cut.closest(control), ...cut.querySelectorAll(control)].some((c) => c && inside(c.getBoundingClientRect(), x, y))))
+          blocked.add(cut ? `${cut.tagName.toLowerCase()}${cut.getAttribute("data-testid") ? `[${cut.getAttribute("data-testid")}]` : `.${cut.className}`}` : "not in a drag box");
+      }
+    return { bar: { y: bar.top, height: bar.height, width: bar.width }, share: drags / total, blocked: [...blocked] };
+  });
+
+/** Every animation and transition in the page has finished. */
+const settled = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))));
+const companion = async (page: Page, keys: string[], form: string) => {
+  await page.getByLabel("Message", { exact: true }).waitFor();
+  await settled(page);
+  for (const k of keys) await page.keyboard.press(k);
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", form);
+  await settled(page);
+};
+const SCREENS: [string, (page: Page) => Promise<void>][] = [
+  ["chat, card", (page) => companion(page, [], "card")],
+  ["chat, pill", (page) => companion(page, ["Escape"], "pill")],
+  ["chat, focus", (page) => companion(page, [`${mod}+Shift+F`], "focus")],
+  ["chat, docked", (page) => companion(page, [`${mod}+B`], "side")],
+  [
+    "⌘K open",
+    async (page) => {
+      await companion(page, [`${mod}+k`], "card");
+      await page.getByTestId("cmdk-panel").waitFor();
+      await settled(page);
+    },
+  ],
+  [
+    "Settings",
+    async (page) => {
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("dialog", { name: "Settings" }).waitFor();
+      await settled(page);
+    },
+  ],
+  [
+    "update banner",
+    async (page) => {
+      await page.getByTestId("hud-card").waitFor();
+      await page.evaluate(() =>
+        (window as unknown as { lab: { api: { setUpdates(p: object): void } } }).lab.api.setUpdates({
+          phase: "available",
+          release: { version: "0.13.0-edge.170.95404e5", channel: "edge", page: "https://example.invalid", schema: null },
+        }),
+      );
+      await page.getByTestId("update-banner").waitFor();
+    },
+  ],
+  [
+    "onboarding",
+    async (page) => {
+      await page.evaluate(() => (window as unknown as { lab: { api: { noProfiles(): void } } }).lab.api.noProfiles());
+      await page.getByTestId("profile-setup").waitFor();
+    },
+  ],
+];
+
+for (const [w, h] of [
+  [1440, 900],
+  [630, 1100],
+  [560, 480],
+])
+  test(`title bar: the top band drags the window on every screen, only controls cut it (${w}x${h})`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    const found: Record<string, { blocked: string[]; mostlyDrags: boolean }> = {};
+    for (const [name, open] of SCREENS) {
+      await page.goto("/");
+      await open(page);
+      const b = await band(page);
+      expect(b.bar, name).toEqual({ y: 0, height: 40, width: w });
+      found[name] = { blocked: b.blocked, mostlyDrags: b.share > 0.6 };
+    }
+    expect(found).toEqual(Object.fromEntries(SCREENS.map(([name]) => [name, { blocked: [], mostlyDrags: true }])));
+  });
+
+/**
  * The multi-node contract's Desktop screens (signed-off Quiet mockup, store
  * doc harvis/docs/decisions/axe-multi-node-ux.md §5), Dark and Light: the
  * local profile's "No runtime connected on this Mac" banner inside the HUD

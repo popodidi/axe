@@ -200,7 +200,12 @@ export class MockApi implements AxeApi {
   }
 
   /** A message from `sender`, delivered as a live event. */
-  say(chat: number, sender: string, text: string, opts: { buttons?: [string, string][]; refs?: string[]; attachments?: Attachment[]; kind?: string; flags?: Record<string, unknown> } = {}) {
+  say(
+    chat: number,
+    sender: string,
+    text: string,
+    opts: { buttons?: [string, string][]; refs?: string[]; attachments?: Attachment[]; kind?: string; flags?: Record<string, unknown>; replyTo?: number } = {},
+  ) {
     const m: ChatMessage = {
       id: ++this.next,
       chat_id: chat,
@@ -209,7 +214,7 @@ export class MockApi implements AxeApi {
       text,
       refs: opts.refs ?? [],
       attachments: opts.attachments ?? [],
-      reply_to: null,
+      reply_to: opts.replyTo ?? null,
       edit_of: null,
       cause: null,
       hops: 0,
@@ -476,7 +481,7 @@ export class MockApi implements AxeApi {
       return { ok: true as const, value: structuredClone(cut) };
     });
   }
-  sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string }) {
+  sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }) {
     return this.reply("sendMessage", [m], () => {
       const c = this.chats.find((x) => x.id === m.chatId);
       if (!c) return { ok: false as const, status: 404, error: "not found" };
@@ -484,7 +489,10 @@ export class MockApi implements AxeApi {
       const k = `${m.chatId}:${m.idempotencyKey}`;
       const prior = this.keys.get(k);
       if (prior !== undefined) return { ok: true as const, value: structuredClone(this.messages.get(m.chatId)!.find((x) => x.id === prior)!) };
-      const msg = this.say(m.chatId, this.state.principal, m.text, { attachments: m.attachments });
+      // The server: a reply quotes a message of the same chat (messaging.rs `post`).
+      if (m.replyTo !== undefined && !this.messages.get(m.chatId)!.some((x) => x.id === m.replyTo))
+        return { ok: false as const, status: 404, error: `message ${m.replyTo} of chat ${m.chatId} not found` };
+      const msg = this.say(m.chatId, this.state.principal, m.text, { attachments: m.attachments, replyTo: m.replyTo });
       this.keys.set(k, msg.id);
       return { ok: true as const, value: structuredClone(msg) };
     });
