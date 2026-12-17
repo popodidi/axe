@@ -681,8 +681,8 @@ function SignIn({
           </div>
           <Button
             onClick={() => {
-              void navigator.clipboard?.writeText(deviceCode).then(
-                () => setCopied(true),
+              void api.copyText(deviceCode).then(
+                (r) => r.ok && setCopied(true),
                 () => {},
               );
             }}

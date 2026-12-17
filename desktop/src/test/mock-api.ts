@@ -715,6 +715,11 @@ export class MockApi implements AxeApi {
   openExternal(url: string) {
     return this.reply("openExternal", [url], () => ({ ok: true as const, value: null }));
   }
+  /** What Copy put on the clipboard, last first. */
+  clipboard: string[] = [];
+  copyText(text: string) {
+    return this.reply("copyText", [text], () => (this.clipboard.unshift(text), { ok: true as const, value: null }));
+  }
   blobUrl(sha256: string) {
     return blobUrl(sha256);
   }

@@ -385,6 +385,7 @@ app.whenReady().then(async () => {
   registerIpc(ipcMain, {
     bridge,
     drafts,
+    copy: (t) => clipboard.writeText(t),
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
     updates,
     transcriber: new Transcriber({ axe, model: () => localStt!.voiceModel() }),

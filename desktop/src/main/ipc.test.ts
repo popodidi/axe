@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { CH } from "../shared/ipc";
+import { CH, MAX_COPY } from "../shared/ipc";
 import { DEFAULT_NOTIFICATIONS } from "../shared/profiles";
 import type { ClientBridge } from "./client/client-bridge";
 import { DraftStore } from "./drafts";
@@ -47,13 +47,14 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
     resolveRefs: vi.fn(async (refs: string[]) => ({ ok: true, value: refs.map((ref) => ({ ref, found: false })) })),
   } as unknown as ClientBridge;
   const opened: string[] = [];
+  const copied: string[] = [];
   const drafts = new DraftStore(join(mkdtempSync(join(tmpdir(), "axe-ipc-")), "drafts.json"));
   registerIpc(
     { handle: (c, fn) => void handlers.set(c, fn), on: (c, fn) => void listeners.set(c, fn) },
-    { bridge, drafts, profiles: { activator: { state: { activeId: "p1" } } } as unknown as ProfileDeps, app: { rendererFile }, openExternal: async (u) => void opened.push(u) },
+    { bridge, drafts, profiles: { activator: { state: { activeId: "p1" } } } as unknown as ProfileDeps, app: { rendererFile }, openExternal: async (u) => void opened.push(u), copy: (t) => void copied.push(t) },
   );
   const call = (ch: string, frame: unknown, ...args: unknown[]) => handlers.get(ch)!({ senderFrame: frame } as never, ...args);
-  return { call, listeners, bridge, opened, drafts };
+  return { call, listeners, bridge, opened, copied, drafts };
 }
 
 describe("IPC boundary", () => {
@@ -180,6 +181,15 @@ describe("IPC boundary", () => {
     for (const u of allowed) expect(await call(CH.openExternal, APP, u), u).toEqual({ ok: true, value: null });
     for (const u of refused) expect(await call(CH.openExternal, APP, u), u).toMatchObject({ ok: false });
     expect(opened).toEqual(allowed);
+  });
+
+  it("copies text to the system clipboard exactly, for the app's renderer only", async () => {
+    const { call, copied } = setup();
+    const block = 'echo "$HOME"\nfor f in $(ls); do echo $f; done';
+    expect(await call(CH.copyText, APP, block)).toEqual({ ok: true, value: null });
+    expect(await call(CH.copyText, { url: "https://evil.example/" }, "x")).toMatchObject({ ok: false, status: 403 });
+    for (const bad of [undefined, 42, ["x"], "x".repeat(MAX_COPY + 1)]) expect(await call(CH.copyText, APP, bad)).toMatchObject({ ok: false, status: 400 });
+    expect(copied).toEqual([block]);
   });
 
   it("maps typed refs to the active server's Portal; chat refs stay in the app", async () => {

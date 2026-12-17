@@ -74,6 +74,8 @@ export type IpcDeps = {
   localStt?: LocalStt;
   app: { rendererFile: string; devServer?: string };
   openExternal: (url: string) => Promise<void>;
+  /** The system clipboard (Electron's `clipboard.writeText`); absent: `copyText` answers 404. */
+  copy?: (text: string) => void;
   /** The owner's notifications on this Mac; absent: the calls answer 404. */
   notify?: NotifyIpc;
   /** Every reply as it leaves Main (the IPC trace, `AXE_DESKTOP_IPC_TRACE`). */
@@ -235,6 +237,15 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     }),
   );
   handle(CH.openExternal, guard((u: unknown) => open(...validate.url(u))));
+  handle(
+    CH.copyText,
+    guard((t: unknown): Result<null> => {
+      const [text] = validate.copyText(t);
+      if (!d.copy) return refused(404, "No clipboard in this build");
+      d.copy(text);
+      return { ok: true, value: null };
+    }),
+  );
 
   // ---- profiles ----------------------------------------------------------
 

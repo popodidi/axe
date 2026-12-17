@@ -107,6 +107,9 @@ export type AxeApi = {
   /** Opens a typed ref (`task:42`) in the Portal, or the Portal home. */
   openPortal(ref?: string): Promise<Result<null>>;
   openExternal(url: string): Promise<Result<null>>;
+  /** Puts `text` on the system clipboard through Main: the renderer's own
+   * `navigator.clipboard` is refused by Main's permission handler. */
+  copyText(text: string): Promise<Result<null>>;
   /** The renderer URL of a blob, served by Main with the token attached. */
   blobUrl(sha256: string): string;
 
@@ -228,6 +231,7 @@ export const CH = {
   removeNodeStt: "axe:remove-node-stt",
   openPortal: "axe:open-portal",
   openExternal: "axe:open-external",
+  copyText: "axe:copy-text",
   getProfiles: "axe:get-profiles",
   profiles: "axe:profiles",
   createProfile: "axe:create-profile",
@@ -279,6 +283,8 @@ const id = (v: unknown, what: string): number => {
   return v;
 };
 const optId = (v: unknown, what: string) => (v === undefined ? undefined : id(v, what));
+/** The most a Copy puts on the clipboard, in characters (a message is far smaller). */
+export const MAX_COPY = 1 << 20;
 const text = (v: unknown, what: string, max: number): string => {
   if (typeof v !== "string" || v.length > max) throw new InvalidPayload(`${what}: a string of at most ${max} characters`);
   return v;
@@ -514,6 +520,9 @@ export const validate = {
   },
   url(u: unknown) {
     return [text(u, "url", 2048)] as const;
+  },
+  copyText(t: unknown) {
+    return [text(t, "text", MAX_COPY)] as const;
   },
   connectPairing(o: unknown) {
     const r = record(o, "connectPairing");

@@ -56,6 +56,7 @@ const api: AxeApi = {
   removeNodeStt: (n, m) => ipcRenderer.invoke(CH.removeNodeStt, n, m),
   openPortal: (ref) => ipcRenderer.invoke(CH.openPortal, ref),
   openExternal: (url) => ipcRenderer.invoke(CH.openExternal, url),
+  copyText: (text) => ipcRenderer.invoke(CH.copyText, text),
   blobUrl,
   getProfiles: () => ipcRenderer.invoke(CH.getProfiles),
   onProfiles: (cb) => listen<ProfilesState>(CH.profiles, cb),
