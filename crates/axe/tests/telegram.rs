@@ -9619,7 +9619,7 @@ fn telegram_recovery_queued_message_resumes_once_and_sessions_reset() {
         )
         .unwrap();
 
-    let mut node = tg.srv().dispatcher(&[], &[]);
+    let _node = tg.srv().dispatcher(&[], &[]);
     wait_for("runtimes reported", 30, || {
         let out = tg.srv().ok(&["runtimes", "list"]);
         out.contains("claude-1 (claude-code): limited") && out.contains("codex-1 (codex): ok")
@@ -9759,20 +9759,13 @@ fn telegram_recovery_queued_message_resumes_once_and_sessions_reset() {
     assert_eq!(bak_agent, "codex-1");
     assert_eq!(bak_mode, "fresh");
 
-    // Primary claude-1 recovers -> next message runs on claude-1 in fresh mode; notes preserved.
-    drop(node);
-    std::fs::write(
-        dir.path().join("runtimes/claude-1/state.json"),
-        r#"{"state":"ok"}"#,
-    )
-    .unwrap();
-    node = tg.srv().dispatcher(&[], &[]);
+    // Primary claude-1 recovers (via real `runtimes retry`) -> next message runs on claude-1 in fresh mode; notes preserved.
+    tg.srv().ok(&["runtimes", "retry", "claude-1"]);
     wait_for("claude-1 recovered", 30, || {
         tg.srv()
             .ok(&["runtimes", "list"])
             .contains("claude-1 (claude-code): ok")
     });
-    let _ = &node;
     tg.stub
         .push(text_msg(465, 1465, OWNER, OWNER, "msg after recovery"));
     wait_for("recovery run finished", 30, || {
