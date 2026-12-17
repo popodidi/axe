@@ -9,8 +9,9 @@
  * under the text, 1-2 as compact cards, more as chips with "+N more"; a
  * click opens the Portal, a blob by a fresh signed link, `chat:N` switches
  * view) and the thread pill. A reply (`reply_to`, from Reply or a bot's
- * `axe chat send --reply-to`) shows a compact quote of the original above
- * its text (reply-quote.tsx); a click on it scrolls to the original.
+ * `axe chat send --reply-to`) shows a smaller, subdued quote bubble just
+ * above its main bubble (reply-quote.tsx); a click on it scrolls to the
+ * original.
  *
  * Every message sits in a solid bubble that leaves at least a small gap
  * (`--bubble-gap`) on its empty side and stops at a reading width
@@ -434,10 +435,12 @@ export const MessageView = memo(function MessageView({
         setTimeout(() => setCopied(false), 1500);
       })
       .catch(() => {});
+  const hasReply = m.reply_to != null && !f.deleted;
   return (
     <article
       className={styles.message}
       data-own={own || undefined}
+      data-reply={hasReply || undefined}
       data-entering={entering}
       data-follows={follows || undefined}
       data-flash={flash || undefined}
@@ -445,101 +448,101 @@ export const MessageView = memo(function MessageView({
       data-message-id={m.id}
       aria-label={`${who(m.sender, me)} ${time(m.at)}`}
     >
-      <header className={styles.meta}>
-        <span className={styles.sender}>{who(m.sender, me)}</span>
-        <time className={styles.time} dateTime={m.at}>
-          {time(m.at)}
-        </time>
-        {f.edited_at && !f.deleted && <span className={styles.edited}>edited</span>}
-        {f.hop_capped && <span className={styles.guard}>hop capped</span>}
-        {f.throttled && <span className={styles.guard}>{f.throttled.replace(/_/g, " ")}</span>}
-      </header>
-      {m.reply_to != null && !f.deleted && (
-        <ReplyQuote original={quoted} me={me} onShow={() => onShowQuoted?.(m.reply_to!)} />
-      )}
-      <div className={styles.body}>{body}</div>
-      {!f.deleted && refs.hasDock && refs.dock}
-      {!f.deleted && <Buttons chat={chat} m={m} readOnly={readOnly} decided={decided} />}
-      {!f.deleted && <Reactions chat={chat} m={m} me={me} readOnly={readOnly} />}
-      {!inThread && m.thread && m.thread.reply_count > 0 && (
-        <button type="button" className={styles.threadPill} onClick={(e) => onOpenThread(m, e.currentTarget)}>
-          ↳ {m.thread.reply_count} {m.thread.reply_count === 1 ? "reply" : "replies"}
-        </button>
-      )}
-      {error && (
-        <p role="alert" className={styles.error}>
-          {error}
-        </p>
-      )}
-      {!f.deleted && editing === null && (
-        <div className={styles.actions} role="toolbar" aria-label="Message actions">
-          {picker ? (
-            <>
-              {QUICK_REACTIONS.map((e) => (
-                <button
-                  key={e}
-                  type="button"
-                  className={styles.barButton}
-                  aria-label={`React ${e}`}
-                  onClick={() => {
-                    setPicker(false);
-                    void act(unwrap(api.editMessage(chat.id, m.id, { react: e })));
-                  }}
-                >
-                  {e}
+      {hasReply && <ReplyQuote original={quoted} me={me} onShow={() => onShowQuoted?.(m.reply_to!)} />}
+      <div className={styles.bubble} data-testid="message-bubble">
+        <header className={styles.meta}>
+          <span className={styles.sender}>{who(m.sender, me)}</span>
+          <time className={styles.time} dateTime={m.at}>
+            {time(m.at)}
+          </time>
+          {f.edited_at && !f.deleted && <span className={styles.edited}>edited</span>}
+          {f.hop_capped && <span className={styles.guard}>hop capped</span>}
+          {f.throttled && <span className={styles.guard}>{f.throttled.replace(/_/g, " ")}</span>}
+        </header>
+        <div className={styles.body}>{body}</div>
+        {!f.deleted && refs.hasDock && refs.dock}
+        {!f.deleted && <Buttons chat={chat} m={m} readOnly={readOnly} decided={decided} />}
+        {!f.deleted && <Reactions chat={chat} m={m} me={me} readOnly={readOnly} />}
+        {!inThread && m.thread && m.thread.reply_count > 0 && (
+          <button type="button" className={styles.threadPill} onClick={(e) => onOpenThread(m, e.currentTarget)}>
+            ↳ {m.thread.reply_count} {m.thread.reply_count === 1 ? "reply" : "replies"}
+          </button>
+        )}
+        {error && (
+          <p role="alert" className={styles.error}>
+            {error}
+          </p>
+        )}
+        {!f.deleted && editing === null && (
+          <div className={styles.actions} role="toolbar" aria-label="Message actions">
+            {picker ? (
+              <>
+                {QUICK_REACTIONS.map((e) => (
+                  <button
+                    key={e}
+                    type="button"
+                    className={styles.barButton}
+                    aria-label={`React ${e}`}
+                    onClick={() => {
+                      setPicker(false);
+                      void act(unwrap(api.editMessage(chat.id, m.id, { react: e })));
+                    }}
+                  >
+                    {e}
+                  </button>
+                ))}
+                <button type="button" className={styles.barButton} aria-label="Close reactions" onClick={() => setPicker(false)}>
+                  ×
                 </button>
-              ))}
-              <button type="button" className={styles.barButton} aria-label="Close reactions" onClick={() => setPicker(false)}>
-                ×
-              </button>
-            </>
-          ) : (
-            <>
-              {!readOnly && (
-                <BarButton label="React" onClick={() => setPicker(true)}>
-                  <Icon name="react" />
-                </BarButton>
-              )}
-              {onShowInChat && (
-                <BarButton label="Show in chat" onClick={onShowInChat}>
-                  <Icon name="show" />
-                </BarButton>
-              )}
-              {showReplyAction && (
-                <BarButton label="Reply" onClick={() => replyTo(chat.id, m)}>
-                  <Icon name="reply" />
-                </BarButton>
-              )}
-              {showThreadAction && (
-                <BarButton
-                  label="Reply in thread"
-                  tip={canThread ? "Reply in thread" : "This server does not support threads"}
-                  disabled={!canThread}
-                  onClick={(e) => onOpenThread(m, e.currentTarget)}
-                >
-                  <Icon name="thread" />
-                </BarButton>
-              )}
-              {m.text && (
-                <BarButton label={copied ? "Copied" : "Copy"} onClick={copy}>
-                  <Icon name={copied ? "check" : "copy"} />
-                </BarButton>
-              )}
-              {more.length > 0 && (
-                <ActionMenu
-                  label="More actions"
-                  items={more}
-                  trigger={
-                    <button type="button" className={styles.barButton}>
-                      <Icon name="more" />
-                    </button>
-                  }
-                />
-              )}
-            </>
-          )}
-        </div>
-      )}
+              </>
+            ) : (
+              <>
+                {!readOnly && (
+                  <BarButton label="React" onClick={() => setPicker(true)}>
+                    <Icon name="react" />
+                  </BarButton>
+                )}
+                {onShowInChat && (
+                  <BarButton label="Show in chat" onClick={onShowInChat}>
+                    <Icon name="show" />
+                  </BarButton>
+                )}
+                {showReplyAction && (
+                  <BarButton label="Reply" onClick={() => replyTo(chat.id, m)}>
+                    <Icon name="reply" />
+                  </BarButton>
+                )}
+                {showThreadAction && (
+                  <BarButton
+                    label="Reply in thread"
+                    tip={canThread ? "Reply in thread" : "This server does not support threads"}
+                    disabled={!canThread}
+                    onClick={(e) => onOpenThread(m, e.currentTarget)}
+                  >
+                    <Icon name="thread" />
+                  </BarButton>
+                )}
+                {m.text && (
+                  <BarButton label={copied ? "Copied" : "Copy"} onClick={copy}>
+                    <Icon name={copied ? "check" : "copy"} />
+                  </BarButton>
+                )}
+                {more.length > 0 && (
+                  <ActionMenu
+                    label="More actions"
+                    items={more}
+                    trigger={
+                      <button type="button" className={styles.barButton}>
+                        <Icon name="more" />
+                      </button>
+                    }
+                  />
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
       <AlertDialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}

@@ -64,6 +64,13 @@
   /* Message bubbles: solid, one step off the card in either theme. */
   --bubble-own: var(--surface-3);
   --bubble-bot: var(--surface-1);
+  /* Reply preview: a smaller, dimmer bubble sitting just above its message. */
+  --reply-bubble-bg: #1e1e1e;
+  --reply-bubble-hover: var(--surface-selected);
+  --reply-bubble-border: 1px solid #ffffff0f;
+  --reply-bubble-radius: var(--radius-sm);
+  --reply-bubble-gap: 3px;
+  --reply-bubble-max: 360px;
   /* A bubble leaves at least this much of the lane empty on its other side,
      and stops at a reading width. */
   --bubble-gap: 48px;
@@ -135,6 +142,9 @@
   --shadow-hud: 0 24px 64px #0000001f, 0 2px 12px #0000000f;
   --scrim: #00000038;
   --bubble-bot: var(--surface-2);
+  --reply-bubble-bg: var(--surface-nav);
+  --reply-bubble-hover: var(--surface-selected);
+  --reply-bubble-border: 1px solid #0000000d;
   --shadow-composer: 0 4px 16px #00000014, 0 1px 2px #0000000f;
   --dot-color: #000000;
   --dot-alpha: 0.075;
