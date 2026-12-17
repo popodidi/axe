@@ -238,6 +238,10 @@ enum Cmd {
         /// then refused
         #[arg(long, env = "AXE_EXPERIMENTAL_VOICE_FIX", hide = true)]
         experimental_voice_fix: bool,
+        /// Print the run hand-off level this build reads and exit: a node
+        /// self-upgrading to it hands its live task runs over only when set
+        #[arg(long, hide = true)]
+        handoff_level: bool,
     },
     /// One dry-run housekeeping sweep: prints each decision, deletes nothing
     ///
@@ -8296,6 +8300,14 @@ pub fn run() -> Result<()> {
     let cli = parse_cli();
     match &cli.cmd {
         Cmd::Skill { command } => return run_skill(command),
+        // A self-upgrading node asks the build it fetched (no side effects).
+        Cmd::Node {
+            handoff_level: true,
+            ..
+        } => {
+            println!("{}", crate::self_upgrade::HANDOFF_LEVEL);
+            return Ok(());
+        }
         Cmd::Upgrade {
             version,
             channel,
@@ -8395,12 +8407,24 @@ fn run_node(
         Some(c) => c,
         None => node_client()?,
     };
+    // Task runs the previous process handed over across its re-exec.
+    let handed: Vec<crate::self_upgrade::HandedRun> = handoff
+        .as_ref()
+        .map(|h| h.runs().to_vec())
+        .unwrap_or_default();
+    let handed_ids: Vec<i64> = handed.iter().map(|r| r.run_id).collect();
     // The node owns the runtime registry: a broken `[runtimes] dir`
     // stops it here, not the server or the CLI.
     let opened = crate::runtime::Registry::load(cfg)
         .context("runtimes")
         .and_then(|_| {
-            crate::node_link::Store::open_with(cfg, client, Arc::clone(&stop), reconcile_note)
+            crate::node_link::Store::open_adopting(
+                cfg,
+                client,
+                Arc::clone(&stop),
+                reconcile_note,
+                &handed_ids,
+            )
         });
     // After a self-upgrade, every step up to `register` is the new build's
     // start check: a failure puts the old binary back and re-execs it.
@@ -8426,6 +8450,7 @@ fn run_node(
     if let Some(h) = &handoff {
         dispatcher.handed(h);
     }
+    dispatcher.adopt(&handed)?;
     let keeper = crate::housekeeping::start(
         cfg,
         keeper_client,
@@ -8439,8 +8464,10 @@ fn run_node(
     // Drained for a self-upgrade: swap the binary in and become it.
     if result.is_ok() {
         if let Some(ready) = dispatcher.take_upgrade() {
-            drop(dispatcher);
-            return Err(ready.swap_and_exec());
+            let e = ready.swap_and_exec();
+            // No exec worked: the runs it handed over end as a drain abort.
+            dispatcher.handoff_failed();
+            return Err(e);
         }
     }
     result
@@ -8923,6 +8950,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             once,
             reconcile_note,
             experimental_voice_fix,
+            ..
         } => {
             // Read before any thread starts: it clears the variable.
             let handoff = crate::self_upgrade::Handoff::take_env();

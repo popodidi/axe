@@ -144,6 +144,20 @@ impl Store {
         stop: Arc<AtomicBool>,
         reconcile: Option<&str>,
     ) -> Result<Self> {
+        Self::open_adopting(cfg, client, stop, reconcile, &[])
+    }
+
+    /// `open_with` in a process that adopts task runs `adopt` across a
+    /// self-upgrade re-exec: the journal's open runs must be exactly those
+    /// (they are still running, as this process's children), and the server
+    /// is not asked whether it holds open runs (it holds those).
+    pub fn open_adopting(
+        cfg: &crate::config::Config,
+        client: Client,
+        stop: Arc<AtomicBool>,
+        reconcile: Option<&str>,
+        adopt: &[i64],
+    ) -> Result<Self> {
         use fs2::FileExt;
         let dir = cfg.log_dir().join(".dispatcher");
         std::fs::create_dir_all(&dir)?;
@@ -210,12 +224,21 @@ impl Store {
             }
             journal.generation.clear();
         }
+        let mut open_runs: Vec<i64> = journal
+            .logs
+            .iter()
+            .filter(|(_, l)| !l.finished)
+            .map(|(id, _)| *id)
+            .collect();
+        let mut handed = adopt.to_vec();
+        open_runs.sort_unstable();
+        handed.sort_unstable();
+        if !adopt.is_empty() && reconcile.is_none() && open_runs != handed {
+            bail!("the journal's open runs {open_runs:?} are not the handed-over runs {handed:?}");
+        }
         if journal.pending.is_some()
-            || journal
-                .logs
-                .values()
-                .chain(journal.bot_logs.values())
-                .any(|l| !l.finished)
+            || journal.bot_logs.values().any(|l| !l.finished)
+            || (adopt.is_empty() && !open_runs.is_empty())
         {
             let server = client
                 .clone()
@@ -223,8 +246,10 @@ impl Store {
                 .get::<axe_core::version::Version>("/api/version", &[]);
             bail!("{}", unresolved_journal(&path, server.as_ref().ok()));
         }
-        let check: Value =
-            client.send("POST", "/api/dispatcher/recovery", json!({"id":journal.id}))?;
+        let check: Value = match adopt.is_empty() {
+            true => client.send("POST", "/api/dispatcher/recovery", json!({"id":journal.id}))?,
+            false => json!({}),
+        };
         if check["unresolved"] == true {
             bail!(
                 "server has unresolved runs or claims; confirm no old workers are alive, then run: {RECONCILE}"

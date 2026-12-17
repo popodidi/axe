@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 #[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
@@ -146,10 +146,123 @@ pub fn otel_resource_attributes(inherited: Option<&str>, attrs: &[(&str, &str)])
     }
 }
 
+/// A worker process the node waits for: one it spawned, or one a previous
+/// node process spawned and handed over across a self-upgrade re-exec (the
+/// same process, so it is still this process's child).
+#[derive(Debug)]
+pub enum Worker {
+    Spawned(Child),
+    Adopted {
+        pid: u32,
+        /// Its exit status, once reaped.
+        status: Option<ExitStatus>,
+    },
+}
+
+/// A process [`kill_tree`] and [`kill_child`] end and reap.
+pub trait Proc {
+    fn pid(&self) -> u32;
+    /// Waits for it to exit (reaps it).
+    fn reap(&mut self) -> std::io::Result<ExitStatus>;
+}
+
+impl Proc for Child {
+    fn pid(&self) -> u32 {
+        self.id()
+    }
+    fn reap(&mut self) -> std::io::Result<ExitStatus> {
+        self.wait()
+    }
+}
+
+/// `waitpid(pid)`, without blocking when `nohang`: `None` while it runs.
+/// A pid that is not (or no longer) this process's child is `ECHILD`.
+pub fn waitpid(pid: u32, nohang: bool) -> std::io::Result<Option<ExitStatus>> {
+    use std::os::unix::process::ExitStatusExt;
+    let flags = if nohang { libc::WNOHANG } else { 0 };
+    loop {
+        let mut status = 0;
+        let r = unsafe { libc::waitpid(pid as i32, &mut status, flags) };
+        if r == 0 {
+            return Ok(None);
+        }
+        if r > 0 {
+            return Ok(Some(ExitStatus::from_raw(status)));
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
+
+/// When process `pid` started (`/proc/<pid>/stat` starttime, clock ticks
+/// since boot): with its pid, it names one process even after the pid is
+/// reused. `None` where there is no `/proc` or no such process.
+pub fn start_time(pid: u32) -> Option<u64> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // Fields after `(comm) `: state is field 3, starttime field 22.
+    text.rsplit_once(") ")?
+        .1
+        .split_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()
+}
+
+impl Worker {
+    /// Its status if it has exited, as [`Child::try_wait`].
+    pub fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        match self {
+            Worker::Spawned(c) => c.try_wait(),
+            Worker::Adopted { pid, status } => {
+                if status.is_none() {
+                    *status = adopted_wait(*pid, true)?;
+                }
+                Ok(*status)
+            }
+        }
+    }
+}
+
+/// `waitpid` for an adopted worker: one reaped elsewhere (`ECHILD`; never
+/// expected, adoption checked it was a child) reads as killed, so the node
+/// loop goes on instead of failing.
+fn adopted_wait(pid: u32, nohang: bool) -> std::io::Result<Option<ExitStatus>> {
+    use std::os::unix::process::ExitStatusExt;
+    match waitpid(pid, nohang) {
+        Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {
+            axe_core::warn!("axe node: worker {pid} was reaped elsewhere");
+            Ok(Some(ExitStatus::from_raw(libc::SIGKILL)))
+        }
+        r => r,
+    }
+}
+
+impl Proc for Worker {
+    fn pid(&self) -> u32 {
+        match self {
+            Worker::Spawned(c) => c.id(),
+            Worker::Adopted { pid, .. } => *pid,
+        }
+    }
+    fn reap(&mut self) -> std::io::Result<ExitStatus> {
+        match self {
+            Worker::Spawned(c) => c.wait(),
+            Worker::Adopted { pid, status } => {
+                if status.is_none() {
+                    *status = adopted_wait(*pid, false)?;
+                }
+                Ok(status.expect("a blocking waitpid returns a status"))
+            }
+        }
+    }
+}
+
 /// Linux pidfds fence signals against PID reuse. Freeze the tree to prevent
 /// further forks before SIGKILL; never acknowledge an incomplete termination.
 #[cfg(target_os = "linux")]
-pub fn kill_tree(child: &mut Child) -> Result<()> {
+pub fn kill_tree(child: &mut impl Proc) -> Result<()> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     struct Process {
         pid: i32,
@@ -219,7 +332,7 @@ pub fn kill_tree(child: &mut Child) -> Result<()> {
         let parent = fields.next().context("missing parent")?.parse()?;
         Ok((state, parent))
     }
-    let mut processes = vec![Process::open(child.id() as i32)?];
+    let mut processes = vec![Process::open(child.pid() as i32)?];
     processes[0].owned = true;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -274,22 +387,22 @@ pub fn kill_tree(child: &mut Child) -> Result<()> {
         anyhow::ensure!(Instant::now() < deadline, "process termination unconfirmed");
         std::thread::sleep(Duration::from_millis(20));
     }
-    child.wait()?;
+    child.reap()?;
     Ok(())
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn kill_tree(_child: &mut Child) -> Result<()> {
+pub fn kill_tree(_child: &mut impl Proc) -> Result<()> {
     anyhow::bail!("remote abort requires a Linux dispatcher with pidfd support")
 }
 
-pub fn kill_child(child: &mut Child) {
+pub fn kill_child(child: &mut impl Proc) {
     // Each worker has its own process group, including subprocesses writing logs.
     // The group id is the child PID created above; never signal the node's group.
     unsafe {
-        libc::kill(-(child.id() as i32), libc::SIGKILL);
+        libc::kill(-(child.pid() as i32), libc::SIGKILL);
     }
-    let _ = child.wait();
+    let _ = child.reap();
 }
 
 #[cfg(test)]

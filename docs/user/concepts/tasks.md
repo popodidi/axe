@@ -35,7 +35,8 @@ Each run records why it ended as `end_reason`, in `GET /api/runs` and in
 its `run_end` event (`axe task log ID`): `exit` (the agent exited, with its
 `exit_code`), `signal` (it died of a signal axe did not send: a crash, the
 OOM killer, an outside kill), `drain` (a rollout drain cut it at the
-deadline; it resumes in the same session), `kill` (`axe task abort`),
+deadline, or a self-upgrade could not hand it over; it resumes in the same
+session; a run handed over a self-upgrade ends `exit` as usual), `kill` (`axe task abort`),
 `node_stopped` (its node stopped and killed it), `reconciled` (its node went
 away without reporting it; `axe node reconcile` or `axe node --reconcile-note`
 ended it) or `spawn_failed` (it never started). Runs that ended before

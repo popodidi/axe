@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::path::PathBuf;
-use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,7 +12,7 @@ use serde_json::{json, Value};
 
 use crate::activity;
 use crate::admission::{self, Gate};
-use crate::agent_proc::{self, kill_child, kill_tree};
+use crate::agent_proc::{self, kill_child, kill_tree, Proc, Worker};
 pub use crate::agent_proc::{otel_resource_attributes, parse_jsonl_session, render};
 use crate::config::{Config, Prompts, SessionMode};
 use crate::db::{self, Changes, Claim, Task};
@@ -106,7 +105,7 @@ struct Run {
     session_id: Option<String>,
     log_path: PathBuf,
     pick: Pick,
-    child: Child,
+    child: Worker,
     /// Row in the `runs` table.
     run_id: i64,
     activity: Option<String>,
@@ -122,6 +121,90 @@ struct Run {
     provider: Option<&'static str>,
     /// The `provider/model` it runs, when its log does not say ([`run_model`]).
     model: Option<String>,
+}
+
+/// A session mode as configured (`Agent::session`), for a hand-off.
+fn session_mode_str(m: &SessionMode) -> String {
+    match m {
+        SessionMode::Preset => "preset".into(),
+        SessionMode::None => "none".into(),
+        SessionMode::Jsonl(k) => format!("jsonl:{k}"),
+    }
+}
+
+impl Run {
+    /// What the next process needs to adopt this run across a re-exec.
+    fn handed(&self) -> crate::self_upgrade::HandedRun {
+        crate::self_upgrade::HandedRun {
+            pid: self.child.pid(),
+            start_time: agent_proc::start_time(self.child.pid()),
+            run_id: self.run_id,
+            task_id: self.task_id,
+            owner: self.owner.clone(),
+            claim: self.claim.clone(),
+            resume_count: self.resume_count,
+            resumed: self.resumed,
+            session_mode: session_mode_str(&self.session_mode),
+            session_id: self.session_id.clone(),
+            log_path: self.log_path.clone(),
+            log_len: self.log_len,
+            activity: self.activity.clone(),
+            started_at: self.started_at,
+            harness: self.harness.clone(),
+            provider: self.provider.map(String::from),
+            model: self.model.clone(),
+            agent: self.pick.agent.clone(),
+            rule: self.pick.rule.clone(),
+            with: self.pick.with.as_ref().map(Use::to_string),
+            profile: self.pick.profile.clone(),
+        }
+    }
+
+    /// A handed-over run as this process's own, its process `child`.
+    fn adopted(h: crate::self_upgrade::HandedRun, child: Worker) -> Result<Run> {
+        let session_mode = match h.session_mode.as_str() {
+            "preset" => SessionMode::Preset,
+            "none" => SessionMode::None,
+            m => match m.strip_prefix("jsonl:") {
+                Some(k) if !k.is_empty() => SessionMode::Jsonl(k.to_string()),
+                _ => anyhow::bail!("invalid session mode {m:?}"),
+            },
+        };
+        let provider = match &h.provider {
+            Some(p) => Some(
+                crate::provider::get(p)
+                    .with_context(|| format!("unknown provider {p}"))?
+                    .id,
+            ),
+            None => None,
+        };
+        let with = h.with.as_deref().map(str::parse::<Use>).transpose()?;
+        Ok(Run {
+            resume_count: h.resume_count,
+            resumed: h.resumed,
+            task_id: h.task_id,
+            owner: h.owner,
+            claim: h.claim,
+            session_mode,
+            session_id: h.session_id,
+            log_path: h.log_path,
+            pick: Pick {
+                agent: h.agent,
+                rule: h.rule,
+                with,
+                profile: h.profile,
+            },
+            child,
+            run_id: h.run_id,
+            activity: h.activity,
+            log_len: h.log_len,
+            drain_aborting: false,
+            started_at: h.started_at,
+            harness: h.harness,
+            provider,
+            model: h.model,
+        })
+    }
 }
 
 /// The provider login a run of `with` on runtime `rt` uses, when its
@@ -273,6 +356,9 @@ pub struct Dispatcher {
     skew: crate::self_upgrade::Step,
     /// A drained upgrade for `axe node` to swap in and re-exec.
     ready: Option<crate::self_upgrade::Ready>,
+    /// Task runs handed to the next process with `ready`: never killed on
+    /// drop; [`Dispatcher::handoff_failed`] ends them if no exec worked.
+    handing: Vec<Run>,
 }
 
 /// The public half of the sealed form key at `path`, when it exists (the
@@ -534,6 +620,7 @@ impl Dispatcher {
             ),
             skew: crate::self_upgrade::Step::Run,
             ready: None,
+            handing: Vec::new(),
             cfg,
         }
     }
@@ -1545,14 +1632,27 @@ impl Dispatcher {
             self.report_admission();
             if self.exiting() {
                 if self.drain_step()? {
-                    // Deferred fallbacks hold claims without a process and bots
-                    // past their grace are still live: release them as a stop
-                    // does, so a restart needs no reconciliation.
-                    self.stop_all()?;
+                    let hands_over = self.hands_over();
                     // Drained for an upgrade (not a rollout, which restarts
                     // the node itself): `axe node` swaps and re-execs.
-                    if !self.store.draining.load(Ordering::SeqCst) {
-                        self.ready = self.up.take_ready();
+                    let ready = match self.store.draining.load(Ordering::SeqCst) {
+                        false => self.up.take_ready(),
+                        true => None,
+                    };
+                    // Deferred fallbacks hold claims without a process and bots
+                    // past their grace are still live: release them as a stop
+                    // does, so a restart needs no reconciliation. Task runs
+                    // the new build adopts keep running.
+                    match ready {
+                        Some(mut ready) if hands_over => {
+                            self.stop_all_but(true)?;
+                            ready.runs = self.hand_over();
+                            self.ready = Some(ready);
+                        }
+                        ready => {
+                            self.stop_all()?;
+                            self.ready = ready;
+                        }
                     }
                     return Ok(());
                 }
@@ -1627,16 +1727,28 @@ impl Dispatcher {
         }
     }
 
+    /// Live task runs carry over this drain's re-exec: a self-upgrade drain
+    /// (not a rollout) to a build that adopts them.
+    fn hands_over(&self) -> bool {
+        !self.store.draining.load(Ordering::SeqCst)
+            && matches!(self.skew, crate::self_upgrade::Step::Drain(_))
+            && self.up.adopts()
+    }
+
     /// One drain tick: past the deadline, abort unprotected task runs. True
-    /// once every task run has ended and bots have finished or used their grace.
+    /// once every task run has ended (or, when they carry over the upgrade,
+    /// every pre-check) and bots have finished or used their grace.
     fn drain_step(&mut self) -> Result<bool> {
         let now = Instant::now();
         let grace = Duration::from_secs(self.cfg.drain_abort_seconds);
+        let hands_over = self.hands_over();
         // A rollout drain aborts unprotected task runs at its deadline; an
         // upgrade drain only with `upgrade_abort_unprotected`.
         let aborts = self.store.draining.load(Ordering::SeqCst) || self.up.abort_unprotected;
         self.drain.get_or_insert_with(|| {
-            if aborts {
+            if hands_over {
+                axe_core::info!("axe node: draining; task runs carry over the upgrade");
+            } else if aborts {
                 axe_core::info!(
                     "axe node: draining; aborting unprotected task runs after {}s",
                     grace.as_secs()
@@ -1653,7 +1765,7 @@ impl Dispatcher {
         // Services keep running until their bots had the warning window.
         let warned = self.warn_services_stop(now);
         let drain = self.drain.as_mut().expect("drain set above");
-        if self.runs.is_empty() && self.pre_checks.is_empty() {
+        if (hands_over || self.runs.is_empty()) && self.pre_checks.is_empty() {
             let until = *drain
                 .bots_until
                 .get_or_insert(now.max(warned) + DRAIN_BOT_GRACE);
@@ -1661,7 +1773,10 @@ impl Dispatcher {
         }
         if aborts && now >= drain.abort_at && now >= drain.next_check {
             drain.next_check = now + DRAIN_CHECK;
-            self.abort_unprotected()?;
+            match hands_over {
+                true => self.stop_pre_checks(DRAIN_ABORT_NOTE)?,
+                false => self.abort_unprotected()?,
+            }
         }
         Ok(false)
     }
@@ -2120,7 +2235,7 @@ impl Dispatcher {
             }
         }
         let mut child = match command.spawn() {
-            Ok(child) => child,
+            Ok(child) => Worker::Spawned(child),
             Err(e) => {
                 self.store.request::<bool>("finish",json!({"run":run_id,"code":null,"resumed":false,"note":format!("spawn {:?} failed: {e}",argv[0]),"event":{}}))?;
                 self.store.log(run_id, log_path.clone(), true)?;
@@ -2319,6 +2434,12 @@ impl Dispatcher {
     }
 
     fn stop_all(&mut self) -> Result<()> {
+        self.stop_all_but(false)
+    }
+
+    /// [`Dispatcher::stop_all`], keeping task runs alive with `keep_runs`
+    /// (handed to the next process across an upgrade re-exec).
+    fn stop_all_but(&mut self, keep_runs: bool) -> Result<()> {
         // Services first: SIGTERM, then SIGKILL to any still running after
         // `stop_grace_seconds`; a plain stop (not a drain) tells their bots.
         let stopping = self.services.alive_by_bot();
@@ -2332,13 +2453,16 @@ impl Dispatcher {
         self.stop_services_finish();
         self.stop_bots()?;
         self.stop_pre_checks("dispatcher stopped")?;
-        let mut runs = std::mem::take(&mut self.runs);
+        let mut runs = match keep_runs {
+            true => Vec::new(),
+            false => std::mem::take(&mut self.runs),
+        };
         for run in &mut runs {
             kill_child(&mut run.child);
         }
         let mut error = None;
         for mut run in runs {
-            let code = run.child.wait().ok().and_then(|s| s.code());
+            let code = run.child.reap().ok().and_then(|s| s.code());
             if let Err(e) = self.finish(run, code, "dispatcher stopped".into()) {
                 error = Some(e);
                 break;
@@ -2357,6 +2481,108 @@ impl Dispatcher {
             }
         }
         Ok(())
+    }
+}
+
+impl Dispatcher {
+    /// Moves the live task runs aside for the next process to adopt, and
+    /// says what it needs of each.
+    fn hand_over(&mut self) -> Vec<crate::self_upgrade::HandedRun> {
+        self.handing = std::mem::take(&mut self.runs);
+        let runs: Vec<_> = self.handing.iter().map(Run::handed).collect();
+        for r in &runs {
+            axe_core::info!(
+                "axe node: run {} (task {}, pid {}) carries over the upgrade",
+                r.run_id,
+                r.task_id,
+                r.pid
+            );
+        }
+        runs
+    }
+
+    /// No exec worked after [`Dispatcher::hand_over`]: the handed runs end
+    /// as a drain abort would end them (back to pending, in their session,
+    /// budget kept). Best effort: the node is exiting.
+    pub fn handoff_failed(&mut self) {
+        for mut run in std::mem::take(&mut self.handing) {
+            kill_child(&mut run.child);
+            let id = run.run_id;
+            if let Err(e) = self.finish(run, None, DRAIN_ABORT_NOTE.into()) {
+                axe_core::warn!("axe node: run {id}: drain abort after a failed hand-off: {e:#}");
+            }
+        }
+    }
+
+    /// Adopts the task runs the previous process handed over across a
+    /// self-upgrade re-exec (`axe node` start). Each must be this process's
+    /// child: one that is not ends as a drain abort would (its process is
+    /// not this node's to wait for); one that exited during the re-exec is
+    /// finished with its exit status on the next tick.
+    pub fn adopt(&mut self, runs: &[crate::self_upgrade::HandedRun]) -> Result<()> {
+        for h in runs {
+            let pid = h.pid;
+            let unadopted = Worker::Adopted { pid, status: None };
+            let parsed = Run::adopted(h.clone(), unadopted);
+            let status = match agent_proc::waitpid(pid, true) {
+                Ok(status) => status,
+                Err(e) => {
+                    axe_core::warn!(
+                        "axe node: run {} (task {}, pid {pid}) not adopted ({e}); ending it as a drain abort",
+                        h.run_id,
+                        h.task_id
+                    );
+                    // Not this process's child (the build did not re-exec
+                    // in place): end it if it is still the handed process.
+                    if h.start_time.is_some() && agent_proc::start_time(pid) == h.start_time {
+                        unsafe {
+                            libc::kill(-(pid as i32), libc::SIGKILL);
+                        }
+                    }
+                    self.abandon(h)?;
+                    continue;
+                }
+            };
+            let child = Worker::Adopted { pid, status };
+            match parsed {
+                Ok(mut run) => {
+                    axe_core::info!(
+                        "axe node: adopted run {} (task {}, pid {pid})",
+                        h.run_id,
+                        h.task_id
+                    );
+                    run.child = child;
+                    self.runs.push(run);
+                }
+                Err(e) => {
+                    axe_core::warn!(
+                        "axe node: run {} (task {}) not adopted ({e:#}); ending it as a drain abort",
+                        h.run_id,
+                        h.task_id
+                    );
+                    let mut child = child;
+                    kill_child(&mut child);
+                    self.abandon(h)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Ends handed run `h`, whose process this node does not wait for, as a
+    /// drain abort: its task goes back to pending in its session, budget kept.
+    fn abandon(&mut self, h: &crate::self_upgrade::HandedRun) -> Result<()> {
+        let session = h.session_id.as_ref().map(|id| db::Session {
+            agent: h.agent.clone(),
+            session_id: id.clone(),
+            resume_count: h.resume_count,
+        });
+        self.store.request::<bool>("finish", json!({
+            "run": h.run_id, "aborted": false, "drained": true, "resumed": h.resumed,
+            "code": null, "note": DRAIN_ABORT_NOTE, "session": session, "session_id": h.session_id,
+            "event": {"exit_code": null, "log": h.log_path, "agent": h.agent, "session_id": h.session_id}
+        }))?;
+        self.store.log(h.run_id, h.log_path.clone(), true)
     }
 }
 

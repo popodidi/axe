@@ -240,10 +240,12 @@ max_body_bytes = 67108864
 minute `server needs protocol >= M, this node is N: run axe upgrade`),
 `"breaking"` (only when the server needs a newer protocol level) or
 `"match"` (whenever the server's build differs, down as well as up after a
-server rollback). `upgrade_abort_unprotected` (`false`) is the drain policy
-before a self-upgrade: `false` waits for every task and bot run, `true`
-aborts unprotected task runs after `drain_abort_seconds` and waits only for
-protected ones, as a rollout drain does. `axe mono` never upgrades itself.
+server rollback). Live task runs carry over a self-upgrade to a build that
+adopts them. `upgrade_abort_unprotected` (`false`) is the drain policy
+before a self-upgrade to a build that does not: `false` waits for every
+task and bot run, `true` aborts unprotected task runs after
+`drain_abort_seconds` and waits only for protected ones, as a rollout drain
+does. `axe mono` never upgrades itself.
 
 ```toml
 [node]
