@@ -22,11 +22,14 @@ so the same checks run on the embedded dashboard. Dashboard checks:
 Each checkout's `target/` grows to 8-15 GiB. Agents running tasks in
 parallel checkouts build through `scripts/cargo_shared.sh` instead
 (`scripts/cargo_shared.sh test --locked`, any cargo arguments): one target
-dir for every checkout, one command at a time, capped at 30 GiB. A plain
-shared `CARGO_TARGET_DIR` would hand one checkout another's build; the
-script's header says why and how it prevents that. Copy `axe` out of the
-shared dir before running it outside the script, and point `AXE_BIN` at it
-for the Desktop tests.
+dir (`${XDG_CACHE_HOME:-$HOME/.cache}/axe-target`) for every checkout, one
+command at a time, capped at 30 GiB. Wait for the lock when another checkout
+is building (the script prints who holds it); `AXE_TARGET_DIR` overrides are
+refused so checkouts do not create per-task caches. A plain shared
+`CARGO_TARGET_DIR` would hand one checkout another's build; the script's
+header says why and how it prevents that. Copy `axe` out of the shared dir
+before running it outside the script, and point `AXE_BIN` at it for the
+Desktop tests.
 
 ## Node and CLI protocol
 

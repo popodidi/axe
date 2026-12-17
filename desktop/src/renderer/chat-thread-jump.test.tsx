@@ -12,8 +12,7 @@ import { act, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
-import { keys } from "./chat-data";
-import type { Attachment, ChatMessage } from "../shared/api-types";
+import type { Attachment } from "../shared/api-types";
 
 const articles = (name: string) => [...screen.getByRole("log", { name }).querySelectorAll("article")];
 
@@ -36,14 +35,12 @@ describe("thread root: Show in chat", () => {
       for (let i = 0; i < 250; i++) api.say(1, i % 2 ? "bot:cos" : "owner", `later ${i}`);
     });
     // Drop what this session loaded, as a fresh start would: the latest page only.
-    act(() => app.qc.setQueryData<ChatMessage[]>(keys.messages(1), (l) => l?.filter((m) => m.id > rootId + 150)));
-    expect(app.qc.getQueryData<ChatMessage[]>(keys.messages(1))!.some((m) => m.id === rootId)).toBe(false);
     const before = api.calls.filter((c) => c.method === "listMessages").length;
+    act(() => api.hub.reset());
     // The open thread asks for its root: older pages load until it is there.
     await eventually(() => expect(articles("Thread messages")[0]?.dataset.messageId).toBe(String(rootId)));
-    const older = api.calls.filter((c) => c.method === "listMessages").slice(before);
+    const older = api.calls.filter((c) => c.method === "listMessages").slice(before).filter((c) => typeof (c.args[1] as { before?: number }).before === "number");
     expect(older.length).toBeGreaterThan(0);
-    expect(older.every((c) => typeof (c.args[1] as { before?: number }).before === "number")).toBe(true);
 
     const scrolled: Element[] = [];
     Element.prototype.scrollIntoView = vi.fn(function (this: Element) {

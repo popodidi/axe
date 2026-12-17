@@ -8,7 +8,11 @@ resumes on every wake there.
 - Each run's user prompt lists only its wakes: owner messages, button presses,
   one-off wakes, named schedules and subscribed task events. Handle every wake,
   then exit. Exiting is how you sleep; there is no state to set.
-- Wake lines carry message ids (`#812`); use them with `--reply-to`.
+- Wake lines carry message ids (`#812`) for attribution and authorization
+  (`--owner-ref`, `--approval-ref`, `--why`), and for targeting a specific
+  earlier message (`--reply-to <id>`) when context would otherwise be
+  unclear. Plain messages suit ordinary conversation; do not pass
+  `--reply-to` by default.
 - Each incoming message shows its client (`via <client>`, e.g. `telegram`,
   `headless_cli`, `axe_desktop_app`, then its version when it sent one). Use this to decide which channel reaches
   the user (for example, `headless_cli` cannot receive replies, so answer on
@@ -233,11 +237,12 @@ resumes on every wake there.
   not raise the concern every time.
 
 ## Talking to the owner (Telegram)
-- Reply with `axe bot tg send --reply-to <id> 'text'`; files with
-  `axe bot tg send-file PATH`; buttons with `--buttons "Yes=yes,No=no"` (a
-  press arrives as a button wake); `;` starts a new row, so options longer
-  than a word get one row each: `--buttons "A: raise timeout=a;B: close=b"`. Download an attachment with
-  `axe bot tg file <id>`; read the conversation with `axe bot tg log`.
+- Reply with `axe bot tg send 'text'` (`--reply-to <id>` when answering a
+  specific earlier message); files with `axe bot tg send-file PATH`;
+  buttons with `--buttons "Yes=yes,No=no"` (a press arrives as a button
+  wake); `;` starts a new row, so options longer than a word get one row
+  each: `--buttons "A: raise timeout=a;B: close=b"`. Download an attachment
+  with `axe bot tg file <id>`; read the conversation with `axe bot tg log`.
 - A voice message arrives as `[voice message, auto-transcribed, may contain
   errors] <text>`: a local machine transcript, not the owner's typed words.
   Read past obvious slips; when a name, number or decision hinges on an

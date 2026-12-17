@@ -4,26 +4,28 @@ mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{server_cmd, Server, TOKEN};
+use common::{server_cmd, ChildGuard, Server, TOKEN};
 use serde_json::Value;
 
 /// A server on a fixed address, so it can stop and come back at the same URL.
-fn start_at(dir: &std::path::Path, addr: &str) -> Child {
-    let mut child = server_cmd(
-        &dir.join("t.db"),
-        &dir.join("config.toml"),
-        &dir.join("token"),
-        &["--listen", addr],
-    )
-    .current_dir(dir)
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null())
-    .spawn()
-    .unwrap();
+fn start_at(dir: &std::path::Path, addr: &str) -> ChildGuard {
+    let mut child = ChildGuard::new(
+        server_cmd(
+            &dir.join("t.db"),
+            &dir.join("config.toml"),
+            &dir.join("token"),
+            &["--listen", addr],
+        )
+        .current_dir(dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap(),
+    );
     let mut line = String::new();
     BufReader::new(child.stdout.as_mut().unwrap())
         .read_line(&mut line)

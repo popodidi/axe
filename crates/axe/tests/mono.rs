@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
-use common::{server_cmd, BIN, TOKEN};
+use common::{die_with_parent, server_cmd, ChildGuard, BIN, TOKEN};
 
 /// An `axe mono` in a fresh HOME with no config: its portal URL, the child
 /// and its stdout lines up to the URL.
@@ -25,17 +25,17 @@ fn mono(home: &Path, args: &[&str]) -> Mono {
         std::fs::write(&stub, "#!/bin/sh\nexit 1\n").unwrap();
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let mut child = Command::new(BIN)
-        .arg("mono")
+    let mut cmd = Command::new(BIN);
+    cmd.arg("mono")
         .args(args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", format!("{}:/usr/bin:/bin", stubs.display()))
         .current_dir(home)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stderr(Stdio::piped());
+    die_with_parent(&mut cmd);
+    let mut child = ChildGuard::new(cmd.spawn().unwrap());
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut head = Vec::new();
     let url = loop {
@@ -62,7 +62,11 @@ fn mono(home: &Path, args: &[&str]) -> Mono {
     std::thread::spawn(move || {
         let _ = std::io::copy(&mut out, &mut std::io::sink());
     });
-    Mono { url, child, head }
+    Mono {
+        url,
+        child: child.into_inner(),
+        head,
+    }
 }
 
 impl Mono {
@@ -101,6 +105,13 @@ impl Mono {
             .read_to_string(&mut err)
             .unwrap();
         (status, err)
+    }
+}
+
+impl Drop for Mono {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -243,11 +254,13 @@ fn server_no_auth_flag_and_config_key_skip_the_token() {
         let mut a = vec!["--listen", "127.0.0.1:0"];
         a.extend(&args);
         let db = d.path().join("t.db");
-        let mut child = server_cmd(&db, &cfg, &token, &a)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        let mut child = ChildGuard::new(
+            server_cmd(&db, &cfg, &token, &a)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
         let mut line = String::new();
         BufReader::new(child.stdout.as_mut().unwrap())
             .read_line(&mut line)

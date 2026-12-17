@@ -2087,3 +2087,325 @@ fn log_retention_size_limit_deletes_oldest_first() {
     assert_eq!(summary["deleted"], 3, "{summary}");
     assert_eq!(summary["kept_over_limit"], 1, "{summary}");
 }
+
+fn git_allow_file(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "protocol.file.allow=always",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Builds a repo at `main` with a nested submodule (`vendor/sub` -> `inner`)
+/// and a second submodule (`vendor/ignored`) configured with `ignore = all` in
+/// `.gitmodules` so parent `git status` alone would hide changes inside it.
+fn repo_with_submodules(base: &Path, main: &Path) {
+    let inner = base.join("sub-inner");
+    repo(&inner);
+    let sub = base.join("sub-outer");
+    repo(&sub);
+    git_allow_file(
+        &sub,
+        &["submodule", "add", inner.to_str().unwrap(), "inner"],
+    );
+    git_allow_file(&sub, &["commit", "-q", "-m", "add inner submodule"]);
+    git_allow_file(&sub, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+    let ignored = base.join("sub-ignored");
+    repo(&ignored);
+
+    repo(main);
+    git_allow_file(
+        main,
+        &["submodule", "add", sub.to_str().unwrap(), "vendor/sub"],
+    );
+    git_allow_file(
+        main,
+        &[
+            "submodule",
+            "add",
+            ignored.to_str().unwrap(),
+            "vendor/ignored",
+        ],
+    );
+    git_allow_file(
+        main,
+        &[
+            "config",
+            "-f",
+            ".gitmodules",
+            "submodule.vendor/ignored.ignore",
+            "all",
+        ],
+    );
+    git_allow_file(main, &["add", ".gitmodules"]);
+    git_allow_file(main, &["commit", "-q", "-m", "add submodules"]);
+    git_allow_file(main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+}
+
+fn init_submodules(wt: &Path) {
+    git_allow_file(wt, &["submodule", "update", "--init", "--recursive"]);
+}
+
+#[test]
+fn submodule_worktrees_reclaimed_safely_and_idempotently() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tmp.path().canonicalize().unwrap();
+    let workspace = tmp.join("workspace");
+    let main = workspace.join("app");
+    repo_with_submodules(&tmp.join("remotes"), &main);
+    let runs = workspace.join(".runs");
+    let legacy_root = workspace.join(".worktrees/proj");
+    let folder = |id: u64| runs.join(format!("task-{id}"));
+
+    // 101: eligible done run folder with initialized nested submodules.
+    run_folder(&folder(101), &[(&main, "app")]);
+    init_submodules(&folder(101).join("repos/app"));
+
+    // 102: eligible done legacy worktree with initialized submodules.
+    let legacy = legacy_root.join("task-102--work");
+    add_worktree(&main, &legacy, "task-102--work");
+    init_submodules(&legacy);
+
+    // 103..106: active / ineligible tasks with initialized submodules.
+    for id in 103..=111 {
+        run_folder(&folder(id), &[(&main, "app")]);
+        init_submodules(&folder(id).join("repos/app"));
+    }
+
+    // 107: modified file in submodule with ignore=all.
+    fs::write(
+        folder(107).join("repos/app/vendor/ignored/tracked.txt"),
+        "dirty",
+    )
+    .unwrap();
+    // 108: untracked file in submodule with ignore=all.
+    fs::write(
+        folder(108).join("repos/app/vendor/ignored/untracked.txt"),
+        "new",
+    )
+    .unwrap();
+    // 109: unpushed commit in submodule with ignore=all.
+    let sub109 = folder(109).join("repos/app/vendor/ignored");
+    fs::write(sub109.join("local.txt"), "commit").unwrap();
+    git(&sub109, &["add", "local.txt"]);
+    git(&sub109, &["commit", "-q", "-m", "local unpushed"]);
+    // 110: modified file in nested submodule.
+    fs::write(
+        folder(110).join("repos/app/vendor/sub/inner/tracked.txt"),
+        "nested dirty",
+    )
+    .unwrap();
+    // 111: eligible done submodule worktree, initially locked to test failure + retry.
+    git(
+        &main,
+        &[
+            "worktree",
+            "lock",
+            folder(111).join("repos/app").to_str().unwrap(),
+        ],
+    );
+
+    let mut routes = HashMap::new();
+    for id in [101, 102, 107, 108, 109, 110, 111] {
+        task(&mut routes, id, "done", OLD);
+    }
+    task(&mut routes, 103, "in_progress", OLD);
+    live_run(&mut routes, 103);
+    task(&mut routes, 104, "done", &ago(Duration::minutes(5)));
+    task(&mut routes, 105, "done", OLD);
+    routes.insert(
+        "/api/tasks/105/events".into(),
+        json!([
+            {"at": OLD, "kind": "state", "to_value": "done"},
+            {"at": OLD, "kind": "run_start", "to_value": null},
+        ]),
+    );
+    held_task(&mut routes, 106, "blocked", "blocked", OLD);
+    let url = serve(routes, 200).url;
+    let cfg = config(&workspace, "");
+
+    // Dry-run: eligible ones are would_delete, ineligible and dirty submodules are retain.
+    let dry = keeper(&cfg, &url, false, &tmp).tick(None, &AtomicBool::new(false));
+    assert!(dry.ok, "{:?}", dry.lines);
+    let dry_runs = kind_lines(&dry.lines, "run_folder");
+    assert_eq!(dry_runs[&folder(101)].1, "would_delete");
+    assert_eq!(dry_runs[&folder(111)].1, "would_delete");
+    assert_eq!(worktree_lines(&dry.lines)[&legacy].0, "would_delete");
+    for (id, expected) in [
+        (103, "task state is \"in_progress\""),
+        (104, RETENTION),
+        (105, "live run"),
+        (106, "task state is \"blocked\""),
+        (107, "vendor/ignored has 1 modified"),
+        (108, "vendor/ignored has 1 modified or untracked"),
+        (109, "vendor/ignored has 1 commits on no remote branch"),
+        (110, "modified"),
+    ] {
+        let (_, decision, why) = &dry_runs[&folder(id)];
+        assert_eq!(decision, "retain", "task-{id}: {why}");
+        assert!(why.contains(expected), "task-{id}: {why}");
+    }
+
+    // Apply tick 1: 101 and 102 deleted and deregistered; 111 fails cleanly because locked.
+    let tick1 = keeper(&cfg, &url, true, &tmp).tick(None, &AtomicBool::new(false));
+    assert!(!tick1.ok, "locked worktree should fail tick");
+    let runs1 = kind_lines(&tick1.lines, "run_folder");
+    assert_eq!(
+        runs1[&folder(101)].1,
+        "deleted",
+        "{:?}",
+        runs1[&folder(101)]
+    );
+    assert_eq!(worktree_lines(&tick1.lines)[&legacy].0, "deleted");
+    assert_eq!(runs1[&folder(111)].1, "error", "{:?}", runs1[&folder(111)]);
+    assert!(
+        runs1[&folder(111)].2.contains("locked"),
+        "{:?}",
+        runs1[&folder(111)]
+    );
+
+    assert!(!folder(101).exists());
+    assert!(!legacy.exists());
+    assert!(folder(111).join("repos/app/.git").exists());
+    let wt_list = git(&main, &["worktree", "list"]);
+    assert!(!wt_list.contains("task-101"), "{wt_list}");
+    assert!(!wt_list.contains("task-102"), "{wt_list}");
+    assert!(wt_list.contains("task-111"), "{wt_list}");
+    // Branches stay in the canonical repo, and dirty/unpushed submodule work stays intact.
+    assert!(git(&main, &["branch", "--list", "task-101--work"]).contains("task-101--work"));
+    assert_eq!(
+        fs::read_to_string(folder(107).join("repos/app/vendor/ignored/tracked.txt")).unwrap(),
+        "dirty"
+    );
+    assert!(folder(108)
+        .join("repos/app/vendor/ignored/untracked.txt")
+        .exists());
+    assert!(folder(109)
+        .join("repos/app/vendor/ignored/local.txt")
+        .exists());
+    assert_eq!(
+        fs::read_to_string(folder(110).join("repos/app/vendor/sub/inner/tracked.txt")).unwrap(),
+        "nested dirty"
+    );
+
+    // Unlock 111 and retry: tick 2 reclaims it cleanly.
+    git(
+        &main,
+        &[
+            "worktree",
+            "unlock",
+            folder(111).join("repos/app").to_str().unwrap(),
+        ],
+    );
+    let tick2 = keeper(&cfg, &url, true, &tmp).tick(None, &AtomicBool::new(false));
+    assert!(tick2.ok, "{:?}", tick2.lines);
+    let runs2 = kind_lines(&tick2.lines, "run_folder");
+    assert_eq!(
+        runs2[&folder(111)].1,
+        "deleted",
+        "{:?}",
+        runs2[&folder(111)]
+    );
+    assert!(!folder(111).exists());
+    assert!(!git(&main, &["worktree", "list"]).contains("task-111"));
+
+    // Idempotence: tick 3 succeeds cleanly with nothing left to delete and retained tasks intact.
+    let tick3 = keeper(&cfg, &url, true, &tmp).tick(None, &AtomicBool::new(false));
+    assert!(tick3.ok, "{:?}", tick3.lines);
+    let runs3 = kind_lines(&tick3.lines, "run_folder");
+    assert!(!runs3.contains_key(&folder(101)));
+    assert!(!runs3.contains_key(&folder(111)));
+    for id in 103..=110 {
+        assert_eq!(runs3[&folder(id)].1, "retain", "task-{id}");
+        assert!(folder(id).join("repos/app/.git").exists());
+    }
+}
+
+#[test]
+fn symlink_escape_and_outside_root_paths_are_rejected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tmp.path().canonicalize().unwrap();
+    let workspace = tmp.join("workspace");
+    let main = workspace.join("app");
+    repo_with_submodules(&tmp.join("remotes"), &main);
+    let runs = workspace.join(".runs");
+    let outside = tmp.join("outside");
+    let folder = |id: u64| runs.join(format!("task-{id}"));
+
+    // External clean worktrees outside the managed run root.
+    let ext_run = outside.join("ext-run");
+    run_folder(&ext_run, &[(&main, "app")]);
+    init_submodules(&ext_run.join("repos/app"));
+
+    let ext_repos_dir = outside.join("ext-repos");
+    let ext_repo_in_dir = ext_repos_dir.join("app");
+    add_worktree(&main, &ext_repo_in_dir, "ext-repos-dir");
+    init_submodules(&ext_repo_in_dir);
+
+    let ext_repo_wt = outside.join("ext-repo-wt");
+    add_worktree(&main, &ext_repo_wt, "ext-repo-wt");
+    init_submodules(&ext_repo_wt);
+
+    let ext_dep_wt = outside.join("ext-dep-wt");
+    add_worktree(&main, &ext_dep_wt, "ext-dep-wt");
+
+    fs::create_dir_all(&runs).unwrap();
+
+    // 201: run folder itself is a symlink outside runs.
+    std::os::unix::fs::symlink(&ext_run, folder(201)).unwrap();
+
+    // 202: repos/ inside run folder is a symlink outside runs.
+    run_folder(&folder(202), &[]);
+    std::os::unix::fs::symlink(&ext_repos_dir, folder(202).join("repos")).unwrap();
+
+    // 203: repos/app is a symlink to an external worktree.
+    run_folder(&folder(203), &[]);
+    fs::create_dir_all(folder(203).join("repos")).unwrap();
+    std::os::unix::fs::symlink(&ext_repo_wt, folder(203).join("repos/app")).unwrap();
+
+    // 204: repos/app/_repo/dep is a symlink to an external worktree.
+    run_folder(&folder(204), &[(&main, "app")]);
+    fs::create_dir_all(folder(204).join("repos/app/_repo")).unwrap();
+    std::os::unix::fs::symlink(&ext_dep_wt, folder(204).join("repos/app/_repo/dep")).unwrap();
+
+    let mut routes = HashMap::new();
+    for id in 201..=204 {
+        task(&mut routes, id, "done", OLD);
+    }
+    let url = serve(routes, 200).url;
+    let cfg = config(&workspace, "");
+
+    let tick = keeper(&cfg, &url, true, &tmp).tick(None, &AtomicBool::new(false));
+    assert!(tick.ok, "{:?}", tick.lines);
+    let lines = kind_lines(&tick.lines, "run_folder");
+    for id in 201..=204 {
+        let (_, decision, why) = &lines[&folder(id)];
+        assert_eq!(decision, "retain", "task-{id}: {why}");
+    }
+
+    // Every external worktree outside the managed root stays intact and registered.
+    assert!(ext_run.join("repos/app/.git").exists());
+    assert!(ext_repo_in_dir.join(".git").exists());
+    assert!(ext_repo_wt.join(".git").exists());
+    assert!(ext_dep_wt.join(".git").exists());
+    let wt_list = git(&main, &["worktree", "list"]);
+    for name in ["ext-run", "ext-repos", "ext-repo-wt", "ext-dep-wt"] {
+        assert!(wt_list.contains(name), "missing {name} in {wt_list}");
+    }
+}

@@ -639,23 +639,44 @@ fn the_protocol_is_synthesized_per_context() {
         "{s}"
     );
     assert!(s.contains("`axe chat send 'text'`"), "{s}");
-    // Threads: how to start or answer one, how a wake names it, and a
-    // high-level guideline on when (the bot's judgement, conduct wins).
+    // Threads and replies: plain messages by default, explicit --reply-to only
+    // when quoting an earlier message helps, distinction from threads, staying
+    // in an existing thread, and judgement-based threading (conduct wins).
     for t in [
+        "Plain messages suit ordinary conversation; do not pass\n  `--reply-to` by default.",
+        "for attribution and authorization",
+        "Send a plain message with `axe chat send 'text'`",
+        "Use `--reply-to <id>` only when quoting a specific earlier message",
+        "Replies vs threads: `--reply-to <id>` stays in the current chat",
         "`axe chat send --thread <id> 'text'`",
         "A wake line `in thread <T>`",
+        "stay in that thread for its follow-ups",
         "`axe chat log <T>`",
         "When to thread is your judgement",
-        "keep the main chat for short answers and decisions",
+        "keep the main chat for ordinary conversation, short answers and decisions",
+        "Do not open a thread for a quick exchange.",
         "The owner's preferences in your conduct win.",
     ] {
         assert!(s.contains(t), "{t}: {s}");
     }
+    assert!(
+        !s.contains("use them with `--reply-to`"),
+        "no unconditional reply-to instruction: {s}"
+    );
     assert!(s.contains(TO_TG), "{s}");
     assert!(!s.contains(TG), "{s}");
     let block = s.split(CHAT).nth(1).unwrap();
     let lines = block.lines().filter(|l| !l.trim().is_empty()).count();
     assert!((5..=20).contains(&lines), "{lines}: {block}");
+    // A thread context (its own axe_chat:<T> chat) gets the same chat block
+    // with the stay-in-thread guidance and no unconditional --reply-to.
+    let s = system(&facts(true).in_context(Some("axe_chat:12"), None));
+    assert!(
+        s.contains("Current channel: axe_chat (chat 12)")
+            && s.contains("stay in that thread for its follow-ups")
+            && !s.contains("use them with `--reply-to`"),
+        "{s}"
+    );
     // No Telegram on the bot: no Telegram at all.
     let s = system(&facts(false).in_context(Some("axe_chat:7"), None));
     assert!(s.contains(CHAT) && !s.contains(TO_TG) && !s.contains(TG));
@@ -664,6 +685,12 @@ fn the_protocol_is_synthesized_per_context() {
     let s = system(&facts(true).in_context(Some("telegram:42"), None));
     assert!(
         s.contains(TG) && s.contains(TO_CHAT) && !s.contains(CHAT),
+        "{s}"
+    );
+    assert!(
+        s.contains("Reply with `axe bot tg send 'text'` (`--reply-to <id>` when answering a")
+            && !s.contains("axe bot tg send --reply-to")
+            && !s.contains("use them with `--reply-to`"),
         "{s}"
     );
     // Telegram has no threads: no thread guideline there.

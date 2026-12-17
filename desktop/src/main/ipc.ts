@@ -15,6 +15,7 @@ import { shellEnv } from "./cli/shell-env";
 import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
 import type { DraftStore } from "./drafts";
 import { draftKey } from "./drafts";
+import type { HubIpcBridge, WebContentsLike } from "./hub/hub-ipc-bridge";
 import type { ProfileActivator } from "./profile/profile-activator";
 import { ProfileStoreError, serverUrlOf, type Profile, type ProfileStore } from "./profile/profile-store";
 import { KeyStoreUnavailable } from "./profile/secrets";
@@ -25,7 +26,7 @@ import type { LocalStt, Transcriber } from "./voice/transcriber";
 import type { RcUiReply } from "../shared/rc";
 
 type Frame = { url: string; parent?: unknown } | null | undefined;
-type InvokeEvent = { senderFrame: Frame };
+type InvokeEvent = { senderFrame: Frame; sender?: WebContentsLike };
 type IpcMainLike = {
   handle(channel: string, fn: (e: InvokeEvent, ...args: unknown[]) => unknown): void;
   on(channel: string, fn: (e: InvokeEvent, ...args: unknown[]) => void): void;
@@ -63,6 +64,8 @@ export type CliDeps = {
 
 export type IpcDeps = {
   bridge: ClientBridge;
+  /** Main-hosted data hub IPC bridge; absent: hub calls answer 404. */
+  hub?: HubIpcBridge;
   drafts: DraftStore;
   profiles: ProfileDeps;
   /** The `axe` command in PATH; absent: the CLI calls answer 404. */
@@ -136,6 +139,53 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   const b = d.bridge;
   handle(CH.getState, guard(() => b.state));
   handle(CH.retry, guard(async () => (await b.retry(), { ok: true, value: null })));
+  const noHub = () => refused(404, "Data hub is not available in this build");
+  handle(CH.hubSubscribe, async (e, view) => {
+    if (!validSender(e.senderFrame, d.app)) return refused(403, "not the app's renderer");
+    if (!d.hub) return noHub();
+    if (!e.sender) return refused(400, "missing sender");
+    try {
+      const [spec] = validate.hubSubscribe(view);
+      return d.hub.subscribe(e.sender, spec);
+    } catch (err) {
+      if (err instanceof InvalidPayload) return refused(400, err.message);
+      return refused(500, err instanceof Error ? err.message : "failed");
+    }
+  });
+  ipc.on(CH.hubUnsubscribe, (e, subId) => {
+    if (!validSender(e.senderFrame, d.app) || !d.hub || !e.sender) return;
+    try {
+      const [id] = validate.hubSubId(subId);
+      d.hub.unsubscribe(e.sender.id, id);
+    } catch {
+      // Invalid: dropped.
+    }
+  });
+  ipc.on(CH.hubTouch, (e, scope, opts) => {
+    if (!validSender(e.senderFrame, d.app) || !d.hub) return;
+    try {
+      const [s, o] = validate.hubTouch(scope, opts);
+      d.hub.touch(s, o);
+    } catch {
+      // Invalid: dropped.
+    }
+  });
+  handle(
+    CH.hubAction,
+    guard((action: unknown) => (d.hub ? d.hub.action(...validate.hubAction(action)) : noHub())),
+  );
+  handle(CH.hubResync, async (e, subId) => {
+    if (!validSender(e.senderFrame, d.app)) return refused(403, "not the app's renderer");
+    if (!d.hub) return noHub();
+    if (!e.sender) return refused(400, "missing sender");
+    try {
+      const [id] = validate.hubSubId(subId);
+      return d.hub.resync(e.sender.id, id);
+    } catch (err) {
+      if (err instanceof InvalidPayload) return refused(400, err.message);
+      return refused(500, err instanceof Error ? err.message : "failed");
+    }
+  });
   handle(CH.listChats, guard(() => b.listChats()));
   handle(CH.pageChats, guard((q: unknown) => b.pageChats(...validate.pageChats(q))));
   handle(CH.pairChat, guard((bot: unknown) => b.pairChat(...validate.pairChat(bot))));

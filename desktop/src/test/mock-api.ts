@@ -8,7 +8,9 @@
  * test can "restart" the app on the same disk.
  */
 import type { Field } from "@axe/sealed-form";
+import { AxeDataHub, type HubAction, type HubEvent, type TouchScope, type ViewPatch, type ViewSpec } from "@axe-os/data-hub";
 import type { Attachment, BotSummary, Chat, ChatMessage, ChatPage, ChatQuery, FormState, FormSubmitted, Member, NewBot, NodeSummary, NotificationSink, Subscription, ResolvedRef, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
+import { HubIpcBridge, type WebContentsLike } from "../main/hub/hub-ipc-bridge";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
@@ -137,6 +139,11 @@ export class MockApi implements AxeApi {
   private profileCbs = new Set<(s: ProfilesState) => void>();
   private stateCbs = new Set<(s: ConnState) => void>();
   private eventCbs = new Set<(e: BridgeEvent) => void>();
+  private hubPatchCbs = new Set<(p: ViewPatch) => void>();
+  /** Real Main-hosted data hub backing `hub*` IPC methods in tests and the browser lab. */
+  readonly hub: AxeDataHub;
+  readonly hubBridge: HubIpcBridge;
+  private readonly hubSender: WebContentsLike;
 
   constructor(
     readonly disk: Map<string, string> = new Map(),
@@ -158,6 +165,33 @@ export class MockApi implements AxeApi {
       app: { theme: "system", updateChannel: "beta", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null },
       keyStore: "keychain",
     };
+    this.hub = new AxeDataHub({
+      transport: {
+        listChats: () => this.listChats(),
+        pageChats: (q) => this.pageChats(q),
+        listMessages: (chatId, q) => this.listMessages(chatId, q),
+        resolveRefs: (refs) => this.resolveRefs(refs),
+        sendMessage: (m) => this.sendMessage(m),
+        editMessage: (chatId, msgId, body) => this.editMessage(chatId, msgId, body),
+        pressButton: (chatId, msgId, data, idempotencyKey) => this.pressButton(chatId, msgId, data, idempotencyKey),
+        openThread: (chatId, msgId) => this.openThread(chatId, msgId),
+        pairChat: (bot) => this.pairChat(bot),
+        markRead: (chatId, seq) => this.markRead(chatId, seq),
+      },
+      connected: true,
+      principal: this.state.principal,
+      coalesceMs: 0,
+    });
+    this.hubBridge = new HubIpcBridge({ hub: this.hub, flushMs: 0 });
+    this.hubSender = {
+      id: 1,
+      isDestroyed: () => false,
+      send: (_ch, payload) => {
+        for (const cb of this.hubPatchCbs) cb(payload as ViewPatch);
+      },
+      once: () => {},
+      on: () => {},
+    };
     if (seed) this.seed();
   }
 
@@ -175,6 +209,7 @@ export class MockApi implements AxeApi {
 
   private activate(id: string | null, patch: Partial<Activation> = {}) {
     const p = this.profiles.profiles.find((x) => x.id === id);
+    this.hub.reset();
     this.setProfiles({
       activation: {
         activeId: id,
@@ -200,6 +235,8 @@ export class MockApi implements AxeApi {
 
   setConn(patch: Partial<ConnState>) {
     this.state = { ...this.state, ...patch };
+    this.hub.setPrincipal(this.state.principal);
+    this.hub.setConnected(this.state.status === "connected" || this.state.status === "reconnecting");
     for (const cb of this.stateCbs) cb(this.state);
   }
 
@@ -208,6 +245,19 @@ export class MockApi implements AxeApi {
 
   emit(e: BridgeEvent) {
     if (this.deaf) return;
+    if (
+      e.type === "resync" ||
+      e.type === "message" ||
+      e.type === "message_updated" ||
+      e.type === "message_deleted" ||
+      e.type === "chat_changed" ||
+      e.type === "chat_removed" ||
+      e.type === "thread_created" ||
+      e.type === "read_cursor_updated" ||
+      e.type === "context_state_changed"
+    ) {
+      this.hub.applyEvent(e as HubEvent);
+    }
     for (const cb of this.eventCbs) cb(e);
   }
 
@@ -249,7 +299,7 @@ export class MockApi implements AxeApi {
       const root = this.messages.get(c.parent_chat_id!)!.find((x) => x.id === c.root_message_id);
       if (root) root.thread = { chat_id: c.id, reply_count: (root.thread?.reply_count ?? 0) + 1, last_at: m.at, unread: 0 };
     }
-    this.emit({ type: "message", chat_id: chat, message: m, ...tag });
+    this.emit({ type: "message", chat_id: chat, message: structuredClone(m), ...tag });
     return m;
   }
 
@@ -306,6 +356,25 @@ export class MockApi implements AxeApi {
   onChatEvent(cb: (e: BridgeEvent) => void) {
     this.eventCbs.add(cb);
     return () => void this.eventCbs.delete(cb);
+  }
+  async hubSubscribe(view: ViewSpec) {
+    return this.hubBridge.subscribe(this.hubSender, view);
+  }
+  hubUnsubscribe(subId: string) {
+    this.hubBridge.unsubscribe(this.hubSender.id, subId);
+  }
+  hubTouch(scope: TouchScope, opts?: { force?: boolean }) {
+    this.hubBridge.touch(scope, opts);
+  }
+  hubAction<A extends HubAction>(action: A) {
+    return this.hubBridge.action(action);
+  }
+  async hubResync(subId: string) {
+    return this.hubBridge.resync(this.hubSender.id, subId);
+  }
+  onHubPatch(cb: (patch: ViewPatch) => void) {
+    this.hubPatchCbs.add(cb);
+    return () => void this.hubPatchCbs.delete(cb);
   }
   retry() {
     return this.reply("retry", [], () => ({ ok: true as const, value: null }));
@@ -950,6 +1019,7 @@ export class MockApi implements AxeApi {
   private openChatCbs = new Set<(t: { chatId: number; threadId: number | null }) => void>();
   setViewing(chatIds: number[]) {
     this.viewing = [...chatIds];
+    this.hub.setViewing(chatIds);
   }
   onOpenChat(cb: (t: { chatId: number; threadId: number | null }) => void) {
     this.openChatCbs.add(cb);
@@ -1171,3 +1241,47 @@ export class FakeMic implements Recorder {
   }
 }
 export const fakeRecorder = new FakeMic();
+
+/** Wraps a minimal `{ pageChats }` mock in a real `AxeDataHub` + `HubIpcBridge` for unit tests. */
+export function withMockHub(api: Pick<AxeApi, "pageChats"> & Partial<AxeApi>): AxeApi {
+  if (api.hubSubscribe) return api as AxeApi;
+  const patchCbs = new Set<(p: ViewPatch) => void>();
+  const nope = async () => ({ ok: false as const, status: 501, error: "unused" });
+  const hub = new AxeDataHub({
+    transport: {
+      listChats: nope,
+      pageChats: (q) => api.pageChats(q),
+      listMessages: nope,
+      resolveRefs: nope,
+      sendMessage: nope,
+      editMessage: nope,
+      pressButton: nope,
+      openThread: nope,
+      pairChat: nope,
+      markRead: nope,
+    },
+    coalesceMs: 0,
+  });
+  const bridge = new HubIpcBridge({ hub, flushMs: 0 });
+  const sender: WebContentsLike = {
+    id: 1,
+    isDestroyed: () => false,
+    send: (_ch: string, payload: unknown) => {
+      for (const cb of patchCbs) cb(payload as ViewPatch);
+    },
+    once: () => {},
+    on: () => {},
+  };
+  return {
+    ...api,
+    hubSubscribe: async (view: ViewSpec) => bridge.subscribe(sender, view),
+    hubUnsubscribe: (subId: string) => bridge.unsubscribe(sender.id, subId),
+    hubTouch: (scope: TouchScope, opts?: { force?: boolean }) => bridge.touch(scope, opts),
+    hubAction: <A extends HubAction>(action: A) => bridge.action(action),
+    hubResync: async (subId: string) => bridge.resync(sender.id, subId),
+    onHubPatch: (cb: (p: ViewPatch) => void) => {
+      patchCbs.add(cb);
+      return () => void patchCbs.delete(cb);
+    },
+  } as AxeApi;
+}

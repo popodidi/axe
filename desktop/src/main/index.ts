@@ -29,9 +29,12 @@ import { homedir, hostname } from "node:os";
 import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, net, powerMonitor, protocol, safeStorage, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
+import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { BLOB_SCHEME, CH } from "../shared/ipc";
 import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
+import { bridgeTransport } from "./hub/bridge-transport";
+import { HubIpcBridge } from "./hub/hub-ipc-bridge";
 import { lanFetch } from "./client/lan-fetch";
 import { redeemPairing } from "./client/pairing";
 import { probeServer } from "./client/probe";
@@ -91,6 +94,8 @@ const traceFile = process.env.AXE_DESKTOP_IPC_TRACE;
 const trace = traceFile ? (channel: string, v: unknown) => appendFileSync(traceFile, JSON.stringify({ channel, v }) + "\n", { mode: 0o600 }) : undefined;
 let drafts: DraftStore;
 let activator: ProfileActivator;
+let hub: AxeDataHub;
+let hubBridge: HubIpcBridge;
 let win: BrowserWindow | null = null;
 let tray: AppTray | null = null;
 let localStt: LocalStt | undefined;
@@ -192,6 +197,7 @@ function createWindow() {
   win.on("closed", () => (win = null));
   // Back at the window: a chat socket that died meanwhile is found now.
   win.on("focus", () => bridge.wake());
+  hubBridge.attachWindow(contents.id, win);
 }
 
 app.whenReady().then(async () => {
@@ -200,6 +206,8 @@ app.whenReady().then(async () => {
   powerMonitor.on("unlock-screen", () => bridge.wake());
   const userData = app.getPath("userData");
   drafts = new DraftStore(join(userData, "drafts.json"));
+  hub = new AxeDataHub({ transport: bridgeTransport(bridge), connected: false });
+  hubBridge = new HubIpcBridge({ hub, trace });
   // AXE_SERVER (development, the Electron end-to-end test): one profile
   // from the environment, kept in memory only.
   // Linux with no keyring (development, CI): an explicit opt-in to
@@ -268,10 +276,14 @@ app.whenReady().then(async () => {
     client: {
       disconnect: () => {
         center.reset();
+        hub.setConnected(false);
+        hub.reset();
         bridge.stop();
       },
       connect: (cfg) => {
         center.reset();
+        hub.setConnected(false);
+        hub.reset();
         return bridge.configure(cfg);
       },
     },
@@ -405,6 +417,7 @@ app.whenReady().then(async () => {
   });
   registerIpc(ipcMain, {
     bridge,
+    hub: hubBridge,
     rc: rcUi,
     drafts,
     copy: (t) => clipboard.writeText(t),
@@ -428,7 +441,10 @@ app.whenReady().then(async () => {
     app: appRef,
     openExternal: (url) => shell.openExternal(url),
     notify: {
-      setViewing: (ids) => (viewing = ids),
+      setViewing: (ids) => {
+        viewing = ids;
+        hub.setViewing(ids);
+      },
       offer: () =>
         notificationOffer({
           state: () => bridge.state,
@@ -459,11 +475,26 @@ app.whenReady().then(async () => {
     trace,
   });
   bridge.onState((s) => {
+    hub.setPrincipal(s.principal);
+    hub.setConnected(s.status === "connected" || s.status === "reconnecting");
     send(CH.state, s);
     updateTray();
     checkSkew();
   });
   bridge.onEvent((e) => {
+    if (
+      e.type === "resync" ||
+      e.type === "message" ||
+      e.type === "message_updated" ||
+      e.type === "message_deleted" ||
+      e.type === "chat_changed" ||
+      e.type === "chat_removed" ||
+      e.type === "thread_created" ||
+      e.type === "read_cursor_updated" ||
+      e.type === "context_state_changed"
+    ) {
+      hub.applyEvent(e as HubEvent);
+    }
     send(CH.event, e);
     center.onEvent(e);
   });
@@ -538,6 +569,8 @@ app.on("before-quit", () => {
   // A download in progress stops cleanly (no partial files).
   localStt?.stop();
   drafts?.flush();
+  hubBridge?.dispose();
+  hub?.dispose();
   // The active profile's daemons keep running (§3.5).
   if (activator) activator.quit();
   else bridge.stop();

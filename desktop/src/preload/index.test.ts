@@ -16,7 +16,7 @@ describe("preload", () => {
     expect(Object.keys(exposed)).toEqual(["axe"]);
     const api = exposed.axe as Record<string, (...a: unknown[]) => unknown>;
     expect(Object.keys(api).sort()).toEqual(
-      ["blobUrl", "editMessage", "getDraft", "getState", "listBots", "listChats", "listMessages", "markRead", "onChatEvent", "onState", "openExternal", "copyText", "openPortal", "resolveRefs", "openThread", "pageChats", "pairChat", "pressButton", "retry", "sendMessage", "setDraft", "uploadBlob", "transcribe", "cancelTranscribe",
+      ["blobUrl", "editMessage", "getDraft", "getState", "hubAction", "hubResync", "hubSubscribe", "hubTouch", "hubUnsubscribe", "listBots", "listChats", "listMessages", "markRead", "onChatEvent", "onHubPatch", "onState", "openExternal", "copyText", "openPortal", "resolveRefs", "openThread", "pageChats", "pairChat", "pressButton", "retry", "sendMessage", "setDraft", "uploadBlob", "transcribe", "cancelTranscribe",
        "getLocalStt", "onLocalStt", "installLocalStt", "cancelLocalStt", "removeLocalStt", "getNodeStt", "setNodeStt", "installNodeStt", "cancelNodeStt", "removeNodeStt",
        "createBot", "listNodes", "getRuntimes", "addRuntime", "installRuntime", "loginRuntime", "submitForm", "getForm",
        "getProfiles", "onProfiles", "createProfile", "updateProfile", "deleteProfile", "switchProfile", "restartDaemons", "getPairing", "onPairing", "dismissPairing", "connectPairing", "testConnection", "detectLocalServer", "setAppSettings", "revealDir",

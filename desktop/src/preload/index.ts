@@ -3,6 +3,7 @@
  * else. Never `ipcRenderer` itself, Node, URLs or tokens.
  */
 import { contextBridge, ipcRenderer } from "electron";
+import type { ViewPatch } from "@axe-os/data-hub";
 import type { BridgeEvent } from "../shared/frames";
 import { CH, blobUrl, type AxeApi, type ConnState } from "../shared/ipc";
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
@@ -20,6 +21,12 @@ const api: AxeApi = {
   getState: () => ipcRenderer.invoke(CH.getState),
   onState: (cb) => listen<ConnState>(CH.state, cb),
   onChatEvent: (cb) => listen<BridgeEvent>(CH.event, cb),
+  hubSubscribe: (view) => ipcRenderer.invoke(CH.hubSubscribe, view),
+  hubUnsubscribe: (subId) => ipcRenderer.send(CH.hubUnsubscribe, subId),
+  hubTouch: (scope, opts) => ipcRenderer.send(CH.hubTouch, scope, opts),
+  hubAction: (action) => ipcRenderer.invoke(CH.hubAction, action),
+  hubResync: (subId) => ipcRenderer.invoke(CH.hubResync, subId),
+  onHubPatch: (cb) => listen<ViewPatch>(CH.hubPatch, cb),
   retry: () => ipcRenderer.invoke(CH.retry),
   listChats: () => ipcRenderer.invoke(CH.listChats),
   pageChats: (q) => ipcRenderer.invoke(CH.pageChats, q),
