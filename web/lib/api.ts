@@ -883,8 +883,9 @@ client: string,
 /**
  * The build version of that client ([`Post::client_version`]); empty
  * when it sent none (Telegram, older clients, rows from before v57).
+ * Optional on the wire: servers before v57 send none.
  */
-client_version: string, 
+client_version?: string, 
 /**
  * The thread off this message, if any (reads of its chat only).
  */
