@@ -330,14 +330,18 @@ enum Cmd {
         #[command(subcommand)]
         command: IamCmd,
     },
-    /// Transcribe a voice file on this machine, with the node's speech engine
+    /// Transcribe a voice file on this machine with an installed speech model
     ///
     /// Ogg/Opus (a Telegram voice note) or WebM/Opus (a browser or Axe
-    /// Desktop recording), up to 300 s. SenseVoice-Small runs locally, with
-    /// no API or key; the engine and model are fetched once, on first use,
-    /// into ~/.cache/axe/stt. Needs no server. Axe Desktop's voice input runs it
+    /// Desktop recording), up to 300 s. The model runs locally, with no API
+    /// or key, from ~/.cache/axe/stt; one not installed is refused (`axe stt
+    /// install MODEL --local`), never downloaded. Needs no server. Axe
+    /// Desktop's voice input runs it
     Transcribe {
         file: PathBuf,
+        /// The speech model (`axe stt list --local`); default sensevoice-small
+        #[arg(long)]
+        model: Option<String>,
         /// The spoken language: auto (detect it), zh, en, ja, ko or yue
         #[arg(long, default_value = "auto", value_parser = ["auto", "zh", "en", "ja", "ko", "yue"])]
         language: String,
@@ -345,6 +349,14 @@ enum Cmd {
         /// `audio_secs`, ...) and exit 0 even when transcription failed
         #[arg(long)]
         json: bool,
+    },
+    /// Speech-to-text models: each node's, or this machine's (--local)
+    ///
+    /// A node's model is set on the server and downloaded on the node when
+    /// picked; --local works on this machine's cache, for `axe transcribe`.
+    Stt {
+        #[command(subcommand)]
+        command: SttCmd,
     },
     /// Download a consistent server-side snapshot of the database to a new file
     Backup { to: PathBuf },
@@ -1621,10 +1633,23 @@ fn detail_arg(detail: Option<String>, file: Option<PathBuf>) -> Result<Option<St
 }
 
 /// `axe transcribe`: reads voice file `file` (bounded like a voice
-/// message) and runs the node's engine on it in `language` (`auto`
-/// detects it).
-fn transcribe_file(file: &std::path::Path, language: &str) -> Result<transcribe::Transcript> {
+/// message) and runs installed model `model` (default: the built-in one)
+/// on it in `language` (`auto` detects it). A model not installed is a
+/// failure naming `axe stt install`; SIGTERM or Ctrl-C kills the engine.
+fn transcribe_file(
+    file: &std::path::Path,
+    model: Option<&str>,
+    language: &str,
+) -> Result<transcribe::Transcript> {
     use std::io::Read;
+    let id = model.unwrap_or(transcribe::DEFAULT_MODEL);
+    let platform = transcribe::Platform::current();
+    let spec = transcribe::supported(&platform)
+        .into_iter()
+        .find(|m| m.id == id)
+        .with_context(|| {
+            format!("speech model {id:?} is not supported on this machine (axe stt list --local)")
+        })?;
     let f = std::fs::File::open(file).with_context(|| format!("open {}", file.display()))?;
     let mut audio = Vec::new();
     f.take(transcribe::MAX_AUDIO_BYTES as u64 + 1)
@@ -1638,24 +1663,16 @@ fn transcribe_file(file: &std::path::Path, language: &str) -> Result<transcribe:
         );
     }
     let cache = transcribe::default_dir().context("no cache folder for the speech engine")?;
-    let spec = transcribe::model(transcribe::DEFAULT_MODEL).expect("the default model");
-    let platform = transcribe::Platform::current();
-    if !transcribe::installed(&cache, spec, &platform) {
-        let no = std::sync::atomic::AtomicBool::new(false);
-        transcribe::install_model(
-            &cache,
-            spec,
-            &platform,
-            &transcribe::download,
-            &no,
-            &|_, _| {},
-        )?;
-    }
     let mut engine = transcribe::Local::new(spec, cache);
-    engine.language = transcribe::LANGUAGES
-        .into_iter()
-        .find(|l| *l == language)
-        .map(String::from);
+    engine.language = spec
+        .languages
+        .iter()
+        .find(|l| **l == language)
+        .map(|l| l.to_string());
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
+    signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
+    engine.cancel = Some(stop);
     Ok(transcribe::transcribe(&engine, &audio))
 }
 
@@ -2212,6 +2229,79 @@ fn run_access(c: &Client, command: AccessCmd) -> Result<()> {
     Ok(())
 }
 
+/// `axe stt <verb>`: speech-to-text models (store doc
+/// harvis/docs/decisions/axe-stt-model-choice.md §3.3): a node's through
+/// `/api/nodes/<name>/stt*`, this machine's (`--local`) in its own cache.
+#[derive(Subcommand, Clone)]
+enum SttCmd {
+    /// The models a node supports (or, with --local, this machine), with
+    /// which is active and what is installed or downloading
+    List {
+        /// The node (default: every node)
+        #[arg(long, conflicts_with = "local")]
+        node: Option<String>,
+        /// This machine's cache (~/.cache/axe/stt), no server
+        #[arg(long)]
+        local: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set a node's model; it downloads on the node when not installed
+    /// (progress shown until done; Ctrl-C stops watching, not the download)
+    Use {
+        /// A model the node supports (`axe stt list --node NODE`)
+        #[arg(required_unless_present = "default", conflicts_with = "default")]
+        model: Option<String>,
+        /// Back to the built-in default (sensevoice-small)
+        #[arg(long)]
+        default: bool,
+        /// The node (default: the only one)
+        #[arg(long)]
+        node: Option<String>,
+        /// Return at once instead of following the download
+        #[arg(long)]
+        no_wait: bool,
+        /// Progress as JSON lines
+        #[arg(long)]
+        json: bool,
+    },
+    /// Download a model without switching to it: on a node, or with --local
+    /// on this machine (Ctrl-C or SIGTERM then stops it and leaves nothing)
+    Install {
+        model: String,
+        /// The node (default: the only one)
+        #[arg(long, conflicts_with = "local")]
+        node: Option<String>,
+        #[arg(long)]
+        local: bool,
+        /// Return at once instead of following the download (a node's)
+        #[arg(long)]
+        no_wait: bool,
+        /// Progress as JSON lines
+        #[arg(long)]
+        json: bool,
+    },
+    /// Stop a node's download of a model; its partial files are removed
+    Cancel {
+        model: String,
+        /// The node (default: the only one)
+        #[arg(long)]
+        node: Option<String>,
+    },
+    /// Remove a cached model (and its engine when no other model uses it)
+    Rm {
+        model: String,
+        /// The node (default: the only one)
+        #[arg(long, conflicts_with = "local")]
+        node: Option<String>,
+        #[arg(long)]
+        local: bool,
+        /// Even the node's active model
+        #[arg(long)]
+        force: bool,
+    },
+}
+
 /// `axe node <verb>`: the enrolled nodes (store doc
 /// harvis/docs/decisions/axe-principal-isolation.md §3.6). The owner's.
 #[derive(Subcommand, Clone)]
@@ -2466,6 +2556,338 @@ fn node_start_hint(name: &str, server: Option<&str>, secret: &str) -> String {
          A copied static key is the legacy way: `axe node code` and `axe node join` make a \
          key that never leaves the node's host."
     )
+}
+
+/// The node an `axe stt` command names, else the only enrolled one.
+fn stt_node(c: &Client, node: Option<String>) -> Result<String> {
+    if let Some(n) = node {
+        return Ok(n.trim_start_matches("node:").to_string());
+    }
+    let v: Value = c.get("/api/nodes", &[])?;
+    let names: Vec<String> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n["name"].as_str().map(String::from))
+        .collect();
+    match names.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => anyhow::bail!("no node is enrolled"),
+        many => anyhow::bail!("several nodes ({}): name one with --node", many.join(", ")),
+    }
+}
+
+/// Megabytes, for progress lines.
+fn mb(bytes: u64) -> String {
+    format!("{:.0} MB", bytes as f64 / 1e6)
+}
+
+/// One node's models as `axe stt list` prints them.
+fn print_stt(name: &str, stt: &Value) {
+    let active = stt["active"].as_str().unwrap_or("?");
+    let set = match stt["configured"].as_str() {
+        Some(_) => "set",
+        None => "default",
+    };
+    println!("{name}: {active} ({set})");
+    let models = stt["models"].as_array().cloned().unwrap_or_default();
+    if models.is_empty() {
+        println!("  (no report from this node yet)");
+    }
+    for m in models {
+        let id = m["id"].as_str().unwrap_or("?");
+        let mark = if id == active { "*" } else { " " };
+        let status = match m["status"].as_str().unwrap_or("?") {
+            "downloading" => format!(
+                "downloading {}/{}",
+                mb(m["downloaded_bytes"].as_u64().unwrap_or(0)),
+                mb(m["total_bytes"].as_u64().unwrap_or(0))
+            ),
+            "error" => format!("error: {}", m["error"].as_str().unwrap_or("?")),
+            s => s.to_string(),
+        };
+        println!(
+            "  {mark} {id:<24} {:>7}  {:<6} {status}",
+            mb(m["size_bytes"].as_u64().unwrap_or(0)),
+            m["accelerator"].as_str().unwrap_or("")
+        );
+    }
+}
+
+/// This machine's models as a node reports its own (`stt` on `GET
+/// /api/nodes`): `configured` is always null (the CLI picks with
+/// `axe transcribe --model`).
+fn local_stt() -> Result<Value> {
+    let cache = transcribe::default_dir().context("no cache folder for speech models")?;
+    let p = transcribe::Platform::current();
+    let models: Vec<Value> = transcribe::supported(&p)
+        .into_iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "label": m.label,
+                "blurb": m.blurb,
+                "engine": m.engine,
+                "accelerator": transcribe::accelerator(m, &p),
+                "os_specific": m.engine == transcribe::EngineKind::AppleSpeech,
+                "size_bytes": transcribe::download_bytes(m, &p),
+                "languages": m.languages,
+                "status": if transcribe::installed(&cache, m, &p) { "installed" } else { "not_installed" },
+            })
+        })
+        .collect();
+    Ok(json!({
+        "configured": null,
+        "active": transcribe::DEFAULT_MODEL,
+        "default": transcribe::DEFAULT_MODEL,
+        "cache": cache,
+        "models": models,
+    }))
+}
+
+/// Follows model `model`'s download on node `name` until it ends, printing
+/// progress (JSON lines with `json`). `Err` when it failed or was cancelled.
+fn follow_stt(c: &Client, name: &str, model: &str, json: bool) -> Result<()> {
+    let mut last = String::new();
+    loop {
+        let v: Value = c.get(&format!("/api/nodes/{name}"), &[])?;
+        let m = v["stt"]["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["id"] == model)
+            .cloned()
+            .unwrap_or_default();
+        let status = m["status"].as_str().unwrap_or("not_installed");
+        let line = if json {
+            json!({"node": name, "model": model, "status": status,
+                "downloaded_bytes": m["downloaded_bytes"], "total_bytes": m["total_bytes"],
+                "error": m["error"]})
+            .to_string()
+        } else if status == "downloading" {
+            let (d, t) = (
+                m["downloaded_bytes"].as_u64().unwrap_or(0),
+                m["total_bytes"].as_u64().unwrap_or(0).max(1),
+            );
+            format!(
+                "{name}: {model} downloading {}% ({}/{})",
+                d * 100 / t,
+                mb(d),
+                mb(t)
+            )
+        } else {
+            format!("{name}: {model} {status}")
+        };
+        if line != last {
+            println!("{line}");
+            last = line;
+        }
+        match status {
+            "installed" => return Ok(()),
+            "error" => anyhow::bail!(
+                "{model} on {name}: {}",
+                m["error"].as_str().unwrap_or("failed")
+            ),
+            "downloading" => {}
+            // Not started yet (a node one report behind): wait for it.
+            _ => {}
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+fn run_stt_cmd(client: &dyn Fn() -> Client, command: SttCmd) -> Result<()> {
+    match command {
+        SttCmd::List {
+            local: true, json, ..
+        } => {
+            let v = local_stt()?;
+            if json {
+                return print_json(&v);
+            }
+            print_stt("this machine", &v);
+        }
+        SttCmd::List { node, json, .. } => {
+            let c = client();
+            let nodes: Vec<Value> = match node {
+                Some(n) => vec![c.get(
+                    &format!("/api/nodes/{}", n.trim_start_matches("node:")),
+                    &[],
+                )?],
+                None => serde_json::from_value(c.get("/api/nodes", &[])?)?,
+            };
+            if json {
+                let v: Vec<Value> = nodes
+                    .iter()
+                    .map(|n| json!({"node": n["name"], "stt": n["stt"]}))
+                    .collect();
+                return print_json(&v);
+            }
+            for n in &nodes {
+                print_stt(n["name"].as_str().unwrap_or("?"), &n["stt"]);
+            }
+        }
+        SttCmd::Use {
+            model,
+            node,
+            no_wait,
+            json,
+            ..
+        } => {
+            let c = client();
+            let name = stt_node(&c, node)?;
+            let v: Value = c.send(
+                "PATCH",
+                &axe_service::ops::stt::USE.url(&[&name]),
+                json!({"model": model}),
+            )?;
+            let active = v["stt"]["active"].as_str().unwrap_or("?");
+            if !json {
+                println!(
+                    "{name}: speech model {active}{}",
+                    if model.is_none() { " (default)" } else { "" }
+                );
+            }
+            if let Some(e) = v["install"]["error"].as_str() {
+                eprintln!("warning: {e}");
+            }
+            match (&model, v["install"]["status"].as_str()) {
+                (Some(m), Some("downloading")) if !no_wait => follow_stt(&c, &name, m, json)?,
+                (Some(_), None) if v["install"].is_null() && !json => {
+                    println!("{name} is not connected: it downloads the model when it is back")
+                }
+                _ if json => println!("{v}"),
+                _ => {}
+            }
+        }
+        SttCmd::Install {
+            model,
+            local: true,
+            json,
+            ..
+        } => {
+            let cache = transcribe::default_dir().context("no cache folder for speech models")?;
+            let p = transcribe::Platform::current();
+            let spec = transcribe::supported(&p)
+                .into_iter()
+                .find(|m| m.id == model)
+                .with_context(|| {
+                    format!("speech model {model:?} is not supported on this machine (axe stt list --local)")
+                })?;
+            // Ctrl-C or SIGTERM (Axe Desktop's Cancel) stops it cleanly.
+            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
+            signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
+            let last = std::sync::Mutex::new((std::time::Instant::now(), u64::MAX));
+            let progress = |done: u64, total: u64| {
+                let mut l = last.lock().unwrap();
+                // At most about once a second, and the first and last.
+                if l.1 != u64::MAX && done < total && l.0.elapsed().as_millis() < 1000 {
+                    return;
+                }
+                *l = (std::time::Instant::now(), done);
+                if json {
+                    println!(
+                        "{}",
+                        json!({"model": model, "status": "downloading",
+                            "downloaded_bytes": done, "total_bytes": total})
+                    );
+                } else {
+                    eprint!(
+                        "\r{model}: {}% ({}/{})",
+                        done * 100 / total.max(1),
+                        mb(done),
+                        mb(total)
+                    );
+                }
+            };
+            let r = transcribe::install_model(
+                &cache,
+                spec,
+                &p,
+                &transcribe::download,
+                &stop,
+                &progress,
+            );
+            if !json {
+                eprintln!();
+            }
+            match r {
+                Ok(()) if json => println!("{}", json!({"model": model, "status": "installed"})),
+                Ok(()) => println!("{model}: installed"),
+                Err(e) => {
+                    if json {
+                        println!(
+                            "{}",
+                            json!({"model": model, "status": "error", "error": format!("{e:#}")})
+                        );
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        SttCmd::Install {
+            model,
+            node,
+            no_wait,
+            json,
+            ..
+        } => {
+            let c = client();
+            let name = stt_node(&c, node)?;
+            let v: Value = c.send(
+                "POST",
+                &axe_service::ops::stt::INSTALL.url(&[&name]),
+                json!({"model": model}),
+            )?;
+            if no_wait {
+                return if json {
+                    print_json(&v)
+                } else {
+                    println!(
+                        "{name}: {model} {}",
+                        v["result"]["status"].as_str().unwrap_or("?")
+                    );
+                    Ok(())
+                };
+            }
+            follow_stt(&c, &name, &model, json)?;
+        }
+        SttCmd::Cancel { model, node } => {
+            let c = client();
+            let name = stt_node(&c, node)?;
+            let _: Value = c.send(
+                "POST",
+                &axe_service::ops::stt::CANCEL.url(&[&name]),
+                json!({"model": model}),
+            )?;
+            println!("{name}: {model} download cancelled");
+        }
+        SttCmd::Rm {
+            model, local: true, ..
+        } => {
+            let cache = transcribe::default_dir().context("no cache folder for speech models")?;
+            let p = transcribe::Platform::current();
+            let spec = transcribe::model(&model)
+                .with_context(|| format!("unknown speech model {model:?}"))?;
+            let removed = transcribe::remove_model(&cache, spec, &p)?;
+            println!("{model}: removed {} folder(s)", removed.len());
+        }
+        SttCmd::Rm {
+            model, node, force, ..
+        } => {
+            let c = client();
+            let name = stt_node(&c, node)?;
+            let force = if force { "?force=1" } else { "" };
+            let _: Value = c.send(
+                "DELETE",
+                &format!("{}{force}", axe_service::ops::stt::RM.url(&[&name, &model])),
+                json!({}),
+            )?;
+            println!("{name}: {model} removed");
+        }
+    }
+    Ok(())
 }
 
 fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
@@ -8119,6 +8541,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "mono",
             "server",
             "node",
+            "stt",
             "admission",
             "runtimes",
             "housekeeping",
@@ -8983,6 +9406,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             command: Some(command),
             ..
         } => run_node_cmd(&client(), command.clone())?,
+        Cmd::Stt { command } => run_stt_cmd(&client, command.clone())?,
         Cmd::Node {
             command: None,
             once,
@@ -9110,10 +9534,11 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         }
         Cmd::Transcribe {
             file,
+            model,
             language,
             json,
         } => {
-            let t = transcribe_file(file, language)?;
+            let t = transcribe_file(file, model.as_deref(), language)?;
             if *json {
                 print_json(&serde_json::to_value(&t)?)?;
             } else {

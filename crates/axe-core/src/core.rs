@@ -33,7 +33,9 @@ fn now_ms() -> i64 {
 
 /// The read-only owner views (`/status`, `/cost`, ...), served by
 /// Telegram and `GET /api/views/<view>`.
-pub const VIEWS: [&str; 6] = ["status", "node", "cost", "goals", "services", "routines"];
+pub const VIEWS: [&str; 7] = [
+    "status", "node", "cost", "goals", "services", "routines", "stt",
+];
 
 /// What every front end calls; the server implements it.
 pub trait Axe: Send + Sync + 'static {
@@ -315,6 +317,7 @@ pub trait Axe: Send + Sync + 'static {
             "goals" => owner_views::goals(&conn, bot, web),
             "services" => owner_views::services(&conn, bot, web, now()),
             "routines" => owner_views::routines(&conn, bot, web, now()),
+            "stt" => owner_views::stt(&conn, web),
             v => anyhow::bail!("unknown view {v:?} (expected one of {})", VIEWS.join(", ")),
         }
     }

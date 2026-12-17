@@ -168,16 +168,46 @@ fn a_node_reports_its_models_and_the_owner_sets_one() {
         "{v}"
     );
 
+    // The CLI reads and sets the same.
+    let out = srv.ok(&["stt", "list", "--node", &name]);
+    assert!(
+        out.starts_with(&format!("{name}: whisper-small (set)")),
+        "{out}"
+    );
+    assert!(out.contains("* whisper-small"), "{out}");
+    let v: Value = serde_json::from_str(&srv.ok(&["stt", "list", "--json"])).unwrap();
+    assert_eq!(v[0]["stt"]["active"], "whisper-small", "{v}");
+    let out = srv.ok(&["stt", "use", "whisper-small", "--node", &name]);
+    assert!(out.contains("speech model whisper-small"), "{out}");
+    // Telegram's read-only `/stt` view (`GET /api/views/stt`).
+    let text = call(&srv, "GET", "/api/views/stt", None).1["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(text.starts_with("<b>Speech-to-text · 1 node</b>"), "{text}");
+    assert!(
+        text.contains(&format!("{name} · <code>whisper-small</code>")),
+        "{text}"
+    );
+    let bad = srv.run(&["stt", "use", "apple-speech", "--node", &name]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("does not support"));
+
     // Back to the default; then the model is removed, engine and all.
-    let (s, v) = set(json!({"model": null}));
-    assert_eq!(s, 200, "{v}");
-    assert_eq!(v["stt"]["configured"], Value::Null);
-    assert_eq!(v["stt"]["active"], "sensevoice-small");
+    let out = srv.ok(&["stt", "use", "--default", "--node", &name]);
+    assert!(out.contains("sensevoice-small (default)"), "{out}");
     wait("the node back on the default", 30, || {
         call(&srv, "GET", "/api/admission", None).1["stt"]["configured"].is_null()
     });
-    let (s, v) = call(&srv, "DELETE", &format!("{path}/stt/whisper-small"), None);
-    assert_eq!(s, 200, "{v}");
+    let text = call(&srv, "GET", "/api/views/stt", None).1["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        text.contains("<code>sensevoice-small</code> (default)"),
+        "{text}"
+    );
+    srv.ok(&["stt", "rm", "whisper-small", "--node", &name]);
     assert!(!stt_dir.join("models/whisper-small-q5_1").exists());
     assert!(!stt_dir.join("engines/whisper-cli-v1.9.6").exists());
     wait("the removal in the report", 30, || {
@@ -196,6 +226,7 @@ fn a_node_reports_its_models_and_the_owner_sets_one() {
         .unwrap();
     let kinds: Vec<_> = events.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(kinds, ["node_stt", "node_stt", "node_stt_rm"], "{events:?}");
+    // (`stt use` of the model already set changes nothing, so no event.)
     let first: Value = serde_json::from_str(&events[0].1).unwrap();
     assert_eq!(
         first,
