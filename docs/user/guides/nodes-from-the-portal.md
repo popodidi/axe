@@ -1,6 +1,6 @@
 ---
 title: "Nodes from the portal"
-description: "The portal's Nodes view (the fleet, its alerts, a node's overview, metrics, runtimes and daemon log; Add node, Connect Axe Desktop, drain, rotate key, reconcile, remove), Settings' Runtimes grouped by node and Rules, Stats' node picker, moving a bot to another node, and node filters on Bots, Tasks and Services."
+description: "The portal's Nodes view (the fleet, its alerts, a node's overview, speech-to-text model, metrics, runtimes and daemon log; Add node, Connect Axe Desktop, drain, rotate key, reconcile, remove), Settings' Runtimes grouped by node and Rules, Stats' node picker, moving a bot to another node, and node filters on Bots, Tasks and Services."
 ---
 
 Paths in `web/` unless noted. Every action here is a portal write on the
@@ -50,8 +50,9 @@ the id is then a muted line under the title that copies itself when pressed.
   Services filtered to the node), when it enrolled and its labels (when it
   has any). One quiet line holds its protocol, its pinned Ed25519 key
   (shortened, the full key on hover; *Legacy key* for a node started with
-  a key file) and its reconnect epoch. The bots bound to it are chips that
-  open the bot; archived bots are one muted line.
+  a key file) and its reconnect epoch. **Speech-to-text** (below) comes
+  next. The bots bound to it are chips that open the bot; archived bots
+  are one muted line.
 - **Metrics**: its CPU, memory, disk and load now
   (`GET /api/node/metrics?node=<id>`); **Open charts** opens the Stats Node
   tab on that node (`/stats/node?node=<id>`).
@@ -76,6 +77,26 @@ Its actions, each confirmed in a dialog (a refusal stays in the dialog):
 - **Remove…** (`DELETE /api/nodes/<id>`, an optional reason): refused while
   a bot lives on it or it holds open runs; *Force* reconciles its runs and
   pauses and unbinds its bots.
+
+### Speech-to-text
+
+The Overview's **Speech-to-text** section (`components/dashboard/node-stt.tsx`,
+`lib/stt.ts`) picks the model the node transcribes voice messages with
+([Speech-to-text models](../reference/api.md#speech-to-text-models)). It is
+the portal's only write for speech, scoped to this one per-node setting. It
+shows the model in use (*SenseVoice-Small (default)* while none is set) and
+lists only the models the node reported (Apple's appears on a Mac with
+macOS 26 or later), each with its size and status:
+
+- Picking a model sets it (`PATCH /api/nodes/<id>/stt`). A model the node
+  has not installed downloads there at once, with a progress bar that
+  updates each second and **Cancel** (`POST /api/nodes/<id>/stt/cancel`).
+  Picking the default clears the setting (`{"model": null}`) and downloads
+  it if it is missing (`POST /api/nodes/<id>/stt/install`).
+- **Remove** (`DELETE /api/nodes/<id>/stt/<model>`) deletes an installed
+  model that is not in use.
+- A refusal shows under the list. A node that has not reported its models
+  since the server started (offline, or an older release) shows no picker.
 
 ## Settings: Runtimes and Rules
 

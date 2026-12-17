@@ -5,8 +5,9 @@
 // 10-minute `axe node join` code), and a node's pane with its Overview,
 // Metrics (`?node=`), Runtimes (managed on that node) and Daemon logs, and
 // its actions: Drain or Undrain (soft drain, decision A), Rotate key,
-// Reconcile and Remove. Every action is a portal write
-// (`portal_write` in server.rs) the owner's session makes.
+// Reconcile and Remove, and its speech-to-text model (node-stt.tsx). Every
+// action is a portal write (`portal_write` in server.rs) the owner's
+// session makes.
 import { useEffect, useId, useState } from "react";
 import { useLive } from "../../lib/live-load";
 import { getJson } from "../../lib/store";
@@ -66,6 +67,7 @@ import {
 import { useCopy } from "./copy-actions";
 import { Chips, Facts, ItemPane, ListEmpty, PaneSection, StateBadge } from "./side-pane";
 import { Runtimes } from "./runtimes";
+import { NodeStt } from "./node-stt";
 import { onNode, type RuntimesView } from "../../lib/runtimes";
 import stats from "./stats.module.css";
 import styles from "./nodes.module.css";
@@ -1035,6 +1037,7 @@ export function NodePane({
             </span>
             <span title="Rises each time the node reconnects from a new start">Reconnect #{node.reconnect_epoch ?? 0}</span>
           </p>
+          <NodeStt base={base} node={node} title={title} onChanged={fleet.refresh} />
           <PaneSection title={`Bound bots (${bots.length})`} label="Bound bots">
             {bots.length ? (
               <span className={styles.botChips}>
