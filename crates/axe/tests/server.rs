@@ -504,11 +504,13 @@ fn non_loopback_listen_needs_no_token_file_and_refuses_anonymous_requests() {
     std::fs::write(&cfg, "").unwrap();
     let db = dir.path().join("t.db");
     let token = dir.path().join("token");
-    let mut child = server_cmd(&db, &cfg, &token, &["--listen", "0.0.0.0:0"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = common::ChildGuard::new(
+        server_cmd(&db, &cfg, &token, &["--listen", "0.0.0.0:0"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     let mut line = String::new();
     BufReader::new(child.stdout.as_mut().unwrap())
         .read_line(&mut line)
