@@ -72,7 +72,7 @@ axe form ask --channel tg --bot ops --purpose "Deploy token" --field token:secre
   `env=VAR` fields are also set on its later runs), or a git credential for
   `--git <host>` that the node's clones fall back to
   (`[forms] git_credentials`). A git credential lands on one node: with
-  several connected, name it (`axe form ask --git HOST --node ID`, which
+  several connected, name it (`axe form ask --channel chat --git HOST --node ID`, which
   sends `?node=ID` to `POST /api/forms`); unnamed, the request is refused
   rather than sealed to a guess.
 - A bot or task run asks only for its own bot's or task's secrets (or the

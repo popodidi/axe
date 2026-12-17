@@ -213,8 +213,8 @@ principal: a body `actor` that names someone else is refused (400), so a bot
 cannot write as the owner or another bot: the actor recorded is always the
 credential's principal (the owner's `human` or `owner`, a node's
 `dispatcher`, `housekeeper` or `ops`). Each device has its own API key
-(`axe token create --label <device>`; a node: `axe node add`, or `axe node
-rotate-key <id>` for one already enrolled). Only a server started with
+(`axe token create --label <device>`; a node joined with `axe node join`
+signs with its own key instead, see [Nodes](#nodes)). Only a server started with
 `--no-auth` takes a body actor as sent. `axe mono` gives its node a key of its own (`node:default`).
 
 ### Node binding

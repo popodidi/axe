@@ -63,10 +63,8 @@ the id is then a muted line under the title that copies itself when pressed.
 
 Its actions, each confirmed in a dialog (a refusal stays in the dialog):
 
-- **Drain…** (`POST /api/nodes/<id>/drain`): a soft drain. No new task or
-  wake starts there and scheduled service runs pause; live runs finish, its
-  bots are told and keep answering, and long-running services and tunnels
-  stay up. *Also stop long-running services and close tunnels* sends
+- **Drain…** (`POST /api/nodes/<id>/drain`): a soft drain, as
+  [`axe node drain`](../reference/api.md#nodes) does. *Also stop long-running services and close tunnels* sends
   `stop_services`. A draining node shows **Undrain** instead.
 - **Rotate key…** (`POST /api/nodes/<id>/rotate-key`): a new key, shown
   once with how to start the node on it; the old keys keep working for the

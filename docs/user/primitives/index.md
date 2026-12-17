@@ -21,8 +21,9 @@ lists them and `axe <noun> --help` every flag.
 ## How they fit
 
 - `axe server` holds all of them in one SQLite database and serves the HTTP
-  API. `axe node` claims ready tasks, wakes bots and runs services; it can
-  run on another machine.
+  API. Each `axe node` runs the bots bound to it, with their tasks and
+  services; nodes can run on other machines
+  ([Nodes from the portal](../guides/nodes-from-the-portal.md)).
 - Tasks are the unit of work. Routines and goals create or link tasks; bots
   write and follow them; nothing else runs agent work.
 - The store feeds every run: the node builds each task's or bot's run folder
