@@ -600,6 +600,10 @@ export class MockApi implements AxeApi {
     if (!m) throw new Error(`no local model ${id}`);
     return m;
   }
+  /** This Mac's models changed outside Desktop (Main says so: `onLocalStt`). */
+  sttChanged() {
+    this.sttCbs.forEach((f) => f());
+  }
   /** A local download moved on (`done` of its size), or ended. */
   sttProgress(id: string, done: number) {
     Object.assign(this.localModel(id), { downloaded: done });

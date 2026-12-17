@@ -323,8 +323,8 @@ export function FirstUsePicker({ onClose }: { onClose: (ready: boolean) => void 
         <Button variant="ghost" onClick={() => void cancel()}>
           Cancel
         </Button>
-        <Button variant="primary" onClick={() => void start()} disabled={!m || busy || m.status === "downloading"} busy={busy && m?.status !== "error"}>
-          Download &amp; use
+        <Button variant="primary" onClick={() => void start()} disabled={!m || busy || m.status === "downloading"} busy={busy && m?.status !== "downloading" && m?.status !== "error"}>
+          {m?.status === "downloading" ? "Downloading…" : "Download & use"}
         </Button>
       </div>
     </div>

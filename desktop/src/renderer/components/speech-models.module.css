@@ -94,11 +94,11 @@
   overflow: hidden;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--surface-hover);
+  background: var(--border-color);
   appearance: none;
 }
 .track::-webkit-progress-bar {
-  background: var(--surface-hover);
+  background: var(--border-color);
 }
 .track::-webkit-progress-value {
   background: var(--text-primary);
