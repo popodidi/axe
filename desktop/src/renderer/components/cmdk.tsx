@@ -214,6 +214,7 @@ export function Cmdk({ me, fresh = [], onPick, onClose }: { me: string; fresh?: 
       className={styles.scrim}
       data-axe-layer=""
       data-hud-layer=""
+      data-scrim=""
       data-testid="cmdk"
       onMouseDown={(e) => {
         // A press on the scrim, not one that started in the panel: focus
