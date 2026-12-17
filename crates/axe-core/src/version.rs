@@ -23,12 +23,15 @@ pub const PROTOCOL: u32 = 2;
 /// check before using it (`GET /api/version` `capabilities`, plus
 /// `max_blob_bytes:<n>`): the one user-scoped chat WebSocket
 /// (`chat_ws_user`), threads (`chat_threads`), button presses
-/// (`chat_press`) and transcribed WebM/Opus voice notes (`chat_voice_webm`).
-pub const CAPABILITIES: [&str; 4] = [
+/// (`chat_press`), transcribed WebM/Opus voice notes (`chat_voice_webm`)
+/// and a `client_version` beside every `client` (`client_version`: a
+/// button press may name it).
+pub const CAPABILITIES: [&str; 5] = [
     "chat_ws_user",
     "chat_threads",
     "chat_press",
     "chat_voice_webm",
+    "client_version",
 ];
 
 /// The oldest node or CLI protocol level the server still serves; below it,

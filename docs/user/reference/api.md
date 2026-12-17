@@ -14,7 +14,8 @@ control-plane writes listed in `portal_write`
 (`crates/axe-server/src/server.rs`), from the server's own pages (`Origin` must match), recorded as the owner.
 A wake body may name its `client`, the interface it came from as on a chat
 message (`axe_control_plane` from the portal's Ask a bot, `headless_cli`
-from `axe doc comment ask`); the bot's wake line shows `via <client>`.
+from `axe doc comment ask`), and that client's `client_version`; the bot's
+wake line shows `via <client> [<version>]`.
 `GET /api/setup` is the progressive-setup checklist
 ([What to set up next](../guides/progressive-setup.md)). A browser gets one from `axe web login-link` (a one-time code,
 `crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), an owner API key
@@ -361,7 +362,8 @@ task's owner bot) answers 403 with the `axe chat send <name>` hint and an
 `iam_events` `deny` row, before any permission check
 ([Asking another bot](../guides/axe-chat.md#asking-another-bot)). `POST /api/chats/<id>/messages`
 requires `client`, the sending interface (`headless_cli`, `telegram`,
-`axe_desktop_app`, ...): missing or empty, it answers 400
+`axe_desktop_app`, ...): missing or empty, it answers 400; an optional
+`client_version` carries that client's build version
 ([Client](../guides/axe-chat.md#client)). `POST /api/forms` takes
 `channel`: `chat` (with `chat`, a chat id the caller is a member of, else
 403) posts the form's card there as `flags.form`; `tg` (with `bot`) sends
@@ -460,7 +462,8 @@ release a node fetches that build as: `v<tag>` for a release, else
 `sha-<commit>`), its `protocol` level and `min_protocol`, the oldest node or
 CLI level it still serves, its `capabilities` (optional features a client
 checks before using them: `chat_ws_user`, `chat_threads`, `chat_press`,
-`chat_voice_webm`, and `max_blob_bytes:<n>`) and `max_blob_bytes`, the
+`chat_voice_webm`, `client_version` (a button press may send it), and
+`max_blob_bytes:<n>`) and `max_blob_bytes`, the
 largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
 the top level. Protocol 2 is the one user-scoped chat socket and threads.
 The node, the CLI and Axe Desktop send their level on every request and

@@ -1657,6 +1657,10 @@ pub struct WakeRequest {
     /// sends `axe_control_plane`. None: the wake line names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<String>,
+    /// That client's build version (`messaging::client_version_of`), shown
+    /// after it (`via axe_control_plane 0.13.0`); ignored without a client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_version: Option<String>,
 }
 
 /// Parses `w` and schedules its wake ([`add_wake`]); returns its id and due
@@ -1688,7 +1692,10 @@ pub fn request_wake(
         None => w.note.clone(),
     };
     let client = match w.client.as_deref() {
-        Some(c) => Some(crate::messaging::client_of(c)?),
+        Some(c) => Some((
+            crate::messaging::client_of(c)?,
+            crate::messaging::client_version_of(w.client_version.as_deref().unwrap_or(""))?,
+        )),
         None => None,
     };
     add_wake_from(
@@ -1700,7 +1707,7 @@ pub fn request_wake(
         w.key.as_deref(),
         w.uses.as_deref(),
         w.context.as_deref(),
-        client.as_deref(),
+        client.as_ref().map(|(c, v)| (c.as_str(), v.as_str())),
         now,
     )
 }
@@ -1782,7 +1789,8 @@ pub fn add_wake_in(
     add_wake_from(conn, actor, name, due, note, key, uses, context, None, now)
 }
 
-/// [`add_wake_in`] from client interface `client` (checked by the caller).
+/// [`add_wake_in`] from client interface `client` and its build version
+/// (both checked by the caller).
 #[allow(clippy::too_many_arguments)]
 fn add_wake_from(
     conn: &mut Connection,
@@ -1793,7 +1801,7 @@ fn add_wake_from(
     key: Option<&str>,
     uses: Option<&[String]>,
     context: Option<&str>,
-    client: Option<&str>,
+    client: Option<(&str, &str)>,
     now: i64,
 ) -> Result<(i64, String)> {
     if note.trim().is_empty() {
@@ -1839,9 +1847,15 @@ fn add_wake_from(
     if let Some(u) = &uses {
         body["use"] = serde_json::from_str(u)?;
     }
-    if let Some(c) = client {
-        tx.execute("UPDATE bot_wakes SET client=?2 WHERE id=?1", params![id, c])?;
+    if let Some((c, v)) = client {
+        tx.execute(
+            "UPDATE bot_wakes SET client=?2, client_version=?3 WHERE id=?1",
+            params![id, c, v],
+        )?;
         body["client"] = json!(c);
+        if !v.is_empty() {
+            body["client_version"] = json!(v);
+        }
     }
     event(&tx, b.id, actor, "wake", &body.to_string())?;
     tx.commit()?;
@@ -2366,6 +2380,12 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub client: Option<String>,
+    /// That client's build version (a chat message's `client_version`),
+    /// shown after it (`via axe_desktop_app 0.13.0`); none when it sent
+    /// none (Telegram, older clients).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub client_version: Option<String>,
     /// The root message of a chat message's thread when [`Message::chat`]
     /// is a thread (`messaging::THREAD`): its wake line reads `in thread
     /// <chat>`; none outside threads.
@@ -2404,6 +2424,11 @@ pub struct Wake {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub client: Option<String>,
+    /// That client's build version ([`WakeRequest::client_version`]); none
+    /// when it sent none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub client_version: Option<String>,
 }
 
 fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Result<Vec<Wake>> {
@@ -2414,7 +2439,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
            cm.id, cm.kind, cm.text, COALESCE(cm.reply_to, ch.root_message_id), cm.edit_of,
            cm.attachments, cm.flags, cm.at,
            COALESCE(ct.text, rt.text), cm.chat_id, cm.sender, cm.refs, m.channel, cm.client,
-           w.client, ch.root_message_id
+           w.client, ch.root_message_id, cm.client_version, w.client_version
          FROM bot_wakes w LEFT JOIN bot_messages m ON m.id=w.message_ref
            LEFT JOIN bot_messages t ON t.id=m.reply_to AND t.bot_id=m.bot_id
            LEFT JOIN bot_contexts c ON c.id=w.context_id
@@ -2456,6 +2481,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
                     sender: None,
                     refs: Vec::new(),
                     client: r.get::<_, Option<String>>(32)?.filter(|c| !c.is_empty()),
+                    client_version: None,
                     thread_root: None,
                 }),
                 None => match chat_msg {
@@ -2476,6 +2502,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
                             .map(ToString::to_string)
                             .collect(),
                         client: r.get::<_, Option<String>>(33)?.filter(|c| !c.is_empty()),
+                        client_version: r.get::<_, Option<String>>(36)?.filter(|v| !v.is_empty()),
                         thread_root: r.get(35)?,
                     }),
                     None => None,
@@ -2486,6 +2513,7 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
                 .and_then(|u| serde_json::from_str(&u).ok()),
             context: r.get(19)?,
             client: r.get::<_, Option<String>>(34)?.filter(|c| !c.is_empty()),
+            client_version: r.get::<_, Option<String>>(37)?.filter(|v| !v.is_empty()),
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -3538,13 +3566,23 @@ fn reply_snippet(text: Option<&str>) -> String {
     format!(" (replying to: \"{cut}\")")
 }
 
+/// `via <client>`, plus its build version when it sent one
+/// (`via axe_desktop_app 0.13.0`); none without a client.
+fn via(client: Option<&str>, version: Option<&str>) -> Option<String> {
+    let c = client.filter(|c| !c.is_empty())?;
+    Some(match version.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(v) => format!("via {c} {v}"),
+        None => format!("via {c}"),
+    })
+}
+
 /// One wake as a prompt line (without the leading `- `).
 pub fn wake_line(w: &Wake) -> String {
     let Some(m) = &w.message else {
         // An operator wake names its client (`via axe_control_plane`) as a
         // message does.
-        let via = match w.client.as_deref().filter(|c| !c.is_empty()) {
-            Some(c) => format!("via {c} "),
+        let via = match via(w.client.as_deref(), w.client_version.as_deref()) {
+            Some(v) => format!("{v} "),
             None => String::new(),
         };
         return format!(
@@ -3557,8 +3595,8 @@ pub fn wake_line(w: &Wake) -> String {
     // `via <client>` before the time: which interface sent it, so the bot
     // can judge which channel reaches the sender (store doc
     // harvis/docs/decisions/axe-bot-owned-primitives.md §3).
-    let at_msg = match m.client.as_deref().filter(|c| !c.is_empty()) {
-        Some(c) => format!("via {c} {}", clock(&m.at)),
+    let at_msg = match via(m.client.as_deref(), m.client_version.as_deref()) {
+        Some(v) => format!("{v} {}", clock(&m.at)),
         None => clock(&m.at),
     };
     let forwarded = m.flags.get("forwarded").and_then(Value::as_bool) == Some(true);
@@ -4714,11 +4752,13 @@ mod wake_line_tests {
                 sender: chat.map(|_| "owner".into()),
                 refs: Vec::new(),
                 client: client.map(Into::into),
+                client_version: None,
                 thread_root: None,
             }),
             uses: None,
             context: None,
             client: None,
+            client_version: None,
         }
     }
 
@@ -4754,6 +4794,42 @@ mod wake_line_tests {
         assert_eq!(
             wake_line(&op(None)),
             "[wake by owner 15:40Z] handle the doc comments"
+        );
+    }
+
+    /// A client's build version follows its client when it sent one; an
+    /// older client (or Telegram) without one keeps the bare client, and a
+    /// version without a client shows nothing.
+    #[test]
+    fn a_wake_line_names_its_client_version() {
+        let versioned = |client: Option<&str>, version: Option<&str>| {
+            let mut w = wake(client, Some(7));
+            w.message.as_mut().unwrap().client_version = version.map(Into::into);
+            wake_line(&w)
+        };
+        assert_eq!(
+            versioned(Some("axe_desktop_app"), Some("0.13.0-edge.166.d06044f")),
+            "[message #812 via axe_desktop_app 0.13.0-edge.166.d06044f 15:40Z] check the deploy status"
+        );
+        assert_eq!(
+            versioned(Some("axe_desktop_app"), Some("")),
+            "[message #812 via axe_desktop_app 15:40Z] check the deploy status"
+        );
+        assert_eq!(
+            versioned(None, Some("0.13.0")),
+            "[message #812 15:40Z] check the deploy status"
+        );
+        let op = Wake {
+            kind: "wake".into(),
+            body: "handle the doc comments".into(),
+            message: None,
+            client: Some("axe_control_plane".into()),
+            client_version: Some("0.13.0 (4fadc8bc1234)".into()),
+            ..wake(None, None)
+        };
+        assert_eq!(
+            wake_line(&op),
+            "[wake by owner via axe_control_plane 0.13.0 (4fadc8bc1234) 15:40Z] handle the doc comments"
         );
     }
 }

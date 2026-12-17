@@ -167,6 +167,7 @@ mod tests {
             sender: None,
             refs: Vec::new(),
             client: None,
+            client_version: None,
             thread_root: None,
         }
     }

@@ -21,6 +21,7 @@ export const CAP = {
   threads: "chat_threads",
   press: "chat_press",
   voiceWebm: "chat_voice_webm",
+  clientVersion: "client_version",
 } as const;
 
 export type Compat =

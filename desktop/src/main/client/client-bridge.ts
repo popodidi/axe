@@ -47,7 +47,7 @@ import {
 } from "../../shared/api-types";
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import type { ConnState, MessageEditBody, Result } from "../../shared/ipc";
-import { CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "../../shared/protocol";
+import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "../../shared/protocol";
 
 export type BridgeConfig = { serverUrl: string; bearerToken?: string };
 
@@ -82,6 +82,9 @@ export type BridgeDeps = {
   deadMs?: number;
   /** After `wake()`, a socket silent this long is dead. */
   wakeMs?: number;
+  /** This build's version, sent as `client_version` beside [`CLIENT`] so a
+   * bot's wake line reads `via axe_desktop_app <version>`. */
+  clientVersion?: string;
 };
 
 export const RESYNC = 4000;
@@ -138,7 +141,7 @@ export class ClientBridge {
 
   constructor(cfg: BridgeConfig, deps: BridgeDeps) {
     this.cfg = cfg;
-    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, ...deps };
+    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, clientVersion: "", ...deps };
     this.state = this.blank("connecting");
   }
 
@@ -648,6 +651,7 @@ export class ClientBridge {
       attachments: m.attachments,
       idempotency_key: m.idempotencyKey,
       client: CLIENT,
+      ...(this.deps.clientVersion ? { client_version: this.deps.clientVersion } : {}),
     });
   }
 
@@ -663,6 +667,10 @@ export class ClientBridge {
     return this.retried<ChatMessage>("POST", `/api/chats/${chatId}/messages/${msgId}/press`, {
       data,
       client: CLIENT,
+      // A press refuses unknown fields on servers before the capability.
+      ...(this.deps.clientVersion && this.state.capabilities.includes(CAP.clientVersion)
+        ? { client_version: this.deps.clientVersion }
+        : {}),
       idempotency_key: idempotencyKey,
     });
   }

@@ -81,7 +81,7 @@ const fetcher = lanFetch((input, init) => net.fetch(input as string, init), glob
 // The client starts with no server: the active profile configures it.
 const bridge = new ClientBridge(
   { serverUrl: "" },
-  { fetch: fetcher, openWs: (url, headers) => new WebSocket(url, { headers }) as unknown as WsLike },
+  { fetch: fetcher, openWs: (url, headers) => new WebSocket(url, { headers }) as unknown as WsLike, clientVersion: app.getVersion() },
 );
 // Development and tests: the IPC trace, one JSON line per reply and push.
 const traceFile = process.env.AXE_DESKTOP_IPC_TRACE;

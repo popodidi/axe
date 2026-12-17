@@ -5,6 +5,7 @@
 // rendered Markdown, the API calls, and Ask a bot's prefilled note. The
 // matching helpers are ported from CliffLin's popodidi/axe#466.
 import { getJson } from "./store";
+import { portalVersion } from "./version";
 
 export type CommentSection = { id: string; text: string };
 export type CommentAnchor = {
@@ -265,10 +266,12 @@ export function removeComment(base: string, id: number, reply?: number) {
   });
 }
 
-// Ask a bot: one background wake from the portal (`via axe_control_plane`).
-export function askBot(base: string, bot: string, note: string) {
+// Ask a bot: one background wake from the portal (`via axe_control_plane
+// <version>`).
+export async function askBot(base: string, bot: string, note: string) {
+  const version = await portalVersion(base);
   return post<{ wake: number; due_at: string }>(
     `${base}/api/bots/${encodeURIComponent(bot)}/wakes`,
-    { now: true, note, client: "axe_control_plane" },
+    { now: true, note, client: "axe_control_plane", ...(version ? { client_version: version } : {}) },
   );
 }

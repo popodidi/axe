@@ -9,6 +9,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 ### Highlights
 
 - **Each node picks its speech-to-text model.** Voice messages are transcribed with the model set for their bot's node: SenseVoice-Small (the default), Whisper Small or Whisper Large-v3-Turbo on any node, Apple's on-device speech on macOS 26+. A node reports the models it supports and their install status; `PATCH /api/nodes/<id>/stt` sets one (`null` for the default), which then downloads on the node with progress (`GET /api/nodes`), and `/stt/install`, `/stt/cancel` and `DELETE /stt/<model>` manage downloads. Nothing downloads until picked. Cancelling a download stops it and leaves no partial files, and each engine and model has its own lock, so two downloads of one model never race. Schema v56 (additive). See [Speech-to-text models](https://github.com/popodidi/axe/blob/main/docs/user/reference/api.md#speech-to-text-models).
+- **Bots see which client version sent a message.** A chat message or wake may carry its client's build version (`client_version`) beside its `client`, and a bot's wake line and `axe chat log` show it: `via axe_desktop_app 0.13.0-edge.166.d06044f`. `axe chat send`, `axe doc comment ask`, Axe Desktop and the portal's Ask a bot send theirs; Telegram messages and older clients send none and read as before. Schema v57 (additive). See [Client](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md#client). (task 3819)
 
 ### Fixes
 

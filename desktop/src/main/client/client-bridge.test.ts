@@ -33,16 +33,37 @@ describe("ClientBridge.listBots", () => {
 });
 
 /** A bridge recording each request's method, path and JSON body. */
-function recorder(reply: (path: string) => Response) {
+function recorder(reply: (path: string) => Response, clientVersion?: string) {
   const seen: { method?: string; path: string; body: unknown }[] = [];
   const fetch = (async (url: string, init: RequestInit) => {
     const path = url.slice("https://axe.example.com".length);
     seen.push({ method: init.method, path, body: typeof init.body === "string" ? JSON.parse(init.body) : init.body });
     return reply(path);
   }) as unknown as typeof globalThis.fetch;
-  const b = new ClientBridge({ serverUrl: "https://axe.example.com", bearerToken: "t" }, { fetch, openWs: () => { throw new Error("no socket"); } });
+  const b = new ClientBridge({ serverUrl: "https://axe.example.com", bearerToken: "t" }, { fetch, openWs: () => { throw new Error("no socket"); }, clientVersion });
   return { b, seen };
 }
+
+describe("ClientBridge client fingerprint", () => {
+  const msg = { id: 5, chat_id: 1, sender: "owner", kind: "text", text: "hi", at: "t", refs: [], attachments: [], flags: {}, hops: 0, client: "axe_desktop_app" };
+  it("sends its build version beside its client on a post", async () => {
+    const { b, seen } = recorder(() => Response.json(msg, { status: 201 }), "0.13.0-edge.166.d06044f");
+    await b.sendMessage({ chatId: 1, text: "hi", attachments: [], idempotencyKey: "k" });
+    expect(seen[0].body).toMatchObject({ client: "axe_desktop_app", client_version: "0.13.0-edge.166.d06044f" });
+  });
+
+  it("sends no version without one, and none on a press to a server without the capability", async () => {
+    const none = recorder(() => Response.json(msg, { status: 201 }));
+    await none.b.sendMessage({ chatId: 1, text: "hi", attachments: [], idempotencyKey: "k" });
+    expect(none.seen[0].body).not.toHaveProperty("client_version");
+    const { b, seen } = recorder(() => Response.json(msg, { status: 201 }), "0.13.0");
+    await b.pressButton(1, 4, "ok", "k1");
+    expect(seen[0].body).toEqual({ data: "ok", client: "axe_desktop_app", idempotency_key: "k1" });
+    b.state = { ...b.state, capabilities: ["client_version"] };
+    await b.pressButton(1, 4, "ok", "k2");
+    expect(seen[1].body).toEqual({ data: "ok", client: "axe_desktop_app", client_version: "0.13.0", idempotency_key: "k2" });
+  });
+});
 
 describe("ClientBridge.createBot", () => {
   it("posts the bot with no node and reads the created one", async () => {

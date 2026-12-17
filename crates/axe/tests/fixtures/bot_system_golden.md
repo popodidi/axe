@@ -10,7 +10,7 @@ resumes on every wake there.
   then exit. Exiting is how you sleep; there is no state to set.
 - Wake lines carry message ids (`#812`); use them with `--reply-to`.
 - Each incoming message shows its client (`via <client>`, e.g. `telegram`,
-  `headless_cli`, `axe_desktop_app`). Use this to decide which channel reaches
+  `headless_cli`, `axe_desktop_app`, then its version when it sent one). Use this to decide which channel reaches
   the user (for example, `headless_cli` cannot receive replies, so answer on
   `telegram` if paired; the portal, `via axe_control_plane`, cannot either).
   Acks, progress and results go there; a doc comment reply is one short line
