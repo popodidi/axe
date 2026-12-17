@@ -244,6 +244,40 @@ impl Client {
         r
     }
 
+    /// Opens a long-lived SSE stream (`Accept: text/event-stream`) with no
+    /// total request timeout; non-2xx JSON errors are parsed like [`Self::get`].
+    pub fn stream(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<Box<dyn std::io::Read + Send + Sync>> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(5))
+            .build();
+        let mut req = agent
+            .get(&format!("{}{path}", self.base))
+            .set("Accept", "text/event-stream");
+        if let Some(n) = &self.node {
+            req = req.query("node", n);
+        }
+        for (k, v) in query {
+            req = req.query(k, v);
+        }
+        req = self.authed(req)?;
+        match req.call() {
+            Ok(resp) => Ok(resp.into_reader()),
+            Err(e @ ureq::Error::Status(..)) => {
+                self.finish::<Value>(Err(e)).map(|_| unreachable!())
+            }
+            Err(e) => Err(ClientError {
+                code: None,
+                ingress_unavailable: false,
+                message: format!("cannot reach axe server at {}: {e}", self.base),
+            }
+            .into()),
+        }
+    }
+
     /// One HTTP call, at `-vv` (`trace.rs`).
     fn trace(&self, start: Instant, method: &str, path: &str, query: &[(&str, &str)], ok: bool) {
         if crate::trace::level() < 2 {

@@ -393,7 +393,13 @@ app.whenReady().then(async () => {
     };
   };
   const rcHost = new RcHost({ ui: (call) => rcUi.call(call), info: rcInfo });
-  bridge.setRc({ hello: () => ({ ...rcInfo(), rc: RC_LEVEL }), handle: (req) => rcHost.handle(req) });
+  bridge.setRc({
+    hello: () => ({ ...rcInfo(), rc: RC_LEVEL }),
+    handle: (req) => rcHost.handle(req),
+    watch: (req, emit) => rcHost.watch(req, emit),
+    unwatch: (sid) => rcHost.unwatch(sid),
+    reset: () => rcHost.unwatchAll(),
+  });
   // Voice input's model follows this Mac's node unless Settings picks one:
   // the active profile's enrolled node, or a local server's only node.
   const thisNode = async (): Promise<string | null> => {
@@ -418,7 +424,7 @@ app.whenReady().then(async () => {
   registerIpc(ipcMain, {
     bridge,
     hub: hubBridge,
-    rc: rcUi,
+    rc: { reply: (id, r) => rcUi.reply(id, r), state: (p) => rcHost.notify(p) },
     drafts,
     copy: (t) => clipboard.writeText(t),
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },

@@ -452,6 +452,19 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
         let origin = r.headers.get("origin").map(String::as_str);
         return events(&st, ctx.stop.clone(), peer, cors_of(&st, origin));
     }
+    if r.method == "GET"
+        && r.path.len() == 5
+        && r.path[0] == "api"
+        && r.path[1] == "rc"
+        && r.path[2] == "clients"
+        && r.path[4] == "watch"
+        && streams_here(&st, &r)
+    {
+        let peer = parts.extensions.get::<Peer>().map(|p| Arc::clone(&p.0));
+        let origin = r.headers.get("origin").map(String::as_str);
+        let cors = cors_of(&st, origin);
+        return rc_watch(st, r, ctx.stop.clone(), peer, cors, start).await;
+    }
     let fail = |status: u16, msg: &str| {
         st.metrics.observe("OTHER", "unknown", status, start, 0.0);
         let resp = error(status, msg);
@@ -950,6 +963,196 @@ fn events(
         },
     );
     let body = futures_util::stream::iter([Ok(first)]).chain(rest);
+    let mut resp = http::Response::builder()
+        .status(200)
+        .header(http::header::CONTENT_TYPE, "text/event-stream")
+        .header(http::header::CACHE_CONTROL, "no-store");
+    if let Some(origin) = cors {
+        resp = resp
+            .header(http::header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+            .header(http::header::VARY, "Origin");
+    }
+    resp.body(Body::from_stream(body))
+        .unwrap_or_else(|_| internal("malformed response"))
+}
+
+fn rc_sse_frame(body: &serde_json::Value) -> Bytes {
+    let name = body["type"].as_str().unwrap_or("event");
+    Bytes::from(format!("event: {name}\ndata: {body}\n\n"))
+}
+
+fn rc_watch_error(
+    st: &State,
+    path: &[String],
+    start: Instant,
+    cors: Option<String>,
+    err: axe_service::ServiceError,
+) -> axum::response::Response {
+    st.metrics
+        .observe("GET", crate::metrics::route(path), err.status, start, 0.0);
+    let body = serde_json::to_vec(&err.body()).unwrap_or_default();
+    let mut resp = http::Response::builder()
+        .status(err.status)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header(http::header::CACHE_CONTROL, "no-store");
+    if let Some(origin) = cors {
+        resp = resp
+            .header(http::header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
+            .header(http::header::VARY, "Origin");
+    }
+    resp.body(Body::from(body))
+        .unwrap_or_else(|_| internal("malformed response"))
+}
+
+/// `GET /api/rc/clients/{client}/watch`, server-sent events relayed from
+/// one connected rc client: waits for the initial `snapshot` (or a client
+/// `error` such as `rc_denied` / `rc_unknown` before sending 200 headers),
+/// then forwards `rc_event` frames by `sid`, ending with `offline` when the
+/// client disconnects or `error` (`rc_slow`) if this consumer falls behind.
+async fn rc_watch(
+    st: Arc<State>,
+    req: Request,
+    mut stop: watch::Receiver<bool>,
+    peer: Option<Arc<TcpStream>>,
+    cors: Option<String>,
+    start: Instant,
+) -> axum::response::Response {
+    let timeout = match axe_service::ops::rc::parse_timeout(
+        req.query.get("timeout_ms").map(String::as_str),
+    ) {
+        Ok(t) => t,
+        Err(e) => return rc_watch_error(&st, &req.path, start, cors, e),
+    };
+    let paths: Vec<String> = req
+        .query
+        .get("paths")
+        .map(|p| {
+            p.split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let target = req.path[3].clone();
+    let path_for_metrics = req.path.clone();
+    let st_auth = Arc::clone(&st);
+    let actor =
+        match tokio::task::spawn_blocking(move || super::rc_watch_auth(&st_auth, &req)).await {
+            Ok(Ok(a)) => a,
+            Ok(Err(e)) => return rc_watch_error(&st, &path_for_metrics, start, cors, e),
+            Err(_) => return internal("auth task failed"),
+        };
+    let mut watch = match st.rc.watch(&target, actor, paths) {
+        Ok(w) => w,
+        Err(e) => return rc_watch_error(&st, &path_for_metrics, start, cors, e),
+    };
+    let mut left: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(gone(peer));
+    let first = tokio::select! {
+        _ = &mut left => {
+            return rc_watch_error(
+                &st,
+                &path_for_metrics,
+                start,
+                cors,
+                axe_service::ServiceError::new(499, "client closed"),
+            );
+        }
+        _ = stopped(&mut stop) => {
+            return rc_watch_error(
+                &st,
+                &path_for_metrics,
+                start,
+                cors,
+                axe_service::ServiceError::new(503, "server stopping"),
+            );
+        }
+        ev = watch.recv() => match ev {
+            Some(v) => v,
+            None => {
+                watch.finish();
+                let e = axe_service::ops::rc::rc_error(
+                    409,
+                    "rc_offline".into(),
+                    &format!("rc client {target} disconnected"),
+                    Some("open Axe Desktop on that machine, then retry"),
+                );
+                return rc_watch_error(&st, &path_for_metrics, start, cors, e);
+            }
+        },
+        _ = tokio::time::sleep(timeout) => {
+            let e = axe_service::ops::rc::rc_error(
+                408,
+                "rc_timeout".into(),
+                &format!("no answer from rc client {target} in {} ms", timeout.as_millis()),
+                Some("retry, or give a longer --timeout"),
+            );
+            return rc_watch_error(&st, &path_for_metrics, start, cors, e);
+        }
+    };
+    if first["type"].as_str() == Some("error") {
+        watch.finish();
+        return rc_watch_error(
+            &st,
+            &path_for_metrics,
+            start,
+            cors,
+            axe_service::ops::rc::client_error(&first["error"]),
+        );
+    }
+    st.metrics.observe(
+        "GET",
+        crate::metrics::route(&path_for_metrics),
+        200,
+        start,
+        0.0,
+    );
+    let first_frame = rc_sse_frame(&first);
+    let rest = futures_util::stream::unfold(
+        (watch, left, false, target),
+        move |(mut watch, mut left, done, target)| {
+            let mut stop = stop.clone();
+            async move {
+                if done {
+                    return None;
+                }
+                let (frame, finished) = tokio::select! {
+                    _ = &mut left => return None,
+                    _ = stopped(&mut stop) => return None,
+                    ev = watch.recv() => match ev {
+                        Some(body) => {
+                            let terminal = body["type"].as_str() == Some("error");
+                            if terminal {
+                                watch.finish();
+                            }
+                            (rc_sse_frame(&body), terminal)
+                        }
+                        None => {
+                            watch.finish();
+                            let body = if watch.was_lagged() {
+                                serde_json::json!({
+                                    "type": "error",
+                                    "code": "rc_slow",
+                                    "message": "watch consumer fell behind",
+                                })
+                            } else {
+                                serde_json::json!({
+                                    "type": "offline",
+                                    "code": "rc_offline",
+                                    "message": format!("rc client {target} disconnected"),
+                                })
+                            };
+                            (rc_sse_frame(&body), true)
+                        }
+                    },
+                    _ = tokio::time::sleep(KEEPALIVE) => {
+                        (Bytes::from_static(b": keepalive\n\n"), false)
+                    }
+                };
+                Some((Ok::<_, Infallible>(frame), (watch, left, finished, target)))
+            }
+        },
+    );
+    let body = futures_util::stream::iter([Ok(first_frame)]).chain(rest);
     let mut resp = http::Response::builder()
         .status(200)
         .header(http::header::CONTENT_TYPE, "text/event-stream")

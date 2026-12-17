@@ -1028,12 +1028,16 @@ export class MockApi implements AxeApi {
   private rcCbs = new Set<(id: number, call: RcUiCall) => void>();
   /** The window's answers to remote-control calls, by call id. */
   rcReplies = new Map<number, RcUiReply>();
+  rcStates: Record<string, unknown>[] = [];
   onRcCall(cb: (id: number, call: RcUiCall) => void) {
     this.rcCbs.add(cb);
     return () => void this.rcCbs.delete(cb);
   }
   rcReply(id: number, reply: RcUiReply) {
     this.rcReplies.set(id, reply);
+  }
+  rcState(patch: Record<string, unknown>) {
+    this.rcStates.push(patch);
   }
   /** A remote-control call from Main's RcHost. */
   emitRcCall(id: number, call: RcUiCall) {

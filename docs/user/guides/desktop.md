@@ -431,6 +431,8 @@ axe rc list                                  # connected clients: name, id, vers
 axe rc show                                  # what it supports, with the current state
 axe rc set companion.form=side companion.width=420
 axe rc do search.open
+axe rc watch                                 # stream snapshot + coalesced state patches
+axe rc watch companion.form --json           # NDJSON stream for one path
 ```
 
 | Path or action | Values | What it does |
@@ -447,6 +449,10 @@ axe rc do search.open
 - Only the owner's own calls are applied; a bot's gets `rc_denied`.
 - Each call waits up to 5 s for Desktop (`--timeout`, at most 30 s); with
   the window closed it fails with `rc_unavailable`.
+- `axe rc watch [PATH…]` streams an initial `snapshot` followed by
+  revisioned `patch` events coalesced at 50 ms on Desktop (for both
+  `axe rc set` and local UI changes), ending with `offline` if Desktop
+  disconnects.
 
 ## 6. Update channel and Check for Updates
 

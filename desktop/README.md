@@ -127,18 +127,24 @@ request, with the caller it verified, to one of them.
   change gets a new one.
 - `src/main/rc/rc-host.ts` (`RcHost`): the manifest, its `schema_rev`, Ajv
   validation of every body (`rc_unknown` with the nearest names,
-  `rc_invalid`), and who may: only the owner's own calls are applied, a
-  bot's or task's is `rc_denied` until per-run leases and consent land.
+  `rc_invalid`), watch subscriptions (`rc_watch` / `rc_unwatch` / `rc_event`,
+  path filtering, 50 ms patch coalescing, monotonic `rev`), and who may:
+  only the owner's own calls are applied, a bot's or task's is `rc_denied`
+  until per-run leases and consent land.
 - `src/main/rc/rc-ui-channel.ts` carries a validated call to the window
   (`axe:rc-call`) and its answer back (`axe:rc-reply`, `validate.rcReply`);
   no window, or no answer in 4 s, is `rc_unavailable`.
 - `src/renderer/rc-ui.ts` applies it with the store's own actions
-  (`setForm`, `setSide`, `setWidth`, `setCmdk`) and saves the side and width
-  with the profile, as Settings and the drag do.
+  (`setForm`, `setSide`, `setWidth`, `setCmdk`), saves the side and width
+  with the profile as Settings and the drag do, and pushes local UI state
+  changes back to Main (`axe:rc-state`, `validate.rcState`) for active watch
+  streams.
 - `ClientBridge` opens the chat socket with `?rc=1` on a server with
   capability `rc`, sends `rc_hello` (the profile's random `rcClientId` in
-  `profiles.json`, this Mac's name) after `hello`, and answers each `rc_req`
-  with `rc_res` on the socket it came on.
+  `profiles.json`, this Mac's name) after `hello`, answers each `rc_req`
+  with `rc_res` on the socket it came on, and forwards `rc_watch` /
+  `rc_unwatch` / `rc_event` (tearing down all watchers on disconnect or
+  profile switch).
 
 ## First run
 

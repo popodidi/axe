@@ -286,7 +286,7 @@ pub(super) struct RcLink {
 
 impl RcLink {
     pub(super) fn new(hub: Arc<RcHub>) -> RcLink {
-        let (tx, rx) = tokio::sync::mpsc::channel(rc_hub::IN_FLIGHT);
+        let (tx, rx) = tokio::sync::mpsc::channel(rc_hub::OUTBOUND_CAP);
         let conn = hub.connection();
         RcLink { hub, conn, tx, rx }
     }
@@ -312,6 +312,10 @@ impl RcLink {
             },
             "rc_res" => {
                 self.hub.answer(self.conn, v);
+                None
+            }
+            "rc_event" => {
+                self.hub.emit(self.conn, v);
                 None
             }
             _ => None,

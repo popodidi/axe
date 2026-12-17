@@ -84,8 +84,8 @@ export type IpcDeps = {
   notify?: NotifyIpc;
   /** Every reply as it leaves Main (the IPC trace, `AXE_DESKTOP_IPC_TRACE`). */
   trace?: (channel: string, reply: unknown) => void;
-  /** Remote control's window side: the renderer's answers. */
-  rc?: { reply(id: number, reply: RcUiReply): void };
+  /** Remote control's window side: the renderer's answers and state changes. */
+  rc?: { reply(id: number, reply: RcUiReply): void; state?(patch: Record<string, unknown>): void };
 };
 
 export type NotifyIpc = {
@@ -244,6 +244,15 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       d.rc?.reply(rid, r);
     } catch {
       // Invalid: dropped (the request times out).
+    }
+  });
+  ipc.on(CH.rcState, (e, patch) => {
+    if (!validSender(e.senderFrame, d.app)) return;
+    try {
+      const [p] = validate.rcState(patch);
+      d.rc?.state?.(p);
+    } catch {
+      // Invalid: dropped.
     }
   });
   ipc.on(CH.setViewing, (e, ids) => {

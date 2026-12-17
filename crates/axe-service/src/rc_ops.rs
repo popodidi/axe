@@ -118,18 +118,23 @@ fn act(c: &Call) -> Result<Reply, ServiceError> {
     relay(c, "do", Some(c.req.param("action")), args)
 }
 
+/// Parses `?timeout_ms=`, clamping to `[100 ms, TIMEOUT_MAX]` (default [`TIMEOUT`]).
+pub fn parse_timeout(raw: Option<&str>) -> Result<Duration, ServiceError> {
+    match raw {
+        None => Ok(TIMEOUT),
+        Some(t) => Ok(t
+            .parse::<u64>()
+            .map(Duration::from_millis)
+            .map_err(|_| ServiceError::bad_request(format!("invalid timeout_ms {t:?}")))?
+            .clamp(Duration::from_millis(100), TIMEOUT_MAX)),
+    }
+}
+
 /// One request to the client the call names, and its answer: the client's
 /// reply as it sent it, or its error as a [`ServiceError`] (a 4xx: a
 /// client never reports a server fault).
 fn relay(c: &Call, verb: &str, path: Option<&str>, body: Value) -> Result<Reply, ServiceError> {
-    let timeout = match c.req.query("timeout_ms") {
-        None => TIMEOUT,
-        Some(t) => t
-            .parse::<u64>()
-            .map(Duration::from_millis)
-            .map_err(|_| ServiceError::bad_request(format!("invalid timeout_ms {t:?}")))?
-            .clamp(Duration::from_millis(100), TIMEOUT_MAX),
-    };
+    let timeout = parse_timeout(c.req.query("timeout_ms"))?;
     let mut req = json!({"verb": verb, "actor": actor(c.host, c.caller), "body": body});
     if let Some(p) = path {
         req["path"] = json!(p);
@@ -145,7 +150,7 @@ fn relay(c: &Call, verb: &str, path: Option<&str>, body: Value) -> Result<Reply,
 /// `bot` or `task`, else `other`) and a run credential's run. The
 /// credential's own principal, whether or not the server checks it; with no
 /// credential (an open server) the owner, as the server treats it.
-fn actor(host: &dyn Host, caller: &Caller) -> Value {
+pub fn actor(host: &dyn Host, caller: &Caller) -> Value {
     let token = caller
         .by
         .token_id

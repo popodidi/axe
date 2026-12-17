@@ -277,4 +277,231 @@ fn only_the_owner_connects_a_client_and_perms_gate_the_calls() {
         .call()
         .unwrap();
     assert_eq!(r.into_json::<Value>().unwrap(), json!({"clients": []}));
+    // Node key also lacks rc.read on the watch stream endpoint.
+    let r = ureq::get(&format!("{}/api/rc/clients/-/watch", srv.url))
+        .set("Authorization", &format!("Bearer {node}"))
+        .call();
+    match r {
+        Err(ureq::Error::Status(403, resp)) => {
+            let v: Value = resp.into_json().unwrap();
+            assert_eq!(v["missing_perm"], "rc.read", "{v}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn axe_rc_watch_streams_snapshot_patches_unwatch_offline_and_denies_bots() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    common::seed_bot(&srv.db, "fixture");
+
+    // Offline before connect: fails fast with rc_offline.
+    let out = srv.run(&["rc", "watch"]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("rc_offline"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Fake Desktop that supports rc_watch, rc_unwatch, and rc_event.
+    let mut ws = socket(&srv, "rc=1", TOKEN).unwrap();
+    let _hello = frame(&mut ws);
+    ws.send(tungstenite::Message::text(
+        json!({"type": "rc_hello", "client_id": "w-1", "name": "watch-mac", "rc": 1, "app_version": "0.1.0"})
+            .to_string(),
+    ))
+    .unwrap();
+    wait_listed(&srv, "watch-mac");
+
+    let raw = ws.get_ref().try_clone().unwrap();
+    let unwatched: Arc<Mutex<Vec<u64>>> = Arc::default();
+    let unwatched_c = Arc::clone(&unwatched);
+    let watched_paths: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+    let watched_paths_c = Arc::clone(&watched_paths);
+
+    // Channel to push simulated state changes to active watchers from the test.
+    let (push_tx, push_rx) = std::sync::mpsc::channel::<Value>();
+    ws.get_ref()
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .unwrap();
+    let client_thread = std::thread::spawn(move || {
+        let mut active: Vec<u64> = Vec::new();
+        let mut rev: u64 = 0;
+        loop {
+            while let Ok(patch) = push_rx.try_recv() {
+                if patch["__flood"].as_bool() == Some(true) {
+                    if let Some(&sid) = active.last() {
+                        for i in 0..80 {
+                            let ev = json!({"type": "rc_event", "sid": sid, "body": {"type": "patch", "rev": i + 100, "patch": {"companion.width": 320 + i}}});
+                            if ws.send(tungstenite::Message::text(ev.to_string())).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                rev += 1;
+                for &sid in &active {
+                    let ev = json!({"type": "rc_event", "sid": sid, "body": {"type": "patch", "rev": rev, "patch": patch}});
+                    if ws.send(tungstenite::Message::text(ev.to_string())).is_err() {
+                        return;
+                    }
+                }
+            }
+            match ws.read() {
+                Ok(m) if m.is_text() => {
+                    let q: Value = serde_json::from_str(m.to_text().unwrap()).unwrap();
+                    match q["type"].as_str() {
+                        Some("rc_watch") => {
+                            let sid = q["sid"].as_u64().unwrap();
+                            if q["actor"]["kind"].as_str() != Some("owner") {
+                                let err = json!({"type": "rc_event", "sid": sid, "body": {
+                                    "type": "error",
+                                    "error": {"status": 403, "code": "rc_denied", "message": "owner only"}
+                                }});
+                                let _ = ws.send(tungstenite::Message::text(err.to_string()));
+                                continue;
+                            }
+                            let paths: Vec<String> = q["paths"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|v| v.as_str().map(str::to_string))
+                                .collect();
+                            watched_paths_c.lock().unwrap().push(paths);
+                            active.push(sid);
+                            let snap = json!({"type": "rc_event", "sid": sid, "body": {
+                                "type": "snapshot",
+                                "rev": rev,
+                                "state": {"companion.form": "card"}
+                            }});
+                            let _ = ws.send(tungstenite::Message::text(snap.to_string()));
+                        }
+                        Some("rc_unwatch") => {
+                            let sid = q["sid"].as_u64().unwrap();
+                            active.retain(|&s| s != sid);
+                            unwatched_c.lock().unwrap().push(sid);
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e))
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
+                Err(_) => return,
+            }
+        }
+    });
+
+    // Bot credential is denied by Desktop before receiving any state.
+    let bot_key = common::key_for(&srv.db, "bot:fixture");
+    let bot_out = Command::new(env!("CARGO_BIN_EXE_axe"))
+        .args(["rc", "watch", "--json"])
+        .env("AXE_SERVER", &srv.url)
+        .env("AXE_TOKEN", &bot_key)
+        .env("AXE_RETRY_SECS", "0")
+        .output()
+        .unwrap();
+    assert!(!bot_out.status.success());
+    let bot_err = String::from_utf8_lossy(&bot_out.stderr);
+    assert!(bot_err.contains("rc_denied"), "{bot_err}");
+    assert!(bot_out.stdout.is_empty());
+
+    // Start CLI `axe rc watch companion.form --json`, verify snapshot + patch + cancellation unwatch.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_axe"))
+        .args(["rc", "watch", "companion.form", "--json"])
+        .env("AXE_SERVER", &srv.url)
+        .env("AXE_TOKEN", TOKEN)
+        .env("AXE_RETRY_SECS", "0")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let snap: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(snap["type"], "snapshot");
+    assert_eq!(snap["state"]["companion.form"], "card");
+    assert_eq!(watched_paths.lock().unwrap()[0], vec!["companion.form"]);
+
+    push_tx.send(json!({"companion.form": "side"})).unwrap();
+    line.clear();
+    reader.read_line(&mut line).unwrap();
+    let patch: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(patch["type"], "patch");
+    assert_eq!(patch["patch"]["companion.form"], "side");
+
+    // Killing CLI closes the SSE connection and sends rc_unwatch to Desktop.
+    child.kill().unwrap();
+    let _ = child.wait();
+    let start = Instant::now();
+    while unwatched.lock().unwrap().is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(5), "no rc_unwatch");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    // Slow consumer on a raw TCP SSE socket: stop reading after headers, flood > WATCH_BUFFER -> rc_unwatch!
+    let host = srv.url.trim_start_matches("http://");
+    let mut slow = TcpStream::connect(host).unwrap();
+    slow.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    write!(
+        slow,
+        "GET /api/rc/clients/watch-mac/watch HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {TOKEN}\r\nAccept: text/event-stream\r\n\r\n"
+    )
+    .unwrap();
+    // Wait until server registers the slow watch.
+    let before_unwatch = unwatched.lock().unwrap().len();
+    let start = Instant::now();
+    while watched_paths.lock().unwrap().len() < 2 {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    push_tx.send(json!({"__flood": true})).unwrap();
+    let start = Instant::now();
+    while unwatched.lock().unwrap().len() <= before_unwatch {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "slow consumer was not evicted with rc_unwatch"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    drop(slow);
+
+    // Start a second CLI watch, then disconnect Desktop -> terminal `offline` event.
+    let mut child2 = Command::new(env!("CARGO_BIN_EXE_axe"))
+        .args(["rc", "watch", "--json", "--client", "w-1"])
+        .env("AXE_SERVER", &srv.url)
+        .env("AXE_TOKEN", TOKEN)
+        .env("AXE_RETRY_SECS", "0")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut reader2 = BufReader::new(child2.stdout.take().unwrap());
+    line.clear();
+    reader2.read_line(&mut line).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap()["type"],
+        "snapshot"
+    );
+
+    raw.shutdown(std::net::Shutdown::Both).unwrap();
+    client_thread.join().unwrap();
+
+    line.clear();
+    reader2.read_line(&mut line).unwrap();
+    let off: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(off["type"], "offline");
+    assert_eq!(off["code"], "rc_offline");
+    let status = child2.wait().unwrap();
+    assert!(status.success(), "{status}");
 }

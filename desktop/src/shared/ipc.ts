@@ -181,9 +181,11 @@ export type AxeApi = {
   onOpenChat(cb: (t: { chatId: number; threadId: number | null }) => void): () => void;
 
   // Remote control: Main's RcHost asks the window to read or apply a
-  // validated request (main/rc/rc-host.ts), and the window answers.
+  // validated request (main/rc/rc-host.ts), and the window answers or
+  // pushes local UI state changes for active watch streams.
   onRcCall(cb: (id: number, call: RcUiCall) => void): () => void;
   rcReply(id: number, reply: RcUiReply): void;
+  rcState(patch: Record<string, unknown>): void;
   /** Whether to offer notifications: the owner, connected, with no
    * subscriptions yet and the card not dismissed on this Mac. */
   notificationOffer(): Promise<Result<{ offer: boolean }>>;
@@ -279,6 +281,7 @@ export const CH = {
   openChat: "axe:open-chat",
   rcCall: "axe:rc-call",
   rcReply: "axe:rc-reply",
+  rcState: "axe:rc-state",
   notificationOffer: "axe:notification-offer",
   enableNotifications: "axe:enable-notifications",
   getNotificationRules: "axe:get-notification-rules",
@@ -530,6 +533,14 @@ export const validate = {
     const error: RcError = { status, code: text(e.code, "code", 40), message: text(e.message, "message", 500) };
     if (e.hint !== undefined) error.hint = text(e.hint, "hint", 500);
     return [id(rid, "id"), { ok: false as const, error }] as const;
+  },
+  rcState(patch: unknown) {
+    const p = record(patch, "patch");
+    const keys = Object.keys(p);
+    if (!keys.length || keys.length > 64) throw new InvalidPayload("patch: 1 to 64 paths");
+    if (JSON.stringify(p).length > 64 * 1024) throw new InvalidPayload("patch: at most 64 KiB");
+    for (const k of keys) text(k, "path", 128);
+    return [p] as const;
   },
   viewing(ids: unknown) {
     if (!Array.isArray(ids) || ids.length > 2) throw new InvalidPayload("chatIds: at most 2 chat ids");

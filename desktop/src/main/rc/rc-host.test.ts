@@ -118,6 +118,79 @@ describe("RcHost", () => {
     const names = rcEntries().map((e) => e.name);
     expect(new Set(names).size).toBe(names.length);
   });
+
+  it("watches state with initial snapshot, path filtering, ordered revisions and 50 ms coalescing", async () => {
+    const w = window();
+    const pendingTimers: { id: number; fn: () => void; ms: number; cleared: boolean }[] = [];
+    let nextTimer = 1;
+    const timers = {
+      setTimeout: (fn: () => void, ms: number) => {
+        const t = { id: nextTimer++, fn, ms, cleared: false };
+        pendingTimers.push(t);
+        return t;
+      },
+      clearTimeout: (h: unknown) => {
+        (h as { cleared: boolean }).cleared = true;
+      },
+    };
+    const host = new RcHost({ ui: w.ui, info, timers, coalesceMs: 50 });
+    const allEvs: unknown[] = [];
+    const formEvs: unknown[] = [];
+    await host.watch({ sid: 1, actor: owner, paths: [] }, (ev) => allEvs.push(ev));
+    await host.watch({ sid: 2, actor: owner, paths: ["companion.form"] }, (ev) => formEvs.push(ev));
+    expect(host.watchCount).toBe(2);
+    expect(allEvs).toEqual([
+      { type: "snapshot", rev: 0, state: { "companion.form": "card", "companion.side": "right", "companion.width": 380 } },
+    ]);
+    expect(formEvs).toEqual([{ type: "snapshot", rev: 0, state: { "companion.form": "card" } }]);
+
+    // Rapid changes within one 50 ms window coalesce into a single patch per watcher.
+    await host.handle(req("set", { "companion.form": "focus" }));
+    host.notify({ "companion.form": "side", "companion.width": 440 });
+    // Duplicate notify of the same value does not bump rev or emit noise.
+    host.notify({ "companion.form": "side", "companion.width": 440 });
+    expect(pendingTimers.filter((t) => !t.cleared).every((t) => t.ms === 50)).toBe(true);
+    for (const t of pendingTimers.splice(0)) if (!t.cleared) t.fn();
+
+    expect(allEvs[1]).toEqual({ type: "patch", rev: 2, patch: { "companion.form": "side", "companion.width": 440 } });
+    expect(formEvs[1]).toEqual({ type: "patch", rev: 2, patch: { "companion.form": "side" } });
+
+    // Changing only companion.width notifies the all-path watcher, not the form-only watcher.
+    host.notify({ "companion.width": 460 });
+    for (const t of pendingTimers.splice(0)) if (!t.cleared) t.fn();
+    expect(allEvs).toHaveLength(3);
+    expect(allEvs[2]).toEqual({ type: "patch", rev: 3, patch: { "companion.width": 460 } });
+    expect(formEvs).toHaveLength(2);
+
+    // Unwatching cancels pending coalesce timers and stops delivery.
+    host.notify({ "companion.form": "pill" });
+    host.unwatch(2);
+    expect(host.watchCount).toBe(1);
+    for (const t of pendingTimers.splice(0)) if (!t.cleared) t.fn();
+    expect(formEvs).toHaveLength(2);
+    expect(allEvs[3]).toEqual({ type: "patch", rev: 4, patch: { "companion.form": "pill" } });
+
+    host.unwatchAll();
+    expect(host.watchCount).toBe(0);
+  });
+
+  it("denies non-owner watch before reading state and rejects unknown watch paths", async () => {
+    const w = window();
+    const host = new RcHost({ ui: w.ui, info });
+    const botEvs: unknown[] = [];
+    await host.watch({ sid: 10, actor: { principal: "bot:cos", kind: "bot", run: 4 }, paths: [] }, (ev) => botEvs.push(ev));
+    expect(botEvs).toEqual([{ type: "error", error: expect.objectContaining({ status: 403, code: "rc_denied" }) }]);
+    const taskEvs: unknown[] = [];
+    await host.watch({ sid: 11, actor: { principal: "agent", kind: "task", run: 5 }, paths: [] }, (ev) => taskEvs.push(ev));
+    expect(taskEvs).toEqual([{ type: "error", error: expect.objectContaining({ status: 403, code: "rc_denied" }) }]);
+    expect(w.calls).toEqual([]);
+    expect(host.watchCount).toBe(0);
+
+    const badEvs: unknown[] = [];
+    await host.watch({ sid: 12, actor: owner, paths: ["companion.nope"] }, (ev) => badEvs.push(ev));
+    expect(badEvs).toEqual([{ type: "error", error: expect.objectContaining({ status: 404, code: "rc_unknown" }) }]);
+    expect(host.watchCount).toBe(0);
+  });
 });
 
 /** A tiny axe server with (or without) capability `rc`: it records the
@@ -164,7 +237,13 @@ async function connected(caps: string[]) {
   const w = window();
   const host = new RcHost({ ui: w.ui, info });
   const b = new ClientBridge({ serverUrl: `http://127.0.0.1:${port}` }, { fetch: globalThis.fetch, openWs: (url, headers) => new WebSocket(url, { headers }) as unknown as WsLike });
-  b.setRc({ hello: () => ({ ...info(), rc: 1 }), handle: (r) => host.handle(r) });
+  b.setRc({
+    hello: () => ({ ...info(), rc: 1 }),
+    handle: (r) => host.handle(r),
+    watch: (req, emit) => host.watch(req, emit),
+    unwatch: (sid) => host.unwatch(sid),
+    reset: () => host.unwatchAll(),
+  });
   cleanup.push(() => {
     b.stop();
     srv.wss.close();
@@ -172,7 +251,7 @@ async function connected(caps: string[]) {
   });
   void b.configure({ serverUrl: `http://127.0.0.1:${port}` });
   await until("connected", () => b.state.status === "connected");
-  return { srv, w, b };
+  return { srv, w, b, host };
 }
 
 describe("ClientBridge remote control", () => {
@@ -198,5 +277,34 @@ describe("ClientBridge remote control", () => {
     expect(srv.upgrades[0]).not.toContain("rc=1");
     await new Promise((r) => setTimeout(r, 50));
     expect(srv.frames).toEqual([]);
+  });
+
+  it("relays rc_watch/rc_unwatch/rc_event and resets watchers on stop/profile switch", async () => {
+    const { srv, b, host } = await connected(["chat_ws_user", "rc"]);
+    await until("rc_hello", () => srv.frames.some((f) => f.type === "rc_hello"));
+    srv.send({ type: "rc_watch", sid: 7, actor: owner, paths: ["companion.form"] });
+    await until("snapshot", () => srv.frames.some((f) => f.type === "rc_event" && f.sid === 7));
+    expect(srv.frames.find((f) => f.type === "rc_event" && f.sid === 7)).toEqual({
+      type: "rc_event",
+      sid: 7,
+      body: { type: "snapshot", rev: 0, state: { "companion.form": "card" } },
+    });
+    expect(host.watchCount).toBe(1);
+    host.notify({ "companion.form": "side" });
+    await until("patch", () => srv.frames.filter((f) => f.type === "rc_event" && f.sid === 7).length === 2);
+    expect(srv.frames.filter((f) => f.type === "rc_event" && f.sid === 7)[1]).toEqual({
+      type: "rc_event",
+      sid: 7,
+      body: { type: "patch", rev: 1, patch: { "companion.form": "side" } },
+    });
+    // rc_unwatch stops delivery cleanly.
+    srv.send({ type: "rc_unwatch", sid: 7 });
+    await until("unwatched", () => host.watchCount === 0);
+    // Re-open watch, then stop (profile switch / disconnect) clears watchers.
+    srv.send({ type: "rc_watch", sid: 8, actor: owner, paths: [] });
+    await until("second snapshot", () => srv.frames.some((f) => f.type === "rc_event" && f.sid === 8));
+    expect(host.watchCount).toBe(1);
+    b.stop();
+    expect(host.watchCount).toBe(0);
   });
 });
