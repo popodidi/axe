@@ -11,8 +11,10 @@
   --hud-radius-expanded: 22px;
   --hud-compact-width: 688px;
   --hud-compact-height: 68vh;
-  --hud-expanded-width: min(92vw, 1020px);
-  --hud-expanded-height: 86vh;
+  /* Expanded is a bit larger than the design's min(92vw, 1020px) x 86vh
+     (task 3787), and never past the stage's padding. */
+  --hud-expanded-width: min(94vw, 1120px, calc(100vw - 2 * var(--hud-edge)));
+  --hud-expanded-height: min(89vh, calc(100vh - var(--hud-top) - var(--hud-edge)));
   --hud-edge: 24px;
   --hud-top: 60px;
   /* The macOS title bar strip: the traffic lights' band (hiddenInset). */
