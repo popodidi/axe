@@ -18,6 +18,7 @@ pub mod node_link;
 pub mod run_log;
 pub mod run_workspace;
 pub mod self_upgrade;
+pub mod stt;
 pub mod task_inbox;
 pub mod tunnel;
 pub mod workspace;

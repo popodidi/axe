@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 55;
+const SCHEMA_VERSION: i64 = 56;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -534,6 +534,8 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     if !has_column(tx, "runs", "end_reason")? {
         tx.execute_batch("ALTER TABLE runs ADD COLUMN end_reason TEXT")?;
     }
+    // v56: each node's speech-to-text model (task 3780).
+    crate::node_bind::migrate_stt(tx)?;
     Ok(())
 }
 
@@ -707,7 +709,9 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// the notification tables: a v53 binary would find no bot subscriptions,
 /// so going back means restoring the backup taken before the upgrade. v55
 /// only adds the nullable `runs.end_reason`, so a v55 database lowered to
-/// 54 still opens with that binary.
+/// 54 still opens with that binary. v56 only adds the nullable
+/// `nodes.stt_model`; a v56 database lowered to 55 still opens with that
+/// binary (nodes fall back to the default model).
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }

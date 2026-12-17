@@ -1548,6 +1548,10 @@ fn portal_write(req: &Request) -> bool {
                     _,
                     "drain" | "undrain" | "rotate-key" | "reconcile"
                 ]
+                // Its one per-node setting, the speech-to-text model (store
+                // doc harvis/docs/decisions/axe-stt-model-choice.md §2.3,
+                // owner msgs #359, #369): install and cancel a download.
+                | ["api", "nodes", _, "stt", "install" | "cancel"]
                 | ["api", "forms", _, "submit"]
                 | ["api", "bots"]
                 | ["api", "bots", _, "archive" | "unarchive"]
@@ -1566,6 +1570,8 @@ fn portal_write(req: &Request) -> bool {
                 ]
                 | ["api", "bots", _, "wakes"]
         ) | ("PATCH", ["api", "bots", _, "channels", _])
+            // A node's speech-to-text model: pick (or reset) it.
+            | ("PATCH", ["api", "nodes", _, "stt"])
             | ("PUT", ["api", "bots", _, "channels", _])
             | (
                 "DELETE",
@@ -1575,6 +1581,8 @@ fn portal_write(req: &Request) -> bool {
                     | ["api", "setup", "dismissals", _]
                     | ["api", "tokens", _]
                     | ["api", "nodes", _]
+                    // A node's cached speech model.
+                    | ["api", "nodes", _, "stt", _]
             )
     )
 }
@@ -4621,9 +4629,15 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     axe_core::warn!("axe server: node sample: {e:#}");
                 }
             }
-            // The node's drain rides on the reply (`node_bind::drain_of`).
-            let drain = node_bind::drain_of(&st.conn(), remote::field(&b, "id")?)?;
-            ok(200, &json!({"ok":true, "drain": drain}))
+            // The node's drain rides on the reply (`node_bind::drain_of`),
+            // and its speech model (`nodes.stt_model`; null: the default).
+            let id = remote::field(&b, "id")?;
+            let drain = node_bind::drain_of(&st.conn(), id)?;
+            let stt_model = node_bind::stt_model(&st.conn(), id)?;
+            ok(
+                200,
+                &json!({"ok":true, "drain": drain, "stt_model": stt_model}),
+            )
         }
         ("POST", ["api", "dispatcher", "adopt-logs"]) => {
             let b: serde_json::Value = req.json()?;
@@ -4727,8 +4741,12 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     // Its host name (an older node sends none).
                     "host": b["host"].as_str().filter(|h| !h.is_empty()),
                     "registered_at": db::now(),
+                    // Its speech-to-text models (an older node sends none).
+                    "stt": b["stt"],
                 }),
             );
+            // The speech model the server set for it (`nodes.stt_model`).
+            v["stt_model"] = json!(node_bind::stt_model(&st.conn(), &id)?);
             // On the build it was upgrading to: that upgrade is over.
             let mut up = st.upgrade.lock().unwrap_or_else(|e| e.into_inner());
             if up.get(&id).is_some_and(|u| {
@@ -7946,6 +7964,11 @@ mod tests {
             ("POST", "/api/nodes/gpu-1/rotate-key"),
             ("POST", "/api/nodes/gpu-1/reconcile"),
             ("DELETE", "/api/nodes/gpu-1"),
+            // The per-node speech-to-text model (task 3780).
+            ("PATCH", "/api/nodes/gpu-1/stt"),
+            ("POST", "/api/nodes/gpu-1/stt/install"),
+            ("POST", "/api/nodes/gpu-1/stt/cancel"),
+            ("DELETE", "/api/nodes/gpu-1/stt/whisper-small"),
         ] {
             assert!(portal_write(&req(m, p)), "{m} {p}");
         }
@@ -7958,6 +7981,11 @@ mod tests {
             ("POST", "/api/nodes/join"),
             ("DELETE", "/api/nodes"),
             ("DELETE", "/api/runtimes"),
+            // No other node setting.
+            ("PATCH", "/api/nodes/gpu-1"),
+            ("PATCH", "/api/nodes/gpu-1/labels"),
+            ("POST", "/api/nodes/gpu-1/stt"),
+            ("DELETE", "/api/nodes/gpu-1/stt"),
             ("POST", "/api/forms"),
             ("POST", "/api/tasks"),
             ("POST", "/api/dispatcher/runtime-alert"),

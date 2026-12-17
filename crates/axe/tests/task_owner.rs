@@ -380,7 +380,7 @@ fn upgrading_backfills_tasks_without_an_owner() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 55);
+    assert_eq!(v, 56);
     for (id, want) in cases {
         assert_eq!(owner(&c, id).as_deref(), Some(want), "task {id}");
     }

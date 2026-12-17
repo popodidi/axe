@@ -39,7 +39,121 @@ fn view(st: &State, n: node_bind::Node) -> serde_json::Value {
         v["build"] = n.last_build.clone().unwrap_or_default();
         v["protocol"] = json!(n.last_protocol);
     }
+    v["stt"] = stt_view(st, &n);
     v
+}
+
+/// What node `name` last reported of its speech-to-text models: on its
+/// admission report, else its register (`stt.rs` in the node). `Null`
+/// when it has not reported since the server started, or is too old to.
+fn stt_report(st: &State, name: &str) -> serde_json::Value {
+    let admission = st
+        .admission
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(name)
+        .map(|(a, _)| a["stt"].clone())
+        .filter(serde_json::Value::is_object);
+    admission
+        .or_else(|| {
+            st.node
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(name)
+                .map(|r| r["stt"].clone())
+                .filter(serde_json::Value::is_object)
+        })
+        .unwrap_or_default()
+}
+
+/// A node's `stt` (store doc harvis/docs/decisions/axe-stt-model-choice.md
+/// §2.1): its setting (`configured`, `nodes.stt_model`), the model its
+/// voice messages use (`active`: the setting, else the `default`), and the
+/// models it reported (`models`, each with its install `status` and
+/// download progress; empty until it reports).
+fn stt_view(st: &State, n: &node_bind::Node) -> serde_json::Value {
+    let report = stt_report(st, &n.name);
+    let models = report["models"].as_array().cloned().unwrap_or_default();
+    let supported = |id: &str| models.iter().any(|m| m["id"] == id);
+    let active = match n.stt_model.as_deref() {
+        Some(m) if models.is_empty() || supported(m) => m,
+        _ => axe_core::transcribe::DEFAULT_MODEL,
+    };
+    json!({
+        "configured": n.stt_model,
+        "active": active,
+        "default": axe_core::transcribe::DEFAULT_MODEL,
+        "reported": report.is_object(),
+        "models": models,
+    })
+}
+
+/// Model `model`, checked against what node `n` supports: the models it
+/// reported, else (not reported since the server started) the catalog for
+/// the OS and architecture it last registered with. 400 otherwise.
+fn stt_supported(st: &State, n: &node_bind::Node, model: &str) -> Result<()> {
+    let catalog = axe_core::transcribe::model(model).ok_or_else(|| {
+        let known: Vec<_> = axe_core::transcribe::MODELS.iter().map(|m| m.id).collect();
+        HttpError(
+            400,
+            format!(
+                "unknown speech model {model:?} (known: {})",
+                known.join(", ")
+            ),
+        )
+    })?;
+    let report = stt_report(st, &n.name);
+    let ok = match report["models"].as_array() {
+        Some(models) => models.iter().any(|m| m["id"] == model),
+        None => match (&n.os, &n.arch) {
+            (Some(os), Some(arch)) => {
+                let p = axe_core::transcribe::Platform {
+                    os: os.clone(),
+                    arch: arch.clone(),
+                    macos: None,
+                };
+                axe_core::transcribe::supported(&p)
+                    .iter()
+                    .any(|m| m.id == catalog.id)
+            }
+            _ => false,
+        },
+    };
+    if !ok {
+        return Err(HttpError(
+            400,
+            format!(
+                "node {} does not support speech model {model} ({}/{}); `axe stt list --node {}` lists its models",
+                n.name,
+                n.os.as_deref().unwrap_or("?"),
+                n.arch.as_deref().unwrap_or("?"),
+                n.name
+            ),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Relays speech job `job` to connected node `name` and returns its
+/// answer; a node's refusal is 409, a node too old to know it 501.
+fn stt_relay(st: &State, name: &str, job: serde_json::Value) -> Result<serde_json::Value> {
+    if !node_link::is_connected(st, name) {
+        return Err(HttpError(503, format!("node {name} is not connected")).into());
+    }
+    let v = relay_job(st, job, Some(name), super::FORM_RELAY_TIMEOUT)
+        .map_err(|e| HttpError(503, format!("node {name}: {e}")))?;
+    if let Some(e) = v["error"].as_str() {
+        return Err(HttpError(409, format!("node {name}: {e}")).into());
+    }
+    if v.get("model").is_none() {
+        return Err(HttpError(
+            501,
+            format!("node {name} is too old to install speech models; upgrade it"),
+        )
+        .into());
+    }
+    Ok(v)
 }
 
 /// The checks a node's register passes first, for a node that joined with
@@ -254,6 +368,119 @@ pub(super) fn route(st: &State, req: &Request, path: &[&str]) -> Result<Option<R
                 .into());
             }
             ok(200, &json!({"node": name, "lines": v["lines"]}))
+        }
+        // The node's speech-to-text model (store doc
+        // harvis/docs/decisions/axe-stt-model-choice.md §2.2-2.3): `model`
+        // one it supports, or null for the built-in default. Saved even
+        // while the node is away; a connected node starts downloading a
+        // model it has not installed (it also does on its next report).
+        ("PATCH", ["api", "nodes", name, "stt"]) => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Set {
+                model: Option<String>,
+            }
+            let b: Set = req.json()?;
+            let name = named(name)?;
+            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
+            if let Some(m) = &b.model {
+                stt_supported(st, &n, m)?;
+            }
+            let by = request_by(st, req);
+            let from = {
+                let mut conn = st.conn();
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let from = node_bind::set_stt_model(&tx, &name, b.model.as_deref())
+                    .map_err(|e| HttpError(409, format!("{e:#}")))?;
+                if from != b.model {
+                    iam::record(
+                        &tx,
+                        &by,
+                        "node_stt",
+                        &node_bind::of_dispatcher(&name),
+                        &json!({"from_model": from, "to_model": b.model}),
+                        None,
+                        now,
+                    )?;
+                }
+                tx.commit()?;
+                from
+            };
+            axe_core::info!(
+                "axe server: node {name}: speech model {} -> {}",
+                from.as_deref().unwrap_or("default"),
+                b.model.as_deref().unwrap_or("default")
+            );
+            // Download on pick: now when it is connected (best effort; its
+            // next admission report brings the setting too).
+            let mut install = serde_json::Value::Null;
+            if let Some(m) = &b.model {
+                if node_link::is_connected(st, &name) {
+                    install = match stt_relay(st, &name, json!({"kind": "stt_install", "model": m}))
+                    {
+                        Ok(v) => v,
+                        Err(e) => json!({"error": format!("{e:#}")}),
+                    };
+                }
+            }
+            st.changes.bump(&super::Topics::all());
+            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
+            ok(
+                200,
+                &json!({"node": name, "stt": stt_view(st, &n), "install": install}),
+            )
+        }
+        // Download a model without switching to it, or stop a download.
+        ("POST", ["api", "nodes", name, "stt", action @ ("install" | "cancel")]) => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Pick {
+                model: String,
+            }
+            let b: Pick = req.json()?;
+            let name = named(name)?;
+            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
+            stt_supported(st, &n, &b.model)?;
+            let v = stt_relay(
+                st,
+                &name,
+                json!({"kind": format!("stt_{action}"), "model": b.model}),
+            )?;
+            iam::record(
+                &st.conn(),
+                &request_by(st, req),
+                &format!("node_stt_{action}"),
+                &node_bind::of_dispatcher(&name),
+                &json!({"model": b.model}),
+                None,
+                now,
+            )?;
+            st.changes.bump(&super::Topics::all());
+            ok(200, &json!({"node": name, "result": v}))
+        }
+        // Remove a cached model (`?force=1`: even the active one).
+        ("DELETE", ["api", "nodes", name, "stt", model]) => {
+            let name = named(name)?;
+            let n = super::reading(|| node_bind::get(&st.conn(), &name))?;
+            stt_supported(st, &n, model)?;
+            let force = req.flag("force");
+            let v = stt_relay(
+                st,
+                &name,
+                json!({"kind": "stt_rm", "model": model, "force": force}),
+            )?;
+            iam::record(
+                &st.conn(),
+                &request_by(st, req),
+                "node_stt_rm",
+                &node_bind::of_dispatcher(&name),
+                &json!({"model": model, "force": force}),
+                None,
+                now,
+            )?;
+            st.changes.bump(&super::Topics::all());
+            ok(200, &json!({"node": name, "result": v}))
         }
         ("POST", ["api", "nodes", name, action @ ("drain" | "undrain")]) => {
             #[derive(Deserialize, Default)]
