@@ -16,7 +16,7 @@ Upgrading: `axe form ask` now needs `--channel chat` or `--channel tg`, and `--n
 
 ### Fixes
 
-- **A node restart no longer runs finished services again.** A long-running service that exited and was not restarted by its policy (`--restart never`, or `on-failure` after a clean exit) stays `exited` across a node restart, upgrade or drain; only `--restart always` starts it again. Before, the node started it again as it came back. To run one again: `axe service stop NAME`, then `axe service start NAME`.
+- **A node restart no longer runs finished services again.** A long-running service that exited and was not restarted by its policy (`--restart never`, or `on-failure` after a clean exit) stays `exited` across a node restart, upgrade or drain; only `--restart always` starts it again. Before, the node started it again as it came back. To run one again: `axe service stop NAME`, then `axe service start NAME`. (#544)
 
 ## v0.12.0
 
