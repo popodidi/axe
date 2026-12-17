@@ -1,0 +1,133 @@
+@value bp-list-narrow from "@axe-os/ui/styles/breakpoints.module.css";
+
+/* A node's Speech-to-text section (node-stt.tsx): borderless rows grouped
+   by spacing, tabular sizes and progress, a monochrome progress bar. */
+.inUse {
+  margin: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+.muted {
+  color: var(--text-secondary);
+}
+
+.models {
+  display: grid;
+  gap: var(--space-half);
+}
+
+.model {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-quarter) var(--space-snug);
+  padding: var(--space-half) 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+.pick {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  cursor: pointer;
+}
+
+.pick input {
+  margin: 0;
+  accent-color: var(--text-primary);
+}
+
+.text {
+  display: grid;
+  min-width: 0;
+}
+
+.name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half);
+  font-weight: var(--weight-medium);
+}
+
+.blurb,
+.why {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.why {
+  grid-column: 1 / -1;
+  padding-left: var(--space-5);
+}
+
+.size,
+.pct {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  min-width: 9rem;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  white-space: nowrap;
+}
+
+.progress {
+  width: 5rem;
+  height: var(--space-half);
+  appearance: none;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.progress::-webkit-progress-bar {
+  background: var(--surface-3);
+}
+
+.progress::-webkit-progress-value {
+  background: var(--text-primary);
+  transition: width var(--duration-feedback) var(--ease-standard);
+}
+
+.progress::-moz-progress-bar {
+  background: var(--text-primary);
+}
+
+.failed {
+  margin: 0;
+  color: var(--status-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress::-webkit-progress-value {
+    transition: none;
+  }
+}
+
+/* A narrow pane: the status goes under the model. */
+@container bp-list-narrow {
+  .model {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .state {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    min-width: 0;
+    padding-left: var(--space-5);
+  }
+}
