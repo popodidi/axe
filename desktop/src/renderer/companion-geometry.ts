@@ -53,10 +53,12 @@ export function companionRect(win: { w: number; h: number }, form: Form, side: C
   return { x: ws.x + (ws.w - w) / 2, y: ws.y + (ws.h - h) / 2, w, h };
 }
 
-/** The global search palette: centered on the workspace, 16% from its top. */
-export function paletteRect(ws: Rect, width = 600): { x: number; y: number; w: number } {
-  const w = Math.max(0, Math.min(width, ws.w - 2 * EDGE));
-  return { x: ws.x + (ws.w - w) / 2, y: ws.y + Math.round(ws.h * 0.16), w };
+/** The global search palette: centered horizontally on the full window,
+ * 16% of the window height below the chrome strip, regardless of companion
+ * form, side or docked width. */
+export function paletteRect(win: { w: number; h: number }, width = 600): { x: number; y: number; w: number } {
+  const w = Math.max(0, Math.min(width, win.w - 2 * FRAME - 2 * EDGE));
+  return { x: (win.w - w) / 2, y: CHROME + Math.round(win.h * 0.16), w };
 }
 
 /**

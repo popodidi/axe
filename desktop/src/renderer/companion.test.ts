@@ -3,7 +3,7 @@
  * keys (⌘B docks and floats back to the last floating form, ⌘⇧F toggles
  * Card and Focus, Esc closes the topmost layer and docked only the
  * thread), floating forms centered on the workspace (never the window),
- * the workspace yielding to the docked side, ⌘K centered on the workspace,
+ * the workspace yielding to the docked side, ⌘K centered on the window,
  * and the FLIP start frame.
  */
 import { describe, expect, it } from "vitest";
@@ -85,14 +85,16 @@ describe("shell geometry", () => {
     expect(workspaceRect(WIN, "side", "left", 420)).toEqual({ x: 8 + 428, y: 40, w: 1440 - 16 - 428, h: 852 });
   });
 
-  it("centers ⌘K on the workspace, docked or not", () => {
-    for (const side of ["left", "right"] as const) {
-      const ws = workspaceRect(WIN, "side", side, 380);
-      const p = paletteRect(ws);
-      expect(p.w).toBe(600);
-      expect(center(p)).toBe(center(ws));
-      expect(p.y).toBe(40 + Math.round(852 * 0.16));
-    }
+  it("centers ⌘K on the full window, independent of companion form or side, and fits narrow windows", () => {
+    const p = paletteRect(WIN);
+    expect(p.w).toBe(600);
+    expect(center(p)).toBe(WIN.w / 2);
+    expect(p.y).toBe(40 + Math.round(WIN.h * 0.16));
+    // Narrowest supported window (560 x 480): stays inside margins, still centered.
+    const narrow = paletteRect({ w: 560, h: 480 });
+    expect(narrow.w).toBe(560 - 16 - 48);
+    expect(narrow.x).toBe(32);
+    expect(center(narrow)).toBe(280);
   });
 
   it("starts the FLIP from the old rect: bottom centers aligned, the clip showing only it", () => {

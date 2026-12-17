@@ -5,7 +5,7 @@
  * them on the layout clock (companion-motion.ts; 0 under reduced motion).
  * Floating forms center on the workspace, never on the window. Docked, the
  * inner edge drags the width (320-560 px), saved to the profile on release.
- * ⌘K opens the global search from anywhere, centered on the workspace;
+ * ⌘K opens the global search from anywhere, centered on the window;
  * picking a chat you can write in lands in it with its composer focused
  * (a thread: the thread's), once that composer renders (hud-store.ts
  * `composerFocus`), wherever focus was when ⌘K opened. A read-only pick

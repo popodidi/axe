@@ -145,8 +145,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 - **Esc** closes only the topmost thing: an image, ⌘K, a voice recording,
   the thread, then Focus (to the Card) and the Card (to the Pill). Docked,
   Esc closes only the thread.
-- **⌘K** opens search, always centered on the workspace (docked or not)
-  over a scrim; the companion stays as it is underneath.
+- **⌘K** opens search, always centered across the full window (whether the
+  companion is floating, docked left/right, or resized) over a scrim; the
+  companion stays as it is underneath, and blocking app dialogs stay above it.
 - **⌘.** will take control back from a bot driving the window; it does
   nothing until remote control ships.
 - With **Reduce motion** on in macOS, forms change at once.

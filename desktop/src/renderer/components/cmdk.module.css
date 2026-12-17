@@ -1,6 +1,6 @@
-/* The scrim covers the workspace and the companion; the palette centers on
-   the workspace (the shell's --ws-left/--ws-right, never inside a docked
-   companion), 16% down from its top, whatever form the companion is in. */
+/* The scrim covers the whole window (workspace and companion); the palette
+   centers horizontally on the full app window, 16% down below the chrome
+   strip, whatever form, side or width the companion has. */
 .scrim {
   position: fixed;
   inset: 0;
@@ -8,7 +8,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: calc(var(--titlebar-height) + var(--cmdk-top)) var(--ws-right, var(--frame)) 0 var(--ws-left, var(--frame));
+  padding: calc(var(--titlebar-height) + var(--cmdk-top)) var(--frame) 0;
   background: var(--scrim);
   pointer-events: auto;
   animation: scrim-in var(--duration-disclosure) var(--ease-standard);

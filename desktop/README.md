@@ -97,8 +97,8 @@ over yet), Esc closes the topmost layer (docked: only the thread).
 - Geometry (`src/renderer/companion-geometry.ts`): floating forms center on
   the workspace rect, never the window; the side sits beside it and the
   shell's `--ws-left`/`--ws-right` make the workspace yield. ⌘K
-  (`components/cmdk.module.css`) centers on the workspace from the same
-  variables.
+  (`components/cmdk.module.css`) centers horizontally on the full window,
+  overlaying both workspace and companion (blocking app dialogs stay above it).
 - Motion (`src/renderer/companion-motion.ts`, FLIP): the frame (surface,
   edge, radius, shadow) glides its rect on the layout clock (275 ms); the
   content is laid out at once at the new rect and moved there with a

@@ -37,6 +37,6 @@ export const SEARCH_OPEN = defineRc({
   action: true,
   kind: "write",
   scope: "view",
-  summary: "Open search (⌘K), centered on the workspace",
+  summary: "Open search (⌘K), centered on the window",
   schema: { type: "object", properties: {}, additionalProperties: false },
 });

@@ -3,7 +3,7 @@
  * workspace card with the canvas in it, and the companion in its four
  * forms, centered on the workspace (never the window), docking beside it
  * on the profile's side while the workspace yields, the docked width
- * dragged and saved, ⌘K centered on the workspace whatever the form, and
+ * dragged and saved, ⌘K centered across the full window whatever the form, and
  * the FLIP glide (the chat face never reflows mid-glide).
  */
 import { expect, test, type Page } from "@playwright/test";
@@ -78,7 +78,7 @@ test("forms: Esc to the Pill, ⌘⇧F to Focus, ⌘B docks right (the workspace 
   expect(await rect(page, '[data-testid="workspace"]')).toEqual({ x: 8, y: 40, w: W - 16, h: H - 48 });
 });
 
-test("companion side left from Settings: docks below the strip on the left, ⌘K stays centered on the workspace", async ({ page }) => {
+test("companion side left from Settings: docks below the strip on the left, ⌘K stays centered across the window", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "General" }).click();
@@ -96,23 +96,95 @@ test("companion side left from Settings: docks below the strip on the left, ⌘K
   await settled(page);
   const palette = await rect(page, '[data-testid="cmdk-panel"]');
   expect(palette.w).toBe(600);
-  expect(mid(palette)).toBe(mid(ws));
+  expect(mid(palette)).toBe(W / 2);
+  expect(mid(palette)).not.toBe(mid(ws));
   expect(palette.y).toBeCloseTo(40 + 0.16 * H, 0);
   // The companion stays as it was, under the scrim.
   await expect(form(page)).toHaveAttribute("data-form", "side");
 });
 
-test("⌘K centers on the workspace over the Card and docked right", async ({ page }) => {
+test("⌘K centers across the full window across floating, docked left/right, resized, narrow bounds, scrim and modal stacking", async ({ page }) => {
   await open(page);
+  const composer = page.getByLabel("Message", { exact: true });
+  const checkCentered = async (winW: number, winH: number) => {
+    await settled(page);
+    const scrim = await rect(page, '[data-testid="cmdk"]');
+    expect(scrim).toEqual({ x: 0, y: 0, w: winW, h: winH });
+    const palette = await rect(page, '[data-testid="cmdk-panel"]');
+    expect(mid(palette)).toBe(winW / 2);
+    expect(palette.x).toBeGreaterThanOrEqual(8);
+    expect(palette.x + palette.w).toBeLessThanOrEqual(winW - 8);
+    expect(palette.y).toBeCloseTo(40 + 0.16 * winH, 0);
+    const input = await rect(page, '[data-testid="cmdk-panel"] [role="combobox"]');
+    expect(input.h).toBe(48);
+    return palette;
+  };
+
+  // 1. Floating (Card)
+  await composer.focus();
   await page.keyboard.press(`${mod}+K`);
-  await settled(page);
-  expect(mid(await rect(page, '[data-testid="cmdk-panel"]'))).toBe(W / 2);
+  const cardPalette = await checkCentered(W, H);
+  expect(cardPalette.w).toBe(600);
   await page.keyboard.press("Escape");
+  await expect(page.getByTestId("cmdk")).toHaveCount(0);
+  await expect(composer).toBeFocused();
+
+  // 2. Docked right (default 380px): overlays both workspace and companion
   await page.keyboard.press(`${mod}+B`);
   await settled(page);
   await page.getByRole("button", { name: "Search (⌘K)" }).click();
+  const rightPalette = await checkCentered(W, H);
+  expect(rightPalette.x).toBe(cardPalette.x);
+  // Scrim intercepts hits over both the workspace and the docked companion.
+  const rightCompanion = await rect(page, '[data-testid="companion"]');
+  const rightWs = await rect(page, '[data-testid="workspace"]');
+  for (const pt of [
+    [rightCompanion.x + rightCompanion.w / 2, rightCompanion.y + rightCompanion.h / 2],
+    [rightWs.x + 20, rightWs.y + rightWs.h / 2],
+  ] as const) {
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid="cmdk"]') !== null, pt)).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+
+  // 3. Docked right resized (520px): palette does not shift
+  await page.evaluate(() => (window as unknown as { lab: { hud: { getState: () => { setWidth: (w: number) => void } } } }).lab.hud.getState().setWidth(520));
   await settled(page);
-  expect(mid(await rect(page, '[data-testid="cmdk-panel"]'))).toBe(mid(await rect(page, '[data-testid="workspace"]')));
+  expect((await rect(page, '[data-testid="companion"]')).w).toBe(520);
+  await page.keyboard.press(`${mod}+K`);
+  const rightResized = await checkCentered(W, H);
+  expect(rightResized.x).toBe(cardPalette.x);
+  await page.keyboard.press("Escape");
+
+  // 4. Docked left (resized to 500px): palette does not shift
+  await page.evaluate(() => {
+    const s = (window as unknown as { lab: { hud: { getState: () => { setSide: (s: "left" | "right") => void; setWidth: (w: number) => void } } } }).lab.hud.getState();
+    s.setSide("left");
+    s.setWidth(500);
+  });
+  await settled(page);
+  expect((await rect(page, '[data-testid="companion"]')).x).toBe(8);
+  expect((await rect(page, '[data-testid="companion"]')).w).toBe(500);
+  await page.keyboard.press(`${mod}+K`);
+  const leftResized = await checkCentered(W, H);
+  expect(leftResized.x).toBe(cardPalette.x);
+
+  // 5. Blocking app dialog stays above ⌘K
+  await page.getByRole("button", { name: "Settings", exact: true }).evaluate((el: HTMLButtonElement) => el.click());
+  await expect(page.getByTestId("settings")).toBeVisible();
+  const settingsTop = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid="settings"]') !== null, [W / 2, H / 2]);
+  expect(settingsTop).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("cmdk")).toHaveCount(0);
+
+  // 6. Narrow window bounds (560 × 480)
+  await page.setViewportSize({ width: 560, height: 480 });
+  await settled(page);
+  await page.keyboard.press(`${mod}+K`);
+  const narrow = await checkCentered(560, 480);
+  expect(narrow.w).toBe(560 - 16 - 48);
+  await page.keyboard.press("Escape");
 });
 
 test("the docked width drags pointer-exact within 320-560 and is saved to the profile on release", async ({ page }) => {
