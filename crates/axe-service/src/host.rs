@@ -80,8 +80,7 @@ impl<'h> Service<'h> {
             .with("blocked_by", "*"))
     }
 
-    /// The owned-work gate (store doc
-    /// harvis/docs/decisions/axe-principal-isolation.md §3.2): a bot or
+    /// The owned-work gate (docs/user/reference/api.md, Owned work): a bot or
     /// task run credential changing another principal's work. Enforced, it
     /// is refused (403, with how to ask the owner in chat); audited, it goes
     /// through. Either way an `iam_events` row records it (`deny` or

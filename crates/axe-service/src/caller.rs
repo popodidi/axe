@@ -2,10 +2,8 @@
 use axe_core::db::Actor;
 use axe_core::iam;
 
-/// What a write changes (store doc
-/// harvis/docs/decisions/axe-principal-isolation.md §2): shared content any
-/// bot may write, owned work that only its owner (or the human) changes,
-/// or security config.
+/// What a write changes: shared content any bot may write, owned work that
+/// only its owner (or the human) changes, or security config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
     Collaboration,
