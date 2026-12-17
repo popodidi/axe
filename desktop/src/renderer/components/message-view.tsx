@@ -8,8 +8,9 @@
  * the text names is an inline chip with a hover preview; the others dock
  * under the text, 1-2 as compact cards, more as chips with "+N more"; a
  * click opens the Portal, a blob by a fresh signed link, `chat:N` switches
- * view) and the thread pill. No quote-reply: replying to a message is Reply in thread,
- * which a thread's own messages never offer (one layer only).
+ * view) and the thread pill. A reply (`reply_to`, from Reply or a bot's
+ * `axe chat send --reply-to`) shows a compact quote of the original above
+ * its text (reply-quote.tsx); a click on it scrolls to the original.
  *
  * Every message sits in a solid bubble that leaves at least a small gap
  * (`--bubble-gap`) on its empty side and stops at a reading width
@@ -17,7 +18,8 @@
  * closer to it (`follows`). Hovered or focused, a small bar floats on the
  * bubble's top edge, at its right corner, overlapping the bubble so the
  * pointer never crosses a gap on its way to it: icon buttons with tooltips
- * for React, Reply in thread (in a thread's root: Show in chat) and Copy,
+ * for React, Reply (quote it in this chat's composer), Reply in thread (in
+ * a thread's root: Show in chat; a thread's own messages: none) and Copy,
  * and an overflow menu for Edit and Delete (Delete asks first). The bar
  * stays while its menu is open.
  */
@@ -38,6 +40,7 @@ import { newKey, unwrap, useAxe } from "../api";
 import { useRefs } from "../chat-data";
 import { useHud } from "../hud-store";
 import { Markdown as MarkdownText } from "./markdown";
+import { ReplyQuote, who } from "./reply-quote";
 import { SealedFormCard } from "./sealed-form-card";
 import styles from "./message-view.module.css";
 
@@ -48,7 +51,7 @@ const time = (at: string) => {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 };
 
-export const who = (p: string, me: string) => (p === me ? "You" : p.startsWith("bot:") ? p.slice(4) : p);
+export { who };
 
 const size = (n?: number | null) =>
   n == null ? "" : n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`;
@@ -252,6 +255,12 @@ const ICONS = {
     </>
   ),
   reply: <path d="M6 4 2.5 7.5 6 11M2.5 7.5H9a4.5 4.5 0 0 1 4.5 4.5v1" />,
+  thread: (
+    <>
+      <path d="M2.5 3.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7l-3 2.5v-2.5h-.5a1 1 0 0 1-1-1z" />
+      <path d="M5.5 5.5h5M5.5 8h3" />
+    </>
+  ),
   show: <path d="M8 2.5v8.5M4 7.5 8 11.5l4-4M3 13.5h10" />,
   copy: (
     <>
@@ -302,6 +311,10 @@ export type MessageViewProps = {
   flash?: boolean;
   /** The press its buttons already got (chat-surface.tsx reads it from the `button` messages). */
   decided?: Decision;
+  /** The message this one replies to, when it is in the loaded list. */
+  quoted?: ChatMessage;
+  /** Its quote's click: scroll to the original (loading history until it is there). */
+  onShowQuoted?: (id: number) => void;
   /** A thread's root in the thread pane: Show in chat scrolls the main chat to it. */
   onShowInChat?: () => void;
   onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
@@ -319,11 +332,14 @@ export function MessageView({
   follows = false,
   flash = false,
   decided,
+  quoted,
+  onShowQuoted,
   onShowInChat,
   onOpenThread,
   onChat,
 }: MessageViewProps) {
   const api = useAxe();
+  const replyTo = useHud((s) => s.replyTo);
   const f = flagsOf(m);
   const own = m.sender === me;
   const [editing, setEditing] = useState<string | null>(null);
@@ -404,6 +420,8 @@ export function MessageView({
   }
 
   const showThreadAction = !inThread && !readOnly && !f.deleted && m.kind !== "button";
+  // A thread's root belongs to the main chat: its pane offers Show in chat instead.
+  const showReplyAction = !readOnly && !f.deleted && m.kind !== "button" && !onShowInChat;
   const more: ActionItem[] = [];
   if (own && !readOnly && m.kind === "text" && !f.form) more.push({ label: "Edit", onSelect: () => setEditing(m.text) });
   if (own && !readOnly) more.push({ label: "Delete…", danger: true, onSelect: () => setConfirmDelete(true) });
@@ -435,6 +453,9 @@ export function MessageView({
         {f.hop_capped && <span className={styles.guard}>hop capped</span>}
         {f.throttled && <span className={styles.guard}>{f.throttled.replace(/_/g, " ")}</span>}
       </header>
+      {m.reply_to != null && !f.deleted && (
+        <ReplyQuote original={quoted} me={me} onShow={() => onShowQuoted?.(m.reply_to!)} />
+      )}
       <div className={styles.body}>{body}</div>
       {!f.deleted && refs.hasDock && refs.dock}
       {!f.deleted && <Buttons chat={chat} m={m} readOnly={readOnly} decided={decided} />}
@@ -483,6 +504,11 @@ export function MessageView({
                   <Icon name="show" />
                 </BarButton>
               )}
+              {showReplyAction && (
+                <BarButton label="Reply" onClick={() => replyTo(chat.id, m)}>
+                  <Icon name="reply" />
+                </BarButton>
+              )}
               {showThreadAction && (
                 <BarButton
                   label="Reply in thread"
@@ -490,7 +516,7 @@ export function MessageView({
                   disabled={!canThread}
                   onClick={(e) => onOpenThread(m, e.currentTarget)}
                 >
-                  <Icon name="reply" />
+                  <Icon name="thread" />
                 </BarButton>
               )}
               {m.text && (

@@ -98,6 +98,14 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   or as chips past two (the first four, then **+N more**). Hover a chip for
   a moment to see its preview (owner, state, labels, description); a ref the
   server cannot find shows dashed and does nothing on click.
+- Hover a message for its actions. **Reply** answers it in the same chat:
+  the composer shows **Replying to** the sender with the message's first
+  line (**×** or **Esc** cancels), and the sent message carries a one-line
+  quote of the original (`reply_to`, as `axe chat send --reply-to` sends).
+  Clicking a quote scrolls to the original, loading older history if
+  needed, and marks it; a deleted original shows **Message deleted**.
+  **Reply in thread** opens a [thread](axe-chat.md#threads) off the message
+  instead (`desktop/src/renderer/components/reply-quote.tsx`).
 - Clicking a ref opens it in your browser: a task, routine, doc, goal, bot
   or service opens its portal page; a blob opens a link the server signs
   for it (valid one hour, the same signature as `axe blob add --link`), so

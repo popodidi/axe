@@ -17,6 +17,10 @@
  * released on remove, send and leave); other files show their name.
  * Picking its chat (hud-store.ts `composerFocus`) focuses the field as soon
  * as it renders for that chat.
+ *
+ * A message's Reply makes the next send a reply to it: a chip above the
+ * field reads "Replying to <name>" with the original's first line; × or
+ * Esc cancels it, and a send clears it (a failed send keeps it).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { Attachment } from "../../shared/api-types";
@@ -28,6 +32,7 @@ import { useRecorder, type Recording } from "../recorder";
 import { voicePrefs } from "../voice-prefs";
 import { AUTO_STOP_MS, MIN_VOICE_MS } from "../../shared/voice";
 import styles from "./composer.module.css";
+import { ReplyChip } from "./reply-quote";
 import { FirstUsePicker, MicButton, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
 import { LOCAL_STT_KEY } from "../stt";
 import type { LocalStt } from "../../shared/stt";
@@ -70,13 +75,14 @@ export function AttachmentChip({ file, onRemove }: { file: Pending; onRemove: ()
   );
 }
 
-export function Composer({ chatId, variant, placeholder }: { chatId: number; variant: "primary" | "thread"; placeholder: string }) {
+export function Composer({ chatId, me, variant, placeholder }: { chatId: number; me: string; variant: "primary" | "thread"; placeholder: string }) {
   const api = useAxe();
   const qc = useQueryClient();
   const recorder = useRecorder();
   const hud = useHudStore();
   const cancelled = useHud((s) => s.cancelRecording);
   const focusWanted = useHud((s) => s.composerFocus === chatId);
+  const reply = useHud((s) => (s.reply?.chat === chatId ? s.reply.message : null));
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Pending[]>([]);
   const [sending, setSending] = useState(false);
@@ -113,7 +119,7 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
     el.focus();
   }, [focusWanted, voice, hud]);
   const touched = useRef(false);
-  const key = useRef<{ key: string; text: string } | null>(null);
+  const key = useRef<{ key: string; text: string; reply?: number } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   // The previews alive now, released when the composer leaves.
@@ -186,13 +192,15 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
     const attachments = ready;
     if (!text.trim() && !attachments.length) return;
     if (files.some((f) => f.status === "uploading")) return setError("Wait for the upload to finish");
-    // The same text retried keeps its key: the server returns the first post.
-    if (!key.current || key.current.text !== text) key.current = { key: newKey(), text };
+    // The same text (and reply) retried keeps its key: the server returns the first post.
+    const replyTo = reply?.id;
+    if (!key.current || key.current.text !== text || key.current.reply !== replyTo) key.current = { key: newKey(), text, reply: replyTo };
     setSending(true);
     setError("");
     try {
-      putSent(qc, await unwrap(api.sendMessage({ chatId, text, attachments, idempotencyKey: key.current.key })));
+      putSent(qc, await unwrap(api.sendMessage({ chatId, text, attachments, idempotencyKey: key.current.key, ...(replyTo ? { replyTo } : {}) })));
       key.current = null;
+      if (replyTo) hud.getState().replyTo(chatId, null);
       touched.current = true;
       setText("");
       setFiles((p) => (release(p), []));
@@ -360,6 +368,16 @@ export function Composer({ chatId, variant, placeholder }: { chatId: number; var
       onDragOver={(e) => e.dataTransfer.types.includes("Files") && e.preventDefault()}
       onDrop={onDrop}
     >
+      {reply && (
+        <ReplyChip
+          original={reply}
+          me={me}
+          onCancel={() => {
+            hud.getState().replyTo(chatId, null);
+            area.current?.focus();
+          }}
+        />
+      )}
       {files.length > 0 && (
         <ul className={styles.files} aria-label="Attachments">
           {files.map((f) => (
