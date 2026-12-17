@@ -8810,3 +8810,101 @@ fn a_cross_bot_refusal_alerts_the_owner_in_the_callers_chat() {
         .unwrap();
     assert_eq!(on_cos, 3);
 }
+
+/// A bot adds task `title` and escalates it: one owner notification
+/// (`axe subscription set --all`). Its id.
+fn escalate_as_cos(srv: &Server, title: &str) -> i64 {
+    let added = srv.ok_as(
+        "bot:cos",
+        &[
+            "task", "add", "--title", title, "--label", "p", "--owner", "bot:cos",
+        ],
+    );
+    let id: i64 = added
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|w| !w.is_empty())
+        .unwrap()
+        .parse()
+        .unwrap();
+    srv.ok_as(
+        "bot:cos",
+        &[
+            "task",
+            "escalate",
+            &id.to_string(),
+            "--blocked",
+            "b",
+            "--resolver",
+            "r",
+            "--resume",
+            "x",
+            "--class",
+            "decision",
+        ],
+    );
+    id
+}
+
+fn owner_post(srv: &Server, path: &str, body: Value) -> Value {
+    ureq::post(&format!("{}{path}", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(body)
+        .unwrap()
+        .into_json()
+        .unwrap()
+}
+
+#[test]
+fn owner_notifications_reach_telegram_after_their_delay_unless_read_first() {
+    let rig = Rig::new();
+    let srv = rig.srv();
+    srv.ok(&["subscription", "set", "--all"]);
+    let sink = |delay: i64| {
+        owner_post(
+            srv,
+            "/api/notification-sinks",
+            json!({"sink": "telegram", "enabled": true,
+                   "config": {"bot": "cos", "delay_seconds": delay}}),
+        )
+    };
+    let outcome = |task: i64| -> Option<String> {
+        rig.db()
+            .query_row(
+                "SELECT d.outcome FROM notification_deliveries d
+                 JOIN notifications n ON n.id=d.notification_id WHERE n.source_ref=?1",
+                [format!("task:{task}")],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    // No delay: it goes to the owner's private chat through cos.
+    assert_eq!(sink(0)["enabled"], true);
+    let id = escalate_as_cos(srv, "Ship it");
+    let head = format!("Escalated · task #{id}");
+    wait_for("the notification on Telegram", 40, || {
+        rig.sent_to(OWNER)
+            .iter()
+            .any(|p| p["text"].as_str().is_some_and(|t| t.starts_with(&head)))
+    });
+    wait_for("the delivery settled", 10, || {
+        outcome(id).as_deref() == Some("sent")
+    });
+    // Read on another surface before its delay: it never goes.
+    sink(3600);
+    let late = escalate_as_cos(srv, "Read it first");
+    let nid: i64 = rig
+        .db()
+        .query_row(
+            "SELECT id FROM notifications WHERE source_ref=?1",
+            [format!("task:{late}")],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(outcome(late), None);
+    owner_post(srv, &format!("/api/notifications/{nid}/read"), json!({}));
+    assert_eq!(outcome(late).as_deref(), Some("read"));
+    let late_head = format!("Escalated · task #{late}");
+    assert!(!rig.sent_to(OWNER).iter().any(|p| p["text"]
+        .as_str()
+        .is_some_and(|t| t.starts_with(&late_head))));
+}

@@ -109,21 +109,26 @@ const COLUMNS: &str = "id, principal, kind, origin_channel, source_ref, title, b
      data, created_at, read_at, read_seq, archived_at";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Notification> {
-    let data: String = r.get(8)?;
+    row_at(r, 0)
+}
+
+/// A notification read from the columns starting at `i` ([`COLUMNS`]).
+fn row_at(r: &rusqlite::Row, i: usize) -> rusqlite::Result<Notification> {
+    let data: String = r.get(i + 8)?;
     Ok(Notification {
-        id: r.get(0)?,
-        principal: r.get(1)?,
-        kind: r.get(2)?,
-        origin_channel: r.get(3)?,
-        source_ref: r.get(4)?,
-        title: r.get(5)?,
-        body: r.get(6)?,
-        severity: r.get(7)?,
+        id: r.get(i)?,
+        principal: r.get(i + 1)?,
+        kind: r.get(i + 2)?,
+        origin_channel: r.get(i + 3)?,
+        source_ref: r.get(i + 4)?,
+        title: r.get(i + 5)?,
+        body: r.get(i + 6)?,
+        severity: r.get(i + 7)?,
         data: serde_json::from_str(&data).unwrap_or_else(|_| json!({})),
-        created_at: r.get(9)?,
-        read_at: r.get(10)?,
-        read_seq: r.get(11)?,
-        archived_at: r.get(12)?,
+        created_at: r.get(i + 9)?,
+        read_at: r.get(i + 10)?,
+        read_seq: r.get(i + 11)?,
+        archived_at: r.get(i + 12)?,
     })
 }
 
@@ -158,8 +163,112 @@ pub(crate) fn create(conn: &Connection, n: &New) -> Result<i64> {
         ],
     )?;
     let id = conn.last_insert_rowid();
+    queue_telegram(conn, id, n)?;
     bump();
     Ok(id)
+}
+
+/// Queues the Telegram delivery of notification `id` when its principal's
+/// Telegram subscriber is on, due once it has stayed unread for
+/// `delay_seconds` ([`DEFAULT_DELAY_SECONDS`] when unset). An event that
+/// came from Telegram (`origin_channel` `telegram:<chat>`) never goes back.
+fn queue_telegram(conn: &Connection, id: i64, n: &New) -> Result<()> {
+    if n.origin_channel.starts_with("telegram:") {
+        return Ok(());
+    }
+    let Some(t) = sinks(conn, n.principal)?
+        .into_iter()
+        .find(|s| s.sink == "telegram" && s.enabled)
+    else {
+        return Ok(());
+    };
+    let delay = t.config["delay_seconds"]
+        .as_i64()
+        .unwrap_or(DEFAULT_DELAY_SECONDS);
+    conn.execute(
+        "INSERT OR IGNORE INTO notification_deliveries (notification_id, sink, due_at)
+         VALUES (?1, 'telegram', ?2)",
+        params![id, ts(crate::remote::epoch() + delay)],
+    )?;
+    Ok(())
+}
+
+/// A Telegram delivery that is due: the notification is still unread and
+/// has waited its delay. `bot` sends it to the owner's private chat.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Due {
+    pub delivery: i64,
+    pub bot: String,
+    pub notification: Notification,
+}
+
+/// The Telegram deliveries due at `now` (epoch seconds), oldest first. One
+/// whose subscriber was turned off meanwhile is settled `disabled` here.
+pub fn due_telegram(conn: &Connection, now: i64) -> Result<Vec<Due>> {
+    let rows: Vec<(i64, Notification)> = conn
+        .prepare(&format!(
+            "SELECT d.id, {} FROM notification_deliveries d
+             JOIN notifications n ON n.id=d.notification_id
+             WHERE d.sink='telegram' AND d.sent_at IS NULL AND d.due_at<=?1
+               AND n.read_at IS NULL
+             ORDER BY d.id LIMIT 50",
+            COLUMNS
+                .split(", ")
+                .map(|c| format!("n.{c}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))?
+        .query_map(params![ts(now)], |r| {
+            let n = row_at(r, 1)?;
+            Ok((r.get(0)?, n))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = Vec::new();
+    for (delivery, n) in rows {
+        let sink = sinks(conn, &n.principal)?
+            .into_iter()
+            .find(|s| s.sink == "telegram");
+        match sink.filter(|s| s.enabled).and_then(|s| {
+            s.config["bot"]
+                .as_str()
+                .map(|b| b.trim_start_matches("bot:").to_string())
+        }) {
+            Some(bot) => out.push(Due {
+                delivery,
+                bot,
+                notification: n,
+            }),
+            None => settle(conn, delivery, "disabled")?,
+        }
+    }
+    Ok(out)
+}
+
+/// Records how Telegram delivery `delivery` ended (`sent`, `failed: ...`,
+/// `disabled`); a delivery already settled (read meanwhile) keeps its outcome.
+pub fn settle(conn: &Connection, delivery: i64, outcome: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE notification_deliveries SET sent_at=?2, outcome=?3
+         WHERE id=?1 AND sent_at IS NULL",
+        params![delivery, ts(crate::remote::epoch()), outcome],
+    )?;
+    Ok(())
+}
+
+/// The longest body Telegram sends; a longer one is cut with an ellipsis.
+pub const TELEGRAM_BODY_CAP: usize = 1000;
+
+/// The text Telegram sends for `n`: its title, then its body.
+pub fn telegram_text(n: &Notification) -> String {
+    let body = n.body.trim();
+    if body.is_empty() {
+        return n.title.clone();
+    }
+    let mut cut: String = body.chars().take(TELEGRAM_BODY_CAP).collect();
+    if cut.len() < body.len() {
+        cut.push('…');
+    }
+    format!("{}\n{}", n.title, cut)
 }
 
 /// Which notifications a list returns.
@@ -389,6 +498,9 @@ pub fn sinks(conn: &Connection, principal: &str) -> Result<Vec<Sink>> {
 
 /// Longest Telegram fallback delay: a day.
 pub const MAX_DELAY_SECONDS: i64 = 86_400;
+/// How long a notification stays unread before Telegram sends it, when
+/// the subscriber names no `delay_seconds`: time to see it on Desktop first.
+pub const DEFAULT_DELAY_SECONDS: i64 = 300;
 
 /// A change to one delivery subscriber; `None` keeps the stored value.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]

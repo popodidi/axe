@@ -18,6 +18,7 @@ use crate::board;
 use crate::bot::{self, NewMessage};
 use crate::channel::{self, StoredMessage};
 use crate::db::Actor;
+use crate::notification;
 use crate::owner_views;
 use crate::topic::Topics;
 
@@ -287,6 +288,11 @@ pub trait Axe: Send + Sync + 'static {
     /// (`channel::due_voice_acks`).
     fn due_voice_acks(&self, name: &str) -> Result<Vec<(StoredMessage, StoredMessage)>> {
         channel::due_voice_acks(&self.db(), name)
+    }
+    /// The owner's Telegram notification deliveries that are due
+    /// (`notification::due_telegram`).
+    fn due_notifications(&self) -> Result<Vec<notification::Due>> {
+        notification::due_telegram(&self.db(), crate::remote::epoch())
     }
     /// Bot `name`'s runtime cards that still have buttons, oldest first.
     fn open_runtime_cards(&self, name: &str) -> Result<Vec<StoredMessage>> {
@@ -618,6 +624,11 @@ pub trait Axe: Send + Sync + 'static {
         channel::settle_voice_ack(&self.db(), msg, text)?;
         self.changed_message(msg);
         Ok(())
+    }
+    /// Records how a Telegram notification delivery ended
+    /// (`notification::settle`).
+    fn settle_notification(&self, delivery: i64, outcome: &str) -> Result<()> {
+        notification::settle(&self.db(), delivery, outcome)
     }
     /// Closes card `msg` with `text` if it still has a keyboard; false when
     /// another pass closed it first.

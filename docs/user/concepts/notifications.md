@@ -69,6 +69,26 @@ A surface never echoes an event back to where it came from: each
 notification records its `origin_channel` (`axe_chat:<chat>`, empty for a
 task, service or routine event).
 
+## Telegram fallback
+
+Telegram is an optional delivery subscriber for when you are away from
+Desktop. Turn it on with the bot that should send, which must already be
+allowed to write to your private chat (`axe bot channel telegram connect
+... --owner`):
+
+```sh
+curl -X POST "$AXE_SERVER/api/notification-sinks" -H "Authorization: Bearer $KEY" \
+  -d '{"sink":"telegram","enabled":true,"config":{"bot":"cos","delay_seconds":300}}'
+```
+
+A notification still unread after `delay_seconds` (default 300, at most
+86400; 0 sends at once) goes to your private chat as its title and body,
+checked about every 15 seconds (`crates/axe-telegram/src/telegram.rs`,
+`notify_loop`). Read on Desktop or elsewhere first, it never goes. Turning
+the subscriber off drops what is still waiting. An event that came from
+Telegram is never sent back there. Each delivery's outcome (`sent`, `read`,
+`disabled`, `failed: ...`) is kept in `notification_deliveries`.
+
 ## Access
 
 Subscriptions, notifications and delivery subscribers are owned work

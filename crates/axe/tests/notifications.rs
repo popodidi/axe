@@ -522,6 +522,91 @@ fn chat_messages_notify_and_reading_the_chat_reads_them() {
 
 type Ws = tungstenite::WebSocket<std::net::TcpStream>;
 
+#[test]
+fn telegram_deliveries_queue_on_create_and_settle_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = db::open(&dir.path().join("t.db")).unwrap();
+    bot::create(&mut c, &owner(), &new_bot("cos", "p"), epoch()).unwrap();
+    owner_sub(
+        &mut c,
+        Change {
+            all: true,
+            ..Change::default()
+        },
+    );
+    let sink = |c: &mut Connection, enabled: bool, config: Value| {
+        notification::set_sink(
+            c,
+            "owner",
+            &notification::SinkChange {
+                sink: "telegram".into(),
+                enabled: Some(enabled),
+                config: Some(config),
+            },
+        )
+        .unwrap()
+    };
+    let deliveries = |c: &Connection| -> Vec<(i64, Option<String>)> {
+        c.prepare("SELECT notification_id, outcome FROM notification_deliveries ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    // Off: nothing queued.
+    let a = task(&mut c, "p");
+    set_state(&mut c, &agent(), a, "escalated");
+    assert!(deliveries(&c).is_empty());
+    // On with no delay: due now, through the named bot.
+    sink(&mut c, true, json!({"bot": "bot:cos", "delay_seconds": 0}));
+    let b = task(&mut c, "p");
+    set_state(&mut c, &agent(), b, "escalated");
+    let due = notification::due_telegram(&c, epoch()).unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(
+        (due[0].bot.as_str(), due[0].notification.source_ref.clone()),
+        ("cos", format!("task:{b}"))
+    );
+    notification::settle(&c, due[0].delivery, "sent").unwrap();
+    // Settled once: a later read keeps "sent".
+    notification::read(
+        &mut c,
+        "owner",
+        &ReadWhat {
+            all: true,
+            ..ReadWhat::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(deliveries(&c)[0].1.as_deref(), Some("sent"));
+    // The default delay: not due yet.
+    sink(&mut c, true, json!({"bot": "cos"}));
+    let d = task(&mut c, "p");
+    set_state(&mut c, &agent(), d, "escalated");
+    assert!(notification::due_telegram(&c, epoch()).unwrap().is_empty());
+    let later = epoch() + notification::DEFAULT_DELAY_SECONDS;
+    assert_eq!(notification::due_telegram(&c, later).unwrap().len(), 1);
+    // Turned off before it went: settled "disabled", never sent.
+    sink(&mut c, false, json!({"bot": "cos"}));
+    assert!(notification::due_telegram(&c, later).unwrap().is_empty());
+    assert_eq!(
+        deliveries(&c).last().unwrap().1.as_deref(),
+        Some("disabled")
+    );
+
+    // The text: title, then the body cut at the cap.
+    let mut n = notification::get(&c, "owner", deliveries(&c)[0].0).unwrap();
+    n.body = "x".repeat(notification::TELEGRAM_BODY_CAP + 5);
+    let t = notification::telegram_text(&n);
+    assert!(
+        t.starts_with(&format!("{}\nxxx", n.title)) && t.ends_with('…'),
+        "{t}"
+    );
+    n.body = " ".into();
+    assert_eq!(notification::telegram_text(&n), n.title);
+}
+
 fn socket(srv: &Server, query: &str, bearer: &str) -> Ws {
     use tungstenite::client::IntoClientRequest;
     let host = srv.url.trim_start_matches("http://");
