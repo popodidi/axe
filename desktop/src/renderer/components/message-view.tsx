@@ -24,7 +24,7 @@
  * stays while its menu is open.
  */
 import { ActionMenu, AlertDialog, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
-import { useMemo, useState, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { memo, useMemo, useState, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import {
   attachmentsOf,
   flagsOf,
@@ -303,8 +303,8 @@ export type MessageViewProps = {
   inThread: boolean;
   readOnly: boolean;
   canThread: boolean;
-  /** One's own just-sent message: it rises into place. */
-  entering?: boolean;
+  /** Just arrived: it fades and rises into place (one's own send from the composer, further). */
+  entering?: "sent" | "received";
   /** The message before it has the same sender: it sits closer. */
   follows?: boolean;
   /** Briefly marked: a jump from its thread landed here. */
@@ -321,14 +321,14 @@ export type MessageViewProps = {
   onChat: (id: number) => void;
 };
 
-export function MessageView({
+export const MessageView = memo(function MessageView({
   chat,
   m,
   me,
   inThread,
   readOnly,
   canThread,
-  entering = false,
+  entering,
   follows = false,
   flash = false,
   decided,
@@ -437,7 +437,7 @@ export function MessageView({
     <article
       className={styles.message}
       data-own={own || undefined}
-      data-entering={entering || undefined}
+      data-entering={entering}
       data-follows={follows || undefined}
       data-flash={flash || undefined}
       data-bar={picker || undefined}
@@ -549,5 +549,5 @@ export function MessageView({
       />
     </article>
   );
-}
+});
 

@@ -83,6 +83,7 @@
   --working-glyph: 12px;
   --working-cycle: 960ms;
   --send-rise: 10px;
+  --arrive-rise: 4px;
   --send-duration: 220ms;
   --composer-radius: 16px;
   --composer-max-height: 132px;
@@ -157,6 +158,7 @@
     --companion-fade-delay: 0ms;
     --pill-rise: 0px;
     --send-rise: 0px;
+    --arrive-rise: 0px;
     --send-duration: 0ms;
   }
 }

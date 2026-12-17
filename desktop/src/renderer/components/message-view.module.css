@@ -32,9 +32,13 @@
     box-shadow: 0 0 0 var(--space-2px) var(--border-control-color);
   }
 }
-/* One's own send rises from the composer into place. */
+/* A new message fades and rises into place (chat-surface.tsx): one's own
+   from the composer, a received one by a few pixels where it lands. */
 .message[data-entering] {
   animation: send-in var(--send-duration) var(--ease-standard);
+}
+.message[data-entering="received"] {
+  --send-rise: var(--arrive-rise);
 }
 @keyframes send-in {
   from {

@@ -83,6 +83,8 @@ test("a ref card at the bubble's foot: the left and bottom insets are equal, 8px
   const m = message(page, "On it:");
   const card = m.locator("[class*=refs]");
   await expect(card).toBeVisible();
+  // Wait for the arrival rise animation to settle before measuring separate rects.
+  await m.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   const b = await rect(m);
   const c = await rect(card);
   const text = await rect(m.locator("p").first());

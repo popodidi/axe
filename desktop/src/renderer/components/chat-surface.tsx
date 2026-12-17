@@ -12,12 +12,19 @@
  * and use the arrows (Home/End for the limits, double-click for the
  * default); the width is kept across restarts (`THREAD_WIDTH_KEY`).
  *
- * The message lane spans the card. Scrolled up, a ↓ button returns to the
- * end and counts messages that arrived meanwhile. At the end, the lane stays
- * pinned there while content grows late (an image or preview loading after
- * its message renders); only scrolling up unpins it. One's own new message
- * rises into place while the list glides to it (instant under reduced
- * motion). Above the composer, a status line shows what the bot is doing.
+ * The message lane spans the card. A new message (one's own, or any while
+ * the lane is at its end) fades and rises into place while the list glides
+ * to it in one smooth scroll: to the end when it fits, or, when
+ * it is taller than the lane, until its top sits at the lane's top (after the
+ * normal padding) so reading starts there. A burst of messages is one glide,
+ * anchored on the first of them. Scrolled up to read, the lane never moves
+ * for others' messages: a quiet ↓ pill counts them, and a click glides to
+ * the first one by the same rule. One's own send always glides into view.
+ * Reduced motion: no rise and no glide, the same position at once. Opening a
+ * chat and loading older history are instant (nothing there is new). At the
+ * end, the lane stays pinned there while content grows late (an image or
+ * preview loading after its message renders); only scrolling up unpins it.
+ * Above the composer, a status line shows what the bot is doing.
  *
  * A thread lists its root message first, as a normal message in the same
  * scroll (not pinned, no accent), then one "N replies" separator row with a
@@ -34,7 +41,7 @@
  */
 import { SlidePane, usePaneMotion } from "@axe-os/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { botsOf, flagsOf, isReadOnly, isThread, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
@@ -79,17 +86,103 @@ export type Jump = { id: number; n: number };
 
 const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Scrolls to the end; true when a glide (smooth) is under way to get there. */
-function toEnd(el: HTMLElement, smooth: boolean) {
-  const top = el.scrollHeight;
-  // Already there: no glide, so no scroll event would ever end one.
-  if (top - el.scrollTop - el.clientHeight < 1) return false;
-  if (smooth && !reduced() && typeof el.scrollTo === "function") {
-    el.scrollTo({ top, behavior: "smooth" });
-    return true;
+/** Where a glide is headed: the end, or an offset (a tall arrival's top). */
+export type Glide = "end" | number;
+
+/** An active smooth-scroll animation on the message lane. */
+type ActiveGlide = { to: Glide; cancel: () => void };
+
+/** Smooth-scroll duration (ms): calm ~240ms for short arrivals, up to 360ms for longer jumps. */
+function glideDuration(distance: number): number {
+  return Math.round(Math.min(360, Math.max(240, 220 + Math.abs(distance) * 0.12)));
+}
+
+/** Standard ease-out (calm deceleration, no bounce). */
+const easeOut = (t: number) => 1 - (1 - t) ** 3;
+
+/**
+ * Where the lane goes for new messages starting at `first` (the top of the
+ * first new one, in scroll coordinates): the end when they all fit below the
+ * lane's top padding, else that top less the padding, so the first new
+ * message starts at the top and the rest overflows below.
+ */
+export function arrivalTarget(first: number | null, max: number, pad: number): Glide {
+  if (first === null) return "end";
+  const top = Math.max(0, first - pad);
+  return top < max - 1 ? top : "end";
+}
+
+/** Moves the lane to `to`; the active glide, or null when already there or moved at once. */
+function scrollLane(
+  el: HTMLElement,
+  to: Glide,
+  smooth: boolean,
+  onStep?: (top: number) => void,
+  onDone?: () => void,
+): ActiveGlide | null {
+  const max = Math.max(0, el.scrollHeight - el.clientHeight);
+  const top = to === "end" ? el.scrollHeight : to;
+  const clamped = Math.min(top, max);
+  // Already there: no glide needed.
+  if (Math.abs(clamped - el.scrollTop) < 1) return null;
+  if (smooth && !reduced() && typeof el.scrollTo === "function" && typeof requestAnimationFrame === "function") {
+    const from = el.scrollTop;
+    let start: number | null = null;
+    let frame = 0;
+    let live = true;
+    const tick = () => {
+      if (!live) return;
+      const now = performance.now();
+      if (start === null) start = now;
+      const curMax = Math.max(0, el.scrollHeight - el.clientHeight);
+      const dest = to === "end" ? curMax : Math.min(to, curMax);
+      const dur = glideDuration(dest - from);
+      const t = Math.min(1, (now - start) / dur);
+      const next = t >= 1 ? dest : from + (dest - from) * easeOut(t);
+      el.scrollTop = next;
+      onStep?.(el.scrollTop);
+      if (t < 1) {
+        frame = requestAnimationFrame(tick);
+      } else {
+        live = false;
+        onDone?.();
+      }
+    };
+    frame = requestAnimationFrame(tick);
+    return {
+      to,
+      cancel: () => {
+        live = false;
+        cancelAnimationFrame(frame);
+      },
+    };
   }
   el.scrollTop = top;
-  return false;
+  return null;
+}
+
+/** The top of message `id` in `el`'s scroll coordinates (null when it is not there). */
+function messageTop(el: HTMLElement, id: number): number | null {
+  const m = el.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
+  if (!m) return null;
+  // Without layout (jsdom), every box is 0x0: fall back to the end.
+  if (m.offsetHeight === 0 && m.getBoundingClientRect().height === 0) return null;
+  // The lane is the offset parent: its layout top, not moved by a rise under way.
+  if (m.offsetParent === el) return m.offsetTop;
+  return m.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+}
+
+/** Glides (or, reduced, moves) the lane to the new messages starting at `id`. */
+function toArrival(
+  el: HTMLElement,
+  id: number | null,
+  smooth: boolean,
+  onStep?: (top: number) => void,
+  onDone?: () => void,
+): ActiveGlide | null {
+  const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
+  const target = arrivalTarget(id === null ? null : messageTop(el, id), Math.max(0, el.scrollHeight - el.clientHeight), pad);
+  return scrollLane(el, target, smooth, onStep, onDone);
 }
 
 function MessageList({
@@ -127,15 +220,20 @@ function MessageList({
   const column = useRef<HTMLDivElement>(null);
   /** Pinned to the end: new messages and late-growing content keep it there. */
   const atEnd = useRef(true);
-  /** A glide to the end is under way (its scroll events must not unpin). */
-  const gliding = useRef(false);
+  /** A glide under way and where to (its scroll events must not unpin). */
+  const glide = useRef<ActiveGlide | null>(null);
+  /** The first message of the arrival a glide is taking the lane to. */
+  const burst = useRef<number | null>(null);
+  /** The first message that arrived while scrolled up (the pill's target). */
+  const firstUnseen = useRef<number | null>(null);
   /** The last scroll offset seen: a smaller one is the user scrolling up. */
   const lastTop = useRef(0);
   const [away, setAway] = useState(false);
   const [unseen, setUnseen] = useState(0);
   /** Ids already on screen: only messages after the first load are new. */
   const seen = useRef<Set<number> | null>(null);
-  const [entering, setEntering] = useState<number | null>(null);
+  /** New messages rising into place (ids). */
+  const [entering, setEntering] = useState<ReadonlySet<number>>(() => new Set());
   /** A jump from the host (Show in chat) or from a reply's quote here. */
   const [goto, setGoto] = useState<Jump | null>(jump);
   const [hostJump, setHostJump] = useState(jump);
@@ -143,12 +241,54 @@ function MessageList({
     setHostJump(jump);
     if (jump) setGoto(jump);
   }
-  const showQuoted = (id: number) => setGoto((g) => ({ id, n: (g?.n ?? 0) + 1 }));
+  const showQuoted = useCallback((id: number) => setGoto((g) => ({ id, n: (g?.n ?? 0) + 1 })), []);
+  const onOpenThreadRef = useRef(onOpenThread);
+  const onChatRef = useRef(onChat);
+  useLayoutEffect(() => {
+    onOpenThreadRef.current = onOpenThread;
+    onChatRef.current = onChat;
+  });
+  const handleOpenThread = useCallback((m: ChatMessage, o: HTMLElement) => onOpenThreadRef.current(m, o), []);
+  const handleChat = useCallback((id: number) => onChatRef.current(id), []);
   /** A jump's message once it is in the list, until it is scrolled to. */
   const [target, setTarget] = useState<number | null>(null);
   const [flash, setFlash] = useState<number | null>(null);
   const list = q.data;
   const last = list?.[list.length - 1];
+  const stopGlide = useCallback(() => {
+    glide.current?.cancel();
+    glide.current = null;
+  }, []);
+  const startArrival = useCallback(
+    (el: HTMLElement, id: number | null, smooth: boolean) => {
+      stopGlide();
+      const g = toArrival(
+        el,
+        id,
+        smooth,
+        (next) => {
+          lastTop.current = next;
+        },
+        () => {
+          glide.current = null;
+          burst.current = null;
+          const boxEl = box.current;
+          if (!boxEl) return;
+          const end = boxEl.scrollHeight - boxEl.scrollTop - boxEl.clientHeight < AT_END_PX;
+          atEnd.current = end;
+          setAway(!end);
+        },
+      );
+      glide.current = g;
+      // Top-anchored on a tall arrival, the lane is no longer at its end:
+      // what comes next while it is read waits behind the pill.
+      atEnd.current = g === null ? el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX : g.to === "end";
+      if (g === null) burst.current = null;
+      setAway(g === null && !atEnd.current);
+    },
+    [stopGlide],
+  );
+  useEffect(() => () => stopGlide(), [stopGlide]);
   useLayoutEffect(() => {
     const el = box.current;
     if (!list) return;
@@ -158,24 +298,37 @@ function MessageList({
     const fresh = known ? list.filter((m) => !known.has(m.id) && m.id > newest) : [];
     seen.current = new Set(list.map((m) => m.id));
     if (!el) return;
+    if (!fresh.length) {
+      // Edits, reactions, first load, older history: at the end, stay there
+      // at once (a glide under way is left to finish).
+      if (atEnd.current && glide.current === null) scrollLane(el, "end", false);
+      return;
+    }
     const mine = fresh.some((m) => m.sender === me);
-    if (mine) {
-      // One's own send: it rises into place while the list glides to it.
-      setEntering(fresh.findLast((m) => m.sender === me)!.id);
-      atEnd.current = true;
-      setAway(false);
-      setUnseen(0);
-      gliding.current = toEnd(el, true);
-    } else if (atEnd.current) toEnd(el, false);
-    else if (fresh.length) setUnseen((n) => n + fresh.length);
-  }, [list, me]);
+    const active = glide.current !== null;
+    // Scrolled up to read: others' messages never move the lane.
+    if (!mine && !atEnd.current && !active) {
+      firstUnseen.current ??= fresh[0].id;
+      setUnseen((n) => n + fresh.length);
+      return;
+    }
+    // They rise into place while the lane glides to them; a burst (more
+    // arriving mid-glide) is one glide, anchored on its first message.
+    setEntering((e) => new Set([...(active ? e : []), ...fresh.map((m) => m.id)]));
+    // One's own send anchors on itself (what came before it is passed).
+    if (mine) burst.current = null;
+    burst.current ??= (!mine && firstUnseen.current) || fresh[0].id;
+    firstUnseen.current = null;
+    setUnseen(0);
+    startArrival(el, burst.current, true);
+  }, [list, me, startArrival]);
   // Late growth (an image loading, a ref card resolving, the lane resizing):
-  // pinned, follow it to the end, continuing a glide under way.
+  // pinned, follow it to the end (an active glide to "end" tracks scrollHeight live).
   useEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver !== "function") return;
     const ro = new ResizeObserver(() => {
-      if (atEnd.current) gliding.current = toEnd(el, gliding.current);
+      if (atEnd.current && glide.current === null) scrollLane(el, "end", false);
     });
     ro.observe(el);
     if (column.current) ro.observe(column.current);
@@ -191,13 +344,15 @@ function MessageList({
     if (!goto) return;
     let live = true;
     atEnd.current = false;
+    stopGlide();
+    burst.current = null;
     void loadUntil(api, qc, chat.id, goto.id)
       .then((found) => live && found && setTarget(goto.id))
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [api, qc, chat.id, goto]);
+  }, [api, qc, chat.id, goto, stopGlide]);
   useLayoutEffect(() => {
     if (target === null) return;
     const el = box.current?.querySelector<HTMLElement>(`[data-message-id="${target}"]`);
@@ -244,14 +399,14 @@ function MessageList({
         inThread={inThread}
         readOnly={readOnly}
         canThread={canThread}
-        entering={m.id === entering}
+        entering={entering.has(m.id) ? (m.sender === me ? "sent" : "received") : undefined}
         follows={i > 0 && list[i - 1].sender === m.sender}
         flash={m.id === flash}
         decided={decided.get(m.id)}
         quoted={m.reply_to != null ? byId.get(m.reply_to) : undefined}
         onShowQuoted={showQuoted}
-        onOpenThread={onOpenThread}
-        onChat={onChat}
+        onOpenThread={handleOpenThread}
+        onChat={handleChat}
       />
     ));
   return (
@@ -261,17 +416,36 @@ function MessageList({
         className={styles.stream}
         role="log"
         aria-label={inThread ? "Thread messages" : "Messages"}
+        onWheel={() => {
+          if (glide.current !== null) {
+            stopGlide();
+            burst.current = null;
+          }
+        }}
+        onTouchStart={() => {
+          if (glide.current !== null) {
+            stopGlide();
+            burst.current = null;
+          }
+        }}
         onScroll={(e) => {
           const el = e.currentTarget;
           const end = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX;
-          const up = el.scrollTop < lastTop.current;
+          const up = el.scrollTop < lastTop.current - 1;
           lastTop.current = el.scrollTop;
-          if (end || up) gliding.current = false;
-          // Short of the end, only scrolling up unpins: a glide, or content
-          // growing under a pinned lane, leaves it pinned until it catches up.
-          if (end || up || !gliding.current) atEnd.current = end;
-          setAway(!atEnd.current);
-          if (atEnd.current) setUnseen(0);
+          if (glide.current !== null) {
+            // Mid-glide, the lane keeps its state (pinned, no pill) until the
+            // glide finishes or the user takes over by scrolling up.
+            if (!up) return;
+            stopGlide();
+            burst.current = null;
+          }
+          atEnd.current = end;
+          setAway(!end);
+          if (end) {
+            setUnseen(0);
+            firstUnseen.current = null;
+          }
         }}
       >
         <div ref={column} className={styles.column}>
@@ -303,10 +477,12 @@ function MessageList({
           onClick={() => {
             const el = box.current;
             if (!el) return;
-            atEnd.current = true;
-            setAway(false);
+            // To the first message that arrived meanwhile, by the arrival rule.
+            const first = firstUnseen.current;
+            firstUnseen.current = null;
             setUnseen(0);
-            gliding.current = toEnd(el, true);
+            burst.current = first;
+            startArrival(el, first, true);
           }}
         >
           {unseen > 0 && <span className={styles.unseen}>{unseen} new</span>}
