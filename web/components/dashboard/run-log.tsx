@@ -320,7 +320,7 @@ export function RunLog({
       : run.exit_code === 0
         ? "Completed"
         : run.exit_code === null
-          ? "Ended · exit unknown"
+          ? `Ended · ${run.end_reason ?? "exit unknown"}`
           : `Failed · exit ${run.exit_code}`;
   return (
     // The shared modal Dialog (@axe-os/ui) as a full-height viewer: focus
@@ -890,7 +890,7 @@ function RunDetails({
       ? "Node predates run details"
       : undefined;
   const repos = meta?.task?.repos ?? meta?.bot?.repos;
-  const stopReason = run?.stop_reason;
+  const stopReason = run?.stop_reason ?? run?.end_reason;
   const apiError = (end as { api_error?: { class?: string; message?: string } })
     .api_error;
   const exit =

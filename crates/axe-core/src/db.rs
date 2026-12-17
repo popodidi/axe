@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 54;
+const SCHEMA_VERSION: i64 = 55;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -529,6 +529,11 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     // every earlier step still names the old bot table.
     tx.execute_batch(crate::notification::SCHEMA)?;
     crate::bot::migrate_principals(tx)?;
+    // v55: why each task run ended (task 3764). Added here, not in
+    // `SCHEMA`, so the v35 `runs` rebuild above still copies by name.
+    if !has_column(tx, "runs", "end_reason")? {
+        tx.execute_batch("ALTER TABLE runs ADD COLUMN end_reason TEXT")?;
+    }
     Ok(())
 }
 
@@ -700,7 +705,9 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// samples are best effort), so going back means restoring a backup. v54
 /// moves the bot table of subscriptions to one keyed by principal and adds
 /// the notification tables: a v53 binary would find no bot subscriptions,
-/// so going back means restoring the backup taken before the upgrade.
+/// so going back means restoring the backup taken before the upgrade. v55
+/// only adds the nullable `runs.end_reason`, so a v55 database lowered to
+/// 54 still opens with that binary.
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }
@@ -2952,6 +2959,10 @@ pub struct RunRecord {
     pub started_at: String,
     pub ended_at: Option<String>,
     pub exit_code: Option<i32>,
+    /// Why the run ended: `exit`, `signal`, `drain`, `kill`,
+    /// `node_stopped`, `reconciled` or `spawn_failed` (`END_REASONS`); null
+    /// while it runs or for a run that ended before schema v55.
+    pub end_reason: Option<String>,
     pub log_path: String,
     pub current_activity: Option<String>,
     pub last_activity_at: Option<String>,
@@ -2972,6 +2983,7 @@ impl RunRecord {
             live: ended_at.is_none(),
             ended_at,
             exit_code: r.get("exit_code")?,
+            end_reason: r.get("end_reason")?,
             log_path: r.get("log_path")?,
             current_activity: r.get("current_activity")?,
             last_activity_at: r.get("last_activity_at")?,
@@ -3005,16 +3017,59 @@ pub fn insert_run(conn: &Connection, r: &NewRun) -> Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
-/// Marks a run ended; a known `session_id` replaces the stored one.
+/// Why a task run ended (`runs.end_reason`):
+/// - `exit`: the agent process exited with a code (`exit_code`).
+/// - `signal`: it died of a signal axe did not send (a crash, the OOM
+///   killer, a kill from outside axe).
+/// - `drain`: a node rollout drain cut it at the drain deadline; it resumes
+///   in the same session.
+/// - `kill`: an abort request killed it.
+/// - `node_stopped`: its node stopped (SIGTERM, a service restart) and
+///   killed it.
+/// - `reconciled`: its node went away without reporting it (a node crash,
+///   a removed node); the server ended it on reconciliation.
+/// - `spawn_failed`: the process never started (no run token, spawn error).
+pub const END_REASONS: [&str; 7] = [
+    "exit",
+    "signal",
+    "drain",
+    "kill",
+    "node_stopped",
+    "reconciled",
+    "spawn_failed",
+];
+
+/// Marks a run ended; a known `session_id` replaces the stored one. Its
+/// end reason is `exit` with a code, else `signal`.
 pub fn end_run(
     conn: &Connection,
     id: i64,
     exit_code: Option<i32>,
     session_id: Option<&str>,
 ) -> Result<()> {
+    let reason = if exit_code.is_some() {
+        "exit"
+    } else {
+        "signal"
+    };
+    end_run_with(conn, id, exit_code, session_id, reason)
+}
+
+/// [`end_run`] with its [`END_REASONS`] entry.
+pub fn end_run_with(
+    conn: &Connection,
+    id: i64,
+    exit_code: Option<i32>,
+    session_id: Option<&str>,
+    reason: &str,
+) -> Result<()> {
+    if !END_REASONS.contains(&reason) {
+        bail!("unknown run end reason {reason}");
+    }
     conn.execute(
-        "UPDATE runs SET ended_at = ?1, exit_code = ?2, session_id = COALESCE(?3, session_id) WHERE id = ?4",
-        params![now(), exit_code, session_id, id],
+        "UPDATE runs SET ended_at = ?1, exit_code = ?2, session_id = COALESCE(?3, session_id),
+           end_reason = ?5 WHERE id = ?4",
+        params![now(), exit_code, session_id, id, reason],
     )?;
     Ok(())
 }
@@ -3027,14 +3082,23 @@ pub fn set_run_activity(conn: &Connection, id: i64, activity: &str) -> Result<()
     Ok(())
 }
 
-/// Ends runs left open by a previous node process.
-/// Ends the open task runs of node `id` and those no node owns.
-pub fn end_node_runs(conn: &Connection, id: &str) -> Result<usize> {
-    Ok(conn.execute(
-        "UPDATE runs SET ended_at = ?1 WHERE ended_at IS NULL AND id NOT IN
-           (SELECT run_id FROM dispatch_runs WHERE dispatcher != ?2)",
-        params![now(), id],
-    )?)
+/// Ends the open task runs of node `id` and those no node owns (end reason
+/// `reconciled`); returns each ended run's id, task and claim.
+pub fn end_node_runs(conn: &Connection, id: &str) -> Result<Vec<(i64, i64, String)>> {
+    let runs: Vec<(i64, i64, String)> = conn
+        .prepare(
+            "SELECT id, task_id, claim FROM runs WHERE ended_at IS NULL AND id NOT IN
+               (SELECT run_id FROM dispatch_runs WHERE dispatcher != ?1) ORDER BY id",
+        )?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (run, _, _) in &runs {
+        conn.execute(
+            "UPDATE runs SET ended_at = ?1, end_reason = 'reconciled' WHERE id = ?2",
+            params![now(), run],
+        )?;
+    }
+    Ok(runs)
 }
 
 #[derive(Debug, Default)]

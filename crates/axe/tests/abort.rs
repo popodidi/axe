@@ -110,6 +110,7 @@ fn remote_abort_kills_only_selected_tree_and_is_retry_safe() {
     assert!(other.iter().all(|p| alive(*p)));
     assert_eq!(s.get("/api/tasks/1")["state"], "escalated");
     assert!(s.get("/api/runs?task=1")[0]["ended_at"].is_string());
+    assert_eq!(s.get("/api/runs?task=1")[0]["end_reason"], "kill");
     assert!(s
         .ok(&["task", "abort", "1", "--run", &run.to_string()])
         .contains("confirmed"));

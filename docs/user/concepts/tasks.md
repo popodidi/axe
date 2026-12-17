@@ -31,6 +31,16 @@ waiting on prerequisites, otherwise its state. Human attention is
 `axe task list --state escalated`. Block notes use one format so a hold says what
 to do: `blocked:` / `resolver:` / `resume:` lines (`axe task escalate`).
 
+Each run records why it ended as `end_reason`, in `GET /api/runs` and in
+its `run_end` event (`axe task log ID`): `exit` (the agent exited, with its
+`exit_code`), `signal` (it died of a signal axe did not send: a crash, the
+OOM killer, an outside kill), `drain` (a rollout drain cut it at the
+deadline; it resumes in the same session), `kill` (`axe task abort`),
+`node_stopped` (its node stopped and killed it), `reconciled` (its node went
+away without reporting it; `axe node reconcile` or `axe node --reconcile-note`
+ended it) or `spawn_failed` (it never started). Runs that ended before
+schema v55 have none. Code: `db::END_REASONS`.
+
 Tasks may declare prerequisites (`blocked_by`, `axe task deps`). A dependency wait
 is never stored: a task is ready when it is `pending`, every prerequisite is
 `done` and its `not_before` has passed, computed inside each claim

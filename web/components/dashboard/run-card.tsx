@@ -126,7 +126,11 @@ function RunCard({
         <div className={styles.metadata}>
           <Tag>{r.agent || "Unknown runtime"}</Tag>
           <Tag>{r.mode || "Unknown mode"}</Tag>
-          {r.ended_at && <Tag mono>exit {r.exit_code ?? "?"}</Tag>}
+          {r.ended_at && (
+            <Tag mono>
+              {r.exit_code === null ? (r.end_reason ?? "exit ?") : `exit ${r.exit_code}`}
+            </Tag>
+          )}
         </div>
       </div>
     </article>

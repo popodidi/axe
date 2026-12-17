@@ -15,6 +15,27 @@ fn now_unix() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
+/// Why the node's report `b` says run ended (`db::END_REASONS`), from the
+/// fields every node version sends: a confirmed abort is `kill`, a drain
+/// cut `drain`, a node stop `node_stopped`, a run that never started
+/// `spawn_failed`; otherwise `exit` with a code, `signal` without.
+fn end_reason(aborted: bool, b: &Value, code: Option<i32>) -> &'static str {
+    let note = b["note"].as_str().unwrap_or_default();
+    if aborted && b["aborted"] == true {
+        "kill"
+    } else if b["drained"] == true {
+        "drain"
+    } else if note == "dispatcher stopped" {
+        "node_stopped"
+    } else if note.starts_with("no run token") || note.starts_with("spawn ") {
+        "spawn_failed"
+    } else if code.is_some() {
+        "exit"
+    } else {
+        "signal"
+    }
+}
+
 /// Ends run `run` (already checked to belong to the calling node) with the
 /// node's report `b` and applies the post-run task policy; returns whether
 /// the node should retry the resume fresh.
@@ -52,12 +73,9 @@ pub fn finish(tx: &Transaction, actor: &Actor, run: i64, b: &Value) -> Result<Va
         let s: db::Session = serde_json::from_value(b["session"].clone())?;
         db::save_session(tx, r.task_id, &s)?;
     }
-    db::end_run(
-        tx,
-        run,
-        b["code"].as_i64().map(|x| x as i32),
-        b["session_id"].as_str(),
-    )?;
+    let code = b["code"].as_i64().map(|x| x as i32);
+    let reason = end_reason(aborted, b, code);
+    db::end_run_with(tx, run, code, b["session_id"].as_str(), reason)?;
     crate::usage::record_best_effort(tx, "task", run, &b["usage"]);
     tx.execute(
         "UPDATE dispatch_runs SET phase=?2 WHERE run_id=?1",
@@ -71,6 +89,10 @@ pub fn finish(tx: &Transaction, actor: &Actor, run: i64, b: &Value) -> Result<Va
         ],
     )?;
     let mut end = b["event"].clone();
+    if !end.is_object() {
+        end = json!({});
+    }
+    end["end_reason"] = json!(reason);
     if outage {
         end["api_error"] = b["api_error"].clone();
     }
