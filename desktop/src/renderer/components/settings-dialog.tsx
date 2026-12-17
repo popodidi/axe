@@ -15,10 +15,14 @@
  *     status. Turning it off asks first: it is drained and stopped, and
  *     stays enrolled unless "Also remove" is checked; deleting the profile
  *     asks the same.
+ *   - Speech-to-Text: a node's model for its voice messages
+ *     (speech-models.tsx `NodeModels`, on the active profile's server).
  *   The header holds the profile's tools: Copy Shell Env and Open Portal.
  * - Axe Desktop (this Mac): General (theme, and the active profile's
- *   companion side: where the companion docks, saved with that profile), CLI (the `axe` command in
- *   PATH, cli-path.tsx) and Updates (update-settings.tsx).
+ *   companion side: where the companion docks, saved with that profile),
+ *   Voice (voice input's model, microphone and language; speech-models.tsx
+ *   `VoiceModels`), CLI (the `axe` command in PATH, cli-path.tsx) and
+ *   Updates (update-settings.tsx).
  *
  * Profile fields save together from a bar that appears once one is edited
  * (edits survive moving between sections; picking another profile or
@@ -38,6 +42,8 @@ import { Row, Segmented, SwitchRow } from "./settings-parts";
 import styles from "./settings-dialog.module.css";
 import { NotificationPrefsPanel, NotificationRules } from "./notification-settings";
 import { UpdateSettings } from "./update-settings";
+import { NodeModels, VoiceModels } from "./speech-models";
+import { VoiceDefaults } from "./voice";
 
 export function partText(s: PartStatus, part: "server" | "node"): string {
   switch (s) {
@@ -58,20 +64,22 @@ export function partText(s: PartStatus, part: "server" | "node"): string {
   }
 }
 
-export type SettingsSection = "connection" | "node" | "rules" | "general" | "notifications" | "cli" | "updates";
+export type SettingsSection = "connection" | "node" | "speech" | "rules" | "general" | "voice" | "notifications" | "cli" | "updates";
 const PROFILE_SECTIONS: [SettingsSection, string][] = [
   ["connection", "Connection"],
   ["node", "Local Node"],
+  ["speech", "Speech-to-Text"],
   ["rules", "Notification Rules"],
 ];
 const APP_SECTIONS: [SettingsSection, string][] = [
   ["general", "General"],
+  ["voice", "Voice"],
   ["notifications", "Notifications"],
   ["cli", "CLI"],
   ["updates", "Updates"],
 ];
 const TITLES = Object.fromEntries([...PROFILE_SECTIONS, ...APP_SECTIONS]) as Record<SettingsSection, string>;
-const isProfileSection = (s: SettingsSection) => s === "connection" || s === "node" || s === "rules";
+const isProfileSection = (s: SettingsSection) => s === "connection" || s === "node" || s === "speech" || s === "rules";
 
 type Form = { name: string; url: string; listen: string; apiKey: string; nodeEnabled: boolean; nodeKey: string };
 const formOf = (p: ProfileView): Form => ({
@@ -477,8 +485,15 @@ export function SettingsDialog({
             )}
             {section === "connection" && connection}
             {section === "node" && node}
+            {section === "speech" && <NodeModels key={p.id} active={isActive} preferred={enrolled?.name} />}
             {section === "rules" && <NotificationRules key={p.id} active={isActive} />}
             {section === "general" && general}
+            {section === "voice" && (
+              <>
+                <VoiceModels />
+                <VoiceDefaults />
+              </>
+            )}
             {section === "notifications" && <NotificationPrefsPanel prefs={state.app.notifications} />}
             {section === "cli" && (
               <Panel aria-label="axe command">
@@ -496,6 +511,8 @@ export function SettingsDialog({
           <footer className={styles.footer} data-dirty={(profileView && dirty) || undefined}>
             {section === "rules" ? (
               <span className={styles.hint}>Rules apply immediately, on every Mac and the CLI</span>
+            ) : section === "speech" ? (
+              <span className={styles.hint}>A node&apos;s model applies at once, on the server</span>
             ) : profileView ? (
               <>
                 <div className={styles.footerNote}>

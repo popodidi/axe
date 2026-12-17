@@ -12,12 +12,16 @@
   right: 0;
   left: 0;
   z-index: 0;
-  display: flex;
+  /* Three columns: the start group (after the traffic lights), the banner
+     pills, the end group. The side columns share what the pills leave, so
+     the pills centre on the window when they fit and give way (an
+     ellipsis) when not; the groups never shrink for them. */
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1);
+  column-gap: var(--space-12px);
   height: var(--titlebar-height);
-  padding: 0 var(--space-12px) 0 var(--chrome-lights);
+  padding: 0 var(--space-12px);
   -webkit-app-region: drag;
   user-select: none;
 }
@@ -25,6 +29,17 @@
   display: flex;
   align-items: center;
   gap: var(--space-6px);
+  min-width: 0;
+}
+.group:first-child {
+  padding-left: calc(var(--chrome-lights) - var(--space-12px));
+}
+.group:last-child {
+  justify-content: flex-end;
+}
+.middle {
+  display: flex;
+  justify-content: center;
   min-width: 0;
 }
 .button {

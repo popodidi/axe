@@ -14,7 +14,8 @@ control-plane writes listed in `portal_write`
 (`crates/axe-server/src/server.rs`), from the server's own pages (`Origin` must match), recorded as the owner.
 A wake body may name its `client`, the interface it came from as on a chat
 message (`axe_control_plane` from the portal's Ask a bot, `headless_cli`
-from `axe doc comment ask`); the bot's wake line shows `via <client>`.
+from `axe doc comment ask`), and that client's `client_version`; the bot's
+wake line shows `via <client> [<version>]`.
 `GET /api/setup` is the progressive-setup checklist
 ([What to set up next](../guides/progressive-setup.md)). A browser gets one from `axe web login-link` (a one-time code,
 `crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), an owner API key
@@ -376,7 +377,8 @@ task's owner bot) answers 403 with the `axe chat send <name>` hint and an
 `iam_events` `deny` row, before any permission check
 ([Asking another bot](../guides/axe-chat.md#asking-another-bot)). `POST /api/chats/<id>/messages`
 requires `client`, the sending interface (`headless_cli`, `telegram`,
-`axe_desktop_app`, ...): missing or empty, it answers 400
+`axe_desktop_app`, ...): missing or empty, it answers 400; an optional
+`client_version` carries that client's build version
 ([Client](../guides/axe-chat.md#client)). `POST /api/forms` takes
 `channel`: `chat` (with `chat`, a chat id the caller is a member of, else
 403) posts the form's card there as `flags.form`; `tg` (with `bot`) sends
@@ -487,6 +489,10 @@ CLI and the registry against each other.
 | `routine.rm` | Destructive | `DELETE /api/routines/{id}` | `POST /api/routines/{id}/archive` | `axe routine rm` | `routine.rw` | Work |
 | `chat.empty` | Read | `GET /api/chats/empty-threads` | | `axe chat prune` | `iam.admin` | |
 | `chat.prune` | Destructive | `DELETE /api/chats/empty-threads` | | `axe chat prune --apply` | `iam.admin` | Security |
+| `rc.list` | Read | `GET /api/rc/clients` | | `axe rc list` | `rc.read` | |
+| `rc.show` | Read | `GET /api/rc/clients/{client}` | | `axe rc show` | `rc.read` | |
+| `rc.set` | Write | `PATCH /api/rc/clients/{client}/state` | | `axe rc set` | `rc.drive` | Collaboration |
+| `rc.do` | Write | `POST /api/rc/clients/{client}/actions/{action}` | | `axe rc do` | `rc.drive` | Collaboration |
 
 `rule.add` takes `{"rule": {"match", "use", "priority"}}`; `rule.log` takes
 `?before=<event id>` (100 per page, newest first); `rule.explain` takes
@@ -507,7 +513,67 @@ routine (it creates no more tasks, its history stays) and returns it;
 wrote in (no message, no bot context), which `chat.prune` deleted;
 `routine.tasks` and `routine.log` page with `?before=`. A node credential
 may not call `task.approve` (403); the owned-work gate covers every task,
-goal and routine write.
+goal and routine write. The `rc` operations relay to a client:
+[Remote control](#remote-control).
+
+## Remote control
+
+The `rc` operations read and change a connected client's own UI (Axe
+Desktop: [Remote control](../guides/desktop.md#5e-remote-control)). The server
+is a relay: it authenticates the caller, keeps an in-memory list of the
+connected clients, sends each call to one of them and returns its answer.
+The client owns the rest: what it supports, the schemas, validation, and
+who may change what. Nothing is written to the database, and a server
+restart forgets the list until the clients reconnect.
+
+- `{client}` is a client's id or name from `rc.list`; `-` is the only
+  connected client (several: `rc_ambiguous`).
+- `rc.list` returns `{"clients": [{"client_id", "kind", "name", "profile",
+  "app_version", "rc", "connected_at", "active_at"}]}`.
+- `rc.show` (`?paths=a,b`, each a path, action or prefix) returns the
+  client's `{"client", "schema_rev", "manifest", "state"}`; each manifest
+  entry has `name`, `action` (true for an action), `kind` (`read`, `write`
+  or `destructive`), `scope` (`view`, `settings` or `data`), `summary` and a
+  JSON Schema `schema`.
+- `rc.set` takes `{"state": {"<path>": value}}` (a merge of desired values)
+  and returns the client's `{"state", "rev"}`.
+- `rc.do` takes `{"args": {...}}` and returns what the action returns.
+- Every call takes `?timeout_ms=` (default 5000, at most 30000).
+
+A client connects `GET /api/chat/ws?rc=1` (the user stream; the owner's
+credential only, else 403) on a server with capability `rc`. After the
+server's `hello` it sends `{"type": "rc_hello", "client_id", "name",
+"profile", "rc": 1, "app_version"}`; a second connection with the same
+`client_id` replaces the first, and a malformed hello gets
+`{"type": "rc_error", "error"}`. For each call the server sends
+`{"type": "rc_req", "rid", "actor", "verb", "path", "body"}`: `verb` is
+`show`, `set` or `do`, `path` the action of a `do`, and `actor` the
+verified caller (`{"principal", "kind": "owner" | "bot" | "task" |
+"other", "run"}`, `run` from a run credential). The client answers
+`{"type": "rc_res", "rid", "ok": true, "body"}` or `{"type": "rc_res",
+"rid", "ok": false, "error": {"status", "code", "message", "hint"}}`. Its
+frames may be up to 1 MiB (other chat frames 64 KiB); 16 requests may wait
+on one client at once.
+
+Errors carry `code` and, from a client, `hint`; `error` reads
+`<code>: <message> (<hint>)`. The server's own:
+
+| Code | Status | When |
+|---|---|---|
+| `rc_offline` | 409 | No such client is connected: nothing is queued, retry once it is |
+| `rc_ambiguous` | 409 | Several clients and none named, or several with that name |
+| `rc_busy` | 429 | 16 requests already wait on the client |
+| `rc_timeout` | 408 | No answer in time |
+| `forbidden` | 403 | The caller lacks `rc.read` or `rc.drive` |
+
+A client's error passes through with its `code` (an `rc_` name, else
+`rc_error`) and its status clamped to 400-499, so a client never reports a
+server fault. Axe Desktop's: `rc_unknown` (no such path or action),
+`rc_invalid` (a value its schema refuses), `rc_denied` (the caller may not;
+in this version only the owner's own calls are applied) and
+`rc_unavailable` (no window to apply it to). `axe_rc_clients` and
+`axe_rc_in_flight` on `/metrics` count them
+(`crates/axe-server/src/server/rc_hub.rs`).
 
 ## Task list
 
@@ -533,7 +599,9 @@ release a node fetches that build as: `v<tag>` for a release, else
 `sha-<commit>`), its `protocol` level and `min_protocol`, the oldest node or
 CLI level it still serves, its `capabilities` (optional features a client
 checks before using them: `chat_ws_user`, `chat_threads`, `chat_press`,
-`chat_voice_webm`, and `max_blob_bytes:<n>`) and `max_blob_bytes`, the
+`chat_voice_webm`, `client_version` (a button press may send it), `rc`
+([Remote control](#remote-control)), and
+`max_blob_bytes:<n>`) and `max_blob_bytes`, the
 largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
 the top level. Protocol 2 is the one user-scoped chat socket and threads.
 The node, the CLI and Axe Desktop send their level on every request and

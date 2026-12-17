@@ -1,13 +1,13 @@
 /**
  * Settings in the rendered renderer: open it from the profile pill and,
- * optionally, move to a rail section (Connection, Local Node, Notification
- * Rules, General, Notifications, CLI,
+ * optionally, move to a rail section (Connection, Local Node,
+ * Speech-to-Text, Notification Rules, General, Voice, Notifications, CLI,
  * Updates).
  */
 import { screen, within } from "@testing-library/react";
 import type { mountApp } from "./render";
 
-export type SectionName = "Connection" | "Local Node" | "Notification Rules" | "General" | "Notifications" | "CLI" | "Updates";
+export type SectionName = "Connection" | "Local Node" | "Speech-to-Text" | "Notification Rules" | "General" | "Voice" | "Notifications" | "CLI" | "Updates";
 
 export const rail = (dialog: HTMLElement) => within(dialog).getByRole("navigation", { name: "Settings sections" });
 

@@ -59,7 +59,7 @@ test("handshake, send, live reply, thread, quit and reopen", async () => {
     process: typeof (window as unknown as { process?: unknown }).process,
     axe: Object.keys((window as unknown as { axe: object }).axe).length,
   }));
-  expect(surface).toEqual({ require: "undefined", process: "undefined", axe: 51 });
+  expect(surface).toEqual({ require: "undefined", process: "undefined", axe: 76 });
   const prefs = await app.evaluate(({ BrowserWindow }) => {
     // Present at runtime, missing from Electron's typings.
     const wc = BrowserWindow.getAllWindows()[0].webContents as unknown as { getLastWebPreferences(): Record<string, unknown> };
@@ -84,13 +84,23 @@ test("handshake, send, live reply, thread, quit and reopen", async () => {
   await expect(reply).toHaveCount(1);
   await expect(reply.locator("strong")).toHaveText("cos");
 
+  // A code block's Copy puts its exact text on the system clipboard (task
+  // 3828: the renderer's navigator.clipboard is refused, Main copies).
+  const block = 'echo "$HOME"\nfor f in $(ls); do echo "$f costs $5"; done';
+  await app.evaluate(({ clipboard }) => clipboard.writeText("before"));
+  await axe.api("POST", `/api/chats/${chat.id}/messages`, { text: "Run this:\n\n```sh\n" + block + "\n```", client: "test", actor: "bot:cos" });
+  const code = page.locator("article").filter({ hasText: "Run this:" }).locator("div:has(> pre)");
+  await code.getByRole("button", { name: "Copy" }).click();
+  await expect(code.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe(block);
+
   // A thread off it: one layer, with its own reply.
   await reply.hover();
   await reply.getByRole("button", { name: "Reply in thread" }).click();
   const thread = page.locator('[data-pane="thread"]');
   await expect(thread).toBeVisible();
   await expect(thread.getByRole("button", { name: "Reply in thread" })).toHaveCount(0);
-  const threadComposer = page.getByLabel("Reply in thread");
+  const threadComposer = page.getByRole("textbox", { name: "Reply in thread" });
   await threadComposer.fill("in the thread");
   await threadComposer.press("Enter");
   await expect(thread.locator("article").filter({ hasText: "in the thread" })).toHaveCount(1);

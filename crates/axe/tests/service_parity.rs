@@ -51,6 +51,12 @@ impl Host for Db {
     }
     fn changed(&self) {}
     fn chat_changed(&self, _: i64) {}
+    fn rc_clients(&self) -> Vec<Value> {
+        Vec::new()
+    }
+    fn rc_request(&self, _: &str, _: Value, _: std::time::Duration) -> Result<Value, ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
 }
 
 /// The caller the server builds for `principal`'s API key

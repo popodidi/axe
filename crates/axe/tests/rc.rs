@@ -1,0 +1,280 @@
+//! Remote control through the server's relay: a fake client connects the
+//! chat WebSocket with `?rc=1`, registers with `rc_hello` and answers the
+//! `rc_req` frames the server relays from `axe rc`; the server lists it,
+//! relays each call with the verified caller and fails fast when it is gone.
+mod common;
+
+use std::net::TcpStream;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use common::{Server, TOKEN};
+use serde_json::{json, Value};
+
+type Ws = tungstenite::WebSocket<TcpStream>;
+
+/// Opens `GET /api/chat/ws?<query>` with `bearer`: the socket, or the
+/// refusal's status.
+fn socket(srv: &Server, query: &str, bearer: &str) -> Result<Ws, u16> {
+    use tungstenite::client::IntoClientRequest;
+    let host = srv.url.trim_start_matches("http://");
+    let s = TcpStream::connect(host).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut req = format!("ws://{host}/api/chat/ws?{query}")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("authorization", format!("Bearer {bearer}").parse().unwrap());
+    match tungstenite::client(req, s) {
+        Ok((ws, _)) => Ok(ws),
+        Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => {
+            Err(r.status().as_u16())
+        }
+        Err(e) => panic!("{e}"),
+    }
+}
+
+fn frame(ws: &mut Ws) -> Value {
+    loop {
+        let m = ws.read().unwrap();
+        if m.is_text() {
+            return serde_json::from_str(m.to_text().unwrap()).unwrap();
+        }
+    }
+}
+
+/// What the fake client saw: each request's verb, path and actor.
+type Seen = Arc<Mutex<Vec<Value>>>;
+
+/// A fake Desktop: one path, `companion.form`, validated like the real
+/// client does, and one action. Answers until the socket closes.
+fn fake_client(
+    srv: &Server,
+    id: &str,
+    name: &str,
+) -> (Seen, std::thread::JoinHandle<()>, TcpStream) {
+    let mut ws = socket(srv, "rc=1", TOKEN).unwrap();
+    let hello = frame(&mut ws);
+    assert_eq!(hello["type"], "hello");
+    assert!(
+        hello["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("rc")),
+        "{hello}"
+    );
+    ws.send(tungstenite::Message::text(
+        json!({"type": "rc_hello", "client_id": id, "name": name, "rc": 1, "app_version": "0.0.0-test"})
+            .to_string(),
+    ))
+    .unwrap();
+    let raw = ws.get_ref().try_clone().unwrap();
+    let seen: Seen = Arc::default();
+    let log = Arc::clone(&seen);
+    let t = std::thread::spawn(move || {
+        let mut form = "card".to_string();
+        loop {
+            let m = match ws.read() {
+                Ok(m) => m,
+                Err(_) => return,
+            };
+            if !m.is_text() {
+                continue;
+            }
+            let q: Value = serde_json::from_str(m.to_text().unwrap()).unwrap();
+            if q["type"] != "rc_req" {
+                continue;
+            }
+            log.lock().unwrap().push(q.clone());
+            let res = match q["verb"].as_str().unwrap() {
+                "show" => json!({"ok": true, "body": {
+                    "schema_rev": "r1",
+                    "manifest": [
+                        {"name": "companion.form", "kind": "write", "scope": "view",
+                         "summary": "the companion's form",
+                         "schema": {"enum": ["pill", "card", "focus", "side"]}},
+                        {"name": "search.open", "action": true, "kind": "write", "scope": "view",
+                         "summary": "open search", "schema": {"type": "object"}}
+                    ],
+                    "state": {"companion.form": form}}}),
+                "set" => match q["body"]["companion.form"].as_str() {
+                    Some(f @ ("pill" | "card" | "focus" | "side")) => {
+                        form = f.to_string();
+                        json!({"ok": true, "body": {"state": {"companion.form": form}}})
+                    }
+                    _ => json!({"ok": false, "error": {"status": 400, "code": "rc_invalid",
+                        "message": "companion.form: must be one of pill, card, focus, side"}}),
+                },
+                "do" => json!({"ok": true, "body": {}}),
+                v => panic!("verb {v}"),
+            };
+            let mut res = res;
+            res["type"] = json!("rc_res");
+            res["rid"] = q["rid"].clone();
+            if ws
+                .send(tungstenite::Message::text(res.to_string()))
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+    (seen, t, raw)
+}
+
+/// Waits until `axe rc list` names `name` (the hello is registered on
+/// the server's side of the socket, after the client sent it).
+fn wait_listed(srv: &Server, name: &str) -> String {
+    let start = Instant::now();
+    loop {
+        let out = srv.ok(&["rc", "list"]);
+        if out.contains(name) {
+            return out;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "not listed: {out}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn axe_rc_lists_the_client_relays_each_call_and_fails_fast_once_it_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    // Nobody connected: an immediate rc_offline, not a wait or a retry.
+    let t = Instant::now();
+    let out = srv.run(&["rc", "show"]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("rc_offline"), "{err}");
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    assert!(srv.ok(&["rc", "list"]).contains("no rc clients connected"));
+
+    let (seen, client, raw) = fake_client(&srv, "c-1", "test-mac");
+    let listed = wait_listed(&srv, "test-mac");
+    assert!(
+        listed.contains("c-1") && listed.contains("axe_desktop_app"),
+        "{listed}"
+    );
+    let v: Value = serde_json::from_str(&srv.ok(&["rc", "list", "--json"])).unwrap();
+    assert_eq!(v["clients"][0]["client_id"], "c-1");
+
+    // show: the client's own manifest and state, rendered.
+    let shown = srv.ok(&["rc", "show"]);
+    assert!(shown.contains("path companion.form = \"card\""), "{shown}");
+    assert!(shown.contains("pill|card|focus|side"), "{shown}");
+    assert!(shown.contains("action search.open"), "{shown}");
+    // set: applied by the client, named by name or by id.
+    let set = srv.ok(&["rc", "set", "companion.form=side", "--client", "test-mac"]);
+    assert_eq!(set.trim(), "companion.form = \"side\"");
+    let v: Value =
+        serde_json::from_str(&srv.ok(&["rc", "show", "--json", "--client", "c-1"])).unwrap();
+    assert_eq!(v["state"]["companion.form"], "side");
+    // The client validates: its error comes back as a 4xx with its code.
+    let out = srv.run(&["rc", "set", "companion.form=sideways"]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("rc_invalid: companion.form"), "{err}");
+    assert!(srv
+        .ok(&["rc", "do", "search.open"])
+        .contains("search.open: done"));
+    // A name that is not connected.
+    let out = srv.run(&["rc", "show", "--client", "other"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("rc_offline"));
+
+    // Each request carried the verified caller and the body as given.
+    {
+        let seen = seen.lock().unwrap();
+        let set = seen.iter().find(|q| q["verb"] == "set").unwrap();
+        assert_eq!(set["body"], json!({"companion.form": "side"}));
+        assert_eq!(set["actor"]["kind"], "owner");
+        assert_eq!(set["actor"]["principal"], "owner");
+        let act = seen.iter().find(|q| q["verb"] == "do").unwrap();
+        assert_eq!(
+            (act["path"].as_str(), &act["body"]),
+            (Some("search.open"), &json!({}))
+        );
+    }
+
+    // A bot's call reaches the client as the bot's (the client decides).
+    common::seed_bot(&srv.db, "fixture");
+    srv.ok_as("bot:fixture", &["rc", "show"]);
+    let last = seen.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(last["actor"]["kind"], "bot");
+    assert_eq!(last["actor"]["principal"], "bot:fixture");
+
+    // The client goes away: off the list at once, and calls fail fast.
+    raw.shutdown(std::net::Shutdown::Both).unwrap();
+    client.join().unwrap();
+    let start = Instant::now();
+    while srv.ok(&["rc", "list"]).contains("test-mac") {
+        assert!(start.elapsed() < Duration::from_secs(10), "still listed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let t = Instant::now();
+    let out = srv.run(&["rc", "set", "companion.form=card"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("rc_offline"));
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+}
+
+#[test]
+fn two_clients_need_a_name_and_a_silent_one_times_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let (_a, _ta, _ra) = fake_client(&srv, "c-a", "mac-a");
+    // A client that registers and never answers.
+    let mut silent = socket(&srv, "rc=1", TOKEN).unwrap();
+    frame(&mut silent);
+    silent
+        .send(tungstenite::Message::text(
+            json!({"type": "rc_hello", "client_id": "c-b", "name": "mac-b", "rc": 1}).to_string(),
+        ))
+        .unwrap();
+    wait_listed(&srv, "mac-a");
+    wait_listed(&srv, "mac-b");
+    let out = srv.run(&["rc", "show"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("rc_ambiguous") && err.contains("mac-a") && err.contains("mac-b"),
+        "{err}"
+    );
+    assert!(srv
+        .ok(&["rc", "show", "--client", "mac-a"])
+        .contains("companion.form"));
+    let t = Instant::now();
+    let out = srv.run(&["rc", "show", "--client", "c-b", "--timeout", "0.3"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("rc_timeout"), "{err}");
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+}
+
+#[test]
+fn only_the_owner_connects_a_client_and_perms_gate_the_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    common::seed_bot(&srv.db, "fixture");
+    let bot = common::key_for(&srv.db, "bot:fixture");
+    assert_eq!(socket(&srv, "rc=1", &bot).err(), Some(403));
+    assert_eq!(socket(&srv, "topic=changes&rc=1", TOKEN).err(), Some(400));
+    // A bot holds rc.read and rc.drive by its role; a node's key holds
+    // neither.
+    let node = srv.node_key();
+    let r = ureq::get(&format!("{}/api/rc/clients", srv.url))
+        .set("Authorization", &format!("Bearer {node}"))
+        .call();
+    match r {
+        Err(ureq::Error::Status(403, resp)) => {
+            let v: Value = resp.into_json().unwrap();
+            assert_eq!(v["missing_perm"], "rc.read", "{v}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let r = ureq::get(&format!("{}/api/rc/clients", srv.url))
+        .set("Authorization", &format!("Bearer {bot}"))
+        .call()
+        .unwrap();
+    assert_eq!(r.into_json::<Value>().unwrap(), json!({"clients": []}));
+}

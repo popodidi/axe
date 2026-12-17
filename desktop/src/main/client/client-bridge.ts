@@ -47,7 +47,9 @@ import {
 } from "../../shared/api-types";
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import type { ConnState, MessageEditBody, Result } from "../../shared/ipc";
-import { CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "../../shared/protocol";
+import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "../../shared/protocol";
+import type { RcRequest, RcResult } from "../../shared/rc";
+import { sttFrom, type SttView } from "../../shared/stt";
 
 export type BridgeConfig = { serverUrl: string; bearerToken?: string };
 
@@ -63,6 +65,15 @@ export type WsLike = {
   ping?(): void;
   /** Drops the connection at once, with no closing handshake. */
   terminate?(): void;
+  /** Sends a text frame (remote control's `rc_hello` and `rc_res`). */
+  send?(data: string): void;
+};
+
+/** Desktop's remote-control side (main/rc/rc-host.ts): its `rc_hello` and
+ * the answer to each relayed request. */
+export type RcEndpoint = {
+  hello(): Record<string, unknown>;
+  handle(req: RcRequest): Promise<RcResult>;
 };
 
 export type Timers = {
@@ -82,6 +93,9 @@ export type BridgeDeps = {
   deadMs?: number;
   /** After `wake()`, a socket silent this long is dead. */
   wakeMs?: number;
+  /** This build's version, sent as `client_version` beside [`CLIENT`] so a
+   * bot's wake line reads `via axe_desktop_app <version>`. */
+  clientVersion?: string;
 };
 
 export const RESYNC = 4000;
@@ -132,13 +146,16 @@ export class ClientBridge {
    * so the unread ones missed meanwhile replay (null until the first
    * `hello` that names the log). */
   private notif: number | null = null;
+  /** Remote control: set, the socket opens with `?rc=1` on a server with
+   * capability `rc` and answers its `rc_req` frames. */
+  private rc: RcEndpoint | null = null;
   private stateListeners = new Set<(s: ConnState) => void>();
   private eventListeners = new Set<(e: BridgeEvent) => void>();
   state: ConnState;
 
   constructor(cfg: BridgeConfig, deps: BridgeDeps) {
     this.cfg = cfg;
-    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, ...deps };
+    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, clientVersion: "", ...deps };
     this.state = this.blank("connecting");
   }
 
@@ -427,9 +444,31 @@ export class ClientBridge {
     this.openSocket(epoch);
   }
 
+  /** Turns remote control on (or off with null) from the next connect. */
+  setRc(rc: RcEndpoint | null) {
+    this.rc = rc;
+  }
+
+  /** Answers a relayed request on the socket it came on; a reply for an
+   * older socket is dropped (the server already failed it). */
+  private answerRc(ws: WsLike, epoch: number, req: RcRequest) {
+    const rc = this.rc;
+    if (!rc) return;
+    void rc.handle(req).then((res) => {
+      if (epoch !== this.epoch || this.ws !== ws) return;
+      try {
+        ws.send?.(JSON.stringify({ type: "rc_res", rid: req.rid, ...res }));
+      } catch {
+        // The socket is closing: the server answers rc_offline.
+      }
+    });
+  }
+
   private openSocket(epoch: number) {
     const base = this.serverUrl.replace(/^http/, "ws");
     const q = new URLSearchParams();
+    const rc = this.rc !== null && this.state.capabilities.includes(CAP.rc);
+    if (rc) q.set("rc", "1");
     if (this.last !== null) q.set("after", String(this.last));
     if (this.notif !== null) q.set("after_notif", String(this.notif));
     const url = `${base}/api/chat/ws${q.size ? `?${q}` : ""}`;
@@ -466,6 +505,13 @@ export class ClientBridge {
           this.attempt = 0;
           this.dropped = false;
           this.set({ status: "connected", principal: f.principal, capabilities: f.capabilities, detail: undefined });
+          if (rc && this.rc) {
+            try {
+              ws.send?.(JSON.stringify({ type: "rc_hello", ...this.rc.hello() }));
+            } catch {
+              // A socket closing as it opened: the next connect registers.
+            }
+          }
           if (resumed) this.emit({ type: "resync" });
           if (f.notifications) {
             if (this.notif === null) this.notif = f.notifications.last;
@@ -485,6 +531,12 @@ export class ClientBridge {
         case "notification":
           this.notif = Math.max(this.notif ?? 0, f.notification.id);
           this.emit(f);
+          return;
+        case "rc_req":
+          this.answerRc(ws, epoch, f);
+          return;
+        case "rc_error":
+          console.warn(`axe-desktop: remote control refused: ${f.error}`);
           return;
         default:
           this.emit(f);
@@ -592,6 +644,36 @@ export class ClientBridge {
     return r.ok ? { ok: true, value: nodesFrom(r.value) } : r;
   }
 
+  // ---- a node's speech-to-text model (the server's `/api/nodes/<n>/stt*`) --
+
+  /** Node `name`'s models (only what it supports) and the one it uses. */
+  async nodeStt(name: string): Promise<Result<SttView>> {
+    const r = await this.request<{ stt?: unknown }>("GET", `/api/nodes/${encodeURIComponent(name)}`);
+    if (!r.ok) return r;
+    const v = sttFrom(r.value?.stt);
+    return v ? { ok: true, value: v } : fail(502, "the server sent no speech models for that node (an older server)");
+  }
+
+  /** Sets node `name`'s model (`null`: the default); the node downloads it if missing. */
+  async setNodeStt(name: string, model: string | null): Promise<Result<SttView>> {
+    const r = await this.request<{ stt?: unknown }>("PATCH", `/api/nodes/${encodeURIComponent(name)}/stt`, { model });
+    if (!r.ok) return r;
+    const v = sttFrom(r.value?.stt);
+    return v ? { ok: true, value: v } : fail(502, "the server sent a malformed reply");
+  }
+
+  /** Starts (`install`) or stops (`cancel`) a download on node `name`. */
+  async nodeSttAction(name: string, action: "install" | "cancel", model: string): Promise<Result<null>> {
+    const r = await this.request<unknown>("POST", `/api/nodes/${encodeURIComponent(name)}/stt/${action}`, { model });
+    return r.ok ? { ok: true, value: null } : r;
+  }
+
+  /** Removes a model node `name` has cached (not its active one). */
+  async removeNodeStt(name: string, model: string): Promise<Result<null>> {
+    const r = await this.request<unknown>("DELETE", `/api/nodes/${encodeURIComponent(name)}/stt/${encodeURIComponent(model)}`);
+    return r.ok ? { ok: true, value: null } : r;
+  }
+
   async getRuntimes(): Promise<Result<RuntimesView>> {
     const r = await this.request<unknown>("GET", "/api/runtimes");
     return r.ok ? { ok: true, value: runtimesFrom(r.value) } : r;
@@ -649,6 +731,7 @@ export class ClientBridge {
       idempotency_key: m.idempotencyKey,
       ...(m.replyTo ? { reply_to: m.replyTo } : {}),
       client: CLIENT,
+      ...(this.deps.clientVersion ? { client_version: this.deps.clientVersion } : {}),
     });
   }
 
@@ -664,6 +747,10 @@ export class ClientBridge {
     return this.retried<ChatMessage>("POST", `/api/chats/${chatId}/messages/${msgId}/press`, {
       data,
       client: CLIENT,
+      // A press refuses unknown fields on servers before the capability.
+      ...(this.deps.clientVersion && this.state.capabilities.includes(CAP.clientVersion)
+        ? { client_version: this.deps.clientVersion }
+        : {}),
       idempotency_key: idempotencyKey,
     });
   }

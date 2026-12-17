@@ -1,0 +1,234 @@
+//! `rc`: remote control of a connected client's own UI (Axe Desktop).
+//!
+//! The server is a relay. It lists the clients connected over the chat
+//! WebSocket with `?rc=1` ([`Host::rc_clients`]), picks one per call and
+//! hands it the request with the verified caller ([`Host::rc_request`]).
+//! The client owns everything else: what it supports (its manifest), the
+//! schemas, validation and who may change what. No body is read here
+//! beyond its envelope, and nothing is stored.
+use std::time::Duration;
+
+use axe_core::iam;
+use serde_json::{json, Value};
+
+use crate::op::{Call, Reply};
+use crate::{Caller, Class, Host, Op, OpKind, Route, ServiceError};
+
+pub static LIST: Op = Op {
+    id: "rc.list",
+    kind: OpKind::Read,
+    summary: "The clients connected for remote control (`?rc=1` on the chat WebSocket)",
+    http: Route {
+        method: "GET",
+        path: "/api/rc/clients",
+    },
+    legacy: &[],
+    cli: Some(["rc", "list"]),
+    perm: "rc.read",
+    class: None,
+    work_of: None,
+    handler: list,
+};
+
+pub static SHOW: Op = Op {
+    id: "rc.show",
+    kind: OpKind::Read,
+    summary: "A client's manifest and state, from the client (`?paths=a,b` narrows it)",
+    http: Route {
+        method: "GET",
+        path: "/api/rc/clients/{client}",
+    },
+    legacy: &[],
+    cli: Some(["rc", "show"]),
+    perm: "rc.read",
+    class: None,
+    work_of: None,
+    handler: show,
+};
+
+pub static SET: Op = Op {
+    id: "rc.set",
+    kind: OpKind::Write,
+    summary: "Change a client's state (`{\"state\": {path: value}}`), as the client validates it",
+    http: Route {
+        method: "PATCH",
+        path: "/api/rc/clients/{client}/state",
+    },
+    legacy: &[],
+    cli: Some(["rc", "set"]),
+    perm: "rc.drive",
+    class: Some(Class::Collaboration),
+    work_of: None,
+    handler: set,
+};
+
+pub static DO: Op = Op {
+    id: "rc.do",
+    kind: OpKind::Write,
+    summary: "Run one of a client's actions (`{\"args\": {...}}`)",
+    http: Route {
+        method: "POST",
+        path: "/api/rc/clients/{client}/actions/{action}",
+    },
+    legacy: &[],
+    cli: Some(["rc", "do"]),
+    perm: "rc.drive",
+    class: Some(Class::Collaboration),
+    work_of: None,
+    handler: act,
+};
+
+/// The `{client}` that names no client: the only one connected.
+pub const ONLY: &str = "-";
+
+/// How long a client has to answer, by default and at most
+/// (`?timeout_ms=`).
+pub const TIMEOUT: Duration = Duration::from_secs(5);
+pub const TIMEOUT_MAX: Duration = Duration::from_secs(30);
+
+fn list(c: &Call) -> Result<Reply, ServiceError> {
+    Reply::ok(json!({"clients": c.host.rc_clients()}))
+}
+
+fn show(c: &Call) -> Result<Reply, ServiceError> {
+    let mut body = json!({});
+    if let Some(p) = c.req.query("paths") {
+        let paths: Vec<&str> = p.split(',').filter(|s| !s.is_empty()).collect();
+        body["paths"] = json!(paths);
+    }
+    relay(c, "show", None, body)
+}
+
+fn set(c: &Call) -> Result<Reply, ServiceError> {
+    let state = c.req.body.get("state").cloned().unwrap_or(Value::Null);
+    if !state.as_object().is_some_and(|o| !o.is_empty()) {
+        return Err(ServiceError::bad_request(
+            "give `state`: an object of path -> value (`axe rc set companion.form=side`)",
+        ));
+    }
+    relay(c, "set", None, state)
+}
+
+fn act(c: &Call) -> Result<Reply, ServiceError> {
+    let args = match c.req.body.get("args") {
+        None | Some(Value::Null) => json!({}),
+        Some(v @ Value::Object(_)) => v.clone(),
+        Some(_) => return Err(ServiceError::bad_request("`args` is an object")),
+    };
+    relay(c, "do", Some(c.req.param("action")), args)
+}
+
+/// One request to the client the call names, and its answer: the client's
+/// reply as it sent it, or its error as a [`ServiceError`] (a 4xx: a
+/// client never reports a server fault).
+fn relay(c: &Call, verb: &str, path: Option<&str>, body: Value) -> Result<Reply, ServiceError> {
+    let timeout = match c.req.query("timeout_ms") {
+        None => TIMEOUT,
+        Some(t) => t
+            .parse::<u64>()
+            .map(Duration::from_millis)
+            .map_err(|_| ServiceError::bad_request(format!("invalid timeout_ms {t:?}")))?
+            .clamp(Duration::from_millis(100), TIMEOUT_MAX),
+    };
+    let mut req = json!({"verb": verb, "actor": actor(c.host, c.caller), "body": body});
+    if let Some(p) = path {
+        req["path"] = json!(p);
+    }
+    let reply = c.host.rc_request(c.req.param("client"), req, timeout)?;
+    if reply["ok"].as_bool() == Some(true) {
+        return Reply::ok(reply.get("body").cloned().unwrap_or(Value::Null));
+    }
+    Err(client_error(&reply["error"]))
+}
+
+/// Who calls, as the client is told: the principal, its kind (`owner`,
+/// `bot` or `task`, else `other`) and a run credential's run. The
+/// credential's own principal, whether or not the server checks it; with no
+/// credential (an open server) the owner, as the server treats it.
+fn actor(host: &dyn Host, caller: &Caller) -> Value {
+    let token = caller
+        .by
+        .token_id
+        .and_then(|id| iam::get(&host.conn(true), id).ok().flatten());
+    let principal = match (&token, &caller.checked) {
+        (Some(t), _) => t.principal.clone(),
+        (None, Some(ctx)) => ctx.principal.clone(),
+        (None, None) => iam::OWNER.to_string(),
+    };
+    let kind = if principal == iam::OWNER {
+        "owner"
+    } else if principal.starts_with("bot:") {
+        "bot"
+    } else if principal == iam::AGENT {
+        "task"
+    } else {
+        "other"
+    };
+    let run = token.and_then(|t| t.run_id);
+    json!({"principal": principal, "kind": kind, "run": run})
+}
+
+/// A client's `{status, code, message, hint}` as a [`ServiceError`]: the
+/// status clamped to 4xx, the code an `rc_` name (else `rc_error`).
+pub fn client_error(e: &Value) -> ServiceError {
+    let status = e["status"]
+        .as_u64()
+        .filter(|s| (400..500).contains(s))
+        .unwrap_or(400) as u16;
+    let code = e["code"]
+        .as_str()
+        .filter(|c| {
+            c.len() <= 40
+                && c.starts_with("rc_")
+                && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        })
+        .unwrap_or("rc_error")
+        .to_string();
+    let message: String = e["message"]
+        .as_str()
+        .unwrap_or("the client refused")
+        .chars()
+        .take(500)
+        .collect();
+    let hint = e["hint"]
+        .as_str()
+        .map(|h| h.chars().take(500).collect::<String>());
+    rc_error(status, code, &message, hint.as_deref())
+}
+
+/// An rc error: its message reads `<code>: <message>` (plus the hint), so a
+/// CLI that prints only `error` shows all three; `code` and `hint` are
+/// fields too.
+pub fn rc_error(status: u16, code: String, message: &str, hint: Option<&str>) -> ServiceError {
+    let text = match hint {
+        Some(h) if !h.is_empty() => format!("{code}: {message} ({h})"),
+        _ => format!("{code}: {message}"),
+    };
+    let mut e = ServiceError::coded(status, code, text);
+    if let Some(h) = hint.filter(|h| !h.is_empty()) {
+        e = e.with("hint", h);
+    }
+    e
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_error_stays_a_client_error() {
+        let e = client_error(&json!({"status": 500, "code": "rc_invalid",
+            "message": "companion.form: must be one of pill, card, focus, side", "hint": "pill"}));
+        assert_eq!((e.status, e.code.as_ref()), (400, "rc_invalid"));
+        assert_eq!(
+            e.body()["error"],
+            "rc_invalid: companion.form: must be one of pill, card, focus, side (pill)"
+        );
+        assert_eq!(e.body()["hint"], "pill");
+        let e = client_error(&json!({"status": 409, "code": "internal", "message": "x"}));
+        assert_eq!((e.status, e.code.as_ref()), (409, "rc_error"));
+        assert_eq!(e.body()["code"], "rc_error");
+        let e = client_error(&json!(null));
+        assert_eq!((e.status, e.code.as_ref()), (400, "rc_error"));
+    }
+}

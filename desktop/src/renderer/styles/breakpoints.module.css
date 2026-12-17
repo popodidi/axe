@@ -7,3 +7,5 @@
 @value narrow: (max-width: 560px);
 /* Settings stacks its rail above the pane below the sheet's width. */
 @value settingsStack: (max-width: 820px);
+/* The chrome strip's update pill drops its words below this window width. */
+@value stripCompact: (max-width: 759px);

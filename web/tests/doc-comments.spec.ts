@@ -95,6 +95,7 @@ async function mock(page: Page, path: string, content: string, latestAuthor = "b
       });
       return json(c);
     }
+    if (p === "/api/version") return json({ version: "0.13.0 (4fadc8bc1234)", commit: null });
     const w = p.match(/^\/api\/bots\/([^/]+)\/wakes$/);
     if (w && req.method() === "POST") {
       wakes.push({ bot: w[1], body: body() });
@@ -256,7 +257,12 @@ test("Ask a bot shows its target, lets the owner change it, and sends one wake",
   expect(srv.wakes).toEqual([
     {
       bot: "ops",
-      body: { now: true, note: "Please add the diagram.", client: "axe_control_plane" },
+      body: {
+        now: true,
+        note: "Please add the diagram.",
+        client: "axe_control_plane",
+        client_version: "0.13.0 (4fadc8bc1234)",
+      },
     },
   ]);
 });

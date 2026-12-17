@@ -11,7 +11,7 @@
  * `takeOver` seam. */
 import { Dialog, ToastProvider } from "@axe-os/ui";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { AxeApi } from "../shared/ipc";
 import { AxeContext } from "./api";
 import { newQueryClient } from "./chat-data";
@@ -22,18 +22,20 @@ import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
-import { SettingsDialog } from "./components/settings-dialog";
+import { SettingsDialog, type SettingsSection } from "./components/settings-dialog";
+import { useVoiceSettingsRequest } from "./stt";
 import { ChromeButton, DockGlyph, FloatGlyph, GearGlyph, PortalGlyph, SearchGlyph, TitleBar } from "./components/title-bar";
 import shell from "./components/shell.module.css";
 import { workspaceInsets } from "./companion-geometry";
 import { NotifyOffer } from "./components/notify-offer";
-import { UpdateBanner, useUpdates } from "./components/update-banner";
+import { UpdateBanner, UpdateRequired, useUpdates } from "./components/update-banner";
 import banners from "./components/activation-banner.module.css";
 import { clampWidth, createHud, HudContext, useHud, useHudStore, type HudStore } from "./hud-store";
 import { useAxe } from "./api";
 import { SIDE_WIDTH, type ProfileView } from "../shared/profiles";
 import { useProfileReset, useProfiles, useTheme } from "./profiles";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
+import { useRcUi } from "./rc-ui";
 
 export function Providers({
   api,
@@ -65,7 +67,7 @@ export function Providers({
 
 /** The frame: the chrome strip, the workspace card (the canvas) and what
  * comes over them. The workspace yields room to a docked companion. */
-function Frame({ start, end, children }: { start?: React.ReactNode; end?: React.ReactNode; children: React.ReactNode }) {
+function Frame({ start, middle, end, children }: { start?: React.ReactNode; middle?: React.ReactNode; end?: React.ReactNode; children: React.ReactNode }) {
   const form = useHud((s) => s.form);
   const side = useHud((s) => s.side);
   const width = useHud((s) => s.width);
@@ -74,7 +76,7 @@ function Frame({ start, end, children }: { start?: React.ReactNode; end?: React.
   const vars = { "--ws-left": `${i.left}px`, "--ws-right": `${i.right}px` } as React.CSSProperties;
   return (
     <div className={shell.root} style={vars} data-form={form} data-side={side} data-resizing={resizing || undefined}>
-      <TitleBar start={start} end={end} />
+      <TitleBar start={start} middle={middle} end={end} />
       <main className={shell.workspace} data-testid="workspace" aria-label="Workspace">
         <DotCanvas />
       </main>
@@ -102,10 +104,15 @@ function Shell() {
   const [settings, setSettings] = useState(false);
   // Settings mounts afresh on each open, on the active profile.
   const [opened, setOpened] = useState(0);
-  const openSettings = () => {
+  const [section, setSection] = useState<SettingsSection | undefined>(undefined);
+  const openAt = useCallback((at?: SettingsSection) => {
+    setSection(at);
     setOpened((n) => n + 1);
     setSettings(true);
-  };
+  }, []);
+  const openSettings = () => openAt();
+  // The voice menu's "Manage models…".
+  useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
   const [adding, setAdding] = useState(false);
   const activeId = state?.activation.activeId;
   const active = state?.profiles.find((p) => p.id === activeId);
@@ -115,6 +122,7 @@ function Shell() {
   useTheme(state?.app.theme);
   useProfileReset(activeId);
   useClientSettings(active);
+  useRcUi(api, store, activeId ?? undefined);
   if (!state) return <Frame>{null}</Frame>;
   const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.pair ?? pairing.code ?? ""}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;
   if (!state.profiles.length)
@@ -127,6 +135,13 @@ function Shell() {
   const docked = form === "side";
   return (
     <Frame
+      middle={
+        <div className={banners.pills}>
+          <ActivationBanner state={state} onSettings={openSettings} />
+          {!state.activation.error && <CliBanner />}
+          <UpdateBanner state={updates} />
+        </div>
+      }
       start={
         activeId && (
           <ChromeButton label="Search (⌘K)" pressed={cmdk} onClick={() => store.getState().setCmdk(!cmdk)} testId="chrome-search">
@@ -152,9 +167,7 @@ function Shell() {
       }
     >
       <div className={banners.stack}>
-        <ActivationBanner state={state} onSettings={openSettings} />
-        {!state.activation.error && <CliBanner />}
-        <UpdateBanner state={updates} />
+        <UpdateRequired state={updates} />
         <NotifyOffer profile={activeId ?? null} />
       </div>
       {activeId && (
@@ -166,7 +179,7 @@ function Shell() {
           onWidth={(w) => void api.updateProfile(activeId, { sideWidth: w })}
         />
       )}
-      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} />
+      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} section={section} />
       {pair}
       <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
         <ProfileSetup keyStore={state.keyStore} first={false} onDone={() => setAdding(false)} />

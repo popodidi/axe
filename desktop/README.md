@@ -113,6 +113,33 @@ over yet), Esc closes the topmost layer (docked: only the thread).
   `--companion-*`, and `--drive-ring`/`--drive-flash` for the driving
   indicator remote control will add in the chrome strip).
 
+## Remote control
+
+Desktop is the rc server for its own UI (`axe rc`; protocol in
+[docs/user/reference/api.md](../docs/user/reference/api.md#remote-control)).
+The axe server only relays: it lists the connected clients and passes each
+request, with the caller it verified, to one of them.
+
+- `src/shared/rc.ts`: `defineRc()` declares a path or action (kind, scope,
+  summary, JSON Schema) next to the state it exposes; the companion's are in
+  `src/shared/companion-rc.ts` (`companion.form`, `companion.side`,
+  `companion.width`, `search.open`). A name is never repurposed: a breaking
+  change gets a new one.
+- `src/main/rc/rc-host.ts` (`RcHost`): the manifest, its `schema_rev`, Ajv
+  validation of every body (`rc_unknown` with the nearest names,
+  `rc_invalid`), and who may: only the owner's own calls are applied, a
+  bot's or task's is `rc_denied` until per-run leases and consent land.
+- `src/main/rc/rc-ui-channel.ts` carries a validated call to the window
+  (`axe:rc-call`) and its answer back (`axe:rc-reply`, `validate.rcReply`);
+  no window, or no answer in 4 s, is `rc_unavailable`.
+- `src/renderer/rc-ui.ts` applies it with the store's own actions
+  (`setForm`, `setSide`, `setWidth`, `setCmdk`) and saves the side and width
+  with the profile, as Settings and the drag do.
+- `ClientBridge` opens the chat socket with `?rc=1` on a server with
+  capability `rc`, sends `rc_hello` (the profile's random `rcClientId` in
+  `profiles.json`, this Mac's name) after `hello`, and answers each `rc_req`
+  with `rc_res` on the socket it came on.
+
 ## First run
 
 With no chat and no bot on the server, the companion card guides setup
@@ -205,6 +232,7 @@ at another GitHub API (the end-to-end check's fake), prompting only.
 | `src/main/supervisor/` | `DaemonSupervisor` and `LaunchctlSupervisor` (per-user LaunchAgents) |
 | `src/main/tray/` | The menu bar item: its menu (`tray-menu.ts`), Template icon and Electron glue |
 | `src/main/updater/` | `UpdateService`, the GitHub release feed, the schema guard, the signed updater, build info |
+| `src/main/rc/` | `RcHost` (remote control: manifest, validation, who may) and the window channel; see [Remote control](#remote-control) |
 | `src/main/settings.ts` | App settings (`settings.json`): theme, update channel (the companion's side and width are per profile, in `profiles.json`) |
 | `src/preload/` | Exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else |
 | `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, TanStack Query (server data), Zustand (companion state) |

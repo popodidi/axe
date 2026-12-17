@@ -426,9 +426,10 @@ export function MessageView({
   if (own && !readOnly && m.kind === "text" && !f.form) more.push({ label: "Edit", onSelect: () => setEditing(m.text) });
   if (own && !readOnly) more.push({ label: "Delete…", danger: true, onSelect: () => setConfirmDelete(true) });
   const copy = () =>
-    void navigator.clipboard
-      ?.writeText(m.text)
-      .then(() => {
+    void api
+      .copyText(m.text)
+      .then((r) => {
+        if (!r.ok) return;
         setCopied(true);
         setTimeout(() => setCopied(false), 1500);
       })

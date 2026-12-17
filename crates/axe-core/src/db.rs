@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 56;
+const SCHEMA_VERSION: i64 = 57;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -536,6 +536,9 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     }
     // v56: each node's speech-to-text model (task 3780).
     crate::node_bind::migrate_stt(tx)?;
+    // v57: each message's and operator wake's client build version (task
+    // 3819).
+    crate::messaging::migrate_client_version(tx)?;
     Ok(())
 }
 
@@ -711,7 +714,10 @@ const PAGE_CACHE_KIB: i64 = -64 * 1024;
 /// only adds the nullable `runs.end_reason`, so a v55 database lowered to
 /// 54 still opens with that binary. v56 only adds the nullable
 /// `nodes.stt_model`; a v56 database lowered to 55 still opens with that
-/// binary (nodes fall back to the default model).
+/// binary (nodes fall back to the default model). v57 only adds
+/// `chat_messages.client_version` and `bot_wakes.client_version` (default
+/// empty, `messaging::migrate_client_version`), so a v57 database lowered
+/// to 56 still opens with that binary.
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }

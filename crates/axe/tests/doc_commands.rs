@@ -453,6 +453,26 @@ fn doc_commands_parse_against_the_cli() {
     assert!(checked >= 50, "only {checked} doc commands found");
 }
 
+/// Every `axe rc` verb is shown in the user docs, so the remote-control
+/// commands are documented where `doc_commands_parse_against_the_cli`
+/// checks them.
+#[test]
+fn every_rc_verb_is_documented() {
+    let root = repo_root();
+    let docs: String = doc_files(&root)
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect();
+    let cli = Cli::command();
+    let rc = cli.find_subcommand("rc").expect("axe rc");
+    for verb in rc.get_subcommands().map(|c| c.get_name()) {
+        assert!(
+            docs.contains(&format!("axe rc {verb}")),
+            "`axe rc {verb}` is in no user doc"
+        );
+    }
+}
+
 fn all_subcommands(cmd: &clap::Command) -> Vec<&clap::Command> {
     cmd.get_subcommands()
         .flat_map(|s| std::iter::once(s).chain(all_subcommands(s)))

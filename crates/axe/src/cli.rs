@@ -101,6 +101,23 @@ enum Cmd {
         #[command(subcommand)]
         command: ChatCmd,
     },
+    /// Remote control: read and change a connected client's own UI (Axe
+    /// Desktop)
+    ///
+    /// The server relays each call to one client connected for remote
+    /// control; the client answers it: what it supports (`axe rc show`),
+    /// validation and who may change what. With one client connected it is
+    /// the target; with several, name one (--client or $AXE_RC_CLIENT)
+    Rc {
+        /// The client: its name or id (`axe rc list`); default the only one
+        #[arg(long, env = "AXE_RC_CLIENT", global = true)]
+        client: Option<String>,
+        /// How long the client has to answer, in seconds (default 5, at most 30)
+        #[arg(long, global = true)]
+        timeout: Option<f64>,
+        #[command(subcommand)]
+        command: RcCmd,
+    },
     /// Talk on Telegram through the server (bots never hold the token)
     ///
     /// Inside a bot run --bot defaults to $AXE_BOT and the chat to the run's
@@ -1207,7 +1224,8 @@ fn run_doc_comment(c: &Client, command: &DocCommentCmd) -> Result<()> {
                 .send(
                     "POST",
                     &format!("/api/bots/{bot}/wakes"),
-                    json!({"now": true, "note": text, "client": "headless_cli"}),
+                    json!({"now": true, "note": text, "client": HEADLESS_CLI,
+                        "client_version": axe_core::version::VERSION}),
                 )
                 .with_context(|| format!("ask bot {bot} (`axe bot list` shows the bots)"))?;
             if *json {
@@ -3972,6 +3990,199 @@ fn format_rule(r: &crate::rule::Rule) -> String {
         uses.join(", "),
         r.owner_name()
     )
+}
+
+#[derive(Subcommand, Clone)]
+enum RcCmd {
+    /// The clients connected for remote control
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// What the client supports (its paths and actions, each with its kind
+    /// and schema) and its current state; PATH narrows it to one path or
+    /// action, or a prefix (`companion`)
+    Show {
+        path: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change the client's state: PATH=VALUE pairs (a VALUE that parses as
+    /// JSON is JSON, else a string: `companion.form=side companion.width=420`)
+    Set {
+        #[arg(required = true, value_name = "PATH=VALUE")]
+        pairs: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run one of the client's actions, with KEY=VALUE arguments
+    /// (`axe rc do search.open`)
+    Do {
+        action: String,
+        #[arg(value_name = "KEY=VALUE")]
+        args: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// `PATH=VALUE` pairs as an object; a VALUE that parses as JSON is JSON,
+/// else a string.
+fn rc_pairs(pairs: &[String]) -> Result<serde_json::Map<String, Value>> {
+    let mut out = serde_json::Map::new();
+    for p in pairs {
+        let Some((k, v)) = p.split_once('=').filter(|(k, _)| !k.is_empty()) else {
+            anyhow::bail!("{p:?}: expected PATH=VALUE");
+        };
+        let v = serde_json::from_str(v).unwrap_or_else(|_| Value::from(v));
+        out.insert(k.to_string(), v);
+    }
+    Ok(out)
+}
+
+fn run_rc(c: &Client, target: Option<&str>, timeout: Option<f64>, command: RcCmd) -> Result<()> {
+    use axe_service::ops::rc as rc_op;
+    let target = target.filter(|t| !t.is_empty()).unwrap_or(rc_op::ONLY);
+    let timeout_ms = match timeout {
+        Some(t) if t.is_finite() && t > 0.0 => ((t * 1000.0).round() as u64).to_string(),
+        Some(t) => anyhow::bail!("--timeout {t}: a number of seconds above 0"),
+        None => (rc_op::TIMEOUT.as_millis() as u64).to_string(),
+    };
+    let q = |url: String| format!("{url}?timeout_ms={timeout_ms}");
+    let print = |v: &Value| -> Result<()> {
+        println!("{}", serde_json::to_string_pretty(v)?);
+        Ok(())
+    };
+    match command {
+        RcCmd::List { json } => {
+            let v: Value = c.get(&rc_op::LIST.url(&[]), &[])?;
+            if json {
+                return print(&v);
+            }
+            let clients = v["clients"].as_array().cloned().unwrap_or_default();
+            if clients.is_empty() {
+                println!("no rc clients connected: open Axe Desktop with this server's profile");
+            }
+            for x in &clients {
+                let s = |k: &str| x[k].as_str().unwrap_or("-").to_string();
+                println!(
+                    "{}\t{}\t{} {}\tconnected {}\tactive {}",
+                    s("name"),
+                    s("client_id"),
+                    s("kind"),
+                    s("app_version"),
+                    s("connected_at"),
+                    s("active_at")
+                );
+            }
+        }
+        RcCmd::Show { path, json } => {
+            let mut query = vec![("timeout_ms", timeout_ms.as_str())];
+            if let Some(p) = path.as_deref() {
+                query.push(("paths", p));
+            }
+            let v: Value = c.get(&rc_op::SHOW.url(&[target]), &query)?;
+            if json {
+                return print(&v);
+            }
+            rc_render(&v);
+        }
+        RcCmd::Set { pairs, json } => {
+            let state = rc_pairs(&pairs)?;
+            let v: Value = c.send(
+                rc_op::SET.method(),
+                &q(rc_op::SET.url(&[target])),
+                json!({"state": state}),
+            )?;
+            if json {
+                return print(&v);
+            }
+            match v["state"].as_object() {
+                Some(st) => {
+                    for (k, x) in st {
+                        println!("{k} = {x}");
+                    }
+                }
+                None => print(&v)?,
+            }
+        }
+        RcCmd::Do { action, args, json } => {
+            let args = rc_pairs(&args)?;
+            let v: Value = c.send(
+                rc_op::DO.method(),
+                &q(rc_op::DO.url(&[target, &action])),
+                json!({"args": args}),
+            )?;
+            if json {
+                return print(&v);
+            }
+            match v.as_object().filter(|o| o.is_empty()) {
+                Some(_) => println!("{action}: done"),
+                None => print(&v)?,
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `axe rc show` for a reader: each path and action with its kind and what
+/// it takes, then the current value of each path.
+fn rc_render(v: &Value) {
+    if let Some(c) = v["client"].as_object() {
+        let s = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("-");
+        println!("{} ({}) {}", s("name"), s("client_id"), s("app_version"));
+    }
+    let state = v["state"].as_object();
+    for e in v["manifest"].as_array().into_iter().flatten() {
+        let name = e["name"].as_str().unwrap_or("?");
+        let kind = e["kind"].as_str().unwrap_or("?");
+        let scope = e["scope"].as_str().unwrap_or("?");
+        let takes = rc_schema_line(&e["schema"]);
+        let what = if e["action"].as_bool() == Some(true) {
+            "action"
+        } else {
+            "path"
+        };
+        let value = state
+            .and_then(|s| s.get(name))
+            .map(|x| format!(" = {x}"))
+            .unwrap_or_default();
+        println!(
+            "{what} {name}{value}\t{kind}/{scope}\t{takes}\t{}",
+            e["summary"].as_str().unwrap_or("")
+        );
+    }
+    if let Some(r) = v["schema_rev"].as_str() {
+        println!("schema_rev {r}");
+    }
+}
+
+/// A JSON Schema in one line: its enum, its range, or its type.
+fn rc_schema_line(s: &Value) -> String {
+    if let Some(e) = s["enum"].as_array() {
+        return e
+            .iter()
+            .map(|x| {
+                x.as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| x.to_string())
+            })
+            .collect::<Vec<_>>()
+            .join("|");
+    }
+    let t = match &s["type"] {
+        Value::Array(a) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("|"),
+        Value::String(t) => t.clone(),
+        _ => "any".into(),
+    };
+    match (s["minimum"].as_f64(), s["maximum"].as_f64()) {
+        (Some(a), Some(b)) => format!("{t} {a}..{b}"),
+        _ => t,
+    }
 }
 
 #[derive(Subcommand, Clone)]
@@ -8529,6 +8740,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "bot",
             "chat",
             "tg",
+            "rc",
             "service",
             "tunnel",
             "goal",
@@ -9199,6 +9411,11 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Task { command } => run_task(&client, command)?,
         Cmd::Bot { command } => run_bot(&client(), command)?,
         Cmd::Chat { command } => run_chat(&client(), &cli.actor, command)?,
+        Cmd::Rc {
+            client: target,
+            timeout,
+            command,
+        } => run_rc(&client(), target.as_deref(), *timeout, command.clone())?,
         Cmd::Tg { bot, command } => {
             let bot = bot
                 .as_deref()
@@ -10316,7 +10533,8 @@ fn chat_line(c: &Value) -> String {
 }
 
 /// The `client` `axe chat send` stamps on every message: a shell, which
-/// cannot receive a reply itself.
+/// cannot receive a reply itself. Its `client_version` is this build's
+/// (`axe --version`).
 const HEADLESS_CLI: &str = "headless_cli";
 
 fn chat_message_line(m: &Value) -> String {
@@ -10329,6 +10547,10 @@ fn chat_message_line(m: &Value) -> String {
     // The client that sent it; empty only on rows from before schema v48.
     if let Some(c) = m["client"].as_str().filter(|c| !c.is_empty()) {
         line.push_str(&format!(" via {c}"));
+        // Its build version, when it sent one (schema v57).
+        if let Some(v) = m["client_version"].as_str().filter(|v| !v.is_empty()) {
+            line.push_str(&format!(" {v}"));
+        }
     }
     if let Some(r) = m["reply_to"].as_i64() {
         line.push_str(&format!(" re #{r}"));
@@ -10454,7 +10676,8 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                 &format!("{}/messages", base(chat)),
                 json!({"text": text, "reply_to": reply_to, "refs": refs,
                     "attachments": attachments, "buttons": buttons, "idempotency_key": key,
-                    "client": HEADLESS_CLI}),
+                    "client": HEADLESS_CLI,
+                    "client_version": axe_core::version::VERSION}),
             )?;
             if *json {
                 return print_json(&v);

@@ -229,6 +229,12 @@ refs?: Array<string>,
  */
 client?: string, 
 /**
+ * That client's build version (a chat message's `client_version`),
+ * shown after it (`via axe_desktop_app 0.13.0`); none when it sent
+ * none (Telegram, older clients).
+ */
+client_version?: string, 
+/**
  * The root message of a chat message's thread when [`Message::chat`]
  * is a thread (`messaging::THREAD`): its wake line reads `in thread
  * <chat>`; none outside threads.
@@ -251,7 +257,12 @@ context?: string,
  * (`axe_control_plane`, ...; [`WakeRequest::client`]); none when it
  * named none.
  */
-client?: string, };
+client?: string, 
+/**
+ * That client's build version ([`WakeRequest::client_version`]); none
+ * when it sent none.
+ */
+client_version?: string, };
 
 export type BotRun = { id: number, bot: string, agent: string, mode: string, session_id: string | null, claim: string, started_at: string, ended_at: string | null, exit_code: number | null, stop_reason: string | null, log_path: string, current_activity: string | null, last_activity_at: string | null, live: boolean, dispatcher: string, 
 /**
@@ -869,6 +880,12 @@ id: number, chat_id: number, sender: string, kind: string, text: string, refs: u
  * v48.
  */
 client: string, 
+/**
+ * The build version of that client ([`Post::client_version`]); empty
+ * when it sent none (Telegram, older clients, rows from before v57).
+ * Optional on the wire: servers before v57 send none.
+ */
+client_version?: string, 
 /**
  * The thread off this message, if any (reads of its chat only).
  */

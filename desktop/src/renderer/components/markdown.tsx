@@ -8,7 +8,7 @@
  * that names one of the message's stored refs (`refs`) renders as an inline
  * ref chip (`renderRef`); inside a link or code it stays text.
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { refWords } from "../../shared/refs";
@@ -24,15 +24,16 @@ function textOf(node: ReactNode): string {
 }
 
 function CodeBlock({ children }: { children?: ReactNode }) {
+  const api = useAxe();
   const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  // Through Main: Main's permission handler refuses `navigator.clipboard`.
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(textOf(children).replace(/\n$/, ""));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      setCopied(false);
-    }
+    const r = await api.copyText(textOf(children).replace(/\n$/, "")).catch(() => null);
+    clearTimeout(timer.current);
+    setCopied(!!r?.ok);
+    if (r?.ok) timer.current = setTimeout(() => setCopied(false), 1500);
   };
   return (
     <div className={styles.code}>

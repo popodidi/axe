@@ -1,0 +1,202 @@
+/**
+ * Remote control on Desktop's side: RcHost validates and answers relayed
+ * requests (only the owner's are applied), RcUiChannel carries them to the
+ * window and back, and the real bridge on a real `ws` server opens with
+ * `?rc=1` only on a server with capability `rc`, registers with
+ * `rc_hello` and answers each `rc_req` with `rc_res`.
+ */
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
+import WebSocket, { WebSocketServer } from "ws";
+import { rcEntries, type RcRequest, type RcUiCall, type RcUiReply } from "../../shared/rc";
+import { ClientBridge, type WsLike } from "../client/client-bridge";
+import { RcHost } from "./rc-host";
+import { RcUiChannel } from "./rc-ui-channel";
+
+const owner = { principal: "owner", kind: "owner" as const, run: null };
+const info = () => ({ client_id: "c1", name: "test-mac", profile: "Home", app_version: "0.1.0" });
+
+/** A window holding the companion's state, answering like renderer/rc-ui.ts. */
+function window() {
+  const state: Record<string, unknown> = { "companion.form": "card", "companion.side": "right", "companion.width": 380 };
+  const calls: RcUiCall[] = [];
+  const ui = async (call: RcUiCall): Promise<RcUiReply> => {
+    calls.push(call);
+    if (call.op === "read") return { ok: true, value: Object.fromEntries(call.paths.map((p) => [p, state[p]])) };
+    if (call.op === "apply") {
+      Object.assign(state, call.patch);
+      return { ok: true, value: Object.fromEntries(Object.keys(call.patch).map((p) => [p, state[p]])) };
+    }
+    return { ok: true, value: {} };
+  };
+  return { state, calls, ui };
+}
+
+const req = (verb: RcRequest["verb"], body: unknown, extra: Partial<RcRequest> = {}): RcRequest => ({ rid: 1, actor: owner, verb, body, ...extra });
+
+describe("RcHost", () => {
+  it("shows the companion paths with their schemas, state and a stable schema_rev", async () => {
+    const w = window();
+    const host = new RcHost({ ui: w.ui, info });
+    const r = await host.handle(req("show", {}));
+    expect(r.ok).toBe(true);
+    const body = (r as { body: { manifest: { name: string }[]; state: Record<string, unknown>; schema_rev: string; client: unknown } }).body;
+    expect(body.manifest.map((e) => e.name)).toEqual(["companion.form", "companion.side", "companion.width", "search.open"]);
+    expect(body.state).toEqual({ "companion.form": "card", "companion.side": "right", "companion.width": 380 });
+    expect(body.client).toEqual(info());
+    expect(body.schema_rev).toMatch(/^[0-9a-f]{12}$/);
+    expect(new RcHost({ ui: w.ui, info }).schemaRev).toBe(body.schema_rev);
+    // A prefix narrows it; an unknown one names the nearest.
+    const narrowed = await host.handle(req("show", { paths: ["companion.side"] }));
+    expect((narrowed as { body: { manifest: unknown[] } }).body.manifest).toHaveLength(1);
+    const unknown = await host.handle(req("show", { paths: ["companion.sid"] }));
+    expect(unknown).toMatchObject({ ok: false, error: { status: 404, code: "rc_unknown" } });
+    expect((unknown as { error: { hint: string } }).error.hint).toContain("companion.side");
+  });
+
+  it("validates every value before the window sees it, then applies the patch", async () => {
+    const w = window();
+    const host = new RcHost({ ui: w.ui, info });
+    expect(await host.handle(req("set", { "companion.form": "sideways" }))).toMatchObject({
+      ok: false,
+      error: { status: 400, code: "rc_invalid", message: expect.stringContaining("pill, card, focus, side") },
+    });
+    expect(await host.handle(req("set", { "companion.width": 900 }))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
+    expect(await host.handle(req("set", { "companion.width": 400.5 }))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
+    expect(await host.handle(req("set", { "companion.color": "red" }))).toMatchObject({ ok: false, error: { code: "rc_unknown" } });
+    expect(await host.handle(req("set", { "search.open": {} }))).toMatchObject({ ok: false, error: { code: "rc_unknown" } });
+    expect(await host.handle(req("set", {}))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
+    expect(w.calls).toEqual([]);
+    const r = await host.handle(req("set", { "companion.form": "side", "companion.width": 420 }));
+    expect(r).toEqual({ ok: true, body: { state: { "companion.form": "side", "companion.width": 420 }, rev: 1 } });
+    expect(w.state["companion.form"]).toBe("side");
+  });
+
+  it("runs an action with valid arguments only", async () => {
+    const w = window();
+    const host = new RcHost({ ui: w.ui, info });
+    expect(await host.handle(req("do", {}, { path: "search.open" }))).toEqual({ ok: true, body: {} });
+    expect(await host.handle(req("do", { query: 1 }, { path: "search.open" }))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
+    expect(await host.handle(req("do", {}, { path: "search.close" }))).toMatchObject({ ok: false, error: { code: "rc_unknown", hint: expect.stringContaining("search.open") } });
+    expect(w.calls).toEqual([{ op: "act", name: "search.open", args: {} }]);
+  });
+
+  it("applies only the owner's own calls", async () => {
+    const w = window();
+    const host = new RcHost({ ui: w.ui, info });
+    for (const actor of [
+      { principal: "bot:cos", kind: "bot" as const, run: 7 },
+      { principal: "agent", kind: "task" as const, run: 8 },
+      { principal: "ops", kind: "other" as const, run: null },
+    ]) {
+      expect(await host.handle({ rid: 1, actor, verb: "show", body: {} })).toMatchObject({ ok: false, error: { status: 403, code: "rc_denied" } });
+      expect(await host.handle({ rid: 1, actor, verb: "set", body: { "companion.form": "pill" } })).toMatchObject({ ok: false, error: { code: "rc_denied" } });
+    }
+    expect(w.calls).toEqual([]);
+  });
+
+  it("answers rc_unavailable with no window, or one that does not answer", async () => {
+    const none = new RcUiChannel(() => false);
+    const host = new RcHost({ ui: (c) => none.call(c), info });
+    expect(await host.handle(req("show", {}))).toMatchObject({ ok: false, error: { status: 409, code: "rc_unavailable" } });
+    const silent = new RcUiChannel(() => true, undefined, 20);
+    expect(await new RcHost({ ui: (c) => silent.call(c), info }).handle(req("set", { "companion.form": "pill" }))).toMatchObject({
+      ok: false,
+      error: { code: "rc_unavailable" },
+    });
+    // A window answers by call id; a late answer is dropped.
+    const sent: [number, RcUiCall][] = [];
+    const ch = new RcUiChannel((id, call) => (sent.push([id, call]), true));
+    const p = ch.call({ op: "read", paths: ["companion.form"] })!;
+    ch.reply(sent[0][0] + 1, { ok: true, value: "wrong" });
+    ch.reply(sent[0][0], { ok: true, value: { "companion.form": "card" } });
+    expect(await p).toEqual({ ok: true, value: { "companion.form": "card" } });
+  });
+
+  it("declares each name once", () => {
+    const names = rcEntries().map((e) => e.name);
+    expect(new Set(names).size).toBe(names.length);
+  });
+});
+
+/** A tiny axe server with (or without) capability `rc`: it records the
+ * socket's query and the client's frames, and can send it a request. */
+function axe(caps: string[]) {
+  const upgrades: string[] = [];
+  const frames: Record<string, unknown>[] = [];
+  let sock: WebSocket | null = null;
+  const http: Server = createServer((r, res) => {
+    res.setHeader("content-type", "application/json");
+    if (r.url === "/healthz") return res.end("{}");
+    if (r.url === "/api/version") return res.end(JSON.stringify({ version: "t", commit: null, protocol: 2, min_protocol: 0, capabilities: caps }));
+    res.statusCode = 404;
+    res.end("{}");
+  });
+  const wss = new WebSocketServer({ server: http });
+  wss.on("connection", (ws, r) => {
+    upgrades.push(r.url ?? "");
+    sock = ws;
+    ws.on("message", (d) => frames.push(JSON.parse(String(d))));
+    ws.send(JSON.stringify({ type: "hello", protocol: 2, min_protocol: 0, capabilities: caps, server_version: "t", principal: "owner", last: 0 }));
+    ws.send(JSON.stringify({ type: "ready", last: 0 }));
+  });
+  const send = (v: unknown) => sock?.send(JSON.stringify(v));
+  return { http, wss, upgrades, frames, send };
+}
+
+async function until(what: string, ok: () => boolean, ms = 3000) {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const c of cleanup.splice(0)) c();
+});
+
+async function connected(caps: string[]) {
+  const srv = axe(caps);
+  const port = await new Promise<number>((res) => srv.http.listen(0, "127.0.0.1", () => res((srv.http.address() as AddressInfo).port)));
+  const w = window();
+  const host = new RcHost({ ui: w.ui, info });
+  const b = new ClientBridge({ serverUrl: `http://127.0.0.1:${port}` }, { fetch: globalThis.fetch, openWs: (url, headers) => new WebSocket(url, { headers }) as unknown as WsLike });
+  b.setRc({ hello: () => ({ ...info(), rc: 1 }), handle: (r) => host.handle(r) });
+  cleanup.push(() => {
+    b.stop();
+    srv.wss.close();
+    srv.http.close();
+  });
+  void b.configure({ serverUrl: `http://127.0.0.1:${port}` });
+  await until("connected", () => b.state.status === "connected");
+  return { srv, w, b };
+}
+
+describe("ClientBridge remote control", () => {
+  it("registers on a server with capability rc and answers each request on its socket", async () => {
+    const { srv, w } = await connected(["chat_ws_user", "rc"]);
+    expect(srv.upgrades[0]).toContain("rc=1");
+    await until("rc_hello", () => srv.frames.some((f) => f.type === "rc_hello"));
+    expect(srv.frames.find((f) => f.type === "rc_hello")).toEqual({ type: "rc_hello", ...info(), rc: 1 });
+    srv.send({ type: "rc_req", rid: 5, actor: owner, verb: "set", body: { "companion.form": "focus" } });
+    await until("rc_res", () => srv.frames.some((f) => f.type === "rc_res"));
+    expect(srv.frames.find((f) => f.type === "rc_res")).toEqual({ type: "rc_res", rid: 5, ok: true, body: { state: { "companion.form": "focus" }, rev: 1 } });
+    expect(w.state["companion.form"]).toBe("focus");
+    // A malformed request is dropped, not answered or half-applied.
+    srv.send({ type: "rc_req", rid: "x", actor: owner, verb: "set", body: { "companion.form": "pill" } });
+    srv.send({ type: "rc_req", rid: 6, actor: owner, verb: "show", body: { paths: ["companion.form"] } });
+    await until("second rc_res", () => srv.frames.filter((f) => f.type === "rc_res").length === 2);
+    expect(srv.frames.filter((f) => f.type === "rc_res").map((f) => f.rid)).toEqual([5, 6]);
+    expect(w.state["companion.form"]).toBe("focus");
+  });
+
+  it("stays a plain chat client on a server without rc", async () => {
+    const { srv } = await connected(["chat_ws_user"]);
+    expect(srv.upgrades[0]).not.toContain("rc=1");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(srv.frames).toEqual([]);
+  });
+});

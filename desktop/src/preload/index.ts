@@ -8,6 +8,7 @@ import { CH, blobUrl, type AxeApi, type ConnState } from "../shared/ipc";
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
 type ChatTarget = { chatId: number; threadId: number | null };
 import type { UpdateState } from "../shared/updates";
+import type { RcUiCall } from "../shared/rc";
 
 const listen = <T>(channel: string, cb: (v: T) => void) => {
   const fn = (_e: unknown, v: T) => cb(v);
@@ -43,8 +44,20 @@ const api: AxeApi = {
   setDraft: (chatId, text) => ipcRenderer.send(CH.setDraft, chatId, text),
   resolveRefs: (refs) => ipcRenderer.invoke(CH.resolveRefs, refs),
   transcribe: (a) => ipcRenderer.invoke(CH.transcribe, a),
+  cancelTranscribe: () => ipcRenderer.invoke(CH.cancelTranscribe),
+  getLocalStt: () => ipcRenderer.invoke(CH.getLocalStt),
+  onLocalStt: (cb) => listen<null>(CH.localStt, () => cb()),
+  installLocalStt: (m) => ipcRenderer.invoke(CH.installLocalStt, m),
+  cancelLocalStt: (m) => ipcRenderer.invoke(CH.cancelLocalStt, m),
+  removeLocalStt: (m) => ipcRenderer.invoke(CH.removeLocalStt, m),
+  getNodeStt: (n) => ipcRenderer.invoke(CH.getNodeStt, n),
+  setNodeStt: (n, m) => ipcRenderer.invoke(CH.setNodeStt, n, m),
+  installNodeStt: (n, m) => ipcRenderer.invoke(CH.installNodeStt, n, m),
+  cancelNodeStt: (n, m) => ipcRenderer.invoke(CH.cancelNodeStt, n, m),
+  removeNodeStt: (n, m) => ipcRenderer.invoke(CH.removeNodeStt, n, m),
   openPortal: (ref) => ipcRenderer.invoke(CH.openPortal, ref),
   openExternal: (url) => ipcRenderer.invoke(CH.openExternal, url),
+  copyText: (text) => ipcRenderer.invoke(CH.copyText, text),
   blobUrl,
   getProfiles: () => ipcRenderer.invoke(CH.getProfiles),
   onProfiles: (cb) => listen<ProfilesState>(CH.profiles, cb),
@@ -73,6 +86,8 @@ const api: AxeApi = {
   installUpdate: () => ipcRenderer.invoke(CH.installUpdate),
   setViewing: (chatIds) => ipcRenderer.send(CH.setViewing, chatIds),
   onOpenChat: (cb) => listen<ChatTarget>(CH.openChat, cb),
+  onRcCall: (cb) => listen<{ id: number; call: RcUiCall }>(CH.rcCall, (v) => cb(v.id, v.call)),
+  rcReply: (id, reply) => ipcRenderer.send(CH.rcReply, id, reply),
   notificationOffer: () => ipcRenderer.invoke(CH.notificationOffer),
   enableNotifications: () => ipcRenderer.invoke(CH.enableNotifications),
   getNotificationRules: () => ipcRenderer.invoke(CH.getNotificationRules),

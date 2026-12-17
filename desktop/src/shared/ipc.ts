@@ -9,8 +9,10 @@ import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type NotificationSink, type
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { RuleBody, RuleTarget } from "./notify-rules";
+import type { RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
+import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
 export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
@@ -86,9 +88,29 @@ export type AxeApi = {
   /** Transcribes a voice recording on this Mac (the bundled `axe
    * transcribe`); sends nothing. 404 without a bundled axe. */
   transcribe(a: VoiceAudio): Promise<Result<Transcribed>>;
+  /** Kills the transcription in progress (its `axe` child). */
+  cancelTranscribe(): Promise<Result<null>>;
+  // Speech-to-text models (shared/stt.ts). This Mac's, for voice input
+  // (the bundled `axe stt … --local`): a download's progress shows in
+  // `getLocalStt` (`onLocalStt` says when to read it again).
+  getLocalStt(): Promise<Result<LocalStt>>;
+  onLocalStt(cb: () => void): () => void;
+  installLocalStt(model: string): Promise<Result<null>>;
+  cancelLocalStt(model: string): Promise<Result<null>>;
+  removeLocalStt(model: string): Promise<Result<null>>;
+  /** A node's, on the active profile's server (`/api/nodes/<name>/stt*`). */
+  getNodeStt(node: string): Promise<Result<SttView>>;
+  /** Sets a node's model (`null`: the default); the node downloads it if missing. */
+  setNodeStt(node: string, model: string | null): Promise<Result<SttView>>;
+  installNodeStt(node: string, model: string): Promise<Result<null>>;
+  cancelNodeStt(node: string, model: string): Promise<Result<null>>;
+  removeNodeStt(node: string, model: string): Promise<Result<null>>;
   /** Opens a typed ref (`task:42`) in the Portal, or the Portal home. */
   openPortal(ref?: string): Promise<Result<null>>;
   openExternal(url: string): Promise<Result<null>>;
+  /** Puts `text` on the system clipboard through Main: the renderer's own
+   * `navigator.clipboard` is refused by Main's permission handler. */
+  copyText(text: string): Promise<Result<null>>;
   /** The renderer URL of a blob, served by Main with the token attached. */
   blobUrl(sha256: string): string;
 
@@ -151,6 +173,11 @@ export type AxeApi = {
   setViewing(chatIds: number[]): void;
   /** A notification was clicked: open this chat (a thread over its parent). */
   onOpenChat(cb: (t: { chatId: number; threadId: number | null }) => void): () => void;
+
+  // Remote control: Main's RcHost asks the window to read or apply a
+  // validated request (main/rc/rc-host.ts), and the window answers.
+  onRcCall(cb: (id: number, call: RcUiCall) => void): () => void;
+  rcReply(id: number, reply: RcUiReply): void;
   /** Whether to offer notifications: the owner, connected, with no
    * subscriptions yet and the card not dismissed on this Mac. */
   notificationOffer(): Promise<Result<{ offer: boolean }>>;
@@ -197,8 +224,20 @@ export const CH = {
   setDraft: "axe:set-draft",
   resolveRefs: "axe:resolve-refs",
   transcribe: "axe:transcribe",
+  cancelTranscribe: "axe:cancel-transcribe",
+  getLocalStt: "axe:get-local-stt",
+  localStt: "axe:local-stt",
+  installLocalStt: "axe:install-local-stt",
+  cancelLocalStt: "axe:cancel-local-stt",
+  removeLocalStt: "axe:remove-local-stt",
+  getNodeStt: "axe:get-node-stt",
+  setNodeStt: "axe:set-node-stt",
+  installNodeStt: "axe:install-node-stt",
+  cancelNodeStt: "axe:cancel-node-stt",
+  removeNodeStt: "axe:remove-node-stt",
   openPortal: "axe:open-portal",
   openExternal: "axe:open-external",
+  copyText: "axe:copy-text",
   getProfiles: "axe:get-profiles",
   profiles: "axe:profiles",
   createProfile: "axe:create-profile",
@@ -226,6 +265,8 @@ export const CH = {
   installUpdate: "axe:install-update",
   setViewing: "axe:set-viewing",
   openChat: "axe:open-chat",
+  rcCall: "axe:rc-call",
+  rcReply: "axe:rc-reply",
   notificationOffer: "axe:notification-offer",
   enableNotifications: "axe:enable-notifications",
   getNotificationRules: "axe:get-notification-rules",
@@ -250,6 +291,8 @@ const id = (v: unknown, what: string): number => {
   return v;
 };
 const optId = (v: unknown, what: string) => (v === undefined ? undefined : id(v, what));
+/** The most a Copy puts on the clipboard, in characters (a message is far smaller). */
+export const MAX_COPY = 1 << 20;
 const text = (v: unknown, what: string, max: number): string => {
   if (typeof v !== "string" || v.length > max) throw new InvalidPayload(`${what}: a string of at most ${max} characters`);
   return v;
@@ -404,6 +447,20 @@ export const validate = {
     if (!language) throw new InvalidPayload("language: one of the voice languages");
     return [{ bytes: r.bytes, mime: r.mime, language: language as VoiceLanguage }] as const;
   },
+  sttModel(m: unknown) {
+    if (typeof m !== "string" || !MODEL_ID.test(m)) throw new InvalidPayload("model: a speech model id");
+    return [m] as const;
+  },
+  nodeStt(n: unknown) {
+    if (typeof n !== "string" || !NODE_NAME.test(n)) throw new InvalidPayload("node: a node name");
+    return [n] as const;
+  },
+  nodeSttModel(n: unknown, m: unknown) {
+    return [...validate.nodeStt(n), ...validate.sttModel(m)] as const;
+  },
+  setNodeStt(n: unknown, m: unknown) {
+    return [...validate.nodeStt(n), m === null ? null : validate.sttModel(m)[0]] as const;
+  },
   ruleTarget(t: unknown): RuleTarget {
     const r = record(t, "target");
     const keys = Object.keys(r).filter((k) => k !== "wake");
@@ -452,6 +509,16 @@ export const validate = {
     }
     return [out] as const;
   },
+  rcReply(rid: unknown, reply: unknown) {
+    const r = record(reply, "reply");
+    if (JSON.stringify(r).length > 256 * 1024) throw new InvalidPayload("reply: at most 256 KiB");
+    if (r.ok === true) return [id(rid, "id"), { ok: true as const, value: r.value }] as const;
+    const e = record(r.error, "error");
+    const status = typeof e.status === "number" && e.status >= 400 && e.status < 500 ? e.status : 400;
+    const error: RcError = { status, code: text(e.code, "code", 40), message: text(e.message, "message", 500) };
+    if (e.hint !== undefined) error.hint = text(e.hint, "hint", 500);
+    return [id(rid, "id"), { ok: false as const, error }] as const;
+  },
   viewing(ids: unknown) {
     if (!Array.isArray(ids) || ids.length > 2) throw new InvalidPayload("chatIds: at most 2 chat ids");
     return [ids.map((v) => id(v, "chatId"))] as const;
@@ -471,6 +538,9 @@ export const validate = {
   },
   url(u: unknown) {
     return [text(u, "url", 2048)] as const;
+  },
+  copyText(t: unknown) {
+    return [text(t, "text", MAX_COPY)] as const;
   },
   connectPairing(o: unknown) {
     const r = record(o, "connectPairing");

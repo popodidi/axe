@@ -3,7 +3,8 @@
  * (its server would not start, or the old one would not stop), a local
  * node that failed beside a working server, or no active profile at all
  * (the active one was deleted), or a core update waiting for the local
- * node's runs to finish. One calm line and its recovery action.
+ * node's runs to finish. One calm line and its recovery action (a long
+ * one is cut, whole on hover: activation-banner.module.css).
  */
 import type { ProfilesState } from "../../shared/profiles";
 import { useAxe } from "../api";
@@ -26,11 +27,10 @@ export function ActivationBanner({ state, onSettings }: { state: ProfilesState; 
   }
   if (a.core && a.phase === "ready" && !a.error) {
     const n = a.core.runs;
+    const core = `Core update ready — will restart when ${n} active run${n === 1 ? " finishes" : "s finish"}`;
     return (
       <div className={styles.banner} role="status" data-testid="core-update">
-        <span>
-          Core update ready — will restart when {n} active run{n === 1 ? " finishes" : "s finish"}
-        </span>
+        <span title={core}>{core}</span>
         <button type="button" className={styles.action} onClick={() => void api.restartDaemons()}>
           Restart now
         </button>
@@ -41,7 +41,7 @@ export function ActivationBanner({ state, onSettings }: { state: ProfilesState; 
   const retry = a.activeId;
   return (
     <div className={styles.banner} role="alert" data-testid="activation" data-phase={a.phase}>
-      <span>{a.error}</span>
+      <span title={a.error}>{a.error}</span>
       {retry && (
         <button type="button" className={styles.action} onClick={() => void api.switchProfile(retry)}>
           Retry

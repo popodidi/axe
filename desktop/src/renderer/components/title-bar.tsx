@@ -2,15 +2,17 @@
  * The chrome strip (title-bar.module.css): the window frame's top band,
  * level with the macOS traffic lights, that drags the window. It holds the
  * app's controls: ⌘K search at the start; the profile, the Portal, Settings
- * and the companion's dock toggle at the end. On every screen, First-Run
+ * and the companion's dock toggle at the end; one-line banners in the
+ * middle (activation-banner.module.css). On every screen, First-Run
  * (no controls) and the main window alike.
  */
 import styles from "./title-bar.module.css";
 
-export function TitleBar({ start, end }: { start?: React.ReactNode; end?: React.ReactNode }) {
+export function TitleBar({ start, middle, end }: { start?: React.ReactNode; middle?: React.ReactNode; end?: React.ReactNode }) {
   return (
     <header className={styles.bar} data-testid="title-bar">
       <div className={styles.group}>{start}</div>
+      <div className={styles.middle}>{middle}</div>
       <div className={styles.group}>{end}</div>
     </header>
   );

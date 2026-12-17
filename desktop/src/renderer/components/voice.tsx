@@ -1,23 +1,31 @@
 /**
  * Voice input's pieces in the composer: the microphone button and its
- * options menu (microphone and language, remembered), and the recording
- * strip that replaces the text field while the microphone is live (a red
- * dot, a live level meter, the elapsed time, Cancel and Done) or while the
- * recording is being transcribed.
+ * options menu (the speech model among those installed on this Mac, with
+ * "Manage models…" opening Settings → Voice; microphone and language,
+ * remembered), the first-use picker (no model installed yet: pick one and
+ * download it, with progress and Cancel, instead of a silent download), and
+ * the recording strip that replaces the text field while the microphone is
+ * live (a red dot, a live level meter, the elapsed time, Cancel and Done)
+ * or while the recording is being transcribed (Cancel kills it). Settings →
+ * Voice shows the microphone and language too (`VoiceDefaults`).
  */
 import { Menu } from "@base-ui/react/menu";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Spinner } from "@axe-os/ui";
+import { Alert, Button, Panel, PanelHead, Select, Spinner } from "@axe-os/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { megabytes, type LocalStt } from "../../shared/stt";
 import { VOICE_LANGUAGES, type VoiceLanguage } from "../../shared/voice";
+import { unwrap, useAxe } from "../api";
 import { useRecorder, type Microphone } from "../recorder";
+import { LOCAL_STT_KEY, requestVoiceSettings, useLocalStt } from "../stt";
 import { setVoicePrefs, useVoicePrefs } from "../voice-prefs";
+import { Progress } from "./speech-models";
+import { Row } from "./settings-parts";
 import styles from "./voice.module.css";
 
 const BARS = 48;
 /** How often the meter samples the level. */
 export const METER_MS = 60;
-/** After this long, the transcribing line says why it may take a while. */
-export const SLOW_MS = 4000;
 
 export const elapsedText = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -48,8 +56,11 @@ export function MicButton({ onClick, disabled }: { onClick: () => void; disabled
 export const micLabels = (list: Microphone[]) => list.map((m, i) => ({ id: m.id, label: m.label || `Microphone ${i + 1}` }));
 
 export function VoiceMenu() {
+  const api = useAxe();
   const recorder = useRecorder();
   const prefs = useVoicePrefs();
+  const stt = useLocalStt();
+  const installed = stt.data?.models.filter((m) => m.status === "installed") ?? [];
   const [mics, setMics] = useState<Microphone[]>([]);
   const refresh = useCallback(() => void recorder.devices().then(setMics, () => setMics([])), [recorder]);
   useEffect(() => recorder.onDevicesChange(refresh), [recorder, refresh]);
@@ -63,6 +74,30 @@ export function VoiceMenu() {
       <Menu.Portal>
         <Menu.Positioner className={styles.positioner} align="end" side="top" sideOffset={6}>
           <Menu.Popup className={styles.menu} data-axe-layer="" data-hud-layer="">
+            {stt.data && (
+              <>
+                <Menu.Group>
+                  <Menu.GroupLabel className={styles.label}>Model</Menu.GroupLabel>
+                  {installed.length > 0 && (
+                    <Menu.RadioGroup value={stt.data.voiceModel} onValueChange={(v: string) => void api.setAppSettings({ sttModel: v })}>
+                      {installed.map((m) => (
+                        <Menu.RadioItem key={m.id} className={styles.item} value={m.id} closeOnClick>
+                          <Menu.RadioItemIndicator className={styles.check} keepMounted>
+                            <Icon d={CHECK} />
+                          </Menu.RadioItemIndicator>
+                          {m.label}
+                        </Menu.RadioItem>
+                      ))}
+                    </Menu.RadioGroup>
+                  )}
+                  <Menu.Item className={styles.item} onClick={requestVoiceSettings}>
+                    <span className={styles.check} />
+                    Manage models…
+                  </Menu.Item>
+                </Menu.Group>
+                <Menu.Separator className={styles.separator} />
+              </>
+            )}
             <Menu.Group>
               <Menu.GroupLabel className={styles.label}>Microphone</Menu.GroupLabel>
               <Menu.RadioGroup value={device} onValueChange={(v: string) => setVoicePrefs({ deviceId: v || null })}>
@@ -155,7 +190,7 @@ export function VoiceStrip({ voice, onCancel, onDone, now }: { voice: VoicePhase
       {voice.phase === "transcribing" ? (
         <span className={styles.status} role="status">
           <Spinner />
-          {now() - voice.since >= SLOW_MS ? "Transcribing… the first time also downloads the speech engine" : "Transcribing…"}
+          Transcribing…
         </span>
       ) : (
         <>
@@ -170,6 +205,128 @@ export function VoiceStrip({ voice, onCancel, onDone, now }: { voice: VoicePhase
           </button>
         </>
       )}
+    </div>
+  );
+}
+
+/** Settings → Voice: the microphone and language voice input starts with (the voice menu's, remembered). */
+export function VoiceDefaults() {
+  const recorder = useRecorder();
+  const prefs = useVoicePrefs();
+  const [mics, setMics] = useState<Microphone[]>([]);
+  useEffect(() => {
+    const refresh = () => void recorder.devices().then(setMics, () => setMics([]));
+    refresh();
+    return recorder.onDevicesChange(refresh);
+  }, [recorder]);
+  const device = prefs.deviceId && mics.some((m) => m.id === prefs.deviceId) ? prefs.deviceId : "";
+  return (
+    <Panel aria-label="Voice input">
+      <PanelHead label="Voice input" />
+      <Row label="Microphone">
+        <Select
+          ariaLabel="Microphone"
+          value={device}
+          options={[{ value: "", label: "System default" }, ...micLabels(mics).map((m) => ({ value: m.id, label: m.label }))]}
+          onChange={(v) => setVoicePrefs({ deviceId: v || null })}
+        />
+      </Row>
+      <Row label="Language" hint="Detect automatically works for most speech">
+        <Select
+          ariaLabel="Language"
+          value={prefs.language}
+          options={VOICE_LANGUAGES.map((l) => ({ value: l.id, label: l.label }))}
+          onChange={(v) => setVoicePrefs({ language: v as VoiceLanguage })}
+        />
+      </Row>
+    </Panel>
+  );
+}
+
+/** Whether voice input's model is ready on this Mac (`null`: unknown, e.g. no bundled axe: record and let Main answer). */
+export const voiceReady = (s: LocalStt | undefined | null) => (s ? s.models.some((m) => m.id === s.voiceModel && m.status === "installed") : null);
+
+/**
+ * The first-use picker: voice input's model is not on this Mac yet. One
+ * pick downloads it (progress, Cancel); nothing downloads unasked.
+ */
+export function FirstUsePicker({ onClose }: { onClose: (ready: boolean) => void }) {
+  const api = useAxe();
+  const qc = useQueryClient();
+  const stt = useLocalStt();
+  const [choice, setChoice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const v = stt.data;
+  const picked = choice ?? v?.voiceModel ?? null;
+  const m = v?.models.find((x) => x.id === picked);
+  // Downloaded: done (the setting already names it, or it is the automatic pick).
+  const done = m?.status === "installed";
+  useEffect(() => {
+    if (done && busy) onClose(true);
+  }, [done, busy, onClose]);
+  useEffect(() => {
+    box.current?.querySelector<HTMLInputElement>("input:checked")?.focus({ preventScroll: true });
+  }, [v !== undefined]); // eslint-disable-line react-hooks/exhaustive-deps
+  const start = async () => {
+    if (!v || !picked) return;
+    setError(null);
+    setBusy(true);
+    try {
+      // Picking the automatic model keeps the setting automatic.
+      if (picked !== v.voiceModel) await unwrap(api.setAppSettings({ sttModel: picked }));
+      await unwrap(api.installLocalStt(picked));
+    } catch (e) {
+      setBusy(false);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      void qc.invalidateQueries({ queryKey: LOCAL_STT_KEY });
+    }
+  };
+  const cancel = async () => {
+    if (m?.status === "downloading") await api.cancelLocalStt(m.id);
+    void qc.invalidateQueries({ queryKey: LOCAL_STT_KEY });
+    onClose(false);
+  };
+  const failed = m?.status === "error" ? (m.error ?? "The download failed") : null;
+  return (
+    <div ref={box} className={styles.picker} role="dialog" aria-label="Choose a speech model" data-axe-layer="" data-hud-layer="" data-testid="stt-picker">
+      <p className={styles.pickerTitle}>Choose a speech model</p>
+      <p className={styles.foot}>Voice input transcribes on this Mac. The model downloads once; nothing is sent until you send it.</p>
+      {v ? (
+        <ul className={styles.choices} role="radiogroup" aria-label="Speech model">
+          {v.models.map((x) => (
+            <li key={x.id}>
+              <label className={styles.choice}>
+                <input type="radio" name="stt-first-use" value={x.id} checked={x.id === picked} disabled={busy} onChange={() => setChoice(x.id)} />
+                <span className={styles.choiceText}>
+                  <span>
+                    {x.label}
+                    {x.id === v.default && <span className={styles.muted}> · default</span>}
+                  </span>
+                  <span className={styles.muted}>{x.blurb}</span>
+                </span>
+                <span className={styles.time}>{x.status === "installed" ? "Installed" : megabytes(x.sizeBytes)}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      ) : stt.isError ? (
+        <Alert>{stt.error instanceof Error ? stt.error.message : "Could not list speech models"}</Alert>
+      ) : (
+        <Spinner />
+      )}
+      {(error ?? failed) && <Alert>{error ?? failed}</Alert>}
+      <div className={styles.pickerActions}>
+        {m?.status === "downloading" && <Progress model={m} />}
+        <Button variant="ghost" onClick={() => void cancel()}>
+          Cancel
+        </Button>
+        <Button variant="primary" onClick={() => void start()} disabled={!m || busy || m.status === "downloading"} busy={busy && m?.status !== "downloading" && m?.status !== "error"}>
+          {m?.status === "downloading" ? "Downloading…" : "Download & use"}
+        </Button>
+      </div>
     </div>
   );
 }
