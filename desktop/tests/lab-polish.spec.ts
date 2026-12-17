@@ -20,7 +20,7 @@ const message = (page: Page, text: string) => page.locator('[data-pane="primary"
 const expand = async (page: Page) => {
   await page.getByLabel("Message", { exact: true }).focus();
   await page.keyboard.press(`${mod}+Shift+F`);
-  await expect(page.getByTestId("hud")).toHaveAttribute("data-mode", "expanded");
+  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "focus");
   await expect.poll(async () => (await rect(page.getByTestId("chat-surface"))).width).toBeGreaterThanOrEqual(820);
   await page.waitForTimeout(300);
 };

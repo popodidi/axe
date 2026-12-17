@@ -371,3 +371,58 @@ test("a draining target warns before the move", async ({ page }) => {
   await card.getByRole("button", { name: "Cancel" }).click();
   await expect(card.getByRole("group", { name: "Move preview" })).toHaveCount(0);
 });
+
+for (const theme of ["dark", "light"])
+  test(`a node's speech-to-text model ${theme}`, async ({ page }, info) => {
+    await page.addInitScript((t) => localStorage.setItem("axe-theme", t), theme);
+    const writes = await mockFleet(page);
+    await page.goto(`/nodes/cloud?${server}`);
+    const stt = pane(page).getByRole("region", { name: "Speech-to-text" });
+    // Only the models the node reported, the default in use.
+    await expect(stt.getByTestId("stt-in-use")).toHaveText("SenseVoice-Small (default)");
+    const radios = stt.getByRole("radio");
+    await expect(radios).toHaveCount(3);
+    await expect(stt).not.toContainText("Apple Speech");
+    await expect(stt.getByRole("radio", { name: /SenseVoice-Small/ })).toBeChecked();
+    await expect(stt).toContainText("585 MB");
+    // No CLI hints in the portal.
+    await expect(stt).not.toContainText("axe ");
+    await page.screenshot({ path: info.outputPath(`node-stt-idle-${theme}.png`), fullPage: true });
+    // Pick: set, and it downloads on the node with progress; Cancel stops it.
+    await stt.getByRole("radio", { name: /Whisper Small/ }).click();
+    await expect(stt.getByRole("radio", { name: /Whisper Small/ })).toBeChecked();
+    expect(writes).toContainEqual({ method: "PATCH", path: "/api/nodes/cloud/stt", body: { model: "whisper-small" } });
+    await expect(stt.getByTestId("stt-in-use")).toHaveText("Whisper Small");
+    await expect(stt.getByRole("progressbar", { name: "Downloading Whisper Small" })).toBeVisible();
+    await stt.getByRole("button", { name: "Cancel" }).click();
+    expect(writes).toContainEqual({ method: "POST", path: "/api/nodes/cloud/stt/cancel", body: { model: "whisper-small" } });
+    await expect(stt.getByRole("progressbar")).toHaveCount(0);
+    // Back to the default clears the setting; the unused model can be removed.
+    await stt.getByRole("radio", { name: /SenseVoice-Small/ }).click();
+    await expect(stt.getByRole("radio", { name: /SenseVoice-Small/ })).toBeChecked();
+    expect(writes).toContainEqual({ method: "PATCH", path: "/api/nodes/cloud/stt", body: { model: null } });
+    await expect(stt.getByTestId("stt-in-use")).toHaveText("SenseVoice-Small (default)");
+  });
+
+test("a node's speech-to-text: progress, remove, errors, not reported", async ({ page }, info) => {
+  const writes = await mockFleet(page);
+  await page.goto(`/nodes/macbook-pro?${server}`);
+  const stt = pane(page).getByRole("region", { name: "Speech-to-text" });
+  // A Mac reports Apple's model too; one model downloads.
+  await expect(stt.getByRole("radio")).toHaveCount(4);
+  await expect(stt.getByTestId("stt-in-use")).toHaveText("Whisper Small");
+  await expect(stt.getByRole("progressbar", { name: "Downloading Whisper Large-v3-Turbo" })).toHaveAttribute("value", "40");
+  await expect(stt).toContainText("40%");
+  await page.screenshot({ path: info.outputPath("node-stt-downloading.png"), fullPage: true });
+  // Only unused installed models are removable.
+  const row = (id: string) => stt.locator(`[data-model="${id}"]`);
+  await expect(row("whisper-small").getByRole("button", { name: "Remove" })).toHaveCount(0);
+  await row("apple-speech").getByRole("button", { name: "Remove" }).click();
+  expect(writes).toContainEqual({ method: "DELETE", path: "/api/nodes/macbook-pro/stt/apple-speech", body: {} });
+  await expect(row("apple-speech")).toContainText("Downloads when picked");
+  // A node that never reported offers no picker.
+  await page.goto(`/nodes/old-box?${server}`);
+  const old = pane(page).getByRole("region", { name: "Speech-to-text" });
+  await expect(old).toContainText("has not reported its speech models yet");
+  await expect(old.getByRole("radio")).toHaveCount(0);
+});

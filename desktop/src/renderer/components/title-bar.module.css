@@ -1,18 +1,65 @@
-/* The window's title bar on macOS (titleBarStyle "hiddenInset"): an
-   invisible strip across the top, level with the traffic lights, that drags
-   the window. It comes first in the document, so every control drawn over
-   it later (the profile pill, the banners, the First-Run card, dialogs)
-   cuts itself out with `no-drag` (Electron applies regions in document
-   order). */
+/* The chrome strip on macOS (titleBarStyle "hiddenInset"): the window's
+   top band, level with the traffic lights, that drags the window. It comes
+   first in the document, so every control drawn over it later (its own
+   buttons, the banners, the First-Run card, dialogs) cuts itself out with
+   `no-drag` (Electron applies regions in document order). */
 .bar {
   position: fixed;
   top: 0;
   right: 0;
   left: 0;
   z-index: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
   height: var(--titlebar-height);
+  padding: 0 var(--space-12px) 0 var(--chrome-lights);
   -webkit-app-region: drag;
   user-select: none;
+}
+.group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6px);
+  min-width: 0;
+}
+.button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--chrome-button);
+  height: var(--chrome-button);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.button:hover,
+.button[aria-pressed="true"] {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.button:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
+}
+.button:disabled:hover {
+  background: transparent;
+}
+.glyph {
+  width: var(--space-2);
+  height: var(--space-2);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 :global(:is(button, input, select, textarea, a, label, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], [data-axe-layer], [data-no-drag])) {

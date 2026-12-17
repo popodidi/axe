@@ -1,7 +1,9 @@
 # Axe Desktop
 
-A thin Electron shell around an axe server: a full-screen dot-grid canvas with
-the chat as a floating HUD over it. The Portal (`web/`) stays the control plane
+A thin Electron shell around an axe server. The window has three layers: the
+chrome (a strip with the app's controls and a thin frame), the workspace
+inset in it as a card (the dot-grid canvas), and the chat as a companion
+above or beside the workspace. The Portal (`web/`) stays the control plane
 in the browser. Design: store doc `harvis/docs/decisions/axe-desktop-app.md`.
 
 ## Profiles
@@ -70,8 +72,8 @@ server`/`axe mono` already on its listen address and a local node is
 reported as not run by Desktop.
 
 With no profile saved, the window opens on the First-Run picker (This Mac,
-or Remote Server with an optional local node). The pill at the top right
-switches profiles and opens Settings (Profile: Connection, Local Node; Axe
+or Remote Server with an optional local node). The profile menu in the
+chrome strip switches profiles and opens Settings (Profile: Connection, Local Node; Axe
 Desktop: General, CLI, Updates).
 
 Development and the Electron check: with `AXE_SERVER` set, Desktop talks to
@@ -82,9 +84,38 @@ that server alone (a profile kept in memory, never saved), with a key from
 `AXE_DESKTOP_IPC_TRACE=<file>` writes every IPC reply and push as JSON lines
 (the end-to-end check greps it for keys).
 
+## The companion
+
+`src/renderer/hud-store.ts` is the companion store: one surface in one of
+four forms, `pill`, `card` (default), `focus` and `side` (docked on the
+profile's companion side, `width` 320-560 px), with `lastFloat` (where ⌘B
+floats back to) and the layers over it (⌘K, lightbox, recording, thread).
+Keys live in `components/hud.tsx`: ⌘K search, ⌘⇧F Card/Focus, ⌘B
+dock/float, ⌘. `takeOver` (the seam remote control will use; nothing to take
+over yet), Esc closes the topmost layer (docked: only the thread).
+
+- Geometry (`src/renderer/companion-geometry.ts`): floating forms center on
+  the workspace rect, never the window; the side sits beside it and the
+  shell's `--ws-left`/`--ws-right` make the workspace yield. ⌘K
+  (`components/cmdk.module.css`) centers on the workspace from the same
+  variables.
+- Motion (`src/renderer/companion-motion.ts`, FLIP): the frame (surface,
+  edge, radius, shadow) glides its rect on the layout clock (275 ms); the
+  content is laid out at once at the new rect and moved there with a
+  transform and a clip from where the frame is, so the chat never reflows
+  mid-glide. The Pill and chat faces cross-fade (160 ms, the entering one
+  60 ms late). Reduced motion: 0 ms.
+- Per profile (`profiles.json` `client`, `ProfilePatch`
+  `companionSide`/`sideWidth`): the side from Settings → General, the width
+  from dragging the side's inner edge.
+- Tokens: `src/renderer/styles/desktop-tokens.css` (`--frame`,
+  `--workspace-radius`, `--side-*`, `--shadow-companion`/`--shadow-docked`,
+  `--companion-*`, and `--drive-ring`/`--drive-flash` for the driving
+  indicator remote control will add in the chrome strip).
+
 ## First run
 
-With no chat and no bot on the server, the HUD card guides setup
+With no chat and no bot on the server, the companion card guides setup
 (`src/renderer/components/onboarding.tsx`, design: store doc
 `harvis/docs/decisions/axe-desktop-onboarding.md`), every step derived from
 the server and reread every 3 s: wait for a node to come online (a local
@@ -92,7 +123,7 @@ node's failure shows its reason, Retry and View Logs), then sign in to a
 runtime. A runtime login's form is verified and its secret sealed to the
 node's key in the renderer with the shared `@axe/sealed-form` module
 (`packages/sealed-form`, `src/renderer/sealing.ts`); only the sealed reply
-crosses IPC (`validate.submitForm`). With bots but no chat, the HUD opens one
+crosses IPC (`validate.submitForm`). With bots but no chat, the companion opens one
 (one bot) or shows the Bot Picker.
 
 ## The `axe` command
@@ -148,7 +179,7 @@ feed) keeps an offer already made and retries (at the rate-limit reset, or
 in 30 minutes).
 
 - Unsigned build (the default): "Update available (vX) — Download DMG ↗"
-  above the HUD, in Settings and in the menu bar (with a `•` badge); Main
+  at the top of the workspace, in Settings and in the menu bar (with a `•` badge); Main
   opens the `.dmg` in the browser. It never calls `quitAndInstall()`.
 - Signed build: electron-updater (`signed-updater.ts`) downloads the
   `.zip` in the background, then "Update ready — Restart to install"
@@ -174,9 +205,9 @@ at another GitHub API (the end-to-end check's fake), prompting only.
 | `src/main/supervisor/` | `DaemonSupervisor` and `LaunchctlSupervisor` (per-user LaunchAgents) |
 | `src/main/tray/` | The menu bar item: its menu (`tray-menu.ts`), Template icon and Electron glue |
 | `src/main/updater/` | `UpdateService`, the GitHub release feed, the schema guard, the signed updater, build info |
-| `src/main/settings.ts` | App settings (`settings.json`): theme, update channel |
+| `src/main/settings.ts` | App settings (`settings.json`): theme, update channel (the companion's side and width are per profile, in `profiles.json`) |
 | `src/preload/` | Exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else |
-| `src/renderer/` | React 19: canvas, HUD, `<ChatSurface />`, TanStack Query (server data), Zustand (HUD state) |
+| `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, TanStack Query (server data), Zustand (companion state) |
 | `build/` | The app icon (`icon.icns` on Apple's grid, `icon.ico`, `icons/` for Linux and the window icon), drawn from the Axe OS mark `web/app/icon.svg` by `node scripts/make_icons.mjs`; `src/main/app-icon.test.ts` fails when they drift |
 | `src/shared/` | Wire types (type-only from `web/lib/api.ts`), frame parsing, IPC validators, profile views and validators, protocol levels, refs |
 

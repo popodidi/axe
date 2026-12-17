@@ -63,10 +63,10 @@ for (const scheme of ["dark", "light"] as const)
     await shoot(page, info.outputPath(`chip-${scheme}.png`));
 
     // Esc cancels the chip first; the HUD stays as it was.
-    const mode = await page.getByTestId("hud").getAttribute("data-mode");
+    const mode = await page.getByTestId("hud").getAttribute("data-form");
     await page.keyboard.press("Escape");
     await expect(chip).toHaveCount(0);
-    await expect(page.getByTestId("hud")).toHaveAttribute("data-mode", mode!);
+    await expect(page.getByTestId("hud")).toHaveAttribute("data-form", mode!);
 
     // Reply again and send: the new message quotes the original.
     await target.hover();

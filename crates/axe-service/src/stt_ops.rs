@@ -8,7 +8,7 @@ use axe_core::{iam, node_bind};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::op::Call;
+use crate::op::{Call, Reply};
 use crate::{Class, Op, OpKind, Route, ServiceError};
 
 pub static USE: Op = Op {
@@ -101,7 +101,7 @@ fn audit(
     Ok(())
 }
 
-fn set(c: &Call) -> Result<Value, ServiceError> {
+fn set(c: &Call) -> Result<Reply, ServiceError> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Set {
@@ -155,11 +155,11 @@ fn set(c: &Call) -> Result<Value, ServiceError> {
         }
     }
     c.host.changed();
-    Ok(json!({"node": name, "stt": c.host.node_stt(&name)?, "install": install}))
+    Reply::ok(json!({"node": name, "stt": c.host.node_stt(&name)?, "install": install}))
 }
 
 /// `stt_install` or `stt_cancel` of the body's model on the node.
-fn job(c: &Call, action: &str) -> Result<Value, ServiceError> {
+fn job(c: &Call, action: &str) -> Result<Reply, ServiceError> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Pick {
@@ -184,18 +184,18 @@ fn job(c: &Call, action: &str) -> Result<Value, ServiceError> {
         json!({"model": b.model}),
     )?;
     c.host.changed();
-    Ok(json!({"node": name, "result": v}))
+    Reply::ok(json!({"node": name, "result": v}))
 }
 
-fn install(c: &Call) -> Result<Value, ServiceError> {
+fn install(c: &Call) -> Result<Reply, ServiceError> {
     job(c, "install")
 }
 
-fn cancel(c: &Call) -> Result<Value, ServiceError> {
+fn cancel(c: &Call) -> Result<Reply, ServiceError> {
     job(c, "cancel")
 }
 
-fn rm(c: &Call) -> Result<Value, ServiceError> {
+fn rm(c: &Call) -> Result<Reply, ServiceError> {
     let name = node(c)?;
     let model = c.req.param("model");
     c.host.node_stt_supports(&name, model)?;
@@ -212,5 +212,5 @@ fn rm(c: &Call) -> Result<Value, ServiceError> {
         json!({"model": model, "force": force}),
     )?;
     c.host.changed();
-    Ok(json!({"node": name, "result": v}))
+    Reply::ok(json!({"node": name, "result": v}))
 }

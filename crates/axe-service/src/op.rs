@@ -1,4 +1,6 @@
 //! An operation and its routes.
+use axe_core::db::Actor;
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{Caller, Class, Host, ServiceError, Work};
@@ -125,6 +127,11 @@ impl Request {
             .map(|(_, v)| v.as_str())
     }
 
+    /// Whether a query flag is on (`1`, `true` or `yes`).
+    pub fn flag(&self, name: &str) -> bool {
+        matches!(self.query(name), Some("1" | "true" | "yes"))
+    }
+
     /// The body as `T` (400 when it does not parse).
     pub fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T, ServiceError> {
         serde_json::from_value(self.body.clone())
@@ -138,6 +145,77 @@ pub struct Call<'a> {
     pub host: &'a dyn Host,
     pub caller: &'a Caller,
     pub req: &'a Request,
+}
+
+impl Call<'_> {
+    /// The writer the body's `actor` and `session` name, under the caller.
+    pub fn actor(&self) -> Result<Actor, ServiceError> {
+        let w: Who = self.req.json()?;
+        Ok(self.caller.actor(w.actor, w.session))
+    }
+}
+
+/// A write's `actor` and `session` (the client fills them in).
+#[derive(Deserialize, Default)]
+pub(crate) struct Who {
+    pub actor: Option<String>,
+    pub session: Option<String>,
+}
+
+/// What an operation answers: its HTTP status (200 unless it made
+/// something, 201, or only started it, 202) and its JSON body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    pub status: u16,
+    pub body: Body,
+}
+
+/// A reply's JSON body: a value, or one already encoded (a long list
+/// written straight from the database).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Body {
+    Value(Value),
+    Encoded(Vec<u8>),
+}
+
+impl Reply {
+    /// `v` with status 200.
+    pub fn ok(v: impl serde::Serialize) -> Result<Reply, ServiceError> {
+        Reply::with(200, v)
+    }
+
+    /// `v` with `status`.
+    pub fn with(status: u16, v: impl serde::Serialize) -> Result<Reply, ServiceError> {
+        let v = serde_json::to_value(v).map_err(|e| ServiceError::new(500, format!("{e:#}")))?;
+        Ok(Reply {
+            status,
+            body: Body::Value(v),
+        })
+    }
+
+    /// Already encoded JSON, with status 200.
+    pub fn encoded(json: Vec<u8>) -> Reply {
+        Reply {
+            status: 200,
+            body: Body::Encoded(json),
+        }
+    }
+
+    /// The body's bytes.
+    pub fn bytes(&self) -> Vec<u8> {
+        match &self.body {
+            Body::Value(v) => serde_json::to_vec(v).unwrap_or_default(),
+            Body::Encoded(b) => b.clone(),
+        }
+    }
+
+    /// The body as a JSON value.
+    pub fn json(&self) -> Value {
+        match &self.body {
+            Body::Value(v) => v.clone(),
+            Body::Encoded(b) => serde_json::from_slice(b).unwrap_or_default(),
+        }
+    }
 }
 
 /// One operation of the service layer.
@@ -160,7 +238,7 @@ pub struct Op {
     pub class: Option<Class>,
     /// The owned item a [`Class::Work`] call changes.
     pub work_of: Option<fn(&Request) -> Work>,
-    pub handler: fn(&Call) -> Result<Value, ServiceError>,
+    pub handler: fn(&Call) -> Result<Reply, ServiceError>,
 }
 
 impl Op {

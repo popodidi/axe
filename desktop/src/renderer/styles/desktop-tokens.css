@@ -4,6 +4,36 @@
  * ignores it). Values follow the accepted design (axe-desktop-app.md §4).
  */
 :root {
+  /* The Shell frame: the chrome strip (--titlebar-height) and the frame
+     around the workspace card; a docked companion keeps --frame from it. */
+  --frame: 8px;
+  --workspace-radius: 12px;
+  --workspace-edge: 0 0 0 1px #ffffff0f;
+  /* The traffic lights' room at the chrome strip's start (hiddenInset). */
+  --chrome-lights: 84px;
+  --chrome-button: 28px;
+  /* The companion: one surface in four forms (companion-geometry.ts mirrors
+     the geometry). Form changes glide on the layout clock, the faces
+     cross-fade on the feedback clock, the entering one a beat late. */
+  --companion-duration: var(--duration-layout);
+  --companion-ease: var(--ease-layout);
+  --companion-fade: var(--duration-feedback);
+  --companion-fade-delay: 60ms;
+  --companion-radius-pill: 24px;
+  --companion-radius-card: 24px;
+  --companion-radius-focus: 22px;
+  --companion-radius-side: 16px;
+  /* The docked side's width and drag range (SIDE_WIDTH in shared/profiles.ts). */
+  --side-width: 380px;
+  --side-min: 320px;
+  --side-max: 560px;
+  --shadow-companion: 0 24px 64px #00000094, 0 2px 12px #0000005c;
+  /* Docked, it no longer floats over work: a lighter shadow. */
+  --shadow-docked: 0 8px 24px #00000059, 0 1px 3px #00000047;
+  /* The agent-driving indicator (remote control, not built yet): the
+     window frame and the touched flash, in the info color. */
+  --drive-ring: inset 0 0 0 1.5px var(--status-info);
+  --drive-flash: 0 0 0 2px var(--status-info);
   --hud-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --hud-duration: 250ms;
   --hud-fade: 200ms;
@@ -97,6 +127,9 @@
 }
 
 :root[data-theme="light"] {
+  --workspace-edge: 0 0 0 1px #0000000f;
+  --shadow-companion: 0 24px 64px #0000001f, 0 2px 12px #0000000f;
+  --shadow-docked: 0 6px 20px #00000014, 0 1px 3px #0000000f;
   --shadow-pill: 0 10px 28px #0000001a, 0 1px 4px #0000000d;
   --shadow-hud: 0 24px 64px #0000001f, 0 2px 12px #0000000f;
   --scrim: #00000038;
@@ -119,6 +152,9 @@
   :root {
     --hud-duration: 0ms;
     --hud-fade: 0ms;
+    --companion-duration: 0ms;
+    --companion-fade: 0ms;
+    --companion-fade-delay: 0ms;
     --pill-rise: 0px;
     --send-rise: 0px;
     --send-duration: 0ms;

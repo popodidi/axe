@@ -67,7 +67,7 @@ describe("Reply", () => {
   it("is cancelled by × and by Esc, which leaves the HUD open; a cancelled reply sends a plain message", async () => {
     const { api, app } = await ready();
     const hud = screen.getByTestId("hud");
-    const mode = hud.dataset.mode;
+    const mode = hud.dataset.form;
     await app.user.click(within(byText("Hello, I am")!).getByRole("button", { name: "Reply" }));
     await app.user.click(await screen.findByRole("button", { name: "Cancel reply" }));
     expect(screen.queryByTestId("reply-chip")).toBeNull();
@@ -77,7 +77,7 @@ describe("Reply", () => {
     await screen.findByTestId("reply-chip");
     fireEvent.keyDown(composer(), { key: "Escape" });
     await eventually(() => expect(screen.queryByTestId("reply-chip")).toBeNull());
-    expect(hud.dataset.mode).toBe(mode);
+    expect(hud.dataset.form).toBe(mode);
 
     await app.user.type(composer(), "plain{Enter}");
     await eventually(() => expect(byText("plain")).toBeTruthy());
