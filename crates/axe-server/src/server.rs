@@ -890,6 +890,30 @@ impl axe_service::Host for State {
     ) -> Result<serde_json::Value, axe_service::ServiceError> {
         runtime_config_view(self, task, bot).map_err(service_error)
     }
+
+    fn node_stt(&self, node: &str) -> Result<serde_json::Value, axe_service::ServiceError> {
+        nodes_api::node_stt(self, node).map_err(service_error)
+    }
+
+    fn node_stt_supports(&self, node: &str, model: &str) -> Result<(), axe_service::ServiceError> {
+        nodes_api::node_stt_supports(self, node, model).map_err(service_error)
+    }
+
+    fn node_connected(&self, node: &str) -> bool {
+        node_link::is_connected(self, node)
+    }
+
+    fn node_relay(
+        &self,
+        node: &str,
+        job: serde_json::Value,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        nodes_api::stt_relay(self, node, job).map_err(service_error)
+    }
+
+    fn changed(&self) {
+        self.changes.bump(&Topics::all());
+    }
 }
 
 /// A server error as the service layer carries it: its status as
@@ -1525,6 +1549,12 @@ fn portal_write(req: &Request) -> bool {
     if let ("PATCH", ["api", "bots", _]) = (req.method.as_str(), p.as_slice()) {
         return runtime_only_edit(&req.body) || move_only_edit(&req.body);
     }
+    // The Nodes view's one per-node setting, the speech-to-text model (store
+    // doc harvis/docs/decisions/axe-stt-model-choice.md §2.3, owner msgs
+    // #359, #369): pick it, and download, cancel or remove a model.
+    if axe_service::route(&req.method, &p).is_some_and(|(op, _)| op.id.starts_with("stt.")) {
+        return true;
+    }
     matches!(
         (req.method.as_str(), p.as_slice()),
         (
@@ -1548,10 +1578,6 @@ fn portal_write(req: &Request) -> bool {
                     _,
                     "drain" | "undrain" | "rotate-key" | "reconcile"
                 ]
-                // Its one per-node setting, the speech-to-text model (store
-                // doc harvis/docs/decisions/axe-stt-model-choice.md §2.3,
-                // owner msgs #359, #369): install and cancel a download.
-                | ["api", "nodes", _, "stt", "install" | "cancel"]
                 | ["api", "forms", _, "submit"]
                 | ["api", "bots"]
                 | ["api", "bots", _, "archive" | "unarchive"]
@@ -1570,8 +1596,6 @@ fn portal_write(req: &Request) -> bool {
                 ]
                 | ["api", "bots", _, "wakes"]
         ) | ("PATCH", ["api", "bots", _, "channels", _])
-            // A node's speech-to-text model: pick (or reset) it.
-            | ("PATCH", ["api", "nodes", _, "stt"])
             | ("PUT", ["api", "bots", _, "channels", _])
             | (
                 "DELETE",
@@ -1581,8 +1605,6 @@ fn portal_write(req: &Request) -> bool {
                     | ["api", "setup", "dismissals", _]
                     | ["api", "tokens", _]
                     | ["api", "nodes", _]
-                    // A node's cached speech model.
-                    | ["api", "nodes", _, "stt", _]
             )
     )
 }

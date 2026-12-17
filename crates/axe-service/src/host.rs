@@ -24,6 +24,19 @@ pub trait Host {
     /// The runtime config a task or bot resolves to, and what its node has
     /// of it (`axe rule explain`).
     fn runtime_config(&self, task: Option<i64>, bot: Option<&str>) -> Result<Value, ServiceError>;
+    /// Node `node`'s speech-to-text view (`GET /api/nodes/<id>`'s `stt`);
+    /// 404 for an unknown node.
+    fn node_stt(&self, node: &str) -> Result<Value, ServiceError>;
+    /// Whether node `node` supports speech model `model`: what it
+    /// reported, else the catalog for its OS and CPU (400 otherwise).
+    fn node_stt_supports(&self, node: &str, model: &str) -> Result<(), ServiceError>;
+    /// Whether node `node` holds its control link now.
+    fn node_connected(&self, node: &str) -> bool;
+    /// Relays job `job` to connected node `node` and returns its answer
+    /// (503 not connected, 409 the node refused, 501 too old to know it).
+    fn node_relay(&self, node: &str, job: Value) -> Result<Value, ServiceError>;
+    /// A committed change: wakes the clients watching for one.
+    fn changed(&self);
 }
 
 /// The service layer over one host.
