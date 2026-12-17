@@ -655,6 +655,9 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "blobs", ..] => "blob.rw",
         // Explicit binary bot transport adapters (JSON bot ops are in axe_service).
         ["api", "bots", _, "tg", "send-file"] => "bot.self",
+        ["api", "bots", _, "tg", "file", _] | ["api", "bots", _, "tg", "file", _, _] if read => {
+            "bot.self"
+        }
         ["api", "bots", _, "wakes", _, "voice"] => "bot.self",
         ["api", "runtimes", ..] => "runtime.manage",
         ["api", "routing"] => "rule.rw",
@@ -1231,6 +1234,9 @@ mod tests {
         ("POST", &["api", "session-end"]),
         ("GET", &["api", "dispatcher", "connect"]),
         ("GET", &["api", "dispatcher", "tunnel", "x"]),
+        ("GET", &["api", "bots", "x", "tg", "file", "1"]),
+        ("GET", &["api", "bots", "x", "tg", "file", "1", "1"]),
+        ("GET", &["api", "bots", "x", "wakes", "1", "voice"]),
         ("GET", &["healthz"]),
         ("GET", &["metrics"]),
     ];
@@ -1302,6 +1308,23 @@ mod tests {
         assert_eq!(
             work_of("POST", &["api", "bots", "x", "tg", "send-file"]),
             Some(Work::BotUpload)
+        );
+        // Explicit binary bot adapters stay in route_perm with bot:<name>.
+        assert_eq!(
+            route_perm("GET", &["api", "bots", "cos", "tg", "file", "1"]),
+            Some(("bot.self", "bot:cos".into()))
+        );
+        assert_eq!(
+            route_perm("GET", &["api", "bots", "cos", "tg", "file", "1", "2"]),
+            Some(("bot.self", "bot:cos".into()))
+        );
+        assert_eq!(
+            route_perm("POST", &["api", "bots", "cos", "tg", "file", "1"]),
+            None
+        );
+        assert_eq!(
+            route_perm("GET", &["api", "bots", "cos", "tg", "file", "1", "2", "3"]),
+            None
         );
         // Retired S4 matchers are served by axe_service, not access.rs.
         assert_eq!(route_perm("PATCH", &["api", "bots", "x"]), None);

@@ -435,7 +435,8 @@ permission is held by no bot role or an explicit `security_check` guards
 bot/task-run callers), then runs the operation; the CLI and `axe-telegram`
 dispatch migrated operations through the same layer. Binary and streaming
 adapters (`POST /api/blobs`, `GET /api/blobs/{sha}`,
-`POST /api/bots/{name}/tg/send-file`, `GET /api/bots/{name}/wakes/{id}/voice`,
+`POST /api/bots/{name}/tg/send-file`, `GET /api/bots/{name}/tg/file/{msg}`,
+`GET /api/bots/{name}/wakes/{id}/voice`,
 `/api/stream`, `/api/chat/ws`) and unauthenticated pairing redemption
 (`POST /api/tokens/pairing/redeem`) stay explicit HTTP adapters. A kind fixes
 the canonical method: `Read` is `GET`, `Write` is `POST`, `PATCH` or `PUT`,

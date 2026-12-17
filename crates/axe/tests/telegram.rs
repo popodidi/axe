@@ -9791,3 +9791,176 @@ fn telegram_recovery_queued_message_resumes_once_and_sessions_reset() {
     assert_eq!(rec_mode, "fresh");
     assert_eq!(tg.srv().get("/api/bots/cos")["notes"], "still kept");
 }
+
+#[test]
+fn tg_file_access_owner_own_bot_cross_bot_and_wrong_chat() {
+    let rig = Rig::new();
+    let payload = b"synthetic-photo-bytes".to_vec();
+    {
+        let mut s = rig.stub.state.lock().unwrap();
+        s.files.insert(
+            "fid-ok".into(),
+            (
+                "photos/sample.jpg".into(),
+                payload.len() as u64,
+                payload.clone(),
+            ),
+        );
+        s.files.insert(
+            "fid-wrong-chat".into(),
+            ("photos/other.jpg".into(), 5, b"wrong".to_vec()),
+        );
+    }
+    let photo = json!({
+        "update_id": 500,
+        "message": {
+            "message_id": 700,
+            "date": 0,
+            "from": user(OWNER),
+            "chat": {"id": OWNER, "type": "private"},
+            "caption": "check this",
+            "document": {
+                "file_id": "fid-ok",
+                "file_unique_id": "u-ok",
+                "file_name": "sample.jpg",
+                "mime_type": "image/jpeg",
+                "file_size": payload.len()
+            }
+        }
+    });
+    rig.stub.push(photo);
+    rig.stub.wait_confirmed(500);
+    let msg_id: i64 = rig
+        .db()
+        .query_row(
+            "SELECT id FROM bot_messages WHERE kind='document' ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+
+    // Synthetic wrong-chat attachment row on the same bot (`cos`), with a
+    // chat_id that is not `cos`'s paired chat.
+    let wrong_chat_msg_id: i64 = {
+        let conn = rig.db();
+        let bot_id: i64 = conn
+            .query_row("SELECT id FROM bots WHERE name='cos'", [], |r| r.get(0))
+            .unwrap();
+        conn.execute(
+            "INSERT INTO bot_messages(bot_id, direction, chat_id, message_id, from_id, kind, text, attachments, at)
+             VALUES(?1, 'in', 999999, 701, 999999, 'document', '', ?2, '2026-01-01T00:00:00Z')",
+            rusqlite::params![
+                bot_id,
+                json!([{"file_id": "fid-wrong-chat", "name": "other.jpg", "mime": "image/jpeg", "size": 5}]).to_string()
+            ],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    };
+
+    // Second bot for cross-bot boundary checks.
+    rig.srv().ok(&["bot", "add", "other"]);
+    let cos_key = common::key_for(&rig.srv().db, "bot:cos");
+    let other_key = common::key_for(&rig.srv().db, "bot:other");
+    let owner_key = rig.srv().token().unwrap();
+    let url = &rig.srv().url;
+
+    let fetch = |path: &str, token: Option<&str>| {
+        let mut req = ureq::get(&format!("{url}{path}"));
+        if let Some(t) = token {
+            req = req.set("Authorization", &format!("Bearer {t}"));
+        }
+        req.call().map_err(Box::new)
+    };
+
+    // 1. Unauthenticated request is rejected with 401.
+    let unauth = fetch(&format!("/api/bots/cos/tg/file/{msg_id}"), None);
+    assert!(
+        matches!(unauth, Err(ref e) if matches!(**e, ureq::Error::Status(401, _))),
+        "{unauth:?}"
+    );
+
+    // 2. Owner downloads both `/tg/file/<msg>` and `/tg/file/<msg>/1`.
+    for suffix in ["", "/1"] {
+        let resp = fetch(
+            &format!("/api/bots/cos/tg/file/{msg_id}{suffix}"),
+            Some(owner_key.as_str()),
+        )
+        .expect("owner download");
+        assert_eq!(resp.status(), 200);
+        assert_eq!(resp.header("X-Axe-File-Name"), Some("sample.jpg"));
+        let mut bytes = Vec::new();
+        resp.into_reader().read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, payload);
+    }
+
+    // 3. Own bot (`bot:cos`) downloads via HTTP (both forms) and via CLI.
+    for suffix in ["", "/1"] {
+        let resp = fetch(
+            &format!("/api/bots/cos/tg/file/{msg_id}{suffix}"),
+            Some(&cos_key),
+        )
+        .expect("own-bot download");
+        assert_eq!(resp.status(), 200);
+        assert_eq!(resp.header("X-Axe-File-Name"), Some("sample.jpg"));
+        let mut bytes = Vec::new();
+        resp.into_reader().read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, payload);
+    }
+    let out_dir = rig.dir.path().join("own-bot-out");
+    let cli_out = std::process::Command::new(common::BIN)
+        .args([
+            "bot",
+            "tg",
+            "file",
+            "--bot",
+            "cos",
+            &msg_id.to_string(),
+            "--out",
+            out_dir.to_str().unwrap(),
+        ])
+        .env("AXE_SERVER", url)
+        .env("AXE_TOKEN", &cos_key)
+        .env("AXE_ACTOR", "bot:cos")
+        .output()
+        .unwrap();
+    assert!(cli_out.status.success(), "own-bot CLI failed: {cli_out:?}");
+    let saved = PathBuf::from(String::from_utf8(cli_out.stdout).unwrap().trim());
+    assert_eq!(std::fs::read(&saved).unwrap(), payload);
+
+    let calls_before_denied = rig.stub.calls("getFile").len();
+
+    // 4. Cross-bot (`bot:other`) is denied with 403 (`bot.control` on `bot:cos`).
+    for suffix in ["", "/1"] {
+        let denied = fetch(
+            &format!("/api/bots/cos/tg/file/{msg_id}{suffix}"),
+            Some(&other_key),
+        );
+        match denied {
+            Err(err) => match *err {
+                ureq::Error::Status(403, resp) => {
+                    let body: Value = resp.into_json().unwrap();
+                    assert_eq!(body["missing_perm"], "bot.control", "{body}");
+                    assert_eq!(body["blocked_by"], "bot:cos", "{body}");
+                }
+                other => panic!("expected 403 for cross-bot, got {other:?}"),
+            },
+            Ok(resp) => panic!("expected 403 for cross-bot, got {}", resp.status()),
+        }
+    }
+
+    // 5. Wrong-chat message on own bot is denied for both own-bot and owner.
+    for token in [cos_key.as_str(), owner_key.as_str()] {
+        let wrong = fetch(
+            &format!("/api/bots/cos/tg/file/{wrong_chat_msg_id}"),
+            Some(token),
+        );
+        match wrong {
+            Err(err) if matches!(*err, ureq::Error::Status(403, _)) => {}
+            other => panic!("expected 403 for wrong-chat message, got {other:?}"),
+        }
+    }
+
+    // No Telegram `getFile` call occurred for any denied request.
+    assert_eq!(rig.stub.calls("getFile").len(), calls_before_denied);
+}
