@@ -184,6 +184,7 @@ dependencies = [
  "axe-core",
  "axe-node",
  "axe-server",
+ "axe-service",
  "axe-telegram",
  "base64",
  "chrono",
@@ -213,6 +214,7 @@ version = "0.12.0"
 dependencies = [
  "anyhow",
  "axe-core",
+ "axe-service",
  "axe-telegram",
  "axum",
  "base64",
@@ -239,6 +241,16 @@ dependencies = [
  "tower",
  "tungstenite",
  "uuid",
+]
+
+[[package]]
+name = "axe-service"
+version = "0.12.0"
+dependencies = [
+ "anyhow",
+ "axe-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

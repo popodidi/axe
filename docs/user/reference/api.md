@@ -48,7 +48,8 @@ API key for the CLI (**Create API key…**, shown once; save it to
 
 Each request is a principal: `owner`, `ops`, `bot:<name>`, `agent` (a task
 run) or `node:<id>`. A route needs one permission (`route_perm` in
-`crates/axe-server/src/server/access.rs`), which the principal's role grants:
+`crates/axe-server/src/server/access.rs`, or its operation's `perm` for a
+[service operation](#service-operations)), which the principal's role grants:
 `roles/owner` (everything), `roles/ops.login_minter`, `roles/bot.default`
 (shared content and its own work; no IAM, node routes, owner identity,
 login links, backups or other [security config](#security-config)) or
@@ -140,8 +141,9 @@ the `allow` that would keep each working, for the owner to pick.
 ### Owned work
 
 Every write route has a class (`route_class` in
-`crates/axe-server/src/server/access.rs`; a unit test fails for a route
-without one): collaboration (docs, store, blobs, chats, asks, waking a
+`crates/axe-server/src/server/access.rs`, or its operation's `class` for a
+[service operation](#service-operations); a test fails for a route without
+one): collaboration (docs, store, blobs, chats, asks, waking a
 bot), work, or security (credentials, nodes, routing, a bot's channels,
 bot creation). A bot or task run credential changes only its own work
 (`work_denial`): a task, goal, routine, service or tunnel whose owner is
@@ -176,8 +178,8 @@ gets 403 on every change. `roles/bot.default` holds no `runtime.manage`,
 `admission.manage`, `repo.rw` or `setup.rw`, so `axe runtimes
 add|login|install|upgrade|rm`, `axe admission hold|release`, `axe repo
 set|rm` and the setup dismissals are refused. It holds `rule.rw` for its
-own rules only: `POST /api/rules` and `/api/rules/<id>/remove` are [owned
-work](#owned-work), and `axe rule add|rm` of any other rule is refused; their
+own rules only: `POST /api/rules` and `DELETE /api/rules/<id>` (and its
+legacy alias `POST /api/rules/<id>/remove`) are [owned work](#owned-work), and `axe rule add|rm` of any other rule is refused; their
 reads (`GET /api/runtimes`, `/api/admission`, `/api/rules`, `/api/routing`,
 `/api/runtime-config`, `/api/repos`, `/api/setup`) need only `stats.read`.
 On top of the route table (`security_denial` in
@@ -335,7 +337,8 @@ resolves typed refs in one batch
 ([Refs](../guides/axe-chat.md#refs)).
 
 The route table starts at `route` in `crates/axe-server/src/server.rs`
-(with the route files in `crates/axe-server/src/server/`); node operations are in `remote.rs`. Response
+(with the route files in `crates/axe-server/src/server/`), which hands the
+[service operations](#service-operations) to `crates/axe-service`; node operations are in `remote.rs`. Response
 shapes are the serialized Rust types, exported to `web/lib/api.ts`. There is
 no version prefix. A tunnel's host (`t-<id>{host_sep}D`) is `tunnel_site`
 and `crates/axe-server/src/server/tunnel_proxy.rs` (classified per request,
@@ -361,6 +364,40 @@ for 600 s. `axe_chat_clients`, `axe_chat_topics` and
 `GET /api/chat/ws?after=<msg_id>` (no topic) is the one user-scoped stream
 of every chat the caller sees, protocol 2
 ([axe_chat](../guides/axe-chat.md#live-websocket)).
+
+## Service operations
+
+The nouns below are served by the service layer (`crates/axe-service`): one
+registry of operations (`OPS` in `crates/axe-service/src/lib.rs`), each with
+its kind, HTTP route, CLI command, permission and class. The server mounts
+every route of every operation and hands the call to `Service::dispatch`
+(`crates/axe-service/src/host.rs`), which checks the permission (on `*`),
+then the class (the [owned-work](#owned-work) gate for `Work`; for
+`Security` the permission is the gate, held by no bot role), then runs the
+operation; the CLI builds its requests from the same operations. A kind fixes
+the canonical method: `Read` is `GET`, `Write` is `POST`, `PATCH` or `PUT`,
+`Destructive` is `DELETE`. A legacy route is an older alias kept for older
+clients and served the same way. Errors from these routes add a `code`
+(`bad_request`, `forbidden`, `not_found`, `conflict`, `internal`) beside
+`error`. `crates/axe/tests/service_ops.rs` checks this table, the routes, the
+CLI and the registry against each other.
+
+| Operation | Kind | Route | Legacy route | CLI | Permission | Class |
+|---|---|---|---|---|---|---|
+| `rule.list` | Read | `GET /api/rules` | | `axe rule list` | `stats.read` | |
+| `rule.add` | Write | `POST /api/rules` | | `axe rule add` | `rule.rw` | Work |
+| `rule.rm` | Destructive | `DELETE /api/rules/{id}` | `POST /api/rules/{id}/remove` | `axe rule rm` | `rule.rw` | Work |
+| `rule.log` | Read | `GET /api/rules/events` | | `axe rule log` | `stats.read` | |
+| `rule.explain` | Read | `GET /api/runtime-config` | | `axe rule explain` | `stats.read` | |
+| `repo.list` | Read | `GET /api/repos` | | `axe repo list` | `stats.read` | |
+| `repo.show` | Read | `GET /api/repos/{name}` | | `axe repo show` | `stats.read` | |
+| `repo.set` | Write | `PUT /api/repos/{name}` | | `axe repo set` | `repo.rw` | Security |
+| `repo.rm` | Destructive | `DELETE /api/repos/{name}` | | `axe repo rm` | `repo.rw` | Security |
+
+`rule.add` takes `{"rule": {"match", "use", "priority"}}`; `rule.log` takes
+`?before=<event id>` (100 per page, newest first); `rule.explain` takes
+`?task=<id>` or `?bot=<name>`; `repo.set` takes `{"url", "default_branch"}`.
+Each write returns the rule or repo it wrote or removed.
 
 ## Task list
 

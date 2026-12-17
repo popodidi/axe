@@ -1,0 +1,87 @@
+//! The one error shape of the service layer.
+use serde_json::{json, Map, Value};
+
+/// A refused or failed call: an HTTP status, a stable code, the message,
+/// and fields a client can act on (`missing_perm`, `blocked_by`, `owner`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServiceError {
+    pub status: u16,
+    /// `bad_request`, `forbidden`, `not_found`, `conflict` or `internal`.
+    pub code: &'static str,
+    pub message: String,
+    pub extra: Map<String, Value>,
+}
+
+impl ServiceError {
+    pub fn new(status: u16, message: impl Into<String>) -> ServiceError {
+        let code = match status {
+            400 => "bad_request",
+            403 => "forbidden",
+            404 => "not_found",
+            409 => "conflict",
+            _ => "internal",
+        };
+        ServiceError {
+            status,
+            code,
+            message: message.into(),
+            extra: Map::new(),
+        }
+    }
+
+    pub fn bad_request(message: impl Into<String>) -> ServiceError {
+        ServiceError::new(400, message)
+    }
+
+    pub fn forbidden(message: impl Into<String>) -> ServiceError {
+        ServiceError::new(403, message)
+    }
+
+    pub fn not_found(message: impl Into<String>) -> ServiceError {
+        ServiceError::new(404, message)
+    }
+
+    /// Adds a field to the error body.
+    pub fn with(mut self, key: &str, value: impl Into<Value>) -> ServiceError {
+        self.extra.insert(key.into(), value.into());
+        self
+    }
+
+    /// The JSON body: `{"error", "code", ...extra}`.
+    pub fn body(&self) -> Value {
+        let mut v = json!({"error": self.message, "code": self.code});
+        for (k, x) in &self.extra {
+            v[k] = x.clone();
+        }
+        v
+    }
+}
+
+impl std::fmt::Display for ServiceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ServiceError {}
+
+/// A core error as the API has always answered it: a refusal is 403, a
+/// database error 500, a missing item 404, anything else the caller's 400.
+impl From<anyhow::Error> for ServiceError {
+    fn from(e: anyhow::Error) -> ServiceError {
+        if let Some(s) = e.downcast_ref::<ServiceError>() {
+            return s.clone();
+        }
+        let msg = format!("{e:#}");
+        let status = if e.downcast_ref::<axe_core::db::Forbidden>().is_some() {
+            403
+        } else if axe_core::db::is_sql_error(&e) {
+            500
+        } else if e.to_string().ends_with("not found") {
+            404
+        } else {
+            400
+        };
+        ServiceError::new(status, msg)
+    }
+}

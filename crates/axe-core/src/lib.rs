@@ -73,6 +73,10 @@ pub mod usage;
 pub mod version;
 pub mod voice;
 
+/// The database connection core actions take, so a layer above (the
+/// service layer) passes one along without naming the driver itself.
+pub use rusqlite::Connection;
+
 /// Who hears task events: storage writes them (`db::write_event`) and passes
 /// each to this sink in the same transaction; subscriptions turn them into
 /// bot wakes. Bound here, at the composition root, so `db` never names its

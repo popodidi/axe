@@ -828,6 +828,117 @@ fn runtimes_on_node(
     json!({"runtimes": names, "missing": missing})
 }
 
+/// A task's or bot's resolved runtime config, before runtime health
+/// (`runtime_config`; the node config's limits as this server reads them),
+/// and what its node has of it: `axe rule explain` (`rule.explain`).
+fn runtime_config_view(
+    st: &State,
+    task: Option<i64>,
+    bot: Option<&str>,
+) -> Result<serde_json::Value> {
+    use crate::runtime_config::{Layers, Limits, RuntimeConfig};
+    let (layers, limits, node) = {
+        let conn = st.conn();
+        match (task, bot) {
+            (Some(id), None) => {
+                let task = db::get_task(&conn, id)?;
+                (
+                    Layers::of_task(&conn, id)?,
+                    Limits::of(&st.cfg, &task.labels, task.owner.as_deref()),
+                    node_bind::task_node(&conn, id)?,
+                )
+            }
+            (None, Some(b)) => (
+                Layers::of_bot(&conn, b)?,
+                Limits::of(&st.cfg, &[], None),
+                node_bind::bot_node(&conn, b)?,
+            ),
+            _ => bail!("give exactly one of task or bot"),
+        }
+    };
+    let config = RuntimeConfig::resolve(&layers, limits);
+    let on_node = runtimes_on_node(st, &node, &config);
+    Ok(json!({"layers": layers, "config": config, "node": node, "on_node": on_node}))
+}
+
+/// The service layer's view of this server ([`axe_service::Host`]).
+impl axe_service::Host for State {
+    fn conn(&self, read: bool) -> MutexGuard<'_, Connection> {
+        if read {
+            reading(|| State::conn(self))
+        } else {
+            State::conn(self)
+        }
+    }
+
+    fn owned_work_enforced(&self) -> bool {
+        self.cfg.server.owned_work == crate::config::OwnedWork::Enforce
+    }
+
+    fn rule_runtimes_ok(
+        &self,
+        owner: &str,
+        rule: &crate::rule::NewRule,
+    ) -> Result<(), axe_service::ServiceError> {
+        bot_rule_runtimes_ok(self, owner, rule).map_err(service_error)
+    }
+
+    fn runtime_config(
+        &self,
+        task: Option<i64>,
+        bot: Option<&str>,
+    ) -> Result<serde_json::Value, axe_service::ServiceError> {
+        runtime_config_view(self, task, bot).map_err(service_error)
+    }
+}
+
+/// A server error as the service layer carries it: its status as
+/// [`error_response`] would answer it.
+fn service_error(e: anyhow::Error) -> axe_service::ServiceError {
+    let r = error_response(&e);
+    axe_service::ServiceError::new(r.status, format!("{e:#}"))
+}
+
+/// Serves an operation of the service layer ([`axe_service::OPS`]): who
+/// calls, what it sent, then [`axe_service::Service::dispatch`], which runs
+/// the operation's access checks and its handler.
+fn service_call(
+    st: &State,
+    req: &Request,
+    op: &axe_service::Op,
+    params: Vec<(&str, &str)>,
+) -> Result<Response> {
+    let body = if req.body.is_empty() {
+        json!({})
+    } else {
+        serde_json::from_slice(&req.body)
+            .map_err(|e| HttpError(400, format!("invalid JSON body: {e}")))?
+    };
+    let call = axe_service::Request {
+        method: req.method.clone(),
+        path: req.path.clone(),
+        params: params
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        query: req
+            .query
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        body,
+    };
+    let caller = access::caller_of(st, req);
+    match axe_service::Service::new(st).dispatch(op, &caller, &call) {
+        Ok(v) => ok(200, &v),
+        Err(e) => Ok(Response {
+            status: e.status,
+            body: serde_json::to_vec(&e.body())?,
+        }),
+    }
+}
+
 /// Node `node` (`node:<id>`) as errors name it.
 fn node_shown(node: &str) -> String {
     match node_bind::dispatcher_of(node) {
@@ -3879,6 +3990,10 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             return Ok(r);
         }
     }
+    // The nouns the service layer serves (`axe_service::OPS`).
+    if let Some((op, params)) = axe_service::route(&req.method, &path) {
+        return service_call(st, req, op, params);
+    }
     if let Some(r) = service_route(st, req, &path)? {
         return Ok(r);
     }
@@ -3986,51 +4101,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 ok(200, &routine::get(&conn, id)?)
             }
         }
-        ("GET", ["api", "rules"]) => ok(200, &crate::rule::list(&st.conn())?),
-        ("GET", ["api", "rules", "events"]) => {
-            let before = req
-                .query("before")
-                .map(str::parse)
-                .transpose()?
-                .unwrap_or(i64::MAX);
-            ok(200, &crate::rule::events(&st.conn(), before)?)
-        }
-        ("POST", ["api", "rules"]) => {
-            #[derive(Deserialize)]
-            struct Add {
-                rule: crate::rule::NewRule,
-                #[serde(flatten)]
-                who: Who,
-            }
-            let b: Add = req.json()?;
-            // A bot's (or its task run's) rule is its own: for its own
-            // work, on runtimes the node already runs (owned-work gate,
-            // `access::work_denial`; `rule::check_bot_rule` again in core).
-            let owner = access::own_work_owner(st, req);
-            if let Some(o) = &owner {
-                bot_rule_runtimes_ok(st, o, &b.rule.checked()?)?;
-            }
-            let rule =
-                crate::rule::add_owned(&mut st.conn(), &b.who.actor(), &b.rule, owner.as_deref())?;
-            ok(200, &rule)
-        }
-        ("POST", ["api", "rules", id, "remove"]) => {
-            let b: Who = req.json()?;
-            let by = access::own_work_owner(st, req);
-            let rule =
-                crate::rule::remove_owned(&mut st.conn(), &b.actor(), task_id(id)?, by.as_deref())?;
-            ok(200, &rule)
-        }
-        ("GET", ["api", "repos"]) => ok(200, &crate::repo::list(&st.conn())?),
-        ("GET", ["api", "repos", name]) => match crate::repo::get(&st.conn(), name)? {
-            Some(r) => ok(200, &r),
-            None => Err(HttpError(404, format!("repo {name} not found")).into()),
-        },
-        ("PUT", ["api", "repos", name]) => {
-            let b: crate::repo::NewRepo = req.json()?;
-            ok(200, &crate::repo::put(&st.conn(), name, &b)?)
-        }
-        ("DELETE", ["api", "repos", name]) => ok(200, &crate::repo::remove(&st.conn(), name)?),
         ("GET", ["healthz"]) => ok(200, &json!({ "ok": true })),
         ("GET", ["api", "version"]) => ok(
             200,
@@ -4818,38 +4888,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         ("GET", ["api", "routing"]) => {
             use crate::core::Axe as _;
             ok(200, &st.routing()?)
-        }
-        // A task's or bot's resolved runtime config, before runtime health
-        // (`runtime_config`; the node config's limits as this server reads
-        // them).
-        ("GET", ["api", "runtime-config"]) => {
-            use crate::runtime_config::{Layers, Limits, RuntimeConfig};
-            let (layers, limits, node) = {
-                let conn = st.conn();
-                match (req.query("task"), req.query("bot")) {
-                    (Some(t), None) => {
-                        let id = task_id(t)?;
-                        let task = db::get_task(&conn, id)?;
-                        (
-                            Layers::of_task(&conn, id)?,
-                            Limits::of(&st.cfg, &task.labels, task.owner.as_deref()),
-                            node_bind::task_node(&conn, id)?,
-                        )
-                    }
-                    (None, Some(b)) => (
-                        Layers::of_bot(&conn, b)?,
-                        Limits::of(&st.cfg, &[], None),
-                        node_bind::bot_node(&conn, b)?,
-                    ),
-                    _ => bail!("give exactly one of task or bot"),
-                }
-            };
-            let config = RuntimeConfig::resolve(&layers, limits);
-            let on_node = runtimes_on_node(st, &node, &config);
-            ok(
-                200,
-                &json!({"layers": layers, "config": config, "node": node, "on_node": on_node}),
-            )
         }
         ("POST", ["api", "runtimes"]) => {
             let b: RuntimeAddBody = req.json()?;

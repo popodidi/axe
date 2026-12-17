@@ -10,6 +10,7 @@ readme = "../../README.md"
 
 [dependencies]
 axe-core.workspace = true
+axe-service.workspace = true
 axe-telegram.workspace = true
 anyhow.workspace = true
 chrono-tz.workspace = true

@@ -23,7 +23,7 @@ once, and the run's `run_start` event lists it in `repos_cloned`
 machine's config sets one, else the server's repo registry
 (`worktree::clone_url`, `repo.rs`): `axe repo set <name> <url>
 [--default-branch B]`, `axe repo list`, `axe repo show <name>`, `axe repo rm
-<name>` (writes need the owner's credential; a URL with embedded credentials or a leading
+<name>` (the `repo.*` [service operations](../reference/api.md#service-operations); writes need the owner's credential; a URL with embedded credentials or a leading
 `-` is refused, as in config). `path` stays local. A missing clone with no URL
 stops the run with that reason, pointing at `axe repo set`; when the registry
 cannot be read, the reason says so.

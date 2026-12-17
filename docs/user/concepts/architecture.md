@@ -10,7 +10,7 @@ description: "The server, CLI, node and dashboard, and how the node selects, run
 | Node | Holds a lease on the server, claims ready work, supervises agent processes, relays their logs | `dispatch.rs`, `remote.rs`, `agent_proc.rs` |
 | Dashboard | Next.js UI over the GET API, read-only but for the control plane: runtimes ([runtimes from the portal](../guides/runtimes-from-the-portal.md)), nodes, their drain, keys and bot placement ([nodes from the portal](../guides/nodes-from-the-portal.md)), bots and their Telegram channels ([bots from the portal](../guides/bots-from-the-portal.md)), the setup checklist in Settings ([what to set up next](../guides/progressive-setup.md)), and API keys and sessions in Access, beside a read-only view of IAM bindings ([credentials and permissions](../reference/api.md#credentials-and-permissions)); a browser's visible tabs share one change stream, hidden tabs hold none and catch up when shown | `web/`, `web/lib/shared-stream.ts` |
 
-Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-node/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
+Paths in `crates/axe-core/src/`, `crates/axe-service/src/`, `crates/axe-telegram/src/`, `crates/axe-node/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
 
 **Node.** `axe node` (formerly the dispatcher; `axe dispatch` still works)
 is the server's

@@ -538,6 +538,11 @@ fn drop_alert_due(principal: &str, bot: &str) -> bool {
 /// owner's alone.
 pub(super) fn permits(st: &State, ctx: &iam::Ctx, method: &str, path: &[String]) -> Gate {
     let p: Vec<&str> = path.iter().map(String::as_str).collect();
+    // The service layer checks its operations itself, once, at dispatch
+    // (`axe_service::Service::dispatch`).
+    if axe_service::route(method, &p).is_some() {
+        return Gate::Ok;
+    }
     let Some((perm, resource)) = route_perm(method, &p) else {
         let owner = ctx.principal == iam::OWNER && ctx.role_override.is_none();
         return if owner {
@@ -673,11 +678,7 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         // Security config (store doc
         // harvis/docs/decisions/axe-principal-isolation.md §3.5): any
         // signed-in principal reads it; only the human changes it.
-        ["api", "admission" | "runtimes" | "runtime-config" | "rules" | "routing" | "repos" | "setup", ..]
-            if read =>
-        {
-            "stats.read"
-        }
+        ["api", "admission" | "runtimes" | "routing" | "setup", ..] if read => "stats.read",
         ["api", "admission", ..] => "admission.manage",
         // Bot creation is the human's alone (store doc
         // harvis/docs/decisions/axe-principal-isolation.md §3.5). An
@@ -704,11 +705,10 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "bots", ..] | ["api", "bot-runs" | "bot-wakes", ..] | ["api", "channels"] => {
             "bot.self"
         }
-        ["api", "runtimes", ..] | ["api", "runtime-config"] => "runtime.manage",
+        ["api", "runtimes", ..] => "runtime.manage",
         ["api", "goals", ..] => "goal.rw",
         ["api", "routines", ..] => "routine.rw",
-        ["api", "rules", ..] | ["api", "routing"] => "rule.rw",
-        ["api", "repos", ..] => "repo.rw",
+        ["api", "routing"] => "rule.rw",
         ["api", "forms", ..] => "form.rw",
         ["api", "asks", ..] => "ask.rw",
         ["api", "tunnels", ..] | ["api", "node", "tunnels"] => "tunnel.rw",
@@ -743,14 +743,10 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
 /// What a write changes (store doc
 /// harvis/docs/decisions/axe-principal-isolation.md §2): shared content any
 /// bot may write, owned work that only its owner (or the human) changes,
-/// or security config. Every non-GET route has one ([`route_class`]; the
-/// route coverage test below), so no new route skips the owner check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Class {
-    Collaboration,
-    Work,
-    Security,
-}
+/// or security config. Every non-GET route has one ([`route_class`], or its
+/// operation's in the service layer; the route coverage tests), so no new
+/// route skips the owner check.
+pub use axe_service::Class;
 
 /// The owned item a work route changes ([`work_of`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -771,11 +767,6 @@ pub enum Work<'a> {
     },
     Tunnel(&'a str),
     NewTunnel,
-    /// A selection rule by id (`rules.owner`: a bot's, or the human's).
-    Rule(&'a str),
-    /// A new selection rule: a bot adds only one for its own work
-    /// (`rule::check_bot_rule`).
-    NewRule,
     /// A bot's own configuration, notes, board, schedules, subscriptions
     /// and wakes: [`route_perm`]'s `bot:<name>` resource is its owner check
     /// (`bot.self`, which on another bot needs `bot.control`).
@@ -806,8 +797,6 @@ pub fn work_of<'a>(method: &str, path: &[&'a str]) -> Option<Work<'a>> {
         },
         ["api", "tunnels"] => Work::NewTunnel,
         ["api", "tunnels", id, ..] => Work::Tunnel(id),
-        ["api", "rules"] => Work::NewRule,
-        ["api", "rules", id, "remove"] => Work::Rule(id),
         ["api", "subscriptions" | "notifications" | "notification-sinks", ..] => Work::Principal,
         ["api", "bots", _, "access" | "channels" | "wakes", ..] => return None,
         ["api", "bots", _, ..] | ["api", "bot-wakes", ..] | ["api", "bot-runs", ..] => Work::Bot,
@@ -835,7 +824,7 @@ pub fn route_class(method: &str, path: &[&str]) -> Option<Class> {
         // permissions; forms take only the caller's own bot or task,
         // [`security_gate`]).
         ["api", "login-links" | "tokens" | "iam" | "dispatcher" | "admission" | "nodes", ..]
-        | ["api", "runtimes" | "runtime-config" | "rules" | "routing" | "repos", ..]
+        | ["api", "runtimes" | "routing", ..]
         | ["api", "labels" | "setup" | "owner" | "usage" | "forms", ..]
         | ["api", "backup" | "session-end" | "bots" | "channels"]
         | ["api", "bots", _, "access" | "channels", ..] => Class::Security,
@@ -1103,45 +1092,6 @@ pub(super) fn work_denial(
             Some(o) => give(tunnel_owner(conn, &o)?, "open a tunnel")?,
             None => None,
         },
-        Work::NewRule => {
-            // Only a rule for the caller's own work; the runtimes it uses
-            // are checked where the node's report is (server.rs).
-            let Some(o) = me.filter(|m| m.starts_with("bot:")) else {
-                return Ok(Some(NotYours {
-                    owner: "human".into(),
-                    target: "rules".into(),
-                    why: format!(
-                        "{who} may not add a rule: it acts for no bot, and every other rule \
-                         is the owner's; {}",
-                        ask_hint("the owner")
-                    ),
-                }));
-            };
-            let rule = body
-                .get("rule")
-                .cloned()
-                .and_then(|r| serde_json::from_value::<axe_core::rule::NewRule>(r).ok());
-            rule.and_then(|r| axe_core::rule::check_bot_rule(&o, &r))
-                .map(|why| NotYours {
-                    owner: "human".into(),
-                    target: "rules".into(),
-                    why: format!(
-                        "{who} may not add this rule: {why}; a rule of any other shape \
-                         (the default, bot=, goal=, another owner) is the owner's: ask the owner"
-                    ),
-                })
-        }
-        Work::Rule(id) => {
-            let Ok(n) = id.parse::<i64>() else {
-                return Ok(None);
-            };
-            let Ok(r) = axe_core::rule::get(conn, n) else {
-                return Ok(None);
-            };
-            let owner = r.owner.unwrap_or_else(|| "human".into());
-            (!may(&owner)?)
-                .then(|| refuse(owner, format!("rule {n}"), format!("{action} rule {n}")))
-        }
         Work::Tunnel(id) => {
             let Ok(t) = axe_core::tunnel::get(conn, id) else {
                 return Ok(None);
@@ -1793,6 +1743,34 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
         _ => return Ok(None),
     }
     .map(Some)
+}
+
+/// Who calls a service-layer operation ([`axe_service::Caller`]), from the
+/// same credential the gate let in: the principal its permission and the
+/// owned-work gate are checked against (none for an open server, a token it
+/// only attributes, or the owner's own session), and its actor rule.
+pub(super) fn caller_of(st: &State, req: &Request) -> axe_service::Caller {
+    let auth = req.auth(st);
+    let (checked, bot) = match &auth.cred {
+        Cred::Open => (None, None),
+        Cred::Ops => (Some(ops_ctx()), None),
+        Cred::Token { t, enforce } => {
+            let bot = (iam::kind_of(&t.principal) == "bot").then(|| t.ctx());
+            (enforce.then(|| t.ctx()), bot)
+        }
+        Cred::None => match super::session_token(st, req) {
+            Some(t) if t.principal != iam::OWNER || t.role_override.is_some() => {
+                (Some(t.ctx()), None)
+            }
+            _ => (None, None),
+        },
+    };
+    axe_service::Caller {
+        checked,
+        bot,
+        by: auth.by(),
+        actor_of: actor_name,
+    }
 }
 
 /// Who a request is, for an IAM write: its credential's principal (a
