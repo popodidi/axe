@@ -45,8 +45,11 @@ when it is clean and has no local commits, and records the time in the
 worktree's Git directory; otherwise it changes nothing and fails with why.
 `axe workspace <bot>` still refreshes each worktree that way. Housekeeping,
 always on in every long-running `axe node`, removes a task's run
-folder after the task is done for the retention: each repo worktree is
-removed with `git worktree remove` and pruned, and only when the folder holds
+folder after the task is done for the retention: each repo worktree (and any
+initialized submodules inside it) is checked for uncommitted files and unpushed
+commits, removed with `git worktree remove` (falling back to single `--force`
+only after re-checking when Git refuses a worktree containing submodules, while
+still respecting locked worktrees) and pruned, and only when the folder holds
 nothing but what axe generates (`housekeeping.rs`; `axe housekeeping
 --dry-run` prints each decision). Bot run folders stay. Run logs and the
 runtimes' session transcripts go past `[housekeeping.logs]` `max_age`
