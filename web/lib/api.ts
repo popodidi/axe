@@ -58,7 +58,7 @@ export type Run = { id: number, task_id: number, agent: string, mode: string, se
 /**
  * Why the run ended: `exit`, `signal`, `drain`, `kill`,
  * `node_stopped`, `reconciled` or `spawn_failed` (`END_REASONS`); null
- * while it runs or for a run that ended before schema v54.
+ * while it runs or for a run that ended before schema v55.
  */
 end_reason: string | null, log_path: string, current_activity: string | null, last_activity_at: string | null, live: boolean, };
 
